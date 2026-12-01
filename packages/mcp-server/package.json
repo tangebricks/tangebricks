@@ -10,7 +10,7 @@
     "@tangebricks/assembler": "workspace:*",
     "@tangebricks/blueprint": "workspace:*",
     "@tangebricks/sdk": "workspace:*",
-    "hono": "4.13.20",
+    "hono": "4.13.23",
     "zod": "4.6.7"
   }
 }

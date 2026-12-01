@@ -17,9 +17,9 @@
   ],
   "dependencies": {
     "@tangebricks/sdk": "workspace:*",
-    "hono": "4.13.20"
+    "hono": "4.13.23"
   },
   "devDependencies": {
-    "vitest": "5.1.1"
+    "vitest": "5.1.2"
   }
 }

@@ -8,8 +8,8 @@
   },
   "dependencies": {
     "@tangebricks/sdk": "workspace:*",
-    "better-auth": "1.7.27",
-    "hono": "4.13.20",
+    "better-auth": "1.7.28",
+    "hono": "4.13.23",
     "zod": "4.6.7"
   },
   "devDependencies": {
@@ -17,6 +17,6 @@
     "@tangebricks/harness": "workspace:*",
     "@tangebricks/multi-workspace": "workspace:*",
     "@tangebricks/omnichannel-outbound": "workspace:*",
-    "vitest": "5.1.1"
+    "vitest": "5.1.2"
   }
 }
