@@ -31,21 +31,21 @@ Everything in this section is generated from the committed evidence by `pnpm rea
 | H7 | Assembly is deterministic, offline and fast | pass | 0.305 seconds | < 5 seconds | > 30 seconds | 2 | local re-measure 2026-12-01 |
 | H8 | An entity declaration yields tenant-safe CRUD | pass | 7/7 checks | — | — | 7 | local re-measure 2026-12-01 |
 | H9 | An MCP session builds the project at a fraction of the source tokens | pass | 4.8 percent | ≤ 15 percent | > 40 percent | 3 | local re-measure 2026-12-01; deployed MCP Worker half: live run, **stale (run 2026-10-21)** |
-| H10 | The project deploys to the owner's Cloudflare account over REST, idempotently | pass | 27.863 seconds | ≤ 120 seconds | > 600 seconds | 7 | live run, current (run 2026-12-01) |
+| H10 | The project deploys to the owner's Cloudflare account over REST, idempotently | pass | 27.863 seconds | ≤ 120 seconds | > 600 seconds | 7 | live run, **stale (run 2026-12-01)** |
 | H11 | One Workflow class runs any graph stored in D1; edits need no re-upload | pass | 9/9 checks | — | — | 9 | live run, **stale (run 2026-10-21)** |
-| H12 | A brick's client layer works against its deployed API | pass | 4/4 checks | — | — | 4 | live run, current (run 2026-12-01) |
+| H12 | A brick's client layer works against its deployed API | pass | 4/4 checks | — | — | 4 | live run, **stale (run 2026-12-01)** |
 
 ### Live evidence
 
-A live run is labelled **stale** when it started before the newest released version in [CHANGELOG.md](CHANGELOG.md) (0.3.0, 2026-11-24). Integrity is checked against `evidence/deployed/integrity.json` by `pnpm proof:check`.
+A live run is labelled **stale** when it started before the newest released version in [CHANGELOG.md](CHANGELOG.md) (0.4.0, 2026-12-02). Integrity is checked against `evidence/deployed/integrity.json` by `pnpm proof:check`.
 
 | Evidence | Backs | Run started | Status | Integrity |
 | :-- | :-- | :-- | :-- | :-- |
 | H5 (hosted) | H5, hosted D1 half | 2026-10-21T06:56:57.397Z | **stale (run 2026-10-21)** | recorded, sha256 `b8d6aee42138` |
 | H9 (deployed) | H9, deployed MCP Worker half | 2026-10-21T09:40:14.207Z | **stale (run 2026-10-21)** | recorded, sha256 `fceaeee02da1` |
-| H10 | H10, whole hypothesis | 2026-12-01T05:22:46.440Z | current (run 2026-12-01) | recorded, sha256 `4a09733543b0` |
+| H10 | H10, whole hypothesis | 2026-12-01T05:22:46.440Z | **stale (run 2026-12-01)** | recorded, sha256 `4a09733543b0` |
 | H11 | H11, whole hypothesis | 2026-10-21T04:16:18.083Z | **stale (run 2026-10-21)** | recorded, sha256 `28e93f4dd870` |
-| H12 | H12, whole hypothesis | 2026-12-01T05:24:29.974Z | current (run 2026-12-01) | recorded, sha256 `f010e58754c7` |
+| H12 | H12, whole hypothesis | 2026-12-01T05:24:29.974Z | **stale (run 2026-12-01)** | recorded, sha256 `f010e58754c7` |
 
 ### Bricks
 

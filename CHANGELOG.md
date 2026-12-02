@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-02
+
 ### Story 6.14: importer typed responses, pagination and name fidelity
 
 Changed:
@@ -523,6 +525,1095 @@ Re-deferred, with reasons:
 - **Recommended follow-up reviews (3.1, 3.2, 3.3, 3.4, 3.8, 3.9).** Moved to the release review before the epic 4
   launch.
 
+### Bricks
+
+16 bricks changed version since v0.3.0 (the brick manifests at that tag, which has no release snapshot). Each quotes its own CHANGELOG.md for the versions it gained.
+
+#### audit-trail 1.0.0 → 1.3.0
+
+> **1.1.0** — permissions (story 3.4: rbac-policy on every mutating route)
+>
+> - `POST /audit/events` checks `audit-trail/audit_events.record` (every member by default, as before) with the sdk's
+>   `requirePermission`. Manifest `permissions`. No behaviour change.
+
+> **1.2.0** — the app's MCP server audits through this brick (story 3.8)
+>
+> ### Changed (public route behaviour)
+>
+> - `POST /audit/events` also refuses `mcp.*` actions with 400 `RESERVED_ACTION` (as it already did `platform.*` and
+>   `audit.*`). Only the app writes them, through `auditRecorder` (`via_capability = 1`): its MCP server records every
+>   tool call as `mcp.tool_call`, so a workspace member cannot plant or fake one. A client that posted its own `mcp.*`
+>   actions must use another namespace. Minor, not major: the route's request and answer shapes do not change; one more
+>   namespace joins the reserved list.
+>
+> ### Added
+>
+> - `GET /audit/events` rows carry `via_capability` (boolean): true for a row the app wrote through `auditRecorder`.
+>   Additive.
+
+> **1.3.0** — a caller reads its own events (story 3.9: the API-key audit CLI)
+>
+> ### Added
+>
+> - `GET /audit/events?actor=self` lists only the caller's own events: for an API key, the rows whose actor is
+>   `apikey:<keyId>` (its MCP `mcp.tool_call` rows among them). It needs nothing beyond the verified workspace context, so
+>   a read-only key can audit itself (`pnpm app:audit`). `actorId` naming the caller's own actor is the same read. Any
+>   other `actor` value is 400 `VALIDATION_ERROR`, and so is `actor=self` with an `actorId` naming someone else.
+> - Permission `audit_events.read` ("Read every actor's audit events in the workspace"): checked by `GET /audit/events`
+>   without `actor=self` (all actors, or `actorId` naming another actor) and by `GET /audit/export`, with the sdk's
+>   `requirePermission`. Its default roles are every member, which is what both routes allowed before, so no caller's
+>   access changes. Minor: one query value and one permission are added; the request and answer shapes do not change.
+>
+> ### Changed
+>
+> - `GET /audit/events` (and the CSV export) order rows by `created_at DESC, id DESC`: rows with the same timestamp come in
+>   a fixed order, so `limit`/`offset` paging neither repeats nor skips one. The order of rows with different timestamps
+>   does not change.
+
+#### checkout-gateway 1.0.0 → 1.2.0
+
+> **1.1.0** — payments by configuration
+>
+> ### Story 3.6: test-mode checkout
+>
+> - New settings `paymentProvider` (`cashfree`, `stripe`, or empty, the default) and `paymentEnvironment` (`sandbox` or
+>   `production`, empty by default and set explicitly), and the optional Worker secrets `PX_PAYMENT_KEY_ID`,
+>   `PX_PAYMENT_SECRET_KEY` and `PX_PAYMENT_WEBHOOK_SECRET`. With a provider set, sessions create the provider's order
+>   through `resolvePaymentGateway` (`@poc/gateway-adapters/configured`), and the provider is told to notify
+>   `/checkout/webhook`. A missing secret answers 503 `NOT_CONFIGURED`. Without a provider nothing changes.
+> - `POST /checkout/sessions` takes an optional `customerPhone` for providers that require one (Cashfree).
+> - A refused webhook now writes a warning log line. The line holds no header, body or secret.
+> - New setting `publicOrigin` and optional secret `PX_CHECKOUT_WEBHOOK_SECRET` (this brick's own Stripe endpoint secret,
+>   falling back to `PX_PAYMENT_WEBHOOK_SECRET`). A host no provider can reach is 503 `NOTIFY_URL_UNAVAILABLE`.
+
+> **1.2.0** — webhook retried until the payment shows
+>
+> ### Story 3.7
+>
+> - `POST /checkout/webhook` answers 409 `PAYMENT_NOT_CONFIRMED` (was 200) when the order re-fetched from the provider is
+>   not paid yet, so the provider retries a webhook that arrived before the payment shows. The session stays pending.
+
+#### core-auth 1.0.0 → 2.6.0
+
+> **2.0.0** — conformance kit (story 3.2)
+>
+> ### Breaking
+>
+> - The brick's own error answers (`/auth/signup`, `/auth/login`, `/auth/logout`, `/auth/me`, `sessionMiddleware`,
+>   `requireAuth`) have the shared shape `{ error: { code, message } }`, with codes `VALIDATION_ERROR` (keeps `issues`
+>   alongside), `USER_ALREADY_EXISTS` (409), `SIGNUP_FAILED` (or Better Auth's code), `INVALID_CREDENTIALS`,
+>   `INVALID_SESSION` and `UNAUTHENTICATED`. Before, `error` was a plain string. Clients: read `body.error.code` (and `body.error.message`) instead of a string `body.error` or a top-level `code`. Better Auth's own endpoints
+>   behind the `/auth/*` catch-all keep Better Auth's shape for its client.
+>
+> ### Added
+>
+> - Runs the shared brick conformance kit (`test/conformance.workerd.test.ts`), with racing sign-up tests (one email, one
+>   user, whatever the letter case) and user-to-user session isolation tests. Tenant isolation is skipped with its reason
+>   recorded: every route and table is global identity data.
+
+> **2.1.0** — password reset and email sign-in links (story 3.3)
+>
+> ### Added
+>
+> - Route option `mailer`, the `transactional-email` capability (`$capability: transactional-email.transactionalEmail`,
+>   `requiredWhen: "provided"`): wired when an enabled brick provides it, never imported. With it, Better Auth's password
+>   reset (`/auth/request-password-reset`, `/auth/reset-password`) and the magic-link plugin are on, plus
+>   `POST /auth/magic-link/confirm` (completes a sign-in link from the app's page). Without it nothing changes.
+> - Emailed links point at the app's page with the token in the URL fragment (`/#reset-token=`, `/#magic-token=`), never
+>   in a server-visible URL. A sign-in link signs in only after the user confirms on the page; the confirm route refuses
+>   another `Origin`, and it and `GET /auth/magic-link/verify` refuse `Sec-Fetch-Site: cross-site`/`same-site`.
+> - Reset links expire after 30 minutes and sign-in links after 5; both are single-use, and sign-in link tokens are stored
+>   hashed. A completed reset ends the user's sessions and marks the email verified. Sign-in links never create an
+>   account, and an unknown email gets the same answer as a known one and no mail. Mail is sent after the answer
+>   (`waitUntil`) where the Worker has one.
+> - `PX_APP_BASE_URL` (optional; Studio binds the workers.dev address): the origin of links in emails only. Unset, the
+>   request's origin is used only when it is in `PX_ALLOWED_ORIGINS`; an untrusted origin or a malformed value mails no
+>   link (generic 200, logged) and never breaks auth. Better Auth's own base URL stays the request's origin.
+> - Rate limits: magic-link requests (5/hour per IP, 3/hour per email), completing a reset (10 per 10 minutes per IP),
+>   confirming a sign-in link and opening Better Auth's link routes (20 per 10 minutes per IP).
+> - `createBetterAuth` takes a fifth argument, `{ mailer, background }`; `emailLinkOrigin` is exported.
+>
+> ### Changed
+>
+> - `sessionMiddleware` ignores a stale session (revoked by a password reset, or ended elsewhere) on core-auth's own
+>   `/api/auth/*` endpoints instead of answering 401, so a browser still holding that cookie can sign in, sign out, ask
+>   for a reset or open a link. `/auth/me` and `/auth/logout` still answer 401 `INVALID_SESSION` to it, and so does every
+>   other `/api` route.
+
+> **2.2.0** — permissions (story 3.4: rbac-policy on every mutating route)
+>
+> - Manifest `permissionExempt`: the auth endpoints (`POST /auth/signup`, `/auth/login`, `/auth/logout`,
+>   `/auth/magic-link/confirm` and Better Auth's `/auth/*`) check no workspace permission, each with its reason and the
+>   guard that protects it, so the route-permission gate (`scripts/lint-route-permissions.ts`) accepts them. No behaviour change.
+
+> **2.3.0** — versioned password hashes, rehashed on sign-in (story 6.10)
+>
+> ### Changed
+>
+> - New password hashes (sign-up, password reset, change password) carry their algorithm and parameters:
+>   `v2$scrypt$ln=13,r=8,p=10$<salt>$<key>`, scrypt at N=2^13, r=8, p=10 (one of OWASP's equivalent scrypt minimums;
+>   8 MiB of memory instead of 32 MiB). Hashing goes through Better Auth's `emailAndPassword.password.hash`/`verify`
+>   options; nothing is forked.
+> - A hash with no version prefix (Better Auth's default: scrypt N=2^14, r=16, p=1) still verifies with those parameters.
+>   When it, or a v2 hash with older parameters, verifies on a password sign-in (`/auth/login`, `/auth/sign-in/email`),
+>   the password is rehashed with the current parameters for that user (scoped by `userId`, compare-and-set on the old
+>   hash, `updatedAt` set), after the answer (`waitUntil`) where the Worker has one. A failed rehash is logged as
+>   `REHASH_FAILED` and never fails the sign-in. `/verify-password` and delete-user never rehash.
+> - Only canonical legacy rows verify: lowercase hex, a 32-character salt and a 128-character key, exactly as Better
+>   Auth writes them. A non-canonical legacy row (uppercase hex, another salt or key length, surrounding whitespace) no
+>   longer verifies, and that user must reset the password.
+> - Every failed verification spends one current hash's scrypt work (a malformed hash hashes the password once; a legacy
+>   or older hash is topped up with a throwaway scrypt), the same as an unknown email, so timing does not reveal a hash's
+>   format.
+> - The parser is strict: a stored hash that is not exactly one of the two formats, or whose scrypt parameters exceed the
+>   limits (at most 32 MiB of memory and 2^20 work), does not verify. A malformed stored hash is now a 401 on sign-in,
+>   where Better Auth's default threw (a 500). Keys are compared in constant time.
+> - CPU: a current hash takes about twice the time of the legacy one (measured with `pnpm auth:hash-bench`; see the
+>   README). A legacy account's first sign-in after this release also rehashes once (after the answer where it can).
+>   Memory: 8 MiB per current hash; verifying a legacy hash still allocates 32 MiB until that account migrates.
+> - Rate limits: sign-up (`/auth/signup`, `/auth/sign-up/email`) gains a per-email limit, 5/hour, beside the existing
+>   5/hour per IP. Password sign-in keeps 20 per 10 minutes per IP and 10 per 10 minutes per email. All are manifest
+>   buckets, changeable per app with `PX_RATE_LIMITS`.
+
+> **2.4.0** — auth profiles: passwordless on Workers Free (story 6.17)
+>
+> ### Changed
+>
+> - New setting `authProfile`, `"free"` (the default) or `"paid"`. **free**: password sign-up, sign-in, reset and change
+>   are off. `/auth/signup`, `/auth/login`, Better Auth's `sign-up/email`, `sign-in/email`, `request-password-reset`,
+>   `forget-password`, `reset-password` (and `reset-password/:token`), `change-password`, `set-password` and
+>   `verify-password` answer 403 `{ error: { code: "PASSWORDS_DISABLED", message, methods: "/api/auth/methods" } }` before
+>   Better Auth runs, and Better Auth's own email-and-password support is disabled too. **paid**: everything in free plus
+>   story 6.10's passwords, which need Workers Paid (its default 30 s of CPU per request covers the ~155 ms hash; no CPU
+>   limit is set). A route option value other than exactly `"paid"` means free (fail closed).
+> - `free` needs an email sender: with no `transactional-email` provider in the app it is refused at assembly (manifest
+>   `settingRules` with `capabilityProvided`). Enable omnichannel-outbound or choose `paid`.
+> - New setting `passwords` (boolean, default false): `true` states that the app needs passwords. With `authProfile`
+>   `"free"` the blueprint is refused (manifest `settingRules`, checked at assembly and when the setting is changed).
+> - **Upgrades keep passwords:** `authProfile` has `upgradeDefault: "paid"`, so an app whose deployed lock lists an older
+>   core-auth gets `paid` (the upgrade review shows it, with new apps' default `free`). New apps get `free`. An app moved
+>   to `free` keeps its users: they sign in by emailed code to the same account (matched by the email the code proves).
+>
+> ### Added
+>
+> - Sign-up and sign-in by emailed one-time code (Better Auth's `emailOTP` plugin), on every profile, when a
+>   `transactional-email` provider is wired: `POST /auth/email-otp/send-verification-otp` `{ email, type: "sign-in" }`,
+>   then `POST /auth/sign-in/email-otp` `{ email, otp }` (an unknown email gets an account). Codes are 6 digits, stored
+>   encrypted with the auth secret, work once for 5 minutes and allow 3 wrong guesses. Only `sign-in` codes can be asked
+>   for (400 `OTP_TYPE_REFUSED` otherwise); the code-based password reset, email change and email verification are not
+>   offered (404).
+> - Turnstile (optional): with the Worker secret `TURNSTILE_SECRET_KEY` set, sending an email code or a sign-in link (and
+>   on paid a password-reset request) needs a valid token in `x-captcha-response`, for the action `auth-email` and the
+>   app's host (fails closed). Unset, there is no check (fails open, by configuration). The
+>   setting `turnstileSiteKey` (public) is listed by `GET /auth/methods` for the app's page.
+> - Google sign-in beside GitHub, each only when its client id and secret are both set as Worker secrets
+>   (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`). Account linking is explicit: a provider sign-in joins an existing
+>   account only when the provider says the email is verified and the account's own email is verified.
+> - `GET /auth/methods`: `{ profile, passwords, emailOtp, magicLink, passkeys, social, turnstileSiteKey }`.
+> - Rate limits (manifest, per IP and per email, failing closed): code emails 10/hour per IP and 5/hour per email; code
+>   sign-ins 20 per 10 minutes per IP, 10 per 10 minutes per email and 30 a day per email; code checks 20 per 10 minutes
+>   per IP.
+> - Exports: `resolveAuthProfile`, `blockedAuthPath`, `passwordsDisabledBody`, `PASSWORD_PATHS`, `configuredSocialProviders`,
+>   `EMAIL_OTP_TTL_SECONDS`, `EMAIL_OTP_ATTEMPTS`, `TURNSTILE_ENDPOINTS`, `TURNSTILE_ACTION`, `turnstileEndpoints`. `createBetterAuth`'s fifth argument takes
+>   `passwords` (default false).
+> - Passkeys are not in this release (`passkeys: false` in `/auth/methods`).
+
+> **2.5.0** — passkeys (story 6.18)
+>
+> ### Added
+>
+> - Passkeys (Better Auth's `@better-auth/passkey` 1.7.27, on SimpleWebAuthn), on both auth profiles. A signed-in user adds
+>   one from a fresh session (`GET /auth/passkey/generate-register-options`, then `POST /auth/passkey/verify-registration`);
+>   anyone signs in with one (`GET /auth/passkey/generate-authenticate-options`, then
+>   `POST /auth/passkey/verify-authentication`; discoverable, no email typed). There is no passkey-first sign-up: an
+>   account starts with an emailed code or OAuth, so it always has a verified email, and recovery is by emailed code.
+> - The relying party is the app's origin: `PX_APP_BASE_URL` when set (Studio binds it on deploy), else the request's own
+>   origin when it is trusted (`PX_ALLOWED_ORIGINS`, or a loopback dev server). With neither, passkeys are off.
+>   `GET /auth/methods` reports `passkeys: true` when they are on.
+> - User verification is required (`PASSKEY_USER_VERIFICATION`), and credentials are discoverable (`residentKey:
+>   "required"`). Each ceremony's challenge lives 5 minutes in the verification table and is consumed on first use.
+> - A user lists, renames and deletes only their own passkeys (`/auth/passkey/list-user-passkeys`, `update-passkey`,
+>   `delete-passkey`).
+> - Migration `0002_passkeys.sql`: the global `passkey` table (public keys only), with `credentialID` UNIQUE so a
+>   credential belongs to one user.
+> - Rate limits (per IP, failing closed): sign-in options 30 and passkey sign-ins 20 per 10 minutes; registration options
+>   and registrations 10 an hour each.
+> - Exports: `passkeyRelyingParty`, `PASSKEY_USER_VERIFICATION`, type `PasskeyRelyingParty`.
+> - Security review: adding, renaming or removing a passkey needs a verified email (403 `EMAIL_NOT_VERIFIED`) and a
+>   session signed in within 10 minutes (`PASSKEY_STEP_UP_SECONDS`, 403 `SIGN_IN_AGAIN`); adding one mails the account's
+>   owner (kind `passkey-added`); when Better Auth promotes an account whose email was never verified, its passkeys are
+>   removed; sign-in options also sweep up to 50 expired verification rows and have a global cap (300 per 10 minutes,
+>   bucket `auth-passkey-options-global`); `/auth/methods` reports passkeys off on a host other than the relying party's.
+>   Exports `PASSKEY_STEP_UP_SECONDS`, `sweepExpiredVerifications`, `VERIFICATION_SWEEP_LIMIT`, type `PasskeyPlugin`.
+> - Manifest `planHints`: on an account that is on Workers Paid, the deploy plan suggests `authProfile: "paid"` when the
+>   blueprint leaves it unset (never switched automatically).
+
+> **2.6.0** — routes declared one by one (story 6.11)
+>
+> ### Added
+>
+> - Declares its routes one by one in the manifest (`httpRoutes`): every method and path the code registers, GET
+>   included. Every core-auth route is an auth route or a session read, so none is ever an MCP tool, and the app's
+>   OpenAPI document lists the declared operations (the `ALL /auth/*` handler stays out of it) instead of an `/api/auth`
+>   placeholder. No behaviour change.
+
+#### credit-wallet 1.0.0 → 2.1.0
+
+> **1.1.0** — milli credits, transfers, real payment adapters, operator grants, shadow reconciliation
+>
+> Everything below ships together in the 1.1.0 tarball. Stories 2.3, 2.5 and 2.6 were released under this version; they
+> are no longer "Unreleased".
+>
+> ### Story 2.9: shadow reconciliation and ledger metadata
+>
+> - `walletCharger.debit`, `grant` and `refund` take an optional trailing `metadata` (a plain JSON object, at most 2000
+>   characters as JSON), merged into the ledger row's metadata. The operation tag (`op`, and `refunds` on a refund) wins
+>   over a key of the same name, and metadata plays no part in deciding whether a retry is the same operation. Without
+>   it, behaviour is unchanged. A host mirroring its own ledger records its row id here.
+> - `reconcileWallets(db, [{ workspaceId, balanceMilli }])`: compares a host's balances (in thousandths) with this
+>   brick's, read-only. Per row `{ workspaceId, hostMilli, brickMilli, diffMilli, refused }` (a workspace with no wallet
+>   has `brickMilli: null` and is compared as 0), the totals, `mismatchedRows`, `missingWallets`, `refusedRows`, and
+>   `exact`, true only when every row was read and every difference is 0. It reads the brick's balances in one query per
+>   chunk of at most 90 workspaces (never one query per workspace), so a host can page through thousands of workspaces
+>   within D1's limits.
+>
+> ### Story 2.6: operator grants
+>
+> - `walletCharger.grant(db, ws, milli, key, reason, userId?)`: an idempotent top-up tagged `op: "grant"`, for
+>   platform-admin's credit grants. A retry is a duplicate only when the row under the key is a grant of the same amount;
+>   any other use of the key is `IDEMPOTENCY_KEY_REUSED`. A missing wallet is opened only for a live workspace (registered
+>   and not suspended), otherwise `WALLET_NOT_FOUND`.
+> - `createWallet().refund` takes an optional `match` (tags recorded on the top-up and required of a duplicate), as
+>   `deduct` already did. Without it, behaviour is unchanged.
+>
+> ### Story 2.5: fractional credits, action costs, transfers
+>
+> - **Breaking: credits are thousandths.** Migration 0004 stores every credit amount as a whole number of thousandths
+>   (`credit_wallets.balance_milli`, `credit_ledger.amount_milli`, `credit_ledger.balance_after_milli`), renaming the
+>   columns and multiplying every existing value by 1000 in the same migration. CHECKs and indexes are kept;
+>   `credit_ledger` is rebuilt (through `credit_ledger_v3`) to add the transfer types and `transfer_code`. Order amounts
+>   are money and are unchanged.
+> - **Breaking for library callers.** `createWallet` and `walletCharger` take and return thousandths, under new names:
+>   `getBalanceMilli`, `deduct/refund({ amountMilli })`, `balanceAfterMilli`, `creditsMilli`,
+>   `walletCharger.balanceMilli`, `debit/refund(db, ws, milli, ...)`, `settled() -> { milli, type }`. Whole-credit code
+>   fails to compile.
+> - **Routes accept decimals.** Credit amounts may have up to three decimals (a number or a decimal string); responses
+>   carry both credits and thousandths (`currentBalanceMilli`, `amountMilli`, `balanceAfterMilli`, `chargedMilli`,
+>   `creditsMilli`). The `creditsPerUnit` route option may be a decimal with up to three places.
+> - **Action costs.** New `credit_action_costs` table; `GET /wallet/costs`, owner/admin `PUT` and `DELETE
+>   /wallet/costs/:action`, `POST /wallet/charge` (rate limit `wallet-charge`), the optional `defaultActionCosts` setting
+>   and `walletCharger.chargeAction`.
+> - **Transfers.** `POST /wallet/transfer` (owner/admin, never an API key; rate limit `wallet-transfer`): one atomic
+>   batch, two ledger rows (`transfer_out`, `transfer_in`) sharing a `transfer_code`, idempotent per source workspace and
+>   key.
+> - **Import tool.** `scripts/import-wallet-balances.ts` and `importWalletBalances` load decimal balances exactly, dry run
+>   by default, with a reconciliation report.
+> - **Idempotency keys are checked for the same operation.** A key already on the workspace's ledger answers
+>   `duplicate: true` only for the same operation (same type and amount; for a charge, the same action and quantity);
+>   anything else is 409 `IDEMPOTENCY_KEY_REUSED` and takes nothing.
+> - **Transfer destinations** must be live, unsuspended workspaces (`findWorkspaceState` in `@poc/sdk`) with a wallet;
+>   sufficiency is checked first.
+> - **`defaultActionCosts`** costs are capped at 999999.999 in both the pattern and the parser; a duplicate action keeps
+>   its first cost.
+> - **Erasure:** `credit_ledger` is now retained on user erasure (financial records), not deleted.
+> - The import tool refuses unknown workspaces, wallet-less workspaces (unless `--create-wallets`), wallets that already
+>   hold credits or an import (unless `--allow-existing`) and JSON number balances, and reconciles resulting balances.
+> - The client reads the new fields; the widget shows credits to the thousandth (unchanged code: `toLocaleString`).
+>
+> ### Story 2.3: real payment adapters
+>
+> - **Breaking for host-written gateways: the unit rule.** Every amount on `PaymentGateway` is now a whole number in the
+>   currency's minor unit (paise, cents), and the field is renamed so an adapter written for the old contract fails to
+>   compile instead of charging the wrong amount: `createOrder({ orderId, amountMinor, currency, customerId })` and
+>   `GatewayOrder.amountMinor`. The wallet's own orders stay in whole major units (rupees); it converts with
+>   `toMinorUnits` from `@poc/sdk` when it creates an order and before it compares the provider's amount.
+> - **`providerRef`.** `createOrder` returns the provider's own reference for the order, the wallet stores it
+>   (`credit_orders.provider_ref`, migration 0003), and `fetchOrder(orderId, providerRef)` receives it back.
+> - **`verifyWebhook`** returns `{ kind: "invalid" }` (401), `{ kind: "ignored" }` (200) or
+>   `{ kind: "order", orderId, providerRef? }` instead of `{ orderId } | null`.
+> - **Verification.** A "PAID" answer is credited only if the order id, the exact amount, the currency and the customer
+>   match the stored order; a mismatch answers 409 `verification_mismatch` and credits nothing.
+> - **Currency.** New `currency` route option (`paymentCurrency` setting, an ISO 4217 code, empty by default); with a
+>   gateway and no currency the payment routes answer 503 `NOT_CONFIGURED`. Migration 0003 stores each order's currency.
+> - **Webhook.** New unguarded `POST /payments/webhook` (64 KiB body limit, IP rate limit `wallet-webhook`).
+
+> **1.2.0** — shadow report
+>
+> ### Story 2.11: migration switch
+>
+> - `walletShadowReport(group, result, checkedAt?)`: turns a `reconcileWallets` result into the sdk's generic
+>   `ShadowReport` `{ group, exact, compared, differing, checkedAt }`. `compared` is every row given, `differing` counts
+>   mismatched and refused rows, `exact` is the result's own, and `checkedAt` (a `Date` or ISO string) defaults to now.
+>   Nothing else changes.
+
+> **1.3.0** — payments by configuration, credited only by the verified webhook
+>
+> ### Story 3.6: test-mode checkout
+>
+> - New settings `paymentProvider` (`cashfree`, `stripe`, or empty, the default) and `paymentEnvironment` (`sandbox` or
+>   `production`, empty by default: either one must be set explicitly, neither is assumed). With a provider set, the assembler passes
+>   `resolvePaymentGateway` from `@poc/gateway-adapters/configured`, and the routes build that provider's gateway per
+>   request from the optional Worker secrets `PX_PAYMENT_KEY_ID`, `PX_PAYMENT_SECRET_KEY` and `PX_PAYMENT_WEBHOOK_SECRET`.
+>   A missing secret, an unknown provider or a Stripe key for the other environment answers 503 `NOT_CONFIGURED`. Without
+>   a provider nothing changes, and the assembled entry is the same apart from the version.
+> - With a configured gateway the wallet is credited only by the verified webhook. `POST /payments/verify` (the client's
+>   return path) then reports the stored order's state (`pending` or `PAID`, always `credited: false`) and never credits. A
+>   host that passes its own `gateway` keeps the earlier verify behaviour.
+> - `POST /payments/create-order` takes an optional `customerPhone` (8 to 15 digits, optional leading +). It is passed to
+>   the provider and never stored. Cashfree refuses an order without one (400 `CUSTOMER_DETAILS_REQUIRED`). The provider is
+>   told to notify this brick's own `/payments/webhook` (Cashfree's `order_meta.notify_url`).
+> - A refused webhook (missing, forged or stale signature) now writes a warning log line. The line holds no header, body
+>   or secret.
+> - New setting `publicOrigin` (the app's public `https://` address) and optional secret `PX_WALLET_WEBHOOK_SECRET` (this
+>   brick's own Stripe endpoint secret, falling back to `PX_PAYMENT_WEBHOOK_SECRET`). The notify URL is `publicOrigin`,
+>   else the request's host over https; a host no provider can reach is 503 `NOTIFY_URL_UNAVAILABLE`.
+> - Client idempotency keys starting with `order:` are refused (400 `IDEMPOTENCY_KEY_RESERVED`) on `/wallet/deduct`,
+>   `/wallet/charge` and `/wallet/transfer`. When an order's ledger key is held by anything but that order's top-up,
+>   `confirmOrder` returns `ledger_key_conflict` (500 on the routes, logged) instead of `already_processed`.
+
+> **2.0.0** — webhook-only by default
+>
+> ### Story 3.11: a host-passed gateway no longer credits on the client's verify (breaking)
+>
+> - `createWalletRoutes({ gateway })` (a host passing its own `PaymentGateway` in code) is now credited only by the
+>   verified webhook, like an assembled app with `paymentProvider` set. `POST /payments/verify` reports the stored order's
+>   state (`pending` or `PAID`, always `credited: false`) and never credits.
+> - **Required change for hosts:** a host that mounts `createWalletRoutes` with its own `gateway` and relies on
+>   `POST /payments/verify` to credit must either deliver the provider's signed webhook to `POST /payments/webhook` (the
+>   recommended path) or opt in explicitly with `createWalletRoutes({ gateway, clientVerifyCredits: true })`, which
+>   restores the 1.x verify behaviour (re-fetch the order, check it as the webhook does, credit it once). The option is a
+>   host option in code, not a manifest setting, and has no effect without a host-passed `gateway`.
+> - **Existing projects:** a major version. An assembly checked against a project's previous lock refuses the move from
+>   1.x (`UPGRADE_MAJOR_REQUIRES_ACK`) until it is acknowledged with `acknowledgeUpgrades: ["credit-wallet@2"]`, and a
+>   provisioner deploy over a deployed 1.x lock is blocked (`BRICK_MAJOR_UNACKNOWLEDGED`) until it is planned with
+>   `allowMajor`. Assembled apps never pass a gateway, so their behaviour does not change.
+> - Hosts that use only the wallet library (`createWallet`, `walletCharger`, `importWalletBalances`, `reconcileWallets`)
+>   and do not mount `createWalletRoutes` are not affected. Assembled apps are not affected (they never pass a gateway).
+>
+> ### Story 3.7: plan payments
+>
+> - `POST /payments/webhook` answers 409 `PAYMENT_NOT_CONFIRMED` (was 200) when the order re-fetched from the provider is
+>   not paid yet, so the provider retries a webhook that arrived before the payment shows. Nothing is credited. The
+>   client's `POST /payments/verify` is unchanged.
+> - Client idempotency keys starting with `plan-credits:` are refused too (400 `IDEMPOTENCY_KEY_RESERVED`) on
+>   `/wallet/deduct`, `/wallet/charge` and `/wallet/transfer`: subscription-plans grants credits under those keys.
+
+> **2.1.0** — paid credits (story 6.9)
+>
+> - **`walletCharger.hasPaid(db, workspaceId)`**: true once a verified payment has been applied to the workspace (a paid
+>   ledger row, a paid mark, or a top-up only a verified payment writes), false otherwise, including for a workspace with
+>   no wallet. It never turns false again. llm-gateway asks it to decide whether a workspace shares the unpaid pool of its
+>   daily AI cap. Any verified payment counts, sandbox (test mode) payments included.
+> - **`walletCharger.markPaid(db, workspaceId, key)`**: records a verified payment that credits nothing (a paid plan with
+>   no plan credits), once per key, in the new `credit_paid_marks` table. No ledger row is written.
+> - **Migration 0005** adds `credit_ledger.paid` (0 or 1, default 0), a partial index on the paid rows and the
+>   `credit_paid_marks` table. Existing writers and readers keep working: a row written without the column is unpaid.
+> - **Rolling deploys.** A provider's retry of an order that is already processed marks that order's own top-up paid, and
+>   `hasPaid` also recognises a verified-payment top-up by its key, so a top-up an older Worker wrote while the deploy
+>   rolled out still counts.
+> - **What is paid.** The wallet's own verified-order top-up (`order:<id>`, written by `confirmOrder`) and a grant made with
+>   `walletCharger.grant(..., metadata, { paid: true })` (subscription-plans 4.1.0 passes it for a verified plan payment's
+>   refill). Free-plan grants, operator grants, refunds, imported balances and transfers are not.
+> - **Backfill.** Rows written before 0005 are marked from the only keys a verified payment ever wrote: an `order:<id>`
+>   top-up whose metadata names the same order, and a `plan-credits:<plan>:order:<id>` top-up. This is the one place
+>   "paid" is read from a key; from 0005 on the marker is written by the code that verified the payment.
+> - **Grant retries.** A retry is the same operation as before (`op: "grant"`, same amount). A paid retry of a grant
+>   already on the ledger is a duplicate and marks that row paid, so a paid refill written by an older wallet and retried
+>   after the upgrade is recognised instead of refused.
+> - A minor version: the capability only gains a method and an optional argument. Code that reads `hasPaid` must allow
+>   for a wallet without it (an older credit-wallet).
+
+#### dynamic-entities 1.0.0 → 1.1.0
+
+> **1.1.0** — permissions (story 3.4: rbac-policy on every mutating route)
+>
+> - Entity writes check `dynamic-entities/entities.create`, `entities.update` and `entities.delete` (every member by
+>   default, as before) with the sdk's `requirePermission`, for every declared entity. Manifest `permissions` and
+>   `permissionHelpers` (`mayWrite`). No behaviour change.
+
+#### edge-traffic-armor 1.0.0 → 3.1.0
+
+> **1.1.0** — named buckets, per-user key, packable
+>
+> - `trafficArmorMiddleware({ rateLimit })` takes `bucket` (default `armor`), so an app can mount the middleware several
+>   times with separate counts, and `key: "user"` (the signed-in user's `uid` or `id`, falling back to the IP). The
+>   defaults are unchanged: bucket `armor`, keyed by IP.
+> - The package can be packed and installed outside the monorepo: a `files` list, `license` Apache-2.0 with `LICENSE` and
+>   `NOTICE`, and a README with a "Using outside the monorepo" section.
+
+> **2.0.0** — conformance kit (story 3.2)
+>
+> ### Breaking
+>
+> - Every error answer of the routes and the IP-rule check has the shared shape `{ error: { code, message } }` (codes
+>   `MISSING_WORKSPACE_CONTEXT`, `INVALID_JSON`, `VALIDATION_ERROR`, `FORBIDDEN`, `NOT_FOUND`, and `IP_BLOCKED` for the
+>   middleware's 403). Before, `error` was a plain string. Clients: read `body.error.code` (and `body.error.message`) instead of a string `body.error` or a top-level `code`. The rate limiter's 429 is the SDK's and is unchanged.
+> - `POST /armor/rules` and `DELETE /armor/rules` are owner/admin only (403 `FORBIDDEN` for a plain member). Before, any
+>   member could block the owner's own IP. Reading rules and incidents is unchanged.
+>
+> ### Added
+>
+> - Runs the shared brick conformance kit (`test/conformance.workerd.test.ts`).
+>
+> ### Fixed
+>
+> - Two racing `POST /armor/rules` for one IP in one workspace could fail with a 500 (the second insert hit the unique
+>   `(workspace_id, ip_or_cidr)` key). The loser now updates the winner's rule: one rule, both answer 201.
+
+> **3.0.0** — permissions (story 3.4: rbac-policy on every mutating route)
+>
+> ### Breaking
+>
+> - A member refused on `POST` or `DELETE /armor/rules` now gets 403 `FORBIDDEN_PERMISSION` (with
+>   `permission: "edge-traffic-armor/ip_rules.write"`) instead of `FORBIDDEN`. Clients: match the new code; the status is still 403.
+>
+> ### Added
+>
+> - `POST` and `DELETE /armor/rules` check `edge-traffic-armor/ip_rules.write` (owner or admin by default, as before)
+>   with the sdk's `requirePermission`.
+>   With rbac-policy installed, a custom role passes only through an exact grant of the qualified permission (resource `<brick>/<resource>`, action `<action>`); wildcard and unqualified grants never count, and an owner-only permission is never delegated.
+> - Manifest `permissions`.
+
+> **3.1.0** — routes declared one by one (story 6.11)
+>
+> ### Added
+>
+> - Declares its routes one by one in the manifest (`httpRoutes`). On an app with an MCP server, `list_ip_rules`,
+>   `add_ip_rule`, `remove_ip_rule` and `list_armor_incidents` are tools, each the HTTP request with the same
+>   `ip_rules.write` check. The body schemas are generated from `AddRuleSchema` and `RemoveRuleSchema`, now exported from
+>   the package. No behaviour change over HTTP.
+
+#### in-app-notifications 1.0.0 → 3.1.0
+
+> **2.0.0** — conformance kit (story 3.2)
+>
+> ### Breaking
+>
+> - Every error answer has the shared shape `{ error: { code, message } }` (codes `UNAUTHORIZED`, `FORBIDDEN`,
+>   `MISSING_WORKSPACE_CONTEXT`, `INVALID_JSON`, `VALIDATION_ERROR`, `NOT_A_MEMBER`, `NOT_FOUND`,
+>   `IDEMPOTENCY_KEY_REUSED`). Before, `error` was a plain string. Clients: read `body.error.code` (and `body.error.message`) instead of a string `body.error` or a top-level `code`.
+> - `PATCH /notifications/:id/read` and `DELETE /notifications/:id` need the verified workspace: without it they answer
+>   400 `MISSING_WORKSPACE_CONTEXT` (they are behind the workspace guard in an assembled app, so a guarded app sees no
+>   change). `NotificationService.markAsRead`, `existsForUser` and `delete` take a required `workspaceId`.
+>
+> ### Added
+>
+> - `POST /notifications` honours an `Idempotency-Key` header (1 to 200 characters): the notification is stored once per
+>   key in the caller's workspace. A retry with the same content (user, title, body, type, action URL and metadata)
+>   answers 200 with the stored notification (`replayed: true`); the same key with different content answers 409
+>   `IDEMPOTENCY_KEY_REUSED`. Racing retries store one row. Without the header nothing changes. New
+>   `NotificationService.createOnce`.
+> - Migration 0002: `idempotency_key` and a unique index on `(workspace_id, idempotency_key)`. Additive.
+> - Runs the shared brick conformance kit (`test/conformance.workerd.test.ts`).
+>
+> ### Fixed
+>
+> - `PATCH /notifications/:id/read` and `DELETE /notifications/:id` match only a notification of the caller's verified
+>   workspace (or a platform-wide one). Before, a user who belongs to two workspaces could mark read or delete their
+>   workspace A notification while acting in workspace B.
+
+> **3.0.0** — permissions (story 3.4: rbac-policy on every mutating route)
+>
+> ### Breaking
+>
+> - A caller refused on `POST /notifications` now gets 403 `FORBIDDEN_PERMISSION` (with
+>   `permission: "in-app-notifications/notifications.send"`) instead of `FORBIDDEN`. A signed-in caller without a verified
+>   workspace context gets 403 `FORBIDDEN_PERMISSION` too. Clients: match the new code; the status is unchanged.
+> - `NotificationService.delete` is renamed `deleteForUser` (same arguments and result).
+>
+> ### Added
+>
+> - `POST /notifications` checks `in-app-notifications/notifications.send` (owner or admin by default, as before) with the
+>   sdk's `requirePermission`.
+>   With rbac-policy installed, a custom role passes only through an exact grant of the qualified permission (resource `<brick>/<resource>`, action `<action>`); wildcard and unqualified grants never count, and an owner-only permission is never delegated.
+> - Manifest `permissions`, and `permissionExempt` (with their guards) for marking read, marking all read and deleting:
+>   they act on the caller's own notifications only.
+
+> **3.1.0** — routes declared one by one (story 6.11)
+>
+> ### Added
+>
+> - Declares its routes one by one in the manifest (`httpRoutes`). On an app with an MCP server, `list_notifications`,
+>   `get_unread_notification_count` and `send_notification` (with an `idempotencyKey` argument) are tools, each the HTTP
+>   request with the same `notifications.send` check; the routes that act on the caller's own notifications (exempt
+>   `self`) are not, since a key acts for a workspace, not a person. `CreateNotificationSchema` is now exported from the
+>   package. No behaviour change over HTTP.
+>
+> ### Also in this version (story 3.8)
+>
+> - Manifest only: each `permissionExempt` entry names its `kind` (`"self"`), so the app's MCP tools exclude routes by type
+>   rather than by reading the guard's text. No route or behaviour change.
+
+#### llm-gateway 1.0.0 → 1.2.0
+
+> **1.1.0** — Workers AI provider and hard cost caps (story 3.5)
+>
+> - **Workers AI adapter** (`WorkersAiAdapter`, provider `workers-ai`): generation through the Worker's `AI` binding, no
+>   key and no external account. The routes register it whenever the binding is present; without it, generate still
+>   answers `503 NOT_CONFIGURED`. The brick declares the binding (`bindings: { "AI": "ai" }`), so every assembled app with
+>   llm-gateway gets `"ai": { "binding": "AI" }` in its wrangler.jsonc and Studio attaches it on deploy. Each call has a
+>   30-second time limit (`504 PROVIDER_TIMEOUT`).
+> - **Daily call caps** (migration 0003, table `ai_daily_call_counters`): `dailyCallCap` (whole app, default 200 per UTC
+>   day) and `workspaceDailyCallCap` (per workspace, default 50). A slot is taken atomically before the model is called;
+>   over the cap answers `429 DAILY_CAP_REACHED`, a counter error refuses the call (`503 DAILY_CAP_UNAVAILABLE`), and 0
+>   turns generation off.
+> - **Defaults are cheap**: `models` is `@cf/ibm-granite/granite-4.0-h-micro:0.1:0.5` and `maxTokens` 256 (was
+>   `gpt-4o-mini:1:2` and 4096).
+> - **maxTokens is clamped**: a request asking for more than the ceiling gets the ceiling instead of `400`. A value that is
+>   not a whole number of 1 or more is still `400`.
+> - **Idempotency-Key**: a repeated key in the same workspace answers `409 IDEMPOTENCY_KEY_REUSED` and never reaches the
+>   model or the wallet (table `ai_request_keys`).
+> - **Usage**: a provider that reports no token usage is billed the whole reservation.
+> - **The account's cost is covered**: a call whose Workers AI attempt timed out or came back empty is charged the whole
+>   reservation, not refunded. Each provider attempt takes its own daily slot, and nothing falls back after a timeout.
+> - **Hard maxima**: `dailyCallCap` and `workspaceDailyCallCap` at most 5000, `maxTokens` at most 4096. The global cap is
+>   per app database, so per environment. A cheap balance read comes before the slots; the workspace slot is taken first.
+> - **Idempotency keys** store the user, return the first call's `logId` on a replay, and expire (24 hours used, 10
+>   minutes pending).
+> - **Workers AI errors** are logged as class, code and a short hash only.
+> - The `ai` binding may only be declared by a first-party brick with isolation `none`, under a name nothing else uses.
+
+> **1.2.0** — the unpaid share of the daily cap (story 6.9)
+>
+> - New setting **`unpaidDailyCallCap`**: model calls per UTC day shared by every workspace that has never paid. Default
+>   `-1`: 20% of `dailyCallCap`, rounded down, at least 1, and 0 when `dailyCallCap` is 0. Otherwise 0 to 5000; a value
+>   above `dailyCallCap` is clamped to it with a warning logged once (it does not stop the Worker).
+> - A call from a workspace that never paid takes a slot of the shared `unpaid` counter between its workspace slot and the
+>   app slot (same atomic upsert, same give-back rules); over it the call answers `429 DAILY_CAP_REACHED`. Paid
+>   workspaces use only the app-wide pool.
+> - "Paid" comes from credit-wallet's `walletCharger.hasPaid` (credit-wallet 2.1.0), read through the `charger` the
+>   assembler wires with `billingMode` `wallet`. New host-only route option `paidLookup` (not in the manifest) for a host
+>   that mounts the routes with billing `none` and still wants the split.
+> - **No lookup, no split:** with no wallet (billing `none` in an assembled app, or no credit-wallet), a host charger
+>   without `hasPaid` or a wallet older than credit-wallet 2.1.0, every workspace keeps the whole `dailyCallCap`, as before,
+>   and a warning is logged once. **Fail closed** only when a configured lookup throws or answers something that is not a
+>   boolean: the workspace is then held to the unpaid pool.
+> - Any verified payment counts as paid, sandbox (test mode) payments included.
+> - Existing projects take the new setting at its default on their next assembly. The assembled entry passes the new
+>   option, so its hash changes.
+
+#### metered-usage 1.0.0 → 2.2.0
+
+> **2.0.0** — conformance kit (story 3.2)
+>
+> ### Breaking
+>
+> - Every error answer has the shared shape `{ error: { code, message } }` (codes `UNAUTHORIZED`, `FORBIDDEN`,
+>   `MISSING_WORKSPACE_CONTEXT`, `INVALID_JSON`, `VALIDATION_ERROR`, `METER_NOT_DEFINED`, `INVALID_VALUE`,
+>   `IDEMPOTENCY_KEY_REUSED`, `INGEST_FAILED`). Before, `error` was a plain string. Clients: read `body.error.code` (and `body.error.message`) instead of a string `body.error` or a top-level `code`.
+> - The same idempotency key with a different meter or value is refused with 409 `IDEMPOTENCY_KEY_REUSED` and counts
+>   nothing; before it was answered as a duplicate of the first event.
+> - A database failure while recording an event answers 500 `INGEST_FAILED` without the database message; before it was a
+>   400 carrying the raw message.
+>
+> ### Added
+>
+> - `POST /events` honours the `Idempotency-Key` header (1 to 128 characters) as the same key as the body's
+>   `idempotencyKey`; sending both with different values is a 400. Before, the header was ignored and a retried request
+>   counted twice.
+> - `ingestEvent` results carry a `code` when `ok` is false.
+> - Runs the shared brick conformance kit (`test/conformance.workerd.test.ts`), with racing-write tests.
+>
+> ### Changed
+>
+> - `meterRoute` reads the verified workspace (`ctx`) first, then the older `workspace` variable.
+
+> **2.1.0** — permissions (story 3.4: rbac-policy on every mutating route)
+>
+> - `POST /events` checks `metered-usage/usage.record` (every member by default, as before) with the sdk's `requirePermission`.
+> - Manifest `permissions`, and `permissionExempt` for `POST /meters` (a platform-operator route, guard `platformOperatorRefusal`).
+>   No behaviour change.
+
+> **2.2.0** — routes declared one by one (story 6.11)
+>
+> ### Added
+>
+> - Declares its routes one by one in the manifest (`httpRoutes`). On an app with an MCP server, `list_meters`,
+>   `record_usage_event` (with an `idempotencyKey` argument, sent as the Idempotency-Key header) and `get_usage_summary`
+>   are tools; the operator's `POST /meters` is not. The body schemas are generated from `DefineMeterSchema` and
+>   `IngestEventSchema`, now exported from the package. No behaviour change over HTTP.
+>
+> ### Also in this version (story 3.8)
+>
+> - Manifest only: each `permissionExempt` entry names its `kind` (`"operator"`), so the app's MCP tools exclude routes by type
+>   rather than by reading the guard's text. No route or behaviour change.
+
+#### multi-workspace 1.0.0 → 2.0.0
+
+> **1.1.0** — emailed and expiring invites, members, roles, rename, invite list and revoke (story 2.8)
+>
+> - Migration `0002_invite_email_expiry.sql`: `mw_invites` gains nullable `email` (stored lower-cased) and `expires_at`
+>   (ISO-8601, UTC). Existing invites stay open and never expire.
+> - `POST /workspaces/:id/invites` takes an optional `email` and an optional `expiresInSeconds` (60 seconds to 90 days;
+>   no expiry by default), and answers them back as `email` and `expiresAt`.
+> - Accept refuses an expired invite (410 `INVITE_EXPIRED`) and an emailed invite whose address is not the caller's
+>   email, ignoring case, or whose identity step marked the email unverified (`emailVerified: false`) (403
+>   `INVITE_EMAIL_MISMATCH`); `/workspaces/invites/mine` lists nothing for such a caller. It still never changes an existing member's role
+>   (409 `ALREADY_MEMBER`).
+> - New routes, with the same auth (API keys refused) and rank rules: `GET /workspaces/:id/members`, `PATCH
+>   /workspaces/:id` (rename; admin or owner), `PATCH /workspaces/:id/members/:userId` (set a role; the caller must rank
+>   strictly above the old and the new role, so no owner is made or unmade), `GET /workspaces/:id/invites` (unused
+>   invites, expired ones flagged; admin or owner), `DELETE /workspaces/:id/invites/:token` (admin or owner) and
+>   `GET /workspaces/invites/mine` (pending, unexpired invites addressed to the caller's email). Writes on a suspended
+>   workspace are refused.
+> - Every route takes the caller from `user.uid`, or `user.id` when there is no `uid`.
+> - The routes no longer read change counts: accept, member removal and the delete fence read their outcome back. The
+>   same SQL then works when `mw_*` are views over an app's own tables (docs/adopting-existing-tables.md).
+
+> **2.0.0** — permissions (story 3.4: rbac-policy on every mutating route)
+>
+> ### Breaking
+>
+> - A caller refused by a workspace write now gets 403 `{ error: { code: "FORBIDDEN_PERMISSION", message }, permission }`
+>   (for example `"multi-workspace/workspace.delete"`). Before: `FORBIDDEN` with a route-specific message. The rank
+>   refusals (`Cannot invite at a role above your own`, and so on) keep `FORBIDDEN`. Clients: match both codes.
+> - Rename, invite and set-role check the permission before reading the body: a caller without it now gets 403 rather
+>   than 400 for a malformed body.
+> - New memberships record `joined_at` to the millisecond (`2026-11-29 06:00:00.123`; before, to the second). The
+>   layout is otherwise the same, and older rows are unchanged.
+>
+> ### Added
+>
+> - Every workspace write checks a declared permission with the sdk's `requirePermission`, from the caller's membership
+>   row: `multi-workspace/workspace.delete` (owner), `workspace.rename`, `invites.create`, `invites.revoke`,
+>   `members.remove` (removing someone else; leaving is always allowed) and `members.set_role` (owner or admin, not
+>   delegable). The defaults are the roles that were allowed before, and the role-rank rules still apply on top.
+>   With rbac-policy installed, a custom role passes only through an exact grant of the qualified permission (resource `<brick>/<resource>`, action `<action>`); wildcard and unqualified grants never count, and an owner-only permission is never delegated.
+> - Manifest `permissions`, `permissionHelpers` (`checkPermission`) and `permissionExempt` (`POST /workspaces` and invite
+>   acceptance, with their reasons and guards).
+
+#### oidc-verify 2.0.0 → 2.1.0
+
+> **2.1.0** — email, explicit issuer, algorithm lists, packable (story 2.8)
+>
+> - `user.email` is set from the `emailClaim` setting (default `email`) when the claim is a string and the
+>   `emailVerifiedClaim` claim (default `email_verified`) is `true`; that boolean is set as `user.emailVerified`.
+>   `trustUnverifiedEmail: true` (default false, risky) sets the email without it. `verifyJwt` returns `email` and
+>   `emailVerified`.
+> - No default issuer: with none configured (setting or `createOidcMiddleware` config) the middleware answers 500
+>   `{ error: "oidc_not_configured" }` to every request, instead of checking tokens against a placeholder issuer.
+> - The `algorithms` setting is a comma-separated list and may include `HS256` (for example `ES256,HS256`); HS256 still
+>   needs the secret named by `hs256SecretName`. Spaces after the commas are allowed.
+> - `hs256SecretName` passed to `createOidcMiddleware(config)` is honoured; before, only the env setting was read.
+> - The package can be packed and installed outside the monorepo: a `files` list, `license` Apache-2.0 with `LICENSE` and
+>   `NOTICE`, and a README with a "Using outside the monorepo" section.
+
+#### omnichannel-outbound 1.0.0 → 2.0.0
+
+> **2.0.0** — real delivery adapters (story 2.4) and the outbox (story 3.3)
+>
+> Story 2.4's changes were never released on their own; they ship here with story 3.3's, as a major version because of
+> the breaking changes below.
+>
+> ### Breaking
+>
+> - **Adapters by provider.** The route option `adapter` is replaced by `adapters: Record<provider, DeliveryAdapter>`;
+>   a channel's `provider` selects its adapter. `MessageDispatcherService` takes `(db, { adapters, credentialsKey, ... })`
+>   and `sendMessage(workspaceId, channel, { recipient, body?, subject?, template? })`.
+> - **The adapter contract** (`DeliveryAdapter` in `@poc/sdk`): `send(channel, message, credentials)` returns
+>   `{ status: "sent", externalId } | { status: "failed", error, retryable }`; `verifySender`; optional `checkConfig`,
+>   `parseStatusWebhook` and `answerWebhookChallenge`. `sent` is recorded only with a provider id.
+> - **Unverified channels do not send.** Channels start unverified and send answers 409 `SENDER_NOT_VERIFIED` until the
+>   sender is verified (story 2.4, B8; detail under Added).
+>
+> ### Added
+>
+> - **Sender ownership (B8).** Channels start unverified; send answers 409 `SENDER_NOT_VERIFIED` until verified by
+>   credential or by a one-time code (`POST /messages/channels/:id/verify`).
+> - **Credentials (B9).** Sealed with AES-GCM under the new `PX_CHANNEL_CREDENTIALS_KEY` secret (associated data
+>   `workspace_id:channel_id`), never returned (`hasCredentials` only). Secret-like keys in `config` are refused.
+> - **Input (B10).** CR/LF/NUL in subject or recipient, and more than one recipient, are refused; email and E.164 formats
+>   are checked.
+> - **Paging (B12).** `/messages/history` `limit` 1..100, `offset` 0..100000; anything else 400.
+> - **Retries.** Up to 3 attempts, only for failures the provider says were not processed (429, 503 with Retry-After,
+>   throttling codes), with backoff (250 ms, 1 s, Retry-After up to 2 s) and a 20 s budget per send. Network errors,
+>   timeouts and thrown adapter errors are recorded `failed` with `UNKNOWN_OUTCOME` and never retried.
+> - **Workflow sends** only through channels an owner/admin marked `workflowSendAllowed` (`PATCH /messages/channels/:id`).
+> - **Verification limits.** Atomic attempt counting, superseded codes refused, at most 5 codes per channel per fixed hourly window and 20 per workspace per hour; a
+>   provider that cannot answer leaves the verified state unchanged (502).
+> - **Webhooks.** Unguarded `POST`/`GET /message-webhooks/:channelId` (own route prefix, outside the `/messages` guard): signature checked with the channel's own
+>   credentials, forward-only status updates (`delivered`, `read`, `failed`) within that channel's workspace.
+> - **Workflow node.** `createSendOutboundMessageExecutor({ adapters })` sends through the same path (for the assembled node
+>   and the outbox, see below).
+> - **Manifest.** Migration 0002, secret `PX_CHANNEL_CREDENTIALS_KEY` (brick and node), `rateLimits` (including channel
+>   create), explicit guard paths (the webhook paths are outside them), `DB` binding on the node.
+> - **Outbox provider (story 3.3).** Provider `"outbox"` is always available (email only), with or without host
+>   adapters: a send is stored in the app's D1 (`msg_outbox`, migration 0003) and delivered to nobody. The send answer
+>   adds `delivery: { delivered: false, note }`; the workflow executor's output adds `delivered: false`. Messages expire
+>   after 7 days; at most 200 per workspace. Other providers behave as before.
+> - **The workflow node and the outbox (story 3.3).** `executeSendOutboundMessage` (the assembled node) sends through an
+>   `"outbox"` channel with no adapter; any other provider still fails `NOT_CONFIGURED`. `createSendOutboundMessageExecutor`
+>   accepts an empty `adapters` map.
+> - **`transactional-email` capability (story 3.3)** (export `transactionalEmail`, `createTransactionalEmail`,
+>   `builtInEmailAdapters`): mail for one person, for other bricks (core-auth's password reset and sign-in links). The
+>   outbox by default, in `msg_transactional_outbox` (platform-wide, per user, kept 24 hours, at most 200 rows). A real
+>   provider through `PX_EMAIL_PROVIDER` (the built-in `zeptomail`, or a host adapter) with `PX_EMAIL_FROM`,
+>   `PX_EMAIL_CONFIG` and `PX_EMAIL_CREDENTIALS` (all optional secrets in the manifest). An unknown or incomplete provider
+>   sends nothing, logs an error and reports it; it never falls back to the outbox.
+> - **`GET /message-outbox` and `GET /message-outbox/status` (story 3.3)** (route prefix `message-outbox`, outside the
+>   workspace guard): the transactional outbox, or a workspace's with `?workspaceId=`; the status answers 503 while a
+>   configured provider cannot send. Only with the deployment's access key or as a platform operator, checked before
+>   anything else; anyone else gets the app's 404. An allowed reader is limited to 30 reads per minute per IP.
+> - **Manifest (story 3.3).** `PX_CHANNEL_CREDENTIALS_KEY` is now optional (without it, channels with credentials answer
+>   503 `NOT_CONFIGURED`), so an app that enables the brick deploys without binding it.
+
+#### platform-admin 2.2.0 (new)
+
+> **1.0.0** — initial versioned release (story 2.6)
+>
+> - Platform operator routes under `/api/platform/*`, for the user ids in `PX_PLATFORM_OPERATORS` only (fail closed);
+>   API keys are refused.
+> - Credit grants (through credit-wallet's `walletCharger.grant`), workspace suspension (through the sdk's
+>   `setWorkspaceSuspended`), per-workspace flag overrides (through feature-flags' `flagOverrides`), and an opt-in user
+>   approval gate (`requireUserApproval`).
+> - Every change writes an audit row through audit-trail's `auditRecorder`; a change whose audit row cannot be written is
+>   not applied.
+> - No impersonation of any kind.
+
+> **1.0.1** — usable outside the monorepo (story 2.8)
+>
+> - README: a "Using outside the monorepo" section; the external-app test packs and installs the package. No behaviour
+>   change.
+
+> **1.1.0** — a host's own operator list, and writes through views (story 2.8)
+>
+> - `isOperator` option: a host's own operator check, in place of `PX_PLATFORM_OPERATORS`. Only `true` admits; a resolver
+>   that throws or rejects admits nobody (500 `OPERATOR_CHECK_FAILED`). Without it, nothing changes.
+> - `createApprovalGate({ isOperator })`: the approval gate with the same check. `requireApprovedUser` is
+>   `createApprovalGate()`, unchanged.
+> - Suspension and user decisions work when `mw_workspaces` or `pa_user_approvals` is a view over the host's own table:
+>   the audit row is written under the change's own rule (sdk `auditStatementWhen`) instead of after it under
+>   `changes() > 0`, and the outcome is read back instead of taken from a change count. A decision and the gate's pending
+>   row are inserted with `INSERT ... SELECT ... WHERE NOT EXISTS` (no upsert clause, which SQLite refuses on a view).
+>   Same answers and the same rows on plain tables.
+> - README: the change-count caveat under "Through views" is gone; the `pa_user_approvals` view contract is documented.
+
+> **2.0.0** — conformance kit (story 3.2)
+>
+> ### Breaking
+>
+> - Every error answer has the shared shape `{ error: { code, message } }`; a grant's refusals keep `auditId` beside
+>   `error`, and the approval gate's 403 keeps `status`. Before, `error` was a plain string with `code` beside it. The
+>   codes are unchanged; a request with no session is now `UNAUTHORIZED`, a gate failure `INTERNAL_ERROR`, and an API key
+>   caller still `API_KEY_FORBIDDEN` (now in the same shape). Clients: read `body.error.code` (and `body.error.message`) instead of a string `body.error` or a top-level `code`.
+>
+> ### Added
+>
+> - A user decision that changes something answers `changed: true`.
+> - Runs the shared brick conformance kit (`test/conformance.workerd.test.ts`), with tests that a non-operator acting as
+>   owner of another workspace is refused on every route and changes nothing, and that racing grants, suspensions and
+>   approvals have one effect and one audit row. Tenant isolation is skipped with its reason recorded: every route is the
+>   cross-workspace operator console, covered by the non-operator test.
+>
+> ### Fixed
+>
+> - Approving an already approved user (or rejecting a rejected one) rewrote the decision and appended a second audit
+>   row. It now answers 200 `{ user, changed: false, auditId: null }` and writes nothing, as a repeated suspension or flag
+>   override already did.
+
+> **2.1.0** — permissions (story 3.4: rbac-policy on every mutating route)
+>
+> - Manifest `permissionExempt`: every `/platform/*` write is a platform-operator route behind this brick's operator
+>   middleware (guard `resolveOperator`), never a workspace role, so it checks no workspace permission. No behaviour change.
+
+> **2.2.0** — routes declared one by one (story 6.11)
+>
+> ### Added
+>
+> - Declares its routes one by one in the manifest (`httpRoutes`): every platform route is operator-only (exempt
+>   `operator`, or `tool: false` for the reads) and under the internal `/api/platform` prefix, so none is ever an MCP tool.
+>   The credit grant's body schema is generated from `GrantSchema`, now exported from the package. No behaviour change.
+>
+> ### Also in this version (story 3.8)
+>
+> - Manifest only: each `permissionExempt` entry names its `kind` (`"operator"`), so the app's MCP tools exclude routes by type
+>   rather than by reading the guard's text. No route or behaviour change.
+
+#### public-api-keys 1.0.0 → 3.2.0
+
+> **2.0.0** — conformance kit (story 3.2)
+>
+> ### Breaking
+>
+> - Every error answer of the routes, `apiKeyIdentity`, `apiKeyMiddleware` and `requireScope` (their 401, 403, 429 and
+>   503 included) has the shared shape `{ error: { code, message } }` (`requireScope` keeps `requiredScope` alongside).
+>   Before, `error` was a string and the code, when there was one, sat at the top level. The codes are unchanged
+>   (`INVALID_API_KEY`, `API_KEY_SCOPE`, `API_KEY_FORBIDDEN`, `API_KEY_AUTH_UNAVAILABLE`, `FORBIDDEN`), plus
+>   `MISSING_WORKSPACE_CONTEXT`, `INVALID_JSON`, `VALIDATION_ERROR`, `ROLE_ABOVE_CREATOR`, `NOT_FOUND`, `UNAUTHORIZED`
+>   and `RATE_LIMITED` where there was none. Clients: read `body.error.code` (and `body.error.message`) instead of a string `body.error` or a top-level `code`.
+> - `ApiKeyService.createKey` returns the `CreateKeyResult` union: on success `replayed` tells a new key (`rawKey: string`)
+>   from a replay (`rawKey: null`); failures carry `errorCode`. Callers must narrow on `ok` and `replayed` before using
+>   `rawKey`.
+>
+> ### Added
+>
+> - `POST /api-keys` honours an `Idempotency-Key` header (1 to 200 characters): one key per header value in the
+>   workspace. A retry with the same name, scopes, role, expiry and creator answers 200 with the stored key,
+>   `rawKey: null` and `replayed: true`; anything else with that header value answers 409 `IDEMPOTENCY_KEY_REUSED`, and a
+>   retry after the key it made was revoked answers 409 `IDEMPOTENCY_KEY_USED_BY_REVOKED_KEY` (send a new
+>   Idempotency-Key). Racing retries create one key. Without the header nothing changes. `createKey` takes
+>   `idempotencyKey`.
+> - Migration 0003: `idempotency_key`, `idempotency_request` and a unique index on `(workspace_id, idempotency_key)`.
+>   Additive.
+> - Runs the shared brick conformance kit (`test/conformance.workerd.test.ts`).
+
+> **3.0.0** — permissions (story 3.4: rbac-policy on every mutating route)
+>
+> ### Breaking
+>
+> - A caller who may not manage keys now gets 403 `FORBIDDEN_PERMISSION` (with `permission`, for example
+>   `"public-api-keys/api_keys.create"`) instead of `FORBIDDEN`. Clients: match `FORBIDDEN_PERMISSION`; the status is still 403.
+>
+> ### Added
+>
+> - Key management checks `public-api-keys/api_keys.read`, `api_keys.create` and `api_keys.revoke` (owner or admin by
+>   default, as before) with the sdk's `requirePermission`. Creating a key still needs the creator to be an owner or admin,
+>   whatever a resolver allows: a key never acts above its creator.
+>   With rbac-policy installed, a custom role passes only through an exact grant of the qualified permission (resource `<brick>/<resource>`, action `<action>`); wildcard and unqualified grants never count, and an owner-only permission is never delegated.
+> - Manifest `permissions` and `permissionHelpers` (`keyManager`).
+
+> **3.1.0** — the app's MCP endpoint (story 3.8)
+>
+> ### Added
+>
+> - `apiKeyMcpAuthenticator` (sdk `AppMcpAuthenticator`): authenticates the bearer key of a request to the assembled app's
+>   MCP endpoint (`/mcp`) with the same checks as `apiKeyIdentity` (the per-IP key limiter, hash, revocation, expiry, the
+>   creator re-check). It answers the key id, its workspace and its scope rule; it sets nothing on the request. Each tool
+>   call is sent back into the app with the same `Authorization` header, so `apiKeyIdentity` and the route's own checks
+>   decide it.
+> - `apiKeyIdentity` does not count a tool call the MCP handler sends back into the app (sdk `isAppMcpSubrequest`, an
+>   in-process mark no header can set) against the per-IP key limiter: the MCP request was counted once already, so one
+>   tool call costs one.
+> - Manifest `worker.mcpAuthenticator` (`export: "apiKeyMcpAuthenticator"`, `auditWith: "audit-logging.auditRecorder"`).
+>   With it and an enabled provider of that export (audit-trail), the assembler mounts `/mcp`; without one it mounts
+>   nothing and says why. The brick's own key-management routes are never MCP tools (a key can never manage keys).
+>
+> No route, response or stored row changes.
+
+> **3.2.0** — routes declared one by one (story 6.11)
+>
+> ### Added
+>
+> - Declares its routes one by one in the manifest (`httpRoutes`), with their permissions and the `CreateKeySchema` body
+>   (now exported from the package). Key management is never an MCP tool: this brick authenticates MCP callers, and an
+>   API key can never manage keys. `worker.mcpAuthenticator.keyRoles: ["member", "admin"]` names the roles a key can
+>   carry, so a route whose permission neither role holds by default is never offered as a tool. No behaviour change.
+
+#### rbac-policy 1.0.0 → 3.1.0
+
+> **1.0.1** — packable (story 2.8)
+>
+> - The package can be packed and installed outside the monorepo: a `files` list, `license` Apache-2.0 with `LICENSE` and
+>   `NOTICE`, and a README with a "Using outside the monorepo" section. No behaviour change.
+
+> **2.0.0** — conformance kit (story 3.2)
+>
+> ### Breaking
+>
+> - Every error answer has the shared shape `{ error: { code, message } }`, with detail fields beside `error`.
+>   `requirePermission` answers 403 `{ error: { code: "PERMISSION_DENIED", message: "Permission denied" }, required }`;
+>   `GRANT_EXCEEDS_CALLER` keeps `missing`, `INVALID_PERMISSION` / `UNKNOWN_PERMISSION` keep `invalid`. New codes:
+>   `UNAUTHORIZED`, `MISSING_WORKSPACE_CONTEXT`, `CUSTOM_ROLES_DISABLED`, `INVALID_JSON`, `VALIDATION_ERROR`,
+>   `ROLE_NOT_FOUND`, `MEMBERSHIP_UNAVAILABLE`, `INTERNAL_ERROR`. Before, `error` was a plain string and `code` sat
+>   beside it. Clients: read `body.error.code` (and `body.error.message`) instead of a string `body.error` or a top-level `code`.
+> - `POST /roles/revoke` for a role that does not exist in the caller's workspace answers 404 `ROLE_NOT_FOUND`, as assign
+>   does. Before, it answered 200 `{ success: false }` (nothing of the other workspace changed).
+> - `RbacService.createRole` writes `rbac_roles.idempotency_key`, so migration 0002 must be applied before this version
+>   runs (an assembled app applies it with the rest).
+>
+> ### Added
+>
+> - `POST /roles` honours an `Idempotency-Key` header (1 to 200 characters): the role is stored once per key in the
+>   caller's workspace. A retry with the same role answers 200 with the stored role (`replayed: true`); the same key for a
+>   different role answers 409 `IDEMPOTENCY_KEY_REUSED`. Racing retries store one role. New `RbacService.createRoleOnce`.
+> - Migration 0002: `rbac_roles.idempotency_key` and a unique index on `(workspace_id, idempotency_key)`. Additive. The
+>   key is never returned by `GET /roles`.
+> - Runs the shared brick conformance kit (`test/conformance.workerd.test.ts`).
+>
+> ### Fixed
+>
+> - Two racing assigns of the same role to the same user failed the second with a 500 (check, then insert).
+>   `assignRole` now inserts with `INSERT OR IGNORE` on the primary key: both succeed and one row is stored.
+> - `createRole` writes the role and its permissions in one batch, so a failed permission insert no longer leaves a role
+>   without its permissions.
+
+> **3.0.0** — permissions (story 3.4: rbac-policy on every mutating route)
+>
+> ### Breaking
+>
+> - `POST /roles`, `/roles/assign` and `/roles/revoke` are the workspace owner's alone: `rbac-policy/roles.write` and
+>   `roles.assign` are owner-only and not delegable. A member holding `roles:write` or `roles:assign` (a delegate) is
+>   now refused with 403 `FORBIDDEN_PERMISSION` (before, a delegate could create and assign roles within their own
+>   grants). `GET /roles` likewise checks `roles.read` (owner only). Clients: match `FORBIDDEN_PERMISSION`, whose
+>   detail field is `permission` (the qualified id), not `required`.
+> - Role permissions with a namespaced resource (`<brick>/<resource>`) must have a literal action: `*` there, or a
+>   malformed namespaced resource, is 400 `INVALID_PERMISSION`.
+> - Migration 0003 must be applied before this version runs (an assembled app applies it with the rest).
+>
+> ### Added
+>
+> - Provides the `permission-resolver` capability: `permissionResolverMiddleware` (manifest `worker.permissionResolver`,
+>   mounted by the assembler on every API route) sets the resolver every brick's `requirePermission` asks. It decides
+>   with `decideBrickPermission`: the caller's workspace role is one of the declared default roles, or the permission
+>   is delegable (not owner-only, not `delegable: false`), the request was not made with an API key, and a custom role
+>   assigned to the caller grants exactly `<brick>/<resource>:<action>`. Wildcard and unqualified grants never cover a
+>   brick permission (they still work for a builder's own `requirePermission(resource, action)`). Grants are read once
+>   per request; a database error refuses (503 `PERMISSION_CHECK_FAILED`), never allows.
+> - An assignment counts for brick permissions only while the user is a member, and only if it was made during the
+>   current membership: migration 0003 adds `rbac_role_assignments.member_since` (the member's `joined_at` when the role
+>   was assigned; assigning again refreshes it). Removing a member and inviting them again drops their grants.
+> - `GET /policies/check?permission=<brick>/<resource>.<action>` answers with the same decision, for every permission
+>   the app's bricks declare (route option `permissions`, from the assembler's `$permissions`); an unknown one is 404
+>   `UNKNOWN_PERMISSION`. `?resource=&action=` answers for a builder's own check, as before.
+> - New exports `createPermissionResolver`, `permissionResolverMiddleware`, `decideBrickPermission`, `brickGrant` and
+>   `RbacService.memberGrants`. `requirePermission(resource, action)` is unchanged.
+> - Manifest `permissions`.
+
+> **3.1.0** — routes declared one by one (story 6.11)
+>
+> ### Added
+>
+> - Declares its routes one by one in the manifest (`httpRoutes`), with the permission each checks, its query parameters
+>   and its body schema (generated from `CreateRoleSchema` and `AssignRoleSchema`, now exported from the package). On an
+>   app with an MCP server, `check_permission` is a tool (the HTTP request, with the same checks); the role routes are
+>   not, since their permissions are owner-only and no API key can hold them. No behaviour change over HTTP.
+
+#### subscription-plans 1.0.0 → 4.2.0
+
+> **2.0.0** — conformance kit (story 3.2), plan credits (story 1.20)
+>
+> ### Breaking
+>
+> - Every error answer has the shared shape `{ error: { code, message } }` (codes `UNAUTHORIZED`, `FORBIDDEN`,
+>   `MISSING_WORKSPACE_CONTEXT`, `INVALID_JSON`, `VALIDATION_ERROR`, `PLAN_NOT_FOUND`, `PAYMENT_REQUIRED`,
+>   `FEATURE_NOT_AVAILABLE`). Before, `error` was a plain string. Clients: read `body.error.code` (and `body.error.message`) instead of a string `body.error` or a top-level `code`. `POST /subscriptions/change` keeps its
+>   top-level `code` alongside for now, and `requireFeature` its `requiredFeature`.
+> - The routes read the workspace from the verified context (`ctx`) only, never the older `workspace` variable: a host
+>   that sets only `workspace` gets 400 `MISSING_WORKSPACE_CONTEXT` (multi-workspace's `workspaceMiddleware` sets both).
+>   The entitlement middleware and `requireFeature` still fall back to `workspace` when no `ctx` is set.
+> - `POST /subscriptions/change` refuses a plan id with no plan row (404 `PLAN_NOT_FOUND`) unless it is the default tier;
+>   only a platform operator creates plans. Before, the switch created the plan at price 0. (Story 1.20.)
+>
+> ### Added
+>
+> - `POST /subscriptions/cancel` also answers with the subscription as it now stands (`{ success, subscription }`).
+> - Story 1.20, plan credits: two settings, `planCredits` (`"free:100,pro:1000"`: a plan id and whole credits, up to 20
+>   entries, default `""`) and `creditPeriod` (`month` | `year`, default `month`). With `planCredits` set, a plan grants
+>   its credits once per credit period (whole months or years since the subscription's `created_at`, UTC) through
+>   credit-wallet's `walletCharger.grant`, which the assembler hands the brick as the `charger` route and schedule option.
+>   The ledger key `plan-credits:<plan_id>:<period>` makes each grant happen once; a duplicate or a key used with another
+>   amount counts as already granted. `one_time` plans stay in period 0. Grants happen when a subscription is read or
+>   created (`getSubscription`, `subscribe`, `changePlan`), and from the per-minute schedule `runPlanCreditSweep` (at
+>   most 50 workspaces a run, never-granted first; only real grants are marked). Only `active` and `trialing`
+>   subscriptions are granted; nothing is ever taken back on a downgrade or cancel.
+> - Migration 0002 adds two nullable columns to `sub_subscriptions`, `credits_granted_period` (the period last granted;
+>   a read for that period makes no grant call) and `credits_retry_after` (the sweep retries a failed grant after an
+>   hour), and an index. With `planCredits` empty, the only change to an assembled app is that additive migration: no
+>   charger, no schedule, no credit-wallet needed, and nothing reads or writes the new columns. With it set, credit-wallet
+>   must be enabled; the assembler refuses the blueprint otherwise.
+> - Runs the shared brick conformance kit (`test/conformance.workerd.test.ts`), with racing-write tests.
+>
+> ### Fixed
+>
+> - `POST /subscriptions/change` to the plan the workspace already holds (active, not set to cancel, inside its period)
+>   is a no-op, so a retried request changes nothing. Before, each retry renewed the period: a retry on the default free
+>   plan cut its ten-year period to thirty days, and the plan credit marker was reset.
+
+> **3.0.0** — permissions (story 3.4: rbac-policy on every mutating route)
+>
+> ### Breaking
+>
+> - A caller refused on `POST /subscriptions/change` or `/subscriptions/cancel` now gets 403
+>   `{ error: { code: "FORBIDDEN_PERMISSION", message }, permission: "subscription-plans/subscriptions.change" }` (or
+>   `.cancel`). Before: `FORBIDDEN`. Clients: match `FORBIDDEN_PERMISSION` (the status is still 403). A signed-in caller
+>   without a verified workspace context still gets 403, with the new code.
+>
+> ### Added
+>
+> - The two routes check `subscription-plans/subscriptions.change` and `subscription-plans/subscriptions.cancel` (owner or
+>   admin by default, as before) with the sdk's `requirePermission`.
+>   With rbac-policy installed, a custom role passes only through an exact grant of the qualified permission (resource `<brick>/<resource>`, action `<action>`); wildcard and unqualified grants never count, and an owner-only permission is never delegated.
+> - Manifest `permissions`, and `permissionExempt` for `POST /plans` (a platform-operator route, guard `platformOperatorRefusal`).
+
+> **4.0.0** — paid plan changes only after a verified payment (story 3.7)
+>
+> ### Breaking
+>
+> - A priced plan's credits (`planCredits`) are no longer granted on read, on a plan change or by the sweep. They are
+>   granted only when a verified payment applies the plan, once per paid order (ledger key
+>   `plan-credits:<plan>:order:<orderId>`). A plan priced 0 is granted per credit period as before
+>   (`plan-credits:<plan>:<period>`). Before, a workspace that reached a priced plan by any path got its credits each
+>   period, paid or not. This includes a switch to a cheaper priced plan through `POST /subscriptions/change`: it still
+>   works for a paid workspace and keeps the period end, but grants no credits.
+> - The 402 `PAYMENT_REQUIRED` message of `POST /subscriptions/change` now points at `POST /subscriptions/checkout`. The
+>   status and code are unchanged.
+> - A priced plan whose paid period has ended falls back to the default tier on the next read. That covers a renewal that
+>   was not paid and a plan set to cancel at period end. The row is rewritten (active, ten years) and the lapse is audited
+>   as `subscription.plan_lapsed`. Before, a priced plan kept its features after its period ended.
+> - A default tier priced above 0 is refused: the routes do not build when `planCatalog` prices it, and provisioning
+>   refuses such a plan and inserts nothing.
+>
+> ### Added
+>
+> - `POST /subscriptions/checkout { planId, customerPhone? }` (owner or admin: `subscription-plans/subscriptions.change`)
+>   records a pending plan order for the plan's price and creates the provider order. Nothing about the subscription
+>   changes. 201 `{ order, order_id, payment_session_id }`; 404 `PLAN_NOT_FOUND`; 400 `PLAN_NOT_PRICED` (a free plan:
+>   use `/subscriptions/change`); 409 `CHECKOUT_PENDING` (a checkout for that plan has waited less than 30 minutes); 400
+>   `CUSTOMER_DETAILS_REQUIRED` (Cashfree without a phone); 503 `NOT_CONFIGURED` or `NOTIFY_URL_UNAVAILABLE`; 502 for a
+>   provider error.
+> - `POST /plans/webhook`, the provider's notification (outside the workspace guard; manifest `permissionExempt` kind
+>   `webhook`, rate limit `plans-webhook`). It switches the plan only when the signature holds and the order re-fetched
+>   from the provider is `PAID` with the stored order id, amount, currency and customer. The order is applied at its
+>   stored price, even if the plan was repriced since. One D1 batch claims the order and switches the subscription, so a
+>   replayed or concurrent delivery switches it once and grants its credits once. A renewal of the plan held extends
+>   from the end of its running period; a month is a calendar month, clamped to the month's last day. Answers:
+>   - 401: forged, unsigned or stale;
+>   - 409 `PAYMENT_NOT_CONFIRMED`: the provider does not show the order paid yet, so it retries;
+>   - 200 `verification_mismatch`: a paid order that differs from its row, or whose plan is gone. It is marked
+>     `mismatch` once (terminal), audited as `subscription.plan_payment_mismatch`, and never applied;
+>   - 502: provider unreachable (it retries);
+>   - 200: otherwise.
+> - Settings, all empty by default: `planCatalog` (`"free:0:month,pro:100:month"`: plan id, price in the currency's minor
+>   unit, interval; declared plans exist with that price and `POST /plans` answers 409 `PLAN_CONFIGURED` for them),
+>   `paymentProvider`, `paymentEnvironment`, `paymentCurrency` and `publicOrigin` (as credit-wallet's). Optional Worker
+>   secrets `PX_PAYMENT_KEY_ID`, `PX_PAYMENT_SECRET_KEY`, `PX_PAYMENT_WEBHOOK_SECRET` and `PX_PLANS_WEBHOOK_SECRET` (this
+>   brick's Stripe endpoint secret).
+> - Optional `auditRecorder` (`audit-logging.auditRecorder`): each paid upgrade (`subscription.plan_upgraded`) and each
+>   real credit grant (`subscription.plan_credits_granted`) is audited once; every one is also logged.
+> - The sweep retries the credits of an applied paid order whose grant failed (`refills` in its result), each failed
+>   order waiting an hour (`refill_retry_after`) so stuck ones cannot block newer ones. A grant whose key another operation
+>   holds is a failure (logged `plan_refill_key_reused`), never counted as granted.
+> - Migration 0003: `sub_plan_orders`. Its `user_id` is anonymized on a user's erasure (manifest privacy `anonymize`), and
+>   the rows are kept.
+> - README: free-plan credits plus llm-gateway's caps mean free users can use up the global daily AI cap (per-plan caps:
+>   story 3.11).
+>
+> ### Fixed
+>
+> - The first read of a workspace provisions the default tier by insert only. Before, a read racing another write could
+>   overwrite that write with the default tier.
+
+> **4.1.0** — paid refills are marked paid (story 6.9)
+>
+> - The credit refill of a verified plan payment (`plan-credits:<plan>:order:<orderId>`) is granted with `{ paid: true }`,
+>   so credit-wallet 2.1.0 and later records that the workspace has paid (`walletCharger.hasPaid`). llm-gateway uses that
+>   to keep such a workspace out of its shared unpaid share of the daily AI cap. A free plan's period grant is not paid.
+> - A verified payment for a plan with no `planCredits` grants nothing and is recorded with the wallet's `markPaid`
+>   (`plan-order:<orderId>`, `paidPlanMarkKey`) instead. A mark that fails leaves the order unrefilled, so the sweep or a
+>   replayed webhook tries again. A wallet without `markPaid` (older than 2.1.0) records nothing.
+> - The structural `PlanCreditCharger.grant` takes the optional trailing `metadata` and `options` arguments. A wallet older
+>   than 2.1.0 ignores them, and the grant is unchanged.
+
+> **4.2.0** — routes declared one by one (story 6.11)
+>
+> ### Added
+>
+> - Declares its routes one by one in the manifest (`httpRoutes`), with the permission or exemption of each and the body
+>   schemas (generated from the route schemas, now exported from the package). On an app with an MCP server,
+>   `get_current_subscription`, `change_subscription`, `start_subscription_checkout` and `cancel_subscription` are tools
+>   (the same permission checks and the same checkout rate-limit bucket as over HTTP); the operator's `POST /plans`, the
+>   payment webhook and the public `GET /plans` are not. No behaviour change over HTTP.
+
 ## [0.3.0] - 2026-11-24
 
 Phase 0 (trust fixes) is complete. The exit check is recorded in [docs/phase-0-exit.md](docs/phase-0-exit.md).
@@ -559,5 +1650,6 @@ Public repository:
 
 - Proof of concept merged to `main` in the private pre-public repository (story 0.1): the hypothesis register, its evidence and `PROOF.md`, the bricks, assembler, runtime, deploy tooling, MCP endpoint and studio, with a green CI gate.
 
-[Unreleased]: https://github.com/tangebricks/tangebricks/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/tangebricks/tangebricks/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/tangebricks/tangebricks/releases/tag/v0.4.0
 [0.3.0]: https://github.com/tangebricks/tangebricks/releases/tag/v0.3.0
