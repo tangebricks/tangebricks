@@ -55,10 +55,10 @@ When an item does not meet the criteria for a higher tier, `deriveTier` attaches
 | `BEHAVIOUR_TEST_NOT_EXECUTED` | The declared `ui.behaviourTest` was not run during the test suite. | Running the test suite (`pnpm test` / vitest) so evidence is recorded. |
 | `BEHAVIOUR_TEST_FAILED` | The declared behaviour test failed execution. | Fixing failing tests in the behaviour test suite. |
 | `ASSERTIONS_BELOW_MIN` | Behaviour test executed, but assertion count is below required minimum (20 for production, 5 for beta). | Adding rigorous assertions to verify item invariants. |
-| `CONFORMANCE_KIT_MISSING` | The brick did not execute the shared brick conformance kit. | Adding `runBrickConformanceKit` to the brick's test suite or documenting skips. |
+| `CONFORMANCE_KIT_MISSING` | The brick did not execute the shared brick conformance kit. | Adding `runBrickConformance` to the brick's test suite or documenting skips (see [`docs/brick-conformance-kit.md`](./brick-conformance-kit.md)). |
 | `DEFAULT_ADAPTER_FAKE` | Manifest defines `adapters.<name>.default: "fake"`. | Providing a real provider adapter as default, or downgrading to `beta`. |
 | `FIDELITY_UNACKNOWLEDGED_LOSS` | Integration OpenAPI/Discovery import resulted in unsupported or approximated features not acknowledged in `curation.config.json`. | Adding explicit curation acknowledgements with rationales in `curation.config.json`. |
-| `LIVE_CANARY_STALE` | Live provider canary run is older than 7 days, missing, or failed. | Running live canary against provider test endpoint (`pnpm canary:run <app>`). |
+| `LIVE_CANARY_STALE` | Live provider canary run is older than 7 days, missing, or failed. | Running live canary against provider test endpoint (`pnpm integrations:canary --app <app>`; see [`docs/live-canary.md`](./live-canary.md)). |
 | `ROUTE_PERMISSIONS_UNCHECKED` | A brick whose evidence derives production has a mutating route that checks no permission (story 3.4's `pnpm lint:route-permissions` rule). `pnpm catalog:tiers` then derives `beta` (story 3.11). | Calling `requirePermission` on the route, or listing it in `permissionExempt` with a reason and guard. |
 | `ROUTE_PERMISSIONS_INVALID` | A brick whose evidence derives production fails the route-permission gate for another reason: an exemption without a reason or guard, or one that matches no unchecked route. | Fixing the `permissionExempt` entry the gate names. |
 
