@@ -90,6 +90,36 @@ describe("story 4.7: checkDocsLinks", () => {
     expect(docsFiles(root)).toEqual(["README.md", "CONTRIBUTING.md", "docs/a.md", "docs/sub/b.md"]);
   });
 
+  test("the READMEs of bricks/*/ and packages/*/ are checked too, never anything under node_modules or dist", () => {
+    const root = repo({
+      "README.md": "",
+      "docs/a.md": "",
+      "bricks/zeta/README.md": "",
+      "bricks/alpha/README.md": "",
+      "bricks/alpha/docs/inner.md": "",
+      "bricks/no-readme/package.json": "",
+      "packages/mcp/README.md": "",
+      "packages/mcp/node_modules/dep/README.md": "",
+      "packages/mcp/dist/README.md": "",
+      "packages/node_modules/README.md": "",
+      "packages/dist/README.md": "",
+    });
+    expect(docsFiles(root)).toEqual([
+      "README.md",
+      "docs/a.md",
+      "bricks/alpha/README.md",
+      "bricks/zeta/README.md",
+      "packages/mcp/README.md",
+    ]);
+  });
+
+  test("a broken relative link in a package README is reported", () => {
+    const root = repo({ "README.md": "", "packages/p/README.md": "[gone](../../docs/nothing.md)\n" });
+    expect(checkDocsLinks(root, docsFiles(root)).problems).toEqual([
+      { file: "packages/p/README.md", line: 1, link: "../../docs/nothing.md", why: "docs/nothing.md does not exist" },
+    ]);
+  });
+
   test("the repository's own docs have no broken link, and the CLI exits 1 on a broken one", () => {
     const { problems } = checkDocsLinks(repoRoot, docsFiles(repoRoot));
     expect(problems).toEqual([]);

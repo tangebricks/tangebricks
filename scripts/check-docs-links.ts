@@ -2,7 +2,8 @@
 /**
  * scripts/check-docs-links.ts (`pnpm docs:links`, story 4.7; part of `pnpm ci:gates`)
  *
- * Every relative link in README.md, CONTRIBUTING.md and docs/**\/*.md must reach a file or folder that exists, and every
+ * Every relative link in README.md, CONTRIBUTING.md, docs/**\/*.md and the README of each brick and package (the
+ * ones npm shows for each published package) must reach a file or folder that exists, and every
  * `#anchor` (on its own, or after a Markdown file) must name a heading of that file, slugged as GitHub slugs it. Links
  * inside code (fenced blocks and `inline code`) are ignored, and http(s) and mailto links are skipped: nothing is
  * fetched. Exit 1 lists each problem as file:line, the link and why; exit 0 prints how many links were checked.
@@ -180,7 +181,11 @@ export function checkDocsLinks(
   return { problems, checked };
 }
 
-/** The files checked: README.md, CONTRIBUTING.md and every .md under docs/, relative to `root`, sorted. */
+/**
+ * The files checked, relative to `root`: README.md, CONTRIBUTING.md, every .md under docs/, then
+ * bricks/<id>/README.md and packages/<name>/README.md for each one that exists, each folder's READMEs sorted.
+ * Nothing under node_modules or dist is read, because only those exact paths are looked up.
+ */
 export function docsFiles(root: string): string[] {
   const out = ["README.md", "CONTRIBUTING.md"].filter((f) => existsSync(join(root, f)));
   const walk = (dir: string) => {
@@ -191,6 +196,16 @@ export function docsFiles(root: string): string[] {
     }
   };
   if (existsSync(join(root, "docs"))) walk("docs");
+  for (const group of ["bricks", "packages"]) {
+    if (!existsSync(join(root, group))) continue;
+    const folders = readdirSync(join(root, group), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && entry.name !== "node_modules" && entry.name !== "dist")
+      .map((entry) => entry.name)
+      .sort((a, b) => a.localeCompare(b));
+    for (const folder of folders) {
+      if (existsSync(join(root, group, folder, "README.md"))) out.push(`${group}/${folder}/README.md`);
+    }
+  }
   return out;
 }
 
