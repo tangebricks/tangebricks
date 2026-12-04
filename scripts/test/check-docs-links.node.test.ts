@@ -51,6 +51,43 @@ describe("story 4.7: heading slugs and anchors", () => {
   });
 });
 
+describe("linksOf: targets in angle brackets", () => {
+  test("keeps spaces inside <...> and leaves the other link forms as they were", () => {
+    const links = linksOf(
+      [
+        "See [a](<missing file.md>) and [b](<nospace.md>) and [c](plain.md)",
+        '[d](<with space.md#top> "title") [e](plain.md "title") [f](<> )',
+        "[ref]: <ref target.md> 'x'",
+        "[g](<docs/a b.md>) [h](docs/c.md)",
+      ].join("\n"),
+    );
+    expect(links).toEqual([
+      { line: 1, target: "missing file.md" },
+      { line: 1, target: "nospace.md" },
+      { line: 1, target: "plain.md" },
+      { line: 2, target: "with space.md#top" },
+      { line: 2, target: "plain.md" },
+      { line: 2, target: "" },
+      { line: 3, target: "ref" },
+      { line: 4, target: "docs/a b.md" },
+      { line: 4, target: "docs/c.md" },
+    ]);
+  });
+
+  test("a link to a missing file with spaces is reported, and an existing one passes", () => {
+    const root = repo({
+      "README.md": "[a](<docs/missing file.md>) [b](<docs/my guide.md>) [c](<docs/my guide.md#intro>)\n",
+      "docs/my guide.md": "# Intro\n",
+    });
+    expect(checkDocsLinks(root, ["README.md"])).toEqual({
+      problems: [
+        { file: "README.md", line: 1, link: "docs/missing file.md", why: "docs/missing file.md does not exist" },
+      ],
+      checked: 2,
+    });
+  });
+});
+
 describe("story 4.7: checkDocsLinks", () => {
   test("good docs: every link resolves, and http(s)/mailto are skipped, not fetched", () => {
     const root = repo({

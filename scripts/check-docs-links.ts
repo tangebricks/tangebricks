@@ -88,7 +88,8 @@ export function linksOf(markdown: string): Array<{ line: number; target: string 
   const out: Array<{ line: number; target: string }> = [];
   withoutFences(markdown).forEach((raw, i) => {
     const line = raw.replace(/`+[^`]*`+/g, (code) => " ".repeat(code.length));
-    for (const m of line.matchAll(/\]\(\s*<?([^)\s>]*)>?(?:\s+"[^"]*")?\s*\)/g)) out.push({ line: i + 1, target: m[1]! });
+    // `<target with spaces>` is the CommonMark form for a target containing spaces; otherwise the target ends at a space.
+    for (const m of line.matchAll(/\]\(\s*(?:<([^<>]*)>|<?([^)\s>]*)>?)(?:\s+"[^"]*")?\s*\)/g)) out.push({ line: i + 1, target: m[1] ?? m[2]! });
     const definition = /^ {0,3}\[(?!\^)[^\]]+\]:\s*<?(\S+?)>?(?:\s+.*)?$/.exec(line);
     if (definition) out.push({ line: i + 1, target: definition[1]! });
   });
