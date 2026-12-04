@@ -78,7 +78,12 @@ export interface HashedSessionOptions {
   table?: string;
 }
 
-const sweptDatabases = new WeakMap<object, Promise<void>>();
+// Only a plain fact is kept across requests: which database objects have been swept in this isolate. A pending sweep
+// is never shared: on Workers a promise belongs to the request that created it, so a request that awaited another
+// request's sweep failed ("This promise was created by a request that has since ended") whenever that first request
+// was cancelled mid-sweep, and the cached promise then failed every later request in the isolate. Until the first
+// sweep finishes, each request runs its own; the sweep is idempotent (each UPDATE is guarded by the old token).
+const sweptDatabases = new WeakSet<object>();
 
 /**
  * Rewrites every session row whose token is not yet a sha256 digest to its digest. Safe to run any number of times.
@@ -100,24 +105,23 @@ export async function hashLegacySessionTokens(db: D1Like, table = "session"): Pr
 }
 
 /**
- * Runs `hashLegacySessionTokens` once per database object per isolate (a failure is retried on the next call). Rows
+ * Runs `hashLegacySessionTokens` until it has finished once for this database object in this isolate (a failure is
+ * retried on the next call; calls made while the first is still running run their own, never awaiting another
+ * request's promise). Rows
  * written raw later (by an older Worker still draining) are rewritten on first use by the wrapper's lazy upgrade.
  */
 export function hashLegacySessionTokensOnce(db: D1Like, table = "session"): Promise<void> {
   return sweepOnce(db, table);
 }
 
-function sweepOnce(db: D1Like, table: string): Promise<void> {
-  const existing = sweptDatabases.get(db as object);
-  if (existing) return existing;
-  const run = hashLegacySessionTokens(db, table).then(
-    () => undefined,
-    () => {
-      sweptDatabases.delete(db as object);
-    },
-  );
-  sweptDatabases.set(db as object, run);
-  return run;
+async function sweepOnce(db: D1Like, table: string): Promise<void> {
+  if (sweptDatabases.has(db as object)) return;
+  try {
+    await hashLegacySessionTokens(db, table);
+    sweptDatabases.add(db as object);
+  } catch {
+    // Not marked: the next call tries again.
+  }
 }
 
 /**
