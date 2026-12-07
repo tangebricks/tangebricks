@@ -688,22 +688,23 @@ CREATE TABLE IF NOT EXISTS studio_connection_requests (
 CREATE INDEX IF NOT EXISTS studio_connection_requests_project_idx ON studio_connection_requests(project_id, status);
 
 CREATE TABLE IF NOT EXISTS px_connections (
-  ref TEXT PRIMARY KEY,
+  ref TEXT NOT NULL,
   project_id TEXT NOT NULL DEFAULT 'default',
   env_name TEXT NOT NULL DEFAULT 'preview',
   workspace_id TEXT NOT NULL DEFAULT 'default',
   app TEXT NOT NULL,
-  auth_type TEXT NOT NULL,
+  auth_type TEXT NOT NULL DEFAULT 'apiKey',
   label TEXT NOT NULL DEFAULT '',
   scopes_json TEXT NOT NULL DEFAULT '[]',
   ciphertext_b64 TEXT NOT NULL,
   iv_b64 TEXT NOT NULL,
   key_hint TEXT NOT NULL DEFAULT '••••',
   status TEXT NOT NULL DEFAULT 'connected',
-  expires_at TEXT,
-  refresh_lock_until TEXT,
+  expires_at INTEGER,
+  refresh_lock_until INTEGER,
   last_checked_at TEXT,
-  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (project_id, ref)
 );
 CREATE INDEX IF NOT EXISTS idx_px_connections_project_app ON px_connections(project_id, app, status);
 
@@ -891,7 +892,7 @@ export async function ensureStudioD1Schema(db: D1Like): Promise<void> {
     ),
     db.prepare("CREATE INDEX IF NOT EXISTS studio_connection_requests_project_idx ON studio_connection_requests(project_id, status)"),
     db.prepare(
-      "CREATE TABLE IF NOT EXISTS px_connections (ref TEXT PRIMARY KEY, project_id TEXT NOT NULL DEFAULT 'default', env_name TEXT NOT NULL DEFAULT 'preview', workspace_id TEXT NOT NULL DEFAULT 'default', app TEXT NOT NULL, auth_type TEXT NOT NULL, label TEXT NOT NULL DEFAULT '', scopes_json TEXT NOT NULL DEFAULT '[]', ciphertext_b64 TEXT NOT NULL, iv_b64 TEXT NOT NULL, key_hint TEXT NOT NULL DEFAULT '••••', status TEXT NOT NULL DEFAULT 'connected', expires_at TEXT, refresh_lock_until TEXT, last_checked_at TEXT, updated_at TEXT NOT NULL DEFAULT (datetime('now')))",
+      "CREATE TABLE IF NOT EXISTS px_connections (ref TEXT NOT NULL, project_id TEXT NOT NULL DEFAULT 'default', env_name TEXT NOT NULL DEFAULT 'preview', workspace_id TEXT NOT NULL DEFAULT 'default', app TEXT NOT NULL, auth_type TEXT NOT NULL DEFAULT 'apiKey', label TEXT NOT NULL DEFAULT '', scopes_json TEXT NOT NULL DEFAULT '[]', ciphertext_b64 TEXT NOT NULL, iv_b64 TEXT NOT NULL, key_hint TEXT NOT NULL DEFAULT '••••', status TEXT NOT NULL DEFAULT 'connected', expires_at INTEGER, refresh_lock_until INTEGER, last_checked_at TEXT, updated_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (project_id, ref))",
     ),
     db.prepare("CREATE INDEX IF NOT EXISTS idx_px_connections_project_app ON px_connections(project_id, app, status)"),
     db.prepare(

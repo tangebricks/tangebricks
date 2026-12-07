@@ -924,12 +924,10 @@ async function loadBoundConnectionIds(db: D1Like, project: string, state: Bluepr
   } catch {
     // studio_connections_metadata table not present in standalone DB
   }
+  // Connection refs are per project: only this project's own rows count.
   try {
     const pxRows = (
-      await db
-        .prepare(`SELECT ref, status FROM px_connections WHERE (project_id = ? OR project_id = 'default') ORDER BY ref ASC`)
-        .bind(project)
-        .all<{ ref: string; status: string }>()
+      await db.prepare(`SELECT ref, status FROM px_connections WHERE project_id = ? ORDER BY ref ASC`).bind(project).all<{ ref: string; status: string }>()
     ).results;
     for (const r of pxRows ?? []) {
       if (r.ref && r.status !== "missing" && r.status !== "revoked") {
@@ -1722,7 +1720,7 @@ const listConnections: Tool = {
           .prepare(
             `SELECT ref, app, auth_type, label, scopes_json, key_hint, status, expires_at, last_checked_at, updated_at
              FROM px_connections
-             WHERE project_id = ? OR project_id = 'default'
+             WHERE project_id = ?
              ORDER BY ref ASC`,
           )
           .bind(args.project)

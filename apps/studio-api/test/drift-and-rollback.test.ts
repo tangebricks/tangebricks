@@ -204,8 +204,8 @@ describe("Story 5.5 — Studio API Drift Detection & One-Click Rollback", () => 
         token: ownerSessionToken,
         headers: { "x-org-id": orgId },
         body: {
-          // Story 16: px_connections refs are unique across projects, so each project uses its own ref.
-          ref: `sec_${project}_${secName.toLowerCase()}`,
+          // Connection refs are per project, so every project can use the same default refs.
+          ref: `sec_${secName.toLowerCase()}`,
           kind: "brick_secret",
           label: secName,
           appOrBrick: "core-auth",

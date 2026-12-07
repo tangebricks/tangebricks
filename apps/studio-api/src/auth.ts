@@ -765,6 +765,9 @@ export async function authorizeProjectAccess(
   // A write to a project with no row claims it: the row is created in the authorised org, and from then on it is the
   // only source of the project's org. If another org's claim won a race, this caller is refused.
   if (!projectRow) {
+    if (RESERVED_PROJECT_SLUGS.has(project)) {
+      return { ok: false, status: 400, orgId: targetOrgId, role, error: reservedProjectSlugError(project) };
+    }
     // A slug that still carries a deleted project's state (a purge marker, or another org's history or rows) is claimed
     // only through project create, which purges it first (project-purge.ts). A write here would land on that state.
     if (await hasLeftoverProjectState(db, project, targetOrgId)) {
@@ -874,6 +877,16 @@ const CreateMcpTokenBodySchema = z.object({
   projectId: z.string().regex(PROJECT_SLUG_PATTERN),
   scopes: z.union([z.array(z.string().min(1)), z.string().min(1)]).optional(),
 });
+
+/**
+ * Slugs no new project may take. `default` is the project id that connection rows carry when no project is given, so a
+ * project with that slug would see them as its own.
+ */
+const RESERVED_PROJECT_SLUGS: ReadonlySet<string> = new Set(["default"]);
+
+function reservedProjectSlugError(project: string): { code: "PROJECT_SLUG_RESERVED"; message: string } {
+  return { code: "PROJECT_SLUG_RESERVED", message: `The project name "${project}" is reserved; choose a different name` };
+}
 
 const CreateOrgProjectBodySchema = z.object({
   project: z.string().regex(PROJECT_SLUG_PATTERN).optional(),
@@ -1862,6 +1875,10 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
         },
         400,
       );
+    }
+
+    if (RESERVED_PROJECT_SLUGS.has(projectSlug)) {
+      return c.json({ error: reservedProjectSlugError(projectSlug) }, 400);
     }
 
     const templateInst = requestedTemplateId ? instantiateStarterTemplateForProject(requestedTemplateId, projectSlug) : null;
