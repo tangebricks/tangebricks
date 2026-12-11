@@ -85,8 +85,9 @@ function isRollback(deploy: Pick<TimelineDeploy, "action">): boolean {
 
 /**
  * A deploy's plain title, true to how it ended: "Deployed revision 4 to production" only when it succeeded; "Deploying
- * revision 4 to production failed", "... was cancelled", "... timed out", "Deploying revision 4 to production" while it
- * runs, and "... ended in an unknown state" when Studio can't tell. Rollbacks read the same way.
+ * revision 4 to production failed", "... was refused" (not allowed, or turned down by its checks), "... was cancelled",
+ * "... timed out", "Deploying revision 4 to production" while it runs, and "... ended in an unknown state" when Studio
+ * can't tell. Rollbacks read the same way.
  */
 export function deployTitle(deploy: Pick<TimelineDeploy, "revision" | "env" | "status" | "action">): string {
   const rev = deploy.revision !== null ? `revision ${deploy.revision}` : "the project";
@@ -97,6 +98,7 @@ export function deployTitle(deploy: Pick<TimelineDeploy, "revision" | "env" | "s
   const doing = rollback ? `Rolling back ${env} to ${rev}` : `Deploying ${rev} to ${env}`;
   if (!face.known) return `${doing} ended in an unknown state`;
   if (face.status === "info") return doing;
+  if (face.key === "forbidden" || face.key === "validation_failed") return `${doing} was refused`;
   if (face.status === "danger") return `${doing} failed`;
   if (face.key === "timed_out" || face.key === "timeout") return `${doing} timed out`;
   return `${doing} was cancelled`;

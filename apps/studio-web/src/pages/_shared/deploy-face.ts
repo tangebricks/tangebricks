@@ -24,6 +24,7 @@ const HEALTH_STATUS: Record<HealthKey, Status> = {
   running: "ok",
   expired: "warn",
   moved: "neutral",
+  destroyed: "neutral",
 };
 
 export interface HealthFace {
@@ -46,8 +47,9 @@ const FAILING_RUNS_PERCENT = 10;
  * "Healthy". Client errors (4xx) are the caller's, not the app's, and do not count.
  */
 export function healthFromSummary(summary: Pick<EnvironmentHealthPayload, "requestCount" | "error5xxCount" | "workflows">): HealthFace {
-  // Story 13.4: a summary that carries neither count says nothing about traffic: unknown, not "No traffic yet".
-  if (typeof summary.requestCount !== "number" && typeof summary.workflows?.totalRuns !== "number") return face("unknown");
+  // Story 13.4: a summary without a request count says nothing sure about traffic: unknown, not "No traffic yet" or
+  // "Healthy" from its runs alone.
+  if (typeof summary.requestCount !== "number") return face("unknown");
   const requests = summary.requestCount ?? 0;
   const errors = summary.error5xxCount ?? 0;
   const runs = summary.workflows?.totalRuns ?? 0;
@@ -71,9 +73,9 @@ export function environmentHealth(
   return face("checking");
 }
 
-const SANDBOX_HEALTH: Record<string, HealthKey> = { active: "running", expired: "expired", promoted: "moved" };
+const SANDBOX_HEALTH: Record<string, HealthKey> = { active: "running", expired: "expired", promoted: "moved", destroyed: "destroyed" };
 
-/** The sandbox's state as its health: running, expired, moved to the user's account, never run, or unknown (story 13.4). */
+/** The sandbox's state as its health: running, expired, moved to the user's account, deleted, never run, or unknown (story 13.4). */
 export function sandboxHealth(sandbox: StudioSandboxSummaryPayload | null | undefined): HealthFace {
   if (!sandbox) return face("not-deployed");
   const known = statusFace("sandbox", sandbox.status);
@@ -126,6 +128,7 @@ export function sandboxMeta(sandbox: StudioSandboxSummaryPayload | null | undefi
   if (!sandbox) return [DEPLOYS_COPY.sandboxTry];
   if (sandbox.status === "expired") return [DEPLOYS_COPY.sandboxExpired];
   if (sandbox.status === "promoted") return [DEPLOYS_COPY.sandboxMoved];
+  if (sandbox.status === "destroyed") return [DEPLOYS_COPY.sandboxDeleted];
   return [DEPLOYS_COPY.sandboxExpires(Math.max(0, Math.floor(sandbox.remainingDays)))];
 }
 

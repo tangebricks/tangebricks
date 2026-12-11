@@ -14,13 +14,13 @@ const CASES: Record<StatusKind, Expected[]> = {
     ["started", "info", "Running", false, false],
     ["in_progress", "info", "Running", false, false],
     ["succeeded", "ok", "Succeeded", false, true],
-    ["success", "ok", "Succeeded", false, true],
-    ["live", "ok", "Succeeded", false, true],
     ["failed", "danger", "Failed", false, false],
     ["error", "danger", "Failed", false, false],
     ["errored", "danger", "Failed", false, false],
     ["refused", "danger", "Failed", false, false],
     ["rejected", "danger", "Failed", false, false],
+    ["forbidden", "danger", "Not allowed", false, false],
+    ["validation_failed", "danger", "Refused", false, false],
     ["cancelled", "neutral", "Cancelled", false, false],
     ["canceled", "neutral", "Cancelled", false, false],
     ["timed_out", "warn", "Timed out", false, false],
@@ -30,6 +30,7 @@ const CASES: Record<StatusKind, Expected[]> = {
     ["active", "ok", "Running", true, false],
     ["expired", "warn", "Expired", false, false],
     ["promoted", "neutral", "Moved to your account", false, false],
+    ["destroyed", "neutral", "Deleted", false, false],
   ],
   token: [
     ["active", "ok", "Connected", true, false],
@@ -91,9 +92,10 @@ describe("the status table (story 13.4)", () => {
 describe("live deploys and rollback targets (story 13.4)", () => {
   const d = (id: string, status: string) => ({ deployId: id, status });
 
-  it("only a deploy that succeeded counts as a success", () => {
+  it("only a deploy that succeeded counts as a success, as studio-api's rollback target check says", () => {
     expect(deploySucceeded("succeeded")).toBe(true);
-    for (const status of ["failed", "cancelled", "timed_out", "running", "pending", "", "weird"]) expect(deploySucceeded(status), status).toBe(false);
+    for (const status of ["success", "live", "failed", "forbidden", "validation_failed", "cancelled", "timed_out", "running", "pending", "", "weird"])
+      expect(deploySucceeded(status), status).toBe(false);
   });
 
   it("live is the newest deploy that succeeded, never a newer failed, cancelled, running or unknown one", () => {

@@ -16,6 +16,7 @@ export const HEALTH_WORDS = {
   running: "Running",
   expired: "Expired",
   moved: "Moved to your account",
+  destroyed: "Deleted",
 } as const;
 
 export const DEPLOYS_COPY = {
@@ -39,6 +40,7 @@ export const DEPLOYS_COPY = {
   sandboxExpires: (days: number) => (days <= 0 ? "Expires today" : days === 1 ? "Expires in 1 day" : `Expires in ${days} days`),
   sandboxExpired: "Its 7 days are over. Try your app again from Overview.",
   sandboxMoved: "It now runs on your own Cloudflare account.",
+  sandboxDeleted: "It was deleted. Try your app again from Overview.",
   sandboxTry: "Try your app from Overview to start one.",
   deploy: (env: string) => `Deploy to ${env}`,
   rollBack: "Roll back",
@@ -85,6 +87,8 @@ export const DEPLOYS_COPY = {
     pending: "Waiting",
     cancelled: "Cancelled",
     timedOut: "Timed out",
+    forbidden: "Not allowed",
+    refused: "Refused",
   } as Record<string, string>,
 } as const;
 

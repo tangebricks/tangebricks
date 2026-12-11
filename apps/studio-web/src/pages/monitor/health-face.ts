@@ -81,8 +81,9 @@ export function healthCards(summary: EnvironmentHealthPayload): HealthCardFace[]
   const failed = known(summary.workflows?.failedRuns);
   const queues = Array.isArray(summary.queues) ? summary.queues : null;
   const d1 = summary.d1 && known(summary.d1.queryCount) !== null ? summary.d1 : null;
-  const perMinute = summary.requestsPerMinute ?? 0;
-  const perMinuteText = formatAmount(perMinute);
+  const perMinute = known(summary.requestsPerMinute);
+  const perMinuteText = perMinute === null ? null : formatAmount(perMinute);
+  const amountOrNull = (n: number | undefined) => (known(n) === null ? null : formatAmount(n));
 
   const requestsCard: HealthCardFace =
     requests === null
@@ -91,7 +92,14 @@ export function healthCards(summary: EnvironmentHealthPayload): HealthCardFace[]
           id: "requests",
           title: copy.requests.title,
           value: formatCount(requests),
-          detail: requests === 0 ? copy.requests.none : perMinuteText === "0" ? copy.requests.rare : copy.requests.detail(perMinuteText),
+          detail:
+            requests === 0
+              ? copy.requests.none
+              : perMinuteText === null
+                ? copy.requests.rateUnknown
+                : perMinuteText === "0"
+                  ? copy.requests.rare
+                  : copy.requests.detail(perMinuteText),
           quiet: requests === 0,
         };
 
@@ -127,7 +135,7 @@ export function healthCards(summary: EnvironmentHealthPayload): HealthCardFace[]
           term: copy.latency.term,
           value: requests > 0 ? formatAmount(p95 ?? undefined) : copy.latency.empty,
           ...(requests > 0 ? { unit: copy.latency.unit } : {}),
-          detail: requests > 0 ? copy.latency.detail(formatAmount(summary.latencyP50Ms), formatAmount(summary.latencyP99Ms)) : copy.latency.none,
+          detail: requests > 0 ? copy.latency.detail(amountOrNull(summary.latencyP50Ms), amountOrNull(summary.latencyP99Ms)) : copy.latency.none,
           quiet: requests === 0,
         };
 

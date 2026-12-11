@@ -120,7 +120,7 @@ test.describe("Pin Step Output & Re-Run From Node (Real Workerd Backend)", () =>
 
     // 5. Open Runs (story 9.8's drawer), replay `run_e2e_failed_1`, pin `step_trigger`'s output, and re-run from `step_divide`
     await page.getByTestId("workflow-runs-button").click();
-    const failedRun = page.getByTestId("runs-drawer").getByRole("option", { name: /run_e2e_failed_1 · / });
+    const failedRun = page.getByTestId("runs-drawer").locator('[role="option"][data-row-id="run_e2e_failed_1"]');
     await expect(failedRun).toBeVisible();
     await failedRun.click();
 
@@ -165,6 +165,6 @@ test.describe("Pin Step Output & Re-Run From Node (Real Workerd Backend)", () =>
     await expect(page.getByTestId("node-pinned-badge-step_trigger")).toBeVisible();
     // Story 7.8: the open drawer is in the URL (`?drawer=runs`), and story 9.8: so is the replayed run (`?run=`).
     await expect(page.getByTestId("run-resolved-by-retry-badge-run_e2e_failed_1")).toBeVisible();
-    await expect(page.getByTestId("runs-drawer").getByRole("option", { name: /run_e2e_failed_1 · / })).toContainText("Resolved by retry");
+    await expect(page.getByTestId("runs-drawer").locator('[role="option"][data-row-id="run_e2e_failed_1"]')).toContainText("Resolved by retry");
   });
 });

@@ -306,7 +306,7 @@ import {
 import type { StudioDeployClientEnv, StudioDeployOptions } from "./deploy-client.ts";
 import { simulationHookRefusal } from "./security/simulation-hooks.ts";
 import { rollbackReusedCachedBuild } from "./rollback-build.ts";
-import { SUCCEEDED_DEPLOYMENT_STATUS, rollbackTargetRefusal } from "./rollback-target.ts";
+import { SUCCEEDED_DEPLOYMENT_STATUS, refuseRollbackTargetIfNotSucceeded } from "./rollback-target.ts";
 export {
   deriveWorkerAccessKey,
   getStudioControlPlane,
@@ -14766,7 +14766,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       );
     }
     // Story 13.4: only a deploy that succeeded is a rollback target, and only the newest one that succeeded is live.
-    const notSucceeded = rollbackTargetRefusal(targetRow);
+    const caller = { orgId: authz.orgId, projectId: project, actorType: resolved.caller.author.type, actorId: resolved.caller.author.id };
+    const notSucceeded = await refuseRollbackTargetIfNotSucceeded(targetRow, caller, (entry) => recordStudioAuditLog(db, entry));
     if (notSucceeded) return c.json({ ok: false, error: notSucceeded }, 422);
 
     const currentDeployRow = await db

@@ -20,6 +20,8 @@ export const MONITOR_COPY = {
       title: "Requests",
       detail: (perMinute: string) => `${perMinute} a minute on average`,
       rare: "Under 0.1 a minute on average",
+      /** Story 13.4: the count is there but the per-minute average is not: say so, never "0 a minute". */
+      rateUnknown: "Average a minute unknown",
       none: "No requests in this window",
     },
     errors: {
@@ -38,7 +40,8 @@ export const MONITOR_COPY = {
       unit: "ms",
       /** The value when there were no requests to time: a dash, not "0 ms". */
       empty: "–",
-      detail: (p50: string, p99: string) => `p50 ${p50} ms · p99 ${p99} ms`,
+      /** Story 13.4: a percentile the summary lacks reads "unknown", never "0 ms". */
+      detail: (p50: string | null, p99: string | null) => `p50 ${p50 === null ? "unknown" : `${p50} ms`} · p99 ${p99 === null ? "unknown" : `${p99} ms`}`,
       none: "No requests in this window",
     },
     failures: {

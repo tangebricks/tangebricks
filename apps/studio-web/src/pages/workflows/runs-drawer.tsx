@@ -41,7 +41,7 @@ export function runRows(runs: RunHistoryItem[], workflow: WorkflowDefinition | n
     return {
       id: run.runId,
       title,
-      secondary: RUNS_COPY.secondary([run.runId, RUNS_COPY.revision(run.revision), triggerWord(run.triggerType), RUNS_COPY.duration(run.durationMs)]),
+      secondary: RUNS_COPY.secondary([RUNS_COPY.revision(run.revision), triggerWord(run.triggerType), RUNS_COPY.duration(run.durationMs)]),
       status: runFace(run.status),
       meta: runAge(run.startedAt, now),
       ...(tags.length > 0 ? { tags } : {}),

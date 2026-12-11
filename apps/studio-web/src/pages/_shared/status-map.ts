@@ -50,14 +50,16 @@ export const STATUS_TABLE: Record<StatusKind, Readonly<Record<string, Row>>> = {
     running: row("info", R.running!),
     started: row("info", R.running!),
     in_progress: row("info", R.running!),
+    // Story 13.4: only "succeeded" is a success, as studio-api's rollback-target.ts accepts only it.
     succeeded: row("ok", R.succeeded!, { success: true }),
-    success: row("ok", R.succeeded!, { success: true }),
-    live: row("ok", R.succeeded!, { success: true }),
     failed: row("danger", R.failed!),
     error: row("danger", R.failed!),
     errored: row("danger", R.failed!),
     refused: row("danger", R.failed!),
     rejected: row("danger", R.failed!),
+    // What studio-api's audit log records for a deploy, promote or rollback it turned down (DEPLOY_AUDIT_STATUSES).
+    forbidden: row("danger", R.forbidden!),
+    validation_failed: row("danger", R.refused!),
     cancelled: row("neutral", R.cancelled!),
     canceled: row("neutral", R.cancelled!),
     timed_out: row("warn", R.timedOut!),
@@ -67,6 +69,7 @@ export const STATUS_TABLE: Record<StatusKind, Readonly<Record<string, Row>>> = {
     active: row("ok", HEALTH_WORDS.running, { live: true }),
     expired: row("warn", HEALTH_WORDS.expired),
     promoted: row("neutral", HEALTH_WORDS.moved),
+    destroyed: row("neutral", HEALTH_WORDS.destroyed),
   },
   token: {
     active: row("ok", STATUS_WORDS.connected, { live: true }),

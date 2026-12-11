@@ -1,17 +1,23 @@
 // Story 13.4: every page reads its statuses from the one table, so History, Deploys, Overview, Monitor, Connections,
 // the Inbox and the phone agree on each state, and a state Studio doesn't know reads "Unknown", never success or live.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { DEPLOY_AUDIT_STATUSES } from "../../studio-api/src/rollback-target.ts";
 import type { ApprovalRequestRecord, EnvironmentHealthPayload, StudioSandboxSummaryPayload } from "../src/api.ts";
 import { effectiveStatus } from "../src/data/approvals.ts";
 import type { TimelineDeploy } from "../src/data/timeline.ts";
 import { cloudflareFace } from "../src/pages/connections/secret-face.ts";
 import { healthFromSummary, resultFace, sandboxHealth } from "../src/pages/_shared/deploy-face.ts";
 import { deployOutcome, deployResult, deployTitle } from "../src/pages/_shared/history-items.ts";
+import { statusFace } from "../src/pages/_shared/status-map.ts";
 import { activityTitle } from "../src/pages/_shared/overview-state.ts";
 import { runFace } from "../src/pages/_shared/run-words.ts";
 import { approvalOutcome } from "../src/pages/inbox/approvals.ts";
 import { healthCards } from "../src/pages/monitor/health-face.ts";
 import { workflowName } from "../src/pages/monitor/runs-face.tsx";
+
+const STUDIO_API_SRC = join(import.meta.dirname, "../../studio-api/src");
 
 const deploy = (status: string, action = "environment.deploy"): TimelineDeploy => ({
   kind: "deploy",
@@ -37,6 +43,8 @@ describe("History's deploy titles and tags (P0-4)", () => {
     ["timed_out", "Deploying revision 4 to production timed out", "Rolling back production to revision 4 timed out"],
     ["rolled_sideways", "Deploying revision 4 to production ended in an unknown state", "Rolling back production to revision 4 ended in an unknown state"],
     ["", "Deploying revision 4 to production ended in an unknown state", "Rolling back production to revision 4 ended in an unknown state"],
+    ["forbidden", "Deploying revision 4 to production was refused", "Rolling back production to revision 4 was refused"],
+    ["validation_failed", "Deploying revision 4 to production was refused", "Rolling back production to revision 4 was refused"],
   ])("a %j deploy is titled for how it ended, in History and on Overview", (status, title, rollbackTitle) => {
     expect(deployTitle(deploy(status))).toBe(title);
     expect(activityTitle(deploy(status))).toBe(title);
@@ -58,12 +66,55 @@ describe("History's deploy titles and tags (P0-4)", () => {
     expect(deployResult(deploy("mystery"))).toEqual({ status: "neutral", word: "Unknown" });
   });
 
-  it.each(["succeeded", "success", "failed", "error", "errored", "refused", "rejected", "running", "pending", "cancelled", "timed_out", "", "mystery"])(
-    "History and Deploys agree on a %j deploy",
-    (status) => {
-      expect(deployResult(deploy(status))).toEqual(resultFace(status));
-    },
-  );
+  it.each([
+    "succeeded",
+    "success",
+    "forbidden",
+    "validation_failed",
+    "failed",
+    "error",
+    "errored",
+    "refused",
+    "rejected",
+    "running",
+    "pending",
+    "cancelled",
+    "timed_out",
+    "",
+    "mystery",
+  ])("History and Deploys agree on a %j deploy", (status) => {
+    expect(deployResult(deploy(status))).toEqual(resultFace(status));
+  });
+});
+
+describe("every status studio-api records for a deploy has a row (story 13.4)", () => {
+  // The audit entries History shows as deploys (index.ts's history feed): environment.deploy, .promote and .rollback.
+  const DEPLOY_ACTIONS = ["environment.deploy", "environment.promote", "environment.rollback"];
+
+  it.each([...DEPLOY_AUDIT_STATUSES])("%j reads as a known deploy status, never live, a success only when it succeeded", (status) => {
+    const face = statusFace("deploy", status);
+    expect(face.known).toBe(true);
+    expect(face.live).toBe(false);
+    expect(face.success).toBe(status === "succeeded");
+    expect(deployTitle(deploy(status))).not.toMatch(/unknown state/);
+  });
+
+  it("the list is every status index.ts and rollback-target.ts write for those actions", () => {
+    const written = new Set<string>();
+    for (const file of ["index.ts", "rollback-target.ts"]) {
+      const source = readFileSync(join(STUDIO_API_SRC, file), "utf8");
+      // each audit write, from its call to the end of its object
+      for (const call of source.split(/recordStudioAuditLog\(|await record\(/).slice(1)) {
+        const entry = call.slice(0, call.indexOf("});"));
+        const action = /action:\s*([^,\n]+)/.exec(entry)?.[1] ?? "";
+        if (!DEPLOY_ACTIONS.some((a) => action.includes(`"${a}"`))) continue;
+        const status = /status:\s*"([a-z_]+)"/.exec(entry);
+        expect(status, `a deploy audit write whose status is not a literal: ${entry.slice(0, 200)}`).not.toBeNull();
+        written.add(status![1]!);
+      }
+    }
+    expect([...written].sort()).toEqual([...DEPLOY_AUDIT_STATUSES].sort());
+  });
 });
 
 describe("unknown states read Unknown (P1-11)", () => {
