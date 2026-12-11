@@ -6,7 +6,8 @@ import type { Permission } from "../../data/permissions.ts";
 import { Table } from "../../ui/table.tsx";
 import type { TableAction, TableColumn } from "../../ui/table.tsx";
 import { Tag } from "../../ui/tag.tsx";
-import { actionWord, relativeAge, resultFace } from "./deploy-face.ts";
+import { absoluteTime, relativeAge } from "../../copy/time.ts";
+import { actionWord, resultFace } from "./deploy-face.ts";
 import { deploySucceeded, liveDeployIndex } from "../_shared/status-map.ts";
 import type { DeployEnvironment } from "./deploy-face.ts";
 import { authorDisplayName } from "../../data/people.ts";
@@ -124,7 +125,12 @@ export function DeployHistory(props: DeployHistoryProps) {
       },
     },
     ...(env === "sandbox" ? [] : [{ id: "by", header: DEPLOYS_COPY.history.by, value: (r: HistoryRow) => r.by }]),
-    { id: "when", header: DEPLOYS_COPY.history.when, value: (r) => r.at, cell: (r) => <span title={r.at}>{r.at ? relativeAge(r.at, now) : ""}</span> },
+    {
+      id: "when",
+      header: DEPLOYS_COPY.history.when,
+      value: (r) => r.at,
+      cell: (r) => <span title={absoluteTime(r.at)}>{r.at ? relativeAge(r.at, now) : ""}</span>,
+    },
   ];
 
   const rowActions =

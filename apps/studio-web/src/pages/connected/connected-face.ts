@@ -1,16 +1,15 @@
 import type { CloudflareTokenMetadataSummary, ConnectedProjectShadowEntry, ConnectedProjectTimelineEntry } from "../../api.ts";
 import { CONNECTED_COPY } from "../../copy/connected.ts";
+import { absoluteTime } from "../../copy/time.ts";
 import type { Status } from "../../ui/tag.tsx";
 
 // Story 11.19: the Connected apps page's words and numbers, as pure functions (behaviour carried over from story 2.14's
 // ConnectedProjectsView unchanged): hours in UTC, shares and error rates as percentages, a group's state and since, and
 // the tokens the add and replace sheets offer.
 
-/** `2026-11-20 09:00 UTC`: the hour a group's state began (the server rounds to the hour). */
+/** `09:00 UTC on 20 Nov 2026`: the hour a group's state began (the server rounds to the hour). */
 function formatHour(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return `${d.toISOString().slice(0, 10)} ${d.toISOString().slice(11, 13)}:00 UTC`;
+  return absoluteTime(iso) ?? "an unknown time";
 }
 
 /** A share as a percentage: whole numbers from 10%, one decimal below; an em dash with nothing to divide by. */

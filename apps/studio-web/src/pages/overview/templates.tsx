@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { Ref } from "react";
 import type { StarterTemplate } from "../../api.ts";
 import { describeError } from "../../copy/errors.ts";
+import { TEMPLATE_COPY } from "../../copy/templates.ts";
 import { useCan } from "../../data/permissions.ts";
 import { useRevert } from "../../data/revisions.ts";
 import { takeOwnRevision, templateBlueprint, useApplyTemplate, useTemplates } from "../../data/templates.ts";
@@ -60,8 +61,8 @@ export function TemplatePicker({ project, search, titleRef, onStartEmpty, onAppl
       setApplied(result.revision);
       onApplied();
       const before = result.parentRevision ?? result.revision - 1;
-      toast(`Added ${template.name}`, {
-        description: "Your app now has its bricks, data tables and workflows.",
+      toast(TEMPLATE_COPY.added(template.name), {
+        description: TEMPLATE_COPY.addedBody,
         action: (dismiss) => (
           <TemplateUndo
             project={project}
@@ -81,15 +82,11 @@ export function TemplatePicker({ project, search, titleRef, onStartEmpty, onAppl
 
   const failure = apply.error ? describeError(apply.error) : null;
   const opening = applied !== null && currentRevision < applied;
-  const busyReason = picked && (apply.isPending || opening) ? `Studio is adding ${picked.name}.` : null;
+  const busyReason = picked && (apply.isPending || opening) ? TEMPLATE_COPY.adding(picked.name) : null;
 
   return (
     <div data-testid="view-overview" data-state="picker" className="flex min-w-0 flex-col gap-6">
-      <PageHeader
-        titleRef={titleRef}
-        title="What are you building?"
-        description="Start from a template. It adds the bricks, data tables and workflows that kind of app needs, as one change you can undo."
-      />
+      <PageHeader titleRef={titleRef} title={TEMPLATE_COPY.title} description={TEMPLATE_COPY.description} />
 
       {failure && picked ? (
         <div
@@ -110,7 +107,7 @@ export function TemplatePicker({ project, search, titleRef, onStartEmpty, onAppl
 
       <section aria-labelledby="overview-templates-title" data-testid="overview-templates" className="flex min-w-0 flex-col gap-3">
         <h2 id="overview-templates-title" className="type-h2 text-text-primary">
-          Starter templates
+          {TEMPLATE_COPY.heading}
         </h2>
         {templates.isError ? (
           <div data-testid="overview-templates-error" className="rounded-md elev-sunk p-4">
@@ -131,7 +128,7 @@ export function TemplatePicker({ project, search, titleRef, onStartEmpty, onAppl
           <ul className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
             {templates.data.map((template) => {
               const extras = templateExtras(template);
-              const reason = gate.reason ?? busyReason ?? (templateBlueprint(template) ? null : "Studio can't add this template yet.");
+              const reason = gate.reason ?? busyReason ?? (templateBlueprint(template) ? null : TEMPLATE_COPY.cantAdd);
               return (
                 <li key={template.id} data-testid={`overview-template-${template.id}`} className="flex min-w-0">
                   <Card
@@ -140,11 +137,16 @@ export function TemplatePicker({ project, search, titleRef, onStartEmpty, onAppl
                     onOpen={() => void pick(template)}
                     disabledReason={reason}
                     headingLevel={3}
+                    wrapTitle
                     className="w-full"
                   >
                     <div className="flex min-w-0 flex-col gap-1">
-                      <p className="type-caption text-text-secondary">Bricks it turns on{extras ? `, with ${extras}` : ""}:</p>
-                      <ul aria-label={`Bricks in ${template.name}`} data-testid="overview-template-bricks" className="flex min-w-0 flex-wrap gap-x-3 gap-y-1">
+                      <p className="type-caption text-text-secondary">{TEMPLATE_COPY.includes(extras)}</p>
+                      <ul
+                        aria-label={TEMPLATE_COPY.bricksLabel(template.name)}
+                        data-testid="overview-template-bricks"
+                        className="flex min-w-0 flex-wrap gap-x-3 gap-y-1"
+                      >
                         {brickNames(template.bricks, catalog).map((name, i) => (
                           <li key={template.bricks[i]} className="type-caption text-text-primary">
                             {name}

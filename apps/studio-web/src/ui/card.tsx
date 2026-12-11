@@ -14,8 +14,10 @@ import { Tooltip } from "./tooltip.tsx";
 // A disabled card (story 8.9) keeps its tab stop, marked aria-disabled, and says why in a line of text inside it.
 
 export interface CardProps {
-  /** One line; a long title is cut off with the full text in a tooltip. */
+  /** One line; a long title is cut off with the full text in a tooltip, unless `wrapTitle`. */
   title: string;
+  /** Story 13.7: the title wraps onto more lines instead of being cut (a template's name is read in full). */
+  wrapTitle?: boolean;
   description?: string;
   /** A status beside the title (a Tag). */
   meta?: ReactNode;
@@ -51,6 +53,7 @@ export function Card({
   loading = false,
   slowAfterMs,
   headingLevel = 3,
+  wrapTitle = false,
   className,
 }: CardProps) {
   const titleId = useId();
@@ -99,7 +102,7 @@ export function Card({
         <div className="flex min-w-0 flex-col gap-1">
           <Heading id={titleId} className="min-w-0 type-h2 text-text-primary">
             {/* The span holds the single line: a heading's balanced wrap would otherwise undo the ellipsis. */}
-            <span ref={setTitleElement} className="block truncate">
+            <span ref={setTitleElement} className={wrapTitle ? "block break-words" : "block truncate"}>
               {title}
             </span>
           </Heading>

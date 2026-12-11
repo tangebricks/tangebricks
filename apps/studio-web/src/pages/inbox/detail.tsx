@@ -21,7 +21,8 @@ import { Tag } from "../../ui/tag.tsx";
 import { AssetsDiffSection } from "../../components/AssetsDiffSection.tsx";
 import { IntegrationsDiffSection } from "../../components/IntegrationsDiffSection.tsx";
 import { canvasWorkflowOf, changeRows, codeReviewOf, touchedObjects } from "./changes.ts";
-import { isPending, outcome, proposalTitle, proposerName, relativeAge, riskTag } from "./items.ts";
+import { absoluteTime, relativeAge } from "../../copy/time.ts";
+import { isPending, outcome, proposalTitle, proposerName, riskTag } from "./items.ts";
 
 // Stories 8.1 and 8.4 (EXPERIENCE.md Inbox, suggested-change detail; component-specs 15, 16; DESIGN.md floating action
 // bar): the selected suggested change, top to bottom. Who suggested it and when; the title and the plain summary the
@@ -131,7 +132,6 @@ export function InboxDetail({ project, proposal, userId, now, onShowOnCanvas }: 
             ? "1 change"
             : `${chosenInOrder.length} of ${n} changes chosen`;
 
-  const createdAt = new Date(proposal.createdAt);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [announcement, setAnnouncement] = useState("");
   const wasPending = useRef(pending);
@@ -179,7 +179,7 @@ export function InboxDetail({ project, proposal, userId, now, onShowOnCanvas }: 
         <p className="type-caption text-text-secondary">
           <span data-testid="inbox-detail-agent">{proposerName(proposal, userId)}</span>
           {" · "}
-          <time dateTime={proposal.createdAt} title={Number.isNaN(createdAt.getTime()) ? undefined : createdAt.toLocaleString()} className="tabular-nums">
+          <time dateTime={proposal.createdAt} title={absoluteTime(proposal.createdAt)} className="tabular-nums">
             {relativeAge(proposal.createdAt, now)}
           </time>
         </p>

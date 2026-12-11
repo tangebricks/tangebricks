@@ -1,6 +1,8 @@
 // Story 9.1 (AD-10; EXPERIENCE.md Voice and Tone, Workflows): the plain words of the Workflows page. "Step", not
 // "node"; sentence case; every empty or missing state says what to do next.
 
+import { countOf } from "./count.ts";
+
 /** The kind line on a step card: the step picker's groups (the epic's 2026-12-07 decision). */
 export const STEP_KIND = {
   trigger: "Trigger",
@@ -391,17 +393,13 @@ export const MORE_COPY = {
 export const CANVAS_EDIT_COPY = {
   deleted: (names: string[]) => (names.length === 1 ? `Deleted ${names[0]}` : `Deleted ${names.length} steps`),
   disconnected: (n: number) => (n === 1 ? "Removed 1 wire" : `Removed ${n} wires`),
-  deletedBoth: (steps: number, wires: number) => `Deleted ${steps === 1 ? "1 step" : `${steps} steps`} and ${wires === 1 ? "1 wire" : `${wires} wires`}`,
+  deletedBoth: (steps: number, wires: number) => `Deleted ${countOf(steps, "step", "steps")} and ${countOf(wires, "wire", "wires")}`,
   deleteSummary: (steps: number, wires: number) =>
     steps === 0
-      ? wires === 1
-        ? "Remove 1 wire"
-        : `Remove ${wires} wires`
+      ? `Remove ${countOf(wires, "wire", "wires")}`
       : wires === 0
-        ? steps === 1
-          ? "Delete 1 step"
-          : `Delete ${steps} steps`
-        : `Delete ${steps} steps and ${wires} wires`,
+        ? `Delete ${countOf(steps, "step", "steps")}`
+        : `Delete ${countOf(steps, "step", "steps")} and ${countOf(wires, "wire", "wires")}`,
   connectSummary: (from: string, to: string) => `Connect ${from} to ${to}`,
   connected: (from: string, to: string) => `Connected ${from} to ${to}`,
   removedWire: (from: string, to: string) => `Removed the wire from ${from} to ${to}`,
@@ -409,3 +407,11 @@ export const CANVAS_EDIT_COPY = {
   undo: "Undo",
   undoBusy: "Saving a change. Undo is back in a moment.",
 } as const;
+
+// Story 13.7: what a screen reader hears when a step's output is pinned or unpinned, and after a jump to an issue.
+export const PIN_ANNOUNCEMENTS = {
+  pinned: (step: string) => `Pinned the output of ${step}`,
+  notPinned: (step: string) => `The output of ${step} wasn't pinned`,
+  unpinned: (step: string) => `Unpinned the output of ${step}`,
+  jumped: (sentence: string) => `Jumped to the issue: ${sentence}`,
+};

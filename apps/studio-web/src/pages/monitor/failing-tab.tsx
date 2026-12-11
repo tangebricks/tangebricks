@@ -7,7 +7,8 @@ import { useRuns } from "../../data/runs.ts";
 import { useStudioStore } from "../../store.ts";
 import { Table } from "../../ui/table.tsx";
 import type { TableColumn } from "../../ui/table.tsx";
-import { runAge, triggerWord } from "../_shared/run-words.ts";
+import { absoluteTime, relativeAge } from "../../copy/time.ts";
+import { triggerWord } from "../_shared/run-words.ts";
 import { FailedRunsLink, ReplayLink, failedRunsSearchIn, workflowName } from "./runs-face.tsx";
 import type { MonitorLinkContext } from "./runs-face.tsx";
 
@@ -67,14 +68,14 @@ export function FailingTab({ context, health }: { context: MonitorLinkContext; h
       id: "when",
       header: MONITOR_COPY.failing.columns.when,
       value: (run) => run.startedAt,
-      cell: (run) => <span title={run.startedAt}>{runAge(run.startedAt, Date.now())}</span>,
+      cell: (run) => <span title={absoluteTime(run.startedAt)}>{relativeAge(run.startedAt, Date.now())}</span>,
     },
     { id: "trigger", header: MONITOR_COPY.failing.columns.trigger, value: (run) => triggerWord(run.triggerType) },
     {
       id: "run",
       header: MONITOR_COPY.failing.columns.run,
       value: (run) => run.startedAt,
-      cell: (run) => <ReplayLink context={context} runId={run.runId} workflowId={run.workflowId} when={runAge(run.startedAt, Date.now())} />,
+      cell: (run) => <ReplayLink context={context} runId={run.runId} workflowId={run.workflowId} when={relativeAge(run.startedAt, Date.now())} />,
     },
   ];
 
@@ -130,7 +131,7 @@ export function FailingTab({ context, health }: { context: MonitorLinkContext; h
           rows={failedRows}
           more={more}
           rowId={(run) => run.runId}
-          rowLabel={(run) => MONITOR_COPY.runs.runLabel(workflowName(workflows, run.workflowId), runAge(run.startedAt, Date.now()))}
+          rowLabel={(run) => MONITOR_COPY.runs.runLabel(workflowName(workflows, run.workflowId), relativeAge(run.startedAt, Date.now()))}
           onRowClick={(run) => toRuns(run.workflowId)}
           loading={failedRuns.isPending}
           {...(runsFailure

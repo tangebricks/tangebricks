@@ -7,7 +7,8 @@ import { invalidateProposals, proposalsKey, useAcceptProposal, useProposals } fr
 import { DEFAULT_VIEW, hrefForState, inboxSearchSchema, viewFromSearch } from "../src/navigation.ts";
 import type { StudioNavigationState } from "../src/navigation.ts";
 import { InboxDetail, outcomeSentence } from "../src/pages/inbox/detail.tsx";
-import { inboxItems, inboxRow, proposalTitle, proposerName, relativeAge } from "../src/pages/inbox/items.ts";
+import { relativeAge } from "../src/copy/time.ts";
+import { inboxItems, inboxRow, proposalTitle, proposerName } from "../src/pages/inbox/items.ts";
 import { useStudioStore } from "../src/store.ts";
 import type { ProposalRecord, StudioOrgRole } from "../src/types.ts";
 import { useLiveProjectSync } from "../src/useLiveProjectSync.ts";
@@ -344,7 +345,7 @@ describe("the Inbox's page logic", () => {
     expect(proposerName(proposal({ proposalId: "x", actor: { type: "human", id: "usr_1" } }), "usr_1")).toBe("You");
     expect(proposerName(proposal({ proposalId: "x", actor: { type: "human", id: "usr_2" } }), "usr_1")).toBe("usr_2");
     const now = Date.parse("2026-12-04T10:00:00.000Z");
-    expect(relativeAge("2026-12-04T09:59:30.000Z", now)).toBe("Just now");
+    expect(relativeAge("2026-12-04T09:59:30.000Z", now)).toBe("just now");
     expect(relativeAge("2026-12-04T09:55:00.000Z", now)).toBe("5 min ago");
     expect(relativeAge("2026-12-04T07:00:00.000Z", now)).toBe("3 h ago");
     expect(relativeAge("2026-12-02T10:00:00.000Z", now)).toBe("2 d ago");
@@ -354,9 +355,7 @@ describe("the Inbox's page logic", () => {
   it("describes each change verb first", () => {
     expect(describeChange({ opId: "1", type: "add_entity", entity: { name: "invoices", fields: [] } } as never)).toBe("Add the invoices data table");
     expect(describeChange({ opId: "2", type: "update_node", workflowId: "wf", nodeId: "n1" } as never)).toBe("Change a step in a workflow");
-    expect(describeChange({ opId: "3", type: "connect_edges", workflowId: "wf", edges: [{}, {}] } as never)).toBe(
-      "Add 2 connections between steps in a workflow",
-    );
+    expect(describeChange({ opId: "3", type: "connect_edges", workflowId: "wf", edges: [{}, {}] } as never)).toBe("Add 2 wires between steps in a workflow");
     expect(describeChange({ opId: "4", type: "set_integration", app: "stripe", integration: null } as never)).toBe("Remove the imported stripe API");
   });
 });

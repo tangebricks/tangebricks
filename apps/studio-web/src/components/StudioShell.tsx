@@ -29,6 +29,7 @@ import { focusInboxList } from "../notifications/arrivals.ts";
 import { InboxNotifications } from "../notifications/inbox-notifications.tsx";
 import { usePushRefresh } from "../notifications/push-control.tsx";
 import { useCan } from "../data/permissions.ts";
+import { useDeployGate } from "../data/deploy-gate.ts";
 import { getActiveOrg, useStudioStore } from "../store.ts";
 import { computeStudioValidationIssues, formatRoleLabel, projectLabel } from "../types.ts";
 import type { StudioNavTab } from "../types.ts";
@@ -212,7 +213,7 @@ export function StudioShell({ children }: StudioShellProps = {}) {
   usePushRefresh(user ? (activeOrg?.id ?? null) : null);
   // AD-13: every gate here comes from the role helper.
   const editGate = useCan("edit_blueprint");
-  const deployGate = useCan("deploy");
+  const deployGate = useDeployGate();
   const createProjectGate = useCan("create_project");
   const byocGate = useCan("move_sandbox_to_byoc");
   const approveGate = useCan("approve_requests");

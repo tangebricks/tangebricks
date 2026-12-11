@@ -8,7 +8,7 @@ import { countOf } from "./count.ts";
 import type { ChangeNames } from "./change-names.ts";
 
 // Story 8.1 (EXPERIENCE.md Voice and Tone; architecture Consistency Conventions): one change of a suggested change in
-// plain words. UI copy uses the plain names (step, data table, connection); the ids stay as the server sent them,
+// plain words. UI copy uses the plain names (step, data table, wire); the ids stay as the server sent them,
 // because the builder searches for them. Story 8.4 adds the names of the objects the Inbox groups changes under, and
 // the words for an accept the server refuses (AD-10: the sentence here, the wire code only in a collapsed Details).
 
@@ -137,9 +137,9 @@ export function describeChange(op: Op, before: ChangeNames = {}): string {
       return `${name ? `Remove the step ${name}` : "Remove a step"} from ${theWorkflow(op.workflowId)}`;
     }
     case "connect_edges":
-      return `Add ${plural(op.edges.length, "connection", "connections")} between steps in ${theWorkflow(op.workflowId)}`;
+      return `Add ${plural(op.edges.length, "wire", "wires")} between steps in ${theWorkflow(op.workflowId)}`;
     case "disconnect_edge":
-      return `Remove a connection between steps in ${theWorkflow(op.workflowId)}`;
+      return `Remove a wire between steps in ${theWorkflow(op.workflowId)}`;
     case "bind_secret_ref":
       return `Use the secret ${op.secretName} in ${op.targetId}`;
     case "unbind_secret_ref":

@@ -1,5 +1,6 @@
 // Story 11.1: what the Deploys page shows for each environment, from the API's answers.
 import { describe, expect, it } from "vitest";
+import { relativeAge } from "../src/copy/time.ts";
 import type { EnvironmentDeploymentRecordPayload, ProjectDeployEnvironmentRecord } from "../src/api.ts";
 import {
   actionWord,
@@ -8,7 +9,6 @@ import {
   healthFromSummary,
   liveDeployment,
   previousDeployment,
-  relativeAge,
   resultFace,
   sandboxHealth,
   sandboxMeta,

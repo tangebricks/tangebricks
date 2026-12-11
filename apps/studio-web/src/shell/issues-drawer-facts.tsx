@@ -30,12 +30,12 @@ export interface IssuesDrawerFacts {
 export function issuesDrawerFacts(input: { project: CheckState; secrets: CheckState; issueCount: number; revision: number }): IssuesDrawerFacts {
   const { project, secrets, issueCount, revision } = input;
   if (project === "error") {
-    return { title: "Blueprint validation", listIssues: false, status: "The project could not be loaded, so its checks could not run." };
+    return { title: "Readiness checks", listIssues: false, status: "The project could not be loaded, so its checks could not run." };
   }
   if (project === "loading") {
-    return { title: "Blueprint validation", listIssues: false, status: "The project is still loading; its checks run once it has loaded." };
+    return { title: "Readiness checks", listIssues: false, status: "The project is still loading; its checks run once it has loaded." };
   }
-  const title = `Blueprint validation: ${issueCount} ${issueCount === 1 ? "issue" : "issues"}`;
+  const title = `Readiness checks: ${issueCount} ${issueCount === 1 ? "issue" : "issues"}`;
   if (secrets === "error") {
     return { title, listIssues: true, status: "The secrets could not be loaded, so the secret checks could not run." };
   }

@@ -9,7 +9,8 @@ import { EmptyState } from "../../ui/empty-state.tsx";
 import { ErrorState } from "../../ui/error-state.tsx";
 import { Loading, Skeleton } from "../../ui/skeleton.tsx";
 import { Tag } from "../../ui/tag.tsx";
-import { kindWord, relativeAge, typedSecretFace } from "./secret-face.ts";
+import { relativeAge } from "../../copy/time.ts";
+import { kindWord, typedSecretFace } from "./secret-face.ts";
 
 // Story 11.10 (EXPERIENCE.md Connections; DESIGN.md: a status is a dot and a word): the secrets Studio keeps sealed. Each
 // row shows the name and handle, the status ("Saved": Studio holds the value; nothing has signed in with it), the kind,

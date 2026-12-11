@@ -8,7 +8,8 @@ import { Callout } from "../../ui/callout.tsx";
 import { Card } from "../../ui/card.tsx";
 import { ErrorState } from "../../ui/error-state.tsx";
 import { Tag } from "../../ui/tag.tsx";
-import { cloudflareFace, relativeAge } from "./secret-face.ts";
+import { relativeAge } from "../../copy/time.ts";
+import { cloudflareFace } from "./secret-face.ts";
 
 // Story 11.10 (EXPERIENCE.md Connections): the Cloudflare account the project deploys to, from the environments answer's
 // active token: the account's name and id, the token's last 4 characters and its status. Re-check asks Cloudflare

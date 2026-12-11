@@ -1,4 +1,5 @@
 import type { StudioOrgRole } from "../types.ts";
+import { countOf } from "./count.ts";
 
 // Story 11.16 (AD-10; EXPERIENCE.md Settings): the Settings page's words, and the invite the invited person answers.
 // Story 11.17 adds Project (the display name and the read-only slug) and Retention (moved from History); story 11.18
@@ -30,7 +31,7 @@ export const SETTINGS_COPY = {
     unchanged: "Change the name first.",
     saved: (name: string) => `Renamed to ${name}.`,
     cleared: "Name cleared. The project shows its slug.",
-    tooLong: (max: number) => `Use ${max} characters or fewer.`,
+    tooLong: (max: number) => `Use ${countOf(max, "character", "characters")} or fewer.`,
     badCharacters: "Use letters, numbers, spaces and punctuation only. Line breaks and hidden characters can't be used.",
     slugLabel: "Slug",
     slugHelper:
@@ -47,7 +48,7 @@ export const SETTINGS_COPY = {
     intro: (name: string) => `Deleting ${name} removes it from Studio for everyone in your organization. It can't be undone.`,
     deletedTitle: "What Studio deletes",
     deleted: [
-      "The blueprint and its whole history: revisions, suggested changes and approval requests",
+      "The project's bricks, data tables and workflows, and their whole history: revisions, suggested changes and approval requests",
       "Secrets and connections saved for this project",
       "The hosted sandbox and its test data",
       "Agent tokens that only work on this project",

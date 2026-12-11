@@ -13,7 +13,8 @@ import { Select } from "../../ui/select.tsx";
 import { Table } from "../../ui/table.tsx";
 import type { TableColumn } from "../../ui/table.tsx";
 import { Tag } from "../../ui/tag.tsx";
-import { runAge, runFace, triggerWord } from "../_shared/run-words.ts";
+import { absoluteTime, relativeAge } from "../../copy/time.ts";
+import { runFace, triggerWord } from "../_shared/run-words.ts";
 import { ReplayLink, workflowName } from "./runs-face.tsx";
 import type { MonitorLinkContext } from "./runs-face.tsx";
 
@@ -75,7 +76,7 @@ export function RunsTab({ context }: { context: MonitorLinkContext }) {
       id: "when",
       header: MONITOR_COPY.runs.columns.when,
       value: (run) => run.startedAt,
-      cell: (run) => <span title={run.startedAt}>{runAge(run.startedAt, Date.now())}</span>,
+      cell: (run) => <span title={absoluteTime(run.startedAt)}>{relativeAge(run.startedAt, Date.now())}</span>,
     },
     {
       id: "duration",
@@ -88,7 +89,7 @@ export function RunsTab({ context }: { context: MonitorLinkContext }) {
       id: "run",
       header: MONITOR_COPY.runs.columns.run,
       value: (run) => run.startedAt,
-      cell: (run) => <ReplayLink context={context} runId={run.runId} workflowId={run.workflowId} when={runAge(run.startedAt, Date.now())} />,
+      cell: (run) => <ReplayLink context={context} runId={run.runId} workflowId={run.workflowId} when={relativeAge(run.startedAt, Date.now())} />,
     },
   ];
 
@@ -145,7 +146,7 @@ export function RunsTab({ context }: { context: MonitorLinkContext }) {
           columns={columns}
           rows={runs}
           rowId={(run) => run.runId}
-          rowLabel={(run) => MONITOR_COPY.runs.runLabel(workflowName(workflows, run.workflowId), runAge(run.startedAt, Date.now()))}
+          rowLabel={(run) => MONITOR_COPY.runs.runLabel(workflowName(workflows, run.workflowId), relativeAge(run.startedAt, Date.now()))}
           onRowClick={openRun}
           more={more}
           loading={query.isPending}

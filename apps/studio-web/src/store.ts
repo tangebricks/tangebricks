@@ -67,7 +67,8 @@ import type {
   SyncStatus,
   WorkflowDefinition,
 } from "./types.ts";
-import { COMPARE_COPY, REPLAY_COPY } from "./copy/workflows.ts";
+import { readinessCopy, subjectOfIssue } from "./copy/readiness.ts";
+import { COMPARE_COPY, PIN_ANNOUNCEMENTS, REPLAY_COPY } from "./copy/workflows.ts";
 import { activeRoleOf, can } from "./data/permissions.ts";
 import { isDryOutput } from "./dry-output.ts";
 import {
@@ -524,6 +525,12 @@ const initialReadiness = computeStudioReadiness(initialEmptyState, DEFAULT_CATAL
 
 /** What an action that awaited the network answers when the session it started in has ended meanwhile. */
 const SIGNED_OUT = "Signed out while this was in progress";
+
+/** Story 13.7: a step by its label for an announcement, never its id. */
+function stepLabelOf(state: BlueprintState | null, workflowId: string, nodeId: string): string {
+  const node = state?.workflows.find((w) => w.id === workflowId)?.nodes.find((n) => n.id === nodeId);
+  return node?.label?.trim() || "the step";
+}
 
 const BASE_STATE = {
   user: null as StudioUser | null,
@@ -1055,7 +1062,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       view: issue.nav === "data" ? { ...state.view, dataTab: "fields" } : state.view,
       highlightedInspectorField: issue.fieldKey ?? null,
       workflowNodeSearch: issue.nodeId ?? "",
-      liveAnnouncement: `Jumped to validation issue: ${issue.message}`,
+      liveAnnouncement: PIN_ANNOUNCEMENTS.jumped(readinessCopy(issue.code, subjectOfIssue(issue, state.projectState), { withDetails: false }).sentence),
     }));
     if (options?.navigate !== false) navigate();
   },
@@ -1125,7 +1132,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           },
         },
       },
-      liveAnnouncement: `Pinned output for node ${nodeId}`,
+      liveAnnouncement: PIN_ANNOUNCEMENTS.pinned(stepLabelOf(prev.projectState, workflowId, nodeId)),
     }));
 
     try {
@@ -1155,7 +1162,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         return {
           pinnedStepOutputs: flat,
           pinnedOutputsByWorkflow: { ...prev.pinnedOutputsByWorkflow, [workflowId]: wfPins },
-          liveAnnouncement: `Output for node ${nodeId} was not pinned`,
+          liveAnnouncement: PIN_ANNOUNCEMENTS.notPinned(stepLabelOf(prev.projectState, workflowId, nodeId)),
         };
       });
       const msg = err instanceof Error ? err.message : String(err);
@@ -1182,7 +1189,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           ...prev.pinnedOutputsByWorkflow,
           [workflowId]: nextWf,
         },
-        liveAnnouncement: `Unpinned output for node ${nodeId}`,
+        liveAnnouncement: PIN_ANNOUNCEMENTS.unpinned(stepLabelOf(prev.projectState, workflowId, nodeId)),
       };
     });
 

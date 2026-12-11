@@ -38,7 +38,7 @@ export const DATA_COPY = {
   brickApiBody: "The brick's page on Bricks lists what it adds, its routes included.",
   openBrick: "Open the brick",
   unknownFields: "Studio has no fields for this table.",
-  unknownFieldsBody: "It is in this environment's database but not in your blueprint. Its records are under Records.",
+  unknownFieldsBody: "It is in this environment's database but not in your project's data tables. Its records are under Records.",
   openRecords: "Open Records",
   noTablesTitle: "Data tables hold the records your app and its workflows read and write.",
   noTablesBody: "Add a table and its fields, then connect a step to it. Each workspace keeps its own records.",
@@ -173,7 +173,7 @@ export const FIELDS_COPY = {
   required: "Required",
   optional: "Optional",
   details: {
-    upTo: (max: number) => `Up to ${max.toLocaleString("en-US")} characters`,
+    upTo: (max: number) => `Up to ${max.toLocaleString("en-US")} ${max === 1 ? "character" : "characters"}`,
     range: (min: number, max: number) => `From ${min.toLocaleString("en-US")} to ${max.toLocaleString("en-US")}`,
     atLeast: (min: number) => `At least ${min.toLocaleString("en-US")}`,
     atMost: (max: number) => `At most ${max.toLocaleString("en-US")}`,
@@ -283,7 +283,7 @@ export const FIELDS_COPY = {
     valuesRemoved: (values: readonly string[]) => `Records set to ${values.join(", ")} keep a value that is no longer allowed.`,
     currenciesRemoved: (codes: readonly string[]) => `Amounts in ${codes.join(", ")} keep a currency that is no longer allowed.`,
     nowRequired: "Records without a value stay empty until they are changed.",
-    shorter: (max: number) => `Values longer than ${max.toLocaleString("en-US")} characters stay as they are.`,
+    shorter: (max: number) => `Values longer than ${max.toLocaleString("en-US")} ${max === 1 ? "character" : "characters"} stay as they are.`,
   },
   linkedFrom: (tables: readonly string[]) =>
     `${tables.length === 1 ? `The table ${tables[0]} links` : `The tables ${tables.join(", ")} link`} to this table. Remove those links first.`,

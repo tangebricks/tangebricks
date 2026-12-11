@@ -6,6 +6,7 @@ import type { TimelineEntry } from "../../data/timeline.ts";
 import type { StudioSearch } from "../../navigation.ts";
 import type { StudioValidationIssue } from "../../types.ts";
 import { approvalRequester, approvalTitle, authorName, changeCredit, deployTitle } from "./history-items.ts";
+import { relativeAge } from "../../copy/time.ts";
 
 // Story 8.8: Overview's page logic, kept pure so it is unit tested. Where the app stands (the revision each environment
 // runs, the one the project treats as live), the single next action in its fixed priority, where a Fix jumps, and what a
@@ -253,21 +254,6 @@ export function fixTarget(issue: IssueTarget, project: string, env?: "production
 
 /** How many timeline rows Recent activity shows. */
 export const RECENT_ACTIVITY = 5;
-
-const MINUTE = 60_000;
-const HOUR = 60 * MINUTE;
-const DAY = 24 * HOUR;
-
-/** "Just now", "5 min ago", "3 h ago", "2 d ago". */
-function relativeAge(iso: string, now: number): string {
-  const at = Date.parse(iso);
-  if (Number.isNaN(at)) return "";
-  const elapsed = Math.max(0, now - at);
-  if (elapsed < MINUTE) return "Just now";
-  if (elapsed < HOUR) return `${Math.floor(elapsed / MINUTE)} min ago`;
-  if (elapsed < DAY) return `${Math.floor(elapsed / HOUR)} h ago`;
-  return `${Math.floor(elapsed / DAY)} d ago`;
-}
 
 const REVERT = /^Revert to (?:revision |r)(\d+)\b/;
 

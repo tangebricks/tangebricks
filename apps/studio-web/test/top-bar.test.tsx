@@ -138,9 +138,12 @@ describe("the environment chip's menu", () => {
       "SandboxRunning r11, expires in 5 days",
     ]);
     expect(options[0]!.getAttribute("aria-checked")).toBe("true");
-    expect(within(menu).getByTestId("env-menu-sandbox").textContent).toContain("https://acme.sandbox.projectx.dev");
+    // Story 13.7: the sandbox line says where to try the app; it never prints the sandbox's address (an old-domain one).
+    expect(within(menu).getByTestId("env-menu-sandbox").textContent).toContain("Runs on Studio's account. Try it from Overview.");
+    expect(within(menu).getByTestId("env-menu-sandbox").textContent).not.toMatch(/projectx|https?:\/\//);
     expect(within(menu).getByTestId("env-menu-sandbox").getAttribute("data-sandbox-build-hash")).toBe("f".repeat(64));
     expect(within(menu).getByTestId("env-menu-sandbox-usage").textContent).toContain("120/1000 requests");
+    expect(within(menu).getByTestId("env-menu-sandbox-usage").textContent).toMatch(/data rows$/);
     expect(within(menu).getByTestId("move-to-byoc-button").textContent).toContain("Move to my Cloudflare account");
     expect(within(menu).getByTestId("env-menu-upgrades").textContent).toContain("Needs acknowledgement before it deploys: audit-trail 1.3.1 → 2.0.0 (major)");
     expect(within(menu).getByTestId("env-menu-drift").textContent).toContain("Drift found");
@@ -365,7 +368,7 @@ describe("the command palette's items (story 7.7 review)", () => {
     const groups = paletteGroups({ projectState: null, catalog: {}, revisions, openPage: vi.fn(), select, toggleOutline });
     const revs = groups.find((g) => g.heading === "Revisions")!;
     expect(revs.items.map((i) => [i.label, i.hint])).toEqual([
-      ["Revision #2", "Blueprint update (Claude Desktop)"],
+      ["Revision #2", "A change (Claude Desktop)"],
       ["Revision #1", "Enable bricks (Someone)"],
     ]);
     revs.items[1]!.onSelect();

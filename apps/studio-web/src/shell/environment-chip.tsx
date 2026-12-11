@@ -24,7 +24,7 @@ export interface EnvironmentSummary {
 type EnvironmentRecord = Pick<ProjectDeployEnvironmentRecord, "envName" | "deployedRev" | "driftReport">;
 type SandboxRecord = Pick<
   StudioSandboxSummaryPayload,
-  "status" | "revision" | "deployedRev" | "remainingDays" | "previewUrl" | "buildHash" | "dailyRequestCount" | "dailyRequestLimit" | "d1RowCount" | "d1RowLimit"
+  "status" | "revision" | "deployedRev" | "remainingDays" | "buildHash" | "dailyRequestCount" | "dailyRequestLimit" | "d1RowCount" | "d1RowLimit"
 >;
 
 /** "3 changes not live yet", "1 change not live yet" or "Up to date". */
@@ -151,14 +151,14 @@ function sandboxSection(sandbox: SandboxRecord | null, promoteDisabledReason: st
   return [
     {
       label: `Sandbox ${words.revision}, ${words.days}`,
-      description: sandbox.previewUrl,
+      description: DEPLOYS_COPY.sandboxChipLine,
       status: "ok",
       testId: "env-menu-sandbox",
       data: { "data-sandbox-build-hash": sandbox.buildHash },
     },
     {
       label: "Usage today",
-      description: `${sandbox.dailyRequestCount}/${sandbox.dailyRequestLimit} requests, ${sandbox.d1RowCount}/${sandbox.d1RowLimit} D1 rows`,
+      description: DEPLOYS_COPY.sandboxUsage(sandbox.dailyRequestCount, sandbox.dailyRequestLimit, sandbox.d1RowCount, sandbox.d1RowLimit),
       testId: "env-menu-sandbox-usage",
     },
     {

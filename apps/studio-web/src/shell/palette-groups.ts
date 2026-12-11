@@ -1,22 +1,9 @@
-import {
-  ClockCounterClockwiseIcon,
-  CubeIcon,
-  FlowArrowIcon,
-  HouseIcon,
-  LinkIcon,
-  PlugsConnectedIcon,
-  PulseIcon,
-  GearSixIcon,
-  RobotIcon,
-  RocketLaunchIcon,
-  ListBulletsIcon,
-  TableIcon,
-  TrayIcon,
-  TreeStructureIcon,
-} from "@phosphor-icons/react";
+import { ClockCounterClockwiseIcon, CubeIcon, FlowArrowIcon, ListBulletsIcon, TableIcon, TreeStructureIcon } from "@phosphor-icons/react";
 import type { BlueprintState, CatalogBrickManifest, RevisionSummary, StudioNavTab, StudioSelection } from "../types.ts";
 import type { PaletteGroup, PaletteItem } from "../ui/command-palette.tsx";
+import { PAGE_HINTS } from "../copy/shell.ts";
 import { authorDisplayName } from "../data/people.ts";
+import { SIDEBAR_ITEMS } from "./sidebar-items.ts";
 import type { People } from "../data/people.ts";
 
 // Story 7.7: what the top bar's search finds. The command palette (7.6) is fed with today's pages and the project's
@@ -25,20 +12,8 @@ import type { People } from "../data/people.ts";
 // History with it selected), as the old palette did. `withRecent` keeps what was opened through the palette, so the
 // empty palette shows it (component-specs 19).
 
-const PAGES: Array<{ nav: StudioNavTab; label: string; hint: string; icon: typeof HouseIcon }> = [
-  { nav: "overview", label: "Overview", hint: "Backend map", icon: HouseIcon },
-  { nav: "bricks", label: "Bricks", hint: "Capabilities and catalog", icon: CubeIcon },
-  { nav: "data", label: "Data", hint: "Data tables", icon: TableIcon },
-  { nav: "workflows", label: "Workflows", hint: "Canvas", icon: FlowArrowIcon },
-  { nav: "inbox", label: "Inbox", hint: "Suggested changes to review", icon: TrayIcon },
-  { nav: "connections", label: "Connections", hint: "Secrets and Cloudflare", icon: PlugsConnectedIcon },
-  { nav: "history", label: "History", hint: "Revisions and ledger", icon: ClockCounterClockwiseIcon },
-  { nav: "deploys", label: "Deploys", hint: "Environments and deploy history", icon: RocketLaunchIcon },
-  { nav: "monitor", label: "Monitor", hint: "Health, runs and logs", icon: PulseIcon },
-  { nav: "agents", label: "Agents", hint: "Connected agents and their scopes", icon: RobotIcon },
-  { nav: "settings", label: "Settings", hint: "Project name, members and data retention", icon: GearSixIcon },
-  { nav: "connected", label: "Connected apps", hint: "Existing apps on bricks", icon: LinkIcon },
-];
+/** Story 13.7: the pages are the sidebar's, in its order and with its names and icons; the hints are copy/shell.ts's. */
+const PAGES = SIDEBAR_ITEMS.map((item) => ({ nav: item.page, label: item.label, hint: PAGE_HINTS[item.id], icon: item.icon }));
 
 export interface PaletteSources {
   projectState: BlueprintState | null;
@@ -113,7 +88,7 @@ export function paletteGroups({ projectState, catalog, revisions, openPage, sele
           id: `revision:${rev.revision}`,
           label: `Revision #${rev.revision}`,
           icon: ClockCounterClockwiseIcon,
-          hint: `${rev.summary ?? "Blueprint update"} (${authorDisplayName(rev.author, userId, people)})`,
+          hint: `${rev.summary ?? "A change"} (${authorDisplayName(rev.author, userId, people)})`,
           keywords: [`r${rev.revision}`, String(rev.revision), rev.summary ?? ""],
           onSelect: () => select({ kind: "revision", id: String(rev.revision) }, "history"),
         })),

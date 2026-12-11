@@ -5,7 +5,8 @@ import { PHONE_WORKFLOWS_COPY } from "../../copy/phone.ts";
 import { triggerTagText } from "../../copy/workflows.ts";
 import { useLastRunSteps } from "../../data/runs.ts";
 import type { LastRunSteps } from "../../data/runs.ts";
-import { runAge, runFace } from "../../pages/_shared/run-words.ts";
+import { relativeAge } from "../../copy/time.ts";
+import { runFace } from "../../pages/_shared/run-words.ts";
 import { statusFace } from "../../pages/_shared/status-map.ts";
 import { useStudioStore } from "../../store.ts";
 import { getPaletteCatalogItems, isTriggerNodeType } from "../../types.ts";
@@ -111,7 +112,7 @@ function LastRunLine({ last, env }: { last: LastRunSteps; env: "preview" | "prod
   return (
     <p data-testid="phone-workflow-last-run" className="flex min-w-0 flex-wrap items-center gap-2 type-caption text-text-secondary">
       <Tag status={runFace(status).status}>{runFace(status).word}</Tag>
-      <span>{PHONE_WORKFLOWS_COPY.lastRun(envWord, runFace(status).word.toLowerCase(), runAge(last.run.startedAt, Date.now()))}</span>
+      <span>{PHONE_WORKFLOWS_COPY.lastRun(envWord, runFace(status).word.toLowerCase(), relativeAge(last.run.startedAt, Date.now()))}</span>
     </p>
   );
 }

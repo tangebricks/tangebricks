@@ -13,7 +13,8 @@ import { ApprovalDetail } from "../src/pages/inbox/approval-detail.tsx";
 import { effectiveStatus, nextExpiry } from "../src/data/approvals.ts";
 import { approvalRow, boundPlanOf, codeReviewTarget, fullHashesOf, tokenLabel } from "../src/pages/inbox/approvals.ts";
 import { InboxPage } from "../src/pages/inbox/index.tsx";
-import { entryRow, findEntry, inboxEntries, relativeAge } from "../src/pages/inbox/items.ts";
+import { relativeAge } from "../src/copy/time.ts";
+import { entryRow, findEntry, inboxEntries } from "../src/pages/inbox/items.ts";
 import { useStudioStore } from "../src/store.ts";
 import type { ProposalRecord, StudioOrgRole } from "../src/types.ts";
 

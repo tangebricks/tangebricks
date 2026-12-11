@@ -1,7 +1,7 @@
 // Story 11.1 (AD-10; EXPERIENCE.md Voice and Tone, Deploys): the plain words of the Deploys page, its environment cards
 // and its deploy history. Sentence case; health is a dot and a word; every empty state says what to do next.
 
-import { itOrThem } from "./count.ts";
+import { countOf, itOrThem } from "./count.ts";
 
 /** The environments, by their id (the URL keeps the id). */
 const ENVIRONMENT_NAMES = { production: "Production", preview: "Preview", sandbox: "Sandbox" } as const;
@@ -44,6 +44,12 @@ export const DEPLOYS_COPY = {
   sandboxMoved: "It now runs on your own Cloudflare account.",
   sandboxDeleted: "It was deleted. Try your app again from Overview.",
   sandboxTry: "Try your app from Overview to start one.",
+  emptyProjectReason: "Start from a template or turn on a brick to deploy.",
+  // Story 13.7: the environment chip's sandbox lines. The sandbox's own address isn't one a person can open (Studio
+  // reaches the app for them), so the line says where to try it instead of printing it.
+  sandboxChipLine: "Runs on Studio's account. Try it from Overview.",
+  sandboxUsage: (requests: number, requestLimit: number, rows: number, rowLimit: number) =>
+    `${requests}/${countOf(requestLimit, "request", "requests")}, ${rows}/${countOf(rowLimit, "data row", "data rows")}`,
   deploy: (env: string) => `Deploy to ${env}`,
   rollBack: "Roll back",
   rollBackTo: "Roll back to this",

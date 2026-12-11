@@ -17,20 +17,20 @@ describe("the issues drawer's facts (story 11.21)", () => {
     const at = (project: "loading" | "ok" | "error", secrets: "loading" | "ok" | "error", issueCount = 0) =>
       issuesDrawerFacts({ project, secrets, issueCount, revision: 7 });
     expect(at("ok", "ok")).toEqual({
-      title: "Blueprint validation: 0 issues",
+      title: "Readiness checks: 0 issues",
       listIssues: true,
       status: "Studio's checks found nothing to fix in revision r7.",
     });
-    expect(at("ok", "ok", 1)).toEqual({ title: "Blueprint validation: 1 issue", listIssues: true, status: null });
+    expect(at("ok", "ok", 1)).toEqual({ title: "Readiness checks: 1 issue", listIssues: true, status: null });
     expect(at("ok", "loading").status).toBe("The secret checks are still running.");
     expect(at("ok", "error").status).toBe("The secrets could not be loaded, so the secret checks could not run.");
     expect(at("loading", "ok")).toEqual({
-      title: "Blueprint validation",
+      title: "Readiness checks",
       listIssues: false,
       status: "The project is still loading; its checks run once it has loaded.",
     });
     expect(at("error", "ok")).toEqual({
-      title: "Blueprint validation",
+      title: "Readiness checks",
       listIssues: false,
       status: "The project could not be loaded, so its checks could not run.",
     });

@@ -10,7 +10,8 @@ import { EmptyState } from "../../ui/empty-state.tsx";
 import { ErrorState } from "../../ui/error-state.tsx";
 import { Loading, Skeleton } from "../../ui/skeleton.tsx";
 import { Tag } from "../../ui/tag.tsx";
-import { relativeAge, requesterName, secretFace } from "./secret-face.ts";
+import { relativeAge } from "../../copy/time.ts";
+import { requesterName, secretFace } from "./secret-face.ts";
 
 // Story 11.10 (EXPERIENCE.md Connections; epic R9): the project's real app connections, the ones an OAuth sign-in made,
 // as the connections API lists them, and the connections an agent asked for. A row is connected only when the API says

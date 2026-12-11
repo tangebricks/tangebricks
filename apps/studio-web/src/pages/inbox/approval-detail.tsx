@@ -37,7 +37,7 @@ import {
   fullHashesOf,
   requesterName,
 } from "./approvals.ts";
-import { relativeAge } from "./items.ts";
+import { absoluteTime, relativeAge } from "../../copy/time.ts";
 
 // Story 8.5 (EXPERIENCE.md Inbox, approval-request detail; J3; component-specs 15; AD-7, AD-9, AD-10, AD-13): the
 // selected approval request, top to bottom. Who asked and when; the action as a title, then one sentence; a sunk facts
@@ -128,7 +128,6 @@ export function ApprovalDetail({ project, approval, now }: ApprovalDetailProps) 
   const restore = dataRestoreOf(approval, now);
   const revision = approvalRevision(approval);
   const refusal = decisionRefusal(decide.data, decide.error);
-  const createdAt = new Date(approval.createdAt);
 
   const expired = status === "expired";
   const disabledReason = expired ? EXPIRED_REASON : (gate.reason ?? (busy ? "Studio is still saving your decision." : ""));
@@ -165,7 +164,7 @@ export function ApprovalDetail({ project, approval, now }: ApprovalDetailProps) 
         <p className="type-caption text-text-secondary">
           <span data-testid="approval-detail-agent">{agent}</span>
           {" · Approval request · "}
-          <time dateTime={approval.createdAt} title={Number.isNaN(createdAt.getTime()) ? undefined : createdAt.toLocaleString()} className="tabular-nums">
+          <time dateTime={approval.createdAt} title={absoluteTime(approval.createdAt)} className="tabular-nums">
             {relativeAge(approval.createdAt, now)}
           </time>
         </p>

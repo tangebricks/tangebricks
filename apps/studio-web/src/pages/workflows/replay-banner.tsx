@@ -1,5 +1,6 @@
 import { ArrowSquareOutIcon, XIcon } from "@phosphor-icons/react";
 import { errorText } from "../../copy/errors.ts";
+import { absoluteTime } from "../../copy/time.ts";
 import { REPLAY_COPY, RUNS_COPY } from "../../copy/workflows.ts";
 import { useStudioStore } from "../../store.ts";
 import { Button } from "../../ui/button.tsx";
@@ -16,10 +17,9 @@ import { RerunFromStep } from "./rerun.tsx";
 
 const STATUS: Record<string, Status> = { failed: "danger", succeeded: "ok", running: "info", queued: "neutral" };
 
-/** When the run started, for the banner's heading: the local date and time, or the raw value when it doesn't parse. */
+/** When the run started, for the banner's heading (copy/time.ts), or "an unknown time". */
 function startedAt(iso: string): string {
-  const at = new Date(iso);
-  return Number.isNaN(at.getTime()) ? iso : at.toLocaleString();
+  return absoluteTime(iso) ?? "an unknown time";
 }
 
 export interface ReplayBannerProps {

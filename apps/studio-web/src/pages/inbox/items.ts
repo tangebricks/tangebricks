@@ -3,6 +3,7 @@ import { changeCount } from "../../copy/changes.ts";
 import type { ProposalRecord } from "../../types.ts";
 import type { ListRowItem } from "../../ui/list-row.tsx";
 import { approvalRow, isApprovalPending } from "./approvals.ts";
+import { relativeAge } from "../../copy/time.ts";
 
 // Story 8.1: the Inbox's page logic, kept pure so it is unit tested. Which items a filter shows and in what order
 // (newest first), and what a row says: the title, the agent, the change count and the age. Story 8.4: the Risky tag
@@ -67,21 +68,6 @@ export function outcome(proposal: ProposalRecord): { status: "ok" | "neutral"; w
     default:
       return null;
   }
-}
-
-const MINUTE = 60_000;
-const HOUR = 60 * MINUTE;
-const DAY = 24 * HOUR;
-
-/** "Just now", "5 min ago", "3 h ago", "2 d ago" (the list's age); the absolute time goes in a tooltip. */
-export function relativeAge(iso: string, now: number): string {
-  const at = Date.parse(iso);
-  if (Number.isNaN(at)) return "";
-  const elapsed = Math.max(0, now - at);
-  if (elapsed < MINUTE) return "Just now";
-  if (elapsed < HOUR) return `${Math.floor(elapsed / MINUTE)} min ago`;
-  if (elapsed < DAY) return `${Math.floor(elapsed / HOUR)} h ago`;
-  return `${Math.floor(elapsed / DAY)} d ago`;
 }
 
 /**

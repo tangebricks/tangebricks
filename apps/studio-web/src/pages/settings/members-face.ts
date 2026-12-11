@@ -1,5 +1,6 @@
 import type { OrgMembersPayload } from "../../api.ts";
 import { SETTINGS_COPY } from "../../copy/settings.ts";
+import { absoluteDate } from "../../copy/time.ts";
 import type { StudioOrgRole } from "../../types.ts";
 
 // Story 11.16: what the Members table shows, from the members API's answer and who is looking (pure; the page renders
@@ -85,9 +86,7 @@ export function inviteEmailReason(email: string): string | null {
   return null;
 }
 
-/** "Dec 9, 2026". */
+/** "9 Dec 2026" (copy/time.ts); empty for a date that doesn't parse. */
 export function joinedDate(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  return absoluteDate(iso) ?? "";
 }
