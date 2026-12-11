@@ -99,7 +99,6 @@ const RENDERED_PLACES: Array<[place: string, file: string, uses: RegExp]> = [
   ["Deploys history (phone)", "src/phone/deploys/history.tsx", /authorDisplayName\(d\.actorId, props\.userId, props\.people\)/],
   ["the step inspector's conflict line", "src/pages/workflows/inspector.tsx", /authorDisplayName\(author, me \?\? null, people\)/],
   ["the brick inspector's conflict line", "src/pages/bricks/inspector.tsx", /authorDisplayName\(author, me \?\? null, people\)/],
-  ["the legacy conflict card", "src/components/HistoryAndLedgerView.tsx", /authorDisplayName\(pendingConflict\.conflictingAuthor, userId, people\)/],
   ["History's author filter (desktop)", "src/pages/history/index.tsx", /authorName\(a\.actor, userId, people\)/],
   ["History's author filter (phone)", "src/phone/history/index.tsx", /authorName\(a\.actor, userId, people\)/],
   ["the audit log", "src/pages/history/audit.tsx", /auditActorName\(entry, userId, people\)/],

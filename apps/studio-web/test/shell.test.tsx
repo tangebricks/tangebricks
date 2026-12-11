@@ -188,8 +188,11 @@ describe("Story 2.2: Clean-room apps/studio-web scaffold, login flow, and 3-pane
     act(() => useStudioStore.getState().setActiveNav("workflows"));
     expect(screen.getByTestId("view-workflows")).toBeDefined();
 
+    // History is a routed page (story 8.7, src/pages/history); story 13.1 removed the legacy History view the
+    // store-driven shell fell back to, so the main area stays empty here rather than showing the old design.
     act(() => useStudioStore.getState().setActiveNav("history"));
-    expect(screen.getByTestId("view-history")).toBeDefined();
+    expect(screen.queryByTestId("view-history")).toBeNull();
+    expect(screen.getByTestId("main-area").childElementCount).toBe(0);
 
     act(() => useStudioStore.getState().setActiveNav("overview"));
     expect(screen.getByTestId("studio-topbar")).toBeDefined();

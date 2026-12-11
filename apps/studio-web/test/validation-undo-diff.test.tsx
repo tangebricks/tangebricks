@@ -455,8 +455,12 @@ describe("Inline Validation, Undo/Redo, Visual Diff & Conflict Card", () => {
 
     render(<StudioShell />);
 
-    // Click Compare on Canvas in History view
-    fireEvent.click(screen.getByTestId("compare-on-canvas-button"));
+    // History's "Show on canvas" (src/pages/history/detail.tsx, a routed page) starts the comparison; story 13.1
+    // removed the legacy History view that used to host this button in the store-driven shell.
+    await act(async () => {
+      await useStudioStore.getState().startCanvasVisualDiff(1, 2);
+    });
+    expect(useStudioStore.getState().activeNav).toBe("workflows");
 
     await waitFor(() => {
       expect(screen.getByTestId("canvas-visual-diff-banner")).toBeTruthy();
@@ -467,7 +471,7 @@ describe("Inline Validation, Undo/Redo, Visual Diff & Conflict Card", () => {
     expect(screen.getByTestId("diff-badge-removed-node-legacy").textContent).toBe("Removed");
     expect(screen.getByTestId("diff-badge-changed-node-transform").textContent).toBe("Changed");
 
-    // Click the ~ Changed node to inspect its side-by-side field diff in the Right Dock Inspector
+    // Click the ~ Changed node to inspect its side-by-side field diff in the step inspector
     fireEvent.click(screen.getByTestId("canvas-node-node-transform"));
 
     await waitFor(() => {
