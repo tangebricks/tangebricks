@@ -112,18 +112,20 @@ test.describe("Inline Validation, Multi-Step Undo/Redo, Canvas Visual Diff & Con
     await expect(issuesDrawer).toBeVisible();
     await expect(issuesDrawer).toContainText(noopNodeId);
 
-    // Verify computed style of the Issues Drawer
+    // Verify computed style of the issues sheet (story 13.1: the shared Sheet, elev-4 on the DESIGN.md surfaces)
     const drawerStyle = await issuesDrawer.evaluate((el) => {
-      const cs = window.getComputedStyle(el);
-      const rect = el.getBoundingClientRect();
+      const panel = el.closest("[data-slot=sheet]")!;
+      const cs = window.getComputedStyle(panel);
+      const rect = panel.getBoundingClientRect();
       return {
-        bg: cs.backgroundColor,
+        bgImage: cs.backgroundImage,
         width: rect.width,
         height: rect.height,
       };
     });
-    // story 11.21: the drawer is on the tokens (surface-2, #121417)
-    expect(drawerStyle.bg).toBe("rgb(18, 20, 23)");
+    // elev-4 runs from surface-3 (#1a1c20) to surface-2 (#121417)
+    expect(drawerStyle.bgImage).toContain("rgb(26, 28, 32)");
+    expect(drawerStyle.bgImage).toContain("rgb(18, 20, 23)");
     expect(drawerStyle.width).toBeGreaterThan(280);
     expect(drawerStyle.height).toBeGreaterThan(80);
 

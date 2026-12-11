@@ -140,7 +140,7 @@ describe("Inline Validation, Undo/Redo, Visual Diff & Conflict Card", () => {
     });
   });
 
-  it("maintains a >= 50-step Undo/Redo stack, supports Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z undo/redo, and undoes historical revisions from the AI Change Ledger", async () => {
+  it("maintains a >= 50-step Undo/Redo stack and walks 50 steps back and forward with Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z alone", async () => {
     expect(MAX_UNDO_STACK_DEPTH).toBeGreaterThanOrEqual(50);
 
     let serverState: BlueprintState = {
@@ -300,6 +300,36 @@ describe("Inline Validation, Undo/Redo, Visual Diff & Conflict Card", () => {
     await waitFor(() => {
       expect(useStudioStore.getState().projectState?.workflows[0]?.nodes.find((n) => n.id === "node-http-1")?.label).toBe("Call Webhook v2");
     });
+
+    // 50 more edits, walked all the way back with Ctrl+Z and forward again with Ctrl+Y: the keyboard alone (story 13.1)
+    // reaches every one of the >= 50 steps.
+    const labelOf = () => useStudioStore.getState().projectState?.workflows[0]?.nodes.find((n) => n.id === "node-http-1")?.label;
+    for (let step = 1; step <= 50; step += 1) {
+      await act(async () => {
+        await useStudioStore
+          .getState()
+          .commitOps(
+            [{ opId: `op-rename-${step}`, type: "update_node", workflowId: "wf-main", nodeId: "node-http-1", patch: { label: `Step ${step}` } }],
+            `Rename to Step ${step}`,
+          );
+      });
+    }
+    expect(useStudioStore.getState().undoStack.length).toBe(53);
+    expect(labelOf()).toBe("Step 50");
+
+    // Each Ctrl+Z takes back exactly one step, down to the three edits before them.
+    for (let step = 49; step >= 0; step -= 1) {
+      fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+      await waitFor(() => expect(labelOf()).toBe(step === 0 ? "Call Webhook v2" : `Step ${step}`));
+    }
+    expect(useStudioStore.getState().undoStack.length).toBe(3);
+
+    // Each Ctrl+Y puts one back, up to the last.
+    for (let step = 1; step <= 50; step += 1) {
+      fireEvent.keyDown(window, { key: "y", ctrlKey: true });
+      await waitFor(() => expect(labelOf()).toBe(`Step ${step}`));
+    }
+    expect(useStudioStore.getState().redoStack.length).toBe(0);
   });
 
   it("renders Canvas Visual Diff overlay (+ Added, - Removed ghosted dashed, ~ Changed with side-by-side field diff in Inspector)", async () => {
