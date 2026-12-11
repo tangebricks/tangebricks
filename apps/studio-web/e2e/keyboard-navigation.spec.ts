@@ -61,6 +61,11 @@ test.describe("Story 8.3 — Full Keyboard-Only Navigation & Canvas Flow", () =>
     await newProjectBtn.focus();
     await expect(newProjectBtn).toBeFocused();
     await page.keyboard.press("Enter");
+    // Story 13.2: the name step, by keyboard: the name field has focus, Enter creates the project.
+    const nameInput = page.getByTestId("new-project-name-input");
+    await expect(nameInput).toBeFocused();
+    await page.keyboard.type(`kbd-${Date.now()}`);
+    await page.keyboard.press("Enter");
     await expect(page.getByTestId("env-chip")).toHaveAttribute("data-current-revision", "r0");
 
     // 2. Re-open Command Palette (Ctrl+K) and navigate to Workflows view via keyboard

@@ -46,19 +46,19 @@ test.describe("Story 9.3 — Zero-Credential Instant Sandbox Preview & One-Click
     await expect(page.getByTestId("overview-contents")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId("env-chip")).toHaveAttribute("data-current-revision", "r1");
 
-    // 3. Click Top Bar Deploy button without a connected Cloudflare account
+    // 3. Click Top Bar Deploy button without a connected Cloudflare account: the sandbox deploy sheet (story 13.2), which
+    // says no account is connected and offers Connect Cloudflare
     await page.getByTestId("deploy-button").click();
-    const zeroCredModal = page.getByTestId("zero-credential-deploy-modal");
-    await expect(zeroCredModal).toBeVisible();
+    const sandboxSheet = page.getByTestId("deploy-plan-sheet");
+    await expect(sandboxSheet).toHaveAttribute("data-env", "sandbox");
+    await expect(page.getByTestId("deploy-plan-no-account")).toContainText("No Cloudflare account is connected");
+    await expect(page.getByTestId("deploy-plan-connect-cloudflare")).toHaveText("Connect Cloudflare");
 
-    const instantSandboxBtn = page.getByTestId("deploy-instant-sandbox-button");
-    const connectByocBtn = page.getByTestId("deploy-connect-byoc-button");
-    await expect(instantSandboxBtn).toContainText("Try in Instant Sandbox Preview (No Cloudflare account needed — free for 7 days)");
-    await expect(connectByocBtn).toContainText("Connect my Cloudflare account (BYOC)");
-
-    // 4. Launch Instant Sandbox Preview
-    await instantSandboxBtn.click();
-    await expect(zeroCredModal).toBeHidden({ timeout: 15_000 });
+    // 4. Deploy to the sandbox, then close the sheet
+    await page.getByTestId("deploy-plan-deploy").click();
+    await expect(sandboxSheet).toHaveAttribute("data-state", "deployed", { timeout: 60_000 });
+    await page.getByTestId("deploy-plan-cancel").click();
+    await expect(sandboxSheet).toHaveCount(0);
 
     // Story 7.7: the sandbox's status, its preview URL and the promote action live in the environment chip's menu.
     const sandboxLine = page.getByTestId("env-menu-sandbox");

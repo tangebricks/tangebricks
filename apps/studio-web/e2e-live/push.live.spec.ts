@@ -97,6 +97,8 @@ test("a new suggestion reaches Chrome as a push with every Studio tab closed", a
     await expect(page.getByTestId("studio-shell")).toBeVisible({ timeout: 90_000 });
     await page.getByTestId("project-switcher").click();
     await page.getByTestId("new-project-button").click();
+    // Story 13.2: the name step starts from the `?newProject=` name; Create project makes it.
+    await page.getByTestId("new-project-create").click();
     await expect
       .poll(
         retrying(page, () => new URL(page.url()).pathname),

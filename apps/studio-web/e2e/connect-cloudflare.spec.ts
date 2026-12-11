@@ -68,12 +68,13 @@ test.describe("Story 5.2: Guided Connect Cloudflare Wizard & Per-Permission Veri
     const projectSlug = await currentProject(page);
     expect(projectSlug).toMatch(/^project-\d+$/);
 
-    // 2. Top bar Deploy -> the zero-credential choice -> Connect my Cloudflare account: Connections, with the sheet open
+    // 2. Top bar Deploy -> the sandbox sheet, saying no account is connected (story 13.2) -> Connect Cloudflare:
+    // Connections, with the Connect Cloudflare sheet open
     await page.getByTestId("deploy-button").click();
-    const zeroModal = page.getByTestId("zero-credential-deploy-modal");
-    await expect(zeroModal).toBeVisible();
-    await page.getByTestId("deploy-connect-byoc-button").click();
-    await expect(zeroModal).toBeHidden();
+    const sandboxSheet = page.getByTestId("deploy-plan-sheet");
+    await expect(sandboxSheet).toHaveAttribute("data-env", "sandbox");
+    await page.getByTestId("deploy-plan-connect-cloudflare").click();
+    await expect(sandboxSheet).toHaveCount(0);
     await expect(page.getByTestId("view-connections")).toBeVisible();
     await expect(page.getByTestId("cloudflare-account")).toHaveAttribute("data-state", "not-connected");
     await expect(page.getByTestId("cloudflare-account")).toContainText("Your app runs in your own Cloudflare account. Studio never hosts it.");
