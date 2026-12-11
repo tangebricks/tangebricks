@@ -30,7 +30,7 @@ describe("set_workflow_trigger copy (story 9.5)", () => {
 
   it("the change line names the workflow and the trigger", () => {
     expect(describeChange(op, { workflow: () => "Orders" })).toBe("Start Orders with an event trigger");
-    expect(describeChange({ ...op, trigger: { kind: "schedule" } })).toBe("Start the wf_orders workflow with a schedule trigger");
+    expect(describeChange({ ...op, trigger: { kind: "schedule" } })).toBe("Start a workflow with a schedule trigger");
   });
 
   it("the undo of a workflow's first trigger reads as removing it", () => {

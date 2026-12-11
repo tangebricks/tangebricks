@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StudioApp } from "../src/App.tsx";
 import { useStudioStore } from "../src/store.ts";
@@ -76,16 +76,13 @@ describe("Editable Workflow Canvas, Step Picker, and Typed Port Validation", () 
     Element.prototype.scrollIntoView = function scrollIntoView() {};
     render(<StudioApp />);
 
-    // Create a new workflow
-    fireEvent.click(screen.getByTestId("new-workflow-button"));
-    const wfNameInput = screen.getByTestId("new-workflow-name-input");
-    fireEvent.change(wfNameInput, { target: { value: "Invoice Alert Flow" } });
-    fireEvent.click(screen.getByTestId("create-workflow-confirm"));
+    // Create a new workflow (story 13.3: the empty page's one New workflow)
+    fireEvent.click(within(screen.getByTestId("workflows-empty")).getByRole("button", { name: "New workflow" }));
 
     await waitFor(() => {
       expect(useStudioStore.getState().projectState?.workflows).toHaveLength(1);
     });
-    expect(useStudioStore.getState().projectState?.workflows[0]?.id).toBe("wf-invoice-alert-flow");
+    expect(useStudioStore.getState().projectState?.workflows[0]?.id).toBe("wf-workflow-1");
     // Story 9.6: there is no permanent palette.
     expect(screen.queryByTestId("workflow-node-palette")).toBeNull();
     expect(screen.queryByTestId("toggle-palette-button")).toBeNull();
@@ -165,7 +162,7 @@ describe("Editable Workflow Canvas, Step Picker, and Typed Port Validation", () 
     expect(state.workflows[0]!.edges).toContainEqual(
       expect.objectContaining({ source: "node-format-template-3", sourceHandle: "out", target: "node-credit-wallet-debit-4" }),
     );
-    expect(useStudioStore.getState().selection).toEqual({ kind: "node", id: "node-credit-wallet-debit-4", workflowId: "wf-invoice-alert-flow" });
+    expect(useStudioStore.getState().selection).toEqual({ kind: "node", id: "node-credit-wallet-debit-4", workflowId: "wf-workflow-1" });
   });
 
   it("2. blocks incompatible port connections with reason banner ('Cannot connect number output to array input') and connects valid ports via connect_edges", async () => {
@@ -218,86 +215,28 @@ describe("Editable Workflow Canvas, Step Picker, and Typed Port Validation", () 
 
     render(<StudioApp />);
 
-    // Attempt to connect core.math (out:number) -> core.loop (in:array)
-    const srcSelect = screen.getByTestId("wire-source-select");
-    const dstSelect = screen.getByTestId("wire-target-select");
+    // Story 13.3: wiring is 'Connect to…' (the legacy Connect Ports bar is gone). From core.math (out:number), core.loop
+    // (in:array) is disabled with the reason.
+    expect(screen.queryByTestId("canvas-wire-connector")).toBeNull();
+    act(() => {
+      window.dispatchEvent(new CustomEvent("studio:open-connect-menu", { detail: { nodeId: "node-math-2" } }));
+    });
+    const loop = await screen.findByTestId("connect-to-option-node-loop-3-in");
+    expect((loop as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId("connect-to-incompatible-reason-node-loop-3-in").textContent).toContain("takes array data, and this output gives number");
+    fireEvent.click(screen.getByTestId("keyboard-connect-to-close"));
+    await waitFor(() => expect(screen.queryByTestId("keyboard-connect-to-menu")).toBeNull());
 
-    fireEvent.change(srcSelect, { target: { value: "node-math-2::out" } });
-    fireEvent.change(dstSelect, { target: { value: "node-loop-3::in" } });
-
-    const errorBanner = screen.getByTestId("port-validation-error-banner");
-    expect(errorBanner.textContent).toContain("Cannot connect number output to array input");
-    expect((screen.getByTestId("wire-connect-button") as HTMLButtonElement).disabled).toBe(true);
-
-    // Now select a valid typed connection: core.webhook (out:object) -> core.field_map (in:object)
-    fireEvent.change(srcSelect, { target: { value: "node-webhook-1::out" } });
-    fireEvent.change(dstSelect, { target: { value: "node-field-map-4::in" } });
-
-    expect(screen.queryByTestId("port-validation-error-banner")).toBeNull();
-    const connectBtn = screen.getByTestId("wire-connect-button") as HTMLButtonElement;
-    expect(connectBtn.disabled).toBe(false);
-
-    fireEvent.click(connectBtn);
+    // A valid typed connection: core.webhook (out:object) -> core.field_map (in:object), as one connect_edges.
+    act(() => {
+      window.dispatchEvent(new CustomEvent("studio:open-connect-menu", { detail: { nodeId: "node-webhook-1" } }));
+    });
+    const fieldMap = await screen.findByTestId("connect-to-option-node-field-map-4-in");
+    expect((fieldMap as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(fieldMap);
     await waitFor(() => {
       expect(useStudioStore.getState().projectState?.workflows[0]?.edges).toHaveLength(1);
     });
-  });
-
-  it("2b. story 9.12: a disabled Connect Wire says why under it, linked by aria-describedby", () => {
-    installBackendFetchHandler();
-    useStudioStore.getState().resetStore({
-      user: { id: "usr_1", email: "alice@example.com", name: "Alice" },
-      orgs: [{ id: "org_1", slug: "acme", name: "Acme", role: "owner" }],
-      activeOrgId: "org_1",
-      activeProjectId: "wf-editing-demo",
-      projectState: {
-        ...emptyWorkflowBlueprint,
-        workflows: [
-          {
-            id: "wf-ports",
-            name: "Port Validation Flow",
-            trigger: { kind: "manual" },
-            nodes: [
-              { id: "node-webhook-1", type: "core.webhook", label: "Inbound Webhook", data: { method: "post" } },
-              { id: "node-math-2", type: "core.math", label: "Math Expression", data: { operation: "add" } },
-              { id: "node-loop-3", type: "core.loop", label: "Loop Over Items", data: { maxIterations: 100 } },
-              { id: "node-field-map-4", type: "core.field_map", label: "Field Map", data: { includeUnmapped: false } },
-            ],
-            edges: [],
-          },
-        ],
-      },
-      activeNav: "workflows",
-      currentRevision: 1,
-    });
-
-    render(<StudioApp />);
-    const button = screen.getByTestId("wire-connect-button") as HTMLButtonElement;
-    const reasonOf = () => {
-      const id = button.getAttribute("aria-describedby");
-      return id ? (document.getElementById(id)?.textContent ?? null) : null;
-    };
-
-    // Nothing picked: off, and says what to do.
-    expect(button.disabled).toBe(true);
-    expect(reasonOf()).toBe("Pick a source and a target.");
-
-    // Only a source: still off for the same reason.
-    fireEvent.change(screen.getByTestId("wire-source-select"), { target: { value: "node-math-2::out" } });
-    expect(button.disabled).toBe(true);
-    expect(reasonOf()).toBe("Pick a source and a target.");
-
-    // Ports that can't connect: off, with the check's reason.
-    fireEvent.change(screen.getByTestId("wire-target-select"), { target: { value: "node-loop-3::in" } });
-    expect(button.disabled).toBe(true);
-    expect(reasonOf()).toContain("Cannot connect number output to array input");
-
-    // Ports that can: on, and no reason.
-    fireEvent.change(screen.getByTestId("wire-source-select"), { target: { value: "node-webhook-1::out" } });
-    fireEvent.change(screen.getByTestId("wire-target-select"), { target: { value: "node-field-map-4::in" } });
-    expect(button.disabled).toBe(false);
-    expect(button.hasAttribute("aria-describedby")).toBe(false);
-    expect(screen.queryByTestId("wire-connect-reason")).toBeNull();
   });
 
   it("3. supports copy/paste with offset coordinates, delete with one-click Undo toast, and auto-layout preserving semanticHash", async () => {

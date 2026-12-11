@@ -26,6 +26,6 @@ describe("rename_workflow copy (story 9.4 review)", () => {
 
   it("the change line reads 'Rename <old> to <new>' when the old name is known", () => {
     expect(describeChange(op, { workflow: (id) => (id === "wf_orders" ? "Orders" : undefined) })).toBe("Rename Orders to Order intake");
-    expect(describeChange(op)).toBe("Rename the wf_orders workflow to Order intake");
+    expect(describeChange(op)).toBe("Rename a workflow to Order intake");
   });
 });

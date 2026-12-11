@@ -1,6 +1,7 @@
 import type { PlainSummary } from "@tangebricks/blueprint";
 import { AUDIT_ACTION_WORDS } from "../../copy/audit.ts";
 import { changeCount, describeChange } from "../../copy/changes.ts";
+import type { ChangeNames } from "../../copy/change-names.ts";
 import type { StudioAuditLogEntry } from "../../api.ts";
 import { UNKNOWN_AGENT, authorDisplayName } from "../../data/people.ts";
 import type { People } from "../../data/people.ts";
@@ -62,13 +63,13 @@ export function changeCredit(change: Pick<TimelineChange, "actor" | "acceptedBy"
 const REVERT = /^Revert to (?:revision |r)(\d+)\b/;
 
 /** A change's plain title: what it does, from its ops ("Add the invoices data table and 1 more change"). */
-export function changeTitle(change: Pick<TimelineChange, "summary" | "ops">): string {
+export function changeTitle(change: Pick<TimelineChange, "summary" | "ops">, names?: ChangeNames): string {
   const revert = REVERT.exec(change.summary);
   if (revert) return `Went back to revision ${revert[1]}`;
   const [first] = change.ops;
   if (!first) return change.summary.trim() || "Changed nothing";
   const rest = change.ops.length - 1;
-  return rest === 0 ? describeChange(first) : `${describeChange(first)} and ${rest} more ${rest === 1 ? "change" : "changes"}`;
+  return rest === 0 ? describeChange(first, names) : `${describeChange(first, names)} and ${rest} more ${rest === 1 ? "change" : "changes"}`;
 }
 
 /** An environment in a sentence: "production", "preview", "the sandbox". */
@@ -151,8 +152,8 @@ export function approvalRequester(approval: Pick<TimelineApproval, "requestedBy"
   return approval.requestedBy?.trim() || UNKNOWN_AGENT;
 }
 
-function entryTitle(entry: TimelineEntry): string {
-  if (entry.kind === "change") return changeTitle(entry);
+function entryTitle(entry: TimelineEntry, names?: ChangeNames): string {
+  if (entry.kind === "change") return changeTitle(entry, names);
   if (entry.kind === "approval") return approvalTitle(entry);
   return deployTitle(entry);
 }
@@ -171,11 +172,11 @@ export function approvalResult(approval: Pick<TimelineApproval, "decision">): { 
 }
 
 /** A timeline row: the plain title; the type, who (and who accepted or asked) and the revision; the age at the end. */
-export function timelineRow(entry: TimelineEntry, userId: string | null, now: number, people?: People): ListRowItem {
+export function timelineRow(entry: TimelineEntry, userId: string | null, now: number, people?: People, names?: ChangeNames): ListRowItem {
   const outcome = entry.kind === "deploy" ? deployOutcome(entry) : entry.kind === "approval" && entry.decision === "rejected" ? approvalResult(entry) : null;
   return {
     id: entry.id,
-    title: entryTitle(entry),
+    title: entryTitle(entry, names),
     secondary: entrySecondary(entry, userId, people),
     meta: relativeAge(entry.at, now),
     ...(outcome ? { status: outcome } : {}),
