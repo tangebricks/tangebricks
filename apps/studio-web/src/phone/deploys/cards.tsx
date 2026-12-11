@@ -95,8 +95,10 @@ export function EnvironmentCardsPhone({ project, selected, records, sandbox, hea
           >
             <div className="flex min-w-0 items-center gap-2">
               <Icon size={16} aria-hidden="true" className="shrink-0 text-text-muted" />
-              <h2 className="min-w-0 flex-1 truncate type-label">
+              <h2 className="min-w-0 flex-1 type-label">
+                {/* A flex box, not inline text, so the 44px touch minimum (styles.css, :root[data-touch]) applies to it. */}
                 <Link
+                  className="flex min-w-0 items-center"
                   to="/p/$project/deploys"
                   params={{ project }}
                   search={{ env: env === "preview" ? undefined : env }}
@@ -104,7 +106,7 @@ export function EnvironmentCardsPhone({ project, selected, records, sandbox, hea
                   aria-label={COPY.showHistory(name)}
                   data-testid={`phone-deploys-show-${env}`}
                 >
-                  {name}
+                  <span className="truncate">{name}</span>
                 </Link>
               </h2>
               {shown ? <Tag status="info">{COPY.shown}</Tag> : null}
