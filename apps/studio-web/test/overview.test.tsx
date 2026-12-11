@@ -612,8 +612,8 @@ describe("review fixes: the Overview page", () => {
     observer.observe(screen.getByTestId("view-overview"), { attributes: true, subtree: true, childList: true });
     // Everything else has loaded (the environments say all good), but the approvals are still on their way.
     await waitFor(() => expect(requestsTo(spy, "/environments")).toBe(1));
-    // Story 12.15: the timeline (Recent activity) lists the suggested changes too, to name who accepted one.
-    await waitFor(() => expect(requestsTo(spy, "/proposals")).toBe(2));
+    // Story 12.15: the timeline (Recent activity) reads the suggested changes too, through the shared key: still one GET.
+    await waitFor(() => expect(requestsTo(spy, "/proposals")).toBe(1));
     await new Promise((r) => setTimeout(r, 50));
     expect(nextActionOf()).toBe("loading");
     release();

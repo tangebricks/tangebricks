@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 import type { Op } from "@tangebricks/blueprint";
@@ -6,6 +6,7 @@ import { fetchActivityEvents, fetchProjectApprovals, fetchRevisionHistory, listP
 import type { ActivityFeedEventPayload, ApprovalRequestRecord } from "../api.ts";
 import type { ProposalRecord } from "@tangebricks/blueprint";
 import type { RevisionSummary } from "../types.ts";
+import { proposalsKey } from "./proposals.ts";
 
 // Story 8.7 (AD-7; EXPERIENCE.md History): a project's history as one timeline. The changes (revisions, from the
 // revisions endpoint, with their ops) and the deploys (the activity endpoint's deploy events) are merged into one list,
@@ -244,14 +245,16 @@ export function windowTimeline(
 
 /**
  * Loads the newest revisions and deploys, the approval requests and the suggested changes, and merges them. Any request
- * failing fails the timeline (it says so, with Retry), so a decision or an acceptor is never silently missing.
+ * failing fails the timeline (it says so, with Retry), so a decision or an acceptor is never silently missing. The
+ * suggested changes go through the shared proposals key, so a listing already in flight (the Inbox pop-up's, the
+ * sidebar count's) is joined rather than sent twice.
  */
-async function loadTimeline(projectId: string): Promise<TimelineData> {
+async function loadTimeline(client: QueryClient, projectId: string): Promise<TimelineData> {
   const [page, deploys, approvals, proposals] = await Promise.all([
     fetchRevisionHistory(projectId, { limit: TIMELINE_REVISIONS }),
     fetchActivityEvents(projectId, { type: "deploy", limit: TIMELINE_DEPLOYS }),
     fetchProjectApprovals(projectId),
-    listProjectProposals(projectId),
+    client.fetchQuery({ queryKey: proposalsKey(projectId), queryFn: () => listProjectProposals(projectId) }),
   ]);
   const shipped = deploys.filter((e) => e.type === "deploy").map(deployEntry);
   const decided = approvals.map(approvalEntry).filter((e): e is TimelineApproval => e !== null);
@@ -276,9 +279,10 @@ export function useTimeline(projectId: string | null, filters: TimelineFilters, 
     (data: TimelineData) => selectTimeline(data, { ...(author ? { author } : {}), ...(type ? { type } : {}), ...(since ? { since } : {}) }, now),
     [author, type, since, now],
   );
+  const client = useQueryClient();
   return useQuery({
     queryKey: timelineKey(projectId ?? ""),
-    queryFn: () => loadTimeline(projectId ?? ""),
+    queryFn: () => loadTimeline(client, projectId ?? ""),
     enabled: Boolean(projectId),
     select,
   });
