@@ -1,0 +1,334 @@
+{
+  "story": "12.14",
+  "commandStartedAt": "2026-12-11T09:28:08.760Z",
+  "finishedAt": "2026-12-11T09:57:41.000Z",
+  "completed": true,
+  "passed": true,
+  "passedWithExceptions": [
+    "The owner's reject of the production request does not appear in History (finding 4); the story expects both decisions in the timeline.",
+    "The suggestion's push showed late on the phone: HyperOS held it until Chrome's notification and battery settings were changed or Chrome was opened. Studio's push sender and FCM accepted it at once (OS-side, finding 8).",
+    "iPhone checks (safe-area padding with viewport-fit=cover, Add to Home Screen) were not done: the owner's phone is Android (finding 9)."
+  ],
+  "account": "the owner's second Cloudflare account, on Workers Paid (name, id and workers.dev subdomain redacted: <redacted>.workers.dev)",
+  "verdict": "The core of J3 passed on a real phone, with the three exceptions listed. On one temporary Studio with the real (http) deploy client, the owner, on their own Android phone, joined the project's org as admin, turned push on for the phone, and with Studio closed received the push for the agent's low-risk suggestion 'Add a low balance alert' (3 changes), opened it and accepted it (revision 2). The agent then asked to deploy to production: Studio refused the agent with APPROVAL_REQUIRED and stored a risky approval request, the push arrived, and the phone showed the request tagged Risky with only Reject and 'Review on desktop'; the owner rejected it, so nothing was deployed to production. Overview, History and Deploys rendered on the phone with no editing reachable. The automated 390px run of the same journey (push excluded) passed axe, the no-overflow check, the tells check and the no-editing check on every phone page. One attempt; torn down and verified.",
+  "mechanism": "One temporary Worker-hosted Studio (px-tangebricks-test-<suffix>-studio at https://px-tangebricks-test-<suffix>-studio.<redacted>.workers.dev): studio-web built into the Worker's assets with the deploy kits, main = a counting entry around apps/studio-api's app, D1 STUDIO_DB with Studio's migrations, BLUEPRINT_DO and SANDBOX_DO, VAPID_PUBLIC_KEY and VAPID_SUBJECT as vars and a throwaway VAPID private key as a secret (deleted at teardown). A seed account (the org's owner) made the project tangebricks-test-<suffix> ('Credits app': credit-wallet, multi-workspace, dynamic-entities, oidc-verify, an invoices table and a 'Debit credits' workflow), saved the owner account's Cloudflare token for it, and deployed Preview with the real deploy client (px-tangebricks-test-<suffix>-preview Worker, D1 and Workflow). The agent ('Claude Code', a project token with read, edit and deploy scopes, held only by the harness) acted over MCP. The owner was invited by email as admin after signing up on the phone (Studio has no invite links, and an owner or admin invite needs an account that existed before it). Studio's D1 was read (counts and timestamps only) to confirm the push sender ran. The automated run is apps/studio-web/e2e-live/j3-phone.live.spec.ts under the shared Playwright lock.",
+  "harness": {
+    "seed": [
+      {
+        "at": "2026-12-11T09:29:30.788Z",
+        "project": "tangebricks-test-<suffix>"
+      },
+      {
+        "at": "2026-12-11T09:29:38.881Z",
+        "revision": 1,
+        "verification": "active"
+      },
+      {
+        "at": "2026-12-11T09:29:40.336Z",
+        "status": 200,
+        "action": "create",
+        "blockers": []
+      },
+      {
+        "at": "2026-12-11T09:29:58.731Z",
+        "status": 200,
+        "ok": true,
+        "action": "create",
+        "error": null,
+        "message": ""
+      },
+      {
+        "at": "2026-12-11T09:29:59.497Z",
+        "clientName": "Claude Code",
+        "scopes": [
+          "read",
+          "edit",
+          "deploy"
+        ]
+      },
+      {
+        "at": "2026-12-11T09:30:01.245Z",
+        "status": 200,
+        "action": "create",
+        "blockers": [],
+        "error": null
+      }
+    ],
+    "invite": [
+      {
+        "at": "2026-12-11T09:35:31.552Z",
+        "status": 202,
+        "role": "admin",
+        "error": null,
+        "invited": true
+      }
+    ],
+    "suggestion": {
+      "request": [
+        {
+          "at": "2026-12-11T09:42:10.963Z",
+          "http": 200,
+          "isError": false,
+          "status": "pending",
+          "proposalId": "<proposal>",
+          "risk": null,
+          "ops": 3,
+          "error": null
+        }
+      ],
+      "pushSender": [
+        {
+          "at": "2026-12-11T09:42:31.295Z",
+          "devices": 1,
+          "devicesOfOtherMembers": 1,
+          "lastSuccessAfterTheEvent": 1,
+          "failures": [
+            0
+          ],
+          "sendsClaimedAfterTheEvent": 1
+        }
+      ],
+      "ops": [
+        "add_entity balance_alerts",
+        "add_workflow 'Low balance alert' (Every hour -> Record the alert)",
+        "connect_edges in it"
+      ],
+      "riskBeforeSending": "normal (no money step, nothing removed)"
+    },
+    "productionRequest": {
+      "request": [
+        {
+          "at": "2026-12-11T09:45:18.776Z",
+          "http": 200,
+          "isError": true,
+          "code": "APPROVAL_REQUIRED",
+          "approval": "<approval>"
+        }
+      ],
+      "pushSender": [
+        {
+          "at": "2026-12-11T09:45:39.444Z",
+          "devices": 1,
+          "devicesOfOtherMembers": 1,
+          "lastSuccessAfterTheEvent": 1,
+          "failures": [
+            0
+          ],
+          "sendsClaimedAfterTheEvent": 1
+        }
+      ],
+      "finalStatus": {
+        "action": "deploy",
+        "env": "production",
+        "status": "rejected"
+      },
+      "productionDeployed": false
+    },
+    "note": "pushSender rows: devices = push subscriptions in the org (the owner's phone; devicesOfOtherMembers counts devices not of the seed account), lastSuccessAfterTheEvent = devices whose last FCM success is after the event, sendsClaimedAfterTheEvent = the sender's per-project coalescing claims after it."
+  },
+  "owner": {
+    "who": "the owner, on an Android phone (Poco X6, Chrome, HyperOS)",
+    "notes": [
+      "Signed up on the phone. The phone account menu offered only Sign out (no pending invites, no org switch), so the owner joined through 'Use desktop view', the avatar menu, Join and Accept, then went back to the phone view in a new tab.",
+      "Turned push on from the account menu's 'Notify me on this phone'; one device was registered.",
+      "The suggestion's push arrived with Studio closed: title '<project>: agent \"Claude Code\" …', a Chrome notification with Unsubscribe and no change content. It showed late, because HyperOS held it until Chrome's notification and battery settings were changed or Chrome was opened; FCM had accepted it at once.",
+      "Opened it from the notification: 'Add a low balance alert', 3 changes, no risk tag. Accepted it (revision 2).",
+      "The production request's push arrived; opened it: 'Deploy to production', tagged Risky and Production, 'Review this one with care · Deploys to production'. Only Reject at the bottom, no Accept or Approve. Rejected it. Its 'Creates' and 'Changes' said 'Not recorded with this request.'",
+      "Overview listed both workflows (Debit credits, Low balance alert) and '1 change is not live yet. Deploy them from a computer.'",
+      "Deploys showed Production none, Preview r1 live, and Sandbox.",
+      "No editing was reachable. The owner did not open a workflow's step list (the automated run did)."
+    ],
+    "screenshots": {
+      "heldPrivately": "8 screenshots, held privately by the owner (not committed: they show the owner's email, personal notifications and the host)",
+      "list": [
+        {
+          "n": 3,
+          "shows": "the phone account menu with only Sign out"
+        },
+        {
+          "n": 4,
+          "shows": "the desktop view after joining"
+        },
+        {
+          "n": 5,
+          "shows": "phone Overview"
+        },
+        {
+          "n": 6,
+          "shows": "the Chrome notification"
+        },
+        {
+          "n": 7,
+          "shows": "the risky production request"
+        },
+        {
+          "n": 8,
+          "shows": "History"
+        },
+        {
+          "n": 9,
+          "shows": "Overview after the accept"
+        },
+        {
+          "n": 10,
+          "shows": "Deploys"
+        }
+      ]
+    }
+  },
+  "automated390": {
+    "spec": "apps/studio-web/e2e-live/j3-phone.live.spec.ts",
+    "passed": true,
+    "durationMinutes": 3.3,
+    "checksOnEveryPage": [
+      "phone frame shown",
+      "no horizontal overflow",
+      "no tells",
+      "axe WCAG 2.1 A/AA: no serious or critical violation",
+      "no editing surface or action control"
+    ],
+    "pages": [
+      "overview",
+      "inbox",
+      "inbox/<the accepted suggestion>",
+      "inbox/<the rejected production request>",
+      "history",
+      "history/2",
+      "deploys",
+      "workflows",
+      "workflows/wf-debit",
+      "workflows/wf-low-balance-alert",
+      "/o/<org>/connected"
+    ],
+    "result": {
+      "viewport": "390x844",
+      "complete": true,
+      "rows": [
+        {
+          "row": "signed in at 390px",
+          "result": {
+            "frame": "phone"
+          }
+        },
+        {
+          "row": "overview",
+          "result": {
+            "workflows": {
+              "debit": true,
+              "lowBalance": true
+            }
+          }
+        },
+        {
+          "row": "inbox",
+          "result": {
+            "rows": 0
+          }
+        },
+        {
+          "row": "the accepted suggestion",
+          "result": {
+            "kind": "proposal",
+            "title": "Add a low balance alert",
+            "decided": "",
+            "riskTag": 0,
+            "acceptOffered": 0
+          }
+        },
+        {
+          "row": "the rejected production request",
+          "result": {
+            "kind": "approval",
+            "title": "Deploy to production",
+            "risk": "Review this one with care.Deploys to production",
+            "riskyTagShown": true,
+            "decided": "",
+            "acceptOrApproveOffered": 0
+          }
+        },
+        {
+          "row": "history",
+          "result": {
+            "entries": 0
+          }
+        },
+        {
+          "row": "history revision 2",
+          "result": {
+            "shown": true
+          }
+        },
+        {
+          "row": "deploys",
+          "result": {
+            "previewShown": false
+          }
+        },
+        {
+          "row": "workflows",
+          "result": {
+            "listed": 2
+          }
+        },
+        {
+          "row": "workflow Debit credits",
+          "result": {
+            "steps": 2,
+            "readOnly": true
+          }
+        },
+        {
+          "row": "workflow Low balance alert",
+          "result": {
+            "steps": 2,
+            "readOnly": true
+          }
+        },
+        {
+          "row": "connected apps",
+          "result": {
+            "shown": true
+          }
+        }
+      ]
+    },
+    "measurementNotes": [
+      "'history entries: 0' and 'deploys previewShown: false' are this run's own counters reading the wrong element (the timeline's rows and the Preview card use other test ids); both pages rendered and passed every check, and the owner saw History and Preview r1 on the phone.",
+      "'inbox rows: 0' is the Inbox's open list, empty once both items were decided."
+    ]
+  },
+  "findings": [
+    "1. The phone account menu has no pending invites and no org switch.",
+    "2. The phone header shows the project slug, not its display name ('Credits app').",
+    "3. Overview said 'Everything is live.' while Production was not deployed (before the accept).",
+    "4. History does not show rejected approval requests, so the owner's reject is missing from the timeline; the story expects both decisions there.",
+    "5. History credits the accepted change only to 'Claude Code'; it should also name who accepted it.",
+    "6. History and Deploys show a raw user id as the author or actor (the seed account's display name was not resolved).",
+    "7. '1 change … Deploy them': a plural pronoun for one change.",
+    "8. Android/HyperOS can delay web push until Chrome is unrestricted; consider a help line.",
+    "9. iPhone safe-area padding and Add to Home Screen were not checked (Android only)."
+  ],
+  "attempts": [
+    {
+      "attempt": 1,
+      "ownerApproved": "2026-12-11 (one attempt)",
+      "outcome": "owner journey passed with the exceptions above; automated 390px run passed; torn down, 0 left"
+    }
+  ],
+  "teardown": {
+    "prefix": "px-tangebricks-test-<suffix>",
+    "verifiedAt": "2026-12-11T09:57:38.652Z",
+    "removed": [
+      "studio Worker",
+      "studio D1",
+      "preview Worker",
+      "preview D1",
+      "preview Workflow"
+    ],
+    "workerScripts": [],
+    "d1Databases": [],
+    "workflows": [],
+    "durableObjectNamespaces": [],
+    "vapidPairDeleted": true
+  }
+}
