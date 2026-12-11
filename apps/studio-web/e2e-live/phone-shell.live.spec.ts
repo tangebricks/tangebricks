@@ -120,7 +120,10 @@ test("the phone shell on the deployed Studio", async ({ page }) => {
   await expect(page.getByTestId("phone-open-on-desktop")).toHaveAttribute("data-page", "Bricks", { timeout: 30_000 });
   await expect(page.getByTestId("phone-open-on-desktop-link")).toHaveText(new RegExp(`/p/${project}/bricks$`));
   record("390px /p/$project/bricks", "Open on desktop, with the page's link and no action");
+  // Widening the window does not swap the frame mid-page (review of #230, H1); loading the same URL at 1280px does.
   await page.setViewportSize(DESKTOP_VIEWPORT);
+  await expect(page.getByTestId("phone-frame")).toBeVisible();
+  await page.reload();
   await expect(page.getByTestId("studio-shell")).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId("view-bricks")).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId("phone-frame")).toHaveCount(0);

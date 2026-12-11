@@ -1,0 +1,452 @@
+{
+  "story": "11.22",
+  "commandStartedAt": "2026-12-11T05:34:00.171Z",
+  "finishedAt": "2026-12-11T06:17:00.000Z",
+  "completed": true,
+  "passed": true,
+  "account": "the owner's second Cloudflare account, on Workers Paid (name, id and workers.dev subdomain redacted); the first account stays on Workers Free and was not used",
+  "verdict": "Passed. Third budget (owner-approved 3 attempts, all used). Attempt 3 passed all four parts of the live suite on one temporary Worker-hosted Studio on Workers Paid with the real (http) deploy client: the plan sheet and a first preview deploy with the upgrades list; a second deploy and a rollback from the rollback sheet; a test run's replay on Workflows into Monitor's Logs filtered to the run, and Monitor's health, runs and logs; Connections, Agents, Settings, Connected apps and what a viewer cannot open. Axe found no serious or critical violation on any page. No request ended exceededCpu or exceededResources. Attempts 1 and 2 failed on three spec bugs, fixed in this PR; no product bug was found. Story 12.1's phone guard (its owner-approved 5th and last attempt) ran once in attempt 1 and failed on a spec bug (also fixed here); it has no further attempt. Every attempt was torn down and verified by listing the prefix.",
+  "mechanism": "As the 2026-12-10 runs: studio-web built with vite into one temporary Worker's assets with the deploy kits, main = a counting entry around apps/studio-api's app (x-px-measure header: fetches, Cloudflare API calls, workers.dev fetches, KITS reads, D1 calls), D1 STUDIO_DB with Studio's migrations, BLUEPRINT_DO and SANDBOX_DO, http deploy client, readiness gate, wrangler tail --format json for CPU, then npx playwright test --project=live apps/studio-web/e2e-live/ship-pages.live.spec.ts --grep 'part N:' under the shared Playwright lock. The project is tangebricks-test-<suffix>, so the app it deploys is px-tangebricks-test-<suffix>-preview(-db, -graphs).",
+  "attempts": [
+    {
+      "attempt": 1,
+      "suffix": "757a06da",
+      "outcome": "parts 1 and 2 passed. Part 3 failed: its workflow run was a real run, which since story 11.25 needs a hosted sandbox preview (503 PREVIEW_NOT_DEPLOYED); this project's Preview is on the owner's Cloudflare, so the spec now sends a test run, as Workflows' Run test does. Part 4 failed: the joiner was named 'Vee Viewer', so the row matched 'Viewer' before the role change was saved, and the page moved on and cancelled the save; the member stayed a builder and could deploy, as the product should allow. The spec now names them 'Vee Joiner', waits for the dialog to close and reads the role back after a reload. 12.1 phone guard ran here (see phoneGuard12_1). Torn down, 0 left."
+    },
+    {
+      "attempt": 2,
+      "suffix": "6f5ce77e",
+      "outcome": "parts 1, 2 and 4 passed (the viewer cannot open the deploy, rollback or connect sheets). Part 3 passed every check, then timed out reading the Runs tab's text after switching to Logs (that tab unmounts Runs); the spec now reads it first. Torn down, 0 left."
+    },
+    {
+      "attempt": 3,
+      "suffix": "ee6d96e9",
+      "outcome": "parts 1 to 4 passed on one Studio. Torn down, 0 left.",
+      "checks": [
+        {
+          "at": "2026-12-11T06:07:58.457Z",
+          "check": "signed up and made a project"
+        },
+        {
+          "at": "2026-12-11T06:08:17.811Z",
+          "check": "blueprint and token",
+          "verification": "active"
+        },
+        {
+          "at": "2026-12-11T06:08:44.896Z",
+          "check": "plan sheet first",
+          "counts": "Will create+3Will change~0Will removeâˆ’0",
+          "reason": "Deploys revision r1 to Preview."
+        },
+        {
+          "at": "2026-12-11T06:08:45.634Z",
+          "check": "axe deploy plan sheet",
+          "serious": 0,
+          "passes": 18
+        },
+        {
+          "at": "2026-12-11T06:09:15.019Z",
+          "check": "deploy request first",
+          "status": 200,
+          "ok": true,
+          "action": "create",
+          "mutatingCallCount": 8,
+          "error": null,
+          "measure": {
+            "fetch": 24,
+            "cloudflareApi": 23,
+            "workersDev": 1,
+            "kits": 3,
+            "d1": 261,
+            "d1Batch": 58,
+            "wallMs": 29277
+          }
+        },
+        {
+          "at": "2026-12-11T06:09:19.509Z",
+          "check": "deployed first",
+          "revision": "r1"
+        },
+        {
+          "at": "2026-12-11T06:09:20.056Z",
+          "check": "axe deploys",
+          "serious": 0,
+          "passes": 14
+        },
+        {
+          "at": "2026-12-11T06:09:20.068Z",
+          "check": "upgrades list",
+          "text": "PreviewEvery brick in Preview is on its latest version."
+        },
+        {
+          "at": "2026-12-11T06:10:35.184Z",
+          "check": "plan sheet second",
+          "counts": "Will create+2Will change~0Will removeâˆ’0",
+          "reason": "Deploys revision r2 to Preview."
+        },
+        {
+          "at": "2026-12-11T06:10:55.503Z",
+          "check": "deploy request second",
+          "status": 200,
+          "ok": true,
+          "action": "hot_apply_graphs",
+          "mutatingCallCount": 2,
+          "error": null,
+          "measure": {
+            "fetch": 19,
+            "cloudflareApi": 19,
+            "workersDev": 0,
+            "kits": 1,
+            "d1": 251,
+            "d1Batch": 58,
+            "wallMs": 20201
+          }
+        },
+        {
+          "at": "2026-12-11T06:11:00.042Z",
+          "check": "deployed second",
+          "revision": "r2"
+        },
+        {
+          "at": "2026-12-11T06:11:05.713Z",
+          "check": "rollback sheet",
+          "worker": "App code (px-project-preview)Cached build reusedCode none â†’ f6c1bb9bc3Workflows none â†’ 0e880e194f"
+        },
+        {
+          "at": "2026-12-11T06:11:06.266Z",
+          "check": "axe rollback sheet",
+          "serious": 0,
+          "passes": 16
+        },
+        {
+          "at": "2026-12-11T06:11:24.822Z",
+          "check": "rollback request",
+          "status": 200,
+          "error": null,
+          "measure": {
+            "fetch": 21,
+            "cloudflareApi": 21,
+            "workersDev": 0,
+            "kits": 1,
+            "d1": 210,
+            "d1Batch": 45,
+            "wallMs": 18467
+          }
+        },
+        {
+          "at": "2026-12-11T06:11:29.847Z",
+          "check": "rolled back",
+          "to": "r1"
+        },
+        {
+          "at": "2026-12-11T06:12:19.434Z",
+          "check": "workflow run",
+          "status": 200,
+          "runStatus": "queued"
+        },
+        {
+          "at": "2026-12-11T06:12:30.014Z",
+          "check": "axe workflows",
+          "serious": 0,
+          "passes": 18
+        },
+        {
+          "at": "2026-12-11T06:12:30.115Z",
+          "check": "workflows to monitor",
+          "tab": "logs",
+          "filteredToRun": true
+        },
+        {
+          "at": "2026-12-11T06:12:50.455Z",
+          "check": "axe monitor",
+          "serious": 0,
+          "passes": 19
+        },
+        {
+          "at": "2026-12-11T06:12:50.565Z",
+          "check": "monitor",
+          "cards": 6,
+          "requests": "0",
+          "partialCallout": true,
+          "runListed": true,
+          "logsTab": true
+        },
+        {
+          "at": "2026-12-11T06:13:53.239Z",
+          "check": "secret added"
+        },
+        {
+          "at": "2026-12-11T06:14:14.092Z",
+          "check": "cloudflare token re-checked",
+          "status": "Connected"
+        },
+        {
+          "at": "2026-12-11T06:14:14.750Z",
+          "check": "axe connections",
+          "serious": 0,
+          "passes": 15
+        },
+        {
+          "at": "2026-12-11T06:14:20.954Z",
+          "check": "axe agents connect sheet",
+          "serious": 0,
+          "passes": 18
+        },
+        {
+          "at": "2026-12-11T06:14:27.908Z",
+          "check": "agent connected, live check turned"
+        },
+        {
+          "at": "2026-12-11T06:14:29.782Z",
+          "check": "axe agents",
+          "serious": 0,
+          "passes": 15
+        },
+        {
+          "at": "2026-12-11T06:14:33.307Z",
+          "check": "agent scopes changed",
+          "deploy": false
+        },
+        {
+          "at": "2026-12-11T06:14:40.670Z",
+          "check": "agent revoked",
+          "mcpAfter": 401
+        },
+        {
+          "at": "2026-12-11T06:15:01.148Z",
+          "check": "axe settings members",
+          "serious": 0,
+          "passes": 17
+        },
+        {
+          "at": "2026-12-11T06:15:19.681Z",
+          "check": "member invited and joined"
+        },
+        {
+          "at": "2026-12-11T06:15:43.125Z",
+          "check": "member role changed",
+          "to": "Viewer"
+        },
+        {
+          "at": "2026-12-11T06:16:02.037Z",
+          "check": "project renamed"
+        },
+        {
+          "at": "2026-12-11T06:16:02.454Z",
+          "check": "axe settings project",
+          "serious": 0,
+          "passes": 18
+        },
+        {
+          "at": "2026-12-11T06:16:08.158Z",
+          "check": "connected apps",
+          "state": "loading"
+        },
+        {
+          "at": "2026-12-11T06:16:08.545Z",
+          "check": "axe connected apps",
+          "serious": 0,
+          "passes": 12
+        },
+        {
+          "at": "2026-12-11T06:16:40.352Z",
+          "check": "viewer cannot open deploy, rollback or connect sheets"
+        }
+      ]
+    }
+  ],
+  "measurements": {
+    "plan": "Workers Paid",
+    "signIn": {
+      "route": "POST /api/auth/sign-in/email",
+      "requests": 12,
+      "cpuMs": {
+        "min": 110,
+        "median": 140,
+        "max": 232
+      },
+      "wallMsMedian": 2523,
+      "subrequests": {
+        "fetch": 0,
+        "d1": 49,
+        "d1Batch": 8
+      }
+    },
+    "getEnvironments": {
+      "route": "GET /api/projects/:project/environments",
+      "requests": 36,
+      "cpuMs": {
+        "min": 50,
+        "median": 92.5,
+        "max": 251
+      },
+      "wallMsMedian": 9776,
+      "subrequests": {
+        "fetch": 0,
+        "d1": 106,
+        "d1Batch": 23
+      },
+      "note": "the slowest read: 106 D1 calls in 23 batches, about 6 s wall on an idle project and about 10 s while a deploy runs; CPU stays low"
+    },
+    "orgEnvironments": {
+      "route": "GET /api/orgs/:org/environments",
+      "cpuMs": 67,
+      "wallMs": 4681,
+      "subrequests": {
+        "fetch": 0,
+        "d1": 82,
+        "d1Batch": 17
+      }
+    },
+    "authMe": {
+      "cpuMs": 29,
+      "wallMs": 2432,
+      "subrequests": {
+        "fetch": 0,
+        "d1": 47,
+        "d1Batch": 8
+      }
+    },
+    "signUp": {
+      "cpuMs": 200,
+      "wallMs": 3391,
+      "subrequests": {
+        "fetch": 0,
+        "d1": 53,
+        "d1Batch": 12
+      }
+    },
+    "createProject": {
+      "wallMs": 7941,
+      "subrequests": {
+        "fetch": 0,
+        "d1": 106,
+        "d1Batch": 15
+      }
+    },
+    "deploy": {
+      "firstPreviewDeploy": {
+        "attempt3": {
+          "cpuMs": 285,
+          "wallMs": 29290,
+          "subrequests": {
+            "fetch": 24,
+            "cloudflareApi": 23,
+            "workersDev": 1,
+            "kits": 3,
+            "d1": 261,
+            "d1Batch": 58,
+            "wallMs": 29277
+          }
+        },
+        "cpuMsAcrossAttempts": [
+          602,
+          307,
+          285
+        ]
+      },
+      "secondDeployHotApply": {
+        "attempt3": {
+          "cpuMs": 169,
+          "wallMs": 20211,
+          "subrequests": {
+            "fetch": 19,
+            "cloudflareApi": 19,
+            "workersDev": 0,
+            "kits": 1,
+            "d1": 251,
+            "d1Batch": 58,
+            "wallMs": 20201
+          }
+        },
+        "cpuMsAcrossAttempts": [
+          253,
+          193,
+          169
+        ]
+      },
+      "rollback": {
+        "attempt3": {
+          "cpuMs": 169,
+          "wallMs": 18476,
+          "subrequests": {
+            "fetch": 21,
+            "cloudflareApi": 21,
+            "workersDev": 0,
+            "kits": 1,
+            "d1": 210,
+            "d1Batch": 45,
+            "wallMs": 18467
+          }
+        }
+      },
+      "planRequest": {
+        "requests": 9,
+        "cpuMs": {
+          "min": 62,
+          "median": 70,
+          "max": 150
+        },
+        "wallMsMedian": 5845
+      }
+    },
+    "exceededCpuOrResources": 0,
+    "measureRun": "sign-up, 3 sign-ins, /api/auth/me, create org and project, GET environments x3, GET org environments, attempt 1, each read with its x-px-measure header and its tail CPU"
+  },
+  "phoneGuard12_1": {
+    "attempt": 5,
+    "final": true,
+    "passed": false,
+    "studio": "attempt 1's Studio (757a06da)",
+    "rows": [
+      {
+        "row": "390px /p/$project/overview",
+        "result": "phone header, tab bar (Overview current), no desktop shell"
+      },
+      {
+        "row": "tab targets",
+        "result": "each of the four tabs at least 24x24px"
+      },
+      {
+        "row": "tabs",
+        "result": "Overview, Inbox, History, Deploys each open /p/$project/<tab> with that tab alone marked current"
+      },
+      {
+        "row": "390px /p/$project/bricks",
+        "result": "Open on desktop, with the page's link and no action"
+      }
+    ],
+    "failure": "after the 390px rows passed (phone header and tab bar, tab targets at least 24x24 px, the four tabs, Bricks' Open on desktop), the spec widened the window to 1280px and expected the desktop shell on the same page. Since the review of #230 (H1) the frame is chosen at load and on navigation only, so the phone frame correctly stayed; the local phone-shell spec reloads after widening, the live spec did not. The live spec now matches the local one. The route-tree guard, the phone screens' overflow, tells and axe and the phone sign-out did not run live; they pass in the local e2e suite. No further attempt is approved."
+  },
+  "teardown": {
+    "757a06da": {
+      "prefix": "px-tangebricks-test-757a06da",
+      "workerScripts": [],
+      "d1Databases": [],
+      "workflows": [],
+      "durableObjectNamespaces": []
+    },
+    "6f5ce77e": {
+      "prefix": "px-tangebricks-test-6f5ce77e",
+      "workerScripts": [],
+      "d1Databases": [],
+      "workflows": [],
+      "durableObjectNamespaces": []
+    },
+    "ee6d96e9": {
+      "prefix": "px-tangebricks-test-ee6d96e9",
+      "workerScripts": [],
+      "d1Databases": [],
+      "workflows": [],
+      "durableObjectNamespaces": []
+    },
+    "finalList": {
+      "at": "2026-12-11T06:17:00Z",
+      "prefix": "px-tangebricks-test-",
+      "workers": [],
+      "d1": [],
+      "workflows": [],
+      "doNamespaces": []
+    }
+  }
+}
