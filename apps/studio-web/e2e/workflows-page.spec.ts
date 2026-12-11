@@ -17,7 +17,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { COMPARE_COPY } from "../src/copy/workflows.ts";
-import { addStep, bringIntoView, chooseMore, chooseTrigger, openMore } from "./canvas-helpers.ts";
+import { addStep, bringIntoView, chooseMore, chooseTrigger, newWorkflow, openMore } from "./canvas-helpers.ts";
 import { chooseSetting, fillSetting, insertPill, pills, saveStep, selectStep, setting } from "./inspector-helpers.ts";
 import { e2eDeployPreviewSandbox, e2eProjectToken } from "./project-token.ts";
 import { currentProject, newProject, pickProject, pickWorkflow } from "./shell-helpers.ts";
@@ -34,12 +34,6 @@ async function signIn(page: Page, email: string, password: string) {
 async function revision(page: Page): Promise<number> {
   const value = (await page.getByTestId("env-chip").getAttribute("data-current-revision")) ?? "r0";
   return Number(value.slice(1));
-}
-
-async function newWorkflow(page: Page, name: string) {
-  await page.getByTestId("new-workflow-button").click();
-  await page.getByTestId("new-workflow-name-input").fill(name);
-  await page.getByTestId("create-workflow-confirm").click();
 }
 
 test.describe("Workflows page (story 9.1)", () => {

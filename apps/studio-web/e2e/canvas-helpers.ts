@@ -22,6 +22,29 @@ export async function bringIntoView(page: Page, target: Locator) {
   if (!inView) await page.getByTestId("workflow-fit-button").click();
 }
 
+/**
+ * Story 13.3: a workflow named `name`, as one add_workflow revision by the signed-in person, opened on the canvas. The
+ * page's only New workflow makes "Workflow N"; specs that need a named workflow (and its `wf-<name>` id, as the removed
+ * legacy form made it) add it through the API instead. Returns the id.
+ */
+export async function newWorkflow(page: Page, name: string): Promise<string> {
+  const project = (await page.getByTestId("project-switcher").getAttribute("data-project")) ?? "";
+  const slug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40);
+  const id = `wf-${slug || "flow"}`;
+  const workflow = { id, name, trigger: { kind: "manual" }, nodes: [], edges: [] };
+  const res = await page.request.post(`/api/projects/${project}/ops`, {
+    data: { summary: `Create workflow ${name}`, ops: [{ opId: `add-wf-${id}-${Date.now()}`, type: "add_workflow", workflow }] },
+  });
+  expect(res.ok(), await res.text()).toBe(true);
+  await page.goto(`/p/${project}/workflows/${id}`);
+  await expect(page.getByTestId("workflow-switcher")).toHaveAttribute("data-current", id, { timeout: 15_000 });
+  return id;
+}
+
 /** Picks the trigger on an empty workflow's 'Choose a trigger' card; an event names its brick event (its step type). */
 export async function chooseTrigger(page: Page, kind: "manual" | "webhook" | "schedule" | "queue" | "event", event?: string) {
   const card = page.getByTestId("choose-a-trigger");

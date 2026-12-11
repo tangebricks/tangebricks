@@ -20,7 +20,8 @@ test.describe("R45 Performance & Visual Layout Gate", () => {
     // 2. Navigate to 200-node, 240-edge workflow canvas benchmark
     await page.goto("/?benchmark=200");
     await expect(page.getByTestId("workflow-reactflow-canvas")).toBeVisible();
-    await expect(page.getByText("200 nodes · 240 edges")).toBeVisible();
+    await expect(page.locator('.react-flow__node [aria-roledescription="step"]')).toHaveCount(200);
+    await expect(page.locator(".react-flow__edge")).toHaveCount(240);
 
     // Verify Minimap and all 200 node bounding boxes have non-zero size, compiled Tailwind background, and zero pairwise overlaps
     const layoutVerification = await page.evaluate(() => {

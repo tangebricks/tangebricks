@@ -11,6 +11,7 @@ import { writeFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
+import { newWorkflow } from "../e2e/canvas-helpers.ts";
 import { newProject, pickWorkflow } from "../e2e/shell-helpers.ts";
 import { measureTells } from "../e2e/tells.ts";
 import { retryWhenUnreachable } from "./session-retry.ts";
@@ -34,12 +35,6 @@ async function signUp(page: Page, name: string, email: string, query = "") {
 
 async function revision(page: Page): Promise<number> {
   return Number(((await page.getByTestId("env-chip").getAttribute("data-current-revision")) ?? "r0").slice(1));
-}
-
-async function newWorkflow(page: Page, name: string) {
-  await page.getByTestId("new-workflow-button").click();
-  await page.getByTestId("new-workflow-name-input").fill(name);
-  await page.getByTestId("create-workflow-confirm").click();
 }
 
 test("the workflows page on the deployed Studio: URL, lit selection, one-revision rename, switcher, viewer lock", async ({ page, browser }) => {

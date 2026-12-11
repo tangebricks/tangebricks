@@ -5,7 +5,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
-import { addStep, chooseTrigger } from "./canvas-helpers.ts";
+import { addStep, chooseTrigger, newWorkflow } from "./canvas-helpers.ts";
 import { chooseSetting, fillSetting, insertPill, inspector, pills, saveStep, savedSettings, selectStep, setting } from "./inspector-helpers.ts";
 import { currentProject, newProject } from "./shell-helpers.ts";
 import { measureTells } from "./tells.ts";
@@ -37,9 +37,7 @@ test.describe("Step Inspector (story 9.3)", () => {
     const project = await currentProject(page);
 
     await page.getByTestId("sidebar-item-workflows").click();
-    await page.getByTestId("new-workflow-button").click();
-    await page.getByTestId("new-workflow-name-input").fill("Low balance");
-    await page.getByTestId("create-workflow-confirm").click();
+    await newWorkflow(page, "Low balance");
     await expect(page.getByTestId("workflow-switcher")).toHaveAttribute("data-current", "wf-low-balance");
     await chooseTrigger(page, "webhook");
     await addStep(page, "trigger", "core.if", { search: "if", id: "node-if-2" });

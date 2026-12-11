@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { addStep, chooseTrigger } from "./canvas-helpers.ts";
+import { addStep, chooseTrigger, newWorkflow } from "./canvas-helpers.ts";
 import { createTable } from "./data-helpers.ts";
 import { chooseSetting, fillSetting, insertPill, pills, saveStep, savedSettings, selectStep } from "./inspector-helpers.ts";
 import { currentProject, newProject, pickProject, pickWorkflow } from "./shell-helpers.ts";
@@ -40,9 +40,7 @@ test.describe("Structured Data-Pill Picker ({{steps.nodeId.output.field}}) and d
     await page.getByTestId("sidebar-item-workflows").click();
     await expect(page.getByTestId("view-workflows")).toBeVisible();
 
-    await page.getByTestId("new-workflow-button").click();
-    await page.getByTestId("new-workflow-name-input").fill("Invoice Paid Email Flow");
-    await page.getByTestId("create-workflow-confirm").click();
+    await newWorkflow(page, "Invoice Paid Email Flow");
     await expect(page.getByTestId("workflow-switcher")).toHaveAttribute("data-current", "wf-invoice-paid-email-flow");
 
     // 3. Story 9.6: the trigger is the event dynamic-entities declares (Entity Record Created), from 'Choose a trigger';

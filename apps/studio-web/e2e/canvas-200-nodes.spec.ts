@@ -24,8 +24,9 @@ test.describe("200-Node @xyflow/react Workflow Canvas & R45 Drag Latency Benchma
     expect(renderTiming.nodeCount).toBe(200);
     expect(renderTiming.elapsedMs).toBeLessThan(1_500);
 
-    // Verify 200 nodes & 240 edges summary in canvas toolbar
-    await expect(page.getByText("200 nodes · 240 edges")).toBeVisible();
+    // Story 13.3: the toolbar's "N nodes · M edges" line is gone; the canvas draws the 200 steps and 240 wires.
+    await expect(page.locator('.react-flow__node [aria-roledescription="step"]')).toHaveCount(200);
+    await expect(page.locator(".react-flow__edge")).toHaveCount(240);
     await expect(page.getByTestId("workflow-reactflow-canvas")).toBeVisible();
 
     // Verify node-1 is a step card and node-1, node-2 and node-11 do not overlap
@@ -183,8 +184,10 @@ test.describe("200-Node @xyflow/react Workflow Canvas & R45 Drag Latency Benchma
     await page.getByTestId("canvas-node-node-1").dispatchEvent("click");
     await expect(page.getByTestId("inspector-node-id")).toHaveText("node-1");
 
-    // Verify Accessible Outline View toggle renders all 200 steps
+    // The outline (story 13.3: ui/list-row) lists all 200 steps.
     await page.getByTestId("workflow-outline-toggle").click();
-    await expect(page.getByRole("region", { name: "Workflow Outline" })).toBeVisible();
+    const outline = page.getByTestId("workflow-outline-region");
+    await expect(outline).toBeVisible();
+    await expect(outline.getByRole("option")).toHaveCount(200);
   });
 });
