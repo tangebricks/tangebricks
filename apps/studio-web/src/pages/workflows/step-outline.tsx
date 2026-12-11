@@ -13,11 +13,29 @@ function outlineStepName(node: WorkflowNode, palette: readonly PaletteNodeItem[]
   return node.label?.trim() || palette.find((p) => p.type === node.type)?.label || "Unnamed step";
 }
 
-/** The outline's rows: each step by name; the second line names the steps it runs after and the ones it leads to. */
+/** The steps in run order: a step comes after every step it runs after (stored order breaks ties; a loop keeps it). */
+function runOrder(workflow: WorkflowDefinition): WorkflowNode[] {
+  const waiting = new Map(workflow.nodes.map((n) => [n.id, 0]));
+  for (const e of workflow.edges) if (waiting.has(e.target) && waiting.has(e.source)) waiting.set(e.target, waiting.get(e.target)! + 1);
+  const order: WorkflowNode[] = [];
+  const left = [...workflow.nodes];
+  while (left.length > 0) {
+    const i = Math.max(
+      0,
+      left.findIndex((n) => waiting.get(n.id) === 0),
+    );
+    const [next] = left.splice(i, 1);
+    order.push(next!);
+    for (const e of workflow.edges) if (e.source === next!.id && waiting.has(e.target)) waiting.set(e.target, waiting.get(e.target)! - 1);
+  }
+  return order;
+}
+
+/** The outline's rows, in run order: each step by name; the second line names the steps it runs after and leads to. */
 export function outlineRows(workflow: WorkflowDefinition, palette: readonly PaletteNodeItem[]): ListRowItem[] {
   const name = new Map(workflow.nodes.map((n) => [n.id, outlineStepName(n, palette)]));
   const named = (ids: string[]) => [...new Set(ids)].map((id) => name.get(id) ?? "a removed step");
-  return workflow.nodes.map((node) => {
+  return runOrder(workflow).map((node) => {
     const before = named(workflow.edges.filter((e) => e.target === node.id).map((e) => e.source));
     const after = named(workflow.edges.filter((e) => e.source === node.id).map((e) => e.target));
     const runs = before.length > 0 ? STEP_OUTLINE_COPY.after(before) : STEP_OUTLINE_COPY.first;

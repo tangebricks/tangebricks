@@ -120,6 +120,11 @@ describe("Workflows page clean-up (story 13.3)", () => {
     ]);
   });
 
+  it("lists the steps in run order, whatever order they are stored in", () => {
+    const stored = { ...billing, nodes: [...billing.nodes].reverse() };
+    expect(outlineRows(stored, []).map((r) => r.id)).toEqual(["n-start", "n-pick", "n-math"]);
+  });
+
   it("has the page's h1 while loading, when empty and on the canvas", () => {
     for (const workflows of [null, [], [billing]]) {
       signIn(workflows);

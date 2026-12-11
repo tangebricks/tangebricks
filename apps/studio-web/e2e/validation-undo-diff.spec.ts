@@ -89,9 +89,9 @@ test.describe("Inline Validation, Multi-Step Undo/Redo, Canvas Visual Diff & Con
     await page.keyboard.press("c");
     const connect = page.getByRole("dialog", { name: /^Connect .+ to…$/ });
     await connect.getByTestId(`connect-to-option-${tplNodeId}-in`).click();
-    await expect(connect.getByTestId(`connect-wire-e-${trigNodeId}-out-${tplNodeId}-in`)).toBeVisible();
-    await page.keyboard.press("Escape");
+    // The dialog closes once the wire is made, and the wire is on the canvas.
     await expect(connect).toHaveCount(0);
+    await expect(page.getByTestId(`rf__edge-e-${trigNodeId}-out-${tplNodeId}-in`)).toHaveCount(1);
 
     // Verify inline validation badge on canvas node + the readiness line in the environment chip's menu shows 1 issue
     await expect(page.getByTestId(`inline-issue-badge-${tplNodeId}`)).toBeVisible();
