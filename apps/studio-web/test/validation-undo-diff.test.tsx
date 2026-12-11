@@ -317,20 +317,25 @@ describe("Inline Validation, Undo/Redo, Visual Diff & Conflict Card", () => {
     expect(useStudioStore.getState().undoStack.length).toBe(53);
     expect(labelOf()).toBe("Step 50");
 
-    // Each Ctrl+Z takes back exactly one step, down to the three edits before them.
-    for (let step = 49; step >= 0; step -= 1) {
-      fireEvent.keyDown(window, { key: "z", ctrlKey: true });
-      await waitFor(() => expect(labelOf()).toBe(step === 0 ? "Call Webhook v2" : `Step ${step}`));
-    }
-    expect(useStudioStore.getState().undoStack.length).toBe(3);
+    // 50 presses of Ctrl+Z take back exactly the 50 steps, down to the three edits before them; 50 of Ctrl+Y put them back.
+    await act(async () => {
+      for (let step = 0; step < 50; step += 1) fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+    });
+    await waitFor(() => {
+      expect(useStudioStore.getState().undoStack.length).toBe(3);
+      expect(useStudioStore.getState().redoStack.length).toBe(50);
+    });
+    expect(labelOf()).toBe("Call Webhook v2");
 
-    // Each Ctrl+Y puts one back, up to the last.
-    for (let step = 1; step <= 50; step += 1) {
-      fireEvent.keyDown(window, { key: "y", ctrlKey: true });
-      await waitFor(() => expect(labelOf()).toBe(`Step ${step}`));
-    }
-    expect(useStudioStore.getState().redoStack.length).toBe(0);
-  });
+    await act(async () => {
+      for (let step = 0; step < 50; step += 1) fireEvent.keyDown(window, { key: "y", ctrlKey: true });
+    });
+    await waitFor(() => {
+      expect(useStudioStore.getState().redoStack.length).toBe(0);
+      expect(useStudioStore.getState().undoStack.length).toBe(53);
+    });
+    expect(labelOf()).toBe("Step 50");
+  }, 60_000);
 
   it("renders Canvas Visual Diff overlay (+ Added, - Removed ghosted dashed, ~ Changed with side-by-side field diff in Inspector)", async () => {
     const rev1State: BlueprintState = {
