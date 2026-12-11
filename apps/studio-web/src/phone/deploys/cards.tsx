@@ -15,6 +15,7 @@ import {
 } from "../../pages/_shared/deploy-face.ts";
 import type { DeployEnvironment, HealthFace } from "../../pages/_shared/deploy-face.ts";
 import { cn } from "../../ui/lib/utils.ts";
+import { phoneMeta } from "./phone-meta.ts";
 import { Link } from "../../ui/link.tsx";
 import { StatusDot, Tag } from "../../ui/tag.tsx";
 
@@ -22,6 +23,8 @@ import { StatusDot, Tag } from "../../ui/tag.tsx";
 // name, what it is for, its health dot and word, the revision it runs in large mono and the meta line. The name is a link
 // that shows that environment's deploys (`?env=`, Preview omitted, as the desktop page writes it); the router marks the
 // shown one current. No action: deploy and roll back are on the desktop page.
+// Story 13.5 (audit P2-9): a card that runs nothing says "Not deployed" once, as its health word: no "None" revision and
+// no meta line repeating it.
 
 /** The phone's Retry: a refetch, which the route guard allows. */
 export const RETRY = { "data-phone-action": "retry" } as const;
@@ -54,14 +57,14 @@ function faceOf(
 ): CardFace {
   if (env === "sandbox") {
     const rev = sandboxRevision(sandbox);
-    return { health: sandboxHealth(sandbox), revision: rev, live: rev !== null && sandbox?.status === "active", meta: sandboxMeta(sandbox) };
+    return { health: sandboxHealth(sandbox), revision: rev, live: rev !== null && sandbox?.status === "active", meta: phoneMeta(sandboxMeta(sandbox)) };
   }
   const record = records[env];
   return {
     health: environmentHealth(record, health[env]),
     revision: isDeployed(record) ? record.deployedRev : null,
     live: isDeployed(record),
-    meta: environmentMeta(record, currentRevision, now),
+    meta: phoneMeta(environmentMeta(record, currentRevision, now)),
   };
 }
 
@@ -108,21 +111,23 @@ export function EnvironmentCardsPhone({ project, selected, records, sandbox, hea
             </div>
             <p className="type-caption text-text-secondary">{DEPLOYS_COPY.purpose[env]}</p>
             <div className="flex min-w-0 items-end justify-between gap-3">
-              <p className="flex min-w-0 flex-col gap-0.5">
-                <span className="sr-only">{DEPLOYS_COPY.revisionLabel} </span>
-                <span
-                  data-testid={`phone-deploys-revision-${env}`}
-                  className={cn("type-mono-stat tabular-nums", face.live ? "text-text-primary" : "text-text-muted")}
-                >
-                  {face.revision !== null ? DEPLOYS_COPY.revision(face.revision) : DEPLOYS_COPY.noRevision}
-                </span>
-              </p>
-              <span data-testid={`phone-deploys-health-${env}`} className="inline-flex shrink-0 items-center gap-1.5 type-caption text-text-secondary">
+              {face.revision !== null ? (
+                <p className="flex min-w-0 flex-col gap-0.5">
+                  <span className="sr-only">{DEPLOYS_COPY.revisionLabel} </span>
+                  <span
+                    data-testid={`phone-deploys-revision-${env}`}
+                    className={cn("type-mono-stat tabular-nums", face.live ? "text-text-primary" : "text-text-muted")}
+                  >
+                    {DEPLOYS_COPY.revision(face.revision)}
+                  </span>
+                </p>
+              ) : null}
+              <span data-testid={`phone-deploys-health-${env}`} className="ml-auto inline-flex shrink-0 items-center gap-1.5 type-caption text-text-secondary">
                 <StatusDot status={face.health.status} />
                 {face.health.word}
               </span>
             </div>
-            <p className="type-caption text-text-secondary">{face.meta.join(" · ")}</p>
+            {face.meta.length > 0 ? <p className="type-caption text-text-secondary">{face.meta.join(" · ")}</p> : null}
           </li>
         );
       })}

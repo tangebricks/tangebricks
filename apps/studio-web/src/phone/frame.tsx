@@ -15,11 +15,13 @@ import { Button } from "../ui/button.tsx";
 import { Menu } from "../ui/menu.tsx";
 import { Toaster } from "../ui/toast.tsx";
 import { useProjectLoad } from "../useProjectLoad.ts";
+import { PhoneProjectPage } from "./load-error.tsx";
 import { OpenOnDesktop } from "./open-on-desktop.tsx";
 import { PhonePushPanel, useProjectOrgId } from "./push-panel.tsx";
 import { openOnDesktopCopy, phonePageFor, phoneTabOf } from "./routes.ts";
 import type { StudioRouteId } from "./routes.ts";
 import { PhoneTabBar } from "./tab-bar.tsx";
+import { useTouchTargets } from "./touch-targets.ts";
 import { UseDesktopButton } from "./view-switch.tsx";
 
 // Story 12.1 (AD-12; EXPERIENCE.md Responsive & Platform): below 1024px a project URL renders this frame instead of the
@@ -34,6 +36,8 @@ import { UseDesktopButton } from "./view-switch.tsx";
 // switches between their orgs. Joining or switching is not editing the project. The dialog is the shell's
 // (shell/invite-answer.tsx): the frame's caller renders it and passes the invites in, so nothing under src/phone/ mounts
 // or imports a dialog, and the menu sits in the header, outside the page area the route-tree guard checks.
+// Story 13.5: a project that fails to load shows an error with Retry in the page area (load-error.tsx), and every tap
+// target in the frame and its menus is at least 44px (touch-targets.ts).
 
 /** An open invite, as the account menu lists it. */
 interface PhoneInvite {
@@ -87,7 +91,8 @@ export function PhoneFrame({ project = null, org, notice, onChooseDesktop, invit
   const routeId = useMatchedRoute();
   const router = useRouter();
   useCoverViewport();
-  useProjectLoad(project);
+  useTouchTargets();
+  const load = useProjectLoad(project);
   const proposalsQuery = useProposalList(project);
   const approvalsQuery = useApprovals(project, "pending");
   const approvals = useMemo(() => approvalsQuery.data ?? [], [approvalsQuery.data]);
@@ -182,7 +187,14 @@ export function PhoneFrame({ project = null, org, notice, onChooseDesktop, invit
       ) : null}
 
       <main data-testid="phone-page" className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
-        {Page && project ? <Page project={project} /> : <OpenOnDesktop page={fallback.page} title={fallback.title} body={fallback.body} />}
+        {Page && project ? (
+          // Story 13.5 (audit P1-13): a project that failed to load says so, with Retry, not a skeleton that never ends.
+          <PhoneProjectPage project={project} name={title} load={load}>
+            <Page project={project} />
+          </PhoneProjectPage>
+        ) : (
+          <OpenOnDesktop page={fallback.page} title={fallback.title} body={fallback.body} />
+        )}
       </main>
 
       {project ? <PhoneTabBar project={project} current={tab} /> : null}

@@ -10,6 +10,7 @@ import { RECENT_ACTIVITY, activityRow, changesNotLive, deployState, failingWorkf
 import { useStudioStore } from "../../store.ts";
 import { Loading, Skeleton } from "../../ui/skeleton.tsx";
 import { OpenOnDesktop } from "../open-on-desktop.tsx";
+import { usePhoneProject } from "../project-state.ts";
 import { ActivitySection, AttentionSection, ContentsSection, StatusSection } from "./sections.tsx";
 import type { PhoneStop } from "./sections.tsx";
 
@@ -38,9 +39,9 @@ export function PhoneOverview({ project }: { project: string }) {
   const orgId = useStudioStore((s) => s.activeOrgId);
   const userId = useStudioStore((s) => s.user?.id ?? null);
   const people = useProjectPeople(project);
-  const projectState = useStudioStore((s) => s.projectState);
+  // Story 13.5 (audit P1-17): only the URL's project, so a switch shows loading, never the last project's contents.
+  const { state: projectState, revision: latestRevision } = usePhoneProject(project);
   const catalog = useStudioStore((s) => s.catalog);
-  const latestRevision = useStudioStore((s) => s.currentRevision);
   const issues = useReadinessIssues();
   const environments = useEnvironments(project, orgId);
   const records = environments.data?.environments;
@@ -110,7 +111,7 @@ export function PhoneOverview({ project }: { project: string }) {
       <StatusSection
         stops={stops}
         live={deploys?.live ?? null}
-        notLive={changesNotLive(latestRevision, deploys?.live ?? null)}
+        notLive={changesNotLive(latestRevision ?? 0, deploys?.live ?? null)}
         loading={environments.isPending}
         error={environments.isError ? { error: environments.error, onRetry: () => void environments.refetch(), retrying: environments.isFetching } : null}
       />

@@ -16,6 +16,12 @@ export interface ProjectLoadState {
 export function useProjectLoad(project: string | null | undefined): ProjectLoadState {
   const [reloadKey, setReloadKey] = useState(0);
   const [status, setStatus] = useState<ProjectLoadState["status"]>("loading");
+  // Story 13.5 (audit P1-17): another project starts from loading, so the last project's failure never shows on it.
+  const [statusOf, setStatusOf] = useState(project);
+  if (statusOf !== project) {
+    setStatusOf(project);
+    setStatus("loading");
+  }
   const onLoad = useCallback(({ ok }: { ok: boolean }) => setStatus(ok ? "ok" : "error"), []);
   useLiveProjectSync(true, { proposals: true, reloadKey, onLoad });
   const currentRevision = useStudioStore((s) => s.currentRevision);
