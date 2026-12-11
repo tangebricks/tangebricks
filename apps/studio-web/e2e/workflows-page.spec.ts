@@ -468,7 +468,7 @@ test.describe("Workflows page (story 9.1)", () => {
     await page.getByTestId("workflow-runs-button").click();
     await expect.poll(() => param("drawer")).toBe("runs");
     const drawer = page.getByTestId("runs-drawer");
-    const row = drawer.getByRole("option", { name: new RegExp(`${runId} · `) });
+    const row = drawer.locator(`[role="option"][data-row-id="${runId}"]`);
     await expect(row).toContainText("Failed");
     await expect(row).toContainText("Failed at Split the amount");
     const drawerAxe = await new AxeBuilder({ page }).include("[data-testid=runs-drawer]").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
@@ -676,10 +676,7 @@ test.describe("Workflows page (story 9.1)", () => {
     await expect((await openMore(page)).getByTestId("more-rerun")).toHaveAttribute("aria-disabled", "true");
     await page.keyboard.press("Escape");
     await page.getByTestId("workflow-runs-button").click();
-    await page
-      .getByTestId("runs-drawer")
-      .getByRole("option", { name: new RegExp(`${runId} · `) })
-      .click();
+    await page.getByTestId("runs-drawer").locator(`[role="option"][data-row-id="${runId}"]`).click();
     await expect(page.getByTestId("run-replay-banner")).toBeVisible();
     await expect.poll(() => new URL(page.url()).searchParams.get("step")).toBe("step_divide");
     const replayMore = await openMore(page);
