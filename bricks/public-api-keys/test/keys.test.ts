@@ -275,6 +275,14 @@ describe("API Key Middleware & Route Protection", () => {
     for (let i = 0; i < 3; i += 1) expect((await fetchApp("/api/whoami", bad, limits)).status).toBe(401);
     const limited = await fetchApp("/api/whoami", bad, limits);
     expect(limited.status).toBe(429);
+    // Issue #150: the 429 uses the 2.0.0 shape `{ error: { code, message } }`, keeping the limiter's headers.
+    expect(await limited.json()).toEqual({ error: { code: "RATE_LIMITED", message: "Too many requests" } });
+    const retryAfter = Number(limited.headers.get("retry-after"));
+    expect(retryAfter).toBeGreaterThan(0);
+    expect(retryAfter).toBeLessThanOrEqual(60);
+    expect(limited.headers.get("ratelimit-limit")).toBe("3");
+    expect(limited.headers.get("ratelimit-remaining")).toBe("0");
+    expect(limited.headers.get("ratelimit-reset")).toBe(String(retryAfter));
     // Another IP is unaffected, and a keyless request is never counted.
     expect((await fetchApp("/api/whoami", { headers: { ...bad.headers, "cf-connecting-ip": "203.0.113.10" } }, limits)).status).toBe(401);
     expect((await fetchApp("/api/whoami", { headers: { "x-user": "alice", "x-role": "owner", "cf-connecting-ip": "203.0.113.9" } }, limits)).status).toBe(200);
@@ -364,7 +372,13 @@ describe("apiKeyMcpAuthenticator (story 3.8)", () => {
     const limits = { PX_RATE_LIMITS: JSON.stringify({ "api-key-auth-ip": { limit: 2, windowSeconds: 60 } }) };
     await authenticateFor("sk_live_x", "203.0.113.30", limits);
     await authenticateFor("sk_live_x", "203.0.113.30", limits);
-    expect(await authenticateFor("sk_live_x", "203.0.113.30", limits)).toMatchObject({ ok: false, status: 429, code: "RATE_LIMITED" });
+    expect(await authenticateFor("sk_live_x", "203.0.113.30", limits)).toMatchObject({
+      ok: false,
+      status: 429,
+      code: "RATE_LIMITED",
+      message: "Too many requests",
+      retryAfter: expect.any(Number),
+    });
 
     await db.prepare("DROP TABLE key_api_keys").run();
     expect(await authenticateFor(reader.rawKey)).toMatchObject({ ok: false, status: 503, code: "API_KEY_AUTH_UNAVAILABLE" });

@@ -64,7 +64,20 @@ async function authenticateKey(c: Context<ApiKeyEnv>, presented: KeyHeader & { k
     const limited = await keyAuthLimiter(c as never, async () => {
       passed = true;
     });
-    if (!passed) return limited ?? apiError(c, 429, "RATE_LIMITED", "Too many requests");
+    if (!passed) {
+      if (limited) {
+        // The shared sdk limiter answers the flat shape `{ error: "…", code, retryAfter }`; this brick promises
+        // the 2.0.0 shape `{ error: { code, message } }`, so rebuild the answer keeping its headers. A plain
+        // record, not a Headers instance: Hono spreads the headers into an object, which drops a Headers.
+        const headers: Record<string, string> = {};
+        for (const name of ["retry-after", "ratelimit-limit", "ratelimit-remaining", "ratelimit-reset"]) {
+          const value = limited.headers.get(name);
+          if (value !== null) headers[name] = value;
+        }
+        return c.json({ error: { code: "RATE_LIMITED", message: "Too many requests" } }, 429, headers);
+      }
+      return apiError(c, 429, "RATE_LIMITED", "Too many requests");
+    }
   }
   if (presented.kind === "invalid") return invalidApiKey(c);
 
