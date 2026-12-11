@@ -68,6 +68,11 @@ test.describe("Story 5.2: Guided Connect Cloudflare Wizard & Per-Permission Veri
     const projectSlug = await currentProject(page);
     expect(projectSlug).toMatch(/^project-\d+$/);
 
+    // An empty project has nothing to deploy (story 13.7), so a template goes in first; then Deploy can run.
+    await expect(page.getByTestId("deploy-button")).toHaveAttribute("aria-disabled", "true");
+    await page.getByTestId("overview-templates").locator('[data-slot="card-open"]').first().click();
+    await expect(page.getByTestId("deploy-button")).not.toHaveAttribute("aria-disabled", "true", { timeout: 30_000 });
+
     // 2. Top bar Deploy -> the sandbox sheet, saying no account is connected (story 13.2) -> Connect Cloudflare:
     // Connections, with the Connect Cloudflare sheet open
     await page.getByTestId("deploy-button").click();
