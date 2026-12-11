@@ -9,32 +9,12 @@ import type { TimelineActor, TimelineApproval, TimelineChange, TimelineDeploy, T
 import type { ListRowItem } from "../../ui/list-row.tsx";
 import type { Status } from "../../ui/tag.tsx";
 import { statusFace } from "./status-map.ts";
+import { relativeAge } from "../../copy/time.ts";
 
 // Story 8.7: History's page logic, kept pure so it is unit tested. What a timeline row says (a plain title, the type,
 // who and when), the words for a deploy and its outcome, who an author is ("You", an agent's name), and what the audit
 // log's actions mean in plain words. UI copy uses the plain names (EXPERIENCE.md Voice and Tone); revision numbers and
 // raw ids stay as the server sent them.
-
-const MINUTE = 60_000;
-const HOUR = 60 * MINUTE;
-const DAY = 24 * HOUR;
-
-/** "Just now", "5 min ago", "3 h ago", "2 d ago"; the absolute time goes in a tooltip. */
-export function relativeAge(iso: string, now: number): string {
-  const at = Date.parse(iso);
-  if (Number.isNaN(at)) return "";
-  const elapsed = Math.max(0, now - at);
-  if (elapsed < MINUTE) return "Just now";
-  if (elapsed < HOUR) return `${Math.floor(elapsed / MINUTE)} min ago`;
-  if (elapsed < DAY) return `${Math.floor(elapsed / HOUR)} h ago`;
-  return `${Math.floor(elapsed / DAY)} d ago`;
-}
-
-/** The absolute time, for a tooltip; nothing for a time that does not parse. */
-export function absoluteTime(iso: string): string | undefined {
-  const at = new Date(iso);
-  return Number.isNaN(at.getTime()) ? undefined : at.toLocaleString();
-}
 
 /**
  * Who did it: "You" for the signed-in person, an agent by its name, anyone else by their name or their email's local
@@ -136,7 +116,7 @@ function approvalAsk(approval: Pick<TimelineApproval, "action" | "env" | "revisi
     case "promote_to_byoc":
       return "moving the sandbox to your Cloudflare account";
     case "import":
-      return "importing a blueprint over this project";
+      return "replacing this project with an imported one";
     default:
       return `a request to ${String(approval.action).replace(/_/g, " ")}`;
   }

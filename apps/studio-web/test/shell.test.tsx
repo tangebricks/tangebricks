@@ -235,7 +235,7 @@ describe("Story 2.2: Clean-room apps/studio-web scaffold, login flow, and 3-pane
     it("before the project loads: no count and no clean claim", () => {
       stubSecrets("ok");
       open({ activeProjectId: "clean-app" });
-      expect(screen.getByTestId("issues-drawer-title").textContent).toBe("Blueprint validation");
+      expect(screen.getByTestId("issues-drawer-title").textContent).toBe("Readiness checks");
       expect(status()).toBe("The project is still loading; its checks run once it has loaded.");
       expect(drawerText()).not.toMatch(/✓|nothing to fix/);
     });
@@ -243,7 +243,7 @@ describe("Story 2.2: Clean-room apps/studio-web scaffold, login flow, and 3-pane
     it("another project's blueprint still in the store is not reported as this one's", () => {
       stubSecrets("ok");
       open({ projectState: clean, activeProjectId: "next-app" });
-      expect(screen.getByTestId("issues-drawer-title").textContent).toBe("Blueprint validation");
+      expect(screen.getByTestId("issues-drawer-title").textContent).toBe("Readiness checks");
       expect(status()).toBe("The project is still loading; its checks run once it has loaded.");
       expect(drawerText()).not.toContain("nothing to fix");
     });
@@ -251,7 +251,7 @@ describe("Story 2.2: Clean-room apps/studio-web scaffold, login flow, and 3-pane
     it("while the secrets load: the secret checks are still running, no clean claim", () => {
       stubSecrets("hang");
       open({ projectState: clean, activeProjectId: "clean-app" });
-      expect(screen.getByTestId("issues-drawer-title").textContent).toBe("Blueprint validation: 0 issues");
+      expect(screen.getByTestId("issues-drawer-title").textContent).toBe("Readiness checks: 0 issues");
       expect(status()).toBe("The secret checks are still running.");
       expect(drawerText()).not.toContain("nothing to fix");
     });
@@ -267,7 +267,7 @@ describe("Story 2.2: Clean-room apps/studio-web scaffold, login flow, and 3-pane
       stubSecrets("ok");
       open({ projectState: clean, activeProjectId: "clean-app" });
       await waitFor(() => expect(status()).toBe("Studio's checks found nothing to fix in revision r4."));
-      expect(screen.getByTestId("issues-drawer-title").textContent).toBe("Blueprint validation: 0 issues");
+      expect(screen.getByTestId("issues-drawer-title").textContent).toBe("Readiness checks: 0 issues");
       expect(drawerText()).not.toContain("✓");
     });
   });

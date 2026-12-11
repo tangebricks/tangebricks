@@ -2,6 +2,7 @@ import type { EnvironmentDeploymentRecordPayload, EnvironmentHealthPayload, Proj
 import { DEPLOYS_COPY, HEALTH_WORDS } from "../../copy/deploys.ts";
 import type { Status } from "../../ui/tag.tsx";
 import { liveDeployIndex, rollbackTarget, statusFace } from "./status-map.ts";
+import { relativeAge } from "../../copy/time.ts";
 
 // Story 11.1: what the Deploys page shows for each environment, from the API's answers (page logic, no React): the health
 // dot and its word, the revision, the meta line, and which deploy a card's Roll back goes to.
@@ -92,21 +93,6 @@ export function sandboxRevision(sandbox: StudioSandboxSummaryPayload | null | un
   if (!sandbox) return null;
   const rev = sandbox.deployedRev ?? sandbox.revision;
   return typeof rev === "number" ? rev : null;
-}
-
-const MINUTE = 60_000;
-const HOUR = 60 * MINUTE;
-const DAY = 24 * HOUR;
-
-/** "just now", "5 min ago", "3 h ago", "2 d ago". */
-export function relativeAge(iso: string, now: number): string {
-  const at = Date.parse(iso);
-  if (Number.isNaN(at)) return "";
-  const elapsed = Math.max(0, now - at);
-  if (elapsed < MINUTE) return "just now";
-  if (elapsed < HOUR) return `${Math.floor(elapsed / MINUTE)} min ago`;
-  if (elapsed < DAY) return `${Math.floor(elapsed / HOUR)} h ago`;
-  return `${Math.floor(elapsed / DAY)} d ago`;
 }
 
 /** The meta line of a Cloudflare environment: when it was deployed, and how many revisions are not live there yet. */

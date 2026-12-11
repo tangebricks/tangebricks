@@ -107,7 +107,7 @@ export function useApplyTemplate(projectId: string) {
     mutationKey: ["p", projectId, "templates", "apply"],
     mutationFn: async ({ template, seenRevision }: ApplyTemplateRequest): Promise<ApplyTemplateResult> => {
       const blueprint = templateBlueprint(template);
-      if (!blueprint) throw new Error(`Studio has no blueprint for the template ${template.name}.`);
+      if (!blueprint) throw new Error(`Studio can't add the template ${template.name} yet.`);
       // Review fix 1: the import replaces the whole blueprint and takes no base revision, so the project is read again
       // just before it: if it moved past the revision the picker showed, or holds anything, nothing is sent. A change
       // landing between this read and the import is the race that remains (no server change in this story).

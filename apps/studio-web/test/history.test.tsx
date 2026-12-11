@@ -373,7 +373,7 @@ describe("the timeline's page logic", () => {
     expect(timelineRow(deploy, "usr_1", now)).toMatchObject({
       id: "deploy:d1",
       secondary: "Deploy · Claude Code",
-      meta: "Just now",
+      meta: "just now",
       status: { status: "danger", word: "Failed" },
     });
     // Story 12.15: a person is named, never shown by id; one the org's people don't name is "Someone".

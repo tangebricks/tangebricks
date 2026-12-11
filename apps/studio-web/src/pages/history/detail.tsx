@@ -21,8 +21,8 @@ import { Select } from "../../ui/select.tsx";
 import type { SelectOption } from "../../ui/select.tsx";
 import { Loading, Skeleton } from "../../ui/skeleton.tsx";
 import { Tag } from "../../ui/tag.tsx";
+import { absoluteTime, relativeAge } from "../../copy/time.ts";
 import {
-  absoluteTime,
   approvalRequester,
   approvalResult,
   approvalTitle,
@@ -32,7 +32,6 @@ import {
   deployResult,
   deployTitle,
   envWords,
-  relativeAge,
   revertConsequence,
 } from "./items.ts";
 

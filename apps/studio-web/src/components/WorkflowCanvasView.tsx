@@ -242,7 +242,7 @@ export function createSynthetic200NodeBlueprint(): BlueprintState {
     workflows: [
       {
         id: "wf-200-nodes",
-        name: "200-Node Benchmark DAG",
+        name: "200-step benchmark",
         trigger: { kind: "manual" },
         nodes,
         edges,
@@ -342,6 +342,17 @@ function connectReason(check: WorkflowConnectionCheckResult, from: string, to: s
     default:
       return CONNECT_COPY.cantOther(to);
   }
+}
+
+/** Story 13.7: the same reason, for a wire dragged or dropped between two steps of `workflow`, named by their labels. */
+function wireReason(
+  workflow: { nodes: ReadonlyArray<{ id: string; label?: string | null }> },
+  check: WorkflowConnectionCheckResult,
+  fromId: string,
+  toId: string,
+): string {
+  const label = (id: string) => workflow.nodes.find((n) => n.id === id)?.label?.trim() || "this step";
+  return connectReason(check, label(fromId), label(toId));
 }
 
 /**
@@ -565,7 +576,7 @@ function InnerWorkflowCanvas({ workflow, layout, isViewer: viewerRole, paletteIt
               metadata: { layout: mergedLayout },
             },
           ],
-          `Update node layout in ${workflow.name}`,
+          `Move steps in ${workflow.name}`,
         );
       };
 
@@ -609,8 +620,8 @@ function InnerWorkflowCanvas({ workflow, layout, isViewer: viewerRole, paletteIt
       if (!src || side !== "input") return;
       if (src.nodeId === targetNodeId) return;
       const check = validateWorkflowConnection(workflow, src.nodeId, src.handleId, targetNodeId, targetPortId, catalog, entities, projectState?.integrations);
-      if (!check.ok && check.reason) {
-        setWireValidationError(check.reason);
+      if (!check.ok) {
+        setWireValidationError(wireReason(workflow, check, src.nodeId, targetNodeId));
       } else {
         setWireValidationError(null);
       }
@@ -1401,7 +1412,7 @@ function InnerWorkflowCanvas({ workflow, layout, isViewer: viewerRole, paletteIt
         projectState?.integrations,
       );
       if (!check.ok) {
-        setWireValidationError(check.reason ?? "Incompatible port connection");
+        setWireValidationError(wireReason(workflow, check, conn.source, conn.target));
         return false;
       }
       setWireValidationError(null);

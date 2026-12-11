@@ -1,7 +1,7 @@
 import { ClockCounterClockwiseIcon } from "@phosphor-icons/react";
 import type { DataBrowserAuditEntryPayload } from "../../api.ts";
 import { RECORDS_COPY } from "../../copy/data.ts";
-import { describeRestoreWindow } from "../../copy/restore.ts";
+import { relativeAge } from "../../copy/time.ts";
 import { Button } from "../../ui/button.tsx";
 import { Sheet } from "../../ui/sheet.tsx";
 import { Table } from "../../ui/table.tsx";
@@ -24,11 +24,11 @@ function actorName(actor: string, userId: string | null): string {
   return userId && actor === userId ? RECORDS_COPY.audit.you : actor;
 }
 
-/** "You changed inv_a_1 (title, amount_cents) · about 2 minutes ago". */
+/** "You changed inv_a_1 (title, amount_cents) · 2 min ago". */
 function auditSentence(entry: DataBrowserAuditEntryPayload, userId: string | null, now: number = Date.now()): string {
   const fields = entry.operation === "update" ? changedFields(entry) : [];
   const what = RECORDS_COPY.audit.entry(actorName(entry.actor, userId), entry.operation, entry.rowId);
-  return `${what}${fields.length > 0 ? ` (${fields.join(", ")})` : ""} · ${describeRestoreWindow(entry.createdAt, now).ago}`;
+  return `${what}${fields.length > 0 ? ` (${fields.join(", ")})` : ""} · ${relativeAge(entry.createdAt, now)}`;
 }
 
 export function LatestAudit({
@@ -78,7 +78,7 @@ export function AuditTrailSheet({
 }) {
   const now = Date.now();
   const columns: TableColumn<DataBrowserAuditEntryPayload>[] = [
-    { id: "when", header: RECORDS_COPY.audit.columns.when, value: (e) => describeRestoreWindow(e.createdAt, now).ago, sortable: false },
+    { id: "when", header: RECORDS_COPY.audit.columns.when, value: (e) => relativeAge(e.createdAt, now), sortable: false },
     { id: "who", header: RECORDS_COPY.audit.columns.who, value: (e) => actorName(e.actor, userId), sortable: false },
     { id: "change", header: RECORDS_COPY.audit.columns.change, value: (e) => RECORDS_COPY.audit.operation[e.operation], sortable: false },
     { id: "record", header: RECORDS_COPY.audit.columns.record, value: (e) => e.rowId, kind: "mono", sortable: false },

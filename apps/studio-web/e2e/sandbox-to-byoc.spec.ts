@@ -62,13 +62,15 @@ test.describe("Story 9.3 — Zero-Credential Instant Sandbox Preview & One-Click
     await page.getByTestId("deploy-plan-cancel").click();
     await expect(sandboxSheet).toHaveCount(0);
 
-    // Story 7.7: the sandbox's status, its preview URL and the promote action live in the environment chip's menu.
+    // Story 7.7: the sandbox's status, where to try it and the promote action live in the environment chip's menu.
     const sandboxLine = page.getByTestId("env-menu-sandbox");
     const moveToByocBtn = page.getByTestId("move-to-byoc-button");
 
     await openEnvironmentMenu(page);
     await expect(sandboxLine).toContainText(/^Sandbox r1, expires in 7 days/, { timeout: 15_000 });
-    await expect(sandboxLine).toContainText(".sandbox.projectx.dev");
+    // Story 13.7: the line says where to try the app, never the sandbox's address on the old product domain.
+    await expect(sandboxLine).toContainText("Runs on Studio's account. Try it from Overview.");
+    await expect(sandboxLine).not.toContainText("projectx");
     await expect(moveToByocBtn).toContainText("Move to my Cloudflare account");
 
     const timeToPreviewMs = Date.now() - t0;

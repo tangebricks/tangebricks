@@ -22,6 +22,7 @@ import { useCloudflareTokens, useRecheckCloudflareToken } from "../../data/cloud
 import { deployPlanKey, useDeployEnvironment, useDeployInFlight, useDeployPlan, useLatestDeploy } from "../../data/deploy-plan.ts";
 import type { DeployRequest, PlanEnvironment } from "../../data/deploy-plan.ts";
 import { useCan } from "../../data/permissions.ts";
+import { useDeployGate } from "../../data/deploy-gate.ts";
 import { useReadinessIssues } from "../../data/readiness.ts";
 import { useTryYourApp, useTryYourAppState } from "../../data/sandbox.ts";
 import { useEnvironmentUpgrades } from "../../data/upgrades.ts";
@@ -172,7 +173,7 @@ function PlanSheet({ open, project, orgId, envName, section, returnFocus, onClos
   const env = environmentName(envName);
   const now = useNow();
   const reasonId = useId();
-  const deployGate = useCan("deploy");
+  const deployGate = useDeployGate();
   const editGate = useCan("edit_blueprint");
   const recheckGate = useCan("manage_connections");
   const projectState = useStudioStore((s) => s.projectState);
@@ -725,7 +726,7 @@ function PlanSheet({ open, project, orgId, envName, section, returnFocus, onClos
 function SandboxSheet({ open, project, orgId, onClose, onFix, onConnectCloudflare }: DeployPlanSheetProps) {
   const env = environmentName("sandbox");
   const reasonId = useId();
-  const deployGate = useCan("deploy");
+  const deployGate = useDeployGate();
   const editGate = useCan("edit_blueprint");
   const revision = useStudioStore((s) => s.currentRevision);
   const projectState = useStudioStore((s) => s.projectState);

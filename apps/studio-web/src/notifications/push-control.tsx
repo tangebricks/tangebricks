@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId } from "react";
 import { describeError } from "../copy/errors.ts";
 import { PUSH_COPY } from "../copy/push.ts";
-import { formatRelativeTimestamp } from "../types.ts";
+import { relativeAge } from "../copy/time.ts";
 import { Button } from "../ui/button.tsx";
 import { Callout } from "../ui/callout.tsx";
 import { Tag } from "../ui/tag.tsx";
@@ -151,7 +151,7 @@ export function PushControl({ orgId, showDevices = true, hideWhenUnavailable = f
                   <li key={device.id} data-testid="push-device" data-device-id={device.id} className="flex min-w-0 items-center gap-2">
                     <span className="min-w-0 flex-1 truncate text-sm text-text-primary">{label}</span>
                     {device.id === mine ? <Tag status="info">{PUSH_COPY.thisDevice}</Tag> : null}
-                    <span className="text-xs text-text-muted">{PUSH_COPY.lastSeen(formatRelativeTimestamp(device.lastSeenAt))}</span>
+                    <span className="text-xs text-text-muted">{PUSH_COPY.lastSeen(relativeAge(device.lastSeenAt, Date.now()))}</span>
                     <Button
                       size="dense"
                       variant="ghost"

@@ -31,8 +31,8 @@ describe("change descriptions name workflows and steps (story 13.3)", () => {
       "Add a step to Order intake",
       "Change the step Send receipt in Order intake",
       "Remove the step Send receipt from Order intake",
-      "Add 1 connection between steps in Order intake",
-      "Remove a connection between steps in Order intake",
+      "Add 1 wire between steps in Order intake",
+      "Remove a wire between steps in Order intake",
       "Rename Order intake to Orders",
     ]);
   });

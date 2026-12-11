@@ -7,7 +7,7 @@ import type { NamedWorkflows } from "../../copy/readiness.ts";
 import type { SidebarTarget } from "../../shell/sidebar-items.ts";
 import type { BoundPlanItem, BoundPlanMigration } from "../../ui/bound-plan.tsx";
 import type { Status } from "../../ui/tag.tsx";
-import { relativeAge } from "./deploy-face.ts";
+import { relativeAge } from "../../copy/time.ts";
 
 // Story 11.3 (EXPERIENCE.md Deploys, deploy plan sheet; AD-10, AD-11): the deploy plan sheet's logic, kept pure so it is
 // unit tested. What the plan creates, changes and removes, its SQL, the "Before you deploy" checks and the Cloudflare

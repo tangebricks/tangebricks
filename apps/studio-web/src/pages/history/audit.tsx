@@ -7,7 +7,8 @@ import { Button } from "../../ui/button.tsx";
 import { EmptyState } from "../../ui/empty-state.tsx";
 import { ErrorState } from "../../ui/error-state.tsx";
 import { Loading, Skeleton } from "../../ui/skeleton.tsx";
-import { absoluteTime, auditActionWords, auditActorName, relativeAge } from "./items.ts";
+import { absoluteTime, relativeAge } from "../../copy/time.ts";
+import { auditActionWords, auditActorName } from "./items.ts";
 import { useProjectPeople } from "../../data/people.ts";
 
 // Story 8.7 (EXPERIENCE.md History: the audit log is a tab): every privileged action on the project, newest first, as

@@ -2,7 +2,7 @@
 // (real Better Auth and STUDIO_DB; deploys go to the local fake deploy client). Sign up; the first screen says there is
 // no project yet, with one next step and no placeholder slug; name the project (its address previewed, a taken name
 // refused in words); the project opens on its empty Overview with the templates; the first Deploy, with no Cloudflare
-// account, opens the redesigned sandbox sheet (no old modal, no unmeasured claims), Esc closes it, and Connect Cloudflare
+// account (once a template is in: story 13.7 keeps Deploy disabled on an empty project), opens the redesigned sandbox sheet (no old modal, no unmeasured claims), Esc closes it, and Connect Cloudflare
 // leads to the Connect Cloudflare sheet. Axe, the tells and no sideways scroll at 1440 and at 390 (where the phone first
 // says to use a computer, then the desktop view runs the same path).
 import { randomBytes } from "node:crypto";
@@ -101,6 +101,16 @@ async function nameProjectAndDeploy(page: Page, id: string, label: string) {
   const templates = page.getByTestId("overview-templates");
   if ((page.viewportSize()?.width ?? 0) >= 1024) await expect(templates).toBeVisible({ timeout: 15_000 });
   else await expect(templates).toBeAttached({ timeout: 15_000 });
+
+  // Story 13.7 (audit P2-21): an empty project has nothing to deploy, so Deploy is disabled and says what to do.
+  await expect(page.getByTestId("deploy-button")).toHaveAttribute("aria-disabled", "true");
+  await expect(page.getByTestId("studio-topbar")).toContainText("Start from a template or turn on a brick to deploy.");
+  // A template goes in; then Deploy can run.
+  // (At 390 the squeezed main area hides the cards, so there the card's button is pressed without a pointer.)
+  const firstTemplate = templates.locator('[data-slot="card-open"]').first();
+  if ((page.viewportSize()?.width ?? 0) >= 1024) await firstTemplate.click();
+  else await firstTemplate.dispatchEvent("click");
+  await expect(page.getByTestId("deploy-button")).not.toHaveAttribute("aria-disabled", "true", { timeout: 30_000 });
 
   // 4. The first Deploy: no Cloudflare account, so the redesigned sandbox sheet, which says why. Esc closes it.
   await page.getByTestId("deploy-button").click();

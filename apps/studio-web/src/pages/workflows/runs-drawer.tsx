@@ -12,7 +12,8 @@ import { Field } from "../../ui/field.tsx";
 import { List } from "../../ui/list-row.tsx";
 import type { ListRowItem, ListSelectHow } from "../../ui/list-row.tsx";
 import { Select } from "../../ui/select.tsx";
-import { runAge, runFace, triggerWord } from "../_shared/run-words.ts";
+import { relativeAge } from "../../copy/time.ts";
+import { runFace, triggerWord } from "../_shared/run-words.ts";
 
 // Story 9.8 (R8; EXPERIENCE.md Workflows; AD-2, AD-7): the Workflows page's runs drawer. Runs in the header opens it
 // under the canvas (`?drawer=runs`, a push); it lists this workflow's runs from the server (src/data/runs.ts) with their
@@ -43,7 +44,7 @@ export function runRows(runs: RunHistoryItem[], workflow: WorkflowDefinition | n
       title,
       secondary: RUNS_COPY.secondary([RUNS_COPY.revision(run.revision), triggerWord(run.triggerType), RUNS_COPY.duration(run.durationMs)]),
       status: runFace(run.status),
-      meta: runAge(run.startedAt, now),
+      meta: relativeAge(run.startedAt, now),
       ...(tags.length > 0 ? { tags } : {}),
     };
   });

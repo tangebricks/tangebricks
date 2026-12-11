@@ -1,5 +1,7 @@
 // Story 11.18 (AD-10): the org's project list, where Studio goes after a project is deleted.
 
+import { countOf } from "./count.ts";
+
 export const PROJECTS_COPY = {
   title: "Projects",
   description: (org: string) => `The projects in ${org}. Open one to work on it.`,
@@ -34,7 +36,7 @@ export const NEW_PROJECT_COPY = {
   nameNotSavedFix: "Rename it in Settings.",
   problems: {
     empty: "Type a name for the project.",
-    tooLong: (max: number) => `Use ${max} characters or fewer.`,
+    tooLong: (max: number) => `Use ${countOf(max, "character", "characters")} or fewer.`,
     hidden: "Remove line breaks and hidden characters from the name.",
     noLetter: "Start the name with a letter.",
     reserved: (slug: string) => `The address ${slug} is reserved. Choose another name.`,

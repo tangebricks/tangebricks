@@ -114,7 +114,7 @@ test.describe("Story 2.14: Connected projects", () => {
 
     // The new app opens on its timeline.
     await expect(page.getByTestId("connected-state-auth")).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByTestId("connected-since-auth")).toHaveText("On bricks since 2026-11-20 09:00 UTC");
+    await expect(page.getByTestId("connected-since-auth")).toHaveText("On bricks since 09:00 UTC on 20 Nov 2026");
     await expect(page.getByTestId("connected-errors-brick-auth")).toHaveText("brick 1.0%");
     await expect(page.getByTestId("connected-errors-app-auth")).toHaveText("app 10%");
     await expect(page.getByTestId("connected-state-wallet")).toHaveText("Shadow");
@@ -201,7 +201,7 @@ test.describe("Story 2.14: Connected projects", () => {
 
     // The same app now reads its status, with the flip date saved before the rotation.
     await page.getByTestId("connected-refresh").click();
-    await expect(page.getByTestId("connected-since-auth")).toHaveText("On bricks since 2026-11-20 09:00 UTC", { timeout: 15_000 });
+    await expect(page.getByTestId("connected-since-auth")).toHaveText("On bricks since 09:00 UTC on 20 Nov 2026", { timeout: 15_000 });
     await expect(page.getByTestId("connected-status-error")).toHaveCount(0);
     const list = (await e2eOwnerApi(`/api/orgs/${encodeURIComponent(acme.id)}/connected-projects`)).body.projects as Array<{ id: string }>;
     expect(list.map((p) => p.id)).toContain(id);

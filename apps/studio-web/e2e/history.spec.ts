@@ -179,7 +179,7 @@ test.describe("Story 8.7: History as one timeline", () => {
     await expect(rows(page)).toHaveCount(5, { timeout: 15_000 });
     await expect(rows(page).nth(0)).toContainText("Add the customers data table");
     await expect(rows(page).nth(0)).toContainText("Change · You · revision 3");
-    await expect(rows(page).nth(0)).toContainText(/Just now|\d+ min ago/);
+    await expect(rows(page).nth(0)).toContainText(/just now|\d+ min ago/);
     await expect(rows(page).nth(1)).toContainText("Deployed revision 2 to preview");
     await expect(rows(page).nth(1)).toContainText("Deploy · Claude Desktop");
     await expect(rows(page).nth(2)).toContainText("Approved deploying revision 2 to preview");

@@ -209,7 +209,7 @@ describe("Connected apps page", () => {
     await openApp();
 
     expect((await screen.findByTestId("connected-state-auth", {}, WAIT)).textContent).toBe("On bricks");
-    expect(screen.getByTestId("connected-since-auth").textContent).toBe("On bricks since 2026-11-20 09:00 UTC");
+    expect(screen.getByTestId("connected-since-auth").textContent).toBe("On bricks since 09:00 UTC on 20 Nov 2026");
     expect(screen.getByTestId("connected-errors-brick-auth").textContent).toBe("brick 1.0%");
     expect(screen.getByTestId("connected-errors-app-auth").textContent).toBe("app 10%");
     expect(screen.getByTestId("connected-share-auth").textContent).toContain("brick 90%");

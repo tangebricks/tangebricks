@@ -22,10 +22,10 @@ const TITLES: Record<ApprovalAction, (env: string | null, target: string | null)
   deploy: (env) => (env ? `Deploy to ${env}` : "Deploy"),
   promote: (env) => (env ? `Promote to ${env}` : "Promote"),
   rollback: (env) => (env ? `Roll back ${env}` : "Roll back"),
-  revert: (_env, target) => (target && /^\d+$/.test(target) ? `Revert to revision ${target}` : "Revert the blueprint"),
+  revert: (_env, target) => (target && /^\d+$/.test(target) ? `Revert to revision ${target}` : "Revert to an earlier revision"),
   sandbox_deploy: () => "Deploy the sandbox",
   promote_to_byoc: () => "Move the sandbox to your Cloudflare account",
-  import: () => "Import a blueprint over this project",
+  import: () => "Replace this project with an imported one",
 };
 
 /** The request's one-line action: "Deploy to production". */
@@ -54,7 +54,7 @@ export function approvalSentence(agent: string, action: string, env: string | nu
     case "promote_to_byoc":
       return `${agent} asks to move the sandbox to your Cloudflare account.`;
     case "import":
-      return `${agent} asks to import a blueprint over this project.`;
+      return `${agent} asks to replace this project with an imported one.`;
     default:
       return `${agent} asks to ${action.replace(/_/g, " ")}.`;
   }

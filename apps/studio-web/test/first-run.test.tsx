@@ -7,7 +7,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StudioShell } from "../src/components/StudioShell.tsx";
 import { NEW_PROJECT_COPY, NO_PROJECT_COPY } from "../src/copy/projects.ts";
-import { NO_ACCOUNT_COPY } from "../src/copy/deploys.ts";
+import { DEPLOYS_COPY, NO_ACCOUNT_COPY } from "../src/copy/deploys.ts";
 import { clearConnectCloudflareRequest, connectCloudflareRequested, openConnectCloudflare } from "../src/data/cloudflare-account.ts";
 import { DEFAULT_VIEW } from "../src/navigation.ts";
 import { DeployEntrySheet, useDeployEntry } from "../src/shell/deploy-entry.tsx";
@@ -199,6 +199,32 @@ describe("the first screen with no project", () => {
     fireEvent.click(within(screen.getByTestId("view-overview")).getByRole("button", { name: NO_PROJECT_COPY.action }));
     await screen.findByRole("dialog", { name: NEW_PROJECT_COPY.title });
     expect((screen.getByTestId("new-project-name-input") as HTMLInputElement).value).toBe("invoice-ui");
+  });
+});
+
+describe("Story 13.7: Deploy on an empty project", () => {
+  const emptyState = (project: string) => ({ project, bricks: [], entities: [], workflows: [] }) as never;
+
+  it("is disabled with a plain reason while the project has nothing built, and enabled once a brick is on", async () => {
+    signIn("owner", [{ project: "acme" }]);
+    useStudioStore.setState({ projectState: emptyState("acme") });
+    render(<StudioShell />);
+    const deploy = screen.getByTestId("deploy-button");
+    expect(deploy.getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByText(DEPLOYS_COPY.emptyProjectReason)).toBeTruthy();
+    expect(DEPLOYS_COPY.emptyProjectReason).toBe("Start from a template or turn on a brick to deploy.");
+
+    act(() => useStudioStore.setState({ projectState: { ...(emptyState("acme") as object), bricks: [{ id: "core-auth", config: {} }] } as never }));
+    await waitFor(() => expect(screen.getByTestId("deploy-button").getAttribute("aria-disabled")).not.toBe("true"));
+    expect(screen.queryByText(DEPLOYS_COPY.emptyProjectReason)).toBeNull();
+  });
+
+  it("for a viewer, the role's reason comes first", () => {
+    signIn("viewer", [{ project: "acme" }]);
+    useStudioStore.setState({ projectState: emptyState("acme") });
+    render(<StudioShell />);
+    expect(screen.getByTestId("deploy-button").getAttribute("aria-disabled")).toBe("true");
+    expect(screen.queryByText(DEPLOYS_COPY.emptyProjectReason)).toBeNull();
   });
 });
 

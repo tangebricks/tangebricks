@@ -1,6 +1,8 @@
 // Story 10.1 (AD-10; EXPERIENCE.md Voice and Tone, Bricks): the plain words of the Bricks page and its brick cards.
 // Sentence case; states are words (On, Needs setup, Off); every empty state says what to do next.
 
+import { countOf } from "./count.ts";
+
 /** The category chips and group headings, by the catalog's category id (the URL keeps the id). */
 const BRICK_CATEGORY_NAMES: Record<string, string> = {
   identity: "Accounts",
@@ -317,10 +319,10 @@ export const IMPORT_API_COPY = {
   operationsTitle: "Operations",
   operationsCount: (selected: number, max: number, total: number) => `${selected} of at most ${max} selected, from ${total} in the spec.`,
   cap: (total: number, max: number) => ({
-    sentence: `This spec has ${total} operations; one import holds at most ${max}.`,
-    fix: `The first ${max} are selected. Untick the ones you don't need, then tick the others you want.`,
+    sentence: `This spec has ${countOf(total, "operation", "operations")}; one import holds at most ${max}.`,
+    fix: `${max === 1 ? "The first is" : `The first ${max} are`} selected. Untick the ones you don't need, then tick the others you want.`,
   }),
-  atCap: (max: number) => `One import holds at most ${max} operations. Untick one to choose another.`,
+  atCap: (max: number) => `One import holds at most ${countOf(max, "operation", "operations")}. Untick one to choose another.`,
   blockingTag: "Can't run faithfully",
   losses: (count: number) => (count === 1 ? "1 approximation" : `${count} approximations`),
   noneSelected: "Select at least one operation.",

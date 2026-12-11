@@ -135,7 +135,7 @@ test.describe("Story 8.1: the Inbox tracer", () => {
     // story 8.4: the change count is a tag after the agent
     await expect(rows(page).nth(0)).toContainText("Claude Desktop");
     await expect(rows(page).nth(0).locator("[data-slot=list-row-tags]")).toHaveText("2 changes");
-    await expect(rows(page).nth(0)).toContainText(/Just now|\d+ min ago/);
+    await expect(rows(page).nth(0)).toContainText(/just now|\d+ min ago/);
     await expect(rows(page).nth(1)).toContainText("Pick the invoice number instead");
     await expect(rows(page).nth(1).locator("[data-slot=list-row-tags]")).toHaveText("1 change");
     await expect(page.getByRole("tab", { name: /To review/ })).toContainText("2");

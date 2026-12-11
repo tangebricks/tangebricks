@@ -7,6 +7,7 @@ import { useDeployments } from "../../data/deployments.ts";
 import { useEnvironments } from "../../data/environments.ts";
 import { useEnvironmentHealth } from "../../data/health.ts";
 import { useCan } from "../../data/permissions.ts";
+import { useDeployGate } from "../../data/deploy-gate.ts";
 import { useSandbox } from "../../data/sandbox.ts";
 import { openDeploy } from "../../shell/open-deploy.ts";
 import { useStudioStore } from "../../store.ts";
@@ -62,7 +63,7 @@ export function DeploysPage() {
 
   // AD-13: the role helper decides what the page offers; the shell's deploy entry point and the rollback opener below ask
   // again, and both sheets ask again inside.
-  const deployGate = useCan("deploy");
+  const deployGate = useDeployGate();
   const rollbackGate = useCan("rollback");
 
   const environments = useEnvironments(projectId, orgId);

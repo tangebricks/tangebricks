@@ -3,7 +3,7 @@ import { AGENTS_COPY, AGENT_SCOPES } from "../../copy/agents.ts";
 import type { AgentsShow } from "../../navigation.ts";
 import type { StudioOrgRole } from "../../types.ts";
 import type { Status } from "../../ui/tag.tsx";
-import { relativeAge } from "../deploys/deploy-face.ts";
+import { relativeAge } from "../../copy/time.ts";
 
 // Story 11.13: what the Agents page shows of each agent, from the token list. Pure, so the rules are tested alone: which
 // agents a filter shows, the facts that place an agent, and each scope switch with why it can't change.

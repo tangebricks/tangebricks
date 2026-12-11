@@ -36,6 +36,7 @@ import {
 import type { NextAction, OverviewState } from "../src/pages/overview/state.ts";
 import { OPEN_DEPLOY_EVENT, openDeploy } from "../src/shell/open-deploy.ts";
 import type { OpenDeployDetail } from "../src/shell/open-deploy.ts";
+import { TEMPLATE_COPY } from "../src/copy/templates.ts";
 import { useStudioStore } from "../src/store.ts";
 import { PRESET_BLUEPRINTS } from "../src/types.ts";
 import type { BlueprintState, StudioOrgRole, StudioValidationIssue } from "../src/types.ts";
@@ -1015,6 +1016,21 @@ describe("Story 8.9: an empty project's Overview", () => {
     fireEvent.click(screen.getByRole("button", { name: "Connect your coding agent" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/p/acme/agents"));
     expect(router.state.location.search).toMatchObject({ connect: "1" });
+  });
+
+  it("story 13.7: a card says what the template adds in plain words, and its name is never cut", async () => {
+    signInAs("owner", empty, 0);
+    mockPickerApi();
+    renderWithToaster();
+    const card = within(await screen.findByTestId("overview-template-stripe-discord-ops"));
+    // One data table and one workflow: singular, and "adds" rather than "with".
+    expect(card.getByText("Adds 1 data table and 1 workflow, and turns on these bricks:")).toBeDefined();
+    expect(screen.queryByText(/Bricks it turns on/)).toBeNull();
+    const title = card.getByRole("heading", { level: 3 }).querySelector("span")!;
+    expect(title.className).not.toContain("truncate");
+    expect(title.className).toContain("break-words");
+    expect(TEMPLATE_COPY.includes("2 data tables and 3 workflows")).toBe("Adds 2 data tables and 3 workflows, and turns on these bricks:");
+    expect(TEMPLATE_COPY.includes("")).toBe("Turns on these bricks:");
   });
 
   it("Start empty shows the empty Overview that leads to Bricks, and the choice lasts the session", async () => {
