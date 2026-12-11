@@ -96,7 +96,8 @@ test.describe("Overview route", () => {
 
     const error = page.getByTestId("project-load-error");
     await expect(error).toBeVisible({ timeout: 15_000 });
-    await expect(error).toContainText("Could not load acme-saas");
+    // Story 13.1: the load failure is the shared ErrorState with a plain sentence.
+    await expect(error).toContainText("Studio couldn't load acme-saas.");
 
     failing = false;
     await page.getByTestId("project-load-retry").click();

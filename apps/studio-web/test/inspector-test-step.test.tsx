@@ -66,7 +66,6 @@ describe("Workflows inspector — Test tab (story 9.7)", () => {
       currentRevision: 3,
       projectState: structuredClone(TEST_BLUEPRINT),
       catalog: DEFAULT_CATALOG,
-      rightDockOpen: true,
       activeWorkflowId: "wf_order_created",
       selection: {
         kind: "node",

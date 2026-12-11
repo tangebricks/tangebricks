@@ -5,7 +5,9 @@
 // text-secondary and text-muted have the token values; legacy `rounded-sm` (4px) is bare `rounded`, the 4px control
 // radius, so corners keep their size. Story 7.7 removed the old top bar's 56px legacy-topbar-height with the old bar;
 // the new one is the token topbar-height, 52px. Story 7.11 removed the aliases no page used any more. Story 12.15 moved
-// the surfaces, borders and text-on-accent onto the black token ladder.
+// the surfaces, borders and text-on-accent onto the black token ladder. Story 13.1 (owner 2026-12-11: "remove whatever
+// colour from old design") removed every remaining colour alias and palette shade: only the DESIGN.md tokens are left,
+// and lint:studio-ui's legacy-palette rule refuses them in code. This file checks the stylesheet itself.
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -27,26 +29,26 @@ function hexToRgb(hex: string): string {
   return `rgb(${r}, ${g}, ${b})`;
 }
 
-// The names and values tailwind.config.ts held (STUDIO_DESIGN_TOKENS).
-const LEGACY_TOKENS: Record<string, string> = {
-  "color-accent": "#f59e0b",
-  "color-accent-hover": "#fbbf24",
-  "radius-lg": "8px",
+// The legacy font stacks are the only non-token names left from tailwind.config.ts (STUDIO_DESIGN_TOKENS).
+const LEGACY_FONTS: Record<string, string> = {
   "font-sans": "Inter, system-ui, -apple-system, sans-serif",
   "font-mono": "JetBrains Mono, ui-monospace, SFMono-Regular, monospace",
 };
 
-// Story 12.15: the legacy surfaces, borders and text-on-accent were the old navy and slate; they now name the black
-// token ladder (DESIGN.md Colors), so nothing on any page is navy.
-const LEGACY_ON_TOKENS: Record<string, string> = {
-  "color-surface-base": "var(--color-surface-0)",
-  "color-surface-canvas": "var(--color-surface-0)",
-  "color-surface-raised": "var(--color-surface-1)",
-  "color-surface-control": "var(--color-surface-3)",
-  "color-border": "var(--color-border-2)",
-  "color-border-strong": "var(--color-border-3)",
-  "color-text-on-accent": "var(--color-on-platinum)",
-};
+// Story 13.1: the pre-redesign names, removed with every user of them; none may come back.
+const REMOVED_LEGACY = [
+  "color-accent",
+  "color-accent-hover",
+  "radius-lg",
+  "color-surface-base",
+  "color-surface-canvas",
+  "color-surface-raised",
+  "color-surface-control",
+  "color-border",
+  "color-border-strong",
+  "color-text-on-accent",
+  "color-amber-200",
+];
 const OLD_NAVY = ["#020617", "#090d16", "#0f172a", "#1e293b", "#334155"];
 
 // Story 7.11: names from the @theme block in src/styles.css (once tailwind.config.ts) that no page used any more, removed with their :root variables.
@@ -104,11 +106,6 @@ const REMOVED_UNUSED = [
   "color-slate-950",
 ];
 
-// Default-palette shades the e2e suite reads through getComputedStyle; Tailwind 4 would give them as oklch().
-const PALETTE_IN_E2E: Record<string, string> = {
-  "color-amber-200": "#fde68a",
-};
-
 describe("legacy colour aliases in styles.css", () => {
   it("imports Tailwind 4 and has no Tailwind 3 directives", () => {
     expect(css).toContain('@import "tailwindcss";');
@@ -116,12 +113,19 @@ describe("legacy colour aliases in styles.css", () => {
     expect(theme).not.toBe("");
   });
 
-  it.each(Object.entries(LEGACY_TOKENS))("keeps --%s at its Tailwind 3 value", (name, value) => {
+  it.each(Object.entries(LEGACY_FONTS))("keeps --%s at its Tailwind 3 value", (name, value) => {
     expect(themeValue(name)).toBe(value);
   });
 
-  it.each(Object.entries(LEGACY_ON_TOKENS))("points --%s at the black token ladder (story 12.15)", (name, value) => {
-    expect(themeValue(name)).toBe(value);
+  it.each(REMOVED_LEGACY)("no longer defines the pre-redesign --%s (story 13.1)", (name) => {
+    expect(themeValue(name)).toBeUndefined();
+    expect(css).not.toMatch(new RegExp(`--${name}:`));
+  });
+
+  it("defines no colour of its own: every --color-* comes from tokens.css (story 13.1)", () => {
+    expect([...theme.matchAll(/--(color-[a-z0-9-]+):/g)].map((m) => m[1])).toEqual([]);
+    const outsideComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(outsideComments).not.toMatch(/#[0-9a-f]{3,8}\b|\brgba?\(|\bhsla?\(/i);
   });
 
   it("leaves no old navy or slate surface in the styles, index.html or the page base (story 12.15)", () => {
@@ -157,23 +161,18 @@ describe("legacy colour aliases in styles.css", () => {
     expect(css).not.toMatch(new RegExp(`--${bare}:`));
   });
 
-  it.each(Object.entries(PALETTE_IN_E2E))("keeps --%s as Tailwind 3 hex, not OKLCH", (name, value) => {
-    expect(themeValue(name)).toBe(value);
-  });
-
   it("defines no palette colour in OKLCH", () => {
     expect(theme).not.toMatch(/oklch\(/i);
   });
 
   it("gives the colours the e2e suite asserts", () => {
-    expect(hexToRgb(themeValue("color-amber-200")!)).toBe("rgb(253, 230, 138)");
     // The body background read in read-only-views and r45-performance (story 12.15: black).
     expect(hexToRgb(themeValue("color-surface-0", tokenTheme)!)).toBe("rgb(0, 0, 0)");
   });
 
-  it("keeps Tailwind 3's default border and ring colours and hover on every device", () => {
-    expect(css).toMatch(/::file-selector-button\s*\{\s*border-color:\s*#e5e7eb;/);
-    expect(themeValue("default-ring-color")).toBe("rgb(59 130 246 / 0.5)");
+  it("gives the default border and ring the tokens (story 13.1) and keeps hover on every device", () => {
+    expect(css).toMatch(/::file-selector-button\s*\{\s*border-color:\s*var\(--color-border-2\);/);
+    expect(themeValue("default-ring-color")).toBe("var(--color-platinum)");
     expect(css).toContain("@custom-variant hover (&:hover);");
   });
 

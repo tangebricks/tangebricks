@@ -1,10 +1,10 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { computeSemanticDiff } from "@tangebricks/blueprint";
 import type { BlueprintState, ProposalRecord } from "@tangebricks/blueprint";
 import type { ApprovalRequestRecord } from "../src/api.ts";
-import { HistoryAndLedgerView } from "../src/components/HistoryAndLedgerView.tsx";
+import { AssetsDiffSection } from "../src/components/AssetsDiffSection.tsx";
 import { ApprovalDetail } from "../src/pages/inbox/approval-detail.tsx";
 import { InboxDetail } from "../src/pages/inbox/detail.tsx";
 import { useStudioStore } from "../src/store.ts";
@@ -85,25 +85,13 @@ describe("story 3.1: the public page files in review", () => {
   });
   afterEach(() => cleanup());
 
-  test("a revision diff shows the same section; a diff without asset changes shows none", async () => {
-    const revision = {
-      revision: 4,
-      parentRevision: 3,
-      author: { type: "agent", id: "agent:claude-code", client: "claude-code" },
-      summary: "Update the landing page",
-      semanticHash: "hash_r4",
-      createdAt: "2026-11-29T00:00:00.000Z",
-      ops: [{ opId: "op-assets", type: "set_assets", assets: NEXT_ASSETS }],
-    };
-    useStudioStore.setState({ revisions: [revision] as unknown as ReturnType<typeof useStudioStore.getState>["revisions"] });
-    render(<HistoryAndLedgerView initialDiff={proposal().diff} />);
-    fireEvent.click(screen.getAllByTestId("view-diff-rev-4")[0]!);
-    await waitFor(() => expect(screen.getByTestId("asset-changed-index.html")).toBeTruthy());
+  test("a revision diff shows the same section; a diff without asset changes shows none", () => {
+    // Story 13.1: History's revision detail (src/pages/history/detail.tsx) renders this section; the legacy History view is gone.
+    render(<AssetsDiffSection assets={proposal().diff.assets} />);
+    expect(screen.getByTestId("asset-changed-index.html")).toBeTruthy();
     expect(screen.getByTestId("assets-review-banner").textContent).toContain("review the code");
     cleanup();
-    render(<HistoryAndLedgerView initialDiff={computeSemanticDiff(BASE, BASE)} />);
-    fireEvent.click(screen.getAllByTestId("view-diff-rev-4")[0]!);
-    await waitFor(() => expect(screen.getByTestId("semantic-diff-viewer")).toBeTruthy());
+    render(<AssetsDiffSection assets={computeSemanticDiff(BASE, BASE).assets} />);
     expect(screen.queryByTestId("diff-section-assets")).toBeNull();
   });
 

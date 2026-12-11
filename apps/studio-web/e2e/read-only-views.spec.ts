@@ -19,7 +19,7 @@ function tierBadge(brickId: string): string | RegExp {
 }
 
 test.describe("CP2 Read-Only Studio Views End-to-End Verification", () => {
-  test("verifies compiled Tailwind tokens, 3-panel horizontal layout, F5 session restoration, Overview Backend Map, Bricks with maturity badges, Entities DDL preview, Workflow Canvas, and History/Semantic Diff Drawer", async ({
+  test("verifies compiled Tailwind tokens, 2-panel horizontal layout, F5 session restoration, Overview Backend Map, Bricks with maturity badges, Entities DDL preview, Workflow Canvas, and History/Semantic Diff Drawer", async ({
     page,
   }) => {
     await page.goto("/");
@@ -40,22 +40,25 @@ test.describe("CP2 Read-Only Studio Views End-to-End Verification", () => {
       const topbar = document.querySelector('[data-testid="studio-topbar"]');
       const leftNav = document.querySelector('[data-testid="studio-sidebar"]');
       const mainArea = document.querySelector('[data-testid="main-area"]');
-      const rightDock = document.querySelector('[data-testid="right-dock"]');
-      if (!topbar || !leftNav || !mainArea || !rightDock) return null;
+      if (!topbar || !leftNav || !mainArea) return null;
       return {
         topbarHeight: window.getComputedStyle(topbar).height,
         leftBox: leftNav.getBoundingClientRect(),
         mainBox: mainArea.getBoundingClientRect(),
-        rightBox: rightDock.getBoundingClientRect(),
+        viewportWidth: window.innerWidth,
+        shellBg: window.getComputedStyle(document.querySelector('[data-testid="studio-shell"]')!).backgroundColor,
       };
     });
     expect(layoutMetrics).not.toBeNull();
     expect(layoutMetrics!.topbarHeight).toBe("52px");
     expect(layoutMetrics!.leftBox.width).toBeGreaterThan(200);
     expect(layoutMetrics!.mainBox.width).toBeGreaterThan(400);
-    expect(layoutMetrics!.rightBox.width).toBeGreaterThan(200);
     expect(layoutMetrics!.leftBox.x).toBeLessThan(layoutMetrics!.mainBox.x);
-    expect(layoutMetrics!.mainBox.x).toBeLessThan(layoutMetrics!.rightBox.x);
+    // Story 13.1: no Inspector rail beside the page; the main area runs to the window's edge on the black ground.
+    expect(Math.round(layoutMetrics!.mainBox.right)).toBe(layoutMetrics!.viewportWidth);
+    expect(layoutMetrics!.shellBg).toBe("rgb(0, 0, 0)");
+    await expect(page.getByTestId("right-dock")).toHaveCount(0);
+    await expect(page.getByTestId("right-dock-collapsed")).toHaveCount(0);
 
     await pickProject(page, "acme-saas");
 

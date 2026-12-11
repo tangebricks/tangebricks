@@ -752,29 +752,6 @@ export function formatAuthorBadge(author: AuthorAttribution): {
   };
 }
 
-export function matchesAuthorFilter(rev: RevisionSummary, filter: string): boolean {
-  if (!filter || filter === "all") return true;
-  if (filter === "humans") return rev.author.type === "human";
-  if (filter === "agents") return rev.author.type === "agent";
-  if (filter.startsWith("agent:")) {
-    if (rev.author.type !== "agent") return false;
-    const { agentTag } = formatAuthorBadge(rev.author);
-    return agentTag === filter || rev.author.id === filter || `agent:${rev.author.id}` === filter;
-  }
-  return true;
-}
-
-export function getDistinctAgentFilters(revisions: RevisionSummary[]): string[] {
-  const seen = new Set<string>();
-  for (const rev of revisions) {
-    if (rev.author.type === "agent") {
-      const { agentTag } = formatAuthorBadge(rev.author);
-      if (agentTag) seen.add(agentTag);
-    }
-  }
-  return [...seen].sort();
-}
-
 export function formatRelativeTimestamp(iso: string): string {
   const ts = Date.parse(iso);
   if (Number.isNaN(ts)) return iso;

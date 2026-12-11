@@ -29,6 +29,11 @@ import type { BaselineComparison, Counts, UiBaseline } from "./lib/ui-baseline.t
 //   banned-import      `@radix-ui/*`, `lucide-react`, TanStack Start (`@tanstack/react-start`, `@tanstack/start*`)
 //   url-access         `window.location` and `window.history` (also through globalThis, self, document.location);
 //                      TanStack Router owns the URL (AD-1)
+//   legacy-palette     a colour from the pre-redesign design (story 13.1; owner 2026-12-11): Tailwind palette classes
+//                      (`bg-slate-900`, `text-amber-300`, `border-sky-500/40`, `text-white`), the old alias names
+//                      (`bg-surface-base`, `border-border`, `border-border-strong`, `bg-accent`, `text-text-on-accent`)
+//                      and their `--color-*` variables, and the old hex values (`#020617`, `#f59e0b`, ...). It also reads
+//                      every .css file under src and index.html. Only the DESIGN.md tokens remain; nothing may baseline it.
 // Class strings are found wherever they are: className attributes, cn()/cva() arguments, class maps and template
 // literals. The allowed radius and height scales come from apps/studio-web/src/design/tokens.json, never from here.
 //
@@ -44,7 +49,15 @@ import type { BaselineComparison, Counts, UiBaseline } from "./lib/ui-baseline.t
 //                                      base that does not resolve, lacks the file or does not parse fails the lint
 //                                      (default: merge base with the PR target, then origin/main; skipped if neither has it)
 
-export const STUDIO_UI_RULES = ["arbitrary-value", "raw-color", "off-scale-height", "off-scale-radius", "banned-import", "url-access"] as const;
+export const STUDIO_UI_RULES = [
+  "arbitrary-value",
+  "raw-color",
+  "off-scale-height",
+  "off-scale-radius",
+  "banned-import",
+  "url-access",
+  "legacy-palette",
+] as const;
 export type StudioUiRule = (typeof STUDIO_UI_RULES)[number];
 
 export interface StudioUiViolation {
@@ -145,6 +158,7 @@ function classFindings(token: string, scale: StudioUiScale): Array<{ rule: Studi
   }
   if (/[[(]/.test(utility) || utility.endsWith("-")) return [];
   const value = utility.replace(/^-/, "");
+  if (LEGACY_CLASS.test(value.replace(/^!/, ""))) return [{ rule: "legacy-palette", detail: LEGACY_DETAIL(token) }];
   const height = HEIGHT_UTILITY.exec(value);
   if (height && !scale.heights.has(height[2]!) && !/^\d+\/\d+$/.test(height[2]!)) {
     return [{ rule: "off-scale-height", detail: `\`${token}\` is not a height in tokens.json (spacing)` }];
@@ -164,6 +178,110 @@ function classFindings(token: string, scale: StudioUiScale): Array<{ rule: Studi
 // Raw colours
 
 const RAW_COLOR = /(?<![\w&])#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})(?![\w-])|\b(?:oklch|oklab|rgba?|hsla?|hwb|lab|lch)\(/gi;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Legacy palette (story 13.1)
+
+/** Tailwind's default palette families, and white and black: none is a DESIGN.md colour. */
+const PALETTE_FAMILIES = "slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose";
+/** The pre-redesign alias names (Tailwind 3's tailwind.config.ts, later the legacy @theme block). */
+const LEGACY_ALIASES = "surface-base|surface-canvas|surface-raised|surface-control|border|border-strong|accent|accent-hover|text-on-accent";
+const COLOUR_UTILITIES =
+  "bg|text|border|border-[xytrblse]|ring|ring-offset|outline|from|via|to|fill|stroke|divide|decoration|caret|accent|placeholder|shadow|inset-shadow|inset-ring|drop-shadow|text-shadow";
+const LEGACY_CLASS = new RegExp(`^-?(?:${COLOUR_UTILITIES})-(?:(?:${PALETTE_FAMILIES})-\\d{2,3}|white|black|${LEGACY_ALIASES})(?:/[\\w.]+)?$`);
+/** A legacy name as a CSS variable or theme key. */
+const LEGACY_VAR = new RegExp(`--color-(?:(?:${PALETTE_FAMILIES})-\\d{2,3}|white|black|${LEGACY_ALIASES})(?![\\w-])`, "g");
+/**
+ * The pre-redesign hex values: the old navy and slate grounds, Tailwind 3's palette shades Studio used, its grey
+ * preflight border and placeholder, and its blue default ring.
+ */
+export const LEGACY_HEX = [
+  "#020617",
+  "#090d16",
+  "#0f172a",
+  "#1e293b",
+  "#334155",
+  "#475569",
+  "#64748b",
+  "#94a3b8",
+  "#cbd5e1",
+  "#e2e8f0",
+  "#f1f5f9",
+  "#f59e0b",
+  "#fbbf24",
+  "#fef3c7",
+  "#fde68a",
+  "#fcd34d",
+  "#451a03",
+  "#d97706",
+  "#fffbeb",
+  "#67e8f9",
+  "#06b6d4",
+  "#a7f3d0",
+  "#6ee7b7",
+  "#10b981",
+  "#34d399",
+  "#059669",
+  "#022c22",
+  "#d8b4fe",
+  "#a855f7",
+  "#c4b5fd",
+  "#a78bfa",
+  "#8b5cf6",
+  "#818cf8",
+  "#6366f1",
+  "#fecaca",
+  "#fca5a5",
+  "#ef4444",
+  "#b91c1c",
+  "#450a0a",
+  "#f87171",
+  "#fecdd3",
+  "#fda4af",
+  "#f43f5e",
+  "#4c0519",
+  "#fb7185",
+  "#e0f2fe",
+  "#bae6fd",
+  "#7dd3fc",
+  "#38bdf8",
+  "#0ea5e9",
+  "#0284c7",
+  "#0369a1",
+  "#082f49",
+  "#3b82f6",
+  "#60a5fa",
+  "#e5e7eb",
+  "#9ca3af",
+  "#6b7280",
+  "#d1d5db",
+];
+const LEGACY_HEX_RE = new RegExp(`(?<![\\w&])(?:${LEGACY_HEX.join("|")})(?![\\w-])`, "gi");
+const LEGACY_RGB = /\brgba?\(\s*(?:2[\s,]+6[\s,]+23|15[\s,]+23[\s,]+42|59[\s,]+130[\s,]+246|245[\s,]+158[\s,]+11)\b/g;
+
+/** Every pre-redesign colour in a stretch of text (a string in code, a .css file, index.html), with its offset. */
+export function legacyColoursIn(text: string, classes: boolean): Array<{ index: number; found: string }> {
+  const out: Array<{ index: number; found: string }> = [];
+  for (const re of [LEGACY_HEX_RE, LEGACY_RGB, LEGACY_VAR]) for (const m of text.matchAll(re)) out.push({ index: m.index, found: m[0] });
+  if (classes) {
+    for (const m of text.matchAll(/[^\s"'`<>=;{}]+/g)) {
+      const utility = utilityOf(m[0]).replace(/^!/, "");
+      if (LEGACY_CLASS.test(utility)) out.push({ index: m.index, found: m[0] });
+    }
+  }
+  return out.sort((a, b) => a.index - b.index);
+}
+
+const LEGACY_DETAIL = (found: string) =>
+  `\`${found}\` is a colour from the pre-redesign design; use a DESIGN.md token (surface-*, border-*, text-*, platinum, status-*)`;
+
+/** The text-only check for .css files and index.html: legacy colours anywhere, palette classes in class lists. */
+export function lintStudioUiText(file: string, text: string): StudioUiViolation[] {
+  return legacyColoursIn(text, true).map(({ index, found }) => {
+    const line = 1 + (text.slice(0, index).match(/\n/g)?.length ?? 0);
+    return { file, line, rule: "legacy-palette" as const, message: `apps/studio-web/${file}:${line} legacy-palette: ${LEGACY_DETAIL(found)}` };
+  });
+}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Imports
@@ -293,6 +411,11 @@ export function lintStudioUiSource(file: string, text: string, scale: StudioUiSc
         report(line, "raw-color", `raw colour \`${m[0]}\`; use a colour token`);
       }
     }
+    // Pre-redesign colours: hex values, rgb() forms and --color-* names, in every string (story 13.1).
+    for (const { index, found } of legacyColoursIn(value, false)) {
+      const line = startLine + (value.slice(0, index).match(/\n/g)?.length ?? 0);
+      report(line, "legacy-palette", LEGACY_DETAIL(found));
+    }
     // Class tokens. A template part's edge token runs into a substitution, so it is not a whole class.
     const re = /\S+/g;
     for (const m of value.matchAll(re)) {
@@ -331,6 +454,17 @@ export function lintStudioUiSource(file: string, text: string, scale: StudioUiSc
   return out.sort((a, b) => a.line - b.line || a.rule.localeCompare(b.rule));
 }
 
+function listFiles(dir: string, name: RegExp): string[] {
+  if (!existsSync(dir)) return [];
+  const results: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) results.push(...listFiles(full, name));
+    else if (name.test(entry.name)) results.push(full);
+  }
+  return results.sort();
+}
+
 function listSourceFiles(dir: string): string[] {
   if (!existsSync(dir)) return [];
   const results: string[] = [];
@@ -353,6 +487,12 @@ export function lintStudioUiTree(options: { appDir?: string; tokensPath?: string
     if (SKIPPED_FILES.has(file)) continue;
     scannedFiles++;
     violations.push(...lintStudioUiSource(file, readFileSync(full, "utf8"), scale));
+  }
+  // Story 13.1: the stylesheets and index.html get the legacy-palette check (the other rules read code only).
+  const texts = [...listFiles(join(appDir, "src"), /\.css$/), join(appDir, "index.html")].filter((f) => existsSync(f));
+  for (const full of texts) {
+    scannedFiles++;
+    violations.push(...lintStudioUiText(relative(appDir, full).replace(/\\/g, "/"), readFileSync(full, "utf8")));
   }
   return { violations, scannedFiles };
 }
@@ -388,6 +528,11 @@ export function checkStudioUi(options: { appDir?: string; tokensPath?: string; b
     errors.push("Fix them. The baseline may only shrink: do not add or raise an entry in apps/studio-web/ui-baseline.json.");
   }
 
+  const legacyEntries = Object.entries(options.baseline.lint).filter(([, rules]) => (rules as Record<string, number>)["legacy-palette"]);
+  if (legacyEntries.length > 0) {
+    errors.push("No colour from the pre-redesign design may be baselined (story 13.1); remove these legacy-palette entries and fix the code:");
+    for (const [file] of legacyEntries) errors.push(`  ${file}`);
+  }
   const newCodeEntries = Object.keys(options.baseline.lint).filter(isNewCodeFile);
   if (newCodeEntries.length > 0) {
     errors.push("New code starts with zero baseline entries (src/ui, src/design, src/routes, src/pages); remove these from ui-baseline.json and fix the code:");

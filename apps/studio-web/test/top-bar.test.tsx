@@ -11,7 +11,6 @@ import { DEFAULT_VIEW, hrefForState, registerStudioNavigator, viewFromSearch } f
 import type { StudioNavigationState } from "../src/navigation.ts";
 import { EnvironmentChip, changesNotLive, hasDrift, summarizeEnvironment } from "../src/shell/environment-chip.tsx";
 import type { EnvironmentChipProps } from "../src/shell/environment-chip.tsx";
-import { LEGACY_PAGE_TOOLBAR_ITEMS, LegacyPageToolbar } from "../src/shell/legacy-page-toolbar.tsx";
 import { paletteGroups, rememberRecent, withRecent } from "../src/shell/palette-groups.ts";
 import { CommandPalette } from "../src/ui/command-palette.tsx";
 import { useStudioStore } from "../src/store.ts";
@@ -297,12 +296,11 @@ describe("the top bar in the shell", () => {
     expect(within(bar).getByTestId("topbar-brand").textContent).toBe("tangebricks");
     const controls = [...bar.querySelectorAll("button, a[href], input, select")].map((el) => el.getAttribute("data-testid"));
     expect(controls).toEqual(["project-switcher", "env-chip", "topbar-search", "deploy-button", "account-menu-trigger"]);
-    expect(screen.getByTestId("legacy-page-toolbar")).toBeTruthy();
-    // Story 7.9: sync status left the strip for the environment chip.
-    expect(LEGACY_PAGE_TOOLBAR_ITEMS).toEqual(["undo", "redo", "follow-ai", "presence"]);
-    for (const id of ["undo-button", "redo-button", "follow-ai-toggle", "presence-indicator"]) {
-      expect(within(screen.getByTestId("legacy-page-toolbar")).getByTestId(id)).toBeTruthy();
+    // Story 13.1: the legacy page tools strip and the Inspector rail are gone from every page.
+    for (const id of ["legacy-page-toolbar", "undo-button", "redo-button", "follow-ai-toggle", "presence-indicator", "right-dock", "right-dock-collapsed"]) {
+      expect(screen.queryByTestId(id), id).toBeNull();
     }
+    // Story 7.9: sync status is in the environment chip.
     expect(screen.queryByTestId("sync-status-chip")).toBeNull();
   });
 
@@ -446,25 +444,5 @@ describe("Ctrl+K and the legacy modals (story 7.7 review)", () => {
     rerender(<CommandPalette recent={[]} groups={[]} />);
     await user.keyboard("{Control>}k{/Control}");
     expect(await screen.findByRole("dialog", { name: "Command palette" })).toBeTruthy();
-  });
-});
-
-describe("undo and redo say which step (story 7.7 review)", () => {
-  it("shows Undo: <summary> (Ctrl+Z) and Redo: <summary> (Ctrl+Shift+Z) in their tooltips", async () => {
-    const user = userEvent.setup();
-    useStudioStore.getState().resetStore({
-      user: { id: "usr_1", email: "asha@example.com", name: "Asha" },
-      orgs: [{ id: "org_a", slug: "a", name: "Acme", role: "owner" }],
-      activeOrgId: "org_a",
-      currentRevision: 3,
-      undoStack: [{ ops: [], inverseOps: [], summary: "Rename the pick step", revision: 3 }],
-      redoStack: [{ ops: [], inverseOps: [], summary: "Add invoices", revision: 4 }],
-    });
-    render(<LegacyPageToolbar />);
-    await user.hover(screen.getByTestId("undo-button"));
-    expect(await screen.findByText("Undo: Rename the pick step (Ctrl+Z)", {}, { timeout: 2_000 })).toBeTruthy();
-    await user.unhover(screen.getByTestId("undo-button"));
-    await user.hover(screen.getByTestId("redo-button"));
-    expect(await screen.findByText("Redo: Add invoices (Ctrl+Shift+Z)", {}, { timeout: 2_000 })).toBeTruthy();
   });
 });

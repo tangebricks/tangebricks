@@ -40,16 +40,6 @@ export function triggerTagText(kind: string | undefined): string {
   }
 }
 
-// Story 9.12: a workflow still selected after leaving Workflows. The dock names it and opens it on the Workflows page,
-// which holds its steps, settings and runs (the table card of story 10.12 does the same for Data).
-export const DOCK_WORKFLOW_COPY = {
-  kind: "Workflow",
-  body: "Its steps, settings and runs are on the Workflows page.",
-  open: "Open in Workflows",
-  // Starts with the visible words, so the accessible name contains the label (axe label-content-name-mismatch).
-  openLabel: (name: string) => `Open in Workflows: ${name}`,
-} as const;
-
 export const WORKFLOWS_COPY = {
   barLabel: "Workflow",
   switcherHeading: "Workflows",

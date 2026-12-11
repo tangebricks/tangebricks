@@ -49,16 +49,6 @@ export const DATA_COPY = {
   partialBody: "Those bricks are missing from the catalog Studio loaded. Reload the page to try again.",
 } as const;
 
-// Story 10.12: a data table selected while the shell's dock is shown (Follow AI after an agent adds one, or a table still
-// selected on another page). The table lives on the Data page, so the dock names it and opens it there.
-export const DOCK_TABLE_COPY = {
-  kind: "Data table",
-  body: "Its records, fields and API are on the Data page.",
-  open: "Open in Data",
-  // Starts with the visible words, so the accessible name contains the label (axe label-content-name-mismatch).
-  openLabel: (name: string) => `Open in Data: ${name}`,
-} as const;
-
 // Story 10.8 (AD-10; EXPERIENCE.md Data, Records, State Patterns): the Records tab. A record, not a "row"; Preview and
 // Production by name; a read-only grid always says why.
 export const RECORDS_COPY = {

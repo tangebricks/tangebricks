@@ -483,8 +483,8 @@ describe("the Overview page", () => {
     expect(within(unknown).queryByRole("button", { name: /Fix/ })).toBeNull();
     fireEvent.click(within(known).getByRole("button", { name: /Fix/ }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/p/acme/bricks/checkout-gateway"));
-    // The store's jump: the dock (only the inspector since story 8.5) opens with the field highlighted, so the highlight is seen.
-    expect(useStudioStore.getState()).toMatchObject({ highlightedInspectorField: "requires", rightDockOpen: true });
+    // The store's jump: the field is highlighted, so the brick inspector shows it (story 13.1: the shell dock is gone).
+    expect(useStudioStore.getState()).toMatchObject({ highlightedInspectorField: "requires" });
     // Selecting something else clears the highlight; selecting the same brick again keeps it.
     useStudioStore.getState().selectItem({ kind: "brick", id: "checkout-gateway" });
     expect(useStudioStore.getState().highlightedInspectorField).toBe("requires");

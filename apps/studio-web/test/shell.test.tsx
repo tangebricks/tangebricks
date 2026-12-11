@@ -188,8 +188,11 @@ describe("Story 2.2: Clean-room apps/studio-web scaffold, login flow, and 3-pane
     act(() => useStudioStore.getState().setActiveNav("workflows"));
     expect(screen.getByTestId("view-workflows")).toBeDefined();
 
+    // History is a routed page (story 8.7, src/pages/history); story 13.1 removed the legacy History view the
+    // store-driven shell fell back to, so the main area stays empty here rather than showing the old design.
     act(() => useStudioStore.getState().setActiveNav("history"));
-    expect(screen.getByTestId("view-history")).toBeDefined();
+    expect(screen.queryByTestId("view-history")).toBeNull();
+    expect(screen.getByTestId("main-area").childElementCount).toBe(0);
 
     act(() => useStudioStore.getState().setActiveNav("overview"));
     expect(screen.getByTestId("studio-topbar")).toBeDefined();
@@ -269,7 +272,7 @@ describe("Story 2.2: Clean-room apps/studio-web scaffold, login flow, and 3-pane
     });
   });
 
-  it("4. the Right Dock holds the Inspector only (story 8.5) and supports collapsing/expanding (AC 4, AC 6)", () => {
+  it("4. renders no part of the legacy shell: no Inspector rail, page tools strip or legacy History view (story 13.1)", () => {
     useStudioStore.getState().resetStore({
       user: { id: "usr_1", email: "asha@example.com", name: "Asha" },
       orgs: [{ id: "org_1", slug: "acme", name: "Acme", role: "owner" }],
@@ -289,76 +292,12 @@ describe("Story 2.2: Clean-room apps/studio-web scaffold, login flow, and 3-pane
 
     render(<StudioApp />);
 
-    expect(screen.getByTestId("right-dock-inspector-panel")).toBeDefined();
-
-    // Story 8.5: the dock holds the Inspector only; the AI change ledger tab is gone (agent work is reviewed in Inbox)
-    expect(screen.queryByTestId("right-dock-tab-ledger")).toBeNull();
-    expect(screen.queryByTestId("right-dock-ledger-panel")).toBeNull();
-
-    // Collapse Right Dock
-    fireEvent.click(screen.getByTestId("right-dock-toggle"));
-    expect(screen.getByTestId("right-dock-collapsed")).toBeDefined();
-
-    // Expand Right Dock
-    fireEvent.click(screen.getByTestId("right-dock-toggle"));
-    expect(screen.getByTestId("right-dock")).toBeDefined();
-  });
-
-  it("4b. a table selected off the Data page shows a card in the dock that opens it on the Data page (story 10.12)", () => {
-    useStudioStore.getState().resetStore({
-      user: { id: "usr_1", email: "asha@example.com", name: "Asha" },
-      orgs: [{ id: "org_1", slug: "acme", name: "Acme", role: "owner" }],
-      activeOrgId: "org_1",
-      projectState: sampleBlueprint,
-      activeNav: "overview",
-    });
-
-    render(<StudioApp />);
-
-    // Nothing selected: the placeholder no longer offers tables, which open on the Data page.
-    expect(screen.getByTestId("inspector-empty").textContent).not.toMatch(/table/i);
-
-    // A table selected while on Overview (as Follow AI does after an agent adds one): the dock names it.
-    act(() => useStudioStore.getState().selectItem({ kind: "entity", id: "projects" }));
-    expect(useStudioStore.getState().activeNav).toBe("overview");
-    const card = screen.getByTestId("inspector-table-card");
-    expect(card.textContent).toContain("Data table");
-    expect(card.textContent).toContain("projects");
-    expect(screen.queryByTestId("inspector-empty")).toBeNull();
-
-    // Open in Data goes to the Data page with the table selected.
-    fireEvent.click(within(card).getByRole("button", { name: "Open in Data: projects" }));
-    expect(useStudioStore.getState().activeNav).toBe("data");
-    expect(useStudioStore.getState().selection).toEqual({ kind: "entity", id: "projects" });
-    expect(screen.getByTestId("view-data")).toBeDefined();
-    expect(screen.getByTestId("entity-list-item-projects").getAttribute("aria-selected")).toBe("true");
-  });
-
-  it("4c. a workflow still selected off the Workflows page shows a card in the dock that opens it there (story 9.12)", () => {
-    useStudioStore.getState().resetStore({
-      user: { id: "usr_1", email: "asha@example.com", name: "Asha" },
-      orgs: [{ id: "org_1", slug: "acme", name: "Acme", role: "owner" }],
-      activeOrgId: "org_1",
-      projectState: sampleBlueprint,
-      activeNav: "overview",
-    });
-
-    render(<StudioApp />);
-
-    // A workflow selected on Workflows stays selected after the sidebar goes to Overview: the dock names it.
-    act(() => useStudioStore.getState().selectItem({ kind: "workflow", id: "wf-onboarding" }));
-    expect(useStudioStore.getState().activeNav).toBe("overview");
-    const card = screen.getByTestId("inspector-workflow-card");
-    expect(card.textContent).toContain("Workflow");
-    expect(card.textContent).toContain("Workspace Onboarding Flow");
-    expect(screen.queryByTestId("inspector-empty")).toBeNull();
-
-    // Open in Workflows goes to the Workflows page with that workflow selected; the dock is off there.
-    fireEvent.click(within(card).getByRole("button", { name: "Open in Workflows: Workspace Onboarding Flow" }));
-    expect(useStudioStore.getState().activeNav).toBe("workflows");
-    expect(useStudioStore.getState().selection).toEqual({ kind: "workflow", id: "wf-onboarding" });
-    expect(screen.getByTestId("view-workflows")).toBeDefined();
-    expect(screen.queryByTestId("right-dock")).toBeNull();
+    // Story 13.1: no legacy shell part renders: no Inspector rail (open or collapsed), no page tools strip, no legacy
+    // History view; the shell ground is the black surface-0.
+    for (const id of ["right-dock", "right-dock-collapsed", "right-dock-inspector-panel", "same-object-conflict-card", "legacy-page-toolbar"]) {
+      expect(screen.queryByTestId(id), id).toBeNull();
+    }
+    expect(screen.getByTestId("studio-shell").className).toContain("bg-surface-0");
   });
 
   it("5. opens Ctrl/Cmd+K Command Palette, searches across pages, bricks, tables, workflows and steps, and navigates + opens Inspector on selection (AC 5, AC 6)", async () => {

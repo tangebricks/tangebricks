@@ -95,8 +95,8 @@ test.describe("Story 7.9: honest sync status", () => {
     await expect(chip).toHaveAttribute("data-sync", "saved");
     await expect(page.getByTestId("sync-status-marker")).toHaveCount(0);
     await expect(banner).toHaveCount(0);
-    // sync status left the legacy page toolbar
-    await expect(page.getByTestId("legacy-page-toolbar").getByTestId("sync-status-chip")).toHaveCount(0);
+    // sync status is in the environment chip only (story 13.1 removed the legacy page toolbar)
+    await expect(page.getByTestId("sync-status-chip")).toHaveCount(0);
     const mainTop = await page.getByTestId("main-area").evaluate((el) => el.getBoundingClientRect().top);
 
     // drop it, and refuse every reconnect
