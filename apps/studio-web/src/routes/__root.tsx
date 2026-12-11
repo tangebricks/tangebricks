@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { createStudioQueryClient } from "../api.ts";
 import { useStudioBootstrap } from "../App.tsx";
 import { NotFoundPage } from "../pages/not-found/index.tsx";
+import { useSessionExpiry } from "../shell/session-expiry.ts";
 
 // Client-only root (AD-1): the session check runs once here for every route, and the routes decide what to show.
 export const Route = createRootRoute({
@@ -18,6 +19,8 @@ function StudioRoot() {
   // The component gallery needs no session; checking one there would log a 401.
   const gallery = useLocation({ select: (l) => l.pathname === "/_gallery" });
   useStudioBootstrap({ benchmark, skip: gallery });
+  // Story 13.6: a session that ends mid-use sends the person to sign in and back (not the benchmark's fake session).
+  useSessionExpiry(queryClient, !benchmark);
   return (
     <QueryClientProvider client={queryClient}>
       <Outlet />

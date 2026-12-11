@@ -3,7 +3,6 @@ import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import type { FormEvent } from "react";
 import type { ProjectDeployEnvironmentRecord } from "../../api.ts";
-import { describeError } from "../../copy/errors.ts";
 import { SETTINGS_COPY } from "../../copy/settings.ts";
 import { useEnvironments } from "../../data/environments.ts";
 import { useCan } from "../../data/permissions.ts";
@@ -15,6 +14,7 @@ import { Callout } from "../../ui/callout.tsx";
 import { Field } from "../../ui/field.tsx";
 import { Input } from "../../ui/input.tsx";
 import { toast } from "../../ui/toast.tsx";
+import { failureToast } from "../../shell/error-toast.ts";
 
 // Story 11.18 (EXPERIENCE.md Settings; AD-10, AD-13): Settings' Danger zone. Deleting the project: what Studio deletes,
 // that the app on the user's Cloudflare account keeps running (its deployed environments are listed; Studio never
@@ -61,7 +61,8 @@ export function DangerSection() {
         await navigate({ to: "/o/$org/projects", params: { org: result.orgId } });
         forgetProject(result.deletedProject);
       },
-      (error: unknown) => void toast(describeError(error).text, { tone: "error" }),
+      // No Retry: the typed name and Delete are still on the page, and a delete is sent again only when asked again.
+      (error: unknown) => void failureToast(error),
     );
   };
 

@@ -543,6 +543,39 @@ describe("Toast", () => {
     await waitFor(() => expect(screen.queryByText("Saved Parse the invoice")).toBeNull());
     act(() => dismissToast());
   });
+
+  it("story 13.6: an error toast stays until dismissed while a success toast still times out", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(<Toaster />);
+    act(() => {
+      toast("Saved the invoice");
+      toast("Couldn't remove Asha", { tone: "error" });
+    });
+    await screen.findByText("Couldn't remove Asha");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(TOAST_DURATION * 4);
+    });
+    await waitFor(() => expect(screen.queryByText("Saved the invoice")).toBeNull());
+    const failure = screen.getByText("Couldn't remove Asha");
+    expect(failure.isConnected).toBe(true);
+    await user.click(within(failure.closest("[data-slot=toast]") as HTMLElement).getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(failure.isConnected).toBe(false));
+    vi.useRealTimers();
+  });
+
+  it("story 13.6: Retry calls the failed action again and closes the toast", async () => {
+    const user = userEvent.setup();
+    const retry = vi.fn();
+    render(<Toaster />);
+    act(() => {
+      toast("Couldn't revoke Claude", { tone: "error", retry });
+    });
+    const message = await screen.findByText("Couldn't revoke Claude");
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(retry).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(message.isConnected).toBe(false));
+  });
 });
 
 describe("Inbox pop-up", () => {
