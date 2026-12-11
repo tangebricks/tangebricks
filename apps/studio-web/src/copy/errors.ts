@@ -185,6 +185,7 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
   INVALID_ENVIRONMENT_NAME: { sentence: "That environment doesn't exist.", fix: "Choose production, preview or sandbox." },
   INVALID_ROLLBACK_BODY: BAD_REQUEST,
   ROLLBACK_TARGET_OTHER_ENVIRONMENT: { sentence: "That deploy belongs to another environment.", fix: "Pick a deploy from this environment's history." },
+  ROLLBACK_TARGET_NOT_SUCCEEDED: { sentence: "That deploy didn't succeed, so there's nothing to go back to.", fix: "Pick a deploy that succeeded." },
   ROLLBACK_NEEDS_DATA_RESTORE: {
     sentence: "The code can't go back on its own: a database change since that deploy isn't one the older code can run on.",
     fix: "Restore the data too, or deploy a fix forward.",

@@ -12,10 +12,16 @@ export const MONITOR_COPY = {
   tabsLabel: "Monitor views",
   tabs: { runs: "Runs", logs: "Logs", failing: "Failing" },
   cards: {
+    /** Story 13.4: a measure the summary doesn't carry: a dash, read out as "Unknown", never 0. */
+    unknownValue: "—",
+    unknownLabel: "Unknown",
+    unknownDetail: "Studio didn't get this number for this window",
     requests: {
       title: "Requests",
       detail: (perMinute: string) => `${perMinute} a minute on average`,
       rare: "Under 0.1 a minute on average",
+      /** Story 13.4: the count is there but the per-minute average is not: say so, never "0 a minute". */
+      rateUnknown: "Average a minute unknown",
       none: "No requests in this window",
     },
     errors: {
@@ -34,7 +40,8 @@ export const MONITOR_COPY = {
       unit: "ms",
       /** The value when there were no requests to time: a dash, not "0 ms". */
       empty: "–",
-      detail: (p50: string, p99: string) => `p50 ${p50} ms · p99 ${p99} ms`,
+      /** Story 13.4: a percentile the summary lacks reads "unknown", never "0 ms". */
+      detail: (p50: string | null, p99: string | null) => `p50 ${p50 === null ? "unknown" : `${p50} ms`} · p99 ${p99 === null ? "unknown" : `${p99} ms`}`,
       none: "No requests in this window",
     },
     failures: {
@@ -64,7 +71,8 @@ export const MONITOR_COPY = {
   },
   partialTitle: "Cloudflare's analytics aren't in these numbers.",
   partialBody: "They come from what your app recorded itself, so requests Cloudflare answered before your app ran aren't counted. The cards show the rest.",
-  notDeployedTitle: (env: string) => `Nothing runs in ${env} yet.`,
+  /** Story 13.4: about health only, so it never contradicts the project's runs listed below it. */
+  notDeployedTitle: (env: string) => `${env} isn't deployed, so there's no health data yet.`,
   notDeployedBody: (env: string) =>
     `Monitor shows how a deployed environment is doing: its requests, errors, speed, workflow failures, queues and database. Deploy to ${env} to start seeing them.`,
   deploy: (env: string) => `Deploy to ${env}`,
@@ -89,8 +97,9 @@ export const MONITOR_COPY = {
     fields: "Fields",
     errorStack: "Error stack",
     chips: {
-      run: (runId: string) => `run ${runId}`,
-      runAction: (runId: string) => `Replay run ${runId}`,
+      /** Story 13.4: a run is named by its workflow, never by its run_ id. */
+      run: (workflow: string | null) => (workflow ? `${workflow} run` : "This run"),
+      runAction: (workflow: string | null) => (workflow ? `Replay this ${workflow} run` : "Replay this run"),
       node: (nodeId: string) => `step ${nodeId}`,
       nodeReplay: (nodeId: string) => `Replay the run on step ${nodeId}`,
       nodeFilter: (nodeId: string) => `Show only step ${nodeId}'s lines`,
@@ -122,8 +131,12 @@ export const MONITOR_COPY = {
     anyTrigger: "All",
     anyTime: "Last 14 days",
     columns: { status: "Status", workflow: "Workflow", trigger: "Started by", when: "When", duration: "Duration", run: "Run" },
-    runLabel: (runId: string) => `run ${runId}`,
-    openRun: (runId: string) => `Replay run ${runId}`,
+    /** Story 13.4: a run is named by its workflow and its time, never by its id. */
+    runLabel: (workflow: string, when: string) => (when ? `${workflow} run, ${when.toLowerCase()}` : `${workflow} run`),
+    replay: "Replay",
+    openRun: (workflow: string, when: string) => (when ? `Replay the ${workflow} run, ${when.toLowerCase()}` : `Replay the latest failed ${workflow} run`),
+    /** A run's workflow that the project's list doesn't have (removed, or not loaded). */
+    unknownWorkflow: "Unknown workflow",
     emptyTitle: "No runs yet.",
     emptyBody: "Runs show here once a workflow runs, from a trigger or a test. Open Workflows to test one.",
     openWorkflows: "Open Workflows",

@@ -34,7 +34,7 @@ const LINES: LogListItem[] = [
     level: { status: "danger", word: "Error", value: "error" },
     message: "credit-wallet.debit failed with key [REDACTED]: insufficient balance (40 < 250)",
     chips: [
-      { label: "run run_charge_01", action: "Replay run run_charge_01", onClick: noop },
+      { label: "Charge run", action: "Replay this Charge run", onClick: noop },
       { label: "step charge", action: "Replay the run on step charge", onClick: noop },
       { label: "brick credit-wallet", action: "Show only brick credit-wallet's lines", onClick: noop },
     ],

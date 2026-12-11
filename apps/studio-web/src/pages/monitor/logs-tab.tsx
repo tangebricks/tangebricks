@@ -17,6 +17,7 @@ import { LogList } from "../../ui/log-list.tsx";
 import type { LogListChip, LogListDetail, LogListItem } from "../../ui/log-list.tsx";
 import { Select } from "../../ui/select.tsx";
 import type { Status } from "../../ui/tag.tsx";
+import { workflowName } from "./runs-face.tsx";
 import type { MonitorLinkContext } from "./runs-face.tsx";
 
 // Story 11.8 (EXPERIENCE.md Monitor; AD-2, AD-5, AD-7; epic R7): Monitor's Logs tab, which replaced the Workflows
@@ -60,7 +61,9 @@ export function LogsTab({ context }: { context: MonitorLinkContext }) {
   const workflowOptions = [
     { value: ANY, label: MONITOR_COPY.logs.anyWorkflow },
     ...workflows.map((w) => ({ value: w.id, label: w.name || w.id })),
-    ...(filters.workflowId && !workflows.some((w) => w.id === filters.workflowId) ? [{ value: filters.workflowId, label: filters.workflowId }] : []),
+    ...(filters.workflowId && !workflows.some((w) => w.id === filters.workflowId)
+      ? [{ value: filters.workflowId, label: MONITOR_COPY.runs.unknownWorkflow }]
+      : []),
   ];
 
   const items: LogListItem[] = lines.map((entry) => {
@@ -69,8 +72,8 @@ export function LogsTab({ context }: { context: MonitorLinkContext }) {
     const runId = entry.runId;
     if (runId) {
       chips.push({
-        label: MONITOR_COPY.logs.chips.run(runId),
-        action: MONITOR_COPY.logs.chips.runAction(runId),
+        label: MONITOR_COPY.logs.chips.run(entry.workflowId ? workflowName(workflows, entry.workflowId) : null),
+        action: MONITOR_COPY.logs.chips.runAction(entry.workflowId ? workflowName(workflows, entry.workflowId) : null),
         // The run's own replay, on its failed (or last) step; the step chip opens it on the line's step.
         onClick: () => void startRunReplay(runId, env, null),
         testId: `log-chip-run-${entry.logId}`,

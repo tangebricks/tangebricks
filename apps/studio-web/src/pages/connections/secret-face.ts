@@ -4,6 +4,7 @@ import { KIND_WORDS, STATUS_WORDS } from "../../copy/connections.ts";
 import type { StudioIntegrationsCatalog } from "./bind-options.ts";
 import type { StudioSecretKind, StudioSecretStatus } from "../../types.ts";
 import type { Status } from "../../ui/tag.tsx";
+import { statusFace } from "../_shared/status-map.ts";
 
 // Story 11.10 (DESIGN.md: a status colour always sits beside a word): how the Connections page shows a secret's, a
 // connection's and the Cloudflare token's status, how old a check is, and the handle a new secret's name suggests.
@@ -42,9 +43,9 @@ export function typedSecretFace(status: StudioSecretStatus | string): Face {
 /** The Cloudflare token's status, or "Not connected" without one. */
 export function cloudflareFace(token: Pick<CloudflareTokenMetadataSummary, "status"> | null | undefined): Face {
   if (!token) return { status: "neutral", word: STATUS_WORDS.notConnected };
-  if (token.status === "active") return { status: "ok", word: STATUS_WORDS.connected };
-  if (token.status === "expired") return { status: "warn", word: STATUS_WORDS.expired };
-  return { status: "danger", word: STATUS_WORDS.revoked };
+  // Story 13.4: from the shared status table, so a status Studio doesn't know reads "Unknown", not "Revoked".
+  const face = statusFace("token", token.status);
+  return { status: face.status, word: face.word };
 }
 
 export function kindWord(kind: StudioSecretKind | string): string {

@@ -13,7 +13,7 @@ import { Select } from "../../ui/select.tsx";
 import { Table } from "../../ui/table.tsx";
 import type { TableColumn } from "../../ui/table.tsx";
 import { Tag } from "../../ui/tag.tsx";
-import { RUN_STATUS, runAge, triggerWord } from "../_shared/run-words.ts";
+import { runAge, runFace, triggerWord } from "../_shared/run-words.ts";
 import { ReplayLink, workflowName } from "./runs-face.tsx";
 import type { MonitorLinkContext } from "./runs-face.tsx";
 
@@ -53,8 +53,8 @@ export function RunsTab({ context }: { context: MonitorLinkContext }) {
   const workflowOptions = [
     { value: ANY, label: MONITOR_COPY.runs.anyWorkflow },
     ...workflows.map((w) => ({ value: w.id, label: w.name || w.id })),
-    // A workflow named by the URL that the project no longer has still shows as the picked one.
-    ...(workflow && !workflows.some((w) => w.id === workflow) ? [{ value: workflow, label: workflow }] : []),
+    // A workflow named by the URL that the project no longer has still shows as the picked one, by no id (story 13.4).
+    ...(workflow && !workflows.some((w) => w.id === workflow) ? [{ value: workflow, label: MONITOR_COPY.runs.unknownWorkflow }] : []),
   ];
   const openRun = (run: RunHistoryItem) =>
     void navigate({ to: "/p/$project/workflows/$workflowId", params: { project, workflowId: run.workflowId }, search: { ...carried, run: run.runId } });
@@ -63,8 +63,11 @@ export function RunsTab({ context }: { context: MonitorLinkContext }) {
     {
       id: "status",
       header: MONITOR_COPY.runs.columns.status,
-      value: (run) => RUNS_COPY.status[run.status] ?? run.status,
-      cell: (run) => <Tag status={RUN_STATUS[run.status] ?? "neutral"}>{RUNS_COPY.status[run.status] ?? run.status}</Tag>,
+      value: (run) => runFace(run.status).word,
+      cell: (run) => {
+        const face = runFace(run.status);
+        return <Tag status={face.status}>{face.word}</Tag>;
+      },
     },
     { id: "workflow", header: MONITOR_COPY.runs.columns.workflow, value: (run) => workflowName(workflows, run.workflowId) },
     { id: "trigger", header: MONITOR_COPY.runs.columns.trigger, value: (run) => triggerWord(run.triggerType) },
@@ -84,9 +87,8 @@ export function RunsTab({ context }: { context: MonitorLinkContext }) {
     {
       id: "run",
       header: MONITOR_COPY.runs.columns.run,
-      kind: "mono",
-      value: (run) => run.runId,
-      cell: (run) => <ReplayLink context={context} runId={run.runId} workflowId={run.workflowId} />,
+      value: (run) => run.startedAt,
+      cell: (run) => <ReplayLink context={context} runId={run.runId} workflowId={run.workflowId} when={runAge(run.startedAt, Date.now())} />,
     },
   ];
 
@@ -143,7 +145,7 @@ export function RunsTab({ context }: { context: MonitorLinkContext }) {
           columns={columns}
           rows={runs}
           rowId={(run) => run.runId}
-          rowLabel={(run) => MONITOR_COPY.runs.runLabel(run.runId)}
+          rowLabel={(run) => MONITOR_COPY.runs.runLabel(workflowName(workflows, run.workflowId), runAge(run.startedAt, Date.now()))}
           onRowClick={openRun}
           more={more}
           loading={query.isPending}

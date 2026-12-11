@@ -7,6 +7,7 @@ import type { People } from "../../data/people.ts";
 import type { TimelineActor, TimelineApproval, TimelineChange, TimelineDeploy, TimelineEntry } from "../../data/timeline.ts";
 import type { ListRowItem } from "../../ui/list-row.tsx";
 import type { Status } from "../../ui/tag.tsx";
+import { statusFace } from "./status-map.ts";
 
 // Story 8.7: History's page logic, kept pure so it is unit tested. What a timeline row says (a plain title, the type,
 // who and when), the words for a deploy and its outcome, who an author is ("You", an agent's name), and what the audit
@@ -76,28 +77,44 @@ export function envWords(env: string): string {
   return env || "an environment";
 }
 
-const FAILED = new Set(["failed", "error", "errored", "refused", "rejected"]);
-const RUNNING = new Set(["running", "pending", "queued", "started", "in_progress"]);
-
-/** How a deploy ended, as a status tag: failed or still running; a deploy that succeeded needs no tag. */
+/**
+ * How a deploy ended, as a status tag, from the shared status table (story 13.4): failed, running, cancelled, timed out
+ * or unknown each get their tag; only a deploy that succeeded needs none.
+ */
 export function deployOutcome(deploy: Pick<TimelineDeploy, "status">): { status: Status; word: string } | null {
-  const status = deploy.status.toLowerCase();
-  if (FAILED.has(status)) return { status: "danger", word: "Failed" };
-  if (RUNNING.has(status)) return { status: "info", word: "In progress" };
-  return null;
+  const face = statusFace("deploy", deploy.status);
+  return face.success ? null : { status: face.status, word: face.word };
+}
+
+/** A deploy's result as a tag, success included: the detail pages show it in every case, as Deploys does. */
+export function deployResult(deploy: Pick<TimelineDeploy, "status">): { status: Status; word: string } {
+  const face = statusFace("deploy", deploy.status);
+  return { status: face.status, word: face.word };
 }
 
 function isRollback(deploy: Pick<TimelineDeploy, "action">): boolean {
   return deploy.action.includes("rollback");
 }
 
-/** A deploy's plain title ("Deployed revision 4 to production", "Rolled back preview to revision 3"). */
+/**
+ * A deploy's plain title, true to how it ended: "Deployed revision 4 to production" only when it succeeded; "Deploying
+ * revision 4 to production failed", "... was refused" (not allowed, or turned down by its checks), "... was cancelled",
+ * "... timed out", "Deploying revision 4 to production" while it runs, and "... ended in an unknown state" when Studio
+ * can't tell. Rollbacks read the same way.
+ */
 export function deployTitle(deploy: Pick<TimelineDeploy, "revision" | "env" | "status" | "action">): string {
   const rev = deploy.revision !== null ? `revision ${deploy.revision}` : "the project";
   const env = envWords(deploy.env);
-  const failed = deployOutcome(deploy)?.status === "danger";
-  if (isRollback(deploy)) return failed ? `Rolling back ${env} to ${rev} failed` : `Rolled back ${env} to ${rev}`;
-  return failed ? `Deploying ${rev} to ${env} failed` : `Deployed ${rev} to ${env}`;
+  const face = statusFace("deploy", deploy.status);
+  const rollback = isRollback(deploy);
+  if (face.success) return rollback ? `Rolled back ${env} to ${rev}` : `Deployed ${rev} to ${env}`;
+  const doing = rollback ? `Rolling back ${env} to ${rev}` : `Deploying ${rev} to ${env}`;
+  if (!face.known) return `${doing} ended in an unknown state`;
+  if (face.status === "info") return doing;
+  if (face.key === "forbidden" || face.key === "validation_failed") return `${doing} was refused`;
+  if (face.status === "danger") return `${doing} failed`;
+  if (face.key === "timed_out" || face.key === "timeout") return `${doing} timed out`;
+  return `${doing} was cancelled`;
 }
 
 /** What an approval request asked for, after "Approved" or "Rejected" ("deploying revision 4 to production"). */
@@ -147,11 +164,15 @@ function entrySecondary(entry: TimelineEntry, userId: string | null, people: Peo
   return `Deploy · ${who}`;
 }
 
-const REJECTED: { status: Status; word: string } = { status: "danger", word: "Rejected" };
+/** A decided approval's tag, from the shared status table (story 13.4), so History and the Inbox word it alike. */
+export function approvalResult(approval: Pick<TimelineApproval, "decision">): { status: Status; word: string } {
+  const face = statusFace("approval", approval.decision);
+  return { status: face.status, word: face.word };
+}
 
 /** A timeline row: the plain title; the type, who (and who accepted or asked) and the revision; the age at the end. */
 export function timelineRow(entry: TimelineEntry, userId: string | null, now: number, people?: People): ListRowItem {
-  const outcome = entry.kind === "deploy" ? deployOutcome(entry) : entry.kind === "approval" && entry.decision === "rejected" ? REJECTED : null;
+  const outcome = entry.kind === "deploy" ? deployOutcome(entry) : entry.kind === "approval" && entry.decision === "rejected" ? approvalResult(entry) : null;
   return {
     id: entry.id,
     title: entryTitle(entry),

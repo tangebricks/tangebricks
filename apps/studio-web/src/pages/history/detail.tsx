@@ -23,11 +23,12 @@ import { Tag } from "../../ui/tag.tsx";
 import {
   absoluteTime,
   approvalRequester,
+  approvalResult,
   approvalTitle,
   authorName,
   changeCredit,
   changeTitle,
-  deployOutcome,
+  deployResult,
   deployTitle,
   envWords,
   relativeAge,
@@ -369,7 +370,7 @@ export interface DeployDetailProps {
 
 export function DeployDetail({ deploy, onShowRevision, userId, people, now }: DeployDetailProps) {
   const headingId = useId();
-  const outcome = deployOutcome(deploy);
+  const result = deployResult(deploy);
   return (
     <article
       aria-labelledby={headingId}
@@ -388,7 +389,7 @@ export function DeployDetail({ deploy, onShowRevision, userId, people, now }: De
           {deployTitle(deploy)}
         </h2>
         <p className="flex items-center gap-2 type-body text-text-secondary">
-          {outcome ? <Tag status={outcome.status}>{outcome.word}</Tag> : <Tag status="ok">Done</Tag>}
+          <Tag status={result.status}>{result.word}</Tag>
           <span>To {envWords(deploy.env)}</span>
         </p>
       </header>
@@ -433,7 +434,7 @@ export function ApprovalDetail({ approval, onShowRevision, userId, people, now }
           {approvalTitle(approval)}
         </h2>
         <p className="flex items-center gap-2 type-body text-text-secondary">
-          {approval.decision === "approved" ? <Tag status="ok">Approved</Tag> : <Tag status="danger">Rejected</Tag>}
+          <Tag status={approvalResult(approval).status}>{approvalResult(approval).word}</Tag>
           <span data-testid="history-detail-requester">Asked by {approvalRequester(approval)}</span>
         </p>
       </header>

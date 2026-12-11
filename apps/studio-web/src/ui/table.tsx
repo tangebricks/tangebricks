@@ -344,8 +344,8 @@ export function Table<T extends RowData>(props: TableProps<T>) {
               </td>
             );
           })}
-          {actions ? (
-            // The menu's clicks and keys stay in its cell, so they never open the row.
+          {actions && actions.length > 0 ? (
+            // The menu's clicks and keys stay in its cell, so they never open the row. A row with no action gets no empty menu.
             <td className="w-10 pr-2 text-right" onClick={(event) => event.stopPropagation()}>
               <Menu
                 align="end"

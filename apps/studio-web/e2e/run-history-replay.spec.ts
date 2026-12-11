@@ -155,8 +155,8 @@ test.describe("Run History drawer, filtering, historical revision replay, and Ru
     await page.getByTestId("workflow-runs-button").click();
     const drawer = page.getByTestId("runs-drawer");
     await expect(drawer).toBeVisible();
-    const r1 = drawer.getByRole("option", { name: /run_e2e_r1 · / });
-    const r1Fail = drawer.getByRole("option", { name: /run_e2e_r1_fail · / });
+    const r1 = drawer.locator('[role="option"][data-row-id="run_e2e_r1"]');
+    const r1Fail = drawer.locator('[role="option"][data-row-id="run_e2e_r1_fail"]');
     await expect(r1).toBeVisible();
     await expect(r1Fail).toBeVisible();
 
@@ -224,7 +224,7 @@ test.describe("Run History drawer, filtering, historical revision replay, and Ru
     await pickProject(page, project);
     // Story 7.8: the open drawer is in the URL (`?drawer=runs`), so the reload keeps it open. (The sidebar's Workflows
     // link would open the page fresh, drawer closed: story 7.13.)
-    await expect(page.getByTestId("runs-drawer").getByRole("option", { name: /run_e2e_r1 · / })).toBeVisible();
-    await expect(page.getByTestId("runs-drawer").getByRole("option", { name: /run_e2e_r1_fail · / })).toBeVisible();
+    await expect(page.getByTestId("runs-drawer").locator('[role="option"][data-row-id="run_e2e_r1"]')).toBeVisible();
+    await expect(page.getByTestId("runs-drawer").locator('[role="option"][data-row-id="run_e2e_r1_fail"]')).toBeVisible();
   });
 });

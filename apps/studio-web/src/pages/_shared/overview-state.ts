@@ -4,7 +4,7 @@ import type { People } from "../../data/people.ts";
 import type { TimelineEntry } from "../../data/timeline.ts";
 import type { StudioSearch } from "../../navigation.ts";
 import type { StudioValidationIssue } from "../../types.ts";
-import { approvalRequester, approvalTitle, authorName, changeCredit } from "./history-items.ts";
+import { approvalRequester, approvalTitle, authorName, changeCredit, deployTitle } from "./history-items.ts";
 
 // Story 8.8: Overview's page logic, kept pure so it is unit tested. Where the app stands (the revision each environment
 // runs, the one the project treats as live), the single next action in its fixed priority, where a Fix jumps, and what a
@@ -269,7 +269,6 @@ function relativeAge(iso: string, now: number): string {
 }
 
 const REVERT = /^Revert to (?:revision |r)(\d+)\b/;
-const FAILED = new Set(["failed", "error", "errored", "refused", "rejected"]);
 
 /** A timeline entry's plain title: what a change does (from its ops), or which revision a deploy shipped where. */
 export function activityTitle(entry: TimelineEntry): string {
@@ -282,11 +281,8 @@ export function activityTitle(entry: TimelineEntry): string {
     const rest = entry.ops.length - 1;
     return rest === 0 ? describeChange(first) : `${describeChange(first)} and ${rest} more ${rest === 1 ? "change" : "changes"}`;
   }
-  const rev = entry.revision !== null ? `revision ${entry.revision}` : "the project";
-  const env = entry.env === "sandbox" ? "the sandbox" : entry.env || "an environment";
-  const failed = FAILED.has(entry.status.toLowerCase());
-  if (entry.action.includes("rollback")) return failed ? `Rolling back ${env} to ${rev} failed` : `Rolled back ${env} to ${rev}`;
-  return failed ? `Deploying ${rev} to ${env} failed` : `Deployed ${rev} to ${env}`;
+  // Story 13.4: a deploy reads as History reads it (one status table), so a cancelled or unknown one is never "Deployed".
+  return deployTitle(entry);
 }
 
 /** A Recent activity row: the title, who (story 12.15: by name, and who accepted a suggestion) and the kind, and the age. */

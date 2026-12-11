@@ -16,6 +16,8 @@ export interface HealthCardProps {
   term?: string;
   /** The value, formatted ("1,284"). */
   value: string;
+  /** What a screen reader hears instead of the value, when the value is a sign ("—" for "Unknown"). */
+  valueLabel?: string;
   /** The value's unit ("ms"). */
   unit?: string;
   /** One line of detail under the value ("3.2% of requests"). */
@@ -32,7 +34,20 @@ export interface HealthCardProps {
   className?: string;
 }
 
-export function HealthCard({ title, term, value, unit, detail, status, quiet = false, loading = false, testId, valueTestId, className }: HealthCardProps) {
+export function HealthCard({
+  title,
+  term,
+  value,
+  valueLabel,
+  unit,
+  detail,
+  status,
+  quiet = false,
+  loading = false,
+  testId,
+  valueTestId,
+  className,
+}: HealthCardProps) {
   const titleId = useId();
 
   if (loading) {
@@ -64,7 +79,14 @@ export function HealthCard({ title, term, value, unit, detail, status, quiet = f
       </div>
       <p className="flex min-w-0 items-baseline gap-1.5">
         <span data-testid={valueTestId} className={cn("type-mono-stat tabular-nums", quiet ? "text-text-muted" : "text-text-primary")}>
-          {value}
+          {valueLabel ? (
+            <>
+              <span aria-hidden="true">{value}</span>
+              <span className="sr-only">{valueLabel}</span>
+            </>
+          ) : (
+            value
+          )}
         </span>
         {unit ? <span className="type-caption text-text-secondary">{unit}</span> : null}
       </p>

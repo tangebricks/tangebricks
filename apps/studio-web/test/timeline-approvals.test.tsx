@@ -47,7 +47,8 @@ describe("approval decisions in the timeline", () => {
     expect(timelineRow(approved, "usr_me", now, people).secondary).toBe("Approval · Priya · asked by Claude Desktop");
     const rejected = approvalEntry(approval({ status: "rejected", decidedBy: "usr_me" }))!;
     expect(timelineRow(rejected, "usr_me", now, people).secondary).toBe("Approval · You · asked by Claude Desktop");
-    expect(timelineRow(rejected, "usr_me", now, people).status).toMatchObject({ status: "danger" });
+    // Story 13.4: the tag comes from the shared status table, as the Inbox shows a rejected request.
+    expect(timelineRow(rejected, "usr_me", now, people).status).toEqual({ status: "neutral", word: "Rejected" });
   });
 
   it("are kept by the Deploys filter and dropped by the Changes one", () => {

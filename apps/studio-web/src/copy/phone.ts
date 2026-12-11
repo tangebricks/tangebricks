@@ -91,6 +91,5 @@ export const PHONE_WORKFLOWS_COPY = {
   lastRun: (env: string, status: string, age: string) => `Last run in ${env}: ${status}, ${age}`,
   noRuns: (env: string) => `No runs in ${env} yet.`,
   runsFailed: "The last run couldn't be checked.",
-  runStatus: { queued: "Queued", running: "Running", succeeded: "Succeeded", failed: "Failed" } as Record<string, string>,
   stepStatus: { queued: "Queued", running: "Running", succeeded: "Ran", failed: "Failed", skipped: "Skipped" } as Record<string, string>,
 } as const;

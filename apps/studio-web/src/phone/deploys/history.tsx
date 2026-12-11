@@ -6,6 +6,7 @@ import { describeError } from "../../copy/errors.ts";
 import { PHONE_DEPLOYS_COPY as COPY } from "../../copy/phone-deploys.ts";
 import { actionWord, relativeAge, resultFace } from "../../pages/_shared/deploy-face.ts";
 import type { DeployEnvironment } from "../../pages/_shared/deploy-face.ts";
+import { deploySucceeded, liveDeployIndex } from "../../pages/_shared/status-map.ts";
 import { ErrorState } from "../../ui/error-state.tsx";
 import { Loading, Skeleton } from "../../ui/skeleton.tsx";
 import { Tag } from "../../ui/tag.tsx";
@@ -65,11 +66,14 @@ function rowsOf(props: DeployHistoryPhoneProps): Row[] {
         status: last.status,
         by: "",
         at: last.finishedAt ?? last.startedAt ?? "",
-        live: last.status === "succeeded" && props.sandbox?.status === "active",
+        live: deploySucceeded(last.status) && props.sandbox?.status === "active",
       },
     ];
   }
-  return (props.deployments?.data ?? []).map((d, index) => ({
+  // Story 13.4: live is the newest deploy that succeeded, never a newer one that failed or was cancelled.
+  const list = props.deployments?.data ?? [];
+  const liveIndex = liveDeployIndex(list);
+  return list.map((d, index) => ({
     id: d.deployId,
     version: d.versionLabel,
     revision: d.revision,
@@ -78,7 +82,7 @@ function rowsOf(props: DeployHistoryPhoneProps): Row[] {
     // Story 12.15: by name (data/people.ts), never the id.
     by: props.userId && d.actorId === props.userId ? DEPLOYS_COPY.history.you : authorDisplayName(d.actorId, props.userId, props.people),
     at: d.createdAt,
-    live: index === 0,
+    live: index === liveIndex,
   }));
 }
 

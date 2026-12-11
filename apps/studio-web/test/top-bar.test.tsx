@@ -85,9 +85,9 @@ describe("the environment chip's words", () => {
     });
     expect(summarizeEnvironment("sandbox", envs, SANDBOX, 12).changes).toBe("1 change not live yet");
     expect(summarizeEnvironment("sandbox", envs, { ...SANDBOX, status: "expired" }, 12).changes).toBe("Not deployed");
-    // the sandbox summary may come without a revision; the old badge read that as the first, and so does the chip
+    // the sandbox summary may come without a revision: story 13.4, the chip says it doesn't know rather than r1
     const unnumbered = { ...SANDBOX, revision: undefined as unknown as number };
-    expect(summarizeEnvironment("sandbox", envs, unnumbered, 12).liveRevision).toBe(1);
+    expect(summarizeEnvironment("sandbox", envs, unnumbered, 12)).toEqual({ liveRevision: null, changes: "Revision unknown", status: "neutral" });
     // story 8.11: studio-api's summary names it deployedRev (and sends no revision); the chip reads that
     expect(summarizeEnvironment("sandbox", envs, { ...unnumbered, deployedRev: 7 }, 12)).toMatchObject({ liveRevision: 7, changes: "5 changes not live yet" });
     expect(changesNotLive(0)).toBe("Up to date");
@@ -136,7 +136,7 @@ describe("the environment chip's menu", () => {
     expect(options.map((o) => o.textContent)).toEqual([
       "PreviewLive at r9, 3 changes not live yet",
       "ProductionLive at r12, up to date",
-      "SandboxRunning r11, 5 days left",
+      "SandboxRunning r11, expires in 5 days",
     ]);
     expect(options[0]!.getAttribute("aria-checked")).toBe("true");
     expect(within(menu).getByTestId("env-menu-sandbox").textContent).toContain("https://acme.sandbox.projectx.dev");

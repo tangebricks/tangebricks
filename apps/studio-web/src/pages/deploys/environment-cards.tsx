@@ -10,6 +10,7 @@ import {
   environmentHealth,
   environmentMeta,
   isDeployed,
+  liveDeployment,
   previousDeployment,
   sandboxHealth,
   sandboxMeta,
@@ -98,11 +99,12 @@ export function EnvironmentCards({
           actions.push({ label: DEPLOYS_COPY.deploy(name), icon: RocketLaunchIcon, onClick: () => onDeploy(env), testId: `deploys-env-deploy-${env}` });
         }
         // Story 11.5: Roll back opens the rollback sheet on the deploy before the live one (the sheet asks the role again).
+        // Story 13.4: the live one is the newest that succeeded and the target the last success before it.
         if (rollbackGate.allowed && target) {
           actions.push({
             label: DEPLOYS_COPY.rollBack,
             icon: ArrowCounterClockwiseIcon,
-            onClick: () => onRollback(env, target, deployments[0] ?? null),
+            onClick: () => onRollback(env, target, liveDeployment(deployments)),
             testId: `deploys-env-rollback-${env}`,
           });
         }

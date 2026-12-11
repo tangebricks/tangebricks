@@ -6,7 +6,7 @@ import { describeError } from "../../copy/errors.ts";
 import { PHONE_HISTORY_COPY as COPY } from "../../copy/phone-history.ts";
 import { useRevisionDiff } from "../../data/revisions.ts";
 import type { TimelineChange, TimelineDeploy } from "../../data/timeline.ts";
-import { absoluteTime, authorName, changeCredit, changeTitle, deployOutcome, deployTitle, envWords, relativeAge } from "../../pages/_shared/history-items.ts";
+import { absoluteTime, authorName, changeCredit, changeTitle, deployResult, deployTitle, envWords, relativeAge } from "../../pages/_shared/history-items.ts";
 import { ErrorState } from "../../ui/error-state.tsx";
 import { Link } from "../../ui/link.tsx";
 import { Loading, Skeleton } from "../../ui/skeleton.tsx";
@@ -176,7 +176,7 @@ export function DeployScreen({
   now: number;
 }) {
   const headingId = useId();
-  const outcome = deployOutcome(deploy);
+  const result = deployResult(deploy);
   return (
     <article aria-labelledby={headingId} data-testid="phone-history-deploy" data-deploy-id={deploy.deployId} className="flex min-w-0 flex-col gap-5 px-4 py-4">
       <BackLink project={project} search={search} />
@@ -190,7 +190,7 @@ export function DeployScreen({
           {deployTitle(deploy)}
         </h1>
         <p className="flex items-center gap-2 type-body text-text-secondary">
-          {outcome ? <Tag status={outcome.status}>{outcome.word}</Tag> : <Tag status="ok">{COPY.deploy.done}</Tag>}
+          <Tag status={result.status}>{result.word}</Tag>
           <span>{COPY.deploy.to(envWords(deploy.env))}</span>
         </p>
       </header>

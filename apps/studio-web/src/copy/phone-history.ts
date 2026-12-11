@@ -55,7 +55,6 @@ export const PHONE_HISTORY_COPY = {
   },
   deploy: {
     to: (env: string) => `To ${env}`,
-    done: "Done",
     showRevision: (n: number) => `Show revision ${n}`,
   },
 } as const;
