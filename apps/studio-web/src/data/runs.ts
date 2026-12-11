@@ -1,7 +1,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
-import { fetchProjectRuns } from "../api.ts";
-import type { RunHistoryFilterParams, RunHistoryItem } from "../api.ts";
+import { fetchProjectRunDetail, fetchProjectRuns } from "../api.ts";
+import type { RunHistoryFilterParams, RunHistoryItem, TelemetryStepStatus, WorkflowRunStepEvent } from "../api.ts";
 import type { RunSinceFilter, RunStatusFilter, RunTriggerFilter } from "../navigation.ts";
 import { invalidateEnvironmentHealth } from "./health.ts";
 
@@ -115,4 +115,43 @@ export function invalidateRunsOnFrame(
 /** Forgets the runs seen for a project, when the page leaves it (its live connection closes). */
 export function forgetSeenRuns(projectId: string | null | undefined): void {
   if (projectId) seenRuns.delete(projectId);
+}
+
+/** Each step's status in a run: the last event the run recorded for it. */
+export function stepStatuses(events: readonly WorkflowRunStepEvent[]): Record<string, TelemetryStepStatus> {
+  const statuses: Record<string, TelemetryStepStatus> = {};
+  const ordered = [...events].sort((a, b) => (a.cursor ?? 0) - (b.cursor ?? 0) || (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
+  for (const event of ordered) statuses[event.nodeId] = event.status;
+  return statuses;
+}
+
+export interface LastRunSteps {
+  /** The workflow's newest run in `env`, or null when it has none (or they could not load). */
+  run: RunHistoryItem | null;
+  /** Each step's status in that run; null until known. */
+  steps: Record<string, TelemetryStepStatus> | null;
+  loading: boolean;
+  /** The runs, or the newest run's steps, could not load. */
+  failed: boolean;
+}
+
+/**
+ * Story 12.10: the workflow's newest run in `env` and each step's status in it, for the phone's read-only step list.
+ * The run list is the runs drawer's (one cache entry); the run's steps are its replay detail, cached under the
+ * project's runs key, so the frames that refresh the runs refresh them too. No polling.
+ */
+export function useLastRunSteps(projectId: string, workflowId: string, env: "preview" | "production"): LastRunSteps {
+  const runs = useWorkflowRuns(projectId, { workflowId, env, status: "", trigger: "", since: "" });
+  const run = runs.data?.[0] ?? null;
+  const detail = useQuery({
+    queryKey: [...runsKey(projectId), "steps", run?.runId ?? "", env] as const,
+    queryFn: async () => stepStatuses((await fetchProjectRunDetail(projectId, run?.runId ?? "", env)).stepEvents ?? []),
+    enabled: Boolean(projectId) && Boolean(run),
+  });
+  return {
+    run,
+    steps: detail.data ?? null,
+    loading: runs.isPending || (Boolean(run) && detail.isPending),
+    failed: runs.isError || detail.isError,
+  };
 }

@@ -117,6 +117,14 @@ test.describe("phone Overview", () => {
     await expect(page.getByTestId("phone-history-revision")).toHaveAttribute("data-revision", "1", { timeout: 15_000 });
     await expect(page.getByTestId("phone-open-on-desktop")).toHaveCount(0);
     await expect(page.getByTestId("phone-tab-history")).toHaveAttribute("aria-current", "page");
+
+    // A workflow opens its read-only phone step list (story 12.10), not "Open on desktop".
+    await page.goBack();
+    await expect(overview).toHaveAttribute("data-state", "content", { timeout: 15_000 });
+    await page.getByTestId("phone-overview-workflow-wf-billing").click();
+    await expect(page).toHaveURL(new RegExp(`/p/${project}/workflows/wf-billing$`));
+    await expect(page.getByTestId("phone-workflow-title")).toHaveText("Invoice Billing Flow", { timeout: 15_000 });
+    await expect(page.getByTestId("phone-open-on-desktop")).toHaveCount(0);
   });
 
   test("an empty project says what to do on a computer", async ({ page }) => {

@@ -6,7 +6,6 @@ import { StudioShell } from "./components/StudioShell.tsx";
 import { SessionUnreachable } from "./pages/_shared/session-unreachable.tsx";
 import { checkSession } from "./session.ts";
 import type { StudioShellProps } from "./components/StudioShell.tsx";
-import { createSynthetic200NodeBlueprint } from "./components/WorkflowCanvasView.tsx";
 import { useStudioStore } from "./store.ts";
 import type { StudioState } from "./store.ts";
 
@@ -44,15 +43,18 @@ export function useStudioBootstrap(options: StudioBootstrapOptions = {}) {
         return;
       }
       if (benchmark) {
-        const synthetic = createSynthetic200NodeBlueprint();
-        useStudioStore.getState().resetStore({
-          user: { id: "usr_bench", email: "bench@example.com", name: "Benchmark Runner" },
-          orgs: [{ id: "org_bench", slug: "bench", name: "Benchmark Org", role: "owner" }],
-          activeOrgId: "org_bench",
-          projectState: synthetic,
-          activeNav: "workflows",
-          activeWorkflowId: "wf-200-nodes",
-          authChecked: true,
+        // Story 12.10: loaded on demand, so the canvas (React Flow) stays out of every page that doesn't show it.
+        void import("./components/WorkflowCanvasView.tsx").then(({ createSynthetic200NodeBlueprint }) => {
+          const synthetic = createSynthetic200NodeBlueprint();
+          useStudioStore.getState().resetStore({
+            user: { id: "usr_bench", email: "bench@example.com", name: "Benchmark Runner" },
+            orgs: [{ id: "org_bench", slug: "bench", name: "Benchmark Org", role: "owner" }],
+            activeOrgId: "org_bench",
+            projectState: synthetic,
+            activeNav: "workflows",
+            activeWorkflowId: "wf-200-nodes",
+            authChecked: true,
+          });
         });
         return;
       }

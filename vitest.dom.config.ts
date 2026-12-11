@@ -13,7 +13,9 @@ export default defineConfig({
     // *.node.test.ts files need Node itself (file system, child processes); the node projects run them.
     exclude: ["**/node_modules/**", "**/*.node.test.ts"],
     globalSetup: ["./test/support/dom-global-setup.ts"],
-    setupFiles: ["./test/support/dom-setup.ts", "./test/support/assertion-counter.ts"],
+    // apps/studio-web/test/setup.ts: what Studio's tests need now the Workflows page loads lazily (story 12.10). It only
+    // installs a no-op ResizeObserver and mocks a Studio module, so the brick client tests are unaffected.
+    setupFiles: ["./test/support/dom-setup.ts", "./test/support/assertion-counter.ts", "./apps/studio-web/test/setup.ts"],
     testTimeout: 60_000,
   },
 });

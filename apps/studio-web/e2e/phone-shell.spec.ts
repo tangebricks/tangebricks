@@ -357,9 +357,16 @@ test.describe("phone shell: live project", () => {
         });
       });
     });
+    // The pop-up's tracker takes the first proposals answer as its baseline (items already waiting raise nothing), so the
+    // agent proposes only after that answer: proposing in between would make the suggestion part of the baseline.
+    const baseline = page.waitForResponse(
+      (r) => new URL(r.url()).pathname === `/api/projects/${PROJECT}/proposals` && r.request().method() === "GET" && r.ok(),
+      { timeout: 30_000 },
+    );
     await page.getByTestId("auth-submit-button").click();
     await expect(page.getByTestId("phone-frame")).toBeVisible({ timeout: 15_000 });
     await connected;
+    await baseline;
 
     const revision = ((await (await fetch(`${API}/api/projects/${PROJECT}`, { headers: { authorization: `Bearer ${token}` } })).json()) as { revision: number })
       .revision;

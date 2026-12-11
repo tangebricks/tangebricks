@@ -55,6 +55,9 @@ export const WORKFLOWS_COPY = {
   switcherHeading: "Workflows",
   switcherPrefix: "Workflow: ",
   loading: "Loading the workflows",
+  /** Story 12.10: the page's code is loaded on first use; this shows when that load fails. */
+  chunkFailed: "The Workflows page didn't load. Studio may have been updated since this tab opened, or the connection dropped. Reload to get it.",
+  chunkReload: "Reload",
   emptyTitle: "Workflows run your backend's steps when something happens.",
   emptyBody: "A workflow starts from a trigger, such as a webhook or a schedule, and runs its steps in order. Start one and add its trigger.",
   emptyAction: "New workflow",

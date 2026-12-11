@@ -460,6 +460,18 @@ export interface StudioState {
   resetStore: (initial?: Partial<StudioState>) => void;
 }
 
+/**
+ * Undo and redo run one at a time. Each reads the undo and redo stacks only once the last one's commit has set them:
+ * the socket's revision frame can show the new revision before the commit's answer lands, and a quick second Ctrl+Z or
+ * Ctrl+Shift+Z would otherwise read the old stacks and undo or redo the wrong change.
+ */
+let undoRedoChain: Promise<unknown> = Promise.resolve();
+function oneAtATime<T>(run: () => Promise<T>): Promise<T> {
+  const next = undoRedoChain.then(run, run);
+  undoRedoChain = next.catch(() => undefined);
+  return next;
+}
+
 function reconcileSecretsWithBlueprint(vaultSecrets: StudioSecretMetadata[], blueprint: BlueprintState | null): StudioSecretMetadata[] {
   const usedByMap = new Map<string, StudioSecretUsedByTarget[]>();
   for (const sr of blueprint?.secretRefs ?? []) {
@@ -1899,108 +1911,110 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     void get().loadProjectActivity({ window: windowFilter });
   },
 
-  undoLastBatch: async () => {
-    const epoch = sessionOf();
-    const current = get();
-    const project = current.activeProjectId ?? current.projectState?.project;
-    if (!project) {
-      return { ok: false, error: "No active project selected." };
-    }
-    const lock = canvasLock(current);
-    if (lock) {
-      const reason = canvasLockReason(lock);
-      // On the Workflows page a refused keyboard change (Ctrl+Z, Ctrl+Y) says why in the page's alert.
-      set({ mutationError: reason, ...(current.activeNav === "workflows" ? { canvasAlert: { text: reason } } : {}) });
-      return { ok: false, error: reason };
-    }
-
-    let entry: UndoRedoEntry | undefined = current.undoStack[current.undoStack.length - 1];
-    let remainingUndo = current.undoStack.slice(0, -1);
-
-    if (!entry && current.revisions.length > 0 && current.currentRevision > 0) {
-      const latestRev = current.revisions[0]!;
-      const reconstructedInverse = reconstructRevisionInverseOps(
-        project,
-        current.revisions,
-        latestRev.revision,
-        current.projectState,
-        current.currentRevision,
-        current.catalog,
-      );
-      if (reconstructedInverse.length > 0) {
-        entry = {
-          ops: latestRev.ops ?? [],
-          inverseOps: reconstructedInverse,
-          summary: latestRev.summary ?? `Revision r${latestRev.revision}`,
-          revision: latestRev.revision,
-        };
-        remainingUndo = [];
+  undoLastBatch: () =>
+    oneAtATime(async () => {
+      const epoch = sessionOf();
+      const current = get();
+      const project = current.activeProjectId ?? current.projectState?.project;
+      if (!project) {
+        return { ok: false, error: "No active project selected." };
       }
-    }
+      const lock = canvasLock(current);
+      if (lock) {
+        const reason = canvasLockReason(lock);
+        // On the Workflows page a refused keyboard change (Ctrl+Z, Ctrl+Y) says why in the page's alert.
+        set({ mutationError: reason, ...(current.activeNav === "workflows" ? { canvasAlert: { text: reason } } : {}) });
+        return { ok: false, error: reason };
+      }
 
-    if (!entry || entry.inverseOps.length === 0) {
-      return { ok: false, error: "Nothing to undo." };
-    }
+      let entry: UndoRedoEntry | undefined = current.undoStack[current.undoStack.length - 1];
+      let remainingUndo = current.undoStack.slice(0, -1);
 
-    const stamp = Date.now();
-    const inverseWithFreshOpIds = entry.inverseOps.map((op, idx) => ({
-      ...op,
-      opId: `undo-r${current.currentRevision}-${idx + 1}-${stamp}`,
-    }));
+      if (!entry && current.revisions.length > 0 && current.currentRevision > 0) {
+        const latestRev = current.revisions[0]!;
+        const reconstructedInverse = reconstructRevisionInverseOps(
+          project,
+          current.revisions,
+          latestRev.revision,
+          current.projectState,
+          current.currentRevision,
+          current.catalog,
+        );
+        if (reconstructedInverse.length > 0) {
+          entry = {
+            ops: latestRev.ops ?? [],
+            inverseOps: reconstructedInverse,
+            summary: latestRev.summary ?? `Revision r${latestRev.revision}`,
+            revision: latestRev.revision,
+          };
+          remainingUndo = [];
+        }
+      }
 
-    const res = await get().commitOps(inverseWithFreshOpIds, `Undo: ${entry.summary}`, {
-      isUndoRedo: true,
-      nextUndoStack: remainingUndo,
-      nextRedoStack: [...current.redoStack, entry].slice(-MAX_UNDO_STACK_DEPTH),
-    });
-    if (ended(epoch)) return { ok: false, error: SIGNED_OUT };
-    if (res.ok) {
-      set({
-        liveAnnouncement: `Undid: ${entry.summary}`,
+      if (!entry || entry.inverseOps.length === 0) {
+        return { ok: false, error: "Nothing to undo." };
+      }
+
+      const stamp = Date.now();
+      const inverseWithFreshOpIds = entry.inverseOps.map((op, idx) => ({
+        ...op,
+        opId: `undo-r${current.currentRevision}-${idx + 1}-${stamp}`,
+      }));
+
+      const res = await get().commitOps(inverseWithFreshOpIds, `Undo: ${entry.summary}`, {
+        isUndoRedo: true,
+        nextUndoStack: remainingUndo,
+        nextRedoStack: [...current.redoStack, entry].slice(-MAX_UNDO_STACK_DEPTH),
       });
-    }
-    return res;
-  },
+      if (ended(epoch)) return { ok: false, error: SIGNED_OUT };
+      if (res.ok) {
+        set({
+          liveAnnouncement: `Undid: ${entry.summary}`,
+        });
+      }
+      return res;
+    }),
 
-  redoLastBatch: async () => {
-    const epoch = sessionOf();
-    const current = get();
-    const project = current.activeProjectId ?? current.projectState?.project;
-    if (!project) {
-      return { ok: false, error: "No active project selected." };
-    }
-    const lock = canvasLock(current);
-    if (lock) {
-      const reason = canvasLockReason(lock);
-      // On the Workflows page a refused keyboard change (Ctrl+Z, Ctrl+Y) says why in the page's alert.
-      set({ mutationError: reason, ...(current.activeNav === "workflows" ? { canvasAlert: { text: reason } } : {}) });
-      return { ok: false, error: reason };
-    }
-    if (current.redoStack.length === 0) {
-      return { ok: false, error: "Nothing to redo." };
-    }
+  redoLastBatch: () =>
+    oneAtATime(async () => {
+      const epoch = sessionOf();
+      const current = get();
+      const project = current.activeProjectId ?? current.projectState?.project;
+      if (!project) {
+        return { ok: false, error: "No active project selected." };
+      }
+      const lock = canvasLock(current);
+      if (lock) {
+        const reason = canvasLockReason(lock);
+        // On the Workflows page a refused keyboard change (Ctrl+Z, Ctrl+Y) says why in the page's alert.
+        set({ mutationError: reason, ...(current.activeNav === "workflows" ? { canvasAlert: { text: reason } } : {}) });
+        return { ok: false, error: reason };
+      }
+      if (current.redoStack.length === 0) {
+        return { ok: false, error: "Nothing to redo." };
+      }
 
-    const entry = current.redoStack[current.redoStack.length - 1]!;
-    const remainingRedo = current.redoStack.slice(0, -1);
-    const stamp = Date.now();
-    const opsWithFreshOpIds = entry.ops.map((op, idx) => ({
-      ...op,
-      opId: `redo-r${current.currentRevision}-${idx + 1}-${stamp}`,
-    }));
+      const entry = current.redoStack[current.redoStack.length - 1]!;
+      const remainingRedo = current.redoStack.slice(0, -1);
+      const stamp = Date.now();
+      const opsWithFreshOpIds = entry.ops.map((op, idx) => ({
+        ...op,
+        opId: `redo-r${current.currentRevision}-${idx + 1}-${stamp}`,
+      }));
 
-    const res = await get().commitOps(opsWithFreshOpIds, `Redo: ${entry.summary}`, {
-      isUndoRedo: true,
-      nextRedoStack: remainingRedo,
-      nextUndoStack: [...current.undoStack, entry].slice(-MAX_UNDO_STACK_DEPTH),
-    });
-    if (ended(epoch)) return { ok: false, error: SIGNED_OUT };
-    if (res.ok) {
-      set({
-        liveAnnouncement: `Redid: ${entry.summary}`,
+      const res = await get().commitOps(opsWithFreshOpIds, `Redo: ${entry.summary}`, {
+        isUndoRedo: true,
+        nextRedoStack: remainingRedo,
+        nextUndoStack: [...current.undoStack, entry].slice(-MAX_UNDO_STACK_DEPTH),
       });
-    }
-    return res;
-  },
+      if (ended(epoch)) return { ok: false, error: SIGNED_OUT };
+      if (res.ok) {
+        set({
+          liveAnnouncement: `Redid: ${entry.summary}`,
+        });
+      }
+      return res;
+    }),
 
   undoHistoricalRevision: async (targetRevision, mode = "inverse") => {
     const epoch = sessionOf();

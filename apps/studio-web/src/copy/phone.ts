@@ -62,3 +62,28 @@ export const PHONE_INBOX_COPY = {
   emptyDoneTitle: "Nothing decided yet.",
   emptyDoneBody: "Items you accept, reject, approve or that expire move here.",
 } as const;
+
+/** Story 12.10: the phone's workflow pages (a list, then one workflow's steps, read-only). */
+export const PHONE_WORKFLOWS_COPY = {
+  title: "Workflows",
+  listLabel: "Workflows in this project",
+  loading: "Loading the workflows",
+  emptyTitle: "No workflows yet.",
+  emptyBody: "Workflows are built on a computer. Once one exists, its steps show here.",
+  stepCount: (n: number) => (n === 1 ? "1 step" : `${n} steps`),
+  back: "Back to Workflows",
+  stepsLabel: (name: string) => `Steps of ${name}`,
+  trigger: "Trigger",
+  joins: (name: string) => `Continues at ${name}, listed above`,
+  unconnected: "Not connected to the trigger",
+  noSteps: "This workflow has no steps yet.",
+  missingTitle: "This workflow no longer exists.",
+  missingBody: "It may have been deleted or renamed. Go back to Workflows for the others.",
+  builtIn: "Built-in",
+  readOnly: "To change or test this workflow, open this link on a computer.",
+  lastRun: (env: string, status: string, age: string) => `Last run in ${env}: ${status}, ${age}`,
+  noRuns: (env: string) => `No runs in ${env} yet.`,
+  runsFailed: "The last run couldn't be checked.",
+  runStatus: { queued: "Queued", running: "Running", succeeded: "Succeeded", failed: "Failed" } as Record<string, string>,
+  stepStatus: { queued: "Queued", running: "Running", succeeded: "Ran", failed: "Failed", skipped: "Skipped" } as Record<string, string>,
+} as const;

@@ -60,7 +60,7 @@ import { ConnectedAppsPage } from "../pages/connected/index.tsx";
 import { ProjectsPage } from "../pages/projects/index.tsx";
 import { AgentsPage } from "../pages/agents/index.tsx";
 import { SettingsPage } from "../pages/settings/index.tsx";
-import { WorkflowsPage } from "../pages/workflows/index.tsx";
+import { LazyWorkflowsPage } from "../pages/workflows/lazy-page.tsx";
 
 /** The pages the sidebar remembers a place on. */
 const SIDEBAR_PAGES: StudioNavTab[] = [
@@ -846,7 +846,7 @@ export function StudioShell({ children }: StudioShellProps = {}) {
                   <DataPage />
                 ) : activeNav === "workflows" ? (
                   // Story 9.1: the Workflows page (src/pages/workflows), on the store's active workflow.
-                  <WorkflowsPage workflowId={null} />
+                  <LazyWorkflowsPage workflowId={null} />
                 ) : activeNav === "deploys" ? (
                   // Story 11.1: the Deploys page (src/pages/deploys), on the store's environment.
                   <DeploysPage />
