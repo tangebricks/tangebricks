@@ -41,6 +41,7 @@ import { ProgressSteps } from "../../ui/progress-steps.tsx";
 import type { ProgressStep } from "../../ui/progress-steps.tsx";
 import { Sheet, SheetSection } from "../../ui/sheet.tsx";
 import { Loading, Skeleton } from "../../ui/skeleton.tsx";
+import { NoAccountNote } from "./no-account-note.tsx";
 import { deployedSteps, destructiveStep, issueTarget, planBlocked, planChecks, planParts, planTokenRef, reviewMajors, tokenLine } from "./plan-face.ts";
 import type { PlanCheck } from "./plan-face.ts";
 
@@ -75,6 +76,8 @@ export interface DeployPlanSheetProps {
   onClose: () => void;
   /** Goes to where a readiness need is fixed; the sheet closes first. */
   onFix: (target: SidebarTarget) => void;
+  /** Story 13.2: the sandbox sheet opened because no Cloudflare account is connected; offers Connect Cloudflare. */
+  onConnectCloudflare?: () => void;
 }
 
 /** Ticks once a minute while the sheet is open, so "5 min ago" stays true. */
@@ -719,7 +722,7 @@ function PlanSheet({ open, project, orgId, envName, section, returnFocus, onClos
 // ---------------------------------------------------------------------------------------------------------------------
 // Sandbox: no plan and no Cloudflare token of the user's; the project's readiness, then the sandbox deploy.
 
-function SandboxSheet({ open, project, orgId, onClose, onFix }: DeployPlanSheetProps) {
+function SandboxSheet({ open, project, orgId, onClose, onFix, onConnectCloudflare }: DeployPlanSheetProps) {
   const env = environmentName("sandbox");
   const reasonId = useId();
   const deployGate = useCan("deploy");
@@ -819,6 +822,7 @@ function SandboxSheet({ open, project, orgId, onClose, onFix }: DeployPlanSheetP
         data-state={running ? "deploying" : done ? "deployed" : "ready"}
         className="flex min-w-0 flex-col gap-6"
       >
+        {onConnectCloudflare ? <NoAccountNote onConnect={onConnectCloudflare} /> : null}
         {progress ? (
           <SheetSection title={PLAN_SHEET_COPY.progressTitle}>
             <div data-testid="deploy-plan-progress">

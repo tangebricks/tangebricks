@@ -388,3 +388,10 @@ export const ROLLBACK_SHEET_COPY = {
   cancel: "Cancel",
   close: "Close",
 } as const;
+
+// Story 13.2: the sandbox deploy sheet, opened by Deploy when no Cloudflare account is connected.
+export const NO_ACCOUNT_COPY = {
+  title: "Your Cloudflare account",
+  body: "No Cloudflare account is connected, so this deploy goes to the sandbox on Studio's account, where you can try your app. To deploy to Preview and Production, connect your own Cloudflare account.",
+  action: "Connect Cloudflare",
+} as const;

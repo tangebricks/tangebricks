@@ -1,14 +1,15 @@
 import { QueryClientContext } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
-import type { UseNavigateResult } from "@tanstack/react-router";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { createOrgProject, deployProjectToSandbox, describeUpgradeIndicator, fetchEnvironmentUpgrades, promoteSandboxToByoc } from "../api.ts";
+import { describeUpgradeIndicator, fetchEnvironmentUpgrades, promoteSandboxToByoc } from "../api.ts";
 import type { EnvironmentUpgradesPayload, ProjectDeployEnvironmentRecord, StudioSandboxSummaryPayload } from "../api.ts";
 import { AccountMenu } from "../shell/account-menu.tsx";
 import type { AccountMenuProps } from "../shell/account-menu.tsx";
 import { useInviteAnswer } from "../shell/invite-answer.tsx";
 import { useProjectPeople } from "../data/people.ts";
+import { NEW_PROJECT_COPY, NO_PROJECT_COPY } from "../copy/projects.ts";
+import { describeError } from "../copy/errors.ts";
 import { EnvironmentChip } from "../shell/environment-chip.tsx";
 import { LegacyPageToolbar } from "../shell/legacy-page-toolbar.tsx";
 import { OfflineBanner } from "../shell/offline-banner.tsx";
@@ -24,12 +25,11 @@ import { TopBar } from "../shell/top-bar.tsx";
 import { LockIcon, PlusIcon } from "@phosphor-icons/react";
 import { readinessCopy, subjectOfIssue } from "../copy/readiness.ts";
 import { useApprovalClock, useApprovals } from "../data/approvals.ts";
-import { openConnectCloudflare } from "../data/cloudflare-account.ts";
 import { useProposalList } from "../data/proposals.ts";
 import { focusInboxList } from "../notifications/arrivals.ts";
 import { InboxNotifications } from "../notifications/inbox-notifications.tsx";
 import { usePushRefresh } from "../notifications/push-control.tsx";
-import { activeRoleOf, can, useCan } from "../data/permissions.ts";
+import { useCan } from "../data/permissions.ts";
 import { getActiveOrg, useStudioStore } from "../store.ts";
 import { computeStudioValidationIssues, formatRoleLabel, projectLabel } from "../types.ts";
 import type { StudioNavTab } from "../types.ts";
@@ -42,11 +42,9 @@ import { promotedBuildClaim, promotedByocFacts, sandboxDestroyedWord } from "../
 import { SecretsCheckState, issuesDrawerFacts, projectCheckState } from "../shell/issues-drawer-facts.tsx";
 import type { CheckState } from "../shell/issues-drawer-facts.tsx";
 import type { PromotedByocFacts } from "../shell/promoted-byoc.ts";
-import { useOpenDeployListener } from "../shell/open-deploy.ts";
-import { ENVIRONMENTS_UPDATED_EVENT, fetchEnvironments } from "../data/environments.ts";
-import { DeployPlanSheet } from "../pages/deploys/plan-sheet.tsx";
-import type { SheetEnvironment } from "../pages/deploys/plan-sheet.tsx";
-import { navigateToTarget } from "../shell/navigate-target.ts";
+import { fetchEnvironments } from "../data/environments.ts";
+import { DeployEntrySheet, useDeployEntry } from "../shell/deploy-entry.tsx";
+import { NewProjectDialog } from "../shell/new-project-dialog.tsx";
 import { HistoryAndLedgerView } from "./HistoryAndLedgerView.tsx";
 import { RightDock } from "./RightDock.tsx";
 import { BricksPage } from "../pages/bricks/index.tsx";
@@ -167,8 +165,6 @@ export function StudioShell({ children }: StudioShellProps = {}) {
 
   const selectOrg = useStudioStore((s) => s.selectOrg);
   const selectProject = useStudioStore((s) => s.selectProject);
-  const setProjects = useStudioStore((s) => s.setProjects);
-  const setProjectData = useStudioStore((s) => s.setProjectData);
   const setActiveNav = useStudioStore((s) => s.setActiveNav);
   const setCommandPaletteOpen = useStudioStore((s) => s.setCommandPaletteOpen);
   const setView = useStudioStore((s) => s.setView);
@@ -202,32 +198,17 @@ export function StudioShell({ children }: StudioShellProps = {}) {
     return undefined;
   }, [setPrefersReducedMotion]);
 
-  const [newProjectSlug, setNewProjectSlug] = useState("");
-  const [creatingProject, setCreatingProject] = useState(false);
+  // Story 13.2: New project's name step (a dialog), opened from the switcher and the no-project screen.
+  const [newProjectOpen, setNewProjectOpen] = useState(false);
+  const urlNewProject = useStudioStore((s) => s.view.newProject);
   const [actionError, setActionError] = useState<string | null>(null);
   const [topBarEnvironments, setTopBarEnvironments] = useState<ProjectDeployEnvironmentRecord[]>([]);
   const [topBarSandbox, setTopBarSandbox] = useState<StudioSandboxSummaryPayload | null>(null);
   // Story 6.1: brick upgrades available for the live environment (production, else preview).
   const [topBarUpgrades, setTopBarUpgrades] = useState<EnvironmentUpgradesPayload | null>(null);
-  // Story 11.3: the deploy plan sheet. `id` gives each opening a fresh sheet (its plan loads again, its deploy state starts
-  // empty); closing keeps the environment, so the sheet closes in place. Story 11.4: `section` opens it at its Upgrades
-  // (story 11.23: from Deploys' Review, which says where focus goes back when the sheet closes).
-  const [deploySheet, setDeploySheet] = useState<{
-    open: boolean;
-    env: SheetEnvironment;
-    id: number;
-    section?: "upgrades";
-    returnFocus?: () => HTMLElement | null;
-  }>({
-    open: false,
-    env: "preview",
-    id: 0,
-  });
   // Story 7.7: the environment chip; a dialog opened from its menu returns focus here.
   const envChipRef = useRef<HTMLButtonElement>(null);
-  const [zeroCredModalOpen, setZeroCredModalOpen] = useState(false);
   const [moveToByocModalOpen, setMoveToByocModalOpen] = useState(false);
-  const [deployingSandbox, setDeployingSandbox] = useState(false);
   const [promotingToByoc, setPromotingToByoc] = useState(false);
   const [byocTokenInput, setByocTokenInput] = useState("");
   const [byocAccountIdInput, setByocAccountIdInput] = useState("");
@@ -242,11 +223,12 @@ export function StudioShell({ children }: StudioShellProps = {}) {
   const deployGate = useCan("deploy");
   const createProjectGate = useCan("create_project");
   const byocGate = useCan("move_sandbox_to_byoc");
-  const connectGate = useCan("manage_connections");
   const approveGate = useCan("approve_requests");
 
   const orgProjects = projects.filter((p) => !activeOrg || p.orgId === activeOrg.id);
-  const displayProjectName = projectState?.project ?? activeProjectId ?? orgProjects[0]?.project ?? "unselected-project";
+  // Story 13.2 (audit P0-2): no project is no project, never a placeholder slug; the shell then shows only how to start one.
+  const displayProjectName = projectState?.project ?? activeProjectId ?? orgProjects[0]?.project ?? "";
+  const noProject = displayProjectName === "";
   // Story 11.17: the switcher shows each project's display name (plain text), else its slug.
   // Story 11.17: the account menu's Members opens Settings on Members, whichever section was last shown.
   const openMembers = () => {
@@ -257,7 +239,7 @@ export function StudioShell({ children }: StudioShellProps = {}) {
   const queryClient = useContext(QueryClientContext) ?? null;
 
   useEffect(() => {
-    if (!displayProjectName || displayProjectName === "unselected-project" || typeof fetch !== "function") {
+    if (!displayProjectName || typeof fetch !== "function") {
       return;
     }
     let cancelled = false;
@@ -420,91 +402,16 @@ export function StudioShell({ children }: StudioShellProps = {}) {
     redoLastBatch,
   ]);
 
-  const handleCreateProject = async () => {
-    if (!createProjectGate.allowed || !activeOrg) return;
-    // `?newProject=<slug>` names the slug the button uses (story 7.8: read from the route, through the store).
-    const urlNewProject = useStudioStore.getState().view.newProject.trim() || null;
-    const canUseUrlSlug = Boolean(urlNewProject) && !orgProjects.some((p) => p.project === urlNewProject);
-    let fallbackIndex = orgProjects.length + 1;
-    while (orgProjects.some((p) => p.project === `project-${fallbackIndex}`)) {
-      fallbackIndex += 1;
-    }
-    const slug = (newProjectSlug.trim() || (canUseUrlSlug ? urlNewProject! : `project-${fallbackIndex}`)).toLowerCase().replace(/[^a-z0-9-]/g, "-");
-    setCreatingProject(true);
-    setActionError(null);
-    try {
-      const created = await createOrgProject(activeOrg.id, slug);
-      const nextSummary = {
-        project: created.project,
-        orgId: activeOrg.id,
-        revision: created.revision,
-        semanticHash: "initial",
-        updatedAt: new Date().toISOString(),
-      };
-      setProjects([...projects, nextSummary], created.project);
-      setProjectData({
-        project: created.project,
-        revision: created.revision,
-        state: created.state,
-        readiness: created.readiness,
-      });
-      setNewProjectSlug("");
-      // The new project opens at its own URL; the slug hint has been used.
-      if (canUseUrlSlug) setView({ newProject: "" }, { replace: true });
-      selectProject(created.project);
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Failed to create project");
-    } finally {
-      setCreatingProject(false);
-    }
+  const onProjectCreated = (project: string, nameSaved: boolean) => {
+    setNewProjectOpen(false);
+    // The new project opens at its own URL; a `?newProject=` name hint has been used.
+    if (urlNewProject) setView({ newProject: "" }, { replace: true });
+    selectProject(project);
+    if (!nameSaved) void toast(NEW_PROJECT_COPY.nameNotSaved(project), { description: NEW_PROJECT_COPY.nameNotSavedFix, tone: "error" });
   };
 
-  // Story 11.3 (AD-13): every open site of the deploy plan sheet (the top bar, Overview's next action, the Deploys cards)
-  // comes here, and the role is asked again before it opens. The sandbox needs no Cloudflare account of the user's.
-  const openDeploySheet = (env: SheetEnvironment, section?: "upgrades", returnFocus?: () => HTMLElement | null) => {
-    if (!can("deploy", activeRoleOf(useStudioStore.getState())).allowed) return;
-    setDeploySheet((prev) => ({ open: true, env, id: prev.id + 1, ...(section ? { section } : {}), ...(returnFocus ? { returnFocus } : {}) }));
-  };
-  const closeDeploySheet = () => {
-    setDeploySheet((prev) => ({ ...prev, open: false }));
-    // As the legacy plan did (story 8.8 review fix 1): whatever the sheet did, the deploy-state hooks load again.
-    window.dispatchEvent(new CustomEvent(ENVIRONMENTS_UPDATED_EVENT));
-  };
-
-  const openDeployPlan = (envName: SheetEnvironment = "preview", section?: "upgrades", returnFocus?: () => HTMLElement | null) => {
-    if (!deployGate.allowed) return;
-    if (envName === "sandbox") {
-      openDeploySheet("sandbox");
-      return;
-    }
-    void (async () => {
-      try {
-        const envData = await fetchEnvironments(queryClient, displayProjectName, activeOrg?.id);
-        if (envData.activeToken) {
-          openDeploySheet(envName, section, returnFocus);
-          return;
-        }
-      } catch {
-        // Story 11.22 (live): Studio couldn't read the environments just now (on Workers Free, one such read hit the CPU
-        // limit). That is not "no Cloudflare account", so the sandbox-or-connect choice would mislead: the plan sheet
-        // opens, and its own load shows the error and a retry.
-        openDeploySheet(envName, section, returnFocus);
-        return;
-      }
-      setZeroCredModalOpen(true);
-    })();
-  };
-
-  // A sheet opened for one project never stays open on another.
-  useEffect(() => {
-    setDeploySheet((prev) => (prev.open ? { ...prev, open: false } : prev));
-  }, [displayProjectName]);
-
-  const handleDeploy = () => openDeployPlan();
-
-  // Story 8.8: Overview's next action ("Try your app", "Deploy n changes") opens this same deploy entry point, on the
-  // environment it names, for this project only.
-  useOpenDeployListener(displayProjectName, (detail) => openDeployPlan(detail.envName, detail.section, detail.returnFocus));
+  // Story 11.3, 13.2: Deploy, Overview's next action and the Deploys cards open the deploy plan sheet through here.
+  const deployEntry = useDeployEntry(displayProjectName, activeOrg?.id ?? null, queryClient);
 
   return (
     <div data-testid="studio-shell" className="min-h-screen bg-surface-base text-text-primary flex flex-col">
@@ -516,35 +423,39 @@ export function StudioShell({ children }: StudioShellProps = {}) {
             names={projectNames}
             current={displayProjectName}
             onSelect={selectProject}
-            onNewProject={() => void handleCreateProject()}
-            newProjectDisabledReason={createProjectGate.reason ?? (creatingProject ? "Creating the project" : undefined)}
+            onNewProject={() => setNewProjectOpen(true)}
+            newProjectDisabledReason={createProjectGate.reason ?? undefined}
+            {...(noProject ? { emptyLabel: NO_PROJECT_COPY.switcher } : {})}
           />
         }
         environment={
-          <EnvironmentChip
-            selected={environment}
-            onSelect={(env) => setView({ environment: env })}
-            environments={topBarEnvironments}
-            sandbox={topBarSandbox}
-            upgrade={upgrade ? { ...upgrade, kind: topBarUpgrades?.highest ?? "" } : null}
-            currentRevision={currentRevision}
-            syncStatus={syncStatus}
-            ready={isFullyReady}
-            issueCount={totalIssueCount}
-            issuesOpen={issuesDrawerOpen}
-            needs={chipNeeds}
-            promoteDisabledReason={byocGate.reason ?? undefined}
-            onOpenUpgrades={openDeploysUpgrades}
-            onOpenDrift={() => setActiveNav("connections")}
-            onOpenHistory={() => setActiveNav("history")}
-            onToggleIssues={toggleIssuesDrawer}
-            onMoveToByoc={() => byocGate.allowed && setMoveToByocModalOpen(true)}
-            triggerRef={envChipRef}
-          />
+          noProject ? null : (
+            <EnvironmentChip
+              selected={environment}
+              onSelect={(env) => setView({ environment: env })}
+              environments={topBarEnvironments}
+              sandbox={topBarSandbox}
+              upgrade={upgrade ? { ...upgrade, kind: topBarUpgrades?.highest ?? "" } : null}
+              currentRevision={currentRevision}
+              syncStatus={syncStatus}
+              ready={isFullyReady}
+              issueCount={totalIssueCount}
+              issuesOpen={issuesDrawerOpen}
+              needs={chipNeeds}
+              promoteDisabledReason={byocGate.reason ?? undefined}
+              onOpenUpgrades={openDeploysUpgrades}
+              onOpenDrift={() => setActiveNav("connections")}
+              onOpenHistory={() => setActiveNav("history")}
+              onToggleIssues={toggleIssuesDrawer}
+              onMoveToByoc={() => byocGate.allowed && setMoveToByocModalOpen(true)}
+              triggerRef={envChipRef}
+            />
+          )
         }
         onOpenSearch={() => setCommandPaletteOpen(true)}
-        onDeploy={handleDeploy}
-        deployDisabledReason={deployGate.reason ?? (!projectState ? "The project is still loading" : undefined)}
+        onDeploy={() => deployEntry.openDeploy()}
+        deployPending={deployEntry.reading}
+        deployDisabledReason={deployGate.reason ?? (noProject ? NO_PROJECT_COPY.deployReason : !projectState ? "The project is still loading" : undefined)}
         account={
           // Invites are server state: without a query client (some shell tests) the menu has none.
           user && queryClient ? (
@@ -574,7 +485,7 @@ export function StudioShell({ children }: StudioShellProps = {}) {
       <OfflineBanner offline={syncStatus === "Offline"} />
       <div className="flex min-h-0 flex-1">
         {router ? <RememberSidebarPlaces /> : null}
-        {router ? (
+        {router && !noProject ? (
           <Sidebar
             context={{
               project: activeProjectId,
@@ -657,7 +568,7 @@ export function StudioShell({ children }: StudioShellProps = {}) {
               data-testid="studio-error-banner"
               className="px-4 py-2 bg-status-danger/8 border-b border-status-danger/40 text-text-primary type-caption flex items-center justify-between"
             >
-              <span>✕ {actionError}</span>
+              <span>{actionError}</span>
               <button
                 type="button"
                 onClick={() => setActionError(null)}
@@ -770,7 +681,7 @@ export function StudioShell({ children }: StudioShellProps = {}) {
           <div className="flex-1 flex min-h-0">
             {/* Main Area, under the legacy page toolbar (story 7.7) */}
             <div className="flex-1 flex min-w-0 flex-col">
-              <LegacyPageToolbar />
+              {noProject ? null : <LegacyPageToolbar />}
               <main data-testid="main-area" className="flex-1 bg-surface-canvas overflow-y-auto p-6">
                 {projectLoadFailed ? (
                   <div role="alert" data-testid="project-load-error" className="space-y-2 text-sm text-text-primary">
@@ -786,14 +697,15 @@ export function StudioShell({ children }: StudioShellProps = {}) {
                 ) : activeNav === "overview" ? (
                   // Story 8.8: the routed Overview is src/pages/overview; the store-driven shell (no project yet, or
                   // the unit tests) shows only how to start one.
+                  // Story 13.2: with no project at all, the one next step is naming the first one.
                   <div data-testid="view-overview" data-state="no-project" className="rounded-md elev-sunk">
                     <EmptyState
-                      title="Pick a project to see where it stands."
-                      body="Choose one in the project switcher at the top, or start a new one."
+                      title={noProject ? NO_PROJECT_COPY.title : "Pick a project to see where it stands."}
+                      body={noProject ? NO_PROJECT_COPY.body : "Choose one in the project switcher at the top, or start a new one."}
                       action={{
-                        label: "New project",
+                        label: noProject ? NO_PROJECT_COPY.action : "New project",
                         icon: PlusIcon,
-                        onClick: () => void handleCreateProject(),
+                        onClick: () => setNewProjectOpen(true),
                         ...(createProjectGate.reason ? { disabledReason: createProjectGate.reason } : {}),
                       }}
                     />
@@ -836,7 +748,8 @@ export function StudioShell({ children }: StudioShellProps = {}) {
 
             {/* Collapsible Right Dock. The Workflows page (story 9.3) and the Bricks page (story 10.4) have their own
                 inspectors, so the dock stays off there; elsewhere it holds conflicts, workflows and revisions. */}
-            {activeNav === "workflows" ||
+            {noProject ||
+            activeNav === "workflows" ||
             activeNav === "bricks" ||
             activeNav === "deploys" ||
             activeNav === "monitor" ||
@@ -887,109 +800,21 @@ export function StudioShell({ children }: StudioShellProps = {}) {
         />
       ) : null}
 
-      {/* Story 11.3: the deploy plan sheet, from the top bar, Overview and the Deploys cards (its plan is server state, so
-          it needs the app's query client; unit tests that render the shell alone have none). Mounted only while open, so a
-          closed sheet holds no queries (sign-out's cache wipe stays empty); each opening is a fresh sheet anyway. */}
-      {queryClient && deploySheet.open ? (
-        <DeployPlanSheet
-          key={deploySheet.id}
-          open={deploySheet.open && deployGate.allowed}
-          project={displayProjectName}
+      {/* Story 11.3: the deploy plan sheet (its plan is server state, so it needs the app's query client; unit tests that
+          render the shell alone have none). Story 13.2: with no Cloudflare account, its sandbox path offers Connect Cloudflare. */}
+      {queryClient ? <DeployEntrySheet entry={deployEntry} project={displayProjectName} orgId={activeOrg?.id ?? null} /> : null}
+
+      {newProjectOpen ? (
+        <NewProjectDialog
+          open
+          onClose={() => setNewProjectOpen(false)}
           orgId={activeOrg?.id ?? null}
-          envName={deploySheet.env}
-          {...(deploySheet.section ? { section: deploySheet.section } : {})}
-          {...(deploySheet.returnFocus ? { returnFocus: deploySheet.returnFocus } : {})}
-          onClose={closeDeploySheet}
-          onFix={(target) => {
-            closeDeploySheet();
-            if (router) navigateToTarget(router.navigate as unknown as UseNavigateResult<string>, target);
-          }}
+          taken={orgProjects.map((p) => p.project)}
+          initialName={urlNewProject && !orgProjects.some((p) => p.project === urlNewProject) ? urlNewProject : ""}
+          {...(createProjectGate.reason ? { disabledReason: createProjectGate.reason } : {})}
+          onCreated={onProjectCreated}
         />
       ) : null}
-
-      {/* Story 9.3: Zero-Credential Deploy Choice Modal */}
-      {zeroCredModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Deploy Backend"
-          data-testid="zero-credential-deploy-modal"
-          className="fixed inset-0 z-50 scrim flex items-center justify-center p-4"
-        >
-          <div className="w-full max-w-xl rounded-md bg-surface-2 border border-border-2 elev-4 p-6 space-y-5">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <h2 className="text-base font-bold text-text-primary">Deploy Your Backend</h2>
-                <p className="text-xs text-text-secondary mt-1">
-                  Try a live preview immediately with zero credentials, or connect your own Cloudflare account (BYOC).
-                </p>
-              </div>
-              <button
-                type="button"
-                data-testid="close-zero-cred-modal"
-                onClick={() => setZeroCredModalOpen(false)}
-                className="px-2 py-1 rounded bg-surface-3 hover:bg-surface-4 border border-border-2 type-caption text-text-secondary"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="space-y-3">
-              <button
-                type="button"
-                data-testid="deploy-instant-sandbox-button"
-                disabled={deployingSandbox || !deployGate.allowed}
-                title={deployGate.reason ?? undefined}
-                onClick={() => {
-                  void (async () => {
-                    setDeployingSandbox(true);
-                    setActionError(null);
-                    try {
-                      const res = await deployProjectToSandbox(displayProjectName, { orgId: activeOrg?.id });
-                      setTopBarSandbox(res.sandbox);
-                      setZeroCredModalOpen(false);
-                      window.dispatchEvent(new CustomEvent("studio:environments-updated"));
-                    } catch (err) {
-                      setActionError(err instanceof Error ? err.message : "Failed to deploy instant sandbox preview");
-                    } finally {
-                      setDeployingSandbox(false);
-                    }
-                  })();
-                }}
-                className="w-full p-4 rounded-md platinum text-on-platinum font-bold text-left hover:opacity-90 disabled:opacity-50 transition space-y-1"
-              >
-                <div className="text-sm">
-                  {deployingSandbox
-                    ? "Provisioning Instant Sandbox Preview…"
-                    : "Try in Instant Sandbox Preview (No Cloudflare account needed — free for 7 days)"}
-                </div>
-                <div className="text-xs font-normal opacity-90">
-                  Provisions an isolated Workers for Platforms preview at <code className="font-mono">*.sandbox.projectx.dev</code> with D1 &amp; test-mode
-                  integrations in seconds.
-                </div>
-              </button>
-
-              <button
-                type="button"
-                data-testid="deploy-connect-byoc-button"
-                disabled={!connectGate.allowed}
-                title={connectGate.reason ?? undefined}
-                onClick={() => {
-                  setZeroCredModalOpen(false);
-                  setActiveNav("connections");
-                  setTimeout(() => {
-                    openConnectCloudflare();
-                  }, 50);
-                }}
-                className="w-full p-4 rounded-md bg-surface-1 hover:bg-surface-3 border border-border-2 text-left transition space-y-1"
-              >
-                <div className="text-sm font-bold text-text-primary">Connect my Cloudflare account (BYOC)</div>
-                <div className="text-xs text-text-secondary">Deploy directly into your own Cloudflare Workers &amp; D1 account with zero platform lock-in.</div>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Story 9.3: One-Click "Move to my Cloudflare account" Promotion Modal */}
       {moveToByocModalOpen && (
@@ -1099,7 +924,7 @@ export function StudioShell({ children }: StudioShellProps = {}) {
                       setMoveToByocModalOpen(false);
                       window.dispatchEvent(new CustomEvent("studio:environments-updated"));
                     } catch (err) {
-                      setActionError(err instanceof Error ? err.message : "Failed to promote sandbox to BYOC");
+                      setActionError(describeError(err).text);
                     } finally {
                       setPromotingToByoc(false);
                     }

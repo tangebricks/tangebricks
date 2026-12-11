@@ -194,8 +194,11 @@ test.describe("Story 8.8: Overview for a project with content", () => {
     await expectAxeClean(page);
     await expectNoTells(page);
     await page.getByTestId("overview-next-action").click();
-    await expect(page.getByTestId("zero-credential-deploy-modal")).toBeVisible({ timeout: 15_000 });
-    await page.getByTestId("close-zero-cred-modal").click();
+    // Story 13.2: no Cloudflare account, so the redesigned sandbox sheet opens, saying why; Esc closes it.
+    await expect(page.getByTestId("deploy-plan-sheet")).toHaveAttribute("data-env", "sandbox", { timeout: 15_000 });
+    await expect(page.getByTestId("deploy-plan-no-account")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("deploy-plan-sheet")).toHaveCount(0);
 
     // 5. All good: live is the latest; a calm sentence and only the quiet secondary action. Story 12.15: "Everything is
     // live" is said only of production; this project has Preview only.

@@ -21,8 +21,27 @@ import { ENVIRONMENTS_UPDATED_EVENT, environmentsKey } from "./environments.ts";
  */
 export const OPEN_CONNECT_CLOUDFLARE_EVENT = "studio:open-cf-wizard";
 
-export function openConnectCloudflare(): void {
+// Story 13.2: the request also waits, for its project, for a Connections page that mounts after it (the deploy sheet's
+// Connect Cloudflare goes there first). It holds until the sheet it opened is closed, so a page whose effects run twice
+// (React's StrictMode) still opens the sheet; one no page took within 10 s is dropped, so a later visit to Connections
+// doesn't open the sheet by surprise.
+const CONNECT_REQUEST_MS = 10_000;
+let connectRequest: { at: number; project: string | null } | null = null;
+
+export function openConnectCloudflare(project: string | null = null): void {
+  connectRequest = { at: Date.now(), project };
   window.dispatchEvent(new CustomEvent(OPEN_CONNECT_CLOUDFLARE_EVENT));
+}
+
+/** Whether a request to open the Connect Cloudflare sheet for this project is waiting. */
+export function connectCloudflareRequested(project: string | null): boolean {
+  if (!connectRequest || Date.now() - connectRequest.at >= CONNECT_REQUEST_MS) return false;
+  return connectRequest.project === null || connectRequest.project === project;
+}
+
+/** The sheet the request opened has closed: the request is done. */
+export function clearConnectCloudflareRequest(): void {
+  connectRequest = null;
 }
 
 /** A failure without a code becomes REQUEST_FAILED, so the copy module words it (AD-10). */

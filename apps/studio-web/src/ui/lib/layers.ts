@@ -30,7 +30,7 @@ export function registerOpenLayer(kind: LayerKind): () => void {
 /**
  * Whether a modal layer other than `except` is open now. Besides the layers registered here, any open modal dialog in
  * the document counts (`aria-modal="true"`), so the legacy pages' own modals (the deploy plan, the upgrade review, the
- * zero-credential and move-to-BYOC dialogs) keep Ctrl+K from opening the palette over them too.
+ * move-to-BYOC dialog) keep Ctrl+K from opening the palette over them too.
  */
 export function isModalLayerOpen(except?: LayerKind): boolean {
   if ((Object.keys(open) as LayerKind[]).some((kind) => kind !== except && open[kind] > 0)) return true;

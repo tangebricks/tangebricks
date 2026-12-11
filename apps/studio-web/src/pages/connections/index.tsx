@@ -5,7 +5,13 @@ import type { CloudflareTokenMetadataSummary, UpsertSecretInput } from "../../ap
 import { CONNECTIONS_COPY } from "../../copy/connections.ts";
 import { describeError } from "../../copy/errors.ts";
 import type { DescribedError } from "../../copy/errors.ts";
-import { OPEN_CONNECT_CLOUDFLARE_EVENT, useDisconnectCloudflare, useRecheckCloudflareToken } from "../../data/cloudflare-account.ts";
+import {
+  OPEN_CONNECT_CLOUDFLARE_EVENT,
+  clearConnectCloudflareRequest,
+  connectCloudflareRequested,
+  useDisconnectCloudflare,
+  useRecheckCloudflareToken,
+} from "../../data/cloudflare-account.ts";
 import { useAppConnections, useDeleteConnection, useReauthorizeConnection, useStartOAuth, useTestConnection } from "../../data/connections.ts";
 import { useEnvironments } from "../../data/environments.ts";
 import { activeRoleOf, can, useCan } from "../../data/permissions.ts";
@@ -107,12 +113,13 @@ export function ConnectionsPage() {
     return () => window.removeEventListener(OPEN_CONNECT_CLOUDFLARE_EVENT, onOpen);
   }, []);
 
-  // A sheet or dialog opened for one project never stays open on another.
+  // A sheet or dialog opened for one project never stays open on another. Story 13.2: then a request made before this
+  // page mounted (the deploy sheet's Connect Cloudflare) opens the sheet.
   useEffect(() => {
     setSecretSheet(null);
     setConnectStep(null);
     setConfirming(null);
-    setCloudflareSheet(null);
+    setCloudflareSheet(connectCloudflareRequested(projectId) && allowedNow("manage_connections") ? { replacing: null } : null);
     setSecretErrors({});
     setConnectionErrors({});
   }, [projectId]);
@@ -476,7 +483,10 @@ export function ConnectionsPage() {
           projectId={projectId}
           orgId={orgId}
           replacing={cloudflareSheet.replacing}
-          onClose={() => setCloudflareSheet(null)}
+          onClose={() => {
+            clearConnectCloudflareRequest();
+            setCloudflareSheet(null);
+          }}
         />
       ) : null}
     </div>
