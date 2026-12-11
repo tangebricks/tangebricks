@@ -2,6 +2,7 @@ import { ArrowCounterClockwiseIcon, CheckCircleIcon, WarningOctagonIcon, XIcon }
 import type { ReactNode } from "react";
 import { Toaster as SonnerToaster, toast as sonnerToast } from "sonner";
 import { Button } from "./button.tsx";
+import { useSheetOpen } from "./lib/layers.ts";
 import { cn } from "./lib/utils.ts";
 
 // Toast (component-specs 13; Sonner): bottom right, for the results of the user's own actions. A reversible action
@@ -46,11 +47,17 @@ export interface ToastOptions {
   testId?: string;
 }
 
-/** The Toaster: render it once, at the app root (or in the gallery). */
+/**
+ * The Toaster: render it once, at the app root (or in the gallery). While a sheet is open the toasts sit under its scrim
+ * (z 40, the scrim is 50), so a toast that stays until dismissed never covers the sheet's footer buttons (story 13.2:
+ * the template's toast over the deploy sheet's Deploy); they show again when the sheet closes.
+ */
 export function Toaster() {
+  const sheetOpen = useSheetOpen();
   return (
     <SonnerToaster
       position="bottom-right"
+      {...(sheetOpen ? { style: { zIndex: 40 } } : {})}
       duration={TOAST_DURATION}
       visibleToasts={3}
       gap={8}

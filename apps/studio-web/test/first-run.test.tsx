@@ -3,7 +3,7 @@
 // the shell with no project (no placeholder slug, no environment chip, Deploy saying why, one next step); and the
 // no-Cloudflare-account Deploy, which opens the redesigned sandbox sheet with Connect Cloudflare instead of the old modal.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StudioShell } from "../src/components/StudioShell.tsx";
 import { NEW_PROJECT_COPY, NO_PROJECT_COPY } from "../src/copy/projects.ts";
@@ -14,6 +14,8 @@ import { DeployEntrySheet, useDeployEntry } from "../src/shell/deploy-entry.tsx"
 import { NewProjectDialog } from "../src/shell/new-project-dialog.tsx";
 import { nameProblem, slugFromName } from "../src/shell/project-name.ts";
 import { useStudioStore } from "../src/store.ts";
+import { registerOpenLayer } from "../src/ui/lib/layers.ts";
+import { Toaster, toast } from "../src/ui/toast.tsx";
 import { openMenu } from "./top-bar-helpers.ts";
 
 type Handler = (body: unknown) => { status: number; body: unknown };
@@ -275,5 +277,24 @@ describe("the first Deploy with no Cloudflare account", () => {
     expect(connectCloudflareRequested("acme")).toBe(true);
     vi.advanceTimersByTime(2_000);
     expect(connectCloudflareRequested("acme")).toBe(false);
+  });
+});
+
+describe("toasts while a sheet is open", () => {
+  it("sit under the sheet's scrim, so a toast that stays never covers the deploy sheet's buttons, and come back after", async () => {
+    render(<Toaster />);
+    act(() => {
+      toast("Added AI Credits SaaS", { action: () => null });
+    });
+    await waitFor(() => expect(document.querySelector("[data-sonner-toaster]")).not.toBeNull());
+    const toaster = () => document.querySelector<HTMLElement>("[data-sonner-toaster]")!;
+    expect(toaster().style.zIndex).toBe("");
+    let release = () => {};
+    act(() => {
+      release = registerOpenLayer("sheet");
+    });
+    expect(toaster().style.zIndex).toBe("40");
+    act(() => release());
+    expect(toaster().style.zIndex).toBe("");
   });
 });

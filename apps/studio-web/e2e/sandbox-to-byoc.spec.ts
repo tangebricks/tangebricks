@@ -25,6 +25,8 @@ test.describe("Story 9.3 — Zero-Credential Instant Sandbox Preview & One-Click
   test("AC 1, AC 2, AC 3, AC 4: zero-credential user creates ai-credits-saas project, deploys to Instant Sandbox Preview in < 120s, and promotes to BYOC preserving exact buildHash", async ({
     page,
   }) => {
+    // Sign-in, the template and the sandbox deploy through the redesigned sheet (story 13.2) together pass the 60 s default.
+    test.setTimeout(180_000);
     const t0 = Date.now();
     await signInAsAlice(page);
 
