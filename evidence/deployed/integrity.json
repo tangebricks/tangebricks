@@ -324,6 +324,16 @@
       "runTimestamp": "2026-12-03T15:09:54.858Z",
       "status": "recorded"
     },
+    "evidence/deployed/studio-phone-shell-result.json": {
+      "sha256": "3c750a64addec2f75429b71045666fefeddcad0b9f0e373984beaa81f96894bb",
+      "runTimestamp": "2026-12-11T08:38:01.869Z",
+      "status": "recorded"
+    },
+    "evidence/deployed/studio-push-live-result.json": {
+      "sha256": "49dc30af92f1933ee0a15bc7a1286ad8babb36e4a6d9dc819bf19f76ac22e7f4",
+      "runTimestamp": "2026-12-11T08:34:15.338Z",
+      "status": "recorded"
+    },
     "evidence/deployed/studio-real-urls-result.json": {
       "sha256": "8271343ce97e6bce6b953932d7ff0b4771371eb188e9798900bed17662456638",
       "runTimestamp": "2026-12-03T21:22:24.222Z",
