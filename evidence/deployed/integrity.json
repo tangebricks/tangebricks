@@ -314,6 +314,11 @@
       "runTimestamp": "2026-12-01T18:59:32.246Z",
       "status": "recorded"
     },
+    "evidence/deployed/studio-j3-phone-result.json": {
+      "sha256": "799649600cd09cd102acb7c172468acf81414874be28a9cfbd15f86a7c9ec26d",
+      "runTimestamp": "2026-12-11T09:28:08.760Z",
+      "status": "recorded"
+    },
     "evidence/deployed/studio-journeys-result.json": {
       "sha256": "4fd17103fc4deab8383636c5f81a1cffaeeef98d1971078240fc8416f72d89ef",
       "runTimestamp": "2026-12-07T10:24:28.807Z",
