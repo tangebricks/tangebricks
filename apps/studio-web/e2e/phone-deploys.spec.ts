@@ -123,7 +123,7 @@ test.describe("phone Deploys", () => {
     for (const env of ["production", "preview", "sandbox"]) await expect(page.getByTestId(`phone-deploys-card-${env}`)).toBeVisible();
     await expect(page.getByTestId("phone-deploys-revision-production")).toHaveText(`r${seeded.production}`);
     await expect(page.getByTestId("phone-deploys-revision-preview")).toHaveText(`r${seeded.preview}`);
-    await expect(page.getByTestId("phone-deploys-revision-sandbox")).toHaveText("None");
+    await expect(page.getByTestId("phone-deploys-revision-sandbox")).toHaveCount(0);
     await expect(page.getByTestId("phone-deploys-health-sandbox")).toHaveText("Not deployed");
     await expect(page.getByTestId("phone-deploys-health-production")).not.toHaveText("");
     const production = await page.getByTestId("phone-deploys-card-production").boundingBox();

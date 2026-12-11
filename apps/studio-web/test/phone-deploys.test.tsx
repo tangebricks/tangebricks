@@ -140,7 +140,11 @@ describe("the phone Deploys", () => {
     await waitFor(() => expect(screen.getByTestId("phone-deploys").getAttribute("data-state")).toBe("ready"));
     expect(screen.getByTestId("phone-deploys-revision-production").textContent).toBe("r7");
     expect(screen.getByTestId("phone-deploys-revision-preview").textContent).toBe("r9");
-    expect(screen.getByTestId("phone-deploys-revision-sandbox").textContent).toBe("None");
+    // Story 13.5 (audit P2-9): a card that runs nothing says "Not deployed" once: no "None" revision, no repeated meta line.
+    expect(screen.queryByTestId("phone-deploys-revision-sandbox")).toBeNull();
+    expect(screen.getByTestId("phone-deploys-card-sandbox").textContent).not.toContain("Nothing is deployed here yet");
+    expect(screen.getByTestId("phone-deploys-card-sandbox").textContent).toContain("Start one with Try your app on a computer");
+    expect(screen.getByTestId("phone-deploys-card-sandbox").textContent).not.toContain("from Overview");
     await waitFor(() => expect(screen.getByTestId("phone-deploys-health-production").textContent).toBe("Healthy"));
     expect(screen.getByTestId("phone-deploys-health-sandbox").textContent).toBe("Not deployed");
     expect(screen.getByTestId("phone-deploys-card-production").textContent).toContain("2 changes not live");

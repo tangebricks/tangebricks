@@ -17,6 +17,20 @@ export default defineConfig({
         extraHTTPHeaders: { origin: "http://127.0.0.1:4173" },
       },
     },
+    // Story 13.5 (audit P2-29): the phone suite again in mobile WebKit (Safari's engine) at 390px, with touch and a mobile
+    // viewport, so `viewport-fit=cover`, the safe-area insets and WebKit's layout are exercised, not only Chromium resized.
+    {
+      name: "phone-webkit",
+      testMatch: /phone-[^/]*\.spec\.ts$/,
+      use: {
+        browserName: "webkit",
+        viewport: { width: 390, height: 844 },
+        deviceScaleFactor: 3,
+        isMobile: true,
+        hasTouch: true,
+        extraHTTPHeaders: { origin: "http://127.0.0.1:4173" },
+      },
+    },
     { name: "live", testDir: "./apps/studio-web/e2e-live" },
   ],
   timeout: 60_000,

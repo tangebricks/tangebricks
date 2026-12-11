@@ -19,6 +19,9 @@ export const PHONE_COPY = {
   noProjectBody: "Creating a project is made for a larger screen. Open Studio on a computer to start your first project.",
   useDesktop: "Use desktop view",
   phoneView: "Phone view",
+  /** Story 13.5 (audit P1-13): the project could not be loaded (offline, no access, removed). */
+  loadFailed: (project: string) => `Studio couldn't load ${project}. Check your connection, then try again.`,
+  loadingProject: "Loading the project",
 } as const;
 
 /** Story 12.11: turning push on from the phone (the Inbox header and the account menu). */
