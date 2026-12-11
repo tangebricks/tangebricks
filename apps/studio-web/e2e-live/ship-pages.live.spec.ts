@@ -310,10 +310,13 @@ test("part 3: a run's replay on Workflows opens Monitor filtered to it, and Moni
   const suffix = randomBytes(4).toString("hex");
   await signIn(page, state.owner.email, state.owner.password);
 
-  // 4. A run of the workflow in Studio, its replay on Workflows, and Open in Monitor: Logs filtered to the run.
+  // 4. A run of the workflow in Studio, its replay on Workflows, and Open in Monitor: Logs filtered to the run. A test run,
+  // as Workflows' Run test sends it: since story 11.25 a real run in Studio needs a hosted sandbox preview, and this
+  // project's Preview runs on the owner's Cloudflare (a real run there is the app's own, not Studio's).
   const runId = `run_ship_${suffix}`;
   const run = await api(page, "POST", `/api/projects/${project}/workflows/wf-ship-second/runs`, {
     runId,
+    mode: "test",
     triggerType: "manual",
     triggerPayload: { workspaceId: `ws_ship_${suffix}`, userId: "ship-pages-live" },
   });
@@ -342,15 +345,17 @@ test("part 3: a run's replay on Workflows opens Monitor filtered to it, and Moni
   const runs = page.getByTestId("monitor-runs");
   await expect(runs).toBeVisible({ timeout: 90_000 });
   await expect.soft(runs).toContainText(runId, { timeout: 120_000 });
+  // Read the Runs tab before leaving it: the Logs tab unmounts it.
+  const runListed = (await runs.textContent({ timeout: 30_000 }))?.includes(runId) ?? false;
   await page.getByRole("tab", { name: "Logs" }).click();
   await expect(page.getByTestId("monitor-tab-panel-logs")).toBeVisible({ timeout: 90_000 });
-  record("monitor", { cards: 6, requests, partialCallout: partial > 0, runListed: (await runs.textContent())?.includes(runId) ?? false, logsTab: true });
+  record("monitor", { cards: 6, requests, partialCallout: partial > 0, runListed, logsTab: true });
 });
 
 /** The viewer's account: signed up, invited by email, accepted; the owner then changes their role to Viewer. */
 async function addViewer(owner: Page, browser: Browser, project: string): Promise<{ email: string; password: string }> {
   const suffix = randomBytes(4).toString("hex");
-  const joiner = { name: "Vee Viewer", email: `ship-viewer-${suffix}@tangebricks.test`, password: `pw-${randomBytes(12).toString("hex")}` };
+  const joiner = { name: "Vee Joiner", email: `ship-viewer-${suffix}@tangebricks.test`, password: `pw-${randomBytes(12).toString("hex")}` };
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const second = await context.newPage();
   await signUp(second, joiner.name, joiner.email, joiner.password);
@@ -388,7 +393,14 @@ async function addViewer(owner: Page, browser: Browser, project: string): Promis
   await roleDialog.getByRole("combobox").click();
   await owner.getByRole("option", { name: /^Viewer/ }).click();
   await roleDialog.getByTestId("role-dialog-save").click();
+  // The joiner's name has no role word in it, and the change is read back after a reload: a save still in flight when
+  // the page moves on is cancelled, and the member would stay a builder (live run 1 on the Paid account).
+  await expect(roleDialog).toHaveCount(0, { timeout: 90_000 });
   await expect(row).toContainText("Viewer", { timeout: 90_000 });
+  await owner.reload();
+  await expect(members).toHaveAttribute("data-state", "ready", { timeout: 120_000 });
+  await expect(row).toContainText("Viewer", { timeout: 90_000 });
+  await expect(row).not.toContainText("Builder");
   record("member role changed", { to: "Viewer" });
   return joiner;
 }
