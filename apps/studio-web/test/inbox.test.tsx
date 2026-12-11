@@ -353,8 +353,10 @@ describe("the Inbox's page logic", () => {
 
   it("describes each change verb first", () => {
     expect(describeChange({ opId: "1", type: "add_entity", entity: { name: "invoices", fields: [] } } as never)).toBe("Add the invoices data table");
-    expect(describeChange({ opId: "2", type: "update_node", workflowId: "wf", nodeId: "n1" } as never)).toBe("Change the step n1 in wf");
-    expect(describeChange({ opId: "3", type: "connect_edges", workflowId: "wf", edges: [{}, {}] } as never)).toBe("Add 2 connections between steps in wf");
+    expect(describeChange({ opId: "2", type: "update_node", workflowId: "wf", nodeId: "n1" } as never)).toBe("Change a step in a workflow");
+    expect(describeChange({ opId: "3", type: "connect_edges", workflowId: "wf", edges: [{}, {}] } as never)).toBe(
+      "Add 2 connections between steps in a workflow",
+    );
     expect(describeChange({ opId: "4", type: "set_integration", app: "stripe", integration: null } as never)).toBe("Remove the imported stripe API");
   });
 });

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { addStep, chooseTrigger } from "./canvas-helpers.ts";
+import { addStep, chooseTrigger, newWorkflow } from "./canvas-helpers.ts";
 import { fillSetting, insertPill, inspector, pills, saveStep, savedSettings, selectStep, setting } from "./inspector-helpers.ts";
 import { newProject } from "./shell-helpers.ts";
 
@@ -19,9 +19,7 @@ test.describe("Data-Pill Expression Mode Validation & Dynamic Placeholder Ports 
     await page.getByTestId("sidebar-item-workflows").click();
     await expect(page.getByTestId("view-workflows")).toBeVisible();
 
-    await page.getByTestId("new-workflow-button").click();
-    await page.getByTestId("new-workflow-name-input").fill("Template Pill Validation Flow");
-    await page.getByTestId("create-workflow-confirm").click();
+    await newWorkflow(page, "Template Pill Validation Flow");
 
     // Story 9.6: the webhook trigger from 'Choose a trigger', then the template step at its '+' (connected to it)
     await chooseTrigger(page, "webhook");

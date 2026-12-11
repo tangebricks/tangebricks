@@ -138,10 +138,15 @@ describe("Story 2.5: Read-only @xyflow/react Workflow Canvas", () => {
     expect(screen.getByTestId("inspector-node-incoming").textContent).toContain("Webhook Received");
     expect(screen.getByTestId("inspector-node-outgoing").textContent).toContain("Add Wallet Credits");
 
-    // Toggle Accessible Outline View
-    fireEvent.click(screen.getByTestId("workflow-outline-toggle"));
-    const outline = screen.getByRole("region", { name: "Workflow Outline" });
-    expect(outline).toBeDefined();
-    expect(screen.getByTestId("workflow-outline-step-n-transform").textContent).toContain("Upstream: n-start · Downstream: n-credit");
+    // Toggle the outline (story 13.3: ui/list-row; the steps and their neighbours by name, never by id)
+    const toggle = screen.getByTestId("workflow-outline-toggle");
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    const outline = screen.getByTestId("workflow-outline-region");
+    const row = outline.querySelector<HTMLElement>('[data-row-id="n-transform"]')!;
+    expect(row.getAttribute("data-slot")).toBe("list-row");
+    expect(row.textContent).toContain("Runs after Webhook Received · Leads to Add Wallet Credits");
+    expect(row.textContent).not.toContain("n-start");
   });
 });

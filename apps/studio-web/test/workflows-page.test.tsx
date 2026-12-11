@@ -283,7 +283,7 @@ describe("Workflows page (story 9.1)", () => {
     useStudioStore.setState({ commitOps: commitOps as never });
     render(<StudioApp />);
     expect(screen.getByTestId("workflows-page").getAttribute("data-state")).toBe("empty");
-    expect(screen.getByTestId("workflows-empty").textContent).toContain("Workflows run your backend's steps when something happens.");
+    expect(screen.getByTestId("workflows-empty").textContent).toContain("Workflows run your app's steps when something happens.");
     fireEvent.click(screen.getByRole("button", { name: "New workflow" }));
     // Story 9.5: New workflow is one add_workflow op (it then opens on 'Choose a trigger').
     expect(commitOps).toHaveBeenCalledTimes(1);

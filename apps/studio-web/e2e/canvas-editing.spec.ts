@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { addStep, chooseMore, chooseTrigger } from "./canvas-helpers.ts";
+import { addStep, chooseMore, chooseTrigger, newWorkflow } from "./canvas-helpers.ts";
 import { currentProject, newProject } from "./shell-helpers.ts";
 
 test.describe("Editable Workflow Canvas: searchable palette, typed-port validation, copy/paste, undo, and F5 persistence (Real Backend)", () => {
@@ -26,9 +26,7 @@ test.describe("Editable Workflow Canvas: searchable palette, typed-port validati
     await expect(page.getByTestId("view-workflows")).toBeVisible();
 
     // 1. Create a new workflow ("Invoice Processing DAG")
-    await page.getByTestId("new-workflow-button").click();
-    await page.getByTestId("new-workflow-name-input").fill("Invoice Processing DAG");
-    await page.getByTestId("create-workflow-confirm").click();
+    await newWorkflow(page, "Invoice Processing DAG");
 
     await expect(page.getByTestId("env-chip")).toHaveAttribute("data-current-revision", "r1");
     await expect(page.getByTestId("workflow-switcher")).toHaveAttribute("data-current", "wf-invoice-processing-dag");
@@ -98,20 +96,26 @@ test.describe("Editable Workflow Canvas: searchable palette, typed-port validati
     expect(layoutGeometry!.overlap23).toBe(false);
     expect(layoutGeometry!.overlap24).toBe(false);
 
-    // 5. Verify live Port-Type Validation blocks incompatible wires with reason banner
-    await page.getByTestId("wire-source-select").selectOption("node-math-3::out");
-    await page.getByTestId("wire-target-select").selectOption("node-loop-5::in");
-
-    await expect(page.getByTestId("port-validation-error-banner")).toContainText("Cannot connect number output to array input");
-    await expect(page.getByTestId("wire-connect-button")).toBeDisabled();
+    // 5. Story 13.3: wiring is 'Connect to…' (C on a step); the legacy Connect Ports bar is gone. A target whose input
+    // can't take the output's data is disabled with the reason (a number can't feed a loop's array).
+    await expect(page.getByTestId("canvas-wire-connector")).toHaveCount(0);
+    await page.getByTestId("canvas-node-node-math-3").focus();
+    await page.keyboard.press("c");
+    const connect = page.getByRole("dialog", { name: /^Connect .+ to…$/ });
+    await expect(connect).toBeVisible();
+    await expect(connect.getByTestId("connect-to-option-node-loop-5-in")).toBeDisabled();
+    await expect(connect.getByTestId("connect-to-incompatible-reason-node-loop-5-in")).toContainText("takes array data, and this output gives number");
+    await page.keyboard.press("Escape");
+    await expect(connect).toHaveCount(0);
 
     // 6. Connect valid typed ports: core.field_map (out:object) -> core.noop (in:any)
-    await page.getByTestId("wire-source-select").selectOption("node-field-map-2::out");
-    await page.getByTestId("wire-target-select").selectOption("node-noop-4::in");
-    await expect(page.getByTestId("port-validation-error-banner")).toHaveCount(0);
-    await expect(page.getByTestId("wire-connect-button")).toBeEnabled();
-    await page.getByTestId("wire-connect-button").click();
+    await page.getByTestId("canvas-node-node-field-map-2").focus();
+    await page.keyboard.press("c");
+    await expect(connect).toBeVisible();
+    await connect.getByTestId("connect-to-option-node-noop-4-in").click();
     await expect(page.getByTestId("env-chip")).toHaveAttribute("data-current-revision", "r7");
+    await page.keyboard.press("Escape");
+    await expect(connect).toHaveCount(0);
 
     // 7. Copy and Paste node-math-2 -> generates fresh ID and offset coordinates
     // Story 9.1: a step is selected for copying by clicking its card (Shift-click adds to the selection).
@@ -151,6 +155,8 @@ test.describe("Editable Workflow Canvas: searchable palette, typed-port validati
     await expect(page.getByTestId("canvas-node-node-noop-4")).toBeVisible();
     await expect(page.getByTestId("canvas-node-node-loop-5")).toBeVisible();
     await expect(page.getByTestId("canvas-node-node-math-3-copy-1")).toBeVisible();
-    await expect(page.getByText("6 nodes · 5 edges")).toBeVisible();
+    // Story 13.3: the "N nodes · M edges" line is gone; the canvas has the 6 step cards and 5 wires.
+    await expect(page.locator('.react-flow__node [aria-roledescription="step"]')).toHaveCount(6);
+    await expect(page.locator(".react-flow__edge")).toHaveCount(5);
   });
 });

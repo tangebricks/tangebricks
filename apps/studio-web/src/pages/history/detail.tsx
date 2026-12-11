@@ -6,6 +6,7 @@ import type { PlainSummary } from "@tangebricks/blueprint";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { describeError } from "../../copy/errors.ts";
+import { timelineChangeNames } from "../../copy/change-names.ts";
 import { useCan } from "../../data/permissions.ts";
 import { useRevert, useRevisionDiff } from "../../data/revisions.ts";
 import type { RevertRequest } from "../../data/revisions.ts";
@@ -187,12 +188,17 @@ export function RevisionDetail({
   };
 
   const busy = revert.isPending;
+  // Story 13.3: workflows and steps by name, as the list names them.
+  const workflows = useStudioStore((s) => s.projectState?.workflows);
+  const names = useMemo(() => timelineChangeNames(workflows, changes), [workflows, changes]);
   const workingOut = !isLatest && back.isPending && back.fetchStatus !== "idle";
   const disabledReason = gate.reason ?? (busy ? "Studio is still saving your last change." : workingOut ? "Studio is working out what this would change." : "");
 
   const compareOptions: SelectOption[] = [
     { value: NO_COMPARE, label: "Don't compare" },
-    ...changes.filter((c) => c.revision !== change.revision).map((c) => ({ value: String(c.revision), label: `Revision ${c.revision}: ${changeTitle(c)}` })),
+    ...changes
+      .filter((c) => c.revision !== change.revision)
+      .map((c) => ({ value: String(c.revision), label: `Revision ${c.revision}: ${changeTitle(c, names)}` })),
   ];
 
   return (
@@ -218,7 +224,7 @@ export function RevisionDetail({
           data-testid="history-detail-title"
           className="rounded-xs type-h2 text-text-primary outline-hidden focus-visible:focus-ring"
         >
-          {changeTitle(change)}
+          {changeTitle(change, names)}
         </h2>
         {isLatest ? (
           <p>

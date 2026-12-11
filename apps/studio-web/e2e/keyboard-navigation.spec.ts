@@ -23,7 +23,7 @@ async function signInViaKeyboard(page: Page) {
 }
 
 test.describe("Story 8.3 — Full Keyboard-Only Navigation & Canvas Flow", () => {
-  test("AC 2 & AC 3: completes Command Palette focus trap, node creation, 'Connect to...' port wiring, Arrow traversal, Inspector Test Step, Alt+O Outline View, and Delete + Undo without mouse clicks", async ({
+  test("AC 2 & AC 3: completes Command Palette focus trap, node creation, 'Connect to...' port wiring, Arrow traversal, Inspector Test Step, Alt+O outline, and Delete + Undo without mouse clicks", async ({
     page,
   }) => {
     await signInViaKeyboard(page);
@@ -75,19 +75,12 @@ test.describe("Story 8.3 — Full Keyboard-Only Navigation & Canvas Flow", () =>
     await page.keyboard.press("Enter");
     await expect(page.getByTestId("view-workflows")).toBeVisible();
 
-    // 3. Create a dedicated workflow for the keyboard-only canvas flow
-    const newWfBtn = page.getByTestId("new-workflow-button");
+    // 3. Create a dedicated workflow for the keyboard-only canvas flow (story 13.3: the empty page's one New workflow)
+    const newWfBtn = page.getByTestId("workflows-empty").getByRole("button", { name: "New workflow" });
     await newWfBtn.focus();
+    await expect(newWfBtn).toBeFocused();
     await page.keyboard.press("Enter");
-
-    const wfNameInput = page.getByTestId("new-workflow-name-input");
-    await wfNameInput.focus();
-    await page.keyboard.press("Control+a");
-    await page.keyboard.type("Keyboard Only Flow");
-    await page.keyboard.press("Tab");
-    await expect(page.getByTestId("create-workflow-confirm")).toBeFocused();
-    await page.keyboard.press("Enter");
-    await expect(wfNameInput).toBeHidden();
+    await expect(page.getByTestId("workflow-switcher")).toHaveAttribute("data-current", "wf-workflow-1");
 
     // 4. Story 9.6: pick the trigger on the 'Choose a trigger' card with Enter
     const webhookKind = page.getByTestId("trigger-chooser-kind-webhook");
@@ -200,8 +193,9 @@ test.describe("Story 8.3 — Full Keyboard-Only Navigation & Canvas Flow", () =>
     const outlineRegion = page.getByTestId("workflow-outline-region");
     await expect(outlineRegion).toBeVisible();
 
-    const outlineStep1 = page.getByTestId("workflow-outline-step-trigger");
-    const outlineStep2 = page.getByTestId("workflow-outline-step-node-http-request-2");
+    // Story 13.3: the outline is a ui/list-row list (one tab stop; the arrows move), its rows the steps by name.
+    const outlineStep1 = outlineRegion.locator('[data-row-id="trigger"]');
+    const outlineStep2 = outlineRegion.locator('[data-row-id="node-http-request-2"]');
     await outlineStep1.focus();
     await expect(outlineStep1).toBeFocused();
     await page.keyboard.press("ArrowDown");

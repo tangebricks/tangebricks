@@ -6,7 +6,7 @@ import type { BlueprintState } from "@tangebricks/blueprint";
 import { computeBuildHash } from "../../studio-api/src/index.ts";
 import { e2eProjectToken } from "./project-token.ts";
 import { chooseSavedSecret, chooseSetting, fillSetting, insertPill, pills, saveStep, selectStep } from "./inspector-helpers.ts";
-import { addStep, chooseTrigger } from "./canvas-helpers.ts";
+import { addStep, chooseTrigger, newWorkflow } from "./canvas-helpers.ts";
 import { createTable } from "./data-helpers.ts";
 import { newProject } from "./shell-helpers.ts";
 
@@ -113,9 +113,7 @@ test.describe("UI-vs-MCP 'invoice -> email' buildHash & semanticHash Parity Proo
     await page.getByTestId("sidebar-item-workflows").click();
     await expect(page.getByTestId("view-workflows")).toBeVisible();
 
-    await page.getByTestId("new-workflow-button").click();
-    await page.getByTestId("new-workflow-name-input").fill("invoice-paid-email");
-    await page.getByTestId("create-workflow-confirm").click();
+    await newWorkflow(page, "invoice-paid-email");
     await expect(page.getByTestId("workflow-switcher")).toHaveAttribute("data-current", "wf-invoice-paid-email");
 
     // Story 9.6: the trigger is the event dynamic-entities declares (Entity Record Created), from 'Choose a trigger';

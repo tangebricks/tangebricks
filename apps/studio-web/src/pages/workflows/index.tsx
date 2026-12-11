@@ -2,6 +2,7 @@ import { ClockIcon, FlowArrowIcon, HandTapIcon, LightningIcon, ListBulletsIcon, 
 import type { Icon } from "@phosphor-icons/react";
 import { useMemo, useRef, useState } from "react";
 import { WorkflowCanvasView } from "../../components/WorkflowCanvasView.tsx";
+import { WORKFLOW_PAGE_COPY } from "../../copy/workflow-page.ts";
 import { REPLAY_COPY, RUNS_COPY, TRIGGER_CHOOSER_COPY, TRIGGER_KINDS, WORKFLOWS_COPY, WORKFLOW_TEST_COPY, triggerTagText } from "../../copy/workflows.ts";
 import type { TriggerKind } from "../../copy/workflows.ts";
 import { useCan } from "../../data/permissions.ts";
@@ -13,6 +14,7 @@ import { TriggerChooser } from "../../ui/canvas/trigger-chooser.tsx";
 import type { TriggerChooserProps } from "../../ui/canvas/trigger-chooser.tsx";
 import { EmptyState } from "../../ui/empty-state.tsx";
 import { InspectorLayout } from "../../ui/inspector.tsx";
+import { PageHeader } from "../../ui/page-header.tsx";
 import { Loading, Skeleton } from "../../ui/skeleton.tsx";
 import { WorkflowHeader } from "./header.tsx";
 import { WorkflowMore } from "./more-menu.tsx";
@@ -31,6 +33,11 @@ import { WorkflowTest } from "./test-run-popover.tsx";
 // Story 9.8 (R8; AD-2): Runs in the header opens the runs drawer under the canvas (`?drawer=runs`); a picked run is
 // replayed on the canvas, read-only, under the replay banner (`?run=`), so a reload or Back keeps both.
 // Story 9.9 (R9): More in the header (more-menu.tsx) holds the canvas tools the legacy toolbar had.
+// Story 13.3 (audit P0-6): the page has its h1 (PageHeader) in every state, and one New workflow: the empty state's
+// action, or the switcher's item once a workflow exists.
+
+/** The page's h1 and its one line for a newcomer. */
+const header = <PageHeader title={WORKFLOW_PAGE_COPY.title} description={WORKFLOW_PAGE_COPY.description} />;
 
 /** The workflows the canvas can show: the project's, or while comparing, the compared state's plus the removed ones. */
 function canvasWorkflows(projectState: BlueprintState | null, diff: { fromState: BlueprintState; toState: BlueprintState } | null): WorkflowDefinition[] {
@@ -269,6 +276,7 @@ export function WorkflowsPage({ workflowId }: { workflowId: string | null }) {
   if (state.kind === "loading") {
     return (
       <div data-testid="workflows-page" data-state="loading" className="flex min-w-0 flex-col gap-4">
+        {header}
         <Loading label={WORKFLOWS_COPY.loading}>
           <Skeleton shape="control" className="w-full" />
           <Skeleton shape="row" className="w-1/2" />
@@ -282,12 +290,15 @@ export function WorkflowsPage({ workflowId }: { workflowId: string | null }) {
   if (state.kind === "missing") {
     const first = state.first;
     return (
-      <div data-testid="workflows-page" data-state="missing" className="flex min-w-0 flex-col gap-4 rounded-md elev-1">
-        <EmptyState
-          title={WORKFLOWS_COPY.missingTitle}
-          body={WORKFLOWS_COPY.missingBody(first.name)}
-          action={{ label: WORKFLOWS_COPY.missingAction(first.name), icon: FlowArrowIcon, onClick: () => open(first.id) }}
-        />
+      <div data-testid="workflows-page" data-state="missing" className="flex min-w-0 flex-col gap-4">
+        {header}
+        <div className="rounded-md elev-1">
+          <EmptyState
+            title={WORKFLOWS_COPY.missingTitle}
+            body={WORKFLOWS_COPY.missingBody(first.name)}
+            action={{ label: WORKFLOWS_COPY.missingAction(first.name), icon: FlowArrowIcon, onClick: () => open(first.id) }}
+          />
+        </div>
       </div>
     );
   }
@@ -301,6 +312,7 @@ export function WorkflowsPage({ workflowId }: { workflowId: string | null }) {
     >
       <InspectorLayout storageKey="workflows" className="h-full min-h-0" inspector={inspector}>
         <div data-testid="workflows-content" className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto pr-2">
+          {header}
           <WorkflowCanvasView
             bar={
               current ? (

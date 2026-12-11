@@ -2,6 +2,7 @@ import { GearSixIcon } from "@phosphor-icons/react";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { describeError } from "../../copy/errors.ts";
+import { timelineChangeNames } from "../../copy/change-names.ts";
 import { useTimeline } from "../../data/timeline.ts";
 import type { TimelineChange, TimelineFilters, TimelineSince, TimelineType } from "../../data/timeline.ts";
 import type { HistorySearch } from "../../navigation.ts";
@@ -100,7 +101,10 @@ export function HistoryPage({ project, revision, search }: HistoryPageProps) {
   const timeline = query.data;
   const all = useMemo(() => timeline?.all ?? [], [timeline]);
   const changes = useMemo(() => all.filter((e): e is TimelineChange => e.kind === "change"), [all]);
-  const rows = useMemo(() => (timeline?.entries ?? []).map((e) => timelineRow(e, userId, now, people)), [timeline, userId, now, people]);
+  // Story 13.3: the rows name workflows and steps (the project's, else the names the timeline's ops carried).
+  const workflows = useStudioStore((s) => s.projectState?.workflows);
+  const names = useMemo(() => timelineChangeNames(workflows, all), [workflows, all]);
+  const rows = useMemo(() => (timeline?.entries ?? []).map((e) => timelineRow(e, userId, now, people, names)), [timeline, userId, now, people, names]);
   const latest = latestRevision(all);
   const selectedId = selectedRowId(revision, search.deploy, search.approval);
   // Looked up among every entry, so a row a filter hides stays open.
