@@ -1,8 +1,8 @@
 // Story 7.7: the top bar. It holds exactly the brand, the project switcher, the environment chip, search, Deploy and the
 // account menu, 52px tall. Every signal the old top bar showed as a badge (sandbox, upgrades, drift, revision,
 // readiness) is reachable from the chip's menu, by pointer and by keyboard. The chosen environment is `?env=` in the
-// URL (AD-2), and Preview leaves it out. The old bar's other controls sit in the legacy page toolbar, whose list is
-// closed. Axe passes and the tells are zero on the bar and on the gallery's shell states, and nothing overflows at 1024px.
+// URL (AD-2), and Preview leaves it out. The old bar's other controls left with the legacy page toolbar (story 13.1).
+// Axe passes and the tells are zero on the bar and on the gallery's shell states, and nothing overflows at 1024px.
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
@@ -62,7 +62,7 @@ async function barControls(page: Page): Promise<string[]> {
 }
 
 test.describe("Story 7.7: the top bar and the environment chip", () => {
-  test("the bar holds exactly its six parts, 52px tall, and the legacy page toolbar holds its closed list", async ({ page }) => {
+  test("the bar holds exactly its six parts, 52px tall, and the legacy page toolbar is gone", async ({ page }) => {
     await signInAsAlice(page);
     const bar = page.locator(BAR);
     await expect(bar).toBeVisible();

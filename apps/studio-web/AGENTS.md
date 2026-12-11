@@ -44,7 +44,7 @@ The values themselves live in this repo, in `src/design/tokens.json`.
 
 ### AD-6: Machine checks keep Studio on brand
 
-The lint (`scripts/lint-studio-ui.ts`) reads every `.ts` and `.tsx` file under `src/` except the generated `src/routeTree.gen.ts` and `.d.ts` files. It reads strings, imports and property access, so `.css` files are not checked at all, and inline `style={{…}}` objects are checked only for raw colour strings: their numeric sizes, radii and named colours are not. Keep visual values out of `style` and `.css` anyway. It bans:
+The lint (`scripts/lint-studio-ui.ts`) reads every `.ts` and `.tsx` file under `src/` except the generated `src/routeTree.gen.ts` and `.d.ts` files. It reads strings, imports and property access. `.css` files under `src/` and `index.html` get only the `legacy-palette` check, and inline `style={{…}}` objects are checked only for raw colour strings: their numeric sizes, radii and named colours are not. Keep visual values out of `style` and `.css` anyway. It bans:
 
 | Rule | What it catches | Do this instead |
 | --- | --- | --- |
@@ -53,6 +53,7 @@ The lint (`scripts/lint-studio-ui.ts`) reads every `.ts` and `.tsx` file under `
 | `off-scale-height` | `h-`, `min-h-`, `max-h-` and `size-` values that are not spacing tokens in tokens.json, such as `h-7` or `max-h-72` | `h-control-height`, `h-row-height`, `h-8`, or `full`, `screen`, `auto` and similar keywords |
 | `off-scale-radius` | `rounded-*` values that are not radius tiers in tokens.json, such as `rounded-lg` or `rounded-xl` | `rounded` (4px, controls), `rounded-md` (6px, panels), `rounded-sm` (3px, chips), `rounded-xs`, `rounded-full` |
 | `banned-import` | `@radix-ui/*`, `lucide-react`, `@tanstack/react-start`, `@tanstack/start*` | Base UI through `src/ui`, Phosphor, TanStack Router |
+| `legacy-palette` | any colour of the pre-redesign design (story 13.1): Tailwind palette classes (`bg-slate-900`, `text-emerald-400`, `border-white`), the old aliases (`surface-base`, `border-strong`, `text-on-accent`, `bg-accent`), their `--color-*` variables and the old hex and `rgb()` values; it is never baselined | the DESIGN.md tokens (`bg-surface-1`, `border-border-2`, `text-status-ok`, `bg-platinum`) |
 | `url-access` | `window.location`, `window.history` (also through `globalThis`, `self`, `document.location`), a bare global `location.x` or `history.x`, and `const { location, history } = window` | the router's params, search and navigation |
 
 The allowed heights and radii come from `tokens.json`, so adding a token there is how a new size becomes legal.
@@ -84,12 +85,12 @@ The existing axe checks run on every page too. Add each new route to the tells c
 - A denied control is hidden, or disabled with `reason` shown (a `ui/` control's `disabledReason`; a legacy button's `title` or a line beside it). Every sheet or dialog that changes state checks `can()` again where it opens.
 - The server stays the authority; the helper only decides what Studio offers. An unloaded role allows nothing and says so.
 
-### The top bar, the sidebar and the legacy page toolbar
+### The top bar and the sidebar
 
 - `src/shell/` holds the shell's parts. They are built from `src/ui/` and take props, so the gallery can show them; `StudioShell` reads the store and passes the data.
 - The top bar holds exactly the brand, the project switcher, the environment chip, search, Deploy and the account menu. Never add a control or a badge to it. A new environment signal goes in the environment chip's menu (`src/shell/environment-chip.tsx`), with a calm line for when there is nothing to report. The chip itself also shows the sync status from the store's `syncStatus` (Saved shows nothing, then Saving or Offline), and the offline banner (`src/shell/offline-banner.tsx`) sits under the bar while Studio is offline; both read that one value, which `src/sync-status.ts` and the store derive.
 - The sidebar (`src/shell/sidebar.tsx`) holds exactly the items of EXPERIENCE.md's Shell table, listed with their targets in `src/shell/sidebar-items.ts`. An item without a page of its own yet is a stand-in that links to the nearest existing view and is never shown as current. When an epic gives it a page, set its `page` and its target there. Never add an item that is not in the Shell table. Below the `sidebar` breakpoint (1280px, a token) it is icons only.
-- The legacy page toolbar (`src/shell/legacy-page-toolbar.tsx`) is a strip at the top of the main area for the old top bar's controls that have no page of their own yet. Its list is closed: undo, redo, Follow AI and presence (sync status left it in story 7.9 for the environment chip and the offline banner). Never add an item. A later epic removes an item when its control moves to its page, updates `LEGACY_PAGE_TOOLBAR_ITEMS` and this list, and deletes the strip with its last item.
+- There is no legacy page toolbar, Inspector rail or issues drawer (story 13.1). Undo and redo are Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y and the toasts' Undo; readiness issues open in the issues sheet (`src/shell/issues-sheet.tsx`) from the environment chip, and moving the sandbox to the person's own account opens the promote sheet (`src/shell/promote-sheet.tsx`). Never bring back a strip or a rail for controls without a page.
 
 ### From DESIGN.md, in short
 
