@@ -224,6 +224,11 @@
       "runTimestamp": "2026-12-10T11:50:02.742Z",
       "status": "recorded"
     },
+    "evidence/deployed/attempts/2026-12-11T05-34-00-171Z-studio-ship-pages-result.json": {
+      "sha256": "92adf660403f200c5741f44f0e39f49415a277464230e434d3d7638245cff53d",
+      "runTimestamp": "2026-12-11T05:34:00.171Z",
+      "status": "recorded"
+    },
     "evidence/deployed/create-live-result.json": {
       "sha256": "bd28d8b8b63861acecd1d78368cbae1acf5c553c7645fa93a472e8375c51ec60",
       "runTimestamp": "2026-12-02T14:41:20.447Z",
