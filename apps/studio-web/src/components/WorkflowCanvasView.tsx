@@ -29,6 +29,11 @@ import type { WireEdgeData } from "../ui/canvas/wire-edge.tsx";
 import { StepPicker } from "../ui/canvas/step-picker.tsx";
 import type { StepPickerGroup } from "../ui/canvas/step-picker.tsx";
 import { Button } from "../ui/button.tsx";
+import { Callout } from "../ui/callout.tsx";
+import { CANVAS_FIT } from "../pages/workflows/canvas-fit.ts";
+import { edgeItemCountsOf, edgeItemLabel } from "../pages/workflows/edge-items.tsx";
+import { CanvasTools } from "../pages/workflows/canvas-tools.tsx";
+import { StepOutline } from "../pages/workflows/step-outline.tsx";
 import { Field } from "../ui/field.tsx";
 import { Input } from "../ui/input.tsx";
 import { dismissToast, toast } from "../ui/toast.tsx";
@@ -40,7 +45,6 @@ import { outcomeProblem } from "../pages/workflows/more-outcome.ts";
 import type { CommitOutcome } from "../pages/workflows/more-outcome.ts";
 import { clearOverlaps, moveNeighbour, readingOrder, swappedLayout } from "../pages/workflows/step-order.ts";
 import { Tag } from "../ui/tag.tsx";
-import type { NodeLiveTelemetryState } from "../store.ts";
 import { TurnOnSheet } from "../pages/_shared/turn-on-sheet.tsx";
 import {
   DEFAULT_CATALOG,
@@ -88,51 +92,6 @@ function useElementWidth<T extends HTMLElement>(): [(el: T | null) => void, numb
     return () => observer.disconnect();
   }, [el]);
   return [setEl, width];
-}
-
-function computeEdgeItemCount(
-  upstreamTelemetry: NodeLiveTelemetryState | undefined,
-  sourceHandle = "out",
-  downstreamTelemetry?: NodeLiveTelemetryState,
-): { count: number; label: string } | null {
-  if (!upstreamTelemetry || upstreamTelemetry.status !== "succeeded") {
-    return null;
-  }
-  if (downstreamTelemetry && downstreamTelemetry.status === "skipped") {
-    return null;
-  }
-  let parsed: unknown = {};
-  try {
-    parsed = JSON.parse(upstreamTelemetry.outputPreview || "{}");
-  } catch {
-    parsed = {};
-  }
-  if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-    const rec = parsed as Record<string, unknown>;
-    if (sourceHandle !== "out") {
-      const outObj = rec.out as Record<string, unknown> | undefined;
-      if (outObj && typeof outObj.branch === "string" && outObj.branch !== sourceHandle) {
-        return null;
-      }
-      if (sourceHandle in rec && rec[sourceHandle] === null) {
-        return null;
-      }
-    }
-    const portVal = sourceHandle in rec ? rec[sourceHandle] : "out" in rec ? rec.out : rec;
-    const count = Array.isArray(portVal) ? portVal.length : portVal === null || portVal === undefined ? 0 : 1;
-    if (count === 0 && sourceHandle !== "out") {
-      return null;
-    }
-    return {
-      count,
-      label: count === 1 ? "1 item" : `${count} items`,
-    };
-  }
-  const count = Array.isArray(parsed) ? parsed.length : 1;
-  return {
-    count,
-    label: count === 1 ? "1 item" : `${count} items`,
-  };
 }
 
 /** The first line of a run's error, for the step card. */
@@ -423,9 +382,6 @@ interface InnerCanvasProps {
 const MIN_ZOOM = 0.15;
 const MAX_ZOOM = 2;
 
-/** The fit a workflow opens at: Fit view's padding, at once (no glide from the default viewport). */
-const INITIAL_FIT = { padding: "6.5%" } as const;
-
 function InnerWorkflowCanvas({ workflow, layout, isViewer: viewerRole, paletteItems, overlay, emptyCanvas, banner, readOnlyReason = null }: InnerCanvasProps) {
   // Story 9.8 review: while the URL names a replayed run (loading, failed or shown) the canvas is read-only for real:
   // every guard below that stops a viewer stops a replay too (paste, Auto-Layout, wires, undo, Delete), and commitOps
@@ -463,6 +419,8 @@ function InnerWorkflowCanvas({ workflow, layout, isViewer: viewerRole, paletteIt
   const clearCanvasVisualDiff = useStudioStore((s) => s.clearCanvasVisualDiff);
   const activeProposalId = useStudioStore((s) => s.activeProposalId);
   const setNodeSearch = useStudioStore((s) => s.setWorkflowNodeSearch);
+  const outlineMode = useStudioStore((s) => s.workflowOutlineMode);
+  const setOutlineMode = useStudioStore((s) => s.setWorkflowOutlineMode);
   const selectItem = useStudioStore((s) => s.selectItem);
   const commitOps = useStudioStore((s) => s.commitOps);
   const nodeTelemetryByWorkflow = useStudioStore((s) => s.nodeTelemetryByWorkflow);
@@ -510,8 +468,6 @@ function InnerWorkflowCanvas({ workflow, layout, isViewer: viewerRole, paletteIt
     nodeId: string;
     handleId: string;
   } | null>(null);
-  const [wireSourceValue, setWireSourceValue] = useState<string>("");
-  const [wireTargetValue, setWireTargetValue] = useState<string>("");
   const [wireValidationError, setWireValidationError] = useState<string | null>(null);
   // Story 9.10: 'Connect to…' for a step's output (the first output until another is chosen).
   const [connect, setConnect] = useState<{ stepId: string; output: string | null } | null>(null);
@@ -846,17 +802,20 @@ function InnerWorkflowCanvas({ workflow, layout, isViewer: viewerRole, paletteIt
     requestAnimationFrame(tryFocus);
   };
 
-  /** Story 9.11: focuses a step's card once it is on the canvas (after the turn-on sheet adds it), brought into view. */
+  /**
+   * Story 9.11: focuses a step's card once it is on the canvas (after the turn-on sheet adds it), brought into view. It
+   * tries again until the card has focus: a card not yet shown refuses it, and the closing sheet gives its opener focus.
+   */
   const focusCardWhenShown = (stepId: string) => {
     let frames = 0;
     const tryFocus = () => {
       const card = document.querySelector<HTMLElement>(`[data-testid="canvas-node-${stepId}"]`);
-      if (card) {
+      if (card && document.activeElement !== card) {
         revealCard(card);
         card.focus();
-        return;
       }
-      if (frames > 30) return;
+      if (card && document.activeElement === card) return;
+      if (frames > 60) return;
       frames += 1;
       requestAnimationFrame(tryFocus);
     };
@@ -1295,18 +1254,7 @@ function InnerWorkflowCanvas({ workflow, layout, isViewer: viewerRole, paletteIt
     }
   }, [baseRfNodes, reactFlow]);
 
-  const edgeItemCounts = useMemo(() => {
-    const map = new Map<string, { count: number; label: string }>();
-    for (const edge of workflow.edges) {
-      const upstream = wfTelemetry[edge.source];
-      const downstream = wfTelemetry[edge.target];
-      const computed = computeEdgeItemCount(upstream, edge.sourceHandle ?? "out", downstream);
-      if (computed) {
-        map.set(edge.id, computed);
-      }
-    }
-    return map;
-  }, [workflow.edges, wfTelemetry]);
+  const edgeItemCounts = useMemo(() => edgeItemCountsOf(workflow.edges, wfTelemetry), [workflow.edges, wfTelemetry]);
 
   // Story 9.1: the selected step's outgoing edges are part of its lit state: platinum, with a slow dash flow (none under
   // reduced motion).
@@ -1338,7 +1286,8 @@ function InnerWorkflowCanvas({ workflow, layout, isViewer: viewerRole, paletteIt
         targetHandle: edge.targetHandle ?? "in",
         selected: isEdgeSelected,
         animated: (isLitEdge || isAddedEdge || wfTelemetry[edge.target]?.status === "running") && !prefersReducedMotion,
-        ...(itemInfo ? { label: itemInfo.label } : {}),
+        // Story 13.3: a traversed wire's item count is its label (the legacy "Traversed Edges" strip is gone).
+        ...(itemInfo ? { label: edgeItemLabel(edge.id, itemInfo) } : {}),
         style: {
           // Story 9.12: token colours (an added or traversed wire is ok, a selected one info).
           stroke:
@@ -1497,49 +1446,6 @@ function InnerWorkflowCanvas({ workflow, layout, isViewer: viewerRole, paletteIt
     },
     [isViewer, isMutating, workflow, catalog, entities, commitOps, setCanvasAlert],
   );
-
-  // Interactive toolbar Wire Connector validation & execution
-  const wirePreviewCheck = useMemo(() => {
-    if (!wireSourceValue || !wireTargetValue) return null;
-    const [srcNodeId, srcPortId] = wireSourceValue.split("::");
-    const [dstNodeId, dstPortId] = wireTargetValue.split("::");
-    if (!srcNodeId || !dstNodeId) return null;
-    return validateWorkflowConnection(workflow, srcNodeId, srcPortId, dstNodeId, dstPortId, catalog, entities, projectState?.integrations);
-  }, [wireSourceValue, wireTargetValue, workflow, catalog, entities]);
-
-  useEffect(() => {
-    if (wirePreviewCheck && !wirePreviewCheck.ok && wirePreviewCheck.reason) {
-      setWireValidationError(wirePreviewCheck.reason);
-    } else if (wirePreviewCheck && wirePreviewCheck.ok) {
-      setWireValidationError(null);
-    }
-  }, [wirePreviewCheck]);
-
-  // Story 9.12: why Connect Wire is off, said under it (a lock or the role, a save, a missing port, then the ports' check).
-  const wireConnectReason: string | null = isViewer
-    ? ((lock ? canvasLockReason(lock) : readOnlyReason) ?? WIRE_COPY.readOnly)
-    : isMutating
-      ? WIRE_COPY.busy
-      : !wireSourceValue || !wireTargetValue
-        ? WIRE_COPY.pickBoth
-        : wirePreviewCheck && !wirePreviewCheck.ok
-          ? (wirePreviewCheck.reason ?? CONNECT_COPY.cantOther(wireTargetValue.split("::")[0] ?? ""))
-          : null;
-
-  const handleWireBarConnect = async () => {
-    if (!wireSourceValue || !wireTargetValue || !wirePreviewCheck?.ok) return;
-    const [srcNodeId, srcPortId] = wireSourceValue.split("::");
-    const [dstNodeId, dstPortId] = wireTargetValue.split("::");
-    if (!srcNodeId || !dstNodeId) return;
-    setWireSourceValue("");
-    setWireTargetValue("");
-    await handleConnect({
-      source: srcNodeId,
-      sourceHandle: srcPortId ?? "out",
-      target: dstNodeId,
-      targetHandle: dstPortId ?? "in",
-    });
-  };
 
   const copyIds = useMemo(
     () =>
@@ -1908,7 +1814,7 @@ function InnerWorkflowCanvas({ workflow, layout, isViewer: viewerRole, paletteIt
 
   const handleFitView = useCallback(() => {
     try {
-      reactFlow.fitView({ duration: 150, padding: "6.5%" }); // v13 reads bare numbers as px; 6.5% equals the v12 padding 0.15
+      reactFlow.fitView({ ...CANVAS_FIT, duration: 150 }); // Story 13.3: the fit the workflow opened at
     } catch {
       // Ignore in non-layouted jsdom environments
     }
@@ -2007,101 +1913,36 @@ function InnerWorkflowCanvas({ workflow, layout, isViewer: viewerRole, paletteIt
     if (fromKeyboard) revealCard(node);
   };
 
-  // All available source output ports & target input ports on the current workflow for the accessible Wire Connector bar
-  const sourcePortOptions = useMemo(() => {
-    const out: Array<{ value: string; label: string }> = [];
-    for (const n of workflow.nodes) {
-      const effective = getEffectiveNodePorts(n, catalog, entities, projectState?.integrations);
-      for (const p of effective.outputs) {
-        out.push({
-          value: `${n.id}::${p.id}`,
-          label: `${n.label ?? n.id} (${n.id}) · ${p.id}:${p.dataType}`,
-        });
-      }
-    }
-    return out;
-  }, [workflow.nodes, catalog, entities]);
-
-  const targetPortOptions = useMemo(() => {
-    const out: Array<{ value: string; label: string }> = [];
-    for (const n of workflow.nodes) {
-      const def = getCatalogNodeDefinition(n.type, catalog, projectState?.integrations);
-      if (def.role === "trigger") continue;
-      const effective = getEffectiveNodePorts(n, catalog, entities, projectState?.integrations);
-      for (const p of effective.inputs) {
-        out.push({
-          value: `${n.id}::${p.id}`,
-          label: `${n.label ?? n.id} (${n.id}) · ${p.id}:${p.dataType}`,
-        });
-      }
-    }
-    return out;
-  }, [workflow.nodes, catalog, entities]);
-
   return (
     <div className="space-y-2 flex-1 min-w-0">
-      {/* Canvas Toolbar: Node Search (Ctrl+F) and Clear Run Overlay (story 11.8 moved the logs to Monitor's Logs tab). Story 9.9: auto-layout, copy, paste, compare
-          and pinned data are in the header's More; Delete Selected is the Delete key. Story 9.10: Fit and zoom are the dock's.
-          Story 9.12 kept the strips below (no new-page part does all they do yet) and put their styles on tokens. */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-md bg-surface-1 border border-border-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <input
-            ref={searchInputRef}
-            type="search"
-            value={nodeSearch}
-            onChange={(e) => {
-              setNodeSearch(e.target.value);
-              handleFocusNodeByQuery(e.target.value);
-            }}
-            placeholder="Find node on canvas (Ctrl+F)…"
-            aria-label="Find node on canvas"
-            data-testid="workflow-node-search"
-            className="w-48 px-2.5 py-1 rounded bg-surface-3 border border-border-3 text-xs text-text-primary placeholder:text-text-muted focus:outline-hidden focus:ring-2 focus:ring-platinum"
-          />
-          {Object.keys(wfTelemetry).length > 0 && !activeReplayRun && (
-            <button
-              type="button"
-              data-testid="clear-workflow-telemetry-button"
-              onClick={() => clearWorkflowTelemetry(workflow.id)}
-              className="px-2 py-1 rounded bg-surface-3 hover:bg-surface-4 border border-border-3 text-xs text-text-muted"
-            >
-              Clear Run Overlay
-            </button>
-          )}
-        </div>
-
-        <div className="text-xs text-text-muted font-mono">
-          {workflow.nodes.length} nodes · {workflow.edges.length} edges
-        </div>
-      </div>
+      {/* Story 13.3: find a step, the outline toggle and clearing a run's marks, on the shared primitives. Story 9.9:
+          auto-layout, copy, paste, compare and pinned data are in the header's More; Delete Selected is the Delete key.
+          Story 9.10: Fit and zoom are the dock's. */}
+      <CanvasTools
+        search={nodeSearch}
+        onSearch={(value) => {
+          setNodeSearch(value);
+          handleFocusNodeByQuery(value);
+        }}
+        searchRef={searchInputRef}
+        outline={outlineMode}
+        onOutline={setOutlineMode}
+        onClearRun={Object.keys(wfTelemetry).length > 0 && !activeReplayRun ? () => clearWorkflowTelemetry(workflow.id) : null}
+      />
+      {outlineMode ? (
+        <StepOutline
+          workflow={workflow}
+          palette={paletteItems}
+          selectedId={selection?.kind === "node" ? selection.id : null}
+          onSelect={(id) => handleActivateStep(id, false)}
+          onOpen={handleOpenStep}
+          onConnect={(id) => handleOpenConnectMenu(id)}
+          onClose={() => setOutlineMode(false)}
+        />
+      ) : null}
 
       {/* Story 9.8: the replay banner (status, revision, Open in Monitor, Exit), from the page. */}
       {banner}
-
-      {/* Traversed Edge Item-Count Pills Bar (AC 4) */}
-      {edgeItemCounts.size > 0 && (
-        <div
-          data-testid="canvas-edge-telemetry-bar"
-          className="flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-md bg-surface-1/90 border border-status-ok/40 text-xs"
-        >
-          <span className="font-semibold text-text-secondary">Traversed Edges:</span>
-          {[...edgeItemCounts.entries()].map(([edgeId, info]) => {
-            const edgeObj = workflow.edges.find((e) => e.id === edgeId);
-            return (
-              <span
-                key={edgeId}
-                data-testid={`edge-item-count-${edgeId}`}
-                data-edge-id={edgeId}
-                data-item-count={String(info.count)}
-                className="px-2 py-0.5 rounded bg-status-ok/8 border border-status-ok/40 text-status-ok font-mono text-xs"
-              >
-                {edgeObj ? `${edgeObj.source} → ${edgeObj.target}: ` : ""}
-                {info.label}
-              </span>
-            );
-          })}
-        </div>
-      )}
 
       {/* Story 9.9: the compare banner (restyled). Comparing is read-only; Exit compare ends it. A suggested change's
           preview has the shell's preview strip instead (Back to Inbox, Exit preview), so it shows the counts only. */}
@@ -2164,72 +2005,12 @@ function InnerWorkflowCanvas({ workflow, layout, isViewer: viewerRole, paletteIt
         />
       ) : null}
 
-      {/* Interactive Wire Port Connector Bar (validates typed ports before connecting) */}
-      {workflow.nodes.length >= 2 && (
-        <div data-testid="canvas-wire-connector" className="flex flex-wrap items-center gap-2 px-3 py-2 rounded-md bg-surface-1 border border-border-2 text-xs">
-          <span className="font-semibold text-text-secondary">Connect Ports:</span>
-          <select
-            aria-label="Source output port"
-            data-testid="wire-source-select"
-            disabled={isViewer || isMutating}
-            value={wireSourceValue}
-            onChange={(e) => setWireSourceValue(e.target.value)}
-            className="px-2 py-1 rounded bg-surface-3 border border-border-3 font-mono text-xs text-text-primary"
-          >
-            <option value="">Select source output…</option>
-            {sourcePortOptions.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-          <span className="text-text-muted">→</span>
-          <select
-            aria-label="Target input port"
-            data-testid="wire-target-select"
-            disabled={isViewer || isMutating}
-            value={wireTargetValue}
-            onChange={(e) => setWireTargetValue(e.target.value)}
-            className="px-2 py-1 rounded bg-surface-3 border border-border-3 font-mono text-xs text-text-primary"
-          >
-            <option value="">Select target input…</option>
-            {targetPortOptions.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            data-testid="wire-connect-button"
-            disabled={wireConnectReason !== null}
-            aria-describedby={wireConnectReason !== null ? "wire-connect-reason" : undefined}
-            onClick={() => void handleWireBarConnect()}
-            className="px-2.5 py-1 rounded bg-surface-3 hover:bg-surface-4 border border-border-3 text-text-primary font-semibold text-xs disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            Connect Wire
-          </button>
-          {wireConnectReason !== null ? (
-            <span id="wire-connect-reason" data-testid="wire-connect-reason" className="text-xs text-text-muted">
-              {wireConnectReason}
-            </span>
-          ) : null}
-        </div>
-      )}
-
       {/* Floating Port-Type Validation Reason Banner */}
-      {wireValidationError && (
-        <div
-          role="alert"
-          data-testid="port-validation-error-banner"
-          className="px-3 py-2 rounded-md bg-status-danger/8 border border-status-danger/40 text-xs text-text-primary flex items-center justify-between gap-2"
-        >
-          <span>⚠ {wireValidationError}</span>
-          <button type="button" onClick={() => setWireValidationError(null)} className="text-xs font-mono text-status-danger hover:text-text-primary">
-            Dismiss
-          </button>
+      {wireValidationError ? (
+        <div role="alert" data-testid="port-validation-error-banner">
+          <Callout variant="danger" title={wireValidationError} action={{ label: WIRE_COPY.dismiss, onClick: () => setWireValidationError(null) }} />
         </div>
-      )}
+      ) : null}
 
       {/* @xyflow/react Canvas Container */}
       <div
@@ -2269,7 +2050,7 @@ function InnerWorkflowCanvas({ workflow, layout, isViewer: viewerRole, paletteIt
           deleteKeyCode={null}
           onlyRenderVisibleElements={false}
           fitView
-          fitViewOptions={INITIAL_FIT}
+          fitViewOptions={CANVAS_FIT}
           minZoom={MIN_ZOOM}
           maxZoom={MAX_ZOOM}
           defaultViewport={{ x: 0, y: 56, zoom: 0.85 }}
@@ -2368,8 +2149,8 @@ function InnerWorkflowCanvas({ workflow, layout, isViewer: viewerRole, paletteIt
 export interface WorkflowCanvasViewProps {
   /** Story 9.1: the Workflows page's floating header, shown over the canvas. */
   bar?: ReactNode;
-  /** Story 9.1: the page's state for a project with no workflows; `newWorkflow` opens the create form below it. */
-  renderEmpty: (newWorkflow: () => void) => ReactNode;
+  /** Story 9.1: the page's state for a project with no workflows (story 13.3: its New workflow is the page's only one). */
+  renderEmpty: () => ReactNode;
   /** Story 9.5: shown in the middle of an empty workflow's canvas ('Choose a trigger'). */
   emptyCanvas?: ReactNode;
   /** Story 9.8: the replay banner (pages/workflows/replay-banner.tsx), above the canvas. */
@@ -2379,16 +2160,9 @@ export interface WorkflowCanvasViewProps {
 export function WorkflowCanvasView({ bar, renderEmpty, emptyCanvas, banner }: WorkflowCanvasViewProps) {
   const projectState = useStudioStore((s) => s.projectState);
   const catalog = useStudioStore((s) => s.catalog);
-  const isMutating = useStudioStore((s) => s.isMutating);
   const activeWorkflowId = useStudioStore((s) => s.activeWorkflowId);
-  const outlineMode = useStudioStore((s) => s.workflowOutlineMode);
   const activeReplayRun = useStudioStore((s) => s.activeReplayRun);
   const canvasVisualDiff = useStudioStore((s) => s.canvasVisualDiff);
-
-  const setActiveWorkflowId = useStudioStore((s) => s.setActiveWorkflowId);
-  const setOutlineMode = useStudioStore((s) => s.setWorkflowOutlineMode);
-  const selectItem = useStudioStore((s) => s.selectItem);
-  const commitOps = useStudioStore((s) => s.commitOps);
 
   // AD-13: changing workflows follows the role helper; a denial shows its reason on the controls.
   const editGate = useCan("edit_blueprint");
@@ -2417,262 +2191,34 @@ export function WorkflowCanvasView({ bar, renderEmpty, emptyCanvas, banner }: Wo
     [activeReplayRun?.historicalWorkflow, workflows, activeWorkflowId],
   );
 
-  // Workflow create state (story 9.4: rename is the header's; story 9.9: delete is the header's More)
-  const [showNewWorkflowForm, setShowNewWorkflowForm] = useState(false);
-  const [newWorkflowName, setNewWorkflowName] = useState("");
-
   // The catalog's steps (the step cards' faces and the step picker; story 9.6 removed the permanent palette).
   const paletteItems = useMemo(
     () => getPaletteCatalogItems(catalog ?? DEFAULT_CATALOG, enabledBrickIds, projectState?.integrations),
     [catalog, enabledBrickIds, projectState?.integrations],
   );
 
-  const handleCreateWorkflow = async () => {
-    if (isViewer || isMutating) return;
-    const trimmed = newWorkflowName.trim() || `Workflow ${workflows.length + 1}`;
-    const baseSlug = trimmed
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 40);
-    let wfId = `wf-${baseSlug || "flow"}`;
-    let counter = 1;
-    while (workflows.some((w) => w.id === wfId)) {
-      counter += 1;
-      wfId = `wf-${baseSlug || "flow"}-${counter}`;
-    }
-
-    const res = await commitOps(
-      [
-        {
-          opId: `add-wf-${wfId}-${Date.now()}`,
-          type: "add_workflow",
-          workflow: {
-            id: wfId,
-            name: trimmed,
-            trigger: { kind: "manual" },
-            nodes: [],
-            edges: [],
-          },
-        },
-      ],
-      `Create workflow ${trimmed}`,
-    );
-
-    if (res.ok) {
-      setShowNewWorkflowForm(false);
-      setNewWorkflowName("");
-      setActiveWorkflowId(wfId);
-      selectItem({ kind: "workflow", id: wfId });
-    }
-  };
-
+  // Story 13.3: the legacy New Workflow button and form, the outline toggle above the canvas and the outline in the old
+  // look are gone. New workflow is the page's (the empty state's action, or the switcher's item); the outline is the
+  // canvas tools' toggle, rebuilt on ui/list-row.
   return (
     <div data-testid="view-workflows" className="space-y-4">
-      {/* Create a named workflow and the outline view (legacy; story 9.12 kept them: the header's New workflow makes
-          "Workflow N", and the outline lists every step with its wires). The workflow switcher, its rename and More
-          (delete, story 9.9) are the page's floating header; steps are added at the '+' (story 9.6). */}
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <button
-          type="button"
-          data-testid="new-workflow-button"
-          disabled={isViewer || isMutating}
-          title={lockReason ?? undefined}
-          onClick={() => {
-            if (isViewer) return;
-            setShowNewWorkflowForm(true);
-            setNewWorkflowName(`Workflow ${workflows.length + 1}`);
-          }}
-          className="px-3 py-1.5 rounded platinum text-on-platinum font-bold text-xs hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed"
-        >
-          + New Workflow
-        </button>
-
-        <button
-          type="button"
-          data-testid="workflow-outline-toggle"
-          aria-pressed={outlineMode}
-          onClick={() => setOutlineMode(!outlineMode)}
-          className={`px-3 py-1.5 rounded border text-xs font-semibold transition ${
-            outlineMode ? "platinum text-on-platinum border-platinum" : "bg-surface-3 text-text-secondary border-border-3 hover:text-text-primary"
-          }`}
-        >
-          {/* Story 11.21: the label never claims; whether it is on is aria-pressed and the button's fill. */}
-          Outline View
-        </button>
-      </div>
-
-      {/* Inline New Workflow Form */}
-      {showNewWorkflowForm && (
-        <div data-testid="new-workflow-form" className="p-3 rounded-md bg-surface-1 border border-platinum flex items-center gap-2 text-xs">
-          <label htmlFor="new-workflow-name-input" className="font-semibold text-text-secondary">
-            Workflow Name:
-          </label>
-          <input
-            id="new-workflow-name-input"
-            type="text"
-            data-testid="new-workflow-name-input"
-            value={newWorkflowName}
-            onChange={(e) => setNewWorkflowName(e.target.value)}
-            placeholder="e.g. Invoice Processing DAG"
-            className="w-64 px-2.5 py-1 rounded bg-surface-3 border border-border-3 text-xs text-text-primary"
-          />
-          <button
-            type="button"
-            data-testid="create-workflow-confirm"
-            disabled={isViewer || isMutating || !newWorkflowName.trim()}
-            onClick={() => void handleCreateWorkflow()}
-            className="px-3 py-1 rounded platinum text-on-platinum font-bold text-xs hover:opacity-90 disabled:opacity-40"
-          >
-            Create Workflow
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowNewWorkflowForm(false)}
-            className="px-2.5 py-1 rounded bg-surface-3 border border-border-2 text-text-muted"
-          >
-            Cancel
-          </button>
-        </div>
-      )}
-
       {!activeWorkflow ? (
-        renderEmpty(() => {
-          if (isViewer) return;
-          setShowNewWorkflowForm(true);
-          setNewWorkflowName(`Workflow ${workflows.length + 1}`);
-        })
+        renderEmpty()
       ) : (
-        <>
-          {/* Accessible Outline View (AC 3) */}
-          {outlineMode && (
-            <section
-              role="region"
-              aria-label="Workflow Outline"
-              data-testid="workflow-outline-region"
-              className="p-4 rounded-md bg-surface-1 border border-border-3 space-y-3"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-xs font-bold text-text-primary">
-                  Workflow Step Outline — {activeWorkflow.name} ({activeWorkflow.nodes.length} steps)
-                </h3>
-                <span className="text-xs text-text-muted font-mono">Press Enter to inspect step · Press C to connect ports · Alt+O to toggle</span>
-              </div>
-              <ol className="space-y-2 text-xs list-decimal list-inside">
-                {activeWorkflow.nodes.map((node, stepIdx) => {
-                  const upstream = activeWorkflow.edges.filter((e) => e.target === node.id).map((e) => e.source);
-                  const downstream = activeWorkflow.edges.filter((e) => e.source === node.id).map((e) => e.target);
-
-                  return (
-                    <li
-                      key={node.id}
-                      tabIndex={0}
-                      data-testid={`workflow-outline-step-${node.id}`}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          selectItem({
-                            kind: "node",
-                            id: node.id,
-                            workflowId: activeWorkflow.id,
-                          });
-                          setTimeout(() => {
-                            const inspectorEl = document.querySelector<HTMLElement>(
-                              '[data-testid="inspector-node-tab-params"], [data-testid="inspector-node-label-input"]',
-                            );
-                            inspectorEl?.focus();
-                          }, 0);
-                          return;
-                        }
-                        if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "c") {
-                          e.preventDefault();
-                          window.dispatchEvent(
-                            new CustomEvent("studio:open-connect-menu", {
-                              detail: { nodeId: node.id },
-                            }),
-                          );
-                          return;
-                        }
-                        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-                          e.preventDefault();
-                          const nextIdx =
-                            e.key === "ArrowDown"
-                              ? (stepIdx + 1) % activeWorkflow.nodes.length
-                              : (stepIdx - 1 + activeWorkflow.nodes.length) % activeWorkflow.nodes.length;
-                          const nextNode = activeWorkflow.nodes[nextIdx];
-                          if (nextNode) {
-                            document.querySelector<HTMLElement>(`[data-testid="workflow-outline-step-${nextNode.id}"]`)?.focus();
-                          }
-                        }
-                      }}
-                      className="p-2.5 rounded bg-surface-sunk border border-border-2 focus:outline-hidden focus:ring-2 focus:ring-platinum"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              selectItem({
-                                kind: "node",
-                                id: node.id,
-                                workflowId: activeWorkflow.id,
-                              });
-                              setTimeout(() => {
-                                const inspectorEl = document.querySelector<HTMLElement>(
-                                  '[data-testid="inspector-node-tab-params"], [data-testid="inspector-node-label-input"]',
-                                );
-                                inspectorEl?.focus();
-                              }, 0);
-                            }}
-                            className="font-bold text-text-primary hover:text-text-primary"
-                          >
-                            {node.label ?? node.id} ({node.id})
-                          </button>{" "}
-                          <span className="font-mono text-xs text-text-primary">[{node.type}]</span>
-                        </div>
-                        <button
-                          type="button"
-                          data-testid={`outline-connect-to-button-${node.id}`}
-                          disabled={isViewer}
-                          onClick={() => {
-                            window.dispatchEvent(
-                              new CustomEvent("studio:open-connect-menu", {
-                                detail: { nodeId: node.id },
-                              }),
-                            );
-                          }}
-                          className="px-2 py-0.5 rounded bg-surface-3 hover:bg-surface-4 border border-border-3 text-xs font-mono text-text-secondary hover:text-text-primary disabled:opacity-40"
-                        >
-                          Connect to… (C)
-                        </button>
-                      </div>
-                      <div className="text-xs text-text-muted font-mono mt-1">
-                        Upstream: {upstream.length > 0 ? upstream.join(", ") : "none (root)"} · Downstream:{" "}
-                        {downstream.length > 0 ? downstream.join(", ") : "none (terminal)"}
-                      </div>
-                    </li>
-                  );
-                })}
-              </ol>
-            </section>
-          )}
-
-          {/* The @xyflow/react canvas */}
-          <div className="flex items-start gap-3">
-            <ReactFlowProvider>
-              <InnerWorkflowCanvas
-                workflow={activeWorkflow}
-                layout={projectState?.metadata?.layout}
-                isViewer={isViewer}
-                readOnlyReason={lockReason}
-                paletteItems={paletteItems}
-                overlay={bar}
-                emptyCanvas={emptyCanvas}
-                banner={banner}
-              />
-            </ReactFlowProvider>
-          </div>
-        </>
+        <div className="flex items-start gap-3">
+          <ReactFlowProvider>
+            <InnerWorkflowCanvas
+              workflow={activeWorkflow}
+              layout={projectState?.metadata?.layout}
+              isViewer={isViewer}
+              readOnlyReason={lockReason}
+              paletteItems={paletteItems}
+              overlay={bar}
+              emptyCanvas={emptyCanvas}
+              banner={banner}
+            />
+          </ReactFlowProvider>
+        </div>
       )}
     </div>
   );

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { addStep, chooseTrigger } from "./canvas-helpers.ts";
+import { addStep, chooseTrigger, newWorkflow } from "./canvas-helpers.ts";
 import { saveStep, selectStep } from "./inspector-helpers.ts";
 import { currentProject, newProject, pickProject } from "./shell-helpers.ts";
 
@@ -38,9 +38,7 @@ test.describe("Connections & Secrets Center, Inline Inspector Secret Creation, a
     // 4. Create a workflow with `core.http_request` node
     await page.getByTestId("sidebar-item-workflows").click();
     await expect(page.getByTestId("view-workflows")).toBeVisible();
-    await page.getByTestId("new-workflow-button").click();
-    await page.getByTestId("new-workflow-name-input").fill("Outbound Billing Hook");
-    await page.getByTestId("create-workflow-confirm").click();
+    await newWorkflow(page, "Outbound Billing Hook");
 
     // Story 9.6: the trigger from 'Choose a trigger', the HTTP step from the step picker at its '+'.
     await chooseTrigger(page, "webhook");

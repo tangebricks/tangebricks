@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
-import { addStep, chooseTrigger } from "./canvas-helpers.ts";
+import { addStep, chooseTrigger, newWorkflow } from "./canvas-helpers.ts";
 import { fillSetting, saveStep, savedSettings, selectStep } from "./inspector-helpers.ts";
 import { e2eAgentOpsWithReview, e2eProjectToken } from "./project-token.ts";
 import { closeMenu, currentProject, newProject, openEnvironmentMenu, pickProject } from "./shell-helpers.ts";
@@ -59,9 +59,7 @@ test.describe("Inline Validation, Multi-Step Undo/Redo, Canvas Visual Diff & Con
     await page.getByTestId("sidebar-item-workflows").click();
     await expect(page.getByTestId("view-workflows")).toBeVisible();
 
-    await page.getByTestId("new-workflow-button").click();
-    await page.getByTestId("new-workflow-name-input").fill("Validation & Diff Flow");
-    await page.getByTestId("create-workflow-confirm").click();
+    await newWorkflow(page, "Validation & Diff Flow");
 
     const trigNodeId = "trigger";
     const noopNodeId = "node-noop-2";
@@ -75,10 +73,6 @@ test.describe("Inline Validation, Multi-Step Undo/Redo, Canvas Visual Diff & Con
     await addStep(page, noopNodeId, "core.format_template", { id: tplNodeId });
     await addStep(page, tplNodeId, "core.http_request", { id: httpNodeId });
 
-    const wireSource = page.getByTestId("wire-source-select");
-    const wireTarget = page.getByTestId("wire-target-select");
-    const wireConnectBtn = page.getByTestId("wire-connect-button");
-
     // 2. Configure Format Template node to reference upstream `noopNodeId` (`{{steps.node-noop-2.output.out}}`) and save
     await selectStep(page, tplNodeId);
     await fillSetting(page, "template", `Hello {{steps.${noopNodeId}.output.out}}`);
@@ -90,9 +84,14 @@ test.describe("Inline Validation, Multi-Step Undo/Redo, Canvas Visual Diff & Con
     await page.keyboard.press("Delete");
     await expect(page.getByTestId(`canvas-node-${noopNodeId}`)).toHaveCount(0);
 
-    await wireSource.selectOption(`${trigNodeId}::out`);
-    await wireTarget.selectOption(`${tplNodeId}::in`);
-    await wireConnectBtn.click();
+    // Story 13.3: wired with 'Connect to…' (C on the trigger), the legacy Connect Ports bar being gone.
+    await page.getByTestId(`canvas-node-${trigNodeId}`).focus();
+    await page.keyboard.press("c");
+    const connect = page.getByRole("dialog", { name: /^Connect .+ to…$/ });
+    await connect.getByTestId(`connect-to-option-${tplNodeId}-in`).click();
+    // The dialog closes once the wire is made, and the wire is on the canvas.
+    await expect(connect).toHaveCount(0);
+    await expect(page.getByTestId(`rf__edge-e-${trigNodeId}-out-${tplNodeId}-in`)).toHaveCount(1);
 
     // Verify inline validation badge on canvas node + the readiness line in the environment chip's menu shows 1 issue
     await expect(page.getByTestId(`inline-issue-badge-${tplNodeId}`)).toBeVisible();

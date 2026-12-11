@@ -1,6 +1,7 @@
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { WorkflowCanvasView } from "../src/components/WorkflowCanvasView.tsx";
+import { edgeItemCountsOf } from "../src/pages/workflows/edge-items.tsx";
 import { useStudioStore } from "../src/store.ts";
 import { DEFAULT_CATALOG } from "../src/types.ts";
 import type { BlueprintState } from "../src/types.ts";
@@ -233,12 +234,14 @@ describe("WorkflowCanvasView — Live Telemetry Node Overlays, Edge Item Counts 
     expect(skippedBadge.getAttribute("data-status")).toBe("skipped");
     expect(skippedBadge.textContent).toContain("Skipped");
 
-    // Verify traversed edge item-count pills: e_trig_if has 3 items, e_if_true has 1 item, e_if_false is not traversed
-    const edgeTrigIf = screen.getByTestId("edge-item-count-e_trig_if");
-    expect(edgeTrigIf.textContent).toContain("3 items");
-    const edgeIfTrue = screen.getByTestId("edge-item-count-e_if_true");
-    expect(edgeIfTrue.textContent).toContain("1 item");
-    expect(screen.queryByTestId("edge-item-count-e_if_false")).toBeNull();
+    // Verify traversed edge item counts (story 13.3: each is its wire's label; the "Traversed Edges" strip is gone):
+    // e_trig_if has 3 items, e_if_true has 1 item, e_if_false is not traversed
+    expect(screen.queryByTestId("canvas-edge-telemetry-bar")).toBeNull();
+    const workflow = useStudioStore.getState().projectState!.workflows.find((w) => w.id === "wf_branching")!;
+    const counts = edgeItemCountsOf(workflow.edges, useStudioStore.getState().nodeTelemetryByWorkflow.wf_branching ?? {});
+    expect(counts.get("e_trig_if")?.label).toBe("3 items");
+    expect(counts.get("e_if_true")?.label).toBe("1 item");
+    expect(counts.has("e_if_false")).toBe(false);
 
     // 4. Run the workflow as a test and verify failed step badge + error summary tooltip
     globalThis.fetch = vi.fn().mockResolvedValue(

@@ -5,6 +5,7 @@ import { readinessCopy, subjectOfNeed } from "./readiness.ts";
 import type { NamedWorkflows } from "./readiness.ts";
 import { triggerTagText } from "./workflows.ts";
 import { countOf } from "./count.ts";
+import type { ChangeNames } from "./change-names.ts";
 
 // Story 8.1 (EXPERIENCE.md Voice and Tone; architecture Consistency Conventions): one change of a suggested change in
 // plain words. UI copy uses the plain names (step, data table, connection); the ids stay as the server sent them,
@@ -86,13 +87,11 @@ export function describeAcceptRefusal(error: unknown, { partial, named }: { part
   return { sentence, reasons, details };
 }
 
-/** Names from before the change, when the caller knows them (a renamed workflow's old name). */
-interface ChangeNamesBefore {
-  workflow?: (id: string) => string | undefined;
-}
-
-/** One change, verb first ("Add the invoices data table"). */
-export function describeChange(op: Op, before: ChangeNamesBefore = {}): string {
+/** One change, verb first ("Add the invoices data table"). Story 13.3: workflows and steps by name, never by id. */
+export function describeChange(op: Op, before: ChangeNames = {}): string {
+  const workflow = (id: string) => before.workflow?.(id)?.trim();
+  const theWorkflow = (id: string) => workflow(id) ?? "a workflow";
+  const step = (workflowId: string, id: string) => before.step?.(workflowId, id)?.trim();
   switch (op.type) {
     case "enable_brick":
       return `Turn on the ${op.brickId} brick`;
@@ -110,29 +109,37 @@ export function describeChange(op: Op, before: ChangeNamesBefore = {}): string {
       return `Remove the ${op.name} data table`;
     case "add_workflow":
       return `Add the ${op.workflow.name} workflow`;
-    case "remove_workflow":
-      return `Remove the ${op.workflowId} workflow`;
+    case "remove_workflow": {
+      const name = workflow(op.workflowId);
+      return name ? `Remove the ${name} workflow` : "Remove a workflow";
+    }
     case "rename_workflow": {
-      const old = before.workflow?.(op.workflowId)?.trim();
-      return old ? `Rename ${old} to ${op.name.trim()}` : `Rename the ${op.workflowId} workflow to ${op.name.trim()}`;
+      const old = workflow(op.workflowId);
+      return old && old !== op.name.trim() ? `Rename ${old} to ${op.name.trim()}` : `Rename a workflow to ${op.name.trim()}`;
     }
     case "set_workflow_trigger": {
       // Story 9.5: how a workflow starts, in the trigger tag's words.
-      const name = before.workflow?.(op.workflowId)?.trim() || `the ${op.workflowId} workflow`;
+      const name = theWorkflow(op.workflowId);
       if (op.trigger === null && op.step === null) return `Remove the trigger of ${name}`;
       const tag = triggerTagText(triggerKindOf(op.trigger)).toLowerCase();
       return `Start ${name} with ${/^[aeiou]/.test(tag) ? "an" : "a"} ${tag}`;
     }
-    case "add_node":
-      return `Add the step ${op.node.label ?? op.node.id} to ${op.workflowId}`;
-    case "update_node":
-      return `Change the step ${op.nodeId} in ${op.workflowId}`;
-    case "remove_node":
-      return `Remove the step ${op.nodeId} from ${op.workflowId}`;
+    case "add_node": {
+      const name = op.node.label?.trim() || step(op.workflowId, op.node.id);
+      return `${name ? `Add the step ${name}` : "Add a step"} to ${theWorkflow(op.workflowId)}`;
+    }
+    case "update_node": {
+      const name = step(op.workflowId, op.nodeId);
+      return `${name ? `Change the step ${name}` : "Change a step"} in ${theWorkflow(op.workflowId)}`;
+    }
+    case "remove_node": {
+      const name = step(op.workflowId, op.nodeId);
+      return `${name ? `Remove the step ${name}` : "Remove a step"} from ${theWorkflow(op.workflowId)}`;
+    }
     case "connect_edges":
-      return `Add ${plural(op.edges.length, "connection", "connections")} between steps in ${op.workflowId}`;
+      return `Add ${plural(op.edges.length, "connection", "connections")} between steps in ${theWorkflow(op.workflowId)}`;
     case "disconnect_edge":
-      return `Remove a connection between steps in ${op.workflowId}`;
+      return `Remove a connection between steps in ${theWorkflow(op.workflowId)}`;
     case "bind_secret_ref":
       return `Use the secret ${op.secretName} in ${op.targetId}`;
     case "unbind_secret_ref":

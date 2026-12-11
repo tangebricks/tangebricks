@@ -1,4 +1,5 @@
 import { describeChange } from "../../copy/changes.ts";
+import type { ChangeNames } from "../../copy/change-names.ts";
 import type { ProjectDeployEnvironmentRecord, StudioSandboxSummaryPayload } from "../../api.ts";
 import type { People } from "../../data/people.ts";
 import type { TimelineEntry } from "../../data/timeline.ts";
@@ -271,7 +272,7 @@ function relativeAge(iso: string, now: number): string {
 const REVERT = /^Revert to (?:revision |r)(\d+)\b/;
 
 /** A timeline entry's plain title: what a change does (from its ops), or which revision a deploy shipped where. */
-export function activityTitle(entry: TimelineEntry): string {
+export function activityTitle(entry: TimelineEntry, names?: ChangeNames): string {
   if (entry.kind === "approval") return approvalTitle(entry);
   if (entry.kind === "change") {
     const revert = REVERT.exec(entry.summary);
@@ -279,21 +280,21 @@ export function activityTitle(entry: TimelineEntry): string {
     const [first] = entry.ops;
     if (!first) return entry.summary.trim() || "Changed nothing";
     const rest = entry.ops.length - 1;
-    return rest === 0 ? describeChange(first) : `${describeChange(first)} and ${rest} more ${rest === 1 ? "change" : "changes"}`;
+    return rest === 0 ? describeChange(first, names) : `${describeChange(first, names)} and ${rest} more ${rest === 1 ? "change" : "changes"}`;
   }
   // Story 13.4: a deploy reads as History reads it (one status table), so a cancelled or unknown one is never "Deployed".
   return deployTitle(entry);
 }
 
 /** A Recent activity row: the title, who (story 12.15: by name, and who accepted a suggestion) and the kind, and the age. */
-export function activityRow(entry: TimelineEntry, userId: string | null, now: number, people?: People) {
+export function activityRow(entry: TimelineEntry, userId: string | null, now: number, people?: People, names?: ChangeNames) {
   const secondary =
     entry.kind === "change"
       ? `${changeCredit(entry, userId, people)} · revision ${entry.revision}`
       : entry.kind === "approval"
         ? `${authorName(entry.actor, userId, people)} · asked by ${approvalRequester(entry)}`
         : `${authorName(entry.actor, userId, people)} · deploy`;
-  return { id: entry.id, title: activityTitle(entry), secondary, meta: relativeAge(entry.at, now) };
+  return { id: entry.id, title: activityTitle(entry, names), secondary, meta: relativeAge(entry.at, now) };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

@@ -6,6 +6,7 @@ import { readinessCopy, subjectOfIssue } from "../../copy/readiness.ts";
 import { useApprovals } from "../../data/approvals.ts";
 import { useEnvironments } from "../../data/environments.ts";
 import { useProjectPeople } from "../../data/people.ts";
+import { timelineChangeNames } from "../../copy/change-names.ts";
 import { useEnvironmentHealth } from "../../data/health.ts";
 import { useCan } from "../../data/permissions.ts";
 import { useProposals } from "../../data/proposals.ts";
@@ -264,9 +265,11 @@ export function OverviewPage({ project }: { project: string }) {
     return { bricks, tables, workflows, connections };
   }, [projectState, catalog, issues]);
 
+  // Story 13.3: workflows and steps by name (the project's, else the names the timeline's ops carried).
+  const names = useMemo(() => timelineChangeNames(projectState?.workflows, timeline.data?.all ?? []), [projectState?.workflows, timeline.data]);
   const rows = useMemo(
-    () => (timeline.data?.entries ?? []).slice(0, RECENT_ACTIVITY).map((entry) => activityRow(entry, userId, now, people)),
-    [timeline.data, userId, now, people],
+    () => (timeline.data?.entries ?? []).slice(0, RECENT_ACTIVITY).map((entry) => activityRow(entry, userId, now, people, names)),
+    [timeline.data, userId, now, people, names],
   );
   const openActivity = (id: string) => {
     if (id.startsWith("rev:")) void navigate({ to: "/p/$project/history/$revision", params: { project, revision: id.slice(4) }, search });
