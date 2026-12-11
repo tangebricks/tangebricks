@@ -1,6 +1,8 @@
 // Story 11.1 (AD-10; EXPERIENCE.md Voice and Tone, Deploys): the plain words of the Deploys page, its environment cards
 // and its deploy history. Sentence case; health is a dot and a word; every empty state says what to do next.
 
+import { itOrThem } from "./count.ts";
+
 /** The environments, by their id (the URL keeps the id). */
 const ENVIRONMENT_NAMES = { production: "Production", preview: "Preview", sandbox: "Sandbox" } as const;
 
@@ -169,7 +171,7 @@ export const PLAN_SHEET_COPY = {
     lastGood: (age: string) => `Last worked ${age}`,
     noPermissions: (account: string, last4: string, labels: string[]) =>
       labels.length > 0
-        ? `The Cloudflare token for ${account} (ending ${last4}) doesn't have the permissions Studio needs: ${labels.join(", ")}. Connect a token with them in Connections.`
+        ? `The Cloudflare token for ${account} (ending ${last4}) doesn't have the ${labels.length === 1 ? "permission" : "permissions"} Studio needs: ${labels.join(", ")}. Connect a token with ${itOrThem(labels.length)} in Connections.`
         : `The Cloudflare token for ${account} (ending ${last4}) doesn't have the permissions Studio needs. Connect a token with them in Connections.`,
     globalKey: (account: string, last4: string) =>
       `The Cloudflare key for ${account} (ending ${last4}) is a Global API Key, which Studio doesn't deploy with. Connect a scoped API token in Connections.`,

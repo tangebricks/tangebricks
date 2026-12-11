@@ -175,15 +175,18 @@ test.describe("Story 8.7: History as one timeline", () => {
     await expect(page.getByTestId("sidebar-item-history")).toHaveAttribute("aria-current", "page");
 
     // One list, newest first: each row its plain title, type, author, revision and age. The deploy is the real one.
-    await expect(rows(page)).toHaveCount(4, { timeout: 15_000 });
+    // Story 12.15: Alice's decision on the agent's deploy request is a row too, with who decided and who asked.
+    await expect(rows(page)).toHaveCount(5, { timeout: 15_000 });
     await expect(rows(page).nth(0)).toContainText("Add the customers data table");
     await expect(rows(page).nth(0)).toContainText("Change · You · revision 3");
     await expect(rows(page).nth(0)).toContainText(/Just now|\d+ min ago/);
     await expect(rows(page).nth(1)).toContainText("Deployed revision 2 to preview");
     await expect(rows(page).nth(1)).toContainText("Deploy · Claude Desktop");
-    await expect(rows(page).nth(2)).toContainText("Add the Invoice Billing Flow workflow");
-    await expect(rows(page).nth(2)).toContainText("Change · Claude Desktop · revision 2");
-    await expect(rows(page).nth(3)).toContainText("Add the invoices data table");
+    await expect(rows(page).nth(2)).toContainText("Approved deploying revision 2 to preview");
+    await expect(rows(page).nth(2)).toContainText("Approval · You · asked by Claude Desktop");
+    await expect(rows(page).nth(3)).toContainText("Add the Invoice Billing Flow workflow");
+    await expect(rows(page).nth(3)).toContainText("Change · Claude Desktop · revision 2");
+    await expect(rows(page).nth(4)).toContainText("Add the invoices data table");
     // The timeline's content is the tab panel the Timeline tab controls.
     const panel = page.locator(VIEW).getByRole("tabpanel");
     await expect(panel).toHaveAttribute("aria-labelledby", (await page.locator(VIEW).getByRole("tab", { name: "Timeline" }).getAttribute("id")) ?? "");
@@ -210,13 +213,22 @@ test.describe("Story 8.7: History as one timeline", () => {
     await expect(page.locator(VIEW).getByRole("combobox", { name: "Author" })).toContainText("Nobody");
     await empty.getByRole("button", { name: "Clear filters" }).click();
     await expect.poll(() => new URL(page.url()).search).toBe("");
-    await expect(rows(page)).toHaveCount(4, { timeout: 15_000 });
+    await expect(rows(page)).toHaveCount(5, { timeout: 15_000 });
 
     // Type: deploys only; the deploy row is selected by `?deploy=`, and leads to its revision.
     await pick(page, "Type", "Deploys");
     await expect.poll(() => param(page, "type")).toBe("deploys");
-    await expect(rows(page)).toHaveCount(1);
+    // Story 12.15: the Deploys type keeps the approval decisions; one opens with who decided and who asked.
+    await expect(rows(page)).toHaveCount(2);
+    await rows(page).nth(1).click();
+    await expect(page.getByTestId("history-detail")).toHaveAttribute("data-kind", "approval");
+    await expect.poll(() => param(page, "approval")).not.toBeNull();
+    await expect(page.getByTestId("history-detail-title")).toHaveText("Approved deploying revision 2 to preview");
+    await expect(page.getByTestId("history-detail-author")).toHaveText("You");
+    await expect(page.getByTestId("history-detail-requester")).toHaveText("Asked by Claude Desktop");
+    await expectAxeClean(page);
     await rows(page).nth(0).click();
+    expect(param(page, "approval")).toBeNull();
     await expect.poll(() => param(page, "deploy")).toBe(deployId);
     await expect(page.getByTestId("history-detail")).toHaveAttribute("data-kind", "deploy");
     await expect(page.getByTestId("history-detail-title")).toHaveText("Deployed revision 2 to preview");
@@ -228,7 +240,7 @@ test.describe("Story 8.7: History as one timeline", () => {
     await pick(page, "Type", "Changes and deploys");
     await pick(page, "Time", "Last 24 hours");
     await expect.poll(() => param(page, "since")).toBe("24h");
-    await expect(rows(page)).toHaveCount(4);
+    await expect(rows(page)).toHaveCount(5);
     await pick(page, "Time", "Any time");
     await expect.poll(() => param(page, "since")).toBeNull();
 
@@ -403,6 +415,8 @@ test.describe("Story 8.7: History as one timeline", () => {
     await page.goto(`/p/${PROJECT}/history?type=deploys&since=24h`);
     await page.unroute(ACTIVITY);
     await page.route(ACTIVITY, (route) => route.fulfill({ json: { project: PROJECT, events: [], total: 0, filters: {} } }));
+    // Story 12.15: the Deploys type keeps approval decisions too; none here.
+    await page.route(`**/api/projects/${PROJECT}/approvals*`, (route) => route.fulfill({ json: { approvals: [] } }));
     await page.reload();
     await expect(empty).toContainText("Nothing in the history matches these filters.", { timeout: 15_000 });
     await empty.getByRole("button", { name: "Clear filters" }).click();

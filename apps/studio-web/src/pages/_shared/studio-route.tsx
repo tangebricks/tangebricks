@@ -5,6 +5,8 @@ import type { ReactNode } from "react";
 import { StudioPageView, StudioShell } from "../../components/StudioShell.tsx";
 import { canonicalPath, sameSearch } from "../../navigation.ts";
 import { PhoneFrame } from "../../phone/frame.tsx";
+import type { PhoneFrameProps } from "../../phone/frame.tsx";
+import { useInviteAnswer } from "../../shell/invite-answer.tsx";
 import { useFrameMode } from "../../phone/use-phone.ts";
 import { PhoneViewProvider } from "../../phone/view-switch.tsx";
 import { isSigningOut } from "../../shell/sign-out.ts";
@@ -90,6 +92,21 @@ function useLayoutRoute(route: StudioRoute, inStore: boolean): boolean {
   return appliedKey === key;
 }
 
+/**
+ * Story 12.15: the phone frame with the person's open invites. Answering one is the shell's dialog (11.16), rendered
+ * here beside the frame, so the phone's own modules never import a dialog (the dependency-cruiser rule
+ * studio-web-phone-no-editing-surface): joining an org changes the person's memberships, not the project.
+ */
+function PhoneFrameWithInvites(props: Omit<PhoneFrameProps, "invites">) {
+  const answer = useInviteAnswer();
+  return (
+    <>
+      <PhoneFrame {...(props as PhoneFrameProps)} invites={{ list: answer.invites, onOpen: answer.open }} />
+      {answer.dialog}
+    </>
+  );
+}
+
 /** `/p/$project`: the legacy shell for a project the signed-in user has; "Project not found" for any other. */
 export function ProjectFrame({ project }: { project: string }) {
   const known = useStudioStore((s) => s.projects.find((p) => p.project === project));
@@ -102,7 +119,7 @@ export function ProjectFrame({ project }: { project: string }) {
   if (!ready) return null;
   // Story 12.1 (AD-12): below 1024px, the phone frame over the same routes; it never renders the desktop page. The
   // frame is chosen at load and on navigation only, never mid-page (review of #230, H1).
-  if (mode.phone) return <PhoneFrame project={project} onChooseDesktop={mode.chooseDesktopView} />;
+  if (mode.phone) return <PhoneFrameWithInvites project={project} onChooseDesktop={mode.chooseDesktopView} />;
   return (
     <PhoneViewProvider onChoose={() => mode.choosePhoneView(`/p/${encodeURIComponent(project)}/overview`)}>
       <StudioShell>
@@ -126,7 +143,7 @@ export function OrgFrame({ org }: { org: string }) {
   if (!known) return <NotFoundPage kind="org" name={org} />;
   if (!ready) return null;
   // Story 12.1: on the phone the org's pages say "Open on desktop", under the org's name (no project, no tab bar).
-  if (mode.phone) return <PhoneFrame org={{ id: org, name: orgName ?? org }} onChooseDesktop={mode.chooseDesktopView} />;
+  if (mode.phone) return <PhoneFrameWithInvites org={{ id: org, name: orgName ?? org }} onChooseDesktop={mode.chooseDesktopView} />;
   return (
     <PhoneViewProvider onChoose={() => mode.choosePhoneView()}>
       <StudioShell>

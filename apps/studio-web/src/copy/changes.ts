@@ -4,13 +4,14 @@ import { describeError } from "./errors.ts";
 import { readinessCopy, subjectOfNeed } from "./readiness.ts";
 import type { NamedWorkflows } from "./readiness.ts";
 import { triggerTagText } from "./workflows.ts";
+import { countOf } from "./count.ts";
 
 // Story 8.1 (EXPERIENCE.md Voice and Tone; architecture Consistency Conventions): one change of a suggested change in
 // plain words. UI copy uses the plain names (step, data table, connection); the ids stay as the server sent them,
 // because the builder searches for them. Story 8.4 adds the names of the objects the Inbox groups changes under, and
 // the words for an accept the server refuses (AD-10: the sentence here, the wire code only in a collapsed Details).
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const plural = countOf;
 
 /** The kinds of object a change can touch, as a group heading names them. */
 export const OBJECT_KIND = {

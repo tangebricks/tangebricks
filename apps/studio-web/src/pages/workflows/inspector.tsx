@@ -11,7 +11,6 @@ import { replayLocked, useStudioStore } from "../../store.ts";
 import {
   DEFAULT_CATALOG,
   computeStudioValidationIssues,
-  formatAuthorBadge,
   getCatalogNodeDefinition,
   getEffectiveNodePorts,
   getPaletteCatalogItems,
@@ -57,6 +56,8 @@ import {
   validNewSettingKey,
 } from "./step-settings.ts";
 import type { SettingField, StepDraft } from "./step-settings.ts";
+import { UNKNOWN_PERSON, authorDisplayName, useProjectPeople } from "../../data/people.ts";
+import type { People } from "../../data/people.ts";
 
 // Story 9.3 (EXPERIENCE.md Workflows, Inspector, State Patterns; component-specs 3, 11; the epic's decision that the
 // src/ui Inspector and ExpressionField replace RightDock on the canvas): the Workflows page's inspector. A selected step
@@ -83,9 +84,11 @@ function stepCardRef(nodeId: string): RefObject<HTMLElement | null> {
   } as RefObject<HTMLElement | null>;
 }
 
-function authorWord(author: AuthorAttribution, me: string | undefined): string {
-  if (author.type === "agent") return formatAuthorBadge(author).displayName.replace(/^agent:/, "");
-  return author.id === me ? INSPECTOR_COPY.conflict.you : INSPECTOR_COPY.conflict.someone;
+/** Who made the conflicting change: you in another tab, or anyone else by the shared author name (story 12.15). */
+function authorWord(author: AuthorAttribution, me: string | undefined, people: People): string {
+  if (author.type === "human" && author.id.replace(/^user:/, "") === me) return INSPECTOR_COPY.conflict.you;
+  const name = authorDisplayName(author, me ?? null, people);
+  return name === UNKNOWN_PERSON ? INSPECTOR_COPY.conflict.someone : name;
 }
 
 function Section({ title, children, testId }: { title: string; children: ReactNode; testId?: string }) {
@@ -117,6 +120,7 @@ function StepInspector({ workflow, node, draft, onDraftChange, onDiscard, onClos
   const readiness = useStudioStore((s) => s.readiness);
   const secrets = useStudioStore((s) => s.secrets);
   const user = useStudioStore((s) => s.user);
+  const people = useProjectPeople(useStudioStore((s) => s.activeProjectId));
   const commitOps = useStudioStore((s) => s.commitOps);
   const selectItem = useStudioStore((s) => s.selectItem);
   const pendingConflict = useStudioStore((s) => s.pendingConflict);
@@ -347,7 +351,7 @@ function StepInspector({ workflow, node, draft, onDraftChange, onDiscard, onClos
       <div data-testid="step-inspector" data-step={node.id} className="flex min-w-0 flex-col gap-5">
         {conflict ? (
           <ConflictCard
-            title={INSPECTOR_COPY.conflict.title(authorWord(conflict.conflictingAuthor, user?.id))}
+            title={INSPECTOR_COPY.conflict.title(authorWord(conflict.conflictingAuthor, user?.id, people))}
             body={INSPECTOR_COPY.conflict.body}
             rows={conflictRows(node.type, { data: conflict.mineData, label: conflict.mineLabel }, { data: conflict.aiData, label: conflict.aiLabel })}
             labels={{

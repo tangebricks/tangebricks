@@ -105,7 +105,8 @@ describe("Story 2.5: Read-only @xyflow/react Workflow Canvas", () => {
     expect(credit.querySelector('[data-testid^="node-handle-in-n-credit-"]')).not.toBeNull();
     expect(credit.querySelector('[data-testid^="node-handle-out-n-credit-"]')).not.toBeNull();
     expect(screen.queryByTestId("node-handle-in-n-start-in")).toBeNull();
-    expect(screen.getByTestId("node-author-badge-n-credit").textContent).toContain("agent:claude-desktop");
+    // Story 12.15: an agent by its name (the robot icon marks it an agent), never an "agent:" id.
+    expect(screen.getByTestId("node-author-badge-n-credit").textContent).toBe("claude-desktop");
 
     // Switch to wf-digest through the switcher's menu
     const menu = await openMenu("workflow-switcher");

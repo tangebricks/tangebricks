@@ -9,7 +9,8 @@ import { describeError } from "../../copy/errors.ts";
 import { useCan } from "../../data/permissions.ts";
 import { useRevert, useRevisionDiff } from "../../data/revisions.ts";
 import type { RevertRequest } from "../../data/revisions.ts";
-import type { TimelineChange, TimelineDeploy } from "../../data/timeline.ts";
+import type { People } from "../../data/people.ts";
+import type { TimelineApproval, TimelineChange, TimelineDeploy } from "../../data/timeline.ts";
 import { useStudioStore } from "../../store.ts";
 import { Button } from "../../ui/button.tsx";
 import { ConfirmDialog } from "../../ui/dialog.tsx";
@@ -19,7 +20,20 @@ import { Select } from "../../ui/select.tsx";
 import type { SelectOption } from "../../ui/select.tsx";
 import { Loading, Skeleton } from "../../ui/skeleton.tsx";
 import { Tag } from "../../ui/tag.tsx";
-import { absoluteTime, authorName, changeTitle, deployResult, deployTitle, envWords, relativeAge, revertConsequence } from "./items.ts";
+import {
+  absoluteTime,
+  approvalRequester,
+  approvalResult,
+  approvalTitle,
+  authorName,
+  changeCredit,
+  changeTitle,
+  deployResult,
+  deployTitle,
+  envWords,
+  relativeAge,
+  revertConsequence,
+} from "./items.ts";
 
 // Story 8.7 (EXPERIENCE.md History): the selected row's detail. A change shows what it did in plain words (the plain
 // summary of its semantic diff, from the diff endpoint), then its actions: Undo on the latest revision only, Revert to
@@ -114,6 +128,8 @@ export interface RevisionDetailProps {
   focusHeading?: boolean;
   onHeadingFocused?: () => void;
   userId: string | null;
+  /** Story 12.15: the org's people, so authors are named, never shown by id. */
+  people?: People;
   now: number;
 }
 
@@ -136,6 +152,7 @@ export function RevisionDetail({
   focusHeading = false,
   onHeadingFocused,
   userId,
+  people,
   now,
 }: RevisionDetailProps) {
   const headingId = useId();
@@ -188,7 +205,7 @@ export function RevisionDetail({
     >
       <header className="flex min-w-0 flex-col gap-2">
         <Meta>
-          <span data-testid="history-detail-author">{authorName(change.actor, userId)}</span>
+          <span data-testid="history-detail-author">{changeCredit(change, userId, people)}</span>
           {" · "}
           <When at={change.at} now={now} />
           {" · "}
@@ -346,10 +363,12 @@ export interface DeployDetailProps {
   /** Opens the deployed revision's row, when the timeline has it. */
   onShowRevision: ((revision: number) => void) | null;
   userId: string | null;
+  /** Story 12.15: the org's people, so authors are named, never shown by id. */
+  people?: People;
   now: number;
 }
 
-export function DeployDetail({ deploy, onShowRevision, userId, now }: DeployDetailProps) {
+export function DeployDetail({ deploy, onShowRevision, userId, people, now }: DeployDetailProps) {
   const headingId = useId();
   const result = deployResult(deploy);
   return (
@@ -362,7 +381,7 @@ export function DeployDetail({ deploy, onShowRevision, userId, now }: DeployDeta
     >
       <header className="flex min-w-0 flex-col gap-2">
         <Meta>
-          <span data-testid="history-detail-author">{authorName(deploy.actor, userId)}</span>
+          <span data-testid="history-detail-author">{authorName(deploy.actor, userId, people)}</span>
           {" · "}
           <When at={deploy.at} now={now} />
         </Meta>
@@ -378,6 +397,51 @@ export function DeployDetail({ deploy, onShowRevision, userId, now }: DeployDeta
         <footer className="flex min-w-0 flex-wrap items-center justify-end gap-2">
           <Button data-testid="history-show-revision" onClick={() => onShowRevision(deploy.revision ?? 0)}>
             Show revision {deploy.revision}
+          </Button>
+        </footer>
+      ) : null}
+    </article>
+  );
+}
+
+export interface ApprovalDetailProps {
+  approval: TimelineApproval;
+  /** Opens the revision the request was for, when the timeline has it. */
+  onShowRevision: ((revision: number) => void) | null;
+  userId: string | null;
+  people?: People;
+  now: number;
+}
+
+/** Story 12.15: a decided approval request: what was asked, who decided and when, and who asked. */
+export function ApprovalDetail({ approval, onShowRevision, userId, people, now }: ApprovalDetailProps) {
+  const headingId = useId();
+  return (
+    <article
+      aria-labelledby={headingId}
+      data-testid="history-detail"
+      data-kind="approval"
+      data-approval-id={approval.approvalId}
+      className="flex min-w-0 flex-col gap-5 rounded-md elev-1 p-5"
+    >
+      <header className="flex min-w-0 flex-col gap-2">
+        <Meta>
+          <span data-testid="history-detail-author">{authorName(approval.actor, userId, people)}</span>
+          {" · "}
+          <When at={approval.at} now={now} />
+        </Meta>
+        <h2 id={headingId} data-testid="history-detail-title" className="type-h2 text-text-primary">
+          {approvalTitle(approval)}
+        </h2>
+        <p className="flex items-center gap-2 type-body text-text-secondary">
+          <Tag status={approvalResult(approval).status}>{approvalResult(approval).word}</Tag>
+          <span data-testid="history-detail-requester">Asked by {approvalRequester(approval)}</span>
+        </p>
+      </header>
+      {onShowRevision ? (
+        <footer className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+          <Button data-testid="history-show-revision" onClick={() => onShowRevision(approval.revision)}>
+            Show revision {approval.revision}
           </Button>
         </footer>
       ) : null}

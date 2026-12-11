@@ -23,6 +23,7 @@ import type { BrickFilters } from "./brick-face.ts";
 import { ImportApiSheet } from "./import-sheet.tsx";
 import { useBrickInspector } from "./inspector.tsx";
 import { BricksToolbar } from "./toolbar.tsx";
+import { authorDisplayName, useProjectPeople } from "../../data/people.ts";
 
 // Story 10.1 (EXPERIENCE.md Bricks, State Patterns; AD-1, AD-2, AD-13; the epic's tracer): the Bricks page on the new
 // shell. The tabs In your app, Catalog and Imported APIs, then search, category chips and "Include experimental", all
@@ -70,6 +71,8 @@ export function BricksPage() {
   const integrations = useStudioStore((s) => s.integrations ?? DEFAULT_INTEGRATIONS);
   const selection = useStudioStore((s) => s.selection);
   const highlightedTargets = useStudioStore((s) => s.highlightedTargets);
+  const userId = useStudioStore((s) => s.user?.id ?? null);
+  const people = useProjectPeople(useStudioStore((s) => s.activeProjectId));
   const canvasVisualDiff = useStudioStore((s) => s.canvasVisualDiff);
   const isMutating = useStudioStore((s) => s.isMutating);
   const mutationError = useStudioStore((s) => s.mutationError);
@@ -217,7 +220,7 @@ export function BricksPage() {
         review={review}
         note={note}
         highlighted={Boolean(highlight)}
-        author={highlight ? { label: highlight.authorLabel, agent: highlight.isAgent } : undefined}
+        author={highlight ? { label: authorDisplayName(highlight.author, userId, people), agent: highlight.isAgent } : undefined}
         selected={selection?.kind === "brick" && selection.id === manifest.id}
         onOpen={() => selectItem({ kind: "brick", id: manifest.id })}
         action={

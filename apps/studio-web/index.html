@@ -1,12 +1,15 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en" class="dark" style="background-color: #000000; color-scheme: dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Story 12.15: black before the app's CSS loads, so the first paint and the phone's browser bar never show another colour. -->
+    <meta name="theme-color" content="#000000" />
+    <meta name="color-scheme" content="dark" />
     <title>Tangebricks Studio</title>
     <link rel="manifest" href="/manifest.webmanifest" />
   </head>
-  <body class="bg-slate-950 antialiased">
+  <body style="background-color: #000000; margin: 0" class="antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

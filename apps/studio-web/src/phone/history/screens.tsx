@@ -6,12 +6,13 @@ import { describeError } from "../../copy/errors.ts";
 import { PHONE_HISTORY_COPY as COPY } from "../../copy/phone-history.ts";
 import { useRevisionDiff } from "../../data/revisions.ts";
 import type { TimelineChange, TimelineDeploy } from "../../data/timeline.ts";
-import { absoluteTime, authorName, changeTitle, deployResult, deployTitle, envWords, relativeAge } from "../../pages/_shared/history-items.ts";
+import { absoluteTime, authorName, changeCredit, changeTitle, deployResult, deployTitle, envWords, relativeAge } from "../../pages/_shared/history-items.ts";
 import { ErrorState } from "../../ui/error-state.tsx";
 import { Link } from "../../ui/link.tsx";
 import { Loading, Skeleton } from "../../ui/skeleton.tsx";
 import { Tag } from "../../ui/tag.tsx";
 import { usePageLink } from "../open-on-desktop.tsx";
+import type { People } from "../../data/people.ts";
 
 // Story 12.9 (EXPERIENCE.md History; AD-12): a change or a deploy on the phone, each as its own screen. A change says who
 // made it and when, and what it changed in plain words (the plain summary of its diff and its changed items). Where the
@@ -113,6 +114,7 @@ export function RevisionScreen({
   latest,
   search,
   userId,
+  people,
   now,
 }: {
   project: string;
@@ -120,6 +122,7 @@ export function RevisionScreen({
   latest: boolean;
   search: HistoryFilters;
   userId: string | null;
+  people?: People;
   now: number;
 }) {
   const headingId = useId();
@@ -128,7 +131,7 @@ export function RevisionScreen({
       <BackLink project={project} search={search} />
       <header className="flex min-w-0 flex-col gap-2">
         <Meta>
-          <span>{authorName(change.actor, userId)}</span>
+          <span data-testid="phone-history-credit">{changeCredit(change, userId, people)}</span>
           {" · "}
           <When at={change.at} now={now} />
           {" · "}
@@ -160,6 +163,7 @@ export function DeployScreen({
   hasRevision,
   search,
   userId,
+  people,
   now,
 }: {
   project: string;
@@ -168,6 +172,7 @@ export function DeployScreen({
   hasRevision: boolean;
   search: HistoryFilters;
   userId: string | null;
+  people?: People;
   now: number;
 }) {
   const headingId = useId();
@@ -177,7 +182,7 @@ export function DeployScreen({
       <BackLink project={project} search={search} />
       <header className="flex min-w-0 flex-col gap-2">
         <Meta>
-          <span>{authorName(deploy.actor, userId)}</span>
+          <span>{authorName(deploy.actor, userId, people)}</span>
           {" · "}
           <When at={deploy.at} now={now} />
         </Meta>

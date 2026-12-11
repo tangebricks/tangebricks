@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { PHONE_OVERVIEW_COPY as COPY } from "../../copy/phone-overview.ts";
 import { useEnvironments } from "../../data/environments.ts";
+import { useProjectPeople } from "../../data/people.ts";
 import { useEnvironmentHealth } from "../../data/health.ts";
 import { useReadinessIssues } from "../../data/readiness.ts";
 import { useTimeline } from "../../data/timeline.ts";
@@ -36,6 +37,7 @@ export function PhoneOverview({ project }: { project: string }) {
   const now = useNow();
   const orgId = useStudioStore((s) => s.activeOrgId);
   const userId = useStudioStore((s) => s.user?.id ?? null);
+  const people = useProjectPeople(project);
   const projectState = useStudioStore((s) => s.projectState);
   const catalog = useStudioStore((s) => s.catalog);
   const latestRevision = useStudioStore((s) => s.currentRevision);
@@ -76,8 +78,8 @@ export function PhoneOverview({ project }: { project: string }) {
     };
   }, [projectState, catalog, issues]);
   const rows = useMemo(
-    () => (timeline.data?.entries ?? []).slice(0, RECENT_ACTIVITY).map((entry) => activityRow(entry, userId, now)),
-    [timeline.data, userId, now],
+    () => (timeline.data?.entries ?? []).slice(0, RECENT_ACTIVITY).map((entry) => activityRow(entry, userId, now, people)),
+    [timeline.data, userId, now, people],
   );
 
   if (!projectState) {

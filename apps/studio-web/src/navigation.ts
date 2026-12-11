@@ -118,6 +118,7 @@ export interface StudioView {
   historySince: "" | "24h" | "7d" | "30d";
   historyCompare: string;
   historyDeploy: string;
+  historyApproval: string;
   /**
    * Bricks page (story 10.1): the tab (`tab=catalog|imported`, In your app when omitted), the search (`q`), the category
    * chip (`category`) and whether experimental bricks show (`experimental=1`). Kept here so a navigation the store asks
@@ -178,6 +179,7 @@ export const DEFAULT_VIEW: StudioView = {
   historySince: "",
   historyCompare: "",
   historyDeploy: "",
+  historyApproval: "",
   bricksTab: "app",
   bricksQuery: "",
   bricksCategory: "",
@@ -352,6 +354,8 @@ export const historySearchSchema = z.object({
   since: choice(["24h", "7d", "30d"]),
   compare: revisionNumber,
   deploy: text,
+  /** Story 12.15: a selected approval decision (its approval id). */
+  approval: text,
 });
 
 /**
@@ -748,6 +752,7 @@ export function viewFromSearch(nav: StudioNavTab, search: StudioSearch, current:
     view.historySince = search.since === "24h" || search.since === "7d" || search.since === "30d" ? search.since : "";
     view.historyCompare = search.compare ?? "";
     view.historyDeploy = search.deploy ?? "";
+    view.historyApproval = search.approval ?? "";
   }
   return view;
 }
@@ -845,6 +850,7 @@ export function hrefForState(state: StudioNavigationState): string | null {
       put("since", state.view.historySince);
       put("compare", selection?.kind === "revision" ? state.view.historyCompare : null);
       put("deploy", selection?.kind === "revision" ? null : state.view.historyDeploy);
+      put("approval", selection?.kind === "revision" ? null : state.view.historyApproval);
     } else if (nav === "deploys") {
       put("section", state.view.deploysSection);
     } else if (nav === "agents") {

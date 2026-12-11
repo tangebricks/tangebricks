@@ -25,13 +25,14 @@
  * tokens (the ship pages have their own, epic 11).
  */
 @theme {
-  --color-surface-base: #020617;
-  --color-surface-canvas: #090d16;
-  --color-surface-raised: #0f172a;
-  --color-surface-control: #1e293b;
-  --color-border: #1e293b;
-  --color-border-strong: #334155;
-  --color-text-on-accent: #020617;
+  /* Story 12.15: the legacy surfaces point at the black token ladder, so no old navy shows anywhere (DESIGN.md Colors). */
+  --color-surface-base: var(--color-surface-0);
+  --color-surface-canvas: var(--color-surface-0);
+  --color-surface-raised: var(--color-surface-1);
+  --color-surface-control: var(--color-surface-3);
+  --color-border: var(--color-border-2);
+  --color-border-strong: var(--color-border-3);
+  --color-text-on-accent: var(--color-on-platinum);
   --color-accent: #f59e0b;
   --color-accent-hover: #fbbf24;
 
@@ -71,9 +72,6 @@
   --color-sky-300: #7dd3fc;
   --color-sky-400: #38bdf8;
   --color-sky-500: #0ea5e9;
-  --color-slate-700: #334155;
-  --color-slate-900: #0f172a;
-  --color-slate-950: #020617;
   --color-white: #fff;
 
   /*
@@ -150,12 +148,8 @@
   }
 }
 
-:root {
-  --surface-base: #020617;
-}
-
 body {
-  background-color: var(--surface-base);
+  background-color: var(--color-surface-0);
   color: var(--color-text-primary);
   font-family:
     Inter,

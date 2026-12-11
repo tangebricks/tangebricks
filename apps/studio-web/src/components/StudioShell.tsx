@@ -2,15 +2,14 @@ import { QueryClientContext } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { StudioApiError, describeUpgradeIndicator, fetchEnvironmentUpgrades, promoteSandboxToByoc } from "../api.ts";
+import { describeUpgradeIndicator, fetchEnvironmentUpgrades, promoteSandboxToByoc } from "../api.ts";
 import type { EnvironmentUpgradesPayload, ProjectDeployEnvironmentRecord, StudioSandboxSummaryPayload } from "../api.ts";
 import { AccountMenu } from "../shell/account-menu.tsx";
 import type { AccountMenuProps } from "../shell/account-menu.tsx";
-import { InviteDialog } from "../shell/invite-dialog.tsx";
-import { INVITE_COPY } from "../copy/settings.ts";
+import { useInviteAnswer } from "../shell/invite-answer.tsx";
+import { useProjectPeople } from "../data/people.ts";
 import { NEW_PROJECT_COPY, NO_PROJECT_COPY } from "../copy/projects.ts";
 import { describeError } from "../copy/errors.ts";
-import { useAnswerInvite, useMyInvites } from "../data/members.ts";
 import { EnvironmentChip } from "../shell/environment-chip.tsx";
 import { LegacyPageToolbar } from "../shell/legacy-page-toolbar.tsx";
 import { OfflineBanner } from "../shell/offline-banner.tsx";
@@ -120,52 +119,11 @@ export function StudioPageView({ nav }: { nav: StudioNavTab }) {
  * decline. Rendered only with a user, so signing out leaves no invites query behind.
  */
 function SignedInAccountMenu(props: Omit<AccountMenuProps, "invites" | "onOpenInvite">) {
-  const myInvites = useMyInvites(true);
-  const answerInvite = useAnswerInvite();
-  const [openInviteId, setOpenInviteId] = useState<string | null>(null);
-  // Story 11.16 review: the invite changed to another role while open; the dialog stays, showing the new role.
-  const [changedInviteId, setChangedInviteId] = useState<string | null>(null);
-  const openInvite = myInvites.data?.find((invite) => invite.id === openInviteId) ?? null;
-  const openOrClose = (inviteId: string | null) => {
-    setChangedInviteId(null);
-    setOpenInviteId(inviteId);
-  };
-  const answer = (choice: "accept" | "decline") => {
-    if (!openInvite) return;
-    answerInvite.mutate(
-      { inviteId: openInvite.id, orgId: openInvite.orgId, role: openInvite.role, answer: choice },
-      {
-        onSuccess: (joinOrg) => {
-          openOrClose(null);
-          void toast(choice === "accept" ? INVITE_COPY.joined(openInvite.orgName) : INVITE_COPY.declined(openInvite.orgName));
-          joinOrg?.();
-        },
-        onError: (error) => {
-          if (error instanceof StudioApiError && error.code === "INVITE_CHANGED") {
-            // The invites query refetches on settle; the dialog then shows the new role and a note.
-            setChangedInviteId(openInvite.id);
-            return;
-          }
-          openOrClose(null);
-          void toast(describeError(error).text, { tone: "error" });
-        },
-      },
-    );
-  };
+  const invites = useInviteAnswer();
   return (
     <>
-      <AccountMenu {...props} invites={myInvites.data ?? []} onOpenInvite={openOrClose} />
-      {openInvite ? (
-        <InviteDialog
-          orgName={openInvite.orgName}
-          role={openInvite.role}
-          invitedByName={openInvite.invitedByName}
-          answering={answerInvite.isPending ? (answerInvite.variables?.answer ?? null) : null}
-          onAnswer={answer}
-          onClose={() => openOrClose(null)}
-          changed={changedInviteId === openInvite.id}
-        />
-      ) : null}
+      <AccountMenu {...props} invites={invites.invites} onOpenInvite={invites.open} />
+      {invites.dialog}
     </>
   );
 }
@@ -176,6 +134,7 @@ export function StudioShell({ children }: StudioShellProps = {}) {
   const activeOrgId = useStudioStore((s) => s.activeOrgId);
   const projects = useStudioStore((s) => s.projects);
   const activeProjectId = useStudioStore((s) => s.activeProjectId);
+  const people = useProjectPeople(activeProjectId);
   const currentRevision = useStudioStore((s) => s.currentRevision);
   const syncStatus = useStudioStore((s) => s.syncStatus);
   const projectState = useStudioStore((s) => s.projectState);
@@ -358,6 +317,8 @@ export function StudioShell({ children }: StudioShellProps = {}) {
           projectState,
           catalog,
           revisions,
+          userId: user?.id ?? null,
+          people,
           openPage: setActiveNav,
           select: (selection, nav) => selectItem(selection, nav),
           toggleOutline: () => {
@@ -368,7 +329,7 @@ export function StudioShell({ children }: StudioShellProps = {}) {
         recentPaletteIds,
         (id) => setRecentPaletteIds((ids) => rememberRecent(ids, id)),
       ),
-    [projectState, catalog, revisions, setActiveNav, selectItem, workflowOutlineMode, setWorkflowOutlineMode, recentPaletteIds],
+    [projectState, catalog, revisions, user, people, setActiveNav, selectItem, workflowOutlineMode, setWorkflowOutlineMode, recentPaletteIds],
   );
 
   // Story 7.14: Sign out ends the server session, then wipes every client trace (sign-out.ts) and the palette's recent

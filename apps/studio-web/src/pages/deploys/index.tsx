@@ -21,6 +21,7 @@ import { DeployHistory } from "./deploy-history.tsx";
 import { EnvironmentCards } from "./environment-cards.tsx";
 import { RollbackSheet } from "./rollback-sheet.tsx";
 import { UpgradesList } from "./upgrades-list.tsx";
+import { useProjectPeople } from "../../data/people.ts";
 
 // Story 11.1 (EXPERIENCE.md Deploys, State Patterns; AD-1, AD-2, AD-7, AD-13; the epic's tracer): the Deploys page on
 // the new shell. Three environment cards (Production, Preview, Sandbox) from the environments API, each with its health
@@ -51,6 +52,7 @@ export function DeploysPage() {
   const projectId = useStudioStore((s) => s.activeProjectId);
   const orgId = useStudioStore((s) => s.activeOrgId);
   const userId = useStudioStore((s) => s.user?.id ?? null);
+  const people = useProjectPeople(useStudioStore((s) => s.activeProjectId));
   const projectRevision = useStudioStore((s) => s.currentRevision);
   const env = useStudioStore((s) => s.view.environment);
   const section = useStudioStore((s) => s.view.deploysSection);
@@ -208,6 +210,7 @@ export function DeploysPage() {
               },
             })}
         userId={userId}
+        people={people}
         deployGate={deployGate}
         rollbackGate={rollbackGate}
         onDeploy={deploy}
