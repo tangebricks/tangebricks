@@ -179,11 +179,11 @@ test("the top bar and the environment chip on the deployed Studio", async ({ pag
   await expect(palette).toHaveCount(0);
   record("search", "the search control and Ctrl+K open the command palette");
 
-  // Deploy opens today's deploy flow (with no Cloudflare account connected: the zero-credential choice). Nothing is deployed.
+  // Deploy opens the deploy plan sheet (story 13.2: its sandbox path, saying so, with no Cloudflare account). Nothing is deployed.
   await page.getByTestId("deploy-button").click();
-  const deployFlow = page.getByTestId("zero-credential-deploy-modal").or(page.getByTestId("deploy-plan-modal"));
+  const deployFlow = page.getByTestId("deploy-plan-sheet");
   await expect(deployFlow).toBeVisible({ timeout: 30_000 });
-  const flow = (await page.getByTestId("zero-credential-deploy-modal").isVisible()) ? "zero-credential-deploy-modal" : "deploy-plan-modal";
+  const flow = `deploy-plan-sheet (${(await deployFlow.getAttribute("data-env")) ?? "unknown"})`;
   await page.keyboard.press("Escape");
   record("deploy", `Deploy opens ${flow}; closed without deploying`);
 

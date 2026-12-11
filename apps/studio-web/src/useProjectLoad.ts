@@ -22,7 +22,7 @@ export function useProjectLoad(project: string | null | undefined): ProjectLoadS
   const loadProjectProposals = useStudioStore((s) => s.loadProjectProposals);
 
   useEffect(() => {
-    if (!project || project === "unselected-project" || typeof fetch !== "function") {
+    if (!project || typeof fetch !== "function") {
       return;
     }
     void loadProjectProposals();

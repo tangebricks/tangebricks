@@ -193,11 +193,9 @@ export async function createOrgProject(
     body: JSON.stringify({ project }),
   });
   if (!res.ok) {
-    const err = (await res.json().catch(() => null)) as {
-      error?: { message?: string };
-      message?: string;
-    } | null;
-    throw new Error(err?.error?.message ?? err?.message ?? `Failed to create project (${res.status})`);
+    // Story 13.2: with the server's code, so the New project dialog words it (AD-10).
+    const err = (await res.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
+    throw new StudioApiError(res.status, err?.error?.code ?? "REQUEST_FAILED", err?.error?.message ?? `Failed to create project (${res.status})`);
   }
   const data = (await res.json()) as {
     project: string;
@@ -1442,57 +1440,6 @@ export function describeUpgradeIndicator(upgrades: Pick<EnvironmentUpgradesPaylo
     label: `Upgrade available (${upgrades.highest})`,
     title: moves.map((b) => `${b.id} ${b.from} → ${b.to} (${b.kind})`).join("\n"),
     major: upgrades.highest === "major",
-  };
-}
-
-export async function deployProjectToSandbox(
-  project: string,
-  body: {
-    orgId?: string;
-    rev?: number;
-  } = {},
-): Promise<{
-  ok: true;
-  project: string;
-  orgId: string;
-  sandboxId: string;
-  previewUrl: string;
-  buildHash: string;
-  codeHash: string;
-  graphHash: string;
-  revision: number;
-  reusedCachedBuild: boolean;
-  assembleCount: number;
-  timeToPreviewMs: number;
-  expiresAt: string;
-  sandbox: StudioSandboxSummaryPayload;
-}> {
-  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/sandbox/deploy`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    credentials: "include",
-    body: JSON.stringify(body),
-  });
-  const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-  if (!res.ok || !data?.ok) {
-    const errObj = data?.error as { message?: string } | undefined;
-    throw new Error(errObj?.message ?? `Failed to deploy instant sandbox preview (${res.status})`);
-  }
-  return data as unknown as {
-    ok: true;
-    project: string;
-    orgId: string;
-    sandboxId: string;
-    previewUrl: string;
-    buildHash: string;
-    codeHash: string;
-    graphHash: string;
-    revision: number;
-    reusedCachedBuild: boolean;
-    assembleCount: number;
-    timeToPreviewMs: number;
-    expiresAt: string;
-    sandbox: StudioSandboxSummaryPayload;
   };
 }
 

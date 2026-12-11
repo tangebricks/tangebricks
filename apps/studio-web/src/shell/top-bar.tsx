@@ -18,6 +18,8 @@ export interface TopBarProps {
   onDeploy: () => void;
   /** Why Deploy is unavailable, shown beside it; Deploy is enabled when this is absent. */
   deployDisabledReason?: string;
+  /** Story 13.2: Deploy is reading the project's environments before its sheet opens (a spinner, no second click). */
+  deployPending?: boolean;
   /** The account menu (AccountMenu). */
   account: ReactNode;
 }
@@ -31,7 +33,7 @@ function Brand() {
   );
 }
 
-export function TopBar({ projectSwitcher, environment, onOpenSearch, onDeploy, deployDisabledReason, account }: TopBarProps) {
+export function TopBar({ projectSwitcher, environment, onOpenSearch, onDeploy, deployDisabledReason, deployPending = false, account }: TopBarProps) {
   return (
     <header data-testid="studio-topbar" className="relative z-40 flex h-topbar-height w-full shrink-0 items-center gap-3 border-b border-border-1 bar px-4">
       <Brand />
@@ -47,6 +49,7 @@ export function TopBar({ projectSwitcher, environment, onOpenSearch, onDeploy, d
         variant="primary"
         data-testid="deploy-button"
         onClick={onDeploy}
+        loading={deployPending}
         disabled={Boolean(deployDisabledReason)}
         disabledReason={deployDisabledReason ?? ""}
         className="min-w-0 shrink-0"

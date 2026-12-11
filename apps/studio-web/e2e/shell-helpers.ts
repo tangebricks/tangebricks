@@ -4,10 +4,29 @@
 import { expect } from "@playwright/test";
 import type { Page } from "@playwright/test";
 
-/** Runs "New project" from the project switcher (today's new-project flow). */
-export async function newProject(page: Page): Promise<void> {
+let madeProjects = 0;
+
+/**
+ * Runs "New project" from the project switcher, then its name step (story 13.2): the `name` given, else the name the
+ * dialog starts from (a `?newProject=` hint), else a new `project-<n>`; Create project then opens the new project.
+ */
+export async function newProject(page: Page, name?: string): Promise<void> {
   await page.getByTestId("project-switcher").click();
   await page.getByTestId("new-project-button").click();
+  await createNamedProject(page, name);
+}
+
+/** Fills the open New project dialog and creates the project (story 13.2). */
+async function createNamedProject(page: Page, name?: string): Promise<void> {
+  const input = page.getByTestId("new-project-name-input");
+  await expect(input).toBeVisible();
+  if (name !== undefined) await input.fill(name);
+  else if ((await input.inputValue()) === "") {
+    madeProjects += 1;
+    await input.fill(`project-${Date.now()}${madeProjects}`);
+  }
+  await page.getByTestId("new-project-create").click();
+  await expect(page.getByTestId("new-project-dialog")).toHaveCount(0, { timeout: 30_000 });
 }
 
 /** Switches to a project of the active org through the project switcher; nothing happens if it is already current. */
