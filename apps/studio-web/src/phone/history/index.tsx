@@ -50,7 +50,8 @@ function useHistorySearch(): Search {
   }, [raw.type, raw.since, raw.author, raw.deploy]);
 }
 
-const CHIP = "rounded-full px-3 py-1 type-label no-underline hover:no-underline";
+// inline-flex, not inline: the 44px touch minimum (styles.css, :root[data-touch]) needs a box that takes min-height.
+const CHIP = "inline-flex items-center justify-center rounded-full px-3 py-1 type-label no-underline hover:no-underline";
 
 /**
  * One filter value as a link; the chosen one is marked. The router marks a link to the URL shown `aria-current="page"`,

@@ -1,6 +1,7 @@
 import { CheckIcon, XIcon } from "@phosphor-icons/react";
 import { useId } from "react";
 import type { ReactNode } from "react";
+import { staleSuggestion } from "../../copy/changes.ts";
 import { describeError, errorText } from "../../copy/errors.ts";
 import { PHONE_INBOX_COPY } from "../../copy/phone.ts";
 import { effectiveStatus, useDecideApproval, useDecidingApprovals } from "../../data/approvals.ts";
@@ -12,6 +13,7 @@ import type { ProposalRecord } from "../../types.ts";
 import { Button } from "../../ui/button.tsx";
 import { Callout } from "../../ui/callout.tsx";
 import { usePageLink } from "../open-on-desktop.tsx";
+import { usePhoneProject } from "../project-state.ts";
 import type { PhoneApproval } from "./use-phone-inbox.ts";
 
 // Story 12.5 (EXPERIENCE.md Responsive & Platform, J3; AD-9, AD-12, AD-13): the decision bar of the phone Inbox item
@@ -24,6 +26,9 @@ import type { PhoneApproval } from "./use-phone-inbox.ts";
 // role can't do. A refusal shows the copy module's sentence, its code under Details (AD-10). After a decision made here,
 // a polite status line says what happened. The buttons are the only controls the phone route guard allows
 // (`data-phone-action` accept and reject).
+// Story 13.5 (audit P1-14 to P1-16): Reject and Accept sit 16px apart; while a decision saves, why the buttons are
+// disabled is a line of text under them (a phone has no hover, so a tooltip is never seen); and when the app changed
+// since the agent based its suggestion on it, the bar warns above Accept, as the desktop Inbox does.
 
 const ACCEPT = { "data-phone-action": "accept" } as const;
 const REJECT = { "data-phone-action": "reject" } as const;
@@ -63,8 +68,27 @@ function Refusal({ text, details }: { text: string; details: string | null }) {
   );
 }
 
-/** The bar: the region, a refusal above the buttons, Review on desktop for a risky item, then the buttons. */
-function Bar({ risky, refusal, children }: { risky: boolean; refusal: { text: string; details: string | null } | null; children: ReactNode }) {
+interface BarProps {
+  risky: boolean;
+  refusal: { text: string; details: string | null } | null;
+  /** The suggestion is based on an older revision than the app's. */
+  stale?: { title: string; body: string } | null;
+  /** Why the buttons are disabled, shown as text under them; `id` is what the buttons are described by. */
+  reason: { id: string; text: string } | null;
+  children: ReactNode;
+}
+
+/** The buttons' shared disabled reason: its id while they are busy, so each is described by the visible line. */
+function useBusyReason(busy: boolean): { reason: BarProps["reason"]; describedBy: string | undefined } {
+  const id = useId();
+  return busy ? { reason: { id, text: PHONE_INBOX_COPY.saving }, describedBy: id } : { reason: null, describedBy: undefined };
+}
+
+/**
+ * The bar: the region, a refusal above the buttons, the out-of-date warning, Review on desktop for a risky item, the
+ * buttons, then why they are disabled.
+ */
+function Bar({ risky, refusal, stale, reason, children }: BarProps) {
   const id = useId();
   return (
     <section aria-labelledby={id} data-testid="phone-inbox-decide" data-risky={risky ? "" : undefined} className="flex min-w-0 flex-col gap-3">
@@ -72,8 +96,22 @@ function Bar({ risky, refusal, children }: { risky: boolean; refusal: { text: st
         {PHONE_INBOX_COPY.decideLabel}
       </h2>
       {refusal ? <Refusal {...refusal} /> : null}
+      {stale ? (
+        <div data-testid="phone-inbox-stale">
+          <Callout variant="warn" title={stale.title}>
+            {stale.body}
+          </Callout>
+        </div>
+      ) : null}
       {risky ? <ReviewOnDesktop /> : null}
-      <div className="flex min-w-0 flex-wrap gap-2">{children}</div>
+      <div data-testid="phone-inbox-decide-buttons" className="flex min-w-0 flex-wrap items-center gap-4">
+        {children}
+      </div>
+      {reason ? (
+        <p id={reason.id} data-testid="phone-inbox-decide-reason" className="type-caption text-text-secondary">
+          {reason.text}
+        </p>
+      ) : null}
     </section>
   );
 }
@@ -95,11 +133,13 @@ export function SuggestionDecision({ project, proposal, changes }: { project: st
   const pending = isPending(proposal);
   const done = outcome(proposal);
   const decidedHere = accept.isSuccess || reject.isSuccess;
+  const { revision } = usePhoneProject(project);
+  const stale = pending && revision !== null && proposal.baseRev < revision ? staleSuggestion(proposal.baseRev, revision) : null;
   return (
     <>
       <Announcement text={decidedHere && done ? `${done.word}.` : ""} />
       {!pending ? null : gate.allowed ? (
-        <SuggestionBar proposal={proposal} changes={changes} accept={accept} reject={reject} saving={saving} />
+        <SuggestionBar proposal={proposal} changes={changes} accept={accept} reject={reject} saving={saving} stale={stale} />
       ) : (
         <ViewerNote reason={gate.reason} />
       )}
@@ -113,13 +153,15 @@ interface SuggestionBarProps {
   accept: ReturnType<typeof useAcceptProposal>;
   reject: ReturnType<typeof useRejectProposal>;
   saving: ReturnType<typeof useReviewSaving>;
+  stale: { title: string; body: string } | null;
 }
 
-function SuggestionBar({ proposal, changes, accept, reject, saving }: SuggestionBarProps) {
+function SuggestionBar({ proposal, changes, accept, reject, saving, stale }: SuggestionBarProps) {
   const risky = proposal.risk?.level === "risky";
   const failure = accept.error ?? reject.error;
   const described = failure ? describeError(failure) : null;
   const busy = saving !== null;
+  const { reason, describedBy } = useBusyReason(busy);
   const send = (which: "accept" | "reject") => {
     accept.reset();
     reject.reset();
@@ -127,7 +169,7 @@ function SuggestionBar({ proposal, changes, accept, reject, saving }: Suggestion
   };
   return (
     <>
-      <Bar risky={risky} refusal={described ? { text: described.text, details: described.details } : null}>
+      <Bar risky={risky} refusal={described ? { text: described.text, details: described.details } : null} stale={stale} reason={reason}>
         <Button
           {...REJECT}
           data-testid="phone-inbox-reject"
@@ -136,6 +178,7 @@ function SuggestionBar({ proposal, changes, accept, reject, saving }: Suggestion
           disabled={busy}
           disabledReason={PHONE_INBOX_COPY.saving}
           reasonPlacement="tooltip"
+          aria-describedby={describedBy}
           onClick={() => send("reject")}
         >
           {PHONE_INBOX_COPY.reject}
@@ -150,6 +193,7 @@ function SuggestionBar({ proposal, changes, accept, reject, saving }: Suggestion
             disabled={busy}
             disabledReason={PHONE_INBOX_COPY.saving}
             reasonPlacement="tooltip"
+            aria-describedby={describedBy}
             onClick={() => send("accept")}
           >
             {PHONE_INBOX_COPY.acceptAll(changes)}
@@ -193,12 +237,13 @@ function ApprovalBar({ approval, decide, busy }: { approval: PhoneApproval; deci
       : decide.error && decide.variables?.approvalId === approval.approvalId
         ? { text: errorText("APPROVAL_DECISION_FAILED", { withDetails: true }), details: decide.error instanceof Error ? decide.error.message : null }
         : null;
+  const { reason, describedBy } = useBusyReason(busy);
   const send = (decision: "approve" | "reject") => {
     decide.reset();
     decide.mutate({ approvalId: approval.approvalId, decision, fromPhone: true });
   };
   return (
-    <Bar risky={risky} refusal={refusal}>
+    <Bar risky={risky} refusal={refusal} reason={reason}>
       <Button
         {...REJECT}
         data-testid="phone-inbox-reject"
@@ -207,6 +252,7 @@ function ApprovalBar({ approval, decide, busy }: { approval: PhoneApproval; deci
         disabled={busy}
         disabledReason={PHONE_INBOX_COPY.saving}
         reasonPlacement="tooltip"
+        aria-describedby={describedBy}
         onClick={() => send("reject")}
       >
         {PHONE_INBOX_COPY.reject}
@@ -221,6 +267,7 @@ function ApprovalBar({ approval, decide, busy }: { approval: PhoneApproval; deci
           disabled={busy}
           disabledReason={PHONE_INBOX_COPY.saving}
           reasonPlacement="tooltip"
+          aria-describedby={describedBy}
           onClick={() => send("approve")}
         >
           {PHONE_INBOX_COPY.approve}

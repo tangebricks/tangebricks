@@ -93,7 +93,10 @@ test.describe("Story 12.11: turn on push from the phone", () => {
     await e2eProjectToken(PROJECT);
   });
 
-  test("turns push on from the Inbox header, lists this phone, removes it, and opens from the account menu", async ({ page, context }) => {
+  test("turns push on from the Inbox header, lists this phone, removes it, and opens from the account menu", async ({ page, context, browserName }) => {
+    // Story 13.5: Playwright's WebKit has no Notification or PushManager, so the control rightly says "unsupported" there
+    // and there is nothing to stub. Push on a real iPhone (a home-screen app) is in the owner's real-device checks.
+    test.skip(browserName === "webkit", "Playwright WebKit has no Push API");
     test.setTimeout(150_000);
     await context.grantPermissions(["notifications"]);
     await stubPush(page);

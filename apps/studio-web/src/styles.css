@@ -137,3 +137,14 @@ body {
 @utility pr-safe-right {
   padding-right: env(safe-area-inset-right, 0px);
 }
+
+/*
+ * Story 13.5 (audit P1-14): while the phone frame is shown it marks <html data-touch> (src/phone/touch-targets.ts), and
+ * every tap target, in the frame and in its menus and pop-ups (portalled to <body>), is at least the touch-target token
+ * (44px) each way. Unlayered, so a control's own height or min-height utility never wins over it on the phone.
+ */
+:root[data-touch]
+  :is(button, a[href], summary, select, [role="button"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"], [role="tab"]) {
+  min-height: var(--spacing-touch-target);
+  min-width: var(--spacing-touch-target);
+}
