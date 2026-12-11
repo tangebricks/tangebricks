@@ -7,11 +7,13 @@ import { ConfirmActions, confirmKey } from "./dialog.tsx";
 import type { ConfirmRequest } from "./dialog.tsx";
 import { tabbablesIn } from "./lib/hooks.ts";
 import { InsideSheetContext, registerOpenLayer } from "./lib/layers.ts";
+import { useReturnFocus } from "./lib/return-focus.ts";
 import { SCRIM_MOTION, SHEET_MOTION, cn } from "./lib/utils.ts";
 
 // Sheet, a side panel (component-specs 12; DESIGN.md Elevation e4, Components: Sheet): full height from the right,
 // 560-720px, for multi-section flows (deploy plan, rollback, turn on brick, import API). The page behind is dimmed and
-// blurred. It traps focus, Esc or the close button closes it, and focus returns to what opened it.
+// blurred. It traps focus, Esc or the close button closes it, and focus returns to what opened it, even when that was a
+// menu item or the page unmounts the sheet on close (story 13.6, lib/return-focus.ts).
 //
 // No dialog opens on top of a sheet (EXPERIENCE.md Sheet vs dialog). A step that needs confirming sets `confirm`: the
 // footer turns into an inline confirm step (the object, the consequence, and a typed name for data loss), focus moves
@@ -38,7 +40,7 @@ export interface SheetProps {
   width?: "default" | "wide";
   /** What opening focuses; the sheet itself (which reads its title) when omitted. */
   initialFocus?: RefObject<HTMLElement | null>;
-  /** Where focus goes on close (Base UI's `finalFocus`); what opened it when omitted. */
+  /** Where focus goes on close (Base UI's `finalFocus`); what opened it when omitted (lib/return-focus.ts). */
   finalFocus?: DialogPrimitive.Popup.Props["finalFocus"];
 }
 
@@ -65,6 +67,7 @@ export function Sheet({
 
   // While open, dialogs refuse to open anywhere (component-specs 12: no nesting).
   useEffect(() => (isOpen ? registerOpenLayer("sheet") : undefined), [isOpen]);
+  const returnFocus = useReturnFocus(isOpen);
 
   // The confirm step takes focus when it appears and gives it back to the button that asked when it goes.
   const confirming = Boolean(confirm);
@@ -100,7 +103,7 @@ export function Sheet({
           ref={popup}
           data-slot="sheet"
           initialFocus={initialFocus ?? popup}
-          {...(finalFocus === undefined ? {} : { finalFocus })}
+          finalFocus={finalFocus ?? returnFocus}
           className={cn(
             "fixed inset-y-0 right-0 z-50 flex max-w-full flex-col rounded-l-md elev-4 outline-hidden",
             width === "wide" ? "w-sheet-max" : "w-sheet-width",

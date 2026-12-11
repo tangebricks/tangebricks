@@ -24,8 +24,7 @@ export function useSignOut(onSignedOut?: () => void): () => void {
         toast("Couldn't sign out", {
           description: "You're still signed in. Check your connection and try again.",
           tone: "error",
-          undo: signOut,
-          undoLabel: "Retry",
+          retry: signOut,
         }),
     });
   }, [queryClient, router, onSignedOut]);

@@ -1,7 +1,6 @@
 import { CopyIcon, FloppyDiskIcon } from "@phosphor-icons/react";
 import { useState } from "react";
 import type { FormEvent } from "react";
-import { describeError } from "../../copy/errors.ts";
 import { SETTINGS_COPY } from "../../copy/settings.ts";
 import { useCan } from "../../data/permissions.ts";
 import { useRenameProject } from "../../data/projects.ts";
@@ -10,6 +9,7 @@ import { Button } from "../../ui/button.tsx";
 import { Field } from "../../ui/field.tsx";
 import { Input } from "../../ui/input.tsx";
 import { toast } from "../../ui/toast.tsx";
+import { failureToast } from "../../shell/error-toast.ts";
 
 // Story 11.17 (EXPERIENCE.md Settings; AD-10, AD-13): Settings' Project section. The project's display name is
 // editable (behind `can('edit_blueprint')`: owner, admin or builder, as the server checks; agents are refused by the
@@ -59,14 +59,16 @@ export function ProjectSection() {
       return;
     }
     const name = normalizeProjectName(value);
-    rename.mutate(name, {
-      onSuccess: (result) => {
-        setDraft(null);
-        setShowError(false);
-        toast(result.displayName ? SETTINGS_COPY.project.saved(result.displayName) : SETTINGS_COPY.project.cleared);
-      },
-      onError: (error) => void toast(describeError(error).text, { tone: "error" }),
-    });
+    const send = (): void =>
+      rename.mutate(name, {
+        onSuccess: (result) => {
+          setDraft(null);
+          setShowError(false);
+          toast(result.displayName ? SETTINGS_COPY.project.saved(result.displayName) : SETTINGS_COPY.project.cleared);
+        },
+        onError: (error) => void failureToast(error, { retry: send }),
+      });
+    send();
   };
 
   const copySlug = async () => {
@@ -74,7 +76,7 @@ export function ProjectSection() {
       await navigator.clipboard.writeText(project);
       toast(SETTINGS_COPY.project.copied);
     } catch {
-      toast(SETTINGS_COPY.project.copyFailed, { tone: "error" });
+      toast(SETTINGS_COPY.project.copyFailed, { tone: "error", retry: () => void copySlug() });
     }
   };
 
