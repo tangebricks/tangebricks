@@ -134,7 +134,6 @@ export function OverviewPage({ project }: { project: string }) {
   const timeline = useTimeline(project, {}, now);
 
   const editGate = useCan("edit_blueprint");
-  const reviewGate = useCan("review_proposals");
   const deployGate = useCan("deploy");
 
   const env = environment === "preview" ? undefined : environment;
@@ -220,7 +219,8 @@ export function OverviewPage({ project }: { project: string }) {
       case "fix":
         return { onClick: () => (firstFixable ? fix(firstFixable) : showNeeds()), disabledReason: editGate.reason };
       case "review":
-        return { onClick: openInbox, disabledReason: reviewGate.reason };
+        // Opening the Inbox is navigation: every role may read it (story 13.6); the Inbox gates the decisions.
+        return { onClick: openInbox, disabledReason: null };
       case "try":
         return { onClick: startTrying, disabledReason: tryReason };
       case "deploy":

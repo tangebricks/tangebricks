@@ -442,6 +442,21 @@ describe("the Overview page", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe("/p/acme/inbox"));
   });
 
+  it("story 13.6: lets a viewer open the Inbox from Review (a read; the Inbox gates the decisions)", async () => {
+    signInAs("viewer");
+    mockApi({
+      environments: { environments: [] },
+      sandbox: { sandbox: null, lastDeploy: null },
+      proposals: [{ proposalId: "prop_1", status: "pending" }],
+    });
+    const router = renderPage();
+    await waitFor(() => expect(nextActionOf()).toBe("review"));
+    const action = screen.getByTestId("overview-next-action");
+    expect(action.getAttribute("aria-disabled")).not.toBe("true");
+    fireEvent.click(action);
+    await waitFor(() => expect(router.state.location.pathname).toBe("/p/acme/inbox"));
+  });
+
   it("names a blocking issue, lists every issue with Fix (code only under Details), and Fix opens the object", async () => {
     signInAs("owner", { ...blueprint, bricks: [{ id: "checkout-gateway", config: {} }] } as BlueprintState);
     useStudioStore.setState({

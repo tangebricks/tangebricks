@@ -572,7 +572,7 @@ test.describe("Story 8.4: suggested change review in Inbox", () => {
     await expect(detail(page)).toHaveAttribute("data-proposal-id", id);
     await expect(page.getByTestId("proposal-preview-strip")).toHaveCount(0);
     await expect(page.getByTestId("inbox-detail-title")).toBeFocused();
-    await expect(page.getByTestId("studio-aria-live-region")).toContainText("Back in Inbox");
+    await expect(page.getByTestId("live-sync-announcer")).toContainText("Back in Inbox");
     await expect(changeBox(page, /Data table\s*Add/)).toHaveAttribute("aria-checked", "false");
     // both workflow rows are ticked (so is their group's select-all); the data table row is not
     await expect(changeBox(page, /Select all 2 changes in Workflow/)).toHaveAttribute("aria-checked", "true");

@@ -801,11 +801,8 @@ export function StudioShell({ children }: StudioShellProps = {}) {
         </div>
       </div>
 
-      {/* Screen-reader live sync announcer */}
+      {/* The one live region for sync announcements (story 13.6: a second copy made screen readers say each twice) */}
       <div role="status" aria-live="polite" aria-atomic="true" data-testid="live-sync-announcer" className="sr-only">
-        {liveAnnouncement}
-      </div>
-      <div role="status" aria-live="polite" aria-atomic="true" data-testid="studio-aria-live-region" className="sr-only">
         {liveAnnouncement}
       </div>
 

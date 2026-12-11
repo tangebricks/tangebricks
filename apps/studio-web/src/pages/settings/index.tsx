@@ -20,6 +20,7 @@ import { Table } from "../../ui/table.tsx";
 import type { TableAction, TableColumn } from "../../ui/table.tsx";
 import { Tag } from "../../ui/tag.tsx";
 import { toast } from "../../ui/toast.tsx";
+import { failureToast } from "../../shell/error-toast.ts";
 import { DEFAULT_INVITE_ROLE, inviteEmailReason, joinedDate, memberRows, roleChoices } from "./members-face.ts";
 import type { MemberRow } from "./members-face.ts";
 import { DangerSection } from "./danger.tsx";
@@ -87,7 +88,8 @@ function MembersSection() {
 
   const rows = members.data ? memberRows(members.data, { role: viewerRole, manageReason: manage.reason }) : [];
   const showEmail = manage.allowed;
-  const failed = (error: unknown) => void toast(describeError(error).text, { tone: "error" });
+  // Story 13.6: a failure stays until dismissed, with Retry when the change can be sent again.
+  const failed = (error: unknown, retry?: () => void) => void failureToast(error, retry ? { retry } : {});
 
   const askRemove = (row: MemberRow) => {
     if (row.removeReason) return;
@@ -99,14 +101,20 @@ function MembersSection() {
       onConfirm: () => {
         setConfirm(null);
         if (!manage.allowed) return;
-        if (row.kind === "invite") {
-          change.mutate(
-            { kind: "cancel-invite", inviteId: row.id },
-            { onSuccess: () => void toast(SETTINGS_COPY.toasts.inviteCancelled(row.name)), onError: failed },
-          );
-        } else {
-          change.mutate({ kind: "remove", userId: row.id }, { onSuccess: () => void toast(SETTINGS_COPY.toasts.removed(row.name)), onError: failed });
-        }
+        const send = (): void => {
+          if (row.kind === "invite") {
+            change.mutate(
+              { kind: "cancel-invite", inviteId: row.id },
+              { onSuccess: () => void toast(SETTINGS_COPY.toasts.inviteCancelled(row.name)), onError: (error) => failed(error, send) },
+            );
+          } else {
+            change.mutate(
+              { kind: "remove", userId: row.id },
+              { onSuccess: () => void toast(SETTINGS_COPY.toasts.removed(row.name)), onError: (error) => failed(error, send) },
+            );
+          }
+        };
+        send();
       },
     });
   };
@@ -361,26 +369,29 @@ function RoleDialog({
   viewerRole: StudioOrgRole | null;
   onClose: () => void;
   change: Change;
-  onFailed: (error: unknown) => void;
+  onFailed: (error: unknown, retry?: () => void) => void;
 }) {
   const [role, setRole] = useState<StudioOrgRole>(row.role);
   const saving = change.isPending;
   const reason = role === row.role ? SETTINGS_COPY.reasons.sameRole : null;
   const save = () => {
     if (reason || saving) return;
-    change.mutate(
-      { kind: "role", userId: row.id, role },
-      {
-        onSuccess: () => {
-          void toast(SETTINGS_COPY.toasts.roleChanged(row.name, role));
-          onClose();
+    // The dialog closes on a failure; the change itself (the members section's) can still be sent again from the toast.
+    const send = (): void =>
+      change.mutate(
+        { kind: "role", userId: row.id, role },
+        {
+          onSuccess: () => {
+            void toast(SETTINGS_COPY.toasts.roleChanged(row.name, role));
+            onClose();
+          },
+          onError: (error) => {
+            onFailed(error, send);
+            onClose();
+          },
         },
-        onError: (error) => {
-          onFailed(error);
-          onClose();
-        },
-      },
-    );
+      );
+    send();
   };
   return (
     <Dialog

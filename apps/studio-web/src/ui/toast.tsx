@@ -1,4 +1,4 @@
-import { ArrowCounterClockwiseIcon, CheckCircleIcon, WarningOctagonIcon, XIcon } from "@phosphor-icons/react";
+import { ArrowClockwiseIcon, ArrowCounterClockwiseIcon, CheckCircleIcon, WarningOctagonIcon, XIcon } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
 import { Toaster as SonnerToaster, toast as sonnerToast } from "sonner";
 import { Button } from "./button.tsx";
@@ -7,7 +7,8 @@ import { cn } from "./lib/utils.ts";
 
 // Toast (component-specs 13; Sonner): bottom right, for the results of the user's own actions. A reversible action
 // offers Undo in the toast ("Step deleted · Undo"); Undo calls the action's undo and closes the toast. A toast lasts 5s
-// and pauses while the pointer is over the toasts (Sonner expands the stack then). Toasts never take focus: they are
+// and pauses while the pointer is over the toasts (Sonner expands the stack then). A failure (story 13.6) stays until it
+// is dismissed, so it is never missed, and offers Retry when the action can be tried again. Toasts never take focus: they are
 // announced politely, and Alt+T reaches them from the keyboard. Agent activity is not a toast: it is the Inbox pop-up.
 //
 // Sonner positions and stacks the toasts; the card is ours, an e3 surface. Its own styles are off (`unstyled`), and its
@@ -35,8 +36,10 @@ export interface ToastOptions {
   undo?: () => void;
   /** Undo's label; "Undo" by default. */
   undoLabel?: string;
-  /** A failed action: a danger icon instead of the check. */
+  /** A failed action: a danger icon instead of the check, and the toast stays until dismissed (story 13.6). */
   tone?: "success" | "error";
+  /** Tries the failed action again: shows Retry in the toast, which calls it and closes the toast. */
+  retry?: () => void;
   /**
    * The toast's own control in place of Undo, rendered live for the toast's lifetime, so it can follow the page's state
    * (story 8.9: Undo while the change is the latest, then a link to History). Build it from `ui/` (a dense Button or a
@@ -78,6 +81,7 @@ function ToastCard({
   undo,
   undoLabel = "Undo",
   tone = "success",
+  retry,
   action,
   testId,
 }: ToastOptions & { id: string | number; message: string }) {
@@ -95,7 +99,20 @@ function ToastCard({
             {action(() => sonnerToast.dismiss(id))}
           </div>
         ) : null}
-        {undo && !action ? (
+        {retry && !action ? (
+          <Button
+            variant="secondary"
+            size="dense"
+            icon={ArrowClockwiseIcon}
+            onClick={() => {
+              sonnerToast.dismiss(id);
+              retry();
+            }}
+          >
+            Retry
+          </Button>
+        ) : null}
+        {undo && !action && !retry ? (
           <Button
             variant="secondary"
             size="dense"
@@ -114,13 +131,19 @@ function ToastCard({
   );
 }
 
+/** How long a toast stays: a failure or a toast with its own `action` until dismissed; any other TOAST_DURATION. */
+export function toastDuration(options: Pick<ToastOptions, "tone" | "action">): number {
+  return options.action || options.tone === "error" ? Number.POSITIVE_INFINITY : TOAST_DURATION;
+}
+
 /**
- * Shows a toast for the result of the user's own action; returns its id. A toast with its own `action` (story 8.9 review:
- * a template's Undo) stays until it is dismissed, with its close button; every other toast lasts TOAST_DURATION.
+ * Shows a toast for the result of the user's own action; returns its id. A failure (story 13.6) and a toast with its own
+ * `action` (story 8.9 review: a template's Undo) stay until dismissed, with the close button; every other toast lasts
+ * TOAST_DURATION.
  */
 export function toast(message: string, options: ToastOptions = {}): string | number {
   return sonnerToast.custom((id) => <ToastCard id={id} message={message} {...options} />, {
-    duration: options.action ? Number.POSITIVE_INFINITY : TOAST_DURATION,
+    duration: toastDuration(options),
   });
 }
 
