@@ -20,9 +20,9 @@ export interface MonitorLinkContext {
   workflows: ReadonlyArray<{ id: string; name: string }>;
 }
 
-/** A workflow's name, or its id when the project no longer has it. */
+/** A workflow's name; "Unknown workflow" when the project's list doesn't have it (story 13.4: never its `wf_` id). */
 export function workflowName(workflows: MonitorLinkContext["workflows"], workflowId: string): string {
-  return workflows.find((w) => w.id === workflowId)?.name || workflowId;
+  return workflows.find((w) => w.id === workflowId)?.name || MONITOR_COPY.runs.unknownWorkflow;
 }
 
 /** The Runs tab's search for one workflow's failed runs over Monitor's window (the window kept, as the counts are its). */
@@ -30,17 +30,20 @@ export function failedRunsSearchIn(context: MonitorLinkContext, workflowId: stri
   return failedRunsSearch(context.carried, context.window, workflowId);
 }
 
-/** A run's id, linking to its replay on the canvas (story 9.8's URL). */
-export function ReplayLink({ context, runId, workflowId }: { context: MonitorLinkContext; runId: string; workflowId: string }) {
+/**
+ * "Replay", linking to a run's replay on the canvas (story 9.8's URL). Story 13.4: the run is named by its workflow and
+ * when it started (`when`, empty when unknown), never by its `run_` id, which stays in the URL only.
+ */
+export function ReplayLink({ context, runId, workflowId, when }: { context: MonitorLinkContext; runId: string; workflowId: string; when: string }) {
   return (
     <Link
       to="/p/$project/workflows/$workflowId"
       params={{ project: context.project, workflowId }}
       search={{ ...context.carried, run: runId }}
-      aria-label={MONITOR_COPY.runs.openRun(runId)}
+      aria-label={MONITOR_COPY.runs.openRun(workflowName(context.workflows, workflowId), when)}
       data-testid={`monitor-run-link-${runId}`}
     >
-      {runId}
+      {MONITOR_COPY.runs.replay}
     </Link>
   );
 }

@@ -19,7 +19,7 @@ import { Select } from "../../ui/select.tsx";
 import type { SelectOption } from "../../ui/select.tsx";
 import { Loading, Skeleton } from "../../ui/skeleton.tsx";
 import { Tag } from "../../ui/tag.tsx";
-import { absoluteTime, authorName, changeTitle, deployOutcome, deployTitle, envWords, relativeAge, revertConsequence } from "./items.ts";
+import { absoluteTime, authorName, changeTitle, deployResult, deployTitle, envWords, relativeAge, revertConsequence } from "./items.ts";
 
 // Story 8.7 (EXPERIENCE.md History): the selected row's detail. A change shows what it did in plain words (the plain
 // summary of its semantic diff, from the diff endpoint), then its actions: Undo on the latest revision only, Revert to
@@ -351,7 +351,7 @@ export interface DeployDetailProps {
 
 export function DeployDetail({ deploy, onShowRevision, userId, now }: DeployDetailProps) {
   const headingId = useId();
-  const outcome = deployOutcome(deploy);
+  const result = deployResult(deploy);
   return (
     <article
       aria-labelledby={headingId}
@@ -370,7 +370,7 @@ export function DeployDetail({ deploy, onShowRevision, userId, now }: DeployDeta
           {deployTitle(deploy)}
         </h2>
         <p className="flex items-center gap-2 type-body text-text-secondary">
-          {outcome ? <Tag status={outcome.status}>{outcome.word}</Tag> : <Tag status="ok">Done</Tag>}
+          <Tag status={result.status}>{result.word}</Tag>
           <span>To {envWords(deploy.env)}</span>
         </p>
       </header>

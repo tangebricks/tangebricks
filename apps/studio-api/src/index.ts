@@ -306,6 +306,7 @@ import {
 import type { StudioDeployClientEnv, StudioDeployOptions } from "./deploy-client.ts";
 import { simulationHookRefusal } from "./security/simulation-hooks.ts";
 import { rollbackReusedCachedBuild } from "./rollback-build.ts";
+import { SUCCEEDED_DEPLOYMENT_STATUS, rollbackTargetRefusal } from "./rollback-target.ts";
 export {
   deriveWorkerAccessKey,
   getStudioControlPlane,
@@ -14764,16 +14765,19 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         422,
       );
     }
+    // Story 13.4: only a deploy that succeeded is a rollback target, and only the newest one that succeeded is live.
+    const notSucceeded = rollbackTargetRefusal(targetRow);
+    if (notSucceeded) return c.json({ ok: false, error: notSucceeded }, 422);
 
     const currentDeployRow = await db
       .prepare(
         `SELECT deploy_id, revision, build_hash, code_hash, graph_hash, state_json, created_at
            FROM deployments
-           WHERE project_id = ? AND env_name = ?
+           WHERE project_id = ? AND env_name = ? AND status = ?
            ORDER BY created_at DESC, rowid DESC
            LIMIT 1`,
       )
-      .bind(project, envName)
+      .bind(project, envName, SUCCEEDED_DEPLOYMENT_STATUS)
       .first<{
         deploy_id: string;
         revision: number;

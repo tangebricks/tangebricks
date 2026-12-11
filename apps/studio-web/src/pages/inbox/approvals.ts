@@ -1,10 +1,11 @@
 import type { ApprovalRequestRecord } from "../../api.ts";
 import { effectiveStatus } from "../../data/approvals.ts";
-import { APPROVAL_OUTCOME, approvalTitle, envLabel, expiryLabel } from "../../copy/approvals.ts";
+import { approvalTitle, envLabel, expiryLabel } from "../../copy/approvals.ts";
 import { describeRestoreWindow } from "../../copy/restore.ts";
 import type { BoundPlanItem, BoundPlanMigration, BoundPlanProps } from "../../ui/bound-plan.tsx";
 import type { ListRowItem } from "../../ui/list-row.tsx";
 import type { Status } from "../../ui/tag.tsx";
+import { statusFace } from "../_shared/status-map.ts";
 
 // Story 8.5 (EXPERIENCE.md Inbox, approval-request detail; AD-9): an approval request's page logic, kept pure so it is
 // unit tested. What its row says (agent, kind, title, age, the server's Risky tag, the expiry countdown), its status as
@@ -32,7 +33,10 @@ export function approvalRiskTag(approval: ApprovalRequestRecord): { status: "dan
 /** A done request's word: Approved, Rejected, Used or Expired; null while it waits. */
 export function approvalOutcome(approval: ApprovalRequestRecord, now: number): { status: Status; word: string } | null {
   const status = effectiveStatus(approval, now);
-  return status === "pending" ? null : APPROVAL_OUTCOME[status];
+  if (status === "pending") return null;
+  // Story 13.4: the shared status table's face; a status Studio doesn't know reads "Unknown".
+  const face = statusFace("approval", status);
+  return { status: face.status, word: face.word };
 }
 
 /** The revision the request is about: the one its summary records, else the one it is bound to. */

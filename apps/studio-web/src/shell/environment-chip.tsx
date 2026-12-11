@@ -1,6 +1,7 @@
 import { ArrowCircleUpIcon, ClockCounterClockwiseIcon, CloudArrowUpIcon, ListChecksIcon, WarningIcon } from "@phosphor-icons/react";
 import type { Ref } from "react";
 import type { ProjectDeployEnvironmentRecord, StudioSandboxSummaryPayload } from "../api.ts";
+import { DEPLOYS_COPY } from "../copy/deploys.ts";
 import type { SyncStatus } from "../types.ts";
 import { EnvironmentSwitcher } from "../ui/environment-switcher.tsx";
 import type { EnvironmentId, EnvironmentOption, EnvironmentSection, SyncMarker } from "../ui/environment-switcher.tsx";
@@ -33,11 +34,20 @@ export function changesNotLive(count: number): string {
 }
 
 /**
- * The sandbox's revision: `deployedRev`, as studio-api's summary names it (story 8.11), else `revision`; a summary with
- * neither counts as the first, as the old top bar's badge read it.
+ * The sandbox's revision: `deployedRev`, as studio-api's summary names it (story 8.11), else `revision`; null when the
+ * summary has neither (story 13.4: never guessed as r1).
  */
-function sandboxRevision(sandbox: SandboxRecord): number {
-  return sandbox.deployedRev || sandbox.revision || 1;
+function sandboxRevision(sandbox: SandboxRecord): number | null {
+  return sandbox.deployedRev || sandbox.revision || null;
+}
+
+/** The running sandbox in words: "r4" or "revision unknown", and its days left as Deploys says them. */
+function sandboxWords(sandbox: SandboxRecord): { revision: string; days: string } {
+  const rev = sandboxRevision(sandbox);
+  return {
+    revision: rev === null ? "revision unknown" : `r${rev}`,
+    days: DEPLOYS_COPY.sandboxExpires(Math.max(0, Math.floor(sandbox.remainingDays))).toLowerCase(),
+  };
 }
 
 /** The revision live in an environment, or null when nothing is live there. */
@@ -54,6 +64,7 @@ export function summarizeEnvironment(
   currentRevision: number,
 ): EnvironmentSummary {
   const live = liveRevisionOf(id, environments, sandbox);
+  if (live === null && id === "sandbox" && sandbox?.status === "active") return { liveRevision: null, changes: "Revision unknown", status: "neutral" };
   if (live === null) return { liveRevision: null, changes: "Not deployed", status: "neutral" };
   const behind = Math.max(0, currentRevision - live);
   return { liveRevision: live, changes: changesNotLive(behind), status: behind === 0 ? "ok" : "warn" };
@@ -75,8 +86,8 @@ function environmentOptions(environments: EnvironmentRecord[], sandbox: SandboxR
     const summary = summarizeEnvironment(id, environments, sandbox, currentRevision);
     if (id === "sandbox") {
       if (sandbox?.status === "active") {
-        const days = `${sandbox.remainingDays} ${sandbox.remainingDays === 1 ? "day" : "days"} left`;
-        return { id, name: NAMES[id], status: summary.status, state: `Running r${sandboxRevision(sandbox)}, ${days}` };
+        const words = sandboxWords(sandbox);
+        return { id, name: NAMES[id], status: summary.status, state: `Running ${words.revision}, ${words.days}` };
       }
       return { id, name: NAMES[id], status: "neutral", state: sandbox?.status === "expired" ? "Expired" : "Not running" };
     }
@@ -136,10 +147,10 @@ function sandboxSection(sandbox: SandboxRecord | null, promoteDisabledReason: st
   if (!sandbox || sandbox.status !== "active") {
     return [{ label: "No sandbox running", description: "Deploy offers a free 7-day sandbox", status: "neutral", testId: "env-menu-sandbox" }];
   }
-  const days = `${sandbox.remainingDays} ${sandbox.remainingDays === 1 ? "day" : "days"} left`;
+  const words = sandboxWords(sandbox);
   return [
     {
-      label: `Sandbox r${sandboxRevision(sandbox)}, ${days}`,
+      label: `Sandbox ${words.revision}, ${words.days}`,
       description: sandbox.previewUrl,
       status: "ok",
       testId: "env-menu-sandbox",

@@ -52,9 +52,8 @@ export function FailingTab({ context, health }: { context: MonitorLinkContext; h
     {
       id: "last",
       header: MONITOR_COPY.failing.columns.last,
-      kind: "mono",
-      value: (w) => w.lastFailedRunId ?? "",
-      cell: (w) => (w.lastFailedRunId ? <ReplayLink context={context} runId={w.lastFailedRunId} workflowId={w.workflowId} /> : null),
+      value: (w) => (w.lastFailedRunId ? MONITOR_COPY.runs.replay : ""),
+      cell: (w) => (w.lastFailedRunId ? <ReplayLink context={context} runId={w.lastFailedRunId} workflowId={w.workflowId} when="" /> : null),
     },
   ];
   const runColumns: TableColumn<RunHistoryItem>[] = [
@@ -74,9 +73,8 @@ export function FailingTab({ context, health }: { context: MonitorLinkContext; h
     {
       id: "run",
       header: MONITOR_COPY.failing.columns.run,
-      kind: "mono",
-      value: (run) => run.runId,
-      cell: (run) => <ReplayLink context={context} runId={run.runId} workflowId={run.workflowId} />,
+      value: (run) => run.startedAt,
+      cell: (run) => <ReplayLink context={context} runId={run.runId} workflowId={run.workflowId} when={runAge(run.startedAt, Date.now())} />,
     },
   ];
 
@@ -132,7 +130,7 @@ export function FailingTab({ context, health }: { context: MonitorLinkContext; h
           rows={failedRows}
           more={more}
           rowId={(run) => run.runId}
-          rowLabel={(run) => MONITOR_COPY.runs.runLabel(run.runId)}
+          rowLabel={(run) => MONITOR_COPY.runs.runLabel(workflowName(workflows, run.workflowId), runAge(run.startedAt, Date.now()))}
           onRowClick={(run) => toRuns(run.workflowId)}
           loading={failedRuns.isPending}
           {...(runsFailure

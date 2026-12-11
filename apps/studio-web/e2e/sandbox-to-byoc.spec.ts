@@ -65,7 +65,7 @@ test.describe("Story 9.3 — Zero-Credential Instant Sandbox Preview & One-Click
     const moveToByocBtn = page.getByTestId("move-to-byoc-button");
 
     await openEnvironmentMenu(page);
-    await expect(sandboxLine).toContainText(/^Sandbox r1, 7 days left/, { timeout: 15_000 });
+    await expect(sandboxLine).toContainText(/^Sandbox r1, expires in 7 days/, { timeout: 15_000 });
     await expect(sandboxLine).toContainText(".sandbox.projectx.dev");
     await expect(moveToByocBtn).toContainText("Move to my Cloudflare account");
 

@@ -255,7 +255,8 @@ describe("Monitor page (story 11.6)", () => {
     await renderPage();
     await waitFor(() => expect(view().getAttribute("data-state")).toBe("not-deployed"));
     const empty = screen.getByTestId("monitor-not-deployed");
-    expect(empty.textContent).toContain("Nothing runs in Production yet.");
+    expect(empty.textContent).toContain("Production isn't deployed, so there's no health data yet.");
+    expect(empty.textContent).not.toContain("Nothing runs");
     expect(requested.some((r) => r.includes("/production/health"))).toBe(false);
     const opened: OpenDeployDetail[] = [];
     const listener = (event: Event) => opened.push((event as CustomEvent<OpenDeployDetail>).detail);
@@ -597,7 +598,8 @@ describe("Monitor Logs tab (story 11.8)", () => {
       ),
     ).toEqual(["danger", "warn", "info", "neutral"]);
     expect(screen.getByTestId("log-message-l_err").textContent).toBe("Wallet debit failed using token [REDACTED]");
-    expect(screen.getByTestId("log-chip-run-l_err").textContent).toBe("run run_1");
+    expect(screen.getByTestId("log-chip-run-l_err").textContent).not.toMatch(/run_/);
+    expect(screen.getByTestId("log-chip-run-l_err").textContent).toMatch(/ run$|^This run$/);
     expect(screen.getByTestId("log-chip-node-l_err").getAttribute("aria-label")).toBe("Replay the run on step charge");
     // a line without fields or a stack has no Details
     expect(screen.queryByTestId("log-expand-button-l_warn")).toBeNull();

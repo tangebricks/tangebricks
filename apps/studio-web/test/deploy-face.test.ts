@@ -6,6 +6,7 @@ import {
   environmentHealth,
   environmentMeta,
   healthFromSummary,
+  liveDeployment,
   previousDeployment,
   relativeAge,
   resultFace,
@@ -89,10 +90,15 @@ describe("deploy face (story 11.1)", () => {
   });
 
   it("rolls a card back to the deploy before the live one, and words actions and results", () => {
-    const dep = (deployId: string) => ({ deployId }) as EnvironmentDeploymentRecordPayload;
+    const dep = (deployId: string, status = "succeeded") => ({ deployId, status }) as EnvironmentDeploymentRecordPayload;
     expect(previousDeployment([dep("d2"), dep("d1")])?.deployId).toBe("d1");
     expect(previousDeployment([dep("d2")])).toBeNull();
     expect(previousDeployment(undefined)).toBeNull();
+    // story 13.4: a failed newest deploy is not live; the target is the last success before the live one, never a failure
+    expect(previousDeployment([dep("d4", "failed"), dep("d3"), dep("d2", "cancelled"), dep("d1")])?.deployId).toBe("d1");
+    expect(liveDeployment([dep("d4", "failed"), dep("d3"), dep("d1")])?.deployId).toBe("d3");
+    expect(previousDeployment([dep("d2"), dep("d1", "failed")])).toBeNull();
+    expect(actionWord("")).toBe("Deploy");
     expect(actionWord("promote")).toBe("Promote");
     expect(actionWord("promote_to_byoc")).toBe("Moved to your account");
     expect(actionWord("re_deploy")).toBe("Re deploy");
@@ -100,11 +106,14 @@ describe("deploy face (story 11.1)", () => {
     expect(resultFace("failed")).toEqual({ status: "danger", word: "Failed" });
   });
 
-  it("calls only a status that says it worked a success; an unknown one keeps its own word, without a verdict", () => {
+  it("calls only a status that says it worked a success; an unknown or empty one is neutral Unknown (story 13.4)", () => {
     expect(resultFace("success")).toEqual({ status: "ok", word: "Succeeded" });
-    expect(resultFace("live")).toEqual({ status: "ok", word: "Live" });
+    expect(resultFace("live")).toEqual({ status: "ok", word: "Succeeded" });
     expect(resultFace("cancelled")).toEqual({ status: "neutral", word: "Cancelled" });
-    expect(resultFace("rolled_back")).toEqual({ status: "neutral", word: "Rolled_back" });
-    expect(resultFace("")).toEqual({ status: "neutral", word: "" });
+    expect(resultFace("timed_out")).toEqual({ status: "warn", word: "Timed out" });
+    // the same failures History counts as failed (P0-4: they read neutral here before)
+    for (const status of ["error", "errored", "refused"]) expect(resultFace(status)).toEqual({ status: "danger", word: "Failed" });
+    expect(resultFace("rolled_back")).toEqual({ status: "neutral", word: "Unknown" });
+    expect(resultFace("")).toEqual({ status: "neutral", word: "Unknown" });
   });
 });

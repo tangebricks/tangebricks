@@ -77,13 +77,14 @@ export const DEPLOYS_COPY = {
     sandbox_deploy: "Sandbox deploy",
     promote_to_byoc: "Moved to your account",
   } as Record<string, string>,
+  /** Deploy results' words; which status gets which word and tone is the status table's (pages/_shared/status-map.ts). */
   results: {
     succeeded: "Succeeded",
-    success: "Succeeded",
-    live: "Live",
     failed: "Failed",
     running: "Running",
     pending: "Waiting",
+    cancelled: "Cancelled",
+    timedOut: "Timed out",
   } as Record<string, string>,
 } as const;
 
