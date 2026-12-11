@@ -218,7 +218,6 @@ export interface StudioState {
   catalog: Record<string, CatalogBrickManifest>;
   integrations: Record<string, { manifest: CatalogIntegrationManifest; nodes?: CatalogNodeDefinition[] }>;
   activeNav: StudioNavTab;
-  rightDockOpen: boolean;
   selection: StudioSelection | null;
   commandPaletteOpen: boolean;
   /** Story 7.9: Saved, Saving or Offline. Derived only by refreshSyncStatus (below); nothing sets it directly. */
@@ -399,7 +398,6 @@ export interface StudioState {
   setProjectData: (input: { project: string; revision?: number; state: BlueprintState; readiness?: ReadinessResult; revisions?: RevisionSummary[] }) => void;
   setRevisions: (revisions: RevisionSummary[]) => void;
   setActiveNav: (nav: StudioNavTab) => void;
-  toggleRightDock: () => void;
   /** Selects an object (and opens it in the inspector); `replace` for an automatic selection the user did not make. */
   selectItem: (selection: StudioSelection | null, navigateTo?: StudioNavTab, options?: StudioNavigateOptions) => void;
   setCommandPaletteOpen: (open: boolean) => void;
@@ -540,7 +538,6 @@ const BASE_STATE = {
   catalog: DEFAULT_CATALOG,
   integrations: DEFAULT_INTEGRATIONS,
   activeNav: "overview" as StudioNavTab,
-  rightDockOpen: true,
   selection: null as StudioSelection | null,
   commandPaletteOpen: false,
   syncStatus: "Saved" as SyncStatus,
@@ -779,7 +776,6 @@ async function loadRunReplay(
       activeReplayRun,
       replayLoading: null,
       activeWorkflowId: workflowId,
-      rightDockOpen: true,
       selection: stepId ? { kind: "node", id: stepId, workflowId } : { kind: "workflow", id: workflowId },
       liveAnnouncement: `Replaying run ${runId} at r${detail.run.revision}`,
     });
@@ -860,7 +856,6 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     if (route.selection) {
       if (!sameSelection(currentSelection, route.selection)) {
         patch.selection = route.selection;
-        patch.rightDockOpen = true;
       }
       const workflowId = route.selection.kind === "workflow" ? route.selection.id : route.selection.kind === "node" ? route.selection.workflowId : undefined;
       if (workflowId && workflowId !== state.activeWorkflowId) patch.activeWorkflowId = workflowId;
@@ -1004,8 +999,6 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     navigate();
   },
 
-  toggleRightDock: () => set((state) => ({ rightDockOpen: !state.rightDockOpen })),
-
   selectItem: (selection, navigateTo, options) => {
     const guard = get().leaveGuard;
     if (guard && navigateTo && navigateTo !== get().activeNav && guard(() => get().selectItem(selection, navigateTo, options))) return;
@@ -1013,7 +1006,6 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       selection,
       // Story 8.8 review fix 4: a field highlighted by a Fix belongs to what was selected then; another selection clears it.
       ...(sameSelectedThing(state.selection, selection) ? {} : { highlightedInspectorField: null }),
-      rightDockOpen: selection ? true : state.rightDockOpen,
       activeNav: navigateTo ?? state.activeNav,
       activeWorkflowId:
         selection?.kind === "workflow" ? selection.id : selection?.kind === "node" && selection.workflowId ? selection.workflowId : state.activeWorkflowId,
@@ -1061,7 +1053,6 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       selection: issue.selection,
       // Story 10.7: a table's problem is fixed on its Fields tab, where the highlighted field is shown.
       view: issue.nav === "data" ? { ...state.view, dataTab: "fields" } : state.view,
-      rightDockOpen: true,
       highlightedInspectorField: issue.fieldKey ?? null,
       workflowNodeSearch: issue.nodeId ?? "",
       liveAnnouncement: `Jumped to validation issue: ${issue.message}`,
@@ -1808,7 +1799,6 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       activeNav: targetNav,
       activeWorkflowId: affectedWfId,
       selection: nextSelection,
-      ...(firstUpdatedNode ? { rightDockOpen: true } : {}),
       liveAnnouncement: `Reviewing draft proposal ${proposalId}: ${proposal.summary}`,
     });
     navigate(options);
@@ -2496,11 +2486,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           ? state.activeWorkflowId
           : (nextProjectState.workflows[0]?.id ?? null);
       let nextNodeSearch = state.workflowNodeSearch;
-      let nextRightDockOpen = state.rightDockOpen;
 
       if (state.followAi && authorInfo.isAgent && targets.length > 0) {
         const primary = targets[targets.length - 1]!;
-        nextRightDockOpen = true;
         if (primary.kind === "brick") {
           nextNav = "bricks";
           nextSelection = { kind: "brick", id: primary.id };
@@ -2537,7 +2525,6 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         selection: nextSelection,
         activeWorkflowId: nextWorkflowId,
         workflowNodeSearch: nextNodeSearch,
-        rightDockOpen: nextRightDockOpen,
         pendingConflict: nextPendingConflict,
       };
     });

@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* Studio's design tokens (AD-4), generated from src/design/tokens.json. The legacy aliases below use other names. */
+/* Studio's design tokens (AD-4), generated from src/design/tokens.json: the only colours Studio uses. */
 @import "./design/tokens.css";
 
 /* Dark mode follows the `dark` class on <html> (Tailwind 3's darkMode: "class"). */
@@ -10,69 +10,15 @@
 @custom-variant hover (&:hover);
 
 /*
- * Legacy colour aliases (AD-3). Tailwind 3's tailwind.config.ts held these names; they render exactly as before.
- * Each page epic deletes the aliases its pages used, and the last one deletes the rest.
- *
- * Names tokens.css also defines are not repeated here, so each name has one value (story 7.1): text-primary,
- * text-secondary and text-muted take the token values; radius-sm, radius-md and radius-full come from the token radius
- * tiers (legacy `rounded`, 4px, became bare `rounded`, the 4px control radius). The old 56px top bar's height alias
- * went with it (7.7): the new top bar is the token topbar-height, 52px. Story 7.11 removed the aliases no page used any
- * more (success, success-text, info, the base, left-panel-width and canvas-grid spacings, and the matching :root
- * variables); every name left here still has a user in src/components. Story 8.13 removed the violet shades, whose last
- * user was the old pending-approvals panel (replaced by the Inbox in epic 8). Story 9.12 removed slate-600 and slate-800,
- * whose last user was the canvas's old run history drawer (replaced by the runs drawer in story 9.8). Story 11.21
- * removed the shades and the 12px radius-xl that no page used once the shell's deploy and promote chrome moved to the
- * tokens (the ship pages have their own, epic 11).
+ * Story 13.1 (owner, 2026-12-11: "remove whatever colour from old design"): every colour comes from the DESIGN.md tokens
+ * in tokens.css. The pre-redesign aliases (surface-base/canvas/raised/control, border, border-strong, accent,
+ * accent-hover, text-on-accent), the Tailwind 3 palette shades, the 8px radius-lg, Tailwind 3's blue default ring and
+ * its grey preflight border and placeholder are gone; `lint:studio-ui` (rule legacy-palette) refuses them coming back.
+ * What is left here is not colour: the legacy font stacks and Tailwind 3's line heights.
  */
 @theme {
-  /* Story 12.15: the legacy surfaces point at the black token ladder, so no old navy shows anywhere (DESIGN.md Colors). */
-  --color-surface-base: var(--color-surface-0);
-  --color-surface-canvas: var(--color-surface-0);
-  --color-surface-raised: var(--color-surface-1);
-  --color-surface-control: var(--color-surface-3);
-  --color-border: var(--color-border-2);
-  --color-border-strong: var(--color-border-3);
-  --color-text-on-accent: var(--color-on-platinum);
-  --color-accent: #f59e0b;
-  --color-accent-hover: #fbbf24;
-
-  --radius-lg: 8px;
-
   --font-sans: Inter, system-ui, -apple-system, sans-serif;
   --font-mono: JetBrains Mono, ui-monospace, SFMono-Regular, monospace;
-
-  /*
-   * Tailwind 4's default palette is OKLCH. The shades Studio uses keep their Tailwind 3 hex values, so computed colours
-   * stay the same rgb() as before.
-   */
-  --color-amber-100: #fef3c7;
-  --color-amber-200: #fde68a;
-  --color-amber-300: #fcd34d;
-  --color-amber-400: #fbbf24;
-  --color-amber-500: #f59e0b;
-  --color-amber-950: #451a03;
-  --color-cyan-300: #67e8f9;
-  --color-cyan-500: #06b6d4;
-  --color-emerald-200: #a7f3d0;
-  --color-emerald-300: #6ee7b7;
-  --color-emerald-500: #10b981;
-  --color-purple-300: #d8b4fe;
-  --color-purple-500: #a855f7;
-  --color-red-200: #fecaca;
-  --color-red-300: #fca5a5;
-  --color-red-500: #ef4444;
-  --color-red-700: #b91c1c;
-  --color-red-950: #450a0a;
-  --color-rose-200: #fecdd3;
-  --color-rose-300: #fda4af;
-  --color-rose-500: #f43f5e;
-  --color-rose-950: #4c0519;
-  --color-sky-100: #e0f2fe;
-  --color-sky-200: #bae6fd;
-  --color-sky-300: #7dd3fc;
-  --color-sky-400: #38bdf8;
-  --color-sky-500: #0ea5e9;
-  --color-white: #fff;
 
   /*
    * Tailwind 3 gave text sizes a fixed line height (text-xs: 1rem), which children with their own font size inherited
@@ -84,8 +30,8 @@
   --text-lg--line-height: 1.75rem;
   --text-2xl--line-height: 2rem;
 
-  /* Tailwind 3 drew a ring with no colour class in semi-transparent blue-500; Tailwind 4 uses currentcolor. */
-  --default-ring-color: rgb(59 130 246 / 0.5);
+  /* A ring with no colour class is platinum (DESIGN.md: the focus ring). */
+  --default-ring-color: var(--color-platinum);
 }
 
 /*
@@ -93,13 +39,13 @@
  * pages that rely on it are redesigned.
  */
 @layer base {
-  /* A bare `border` was gray-200 in Tailwind 3; Tailwind 4 uses currentcolor. */
+  /* A bare `border` is the border-2 hairline (DESIGN.md Colors); Tailwind 4 would use currentcolor. */
   *,
   ::after,
   ::before,
   ::backdrop,
   ::file-selector-button {
-    border-color: #e5e7eb;
+    border-color: var(--color-border-2);
   }
 
   /*
@@ -111,10 +57,10 @@
     font: inherit;
   }
 
-  /* Placeholders were gray-400 in Tailwind 3; Tailwind 4 uses the text colour at 50%. */
+  /* Placeholders are text-muted (DESIGN.md Colors). */
   input::placeholder,
   textarea::placeholder {
-    color: #9ca3af;
+    color: var(--color-text-muted);
   }
 
   /* Tailwind 4's preflight zeroes every element's padding; Tailwind 3 left <option> with the browser's. */

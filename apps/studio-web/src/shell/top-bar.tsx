@@ -7,7 +7,7 @@ import { PaletteTrigger } from "../ui/command-palette.tsx";
 // search (Ctrl+K opens the command palette), Deploy (the one primary action) and the account menu. It stays on one line:
 // as the window narrows the search shrinks first, down to 150px, then the keyboard hints hide (below 1180px), then the
 // project name and the environment chip truncate. Every signal the old bar showed as a badge is in the environment
-// chip's menu; undo, redo, Follow AI and presence moved to the LegacyPageToolbar (sync status is in the environment chip, story 7.9). Props only.
+// chip's menu; undo and redo are Ctrl+Z and Ctrl+Shift+Z (story 13.1 removed the legacy page tools strip; sync status is in the environment chip, story 7.9). Props only.
 
 export interface TopBarProps {
   /** The project switcher (ProjectSwitcher). */

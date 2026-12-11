@@ -295,3 +295,57 @@ describe("lint-studio-ui on today's tree", () => {
     expect(out).toMatch(/\[studio-ui-lint\] OK: \d+ violation\(s\), all within the baseline/);
   });
 });
+
+// Story 13.1 (owner, 2026-12-11: "remove whatever colour from old design"): no colour of the pre-redesign design comes back.
+describe("lint-studio-ui legacy-palette", () => {
+  const caught: Array<[string, string, string]> = [
+    ["a slate ground", "src/components/x.tsx", `export const A = () => <div className="bg-slate-950" />;`],
+    ["an amber accent with opacity", "src/shell/x.tsx", `export const A = () => <div className="border border-amber-500/60" />;`],
+    ["a sky text behind a variant", "src/pages/x/index.tsx", `export const A = () => <div className="hover:text-sky-300" />;`],
+    ["violet in a class map", "src/ui/x.ts", `export const tone = { agent: "ring-violet-400" };`],
+    ["blue, indigo, gray and zinc", "src/ui/x.ts", `export const c = ["bg-blue-500", "text-indigo-300", "border-gray-200", "divide-zinc-800"];`],
+    ["emerald and red", "src/ui/x.ts", `export const c = cn("bg-emerald-500/15", "text-red-200");`],
+    ["white and black", "src/ui/x.ts", `export const c = cn("text-white", "bg-black/50");`],
+    ["the old surface aliases", "src/components/x.tsx", `export const A = () => <main className="bg-surface-base" />;`],
+    ["surface-canvas, raised and control", "src/ui/x.ts", `export const c = ["bg-surface-canvas", "bg-surface-raised", "bg-surface-control"];`],
+    ["the old border aliases", "src/ui/x.ts", `export const c = ["border-border", "border-border-strong"];`],
+    ["the amber accent alias", "src/ui/x.ts", `export const c = ["bg-accent", "hover:bg-accent-hover", "text-text-on-accent", "ring-accent"];`],
+    ["a template part", "src/ui/x.tsx", "export const A = ({ on }: { on: boolean }) => <div className={`p-2 ${on ? 'x' : ''} text-amber-200 w-full`} />;"],
+    ["the old navy hex in a .ts file", "src/ui/x.ts", `export const ground = "#020617";`],
+    ["the amber hex", "src/ui/x.ts", `export const accent = "#F59E0B";`],
+    ["the Tailwind 3 blue ring", "src/ui/x.ts", `export const ring = "rgb(59 130 246 / 0.5)";`],
+    ["a legacy CSS variable", "src/ui/x.ts", `export const v = "var(--color-surface-raised)";`],
+  ];
+
+  test.each(caught)("catches %s", (_what, file, text) => {
+    expect(rulesOf(file, text)).toContain("legacy-palette");
+  });
+
+  test("leaves the DESIGN.md tokens alone", () => {
+    const tokens = `export const c = cn("bg-surface-0 bg-surface-sunk border-border-1 border-border-4 text-text-primary platinum text-on-platinum", "bg-status-warn/8 text-status-ok ring-platinum", "var(--color-border-2)");`;
+    expect(rulesOf("src/ui/x.ts", tokens)).toEqual([]);
+  });
+
+  test("reads .css files and index.html, which the other rules don't", () => {
+    const dir = appWith({
+      "src/styles.css": "@theme {\n  --color-surface-base: #020617;\n}\nbody { border-color: #e5e7eb; }\n",
+      "index.html": '<html><body class="bg-slate-950" style="background-color: #0f172a"></body></html>\n',
+      "src/ok.css": "body { background: var(--color-surface-0); }\n",
+    });
+    const result = checkStudioUi({ appDir: dir, baseline: empty() });
+    const legacy = result.violations.filter((v) => v.rule === "legacy-palette").map((v) => `${v.file}:${v.line}`);
+    expect(legacy.sort()).toEqual(["index.html:1", "index.html:1", "src/styles.css:2", "src/styles.css:2", "src/styles.css:4"]);
+    expect(result.errors.join("\n")).toContain("legacy-palette");
+  });
+
+  test("refuses a baselined legacy-palette entry", () => {
+    const dir = appWith({ "src/components/x.tsx": `export const A = () => <div className="bg-slate-900" />;` });
+    const result = checkStudioUi({ appDir: dir, baseline: { lint: { "src/components/x.tsx": { "legacy-palette": 1 } }, tells: {} } });
+    expect(result.errors.join("\n")).toContain("No colour from the pre-redesign design may be baselined");
+  });
+
+  test("finds no pre-redesign colour in Studio today", () => {
+    const result = checkStudioUi({ appDir: STUDIO_WEB, baseline: readUiBaseline(join(STUDIO_WEB, "ui-baseline.json")).baseline });
+    expect(result.violations.filter((v) => v.rule === "legacy-palette")).toEqual([]);
+  });
+});

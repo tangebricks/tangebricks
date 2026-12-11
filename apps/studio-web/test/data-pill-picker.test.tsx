@@ -129,7 +129,6 @@ describe("Structured Data-Pill Picker and Dynamic Data-Driven Ports", () => {
       projectState: structuredClone(invoiceWorkflowBlueprint),
       activeNav: "workflows",
       activeWorkflowId: "wf-invoice-email",
-      rightDockOpen: true,
       selection: {
         kind: "node",
         id: "trig_invoice",

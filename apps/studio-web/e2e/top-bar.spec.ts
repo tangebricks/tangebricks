@@ -78,11 +78,8 @@ test.describe("Story 7.7: the top bar and the environment chip", () => {
     await expect(page.getByTestId("new-project-button")).toBeVisible();
     await closeMenu(page);
 
-    // the legacy page toolbar: exactly undo, redo, Follow AI and presence
-    const toolbar = page.getByTestId("legacy-page-toolbar");
-    await expect(toolbar).toBeVisible();
-    const items = await toolbar.evaluate((el) => Array.from(el.querySelectorAll<HTMLElement>("[data-testid]")).map((item) => item.dataset.testid));
-    expect([...items].sort()).toEqual([...TOOLBAR].sort());
+    // Story 13.1: the legacy page toolbar and everything it held are gone
+    for (const id of ["legacy-page-toolbar", ...TOOLBAR]) await expect(page.getByTestId(id)).toHaveCount(0);
   });
 
   test("every moved signal is reachable from the environment chip, by pointer and by keyboard", async ({ page }) => {
@@ -190,14 +187,6 @@ test.describe("Story 7.7: the top bar and the environment chip", () => {
     await expect(page.getByTestId("deploy-plan-sheet")).toBeVisible({ timeout: 15_000 });
     await page.keyboard.press("Control+k");
     await expect(page.getByRole("dialog", { name: "Command palette" })).toHaveCount(0);
-  });
-
-  test("undo and redo say which step in their tooltips", async ({ page }) => {
-    await signInAsAlice(page);
-    const undo = page.getByTestId("undo-button");
-    await expect(undo).toBeEnabled();
-    await undo.hover();
-    await expect(page.locator("[data-slot=tooltip]")).toHaveText(/^Undo(: .+| last revision) \(Ctrl\+Z\)$/);
   });
 
   test("search and Ctrl+K open the command palette; Deploy opens the deploy plan", async ({ page }) => {

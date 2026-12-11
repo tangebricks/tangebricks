@@ -2043,7 +2043,7 @@ function InnerWorkflowCanvas({ workflow, layout, isViewer: viewerRole, paletteIt
       {/* Canvas Toolbar: Node Search (Ctrl+F) and Clear Run Overlay (story 11.8 moved the logs to Monitor's Logs tab). Story 9.9: auto-layout, copy, paste, compare
           and pinned data are in the header's More; Delete Selected is the Delete key. Story 9.10: Fit and zoom are the dock's.
           Story 9.12 kept the strips below (no new-page part does all they do yet) and put their styles on tokens. */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-md bg-surface-raised border border-border">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-md bg-surface-1 border border-border-2">
         <div className="flex flex-wrap items-center gap-2">
           <input
             ref={searchInputRef}
@@ -2056,14 +2056,14 @@ function InnerWorkflowCanvas({ workflow, layout, isViewer: viewerRole, paletteIt
             placeholder="Find node on canvas (Ctrl+F)…"
             aria-label="Find node on canvas"
             data-testid="workflow-node-search"
-            className="w-48 px-2.5 py-1 rounded bg-surface-control border border-border-strong text-xs text-text-primary placeholder:text-text-muted focus:outline-hidden focus:ring-2 focus:ring-accent"
+            className="w-48 px-2.5 py-1 rounded bg-surface-3 border border-border-3 text-xs text-text-primary placeholder:text-text-muted focus:outline-hidden focus:ring-2 focus:ring-platinum"
           />
           {Object.keys(wfTelemetry).length > 0 && !activeReplayRun && (
             <button
               type="button"
               data-testid="clear-workflow-telemetry-button"
               onClick={() => clearWorkflowTelemetry(workflow.id)}
-              className="px-2 py-1 rounded bg-surface-control hover:bg-surface-4 border border-border-strong text-xs text-text-muted"
+              className="px-2 py-1 rounded bg-surface-3 hover:bg-surface-4 border border-border-3 text-xs text-text-muted"
             >
               Clear Run Overlay
             </button>
@@ -2082,7 +2082,7 @@ function InnerWorkflowCanvas({ workflow, layout, isViewer: viewerRole, paletteIt
       {edgeItemCounts.size > 0 && (
         <div
           data-testid="canvas-edge-telemetry-bar"
-          className="flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-md bg-surface-1/90 border border-emerald-500/30 text-xs"
+          className="flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-md bg-surface-1/90 border border-status-ok/40 text-xs"
         >
           <span className="font-semibold text-text-secondary">Traversed Edges:</span>
           {[...edgeItemCounts.entries()].map(([edgeId, info]) => {
@@ -2093,7 +2093,7 @@ function InnerWorkflowCanvas({ workflow, layout, isViewer: viewerRole, paletteIt
                 data-testid={`edge-item-count-${edgeId}`}
                 data-edge-id={edgeId}
                 data-item-count={String(info.count)}
-                className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 font-mono text-xs"
+                className="px-2 py-0.5 rounded bg-status-ok/8 border border-status-ok/40 text-status-ok font-mono text-xs"
               >
                 {edgeObj ? `${edgeObj.source} → ${edgeObj.target}: ` : ""}
                 {info.label}
@@ -2166,10 +2166,7 @@ function InnerWorkflowCanvas({ workflow, layout, isViewer: viewerRole, paletteIt
 
       {/* Interactive Wire Port Connector Bar (validates typed ports before connecting) */}
       {workflow.nodes.length >= 2 && (
-        <div
-          data-testid="canvas-wire-connector"
-          className="flex flex-wrap items-center gap-2 px-3 py-2 rounded-md bg-surface-raised border border-border text-xs"
-        >
+        <div data-testid="canvas-wire-connector" className="flex flex-wrap items-center gap-2 px-3 py-2 rounded-md bg-surface-1 border border-border-2 text-xs">
           <span className="font-semibold text-text-secondary">Connect Ports:</span>
           <select
             aria-label="Source output port"
@@ -2177,7 +2174,7 @@ function InnerWorkflowCanvas({ workflow, layout, isViewer: viewerRole, paletteIt
             disabled={isViewer || isMutating}
             value={wireSourceValue}
             onChange={(e) => setWireSourceValue(e.target.value)}
-            className="px-2 py-1 rounded bg-surface-control border border-border-strong font-mono text-xs text-text-primary"
+            className="px-2 py-1 rounded bg-surface-3 border border-border-3 font-mono text-xs text-text-primary"
           >
             <option value="">Select source output…</option>
             {sourcePortOptions.map((opt) => (
@@ -2193,7 +2190,7 @@ function InnerWorkflowCanvas({ workflow, layout, isViewer: viewerRole, paletteIt
             disabled={isViewer || isMutating}
             value={wireTargetValue}
             onChange={(e) => setWireTargetValue(e.target.value)}
-            className="px-2 py-1 rounded bg-surface-control border border-border-strong font-mono text-xs text-text-primary"
+            className="px-2 py-1 rounded bg-surface-3 border border-border-3 font-mono text-xs text-text-primary"
           >
             <option value="">Select target input…</option>
             {targetPortOptions.map((opt) => (
@@ -2208,7 +2205,7 @@ function InnerWorkflowCanvas({ workflow, layout, isViewer: viewerRole, paletteIt
             disabled={wireConnectReason !== null}
             aria-describedby={wireConnectReason !== null ? "wire-connect-reason" : undefined}
             onClick={() => void handleWireBarConnect()}
-            className="px-2.5 py-1 rounded bg-surface-control hover:bg-surface-4 border border-border-strong text-text-primary font-semibold text-xs disabled:opacity-40 disabled:cursor-not-allowed"
+            className="px-2.5 py-1 rounded bg-surface-3 hover:bg-surface-4 border border-border-3 text-text-primary font-semibold text-xs disabled:opacity-40 disabled:cursor-not-allowed"
           >
             Connect Wire
           </button>
@@ -2225,10 +2222,10 @@ function InnerWorkflowCanvas({ workflow, layout, isViewer: viewerRole, paletteIt
         <div
           role="alert"
           data-testid="port-validation-error-banner"
-          className="px-3 py-2 rounded-md bg-rose-950/90 border border-rose-500/60 text-xs text-rose-200 flex items-center justify-between gap-2"
+          className="px-3 py-2 rounded-md bg-status-danger/8 border border-status-danger/40 text-xs text-text-primary flex items-center justify-between gap-2"
         >
           <span>⚠ {wireValidationError}</span>
-          <button type="button" onClick={() => setWireValidationError(null)} className="text-xs font-mono text-rose-300 hover:text-white">
+          <button type="button" onClick={() => setWireValidationError(null)} className="text-xs font-mono text-status-danger hover:text-text-primary">
             Dismiss
           </button>
         </div>
@@ -2243,7 +2240,7 @@ function InnerWorkflowCanvas({ workflow, layout, isViewer: viewerRole, paletteIt
           height: "620px",
           width: "100%",
         }}
-        className="w-full h-full flex-1 min-h-0 rounded-md border border-border bg-surface-0 overflow-hidden relative"
+        className="w-full h-full flex-1 min-h-0 rounded-md border border-border-2 bg-surface-0 overflow-hidden relative"
         onFocus={handleFocusInCanvas}
       >
         {overlay ? (
@@ -2486,7 +2483,7 @@ export function WorkflowCanvasView({ bar, renderEmpty, emptyCanvas, banner }: Wo
             setShowNewWorkflowForm(true);
             setNewWorkflowName(`Workflow ${workflows.length + 1}`);
           }}
-          className="px-3 py-1.5 rounded bg-accent text-text-on-accent font-bold text-xs hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed"
+          className="px-3 py-1.5 rounded platinum text-on-platinum font-bold text-xs hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed"
         >
           + New Workflow
         </button>
@@ -2497,7 +2494,7 @@ export function WorkflowCanvasView({ bar, renderEmpty, emptyCanvas, banner }: Wo
           aria-pressed={outlineMode}
           onClick={() => setOutlineMode(!outlineMode)}
           className={`px-3 py-1.5 rounded border text-xs font-semibold transition ${
-            outlineMode ? "bg-accent text-text-on-accent border-accent" : "bg-surface-control text-text-secondary border-border-strong hover:text-text-primary"
+            outlineMode ? "platinum text-on-platinum border-platinum" : "bg-surface-3 text-text-secondary border-border-3 hover:text-text-primary"
           }`}
         >
           {/* Story 11.21: the label never claims; whether it is on is aria-pressed and the button's fill. */}
@@ -2507,7 +2504,7 @@ export function WorkflowCanvasView({ bar, renderEmpty, emptyCanvas, banner }: Wo
 
       {/* Inline New Workflow Form */}
       {showNewWorkflowForm && (
-        <div data-testid="new-workflow-form" className="p-3 rounded-md bg-surface-raised border border-accent flex items-center gap-2 text-xs">
+        <div data-testid="new-workflow-form" className="p-3 rounded-md bg-surface-1 border border-platinum flex items-center gap-2 text-xs">
           <label htmlFor="new-workflow-name-input" className="font-semibold text-text-secondary">
             Workflow Name:
           </label>
@@ -2518,21 +2515,21 @@ export function WorkflowCanvasView({ bar, renderEmpty, emptyCanvas, banner }: Wo
             value={newWorkflowName}
             onChange={(e) => setNewWorkflowName(e.target.value)}
             placeholder="e.g. Invoice Processing DAG"
-            className="w-64 px-2.5 py-1 rounded bg-surface-control border border-border-strong text-xs text-text-primary"
+            className="w-64 px-2.5 py-1 rounded bg-surface-3 border border-border-3 text-xs text-text-primary"
           />
           <button
             type="button"
             data-testid="create-workflow-confirm"
             disabled={isViewer || isMutating || !newWorkflowName.trim()}
             onClick={() => void handleCreateWorkflow()}
-            className="px-3 py-1 rounded bg-accent text-text-on-accent font-bold text-xs hover:opacity-90 disabled:opacity-40"
+            className="px-3 py-1 rounded platinum text-on-platinum font-bold text-xs hover:opacity-90 disabled:opacity-40"
           >
             Create Workflow
           </button>
           <button
             type="button"
             onClick={() => setShowNewWorkflowForm(false)}
-            className="px-2.5 py-1 rounded bg-surface-control border border-border text-text-muted"
+            className="px-2.5 py-1 rounded bg-surface-3 border border-border-2 text-text-muted"
           >
             Cancel
           </button>
@@ -2553,10 +2550,10 @@ export function WorkflowCanvasView({ bar, renderEmpty, emptyCanvas, banner }: Wo
               role="region"
               aria-label="Workflow Outline"
               data-testid="workflow-outline-region"
-              className="p-4 rounded-md bg-surface-raised border border-border-strong space-y-3"
+              className="p-4 rounded-md bg-surface-1 border border-border-3 space-y-3"
             >
               <div className="flex items-center justify-between gap-2">
-                <h3 className="text-xs font-bold text-accent">
+                <h3 className="text-xs font-bold text-text-primary">
                   Workflow Step Outline — {activeWorkflow.name} ({activeWorkflow.nodes.length} steps)
                 </h3>
                 <span className="text-xs text-text-muted font-mono">Press Enter to inspect step · Press C to connect ports · Alt+O to toggle</span>
@@ -2608,7 +2605,7 @@ export function WorkflowCanvasView({ bar, renderEmpty, emptyCanvas, banner }: Wo
                           }
                         }
                       }}
-                      className="p-2.5 rounded bg-surface-base border border-border focus:outline-hidden focus:ring-2 focus:ring-accent"
+                      className="p-2.5 rounded bg-surface-sunk border border-border-2 focus:outline-hidden focus:ring-2 focus:ring-platinum"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
@@ -2627,11 +2624,11 @@ export function WorkflowCanvasView({ bar, renderEmpty, emptyCanvas, banner }: Wo
                                 inspectorEl?.focus();
                               }, 0);
                             }}
-                            className="font-bold text-text-primary hover:text-accent"
+                            className="font-bold text-text-primary hover:text-text-primary"
                           >
                             {node.label ?? node.id} ({node.id})
                           </button>{" "}
-                          <span className="font-mono text-xs text-accent">[{node.type}]</span>
+                          <span className="font-mono text-xs text-text-primary">[{node.type}]</span>
                         </div>
                         <button
                           type="button"
@@ -2644,7 +2641,7 @@ export function WorkflowCanvasView({ bar, renderEmpty, emptyCanvas, banner }: Wo
                               }),
                             );
                           }}
-                          className="px-2 py-0.5 rounded bg-surface-control hover:bg-accent/20 border border-border-strong text-xs font-mono text-text-secondary hover:text-accent disabled:opacity-40"
+                          className="px-2 py-0.5 rounded bg-surface-3 hover:bg-surface-4 border border-border-3 text-xs font-mono text-text-secondary hover:text-text-primary disabled:opacity-40"
                         >
                           Connect to… (C)
                         </button>
