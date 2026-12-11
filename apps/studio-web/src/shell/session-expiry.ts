@@ -53,14 +53,18 @@ function noteUnauthorized(): Promise<void> {
   return checking;
 }
 
-/** Listens for 401s while mounted; `client` is the cache cleared when the session ends. Render it once, at the root. */
-export function useSessionExpiry(client: QueryClient): void {
+/**
+ * Listens for 401s while mounted; `client` is the cache cleared when the session ends. Render it once, at the root.
+ * `enabled: false` (the dev-only benchmark, whose fake session the server never knew) listens for nothing.
+ */
+export function useSessionExpiry(client: QueryClient, enabled = true): void {
   useEffect(() => {
+    if (!enabled) return;
     queryClient = client;
     setUnauthorizedListener(() => void noteUnauthorized());
     return () => {
       if (queryClient === client) queryClient = null;
       setUnauthorizedListener(null);
     };
-  }, [client]);
+  }, [client, enabled]);
 }
