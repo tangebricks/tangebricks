@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { STEP_TEST_COPY } from "../src/copy/workflows.ts";
 import { WorkflowsPage } from "../src/pages/workflows/index.tsx";
 import { useStudioStore } from "../src/store.ts";
 import { DEFAULT_CATALOG } from "../src/types.ts";
 import type { BlueprintState } from "../src/types.ts";
+import { queryRunRow, runRow } from "./run-row.ts";
 
 const CURRENT_R2_BLUEPRINT: BlueprintState = {
   schemaVersion: 2,
@@ -241,20 +242,20 @@ describe("Run History Drawer, Historical Revision Replay & Run Replay Inspector"
     expect(useStudioStore.getState().view.drawerTab).toBe("runs");
     const drawer = await screen.findByTestId("runs-drawer");
     await waitFor(() => {
-      expect(within(drawer).getByRole("option", { name: /run_r1_hist/ })).toBeTruthy();
-      expect(within(drawer).getByRole("option", { name: /run_r2_ok/ })).toBeTruthy();
+      expect(runRow(drawer, "run_r1_hist")).toBeTruthy();
+      expect(runRow(drawer, "run_r2_ok")).toBeTruthy();
     });
-    expect(within(drawer).getByRole("option", { name: /run_r1_hist/ }).textContent).toContain("Failed at Debit Wallet");
+    expect(runRow(drawer, "run_r1_hist").textContent).toContain("Failed at Debit Wallet");
 
     // Filter by status = failed (the drawer's `runStatus`, set as the Status select does)
     act(() => useStudioStore.getState().setView({ runsStatus: "failed" }, { replace: true }));
     await waitFor(() => {
-      expect(within(drawer).queryByRole("option", { name: /run_r2_ok/ })).toBeNull();
+      expect(queryRunRow(drawer, "run_r2_ok")).toBeNull();
     });
-    expect(within(drawer).getByRole("option", { name: /run_r1_hist/ })).toBeTruthy();
+    expect(runRow(drawer, "run_r1_hist")).toBeTruthy();
 
     // Pick `run_r1_hist` -> it is replayed on the canvas
-    fireEvent.click(within(drawer).getByRole("option", { name: /run_r1_hist/ }));
+    fireEvent.click(runRow(drawer, "run_r1_hist"));
 
     await waitFor(() => {
       expect(screen.getByTestId("run-replay-banner")).toBeTruthy();

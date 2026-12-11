@@ -1,6 +1,7 @@
 import type { EnvironmentDeploymentRecordPayload, EnvironmentHealthPayload, ProjectDeployEnvironmentRecord, StudioSandboxSummaryPayload } from "../../api.ts";
 import { DEPLOYS_COPY, HEALTH_WORDS } from "../../copy/deploys.ts";
 import type { Status } from "../../ui/tag.tsx";
+import { liveDeployIndex, rollbackTarget, statusFace } from "./status-map.ts";
 
 // Story 11.1: what the Deploys page shows for each environment, from the API's answers (page logic, no React): the health
 // dot and its word, the revision, the meta line, and which deploy a card's Roll back goes to.
@@ -23,6 +24,7 @@ const HEALTH_STATUS: Record<HealthKey, Status> = {
   running: "ok",
   expired: "warn",
   moved: "neutral",
+  destroyed: "neutral",
 };
 
 export interface HealthFace {
@@ -45,6 +47,9 @@ const FAILING_RUNS_PERCENT = 10;
  * "Healthy". Client errors (4xx) are the caller's, not the app's, and do not count.
  */
 export function healthFromSummary(summary: Pick<EnvironmentHealthPayload, "requestCount" | "error5xxCount" | "workflows">): HealthFace {
+  // Story 13.4: a summary without a request count says nothing sure about traffic: unknown, not "No traffic yet" or
+  // "Healthy" from its runs alone.
+  if (typeof summary.requestCount !== "number") return face("unknown");
   const requests = summary.requestCount ?? 0;
   const errors = summary.error5xxCount ?? 0;
   const runs = summary.workflows?.totalRuns ?? 0;
@@ -68,12 +73,13 @@ export function environmentHealth(
   return face("checking");
 }
 
-/** The sandbox's state as its health: running, expired, moved to the user's account, or never run. */
+const SANDBOX_HEALTH: Record<string, HealthKey> = { active: "running", expired: "expired", promoted: "moved", destroyed: "destroyed" };
+
+/** The sandbox's state as its health: running, expired, moved to the user's account, deleted, never run, or unknown (story 13.4). */
 export function sandboxHealth(sandbox: StudioSandboxSummaryPayload | null | undefined): HealthFace {
   if (!sandbox) return face("not-deployed");
-  if (sandbox.status === "expired") return face("expired");
-  if (sandbox.status === "promoted") return face("moved");
-  return face("running");
+  const known = statusFace("sandbox", sandbox.status);
+  return face(known.known ? SANDBOX_HEALTH[known.key]! : "unknown");
 }
 
 /** True when the environment runs a revision. */
@@ -107,7 +113,7 @@ export function relativeAge(iso: string, now: number): string {
 export function environmentMeta(record: ProjectDeployEnvironmentRecord | undefined, currentRevision: number | null, now: number): string[] {
   if (!isDeployed(record)) return [DEPLOYS_COPY.notDeployedMeta];
   const meta: string[] = [];
-  const at = record.deployedAt ?? record.deployments?.[0]?.createdAt ?? null;
+  const at = record.deployedAt ?? liveDeployment(record.deployments)?.createdAt ?? null;
   const age = at ? relativeAge(at, now) : "";
   if (age) meta.push(DEPLOYS_COPY.deployed(age));
   if (currentRevision !== null) {
@@ -122,25 +128,31 @@ export function sandboxMeta(sandbox: StudioSandboxSummaryPayload | null | undefi
   if (!sandbox) return [DEPLOYS_COPY.sandboxTry];
   if (sandbox.status === "expired") return [DEPLOYS_COPY.sandboxExpired];
   if (sandbox.status === "promoted") return [DEPLOYS_COPY.sandboxMoved];
+  if (sandbox.status === "destroyed") return [DEPLOYS_COPY.sandboxDeleted];
   return [DEPLOYS_COPY.sandboxExpires(Math.max(0, Math.floor(sandbox.remainingDays)))];
 }
 
-/** The deploy a card's Roll back goes to: the one before the live one, when there is one. */
+/**
+ * The deploy a card's Roll back goes to: the last successful deploy before the live one (story 13.4: never a failed,
+ * cancelled or unknown one), when there is one.
+ */
 export function previousDeployment(deployments: readonly EnvironmentDeploymentRecordPayload[] | undefined): EnvironmentDeploymentRecordPayload | null {
-  return deployments && deployments.length > 1 ? deployments[1]! : null;
+  return rollbackTarget(deployments);
 }
 
-/** A deploy history action in plain words; an unknown one shows with its first letter raised. */
+/** The deploy that is live in a newest-first history: the newest that succeeded (story 13.4), or null. */
+export function liveDeployment(deployments: readonly EnvironmentDeploymentRecordPayload[] | undefined): EnvironmentDeploymentRecordPayload | null {
+  const index = deployments ? liveDeployIndex(deployments) : -1;
+  return index < 0 ? null : deployments![index]!;
+}
+
+/** A deploy history action in plain words; an unknown one shows with its first letter raised, an empty one as "Deploy". */
 export function actionWord(action: string): string {
-  return DEPLOYS_COPY.actions[action] ?? (action ? action[0]!.toUpperCase() + action.slice(1).replaceAll("_", " ") : action);
+  return DEPLOYS_COPY.actions[action] ?? (action ? action[0]!.toUpperCase() + action.slice(1).replaceAll("_", " ") : DEPLOYS_COPY.actions.deploy!);
 }
 
-/** A deploy's result in plain words, with its colour. */
+/** A deploy's result in plain words, with its tone, from the status table: an unknown or empty status is "Unknown". */
 export function resultFace(status: string): { status: Status; word: string } {
-  const word = DEPLOYS_COPY.results[status] ?? (status ? status[0]!.toUpperCase() + status.slice(1) : status);
-  if (status === "failed") return { status: "danger", word };
-  if (status === "running" || status === "pending") return { status: "info", word };
-  // Only a status that says it worked is green; one this page does not know shows its own word, without a verdict.
-  if (status === "succeeded" || status === "success" || status === "live") return { status: "ok", word };
-  return { status: "neutral", word };
+  const face = statusFace("deploy", status);
+  return { status: face.status, word: face.word };
 }

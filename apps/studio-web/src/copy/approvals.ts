@@ -99,6 +99,7 @@ export const APPROVAL_OUTCOME_SENTENCE = {
   rejected: "Rejected. Nothing runs.",
   consumed: "Used. Your agent ran it.",
   expired: "Expired. Ask the agent to request it again.",
+  unknown: "Studio can't tell what happened to this request.",
 } as const;
 
 /** The Inbox's empty states, by the kind filter and whether done items show. */

@@ -7,6 +7,7 @@ import studioSecretVaultSql from "../migrations/0002_studio_secret_vault.sql?raw
 import cp5DeployTokensSql from "../migrations/0003_cp5_deploy_tokens.sql?raw";
 import { app as studioApp, ensureStudioD1Schema, getProjectAssembleCount, getStudioFakeControlPlane, resetStudioDeployTestState } from "../src/index.ts";
 import type { StudioApiEnv } from "../src/index.ts";
+import { joinOrgDirectly } from "./org-member.ts";
 
 const rawEnv = env as unknown as StudioApiEnv;
 const studioDb = rawEnv.STUDIO_DB as D1Like;
@@ -750,6 +751,123 @@ describe("Story 5.5 — Studio API Drift Detection & One-Click Rollback", () => 
     });
     expect(bound.status).toBe(200);
     expect(((await bound.json()) as { rollbackFromDeploymentId: string }).rollbackFromDeploymentId).toBe(depV2.deployId);
+  });
+
+  it("story 13.4: when the newest deploy failed, the live one is the newest that succeeded, and a failed target is refused (422 ROLLBACK_TARGET_NOT_SUCCEEDED)", async () => {
+    const project = `cp5-newest-failed-${testCounter}`;
+    const { depV1, depV2 } = await deployTwiceWithMigration(project);
+    // a newer deploy that failed: a copy of v2's row with its own id, a later time and status "failed"
+    const columns = ((await studioDb.prepare("PRAGMA table_info(deployments)").all<{ name: string }>()).results ?? []).map((c) => c.name);
+    const copied = columns.map((name) => (name === "deploy_id" ? "?" : name === "status" ? "'failed'" : name === "created_at" ? "?" : name));
+    const failedId = `dep_failed_newest_${testCounter}`;
+    await studioDb
+      .prepare(`INSERT INTO deployments (${columns.join(", ")}) SELECT ${copied.join(", ")} FROM deployments WHERE deploy_id = ?`)
+      .bind(failedId, new Date(Date.now() + 60_000).toISOString(), depV2.deployId)
+      .run();
+    const listed = await callStudio(`/api/projects/${project}/environments/preview/deployments`, { token: ownerSessionToken });
+    expect(listed.status).toBe(200);
+    const list = (await listed.json()) as { deployments: Array<{ deployId: string; status: string }> };
+    expect(list.deployments.map((d) => [d.deployId, d.status])).toEqual([
+      [failedId, "failed"],
+      [depV2.deployId, "succeeded"],
+      [depV1.deployId, "succeeded"],
+    ]);
+
+    // the failed deploy is no rollback target, and nothing is recorded
+    const refused = await callStudio(`/api/projects/${project}/environments/preview/rollback`, {
+      token: ownerSessionToken,
+      body: { targetDeploymentId: failedId, dryRun: true },
+    });
+    expect(refused.status).toBe(422);
+    expect(((await refused.json()) as { error: { code: string } }).error.code).toBe("ROLLBACK_TARGET_NOT_SUCCEEDED");
+    const countRow = await studioDb.prepare("SELECT COUNT(*) AS n FROM deployments WHERE project_id = ?").bind(project).first<{ n: number }>();
+    expect(Number(countRow!.n)).toBe(3);
+
+    // rolling back to v1 starts from v2, the newest deploy that succeeded, not from the failed one
+    const dry = await callStudio(`/api/projects/${project}/environments/preview/rollback`, {
+      token: ownerSessionToken,
+      body: { targetDeploymentId: depV1.deployId, dryRun: true, expectedCurrentDeploymentId: depV2.deployId },
+    });
+    expect(dry.status).toBe(200);
+    expect(((await dry.json()) as { rollbackFromDeploymentId: string }).rollbackFromDeploymentId).toBe(depV2.deployId);
+    const bound = await callStudio(`/api/projects/${project}/environments/preview/rollback`, {
+      token: ownerSessionToken,
+      body: { targetDeploymentId: depV1.deployId, expectedCurrentDeploymentId: depV2.deployId },
+    });
+    expect(bound.status).toBe(200);
+    expect(((await bound.json()) as { rollbackFromDeploymentId: string }).rollbackFromDeploymentId).toBe(depV2.deployId);
+  });
+
+  it("story 13.4: a running, empty-status or unknown-status target is refused (422) and the refusal is audited; a caller who may not roll back gets 403, not 422", async () => {
+    const project = `cp5-target-statuses-${testCounter}`;
+    const { depV2 } = await deployTwiceWithMigration(project);
+    const columns = ((await studioDb.prepare("PRAGMA table_info(deployments)").all<{ name: string }>()).results ?? []).map((c) => c.name);
+    // a copy of v2's row with its own id, an earlier time and the given status
+    const insertWithStatus = async (deployId: string, status: string) => {
+      const copied = columns.map((name) => (name === "deploy_id" ? "?" : name === "status" ? "?" : name === "created_at" ? "?" : name));
+      const binds = columns.flatMap((name) =>
+        name === "deploy_id" ? [deployId] : name === "status" ? [status] : name === "created_at" ? [new Date(Date.now() - 3_600_000).toISOString()] : [],
+      );
+      await studioDb
+        .prepare(`INSERT INTO deployments (${columns.join(", ")}) SELECT ${copied.join(", ")} FROM deployments WHERE deploy_id = ?`)
+        .bind(...binds, depV2.deployId)
+        .run();
+    };
+    const targets: Array<[string, string]> = [
+      [`dep_running_${testCounter}`, "running"],
+      [`dep_empty_${testCounter}`, ""],
+      [`dep_unknown_${testCounter}`, "paused_by_magic"],
+    ];
+    for (const [deployId, status] of targets) await insertWithStatus(deployId, status);
+
+    for (const [deployId, status] of targets) {
+      for (const dryRun of [true, false]) {
+        const refused = await callStudio(`/api/projects/${project}/environments/preview/rollback`, {
+          token: ownerSessionToken,
+          body: { targetDeploymentId: deployId, dryRun },
+        });
+        expect(refused.status, `${status || "(empty)"} dryRun ${dryRun}`).toBe(422);
+        expect(((await refused.json()) as { error: { code: string } }).error.code).toBe("ROLLBACK_TARGET_NOT_SUCCEEDED");
+      }
+    }
+    // each refusal is in the audit log as validation_failed, naming its target
+    const audited = (
+      (
+        await studioDb
+          .prepare("SELECT status, details_json FROM studio_audit_logs WHERE project_id = ? AND action = 'environment.rollback' ORDER BY created_at")
+          .bind(project)
+          .all<{ status: string; details_json: string }>()
+      ).results ?? []
+    ).map((row) => ({ status: row.status, ...(JSON.parse(row.details_json) as { targetDeploymentId: string; code: string }) }));
+    expect(audited.filter((row) => row.code === "ROLLBACK_TARGET_NOT_SUCCEEDED")).toHaveLength(targets.length * 2);
+    for (const [deployId] of targets) {
+      expect(audited.filter((row) => row.targetDeploymentId === deployId).map((row) => row.status)).toEqual(["validation_failed", "validation_failed"]);
+    }
+    // nothing was rolled back
+    const countRow = await studioDb.prepare("SELECT COUNT(*) AS n FROM deployments WHERE project_id = ?").bind(project).first<{ n: number }>();
+    expect(Number(countRow!.n)).toBe(2 + targets.length);
+
+    // a viewer naming a failed target is told it may not roll back (403), before the target is looked at
+    const failedId = `dep_failed_${testCounter}`;
+    await insertWithStatus(failedId, "failed");
+    const viewerSignup = await callStudio("/api/auth/signup", {
+      body: { email: `viewer-s134-${testCounter}@example.com`, password: "ViewerPassword123!", displayName: "Viewer" },
+    });
+    const viewer = (await viewerSignup.json()) as { token: string; user: { id: string } };
+    await joinOrgDirectly(studioDb, orgId, viewer.user.id, "viewer");
+    for (const dryRun of [true, false]) {
+      const forbidden = await callStudio(`/api/projects/${project}/environments/preview/rollback`, {
+        token: viewer.token,
+        body: { targetDeploymentId: failedId, dryRun },
+      });
+      expect(forbidden.status, `dryRun ${dryRun}`).toBe(403);
+      expect(((await forbidden.json()) as { error: { code: string } }).error.code).not.toBe("ROLLBACK_TARGET_NOT_SUCCEEDED");
+    }
+    const viewerAudit = await studioDb
+      .prepare("SELECT status FROM studio_audit_logs WHERE project_id = ? AND action = 'environment.rollback' AND actor_id LIKE ?")
+      .bind(project, `%${viewer.user.id}`)
+      .all<{ status: string }>();
+    expect((viewerAudit.results ?? []).map((row) => row.status)).toEqual(["forbidden", "forbidden"]);
   });
 
   it("a deploy that migrates and then fails still leaves its restore point, and a later restoreData rollback uses it", async () => {

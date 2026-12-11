@@ -191,7 +191,9 @@ test.describe("Monitor page (story 11.6)", () => {
     await page.goto(`/p/${project}/monitor?env=production`);
     await expect(view).toHaveAttribute("data-state", "not-deployed", { timeout: 15_000 });
     const empty = page.getByTestId("monitor-not-deployed");
-    await expect(empty).toContainText("Nothing runs in Production yet.");
+    // Story 13.4: about health only, never "Nothing runs" above the project's runs.
+    await expect(empty).toContainText("Production isn't deployed, so there's no health data yet.");
+    await expect(view).not.toContainText("Nothing runs in");
     await expect(empty.getByRole("button", { name: "Deploy to Production" })).toBeEnabled();
     await checkPage(page);
   });
@@ -275,6 +277,10 @@ test.describe("Monitor page (story 11.6)", () => {
     const runs = page.getByTestId("monitor-runs");
     await expect(runs).toHaveAttribute("data-state", "ready");
     await expect(runs.locator("[data-slot=table-row]")).toHaveCount(5);
+    // Story 13.4: runs are named by workflow and time; no wf_ or run_ id is shown to people.
+    const shown = await runs.locator("[data-slot=table-row]").allInnerTexts();
+    expect(shown.join("\n")).not.toMatch(/\b(wf|run)_/);
+    await expect(runs.getByRole("link", { name: /^Replay the / }).first()).toHaveText("Replay");
     await checkPage(page);
 
     await page.getByTestId("monitor-runs-filter-status").getByRole("combobox").click();
@@ -406,8 +412,9 @@ test.describe("Monitor page (story 11.6)", () => {
     const rows = logs.locator("[data-slot=log-row]");
     await expect(page.getByTestId(`log-row-log_${tag}_1`)).toBeVisible();
     await expect(page.getByTestId(`log-row-log_${tag}_2`)).toBeVisible();
-    await expect.poll(async () => (await rows.count()) >= 2 && (await rows.count()) === (await rows.filter({ hasText: `run ${failed}` }).count())).toBe(true);
-    await expect(rows.filter({ hasText: `run ${other}` })).toHaveCount(0);
+    // Story 13.4: a run chip names the run's workflow, never its run_ id; the run filter holds the id.
+    await expect.poll(async () => (await rows.count()) >= 2 && (await rows.count()) === (await rows.filter({ hasText: "Split run" }).count())).toBe(true);
+    await expect(logs).not.toContainText(failed);
     await expect(page.getByTestId(`log-row-log_${tag}_3`)).toHaveCount(0);
     await expect(page.getByTestId(`log-row-log_${tag}_4`)).toHaveCount(0);
     await expect(page.getByTestId("logs-filter-run")).toHaveValue(failed);
@@ -432,11 +439,7 @@ test.describe("Monitor page (story 11.6)", () => {
     await expect.poll(() => new URL(page.url()).pathname).toBe(`/p/${project}/monitor`);
     await expect(page.getByTestId("logs-drawer")).toHaveCount(0);
     await expect(page.getByTestId(`log-row-log_${tag}_3`)).toBeVisible({ timeout: 15_000 });
-    await expect(
-      page
-        .getByTestId("monitor-logs")
-        .locator("[data-slot=log-row]")
-        .filter({ hasText: `run ${failed}` }),
-    ).toHaveCount(0);
+    await expect(page.getByTestId(`log-row-log_${tag}_1`)).toHaveCount(0);
+    await expect(page.getByTestId(`log-row-log_${tag}_2`)).toHaveCount(0);
   });
 });

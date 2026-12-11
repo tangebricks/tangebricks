@@ -16,6 +16,7 @@ import { RunsDrawer, runRows } from "../src/pages/workflows/runs-drawer.tsx";
 import { useStudioStore } from "../src/store.ts";
 import type { BlueprintState, WorkflowDefinition } from "../src/types.ts";
 import { openMore } from "./top-bar-helpers.ts";
+import { findRunRow, runRow } from "./run-row.ts";
 
 const WORKFLOW: WorkflowDefinition = {
   id: "wf-billing",
@@ -106,19 +107,21 @@ describe("runRows", () => {
     expect(rows[0]).toMatchObject({
       id: "run_fail",
       title: "Failed at Charge card",
-      secondary: "run_fail · r3 · Webhook · 1.5 s",
+      secondary: "r3 · Webhook · 1.5 s",
       status: { status: "danger", word: "Failed" },
       meta: "5 min ago",
     });
     expect(rows[0]?.tags).toBeUndefined();
     expect(rows[1]).toMatchObject({
       title: "2 steps",
-      secondary: "run_ok · r3 · Test run · 40 ms",
+      secondary: "r3 · Test run · 40 ms",
       status: { status: "ok", word: "Succeeded" },
       tags: [{ status: "neutral", word: "Test run" }],
     });
     expect(rows[2]).toMatchObject({ title: "Still running", status: { status: "info", word: "Running" } });
     expect(rows[2]?.tags?.map((t) => t.word)).toEqual(["Retry", "Resolved by retry"]);
+    // story 13.4: a raw run id is never shown; the row's id still names the run
+    for (const row of rows) expect(row.secondary).not.toMatch(/run_/);
   });
 
   it("asks the server with the filters, a time window as a start time", () => {
@@ -254,16 +257,12 @@ describe("the replayed run is URL state", () => {
         <RunsDrawer workflow={WORKFLOW} onTest={() => {}} testDisabledReason={null} />
       </QueryClientProvider>,
     );
-    const option = await screen.findByRole("option", { name: /run_fail/ });
+    const option = await findRunRow("run_fail");
     expect(vi.mocked(globalThis.fetch).mock.calls[0]?.[0]).toContain("/api/projects/acme-saas/runs?env=preview&workflowId=wf-billing");
     act(() => option.click());
     await waitFor(() => expect(useStudioStore.getState().activeReplayRun?.run.runId).toBe("run_fail"));
     expect(navigations.some((n) => n.href === "/p/acme-saas/workflows?drawer=runs&run=run_fail" && !n.replace)).toBe(true);
-    expect(
-      within(screen.getByTestId("runs-drawer"))
-        .getByRole("option", { name: /run_fail/ })
-        .getAttribute("aria-selected"),
-    ).toBe("true");
+    expect(runRow(screen.getByTestId("runs-drawer"), "run_fail").getAttribute("aria-selected")).toBe("true");
   });
 
   it("the drawer says why the runs didn't load, with Try again", async () => {
@@ -534,7 +533,7 @@ describe("reruns use preview; a replay is read-only", () => {
         <WorkflowsPage workflowId={null} />
       </QueryClientProvider>,
     );
-    const option = await screen.findByRole("option", { name: /run_fail/ });
+    const option = await findRunRow("run_fail");
     act(() => option.click());
     await screen.findByTestId("run-replay-banner");
     fireEvent.keyDown(option, { key: "ArrowDown" });
@@ -562,7 +561,7 @@ describe("reruns use preview; a replay is read-only", () => {
         <WorkflowsPage workflowId={null} />
       </QueryClientProvider>,
     );
-    const option = await screen.findByRole("option", { name: /run_fail/ });
+    const option = await findRunRow("run_fail");
     act(() => option.click());
     await screen.findByTestId("run-replay-banner");
     act(() => screen.getByTestId("exit-run-replay-button").click());
@@ -574,10 +573,10 @@ describe("reruns use preview; a replay is read-only", () => {
       requests.push({ url, method: "GET", body: "" });
       return url.includes("/runs/run_fail") ? json({ error: { code: "RUN_NOT_FOUND", message: "gone" } }, 404) : json({ runs: [run()] });
     });
-    act(() => screen.getByRole("option", { name: /run_fail/ }).click());
+    act(() => runRow(document.body, "run_fail").click());
     await screen.findByTestId("run-replay-problem");
     const before = requests.filter((r) => r.url.includes("/runs/run_fail")).length;
-    act(() => screen.getByRole("option", { name: /run_fail/ }).click());
+    act(() => runRow(document.body, "run_fail").click());
     await waitFor(() => expect(requests.filter((r) => r.url.includes("/runs/run_fail")).length).toBe(before + 1));
 
     act(() => screen.getByTestId("runs-drawer-close").click());

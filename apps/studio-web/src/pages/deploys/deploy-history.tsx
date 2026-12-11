@@ -7,11 +7,13 @@ import { Table } from "../../ui/table.tsx";
 import type { TableAction, TableColumn } from "../../ui/table.tsx";
 import { Tag } from "../../ui/tag.tsx";
 import { actionWord, relativeAge, resultFace } from "./deploy-face.ts";
+import { deploySucceeded, liveDeployIndex } from "../_shared/status-map.ts";
 import type { DeployEnvironment } from "./deploy-face.ts";
 
 // Story 11.1 (EXPERIENCE.md Deploys; component-specs 10): the deploy history of the environment the page shows, from the
 // deployments API (newest first), or for the sandbox its latest deploy from the sandbox API (it keeps only that one).
-// Every row but the live one can be rolled back to, through the rollback sheet (story 11.5), for a role that may roll back.
+// Every successful row but the live one can be rolled back to, through the rollback sheet (story 11.5), for a role that
+// may roll back. Story 13.4: the live row is the newest deploy that succeeded, never a failed, cancelled or unknown one.
 
 interface HistoryRow {
   id: string;
@@ -64,13 +66,14 @@ function rowsOf(props: DeployHistoryProps): HistoryRow[] {
         status: last.status,
         by: "",
         at: last.finishedAt ?? last.startedAt ?? "",
-        live: last.status === "succeeded" && props.sandbox?.status === "active",
+        live: deploySucceeded(last.status) && props.sandbox?.status === "active",
         rolledBack: false,
         deployment: null,
       },
     ];
   }
   const list = props.deployments?.data ?? [];
+  const liveIndex = liveDeployIndex(list);
   return list.map((d, index) => ({
     id: d.deployId,
     version: d.versionLabel,
@@ -79,7 +82,7 @@ function rowsOf(props: DeployHistoryProps): HistoryRow[] {
     status: d.status,
     by: props.userId && d.actorId === props.userId ? DEPLOYS_COPY.history.you : d.actorId,
     at: d.createdAt,
-    live: index === 0,
+    live: index === liveIndex,
     rolledBack: Boolean(d.rollbackFromDeploymentId),
     deployment: d,
   }));
@@ -90,7 +93,7 @@ export function DeployHistory(props: DeployHistoryProps) {
   const name = environmentName(env);
   const read = env === "sandbox" ? props.sandbox : props.deployments;
   const rows = rowsOf(props);
-  const first = props.deployments?.data?.[0] ?? null;
+  const live = rows.find((r) => r.live)?.deployment ?? null;
 
   const columns: TableColumn<HistoryRow>[] = [
     ...(env === "sandbox" ? [] : [{ id: "version", header: DEPLOYS_COPY.history.version, value: (r: HistoryRow) => r.version, kind: "mono" as const }]),
@@ -122,8 +125,8 @@ export function DeployHistory(props: DeployHistoryProps) {
   const rowActions =
     env !== "sandbox" && rollbackGate.allowed
       ? (row: HistoryRow): TableAction[] =>
-          !row.live && row.deployment
-            ? [{ label: DEPLOYS_COPY.rollBackTo, icon: ArrowCounterClockwiseIcon, edits: true, onSelect: () => onRollback(env, row.deployment!, first) }]
+          !row.live && row.deployment && live && deploySucceeded(row.status)
+            ? [{ label: DEPLOYS_COPY.rollBackTo, icon: ArrowCounterClockwiseIcon, edits: true, onSelect: () => onRollback(env, row.deployment!, live) }]
             : []
       : undefined;
 

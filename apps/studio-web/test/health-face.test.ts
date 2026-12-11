@@ -96,6 +96,15 @@ describe("health cards (story 11.6)", () => {
     expect(latency.detail).toBe("No requests in this window");
   });
 
+  it("says a missing per-minute rate or percentile is unknown, never 0 (story 13.4)", () => {
+    const { requestsPerMinute: _rate, latencyP50Ms: _p50, ...partial } = base;
+    const cards = byId(partial);
+    expect(cards.requests).toMatchObject({ value: "1,000", detail: "Average a minute unknown" });
+    expect(cards.latency).toMatchObject({ value: "98.8", detail: "p50 unknown · p99 251 ms" });
+    const { latencyP99Ms: _p99, ...noP99 } = base;
+    expect(byId(noP99).latency!.detail).toBe("p50 12.3 ms · p99 unknown");
+  });
+
   it("knows when Cloudflare's analytics are missing", () => {
     expect(analyticsMissing(base)).toBe(false);
     expect(analyticsMissing({ ...base, analyticsReconciliation: { source: "d1-sovereign" } })).toBe(true);

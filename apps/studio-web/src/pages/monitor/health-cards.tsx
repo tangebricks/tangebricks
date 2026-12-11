@@ -24,6 +24,7 @@ export function HealthCards({ label, summary }: { label: string; summary: Enviro
           title={card.title}
           {...(card.term ? { term: card.term } : {})}
           value={card.value}
+          {...(card.valueLabel ? { valueLabel: card.valueLabel } : {})}
           {...(card.unit ? { unit: card.unit } : {})}
           detail={card.detail}
           {...(card.status ? { status: card.status } : {})}

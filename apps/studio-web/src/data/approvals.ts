@@ -20,14 +20,18 @@ import { useStudioStore } from "../store.ts";
 /** What a request's status now is worked out from. */
 export type ApprovalTiming = { status: string; expiresAt?: string; consumedAt?: string | null };
 
-/** A request's status now, as the server's `rowStatus` works it out: used, rejected, then expired past `expiresAt`. */
-export function effectiveStatus(approval: ApprovalTiming, now: number): ApprovalRequestStatus {
+/**
+ * A request's status now, as the server's `rowStatus` works it out: used, rejected, then expired past `expiresAt`.
+ * Story 13.4: a status Studio does not know is "unknown", never pending, so no Approve or Reject is offered on it.
+ */
+export function effectiveStatus(approval: ApprovalTiming, now: number): ApprovalRequestStatus | "unknown" {
   if (approval.status === "consumed" || approval.consumedAt) return "consumed";
   if (approval.status === "rejected") return "rejected";
   if (approval.status === "expired") return "expired";
+  if (approval.status !== "pending" && approval.status !== "approved") return "unknown";
   const at = Date.parse(approval.expiresAt ?? "");
   if (!Number.isNaN(at) && at <= now) return "expired";
-  return approval.status === "approved" ? "approved" : "pending";
+  return approval.status;
 }
 
 /** When the soonest request that can still expire (pending or approved) expires (ms); null when none can. */

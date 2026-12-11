@@ -8,6 +8,7 @@ import type { BlueprintState } from "../src/types.ts";
 import userEvent from "@testing-library/user-event";
 import { MORE_COPY } from "../src/copy/workflows.ts";
 import { chooseMore, openMore } from "./top-bar-helpers.ts";
+import { runRow } from "./run-row.ts";
 
 const SAMPLE_BLUEPRINT: BlueprintState = {
   schemaVersion: 2,
@@ -370,9 +371,9 @@ describe("Pin Step Output, Use Pinned Data Toggle & Re-Run From Node UI", () => 
     fireEvent.click(screen.getByTestId("workflow-runs-button"));
     const drawer = await screen.findByTestId("runs-drawer");
     await waitFor(() => {
-      expect(within(drawer).getByRole("option", { name: /run_failed_101/ })).toBeTruthy();
+      expect(runRow(drawer, "run_failed_101")).toBeTruthy();
     });
-    fireEvent.click(within(drawer).getByRole("option", { name: /run_failed_101/ }));
+    fireEvent.click(runRow(drawer, "run_failed_101"));
 
     await waitFor(() => {
       expect(screen.getByTestId("inspector-run-replay-panel")).toBeTruthy();
@@ -388,7 +389,7 @@ describe("Pin Step Output, Use Pinned Data Toggle & Re-Run From Node UI", () => 
     expect(screen.getByTestId("run-resolved-by-retry-badge-run_failed_101").textContent).toContain("Resolved by retry run_retry_202");
     // The rerun refreshes the drawer's list: the failed run is marked resolved there too.
     await waitFor(() => {
-      expect(within(drawer).getByRole("option", { name: /run_failed_101/ }).textContent).toContain("Resolved by retry");
+      expect(runRow(drawer, "run_failed_101").textContent).toContain("Resolved by retry");
     });
   });
 });

@@ -171,6 +171,7 @@ export function List({
             aria-selected={selected}
             tabIndex={item.id === current ? 0 : -1}
             data-slot="list-row"
+            data-row-id={item.id}
             {...{ [REVEALS_TRUNCATED]: "" }}
             onClick={() => {
               setActiveId(item.id);

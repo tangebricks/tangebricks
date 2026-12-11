@@ -5,7 +5,8 @@ import { PHONE_WORKFLOWS_COPY } from "../../copy/phone.ts";
 import { triggerTagText } from "../../copy/workflows.ts";
 import { useLastRunSteps } from "../../data/runs.ts";
 import type { LastRunSteps } from "../../data/runs.ts";
-import { runAge } from "../../pages/_shared/run-words.ts";
+import { runAge, runFace } from "../../pages/_shared/run-words.ts";
+import { statusFace } from "../../pages/_shared/status-map.ts";
 import { useStudioStore } from "../../store.ts";
 import { getPaletteCatalogItems, isTriggerNodeType } from "../../types.ts";
 import type { PaletteNodeItem, WorkflowNode } from "../../types.ts";
@@ -13,7 +14,6 @@ import { Callout } from "../../ui/callout.tsx";
 import { Link } from "../../ui/link.tsx";
 import { Loading, Skeleton } from "../../ui/skeleton.tsx";
 import { Tag } from "../../ui/tag.tsx";
-import type { Status } from "../../ui/tag.tsx";
 import { triggerKindOf } from "./list.tsx";
 import { stepTree } from "./step-tree.ts";
 import type { StepItem } from "./step-tree.ts";
@@ -26,9 +26,6 @@ import type { StepItem } from "./step-tree.ts";
 // the page says so. States: loading, a workflow that no longer exists, and a workflow with no steps.
 
 type StepStatus = NonNullable<LastRunSteps["steps"]>[string];
-
-const STEP_TONE: Record<StepStatus, Status> = { succeeded: "ok", failed: "danger", running: "info", queued: "neutral", skipped: "neutral" };
-const RUN_TONE: Record<string, Status> = { succeeded: "ok", failed: "danger", running: "info", queued: "neutral" };
 
 function BackLink({ project }: { project: string }) {
   return (
@@ -72,7 +69,7 @@ function StepRow({ item, words }: { item: StepItem; words: StepWords }) {
         </span>
         {status ? (
           <span data-testid="phone-workflow-step-status" data-status={status} className="shrink-0">
-            <Tag status={STEP_TONE[status]}>{PHONE_WORKFLOWS_COPY.stepStatus[status] ?? status}</Tag>
+            <Tag status={statusFace("step", status).status}>{statusFace("step", status).word}</Tag>
           </span>
         ) : null}
       </span>
@@ -113,10 +110,8 @@ function LastRunLine({ last, env }: { last: LastRunSteps; env: "preview" | "prod
   const status = last.run.status;
   return (
     <p data-testid="phone-workflow-last-run" className="flex min-w-0 flex-wrap items-center gap-2 type-caption text-text-secondary">
-      <Tag status={RUN_TONE[status] ?? "neutral"}>{PHONE_WORKFLOWS_COPY.runStatus[status] ?? status}</Tag>
-      <span>
-        {PHONE_WORKFLOWS_COPY.lastRun(envWord, (PHONE_WORKFLOWS_COPY.runStatus[status] ?? status).toLowerCase(), runAge(last.run.startedAt, Date.now()))}
-      </span>
+      <Tag status={runFace(status).status}>{runFace(status).word}</Tag>
+      <span>{PHONE_WORKFLOWS_COPY.lastRun(envWord, runFace(status).word.toLowerCase(), runAge(last.run.startedAt, Date.now()))}</span>
     </p>
   );
 }

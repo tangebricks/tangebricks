@@ -1153,7 +1153,7 @@ export interface StudioSandboxSummaryPayload {
   sandboxId: string;
   projectId: string;
   orgId: string;
-  status: "active" | "expired" | "promoted";
+  status: "active" | "expired" | "promoted" | "destroyed";
   previewUrl: string;
   buildHash: string;
   codeHash: string;
