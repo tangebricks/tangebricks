@@ -228,7 +228,6 @@ describe("Monitor's Logs tab over real stored lines (story 11.8; story 6.3's dra
       currentRevision: 2,
       activeNav: "monitor",
       view: { ...DEFAULT_VIEW, monitorTab: "logs" },
-      rightDockOpen: false,
       selection: null,
       projectState: {
         schemaVersion: 2,
@@ -399,7 +398,6 @@ describe("Monitor's Logs tab over real stored lines (story 11.8; story 6.3's dra
       expect(state.activeReplayRun).not.toBeNull();
       expect(state.activeReplayRun?.run.runId).toBe("run_charge_fail_01");
       expect(state.selection).toEqual({ kind: "node", id: "node_charge_wallet", workflowId: "wf_payment" });
-      expect(state.rightDockOpen).toBe(true);
     });
   });
 });

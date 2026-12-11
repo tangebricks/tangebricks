@@ -101,28 +101,32 @@ test.describe("Story 9.3 — Zero-Credential Instant Sandbox Preview & One-Click
     // 6. Click "Move to my Cloudflare account" and promote to BYOC
     await openEnvironmentMenu(page);
     await moveToByocBtn.click();
-    const moveModal = page.getByTestId("move-to-byoc-modal");
-    await expect(moveModal).toBeVisible();
+    // Story 13.1: the promote sheet (the shared sheet) replaced the Move to BYOC modal and its banner.
+    const promoteSheet = page.getByTestId("promote-sheet");
+    await expect(promoteSheet).toBeVisible();
+    await expect(promoteSheet).toHaveAttribute("data-state", "ready");
 
     // Story 17: sandbox rows are no longer copied on promote, so there is no copy option.
     await expect(page.getByTestId("promote-copy-sample-data-checkbox")).toHaveCount(0);
 
-    await page.getByTestId("move-to-byoc-token-input").fill("cf_ut_valid_e2e_promote_token_99887766");
-    await page.getByTestId("move-to-byoc-account-id-input").fill("abcdef0123456789abcdef0123456789");
-    await page.getByTestId("move-to-byoc-submit-button").click();
+    await page.getByTestId("promote-token-input").fill("cf_ut_valid_e2e_promote_token_99887766");
+    await page.getByTestId("promote-account-id-input").fill("abcdef0123456789abcdef0123456789");
+    await page.getByTestId("promote-submit-button").click();
 
-    await expect(moveModal).toBeHidden({ timeout: 15_000 });
-
-    // 7. Verify promoted BYOC buildHash === sandboxBuildHash and old sandbox destroyed
-    const promotedBanner = page.getByTestId("promoted-byoc-banner");
-    await expect(promotedBanner).toBeVisible({ timeout: 15_000 });
+    // 7. The result stays in the sheet: promoted BYOC buildHash === sandboxBuildHash and the old sandbox removed
+    await expect(promoteSheet).toHaveAttribute("data-state", "moved", { timeout: 15_000 });
+    await expect(page.getByTestId("promote-token-input")).toHaveCount(0);
 
     const byocBuildHash = await page.getByTestId("promoted-byoc-build-hash").textContent();
     const promotedSandboxHash = await page.getByTestId("promoted-sandbox-build-hash").textContent();
     expect(byocBuildHash).toBe(sandboxBuildHash);
     expect(promotedSandboxHash).toBe(sandboxBuildHash);
 
-    await expect(page.getByTestId("promoted-old-sandbox-destroyed")).toHaveText("true");
+    await expect(page.getByTestId("promoted-old-sandbox-destroyed")).toHaveText("Yes");
+    await expect(page.getByTestId("promote-result")).toContainText("The sandbox was removed.");
+    await expect(promoteSheet).not.toContainText(/sandboxBuildHash|assemble\(\)|BYOC|projectx\.dev/);
+    await page.getByTestId("promote-done-button").click();
+    await expect(promoteSheet).toHaveCount(0);
     await expect.poll(() => environmentLabel(page)).toMatch(/^Preview r\d+$/);
     await openEnvironmentMenu(page);
     await expect(sandboxLine).toContainText("No sandbox running");

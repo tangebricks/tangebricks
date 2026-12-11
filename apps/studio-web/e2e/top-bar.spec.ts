@@ -1,8 +1,8 @@
 // Story 7.7: the top bar. It holds exactly the brand, the project switcher, the environment chip, search, Deploy and the
 // account menu, 52px tall. Every signal the old top bar showed as a badge (sandbox, upgrades, drift, revision,
 // readiness) is reachable from the chip's menu, by pointer and by keyboard. The chosen environment is `?env=` in the
-// URL (AD-2), and Preview leaves it out. The old bar's other controls sit in the legacy page toolbar, whose list is
-// closed. Axe passes and the tells are zero on the bar and on the gallery's shell states, and nothing overflows at 1024px.
+// URL (AD-2), and Preview leaves it out. The old bar's other controls left with the legacy page toolbar (story 13.1).
+// Axe passes and the tells are zero on the bar and on the gallery's shell states, and nothing overflows at 1024px.
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
@@ -62,7 +62,7 @@ async function barControls(page: Page): Promise<string[]> {
 }
 
 test.describe("Story 7.7: the top bar and the environment chip", () => {
-  test("the bar holds exactly its six parts, 52px tall, and the legacy page toolbar holds its closed list", async ({ page }) => {
+  test("the bar holds exactly its six parts, 52px tall, and the legacy page toolbar is gone", async ({ page }) => {
     await signInAsAlice(page);
     const bar = page.locator(BAR);
     await expect(bar).toBeVisible();
@@ -78,11 +78,8 @@ test.describe("Story 7.7: the top bar and the environment chip", () => {
     await expect(page.getByTestId("new-project-button")).toBeVisible();
     await closeMenu(page);
 
-    // the legacy page toolbar: exactly undo, redo, Follow AI and presence
-    const toolbar = page.getByTestId("legacy-page-toolbar");
-    await expect(toolbar).toBeVisible();
-    const items = await toolbar.evaluate((el) => Array.from(el.querySelectorAll<HTMLElement>("[data-testid]")).map((item) => item.dataset.testid));
-    expect([...items].sort()).toEqual([...TOOLBAR].sort());
+    // Story 13.1: the legacy page toolbar and everything it held are gone
+    for (const id of ["legacy-page-toolbar", ...TOOLBAR]) await expect(page.getByTestId(id)).toHaveCount(0);
   });
 
   test("every moved signal is reachable from the environment chip, by pointer and by keyboard", async ({ page }) => {
@@ -190,14 +187,6 @@ test.describe("Story 7.7: the top bar and the environment chip", () => {
     await expect(page.getByTestId("deploy-plan-sheet")).toBeVisible({ timeout: 15_000 });
     await page.keyboard.press("Control+k");
     await expect(page.getByRole("dialog", { name: "Command palette" })).toHaveCount(0);
-  });
-
-  test("undo and redo say which step in their tooltips", async ({ page }) => {
-    await signInAsAlice(page);
-    const undo = page.getByTestId("undo-button");
-    await expect(undo).toBeEnabled();
-    await undo.hover();
-    await expect(page.locator("[data-slot=tooltip]")).toHaveText(/^Undo(: .+| last revision) \(Ctrl\+Z\)$/);
   });
 
   test("search and Ctrl+K open the command palette; Deploy opens the deploy plan", async ({ page }) => {

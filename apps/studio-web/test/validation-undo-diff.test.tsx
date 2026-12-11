@@ -3,7 +3,6 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StudioShell } from "../src/components/StudioShell.tsx";
-import { SameObjectConflictCard } from "../src/components/HistoryAndLedgerView.tsx";
 import { MAX_UNDO_STACK_DEPTH, useStudioStore } from "../src/store.ts";
 import { DEFAULT_CATALOG, applyStudioOps, computeStudioReadiness, computeStudioValidationIssues, createEmptyBlueprintState } from "../src/types.ts";
 import type { BlueprintState, RevisionSummary } from "../src/types.ts";
@@ -141,7 +140,7 @@ describe("Inline Validation, Undo/Redo, Visual Diff & Conflict Card", () => {
     });
   });
 
-  it("maintains a >= 50-step Undo/Redo stack, supports Top Bar & Ctrl+Z / Ctrl+Shift+Z undo/redo, and undoes historical revisions from the AI Change Ledger", async () => {
+  it("maintains a >= 50-step Undo/Redo stack and walks 50 steps back and forward with Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z alone", async () => {
     expect(MAX_UNDO_STACK_DEPTH).toBeGreaterThanOrEqual(50);
 
     let serverState: BlueprintState = {
@@ -270,8 +269,8 @@ describe("Inline Validation, Undo/Redo, Visual Diff & Conflict Card", () => {
     expect(useStudioStore.getState().undoStack.length).toBe(3);
     expect(useStudioStore.getState().projectState?.workflows[0]?.nodes.find((n) => n.id === "node-http-1")?.label).toBe("Call Webhook v2");
 
-    // Undo all 3 steps via the page toolbar's Undo button + Ctrl+Z
-    fireEvent.click(screen.getByTestId("undo-button"));
+    // Undo all 3 steps with Ctrl+Z (story 13.1: the legacy page tools strip and its Undo button are gone)
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
     await waitFor(() => {
       expect(useStudioStore.getState().projectState?.workflows[0]?.nodes.find((n) => n.id === "node-http-1")?.label).toBe("Call Webhook");
     });
@@ -286,8 +285,8 @@ describe("Inline Validation, Undo/Redo, Visual Diff & Conflict Card", () => {
       expect(useStudioStore.getState().projectState?.workflows[0]?.nodes.some((n) => n.id === "node-http-1")).toBe(false);
     });
 
-    // Redo all 3 steps via Redo button + Ctrl+Shift+Z
-    fireEvent.click(screen.getByTestId("redo-button"));
+    // Redo all 3 steps with Ctrl+Y and Ctrl+Shift+Z
+    fireEvent.keyDown(window, { key: "y", ctrlKey: true });
     await waitFor(() => {
       expect(useStudioStore.getState().projectState?.workflows[0]?.nodes.some((n) => n.id === "node-http-1")).toBe(true);
     });
@@ -301,7 +300,42 @@ describe("Inline Validation, Undo/Redo, Visual Diff & Conflict Card", () => {
     await waitFor(() => {
       expect(useStudioStore.getState().projectState?.workflows[0]?.nodes.find((n) => n.id === "node-http-1")?.label).toBe("Call Webhook v2");
     });
-  });
+
+    // 50 more edits, walked all the way back with Ctrl+Z and forward again with Ctrl+Y: the keyboard alone (story 13.1)
+    // reaches every one of the >= 50 steps.
+    const labelOf = () => useStudioStore.getState().projectState?.workflows[0]?.nodes.find((n) => n.id === "node-http-1")?.label;
+    for (let step = 1; step <= 50; step += 1) {
+      await act(async () => {
+        await useStudioStore
+          .getState()
+          .commitOps(
+            [{ opId: `op-rename-${step}`, type: "update_node", workflowId: "wf-main", nodeId: "node-http-1", patch: { label: `Step ${step}` } }],
+            `Rename to Step ${step}`,
+          );
+      });
+    }
+    expect(useStudioStore.getState().undoStack.length).toBe(53);
+    expect(labelOf()).toBe("Step 50");
+
+    // 50 presses of Ctrl+Z take back exactly the 50 steps, down to the three edits before them; 50 of Ctrl+Y put them back.
+    await act(async () => {
+      for (let step = 0; step < 50; step += 1) fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+    });
+    await waitFor(() => {
+      expect(useStudioStore.getState().undoStack.length).toBe(3);
+      expect(useStudioStore.getState().redoStack.length).toBe(50);
+    });
+    expect(labelOf()).toBe("Call Webhook v2");
+
+    await act(async () => {
+      for (let step = 0; step < 50; step += 1) fireEvent.keyDown(window, { key: "y", ctrlKey: true });
+    });
+    await waitFor(() => {
+      expect(useStudioStore.getState().redoStack.length).toBe(0);
+      expect(useStudioStore.getState().undoStack.length).toBe(53);
+    });
+    expect(labelOf()).toBe("Step 50");
+  }, 60_000);
 
   it("renders Canvas Visual Diff overlay (+ Added, - Removed ghosted dashed, ~ Changed with side-by-side field diff in Inspector)", async () => {
     const rev1State: BlueprintState = {
@@ -456,8 +490,12 @@ describe("Inline Validation, Undo/Redo, Visual Diff & Conflict Card", () => {
 
     render(<StudioShell />);
 
-    // Click Compare on Canvas in History view
-    fireEvent.click(screen.getByTestId("compare-on-canvas-button"));
+    // History's "Show on canvas" (src/pages/history/detail.tsx, a routed page) starts the comparison; story 13.1
+    // removed the legacy History view that used to host this button in the store-driven shell.
+    await act(async () => {
+      await useStudioStore.getState().startCanvasVisualDiff(1, 2);
+    });
+    expect(useStudioStore.getState().activeNav).toBe("workflows");
 
     await waitFor(() => {
       expect(screen.getByTestId("canvas-visual-diff-banner")).toBeTruthy();
@@ -468,143 +506,13 @@ describe("Inline Validation, Undo/Redo, Visual Diff & Conflict Card", () => {
     expect(screen.getByTestId("diff-badge-removed-node-legacy").textContent).toBe("Removed");
     expect(screen.getByTestId("diff-badge-changed-node-transform").textContent).toBe("Changed");
 
-    // Click the ~ Changed node to inspect its side-by-side field diff in the Right Dock Inspector
+    // Click the ~ Changed node to inspect its side-by-side field diff in the step inspector
     fireEvent.click(screen.getByTestId("canvas-node-node-transform"));
 
     await waitFor(() => {
       const sideBySide = screen.getByTestId("inspector-node-side-by-side-diff");
       expect(sideBySide.textContent).toContain("Before text");
       expect(sideBySide.textContent).toContain("After text");
-    });
-  });
-
-  it("detects Human + AI same-object conflicts when dirty in Inspector and resolves via Keep mine, Take AI's, or field-by-field selection", async () => {
-    let serverState: BlueprintState = {
-      ...createEmptyBlueprintState("conflict-proj"),
-      identity: "core-auth",
-      bricks: [{ id: "core-auth", config: {} }],
-      entities: [],
-      workflows: [
-        {
-          id: "wf-conflict",
-          name: "Conflict Workflow",
-          trigger: { kind: "manual" },
-          nodes: [
-            {
-              id: "node-http-1",
-              type: "core.http_request",
-              label: "Webhook Step",
-              data: {
-                url: "https://api.example.com/v1",
-                body: "initial-body",
-              },
-            },
-          ],
-          edges: [],
-        },
-      ],
-      secretRefs: [],
-    };
-    let serverRev = 1;
-
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      const url = typeof input === "string" ? input : input.toString();
-      if (url.endsWith("/ops") && init?.method === "POST") {
-        const body = JSON.parse(String(init.body ?? "{}")) as {
-          ops: Array<Record<string, unknown>>;
-        };
-        serverState = applyStudioOps(serverState, body.ops, DEFAULT_CATALOG);
-        serverRev += 1;
-        return new Response(
-          JSON.stringify({
-            project: serverState.project,
-            revision: serverRev,
-            parentRevision: serverRev - 1,
-            state: serverState,
-            semanticHash: `hash-${serverRev}`,
-            readiness: computeStudioReadiness(serverState, DEFAULT_CATALOG),
-          }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        );
-      }
-      return new Response(JSON.stringify({ revisions: [] }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      });
-    });
-
-    useStudioStore.getState().resetStore({
-      user: { id: "u-1", email: "dev@example.com", name: "Dev" },
-      orgs: [{ id: "org-1", slug: "acme", name: "Acme", role: "owner" }],
-      activeOrgId: "org-1",
-      activeProjectId: "conflict-proj",
-      currentRevision: 1,
-      projectState: serverState,
-      readiness: computeStudioReadiness(serverState, DEFAULT_CATALOG),
-      activeNav: "workflows",
-      activeWorkflowId: "wf-conflict",
-      selection: { kind: "node", id: "node-http-1", workflowId: "wf-conflict" },
-    });
-
-    render(<StudioShell />);
-
-    // Human edits the URL field in the step's inspector (story 9.3: the Workflows page's), making node-http-1 dirty
-    const urlEditor = document.querySelector<HTMLElement>('[data-setting="url"] [data-slot=expression-editor]')!;
-    urlEditor.textContent = "https://human.example.com/v2";
-    fireEvent.input(urlEditor);
-
-    expect(useStudioStore.getState().dirtyTarget?.id).toBe("node-http-1");
-
-    // While human is editing node-http-1, an AI agent (claude-code) commits an update to node-http-1
-    useStudioStore.getState().applyIncomingRevision({
-      type: "revision",
-      project: "conflict-proj",
-      revision: 2,
-      parentRevision: 1,
-      author: { type: "agent", id: "claude-code", client: "claude-code" },
-      summary: "AI updated node-http-1 endpoint and body",
-      ops: [
-        {
-          opId: "ai-op-1",
-          type: "update_node",
-          workflowId: "wf-conflict",
-          nodeId: "node-http-1",
-          patch: {
-            data: {
-              url: "https://ai.example.com/v2",
-              body: "ai-updated-body",
-            },
-          },
-        },
-      ],
-    });
-
-    // The conflict card appears in the step's inspector with both versions, Keep mine and Use latest
-    await waitFor(() => expect(document.querySelector("[data-slot=conflict-card]")).not.toBeNull());
-    const stepCard = document.querySelector<HTMLElement>("[data-slot=conflict-card]")!;
-    expect(stepCard.textContent).toContain("claude-code changed this step while you were editing it.");
-    expect(stepCard.textContent).toContain("https://human.example.com/v2");
-    expect(stepCard.textContent).toContain("https://ai.example.com/v2");
-    expect(within(stepCard).getByRole("button", { name: "Keep mine" })).toBeTruthy();
-    expect(within(stepCard).getByRole("button", { name: "Use latest" })).toBeTruthy();
-
-    // History's conflict card keeps the field-by-field merge for the same conflict
-    render(<SameObjectConflictCard />);
-    const conflictCard = await screen.findByTestId("same-object-conflict-card");
-    expect(conflictCard.textContent).toContain("https://human.example.com/v2");
-    expect(conflictCard.textContent).toContain("https://ai.example.com/v2");
-    expect(conflictCard.textContent).toContain("ai-updated-body");
-
-    // Pick Human's 'url' and AI's 'body' using field-by-field merge
-    fireEvent.click(screen.getByTestId("conflict-field-choice-url-mine"));
-    fireEvent.click(screen.getByTestId("conflict-field-choice-body-ai"));
-    fireEvent.click(screen.getByTestId("conflict-apply-merged-button"));
-
-    await waitFor(() => {
-      expect(useStudioStore.getState().pendingConflict).toBeNull();
-      const updatedNode = useStudioStore.getState().projectState?.workflows[0]?.nodes.find((n) => n.id === "node-http-1");
-      expect(updatedNode?.data?.url).toBe("https://human.example.com/v2");
-      expect(updatedNode?.data?.body).toBe("ai-updated-body");
     });
   });
 });

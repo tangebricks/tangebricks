@@ -103,6 +103,9 @@ test("Story 7.10: errors and readiness needs read as sentences on every page; no
   await page.getByTestId("env-menu-readiness").click();
   await expect(page.getByTestId("studio-issues-drawer")).toBeVisible();
   await expectNoBareCodes(page, "the issues list");
+  // Story 13.1: the issues list is the shared (modal) sheet; close it before going on to the pages.
+  await page.getByTestId("close-issues-drawer").click();
+  await expect(page.getByTestId("studio-issues-drawer")).toBeHidden();
 
   // Every page, with the needs seeded.
   for (const { item, view } of PAGES) {

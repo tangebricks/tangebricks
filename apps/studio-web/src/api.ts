@@ -248,14 +248,6 @@ export async function fetchProjectRevisions(project: string, limit = 50): Promis
   }
 }
 
-export async function fetchProjectDiff(project: string, fromRev: number, toRev: number): Promise<SemanticDiffPayload> {
-  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/diff?from=${fromRev}&to=${toRev}`, { credentials: "include" });
-  if (!res.ok) {
-    throw new Error(`Failed to load diff r${fromRev}..r${toRev} (${res.status})`);
-  }
-  return (await res.json()) as SemanticDiffPayload;
-}
-
 export interface CommitOpsResponse {
   project: string;
   revision: number;
@@ -2886,24 +2878,6 @@ interface StudioAuditLogsResponse {
   orgId: string;
   auditLogs: StudioAuditLogEntry[];
   entries: StudioAuditLogEntry[];
-}
-
-export async function fetchProjectAuditLogs(project: string, params: { action?: string; actor?: string; limit?: number } = {}): Promise<StudioAuditLogEntry[]> {
-  try {
-    const search = new URLSearchParams();
-    if (params.action) search.set("action", params.action);
-    if (params.actor) search.set("actor", params.actor);
-    if (params.limit !== undefined) search.set("limit", String(params.limit));
-    const qs = search.toString();
-    const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/audit-logs${qs ? `?${qs}` : ""}`, { credentials: "include" });
-    if (!res.ok) {
-      return [];
-    }
-    const data = (await res.json()) as Partial<StudioAuditLogsResponse>;
-    return data.auditLogs ?? data.entries ?? [];
-  } catch {
-    return [];
-  }
 }
 
 export interface ProjectRetentionSettingsPayload {

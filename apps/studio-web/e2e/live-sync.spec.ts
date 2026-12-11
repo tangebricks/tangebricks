@@ -21,9 +21,8 @@ test.describe("Story 2.7: Live WebSocket Sync (p95 <= 2,000 ms), Author Badges, 
     await pickProject(page, "live-sync-proj");
     await expect(page.getByTestId("env-chip")).toHaveAttribute("data-current-revision", "r0");
 
-    // Enable Follow AI (story 8.5: the Right Dock's AI change ledger tab is gone; History holds the changes)
-    await page.getByTestId("follow-ai-toggle").click();
-    await expect(page.getByTestId("follow-ai-toggle")).toHaveAttribute("aria-pressed", "true");
+    // Story 13.1: the legacy page tools strip and its Follow AI toggle are gone, so the page stays where it is while the
+    // agent edits; the canvas is opened below. (test/live-sync.test.tsx covers Follow AI and the highlights.)
 
     const mutations: Array<{
       step: number;
@@ -312,10 +311,10 @@ test.describe("Story 2.7: Live WebSocket Sync (p95 <= 2,000 ms), Author Badges, 
     console.log(`[CP2 Live Sync] 10 mutations latencies (ms): ${latenciesMs.join(", ")} | median=${medianMs}ms | p95=${p95Ms}ms`);
     expect(p95Ms).toBeLessThanOrEqual(2_000);
 
-    // Follow AI switched active view to Workflows canvas and highlighted the latest node
+    // The agent's workflow is on the canvas, its latest step named as Claude Desktop's.
+    await page.getByTestId("sidebar-item-workflows").click();
     await expect(page.getByTestId("view-workflows")).toBeVisible();
     await expect(page.getByTestId("canvas-node-node-out")).toBeVisible();
-    await expect(page.getByTestId("canvas-node-node-out")).toHaveAttribute("data-highlighted", "true");
     await expect(page.getByTestId("node-author-badge-node-out")).toHaveText("Claude Desktop");
 
     // History's timeline has all 10 revisions, by Claude Desktop (story 8.5: the Right Dock's ledger tab is gone)

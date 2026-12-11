@@ -2,16 +2,15 @@ import { QueryClientContext } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { describeUpgradeIndicator, fetchEnvironmentUpgrades, promoteSandboxToByoc } from "../api.ts";
+import { describeUpgradeIndicator, fetchEnvironmentUpgrades } from "../api.ts";
 import type { EnvironmentUpgradesPayload, ProjectDeployEnvironmentRecord, StudioSandboxSummaryPayload } from "../api.ts";
 import { AccountMenu } from "../shell/account-menu.tsx";
 import type { AccountMenuProps } from "../shell/account-menu.tsx";
 import { useInviteAnswer } from "../shell/invite-answer.tsx";
 import { useProjectPeople } from "../data/people.ts";
 import { NEW_PROJECT_COPY, NO_PROJECT_COPY } from "../copy/projects.ts";
-import { describeError } from "../copy/errors.ts";
+import { ErrorState } from "../ui/error-state.tsx";
 import { EnvironmentChip } from "../shell/environment-chip.tsx";
-import { LegacyPageToolbar } from "../shell/legacy-page-toolbar.tsx";
 import { OfflineBanner } from "../shell/offline-banner.tsx";
 import { paletteGroups, rememberRecent, withRecent } from "../shell/palette-groups.ts";
 import { ProjectSwitcher } from "../shell/project-switcher.tsx";
@@ -38,15 +37,13 @@ import { EmptyState } from "../ui/empty-state.tsx";
 import { Toaster, toast } from "../ui/toast.tsx";
 import { useProjectLoad } from "../useProjectLoad.ts";
 import { openDeploysUpgrades } from "../shell/open-upgrades.ts";
-import { promotedBuildClaim, promotedByocFacts, sandboxDestroyedWord } from "../shell/promoted-byoc.ts";
-import { SecretsCheckState, issuesDrawerFacts, projectCheckState } from "../shell/issues-drawer-facts.tsx";
+import { PromoteSheet } from "../shell/promote-sheet.tsx";
+import { IssuesSheet } from "../shell/issues-sheet.tsx";
+import { SecretsCheckState, projectCheckState } from "../shell/issues-drawer-facts.tsx";
 import type { CheckState } from "../shell/issues-drawer-facts.tsx";
-import type { PromotedByocFacts } from "../shell/promoted-byoc.ts";
 import { fetchEnvironments } from "../data/environments.ts";
 import { DeployEntrySheet, useDeployEntry } from "../shell/deploy-entry.tsx";
 import { NewProjectDialog } from "../shell/new-project-dialog.tsx";
-import { HistoryAndLedgerView } from "./HistoryAndLedgerView.tsx";
-import { RightDock } from "./RightDock.tsx";
 import { BricksPage } from "../pages/bricks/index.tsx";
 import { ConnectionsPage } from "../pages/connections/index.tsx";
 import { DataPage } from "../pages/data/index.tsx";
@@ -201,19 +198,14 @@ export function StudioShell({ children }: StudioShellProps = {}) {
   // Story 13.2: New project's name step (a dialog), opened from the switcher and the no-project screen.
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const urlNewProject = useStudioStore((s) => s.view.newProject);
-  const [actionError, setActionError] = useState<string | null>(null);
   const [topBarEnvironments, setTopBarEnvironments] = useState<ProjectDeployEnvironmentRecord[]>([]);
   const [topBarSandbox, setTopBarSandbox] = useState<StudioSandboxSummaryPayload | null>(null);
   // Story 6.1: brick upgrades available for the live environment (production, else preview).
   const [topBarUpgrades, setTopBarUpgrades] = useState<EnvironmentUpgradesPayload | null>(null);
   // Story 7.7: the environment chip; a dialog opened from its menu returns focus here.
   const envChipRef = useRef<HTMLButtonElement>(null);
-  const [moveToByocModalOpen, setMoveToByocModalOpen] = useState(false);
-  const [promotingToByoc, setPromotingToByoc] = useState(false);
-  const [byocTokenInput, setByocTokenInput] = useState("");
-  const [byocAccountIdInput, setByocAccountIdInput] = useState("");
-  const [byocAccountNameInput, setByocAccountNameInput] = useState("");
-  const [promotedByocResult, setPromotedByocResult] = useState<PromotedByocFacts | null>(null);
+  // Story 13.1: the promote sheet (it replaced the Move to BYOC modal and its banner).
+  const [promoteOpen, setPromoteOpen] = useState(false);
 
   const activeOrg = getActiveOrg({ orgs, activeOrgId });
   // Story 12.6: keeps this device's push subscription fresh for the org (only if push was turned on here).
@@ -414,7 +406,7 @@ export function StudioShell({ children }: StudioShellProps = {}) {
   const deployEntry = useDeployEntry(displayProjectName, activeOrg?.id ?? null, queryClient);
 
   return (
-    <div data-testid="studio-shell" className="min-h-screen bg-surface-base text-text-primary flex flex-col">
+    <div data-testid="studio-shell" className="flex min-h-screen flex-col bg-surface-0 text-text-primary">
       {/* Story 7.7: the top bar spans the window. Story 7.13: under it, the sidebar beside the main area, with no minimum width. */}
       <TopBar
         projectSwitcher={
@@ -447,7 +439,7 @@ export function StudioShell({ children }: StudioShellProps = {}) {
               onOpenDrift={() => setActiveNav("connections")}
               onOpenHistory={() => setActiveNav("history")}
               onToggleIssues={toggleIssuesDrawer}
-              onMoveToByoc={() => byocGate.allowed && setMoveToByocModalOpen(true)}
+              onMoveToByoc={() => byocGate.allowed && setPromoteOpen(true)}
               triggerRef={envChipRef}
             />
           )
@@ -501,45 +493,6 @@ export function StudioShell({ children }: StudioShellProps = {}) {
           />
         ) : null}
         <div className="flex min-w-0 flex-1 flex-col">
-          {/* Promoted BYOC Confirmation Banner (Story 9.3) */}
-          {promotedByocResult && (
-            <div
-              role="status"
-              data-testid="promoted-byoc-banner"
-              className="px-4 py-2 bg-status-ok/8 border-b border-status-ok/40 text-text-primary type-caption flex items-center justify-between gap-4 flex-wrap"
-            >
-              <div className="flex items-center gap-3 flex-wrap">
-                <span>
-                  {/* Story 11.20: the build claim is the promote answer's; left out when the answer does not say. */}✓ Promoted Sandbox to your Cloudflare
-                  account (BYOC preview)
-                  {promotedBuildClaim(promotedByocResult) === "rebuilt" ? " — built again for your account" : null}
-                  {promotedBuildClaim(promotedByocResult) === "reused" ? (
-                    <>
-                      {" "}
-                      — 0 extra <code className="font-mono">assemble()</code> calls
-                    </>
-                  ) : null}
-                </span>
-                <span className="font-mono type-micro text-text-secondary">
-                  sandboxBuildHash: <strong data-testid="promoted-sandbox-build-hash">{promotedByocResult.sandboxBuildHash}</strong>
-                </span>
-                <span className="font-mono type-micro text-text-secondary">
-                  byocBuildHash: <strong data-testid="promoted-byoc-build-hash">{promotedByocResult.byocBuildHash}</strong>
-                </span>
-                <span className="font-mono type-micro text-text-secondary">
-                  oldSandboxDestroyed: <strong data-testid="promoted-old-sandbox-destroyed">{sandboxDestroyedWord(promotedByocResult)}</strong>
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPromotedByocResult(null)}
-                className="px-2 py-0.5 rounded bg-surface-3 hover:bg-surface-4 text-text-primary type-micro"
-              >
-                Dismiss
-              </button>
-            </div>
-          )}
-
           {/* Viewer Role Read-Only Banner */}
           {!editGate.allowed && (
             <div
@@ -561,204 +514,67 @@ export function StudioShell({ children }: StudioShellProps = {}) {
             <CompareStrip fromRev={compare.fromRev} toRev={compare.toRev} currentRevision={currentRevision} onExit={clearCanvasVisualDiff} />
           ) : null}
 
-          {/* Action Error Alert Banner */}
-          {actionError && (
-            <div
-              role="alert"
-              data-testid="studio-error-banner"
-              className="px-4 py-2 bg-status-danger/8 border-b border-status-danger/40 text-text-primary type-caption flex items-center justify-between"
-            >
-              <span>{actionError}</span>
-              <button
-                type="button"
-                onClick={() => setActionError(null)}
-                className="px-2 py-0.5 rounded bg-surface-3 hover:bg-surface-4 text-text-primary type-micro"
-              >
-                Dismiss
-              </button>
-            </div>
-          )}
-
-          {/* Top Bar Issues Drawer. Story 11.21: it lists and counts only what the checks found on data loaded for this
-              project, and says which check is still running or could not run. */}
-          {issuesDrawerOpen &&
-            withSecretsCheck((secrets) => {
-              const drawer = issuesDrawerFacts({ project: projectCheck, secrets, issueCount: validationIssues.length, revision: currentRevision });
-              return (
-                <section
-                  aria-label="Blueprint Validation Issues"
-                  data-testid="studio-issues-drawer"
-                  className="px-4 py-3 bg-surface-2 border-b border-border-2 max-h-inspector-min overflow-y-auto space-y-2"
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <span data-testid="issues-drawer-title" className="type-label text-text-primary">
-                        {drawer.title}
-                      </span>
-                      {drawer.listIssues && validationIssues.length > 0 ? (
-                        <span className="type-micro text-text-muted">Click an issue to jump to the brick, entity, step or field it names</span>
-                      ) : null}
-                    </div>
-                    <button
-                      type="button"
-                      data-testid="close-issues-drawer"
-                      onClick={() => setIssuesDrawerOpen(false)}
-                      className="px-2 py-0.5 rounded bg-surface-3 hover:bg-surface-4 border border-border-2 type-micro text-text-secondary"
-                    >
-                      Close
-                    </button>
-                  </div>
-
-                  {drawer.status ? (
-                    <p data-testid="issues-drawer-status" className="p-2.5 rounded bg-surface-3 type-caption text-text-secondary">
-                      {drawer.status}
-                    </p>
-                  ) : null}
-                  {!drawer.listIssues || validationIssues.length === 0 ? null : (
-                    <div className="space-y-1.5">
-                      {validationIssues.map((issue, idx) => {
-                        // AD-10: the issue as a plain sentence and its fix; the code and the raw message wait under Details.
-                        const copy = readinessCopy(issue.code, subjectOfIssue(issue, projectState));
-                        return (
-                          <div key={issue.id} className="space-y-0.5">
-                            <button
-                              type="button"
-                              data-testid={`issue-jump-item-${idx}`}
-                              data-issue-target={issue.nodeId ?? issue.brickId ?? issue.entityName ?? issue.id}
-                              onClick={() => jumpToValidationIssue(issue)}
-                              className="w-full p-2.5 rounded bg-surface-1 hover:bg-surface-3 border border-border-2 text-left flex items-center justify-between gap-3 transition"
-                            >
-                              <div className="flex items-start gap-2.5 min-w-0">
-                                <span className={`mt-0.5 font-bold type-caption ${issue.severity === "error" ? "text-status-danger" : "text-status-warn"}`}>
-                                  {issue.severity === "error" ? "✕" : "⚠"}
-                                </span>
-                                <div className="min-w-0">
-                                  <div className="flex items-center gap-2 flex-wrap">
-                                    <span className="px-1.5 py-0.5 rounded bg-status-warn/8 text-status-warn font-mono type-micro uppercase">
-                                      {issue.category}
-                                    </span>
-                                    {(issue.brickId || issue.nodeId || issue.entityName || issue.workflowId) && (
-                                      <span
-                                        data-testid={`issue-jump-target-${issue.nodeId ?? issue.brickId ?? issue.entityName ?? issue.workflowId}`}
-                                        className="px-1.5 py-0.5 rounded bg-surface-3 border border-border-2 font-mono type-micro text-text-secondary"
-                                      >
-                                        {issue.nodeId
-                                          ? `node:${issue.nodeId}`
-                                          : issue.brickId
-                                            ? `brick:${issue.brickId}`
-                                            : issue.entityName
-                                              ? `entity:${issue.entityName}`
-                                              : `workflow:${issue.workflowId}`}
-                                        {issue.fieldKey ? `.${issue.fieldKey}` : ""}
-                                      </span>
-                                    )}
-                                  </div>
-                                  <div className="type-caption text-text-primary mt-1">{copy.sentence}</div>
-                                  {copy.fix && <div className="type-micro text-text-muted mt-0.5">{copy.fix}</div>}
-                                </div>
-                              </div>
-                              <span className="shrink-0 px-2 py-1 rounded bg-surface-3 text-text-primary border border-border-2 type-micro font-semibold">
-                                Jump to field →
-                              </span>
-                            </button>
-                            <details data-testid={`issue-details-${idx}`} className="px-2.5 type-micro text-text-muted">
-                              <summary className="cursor-pointer">Details</summary>
-                              <code className="font-mono">
-                                {issue.code}: {issue.message}
-                                {issue.suggestedFix ? ` ${issue.suggestedFix}` : ""}
-                              </code>
-                            </details>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </section>
-              );
-            })}
-
-          {/* The main area and the right dock */}
-          <div className="flex-1 flex min-h-0">
-            {/* Main Area, under the legacy page toolbar (story 7.7) */}
-            <div className="flex-1 flex min-w-0 flex-col">
-              {noProject ? null : <LegacyPageToolbar />}
-              <main data-testid="main-area" className="flex-1 bg-surface-canvas overflow-y-auto p-6">
-                {projectLoadFailed ? (
-                  <div role="alert" data-testid="project-load-error" className="space-y-2 text-sm text-text-primary">
-                    <p>
-                      Could not load <span className="font-mono">{activeProjectId}</span>.
-                    </p>
-                    <button type="button" data-testid="project-load-retry" onClick={projectLoad.retry} className="rounded px-3 py-1 underline">
-                      Try again
-                    </button>
-                  </div>
-                ) : children !== undefined ? (
-                  children
-                ) : activeNav === "overview" ? (
-                  // Story 8.8: the routed Overview is src/pages/overview; the store-driven shell (no project yet, or
-                  // the unit tests) shows only how to start one.
-                  // Story 13.2: with no project at all, the one next step is naming the first one.
-                  <div data-testid="view-overview" data-state="no-project" className="rounded-md elev-sunk">
-                    <EmptyState
-                      title={noProject ? NO_PROJECT_COPY.title : "Pick a project to see where it stands."}
-                      body={noProject ? NO_PROJECT_COPY.body : "Choose one in the project switcher at the top, or start a new one."}
-                      action={{
-                        label: noProject ? NO_PROJECT_COPY.action : "New project",
-                        icon: PlusIcon,
-                        onClick: () => setNewProjectOpen(true),
-                        ...(createProjectGate.reason ? { disabledReason: createProjectGate.reason } : {}),
-                      }}
-                    />
-                  </div>
-                ) : activeNav === "bricks" ? (
-                  // Story 10.1: the Bricks page (src/pages/bricks), on the store's view.
-                  <BricksPage />
-                ) : activeNav === "data" ? (
-                  // Story 10.7: the Data page (src/pages/data), on the store's selection and view.
-                  <DataPage />
-                ) : activeNav === "workflows" ? (
-                  // Story 9.1: the Workflows page (src/pages/workflows), on the store's active workflow.
-                  <LazyWorkflowsPage workflowId={null} />
-                ) : activeNav === "deploys" ? (
-                  // Story 11.1: the Deploys page (src/pages/deploys), on the store's environment.
-                  <DeploysPage />
-                ) : activeNav === "monitor" ? (
-                  // Story 11.6: the Monitor page (src/pages/monitor), on the store's environment, window and tab.
-                  <MonitorPage />
-                ) : activeNav === "agents" ? (
-                  // Story 11.13: the Agents page (src/pages/agents), on the store's filter.
-                  <AgentsPage />
-                ) : activeNav === "settings" ? (
-                  // Story 11.16: the Settings page (src/pages/settings), on the store's section.
-                  <SettingsPage />
-                ) : activeNav === "connections" ? (
-                  // Story 11.10: the Connections page (src/pages/connections).
-                  <ConnectionsPage />
-                ) : activeNav === "connected" ? (
-                  // Story 11.19: the Connected apps page (src/pages/connected), on the store's app and window.
-                  <ConnectedAppsPage />
-                ) : activeNav === "projects" ? (
-                  // Story 11.18: the org's project list (src/pages/projects).
-                  <ProjectsPage />
-                ) : (
-                  <HistoryAndLedgerView />
-                )}
-              </main>
-            </div>
-
-            {/* Collapsible Right Dock. The Workflows page (story 9.3) and the Bricks page (story 10.4) have their own
-                inspectors, so the dock stays off there; elsewhere it holds conflicts, workflows and revisions. */}
-            {noProject ||
-            activeNav === "workflows" ||
-            activeNav === "bricks" ||
-            activeNav === "deploys" ||
-            activeNav === "monitor" ||
-            activeNav === "connections" ||
-            activeNav === "agents" ||
-            activeNav === "settings" ? null : (
-              <RightDock />
-            )}
-          </div>
+          {/* The main area */}
+          <main data-testid="main-area" className="min-h-0 flex-1 overflow-y-auto p-6">
+            {projectLoadFailed ? (
+              // Story 13.1 (audit P1-4): the failure with its reason and Retry, on the shared error state.
+              <div data-testid="project-load-error">
+                <ErrorState
+                  sentence={`Studio couldn't load ${activeProjectId}. Check your connection, then try again.`}
+                  onRetry={projectLoad.retry}
+                  retryData={{ "data-testid": "project-load-retry" }}
+                />
+              </div>
+            ) : children !== undefined ? (
+              children
+            ) : activeNav === "overview" ? (
+              // Story 8.8: the routed Overview is src/pages/overview; the store-driven shell (no project yet, or
+              // the unit tests) shows only how to start one.
+              // Story 13.2: with no project at all, the one next step is naming the first one.
+              <div data-testid="view-overview" data-state="no-project" className="rounded-md elev-sunk">
+                <EmptyState
+                  title={noProject ? NO_PROJECT_COPY.title : "Pick a project to see where it stands."}
+                  body={noProject ? NO_PROJECT_COPY.body : "Choose one in the project switcher at the top, or start a new one."}
+                  action={{
+                    label: noProject ? NO_PROJECT_COPY.action : "New project",
+                    icon: PlusIcon,
+                    onClick: () => setNewProjectOpen(true),
+                    ...(createProjectGate.reason ? { disabledReason: createProjectGate.reason } : {}),
+                  }}
+                />
+              </div>
+            ) : activeNav === "bricks" ? (
+              // Story 10.1: the Bricks page (src/pages/bricks), on the store's view.
+              <BricksPage />
+            ) : activeNav === "data" ? (
+              // Story 10.7: the Data page (src/pages/data), on the store's selection and view.
+              <DataPage />
+            ) : activeNav === "workflows" ? (
+              // Story 9.1: the Workflows page (src/pages/workflows), on the store's active workflow.
+              <LazyWorkflowsPage workflowId={null} />
+            ) : activeNav === "deploys" ? (
+              // Story 11.1: the Deploys page (src/pages/deploys), on the store's environment.
+              <DeploysPage />
+            ) : activeNav === "monitor" ? (
+              // Story 11.6: the Monitor page (src/pages/monitor), on the store's environment, window and tab.
+              <MonitorPage />
+            ) : activeNav === "agents" ? (
+              // Story 11.13: the Agents page (src/pages/agents), on the store's filter.
+              <AgentsPage />
+            ) : activeNav === "settings" ? (
+              // Story 11.16: the Settings page (src/pages/settings), on the store's section.
+              <SettingsPage />
+            ) : activeNav === "connections" ? (
+              // Story 11.10: the Connections page (src/pages/connections).
+              <ConnectionsPage />
+            ) : activeNav === "connected" ? (
+              // Story 11.19: the Connected apps page (src/pages/connected), on the store's app and window.
+              <ConnectedAppsPage />
+            ) : activeNav === "projects" ? (
+              // Story 11.18: the org's project list (src/pages/projects).
+              <ProjectsPage />
+            ) : null}
+          </main>
         </div>
       </div>
 
@@ -816,128 +632,34 @@ export function StudioShell({ children }: StudioShellProps = {}) {
         />
       ) : null}
 
-      {/* Story 9.3: One-Click "Move to my Cloudflare account" Promotion Modal */}
-      {moveToByocModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Move to my Cloudflare account"
-          data-testid="move-to-byoc-modal"
-          className="fixed inset-0 z-50 scrim flex items-center justify-center p-4"
-        >
-          <div className="w-full max-w-xl rounded-md bg-surface-2 border border-border-2 elev-4 p-6 space-y-4">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <h2 className="text-base font-bold text-text-primary">Move to my Cloudflare account (BYOC)</h2>
-                <p className="text-xs text-text-secondary mt-1">
-                  Promotes your exact verified Sandbox artifact (
-                  <code className="font-mono text-text-primary">{topBarSandbox?.buildHash ?? "cached-build"}</code>) into your own Cloudflare account without
-                  re-running <code className="font-mono">assemble()</code>, then tears down the temporary sandbox.
-                </p>
-              </div>
-              <button
-                type="button"
-                data-testid="close-move-to-byoc-modal"
-                onClick={() => setMoveToByocModalOpen(false)}
-                className="px-2 py-1 rounded bg-surface-3 hover:bg-surface-4 border border-border-2 type-caption text-text-secondary"
-              >
-                ✕
-              </button>
-            </div>
+      {/* Story 13.1: the issues the environment chip opens, on the shared sheet. */}
+      {issuesDrawerOpen
+        ? withSecretsCheck((secretsCheck) => (
+            <IssuesSheet
+              open
+              onClose={() => setIssuesDrawerOpen(false)}
+              project={projectCheck}
+              secrets={secretsCheck}
+              issues={validationIssues}
+              revision={currentRevision}
+              projectState={projectState}
+              onJump={jumpToValidationIssue}
+            />
+          ))
+        : null}
 
-            <div className="space-y-3 text-xs">
-              <div>
-                <label htmlFor="move-to-byoc-token-input" className="block font-semibold text-text-secondary mb-1">
-                  Cloudflare API Token (Workers Scripts:Edit, D1:Edit, Queues:Edit)
-                </label>
-                <input
-                  id="move-to-byoc-token-input"
-                  data-testid="move-to-byoc-token-input"
-                  type="password"
-                  value={byocTokenInput}
-                  onChange={(e) => setByocTokenInput(e.target.value)}
-                  placeholder="cf_ut_..."
-                  className="w-full px-3 py-2 rounded bg-surface-base border border-border-strong font-mono text-xs text-text-primary"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="move-to-byoc-account-id-input" className="block font-semibold text-text-secondary mb-1">
-                    Cloudflare Account ID
-                  </label>
-                  <input
-                    id="move-to-byoc-account-id-input"
-                    data-testid="move-to-byoc-account-id-input"
-                    type="text"
-                    value={byocAccountIdInput}
-                    onChange={(e) => setByocAccountIdInput(e.target.value)}
-                    className="w-full px-3 py-1.5 rounded bg-surface-base border border-border font-mono text-xs text-text-primary"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="move-to-byoc-account-name-input" className="block font-semibold text-text-secondary mb-1">
-                    Account Label
-                  </label>
-                  <input
-                    id="move-to-byoc-account-name-input"
-                    data-testid="move-to-byoc-account-name-input"
-                    type="text"
-                    value={byocAccountNameInput}
-                    onChange={(e) => setByocAccountNameInput(e.target.value)}
-                    className="w-full px-3 py-1.5 rounded bg-surface-base border border-border text-xs text-text-primary"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-border">
-              <button
-                type="button"
-                onClick={() => setMoveToByocModalOpen(false)}
-                className="px-3 py-1.5 rounded bg-surface-control border border-border text-xs text-text-secondary"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                data-testid="move-to-byoc-submit-button"
-                disabled={promotingToByoc || !byocGate.allowed}
-                title={byocGate.reason ?? undefined}
-                onClick={() => {
-                  void (async () => {
-                    setPromotingToByoc(true);
-                    setActionError(null);
-                    try {
-                      const res = await promoteSandboxToByoc(displayProjectName, {
-                        orgId: activeOrg?.id,
-                        token: byocTokenInput.trim() || undefined,
-                        accountId: byocAccountIdInput.trim() || undefined,
-                        accountName: byocAccountNameInput.trim() || undefined,
-                      });
-                      // Story 11.20: what the answer says; a field it leaves out shows as unknown, never assumed.
-                      setPromotedByocResult(promotedByocFacts(res));
-                      setTopBarSandbox(null);
-                      if (res.environment) {
-                        setTopBarEnvironments([res.environment]);
-                      }
-                      setMoveToByocModalOpen(false);
-                      window.dispatchEvent(new CustomEvent("studio:environments-updated"));
-                    } catch (err) {
-                      setActionError(describeError(err).text);
-                    } finally {
-                      setPromotingToByoc(false);
-                    }
-                  })();
-                }}
-                className="px-4 py-1.5 rounded platinum text-on-platinum font-bold type-caption hover:opacity-90 disabled:opacity-50"
-              >
-                {promotingToByoc ? "Promoting to BYOC…" : "Promote Sandbox to My Cloudflare Account"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {promoteOpen ? (
+        <PromoteSheet
+          project={displayProjectName}
+          orgId={activeOrg?.id ?? null}
+          onClose={() => setPromoteOpen(false)}
+          onPromoted={(answer) => {
+            setTopBarSandbox(null);
+            if (answer.environment) setTopBarEnvironments([answer.environment]);
+            window.dispatchEvent(new CustomEvent("studio:environments-updated"));
+          }}
+        />
+      ) : null}
     </div>
   );
 }

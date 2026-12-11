@@ -112,18 +112,20 @@ test.describe("Inline Validation, Multi-Step Undo/Redo, Canvas Visual Diff & Con
     await expect(issuesDrawer).toBeVisible();
     await expect(issuesDrawer).toContainText(noopNodeId);
 
-    // Verify computed style of the Issues Drawer
+    // Verify computed style of the issues sheet (story 13.1: the shared Sheet, elev-4 on the DESIGN.md surfaces)
     const drawerStyle = await issuesDrawer.evaluate((el) => {
-      const cs = window.getComputedStyle(el);
-      const rect = el.getBoundingClientRect();
+      const panel = el.closest("[data-slot=sheet]")!;
+      const cs = window.getComputedStyle(panel);
+      const rect = panel.getBoundingClientRect();
       return {
-        bg: cs.backgroundColor,
+        bgImage: cs.backgroundImage,
         width: rect.width,
         height: rect.height,
       };
     });
-    // story 11.21: the drawer is on the tokens (surface-2, #121417)
-    expect(drawerStyle.bg).toBe("rgb(18, 20, 23)");
+    // elev-4 runs from surface-3 (#1a1c20) to surface-2 (#121417)
+    expect(drawerStyle.bgImage).toContain("rgb(26, 28, 32)");
+    expect(drawerStyle.bgImage).toContain("rgb(18, 20, 23)");
     expect(drawerStyle.width).toBeGreaterThan(280);
     expect(drawerStyle.height).toBeGreaterThan(80);
 
@@ -137,26 +139,21 @@ test.describe("Inline Validation, Multi-Step Undo/Redo, Canvas Visual Diff & Con
     await saveStep(page);
     await expectReadiness(page, "Ready");
 
-    // 3. Test Top Bar Undo / Redo + Ctrl+Z / Ctrl+Shift+Z
+    // 3. Undo / redo from the keyboard: Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z (story 13.1: the page tools strip's buttons are gone)
     const revBeforeUndo = await page.getByTestId("env-chip").getAttribute("data-current-revision");
-    await page.getByTestId("undo-button").click();
-    await expectReadiness(page, "1 issue");
-    await expect(page.getByTestId("redo-button")).toBeEnabled();
-
-    await page.getByTestId("redo-button").click();
-    await expectReadiness(page, "Ready");
-    await expect(page.getByTestId("undo-button")).toBeEnabled();
-    expect(await page.getByTestId("env-chip").getAttribute("data-current-revision")).not.toBe(revBeforeUndo);
-
-    // Test keyboard Ctrl+Z and Ctrl+Shift+Z on window
     await page.locator("body").click({ position: { x: 10, y: 10 } });
     await page.keyboard.press("Control+z");
     await expectReadiness(page, "1 issue");
-    await expect(page.getByTestId("redo-button")).toBeEnabled();
+
+    await page.keyboard.press("Control+y");
+    await expectReadiness(page, "Ready");
+    expect(await page.getByTestId("env-chip").getAttribute("data-current-revision")).not.toBe(revBeforeUndo);
+
+    await page.keyboard.press("Control+z");
+    await expectReadiness(page, "1 issue");
 
     await page.keyboard.press("Control+Shift+Z");
     await expectReadiness(page, "Ready");
-    await expect(page.getByTestId("undo-button")).toBeEnabled();
 
     // 4. Visual Diff Overlay on the Workflow Canvas
     const revBeforeAiDiffText = (await page.getByTestId("env-chip").getAttribute("data-current-revision")) ?? "r10";
