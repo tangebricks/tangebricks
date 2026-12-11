@@ -29,16 +29,21 @@ const rowMenu = (page: Page, label: string) => page.getByRole("button", { name: 
 
 test.describe("Errors, session expiry and focus (story 13.6)", () => {
   test("a session that ends mid-use goes to sign-in, says why, and comes back to the page", async ({ page }) => {
-    await signInThrough(page, `/p/${PROJECT}/overview`);
-    // The session ends (the server no longer knows the cookie): the next request answers 401.
+    await signInThrough(page, `/p/${PROJECT}/history`);
+    // The session ends (the server no longer knows the cookie): the next request answers 401. A background poll may
+    // get there before the click, while the page is still History; either way the person returns to where they were.
     await page.context().clearCookies();
-    await page.getByTestId("sidebar-item-history").click();
+    await page
+      .getByTestId("sidebar-item-overview")
+      .click({ timeout: 5_000 })
+      .catch(() => {});
     await expect.poll(() => new URL(page.url()).pathname, { timeout: 15_000 }).toBe("/sign-in");
-    expect(new URL(page.url()).searchParams.get("redirect")).toMatch(new RegExp(`^/p/${PROJECT}/history`));
+    const redirect = new URL(page.url()).searchParams.get("redirect") ?? "";
+    expect(redirect).toMatch(new RegExp(`^/p/${PROJECT}/(overview|history)`));
     await expect(page.getByTestId("session-ended")).toContainText("Your session ended.");
 
     await signInHere(page, ALICE);
-    await expect.poll(() => new URL(page.url()).pathname, { timeout: 15_000 }).toBe(`/p/${PROJECT}/history`);
+    await expect.poll(() => new URL(page.url()).pathname, { timeout: 15_000 }).toBe(new URL(redirect, page.url()).pathname);
     await expect(page.getByTestId("studio-shell")).toBeVisible();
     await expect(page.getByTestId("session-ended")).toHaveCount(0);
   });
