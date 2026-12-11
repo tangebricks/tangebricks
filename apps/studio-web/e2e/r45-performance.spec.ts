@@ -14,7 +14,7 @@ test.describe("R45 Performance & Visual Layout Gate", () => {
     const coldLoadElapsedMs = performance.now() - coldLoadStart;
 
     const bodyBg = await page.evaluate(() => window.getComputedStyle(document.body).backgroundColor);
-    expect(bodyBg).toBe("rgb(2, 6, 23)");
+    expect(bodyBg).toBe("rgb(0, 0, 0)");
     expect(coldLoadElapsedMs).toBeLessThan(3_000);
 
     // 2. Navigate to 200-node, 240-edge workflow canvas benchmark

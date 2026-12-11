@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { describeError } from "../../copy/errors.ts";
 import { PHONE_HISTORY_COPY as COPY } from "../../copy/phone-history.ts";
+import { useProjectPeople } from "../../data/people.ts";
 import { useTimeline } from "../../data/timeline.ts";
 import type { TimelineChange, TimelineFilters } from "../../data/timeline.ts";
 import { authorName, latestRevision, timelineRow } from "../../pages/_shared/history-items.ts";
@@ -87,6 +88,7 @@ function FilterRow({ label, children }: { label: string; children: ReactNode }) 
 export function PhoneHistory({ project }: { project: string }) {
   const now = useNow();
   const userId = useStudioStore((s) => s.user?.id ?? null);
+  const people = useProjectPeople(project);
   const revision = (useParams({ strict: false }) as { revision?: string }).revision ?? null;
   const search = useHistorySearch();
   const filters: HistoryFilters = useMemo(
@@ -109,7 +111,9 @@ export function PhoneHistory({ project }: { project: string }) {
   if (selectedId !== null) {
     const selected = all.find((e) => e.id === selectedId) ?? null;
     if (selected?.kind === "change")
-      return <RevisionScreen project={project} change={selected} latest={selected.revision === latest} search={filters} userId={userId} now={now} />;
+      return (
+        <RevisionScreen project={project} change={selected} latest={selected.revision === latest} search={filters} userId={userId} people={people} now={now} />
+      );
     if (selected?.kind === "deploy")
       return (
         <DeployScreen
@@ -118,13 +122,14 @@ export function PhoneHistory({ project }: { project: string }) {
           hasRevision={changes.some((c) => c.revision === selected.revision)}
           search={filters}
           userId={userId}
+          people={people}
           now={now}
         />
       );
     if (query.isSuccess && !query.isFetching) return <MissingScreen project={project} search={filters} />;
   }
 
-  const rows = (timeline?.entries ?? []).map((e) => ({ entry: e, row: timelineRow(e, userId, now) }));
+  const rows = (timeline?.entries ?? []).map((e) => ({ entry: e, row: timelineRow(e, userId, now, people) }));
   const filtered = Boolean(filters.author || filters.type || filters.since);
   const failure = query.isError ? describeError(query.error) : null;
   const authors = timeline?.authors ?? [];
@@ -155,7 +160,7 @@ export function PhoneHistory({ project }: { project: string }) {
                 key={a.key}
                 project={project}
                 search={{ ...filters, author: a.key }}
-                label={authorName(a.actor, userId)}
+                label={authorName(a.actor, userId, people)}
                 chosen={filters.author === a.key}
               />
             ))}
@@ -210,10 +215,13 @@ export function PhoneHistory({ project }: { project: string }) {
                   >
                     {row.title}
                   </Link>
-                ) : (
+                ) : entry.kind === "deploy" ? (
                   <Link to="/p/$project/history" params={{ project }} search={{ ...filters, deploy: entry.deployId }} className="min-w-0 type-body break-words">
                     {row.title}
                   </Link>
+                ) : (
+                  // Story 12.15: an approval decision reads in full on its row (who decided, who asked); no screen.
+                  <span className="min-w-0 type-body break-words text-text-primary">{row.title}</span>
                 )}
                 <span className="flex min-w-0 flex-wrap items-center gap-2 type-caption text-text-secondary">
                   <span className="min-w-0">{`${row.secondary} · ${row.meta}`}</span>

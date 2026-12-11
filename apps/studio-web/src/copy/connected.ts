@@ -60,7 +60,7 @@ export const CONNECTED_COPY = {
   timelineEmptyBody: "The switch names none and no traffic was counted in this window.",
   columns: { group: "Group", state: "State", share: "Traffic share", errors: "Error rate" },
   states: { brick: "On bricks", shadow: "Shadow", app: "App", unknown: "Unknown" },
-  requests: (count: number) => `${count.toLocaleString("en-US")} requests`,
+  requests: (count: number) => `${count.toLocaleString("en-US")} ${count === 1 ? "request" : "requests"}`,
   facts: { baseUrl: "Base URL", dataset: "Analytics Engine dataset", key: "Status key on file", connected: "Connected" },
 
   add: "Add app",

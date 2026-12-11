@@ -18,6 +18,7 @@ import { Loading, Skeleton } from "../../ui/skeleton.tsx";
 import { usePageLink } from "../open-on-desktop.tsx";
 import { EnvironmentCardsPhone, RETRY } from "./cards.tsx";
 import { DeployHistoryPhone } from "./history.tsx";
+import { useProjectPeople } from "../../data/people.ts";
 
 // Story 12.13 (EXPERIENCE.md Deploys; Responsive & Platform; AD-12): the phone's Deploys at /p/$project/deploys. The
 // three environment cards stacked (name, health dot and its word, the revision in large mono, the meta line), and the
@@ -63,6 +64,7 @@ function OnDesktop() {
 export function PhoneDeploys({ project }: { project: string }) {
   const orgId = useStudioStore((s) => s.activeOrgId);
   const userId = useStudioStore((s) => s.user?.id ?? null);
+  const people = useProjectPeople(project);
   const projectRevision = useStudioStore((s) => s.currentRevision);
   const env = useEnvironmentInUrl();
   const now = useNow();
@@ -169,6 +171,7 @@ export function PhoneDeploys({ project }: { project: string }) {
               },
             })}
         userId={userId}
+        people={people}
         now={now}
       />
       <OnDesktop />

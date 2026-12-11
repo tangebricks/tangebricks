@@ -11,6 +11,8 @@ import { ErrorState } from "../../ui/error-state.tsx";
 import { Loading, Skeleton } from "../../ui/skeleton.tsx";
 import { Tag } from "../../ui/tag.tsx";
 import { RETRY } from "./cards.tsx";
+import { authorDisplayName } from "../../data/people.ts";
+import type { People } from "../../data/people.ts";
 
 // Story 12.13 (EXPERIENCE.md Deploys; component-specs 10 at 390px): the deploy history of the environment shown, newest
 // first, as a list (the desktop table's columns become a row's lines): what happened and whether it is live, the result,
@@ -46,6 +48,8 @@ export interface DeployHistoryPhoneProps {
     refetch: () => void;
   };
   userId: string | null;
+  /** The org's people, to name who deployed (story 12.15). */
+  people?: People;
   now: number;
 }
 
@@ -75,7 +79,8 @@ function rowsOf(props: DeployHistoryPhoneProps): Row[] {
     revision: d.revision,
     action: d.action,
     status: d.status,
-    by: props.userId && d.actorId === props.userId ? DEPLOYS_COPY.history.you : d.actorId,
+    // Story 12.15: by name (data/people.ts), never the id.
+    by: props.userId && d.actorId === props.userId ? DEPLOYS_COPY.history.you : authorDisplayName(d.actorId, props.userId, props.people),
     at: d.createdAt,
     live: index === liveIndex,
   }));

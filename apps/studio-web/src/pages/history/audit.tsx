@@ -8,6 +8,7 @@ import { EmptyState } from "../../ui/empty-state.tsx";
 import { ErrorState } from "../../ui/error-state.tsx";
 import { Loading, Skeleton } from "../../ui/skeleton.tsx";
 import { absoluteTime, auditActionWords, auditActorName, relativeAge } from "./items.ts";
+import { useProjectPeople } from "../../data/people.ts";
 
 // Story 8.7 (EXPERIENCE.md History: the audit log is a tab): every privileged action on the project, newest first, as
 // the server's audit endpoint returns it. The endpoint pages by size only, so "Show more" asks it for a larger page
@@ -21,6 +22,7 @@ export interface AuditLogTabProps {
 }
 
 export function AuditLogTab({ project, userId, now }: AuditLogTabProps) {
+  const people = useProjectPeople(project);
   const [limit, setLimit] = useState(AUDIT_PAGE);
   const query = useAuditLog(project, limit);
   // The last page that loaded: a "Show more" that fails keeps it on screen, with the failure under it.
@@ -74,7 +76,7 @@ export function AuditLogTab({ project, userId, now }: AuditLogTabProps) {
             <span className="flex min-w-0 flex-1 flex-col">
               <span className="type-body text-text-primary">{auditActionWords(entry.action)}</span>
               <span className="type-caption break-words text-text-secondary">
-                {auditActorName(entry, userId)}
+                {auditActorName(entry, userId, people)}
                 {" · "}
                 <span className="type-mono">{entry.action}</span>
                 {entry.targetRef ? (

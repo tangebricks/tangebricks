@@ -16,6 +16,8 @@ import {
 } from "@phosphor-icons/react";
 import type { BlueprintState, CatalogBrickManifest, RevisionSummary, StudioNavTab, StudioSelection } from "../types.ts";
 import type { PaletteGroup, PaletteItem } from "../ui/command-palette.tsx";
+import { authorDisplayName } from "../data/people.ts";
+import type { People } from "../data/people.ts";
 
 // Story 7.7: what the top bar's search finds. The command palette (7.6) is fed with today's pages and the project's
 // bricks, data tables, workflows and their steps, the revisions and the old palette's "Toggle Outline View" action, all
@@ -46,14 +48,12 @@ export interface PaletteSources {
   select: (selection: StudioSelection, nav: StudioNavTab) => void;
   /** Opens Workflows and switches its outline view on or off (Alt+O). */
   toggleOutline: () => void;
+  /** Story 12.15: who a revision's author is (the signed-in person, and the org's people), so no id is shown. */
+  userId?: string | null;
+  people?: People;
 }
 
-/** "agent:Claude Desktop" or "human:alice", as the old palette named a revision's author. */
-function authorLabel(rev: RevisionSummary): string {
-  return rev.author.type === "agent" ? `agent:${rev.author.client ?? rev.author.id}` : `human:${rev.author.id}`;
-}
-
-export function paletteGroups({ projectState, catalog, revisions, openPage, select, toggleOutline }: PaletteSources): PaletteGroup[] {
+export function paletteGroups({ projectState, catalog, revisions, openPage, select, toggleOutline, userId = null, people }: PaletteSources): PaletteGroup[] {
   const enabled = new Set(projectState?.bricks.map((b) => b.id) ?? []);
   const brickName = (id: string) => catalog[id]?.ui?.displayName ?? id;
   const bricks = [...enabled, ...Object.keys(catalog).filter((id) => !enabled.has(id))].map((id) => ({
@@ -113,7 +113,7 @@ export function paletteGroups({ projectState, catalog, revisions, openPage, sele
           id: `revision:${rev.revision}`,
           label: `Revision #${rev.revision}`,
           icon: ClockCounterClockwiseIcon,
-          hint: `${rev.summary ?? "Blueprint update"} (${authorLabel(rev)})`,
+          hint: `${rev.summary ?? "Blueprint update"} (${authorDisplayName(rev.author, userId, people)})`,
           keywords: [`r${rev.revision}`, String(rev.revision), rev.summary ?? ""],
           onSelect: () => select({ kind: "revision", id: String(rev.revision) }, "history"),
         })),

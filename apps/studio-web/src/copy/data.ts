@@ -1,6 +1,8 @@
 // Story 10.7 (AD-10; EXPERIENCE.md Voice and Tone, Data): the plain words of the Data page. "Data table", not
 // "entity"; the table's name stays in mono, as developers search for it. Every empty state says what to do next.
 
+import { countOf } from "./count.ts";
+
 export const DATA_COPY = {
   title: "Data",
   listLabel: "Data tables",
@@ -370,7 +372,7 @@ export const WALLET_LEDGER_COPY = {
   // Story 11.9: the run's logs, in Monitor.
   runLogs: "Logs",
   runLogsLabel: (runId: string) => `Open the logs of run ${runId} in Monitor`,
-  newest: (shown: number, total: number) => `Showing the newest ${shown} of ${total} entries.`,
+  newest: (shown: number, total: number) => `Showing the newest ${shown} of ${countOf(total, "entry", "entries")}.`,
   emptyTitle: "No journal entries in this workspace yet.",
   emptyBody: "Entries appear when the wallet is topped up or a workflow spends credits. Each one links to the run behind it.",
   emptyAction: "Open the credit wallet brick",

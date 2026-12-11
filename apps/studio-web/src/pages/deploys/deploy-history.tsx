@@ -9,6 +9,8 @@ import { Tag } from "../../ui/tag.tsx";
 import { actionWord, relativeAge, resultFace } from "./deploy-face.ts";
 import { deploySucceeded, liveDeployIndex } from "../_shared/status-map.ts";
 import type { DeployEnvironment } from "./deploy-face.ts";
+import { authorDisplayName } from "../../data/people.ts";
+import type { People } from "../../data/people.ts";
 
 // Story 11.1 (EXPERIENCE.md Deploys; component-specs 10): the deploy history of the environment the page shows, from the
 // deployments API (newest first), or for the sandbox its latest deploy from the sandbox API (it keeps only that one).
@@ -45,6 +47,8 @@ export interface DeployHistoryProps {
     refetch: () => void;
   };
   userId: string | null;
+  /** The org's people, to name who deployed (story 12.15). */
+  people?: People;
   deployGate: Permission;
   rollbackGate: Permission;
   onDeploy: (env: "preview" | "production") => void;
@@ -80,7 +84,8 @@ function rowsOf(props: DeployHistoryProps): HistoryRow[] {
     revision: d.revision,
     action: d.action,
     status: d.status,
-    by: props.userId && d.actorId === props.userId ? DEPLOYS_COPY.history.you : d.actorId,
+    // Story 12.15: by name (data/people.ts), never the id.
+    by: props.userId && d.actorId === props.userId ? DEPLOYS_COPY.history.you : authorDisplayName(d.actorId, props.userId, props.people),
     at: d.createdAt,
     live: index === liveIndex,
     rolledBack: Boolean(d.rollbackFromDeploymentId),

@@ -1,6 +1,8 @@
 // Story 12.8: the phone Overview's words (EXPERIENCE.md Overview; Form factor: the phone is read-only, so every place a
 // desktop action would be says where to do it instead).
 
+import { countOf, itOrThem } from "./count.ts";
+
 export const PHONE_OVERVIEW_COPY = {
   title: "Overview",
   loading: "Loading the project",
@@ -13,9 +15,8 @@ export const PHONE_OVERVIEW_COPY = {
     revision: (n: number) => `Revision ${n}`,
     revisionUnknown: "Revision unknown",
     notDeployed: "Not deployed",
-    allLive: "Everything is live.",
     nothingLive: "Nothing is live yet.",
-    notLive: (n: number) => `${n} ${n === 1 ? "change is" : "changes are"} not live yet. Deploy them from a computer.`,
+    notLive: (n: number) => `${countOf(n, "change is", "changes are")} not live yet. Deploy ${itOrThem(n)} from a computer.`,
   },
   contents: {
     title: "What's in your app",

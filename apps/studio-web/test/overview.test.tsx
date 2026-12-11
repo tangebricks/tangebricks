@@ -395,7 +395,8 @@ describe("the Overview page", () => {
     mockApi();
     renderPage();
     await waitFor(() => expect(nextActionOf()).toBe("all-good"));
-    expect(screen.getByTestId("overview-status-sentence").textContent).toBe("Everything is live. Preview runs revision 3, your latest.");
+    // Story 12.15: "Everything is live" is said only of production; Preview at the latest is said as it is.
+    expect(screen.getByTestId("overview-status-sentence").textContent).toBe("Preview runs revision 3, your latest.");
     expect(screen.queryByTestId("overview-next-action")).toBeNull();
     expect(screen.getByTestId("overview-secondary-action").textContent).toContain("See recent changes");
     expect(screen.getByTestId("overview-rail-preview").getAttribute("data-revision")).toBe("3");
@@ -611,6 +612,7 @@ describe("review fixes: the Overview page", () => {
     observer.observe(screen.getByTestId("view-overview"), { attributes: true, subtree: true, childList: true });
     // Everything else has loaded (the environments say all good), but the approvals are still on their way.
     await waitFor(() => expect(requestsTo(spy, "/environments")).toBe(1));
+    // Story 12.15: the timeline (Recent activity) reads the suggested changes too, through the shared key: still one GET.
     await waitFor(() => expect(requestsTo(spy, "/proposals")).toBe(1));
     await new Promise((r) => setTimeout(r, 50));
     expect(nextActionOf()).toBe("loading");

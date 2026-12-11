@@ -4,7 +4,7 @@ import { readinessCopy, subjectOfIssue } from "../../copy/readiness.ts";
 import type { NamedWorkflows } from "../../copy/readiness.ts";
 import type { FailingWorkflow, LiveEnv, RailStop } from "../../pages/_shared/overview-state.ts";
 import type { HealthFace } from "../../pages/_shared/deploy-face.ts";
-import { fixTarget } from "../../pages/_shared/overview-state.ts";
+import { allLiveSentence, fixTarget, productionNotDeployed } from "../../pages/_shared/overview-state.ts";
 import type { StudioValidationIssue } from "../../types.ts";
 import { ErrorState } from "../../ui/error-state.tsx";
 import { Link } from "../../ui/link.tsx";
@@ -77,7 +77,11 @@ export function StatusSection({
             ))}
           </ul>
           <p data-testid="phone-overview-not-live" className="type-body text-text-secondary">
-            {live === null ? COPY.status.nothingLive : notLive > 0 ? COPY.status.notLive(notLive) : COPY.status.allLive}
+            {live === null
+              ? COPY.status.nothingLive
+              : notLive > 0
+                ? COPY.status.notLive(notLive)
+                : allLiveSentence(live, productionNotDeployed(stops.map((s) => s.stop)))}
           </p>
         </>
       )}
@@ -237,10 +241,13 @@ export function ActivitySection({
                 <Link to="/p/$project/history/$revision" params={{ project, revision: row.id.slice(4) }} className="min-w-0 truncate type-body">
                   {row.title}
                 </Link>
-              ) : (
+              ) : row.id.startsWith("deploy:") ? (
                 <Link to="/p/$project/history" params={{ project }} search={{ deploy: row.id.replace(/^deploy:/, "") }} className="min-w-0 truncate type-body">
                   {row.title}
                 </Link>
+              ) : (
+                // Story 12.15: an approval decision is a line of its own; the phone History lists it without a screen.
+                <span className="min-w-0 truncate type-body text-text-primary">{row.title}</span>
               )}
               <span className="type-caption text-text-secondary">{`${row.secondary} · ${row.meta}`}</span>
             </li>

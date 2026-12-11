@@ -1,9 +1,10 @@
 import { describeChange } from "../../copy/changes.ts";
 import type { ProjectDeployEnvironmentRecord, StudioSandboxSummaryPayload } from "../../api.ts";
-import type { TimelineActor, TimelineEntry } from "../../data/timeline.ts";
+import type { People } from "../../data/people.ts";
+import type { TimelineEntry } from "../../data/timeline.ts";
 import type { StudioSearch } from "../../navigation.ts";
 import type { StudioValidationIssue } from "../../types.ts";
-import { deployTitle } from "./history-items.ts";
+import { approvalRequester, approvalTitle, authorName, changeCredit, deployTitle } from "./history-items.ts";
 
 // Story 8.8: Overview's page logic, kept pure so it is unit tested. Where the app stands (the revision each environment
 // runs, the one the project treats as live), the single next action in its fixed priority, where a Fix jumps, and what a
@@ -108,7 +109,12 @@ export interface OverviewState {
   inbox: number;
   /** The latest revision of the project. */
   latestRevision: number;
-  deploys: (Pick<DeployState, "live" | "tried"> & { liveUnknown?: boolean }) | null;
+  deploys: (Pick<DeployState, "live" | "tried"> & { liveUnknown?: boolean; stops?: RailStop[] }) | null;
+}
+
+/** Story 12.15: the project has a production environment that runs nothing yet. */
+export function productionNotDeployed(stops: readonly RailStop[] | undefined): boolean {
+  return Boolean(stops?.some((s) => s.env === "production" && s.revision === null && !s.unknown));
 }
 
 export type NextAction =
@@ -116,7 +122,7 @@ export type NextAction =
   | { kind: "review"; count: number }
   | { kind: "try" }
   | { kind: "deploy"; count: number; live: RailStop | null }
-  | { kind: "all-good"; live: RailStop }
+  | { kind: "all-good"; live: RailStop; productionNotDeployed?: boolean }
   | { kind: "unknown"; why?: "revision" };
 
 /** How many revisions the live environment is behind the latest one (all of them when nothing is live). */
@@ -136,7 +142,11 @@ export function nextAction(state: OverviewState): NextAction {
   if (state.deploys.liveUnknown) return { kind: "unknown", why: "revision" };
   const behind = changesNotLive(state.latestRevision, state.deploys.live);
   if (behind > 0 || !state.deploys.live) return { kind: "deploy", count: behind, live: state.deploys.live };
-  return { kind: "all-good", live: state.deploys.live };
+  return {
+    kind: "all-good",
+    live: state.deploys.live,
+    ...(productionNotDeployed(state.deploys.stops) ? { productionNotDeployed: true } : {}),
+  };
 }
 
 /** The status sentence for the next action. `firstIssue` is the plain sentence of the first blocking issue. */
@@ -156,12 +166,22 @@ export function statusSentence(action: NextAction, firstIssue?: string): string 
       if (!action.live) return `${action.count === 1 ? "Your change is" : `Your ${changes(action.count)} are`} not live anywhere right now.`;
       return `${changes(action.count)} ${action.count === 1 ? "is" : "are"} not live yet. ${envName(action.live.env)} runs revision ${action.live.revision}.`;
     case "all-good":
-      return `Everything is live. ${envName(action.live.env)} runs revision ${action.live.revision}, your latest.`;
+      return allLiveSentence(action.live, action.productionNotDeployed ?? false);
     case "unknown":
       return action.why === "revision"
         ? "Your app runs in the sandbox, but Studio can't tell which revision, so it can't say whether your latest changes are live."
         : "Your app has nothing waiting for you.";
   }
+}
+
+/**
+ * Story 12.15: the line for "your latest revision runs somewhere". "Everything is live" only when production runs it;
+ * when it is only in Preview or the sandbox, the line says where, and that production runs nothing yet when it doesn't.
+ */
+export function allLiveSentence(live: RailStop, productionEmpty: boolean): string {
+  if (live.env === "production") return `Everything is live. Production runs revision ${live.revision}, your latest.`;
+  const where = `${envName(live.env)} runs revision ${live.revision}, your latest.`;
+  return productionEmpty ? `${where} Production isn't deployed yet.` : where;
 }
 
 /**
@@ -248,17 +268,11 @@ function relativeAge(iso: string, now: number): string {
   return `${Math.floor(elapsed / DAY)} d ago`;
 }
 
-/** Who did it: "You" for the signed-in person, an agent by its name, anyone else by their id. */
-function authorName(actor: TimelineActor, userId: string | null): string {
-  if (actor.type === "agent") return (actor.client ?? actor.id).replace(/^agent:/, "") || "Coding agent";
-  const id = actor.id.replace(/^user:/, "");
-  return userId !== null && id === userId ? "You" : id;
-}
-
 const REVERT = /^Revert to (?:revision |r)(\d+)\b/;
 
 /** A timeline entry's plain title: what a change does (from its ops), or which revision a deploy shipped where. */
 export function activityTitle(entry: TimelineEntry): string {
+  if (entry.kind === "approval") return approvalTitle(entry);
   if (entry.kind === "change") {
     const revert = REVERT.exec(entry.summary);
     if (revert) return `Went back to revision ${revert[1]}`;
@@ -271,15 +285,15 @@ export function activityTitle(entry: TimelineEntry): string {
   return deployTitle(entry);
 }
 
-/** A Recent activity row: the title, who and the kind, and the age. */
-export function activityRow(entry: TimelineEntry, userId: string | null, now: number) {
-  const who = authorName(entry.actor, userId);
-  return {
-    id: entry.id,
-    title: activityTitle(entry),
-    secondary: entry.kind === "change" ? `${who} · revision ${entry.revision}` : `${who} · deploy`,
-    meta: relativeAge(entry.at, now),
-  };
+/** A Recent activity row: the title, who (story 12.15: by name, and who accepted a suggestion) and the kind, and the age. */
+export function activityRow(entry: TimelineEntry, userId: string | null, now: number, people?: People) {
+  const secondary =
+    entry.kind === "change"
+      ? `${changeCredit(entry, userId, people)} · revision ${entry.revision}`
+      : entry.kind === "approval"
+        ? `${authorName(entry.actor, userId, people)} · asked by ${approvalRequester(entry)}`
+        : `${authorName(entry.actor, userId, people)} · deploy`;
+  return { id: entry.id, title: activityTitle(entry), secondary, meta: relativeAge(entry.at, now) };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

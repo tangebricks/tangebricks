@@ -24,9 +24,9 @@ test.describe("CP2 Read-Only Studio Views End-to-End Verification", () => {
   }) => {
     await page.goto("/");
 
-    // Verify compiled Tailwind CSS base background token (#020617 -> rgb(2, 6, 23))
+    // Story 12.15: the page base is the black surface-0 token (#000000), not the old navy
     const bodyBg = await page.evaluate(() => window.getComputedStyle(document.body).backgroundColor);
-    expect(bodyBg).toBe("rgb(2, 6, 23)");
+    expect(bodyBg).toBe("rgb(0, 0, 0)");
 
     // Sign in as owner
     await page.getByTestId("auth-email-input").fill("alice@example.com");

@@ -17,7 +17,8 @@ import type { ListSelectHow } from "../../ui/list-row.tsx";
 import { PageHeader } from "../../ui/page-header.tsx";
 import { Select } from "../../ui/select.tsx";
 import { AuditLogTab } from "./audit.tsx";
-import { DeployDetail, RevisionDetail } from "./detail.tsx";
+import { ApprovalDetail, DeployDetail, RevisionDetail } from "./detail.tsx";
+import { useProjectPeople } from "../../data/people.ts";
 import { authorKeyName, authorName, latestRevision, selectedRowId, timelineRow } from "./items.ts";
 
 // Story 8.7 (EXPERIENCE.md History, Component Patterns list + detail; AD-2, AD-7, AD-13): History as one timeline. A
@@ -84,6 +85,7 @@ export function HistoryPage({ project, revision, search }: HistoryPageProps) {
   const navigate = useNavigate();
   const now = useNow();
   const userId = useStudioStore((s) => s.user?.id ?? null);
+  const people = useProjectPeople(project);
   const environment = useStudioStore((s) => s.view.environment);
   const tab = search.tab === "audit" ? "audit" : "timeline";
   const filters: TimelineFilters = useMemo(
@@ -98,9 +100,9 @@ export function HistoryPage({ project, revision, search }: HistoryPageProps) {
   const timeline = query.data;
   const all = useMemo(() => timeline?.all ?? [], [timeline]);
   const changes = useMemo(() => all.filter((e): e is TimelineChange => e.kind === "change"), [all]);
-  const rows = useMemo(() => (timeline?.entries ?? []).map((e) => timelineRow(e, userId, now)), [timeline, userId, now]);
+  const rows = useMemo(() => (timeline?.entries ?? []).map((e) => timelineRow(e, userId, now, people)), [timeline, userId, now, people]);
   const latest = latestRevision(all);
-  const selectedId = selectedRowId(revision, search.deploy);
+  const selectedId = selectedRowId(revision, search.deploy, search.approval);
   // Looked up among every entry, so a row a filter hides stays open.
   const selected = selectedId ? (all.find((e) => e.id === selectedId) ?? null) : null;
   const settled = query.isSuccess && !query.isFetching;
@@ -123,8 +125,9 @@ export function HistoryPage({ project, revision, search }: HistoryPageProps) {
     // Moving through the list with the arrow keys replaces the entry, so Back leaves the list rather than stepping
     // through every row passed; a click or Enter adds one.
     const replace = how === "move" && selectedId !== null;
-    if (id.startsWith("rev:")) go(id.slice(4), { deploy: undefined, compare: undefined }, replace);
-    else go(null, { deploy: id.slice(7), compare: undefined }, replace);
+    if (id.startsWith("rev:")) go(id.slice(4), { deploy: undefined, approval: undefined, compare: undefined }, replace);
+    else if (id.startsWith("approval:")) go(null, { approval: id.slice(9), deploy: undefined, compare: undefined }, replace);
+    else go(null, { deploy: id.slice(7), approval: undefined, compare: undefined }, replace);
   };
 
   // A URL the timeline does not know is corrected once the timeline has loaded: a compared revision that is the selected
@@ -135,9 +138,10 @@ export function HistoryPage({ project, revision, search }: HistoryPageProps) {
     if (search.compare !== undefined && (revision === null || search.compare === revision || !changes.some((c) => String(c.revision) === search.compare)))
       patch.compare = undefined;
     if (search.deploy && revision !== null) patch.deploy = undefined;
+    if (search.approval && (revision !== null || search.deploy)) patch.approval = undefined;
     if (Object.keys(patch).length > 0) go(revision, patch, true);
     // `go` is rebuilt each render; the inputs it reads are listed.
-  }, [settled, timeline, search.compare, search.deploy, revision, changes]);
+  }, [settled, timeline, search.compare, search.deploy, search.approval, revision, changes]);
 
   /** After a refusal: the timeline is read again and its latest change is shown, with nothing sent again. */
   const reviewLatest = async () => {
@@ -155,10 +159,10 @@ export function HistoryPage({ project, revision, search }: HistoryPageProps) {
   const authorOptions = useMemo(
     () => [
       { value: ANY, label: "Anyone" },
-      ...(timeline?.authors ?? []).map((a) => ({ value: a.key, label: authorName(a.actor, userId) })),
-      ...(unlistedAuthor && search.author ? [{ value: search.author, label: authorKeyName(search.author, userId) }] : []),
+      ...(timeline?.authors ?? []).map((a) => ({ value: a.key, label: authorName(a.actor, userId, people) })),
+      ...(unlistedAuthor && search.author ? [{ value: search.author, label: authorKeyName(search.author, userId, people) }] : []),
     ],
-    [timeline, userId, unlistedAuthor, search.author],
+    [timeline, userId, people, unlistedAuthor, search.author],
   );
 
   const filtered = Boolean(search.author || search.type || search.since);
@@ -169,7 +173,7 @@ export function HistoryPage({ project, revision, search }: HistoryPageProps) {
     ? {
         title:
           unlistedAuthor && search.author
-            ? `${authorKeyName(search.author, userId)} has no changes or deploys in ${span}.`
+            ? `${authorKeyName(search.author, userId, people)} has no changes or deploys in ${span}.`
             : "Nothing in the history matches these filters.",
         body: "Clear the filters to see every change and deploy.",
         action: { label: "Clear filters", onClick: () => go(revision, { author: undefined, type: undefined, since: undefined }, true) },
@@ -249,6 +253,7 @@ export function HistoryPage({ project, revision, search }: HistoryPageProps) {
                 focusHeading={focusRevision === selected.revision}
                 onHeadingFocused={() => setFocusRevision(null)}
                 userId={userId}
+                people={people}
                 now={now}
               />
             ) : selected?.kind === "deploy" ? (
@@ -261,11 +266,23 @@ export function HistoryPage({ project, revision, search }: HistoryPageProps) {
                     : null
                 }
                 userId={userId}
+                people={people}
+                now={now}
+              />
+            ) : selected?.kind === "approval" ? (
+              <ApprovalDetail
+                key={selected.id}
+                approval={selected}
+                onShowRevision={
+                  changes.some((c) => c.revision === selected.revision) ? (rev) => go(String(rev), { approval: undefined, compare: undefined }) : null
+                }
+                userId={userId}
+                people={people}
                 now={now}
               />
             ) : (
               <p data-testid="history-no-selection" className="rounded-md elev-sunk px-4 py-6 type-body text-text-secondary">
-                {query.isSuccess ? "Pick a change or a deploy to see what it did." : "Loading the history."}
+                {query.isSuccess ? "Pick a change, a deploy or a decision to see what it did." : "Loading the history."}
               </p>
             )}
             {timeline?.hasOlder ? (

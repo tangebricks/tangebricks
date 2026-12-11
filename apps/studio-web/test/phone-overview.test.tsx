@@ -116,7 +116,7 @@ describe("the phone Overview", () => {
     const preview = await screen.findByTestId("phone-overview-env-preview");
     expect(preview.getAttribute("data-revision")).toBe("2");
     await waitFor(() => expect(preview.textContent).toContain("Failing"));
-    expect(screen.getByTestId("phone-overview-not-live").textContent).toBe("1 change is not live yet. Deploy them from a computer.");
+    expect(screen.getByTestId("phone-overview-not-live").textContent).toBe("1 change is not live yet. Deploy it from a computer.");
     expect(screen.getByTestId("phone-overview-bricks").textContent).toContain("Ledger & Credit WalletNeeds setup");
     expect(screen.getByTestId("phone-overview-workflow-wf-billing").getAttribute("href")).toBe("/p/acme/workflows/wf-billing");
     const need = screen.getByTestId("phone-overview-need-MISSING_CAPABILITY_PROVIDER");
