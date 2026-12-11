@@ -5,6 +5,7 @@ import { AuthScreen } from "./components/AuthScreen.tsx";
 import { StudioShell } from "./components/StudioShell.tsx";
 import { SessionUnreachable } from "./pages/_shared/session-unreachable.tsx";
 import { checkSession } from "./session.ts";
+import { useSessionExpiry } from "./shell/session-expiry.ts";
 import type { StudioShellProps } from "./components/StudioShell.tsx";
 import { useStudioStore } from "./store.ts";
 import type { StudioState } from "./store.ts";
@@ -78,6 +79,7 @@ export function StudioApp(props: StudioShellProps = {}) {
   const user = useStudioStore((s) => s.user);
   const unreachable = useStudioStore((s) => s.authUnreachable);
   useStudioBootstrap();
+  useSessionExpiry(queryClient);
 
   return (
     <QueryClientProvider client={queryClient}>{user ? <StudioShell {...props} /> : unreachable ? <SessionUnreachable /> : <AuthScreen />}</QueryClientProvider>

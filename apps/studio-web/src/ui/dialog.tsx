@@ -5,10 +5,12 @@ import { Button } from "./button.tsx";
 import { Field } from "./field.tsx";
 import { Input } from "./input.tsx";
 import { DIALOG_ON_SHEET_ERROR, InsideSheetContext, registerOpenLayer, useSheetOpen } from "./lib/layers.ts";
+import { useReturnFocus } from "./lib/return-focus.ts";
 import { DIALOG_MOTION, SCRIM_MOTION, cn } from "./lib/utils.ts";
 
 // Dialog (component-specs 12; DESIGN.md Elevation e4): centred, at most 480px, only for short confirms. It traps focus,
-// Esc or Cancel closes it, and focus returns to what opened it. The page behind is dimmed and blurred. A dialog never
+// Esc or Cancel closes it, and focus returns to what opened it, even when that was a menu item or the page unmounts the
+// dialog on close (story 13.6, lib/return-focus.ts). The page behind is dimmed and blurred. A dialog never
 // opens on top of a sheet: asked to, it stays closed (and says why in dev); a sheet uses its inline confirm step.
 //
 // ConfirmDialog is the confirm every destructive action uses: it names the object and the consequence, and a data-loss
@@ -40,6 +42,7 @@ export function Dialog({ open, defaultOpen = false, onOpenChange, trigger, title
   // An open dialog is a modal layer (the command palette's Ctrl+K waits for it to close).
   const shown = wanted && !blocked;
   useEffect(() => (shown ? registerOpenLayer("dialog") : undefined), [shown]);
+  const finalFocus = useReturnFocus(shown);
 
   useEffect(() => {
     if (!refused) return;
@@ -67,6 +70,7 @@ export function Dialog({ open, defaultOpen = false, onOpenChange, trigger, title
           <DialogPrimitive.Popup
             data-slot="dialog"
             initialFocus={initialFocus}
+            finalFocus={finalFocus}
             className={cn("flex w-full max-w-dialog-max flex-col gap-4 rounded-md p-5 elev-4 outline-hidden", DIALOG_MOTION)}
           >
             <div className="flex min-w-0 flex-col gap-1.5">

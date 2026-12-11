@@ -15,6 +15,7 @@ import type { ConfirmRequest } from "../../ui/dialog.tsx";
 import { List } from "../../ui/list-row.tsx";
 import type { ListSelectHow } from "../../ui/list-row.tsx";
 import { PageHeader } from "../../ui/page-header.tsx";
+import { failureToast } from "../../shell/error-toast.ts";
 import { toast } from "../../ui/toast.tsx";
 import { AddAppSheet, EMPTY_ADD_DRAFT } from "./add-app-sheet.tsx";
 import type { AddAppDraft } from "./add-app-sheet.tsx";
@@ -78,13 +79,15 @@ export function ConnectedAppsPage() {
       objectName: app.name,
       onConfirm: () => {
         setConfirm(null);
-        remove.mutate(app.id, {
-          onSuccess: () => {
-            if (useStudioStore.getState().view.connectedApp === app.id) setView({ connectedApp: "" }, { replace: true });
-            void toast(CONNECTED_COPY.removed(app.name));
-          },
-          onError: (error) => void toast(describeError(error).text, { tone: "error" }),
-        });
+        const send = () =>
+          remove.mutate(app.id, {
+            onSuccess: () => {
+              if (useStudioStore.getState().view.connectedApp === app.id) setView({ connectedApp: "" }, { replace: true });
+              void toast(CONNECTED_COPY.removed(app.name));
+            },
+            onError: (error) => void failureToast(error, { retry: send }),
+          });
+        send();
       },
     });
   };

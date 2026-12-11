@@ -35,7 +35,23 @@ export async function studioFetch(input: RequestInfo | URL, init?: RequestInit):
     throw error;
   }
   connection.answered();
+  if (res.status === 401 && unauthorizedListener && !isAuthRequest(input)) unauthorizedListener();
   return res;
+}
+
+let unauthorizedListener: (() => void) | null = null;
+
+/**
+ * Story 13.6: hears every 401 from a route outside `/api/auth/` (session-expiry.ts decides whether the session ended).
+ * The auth routes answer 401 as part of their job (a wrong password, no session yet), so they never count.
+ */
+export function setUnauthorizedListener(listener: (() => void) | null): void {
+  unauthorizedListener = listener;
+}
+
+function isAuthRequest(input: RequestInfo | URL): boolean {
+  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  return url.includes("/api/auth/");
 }
 
 export function createStudioQueryClient(): QueryClient {

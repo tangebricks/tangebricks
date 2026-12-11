@@ -519,7 +519,7 @@ test.describe("Story 8.3 — WCAG 2.1 AA Accessibility Audit (axe-core) & Live R
       });
     });
 
-    const liveRegion = page.getByTestId("studio-aria-live-region");
+    const liveRegion = page.getByTestId("live-sync-announcer");
     await expect(liveRegion).toHaveAttribute("aria-live", "polite");
     await expect(liveRegion).toContainText(/Claude Desktop made 1 change/i, {
       timeout: 10_000,

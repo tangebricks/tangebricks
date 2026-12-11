@@ -135,7 +135,7 @@ test.describe("Story 8.3 — Full Keyboard-Only Navigation & Canvas Flow", () =>
     await expect(connectMenu).toBeHidden();
 
     // Verify aria-live polite announcement of connection
-    await expect(page.getByTestId("studio-aria-live-region")).toContainText(/Connected .* to/i);
+    await expect(page.getByTestId("live-sync-announcer")).toContainText(/Connected .* to/i);
 
     // 7. Traverse connected nodes on canvas using ArrowRight and ArrowLeft
     await triggerNode.focus();

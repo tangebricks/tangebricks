@@ -20,6 +20,7 @@ import { ChipGroup, FilterChip } from "../../ui/filter-chip.tsx";
 import { PageHeader } from "../../ui/page-header.tsx";
 import { Loading, Skeleton } from "../../ui/skeleton.tsx";
 import { toast } from "../../ui/toast.tsx";
+import { failureToast } from "../../shell/error-toast.ts";
 import { agentView, agentsShown, nextScopes } from "./agents-face.ts";
 import { grantableScopes } from "./connect-commands.ts";
 import { ConnectAgentSheet } from "./connect-sheet.tsx";
@@ -74,13 +75,15 @@ export function AgentsPage() {
       onConfirm: () => {
         setConfirm(null);
         if (!manage.allowed) return;
-        update.mutate(
-          { tokenId: agent.id, scopes: nextScopes(agent.scopes, scope, on) },
-          {
-            onSuccess: () => void toast(AGENTS_COPY.changed(agent.clientName)),
-            onError: (error) => void toast(describeError(error).text, { tone: "error" }),
-          },
-        );
+        const send = () =>
+          update.mutate(
+            { tokenId: agent.id, scopes: nextScopes(agent.scopes, scope, on) },
+            {
+              onSuccess: () => void toast(AGENTS_COPY.changed(agent.clientName)),
+              onError: (error) => void failureToast(error, { retry: send }),
+            },
+          );
+        send();
       },
     });
   };
@@ -95,10 +98,12 @@ export function AgentsPage() {
       onConfirm: () => {
         setConfirm(null);
         if (!manage.allowed) return;
-        revoke.mutate(agent.id, {
-          onSuccess: () => void toast(AGENTS_COPY.revoked(agent.clientName)),
-          onError: (error) => void toast(describeError(error).text, { tone: "error" }),
-        });
+        const send = () =>
+          revoke.mutate(agent.id, {
+            onSuccess: () => void toast(AGENTS_COPY.revoked(agent.clientName)),
+            onError: (error) => void failureToast(error, { retry: send }),
+          });
+        send();
       },
     });
   };

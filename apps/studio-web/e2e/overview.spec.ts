@@ -255,7 +255,7 @@ test.describe("Story 8.8: Overview for a project with content", () => {
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
   });
 
-  test("a viewer sees the sentence with the action disabled and why; an empty project shows the placeholder", async ({ page, browser }) => {
+  test("a viewer sees the sentence with Review enabled; an empty project shows the placeholder", async ({ page, browser }) => {
     test.setTimeout(120_000);
     await signIn(page, `/p/${PROJECT}/overview`);
     await seed();
@@ -265,12 +265,9 @@ test.describe("Story 8.8: Overview for a project with content", () => {
     const viewer = await viewerContext.newPage();
     await signIn(viewer, `/p/${PROJECT}/overview`, { email: "viewer@example.com", password: "viewerpass123" });
     await expect(nextAction(viewer)).toHaveAttribute("data-next-action", "review", { timeout: 15_000 });
+    // Story 13.6: the Inbox is readable by every role, so a viewer's Review is enabled (the Inbox gates the decisions).
     const action = viewer.getByTestId("overview-next-action");
-    await expect(action).toHaveAttribute("aria-disabled", "true");
-    const reasonId = (await action.getAttribute("aria-describedby")) ?? "";
-    await expect(viewer.locator(`[id="${reasonId.split(" ").pop()}"]`)).toHaveText(
-      "Viewers can't accept or reject suggested changes. Ask an owner, admin or builder.",
-    );
+    await expect(action).toHaveAttribute("aria-disabled", "false");
     await expectNoTells(viewer);
     await viewerContext.close();
 

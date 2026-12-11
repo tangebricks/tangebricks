@@ -1,10 +1,13 @@
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { useLayoutEffect } from "react";
 import { AuthScreen } from "../components/AuthScreen.tsx";
+import { SESSION_COPY } from "../copy/session.ts";
 import { signInSearchSchema } from "../navigation.ts";
 import { SessionUnreachable } from "../pages/_shared/session-unreachable.tsx";
+import { sessionExpired } from "../shell/session-expiry.ts";
 import { finishSignOut } from "../shell/sign-out.ts";
 import { useStudioStore } from "../store.ts";
+import { Callout } from "../ui/callout.tsx";
 
 // `/sign-in` (AD-2). A signed-out deep link lands here with `?redirect=<that link>` and goes back to it once signed in.
 export const Route = createFileRoute("/sign-in")({
@@ -30,5 +33,24 @@ function SignInRoute() {
 
   if (!authChecked || user) return null;
   // The session check got no answer: whether someone is signed in is not known, so no sign-in form yet.
-  return unreachable ? <SessionUnreachable /> : <AuthScreen />;
+  if (unreachable) return <SessionUnreachable />;
+  return (
+    <>
+      {sessionExpired() ? <SessionEndedNote /> : null}
+      <AuthScreen />
+    </>
+  );
+}
+
+/** Story 13.6: why the sign-in form is showing, when the session ended mid-use; at the top of the page. */
+function SessionEndedNote() {
+  return (
+    <div role="status" data-testid="session-ended" className="fixed inset-x-0 top-4 z-10 flex justify-center px-4">
+      <div className="w-full max-w-md rounded-md elev-3">
+        <Callout variant="info" title={SESSION_COPY.endedTitle}>
+          {SESSION_COPY.endedBody}
+        </Callout>
+      </div>
+    </div>
+  );
 }

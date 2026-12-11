@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ApprovalRequestRecord } from "../api.ts";
 import { NOTIFICATION_ASK, arrivalAnnouncement, arrivalHeadline } from "../copy/notifications.ts";
-import { describeError } from "../copy/errors.ts";
 import { PUSH_COPY } from "../copy/push.ts";
+import { failureToast } from "../shell/error-toast.ts";
 import type { ProposalRecord } from "../types.ts";
 import { InboxPopups } from "../ui/inbox-popup.tsx";
-import { toast } from "../ui/toast.tsx";
 import type { InboxArrival } from "../ui/inbox-popup.tsx";
 import {
   ArrivalTracker,
@@ -241,13 +240,14 @@ export function InboxNotifications({
             allowLabel: PUSH_COPY.offerAllow,
             declineLabel: PUSH_COPY.offerDecline,
             onAllow: () => {
-              turnOnPush(orgId).then(
-                () => setPushOffer(false),
-                // The offer stays, so the person can try again; the toast says what went wrong and what to do.
-                (error: unknown) => {
-                  toast(describeError(error).text, { tone: "error" });
-                },
-              );
+              const allow = (): void => {
+                turnOnPush(orgId).then(
+                  () => setPushOffer(false),
+                  // The offer stays, so the person can try again; the toast says what went wrong, with Retry (story 13.6).
+                  (error: unknown) => void failureToast(error, { retry: allow }),
+                );
+              };
+              allow();
             },
             onDecline: () => {
               writePushOfferDeclined();
