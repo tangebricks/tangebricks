@@ -8,7 +8,7 @@ import { readinessCopy, subjectOfIssue } from "../../copy/readiness.ts";
 import { useCan } from "../../data/permissions.ts";
 import { sealNewSecret } from "../../data/secrets.ts";
 import { canvasLock, canvasLockReason, useStudioStore } from "../../store.ts";
-import { computeBrickEnablePreview, computeStudioValidationIssues, formatAuthorBadge, hasSchedulingOrQueueTriggers } from "../../types.ts";
+import { computeBrickEnablePreview, computeStudioValidationIssues, hasSchedulingOrQueueTriggers } from "../../types.ts";
 import type { AuthorAttribution, CatalogBrickManifest } from "../../types.ts";
 import { Button } from "../../ui/button.tsx";
 import { Callout } from "../../ui/callout.tsx";
@@ -52,6 +52,8 @@ import {
 } from "./brick-settings.ts";
 import type { BrickDraft, BrickSecretDraft, BrickSettingField } from "./brick-settings.ts";
 import { BrickAbout, BrickUpgrades, InspectorSection as Section } from "./inspector-tabs.tsx";
+import { UNKNOWN_PERSON, authorDisplayName, useProjectPeople } from "../../data/people.ts";
+import type { People } from "../../data/people.ts";
 
 // Story 10.4 (EXPERIENCE.md Bricks, Inspector, Fix-it pattern; component-specs 3, 4, 11; the epic's R2): the Bricks
 // page's inspector, the src/ui Inspector beside the cards (it replaced the legacy RightDock brick inspector). Settings
@@ -85,9 +87,11 @@ function brickCardRef(brickId: string): RefObject<HTMLElement | null> {
   } as RefObject<HTMLElement | null>;
 }
 
-function authorWord(author: AuthorAttribution, me: string | undefined): string {
-  if (author.type === "agent") return formatAuthorBadge(author).displayName.replace(/^agent:/, "");
-  return author.id === me ? BRICK_INSPECTOR_COPY.conflict.you : BRICK_INSPECTOR_COPY.conflict.someone;
+/** Who made the conflicting change: you in another tab, or anyone else by the shared author name (story 12.15). */
+function authorWord(author: AuthorAttribution, me: string | undefined, people: People): string {
+  if (author.type === "human" && author.id.replace(/^user:/, "") === me) return BRICK_INSPECTOR_COPY.conflict.you;
+  const name = authorDisplayName(author, me ?? null, people);
+  return name === UNKNOWN_PERSON ? BRICK_INSPECTOR_COPY.conflict.someone : name;
 }
 
 /** The wrapper a Fix or a jump lands on; the field a jump names carries the highlighted test id. */
@@ -140,6 +144,7 @@ function BrickInspector({ manifest, draft, onDraftChange, onDiscard, onClose, on
   const readiness = useStudioStore((s) => s.readiness);
   const secrets = useStudioStore((s) => s.secrets);
   const user = useStudioStore((s) => s.user);
+  const people = useProjectPeople(useStudioStore((s) => s.activeProjectId));
   const isMutating = useStudioStore((s) => s.isMutating);
   const commitOps = useStudioStore((s) => s.commitOps);
   const removeSecret = useStudioStore((s) => s.removeSecret);
@@ -505,7 +510,7 @@ function BrickInspector({ manifest, draft, onDraftChange, onDiscard, onClose, on
         ) : null}
         {conflict ? (
           <ConflictCard
-            title={BRICK_INSPECTOR_COPY.conflict.title(authorWord(conflict.conflictingAuthor, user?.id))}
+            title={BRICK_INSPECTOR_COPY.conflict.title(authorWord(conflict.conflictingAuthor, user?.id, people))}
             body={BRICK_INSPECTOR_COPY.conflict.body}
             rows={brickConflictRows(fields, draft!, conflict.aiState.bricks.find((b) => b.id === brickId)?.config)}
             labels={{

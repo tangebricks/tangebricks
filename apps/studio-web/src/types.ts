@@ -282,9 +282,13 @@ export interface StudioProjectSummary {
   displayName?: string | null;
 }
 
-/** Story 11.17: what a project is called on screen: its display name, else its slug. */
-export function projectLabel(project: Pick<StudioProjectSummary, "project" | "displayName">): string {
-  return project.displayName?.trim() ? project.displayName : project.project;
+/**
+ * Story 11.17: what a project is called on screen: its display name, else its slug. Story 12.15: between the two, the
+ * name its blueprint carries (`metadata.displayName`, a template's name), when the caller has the loaded blueprint.
+ */
+export function projectLabel(project: Pick<StudioProjectSummary, "project" | "displayName">, blueprintName?: string | null): string {
+  if (project.displayName?.trim()) return project.displayName;
+  return blueprintName?.trim() ? blueprintName.trim() : project.project;
 }
 
 export type StudioNavTab =

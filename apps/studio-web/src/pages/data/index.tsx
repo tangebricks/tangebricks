@@ -23,6 +23,7 @@ import { RecordsTab } from "./records-tab.tsx";
 import { DATA_TABLES_BRICK, WALLET_BRICK, dataTables, findTable, pageEntities } from "./tables.ts";
 import type { DataTableEntry } from "./tables.ts";
 import { WalletLedger } from "./wallet-ledger.tsx";
+import { authorDisplayName, useProjectPeople } from "../../data/people.ts";
 
 // Story 10.7 (EXPERIENCE.md Data, List + detail, State Patterns; AD-1, AD-2, AD-13; R7, R13): the Data page on the new
 // shell. A left list of the project's tables, then "System ledgers" with a lock; Up and Down move the selection (the
@@ -56,6 +57,8 @@ export function DataPage() {
   const catalog = useStudioStore((s) => s.catalog);
   const selection = useStudioStore((s) => s.selection);
   const highlightedTargets = useStudioStore((s) => s.highlightedTargets);
+  const userId = useStudioStore((s) => s.user?.id ?? null);
+  const people = useProjectPeople(useStudioStore((s) => s.activeProjectId));
   const canvasVisualDiff = useStudioStore((s) => s.canvasVisualDiff);
   const activeProjectId = useStudioStore((s) => s.activeProjectId);
   const activeNav = useStudioStore((s) => s.activeNav);
@@ -173,7 +176,7 @@ export function DataPage() {
       locked: ledger,
       tags,
       note: firstIssue ? readinessCopy(firstIssue.code, subjectOfIssue(firstIssue), { withDetails: false }).sentence : undefined,
-      author: highlight ? { label: highlight.authorLabel, agent: highlight.isAgent } : undefined,
+      author: highlight ? { label: authorDisplayName(highlight.author, userId, people), agent: highlight.isAgent } : undefined,
       testId: ledger ? `data-ledger-item-${name}` : `entity-list-item-${name}`,
       authorTestId: `entity-author-badge-${name}`,
     };

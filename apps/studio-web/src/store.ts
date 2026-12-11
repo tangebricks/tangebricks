@@ -190,7 +190,8 @@ export interface IncomingRevisionEnvelope {
 }
 
 interface HighlightInfo {
-  authorLabel: string;
+  /** Who made the change; pages name them with data/people.ts `authorDisplayName` (story 12.15: never an id). */
+  author: AuthorAttribution;
   isAgent: boolean;
   revision: number;
   expiresAt: number;
@@ -2414,7 +2415,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         ...state.highlightedTargets,
       };
       const highlightEntry: HighlightInfo = {
-        authorLabel: authorInfo.displayName,
+        author: envelope.author,
         isAgent: authorInfo.isAgent,
         revision: envelope.revision,
         expiresAt,

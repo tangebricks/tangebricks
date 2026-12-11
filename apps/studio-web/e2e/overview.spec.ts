@@ -197,12 +197,13 @@ test.describe("Story 8.8: Overview for a project with content", () => {
     await expect(page.getByTestId("zero-credential-deploy-modal")).toBeVisible({ timeout: 15_000 });
     await page.getByTestId("close-zero-cred-modal").click();
 
-    // 5. All good: live is the latest; a calm sentence and only the quiet secondary action.
+    // 5. All good: live is the latest; a calm sentence and only the quiet secondary action. Story 12.15: "Everything is
+    // live" is said only of production; this project has Preview only.
     await page.unroute(`**/api/projects/${PROJECT}/environments*`);
     await stubPreviewAt(page, latest);
     await page.reload();
     await expect(nextAction(page)).toHaveAttribute("data-next-action", "all-good", { timeout: 15_000 });
-    await expect(page.getByTestId("overview-status-sentence")).toHaveText(`Everything is live. Preview runs revision ${latest}, your latest.`);
+    await expect(page.getByTestId("overview-status-sentence")).toHaveText(`Preview runs revision ${latest}, your latest.`);
     await expect(page.getByTestId("overview-next-action")).toHaveCount(0);
     await page.getByTestId("overview-secondary-action").click();
     await expect.poll(() => path(page)).toBe(`/p/${PROJECT}/history`);

@@ -20,7 +20,7 @@ import type { StudioOrgRole } from "../types.ts";
 // the server holds. The signed-in person's own invites are `['me', 'invites']`; accepting one reloads their orgs and
 // projects and opens the org they joined.
 
-function membersKey(orgId: string) {
+export function membersKey(orgId: string) {
   return ["o", orgId, "members"] as const;
 }
 
@@ -40,10 +40,15 @@ async function attempt<T>(run: () => Promise<T>, fallback: string): Promise<T> {
   }
 }
 
+/** The members list's query function (also used by data/people.ts under the same key, story 12.15). */
+export function loadMembers(orgId: string) {
+  return attempt(() => fetchOrgMembers(orgId), "Failed to load members");
+}
+
 export function useMembers(orgId: string | null) {
   return useQuery({
     queryKey: membersKey(orgId ?? ""),
-    queryFn: () => attempt(() => fetchOrgMembers(orgId ?? ""), "Failed to load members"),
+    queryFn: () => loadMembers(orgId ?? ""),
     enabled: Boolean(orgId),
     retry: false,
     refetchOnWindowFocus: false,

@@ -5,8 +5,9 @@ import { changeCount } from "./changes.ts";
 
 export const PHONE_COPY = {
   tabsLabel: "Project pages",
-  accountLabel: (name: string) => `Account: ${name}`,
   signOut: "Sign out",
+  /** Story 12.15: the account menu's org switch. */
+  switchOrg: "Switch org",
   openOnDesktopTitle: "Open on desktop",
   /** A page made for a larger screen. */
   openOnDesktopBody: (page: string) => `${page} is made for a larger screen. Open this link on a computer to use it.`,
@@ -24,6 +25,12 @@ export const PHONE_COPY = {
 export const PHONE_PUSH_COPY = {
   entry: "Notify me on this phone",
   close: "Done",
+  /**
+   * Story 12.15: some Android phones hold back a browser's notifications to save battery until it is allowed to run in
+   * the background (found on a Poco phone running HyperOS during the real-phone run).
+   */
+  androidHelp:
+    "Notifications late or missing on Android? Some phones, such as Xiaomi, Redmi and Poco on HyperOS or MIUI, hold them back to save battery. In your phone's Settings, open Apps, then your browser: set Battery saver to No restrictions and turn on Autostart.",
 } as const;
 
 /** Story 12.4: the phone Inbox (a list, then each item as its own screen); story 12.5: its decisions. */

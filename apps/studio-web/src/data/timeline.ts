@@ -2,8 +2,9 @@ import { useQuery } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 import type { Op } from "@tangebricks/blueprint";
-import { fetchActivityEvents, fetchRevisionHistory } from "../api.ts";
-import type { ActivityFeedEventPayload } from "../api.ts";
+import { fetchActivityEvents, fetchProjectApprovals, fetchRevisionHistory, listProjectProposals } from "../api.ts";
+import type { ActivityFeedEventPayload, ApprovalRequestRecord } from "../api.ts";
+import type { ProposalRecord } from "@tangebricks/blueprint";
 import type { RevisionSummary } from "../types.ts";
 
 // Story 8.7 (AD-7; EXPERIENCE.md History): a project's history as one timeline. The changes (revisions, from the
@@ -13,6 +14,8 @@ import type { RevisionSummary } from "../types.ts";
 // never refetches and no time is baked into the cache; every filtered view also knows the full list (the author
 // choices, a selected row a filter hides). No polling: the project WebSocket's frames invalidate it
 // (`invalidateTimelineOnFrame`). History reads it, and Overview's Recent activity reuses it (story 8.8).
+// Story 12.15: decided approval requests (approved, used or rejected) are entries too, by whoever decided them, under the
+// Deploys type; and a change that came from an accepted suggestion names the person who accepted it (`acceptedBy`).
 
 /** The most revisions the server returns in one request: blueprint-do clamps `limit` to 100. */
 export const TIMELINE_REVISIONS = 100;
@@ -43,6 +46,8 @@ export interface TimelineChange extends TimelineEntryBase {
   /** What the author wrote; plain titles come from the ops (src/pages/history). */
   summary: string;
   ops: Op[];
+  /** Story 12.15: the change is an accepted suggestion; who accepted it (the author is the agent who suggested it). */
+  acceptedBy?: TimelineActor;
 }
 
 /** A deploy (or a rollback) of a revision to an environment. */
@@ -57,7 +62,20 @@ export interface TimelineDeploy extends TimelineEntryBase {
   action: string;
 }
 
-export type TimelineEntry = TimelineChange | TimelineDeploy;
+/** Story 12.15: an approval request someone decided: approved (and maybe already used) or rejected. */
+export interface TimelineApproval extends TimelineEntryBase {
+  kind: "approval";
+  approvalId: string;
+  decision: "approved" | "rejected";
+  /** What the agent asked to do (deploy, promote, rollback, ...). */
+  action: ApprovalRequestRecord["action"];
+  env: string | null;
+  revision: number;
+  /** The agent that asked, by its name; null when the request names none. */
+  requestedBy: string | null;
+}
+
+export type TimelineEntry = TimelineChange | TimelineDeploy | TimelineApproval;
 
 export type TimelineType = "changes" | "deploys";
 export type TimelineSince = "24h" | "7d" | "30d";
@@ -110,6 +128,38 @@ export function changeEntry(rev: RevisionSummary): TimelineChange {
   };
 }
 
+/** A decided approval request as an entry; null for one nobody decided (pending, or expired undecided). */
+export function approvalEntry(approval: ApprovalRequestRecord): TimelineApproval | null {
+  const decision = approval.status === "rejected" ? "rejected" : approval.status === "approved" || approval.status === "consumed" ? "approved" : null;
+  if (!decision || !approval.decidedAt) return null;
+  const actor = actorOf({ type: "human", id: approval.decidedBy ?? "" });
+  return {
+    kind: "approval",
+    id: `approval:${approval.approvalId}`,
+    at: approval.decidedAt,
+    actor,
+    authorKey: authorKeyOf(actor),
+    approvalId: approval.approvalId,
+    decision,
+    action: approval.action,
+    env: approval.env,
+    revision: approval.blueprintRev,
+    requestedBy: approval.requestedBy.clientName,
+  };
+}
+
+/** The changes with the person who accepted each suggested one (a proposal's `acceptedRev` and `reviewedBy`). */
+export function withAcceptedBy(changes: readonly TimelineChange[], proposals: readonly Pick<ProposalRecord, "acceptedRev" | "reviewedBy">[]): TimelineChange[] {
+  const reviewers = new Map<number, TimelineActor>();
+  for (const p of proposals) {
+    if (typeof p.acceptedRev === "number" && p.reviewedBy?.id) reviewers.set(p.acceptedRev, actorOf(p.reviewedBy));
+  }
+  return changes.map((c) => {
+    const acceptedBy = c.actor.type === "agent" ? reviewers.get(c.revision) : undefined;
+    return acceptedBy ? { ...c, acceptedBy } : c;
+  });
+}
+
 export function deployEntry(event: ActivityFeedEventPayload): TimelineDeploy {
   const details = event.details ?? {};
   const actor = actorOf(event.actor);
@@ -134,12 +184,17 @@ function timeOf(entry: TimelineEntry): number {
   return Number.isNaN(t) ? 0 : t;
 }
 
-/** Newest first; at the same moment a deploy comes before the change it shipped, and later revisions first. */
-export function mergeTimeline(changes: readonly TimelineChange[], deploys: readonly TimelineDeploy[]): TimelineEntry[] {
+const KIND_ORDER: Record<TimelineEntry["kind"], number> = { deploy: 0, approval: 1, change: 2 };
+
+/**
+ * Newest first; at the same moment a deploy comes before the approval that allowed it, and both before the change it
+ * shipped; later revisions first.
+ */
+export function mergeTimeline(changes: readonly TimelineChange[], deploys: readonly (TimelineDeploy | TimelineApproval)[]): TimelineEntry[] {
   return [...changes, ...deploys].sort((a, b) => {
     const dt = timeOf(b) - timeOf(a);
     if (dt !== 0) return dt;
-    if (a.kind !== b.kind) return a.kind === "deploy" ? -1 : 1;
+    if (a.kind !== b.kind) return KIND_ORDER[a.kind] - KIND_ORDER[b.kind];
     if (a.kind === "change" && b.kind === "change") return b.revision - a.revision;
     return 0;
   });
@@ -153,7 +208,7 @@ export function filterTimeline(entries: readonly TimelineEntry[], filters: Timel
   const since = filters.since ? now - SINCE_MS[filters.since] : null;
   return entries.filter((e) => {
     if (filters.type === "changes" && e.kind !== "change") return false;
-    if (filters.type === "deploys" && e.kind !== "deploy") return false;
+    if (filters.type === "deploys" && e.kind === "change") return false;
     if (filters.author && e.authorKey !== filters.author) return false;
     if (since !== null) {
       const t = Date.parse(e.at);
@@ -178,22 +233,30 @@ export function windowTimeline(
   changes: readonly TimelineChange[],
   deploys: readonly TimelineDeploy[],
   older: { changes: boolean; deploys: boolean },
+  approvals: readonly TimelineApproval[] = [],
 ): TimelineData {
   const oldest = (entries: readonly TimelineEntry[]) => (entries.length > 0 ? Math.min(...entries.map(timeOf)) : null);
   const floors = [older.changes ? oldest(changes) : null, older.deploys ? oldest(deploys) : null].filter((t): t is number => t !== null);
   const floor = floors.length > 0 ? Math.max(...floors) : null;
-  const all = mergeTimeline(changes, deploys).filter((e) => floor === null || timeOf(e) >= floor);
+  const all = mergeTimeline(changes, [...deploys, ...approvals]).filter((e) => floor === null || timeOf(e) >= floor);
   return { all, hasOlder: older.changes || older.deploys };
 }
 
-/** Loads the newest revisions and deploys and merges them. Either request failing fails the timeline. */
+/**
+ * Loads the newest revisions and deploys, the approval requests and the suggested changes, and merges them. Any request
+ * failing fails the timeline (it says so, with Retry), so a decision or an acceptor is never silently missing.
+ */
 async function loadTimeline(projectId: string): Promise<TimelineData> {
-  const [page, deploys] = await Promise.all([
+  const [page, deploys, approvals, proposals] = await Promise.all([
     fetchRevisionHistory(projectId, { limit: TIMELINE_REVISIONS }),
     fetchActivityEvents(projectId, { type: "deploy", limit: TIMELINE_DEPLOYS }),
+    fetchProjectApprovals(projectId),
+    listProjectProposals(projectId),
   ]);
   const shipped = deploys.filter((e) => e.type === "deploy").map(deployEntry);
-  return windowTimeline(page.revisions.map(changeEntry), shipped, { changes: page.hasMore, deploys: shipped.length >= TIMELINE_DEPLOYS });
+  const decided = approvals.map(approvalEntry).filter((e): e is TimelineApproval => e !== null);
+  const changes = withAcceptedBy(page.revisions.map(changeEntry), proposals);
+  return windowTimeline(changes, shipped, { changes: page.hasMore, deploys: shipped.length >= TIMELINE_DEPLOYS }, decided);
 }
 
 /** `['p', projectId, 'timeline']`: one cached list per project, whatever the filters. */
@@ -266,6 +329,10 @@ export function invalidateTimelineOnFrame(client: QueryClient | null | undefined
     if (typeof revision === "number" && ownRevisions.get(projectId)?.delete(revision)) return;
     refresh(client, projectId, false);
   } else if (type === "deploy") {
+    refresh(client, projectId, false);
+  } else if (type === "inbox" && (frame as { kind?: unknown; event?: unknown }).kind === "approval" && (frame as { event?: unknown }).event === "decided") {
+    // Story 12.15: a decided approval request is in the timeline. (An accepted suggestion makes a revision, whose own
+    // frame refreshes it.)
     refresh(client, projectId, false);
   } else if (type === "connected") {
     // Nothing cached yet: the first load is still to come (or in flight), and it reads the current history.

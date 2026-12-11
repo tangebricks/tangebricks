@@ -316,7 +316,7 @@ test.describe("Story 2.7: Live WebSocket Sync (p95 <= 2,000 ms), Author Badges, 
     await expect(page.getByTestId("view-workflows")).toBeVisible();
     await expect(page.getByTestId("canvas-node-node-out")).toBeVisible();
     await expect(page.getByTestId("canvas-node-node-out")).toHaveAttribute("data-highlighted", "true");
-    await expect(page.getByTestId("node-author-badge-node-out")).toContainText("agent:Claude Desktop");
+    await expect(page.getByTestId("node-author-badge-node-out")).toHaveText("Claude Desktop");
 
     // History's timeline has all 10 revisions, by Claude Desktop (story 8.5: the Right Dock's ledger tab is gone)
     await page.getByTestId("sidebar-item-history").click();

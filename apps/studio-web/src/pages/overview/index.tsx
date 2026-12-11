@@ -5,6 +5,7 @@ import { describeError } from "../../copy/errors.ts";
 import { readinessCopy, subjectOfIssue } from "../../copy/readiness.ts";
 import { useApprovals } from "../../data/approvals.ts";
 import { useEnvironments } from "../../data/environments.ts";
+import { useProjectPeople } from "../../data/people.ts";
 import { useEnvironmentHealth } from "../../data/health.ts";
 import { useCan } from "../../data/permissions.ts";
 import { useProposals } from "../../data/proposals.ts";
@@ -91,6 +92,7 @@ export function OverviewPage({ project }: { project: string }) {
   const navigate = useNavigate();
   const now = useNow();
   const userId = useStudioStore((s) => s.user?.id ?? null);
+  const people = useProjectPeople(project);
   const orgId = useStudioStore((s) => s.activeOrgId);
   const environment = useStudioStore((s) => s.view.environment);
   const projectState = useStudioStore((s) => s.projectState);
@@ -263,12 +265,13 @@ export function OverviewPage({ project }: { project: string }) {
   }, [projectState, catalog, issues]);
 
   const rows = useMemo(
-    () => (timeline.data?.entries ?? []).slice(0, RECENT_ACTIVITY).map((entry) => activityRow(entry, userId, now)),
-    [timeline.data, userId, now],
+    () => (timeline.data?.entries ?? []).slice(0, RECENT_ACTIVITY).map((entry) => activityRow(entry, userId, now, people)),
+    [timeline.data, userId, now, people],
   );
   const openActivity = (id: string) => {
     if (id.startsWith("rev:")) void navigate({ to: "/p/$project/history/$revision", params: { project, revision: id.slice(4) }, search });
     else if (id.startsWith("deploy:")) void navigate({ to: "/p/$project/history", params: { project }, search: { ...search, deploy: id.slice(7) } });
+    else if (id.startsWith("approval:")) void navigate({ to: "/p/$project/history", params: { project }, search: { ...search, approval: id.slice(9) } });
   };
 
   // Story 8.11: the section shows this tab's try while it runs or when it was refused; otherwise only while the sandbox is

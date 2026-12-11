@@ -119,7 +119,13 @@ describe("the timeline hook (AD-7)", () => {
     expect(result.current.data?.entries.map((e) => e.id)).toEqual(["rev:3", "deploy:dep_1", "rev:2", "rev:1"]);
     // The server clamps revisions to 100 and reads the newest 100 deployments: the timeline asks for exactly that.
     expect(TIMELINE_REVISIONS).toBe(100);
-    expect(urls).toEqual(["/api/projects/acme/revisions?limit=100", "/api/projects/acme/activity?type=deploy&limit=100"]);
+    // Story 12.15: and the approval requests (their decisions are entries) and the suggested changes (who accepted one).
+    expect(urls).toEqual([
+      "/api/projects/acme/revisions?limit=100",
+      "/api/projects/acme/activity?type=deploy&limit=100",
+      "/api/projects/acme/approvals",
+      "/api/projects/acme/proposals",
+    ]);
     expect(result.current.data?.authors.map((a) => a.key)).toEqual(["user:usr_1", "agent:Claude Code"]);
   });
 
@@ -136,7 +142,8 @@ describe("the timeline hook (AD-7)", () => {
       initialProps: { filters: {} as TimelineFilters, at: now },
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(requests).toBe(2);
+    // Story 12.15: one load is four requests (revisions, deploys, approvals, suggested changes).
+    expect(requests).toBe(4);
     rerender({ filters: { type: "deploys" }, at: now });
     expect(result.current.data?.entries.map((e) => e.id)).toEqual(["deploy:dep_1"]);
     // The time filter is worked out at the clock passed in, not when the list was fetched.
@@ -144,7 +151,7 @@ describe("the timeline hook (AD-7)", () => {
     expect(result.current.data?.entries.map((e) => e.id)).toEqual(["rev:2", "rev:1", "deploy:dep_1"]);
     rerender({ filters: { since: "30d" }, at: now });
     expect(result.current.data?.entries.map((e) => e.id)).toEqual(["rev:2", "rev:1"]);
-    expect(requests).toBe(2);
+    expect(requests).toBe(4);
     // What is cached has no filter and no time in it.
     expect(Object.keys(client.getQueryData(timelineKey("acme")) as object).sort()).toEqual(["all", "hasOlder"]);
   });
@@ -249,11 +256,12 @@ describe("the project WebSocket's frames refresh the timeline once", () => {
     expect(requests).toBe(0);
     const { result } = renderHook(() => useTimeline("acme", {}, Date.now()), { wrapper: withClient(client) });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(requests).toBe(2);
+    // Story 12.15: one load is four requests.
+    expect(requests).toBe(4);
     invalidateTimelineOnFrame(client, "acme", { type: "connected", currentRevision: 1 });
     invalidateTimelineOnFrame(client, "acme", { type: "catchup", revisions: [] });
     await waitFor(() => expect(result.current.isFetching).toBe(false));
-    expect(requests).toBe(4);
+    expect(requests).toBe(8);
   });
 
   it("the person's own revert refreshes once, whether its revision frame comes before or after the answer", async () => {
@@ -281,7 +289,8 @@ describe("the project WebSocket's frames refresh the timeline once", () => {
     invalidateTimelineOnFrame(client, "acme", { type: "revision", revision: 2 });
     await waitFor(() => expect(result.current.timeline.data?.all.some((e) => e.id === "rev:2")).toBe(true));
     await waitFor(() => expect(result.current.timeline.isFetching).toBe(false));
-    expect(requests - before).toBe(2);
+    // Story 12.15: one load is four requests.
+    expect(requests - before).toBe(4);
 
     // The frame first (it loads), then the answer: the answer adds no load.
     const mid = requests;
@@ -293,7 +302,7 @@ describe("the project WebSocket's frames refresh the timeline once", () => {
       await result.current.revert.mutateAsync({ targetRevision: 1, baseRevision: 2 });
     });
     await waitFor(() => expect(result.current.timeline.isFetching).toBe(false));
-    expect(requests - mid).toBe(2);
+    expect(requests - mid).toBe(4);
   });
 
   it("the live sync hook passes each frame to it", () => {
@@ -367,7 +376,9 @@ describe("the timeline's page logic", () => {
       meta: "Just now",
       status: { status: "danger", word: "Failed" },
     });
-    expect(authorName({ type: "human", id: "usr_2" }, "usr_1")).toBe("usr_2");
+    // Story 12.15: a person is named, never shown by id; one the org's people don't name is "Someone".
+    expect(authorName({ type: "human", id: "usr_2" }, "usr_1")).toBe("Someone");
+    expect(authorName({ type: "human", id: "usr_2" }, "usr_1", new Map([["usr_2", { name: "Priya" }]]))).toBe("Priya");
   });
 
   it("selects a revision by path and a deploy by its search param; Undo belongs to the newest revision", () => {
@@ -688,6 +699,8 @@ describe("the audit log tab", () => {
     let failNext = false;
     const limits: string[] = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      // Story 12.15: the org's members (who the entries name) load too; only the audit log's requests are counted.
+      if (String(input).includes("/members")) return json({ members: [] });
       const limit = new URL(String(input), "http://x").searchParams.get("limit") ?? "";
       limits.push(limit);
       if (failNext) return json({ error: { code: "REQUEST_FAILED", message: "upstream timeout" } }, 503);
@@ -745,6 +758,7 @@ describe("an author named only in the URL", () => {
   it("is named from its key, so the filter can keep it", () => {
     expect(authorKeyName("agent:Claude Desktop", "usr_1")).toBe("Claude Desktop");
     expect(authorKeyName("user:usr_1", "usr_1")).toBe("You");
-    expect(authorKeyName("user:usr_7", "usr_1")).toBe("usr_7");
+    expect(authorKeyName("user:usr_7", "usr_1")).toBe("Someone");
+    expect(authorKeyName("user:usr_7", "usr_1", new Map([["usr_7", { name: null, email: "sam@example.com" }]]))).toBe("sam");
   });
 });

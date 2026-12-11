@@ -2,7 +2,9 @@ import type { PlainSummary } from "@tangebricks/blueprint";
 import { AUDIT_ACTION_WORDS } from "../../copy/audit.ts";
 import { changeCount, describeChange } from "../../copy/changes.ts";
 import type { StudioAuditLogEntry } from "../../api.ts";
-import type { TimelineActor, TimelineChange, TimelineDeploy, TimelineEntry } from "../../data/timeline.ts";
+import { UNKNOWN_AGENT, authorDisplayName } from "../../data/people.ts";
+import type { People } from "../../data/people.ts";
+import type { TimelineActor, TimelineApproval, TimelineChange, TimelineDeploy, TimelineEntry } from "../../data/timeline.ts";
 import type { ListRowItem } from "../../ui/list-row.tsx";
 import type { Status } from "../../ui/tag.tsx";
 
@@ -32,17 +34,28 @@ export function absoluteTime(iso: string): string | undefined {
   return Number.isNaN(at.getTime()) ? undefined : at.toLocaleString();
 }
 
-/** Who did it: "You" for the signed-in person, an agent by its name, anyone else by their id. */
-export function authorName(actor: TimelineActor, userId: string | null): string {
-  if (actor.type === "agent") return (actor.client ?? actor.id).replace(/^agent:/, "") || "Coding agent";
-  const id = actor.id.replace(/^user:/, "");
-  return userId !== null && id === userId ? "You" : id;
+/**
+ * Who did it: "You" for the signed-in person, an agent by its name, anyone else by their name or their email's local
+ * part (story 12.15: never their id; data/people.ts).
+ */
+export function authorName(actor: TimelineActor, userId: string | null, people?: People): string {
+  return authorDisplayName(actor, userId, people);
 }
 
 /** Who an author key (`agent:<name>`, `user:<id>`) names, for an author in the URL the loaded timeline doesn't list. */
-export function authorKeyName(key: string, userId: string | null): string {
-  if (key.startsWith("agent:")) return authorName({ type: "agent", id: key }, userId);
-  return authorName({ type: "human", id: key }, userId);
+export function authorKeyName(key: string, userId: string | null, people?: People): string {
+  if (key.startsWith("agent:")) return authorName({ type: "agent", id: key }, userId, people);
+  return authorName({ type: "human", id: key }, userId, people);
+}
+
+/**
+ * Story 12.15: who a change is credited to. An accepted suggestion names both ("Suggested by Claude Desktop, accepted by
+ * You"); any other change, its author.
+ */
+export function changeCredit(change: Pick<TimelineChange, "actor" | "acceptedBy">, userId: string | null, people?: People): string {
+  const author = authorName(change.actor, userId, people);
+  if (!change.acceptedBy) return author;
+  return `Suggested by ${author}, accepted by ${authorName(change.acceptedBy, userId, people)}`;
 }
 
 const REVERT = /^Revert to (?:revision |r)(\d+)\b/;
@@ -87,27 +100,72 @@ export function deployTitle(deploy: Pick<TimelineDeploy, "revision" | "env" | "s
   return failed ? `Deploying ${rev} to ${env} failed` : `Deployed ${rev} to ${env}`;
 }
 
-function entryTitle(entry: TimelineEntry): string {
-  return entry.kind === "change" ? changeTitle(entry) : deployTitle(entry);
+/** What an approval request asked for, after "Approved" or "Rejected" ("deploying revision 4 to production"). */
+function approvalAsk(approval: Pick<TimelineApproval, "action" | "env" | "revision">): string {
+  const rev = `revision ${approval.revision}`;
+  const env = approval.env ? envWords(approval.env) : null;
+  switch (approval.action) {
+    case "deploy":
+      return env ? `deploying ${rev} to ${env}` : `deploying ${rev}`;
+    case "promote":
+      return env ? `promoting ${rev} to ${env}` : `promoting ${rev}`;
+    case "rollback":
+      return env ? `rolling back ${env}` : "a rollback";
+    case "revert":
+      return `going back to ${rev}`;
+    case "sandbox_deploy":
+      return `deploying ${rev} to the sandbox`;
+    case "promote_to_byoc":
+      return "moving the sandbox to your Cloudflare account";
+    case "import":
+      return "importing a blueprint over this project";
+    default:
+      return `a request to ${String(approval.action).replace(/_/g, " ")}`;
+  }
 }
 
-/** A timeline row: the plain title; the type, the author and the revision; the age at the end. */
-export function timelineRow(entry: TimelineEntry, userId: string | null, now: number): ListRowItem {
-  const who = authorName(entry.actor, userId);
-  const outcome = entry.kind === "deploy" ? deployOutcome(entry) : null;
+/** Story 12.15: a decided approval request's plain title ("Approved deploying revision 4 to production"). */
+export function approvalTitle(approval: Pick<TimelineApproval, "decision" | "action" | "env" | "revision">): string {
+  return `${approval.decision === "approved" ? "Approved" : "Rejected"} ${approvalAsk(approval)}`;
+}
+
+/** Who asked for an approval: the agent's name, or "A coding agent". */
+export function approvalRequester(approval: Pick<TimelineApproval, "requestedBy">): string {
+  return approval.requestedBy?.trim() || UNKNOWN_AGENT;
+}
+
+function entryTitle(entry: TimelineEntry): string {
+  if (entry.kind === "change") return changeTitle(entry);
+  if (entry.kind === "approval") return approvalTitle(entry);
+  return deployTitle(entry);
+}
+
+function entrySecondary(entry: TimelineEntry, userId: string | null, people: People | undefined): string {
+  if (entry.kind === "change") return `Change · ${changeCredit(entry, userId, people)} · revision ${entry.revision}`;
+  const who = authorName(entry.actor, userId, people);
+  if (entry.kind === "approval") return `Approval · ${who} · asked by ${approvalRequester(entry)}`;
+  return `Deploy · ${who}`;
+}
+
+const REJECTED: { status: Status; word: string } = { status: "danger", word: "Rejected" };
+
+/** A timeline row: the plain title; the type, who (and who accepted or asked) and the revision; the age at the end. */
+export function timelineRow(entry: TimelineEntry, userId: string | null, now: number, people?: People): ListRowItem {
+  const outcome = entry.kind === "deploy" ? deployOutcome(entry) : entry.kind === "approval" && entry.decision === "rejected" ? REJECTED : null;
   return {
     id: entry.id,
     title: entryTitle(entry),
-    secondary: entry.kind === "change" ? `Change · ${who} · revision ${entry.revision}` : `Deploy · ${who}`,
+    secondary: entrySecondary(entry, userId, people),
     meta: relativeAge(entry.at, now),
     ...(outcome ? { status: outcome } : {}),
   };
 }
 
-/** The list row id of a selection: a revision (the path) or a deploy (`?deploy=`). */
-export function selectedRowId(revision: string | null, deploy: string | undefined): string | null {
+/** The list row id of a selection: a revision (the path), a deploy (`?deploy=`) or an approval (`?approval=`). */
+export function selectedRowId(revision: string | null, deploy: string | undefined, approval?: string): string | null {
   if (revision !== null) return `rev:${revision}`;
-  return deploy ? `deploy:${deploy}` : null;
+  if (deploy) return `deploy:${deploy}`;
+  return approval ? `approval:${approval}` : null;
 }
 
 /** The newest revision in the timeline: the only one Undo is offered on. */
@@ -141,10 +199,10 @@ export function auditActionWords(action: string): string {
   return words ? words.charAt(0).toUpperCase() + words.slice(1) : "Recorded an action";
 }
 
-/** Who an audit entry names: "You", an agent by its name, anyone else as the log has them. */
-export function auditActorName(entry: Pick<StudioAuditLogEntry, "actor" | "actorId" | "actorType">, userId: string | null): string {
+/** Who an audit entry names: "You", an agent by its name, anyone else by their name (story 12.15: never their id). */
+export function auditActorName(entry: Pick<StudioAuditLogEntry, "actor" | "actorId" | "actorType">, userId: string | null, people?: People): string {
   const raw = entry.actor || entry.actorId || "";
-  if (entry.actorType === "agent" || raw.startsWith("agent:")) return raw.replace(/^agent:/, "") || "Coding agent";
-  const id = raw.replace(/^user:/, "");
-  return userId !== null && (id === userId || entry.actorId === userId) ? "You" : id || "Someone";
+  if (entry.actorType === "agent" || raw.startsWith("agent:")) return authorDisplayName({ type: "agent", id: raw }, userId, people);
+  if (userId !== null && entry.actorId === userId) return "You";
+  return authorDisplayName({ type: "human", id: entry.actorId || raw }, userId, people);
 }

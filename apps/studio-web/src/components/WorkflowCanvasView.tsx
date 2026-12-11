@@ -52,6 +52,7 @@ import {
   validateWorkflowConnection,
 } from "../types.ts";
 import type { BlueprintState, PaletteNodeItem, WorkflowConnectionCheckResult, WorkflowDefinition, WorkflowEdge, WorkflowNode } from "../types.ts";
+import { authorDisplayName, isAgentAuthor, useProjectPeople } from "../data/people.ts";
 
 // Ensure ResizeObserver and DOMMatrixReadOnly exist in jsdom test environments for @xyflow/react
 if (typeof globalThis.ResizeObserver === "undefined") {
@@ -453,6 +454,8 @@ function InnerWorkflowCanvas({ workflow, layout, isViewer: viewerRole, paletteIt
   const secrets = useStudioStore((s) => s.secrets);
   const selection = useStudioStore((s) => s.selection);
   const highlightedTargets = useStudioStore((s) => s.highlightedTargets);
+  const people = useProjectPeople(useStudioStore((s) => s.activeProjectId));
+  const userId = useStudioStore((s) => s.user?.id ?? null);
   const nodeSearch = useStudioStore((s) => s.workflowNodeSearch);
   const isMutating = useStudioStore((s) => s.isMutating);
   const currentRevision = useStudioStore((s) => s.currentRevision);
@@ -1158,7 +1161,7 @@ function InnerWorkflowCanvas({ workflow, layout, isViewer: viewerRole, paletteIt
       const fallbackHighlightKey = `node:${node.id}`;
       const highlight = highlightedTargets[highlightKey] ?? highlightedTargets[fallbackHighlightKey];
       const authorFromData = typeof node.data?.lastAuthor === "string" ? node.data.lastAuthor : undefined;
-      const effectiveAuthor = highlight?.authorLabel ?? authorFromData;
+      const effectiveAuthor = highlight?.author ?? authorFromData;
       const isLit = selection?.kind === "node" && selection.id === node.id;
       const isMultiSelected = selectedNodeIds.includes(node.id);
 
@@ -1194,7 +1197,9 @@ function InnerWorkflowCanvas({ workflow, layout, isViewer: viewerRole, paletteIt
           : undefined,
         issue: issueMsg,
         review: diffStatus,
-        author: effectiveAuthor ? { label: effectiveAuthor, agent: highlight?.isAgent ?? effectiveAuthor.startsWith("agent:") } : undefined,
+        author: effectiveAuthor
+          ? { label: authorDisplayName(effectiveAuthor, userId, people), agent: highlight?.isAgent ?? isAgentAuthor(effectiveAuthor) }
+          : undefined,
         pinned: Boolean(pinnedOutputsByWorkflow[workflow.id]?.[node.id] || pinnedStepOutputs[`${workflow.id}:${node.id}`] || pinnedStepOutputs[node.id]),
         highlighted: Boolean(highlight),
         lit: isLit,
@@ -1246,6 +1251,8 @@ function InnerWorkflowCanvas({ workflow, layout, isViewer: viewerRole, paletteIt
     paletteByType,
     issueByNode,
     highlightedTargets,
+    people,
+    userId,
     selection,
     selectedNodeIds,
     isViewer,
@@ -2056,7 +2063,7 @@ function InnerWorkflowCanvas({ workflow, layout, isViewer: viewerRole, paletteIt
               type="button"
               data-testid="clear-workflow-telemetry-button"
               onClick={() => clearWorkflowTelemetry(workflow.id)}
-              className="px-2 py-1 rounded bg-surface-control hover:bg-slate-700 border border-border-strong text-xs text-text-muted"
+              className="px-2 py-1 rounded bg-surface-control hover:bg-surface-4 border border-border-strong text-xs text-text-muted"
             >
               Clear Run Overlay
             </button>
@@ -2075,7 +2082,7 @@ function InnerWorkflowCanvas({ workflow, layout, isViewer: viewerRole, paletteIt
       {edgeItemCounts.size > 0 && (
         <div
           data-testid="canvas-edge-telemetry-bar"
-          className="flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-md bg-slate-900/90 border border-emerald-500/30 text-xs"
+          className="flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-md bg-surface-1/90 border border-emerald-500/30 text-xs"
         >
           <span className="font-semibold text-text-secondary">Traversed Edges:</span>
           {[...edgeItemCounts.entries()].map(([edgeId, info]) => {
@@ -2201,7 +2208,7 @@ function InnerWorkflowCanvas({ workflow, layout, isViewer: viewerRole, paletteIt
             disabled={wireConnectReason !== null}
             aria-describedby={wireConnectReason !== null ? "wire-connect-reason" : undefined}
             onClick={() => void handleWireBarConnect()}
-            className="px-2.5 py-1 rounded bg-surface-control hover:bg-slate-700 border border-border-strong text-text-primary font-semibold text-xs disabled:opacity-40 disabled:cursor-not-allowed"
+            className="px-2.5 py-1 rounded bg-surface-control hover:bg-surface-4 border border-border-strong text-text-primary font-semibold text-xs disabled:opacity-40 disabled:cursor-not-allowed"
           >
             Connect Wire
           </button>
@@ -2479,7 +2486,7 @@ export function WorkflowCanvasView({ bar, renderEmpty, emptyCanvas, banner }: Wo
             setShowNewWorkflowForm(true);
             setNewWorkflowName(`Workflow ${workflows.length + 1}`);
           }}
-          className="px-3 py-1.5 rounded bg-accent text-slate-950 font-bold text-xs hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed"
+          className="px-3 py-1.5 rounded bg-accent text-text-on-accent font-bold text-xs hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed"
         >
           + New Workflow
         </button>
@@ -2518,7 +2525,7 @@ export function WorkflowCanvasView({ bar, renderEmpty, emptyCanvas, banner }: Wo
             data-testid="create-workflow-confirm"
             disabled={isViewer || isMutating || !newWorkflowName.trim()}
             onClick={() => void handleCreateWorkflow()}
-            className="px-3 py-1 rounded bg-accent text-slate-950 font-bold text-xs hover:opacity-90 disabled:opacity-40"
+            className="px-3 py-1 rounded bg-accent text-text-on-accent font-bold text-xs hover:opacity-90 disabled:opacity-40"
           >
             Create Workflow
           </button>

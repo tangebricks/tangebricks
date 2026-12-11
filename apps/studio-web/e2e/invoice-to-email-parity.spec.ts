@@ -541,6 +541,6 @@ test.describe("UI-vs-MCP 'invoice -> email' buildHash & semanticHash Parity Proo
     const coAuthorLatencyMs = Date.now() - tCoAuthorStart;
     expect(coAuthorLatencyMs).toBeLessThanOrEqual(2_000);
 
-    await expect(page.getByTestId(`node-author-badge-${walletNodeId}`)).toContainText("agent:Claude Desktop");
+    await expect(page.getByTestId(`node-author-badge-${walletNodeId}`)).toHaveText("Claude Desktop");
   });
 });

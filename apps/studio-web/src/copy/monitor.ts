@@ -103,7 +103,7 @@ export const MONITOR_COPY = {
     emptyBody: "Lines show here once your app logs something in this environment: a request, a workflow step, an error. Open Workflows to test one.",
     emptyFilteredTitle: "No lines match.",
     emptyFilteredBody: "Try another level, workflow, run, step or search.",
-    newest: (count: number) => `Showing the newest ${count} lines.`,
+    newest: (count: number) => `Showing the newest ${count === 1 ? "line" : `${count} lines`}.`,
     count: (count: number) => `${count} ${count === 1 ? "line" : "lines"}`,
   },
   /** The sandbox on the Runs and Failing tabs: the runs API covers Preview and Production. */
@@ -111,7 +111,7 @@ export const MONITOR_COPY = {
   /** The runs API keeps no environment on a run yet: Runs and Failing list the project's runs. */
   projectWide: "Runs from Preview and Production, until runs are kept per environment.",
   /** Under a runs table when the server holds more than its first page. */
-  latest: (count: number) => `Showing the latest ${count} runs.`,
+  latest: (count: number) => `Showing the latest ${count === 1 ? "run" : `${count} runs`}.`,
   /** Story 11.7: the Runs tab. */
   runs: {
     // The runs API lists the project's runs whatever the environment, so the table is not named after one.

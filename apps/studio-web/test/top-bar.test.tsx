@@ -367,8 +367,8 @@ describe("the command palette's items (story 7.7 review)", () => {
     const groups = paletteGroups({ projectState: null, catalog: {}, revisions, openPage: vi.fn(), select, toggleOutline });
     const revs = groups.find((g) => g.heading === "Revisions")!;
     expect(revs.items.map((i) => [i.label, i.hint])).toEqual([
-      ["Revision #2", "Blueprint update (agent:Claude Desktop)"],
-      ["Revision #1", "Enable bricks (human:alice)"],
+      ["Revision #2", "Blueprint update (Claude Desktop)"],
+      ["Revision #1", "Enable bricks (Someone)"],
     ]);
     revs.items[1]!.onSelect();
     expect(select).toHaveBeenCalledWith({ kind: "revision", id: "1" }, "history");

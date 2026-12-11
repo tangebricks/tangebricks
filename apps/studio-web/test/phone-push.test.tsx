@@ -89,6 +89,12 @@ describe("Story 12.11: push from the phone Inbox header", () => {
     expect(entry.getAttribute("aria-controls")).toBe(panel.id);
     expect(panel.getAttribute("role") ?? "").not.toBe("dialog");
     expect(within(panel).getByTestId("push-control")).toBeTruthy();
+    // Story 12.15: the Android help line, under the control: which phones, and what to change.
+    const help = within(panel).getByTestId("phone-push-android-help");
+    expect(help.textContent).toBe(PHONE_PUSH_COPY.androidHelp);
+    expect(help.textContent).toMatch(/Xiaomi.*Poco.*HyperOS/);
+    expect(help.textContent).toContain("No restrictions");
+    expect(help.textContent).toContain("Autostart");
 
     // Every button in the page area is Inbox's own (none here) or the push panel's, marked for the guard.
     await waitFor(() => expect(screen.getByTestId("push-control").getAttribute("data-state")).not.toBe("checking"));

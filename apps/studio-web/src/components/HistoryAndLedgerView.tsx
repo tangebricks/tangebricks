@@ -8,6 +8,7 @@ import { useCan } from "../data/permissions.ts";
 import { useStudioStore } from "../store.ts";
 import { applyStudioOps, extractAffectedTargets, formatAuthorBadge, formatRelativeTimestamp, getDistinctAgentFilters, matchesAuthorFilter } from "../types.ts";
 import type { AffectedObjectTarget, BlueprintState, RevisionSummary, SemanticDiff, StudioNavTab, StudioSelection } from "../types.ts";
+import { authorDisplayName, useProjectPeople } from "../data/people.ts";
 
 export interface ChangeLedgerProps {
   compact?: boolean;
@@ -169,7 +170,7 @@ function SemanticDiffPanel({
             type="button"
             data-testid="semantic-diff-close"
             onClick={onClose}
-            className="px-2 py-1 rounded bg-surface-control hover:bg-slate-700 text-text-secondary text-[11px]"
+            className="px-2 py-1 rounded bg-surface-control hover:bg-surface-4 text-text-secondary text-[11px]"
           >
             Close diff
           </button>
@@ -396,6 +397,8 @@ function SemanticDiffPanel({
 
 export function SameObjectConflictCard() {
   const pendingConflict = useStudioStore((s) => s.pendingConflict);
+  const userId = useStudioStore((s) => s.user?.id ?? null);
+  const people = useProjectPeople(useStudioStore((s) => s.activeProjectId));
   const resolvePendingConflict = useStudioStore((s) => s.resolvePendingConflict);
   const isMutating = useStudioStore((s) => s.isMutating);
   // AD-13: the role helper decides who may change the project.
@@ -424,7 +427,9 @@ export function SameObjectConflictCard() {
 
   if (!pendingConflict) return null;
 
-  const authorBadge = formatAuthorBadge(pendingConflict.conflictingAuthor);
+  // Story 12.15: the conflicting author by the shared author name, never an id.
+  const authorName = authorDisplayName(pendingConflict.conflictingAuthor, userId, people);
+  const authorBadge = { badgeText: authorName, displayName: authorName };
 
   return (
     <div role="alert" data-testid="same-object-conflict-card" className="p-3.5 rounded-lg bg-amber-950/80 border border-amber-500/60 space-y-3 text-xs">
@@ -517,7 +522,7 @@ export function SameObjectConflictCard() {
           disabled={isViewer || isMutating}
           title={editGate.reason ?? undefined}
           onClick={() => void resolvePendingConflict("mine")}
-          className="px-2.5 py-1 rounded bg-amber-400 text-slate-950 font-bold text-[11px] hover:opacity-90 disabled:opacity-40"
+          className="px-2.5 py-1 rounded bg-amber-400 text-text-on-accent font-bold text-[11px] hover:opacity-90 disabled:opacity-40"
         >
           Keep mine
         </button>
@@ -646,7 +651,7 @@ function ChangeLedgerFeed({ compact = false, onFocusObject, onViewDiff }: Change
                 setPendingUndoRev(null);
                 await undoHistoricalRevision(target, "inverse");
               }}
-              className="px-2.5 py-1 rounded bg-accent text-slate-950 font-bold text-[11px]"
+              className="px-2.5 py-1 rounded bg-accent text-text-on-accent font-bold text-[11px]"
             >
               Undo r{pendingUndoRev.revision} changes
             </button>
@@ -728,7 +733,7 @@ function ChangeLedgerFeed({ compact = false, onFocusObject, onViewDiff }: Change
                       type="button"
                       data-testid={`view-diff-rev-${rev.revision}`}
                       onClick={(e) => handleOpenDiff(e, rev)}
-                      className="px-2 py-0.5 rounded bg-surface-control hover:bg-slate-700 border border-border-strong text-[11px] font-semibold text-accent"
+                      className="px-2 py-0.5 rounded bg-surface-control hover:bg-surface-4 border border-border-strong text-[11px] font-semibold text-accent"
                     >
                       View diff
                     </button>
@@ -1081,7 +1086,7 @@ export function HistoryAndLedgerView({ onFocusObject, onViewDiff, initialDiff }:
                       onClick={() => startProposalReview(prop.proposalId)}
                       className={`px-2.5 py-1 rounded font-bold text-xs border transition ${
                         activeProposalId === prop.proposalId
-                          ? "bg-amber-500 text-slate-950 border-amber-400"
+                          ? "bg-amber-500 text-text-on-accent border-amber-400"
                           : "bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border-amber-500/50"
                       }`}
                     >
@@ -1161,7 +1166,7 @@ export function HistoryAndLedgerView({ onFocusObject, onViewDiff, initialDiff }:
                 data-testid={`activity-author-filter-${pill.value}`}
                 onClick={() => setActivityAuthorFilter(pill.value)}
                 className={`px-2 py-0.5 rounded font-mono transition ${
-                  active ? "bg-accent text-slate-950 font-bold" : "bg-surface-control text-text-secondary hover:text-text-primary border border-border"
+                  active ? "bg-accent text-text-on-accent font-bold" : "bg-surface-control text-text-secondary hover:text-text-primary border border-border"
                 }`}
               >
                 {pill.label}
