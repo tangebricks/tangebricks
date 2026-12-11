@@ -802,17 +802,20 @@ function InnerWorkflowCanvas({ workflow, layout, isViewer: viewerRole, paletteIt
     requestAnimationFrame(tryFocus);
   };
 
-  /** Story 9.11: focuses a step's card once it is on the canvas (after the turn-on sheet adds it), brought into view. */
+  /**
+   * Story 9.11: focuses a step's card once it is on the canvas (after the turn-on sheet adds it), brought into view. It
+   * tries again until the card has focus: a card not yet shown refuses it, and the closing sheet gives its opener focus.
+   */
   const focusCardWhenShown = (stepId: string) => {
     let frames = 0;
     const tryFocus = () => {
       const card = document.querySelector<HTMLElement>(`[data-testid="canvas-node-${stepId}"]`);
-      if (card) {
+      if (card && document.activeElement !== card) {
         revealCard(card);
         card.focus();
-        return;
       }
-      if (frames > 30) return;
+      if (card && document.activeElement === card) return;
+      if (frames > 60) return;
       frames += 1;
       requestAnimationFrame(tryFocus);
     };
