@@ -1,0 +1,195 @@
+{
+  "story": "12.12",
+  "commandStartedAt": "2026-12-11T08:34:15.338Z",
+  "finishedAt": "2026-12-11T08:41:23.277Z",
+  "completed": true,
+  "passed": true,
+  "account": "the owner's second Cloudflare account, on Workers Paid (name, id and workers.dev subdomain redacted: <redacted>.workers.dev); the first account stays on Workers Free and was not used",
+  "verdict": "Passed on attempt 4 (owner-approved 2026-12-11, one attempt only). Real Google Chrome 158 (headed, channel chrome) signed up, turned push on from the Connect an agent sheet (one device, push service fcm.googleapis.com), closed every Studio tab while the browser kept running, and the agent's MCP suggestion reached the service worker through FCM and was shown about a second later with the owner's title format, an empty body, the per-project tag and only the item's deep link as data; the payload the worker received was exactly { title, url }. The item opened after sign-in, and after the browser unsubscribed, the next push's FCM 410 removed the device from Studio. Attempts 2 and 3 failed before sign-up: the shared Playwright config's local-stack Origin header reached the push spec's persistent Chrome context and Chrome refused the SPA's crossorigin assets with net::ERR_INVALID_ARGUMENT (fixed in #246; diagnosed on one extra temporary Studio that is not counted as an attempt). Attempt 1 failed in the harness before any deploy.",
+  "caveats": [
+    "One about:blank tab stays open while every Studio tab is closed: Chrome on Windows quits with its last window, and a quit browser gets no push. No Studio page was open when the push arrived.",
+    "A test cannot click an OS notification. The click was checked through the notification's own link: the spec dispatched notificationclick in the worker, Chrome did not open a window from that synthetic click, so the notification's data URL was opened in a new signed-out tab and it landed on the item after sign-in.",
+    "Chrome on Windows hands notifications to the system, so registration.getNotifications() listed none; 'shown' is the worker's own showNotification call, which resolved."
+  ],
+  "mechanism": "One temporary Worker-hosted Studio (px-tangebricks-test-<suffix>-studio at https://px-tangebricks-test-<suffix>-studio.<redacted>.workers.dev): studio-web built with vite into the Worker's assets with the deploy kits, main = a counting entry around apps/studio-api's app, D1 STUDIO_DB with Studio's migrations, BLUEPRINT_DO and SANDBOX_DO, VAPID_PUBLIC_KEY and VAPID_SUBJECT as vars and a throwaway VAPID private key as a secret (made with pnpm vapid:keys outside the repo, deleted at teardown). Readiness gate, then each spec once under the shared Playwright lock. 12.12's push spec and 12.1's phone guard ran on the same Studio; it was torn down after both and the prefix listed empty.",
+  "attempts": [
+    {
+      "attempt": 1,
+      "outcome": "harness failed at vapid:keys before deploy; torn down, 0 left"
+    },
+    {
+      "attempt": 2,
+      "outcome": "stopped before sign-up: the SPA's assets failed in Chrome (net::ERR_INVALID_ARGUMENT); torn down, 0 left"
+    },
+    {
+      "attempt": 3,
+      "outcome": "same as attempt 2; torn down, 0 left"
+    },
+    {
+      "attempt": 4,
+      "ownerApproved": "2026-12-11 attempt 4",
+      "outcome": "passed; torn down, 0 left"
+    }
+  ],
+  "rows": [
+    {
+      "row": "signed up, project made",
+      "result": {
+        "browser": "158.0.8127.109"
+      }
+    },
+    {
+      "row": "push on",
+      "result": {
+        "devices": 1,
+        "pushService": "fcm.googleapis.com"
+      }
+    },
+    {
+      "row": "every Studio tab closed",
+      "result": {
+        "studioTabs": 0,
+        "otherTabs": [
+          "about:blank"
+        ],
+        "serviceWorkers": 1
+      }
+    },
+    {
+      "row": "notification shown with every tab closed",
+      "result": {
+        "secondsAfterTheSuggestion": 0,
+        "title": "push-<suffix>: agent \"Claude Code\" suggests a change",
+        "body": "",
+        "tag": "studio-project:push-<suffix>",
+        "dataUrl": "/p/push-<suffix>/inbox/<proposal>",
+        "payloadsSeenByTheWorker": [
+          [
+            "title",
+            "url"
+          ]
+        ],
+        "shownBy": "the worker's showNotification call, which resolved"
+      }
+    },
+    {
+      "row": "the click lands on the item after sign-in",
+      "result": {
+        "how": "the notification's link opened in a new tab (Chrome refused openWindow from a dispatched click)",
+        "dispatched": "not dispatched"
+      }
+    },
+    {
+      "row": "unsubscribed in the browser; the next push's 410 removed the device",
+      "result": {
+        "sendsAfterUnsubscribe": 1,
+        "devices": 0
+      }
+    }
+  ],
+  "workerTail": {
+    "note": "wrangler tail --format json during the run (paths only); the push send itself runs in the Blueprint Durable Object, which this tail does not cover",
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/api/auth/me",
+        "outcome": "ok",
+        "cpuTime": 33,
+        "wallTime": 656,
+        "status": 401,
+        "exceptions": []
+      },
+      {
+        "method": "GET",
+        "path": "/api/projects/<project>/environments",
+        "outcome": "canceled",
+        "cpuTime": 25,
+        "wallTime": 393,
+        "status": null,
+        "exceptions": []
+      },
+      {
+        "method": "GET",
+        "path": "/api/auth/me",
+        "outcome": "ok",
+        "cpuTime": 54,
+        "wallTime": 571,
+        "status": 200,
+        "exceptions": []
+      },
+      {
+        "method": "GET",
+        "path": "/api/auth/me",
+        "outcome": "ok",
+        "cpuTime": 26,
+        "wallTime": 563,
+        "status": 200,
+        "exceptions": []
+      },
+      {
+        "method": "GET",
+        "path": "/api/auth/me",
+        "outcome": "ok",
+        "cpuTime": 20,
+        "wallTime": 432,
+        "status": 401,
+        "exceptions": []
+      },
+      {
+        "method": "POST",
+        "path": "/api/auth/sign-in/email",
+        "outcome": "ok",
+        "cpuTime": 121,
+        "wallTime": 688,
+        "status": 200,
+        "exceptions": []
+      },
+      {
+        "method": "GET",
+        "path": "/api/projects/<project>/environments",
+        "outcome": "ok",
+        "cpuTime": 57,
+        "wallTime": 1624,
+        "status": 200,
+        "exceptions": []
+      },
+      {
+        "method": "GET",
+        "path": "/api/auth/me",
+        "outcome": "ok",
+        "cpuTime": 24,
+        "wallTime": 499,
+        "status": 200,
+        "exceptions": []
+      },
+      {
+        "method": "GET",
+        "path": "/api/auth/me",
+        "outcome": "ok",
+        "cpuTime": 26,
+        "wallTime": 534,
+        "status": 200,
+        "exceptions": []
+      },
+      {
+        "method": "GET",
+        "path": "/api/auth/me",
+        "outcome": "ok",
+        "cpuTime": 23,
+        "wallTime": 512,
+        "status": 200,
+        "exceptions": []
+      }
+    ],
+    "notOk": []
+  },
+  "teardown": {
+    "prefix": "px-tangebricks-test-<suffix>",
+    "verifiedAt": "2026-12-11T08:41:23.277Z",
+    "workerScripts": [],
+    "d1Databases": [],
+    "workflows": [],
+    "durableObjectNamespaces": [],
+    "vapidPairDeleted": true
+  }
+}

@@ -1,0 +1,53 @@
+{
+  "story": "12.1",
+  "commandStartedAt": "2026-12-11T08:38:01.869Z",
+  "finishedAt": "2026-12-11T08:41:10.682Z",
+  "completed": true,
+  "passed": true,
+  "account": "the owner's second Cloudflare account, on Workers Paid (name, id and workers.dev subdomain redacted: <redacted>.workers.dev); the first account stays on Workers Free and was not used",
+  "verdict": "Passed on attempt 6 (owner-approved 2026-12-11, one attempt only), on story 12.12 attempt 4's temporary Studio (no deploy of its own). At 390px the phone shell shows the header and bottom tab bar, each tab opens its URL and is the only one marked, Bricks says Open on desktop, the same URL at 1280px (after a reload) is the desktop shell, six phone screens have no horizontal overflow, no tells and no serious or critical axe violation, the route-tree guard walked 23 routes at 390px with no canvas, inspector, sheet, dialog or action control, and Sign out from the phone account menu lands on /sign-in. Attempt 5 failed on the spec not reloading after widening (fixed in #245).",
+  "mechanism": "One temporary Worker-hosted Studio (px-tangebricks-test-<suffix>-studio at https://px-tangebricks-test-<suffix>-studio.<redacted>.workers.dev): studio-web built with vite into the Worker's assets with the deploy kits, main = a counting entry around apps/studio-api's app, D1 STUDIO_DB with Studio's migrations, BLUEPRINT_DO and SANDBOX_DO, VAPID_PUBLIC_KEY and VAPID_SUBJECT as vars and a throwaway VAPID private key as a secret (made with pnpm vapid:keys outside the repo, deleted at teardown). Readiness gate, then each spec once under the shared Playwright lock. 12.12's push spec and 12.1's phone guard ran on the same Studio; it was torn down after both and the prefix listed empty.",
+  "rows": [
+    {
+      "row": "390px /p/$project/overview",
+      "result": "phone header, tab bar (Overview current), no desktop shell"
+    },
+    {
+      "row": "tab targets",
+      "result": "each of the four tabs at least 24x24px"
+    },
+    {
+      "row": "tabs",
+      "result": "Overview, Inbox, History, Deploys each open /p/$project/<tab> with that tab alone marked current"
+    },
+    {
+      "row": "390px /p/$project/bricks",
+      "result": "Open on desktop, with the page's link and no action"
+    },
+    {
+      "row": "1280px /p/$project/bricks",
+      "result": "desktop shell with the Bricks page"
+    },
+    {
+      "row": "phone screens",
+      "result": "6 screens: no horizontal overflow, no tells, axe (WCAG 2.1 AA) no critical or serious violation"
+    },
+    {
+      "row": "route-tree guard",
+      "result": "23 routes at 390px: no canvas, inspector, sheet, dialog or action control (/sign-in, /_gallery not walked)"
+    },
+    {
+      "row": "sign out",
+      "result": "the phone account menu's Sign out lands on /sign-in"
+    }
+  ],
+  "teardown": {
+    "prefix": "px-tangebricks-test-<suffix>",
+    "verifiedAt": "2026-12-11T08:41:23.277Z",
+    "workerScripts": [],
+    "d1Databases": [],
+    "workflows": [],
+    "durableObjectNamespaces": [],
+    "vapidPairDeleted": true
+  }
+}
