@@ -89,7 +89,7 @@ export const workspaceMiddleware: MiddlewareHandler<WorkspaceEnv> = async (c, ne
 };
 
 /**
- * Blocks paid features on a suspended workspace. Kept separate from `workspaceMiddleware` on purpose (as in cephlow):
+ * Blocks paid features on a suspended workspace. Kept separate from `workspaceMiddleware` on purpose:
  * payment routes must still work for a suspended workspace, otherwise money already charged could get stuck uncredited.
  */
 export const requireNotSuspended: MiddlewareHandler<WorkspaceEnv> = async (c, next) => {

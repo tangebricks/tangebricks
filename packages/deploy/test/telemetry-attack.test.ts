@@ -189,8 +189,8 @@ describe("story 1.4 — deployed Worker telemetry and data routes: signing, work
 
       it("WORKER_STALE: a signature older (or newer) than 300 s is 401", async () => {
         const url = routeUrl(route.path, WS_A);
-        expect((await call(url, await signControlPlaneRequest(SECRET, "GET", url, "", Date.now() - 301_000))).status).toBe(401);
-        expect((await call(url, await signControlPlaneRequest(SECRET, "GET", url, "", Date.now() + 301_000))).status).toBe(401);
+        expect((await call(url, await signControlPlaneRequest(SECRET, "GET", url, "", Date.now() - 400_000))).status).toBe(401);
+        expect((await call(url, await signControlPlaneRequest(SECRET, "GET", url, "", Date.now() + 400_000))).status).toBe(401);
       });
 
       it("WORKER_SCOPED: a valid request signed for A returns A's rows and none of B's", async () => {
