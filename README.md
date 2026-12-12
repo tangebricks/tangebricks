@@ -64,7 +64,7 @@ Everything in this section is generated from the committed evidence by `pnpm rea
 | H3 | Executors cannot read secrets their manifest does not declare | pass | 4/4 checks | — | — | 4 | local re-measure 2026-12-12 |
 | H5 | The extracted wallet stays correct under concurrency | pass | 0 runs of 20 | ≤ 0 runs of 20 | ≥ 1 runs of 20 | 5 | local re-measure 2026-12-12; hosted D1 half: live run, **stale (run 2026-12-03)** |
 | H6 | Bricks compose from a blueprint without hand edits | pass | 5/5 checks | — | — | 5 | local re-measure 2026-12-12 |
-| H7 | Assembly is deterministic, offline and fast | pass | 0.358 seconds | < 5 seconds | > 30 seconds | 2 | local re-measure 2026-12-12 |
+| H7 | Assembly is deterministic, offline and fast | pass | 0.331 seconds | < 5 seconds | > 30 seconds | 2 | local re-measure 2026-12-12 |
 | H8 | An entity declaration yields tenant-safe CRUD | pass | 7/7 checks | — | — | 7 | local re-measure 2026-12-12 |
 | H9 | An MCP session builds the project at a fraction of the source tokens | pass | 5.1 percent | ≤ 15 percent | > 40 percent | 3 | local re-measure 2026-12-12; deployed MCP Worker half: live run, **stale (run 2026-10-21)** |
 | H10 | The project deploys to the owner's Cloudflare account over REST, idempotently | pass | 29.911 seconds | ≤ 120 seconds | > 600 seconds | 7 | live run, **stale (run 2026-12-03)** |
@@ -113,7 +113,7 @@ Test counts are not part of the committed evidence, so none is shown here; run `
 - **Quarantined bricks** (listed above) are unsafe or stubs. They are hidden from the default catalog and from the MCP `list_bricks` answer (story 0.11) and must not be used.
 - **Studio deploys** go through the real Cloudflare REST client ([docs/live-deploy.md](docs/live-deploy.md)), but they have been proved only by scripted live runs on a test account. There is no hosted Studio.
 - **Restore** of a D1 database has only been drilled against a fake Cloudflare.
-- **The MCP endpoint and the self-correction evaluation** have been measured with scripted sessions, not with a language model.
+- **The MCP endpoint** has been driven by a real model only in the agent benchmark ([docs/benchmark.md](docs/benchmark.md)), on a test account with a few private briefs. The self-correction evaluation still uses scripted sessions, not a language model.
 - **Live evidence** comes from single runs on one day; see the live-evidence table for dates and staleness.
 
 The full list of known risks, and the stories that fix them, is in the [threat model](docs/threat-model.md).
@@ -125,7 +125,7 @@ The project started as a measured proof of concept. Each architectural claim is 
 - **Thresholds.** No pass or kill threshold in `hypotheses.json` has changed since it was committed. For H0–H3 the thresholds and the code arrived in the same commit, so they were not set in advance. H4 was retired ([docs/retired-hypotheses.md](docs/retired-hypotheses.md)).
 - **Offline re-measurement.** `pnpm proof:check` re-runs the offline hypotheses into a temporary directory and compares them with `evidence/verdicts.json`, checks the hash of the inputs, compares `PROOF.md` with what `pnpm proof:generate` would write, and checks the "What works today" section above.
 - **Live results are recorded, not re-run.** H10, H11, H12, the hosted half of H5 and the deployed half of H9 rest on recorded live runs in `evidence/deployed/`. The verifier only re-reads those files.
-- **Live evidence integrity.** `evidence/deployed/integrity.json` holds the sha256 and run timestamp of every live result file. `pnpm proof:check` fails when a result file changes while its run timestamp does not (an edit without a re-run), or when a result file has no entry. After a genuine live re-run, record it with `pnpm evidence:record-live`, then run `pnpm readme:generate`. One past hand edit is recorded rather than hidden: H12's result file was edited on 2026-10-28 without a re-run, and it is marked "hand-edited, unverified" above.
+- **Live evidence integrity.** `evidence/deployed/integrity.json` holds the sha256 and run timestamp of every live result file. `pnpm proof:check` fails when a result file changes while its run timestamp does not (an edit without a re-run), or when a result file has no entry. After a genuine live re-run, record it with `pnpm evidence:record-live`, then run `pnpm readme:generate`. One past hand edit is recorded rather than hidden: two H12 result files were edited on 2026-10-28 without a re-run. `integrity.json` keeps both pinned as "hand-edited, unverified" (they now sit in `evidence/deployed/attempts/`), and the table above would carry that label if either became H12's current result again. H12's current result is the re-run of 2026-12-03.
 - **Releases.** `pnpm release:check --ref <commit>` fails when live evidence started before the day of the newest release in that commit's CHANGELOG.md and the README does not label it stale. `pnpm release:prepare` writes a release's notes and evidence snapshot before `pnpm release` cuts it (see "Cutting a release" in [CONTRIBUTING.md](CONTRIBUTING.md)). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 - **Refreshing evidence.** `pnpm evidence:refresh` regenerates the local evidence, `PROOF.md` and the section above in one pass on a clean tree, then runs the checks. It never touches `evidence/deployed/`. On pull requests from this repository, CI runs it for you and commits the result ([evidence provenance](docs/evidence-provenance.md#refreshed-by-ci-on-pull-requests)).
 
@@ -179,7 +179,7 @@ node "--env-file=path/to/.env" scripts/poc-teardown.ts --state-dir path/to/poc-s
 ### Repository layout
 
 ```text
-projectx-poc/
+tangebricks/
 ├── bricks/          # the bricks: one folder per brick (manifest, src, migrations, tests); e.g. bricks/credit-wallet
 ├── packages/
 │   ├── assembler/   # blueprint -> Worker project (deterministic, offline)
@@ -192,7 +192,6 @@ projectx-poc/
 │   ├── telemetry/   # events and redaction
 │   ├── core-nodes/  # first-party workflow nodes: triggers, logic, transforms, batch, HTTP
 │   ├── gateway-adapters/ # payment gateway adapters (Stripe) for the credit wallet
-│   ├── dafthunk/    # not in the repository: the vendored Dafthunk code was removed (H4 retired); a local folder may remain
 │   └── harness/     # hypothesis register, verdict rules, evidence recorder
 ├── apps/
 │   ├── studio-api/  # studio backend

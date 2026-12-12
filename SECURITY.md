@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-projectx-poc is pre-1.0. Only the `main` branch is supported; fixes land there and nowhere else.
+Tangebricks is pre-1.0. Only the `main` branch is supported; fixes land there and nowhere else.
 
 | Version | Supported |
 |---------|-----------|
@@ -16,9 +16,6 @@ Report vulnerabilities privately through GitHub private vulnerability reporting:
 https://github.com/tangebricks/tangebricks/security/advisories/new
 
 Do not open a public issue, pull request or discussion for a suspected vulnerability.
-
-Note: GitHub private vulnerability reporting only works on public repositories. This
-repository is currently private, so the channel above opens when the repository is made public.
 
 Please include what you found, how to reproduce it, and the impact you expect.
 

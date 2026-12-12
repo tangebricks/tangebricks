@@ -60,7 +60,7 @@ export interface WalletRoutesOptions {
    */
   clientVerifyCredits?: boolean;
   /**
-   * Credits added per unit of money paid (cephlow's CREDITS_PER_RUPEE). Default 1. Story 2.5: a decimal with up to
+   * Credits added per unit of money paid. Default 1. Story 2.5: a decimal with up to
    * three places is accepted (a number or decimal text) and held as thousandths.
    */
   creditsPerUnit?: number | string;
@@ -70,7 +70,7 @@ export interface WalletRoutesOptions {
    * until a workspace or this setting gives it one.
    */
   defaultActionCosts?: string;
-  /** Smallest order accepted (cephlow's MIN_RECHARGE_AMOUNT). Default 1. */
+  /** Smallest order accepted. Default 1. */
   minOrderAmount?: number;
   /**
    * Story 2.3: the currency orders are created and verified in (ISO 4217, three uppercase letters, e.g. "INR"). There
