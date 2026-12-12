@@ -1,6 +1,7 @@
 // Story 4.2: the publish list (scripts/lib/publish-list.ts). The repository's own list, and the CLOSURE_LEAK and
 // EXPERIMENTAL_LISTED refusals on small hand-made workspaces.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, test } from "vitest";
 import { NEVER_PUBLISHED, computePublishList, publishList, publishListProblems, readBrickTiers, readWorkspace } from "../lib/publish-list.ts";
@@ -135,5 +136,67 @@ describe("story 4.2: the publish list's refusals", () => {
     expect(computePublishList(base, [...tiers, { id: "ghost", tier: "beta" }]).problems).toEqual([
       "@tangebricks/ghost is beta-tier but bricks/ghost is not a workspace package",
     ]);
+  });
+});
+
+describe("story 4.5: first-party peers count as needs", () => {
+  test("readWorkspace reads a package's @tangebricks peerDependencies with its dependencies (devDependencies stay out)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "px-publish-list-"));
+    try {
+      const write = (rel: string, manifest: Record<string, unknown>) => {
+        mkdirSync(join(dir, rel), { recursive: true });
+        writeFileSync(join(dir, rel, "package.json"), JSON.stringify(manifest));
+      };
+      write("packages/sdk", { name: "@tangebricks/sdk" });
+      write("packages/runtime", { name: "@tangebricks/runtime", dependencies: { "@tangebricks/sdk": "workspace:*" } });
+      write("bricks/wallet", {
+        name: "@tangebricks/wallet",
+        dependencies: { hono: "4.13.20" },
+        peerDependencies: { "@tangebricks/sdk": "workspace:^", "@tangebricks/runtime": "workspace:^", react: "^19" },
+        devDependencies: { "@tangebricks/sdk": "workspace:*", "@tangebricks/harness": "workspace:*" },
+      });
+      expect(readWorkspace(dir).find((p) => p.name === "@tangebricks/wallet")!.dependencies).toEqual(["@tangebricks/runtime", "@tangebricks/sdk"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a package reached only as a peer stays on the list, and comes before the brick that peers it", () => {
+    const tiers: BrickTier[] = [{ id: "wallet", tier: "beta" }];
+    const workspace = [
+      pkg("sdk", "packages/sdk"),
+      pkg("telemetry", "packages/telemetry", ["@tangebricks/sdk"]),
+      pkg("cli", "packages/cli"),
+      pkg("mcp-server", "packages/mcp-server"),
+      pkg("create", "packages/create"),
+      // runtime is needed by nothing but the brick's peer
+      pkg("runtime", "packages/runtime", ["@tangebricks/sdk"]),
+      pkg("wallet", "bricks/wallet", ["@tangebricks/runtime", "@tangebricks/sdk"]),
+    ];
+    const { packages, problems } = computePublishList(workspace, tiers);
+    expect(problems).toEqual([]);
+    const names = packages.map((p) => p.name);
+    expect(names).toContain("@tangebricks/runtime");
+    expect(names.indexOf("@tangebricks/runtime")).toBeLessThan(names.indexOf("@tangebricks/wallet"));
+    expect(names.indexOf("@tangebricks/sdk")).toBeLessThan(names.indexOf("@tangebricks/runtime"));
+    expect(packages.find((p) => p.name === "@tangebricks/runtime")!.reason).toBe("needed by @tangebricks/wallet");
+  });
+
+  test("in this repository every brick names its first-party packages as peers (workspace:^, linked by a workspace:* devDependency)", () => {
+    for (const p of readWorkspace(root).filter((w) => w.dir.startsWith("bricks/"))) {
+      const manifest = JSON.parse(readFileSync(join(root, p.dir, "package.json"), "utf8")) as {
+        dependencies?: Record<string, string>;
+        peerDependencies?: Record<string, string>;
+        devDependencies?: Record<string, string>;
+      };
+      expect(
+        Object.keys(manifest.dependencies ?? {}).filter((d) => d.startsWith("@tangebricks/")),
+        p.name,
+      ).toEqual([]);
+      for (const [dep, spec] of Object.entries(manifest.peerDependencies ?? {}).filter(([d]) => d.startsWith("@tangebricks/"))) {
+        expect(spec, `${p.name} -> ${dep}`).toBe("workspace:^");
+        expect(manifest.devDependencies?.[dep], `${p.name} -> ${dep} (dev)`).toBe("workspace:*");
+      }
+    }
   });
 });

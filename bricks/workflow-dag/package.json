@@ -7,12 +7,15 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@tangebricks/sdk": "workspace:*",
     "hono": "4.13.20",
     "zod": "4.6.7"
   },
+  "peerDependencies": {
+    "@tangebricks/sdk": "workspace:^"
+  },
   "devDependencies": {
     "@tangebricks/assembler": "workspace:*",
+    "@tangebricks/sdk": "workspace:*",
     "vitest": "5.1.1"
   }
 }

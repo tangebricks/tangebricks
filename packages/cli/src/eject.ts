@@ -61,6 +61,44 @@ interface PackageJson {
   peerDependencies?: Record<string, string>;
 }
 
+/**
+ * Story 4.5: every first-party package named in a `peerDependencies` of `roots` or of any first-party package they reach
+ * through `dependencies` and `peerDependencies`, followed to the end; sorted. Names missing from `index` are returned as
+ * they are (the caller reports them).
+ */
+export function firstPartyPeers(roots: readonly string[], index: ReadonlyMap<string, { json: PackageJson }>): string[] {
+  const peers = new Set<string>();
+  const seen = new Set<string>();
+  const queue = [...roots];
+  while (queue.length > 0) {
+    const name = queue.pop()!;
+    if (seen.has(name)) continue;
+    seen.add(name);
+    const json = index.get(name)?.json;
+    if (!json) continue;
+    for (const dep of Object.keys(json.peerDependencies ?? {}))
+      if (dep.startsWith(FIRST_PARTY_SCOPE)) {
+        peers.add(dep);
+        queue.push(dep);
+      }
+    for (const dep of Object.keys(json.dependencies ?? {})) if (dep.startsWith(FIRST_PARTY_SCOPE)) queue.push(dep);
+  }
+  return [...peers].sort();
+}
+
+/** Story 4.5: a first-party peer the app must pin but cannot: not a workspace package, or not on the publish list. */
+export function peerProblems(peers: readonly string[], index: ReadonlyMap<string, unknown>, published: ReadonlySet<string>): string[] {
+  return peers.flatMap((name) =>
+    !index.has(name)
+      ? [`${name} is declared as a peer but is not a first-party package of this repository`]
+      : !published.has(name)
+        ? [
+            `${name} is not published to npm (it is not on the publish list), but a package the app uses declares it as a peer, so the app cannot install it from the registry; eject with --vendor instead`,
+          ]
+        : [],
+  );
+}
+
 interface WorkspacePackage {
   name: string;
   dir: string;
@@ -267,8 +305,8 @@ export function planEject(options: EjectOptions): EjectPlan {
 
   // Story 4.3: registry mode installs every first-party package the code reaches from npm, so each must be published.
   const mode: EjectMode = options.mode ?? "registry";
+  let published: ReadonlySet<string> = new Set();
   if (mode === "registry") {
-    let published: ReadonlySet<string>;
     try {
       published = new Set(options.published ?? publishList(repoRoot).map((p) => p.name));
     } catch (error) {
@@ -356,13 +394,18 @@ export function planEject(options: EjectOptions): EjectPlan {
   }
 
   // 4. The app's package.json: every vendored package from vendor/ (--vendor), or each first-party package the app's
-  //    code imports directly at its version (registry), and third-party packages at their locked versions.
+  //    code imports directly at its version (registry), and third-party packages at their locked versions. Story 4.5:
+  //    in registry mode, also every first-party package declared as a peer anywhere in those packages' first-party
+  //    closure (bricks name the SDK and other first-party packages as peers), pinned, so the app owns the one copy and
+  //    npm never installs an unlisted peer on its own.
   const emitted = JSON.parse(appFiles["package.json"] ?? "{}") as { dependencies?: Record<string, string> };
   const appDependencies: Record<string, string> = {};
   for (const name of vendored) appDependencies[name] = `file:./${VENDOR_DIR}/${shortName(name)}`;
   const registry: Record<string, string> = {};
   if (mode === "registry") {
-    for (const name of [...firstPartyOf.get("")!].sort()) {
+    const peers = firstPartyPeers([...firstPartyOf.get("")!], index);
+    errors.push(...peerProblems(peers, index, published));
+    for (const name of [...new Set([...firstPartyOf.get("")!, ...peers.filter((p) => index.has(p))])].sort()) {
       const version = index.get(name)!.json.version;
       if (!version || !isExactVersion(version)) errors.push(`${index.get(name)!.rel}/package.json: "${name}" has no exact version to depend on`);
       else registry[name] = appDependencies[name] = version;

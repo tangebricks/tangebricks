@@ -1,5 +1,5 @@
 // Story 4.4: what `pnpm create:check` (scripts/create-check.ts) checks, as plain functions the offline tests call.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { tarballProblems } from "./registry-tracer.ts";
 
@@ -74,6 +74,34 @@ export function createdAppProblems(folder: string, expected: { name: string; pub
     if (!new RegExp(`^${name}=[0-9a-f]{64}$`, "m").test(vars)) problems.push(`.dev.vars has no generated value for ${name}`);
   if (!(read(".gitignore") ?? "").split(/\r?\n/).includes(".dev.vars")) problems.push(".gitignore does not list .dev.vars");
   return problems;
+}
+
+/**
+ * Story 4.5: the first-party packages an installed app must hold exactly one copy of: the SDK and every first-party peer
+ * named by an installed @tangebricks package (bricks name the SDK and other first-party packages as peers). Problems: one
+ * of them the app's package.json does not pin itself (npm would install it on its own), and, once the release-version
+ * packages are stamped (`stamped`), any first-party pin still at 0.0.0. The caller passes `required` to installProblems,
+ * which fails a missing package or a second copy.
+ */
+export function firstPartyPinProblems(folder: string, stamped: boolean): { problems: string[]; required: string[] } {
+  const pkg = JSON.parse(readFileSync(join(folder, "package.json"), "utf8")) as { dependencies?: Record<string, string> };
+  const pinned = Object.fromEntries(Object.entries(pkg.dependencies ?? {}).filter(([name]) => name.startsWith("@tangebricks/")));
+  const scope = join(folder, "node_modules", "@tangebricks");
+  const peers = new Set<string>(["@tangebricks/sdk"]);
+  for (const entry of existsSync(scope) ? readdirSync(scope) : []) {
+    const file = join(scope, entry, "package.json");
+    if (!existsSync(file)) continue;
+    const manifest = JSON.parse(readFileSync(file, "utf8")) as { peerDependencies?: Record<string, string> };
+    for (const peer of Object.keys(manifest.peerDependencies ?? {})) if (peer.startsWith("@tangebricks/")) peers.add(peer);
+  }
+  const required = [...peers].sort();
+  const problems = required
+    .filter((name) => pinned[name] === undefined)
+    .map((name) => `package.json does not pin ${name}, a first-party peer of what it installs`);
+  if (stamped)
+    for (const [name, version] of Object.entries(pinned))
+      if (version === "0.0.0") problems.push(`package.json pins ${name} at 0.0.0, though the release-version packages are stamped`);
+  return { problems, required };
 }
 
 /** Polls `url` until it answers 200 or the time is up; returns the last status (0 when nothing answered). */

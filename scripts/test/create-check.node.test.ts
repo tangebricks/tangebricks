@@ -17,6 +17,7 @@ import {
   agentAccessProblems,
   createTarballProblems,
   createdAppProblems,
+  firstPartyPinProblems,
   quickStartCases,
   quickStartCommands,
   quickStartFolders,
@@ -173,6 +174,28 @@ describe("story 4.4: the app npm create wrote", () => {
       "wrangler.jsonc names the database my-app",
       ".dev.vars has no generated value for BETTER_AUTH_SECRET",
       ".gitignore does not list .dev.vars",
+    ]);
+  });
+
+  test("story 4.5: the app pins the SDK and every installed package's first-party peer, and none at 0.0.0 once stamped", () => {
+    const folder = scratch("create-app-");
+    good(folder);
+    const install = (name: string, peerDependencies: Record<string, string> = {}) => {
+      mkdirSync(join(folder, "node_modules", "@tangebricks", name), { recursive: true });
+      writeFileSync(join(folder, "node_modules", "@tangebricks", name, "package.json"), JSON.stringify({ name: `@tangebricks/${name}`, peerDependencies }));
+    };
+    install("sdk");
+    install("core-auth", { "@tangebricks/sdk": "^0.0.0", "@tangebricks/multi-workspace": "^2.0.0", react: "^19" });
+    install("multi-workspace", { "@tangebricks/sdk": "^0.0.0" });
+    const first = firstPartyPinProblems(folder, false);
+    expect(first.required).toEqual(["@tangebricks/multi-workspace", "@tangebricks/sdk"]);
+    expect(first.problems).toEqual(["package.json does not pin @tangebricks/multi-workspace, a first-party peer of what it installs"]);
+    const pkg = JSON.parse(readFileSync(join(folder, "package.json"), "utf8"));
+    pkg.dependencies["@tangebricks/multi-workspace"] = "2.0.0";
+    writeFileSync(join(folder, "package.json"), JSON.stringify(pkg));
+    expect(firstPartyPinProblems(folder, false).problems).toEqual([]);
+    expect(firstPartyPinProblems(folder, true).problems).toEqual([
+      "package.json pins @tangebricks/sdk at 0.0.0, though the release-version packages are stamped",
     ]);
   });
 

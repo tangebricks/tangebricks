@@ -282,3 +282,90 @@ describe("story 4.2: --publish-dry-run", () => {
     ).rejects.toThrow(/must not be in the tarball/);
   });
 });
+
+describe("story 4.5: release candidates and the release-version stamp", () => {
+  /** The fixture with two release-version packages (sdk and telemetry, publish roots) at `version`, committed. */
+  function withReleasePackages(root: string, version = "0.0.0"): void {
+    for (const name of ["sdk", "telemetry"]) {
+      mkdirSync(join(root, "packages", name), { recursive: true });
+      writeFileSync(
+        join(root, "packages", name, "package.json"),
+        `${JSON.stringify({ name: `@tangebricks/${name}`, version, private: true, type: "module" }, null, 2)}\n`,
+      );
+    }
+    runGit(["add", "-A"], root);
+    runGit(["commit", "-q", "-m", "release-version packages"], root);
+  }
+  const versionOf = (root: string, name: string) =>
+    (JSON.parse(readFileSync(join(root, "packages", name, "package.json"), "utf8")) as { version: string }).version;
+
+  test("v0.x.y-rc.N is a release, ordered before v0.x.y; the release after a candidate is its release", () => {
+    expect(parseReleaseVersion("0.6.0-rc.1")).toBe("v0.6.0-rc.1");
+    expect(parseReleaseVersion("v0.6.0-rc.12")).toBe("v0.6.0-rc.12");
+    for (const bad of ["v0.6.0-rc.01", "v0.6.0-beta.1", "v0.6.0-rc", "v0.6.0-rc.1.2"]) expect(() => parseReleaseVersion(bad)).toThrow(ReleaseRefusal);
+    expect(nextReleaseVersion(["v0.5.0", "v0.6.0-rc.2", "v0.6.0-rc.10"])).toBe("v0.6.0");
+    expect(nextReleaseVersion(["v0.5.0", "v0.6.0-rc.2", "v0.6.0"])).toBe("v0.7.0");
+    const root = fixtureRepo();
+    for (const t of ["v0.6.0", "v0.6.0-rc.10", "v0.5.0", "v0.6.0-rc.2"]) runGit(["tag", t], root);
+    expect(releaseTags(root)).toEqual(["v0.5.0", "v0.6.0-rc.2", "v0.6.0-rc.10", "v0.6.0"]);
+    // a candidate of a release that is already out is not newer than it
+    expect(() => cutRelease({ root, version: "0.6.0-rc.11", dryRun: true })).toThrow(/not newer than the newest release v0\.6\.0/);
+  });
+
+  test("the release refuses while a release-version package is not at the release's version; the publish dry run only warns", () => {
+    const root = fixtureRepo();
+    withReleasePackages(root);
+    expect(() => cutRelease({ root, version: "0.6.0-rc.1" })).toThrow(
+      /not at 0\.6\.0-rc\.1; run pnpm release:prepare -- 0\.6\.0-rc\.1 first[\s\S]*@tangebricks\/sdk \(packages\/sdk\) is at 0\.0\.0/,
+    );
+    expect(() => cutRelease({ root, version: "0.6.0-rc.1", dryRun: true })).toThrow(/release-version packages are not at 0\.6\.0-rc\.1/);
+    // --publish-dry-run on an unprepared version: a warning, as before story 4.5, naming the unstamped packages
+    const rehearsal = cutRelease({ root, version: "0.6.0-rc.1", publishDryRun: true });
+    expect(rehearsal).toMatchObject({ release: "v0.6.0-rc.1", committed: false, tagged: false });
+    expect(rehearsal.warnings.join("\n")).toMatch(
+      /@tangebricks\/sdk \(packages\/sdk\) is at 0\.0\.0, not the release version 0\.6\.0-rc\.1[\s\S]*the real release refuses this/,
+    );
+    expect(runGit(["status", "--porcelain", "--untracked-files=all"], root).trim()).toBe("");
+  });
+
+  test("release:prepare stamps 0.0.0 with the candidate's version, release commits it; the next prepare stamps from the candidate", () => {
+    const root = fixtureRepo();
+    withReleasePackages(root);
+    const prepared = prepareRelease({ root, version: "0.6.0-rc.1" });
+    expect(prepared.stamped.map((s) => [s.name, s.from, s.to])).toEqual([
+      ["@tangebricks/sdk", "0.0.0", "0.6.0-rc.1"],
+      ["@tangebricks/telemetry", "0.0.0", "0.6.0-rc.1"],
+    ]);
+    expect(prepared.written).toEqual(expect.arrayContaining(["packages/sdk/package.json", "packages/telemetry/package.json"]));
+    expect(versionOf(root, "sdk")).toBe("0.6.0-rc.1");
+    // only the version line changed
+    expect(readFileSync(join(root, "packages", "sdk", "package.json"), "utf8")).toBe(
+      `${JSON.stringify({ name: "@tangebricks/sdk", version: "0.6.0-rc.1", private: true, type: "module" }, null, 2)}\n`,
+    );
+    // the publish dry run is no longer refused for the version
+    expect(cutRelease({ root, version: "0.6.0-rc.1", publishDryRun: true })).toMatchObject({ release: "v0.6.0-rc.1", committed: false });
+    const cut = cutRelease({ root, version: "0.6.0-rc.1" });
+    expect(cut).toMatchObject({ committed: true, tagged: true });
+    expect(runGit(["show", "--name-only", "--format=", "v0.6.0-rc.1^{commit}"], root)).toMatch(
+      /packages\/sdk\/package\.json[\s\S]*packages\/telemetry\/package\.json/,
+    );
+    expect(runGit(["status", "--porcelain", "--untracked-files=all"], root).trim()).toBe("");
+
+    const final = prepareRelease({ root, dryRun: true });
+    expect(final.release).toBe("v0.6.0");
+    expect(final.stamped.map((s) => [s.from, s.to])).toEqual([
+      ["0.6.0-rc.1", "0.6.0"],
+      ["0.6.0-rc.1", "0.6.0"],
+    ]);
+    // a dry run writes nothing
+    expect(versionOf(root, "sdk")).toBe("0.6.0-rc.1");
+  });
+
+  test("release:prepare refuses a release-version package at a version that is neither 0.0.0 nor the previous release", () => {
+    const root = fixtureRepo();
+    withReleasePackages(root, "1.2.3");
+    expect(() => prepareRelease({ root, version: "0.6.0-rc.1" })).toThrow(/@tangebricks\/sdk \(packages\/sdk\) is at 1\.2\.3: neither 0\.0\.0/);
+    expect(versionOf(root, "sdk")).toBe("1.2.3");
+    expect(existsSync(join(root, "releases", "v0.6.0-rc.1.evidence.json"))).toBe(false);
+  });
+});

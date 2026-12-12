@@ -21,6 +21,7 @@ import {
   writeEject,
 } from "../src/index.ts";
 import { blueprintPath, main, parseEjectArgs, userCwd } from "../src/bin.ts";
+import { firstPartyPeers, peerProblems } from "../src/eject.ts";
 import { parseLockImporters } from "../src/lockfile.ts";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -497,7 +498,7 @@ describe("registry mode (the default)", () => {
     return (JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as { version: string }).version;
   };
 
-  test("DEFAULT_REGISTRY: no vendor/; each @tangebricks package the app's code imports, at its exact repository version, and no other", () => {
+  test("DEFAULT_REGISTRY: no vendor/; each @tangebricks package the app's code imports and every first-party peer, at its exact repository version, and no other", () => {
     expect(result.mode).toBe("registry");
     expect(result.vendored).toEqual([]);
     expect(Object.keys(files).filter((p) => p.startsWith("vendor/"))).toEqual([]);
@@ -505,11 +506,61 @@ describe("registry mode (the default)", () => {
     for (const [path, text] of Object.entries(files))
       if (path.endsWith(".ts")) for (const m of text.matchAll(/from\s+["'](@tangebricks\/[a-z0-9-]+)/g)) imported.add(m[1]!);
     const firstParty = Object.keys(pkg.dependencies).filter((d) => d.startsWith("@tangebricks/"));
-    expect(firstParty.sort()).toEqual([...imported].sort());
+    // Story 4.5: bricks name their first-party packages as peers; the app pins each one (one copy, owned by the app).
+    const peers = new Set<string>();
+    const walk = (name: string, seen = new Set<string>()) => {
+      if (seen.has(name)) return;
+      seen.add(name);
+      const short = name.slice("@tangebricks/".length);
+      const dir = ["packages", "bricks"].map((g) => join(repoRoot, g, short)).find((d) => existsSync(join(d, "package.json")))!;
+      const m = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as {
+        dependencies?: Record<string, string>;
+        peerDependencies?: Record<string, string>;
+      };
+      for (const d of Object.keys(m.peerDependencies ?? {}).filter((d) => d.startsWith("@tangebricks/"))) {
+        peers.add(d);
+        walk(d, seen);
+      }
+      for (const d of Object.keys(m.dependencies ?? {}).filter((d) => d.startsWith("@tangebricks/"))) walk(d, seen);
+    };
+    for (const name of imported) walk(name);
+    expect(peers.has("@tangebricks/sdk")).toBe(true);
+    expect(firstParty.sort()).toEqual([...new Set([...imported, ...peers])].sort());
     expect(result.registry).toEqual(Object.fromEntries(firstParty.map((name) => [name, pkg.dependencies[name]])));
     for (const name of firstParty) expect(pkg.dependencies[name], name).toBe(versionOf(name));
     // Reached only through other packages: npm installs it as their dependency; the app does not name it.
     expect(firstParty).not.toContain("@tangebricks/assembler");
+  });
+
+  test("story 4.5: firstPartyPeers follows declared peers transitively, through dependencies too, and only first-party ones", () => {
+    const index = new Map<string, { json: { name: string; dependencies?: Record<string, string>; peerDependencies?: Record<string, string> } }>([
+      ["@tangebricks/admin", { json: { name: "@tangebricks/admin", peerDependencies: { "@tangebricks/workspaces": "^1.2.0", react: "^19" } } }],
+      ["@tangebricks/workspaces", { json: { name: "@tangebricks/workspaces", peerDependencies: { "@tangebricks/sdk": "^0.6.0" } } }],
+      // a release-version package: a normal dependency on another, a peer on a brick
+      [
+        "@tangebricks/adapters",
+        { json: { name: "@tangebricks/adapters", dependencies: { "@tangebricks/runtime": "0.6.0" }, peerDependencies: { "@tangebricks/wallet": "^2.1.0" } } },
+      ],
+      ["@tangebricks/runtime", { json: { name: "@tangebricks/runtime", dependencies: { "@tangebricks/sdk": "0.6.0" } } }],
+      ["@tangebricks/wallet", { json: { name: "@tangebricks/wallet", peerDependencies: { "@tangebricks/sdk": "^0.6.0", "@tangebricks/ledger": "^1.0.0" } } }],
+      ["@tangebricks/sdk", { json: { name: "@tangebricks/sdk" } }],
+    ]);
+    expect(firstPartyPeers(["@tangebricks/admin"], index)).toEqual(["@tangebricks/sdk", "@tangebricks/workspaces"]);
+    // runtime is a normal dependency (npm installs it); the brick's peers are pinned, ledger is unknown here (the caller reports it)
+    expect(firstPartyPeers(["@tangebricks/adapters"], index)).toEqual(["@tangebricks/ledger", "@tangebricks/sdk", "@tangebricks/wallet"]);
+    expect(firstPartyPeers([], index)).toEqual([]);
+  });
+
+  test("story 4.5: a first-party peer that is not on the publish list, or not in the repository, is refused, suggesting --vendor", () => {
+    const index = new Map([
+      ["@tangebricks/sdk", {}],
+      ["@tangebricks/lab", {}],
+    ]);
+    expect(peerProblems(["@tangebricks/sdk"], index, new Set(["@tangebricks/sdk"]))).toEqual([]);
+    const problems = peerProblems(["@tangebricks/ghost", "@tangebricks/lab", "@tangebricks/sdk"], index, new Set(["@tangebricks/sdk"]));
+    expect(problems).toHaveLength(2);
+    expect(problems[0]).toContain("@tangebricks/ghost is declared as a peer but is not a first-party package");
+    expect(problems[1]).toMatch(/@tangebricks\/lab is not published to npm .*declares it as a peer.*--vendor/);
   });
 
   test("third-party pins, dev dependencies and the app's own files are as --vendor writes them", () => {

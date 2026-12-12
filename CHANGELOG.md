@@ -19,12 +19,94 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **One extra redeploy per environment.** A composed Worker's code hash is computed over its modules, so the first deploy
   of each environment after upgrading uploads the Worker once more, even with no other change.
+
+## [0.6.0-rc.3] - 2026-12-10
+
+### Changed
+
+- **Publishing is tokenless from this release on.** Every package was set up for trusted publishing from the release
+  workflow, the bootstrap token was deleted, and each package requires 2FA and disallows tokens. This release
+  validates the trusted publishers of the ten release-version packages within npm's 48-hour window. See
+  [RELEASING.md](RELEASING.md#trusted-publishing-expires-unless-a-publish-validates-it).
+- **`pnpm npm:trust`** takes `--only <packages>` to set up just the bricks a release will publish, and counts a package
+  that already has the trusted publisher (npm's 409) as set up once `npm trust list` confirms it.
+
+### Bricks
+
+No brick changed its version since v0.6.0-rc.2 (its release snapshot, releases/v0.6.0-rc.2.json).
+
+## [0.6.0-rc.2] - 2026-12-09
+
+### Fixed
+
+- **The npm publish no longer gives up while npm is still listing a new package.** The `v0.6.0-rc.1` run uploaded
+  `@tangebricks/sdk`, then failed its 3-minute check: npm took about 5 minutes to list the brand-new package.
+  `pnpm release:publish` now uploads every package first, then checks them all together, waiting up to 20 minutes.
+  `0.6.0-rc.1` of `@tangebricks/sdk` stays on npm; this release candidate replaces it.
+
+### Bricks
+
+No brick changed its version since v0.6.0-rc.1 (its release snapshot, releases/v0.6.0-rc.1.json).
+
+## [0.6.0-rc.1] - 2026-12-09
+
+### Added
+
+- **npm publishing from a release tag (story 4.5).** Pushing a `v*` tag runs the new release workflow: after the
+  owner's approval in the `npm-publish` environment and `pnpm release:check`, `pnpm release:publish` publishes the 44
+  packages on the publish list to npm with provenance, in dependency order. It refuses a tag that differs from the
+  packages' version. A re-run skips versions npm already has with identical files. A brick whose content changed without
+  a version bump fails the publish. The first publish uses a 7-day bootstrap token; then `pnpm npm:trust -- --apply`
+  sets up trusted publishing on every package, the token is deleted, and the packages are set to require 2FA and
+  disallow tokens. See [RELEASING.md](RELEASING.md).
+- **Release candidates and release versions.** `v0.x.y-rc.N` tags are releases. `pnpm release:prepare` now stamps the
+  release's version into the ten release-version packages (sdk, telemetry, cli, create, mcp-server, assembler,
+  blueprint, runtime, core-nodes, gateway-adapters), which were still at `0.0.0`. `pnpm release` refuses while any of
+  them is not at the release's version (`--publish-dry-run` warns). A release candidate publishes them under `next`;
+  bricks keep their own versions, under `next` too while a first-party peer they name is a pre-release.
+- `node scripts/create-live.ts --from-npm <version>` runs the `npm create @tangebricks` live drill from the real npm
+  registry, with its own evidence file.
+
+### Changed
+
+- **Bricks name their first-party packages as peers.** Every `@tangebricks/*` runtime dependency of a brick (and
+  gateway-adapters' dependency on credit-wallet) is now a `peerDependency` (`workspace:^`, packed as `^<version>`), so
+  an app holds exactly one copy of each package and a mismatch fails at install. Apps made by `projectx eject` and
+  `npm create @tangebricks` pin the SDK and every first-party peer. A brick already on npm whose only change is a
+  first-party range that still accepts this release's versions is not republished. The published `package.json` drops
+  `devDependencies`.
+
 ### Fixed
 
 - **Studio API: intermittent HTTP 500s on Cloudflare Workers.** About 1 in 20 requests (sign-in, `/api/auth/me`, orgs,
   projects, project operations) failed with "This promise was created by a request that has since ended". The session
   schema step shared one pending database sweep between requests, and a request cancelled mid-sweep (a page reload)
   left it unable to settle for every later request in that isolate. Only a plain "swept" flag is now shared.
+
+### Bricks
+
+1 brick changed version since v0.5.0 (its release snapshot, releases/v0.5.0.json). Each quotes its own CHANGELOG.md for the versions it gained.
+
+#### outbound-webhooks 1.0.0 → 2.0.0
+
+> **2.0.0** — permissions (story 4.10: release review)
+>
+> ### Breaking
+>
+> - Every route checks `outbound-webhooks/webhooks.manage` (owner or admin by default) with the sdk's
+>   `requirePermission`: listing, adding and removing endpoints, sending events, and listing and replaying deliveries. A
+>   member now gets 403 `FORBIDDEN_PERMISSION` (with `permission: "outbound-webhooks/webhooks.manage"`); before, any
+>   member of the workspace could. Clients calling these routes as a member: use an owner or admin, or, with
+>   rbac-policy installed, a custom role granted the qualified permission.
+>
+> ### Added
+>
+> - Manifest `permissions`.
+>
+> ### Fixed
+>
+> - `outboundWebhookMiddleware` keeps a webhook service the app already set on the request (for example one with its own
+>   fetcher or host resolver) instead of always replacing it with a default one.
 
 ## [0.5.0] - 2026-12-03
 
@@ -1694,7 +1776,10 @@ Public repository:
 
 - Proof of concept merged to `main` in the private pre-public repository (story 0.1): the hypothesis register, its evidence and `PROOF.md`, the bricks, assembler, runtime, deploy tooling, MCP endpoint and studio, with a green CI gate.
 
-[Unreleased]: https://github.com/tangebricks/tangebricks/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/tangebricks/tangebricks/compare/v0.6.0-rc.3...HEAD
+[0.6.0-rc.3]: https://github.com/tangebricks/tangebricks/releases/tag/v0.6.0-rc.3
+[0.6.0-rc.2]: https://github.com/tangebricks/tangebricks/releases/tag/v0.6.0-rc.2
+[0.6.0-rc.1]: https://github.com/tangebricks/tangebricks/releases/tag/v0.6.0-rc.1
 [0.5.0]: https://github.com/tangebricks/tangebricks/releases/tag/v0.5.0
 [0.4.0]: https://github.com/tangebricks/tangebricks/releases/tag/v0.4.0
 [0.3.0]: https://github.com/tangebricks/tangebricks/releases/tag/v0.3.0

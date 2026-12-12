@@ -38,16 +38,19 @@
   },
   "dependencies": {
     "@better-auth/passkey": "1.7.27",
-    "@tangebricks/sdk": "workspace:*",
     "better-auth": "1.7.27",
     "hono": "4.13.20",
     "zod": "4.6.7"
+  },
+  "peerDependencies": {
+    "@tangebricks/sdk": "workspace:^"
   },
   "devDependencies": {
     "@tangebricks/dynamic-entities": "workspace:*",
     "@tangebricks/harness": "workspace:*",
     "@tangebricks/multi-workspace": "workspace:*",
     "@tangebricks/omnichannel-outbound": "workspace:*",
+    "@tangebricks/sdk": "workspace:*",
     "vitest": "5.1.1"
   }
 }

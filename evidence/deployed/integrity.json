@@ -229,6 +229,11 @@
       "runTimestamp": "2026-12-11T05:34:00.171Z",
       "status": "recorded"
     },
+    "evidence/deployed/create-live-npm-result.json": {
+      "sha256": "382913fc2cca418d347d20eceedeb14342a886827dc0918312ffa59604ab4878",
+      "runTimestamp": "2026-12-10T06:38:00.172Z",
+      "status": "recorded"
+    },
     "evidence/deployed/create-live-result.json": {
       "sha256": "bd28d8b8b63861acecd1d78368cbae1acf5c553c7645fa93a472e8375c51ec60",
       "runTimestamp": "2026-12-02T14:41:20.447Z",

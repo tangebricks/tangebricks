@@ -37,13 +37,17 @@
     "prepack": "pnpm run build"
   },
   "dependencies": {
-    "@tangebricks/multi-workspace": "workspace:*",
-    "@tangebricks/sdk": "workspace:*",
     "hono": "4.13.20",
     "zod": "4.6.7"
   },
+  "peerDependencies": {
+    "@tangebricks/multi-workspace": "workspace:^",
+    "@tangebricks/sdk": "workspace:^"
+  },
   "devDependencies": {
     "@tangebricks/assembler": "workspace:*",
+    "@tangebricks/multi-workspace": "workspace:*",
+    "@tangebricks/sdk": "workspace:*",
     "vitest": "5.1.1"
   }
 }

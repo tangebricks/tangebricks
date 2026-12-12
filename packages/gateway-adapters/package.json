@@ -1,6 +1,6 @@
 {
   "name": "@tangebricks/gateway-adapters",
-  "version": "0.0.0",
+  "version": "0.6.0-rc.3",
   "private": true,
   "license": "Apache-2.0",
   "repository": {
@@ -62,11 +62,14 @@
   },
   "dependencies": {
     "@tangebricks/assembler": "workspace:*",
-    "@tangebricks/credit-wallet": "workspace:*",
     "@tangebricks/runtime": "workspace:*",
     "@tangebricks/sdk": "workspace:*"
   },
+  "peerDependencies": {
+    "@tangebricks/credit-wallet": "workspace:^"
+  },
   "devDependencies": {
-    "@tangebricks/checkout-gateway": "workspace:*"
+    "@tangebricks/checkout-gateway": "workspace:*",
+    "@tangebricks/credit-wallet": "workspace:*"
   }
 }
