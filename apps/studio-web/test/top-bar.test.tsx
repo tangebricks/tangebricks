@@ -297,6 +297,8 @@ describe("the top bar in the shell", () => {
     render(<StudioShell />);
     const bar = screen.getByTestId("studio-topbar");
     expect(within(bar).getByTestId("topbar-brand").textContent).toBe("tangebricks");
+    // The tb mark sits before the name and is decorative: the accessible name stays "tangebricks".
+    expect(within(bar).getByTestId("topbar-brand-mark").getAttribute("aria-hidden")).toBe("true");
     const controls = [...bar.querySelectorAll("button, a[href], input, select")].map((el) => el.getAttribute("data-testid"));
     expect(controls).toEqual(["project-switcher", "env-chip", "topbar-search", "deploy-button", "account-menu-trigger"]);
     // Story 13.1: the legacy page tools strip and the Inspector rail are gone from every page.

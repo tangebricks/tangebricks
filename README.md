@@ -1,3 +1,10 @@
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/lockup-horizontal.svg" />
+    <img src="docs/brand/lockup-horizontal-on-light.svg" alt="tangebricks" width="348" />
+  </picture>
+</p>
+
 # Tangebricks
 
 > **Status:** pre-1.0 beta. **Not production-ready.** Do not put real customers' data or money on it yet. Payments run in test mode only.
