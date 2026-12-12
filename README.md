@@ -13,6 +13,7 @@ Tangebricks is an open-source platform for building multi-tenant SaaS backends o
 
 You can start an app from a template with `npm create`, and own its code from then on. Or you can build one in the visual studio, where people and AI agents edit the same blueprint through an MCP endpoint. Every app can also serve its own MCP server, so other agents can use it with an API key.
 
+- **Website:** [tangebricks.com](https://tangebricks.com).
 - **Licence:** [Apache-2.0](LICENSE).
 - **Name:** the project was renamed to Tangebricks. The repository is `tangebricks/tangebricks` and the packages are published as `@tangebricks/*`; the command line tool is still `projectx`, and some code and older docs still say ProjectX.
 - **Where it runs:** your own Cloudflare account. There is no hosted service.
