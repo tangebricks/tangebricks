@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { fetchStudioOrgs, fetchStudioProjects, signInWithEmail, signUpWithEmail } from "../api.ts";
 import { AUTH_COPY } from "../copy/auth.ts";
+import { BrandMark } from "./brand-mark.tsx";
 import { useStudioStore } from "../store.ts";
 import { Button } from "../ui/button.tsx";
 import { Callout } from "../ui/callout.tsx";
@@ -67,7 +68,7 @@ export function AuthScreen() {
       <div className="flex w-full max-w-sm min-w-0 flex-col gap-6">
         <div className="flex flex-col gap-3">
           <span className="flex items-center gap-2">
-            <span aria-hidden="true" className="size-5 shrink-0 rounded-xs platinum" />
+            <BrandMark data-testid="auth-brand-mark" className="size-6 shrink-0" />
             <span className="type-label text-text-primary">{AUTH_COPY.brand}</span>
           </span>
           <div className="flex flex-col gap-1">

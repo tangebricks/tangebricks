@@ -21,6 +21,8 @@ describe("the sign-in screen", () => {
     const page = screen.getByTestId("auth-screen");
     expect(page.className).toContain("bg-surface-0");
     expect(page.className).not.toMatch(/slate|navy/);
+    // The tb mark beside the name is decorative.
+    expect(screen.getByTestId("auth-brand-mark").getAttribute("aria-hidden")).toBe("true");
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(AUTH_COPY.signInHeading);
     expect(screen.getByLabelText(AUTH_COPY.email)).toBe(screen.getByTestId("auth-email-input"));
     expect(screen.getByLabelText(AUTH_COPY.password)).toBe(screen.getByTestId("auth-password-input"));
