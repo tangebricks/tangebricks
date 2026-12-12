@@ -1,7 +1,8 @@
 // Story 4.2: which workspace packages are published, computed in one place. The list is every production- and beta-tier
 // brick (evidence/brick-tiers.json), the packages an app or a person uses directly (sdk, telemetry, cli, mcp-server and,
 // story 4.4, create: `npm create @tangebricks`),
-// and every @tangebricks package those need at run time (their `dependencies`, followed to the end). Experimental bricks,
+// and every @tangebricks package those need at run time (their `dependencies` and, story 4.5, `peerDependencies`,
+// followed to the end). Experimental bricks,
 // apps/* and the packages in NEVER_PUBLISHED never join it; a listed package that needs one of them fails, naming both.
 // `pnpm registry:check` and `pnpm release -- <version> --publish-dry-run` publish this list and nothing else. Story 4.3:
 // it lives in the command line so `projectx eject` (registry mode) can refuse a package that is never published;
@@ -22,7 +23,11 @@ export interface WorkspacePackage {
   name: string;
   /** Repo-relative folder, forward slashes (for example `packages/sdk`). */
   dir: string;
-  /** The @tangebricks packages its `dependencies` name (devDependencies are not needed at run time). */
+  /**
+   * The @tangebricks packages its `dependencies` and `peerDependencies` name (devDependencies are not needed at run time).
+   * Story 4.5: a brick names its first-party packages as peers (one copy per app), so the closure and the publish order
+   * follow peers as they follow dependencies.
+   */
   dependencies: string[];
 }
 
@@ -47,12 +52,16 @@ export function readWorkspace(repoRoot: string): WorkspacePackage[] {
     for (const entry of readdirSync(base).sort()) {
       const file = join(base, entry, "package.json");
       if (!existsSync(file)) continue;
-      const manifest = JSON.parse(readFileSync(file, "utf8")) as { name?: string; dependencies?: Record<string, string> };
+      const manifest = JSON.parse(readFileSync(file, "utf8")) as {
+        name?: string;
+        dependencies?: Record<string, string>;
+        peerDependencies?: Record<string, string>;
+      };
       if (!manifest.name) continue;
       out.push({
         name: manifest.name,
         dir: `${group}/${entry}`,
-        dependencies: Object.keys(manifest.dependencies ?? {})
+        dependencies: [...new Set([...Object.keys(manifest.dependencies ?? {}), ...Object.keys(manifest.peerDependencies ?? {})])]
           .filter((d) => d.startsWith("@tangebricks/"))
           .sort(),
       });

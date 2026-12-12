@@ -37,9 +37,11 @@
     "prepack": "pnpm run build"
   },
   "dependencies": {
-    "@tangebricks/sdk": "workspace:*",
     "hono": "4.13.20",
     "zod": "4.6.7"
+  },
+  "peerDependencies": {
+    "@tangebricks/sdk": "workspace:^"
   },
   "devDependencies": {
     "@tangebricks/assembler": "workspace:*",
@@ -47,6 +49,7 @@
     "@tangebricks/credit-wallet": "workspace:*",
     "@tangebricks/feature-flags": "workspace:*",
     "@tangebricks/harness": "workspace:*",
+    "@tangebricks/sdk": "workspace:*",
     "vitest": "5.1.1"
   }
 }

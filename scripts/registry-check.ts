@@ -62,6 +62,7 @@ import {
   TRACER_SECRET_NAME,
   allExportsAppFiles,
   assertLocalRegistry,
+  firstPartyNeeds,
   installProblems,
   isInside,
   lockPins,
@@ -139,7 +140,7 @@ export interface LocalRegistry {
 }
 
 /** Starts Verdaccio (the repository's pinned dev dependency) on a free loopback port with its storage under `dir`. */
-async function startRegistry(dir: string): Promise<LocalRegistry> {
+export async function startRegistry(dir: string): Promise<LocalRegistry> {
   const require = createRequire(import.meta.url);
   // verdaccio's exports do not list package.json: its root is found above its main entry.
   let root = dirname(require.resolve("verdaccio"));
@@ -278,7 +279,7 @@ export interface PackedPackage {
 }
 
 /** Packs, checks and stages each listed package (the staged copy differs from the tarball only in `private: false`). */
-function packAndStage(work: string, root: string, list: readonly PublishedPackage[]): PackedPackage[] {
+export function packAndStage(work: string, root: string, list: readonly PublishedPackage[]): PackedPackage[] {
   const out: PackedPackage[] = [];
   const problems: string[] = [];
   for (const { name, dir } of list) {
@@ -396,6 +397,7 @@ async function dryRun(work: string): Promise<{ folder: string; packages: PackedP
     const app = productionAppFiles({
       assembled: assembled.files,
       versions,
+      needs: firstPartyNeeds(packages),
       pins: { typescript: pins.typescript! },
       wrangler: WRANGLER_VERSION,
       workersTypes: WORKERS_TYPES_VERSION,

@@ -20,7 +20,8 @@
 // for or whose prepared files are stale, an evidence snapshot with integrity errors or no verdicts (scripts/lib/
 // release-notes.ts checkPreparedRelease; a failed release:check result in it is warned about loudly, not refused), a
 // catalog.generated.ts that does not match the bricks (run `pnpm catalog:build` first), an existing tag or snapshot, and any version that is not
-// v0.x.y.
+// v0.x.y or v0.x.y-rc.N. Story 4.5: it also refuses while any release-version package (the publish list's packages under
+// packages/) is not at the release's version (`pnpm release:prepare` stamps them); --publish-dry-run only warns about it.
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -28,6 +29,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildCatalog, renderCatalogSource } from "./build-catalog.ts";
+import { releaseVersionPackages, releaseVersionProblems } from "./lib/npm-publish.ts";
 import { CHANGELOG_FILE, README_FILE, checkPreparedRelease, evidenceSnapshotFile, preparedReleaseWarnings } from "./lib/release-notes.ts";
 
 const repoRoot = resolve(import.meta.dirname, "..");
@@ -62,22 +64,28 @@ export class ReleaseRefusal extends Error {
   }
 }
 
-const RELEASE_TAG = /^v0\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+// Story 4.5: a release candidate v0.x.y-rc.N is a release too (its release-version packages publish under `next`).
+const RELEASE_TAG = /^v0\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-rc\.(0|[1-9]\d*))?$/;
 
-/** "0.4.0" or "v0.4.0" as the tag "v0.4.0"; anything that is not v0.x.y is refused. */
+/** "0.4.0" or "v0.4.0" as the tag "v0.4.0" ("0.6.0-rc.1" as "v0.6.0-rc.1"); anything that is not v0.x.y[-rc.N] is refused. */
 export function parseReleaseVersion(input: string): string {
   const tag = input.startsWith("v") ? input : `v${input}`;
-  if (!RELEASE_TAG.test(tag)) throw new ReleaseRefusal(`"${input}" is not a release version: releases are v0.x.y`);
+  if (!RELEASE_TAG.test(tag)) throw new ReleaseRefusal(`"${input}" is not a release version: releases are v0.x.y or v0.x.y-rc.N`);
   return tag;
 }
 
-const parts = (tag: string) => tag.slice(1).split(".").map(Number) as [number, number, number];
+/** A tag's major, minor and patch, and its release-candidate number (Infinity for the release itself, after every rc). */
+const parts = (tag: string) => {
+  const m = RELEASE_TAG.exec(tag);
+  return [0, Number(m?.[1] ?? 0), Number(m?.[2] ?? 0), m?.[3] === undefined ? Infinity : Number(m[3])] as [number, number, number, number];
+};
 const compareTags = (a: string, b: string) => {
   const [x, y] = [parts(a), parts(b)];
-  return x[0] - y[0] || x[1] - y[1] || x[2] - y[2];
+  // Infinity - Infinity is NaN: equal release parts compare as 0
+  return x[0] - y[0] || x[1] - y[1] || x[2] - y[2] || (x[3] === y[3] ? 0 : x[3] < y[3] ? -1 : 1);
 };
 
-/** The repository's release tags (v0.x.y only), oldest first. */
+/** The repository's release tags (v0.x.y and v0.x.y-rc.N only), oldest first. */
 export function releaseTags(root: string, git: GitRunner = runGit): string[] {
   return git(["tag", "--list", "v*"], root)
     .split(/\r?\n/)
@@ -86,15 +94,39 @@ export function releaseTags(root: string, git: GitRunner = runGit): string[] {
     .sort(compareTags);
 }
 
-/** The next release after the newest tag: the next minor (x.y+1.0) or patch (x.y.z+1); v0.1.0 when there is none. */
+/**
+ * The next release after the newest tag: the next minor (x.y+1.0) or patch (x.y.z+1); v0.1.0 when there is none. After a
+ * release candidate v0.x.y-rc.N it is that candidate's release, v0.x.y.
+ */
 export function nextReleaseVersion(tags: readonly string[], bump: "minor" | "patch" = "minor"): string {
   const newest = [...tags]
     .filter((t) => RELEASE_TAG.test(t))
     .sort(compareTags)
     .at(-1);
   if (!newest) return "v0.1.0";
-  const [, minor, patch] = parts(newest);
+  const [, minor, patch, rc] = parts(newest);
+  if (rc !== Infinity) return `v0.${minor}.${patch}`;
   return bump === "patch" ? `v0.${minor}.${patch + 1}` : `v0.${minor + 1}.0`;
+}
+
+/** A release tag's version, without the "v" (the version its release-version packages carry). */
+export const bareVersion = (release: string) => parseReleaseVersion(release).slice(1);
+
+/** The package.json of every release-version package (story 4.5), repo-relative: `pnpm release:prepare` stamps them. */
+export function releaseVersionManifests(root: string): string[] {
+  return releaseVersionPackages(root).map((p) => `${p.dir}/package.json`);
+}
+
+/**
+ * Story 4.5: every release-version package must carry the release's version (release:prepare stamps it), so nothing is
+ * released or rehearsed at 0.0.0 or at an older version.
+ */
+export function assertReleaseVersionsStamped(root: string, release: string): void {
+  const problems = releaseVersionProblems(releaseVersionPackages(root), bareVersion(release));
+  if (problems.length > 0)
+    throw new ReleaseRefusal(
+      `the release-version packages are not at ${bareVersion(release)}; run pnpm release:prepare -- ${bareVersion(release)} first (it stamps them):\n${problems.map((p) => `  - ${p}`).join("\n")}`,
+    );
 }
 
 /** The sha256 of a brick's tracked source files: each file's path and the sha256 of its text (LF line endings), sorted by path. */
@@ -220,9 +252,12 @@ export function assertCatalogBuilt(root: string): void {
     throw new ReleaseRefusal(`${CATALOG_SOURCE.replace(/\\/g, "/")} does not match the bricks: run pnpm catalog:build and commit it first`);
 }
 
-/** The files `pnpm release:prepare` writes for `release` (README.md only when the repository has one). */
+/**
+ * The files `pnpm release:prepare` writes for `release` (README.md only when the repository has one, and the
+ * release-version packages' package.json, story 4.5).
+ */
 export function preparedFiles(root: string, release: string): string[] {
-  return [CHANGELOG_FILE, ...(existsSync(join(root, README_FILE)) ? [README_FILE] : []), evidenceSnapshotFile(release)];
+  return [CHANGELOG_FILE, ...(existsSync(join(root, README_FILE)) ? [README_FILE] : []), evidenceSnapshotFile(release), ...releaseVersionManifests(root)];
 }
 
 /**
@@ -245,7 +280,11 @@ export function cutRelease(options: CutReleaseOptions = {}): CutReleaseResult {
       );
   }
   assertCatalogBuilt(root);
-  const problems = checkPreparedRelease(root, release, git);
+  // Story 4.5: the cut (and its --dry-run) refuses release-version packages not at the release's version; the publish
+  // dry run on an unprepared version only warns, as for the other prepared files, and publishes what they carry.
+  if (!options.publishDryRun) assertReleaseVersionsStamped(root, release);
+  const unstamped = releaseVersionProblems(releaseVersionPackages(root), bareVersion(release));
+  const problems = [...checkPreparedRelease(root, release, git), ...unstamped.map((p) => `${p} (pnpm release:prepare -- ${bareVersion(release)} stamps it)`)];
   const unprepared = problems.length > 0 ? `${release} is not prepared:\n${problems.map((p) => `  - ${p}`).join("\n")}` : undefined;
   if (unprepared && !options.publishDryRun) throw new ReleaseRefusal(unprepared);
   const snapshot = buildReleaseSnapshot(root, release, git);

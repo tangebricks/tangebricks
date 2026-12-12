@@ -159,7 +159,7 @@ describe("live evidence staleness (STALE_LABEL)", () => {
     const text = ["## [Unreleased]", "", "## [0.3.0] - 2026-12-05", "", "## [0.1.0] - 2026-11-21", ""].join("\n");
     expect(latestReleaseFromChangelog(text)).toEqual({ version: "0.3.0", date: "2026-12-05" });
     expect(latestReleaseFromChangelog("## [Unreleased]\n")).toBeUndefined();
-    expect(readLatestRelease(repoRoot, repoRoot)).toEqual({ version: "0.5.0", date: "2026-12-03" });
+    expect(readLatestRelease(repoRoot, repoRoot)).toEqual({ version: "0.6.0-rc.3", date: "2026-12-10" });
   });
 
   it("the generated section depends on committed files only: same inputs, same output", () => {
@@ -338,7 +338,13 @@ describe("release:check", () => {
     // release:check runs when a release is tagged (story 0.13). At an untagged HEAD, a live run newer than the last release
     // but older than HEAD is rightly "current" in the README, so the CLI is checked against the release the README refers to.
     const release = readLatestRelease(repoRoot, repoRoot)!;
-    const res = spawnSync(process.execPath, [resolve(repoRoot, "scripts/release-check.ts"), "--ref", `v${release.version}`], {
+    // Story 4.5: pushing a release tag publishes to npm, so the release PR is reviewed before its tag is pushed. Until
+    // then, check the commit that added the release's catalog snapshot (the commit the tag will point at).
+    const tag = `v${release.version}`;
+    const tagged = spawnSync("git", ["rev-parse", "--verify", "--quiet", `refs/tags/${tag}`], { cwd: repoRoot, encoding: "utf8" }).status === 0;
+    const ref = tagged ? tag : spawnSync("git", ["log", "-1", "--format=%H", "--", `releases/${tag}.json`], { cwd: repoRoot, encoding: "utf8" }).stdout.trim();
+    expect(ref, `neither the tag ${tag} nor a commit adding releases/${tag}.json`).not.toBe("");
+    const res = spawnSync(process.execPath, [resolve(repoRoot, "scripts/release-check.ts"), "--ref", ref], {
       cwd: repoRoot,
       encoding: "utf8",
     });

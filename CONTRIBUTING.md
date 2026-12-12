@@ -193,11 +193,12 @@ request and is the real gate, so a skipped hook only moves the failure to CI.
 
 ## Cutting a release
 
-Releases are `v0.x.y` tags, cut by the owner from a clean, up-to-date `main` in two steps. Neither step pushes or
-publishes anything.
+Releases are `v0.x.y` tags (or `v0.x.y-rc.N` release candidates), cut by the owner from a clean, up-to-date `main` in
+two steps. Neither step pushes or publishes anything. Pushing the tag publishes the packages to npm, after the owner's
+approval: see [RELEASING.md](RELEASING.md).
 
 1. **Prepare.** `pnpm release:prepare -- 0.4.0` (or `--bump patch`, or `--bump minor`, the default). Add `--dry-run` to
-   print the result and write nothing. It writes three files and commits none of them:
+   print the result and write nothing. It writes these files and commits none of them:
    - `CHANGELOG.md`: the `## [Unreleased]` content moves into a new `## [0.4.0] - YYYY-MM-DD` section, and a fresh, empty
      Unreleased is left above it. The new section gets a **Bricks** subsection: each brick whose version changed since the
      previous release (from that release's `releases/v0.x.y.json`, or from the brick manifests at the tag when the tag has
@@ -210,28 +211,43 @@ publishes anything.
      stale and must be labelled so, which is the same rule the README generator labels by. A run from the release day
      itself is current. Stale runs are listed with the README's label for each, and a failing check is recorded as
      failing. The file is deterministic apart from its date.
+   - The `package.json` of each release-version package (the publish list's packages under `packages/`: sdk, telemetry,
+     cli, create, mcp-server, assembler, blueprint, runtime, core-nodes, gateway-adapters): a version of `0.0.0` or of
+     the previous release becomes the release's version (`0.6.0-rc.1` for `v0.6.0-rc.1`). Any other version is
+     refused. Bricks keep their own versions.
 
    If `CHANGELOG.md` has a `[Unreleased]: …/compare/vOLD...HEAD` link reference, it moves on to `v0.4.0`, and a
    `[0.4.0]: …/releases/tag/v0.4.0` reference is added. The evidence snapshot is written first, so an interrupted run
    always leaves it behind, and the next `release:prepare` says how to discard it.
-2. **Review** the three files. Wording in the notes can be edited, but not the section's date: it must equal the
+2. **Review** the prepared files. Wording in the notes can be edited, but not the section's date: it must equal the
    evidence snapshot's. The evidence snapshot cannot be edited at all: it is checked byte for byte.
-3. **Cut.** `pnpm release -- 0.4.0` writes `releases/v0.4.0.json` (the catalog snapshot), commits it with the three
+3. **Cut.** `pnpm release -- 0.4.0` writes `releases/v0.4.0.json` (the catalog snapshot), commits it with the
    prepared files in one signed-off commit, and tags `v0.4.0` locally. It refuses in these cases:
    - `release:prepare` was not run for that version: there is no evidence snapshot, or `CHANGELOG.md` has no section for
      the version;
    - the prepared files are stale: HEAD moved, the evidence changed, the README section no longer matches, the evidence
      snapshot was edited, or its date differs from the CHANGELOG section's;
    - the evidence snapshot records integrity errors in the live evidence, or no verdicts;
+   - a release-version package is not at the release's version;
    - the tree has any other uncommitted change.
 
    A failed `release:check` result in the snapshot does not refuse the release, but it is printed as a loud warning.
 
-   To prepare again, discard the prepared files first: `git checkout -- CHANGELOG.md README.md` and delete
+   To prepare again, discard the prepared files first: `git checkout -- CHANGELOG.md README.md packages/*/package.json` and delete
    `releases/v0.4.0.evidence.json`. If you committed the prepared files yourself, `git reset HEAD~1` puts them back
    uncommitted, and `pnpm release` can then commit them.
-4. **Publish** (the owner, by hand): `git push origin v0.4.0`. Running the benchmark and publishing packages are separate
-   steps.
+4. **Publish** (the owner, by hand): `git push origin v0.4.0`. The tag starts the release workflow, which waits for the
+   owner's approval and then publishes every package on the publish list to npm with provenance; see
+   [RELEASING.md](RELEASING.md). Running the benchmark is a separate step.
+
+To rehearse the publish of a version without releasing it, run `pnpm release -- 0.6.0-rc.1 --publish-dry-run`: it
+packs every package and publishes it to a throwaway local registry. On an unprepared version it only warns, and the
+release-version packages go out at `0.0.0`. To rehearse the stamped versions, prepare the version in a throwaway
+worktree first and run the dry run and `pnpm create:check` there; never commit those prepared files.
+
+The first npm publish, trusted publishing and how packages depend on each other (first-party peers) are in
+[RELEASING.md](RELEASING.md): first the bootstrap token, then trusted publishing on every package, then each package set
+to "Require two-factor authentication and disallow tokens".
 
 ## Licence of contributions
 

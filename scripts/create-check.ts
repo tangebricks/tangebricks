@@ -50,6 +50,7 @@ import {
   agentAccessProblems,
   createTarballProblems,
   createdAppProblems,
+  firstPartyPinProblems,
   quickStartCases,
   quickStartCommands,
   quickStartFolders,
@@ -62,7 +63,8 @@ import {
 } from "./lib/create-check.ts";
 import type { AgentAccessSteps, TemplateList } from "./lib/create-check.ts";
 import { secondAgentViaMcp } from "./lib/mcp-second-agent.ts";
-import { isInside, metafileProblems, readTarball } from "./lib/registry-tracer.ts";
+import { releaseVersionPackages } from "./lib/npm-publish.ts";
+import { appImports, isInside, metafileProblems, readTarball } from "./lib/registry-tracer.ts";
 import { NPM_CACHE_DIR, npmEnv, publishLocally } from "./registry-check.ts";
 
 const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -81,9 +83,12 @@ function run(command: "npm" | "npx", args: string[], cwd: string, env: NodeJS.Pr
   if (error || status !== 0) throw new Error(`${command} ${args.join(" ")} ${error ? `could not run (${error.message})` : `exited ${status}`}`);
 }
 
-/** `npm create @tangebricks@latest ...` in `cwd`, with no terminal; its status and output (shown too). */
-export function npmCreate(cwd: string, args: string[], env: NodeJS.ProcessEnv): { status: number | null; out: string } {
-  const all = ["create", "@tangebricks@latest", ...args];
+/**
+ * `npm create @tangebricks@latest ...` in `cwd`, with no terminal; its status and output (shown too). `spec` names another
+ * version (story 4.5's `create:live --from-npm <version>`: `@tangebricks@<version>`).
+ */
+export function npmCreate(cwd: string, args: string[], env: NodeJS.ProcessEnv, spec = "@tangebricks@latest"): { status: number | null; out: string } {
+  const all = ["create", spec, ...args];
   console.log(`$ npm ${all.join(" ")}`);
   const options = { cwd, env, encoding: "utf8" as const, maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] as ["ignore", "pipe", "pipe"] };
   const result = process.platform === "win32" ? spawnSync(`npm ${all.join(" ")}`, { ...options, shell: true }) : spawnSync("npm", all, options);
@@ -283,6 +288,8 @@ export async function main(argv: string[]): Promise<number> {
       const tarball = readTarball(readFileSync(create.tarball));
       fail(createTarballProblems(tarball), "the create tarball");
       const published = Object.fromEntries(packages.map((p) => [p.name, p.version]));
+      // Story 4.5: once release:prepare stamped the release-version packages, no created app may pin 0.0.0.
+      const stamped = releaseVersionPackages(repoRoot).every((p) => p.version !== "0.0.0");
       const templates = JSON.parse(readFileSync(join(create.stage, "dist", "templates", "presets.json"), "utf8")) as TemplateList;
       fail(templateVersionProblems(templates, published), "the templates' versions");
       // The preset a bare `npm create` writes: createApp's own default.
@@ -338,12 +345,16 @@ export async function main(argv: string[]): Promise<number> {
         firstInstalled ??= c.dir;
         const direct = Object.keys(preset.packages);
         fail(createdAppProblems(folder, { name: c.dir, published, generatedSecrets: preset.generatedSecrets }), `the app ${where} wrote`);
+        // Story 4.5: the app pins the SDK and every first-party peer itself (not at 0.0.0 once stamped), and npm installed
+        // exactly one copy of each (installProblems fails a missing one or a second copy).
+        const pins = firstPartyPinProblems(folder, stamped);
+        fail(pins.problems, `the first-party pins (${c.dir})`);
         fail(
           registryInstallProblems(
             folder,
             repoRoot,
             packages.map((p) => p.name),
-            direct,
+            [...new Set([...direct, ...pins.required])],
           ),
           `the install (${c.dir})`,
         );
@@ -351,7 +362,16 @@ export async function main(argv: string[]): Promise<number> {
         run("npm", ["run", "typecheck"], folder, env);
         run("npm", ["run", "build", "--", "--metafile", "dist/meta.json"], folder, env);
         const meta = JSON.parse(readFileSync(join(folder, "dist", "meta.json"), "utf8")) as { inputs?: Record<string, unknown> };
-        fail(metafileProblems(meta, folder, repoRoot, direct), `the build (${c.dir})`);
+        const imported = new Set(appImports(folder));
+        fail(
+          metafileProblems(
+            meta,
+            folder,
+            repoRoot,
+            direct.filter((d) => imported.has(d)),
+          ),
+          `the build (${c.dir})`,
+        );
         const dev = await devCheck(folder, env, c.preset);
         passed.push(
           `${QUICK_START}:${k.line} ${c.dir} (${c.preset}): written and installed by npm create, ${direct.length} @tangebricks packages from the registry, type-checked, built; ${dev}`,

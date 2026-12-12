@@ -88,6 +88,9 @@ importers:
       '@types/react-dom':
         specifier: 19.3.0
         version: 19.3.0(@types/react@19.3.0)
+      '@types/semver':
+        specifier: 7.8.0
+        version: 7.8.0
       '@vitest/coverage-v8':
         specifier: 5.1.1
         version: 5.1.1(vitest@5.1.1)
@@ -130,6 +133,9 @@ importers:
       react-dom:
         specifier: 19.3.1
         version: 19.3.1(react@19.3.1)
+      semver:
+        specifier: 7.8.6
+        version: 7.8.6
       typescript:
         specifier: 5.9.3
         version: 5.9.3
@@ -290,28 +296,25 @@ importers:
 
   bricks/admin-console:
     dependencies:
+      hono:
+        specifier: 4.13.20
+        version: 4.13.20
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
       '@tangebricks/multi-workspace':
         specifier: workspace:*
         version: link:../multi-workspace
       '@tangebricks/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
-      hono:
-        specifier: 4.13.20
-        version: 4.13.20
-      zod:
-        specifier: 4.6.7
-        version: 4.6.7
-    devDependencies:
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/agent-sandbox:
     dependencies:
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -319,15 +322,15 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/audit-trail:
     dependencies:
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -338,15 +341,15 @@ importers:
       '@tangebricks/harness':
         specifier: workspace:*
         version: link:../../packages/harness
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/binary-assets:
     dependencies:
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -354,15 +357,15 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/checkout-gateway:
     dependencies:
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -373,6 +376,9 @@ importers:
       '@tangebricks/credit-wallet':
         specifier: workspace:*
         version: link:../credit-wallet
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
@@ -382,9 +388,6 @@ importers:
       '@better-auth/passkey':
         specifier: 1.7.27
         version: 1.7.27(@better-auth/core@1.7.27(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.5.5))(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(better-auth@1.7.27(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vitest@5.1.1))(better-call@1.4.6(zod@4.6.7))(nanostores@1.5.5)
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       better-auth:
         specifier: 1.7.27
         version: 1.7.27(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vitest@5.1.1)
@@ -407,15 +410,15 @@ importers:
       '@tangebricks/omnichannel-outbound':
         specifier: workspace:*
         version: link:../omnichannel-outbound
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/credit-wallet:
     dependencies:
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -432,6 +435,9 @@ importers:
       '@tangebricks/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       '@testing-library/react':
         specifier: 16.3.3
         version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -444,9 +450,6 @@ importers:
 
   bricks/cron-alarms:
     dependencies:
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -457,15 +460,15 @@ importers:
       '@tangebricks/assembler':
         specifier: workspace:*
         version: link:../../packages/assembler
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/custom-domains:
     dependencies:
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -473,18 +476,15 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/data-privacy-gdpr:
     dependencies:
-      '@tangebricks/multi-workspace':
-        specifier: workspace:*
-        version: link:../multi-workspace
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -495,15 +495,18 @@ importers:
       '@tangebricks/assembler':
         specifier: workspace:*
         version: link:../../packages/assembler
+      '@tangebricks/multi-workspace':
+        specifier: workspace:*
+        version: link:../multi-workspace
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/document-parsing:
     dependencies:
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -511,15 +514,15 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/document-pdf:
     dependencies:
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -527,15 +530,15 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/dynamic-entities:
     dependencies:
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -549,15 +552,15 @@ importers:
       '@tangebricks/multi-workspace':
         specifier: workspace:*
         version: link:../multi-workspace
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/edge-traffic-armor:
     dependencies:
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -568,15 +571,15 @@ importers:
       '@tangebricks/harness':
         specifier: workspace:*
         version: link:../../packages/harness
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/feature-flags:
     dependencies:
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -584,12 +587,22 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/identity-federation:
     dependencies:
+      hono:
+        specifier: 4.13.20
+        version: 4.13.20
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
       '@tangebricks/oidc-verify':
         specifier: workspace:*
         version: link:../oidc-verify
@@ -599,22 +612,12 @@ importers:
       '@tangebricks/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
-      hono:
-        specifier: 4.13.20
-        version: 4.13.20
-      zod:
-        specifier: 4.6.7
-        version: 4.6.7
-    devDependencies:
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/in-app-notifications:
     dependencies:
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -625,18 +628,15 @@ importers:
       '@tangebricks/harness':
         specifier: workspace:*
         version: link:../../packages/harness
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/integration-connections:
     dependencies:
-      '@tangebricks/assembler':
-        specifier: workspace:*
-        version: link:../../packages/assembler
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -644,12 +644,18 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@tangebricks/assembler':
+        specifier: workspace:*
+        version: link:../../packages/assembler
       '@tangebricks/multi-workspace':
         specifier: workspace:*
         version: link:../multi-workspace
       '@tangebricks/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       '@testing-library/react':
         specifier: 16.3.3
         version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -662,9 +668,6 @@ importers:
 
   bricks/live-chat:
     dependencies:
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -672,15 +675,15 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/llm-gateway:
     dependencies:
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -691,15 +694,15 @@ importers:
       '@tangebricks/harness':
         specifier: workspace:*
         version: link:../../packages/harness
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/marketplace-splits:
     dependencies:
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -707,15 +710,15 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/metered-usage:
     dependencies:
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -726,15 +729,15 @@ importers:
       '@tangebricks/harness':
         specifier: workspace:*
         version: link:../../packages/harness
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/multi-workspace:
     dependencies:
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -745,15 +748,15 @@ importers:
       '@tangebricks/harness':
         specifier: workspace:*
         version: link:../../packages/harness
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/oauth-server:
     dependencies:
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -761,47 +764,47 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/oidc-verify:
     dependencies:
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
     devDependencies:
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/omnichannel-outbound:
     dependencies:
+      hono:
+        specifier: 4.13.20
+        version: 4.13.20
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
       '@tangebricks/gateway-adapters':
         specifier: workspace:*
         version: link:../../packages/gateway-adapters
       '@tangebricks/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
-      hono:
-        specifier: 4.13.20
-        version: 4.13.20
-      zod:
-        specifier: 4.6.7
-        version: 4.6.7
-    devDependencies:
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/outbound-webhooks:
     dependencies:
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -809,15 +812,15 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/platform-admin:
     dependencies:
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -840,15 +843,15 @@ importers:
       '@tangebricks/harness':
         specifier: workspace:*
         version: link:../../packages/harness
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/product-analytics:
     dependencies:
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -856,15 +859,15 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/public-api-keys:
     dependencies:
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -875,15 +878,15 @@ importers:
       '@tangebricks/harness':
         specifier: workspace:*
         version: link:../../packages/harness
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/queue-jobs:
     dependencies:
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -900,15 +903,15 @@ importers:
       '@tangebricks/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/rbac-policy:
     dependencies:
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -919,15 +922,15 @@ importers:
       '@tangebricks/harness':
         specifier: workspace:*
         version: link:../../packages/harness
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/realtime-presence:
     dependencies:
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -935,15 +938,15 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/scripting-sandbox:
     dependencies:
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -951,15 +954,15 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/search-faceted:
     dependencies:
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -967,15 +970,15 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/subscription-plans:
     dependencies:
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -989,15 +992,15 @@ importers:
       '@tangebricks/harness':
         specifier: workspace:*
         version: link:../../packages/harness
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/tabular-engine:
     dependencies:
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -1005,15 +1008,15 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/threaded-discussions:
     dependencies:
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -1021,15 +1024,15 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/user-onboarding:
     dependencies:
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -1037,15 +1040,15 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/user-profile:
     dependencies:
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -1053,15 +1056,15 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/vector-memory:
     dependencies:
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -1069,18 +1072,15 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/webhook-gateway:
     dependencies:
-      '@tangebricks/assembler':
-        specifier: workspace:*
-        version: link:../../packages/assembler
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -1088,15 +1088,18 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@tangebricks/assembler':
+        specifier: workspace:*
+        version: link:../../packages/assembler
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   bricks/workflow-dag:
     dependencies:
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       hono:
         specifier: 4.13.20
         version: 4.13.20
@@ -1107,6 +1110,9 @@ importers:
       '@tangebricks/assembler':
         specifier: workspace:*
         version: link:../../packages/assembler
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
@@ -1208,9 +1214,6 @@ importers:
       '@tangebricks/assembler':
         specifier: workspace:*
         version: link:../assembler
-      '@tangebricks/credit-wallet':
-        specifier: workspace:*
-        version: link:../../bricks/credit-wallet
       '@tangebricks/runtime':
         specifier: workspace:*
         version: link:../runtime
@@ -1221,6 +1224,9 @@ importers:
       '@tangebricks/checkout-gateway':
         specifier: workspace:*
         version: link:../../bricks/checkout-gateway
+      '@tangebricks/credit-wallet':
+        specifier: workspace:*
+        version: link:../../bricks/credit-wallet
 
   packages/harness:
     dependencies:
@@ -3028,6 +3034,9 @@ packages:
   '@types/react@19.3.0':
     resolution: {integrity: sha512-N0rFCuH9YoxG9/m61l9MfpJKfmLOVU0em7ipIz6TRgSSkvReLB9vL85GB+yr8Bs5leqpvg96JSwF4ZS1s4viQg==}
 
+  '@types/semver@7.8.0':
+    resolution: {integrity: sha512-1mAINjtQCXXeLkJ9ehXkwOcBpqtLxiVtKhpUf83DdRNdQKV0iXZpaHYqRr7nj+wvxuJzoAmAwXI+sCNMv1CzLQ==}
+
   '@verdaccio/api@9.0.0-next-9.47':
     resolution: {integrity: sha512-il5dWGdNrDT60T+lETf1PhxproWuvbHDhJJqYrbUyZVubOBOKxpPSvtiLUJ3JePmIFivykqqMxA2WJEPomYD7A==}
     engines: {node: '>=24'}
@@ -4695,11 +4704,6 @@ packages:
 
   semver@6.3.2:
     resolution: {integrity: sha512-GYrCADwpu6yV5OAvchkQ27Z5wwMxWAEMg5NNWjyHh/5DboFFqbdbvYNIvZouQpxXyeMPoTOh0vdPYKlf0ZswdQ==}
-    hasBin: true
-
-  semver@7.8.5:
-    resolution: {integrity: sha512-Y7/KDsb8LjooZpwaqGyulO6DQlksgCncchHGk+sZIY4SBvUocMBEFH5Ur1fI4dV+Jvl0w6cjvucaIi40puRioA==}
-    engines: {node: '>=10'}
     hasBin: true
 
   semver@7.8.6:
@@ -6725,6 +6729,8 @@ snapshots:
     dependencies:
       csstype: 3.2.3
 
+  '@types/semver@7.8.0': {}
+
   '@verdaccio/api@9.0.0-next-9.47(bare-buffer@3.7.4)':
     dependencies:
       '@verdaccio/auth': 9.0.0-next-9.47
@@ -8563,8 +8569,6 @@ snapshots:
 
   semver@6.3.2: {}
 
-  semver@7.8.5: {}
-
   semver@7.8.6: {}
 
   send@1.2.1:
@@ -8606,7 +8610,7 @@ snapshots:
     dependencies:
       '@img/colour': 1.1.0
       detect-libc: 2.1.2
-      semver: 7.8.5
+      semver: 7.8.6
     optionalDependencies:
       '@img/sharp-darwin-arm64': 0.35.5
       '@img/sharp-darwin-x64': 0.35.5

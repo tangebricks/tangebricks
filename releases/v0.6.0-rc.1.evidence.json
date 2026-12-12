@@ -1,0 +1,504 @@
+{
+  "release": "v0.6.0-rc.1",
+  "date": "2026-12-09",
+  "preparedOn": {
+    "commit": "ea235538a0ff7a7aa4fbec8e653ae41bf24ed776",
+    "commitDate": "2026-12-09T18:21:04+05:30"
+  },
+  "verdicts": {
+    "file": "evidence/verdicts.json",
+    "inputsHash": "7d9cebacd5ae827c5953c03ceabd31416d4069acd5685c59db3dfeadced77084",
+    "verdicts": {
+      "H0": {
+        "verdict": "pass",
+        "measured": "1/1 checks",
+        "reasons": [],
+        "recordedAt": "2026-12-09T12:40:56.252Z"
+      },
+      "H1": {
+        "verdict": "pass",
+        "measured": "111 lines",
+        "reasons": [],
+        "recordedAt": "2026-12-09T12:40:56.252Z"
+      },
+      "H2": {
+        "verdict": "pass",
+        "measured": "0.502 ratio",
+        "reasons": [],
+        "recordedAt": "2026-12-09T12:40:56.252Z"
+      },
+      "H3": {
+        "verdict": "pass",
+        "measured": "4/4 checks",
+        "reasons": [],
+        "recordedAt": "2026-12-09T12:40:56.252Z"
+      },
+      "H5": {
+        "verdict": "pass",
+        "measured": "0 runs of 20",
+        "reasons": [
+          "from the run that started 2026-12-03T10:16:08.739Z",
+          "20 runs, 1000 operations, 0 with an unknown outcome (0.0%), 0 violating runs"
+        ],
+        "recordedAt": "2026-12-09T12:40:56.252Z"
+      },
+      "H6": {
+        "verdict": "pass",
+        "measured": "5/5 checks",
+        "reasons": [],
+        "recordedAt": "2026-12-09T12:40:56.252Z"
+      },
+      "H7": {
+        "verdict": "pass",
+        "measured": "0.434 seconds",
+        "reasons": [],
+        "recordedAt": "2026-12-09T12:40:56.252Z"
+      },
+      "H8": {
+        "verdict": "pass",
+        "measured": "7/7 checks",
+        "reasons": [],
+        "recordedAt": "2026-12-09T12:40:56.252Z"
+      },
+      "H9": {
+        "verdict": "pass",
+        "measured": "5 percent",
+        "reasons": [
+          "from the run that started 2026-10-21T09:40:14.207Z",
+          "the upload: bundle 843.5 KiB (140.9 KiB gzipped), 1.29% of the 64 MiB limit; Cloudflare gave no start-up time; the address answered 0.8 seconds after the upload",
+          "the project Worker (the one H10 to H12 describe) was not changed: 3 versions, newest 482a71cf, before and after",
+          "without a token the endpoint answered 401, with a wrong one 401",
+          "the scored session (4 tool calls, official client): initialize ok in 233.7 ms; tools/list ok in 756.3 ms; list_bricks ok in 842 ms; define_entity ok in 816.9 ms; build_project ok in 766.2 ms",
+          "the files the endpoint stored, read back from its database: 9 files, equal to the direct assembly in Node (project hash 608a7f25b493)",
+          "build_project on the full project, 10 more times: 10 built, 0 stopped by Cloudflare's resource limit (error 1102), 0 some other way; built in a median of 819 ms (fastest 753.9, slowest 1156.5), as seen from outside",
+          "after those builds the stored files were still equal to the direct assembly",
+          "the smaller projects were not built: the full project built every time",
+          "calls to Cloudflare's API: 15, of which 0 could write (none); none of them touched another Worker or any Workflow",
+          "not shown: the CPU time itself (no analytics permission), whether an error 1102 was the CPU or the memory limit, any plan but the free one"
+        ],
+        "recordedAt": "2026-12-09T12:40:56.252Z"
+      },
+      "H10": {
+        "verdict": "pass",
+        "measured": "29.911 seconds",
+        "reasons": [
+          "from the run that started 2026-12-03T10:13:34.220Z",
+          "the project bundles to the same bytes on a rebuild",
+          "the fourth run uploaded the same bundle as the first"
+        ],
+        "recordedAt": "2026-10-21T09:42:02.972Z"
+      },
+      "H11": {
+        "verdict": "pass",
+        "measured": "9/9 checks",
+        "reasons": [
+          "from the run that started 2026-12-03T10:15:16.207Z",
+          "the refused run's error, as Cloudflare records it: {\"name\":\"Error\",\"message\":\"NonRetryableError: graph is invalid: cycle at x (node is in or behind a loop); cycle at y (node is in or behind a loop)\"}",
+          "ten writes: inside the Worker median 70.5 ms, slowest 89 ms; over the D1 REST endpoint median 204.5 ms, slowest 509 ms",
+          "the Worker's newest version before the first run and after the edited run: 8695e3fc-0f5e-4b66-8d77-60420cff93d0 and 8695e3fc-0f5e-4b66-8d77-60420cff93d0 (3 version(s) both times)"
+        ],
+        "recordedAt": "2026-10-21T09:42:02.972Z"
+      },
+      "H12": {
+        "verdict": "pass",
+        "measured": "4/4 checks",
+        "reasons": [
+          "from the run that started 2026-12-03T10:34:37.867Z",
+          "the deployed project has no payment provider configured, so creating an order was refused (503 NOT_CONFIGURED) and no order exists; the credit was added over the D1 REST endpoint",
+          "the deployed page, run in jsdom with the key in its address fragment, shows 1,534 (D1 holds 1534)",
+          "the owner's look at the page in a browser is recorded with their words and is not a check",
+          "the owner looked at the page (2026-10-21T05:52:00Z) and said: \"see (and two screenshots of the page, one for each shortcut)\" (recorded, not a check)",
+          "As read by the assistant from the two screenshots, not the owner's words: the first, at the Worker's /demo address with nothing after it (the page removes the key from the address bar), shows 'Balance: 1,534 credits' with three lines: 'topped up by the proof: +500 (balance 1,534)', 'h12 spend: -200 (balance 1,034)' and 'seeded by the proof: +1,234 (balance 1,234)', and a Refresh button; the second shows 'Balance: 567 credits' with one line 'seeded by the proof: +567 (balance 567)' and a Refresh button. Both match what D1 held and what the scripted test saw. The owner reported no problem; they sent no further comment."
+        ],
+        "recordedAt": "2026-10-21T09:42:02.972Z"
+      }
+    }
+  },
+  "liveEvidence": {
+    "file": "evidence/deployed/integrity.json",
+    "results": [
+      {
+        "file": "evidence/deployed/attempts/2026-10-21T03-24-03-095Z-h10-result.json",
+        "sha256": "6d75b07a8535712921b0dcbdb3292a49fc9f020d3912c3097de7dcf94449c37a",
+        "commandStartedAt": "2026-10-21T02:56:30.833Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-10-21T05-36-19-462Z-h12-result.json",
+        "sha256": "5621827b4ea078451b3c54dc13d375e77a71cb996a9b09e1fa546ba2bac7667d",
+        "commandStartedAt": "2026-10-21T05:24:35.628Z",
+        "status": "hand-edited, unverified",
+        "note": "one scanned-file path edited by hand on 2026-10-28 (commit 8f83415) without a re-run"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-10-21T07-12-03-356Z-h5-hosted-result.json",
+        "sha256": "a2c1190df7d59668c30d10844d3e9e881b5b5fe40fadd64b16c24a8afe7595dd",
+        "commandStartedAt": "2026-10-21T06:55:40.426Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-10-21T09-40-29-907Z-mcp-result.json",
+        "sha256": "8a1a7b6fcb02b8d52777510597002266b2477d61b1e240ee3c4273fcdbee92cf",
+        "commandStartedAt": "2026-10-21T09:39:29.698Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-11-26T07-17-54-428Z-studio-deploy-result.json",
+        "sha256": "01381437ec4928c554bbb9d8aa2ccd04005412894f98636c3d144f3db6183aff",
+        "commandStartedAt": "2026-11-26T07:17:54.428Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-11-26T07-37-20-114Z-studio-deploy-result.json",
+        "sha256": "e843270cc57470bc740db7e6480c0526fad80fa5113b860699be1e6501405cc8",
+        "commandStartedAt": "2026-11-26T07:37:20.114Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-11-28T19-54-47-187Z-studio-reference-app-result.json",
+        "sha256": "2b77bab91c2d3d253e748bd9362a28c1c87cf4814cc1b60b81199c7bd361e7d5",
+        "commandStartedAt": "2026-11-28T19:54:47.187Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-11-28T20-29-47-722Z-studio-reference-app-result.json",
+        "sha256": "4d3a3d8418e671125f612f8b83b2edd8f5863c44531c38db11674188046b12ca",
+        "commandStartedAt": "2026-11-28T20:29:47.722Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-11-28T22-57-49-515Z-studio-reference-app-result.json",
+        "sha256": "442d0251b0cbabf9c96268f8687c78655966e8211fc5e07217b536b9aea150dd",
+        "commandStartedAt": "2026-11-28T22:57:49.515Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-11-28T22-59-48-685Z-studio-reference-app-result.json",
+        "sha256": "8331e442fb54429a0ea39325786cc06319a3fcf0b64834b63573c254af1b79a5",
+        "commandStartedAt": "2026-11-28T22:59:48.685Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-11-28T23-01-19-201Z-studio-reference-app-result.json",
+        "sha256": "ccd446be2157dbfaa3d0906a28bb299041d8af11949b7427d0982c747e18a96b",
+        "commandStartedAt": "2026-11-28T23:01:19.201Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-11-28T23-03-05-718Z-studio-reference-app-result.json",
+        "sha256": "5abd48719f2c7568a2060be37b41098092fd3c07462ae5c16f299550e7d5b2b4",
+        "commandStartedAt": "2026-11-28T23:03:05.718Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-11-28T23-05-36-082Z-studio-reference-app-result.json",
+        "sha256": "36990530ec9982199bbe46d757f87bd688a8bfcd5432ef2a18e5fdda531a6b9d",
+        "commandStartedAt": "2026-11-28T23:05:36.082Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-11-28T23-45-47-660Z-studio-reference-app-result.json",
+        "sha256": "10593123d74fb3eaec50830678e5f44e03499ccf3d1761e7bec36f5e88ddb97f",
+        "commandStartedAt": "2026-11-28T23:45:47.660Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-11-29T02-12-59-995Z-studio-reference-app-result.json",
+        "sha256": "d98ae5d7660f58b0d9e6e921d9233183b66dfd7af300afbac2815e1d5dd47dd6",
+        "commandStartedAt": "2026-11-29T02:12:59.995Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-11-29T02-14-43-913Z-studio-reference-app-result.json",
+        "sha256": "10bd858c6e1ff3c1bfc2df3290452db801ca7b75e802c45119f9b7472575de15",
+        "commandStartedAt": "2026-11-29T02:14:43.913Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-11-29T02-37-31-419Z-studio-reference-app-result.json",
+        "sha256": "e48b0c0440267fb9861755ee8ab07c0b45d546cc5fd36fb82c7948f0ef6a9aca",
+        "commandStartedAt": "2026-11-29T02:37:31.419Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-11-29T03-33-20-391Z-studio-reference-app-result.json",
+        "sha256": "6d79c78544f52f9baf948fdd192227f7cbe7c5149a3344509996a55f7940ce04",
+        "commandStartedAt": "2026-11-29T03:33:20.391Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-11-29T05-26-16-739Z-studio-reference-app-result.json",
+        "sha256": "35f3d4587eeca24adcdf35a3a984764db1f1c2ea90ae3c3c5e012eb93e937f04",
+        "commandStartedAt": "2026-11-29T05:26:16.739Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-11-29T05-53-42-637Z-studio-reference-app-result.json",
+        "sha256": "09ecb330001468c1ade242921ace1de1c3c13cf5d41da56f2980cce8fca255d3",
+        "commandStartedAt": "2026-11-29T05:53:42.637Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-11-29T07-00-25-676Z-studio-reference-app-result.json",
+        "sha256": "3db818a7835408acad66afc46f346f29b1dcf7fdfe867b6704e6c7fea9961917",
+        "commandStartedAt": "2026-11-29T07:00:25.676Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-11-29T07-20-37-361Z-studio-reference-app-result.json",
+        "sha256": "f7a049ab3c9e5d5a3395eb01febfedb4654cac894ee4d6092927c1896992e432",
+        "commandStartedAt": "2026-11-29T07:20:37.361Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-11-29T08-44-27-247Z-studio-reference-app-result.json",
+        "sha256": "1a42624d06cf6bfb11fe762f8a4b054e93a9a29d6c349d7920a7c6e420e93d5b",
+        "commandStartedAt": "2026-11-29T08:44:27.247Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-11-29T09-14-17-672Z-studio-reference-app-result.json",
+        "sha256": "ba7c1a0cdd48b775a3317e65d788d0590ec65db5ae166244f2d6aa2ad5547739",
+        "commandStartedAt": "2026-11-29T09:14:17.672Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-11-30T10-59-21-575Z-studio-upgrade-drill-result.json",
+        "sha256": "8e0f92405da255fbda0050f5af98116f5b801a8d1b9a3e3e8d8594c0a6df652a",
+        "commandStartedAt": "2026-11-30T10:59:21.575Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-11-30T11-43-39-792Z-studio-upgrade-drill-result.json",
+        "sha256": "ac70f54226083a97f8723386f60aa77c41d0d26d2212dfc2b856cab9f27241a8",
+        "commandStartedAt": "2026-11-30T11:43:39.792Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-11-30T11-59-45-614Z-studio-upgrade-drill-result.json",
+        "sha256": "b2bcca17cac691cf4b1d75f12f441769891e32b3cdc32c93e01059508c5e8258",
+        "commandStartedAt": "2026-11-30T11:59:45.614Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-11-30T14-20-16-722Z-studio-upgrade-drill-result.json",
+        "sha256": "a5f223ed579d60274771133494ba1f59b65dd0b8a96182693cae52506d55f3df",
+        "commandStartedAt": "2026-11-30T14:20:16.722Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-11-30T19-07-28-665Z-studio-reference-app-result.json",
+        "sha256": "edf0d97aec5413ebb7c4da542401a8584babfeafee27a7e64532d95540f69854",
+        "commandStartedAt": "2026-11-30T19:07:28.665Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-12-01T05-24-23-997Z-h10-result.json",
+        "sha256": "f68a215c1a4aa8460a98e057a3bd3a86d12558e72ff1acbdf94f17e5705a89c6",
+        "commandStartedAt": "2026-10-21T03:23:00.872Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-12-01T05-24-38-487Z-h12-result.json",
+        "sha256": "6f97f7e206fdcd604d2f55dc7370637f8e9064109556ac91c095d08cdf214e8a",
+        "commandStartedAt": "2026-10-21T05:36:08.661Z",
+        "status": "hand-edited, unverified",
+        "note": "result file edited by hand on 2026-10-28 (commit 8f83415) without a re-run"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-12-01T11-22-33-024Z-studio-reference-app-result.json",
+        "sha256": "69bf258deb1ff98111eeee90c34aff5b21fe53ab9f6b4e2a3565dab8be4632d0",
+        "commandStartedAt": "2026-12-01T11:22:33.024Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-12-01T13-38-01-819Z-studio-reference-app-result.json",
+        "sha256": "eb8c79666954def8e30d9d8d9601c803c5eb7e57ea13516cc250128f78aa594b",
+        "commandStartedAt": "2026-12-01T13:38:01.819Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-12-02T12-20-03-149Z-create-live-result.json",
+        "sha256": "2792d8cf1ce1a928a11881927d19dea812887bc5412aa8083dcb50d2122a08cb",
+        "commandStartedAt": "2026-12-02T12:20:03.149Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-12-02T12-27-45-066Z-create-live-result.json",
+        "sha256": "be30c85e36be7c8d93b780215761a819fb3e453cb06fccbc687a29b2a362b111",
+        "commandStartedAt": "2026-12-02T12:27:45.066Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-12-03T10-12-02-147Z-h10-result.json",
+        "sha256": "4a09733543b0bf1e52a119fad305426d9ecf82f02c215cb155cc112648d807b3",
+        "commandStartedAt": "2026-12-01T05:22:46.440Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-12-03T10-12-43-525Z-h11-result.json",
+        "sha256": "28e93f4dd870694c5027524ef7077831bce20dcdc38e0da9d88659e74f3fff75",
+        "commandStartedAt": "2026-10-21T04:16:18.083Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-12-03T10-15-14-907Z-h10-result.json",
+        "sha256": "6e8a6c745fc2c7e10c08440895f8015664a764e01e8c9ea8f4172ac4acf98022",
+        "commandStartedAt": "2026-12-03T10:10:30.251Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-12-03T10-16-02-949Z-h11-result.json",
+        "sha256": "4b8410c6e2a2941ca9d94197c83eeaf16110049de713e21fd261fa3a6fdbd8cd",
+        "commandStartedAt": "2026-12-03T10:12:10.470Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-12-03T10-34-16-957Z-h5-hosted-result.json",
+        "sha256": "b8d6aee4213845936606a0cdad81fd391dc73e91c07ae93ee6e7bb76c6827ef6",
+        "commandStartedAt": "2026-10-21T06:56:57.397Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/attempts/2026-12-03T10-34-46-153Z-h12-result.json",
+        "sha256": "f010e58754c7d43067b1e820c5706678c756d957820c39b7fd32c5a149035c03",
+        "commandStartedAt": "2026-12-01T05:24:29.974Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/create-live-result.json",
+        "sha256": "bd28d8b8b63861acecd1d78368cbae1acf5c553c7645fa93a472e8375c51ec60",
+        "commandStartedAt": "2026-12-02T14:41:20.447Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/h10-result.json",
+        "sha256": "abed8cf02c2fc491ee558583a629c9420ecfd9f2c00ca8a4536d3c9de713ef49",
+        "commandStartedAt": "2026-12-03T10:13:34.220Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/h11-result.json",
+        "sha256": "2771d2ef9f3ed74ae60fe1cf579a4da2509a2451c97f25a4b4f52b9b4bafb6e6",
+        "commandStartedAt": "2026-12-03T10:15:16.207Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/h12-result.json",
+        "sha256": "8a21b0c22126567ab4c8816519875d3fec74db3c5782258cbdb58d49c3c9ad18",
+        "commandStartedAt": "2026-12-03T10:34:37.867Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/h5-hosted-result.json",
+        "sha256": "2c44b8fd355256b91253561e14b66eee245137bbea09bbd184aa36d9e8553cc6",
+        "commandStartedAt": "2026-12-03T10:16:08.739Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/mcp-result.json",
+        "sha256": "fceaeee02da1b547e5348237888ef0687e71181b3ed9123b794b9b7eddce80a9",
+        "commandStartedAt": "2026-10-21T09:40:14.207Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/registry-tracer-result.json",
+        "sha256": "2a015ede648b07013539ad00d238be56b88b875656d8688e2760109af925e7ca",
+        "commandStartedAt": "2026-12-02T07:17:08.162Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/restore-drill-result.json",
+        "sha256": "7da76c99dd3983dea708c80dabd4181e4c27e176494d07c4f9410c7279d35c11",
+        "commandStartedAt": "2026-11-26T17:22:23.678Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/studio-core-auth-result.json",
+        "sha256": "36e2c0b4a2dee9de3d65369ff4633ddb699bbad6278ffbf30f3eaf03c636ff2e",
+        "commandStartedAt": "2026-11-26T20:10:55.041Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/studio-deploy-result.json",
+        "sha256": "74a0246e52ff96d203a70d5aaf11489660eca617c45f19bc0d8e0c8935f19783",
+        "commandStartedAt": "2026-12-03T10:35:09.113Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/studio-eject-drill-result.json",
+        "sha256": "bd510c6127d13c0628c894beebbaff976fb72aa0c9240bad65550bd02b011873",
+        "commandStartedAt": "2026-12-01T07:24:34.229Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/studio-integration-import-result.json",
+        "sha256": "e5ef4c4d79ea873105c9a20246d33dbc7ea9af1ef5aabe068127531de9bfda0a",
+        "commandStartedAt": "2026-12-01T18:59:32.246Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/studio-reference-app-result.json",
+        "sha256": "71d8f1e825f31fbbd6752d0047c860bf842f607f18eb3dcb49970fd1d8cbaefa",
+        "commandStartedAt": "2026-12-01T15:54:50.377Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/studio-rollback-drill-result.json",
+        "sha256": "900b45b4bf62bb5729d29d97e81ec1a0aeb3d3e1e7ec1638c19b7e401cb878bc",
+        "commandStartedAt": "2026-11-30T15:56:48.279Z",
+        "status": "recorded"
+      },
+      {
+        "file": "evidence/deployed/studio-upgrade-drill-result.json",
+        "sha256": "331ac47c0f213ee5dfed05742744e59068e64e5a46fc6a35305e996ca11a90b9",
+        "commandStartedAt": "2026-12-01T08:15:58.719Z",
+        "status": "recorded"
+      }
+    ],
+    "integrityErrors": []
+  },
+  "freshness": {
+    "check": "release:check",
+    "cutoff": "2026-12-09",
+    "passed": true,
+    "runs": [
+      {
+        "key": "H5 (hosted)",
+        "file": "evidence/deployed/h5-hosted-result.json",
+        "commandStartedAt": "2026-12-03T10:16:08.739Z",
+        "predatesCutoff": true,
+        "labelledStale": true
+      },
+      {
+        "key": "H9 (deployed)",
+        "file": "evidence/deployed/mcp-result.json",
+        "commandStartedAt": "2026-10-21T09:40:14.207Z",
+        "predatesCutoff": true,
+        "labelledStale": true
+      },
+      {
+        "key": "H10",
+        "file": "evidence/deployed/h10-result.json",
+        "commandStartedAt": "2026-12-03T10:13:34.220Z",
+        "predatesCutoff": true,
+        "labelledStale": true
+      },
+      {
+        "key": "H11",
+        "file": "evidence/deployed/h11-result.json",
+        "commandStartedAt": "2026-12-03T10:15:16.207Z",
+        "predatesCutoff": true,
+        "labelledStale": true
+      },
+      {
+        "key": "H12",
+        "file": "evidence/deployed/h12-result.json",
+        "commandStartedAt": "2026-12-03T10:34:37.867Z",
+        "predatesCutoff": true,
+        "labelledStale": true
+      }
+    ],
+    "problems": []
+  }
+}

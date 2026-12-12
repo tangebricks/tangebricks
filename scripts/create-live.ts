@@ -11,8 +11,15 @@
  * The credentials come from an env file outside the repository (CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID); no child
  * process (npm, wrangler) ever sees the API token or anything else from it.
  *
+ * Story 4.5: with `--from-npm <version>` nothing is published locally: the app is created from the real npm registry with
+ * `npm create @tangebricks@<version>` (the post-publish drill, pinned to the version just published: a release candidate
+ * is under `next`, and `latest` names it too only while it is the package's first publish), and everything else is the
+ * same. Its evidence goes to evidence/deployed/create-live-npm-result.json; the 4.4 drill's create-live-result.json is
+ * never replaced by it.
+ *
  * Usage:
  *   node scripts/create-live.ts --env-file <outside the repo>/.env --state-dir <outside the repo>/create-4.4
+ *   node scripts/create-live.ts --env-file <same> --state-dir <same folder> --from-npm 0.6.0-rc.1
  *   node scripts/create-live.ts --env-file <same> --state-dir <same folder> --teardown
  */
 import { spawn } from "node:child_process";
@@ -31,11 +38,19 @@ import { recordLiveIntegrity } from "./lib/live-evidence.ts";
 import { accountSubdomainOf, redactWorkersDevSubdomains } from "./lib/redact-subdomain.ts";
 import { runRegistryTeardown } from "./lib/registry-live.ts";
 import type { ToolRun } from "./lib/registry-live.ts";
+import { NPM_REGISTRY } from "./lib/npm-publish.ts";
 import { isInside } from "./lib/registry-tracer.ts";
 import { NPM_CACHE_DIR, publishLocally } from "./registry-check.ts";
 
 const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const RESULT_FILE = "create-live-result.json";
+/** Story 4.5: the post-publish drill's own evidence file (--from-npm), beside the 4.4 drill's. */
+const NPM_RESULT_FILE = "create-live-npm-result.json";
+
+/** The evidence file a run writes: the 4.4 drill's, or with --from-npm the post-publish drill's own. */
+export function resultFileFor(fromNpm: string | undefined): string {
+  return fromNpm ? NPM_RESULT_FILE : RESULT_FILE;
+}
 
 function flag(argv: string[], name: string): string | undefined {
   const at = argv.indexOf(name);
@@ -71,16 +86,30 @@ function npmRunDeploy(folder: string, env: NodeJS.ProcessEnv, redact: (text: str
   });
 }
 
+/** `--from-npm <version>`: a published version of @tangebricks/create (x.y.z or x.y.z-pre), else undefined. */
+export function fromNpmVersion(argv: string[]): string | undefined {
+  const at = argv.indexOf("--from-npm");
+  if (at < 0) return undefined;
+  const version = argv[at + 1];
+  if (!version || !/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(version)) throw new Error("--from-npm needs a version, for example --from-npm 0.6.0-rc.1");
+  return version;
+}
+
+const FROM_NPM_MECHANISM =
+  "npm create @tangebricks@<version> <name> from the real npm registry (story 4.5: nothing published locally), outside the repository, no terminal (writes the reference-ai-saas app, npm install) -> the app's own npm run deploy, twice, with wrangler going through a local proxy into the run's guard (creates the D1 database and writes its id, applies the migrations remotely, sets the generated secret, deploys; the second run reuses the database and keeps the secret) -> /readyz and the landing page on workers.dev -> teardown from the ledger.";
+
 /** The live result as committed evidence: redacted, checked for every secret, then written and recorded. */
-function writeLiveEvidence(result: CreateLiveResult, packages: Array<{ name: string; version: string }>): string {
+function writeLiveEvidence(result: CreateLiveResult, packages: Array<{ name: string; version: string }>, fromNpm?: string): string {
   const subdomain = result.url ? accountSubdomainOf(result.url) : undefined;
   const body = redactWorkersDevSubdomains({
-    story: "4.4",
+    story: fromNpm ? "4.5" : "4.4",
     commandStartedAt: result.commandStartedAt,
     completed: result.completed,
     ...(result.stoppedBecause ? { stoppedBecause: result.stoppedBecause } : {}),
-    mechanism:
-      "publish list packed (create's prepack bakes its templates from projectx eject) -> local Verdaccio -> npm create @tangebricks@latest <name> outside the repository, no terminal (writes the reference-ai-saas app, npm install) -> the app's own npm run deploy, twice, with wrangler going through a local proxy into the run's guard (creates the D1 database and writes its id, applies the migrations remotely, sets the generated secret, deploys; the second run reuses the database and keeps the secret) -> /readyz and the landing page on workers.dev -> teardown from the ledger.",
+    ...(fromNpm ? { registry: NPM_REGISTRY } : {}),
+    mechanism: fromNpm
+      ? FROM_NPM_MECHANISM
+      : "publish list packed (create's prepack bakes its templates from projectx eject) -> local Verdaccio -> npm create @tangebricks@latest <name> outside the repository, no terminal (writes the reference-ai-saas app, npm install) -> the app's own npm run deploy, twice, with wrangler going through a local proxy into the run's guard (creates the D1 database and writes its id, applies the migrations remotely, sets the generated secret, deploys; the second run reuses the database and keeps the secret) -> /readyz and the landing page on workers.dev -> teardown from the ledger.",
     packages: packages.filter((p) => p.name === "@tangebricks/create").map((p) => ({ name: p.name, version: p.version })),
     names: result.names,
     url: result.url ?? null,
@@ -95,11 +124,12 @@ function writeLiveEvidence(result: CreateLiveResult, packages: Array<{ name: str
   if (subdomain && text.includes(subdomain)) throw new Error("refusing to write the evidence: it contains the account's workers.dev subdomain");
   const dir = join(repoRoot, "evidence", "deployed");
   const stamp = result.commandStartedAt.replace(/[:.]/g, "-");
-  const target = result.completed ? join(dir, RESULT_FILE) : join(dir, "attempts", `${stamp}-${RESULT_FILE}`);
+  const file = resultFileFor(fromNpm);
+  const target = result.completed ? join(dir, file) : join(dir, "attempts", `${stamp}-${file}`);
   if (result.completed && existsSync(target)) {
     mkdirSync(join(dir, "attempts"), { recursive: true });
     const previous = JSON.parse(readFileSync(target, "utf8")) as { commandStartedAt?: string };
-    renameSync(target, join(dir, "attempts", `${String(previous.commandStartedAt ?? stamp).replace(/[:.]/g, "-")}-${RESULT_FILE}`));
+    renameSync(target, join(dir, "attempts", `${String(previous.commandStartedAt ?? stamp).replace(/[:.]/g, "-")}-${file}`));
   }
   writeEvidence(target, body, stampEvidence("scripts/create-live.ts"));
   const integrity = recordLiveIntegrity(repoRoot);
@@ -111,7 +141,9 @@ export async function main(argv: string[]): Promise<number> {
   const keep = argv.includes("--keep");
   let credentials: { token: string; accountId: string };
   let ledgerPath: string;
+  let fromNpm: string | undefined;
   try {
+    fromNpm = fromNpmVersion(argv);
     const envFile = flag(argv, "--env-file");
     if (envFile) {
       if (isInside(resolve(envFile), repoRoot)) throw new Error("the env file must be outside the repository");
@@ -141,7 +173,11 @@ export async function main(argv: string[]): Promise<number> {
   const work = realpathSync(mkdtempSync(join(tmpdir(), "px-create-live-")));
   try {
     if (isInside(work, repoRoot) || isInside(repoRoot, work)) throw new Error(`${work} must be outside the repository (${repoRoot})`);
-    const { registry, packages } = await publishLocally(join(work, "registry-work"), repoRoot);
+    // --from-npm: the real registry, nothing published; otherwise the publish list on a local Verdaccio.
+    const local = fromNpm ? undefined : await publishLocally(join(work, "registry-work"), repoRoot);
+    const registryUrl = local ? local.registry.url : NPM_REGISTRY;
+    const packages = local ? local.packages : [{ name: "@tangebricks/create", version: fromNpm! }];
+    const createSpec = fromNpm ? `@tangebricks@${fromNpm}` : "@tangebricks@latest";
     try {
       // Children get only what finds programs (childEnv), the local registry and a throwaway npm cache: never the env file.
       const base: NodeJS.ProcessEnv = { ...childEnv(process.env), npm_config_cache: join(work, NPM_CACHE_DIR), CI: "1", WRANGLER_SEND_METRICS: "false" };
@@ -159,7 +195,7 @@ export async function main(argv: string[]): Promise<number> {
         workerFetch: (request) => fetch(new Request(request, { signal: AbortSignal.timeout(20_000) })),
         ledgerStore: store,
         createApp: async (name) => {
-          const created = npmCreate(apps, [name], { ...base, npm_config_registry: registry.url, npm_config_yes: "true" });
+          const created = npmCreate(apps, [name], { ...base, npm_config_registry: registryUrl, npm_config_yes: "true" }, createSpec);
           return { folder: join(apps, name), ...created };
         },
         runDeploy: (folder, env) => npmRunDeploy(folder, { ...base, ...env }, hideAccount),
@@ -168,8 +204,9 @@ export async function main(argv: string[]): Promise<number> {
         pollTimeoutMs: 120_000,
         pollIntervalMs: 3_000,
         log: (line) => console.log(redactWorkersDevSubdomains(line)),
+        createSpec,
       });
-      const written = writeLiveEvidence(result, packages);
+      const written = writeLiveEvidence(result, packages, fromNpm);
       console.log(
         `evidence: ${written
           .slice(repoRoot.length + 1)
@@ -183,7 +220,7 @@ export async function main(argv: string[]): Promise<number> {
       );
       return result.completed ? 0 : 1;
     } finally {
-      await registry.stop();
+      await local?.registry.stop();
     }
   } catch (error) {
     console.error(`create live drill failed: ${(error as Error).message}`);

@@ -313,6 +313,7 @@ describe("story 2.2: the packed packages install outside the monorepo", () => {
       const pkg = JSON.parse(readFileSync(join(installed(name), "package.json"), "utf8")) as {
         private?: boolean;
         dependencies?: Record<string, string>;
+        peerDependencies?: Record<string, string>;
       };
       expect(pkg.private, name).toBe(true);
       expect((pkg as { license?: string }).license, name).toBe("Apache-2.0");
@@ -324,9 +325,15 @@ describe("story 2.2: the packed packages install outside the monorepo", () => {
       }
       // pack rewrote workspace:* to concrete versions
       expect(JSON.stringify(pkg), name).not.toContain("workspace:");
-      // runtime dependencies are only what src imports at runtime
+      // runtime dependencies are only what src imports at runtime; story 4.5: first-party ones are peers, as ^<version>
       const allowed = RUNTIME_DEPS[name] ?? ["@tangebricks/sdk", "hono", "zod"];
-      expect(Object.keys(pkg.dependencies ?? {}).sort(), name).toEqual(allowed.sort());
+      const firstPartyPeers = Object.keys(pkg.peerDependencies ?? {}).filter((d) => d.startsWith("@tangebricks/"));
+      expect([...Object.keys(pkg.dependencies ?? {}), ...firstPartyPeers].sort(), name).toEqual(allowed.sort());
+      expect(
+        Object.keys(pkg.dependencies ?? {}).filter((d) => d.startsWith("@tangebricks/")),
+        name,
+      ).toEqual([]);
+      for (const dep of firstPartyPeers) expect(pkg.peerDependencies![dep], `${name} -> ${dep}`).toMatch(/^\^\d+\.\d+\.\d+/);
     }
   });
 

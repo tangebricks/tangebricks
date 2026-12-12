@@ -1,0 +1,68 @@
+# Story 4.5: publish the publish list to npm when the owner pushes a release tag (v0.x.y or v0.x.y-rc.N, made by
+# `pnpm release`). Nothing else publishes: no branch push, pull request or schedule triggers this workflow.
+#
+# The job runs in the `npm-publish` environment, which waits for the owner's approval and accepts only v* tags. It checks
+# the release (`pnpm release:check` on the tagged commit), then `pnpm release:publish` (scripts/npm-publish.ts) refuses a
+# tag that differs from the release-version packages' version, publishes in dependency order with provenance, skips what
+# npm already has with identical files, fails on a same-version package with other content, uploads the rest, then
+# confirms them all (and their provenance attestations) on npm, waiting up to 20 minutes for npm to list them.
+#
+# Authentication: trusted publishing (OIDC, `id-token: write`) once `pnpm npm:trust -- --apply` has set it up. For the
+# very first publish only, the owner's short-lived bootstrap token in the NPM_BOOTSTRAP_TOKEN secret; when that secret is
+# unset, NODE_AUTH_TOKEN is empty and npm uses OIDC. See RELEASING.md.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: npm-publish
+    timeout-minutes: 90
+    steps:
+      - name: Checkout the tagged commit
+        uses: actions/checkout@v7
+        with:
+          # no GITHUB_TOKEN left in .git/config while install and prepack code runs beside the publish credentials
+          persist-credentials: false
+
+      - name: Setup pnpm 10.18.0
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.18.0
+
+      - name: Setup Node.js >= 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: "pnpm"
+
+      - name: npm 11 (trusted publishing needs npm >= 11.5.1)
+        run: |
+          npm i -g npm@11
+          npm --version
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Release check on the tagged commit
+        run: pnpm release:check --ref "$GITHUB_SHA"
+
+      - name: Publish to npm with provenance
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_BOOTSTRAP_TOKEN }}
+        run: |
+          # create's templates carry a date: the tagged commit's, so a re-run packs the same bytes
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          export SOURCE_DATE_EPOCH
+          pnpm release:publish --tag "$GITHUB_REF_NAME" --registry https://registry.npmjs.org/

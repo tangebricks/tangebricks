@@ -140,7 +140,7 @@ export function secretShapesIn(text: string): string[] {
 /**
  * Problems with one packed tarball (stories 4.1 and 4.2):
  * - the named package, still `private: true` (the repository copy never becomes publishable; only the staged copy is
- *   flipped), with no `workspace:` version;
+ *   flipped), with no `workspace:` version in its dependencies or (story 4.5) its peerDependencies;
  * - every `exports` subpath is `{ types, default }`: `default` built output under dist/ (JavaScript, or JSON for a JSON
  *   subpath, which needs no `types`), `types` a `.d.ts` under dist/, both in the tarball; a subpath still on TypeScript
  *   source fails naming it (SUBPATH_RAW_TS). Every `bin` is built JavaScript under dist/, and no built file imports a
@@ -158,6 +158,7 @@ export function tarballProblems(name: string, files: Map<string, Buffer>): strin
   if (manifest.name !== name) problems.push(`${name}: the tarball is ${String(manifest.name)}`);
   if (manifest.private !== true) problems.push(`${name}: the packed package.json is not "private": true (the repository copy must stay private)`);
   if (JSON.stringify(manifest.dependencies ?? {}).includes("workspace:")) problems.push(`${name}: a dependency still says workspace:`);
+  if (JSON.stringify(manifest.peerDependencies ?? {}).includes("workspace:")) problems.push(`${name}: a peer dependency still says workspace:`);
 
   const inTarball = (target: string) => files.has(target.replace(/^\.\//, ""));
   const exportsMap = manifest.exports && typeof manifest.exports === "object" ? (manifest.exports as Record<string, unknown>) : undefined;
@@ -218,9 +219,13 @@ export function tarballProblems(name: string, files: Map<string, Buffer>): strin
   return problems;
 }
 
-/** The staged copy's manifest: the packed one with `private: false`, the only change (the repo's own stays private). */
+/**
+ * The staged copy's manifest: the packed one with `private: false` (the repo's own stays private) and, story 4.5, no
+ * `devDependencies` (consumers never install them, so they never decide whether a published version changed).
+ */
 export function stagedManifest(manifest: PackedManifest): PackedManifest {
-  return { ...manifest, private: false };
+  const { devDependencies: _dev, ...rest } = manifest;
+  return { ...rest, private: false };
 }
 
 /** Refuses any registry that is not this machine's loopback address: the tracer never publishes anywhere else. */
@@ -445,6 +450,24 @@ export function metafileProblems(meta: { inputs?: Record<string, unknown> }, fol
   return problems;
 }
 
+/**
+ * Story 4.5: the @tangebricks packages the app's own code under src/ imports, sorted. An app also pins first-party peers
+ * it never imports (one copy for the packages that need them); only what it imports must show in the build.
+ */
+export function appImports(folder: string): string[] {
+  const found = new Set<string>();
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (/\.(?:[cm]?[jt]sx?)$/.test(entry.name))
+        for (const m of readFileSync(full, "utf8").matchAll(/["'](@tangebricks\/[a-z0-9-]+)(?:\/[^"']*)?["']/g)) found.add(m[1]!);
+    }
+  };
+  if (existsSync(join(folder, "src"))) walk(join(folder, "src"));
+  return [...found].sort();
+}
+
 /** Reads the credit-wallet migrations the installed package ships, by file name in order. */
 export function shippedMigrations(folder: string): Array<{ name: string; sql: string }> {
   const dir = join(folder, "node_modules", "@tangebricks", "credit-wallet", "migrations");
@@ -554,6 +577,15 @@ export function allExportsAppFiles(input: {
   };
 }
 
+/** Story 4.5: each packed package's first-party `dependencies` and `peerDependencies`, by name (productionAppFiles' `needs`). */
+export function firstPartyNeeds(packages: ReadonlyArray<{ name: string; manifest: PackedManifest }>): Record<string, { deps: string[]; peers: string[] }> {
+  const firstParty = (deps: Record<string, string> | undefined) =>
+    Object.keys(deps ?? {})
+      .filter((d) => d.startsWith("@tangebricks/"))
+      .sort();
+  return Object.fromEntries(packages.map((p) => [p.name, { deps: firstParty(p.manifest.dependencies), peers: firstParty(p.manifest.peerDependencies) }]));
+}
+
 /** The production-bricks app's project name (and Worker name in a dry run). */
 const PRODUCTION_APP = "registry-production-bricks";
 
@@ -583,10 +615,14 @@ export function productionBlueprint(tiers: ReadonlyArray<{ id: string; tier: str
 /**
  * The production-bricks app's files: what the assembler wrote, with its `workspace:*` dependencies replaced by the
  * published versions, the build tools pinned, and a strict tsconfig. A dependency with no published version is a problem.
+ * Story 4.5: every first-party peer of those packages (`peers`: each package's @tangebricks peerDependencies), followed
+ * through peers and dependencies to the end, is pinned too at its published version, as eject pins them.
  */
 export function productionAppFiles(input: {
   assembled: Record<string, string>;
   versions: Record<string, string>;
+  /** Each published package's first-party dependencies and peers: what it needs (`deps`) and what the app must own (`peers`). */
+  needs?: Record<string, { deps: readonly string[]; peers: readonly string[] }>;
   pins: { typescript: string };
   wrangler: string;
   workersTypes: string;
@@ -600,13 +636,28 @@ export function productionAppFiles(input: {
     else if (input.versions[dep]) dependencies[dep] = input.versions[dep];
     else problems.push(`the assembled app depends on ${dep}, which is not on the publish list`);
   }
+  const seen = new Set<string>();
+  const queue = Object.keys(dependencies).filter((d) => d.startsWith("@tangebricks/"));
+  while (queue.length > 0) {
+    const name = queue.pop()!;
+    if (seen.has(name)) continue;
+    seen.add(name);
+    const need = input.needs?.[name];
+    for (const peer of need?.peers ?? []) {
+      queue.push(peer);
+      if (dependencies[peer] !== undefined) continue;
+      if (input.versions[peer]) dependencies[peer] = input.versions[peer];
+      else problems.push(`${name} names ${peer} as a peer, which is not on the publish list`);
+    }
+    queue.push(...(need?.deps ?? []));
+  }
   const files: Record<string, string> = { ...input.assembled };
   files["package.json"] = json({
     name: PRODUCTION_APP,
     version: "0.0.0",
     private: true,
     type: "module",
-    dependencies,
+    dependencies: Object.fromEntries(Object.entries(dependencies).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
     devDependencies: { "@cloudflare/workers-types": input.workersTypes, typescript: input.pins.typescript, wrangler: input.wrangler },
   });
   files["tsconfig.json"] = json({

@@ -41,7 +41,7 @@ export interface CreateLiveDeps {
   workerFetch: (request: Request) => Promise<Response>;
   /** Where the ledger lives (a state folder outside the repository); it must hold nothing still in the account. */
   ledgerStore: LedgerStore;
-  /** Creates the app in a folder named `name` (npm create from the local registry); returns the folder. */
+  /** Creates the app in a folder named `name` (npm create from the local registry, or npm's); returns the folder. */
   createApp: (name: string) => Promise<{ folder: string; out: string; status: number | null }>;
   /** Runs the app's own `npm run deploy` in `folder` with this environment (the proxy's settings) added. */
   runDeploy: (folder: string, env: Record<string, string>) => Promise<ToolRun>;
@@ -51,6 +51,8 @@ export interface CreateLiveDeps {
   pollIntervalMs: number;
   log: (line: string) => void;
   now?: () => Date;
+  /** What createApp runs `npm create` with (for the log): `@tangebricks@latest` by default, `@tangebricks@<version>` with --from-npm. */
+  createSpec?: string;
 }
 
 export interface CreateLiveResult {
@@ -131,7 +133,7 @@ export async function runCreateLive(deps: CreateLiveDeps): Promise<CreateLiveRes
   };
   try {
     phase = "create";
-    say(`npm create @tangebricks@latest ${appName}`);
+    say(`npm create ${deps.createSpec ?? "@tangebricks@latest"} ${appName}`);
     const created = await deps.createApp(appName);
     must("npm create", created.status === 0 && created.out.includes("npm run deploy"), { status: created.status, out: created.out.slice(-1200) });
     const folder = created.folder;

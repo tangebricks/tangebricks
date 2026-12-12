@@ -59,7 +59,7 @@ import {
 } from "../packages/cli/src/index.ts";
 import type { EjectMode } from "../packages/cli/src/index.ts";
 import { NPM_CACHE_DIR, npmEnv, publishLocally } from "./registry-check.ts";
-import { installProblems as publishedInstallProblems, metafileProblems as publishedMetafileProblems } from "./lib/registry-tracer.ts";
+import { appImports, installProblems as publishedInstallProblems, metafileProblems as publishedMetafileProblems } from "./lib/registry-tracer.ts";
 
 const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const PRESET = "reference-ai-saas";
@@ -424,7 +424,17 @@ export async function main(argv: string[]): Promise<number> {
       const direct = Object.keys(plan.registry);
       fail(registryInstallProblems(registryApp, repoRoot, published, direct), "the install (registry)");
       const meta = typecheckAndBuild(registryApp, env);
-      fail(publishedMetafileProblems(meta, registryApp, repoRoot, direct), "the build (registry)");
+      // Story 4.5: the app also pins first-party peers it never imports; only what its code imports must be in the build.
+      const imported = new Set(appImports(registryApp));
+      fail(
+        publishedMetafileProblems(
+          meta,
+          registryApp,
+          repoRoot,
+          direct.filter((d) => imported.has(d)),
+        ),
+        "the build (registry)",
+      );
       fail(checkEjectedFolder(registryApp, { forbiddenPaths: forbiddenPaths(repoRoot), mode: "registry" }), "the folder after install and build");
       await runChecks(registryApp, env);
       passed.push(
@@ -439,7 +449,16 @@ export async function main(argv: string[]): Promise<number> {
       install(webhookApp, env);
       const hookDirect = Object.keys(hooks.registry);
       fail(registryInstallProblems(webhookApp, repoRoot, published, hookDirect), "the install (stripe-discord-ops)");
-      fail(publishedMetafileProblems(typecheckAndBuild(webhookApp, env), webhookApp, repoRoot, hookDirect), "the build (stripe-discord-ops)");
+      const hookImported = new Set(appImports(webhookApp));
+      fail(
+        publishedMetafileProblems(
+          typecheckAndBuild(webhookApp, env),
+          webhookApp,
+          repoRoot,
+          hookDirect.filter((d) => hookImported.has(d)),
+        ),
+        "the build (stripe-discord-ops)",
+      );
       passed.push(`${WEBHOOK_PRESET} (registry): ${hookDirect.join(", ")} installed from the registry, type-checked and built; ${bundleSize(webhookApp)}`);
       done(webhookApp);
     } finally {

@@ -4,6 +4,7 @@
 // the real one would) and a stand-in for the deployed Worker that answers from the database the Worker is bound to. What
 // this does not prove: that real npm, tsc and wrangler accept the apps, and that the real deployed Worker behaves the
 // same; `pnpm registry:check` (CI's registry job) and the live run settle those.
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -26,12 +27,14 @@ import {
   TRACER_PACKAGE_NAMES,
   TRACER_SECRET_NAME,
   allExportsAppFiles,
+  appImports,
   allExportsAppSource,
   assertLocalRegistry,
   installProblems,
   junkReason,
   lockPins,
   metafileProblems,
+  firstPartyNeeds,
   productionAppFiles,
   productionBlueprint,
   productionBricks,
@@ -168,12 +171,40 @@ describe("story 4.1: the packed tarballs", () => {
     expect(problemsOf("@tangebricks/assembler", files)).toEqual([]);
   });
 
-  test("staging flips private and nothing else", () => {
+  test("staging flips private and, story 4.5, drops devDependencies; nothing else", () => {
     const packed = JSON.parse(builtManifest("@tangebricks/sdk")) as Record<string, unknown>;
     const staged = stagedManifest(packed);
     expect(staged.private).toBe(false);
     expect({ ...staged, private: true }).toEqual(packed);
     expect(packed.private).toBe(true);
+    const withDev = { ...packed, devDependencies: { "@tangebricks/runtime": "0.6.0", vitest: "5.1.1" } };
+    expect(stagedManifest(withDev)).toEqual({ ...packed, private: false });
+    expect(withDev.devDependencies).toBeDefined();
+  });
+
+  test("story 4.5: a peer dependency still on workspace: fails", () => {
+    const problems = problemsOf("@tangebricks/core-auth", builtFiles("@tangebricks/core-auth", { peerDependencies: { "@tangebricks/sdk": "workspace:^" } }));
+    expect(problems).toContain("@tangebricks/core-auth: a peer dependency still says workspace:");
+    expect(problemsOf("@tangebricks/core-auth", builtFiles("@tangebricks/core-auth", { peerDependencies: { "@tangebricks/sdk": "^0.6.0" } }))).toEqual([]);
+  });
+
+  test("story 4.5: a packed brick's first-party peer reads ^<version>, and its staged manifest has no devDependencies", { timeout: 180_000 }, () => {
+    const out = mkdtempSync(join(tmpdir(), "px-pack-peer-"));
+    roots.push(out);
+    const brick = join(root, "bricks", "feature-flags");
+    const result =
+      process.platform === "win32"
+        ? spawnSync(`pnpm pack --pack-destination "${out}"`, { cwd: brick, encoding: "utf8", shell: true })
+        : spawnSync("pnpm", ["pack", "--pack-destination", out], { cwd: brick, encoding: "utf8" });
+    expect(result.status, `${result.stdout}${result.stderr}`).toBe(0);
+    const tgz = readdirSync(out).find((f) => f.endsWith(".tgz"))!;
+    const files = readTarball(readFileSync(join(out, tgz)));
+    const manifest = JSON.parse(files.get("package.json")!.toString("utf8")) as Record<string, Record<string, string> | undefined>;
+    const sdk = (JSON.parse(readFileSync(join(root, "packages", "sdk", "package.json"), "utf8")) as { version: string }).version;
+    expect(manifest.peerDependencies).toEqual({ "@tangebricks/sdk": `^${sdk}` });
+    expect(Object.keys(manifest.dependencies ?? {}).filter((d) => d.startsWith("@tangebricks/"))).toEqual([]);
+    expect(stagedManifest(manifest).devDependencies).toBeUndefined();
+    expect(tarballProblems("@tangebricks/feature-flags", files)).toEqual([]);
   });
 });
 
@@ -416,6 +447,60 @@ describe("story 4.2: the all-exports app and the production-bricks app", () => {
       workersTypes: "5.20261113.1",
     });
     expect(missing.problems).toContain("the assembled app depends on @tangebricks/core-auth, which is not on the publish list");
+  });
+
+  test("story 4.5: appImports lists the @tangebricks packages the app's src imports, not the peers it only pins", () => {
+    const folder = mkdtempSync(join(tmpdir(), "px-app-imports-"));
+    roots.push(folder);
+    mkdirSync(join(folder, "src", "lib"), { recursive: true });
+    writeFileSync(join(folder, "package.json"), JSON.stringify({ dependencies: { "@tangebricks/credit-wallet": "2.1.0" } }));
+    writeFileSync(join(folder, "src", "index.ts"), 'import { a } from "@tangebricks/core-auth";\nimport type { B } from "@tangebricks/sdk/types";\n');
+    writeFileSync(join(folder, "src", "lib", "x.js"), "const m = await import('@tangebricks/gateway-adapters');\n");
+    writeFileSync(join(folder, "src", "notes.md"), '"@tangebricks/ignored"\n');
+    expect(appImports(folder)).toEqual(["@tangebricks/core-auth", "@tangebricks/gateway-adapters", "@tangebricks/sdk"]);
+  });
+
+  test("story 4.5: the production-bricks app pins every first-party peer, followed through peers and dependencies", () => {
+    const assembled = {
+      "package.json": JSON.stringify({ dependencies: { "@tangebricks/admin": "workspace:*", "@tangebricks/adapters": "workspace:*", hono: "4.13.20" } }),
+    };
+    const versions = {
+      "@tangebricks/admin": "1.0.0",
+      "@tangebricks/adapters": "0.6.0",
+      "@tangebricks/runtime": "0.6.0",
+      "@tangebricks/workspaces": "1.3.0",
+      "@tangebricks/wallet": "2.1.0",
+      "@tangebricks/sdk": "0.6.0",
+    };
+    const needs = firstPartyNeeds([
+      { name: "@tangebricks/admin", manifest: { peerDependencies: { "@tangebricks/workspaces": "^1.3.0", "@tangebricks/sdk": "^0.6.0" } } },
+      { name: "@tangebricks/workspaces", manifest: { peerDependencies: { "@tangebricks/sdk": "^0.6.0" } } },
+      {
+        name: "@tangebricks/adapters",
+        manifest: { dependencies: { "@tangebricks/runtime": "0.6.0", zod: "4.6.7" }, peerDependencies: { "@tangebricks/wallet": "^2.1.0" } },
+      },
+      { name: "@tangebricks/runtime", manifest: { dependencies: { "@tangebricks/sdk": "0.6.0" } } },
+      { name: "@tangebricks/wallet", manifest: { peerDependencies: { "@tangebricks/sdk": "^0.6.0", "@tangebricks/ledger": "^1.0.0" } } },
+    ]);
+    expect(needs["@tangebricks/adapters"]).toEqual({ deps: ["@tangebricks/runtime"], peers: ["@tangebricks/wallet"] });
+    const { files, problems } = productionAppFiles({
+      assembled,
+      versions,
+      needs,
+      pins: { typescript: "5.9.3" },
+      wrangler: "4.162.0",
+      workersTypes: "5.20261113.1",
+    });
+    expect(problems).toEqual(["@tangebricks/wallet names @tangebricks/ledger as a peer, which is not on the publish list"]);
+    // runtime is a normal dependency (npm installs it), not pinned by the app
+    expect((JSON.parse(files["package.json"]!) as { dependencies: Record<string, string> }).dependencies).toEqual({
+      "@tangebricks/adapters": "0.6.0",
+      "@tangebricks/admin": "1.0.0",
+      "@tangebricks/sdk": "0.6.0",
+      "@tangebricks/wallet": "2.1.0",
+      "@tangebricks/workspaces": "1.3.0",
+      hono: "4.13.20",
+    });
   });
 });
 
