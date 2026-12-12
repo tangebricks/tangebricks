@@ -441,6 +441,25 @@ export async function nodeBundler(input: { project: string; envName: string; fil
 }
 
 /**
+ * Story 11.2: the kits the live commands give Studio, built from this working tree (and from each release tree the
+ * upgrade drill cut): Studio composes every real Worker from them with the same compose hosted Studio runs, so the CLI
+ * uploads the bytes a hosted Studio would. Kits are kept by kit hash, so a release with the same catalog keeps its own kit.
+ */
+export async function nodeKits(releaseRoots: ReadonlyArray<{ tag: string; root: string }> = []): Promise<NonNullable<StudioDeployOptions["kits"]>> {
+  const { LOCAL_KITS_DIR, buildLocalKit, createFsKitSource } = await import("../../packages/deploy/src/kit/fs-source.ts");
+  const dirs: string[] = [LOCAL_KITS_DIR];
+  const pins = [];
+  for (const release of releaseRoots) {
+    const dir = join(LOCAL_KITS_DIR, "releases", release.tag.replace(/[^A-Za-z0-9._-]/g, "_"));
+    pins.push({ ...(await buildLocalKit({ brickSourceRoot: release.root, dir })), release: release.tag });
+    dirs.push(dir);
+  }
+  const own = await buildLocalKit();
+  pins.push(own);
+  return { source: createFsKitSource(dirs), pins, current: own.kitHash };
+}
+
+/**
  * Studio booted for one live run: the guarded way to Cloudflare (every write checked against the run's prefix and written
  * to the ledger first), a REST client on it for the run's own reads and teardown, and, once the caller's preflight has
  * passed, Studio in-process on Node with the REAL Cloudflare client behind the same guard.
@@ -452,6 +471,8 @@ export function openGuardedStudio(params: {
   bundle: NonNullable<StudioDeployOptions["bundle"]>;
   /** Story 6.1: the brick versions `bundle` resolves for a build (default: the catalog Studio serves). */
   bundleSources?: StudioDeployOptions["bundleSources"];
+  /** Story 11.2: the kits Studio composes Workers from (nodeKits); without them it falls back to `bundle`. */
+  kits?: StudioDeployOptions["kits"];
   rootSecret: string;
   ownPrefix: string;
   ledger: ReturnType<typeof openLedger>;
@@ -495,6 +516,7 @@ export function openGuardedStudio(params: {
             workerFetch: params.workerFetch,
             bundle: params.bundle,
             ...(params.bundleSources ? { bundleSources: params.bundleSources } : {}),
+            ...(params.kits ? { kits: params.kits } : {}),
             sleep,
             budgetFor: () => budget,
           },

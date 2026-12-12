@@ -14,6 +14,7 @@ import { createStudioApiApp } from "../src/index.ts";
 import type { StudioApiEnv } from "../src/index.ts";
 import { buildFlipDateSql, buildRouteGroupTrafficSql, buildTimeline, floorToHourIso, summarizeTrafficRows } from "../src/connected-projects.ts";
 import { queryAnalyticsEngineSql, sharedRequestBudget } from "../../../packages/deploy/src/provisioner/cloudflare.ts";
+import { joinOrgDirectly } from "./org-member.ts";
 
 const rawEnv = env as unknown as StudioApiEnv;
 const studioDb = rawEnv.STUDIO_DB as D1Like;
@@ -220,7 +221,7 @@ beforeEach(async () => {
   other = await signup("other-cp@example.com");
   orgId = (await call("/api/orgs", { token: owner.token, body: { name: "Shop Org", slug: "shop-org" } })).json.id;
   otherOrgId = (await call("/api/orgs", { token: other.token, body: { name: "Other Org", slug: "other-org" } })).json.id;
-  await call(`/api/orgs/${orgId}/members`, { token: owner.token, body: { userId: viewer.userId, role: "viewer" } });
+  await joinOrgDirectly(studioDb, orgId, viewer.userId, "viewer");
   const created = await call(`/api/orgs/${orgId}/cloudflare-tokens`, { token: owner.token, body: { accountId: ACCOUNT_ID, token: CF_TOKEN } });
   expect(created.status).toBe(201);
   tokenRef = created.json.tokenRef;
@@ -286,6 +287,19 @@ describe("create", () => {
     const one = await call(`/api/orgs/${orgId}/connected-projects/${res.json.id}`, { token: owner.token });
     expect(one.status).toBe(200);
     expect(one.json.id).toBe(res.json.id);
+  });
+
+  test("story 11.11: a pending token is refused on create and on rotate (409 TOKEN_NOT_ACTIVE), and nothing is stored", async () => {
+    const id = (await connect()).json.id;
+    await studioDb.prepare("UPDATE deploy_tokens SET pending_at = ? WHERE token_ref = ?").bind(new Date().toISOString(), tokenRef).run();
+    const created = await connect();
+    expect(created.status).toBe(409);
+    expect(created.json.error.code).toBe("TOKEN_NOT_ACTIVE");
+    const rotated = await call(`/api/orgs/${orgId}/connected-projects/${id}`, { method: "PATCH", token: owner.token, body: { tokenRef } });
+    expect(rotated.status).toBe(409);
+    expect(rotated.json.error.code).toBe("TOKEN_NOT_ACTIVE");
+    const count = await studioDb.prepare("SELECT COUNT(*) AS n FROM connected_projects WHERE org_id = ?").bind(orgId).first<{ n: number }>();
+    expect(Number(count!.n)).toBe(1);
   });
 
   test.each([
@@ -571,6 +585,20 @@ describe("overview", () => {
     expect(res.status).toBe(200);
     expect(res.json.traffic).toEqual({ error: "TOKEN_UNAVAILABLE" });
     expect(aeCalls).toHaveLength(0);
+  });
+
+  test("story 11.11: a token that turned pending is never decrypted for analytics: TOKEN_UNAVAILABLE, no Cloudflare call", async () => {
+    const id = (await connect()).json.id;
+    await studioDb.prepare("UPDATE deploy_tokens SET pending_at = ? WHERE token_ref = ?").bind(new Date().toISOString(), tokenRef).run();
+    const res = await overview(id);
+    expect(res.status).toBe(200);
+    expect(res.json.traffic).toEqual({ error: "TOKEN_UNAVAILABLE" });
+    expect(aeCalls).toHaveLength(0);
+    const decrypts = await studioDb
+      .prepare("SELECT COUNT(*) AS n FROM deploy_token_audit_log WHERE token_ref = ? AND action = 'analytics.read'")
+      .bind(tokenRef)
+      .first<{ n: number }>();
+    expect(Number(decrypts!.n)).toBe(0);
   });
 
   test("a stored dataset that no longer matches the pattern is checked again and never queried", async () => {

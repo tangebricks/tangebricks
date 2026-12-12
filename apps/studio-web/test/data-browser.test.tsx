@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { signedDataBrowserRequest } from "../../studio-api/src/telemetry-reads.ts";
 import { handleDataBrowserRequest } from "../../../packages/deploy/src/worker/data-browser.ts";
@@ -33,21 +34,34 @@ async function settled(): Promise<void> {
   for (let quiet = 0; quiet < 3;) {
     await waitFor(() => {
       expect(inflight).toBe(0);
-      expect(screen.queryByText(/Loading rows for workspace/)).toBeNull();
+      expect(document.querySelector('[aria-busy="true"]')).toBeNull();
     });
     await new Promise((resolve) => setTimeout(resolve, 10));
-    quiet = inflight === 0 && screen.queryByText(/Loading rows for workspace/) === null ? quiet + 1 : 0;
+    quiet = inflight === 0 && document.querySelector('[aria-busy="true"]') === null ? quiet + 1 : 0;
   }
 }
 import { sqliteD1 } from "../../../test/support/sqlite-d1.ts";
-import { EntitiesView } from "../src/components/EntitiesView.tsx";
+import { RECORDS_COPY } from "../src/copy/data.ts";
+import { DataPage } from "../src/pages/data/index.tsx";
 import { useStudioStore } from "../src/store.ts";
+
+function renderPage() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <DataPage />
+    </QueryClientProvider>,
+  );
+}
 
 describe("Story 6.1 — Studio Web Workspace-Scoped Data Browser (Data -> Data Browser)", () => {
   const originalFetch = globalThis.fetch;
   let world: ReturnType<typeof sqliteD1>;
+  /** The writes the page sent, with their bodies. */
+  let writes: Array<{ method: string; body: Record<string, unknown> }> = [];
 
   beforeEach(() => {
+    writes = [];
     window.sessionStorage.clear();
     world = sqliteD1();
 
@@ -210,6 +224,7 @@ describe("Story 6.1 — Studio Web Workspace-Scoped Data Browser (Data -> Data B
 
           const method = init?.method ?? "GET";
           const bodyText = typeof init?.body === "string" ? init.body : undefined;
+          if (method !== "GET") writes.push({ method, body: bodyText ? (JSON.parse(bodyText) as Record<string, unknown>) : {} });
           // The request studio-api's data browser forwarder builds (workspace into the signed query, signed).
           const workerRes = await handleDataBrowserRequest(
             await signedDataBrowserRequest({
@@ -271,85 +286,73 @@ describe("Story 6.1 — Studio Web Workspace-Scoped Data Browser (Data -> Data B
   });
 
   it("switches to Data Browser sub-tab, isolates rows by workspace selector, hides secret columns, enforces read-only in production, and commits confirmed preview entity writes with audit log (AC 4, AC 5)", async () => {
-    render(<EntitiesView />);
-
-    // Switch from Schema Designer to Data Browser sub-tab
-    fireEvent.click(screen.getByTestId("data-subtab-browser"));
+    // Story 10.8: the Data page opens on its first table's Records tab (the title keeps the story 6.1 wording).
+    renderPage();
 
     await waitFor(() => {
-      expect(screen.getByTestId("data-browser-view")).toBeDefined();
-      expect(screen.getByTestId("data-browser-row-inv_A_01")).toBeDefined();
+      expect(screen.getByTestId("records-tab")).toBeDefined();
+      expect(screen.getByText("inv_A_01")).toBeDefined();
     });
     await settled();
 
-    // Verify workspace_A rows are shown and workspace_B rows are absent
-    expect(screen.getByTestId("data-browser-row-inv_A_01")).toBeDefined();
-    expect(screen.getByTestId("data-browser-row-inv_A_02")).toBeDefined();
-    expect(screen.queryByTestId("data-browser-row-inv_B_01")).toBeNull();
+    // workspace_A rows are shown and workspace_B rows are absent
+    expect(screen.getByText("inv_A_02")).toBeDefined();
+    expect(screen.queryByText("inv_B_01")).toBeNull();
 
-    // Verify secret columns & tables are absent
-    expect(screen.queryByTestId("data-browser-table-px_connections")).toBeNull();
-    expect(screen.queryByTestId("data-browser-sort-secret_token")).toBeNull();
-    expect(screen.queryByTestId("data-browser-sort-password_hash")).toBeNull();
+    // Secret columns are absent; the header shows each column's type
+    const grid = screen.getByRole("table", { name: "Records in invoices" });
+    expect(within(grid).queryByText("secret_token")).toBeNull();
+    expect(within(grid).queryByText("password_hash")).toBeNull();
+    expect(
+      within(grid)
+        .getAllByRole("columnheader")
+        .map((th) => th.textContent),
+    ).toContain("amount, integer");
 
-    // Switch workspace selector to workspace_B -> only workspace_B row appears
-    fireEvent.change(screen.getByTestId("data-browser-workspace-select"), {
-      target: { value: "workspace_B" },
-    });
-
-    await waitFor(() => {
-      expect(screen.getByTestId("data-browser-row-inv_B_01")).toBeDefined();
-    });
-    expect(screen.queryByTestId("data-browser-row-inv_A_01")).toBeNull();
-
-    // Switch back to workspace_A
-    fireEvent.change(screen.getByTestId("data-browser-workspace-select"), {
-      target: { value: "workspace_A" },
-    });
-    await waitFor(() => {
-      expect(screen.getByTestId("data-browser-row-inv_A_01")).toBeDefined();
-    });
-
-    // Switch environment to production -> Read-only badge appears and Add/Edit/Delete controls disappear
-    fireEvent.click(screen.getByTestId("data-browser-env-production"));
-    await waitFor(() => {
-      expect(screen.getByTestId("data-browser-readonly-badge")).toBeDefined();
-      expect(screen.queryByTestId("data-browser-add-row-button")).toBeNull();
-      expect(screen.queryByTestId("data-browser-edit-row-inv_A_01")).toBeNull();
-    });
-
-    // Switch back to preview -> Preview badge appears and Add/Edit/Delete controls are enabled on dynamic entity
-    fireEvent.click(screen.getByTestId("data-browser-env-preview"));
-    await screen.findByTestId("data-browser-preview-badge");
+    // The workspace well (the URL's ws) to workspace_B -> only workspace_B's record
+    act(() => useStudioStore.getState().setView({ browserWorkspace: "workspace_B" }));
+    await waitFor(() => expect(screen.getByText("inv_B_01")).toBeDefined());
+    expect(screen.queryByText("inv_A_01")).toBeNull();
+    act(() => useStudioStore.getState().setView({ browserWorkspace: "workspace_A" }));
+    await waitFor(() => expect(screen.getByText("inv_A_01")).toBeDefined());
     await settled();
 
-    // Inline edit inv_A_01 in preview with Confirmation Dialog
-    await waitFor(async () => {
-      const editBtn = await screen.findByTestId("data-browser-edit-row-inv_A_01");
-      fireEvent.click(editBtn);
-      expect(screen.getByTestId("data-browser-inline-input-amount")).toBeDefined();
-    });
+    // Production -> the lock and its reason; Add record and the row actions are disabled with it
+    act(() => useStudioStore.getState().setView({ environment: "production" }));
+    await waitFor(() => expect(screen.getByTestId("records-tab").getAttribute("data-env")).toBe("production"));
+    await waitFor(() => expect(screen.getByTestId("records-tab").textContent).toContain(RECORDS_COPY.lock.production));
+    await settled();
+    const addInProduction = screen.getByRole("button", { name: RECORDS_COPY.addRecord });
+    expect(addInProduction.getAttribute("aria-disabled") === "true" || addInProduction.hasAttribute("disabled")).toBe(true);
+    expect(screen.queryByTestId("records-editing-on")).toBeNull();
 
-    const amountInput = screen.getByTestId("data-browser-inline-input-amount") as HTMLInputElement;
-    fireEvent.change(amountInput, { target: { value: "275" } });
-    const saveBtn = await screen.findByTestId("data-browser-save-edit-inv_A_01");
-    fireEvent.click(saveBtn);
+    // Back to preview -> editing is on
+    act(() => useStudioStore.getState().setView({ environment: "preview" }));
+    await screen.findByTestId("records-editing-on");
+    await settled();
 
-    // Confirmation dialog opens
-    const confirmModal = await screen.findByTestId("data-browser-confirm-modal");
-    expect(confirmModal).toBeDefined();
-    const submitBtn = await screen.findByTestId("data-browser-confirm-submit");
-    fireEvent.click(submitBtn);
+    // Edit inv_A_01 in a sheet; Save asks a confirm; only the changed field is sent
+    fireEvent.click(screen.getByText("inv_A_01"));
+    const amount = (await screen.findByTestId("record-field-amount")) as HTMLInputElement;
+    fireEvent.change(amount, { target: { value: "275" } });
+    fireEvent.click(screen.getByTestId("record-sheet-save"));
+    fireEvent.click(await screen.findByRole("button", { name: RECORDS_COPY.confirm.editLabel }));
 
     await waitFor(() => {
-      expect(screen.queryByTestId("data-browser-confirm-modal")).toBeNull();
-      expect(screen.getByTestId("data-browser-cell-inv_A_01-amount").textContent).toBe("275");
+      expect(screen.queryByTestId("record-sheet-save")).toBeNull();
+      expect(screen.getByText("275")).toBeDefined();
     });
+    const patches = writes.filter((w) => w.method === "PATCH");
+    expect(patches).toHaveLength(1);
+    expect(patches[0]!.body.patch).toEqual({ amount: 275 });
 
-    // Audit log panel shows the recorded update mutation
+    // The latest audit entry and the audit trail show the recorded update
+    await waitFor(() => expect(screen.getByTestId("records-audit-latest").textContent).toContain("You changed inv_A_01 (amount)"));
+    fireEvent.click(screen.getByTestId("records-audit-open"));
+    const trail = await screen.findByTestId("records-audit-trail");
     await waitFor(() => {
-      expect(screen.getByTestId("data-browser-audit-panel").textContent).toContain("update");
-      expect(screen.getByTestId("data-browser-audit-panel").textContent).toContain("invoices/inv_A_01");
+      expect(trail.textContent).toContain("Changed");
+      expect(trail.textContent).toContain("inv_A_01");
     });
   });
 });

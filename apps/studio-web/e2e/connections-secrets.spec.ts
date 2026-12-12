@@ -1,4 +1,7 @@
 import { expect, test } from "@playwright/test";
+import { addStep, chooseTrigger, newWorkflow } from "./canvas-helpers.ts";
+import { saveStep, selectStep } from "./inspector-helpers.ts";
+import { currentProject, newProject, pickProject } from "./shell-helpers.ts";
 
 test.describe("Connections & Secrets Center, Inline Inspector Secret Creation, and Zero-Leakage (Real Backend)", () => {
   test("creates secrets in Connections Center and inline from Inspector, binds sec_* handles, rotates & deletes with impact warning, persists across F5 reload, and leaks 0 plaintext bytes across DOM and APIs", async ({
@@ -18,61 +21,65 @@ test.describe("Connections & Secrets Center, Inline Inspector Secret Creation, a
     await expect(page.getByTestId("studio-shell")).toBeVisible();
 
     // 2. Create a dedicated empty project
-    await page.getByTestId("new-project-button").click();
-    await expect(page.getByTestId("topbar-revision-badge")).toHaveText("r0");
-    const projectSlug = await page.getByTestId("project-selector").inputValue();
+    await newProject(page);
+    await expect(page.getByTestId("env-chip")).toHaveAttribute("data-current-revision", "r0");
+    const projectSlug = await currentProject(page);
     expect(projectSlug).toMatch(/^project-\d+$/);
 
     // 3. Enable `core-auth` in Bricks view (declares BETTER_AUTH_SECRET)
-    await page.getByTestId("nav-tab-bricks").click();
+    await page.getByTestId("sidebar-item-bricks").click();
     await expect(page.getByTestId("view-bricks")).toBeVisible();
+    // Story 10.1: the catalog is its own tab.
+    await page.getByRole("tab", { name: /^Catalog/ }).click();
     await page.getByTestId("catalog-brick-enable-core-auth").click();
     await page.getByTestId("brick-enable-confirm").click();
-    await expect(page.getByTestId("topbar-revision-badge")).toHaveText("r1");
+    await expect(page.getByTestId("env-chip")).toHaveAttribute("data-current-revision", "r1");
 
     // 4. Create a workflow with `core.http_request` node
-    await page.getByTestId("nav-tab-workflows").click();
+    await page.getByTestId("sidebar-item-workflows").click();
     await expect(page.getByTestId("view-workflows")).toBeVisible();
-    await page.getByTestId("new-workflow-button").click();
-    await page.getByTestId("new-workflow-name-input").fill("Outbound Billing Hook");
-    await page.getByTestId("create-workflow-confirm").click();
+    await newWorkflow(page, "Outbound Billing Hook");
 
-    await page.getByTestId("palette-add-node-core.webhook").click();
-    await page.getByTestId("palette-add-node-core.http_request").click();
+    // Story 9.6: the trigger from 'Choose a trigger', the HTTP step from the step picker at its '+'.
+    await chooseTrigger(page, "webhook");
+    await addStep(page, "trigger", "core.http_request");
     const httpNodeId = "node-http-request-2";
     await expect(page.getByTestId(`canvas-node-${httpNodeId}`)).toBeVisible();
 
-    // 5. Inline create & bind a step secret directly from the Node Inspector
-    await page.getByTestId(`canvas-node-${httpNodeId}`).click();
-    await expect(page.getByTestId("inspector-node-secret-binding")).toBeVisible();
-    await page.getByTestId("inline-add-secret-button-node").click();
-    await page.getByTestId("inline-secret-handle-node").fill("sec_http_bearer_e2e");
-    await page.getByTestId("inline-secret-value-node").fill(CANARY_2);
-    await page.getByTestId("inline-secret-submit-node").click();
+    // 5. Add a new step secret in the Inspector; Save seals it under the step's handle and binds it in one revision
+    await selectStep(page, httpNodeId);
+    const secretBox = page.getByTestId("inspector-node-secret-binding");
+    await expect(secretBox).toBeVisible();
+    await secretBox.getByRole("radio", { name: "Add new" }).check();
+    await secretBox.getByLabel("Secret value").fill(CANARY_2);
+    await saveStep(page);
 
-    await expect(page.getByTestId("inspector-node-bound-secret-ref")).toContainText("sec_http_bearer_e2e");
+    await expect(page.getByTestId("inspector-node-bound-secret-ref")).toContainText("sec_wf_outbound_billing_hook_node_http_request_2_key");
 
     // 6. Navigate to Connections & Secrets Center and add a secret bound to `core-auth`
-    await page.getByTestId("nav-tab-connections").click();
+    await page.getByTestId("sidebar-item-connections").click();
     await expect(page.getByTestId("view-connections")).toBeVisible();
 
     // Verify the inline-created node secret is already listed with 4-char key hint
-    await expect(page.getByTestId("secret-row-sec_http_bearer_e2e")).toBeVisible();
-    await expect(page.getByTestId("secret-key-hint-sec_http_bearer_e2e")).toHaveText("••••5520");
+    await expect(page.getByTestId("secret-row-sec_wf_outbound_billing_hook_node_http_request_2_key")).toBeVisible();
+    await expect(page.getByTestId("secret-key-hint-sec_wf_outbound_billing_hook_node_http_request_2_key")).toHaveText("••••5520");
 
     await page.getByTestId("add-secret-button").click();
-    await expect(page.getByTestId("add-secret-modal")).toBeVisible();
-    await page.getByTestId("secret-kind-select").selectOption("brick_secret");
+    // Story 11.10: the add-secret sheet (Base UI selects, not native ones)
+    await expect(page.getByTestId("secret-sheet")).toBeAttached();
+    await page.getByRole("combobox", { name: "Kind" }).click();
+    await page.getByRole("option", { name: "Brick secret" }).click();
     await page.getByTestId("secret-label-input").fill("Core Auth Secret Key");
     await page.getByTestId("secret-handle-input").fill("sec_core_auth_e2e");
     await page.getByTestId("secret-app-input").fill("core-auth");
     await page.getByTestId("secret-value-input").fill(CANARY_1);
-    await page.getByTestId("secret-bind-target-select").selectOption("brick:core-auth:BETTER_AUTH_SECRET");
-    await page.getByTestId("save-secret-submit").click();
+    await page.getByRole("combobox", { name: "Use it in" }).click();
+    await page.getByRole("option", { name: "Brick core-auth: BETTER_AUTH_SECRET" }).click();
+    await page.getByTestId("secret-sheet-submit").click();
 
     await expect(page.getByTestId("secret-row-sec_core_auth_e2e")).toBeVisible();
     await expect(page.getByTestId("secret-key-hint-sec_core_auth_e2e")).toHaveText("••••9941");
-    await expect(page.getByTestId("secret-status-sec_core_auth_e2e")).toContainText("Valid · Connected");
+    await expect(page.getByTestId("secret-status-sec_core_auth_e2e")).toHaveText("Saved");
 
     // 7. Click "Used by" target on `sec_core_auth_e2e` -> jumps to Bricks view & selects `core-auth`
     await page.getByTestId("secret-used-by-target-sec_core_auth_e2e-core-auth").click();
@@ -82,34 +89,32 @@ test.describe("Connections & Secrets Center, Inline Inspector Secret Creation, a
     // 8. Reload browser (F5) and verify both secrets and their bindings persist from STUDIO_DB + BlueprintDO
     await page.reload();
     await expect(page.getByTestId("studio-shell")).toBeVisible();
-    const projectSelector = page.getByTestId("project-selector");
-    if ((await projectSelector.inputValue()) !== projectSlug) {
-      await projectSelector.selectOption(projectSlug);
-    }
+    await pickProject(page, projectSlug);
 
-    await page.getByTestId("nav-tab-connections").click();
+    await page.getByTestId("sidebar-item-connections").click();
     await expect(page.getByTestId("secret-row-sec_core_auth_e2e")).toBeVisible();
     await expect(page.getByTestId("secret-key-hint-sec_core_auth_e2e")).toHaveText("••••9941");
-    await expect(page.getByTestId("secret-row-sec_http_bearer_e2e")).toBeVisible();
-    await expect(page.getByTestId("secret-key-hint-sec_http_bearer_e2e")).toHaveText("••••5520");
+    await expect(page.getByTestId("secret-row-sec_wf_outbound_billing_hook_node_http_request_2_key")).toBeVisible();
+    await expect(page.getByTestId("secret-key-hint-sec_wf_outbound_billing_hook_node_http_request_2_key")).toHaveText("••••5520");
 
     // 9. Rotate `sec_core_auth_e2e` and verify keyHint updates to ••••3388
-    await page.getByTestId("rotate-secret-button-sec_core_auth_e2e").click();
+    await page.getByTestId("secret-rotate-sec_core_auth_e2e").click();
     await page.getByTestId("secret-value-input").fill(CANARY_ROTATED);
-    await page.getByTestId("save-secret-submit").click();
+    await page.getByTestId("secret-sheet-submit").click();
     await expect(page.getByTestId("secret-key-hint-sec_core_auth_e2e")).toHaveText("••••3388");
 
-    // Verify computed styles on status chip and key hint badge
-    const chipStyles = await page.getByTestId("secret-status-sec_core_auth_e2e").evaluate((el) => {
-      const cs = window.getComputedStyle(el);
-      return {
-        borderStyle: cs.borderStyle,
-        borderRadius: cs.borderRadius,
-        fontWeight: Number(cs.fontWeight) || 600,
-      };
-    });
-    expect(chipStyles.borderStyle).not.toBe("none");
-    expect(chipStyles.fontWeight).toBeGreaterThanOrEqual(500);
+    // Verify computed styles on the status tag (the test id wraps the ui Tag)
+    const chipStyles = await page
+      .getByTestId("secret-status-sec_core_auth_e2e")
+      .locator("[data-slot=tag]")
+      .evaluate((el) => {
+        const cs = window.getComputedStyle(el);
+        return {
+          boxShadow: cs.boxShadow,
+          borderRadius: cs.borderRadius,
+        };
+      });
+    expect(chipStyles.boxShadow).not.toBe("none");
 
     // 10. Zero-Leakage Scan across live browser DOM and API responses
     const domHtml = await page.content();

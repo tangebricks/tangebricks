@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
-import { e2eProjectToken } from "./project-token.ts";
+import { e2eDeployPreviewSandbox, e2eProjectToken } from "./project-token.ts";
+import { pickProject } from "./shell-helpers.ts";
 
 test.describe("Pin Step Output & Re-Run From Node (Real Workerd Backend)", () => {
   test("pins node output in Inspector, displays Pinned badge on canvas, re-runs a failed run from a specific step, and displays Resolved by retry badge", async ({
@@ -65,6 +66,8 @@ test.describe("Pin Step Output & Re-Run From Node (Real Workerd Backend)", () =>
     });
     expect(opsRes.ok()).toBe(true);
 
+    // Story 11.25: a real run writes to the project's preview data store, so the project's preview sandbox is deployed first.
+    await e2eDeployPreviewSandbox(project);
     // 2. Execute run 1 with a = 500 -> step_trigger succeeds, step_divide fails with division by zero
     const failRunRes = await request.post(`/api/projects/${project}/workflows/wf_pin_e2e/runs`, {
       headers: authHeaders,
@@ -111,14 +114,15 @@ test.describe("Pin Step Output & Re-Run From Node (Real Workerd Backend)", () =>
     await page.getByTestId("auth-submit-button").click();
 
     await expect(page.getByTestId("studio-shell")).toBeVisible();
-    await page.getByTestId("project-selector").selectOption(project);
-    await page.getByTestId("nav-tab-workflows").click();
+    await pickProject(page, project);
+    await page.getByTestId("sidebar-item-workflows").click();
     await expect(page.getByTestId("view-workflows")).toBeVisible();
 
-    // 5. Open Run History drawer, replay `run_e2e_failed_1`, pin `step_trigger`'s output, and re-run from `step_divide`
-    await page.getByTestId("toggle-run-history-drawer").click();
-    await expect(page.getByTestId("run-row-run_e2e_failed_1")).toBeVisible();
-    await page.getByTestId("replay-run-button-run_e2e_failed_1").click();
+    // 5. Open Runs (story 9.8's drawer), replay `run_e2e_failed_1`, pin `step_trigger`'s output, and re-run from `step_divide`
+    await page.getByTestId("workflow-runs-button").click();
+    const failedRun = page.getByTestId("runs-drawer").locator('[role="option"][data-row-id="run_e2e_failed_1"]');
+    await expect(failedRun).toBeVisible();
+    await failedRun.click();
 
     await expect(page.getByTestId("inspector-run-replay-panel")).toBeVisible();
 
@@ -126,24 +130,16 @@ test.describe("Pin Step Output & Re-Run From Node (Real Workerd Backend)", () =>
     await page.getByTestId("canvas-node-step_trigger").click();
     await page.getByTestId("pin-node-output-button").click();
     const pinnedBadge = page.getByTestId("node-pinned-badge-step_trigger");
+    // Story 9.1: the step card says "Pinned" with a pin icon.
     await expect(pinnedBadge).toBeVisible();
-    const pinnedBadgeStyles = await pinnedBadge.evaluate((el) => {
-      const cs = window.getComputedStyle(el);
-      return {
-        display: cs.display,
-        borderRadius: cs.borderRadius,
-        backgroundColor: cs.backgroundColor,
-      };
-    });
-    expect(pinnedBadgeStyles.display).not.toBe("none");
-    expect(Number.parseFloat(pinnedBadgeStyles.borderRadius)).toBeGreaterThan(0);
-    expect(pinnedBadgeStyles.backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+    await expect(pinnedBadge).toHaveText("Pinned");
+    await expect(pinnedBadge.locator("svg")).toHaveCount(1);
 
     // Click `step_divide` and click `Re-run from this step`
     await page.getByTestId("canvas-node-step_divide").click();
     await page.getByTestId("rerun-from-node-button").click();
 
-    // 6. Verify `Resolved by retry` badge + computed styles on `run_e2e_failed_1` in Run History drawer
+    // 6. Verify `Resolved by retry` on `run_e2e_failed_1`: the replayed step's link to the retry, and its row in Runs
     const resolvedBadge = page.getByTestId("run-resolved-by-retry-badge-run_e2e_failed_1");
     await expect(resolvedBadge).toBeVisible();
     const resolvedBadgeStyles = await resolvedBadge.evaluate((el) => {
@@ -151,20 +147,24 @@ test.describe("Pin Step Output & Re-Run From Node (Real Workerd Backend)", () =>
       return {
         display: cs.display,
         borderRadius: cs.borderRadius,
-        backgroundColor: cs.backgroundColor,
       };
     });
     expect(resolvedBadgeStyles.display).not.toBe("none");
     expect(Number.parseFloat(resolvedBadgeStyles.borderRadius)).toBeGreaterThan(0);
-    expect(resolvedBadgeStyles.backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+    // In Runs, the failed run carries a "Resolved by retry" tag in the ok colour: its status dot is filled, not clear.
+    const resolvedTag = failedRun.locator('[data-slot="tag"]', { hasText: "Resolved by retry" });
+    await expect(resolvedTag).toHaveAttribute("data-status", "ok");
+    const dotColour = await resolvedTag.locator('[data-slot="status-dot"]').evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(dotColour).not.toBe("rgba(0, 0, 0, 0)");
 
-    // 7. Verify F5 reload persistence of Pinned badge on canvas and Resolved by retry badge in Run History
+    // 7. Verify F5 reload persistence of Pinned badge on canvas and Resolved by retry badge (the replay is in the URL)
     await page.reload();
     await expect(page.getByTestId("studio-shell")).toBeVisible();
-    await page.getByTestId("project-selector").selectOption(project);
-    await page.getByTestId("nav-tab-workflows").click();
+    await pickProject(page, project);
+    // The reload stays on the workflows page (its URL); the sidebar's Workflows link would open it fresh, drawer closed.
     await expect(page.getByTestId("node-pinned-badge-step_trigger")).toBeVisible();
-    await page.getByTestId("toggle-run-history-drawer").click();
+    // Story 7.8: the open drawer is in the URL (`?drawer=runs`), and story 9.8: so is the replayed run (`?run=`).
     await expect(page.getByTestId("run-resolved-by-retry-badge-run_e2e_failed_1")).toBeVisible();
+    await expect(page.getByTestId("runs-drawer").locator('[role="option"][data-row-id="run_e2e_failed_1"]')).toContainText("Resolved by retry");
   });
 });

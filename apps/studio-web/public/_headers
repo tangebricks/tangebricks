@@ -1,0 +1,7 @@
+# Story 12.6: Workers static assets headers for Studio's own build (apps/studio-web/dist). The service worker and the
+# manifest are always revalidated, so a new sw.js takes over on the next check and nobody is held on an old one. Their
+# content types come from the file extensions (JavaScript, application/manifest+json).
+/sw.js
+  Cache-Control: no-cache
+/manifest.webmanifest
+  Cache-Control: no-cache

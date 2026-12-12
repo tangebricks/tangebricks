@@ -19,6 +19,8 @@ Added in story 1.30 (ticket 30).
 | `package-no-path-into-brick` | `packages/**` | any import that resolves to a file in `bricks/<b>/` by path; a package uses `@tangebricks/<brick>` instead |
 | `package-no-app` | `packages/**` | any import of `apps/**` |
 | `no-app-package-import` | `packages/**`, `bricks/**` | an app package imported by name (`@tangebricks/studio-api`, `@tangebricks/studio-web`). With `preserveSymlinks` such an import resolves under `node_modules/@tangebricks/studio-*`, not `apps/`, so `package-no-app` alone would miss it |
+| `studio-web-phone-imports` | `apps/studio-web/src/phone/**` | a direct Studio web import outside `src/data`, `src/copy`, `src/ui`, `src/notifications`, `src/pages/_shared`, `src/phone` itself and the root modules `store.ts`, `types.ts` and `useProjectLoad.ts` (story 12.1), and the Inbox's pure logic modules `src/pages/inbox/items.ts`, `approvals.ts` and `changes.ts` (story 12.4: the phone Inbox's rows, plan and changes; no components) |
+| `studio-web-phone-no-editing-surface` | `apps/studio-web/src/phone/**` | reaching, through any chain of imports, an editing surface: `components/StudioShell.tsx`, the canvas (`components/WorkflowCanvasView.tsx`, `src/ui/canvas/`, `@xyflow/*`), an inspector (`src/ui/inspector.tsx`, any `*inspector*` module of a page), a sheet (`src/ui/sheet.tsx`, any `pages/<page>/*-sheet.tsx`) or a dialog (`src/ui/dialog.tsx`). A `reachable` rule (story 12.1 review) |
 
 So a brick's `src`, `test` and `client` import only: their own files by relative path; `@tangebricks/sdk` (which every brick
 declares); packages listed in their own `package.json`, through the entry point and `exports`; node built-ins; and

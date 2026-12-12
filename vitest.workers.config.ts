@@ -43,6 +43,9 @@ export default defineConfig({
           PX_DEPLOY_CLIENT: "fake",
           // The fake is honoured only when PX_ENVIRONMENT is explicitly "test" or "development".
           PX_ENVIRONMENT: "test",
+          // Story 8.15: the suite runs hosted sandboxes on the in-memory platform, chosen explicitly (refused outside
+          // test/development). The SandboxDO tests drop this to run on the SANDBOX_DO binding below.
+          PX_SANDBOX_PLATFORM: "memory",
           // Story 0.21: requests in tests carry no client IP, so every signup and login in the whole run counts against
           // the one "unknown" IP bucket. The IP-keyed auth limits are raised for the suite (never removed); the
           // rate-limit tests pass their own PX_RATE_LIMITS (or none) to exercise the real numbers.
@@ -60,6 +63,10 @@ export default defineConfig({
             className: "BlueprintDO",
             useSQLite: true,
           },
+          SANDBOX_DO: {
+            className: "SandboxDO",
+            useSQLite: true,
+          },
         },
       },
     }),
@@ -70,7 +77,9 @@ export default defineConfig({
     globalSetup: ["./test/support/global-setup.ts"],
     setupFiles: ["./test/support/assertion-counter.ts"],
     include: ["test/**/*.test.ts", "apps/*/test/**/*.test.ts", "packages/*/test/**/*.test.ts", "bricks/*/test/**/*.test.ts"],
-    exclude: ["**/node_modules/**", "**/*.node.test.ts"],
+    // apps/studio-web is browser code: its tests run in the dom project (jsdom) or, for *.node.test.ts, the node projects.
+    // Without this, a plain *.test.ts there also ran here in workerd, where there is no `document`.
+    exclude: ["**/node_modules/**", "**/*.node.test.ts", "apps/studio-web/test/**"],
     // The default is 5 s. The H5 sweeps run twenty rounds of fifty database operations each and take 4-6 s on a
     // normal machine, so on a busy one a correct run was timing out and being scored as a failure. A timeout fails
     // closed (it can never produce a pass), but a verdict that depends on machine load cannot be defended.

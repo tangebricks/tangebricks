@@ -1,0 +1,267 @@
+{
+  "story": "11.22",
+  "commandStartedAt": "2026-12-10T09:53:00.000Z",
+  "finishedAt": "2026-12-10T11:06:06.553Z",
+  "completed": false,
+  "passed": false,
+  "verdict": "Partial. Attempt 3 of 3 passed part 1 of the live suite on a temporary Worker-hosted Studio on Workers Free with the real (http) deploy client: the plan sheet's honest checks, a first preview deploy (27 subrequests, under Free's 50), axe on the plan sheet and Deploys, and the upgrades list. Parts 2 to 4 (rollback, Monitor, Workflows to Monitor, Connections, Agents, Settings, Connected apps, the viewer) did not run: the shared Playwright lock was left stale by this harness's own killed wrapper and was not removed (permission refused), and the attempt was torn down at the agreed cutoff. Both 11.26 live checks ran and are recorded. Every attempt was torn down and verified by listing the prefix.",
+  "mechanism": "studio-web built with vite and copied into one temporary Worker's assets with the deploy kits beside it (pnpm kit:build -- --assets), main = a counting entry around apps/studio-api's app (per-request counts in AsyncLocalStorage: fetches, Cloudflare API calls, workers.dev fetches, KITS reads, D1 calls, returned on an x-px-measure header), D1 STUDIO_DB with Studio's migrations, BLUEPRINT_DO and SANDBOX_DO, compatibility_flags nodejs_compat + global_fetch_strictly_public (as apps/studio-api/wrangler.jsonc), PX_ENVIRONMENT staging, http deploy client -> readiness gate (page and API answer 10 times in a row) -> wrangler tail --format json for CPU -> npx playwright test --project=live apps/studio-web/e2e-live/ship-pages.live.spec.ts --grep 'part N:' in Chromium, under the shared Playwright lock; the project is named tangebricks-test-<attempt suffix>, so the app it deploys is px-tangebricks-test-<suffix>-preview(-db, -graphs).",
+  "attempts": [
+    {
+      "attempt": 1,
+      "outcome": "failed in the spec: the project was read from the switcher before the new project was current (unselected-project); nothing deployed. Torn down, 0 left."
+    },
+    {
+      "attempt": 2,
+      "outcome": "First run: the plan sheet took longer than the spec's 30 s to open (GET environments ~30 s, see slowReads). Part 1 re-run on the same deployment with longer waits reached the deploy: 36 subrequests, then SMOKE_CHECK_FAILED (the app's /healthz answered 404 to Studio for 120 s: Cloudflare error 1042, see fetchProbe). The re-run's project was named outside the test prefix, so its preview app was deleted by explicit name (see prefixSlip). Torn down, 0 left.",
+      "deploy": {
+        "at": "2026-12-10T10:20:25.054Z",
+        "check": "deploy request first",
+        "status": 502,
+        "ok": null,
+        "action": null,
+        "mutatingCallCount": null,
+        "error": {
+          "code": "SMOKE_CHECK_FAILED",
+          "message": "The deployed Worker did not answer https://<host>/healthz with its access key within 120 s: HTTP 404"
+        },
+        "measure": {
+          "fetch": 33,
+          "cloudflareApi": 17,
+          "workersDev": 16,
+          "kits": 3,
+          "d1": 195,
+          "d1Batch": 42,
+          "wallMs": 208086
+        }
+      }
+    },
+    {
+      "attempt": 3,
+      "outcome": "part 1 passed; parts 2 to 4 not run (stale Playwright lock); 11.26 checks ran; torn down, 0 left.",
+      "checks": [
+        {
+          "at": "2026-12-10T10:35:09.499Z",
+          "check": "signed up and made a project"
+        },
+        {
+          "at": "2026-12-10T10:36:15.925Z",
+          "check": "blueprint and token",
+          "verification": "active"
+        },
+        {
+          "at": "2026-12-10T10:38:11.610Z",
+          "check": "plan sheet first",
+          "counts": "Will create+3Will change~0Will remove−0",
+          "reason": "Deploys revision r1 to Preview."
+        },
+        {
+          "at": "2026-12-10T10:38:12.297Z",
+          "check": "axe deploy plan sheet",
+          "serious": 0,
+          "passes": 18
+        },
+        {
+          "at": "2026-12-10T10:39:55.168Z",
+          "check": "deploy request first",
+          "status": 200,
+          "ok": true,
+          "action": "create",
+          "mutatingCallCount": 8,
+          "error": null,
+          "measure": {
+            "fetch": 24,
+            "cloudflareApi": 23,
+            "workersDev": 1,
+            "kits": 3,
+            "d1": 261,
+            "d1Batch": 58,
+            "wallMs": 102763
+          }
+        },
+        {
+          "at": "2026-12-10T10:40:11.947Z",
+          "check": "deployed first",
+          "revision": "r1"
+        },
+        {
+          "at": "2026-12-10T10:40:12.426Z",
+          "check": "axe deploys",
+          "serious": 0,
+          "passes": 14
+        },
+        {
+          "at": "2026-12-10T10:40:12.440Z",
+          "check": "upgrades list",
+          "text": "PreviewEvery brick in Preview is on its latest version."
+        }
+      ]
+    }
+  ],
+  "measurements": {
+    "firstHostedDeploy": {
+      "plan": "Workers Free (the account does not enforce Free's 10 ms CPU)",
+      "subrequests": 27,
+      "detail": {
+        "fetch": 24,
+        "cloudflareApi": 23,
+        "workersDev": 1,
+        "kits": 3,
+        "d1": 261,
+        "d1Batch": 58,
+        "wallMs": 102763
+      },
+      "cpu": "not captured: the tail ended before the deploy request finished",
+      "planRequest": {
+        "cpuMs": 73,
+        "wallMs": 26554
+      },
+      "note": "11.2's run was cut off at 48 Cloudflare calls + 3 kit reads; after 11.26 a first deploy makes 23 Cloudflare calls, 1 workers.dev smoke fetch and 3 kit reads."
+    },
+    "slowReads": {
+      "note": "Measured on attempt 2's Studio with the counting entry; not fixed in this story (follow-up).",
+      "getEnvironments": {
+        "wallMs": 29879,
+        "d1Calls": 132,
+        "d1Batches": 29
+      },
+      "getOrgs": {
+        "wallMs": 10084,
+        "d1Calls": 47,
+        "d1Batches": 8
+      }
+    }
+  },
+  "fetchProbe": {
+    "question": "Can a Worker fetch another Worker's workers.dev address on the same account (the deploy's smoke check)?",
+    "directFromOutside": "200 target-ok",
+    "workerWithoutFlag": "404 error code: 1042",
+    "workerWithGlobalFetchStrictlyPublic": "200 target-ok",
+    "fix": "apps/studio-api/wrangler.jsonc compatibility_flags gains global_fetch_strictly_public"
+  },
+  "checks1126": {
+    "d1BatchAtomicity": {
+      "batchStatus": 400,
+      "batchSuccess": false,
+      "batchError": [
+        "no such table: px_no_such_table: SQLITE_ERROR"
+      ],
+      "tableExistsAfter": false,
+      "rowsAfter": null,
+      "rolledBack": true
+    },
+    "secretTextUnderKeepBindings": {
+      "uploads": [
+        {
+          "status": 200,
+          "success": true,
+          "errors": []
+        },
+        {
+          "status": 200,
+          "success": true,
+          "errors": []
+        },
+        {
+          "status": 200,
+          "success": true,
+          "errors": []
+        }
+      ],
+      "subdomainEnable": 200,
+      "first": "v1",
+      "afterReplacingUpload": "v2 (replaced)",
+      "afterUploadWithoutIt": "v2 (kept)"
+    }
+  },
+  "prefixSlip": {
+    "at": "2026-12-10T10:27:46.579Z",
+    "note": "Attempt 2 (4ac06bd8), part 1 re-run: the spec named the project ship-5dcfb8e9, so the deploy created px-ship-5dcfb8e9-preview (Worker), px-ship-5dcfb8e9-preview-db (D1) and px-ship-5dcfb8e9-preview-graphs (Workflow) outside the px-tangebricks-test-* prefix. All three were deleted by explicit name in attempt 2 teardown (200 each) and a list found none left (also none for px-ship-bb1fa71a, which never deployed). Fixed: the spec now names the project tangebricks-test-<attempt suffix>, so its resources fall under the prefix."
+  },
+  "teardown": {
+    "cf82d8d4": {
+      "at": "2026-12-10T10:00:34.247Z",
+      "workerScripts": [],
+      "d1Databases": [],
+      "workflows": [],
+      "durableObjectNamespaces": [],
+      "listsOk": {
+        "scripts": true,
+        "d1": true,
+        "workflows": true,
+        "durableObjects": true
+      }
+    },
+    "4ac06bd8": {
+      "px-tangebricks-test-4ac06bd8": {
+        "at": "2026-12-10T10:21:37.942Z",
+        "workerScripts": [],
+        "d1Databases": [],
+        "workflows": [],
+        "durableObjectNamespaces": [],
+        "listsOk": {
+          "scripts": true,
+          "d1": true,
+          "workflows": true,
+          "durableObjects": true
+        }
+      },
+      "px-ship-5dcfb8e9": {
+        "at": "2026-12-10T10:21:43.288Z",
+        "workerScripts": [],
+        "d1Databases": [],
+        "workflows": [],
+        "durableObjectNamespaces": [],
+        "listsOk": {
+          "scripts": true,
+          "d1": true,
+          "workflows": true,
+          "durableObjects": true
+        }
+      },
+      "px-ship-bb1fa71a": {
+        "at": "2026-12-10T10:21:46.542Z",
+        "workerScripts": [],
+        "d1Databases": [],
+        "workflows": [],
+        "durableObjectNamespaces": [],
+        "listsOk": {
+          "scripts": true,
+          "d1": true,
+          "workflows": true,
+          "durableObjects": true
+        }
+      }
+    },
+    "719632c1": {
+      "px-tangebricks-test-719632c1": {
+        "at": "2026-12-10T10:23:57.831Z",
+        "workerScripts": [],
+        "d1Databases": [],
+        "workflows": [],
+        "durableObjectNamespaces": [],
+        "listsOk": {
+          "scripts": true,
+          "d1": true,
+          "workflows": true,
+          "durableObjects": true
+        }
+      }
+    },
+    "b81d8519": {
+      "px-tangebricks-test-b81d8519": {
+        "at": "2026-12-10T11:05:43.546Z",
+        "workerScripts": [],
+        "d1Databases": [],
+        "workflows": [],
+        "durableObjectNamespaces": [],
+        "listsOk": {
+          "scripts": true,
+          "d1": true,
+          "workflows": true,
+          "durableObjects": true
+        }
+      }
+    }
+  }
+}

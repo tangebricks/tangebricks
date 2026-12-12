@@ -16,8 +16,8 @@ const studioEnv = env as unknown as StudioApiEnv;
 const studioDb = studioEnv.STUDIO_DB as D1Like;
 const sandboxDbA = (env as unknown as { SANDBOX_DB_A: D1Like }).SANDBOX_DB_A;
 const sandboxDbB = (env as unknown as { SANDBOX_DB_B: D1Like }).SANDBOX_DB_B;
-/** The deployed Studio Worker binds only STUDIO_DB (wrangler.jsonc): no app `DB`. */
-const envWithoutAppDb: StudioApiEnv = { ...studioEnv, DB: undefined };
+/** The deployed Studio Worker binds only STUDIO_DB (wrangler.jsonc): no app `DB`, and Studio never reads one (story 11.25). */
+const envWithoutAppDb: StudioApiEnv = studioEnv;
 
 /** Tables a generated app (entities or bricks) would create; none may ever appear in STUDIO_DB. */
 const APP_TABLES = ["ent_usage_ledgers", "ent_invoices", "credit_wallets", "credit_ledger"];
@@ -161,7 +161,11 @@ describe("story 17: generated-app entity tables stay out of STUDIO_DB", () => {
     const seedBody = (await seedRes.json()) as { insertedCount: number; dataStore: { kind: string; sandboxId: string } };
     expect(seedBody.insertedCount).toBe(1);
     expect(seedBody.dataStore).toEqual({ kind: "sandbox", sandboxId: deploy.sandboxId });
-    const sandboxRows = await sandboxDbA.prepare("SELECT id, title, status FROM ent_usage_ledgers").all<{ id: string; title: string; status: string }>();
+    // Story 8.12: the template's sample rows are in the sandbox too (workspace ws_default); this seed wrote ws_s17's.
+    const sandboxRows = await sandboxDbA
+      .prepare("SELECT id, title, status FROM ent_usage_ledgers WHERE workspace_id = ?")
+      .bind("ws_s17")
+      .all<{ id: string; title: string; status: string }>();
     expect(sandboxRows.results).toEqual([{ id: "s17_row_1", title: "Seeded into the sandbox", status: "active" }]);
     const readBackRes = await user.req(`/api/projects/${project}/environments/preview/data/tables/usage_ledgers/rows?workspaceId=ws_s17&orgId=${user.orgId}`);
     expect(readBackRes.status).toBe(200);
@@ -204,7 +208,7 @@ describe("story 17: generated-app entity tables stay out of STUDIO_DB", () => {
     expect(await listTableNames(studioDb)).toEqual(before);
   });
 
-  test("SEED_NO_STORE: with no sandbox, or for production, the seed answers 503 NOT_CONFIGURED and writes nothing", async () => {
+  test("SEED_NO_STORE: with no sandbox the seed answers 503 PREVIEW_NOT_DEPLOYED, for production 503 NOT_CONFIGURED, and writes nothing", async () => {
     const user = await createUser("nostore");
     const project = await createInvoicesProject(user, "s17-nostore");
     const seedBody = {
@@ -215,7 +219,7 @@ describe("story 17: generated-app entity tables stay out of STUDIO_DB", () => {
     const before = await listTableNames(studioDb);
     const noSandboxRes = await user.req(`/api/projects/${project}/environments/preview/data/seed`, { body: seedBody });
     expect(noSandboxRes.status).toBe(503);
-    expect(await errorCode(noSandboxRes)).toBe("NOT_CONFIGURED");
+    expect(await errorCode(noSandboxRes)).toBe("PREVIEW_NOT_DEPLOYED");
     expect(await listTableNames(studioDb)).toEqual(before);
 
     // Even with an active sandbox, production has no data store Studio can reach.
@@ -310,7 +314,7 @@ describe("story 17: generated-app entity tables stay out of STUDIO_DB", () => {
     expectNoAppTables(before);
   });
 
-  test("BROWSER_NO_STORE: with no sandbox and no deployed worker the data browser answers NOT_CONFIGURED and creates no STUDIO_DB table", async () => {
+  test("BROWSER_NO_STORE: with no sandbox and no deployed worker the data browser answers 503 (PREVIEW_NOT_DEPLOYED for preview, NOT_CONFIGURED for production) and creates no STUDIO_DB table", async () => {
     const user = await createUser("browser");
     const project = await createInvoicesProject(user, "s17-browser");
     const before = await listTableNames(studioDb);
@@ -324,7 +328,7 @@ describe("story 17: generated-app entity tables stay out of STUDIO_DB", () => {
       ]) {
         const res = await user.req(path);
         expect(res.status, path).toBe(503);
-        expect(await errorCode(res)).toBe("NOT_CONFIGURED");
+        expect(await errorCode(res)).toBe(envName === "preview" ? "PREVIEW_NOT_DEPLOYED" : "NOT_CONFIGURED");
       }
     }
 
@@ -337,13 +341,13 @@ describe("story 17: generated-app entity tables stay out of STUDIO_DB", () => {
       },
     });
     expect(writeRes.status).toBe(503);
-    expect(await errorCode(writeRes)).toBe("NOT_CONFIGURED");
+    expect(await errorCode(writeRes)).toBe("PREVIEW_NOT_DEPLOYED");
 
     expect(await listTableNames(studioDb)).toEqual(before);
     expectNoAppTables(before);
   });
 
-  test("RUN_NO_APP_DB: with no app DB binding a workflow run never falls back to STUDIO_DB (NOT_CONFIGURED without a sandbox, the sandbox D1 with one)", async () => {
+  test("RUN_NO_APP_DB: with no app DB binding a workflow run never falls back to STUDIO_DB (PREVIEW_NOT_DEPLOYED without a sandbox, the sandbox D1 with one)", async () => {
     const user = await createUser("run");
     const project = await createInvoicesProject(user, "s17-run", [
       { opId: "op_cw", type: "enable_brick", brickId: "credit-wallet", config: {} },
@@ -369,7 +373,7 @@ describe("story 17: generated-app entity tables stay out of STUDIO_DB", () => {
 
     const noStoreRes = await user.req(runPath, { body: runBody, env: envWithoutAppDb });
     expect(noStoreRes.status).toBe(503);
-    expect(await errorCode(noStoreRes)).toBe("NOT_CONFIGURED");
+    expect(await errorCode(noStoreRes)).toBe("PREVIEW_NOT_DEPLOYED");
     expect(await listTableNames(studioDb)).toEqual(before);
 
     await activateTestSandbox(studioDb, { project, orgId: user.orgId });

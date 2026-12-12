@@ -9,6 +9,10 @@ import { defineConfig } from "vitest/config";
 // (groupOrder 1; the other projects keep the default 0). The node project excludes them. A file that seeds the tree or
 // spawns a whole-repo tool belongs in this list.
 export const SERIAL_NODE_TESTS = [
+  // Story 7.1: the route-tree check writes a scratch tree into apps/studio-web/src (removed in a finally).
+  "apps/studio-web/test/route-tree.node.test.ts",
+  // Story 7.3: a whole production Vite build (in memory); its router plugin regenerates src/routeTree.gen.ts in place.
+  "apps/studio-web/test/gallery-production-build.node.test.ts",
   "scripts/test/evidence-clean-tree.node.test.ts",
   "scripts/test/evidence-refresh-run.node.test.ts",
   "scripts/test/evidence-stamp.node.test.ts",

@@ -1,0 +1,150 @@
+{
+  "story": "8.14",
+  "commandStartedAt": "2026-12-07T10:24:28.807Z",
+  "finishedAt": "2026-12-07T10:48:12.140Z",
+  "completed": true,
+  "mechanism": "studio-web built with vite -> one temporary Worker: main = apps/studio-api/src/index.ts, assets = apps/studio-web/dist with not_found_handling single-page-application and run_worker_first [/api/*, /mcp/*, /mcp], D1 STUDIO_DB with Studio migrations applied remotely, BLUEPRINT_DO and SANDBOX_DO (the hosted sandbox in its Durable Object), generated secrets, PX_ENVIRONMENT=development with PX_DEPLOY_CLIENT=fake (a Worker-hosted Studio has no Worker bundler, so J3's production deploy of the user's app goes to Studio's in-memory control plane; the approval gate, plan, approval and deploy record are Studio's real ones; the J1 sandbox is the real SandboxDO) -> npx playwright test --project=live --workers=1 apps/studio-web/e2e-live/journeys.live.spec.ts (STUDIO_LIVE_URL, STUDIO_LIVE_DEPLOY_CLIENT=fake) in Chromium. J1: sign up, new empty project, pick AI Credits SaaS, Try your app, Send request, the sample rows. J3: sign up, a core-auth project with BETTER_AUTH_SECRET bound and a Cloudflare connection (in-memory), an MCP token for Claude Code; the agent's apply_ops propose arrives in the open Inbox and is accepted there; its deploy_apply to production is refused with APPROVAL_REQUIRED, listed Risky in the Inbox, approved from the bound plan; the retry deploys; History's timeline shows the change and the deploy and its Audit log the suggestion, acceptance, approval request, approval, approval use and deploy. Teardown from the ledger.",
+  "names": {
+    "worker": "px-tangebricks-test-b6aac290-studio",
+    "database": "px-tangebricks-test-b6aac290-studio-db"
+  },
+  "url": "https://px-tangebricks-test-b6aac290-studio.<account-subdomain>.workers.dev",
+  "attempts": {
+    "total": 4,
+    "runs": [
+      {
+        "attempt": 1,
+        "at": "2026-12-07T10:27:29.979Z",
+        "result": "failed"
+      },
+      {
+        "attempt": 2,
+        "at": "2026-12-07T10:35:02.572Z",
+        "result": "failed"
+      },
+      {
+        "attempt": 3,
+        "at": "2026-12-07T10:41:15.227Z",
+        "result": "failed"
+      },
+      {
+        "attempt": 4,
+        "at": "2026-12-07T10:48:00.050Z",
+        "result": "passed"
+      }
+    ],
+    "attemptNotes": [
+      "1 (first deploy): J1 failed on the spec (it counted the sandbox deploy's POST answer before it had arrived; the answer can finish after the page shows done); J3 did not run (serial mode, since dropped).",
+      "2: J1 passed; J3 walked to the deploy and History, then failed: the suite expected project.proposal.create in the audit log, but an agent's MCP suggestion is logged as mcp.apply_ops. It also showed two Studio bugs: History listed the agent's deploy_apply calls as phantom preview deploys (one Failed), and the audit log read project.* / mcp.* actions out from their names. Both fixed; Studio redeployed (same names).",
+      "3: J1 passed; J3 failed at setup: the BETTER_AUTH_SECRET connection ref sec_better_auth_secret was refused (CONNECTION_REF_IN_USE), since attempt 2's project (another user) holds it and refs are unique across the whole Studio. The suite now uses its own ref; the Studio issue is reported, not fixed.",
+      "4: both journeys passed."
+    ]
+  },
+  "checks": {
+    "journeys": {
+      "story": "8.14",
+      "journeys": {
+        "J1": {
+          "passed": true,
+          "ms": 115512,
+          "rows": [
+            {
+              "row": "sign up",
+              "result": "signed up in the browser; new empty project; Overview asks 'What are you building?' with the templates",
+              "ms": 31284
+            },
+            {
+              "row": "template",
+              "result": "picked AI Credits SaaS; Overview's next action is Try your app",
+              "ms": 17998
+            },
+            {
+              "row": "Try your app",
+              "result": "pressed once (1 POST /sandbox/deploy, 200); 31 steps all done; \"Added 6 sample rows to usage_ledgers.\"; \"Your app is running in the sandbox. Done in 24.8 seconds.\"",
+              "ms": 58313
+            },
+            {
+              "row": "sample request",
+              "result": "shown as \"GET <studio>/api/projects/<project>/sandbox/app/data/usage_ledgers\"; Send request -> 200 application/json, 6 sample rows (people: Asha Rao, Ben Okafor, Chen Li), shown in the page as 200",
+              "ms": 7917
+            }
+          ]
+        },
+        "J3": {
+          "passed": true,
+          "ms": 199901,
+          "rows": [
+            {
+              "row": "setup",
+              "result": "signed up in the browser; new project with core-auth (identity core-auth), a credits workflow and BETTER_AUTH_SECRET bound (r2); Cloudflare connected (in-memory control plane); Claude Code given a project token (read, edit, deploy)",
+              "ms": 93376
+            },
+            {
+              "row": "suggestion",
+              "result": "MCP apply_ops mode=propose \"Add a low balance alert\" (2 changes) -> its row appeared in the open Inbox with no reload",
+              "ms": 13003
+            },
+            {
+              "row": "accept",
+              "result": "Accept all -> revision r2 -> r3 with the Low balance alert step; the item reads Accepted",
+              "ms": 11740
+            },
+            {
+              "row": "deploy request",
+              "result": "MCP deploy_apply env=production -> APPROVAL_REQUIRED; the Inbox lists \"Deploy to productionClaude Code · Approval requestRiskyExpires in 24 hJust now\"",
+              "ms": 32315
+            },
+            {
+              "row": "approve",
+              "result": "detail: Deploy to production; production; Risky (\"Review this one with care.Deploys to production\"); bound plan: \"EnvironmentProductionRevisionRevision 3Live nowNothing live yetPlancreateBuildab9bebab2d28CreatesNot recorded with this request.ChangesNot recorded with this request.RemovesNot recorded with this request.SQL30001_core-auth__0001_core_auth.s\"; Approve -> Approved",
+              "ms": 6701
+            },
+            {
+              "row": "deploy",
+              "result": "MCP deploy_apply env=production with the approval -> deployed, revision 3",
+              "ms": 29513
+            },
+            {
+              "row": "History timeline",
+              "result": "newest first: \"Deployed revision 3 to productionDeploy · Claude CodeJust now\", \"Add the step Low balance alert to wf-credits and 1 more changeChange · Claude Code · revision 31 min ago\", \"Use the secret BETTER_AUTH_SECRET in core-authChange · You · revision 22 min ago\"; the deploy row opens its detail",
+              "ms": 6177
+            },
+            {
+              "row": "History audit log",
+              "result": "oldest first: project.create, project.ops, secret.upsert, cloudflare_token.verify_and_save, org.mcp_token.create, mcp.apply_ops, project.proposal.accept, project.approval.request, mcp.deploy_apply, project.approval.approve, project.approval.consume, cloudflare_token.use, environment.deploy, mcp.deploy_apply",
+              "ms": 7054
+            },
+            {
+              "row": "History audit words",
+              "result": "\"Sent changes from a coding agentmcp_fe908938-c39d-4cfe-9b1e-6bc7a6ccdf20 · mcp.apply_ops · j3-c10bfcb41 min ago\", \"Accepted a suggested changeYou · project.proposal.accept · j3-c10bfcb41 min ago\", \"Asked for approvalmcp_fe908938-c39d-4cfe-9b1e-6bc7a6ccdf20 · project.approval.request · j3-c10bfcb4:deploy:productionJust now\", \"Approved a requestYou · project.approval.approve · j3-c10bfcb4Just now\", \"Used an approvalmcp_fe908938-c39d-4cfe-9b1e-6bc7a6ccdf20 · project.approval.consume · j3-c10bfcb4:deploy:productionJust now\", \"Deployedmcp_fe908938-c39d-4cfe-9b1e-6bc7a6ccdf20 · environment.deploy · j3-c10bfcb4:productionJust now\"",
+              "ms": 18
+            }
+          ]
+        }
+      }
+    }
+  },
+  "teardown": {
+    "resources": [
+      {
+        "kind": "d1_database",
+        "name": "px-tangebricks-test-b6aac290-studio-db",
+        "status": "removed"
+      },
+      {
+        "kind": "worker_script",
+        "name": "px-tangebricks-test-b6aac290-studio",
+        "status": "removed"
+      }
+    ],
+    "verifiedByApi": {
+      "workerScriptsLeft": 0,
+      "d1DatabasesLeft": 0,
+      "durableObjectNamespacesLeft": 0
+    },
+    "urlAfterTeardown": {
+      "at": "2026-12-07T10:48:27.228Z",
+      "status": 404
+    }
+  }
+}

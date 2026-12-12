@@ -91,6 +91,11 @@ describe("Story 8.1 — Starter templates, layout coordinate persistence, and on
     expect(body.templates.map((t) => t.id)).toEqual(["ai-credits-saas", "b2b-workspace-app", "marketplace", "stripe-discord-ops", "reference-ai-saas"]);
 
     for (const tpl of body.templates) {
+      // Story 8.9: a one-line summary in plain words for Studio's template cards (no brick ids, no codes).
+      expect(tpl.summary.length).toBeGreaterThan(0);
+      expect(tpl.summary.length).toBeLessThanOrEqual(80);
+      expect(tpl.summary).not.toMatch(/Case [AB]|\n/);
+      for (const brick of tpl.bricks) expect(tpl.summary).not.toContain(brick);
       expect(tpl.bricks.length).toBeGreaterThanOrEqual(4);
       expect(tpl.entities.length).toBeGreaterThanOrEqual(1);
       expect(tpl.workflows.length).toBeGreaterThanOrEqual(1);

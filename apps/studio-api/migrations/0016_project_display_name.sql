@@ -1,0 +1,9 @@
+-- Story 11.17: projects.display_name on STUDIO_DB (the name people read for a project; the slug never changes).
+--
+-- This migration is intentionally a no-op, as 0011 to 0015 are. The column is added by Studio's runtime schema step
+-- (ensureStudioD1Schema in apps/studio-api/src/blueprint-do.ts) with a guarded ALTER TABLE ... ADD COLUMN that ignores
+-- "duplicate column name", so a database the Worker reached first and one that `wrangler d1 migrations apply` reaches
+-- first end up the same. The file keeps the number so the sequence stays intact.
+--
+-- Column: display_name TEXT, null when the project has no name (the slug is shown). Set by PATCH /api/projects/:project
+-- (builder or higher, human-only, audited as project.rename). The Blueprint DO's own projects table does not have it.

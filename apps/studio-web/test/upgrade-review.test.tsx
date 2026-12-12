@@ -1,11 +1,13 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StudioApp } from "../src/App.tsx";
 import type { UpgradeReviewPayload } from "../src/api.ts";
-import { DeployPlanModal } from "../src/components/DeployPlanModal.tsx";
 import { UpgradeReview } from "../src/components/UpgradeReview.tsx";
+import { DeployPlanSheet } from "../src/pages/deploys/plan-sheet.tsx";
 import { useStudioStore } from "../src/store.ts";
 import { PRESET_BLUEPRINTS } from "../src/types.ts";
+import { openUpgradeReviewFromMenu } from "./top-bar-helpers.ts";
 
 // Story 6.3: the upgrade review: per moving brick, its version change (and a major's acknowledgement), its release
 // notes (plain text, never markup), the migrations it adds (a destructive one flagged) and the settings that change.
@@ -54,6 +56,30 @@ const REVIEW: UpgradeReviewPayload = {
     },
   ],
 };
+
+/** Story 11.4: the deploy plan sheet (the review moved there from the legacy full plan and the review dialog). */
+function planSheet(envName: "preview" | "production", props: { section?: "upgrades" } = {}) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return (
+    <QueryClientProvider client={client} key={envName}>
+      <DeployPlanSheet open project="acme-saas" orgId="org_acme" envName={envName} onClose={() => {}} onFix={() => {}} {...props} />
+    </QueryClientProvider>
+  );
+}
+
+const planFor = (envName: string) => ({
+  project: "acme-saas",
+  envName,
+  revision: 8,
+  action: "update",
+  worker: { scriptName: `px-acme-saas-${envName}`, currentBuildHash: "a".repeat(64), nextBuildHash: "b".repeat(64), changed: true },
+  d1: { databaseName: `px-acme-saas-${envName}-db`, createDatabase: false, pendingMigrations: [], pendingMigrationSql: {}, destructiveWarnings: [] },
+  queues: [],
+  cronTriggers: { currentCrons: [], nextCrons: [], schedulesCount: 0, changed: false },
+  workflows: [],
+  secrets: [],
+  blockers: [],
+});
 
 const upgrades = {
   project: "acme-saas",
@@ -111,16 +137,18 @@ describe("the upgrade review (story 6.3)", () => {
     expect(screen.getByTestId("t-upgrade-review-ack-core-auth").getAttribute("data-acknowledged")).toBe("true");
   });
 
-  it("the deploy plan offers the review of the selected environment before deploying", async () => {
+  it("the deploy plan offers the review of its environment before deploying", async () => {
     const asked: string[] = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       asked.push(url);
       if (/\/environments\/preview\/upgrades/.test(url)) return json(upgrades);
       if (/\/environments\/production\/upgrades/.test(url)) return json({ ...upgrades, upgradeAvailable: false, review: { bricks: [] } });
+      const plan = /\/environments\/(preview|production)\/plan$/.exec(url);
+      if (plan) return json(planFor(plan[1]!));
       return json({});
     });
-    render(<DeployPlanModal open projectSlug="acme-saas" orgId="org_acme" initialEnvName="preview" onClose={() => {}} />);
+    render(planSheet("preview"));
     const toggle = await screen.findByTestId("deploy-plan-review-upgrade-toggle");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByTestId("deploy-plan-upgrade-review")).toBeNull();
@@ -128,73 +156,86 @@ describe("the upgrade review (story 6.3)", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     const review = screen.getByTestId("deploy-plan-upgrade-review");
     expect(within(review).getByTestId("deploy-plan-upgrade-review-brick-credit-wallet")).toBeTruthy();
+    cleanup();
     // production has nothing to upgrade: no review offered there
-    fireEvent.click(screen.getByTestId("deploy-plan-env-tab-production"));
+    render(planSheet("production"));
     await waitFor(() => expect(asked.some((u) => u.includes("/environments/production/upgrades"))).toBe(true));
-    await waitFor(() => expect(screen.queryByTestId("deploy-plan-review-upgrade-toggle")).toBeNull());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByTestId("deploy-plan-review-upgrade-toggle")).toBeNull();
   });
 
-  it("the top bar's upgrade badge opens the review, which continues to the deploy plan with the review expanded", async () => {
+  it("the environment chip's Upgrades line leads, through Deploys' Review, to the deploy plan at its Upgrades, the review shown and focused", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       if (/\/environments\/[a-z]+\/upgrades/.test(url)) return json(upgrades);
+      if (/\/environments\/[a-z]+\/plan$/.test(url)) return json(planFor("preview"));
       if (/\/environments(\?|$)/.test(url))
         return json({
           project: "acme-saas",
           orgId: "org_acme",
-          activeToken: null,
+          activeToken: {
+            tokenRef: "cf_tok_1",
+            orgId: "org_acme",
+            accountId: "acc_1",
+            accountName: "Acme",
+            tokenLast4: "9a8b",
+            scopes: [],
+            status: "active",
+            createdAt: "2026-12-01T00:00:00Z",
+            lastVerifiedAt: "2026-12-01T00:00:00Z",
+          },
           environments: [{ envName: "preview", deployedRev: 3, buildHash: "a".repeat(64) }],
           sandbox: null,
         });
       return json({});
     });
     render(<StudioApp />);
-    fireEvent.click(await screen.findByTestId("topbar-upgrade-badge"));
-    const dialog = await screen.findByTestId("upgrade-review-dialog");
-    expect(within(dialog).getByTestId("upgrade-review-dialog-upgrade-review-brick-core-auth")).toBeTruthy();
-    expect(document.activeElement?.id).toBe("upgrade-review-dialog-title");
-    fireEvent.click(within(dialog).getByTestId("upgrade-review-dialog-continue"));
-    await waitFor(() => expect(screen.queryByTestId("upgrade-review-dialog")).toBeNull());
-    const modal = await screen.findByTestId("deploy-plan-modal");
-    await waitFor(() => expect(within(modal).getByTestId("deploy-plan-upgrade-review")).toBeTruthy());
-    expect(within(modal).getByTestId("deploy-plan-review-upgrade-toggle").getAttribute("aria-expanded")).toBe("true");
+    await openUpgradeReviewFromMenu();
+    const sheet = await screen.findByTestId("deploy-plan-sheet");
+    expect(sheet.getAttribute("data-env")).toBe("preview");
+    const review = await screen.findByTestId("deploy-plan-upgrade-review");
+    expect(within(review).getByTestId("deploy-plan-upgrade-review-brick-core-auth")).toBeTruthy();
+    expect(screen.getByTestId("deploy-plan-review-upgrade-toggle").getAttribute("aria-expanded")).toBe("true");
+    await waitFor(() => expect(review.contains(document.activeElement)).toBe(true));
+    expect(screen.queryByTestId("upgrade-review-dialog")).toBeNull();
   });
 
-  it("the badge's review continues to the environment it reviewed, says which, keeps Tab inside and closes on its own Escape", async () => {
+  it("Review opens the environment it reviews, and Escape returns focus to that Review", async () => {
     const production = { ...upgrades, envName: "production" };
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       if (/\/environments\/[a-z]+\/upgrades/.test(url)) return json(production);
+      if (/\/environments\/[a-z]+\/plan$/.test(url)) return json(planFor("production"));
       if (/\/environments(\?|$)/.test(url))
         return json({
           project: "acme-saas",
           orgId: "org_acme",
-          activeToken: null,
+          activeToken: {
+            tokenRef: "cf_tok_1",
+            orgId: "org_acme",
+            accountId: "acc_1",
+            accountName: "Acme",
+            tokenLast4: "9a8b",
+            scopes: [],
+            status: "active",
+            createdAt: "2026-12-01T00:00:00Z",
+            lastVerifiedAt: "2026-12-01T00:00:00Z",
+          },
           environments: [{ envName: "production", deployedRev: 3, buildHash: "a".repeat(64) }],
           sandbox: null,
         });
       return json({});
     });
     render(<StudioApp />);
-    const badge = await screen.findByTestId("topbar-upgrade-badge");
-    fireEvent.click(badge);
-    const dialog = await screen.findByTestId("upgrade-review-dialog");
-    expect(within(dialog).getByTestId("upgrade-review-dialog-env").textContent).toContain("production");
-    // Tab from the last control wraps to the first, Shift+Tab from the first to the last
-    const cont = within(dialog).getByTestId("upgrade-review-dialog-continue");
-    const close = within(dialog).getByTestId("upgrade-review-dialog-close");
-    cont.focus();
-    fireEvent.keyDown(cont, { key: "Tab" });
-    expect(document.activeElement).toBe(close);
-    fireEvent.keyDown(close, { key: "Tab", shiftKey: true });
-    expect(document.activeElement).toBe(cont);
-    fireEvent.keyDown(cont, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByTestId("upgrade-review-dialog")).toBeNull());
-    expect(document.activeElement).toBe(badge);
-    fireEvent.click(badge);
-    fireEvent.click(within(await screen.findByTestId("upgrade-review-dialog")).getByTestId("upgrade-review-dialog-continue"));
-    const modal = await screen.findByTestId("deploy-plan-modal");
-    expect(within(modal).getByTestId("deploy-plan-env-tab-production").getAttribute("aria-selected")).toBe("true");
+    await openUpgradeReviewFromMenu("production");
+    const opener = screen.getByTestId("deploys-upgrades-review-production");
+    const sheet = await screen.findByTestId("deploy-plan-sheet");
+    expect(sheet.getAttribute("data-env")).toBe("production");
+    const review = await screen.findByTestId("deploy-plan-upgrade-review");
+    await waitFor(() => expect(review.contains(document.activeElement)).toBe(true));
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("deploy-plan-sheet")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(opener));
   });
 
   it("once the plan has loaded, the review is the plan's own (the build it deploys); before, the next new revision's", async () => {
@@ -223,7 +264,7 @@ describe("the upgrade review (story 6.3)", () => {
       }
       return json({});
     });
-    render(<DeployPlanModal open projectSlug="acme-saas" orgId="org_acme" initialEnvName="preview" initialReviewOpen onClose={() => {}} />);
+    render(planSheet("preview", { section: "upgrades" }));
     const source = await screen.findByTestId("deploy-plan-upgrade-review-source");
     expect(source.getAttribute("data-source")).toBe("next-revision");
     expect(screen.getByTestId("deploy-plan-upgrade-review-brick-credit-wallet")).toBeTruthy();

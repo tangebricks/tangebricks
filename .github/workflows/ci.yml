@@ -1,7 +1,7 @@
 name: CI (CP0 Foundation)
 
 on:
-  # Full gate only where it matters: pull requests into main, and main itself after a merge.
+  # Full gate only where it matters: pull requests into main or a ui/** integration branch, and main itself after a merge.
   # Story branches get CI through their pull request, not on every push (saves Actions minutes).
   # Prose-only changes (Markdown, docs/, issue templates) skip it, except docs/bricks/**: those pages are generated from
   # manifests and evidence, and the proof job's proof:check fails when one is edited by hand (story 4.6). GitHub cannot
@@ -11,7 +11,7 @@ on:
     branches: [main]
     paths: ["**", "!**/*.md", "!docs/**", "!.github/ISSUE_TEMPLATE/**", "docs/bricks/**", "bricks/*/README.md"]
   pull_request:
-    branches: [main]
+    branches: [main, "ui/**"]
     paths: ["**", "!**/*.md", "!docs/**", "!.github/ISSUE_TEMPLATE/**", "docs/bricks/**", "bricks/*/README.md"]
   workflow_dispatch:
 
@@ -26,14 +26,15 @@ jobs:
   # create are new:
   #   vitest (3 shards) - the full `vitest run` (workers, dom and node projects). It covers every
   #                       `vitest run <subset>` in ci:cp1..cp10 and the @tangebricks/studio-web unit tests.
-  #   e2e               - `pnpm ci:e2e`: the full Playwright suite (covers studio:a11y, the cp5..cp7
-  #                       test:e2e subsets and sandbox-to-byoc), then studio:scorecard, which reads
-  #                       its JSON report.
+  #   e2e               - `pnpm ci:e2e`: the full Playwright suite (covers studio:a11y, the Studio tells check
+  #                       e2e/tells.spec.ts, the cp5..cp7 test:e2e subsets and sandbox-to-byoc), then
+  #                       studio:scorecard, which reads its JSON report.
   #   gates             - `pnpm lint` (oxlint correctness), `pnpm lint:types` (type-aware oxlint on the money, auth
   #                       and deploy paths), `pnpm format:check` (Prettier), `pnpm lint:deps` (import boundaries,
   #                       dependency-cruiser), `pnpm lint:unused` (unused files, exports and dependencies,
-  #                       knip), then `pnpm ci:gates`: lints, docs links (`pnpm docs:links`), typecheck,
-  #                       catalog, evidence, story and MCP gates.
+  #                       knip), then `pnpm ci:gates`: lints (including `pnpm lint:studio-ui`, the Studio brand lint
+  #                       whose apps/studio-web/ui-baseline.json may only shrink), docs links (`pnpm docs:links`),
+  #                       typecheck, catalog, evidence, story and MCP gates.
   #                       Then the live-canary fetch (continue-on-error) and `pnpm ci:tiers`
   #                       (catalog:tiers), so evidence:check sees only committed evidence.
   #   proof             - `pnpm ci:proof`: boot, proof, restore drill and the studio/beta/sandbox gates.
@@ -98,7 +99,9 @@ jobs:
         run: pnpm vitest run --shard=${{ matrix.shard }}/3
 
   e2e:
-    runs-on: ubuntu-latest
+    # Pinned: on the ubuntu-latest (26.04) runner image from 2026-12-07, Playwright's --with-deps install fails
+    # (fonts-freefont-ttf and other font packages have no install candidate).
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -119,8 +122,8 @@ jobs:
       - name: Install dependencies (frozen lockfile)
         run: pnpm install --frozen-lockfile
 
-      - name: Install Playwright Chromium
-        run: pnpm exec playwright install --with-deps chromium
+      - name: Install Playwright Chromium and WebKit
+        run: pnpm exec playwright install --with-deps chromium webkit
 
       - name: Run full Playwright suite, then the parity scorecard
         run: pnpm ci:e2e

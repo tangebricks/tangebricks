@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { e2eProjectToken } from "./project-token.ts";
+import { pickProject } from "./shell-helpers.ts";
 
 test.describe("Story 2.7: Live WebSocket Sync (p95 <= 2,000 ms), Author Badges, and Node Highlights", () => {
   test("propagates 10 sequential MCP mutations to Chromium within p95 <= 2,000 ms with agent:Claude Desktop badges, canvas node highlights, and Change Ledger entries (AC 1, AC 2, AC 3)", async ({
@@ -14,16 +15,14 @@ test.describe("Story 2.7: Live WebSocket Sync (p95 <= 2,000 ms), Author Badges, 
     await page.getByTestId("auth-submit-button").click();
 
     await expect(page.getByTestId("studio-shell")).toBeVisible();
-    await expect(page.getByTestId("sync-status-chip")).toContainText("Live");
+    await expect(page.getByTestId("env-chip")).toHaveAttribute("data-sync", "saved");
 
     // Select the live-sync-proj project
-    await page.getByTestId("project-selector").selectOption("live-sync-proj");
-    await expect(page.getByTestId("topbar-revision-badge")).toHaveText("r0");
+    await pickProject(page, "live-sync-proj");
+    await expect(page.getByTestId("env-chip")).toHaveAttribute("data-current-revision", "r0");
 
-    // Enable Follow AI toggle and open AI Change Ledger tab in Right Dock
-    await page.getByTestId("follow-ai-toggle").click();
-    await expect(page.getByTestId("follow-ai-toggle")).toHaveAttribute("aria-pressed", "true");
-    await page.getByTestId("right-dock-tab-ledger").click();
+    // Story 13.1: the legacy page tools strip and its Follow AI toggle are gone, so the page stays where it is while the
+    // agent edits; the canvas is opened below. (test/live-sync.test.tsx covers Follow AI and the highlights.)
 
     const mutations: Array<{
       step: number;
@@ -299,7 +298,7 @@ test.describe("Story 2.7: Live WebSocket Sync (p95 <= 2,000 ms), Author Badges, 
       expect(mcpRes.status()).toBe(200);
       const tCommit = Date.now();
 
-      await expect(page.getByTestId("topbar-revision-badge")).toHaveText(`r${mut.step}`, { timeout: 2_000 });
+      await expect(page.getByTestId("env-chip")).toHaveAttribute("data-current-revision", `r${mut.step}`, { timeout: 2_000 });
       const deltaMs = Date.now() - tCommit;
       latenciesMs.push(deltaMs);
     }
@@ -312,16 +311,17 @@ test.describe("Story 2.7: Live WebSocket Sync (p95 <= 2,000 ms), Author Badges, 
     console.log(`[CP2 Live Sync] 10 mutations latencies (ms): ${latenciesMs.join(", ")} | median=${medianMs}ms | p95=${p95Ms}ms`);
     expect(p95Ms).toBeLessThanOrEqual(2_000);
 
-    // Follow AI switched active view to Workflows canvas and highlighted the latest node
+    // The agent's workflow is on the canvas, its latest step named as Claude Desktop's.
+    await page.getByTestId("sidebar-item-workflows").click();
     await expect(page.getByTestId("view-workflows")).toBeVisible();
     await expect(page.getByTestId("canvas-node-node-out")).toBeVisible();
-    await expect(page.getByTestId("canvas-node-node-out")).toHaveAttribute("data-highlighted", "true");
-    await expect(page.getByTestId("node-author-badge-node-out")).toContainText("agent:Claude Desktop");
+    await expect(page.getByTestId("node-author-badge-node-out")).toHaveText("Claude Desktop");
 
-    // Verify AI Change Ledger in Right Dock has all 10 revisions with agent:Claude Desktop badge
-    await page.getByTestId("right-dock-tab-ledger").click();
-    await expect(page.getByTestId("right-dock-ledger-panel")).toBeVisible();
-    await expect(page.getByTestId("ledger-entry-10")).toBeVisible();
-    await expect(page.getByTestId("ledger-author-badge-10")).toContainText("agent:Claude Desktop");
+    // History's timeline has all 10 revisions, by Claude Desktop (story 8.5: the Right Dock's ledger tab is gone)
+    await page.getByTestId("sidebar-item-history").click();
+    const timeline = page.getByTestId("view-history").getByRole("listbox", { name: "Changes and deploys" });
+    await expect(timeline.getByRole("option").first()).toBeVisible({ timeout: 15_000 });
+    await expect(timeline.getByRole("option").first()).toContainText("Claude Desktop");
+    await expect.poll(() => timeline.getByRole("option").filter({ hasText: "Claude Desktop" }).count()).toBeGreaterThanOrEqual(10);
   });
 });

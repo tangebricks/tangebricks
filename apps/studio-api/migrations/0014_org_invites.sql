@@ -1,0 +1,11 @@
+-- Story 11.16: studio_org_invites (in-app invites to an organization, which the invited person accepts or declines).
+--
+-- This migration is intentionally a no-op, as 0011 to 0013 are. The table and its indexes are created by Studio's
+-- runtime schema step (ensureStudioD1Schema in apps/studio-api/src/blueprint-do.ts) with CREATE ... IF NOT EXISTS, so a
+-- database the Worker reached first and one that `wrangler d1 migrations apply` reaches first end up the same. The file
+-- keeps the number so the sequence stays intact.
+--
+-- Columns: id, org_id, email, role, invited_by, status (pending, accepted, declined, cancelled), created_at and
+-- expires_at (both reset when an owner or admin re-sends or changes the invite), responded_at, responded_by, and
+-- issued_at: when the invite was first issued, never moved by a re-send. An owner or admin invite accepted without a
+-- verified email needs an account older than issued_at. A guarded ALTER adds issued_at to tables made before it.

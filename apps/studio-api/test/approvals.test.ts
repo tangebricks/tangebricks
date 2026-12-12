@@ -22,6 +22,7 @@ import studioSecretVaultSql from "../migrations/0002_studio_secret_vault.sql?raw
 import cp5DeployTokensSql from "../migrations/0003_cp5_deploy_tokens.sql?raw";
 import approvalsSql from "../migrations/0006_approval_requests.sql?raw";
 import { app as studioApp } from "../src/index.ts";
+import { STARTER_TEMPLATES } from "../src/templates.ts";
 import type { StudioApiEnv } from "../src/index.ts";
 
 const rawEnv = env as unknown as StudioApiEnv;
@@ -729,6 +730,31 @@ describe("AD-V8: approval binding, release on failure, and the other gated route
     expect(imported.status, JSON.stringify(imported.body)).toBe(200);
     const bySession = await call(`/api/projects/${other.project}/import`, { token: other.owner.token, body: { bundle: exported.body, mode: "replace" } });
     expect(bySession.status).toBe(200);
+  });
+
+  it("Story 8.12 review: a named templateId is part of an MCP import's approval; another one is stale", async () => {
+    const w = await world();
+    const bundle = { ...STARTER_TEMPLATES["ai-credits-saas"].bundle, project: w.project };
+    const first = await call(`/api/projects/${w.project}/import`, { token: w.agent.token, body: { bundle, mode: "replace", templateId: "ai-credits-saas" } });
+    expect(first.status, JSON.stringify(first.body)).toBe(403);
+    const id = first.body.error.approvalId as string;
+    expect((await approvalRow(w, id))?.summary).toMatchObject({ templateId: "ai-credits-saas" });
+    await approve(w, id);
+    const swapped = await call(`/api/projects/${w.project}/import`, {
+      token: w.agent.token,
+      body: { bundle, mode: "replace", templateId: "reference-ai-saas", approvalId: id },
+    });
+    expect(swapped.status).toBe(409);
+    expect(swapped.body.error.code).toBe("APPROVAL_STALE");
+    const dropped = await call(`/api/projects/${w.project}/import`, { token: w.agent.token, body: { bundle, mode: "replace", approvalId: id } });
+    expect(dropped.status).toBe(409);
+    const imported = await call(`/api/projects/${w.project}/import`, {
+      token: w.agent.token,
+      body: { bundle, mode: "replace", templateId: "ai-credits-saas", approvalId: id },
+    });
+    expect(imported.status, JSON.stringify(imported.body)).toBe(200);
+    const recorded = await studioDb.prepare("SELECT template_id FROM studio_project_templates WHERE project_id = ?").bind(w.project).first();
+    expect(recorded).toEqual({ template_id: "ai-credits-saas" });
   });
 
   it("an MCP token cannot reject an approval request (APPROVAL_SESSION_REQUIRED)", async () => {

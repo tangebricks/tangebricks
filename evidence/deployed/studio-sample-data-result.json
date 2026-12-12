@@ -1,0 +1,136 @@
+{
+  "story": "8.12",
+  "commandStartedAt": "2026-12-06T20:59:55.272Z",
+  "finishedAt": "2026-12-06T21:01:40.238Z",
+  "completed": true,
+  "mechanism": "studio-web built with vite -> one temporary Worker: main = apps/studio-api/src/index.ts (this branch: starter templates declare sample rows, applying a template records it, and a template project's sandbox deploy adds them in a sample_data step), assets = apps/studio-web/dist with not_found_handling single-page-application and run_worker_first [/api/*, /mcp/*, /mcp], D1 STUDIO_DB with Studio migrations applied remotely, BLUEPRINT_DO and SANDBOX_DO (each project's hosted sandbox is its own Durable Object, its database the DO's SQLite), generated secrets, PX_ENVIRONMENT=preview -> npx playwright test --project=live apps/studio-web/e2e-live/template-sample-data.live.spec.ts (STUDIO_LIVE_URL) in Chromium: sign up, create an empty project, pick AI Credits SaaS in Overview's template picker, press Try your app, wait for done and read the 'Add sample data' step, press Send request (the sample request from the page) and GET the same path with the browser's session, then POST a second sandbox deploy with the same session and read the sample request again. Teardown from the ledger.",
+  "names": {
+    "worker": "px-tangebricks-test-b6d1efab-studio",
+    "database": "px-tangebricks-test-b6d1efab-studio-db"
+  },
+  "url": "https://px-tangebricks-test-b6d1efab-studio.<account-subdomain>.workers.dev",
+  "attempts": {
+    "total": 1,
+    "runs": [
+      {
+        "attempt": 1,
+        "at": "2026-12-06T21:01:31.253Z",
+        "result": "passed"
+      }
+    ]
+  },
+  "checks": {
+    "sampleData": {
+      "story": "8.12",
+      "passed": true,
+      "rows": [
+        {
+          "row": "project",
+          "result": "signed up in the browser; new empty project; picked AI Credits SaaS from the picker; next action Try your app"
+        },
+        {
+          "row": "first deploy",
+          "result": "Try your app pressed once (POST /sandbox/deploy 200); 31 steps all done, \"Add sample data\" right after \"Add your data tables\", saying \"Added 6 sample rows to usage_ledgers.\"; \"Your app is running in the sandbox. Done in 9.3 seconds.\""
+        },
+        {
+          "row": "sample request",
+          "result": "shown as \"GET <studio>/api/projects/<project>/sandbox/app/data/usage_ledgers\"; Send request from the page -> 200 with 6 rows; GET with the browser session -> 200 application/json, the same 6 rows; all in workspace ws_default; people: Asha Rao, Ben Okafor, Chen Li"
+        },
+        {
+          "row": "redeploy",
+          "result": "second POST /sandbox/deploy -> 200; its sample_data step skipped: \"The sample rows were added on the first deploy, so your data is left as it is.\"; the sample request then -> the same 6 rows, none added"
+        }
+      ],
+      "observed": {
+        "stepTitles": [
+          "Build your app",
+          "Create the database",
+          "Set up the database",
+          "Set up the database",
+          "Set up the database",
+          "Set up the database",
+          "Set up the database",
+          "Set up the database",
+          "Set up the database",
+          "Set up the database",
+          "Set up the database",
+          "Set up the database",
+          "Set up the database",
+          "Set up the database",
+          "Set up the database",
+          "Set up the database",
+          "Set up the database",
+          "Set up the database",
+          "Set up the database",
+          "Set up the database",
+          "Set up the database",
+          "Set up the database",
+          "Set up the database",
+          "Set up the database",
+          "Set up the database",
+          "Set up the database",
+          "Set up the database",
+          "Start your app",
+          "Load your workflows",
+          "Add your data tables",
+          "Add sample data"
+        ],
+        "sampleRows": [
+          {
+            "title": "Asha Rao bought 500 credits on the Starter plan",
+            "status": "active",
+            "workspace_id": "ws_default"
+          },
+          {
+            "title": "Asha Rao used 40 credits to summarise a sales call",
+            "status": "active",
+            "workspace_id": "ws_default"
+          },
+          {
+            "title": "Ben Okafor bought 2000 credits on the Pro plan",
+            "status": "active",
+            "workspace_id": "ws_default"
+          },
+          {
+            "title": "Ben Okafor used 120 credits to draft three product descriptions",
+            "status": "active",
+            "workspace_id": "ws_default"
+          },
+          {
+            "title": "Chen Li used 15 credits to translate a support reply",
+            "status": "active",
+            "workspace_id": "ws_default"
+          },
+          {
+            "title": "Chen Li's 100 trial credits ran out",
+            "status": "archived",
+            "workspace_id": "ws_default"
+          }
+        ]
+      }
+    }
+  },
+  "teardown": {
+    "resources": [
+      {
+        "kind": "d1_database",
+        "name": "px-tangebricks-test-b6d1efab-studio-db",
+        "status": "removed"
+      },
+      {
+        "kind": "worker_script",
+        "name": "px-tangebricks-test-b6d1efab-studio",
+        "status": "removed"
+      }
+    ],
+    "verifiedByApi": {
+      "workerScriptsLeft": 0,
+      "d1DatabasesLeft": 0,
+      "durableObjectNamespacesLeft": 0
+    },
+    "urlAfterTeardown": {
+      "at": "2026-12-06T21:01:55.301Z",
+      "status": 404
+    }
+  }
+}

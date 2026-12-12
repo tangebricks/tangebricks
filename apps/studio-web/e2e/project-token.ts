@@ -117,3 +117,36 @@ export async function e2eOwnerApi(path: string, body?: unknown, method?: string)
   const res = await api(path, { cookie, ...(body !== undefined ? { body } : {}), ...(method ? { method } : {}) });
   return { status: res.status, body: ((await res.json().catch(() => ({}))) ?? {}) as Record<string, unknown> };
 }
+
+/**
+ * Story 11.25: a real (not test) run writes to the project's preview data store, and Studio has no shared database to
+ * fall back on, so a spec that runs a workflow for real first deploys the project's preview sandbox, as a person would.
+ */
+export async function e2eDeployPreviewSandbox(project: string): Promise<void> {
+  const res = await e2eOwnerApi(`/api/projects/${encodeURIComponent(project)}/sandbox/deploy`, {});
+  if (res.status !== 200) throw new Error(`sandbox deploy of ${project} answered ${res.status}: ${JSON.stringify(res.body)}`);
+}
+
+/**
+ * Story 11.16: someone joins an org the way a person does. They sign up (when `signUp`), the Acme owner invites their
+ * email with `role`, and they accept the invite with their own session.
+ */
+export async function e2eJoinOrg(
+  orgId: string,
+  person: { email: string; password: string; name: string },
+  role: "admin" | "builder" | "viewer",
+  options: { signUp?: boolean } = {},
+): Promise<void> {
+  if (options.signUp !== false) {
+    const signedUp = await api("/api/auth/sign-up/email", { body: { name: person.name, email: person.email, password: person.password } });
+    if (!signedUp.ok) throw new Error(`${person.email} could not sign up: HTTP ${signedUp.status}`);
+  }
+  const invited = await e2eOwnerApi(`/api/orgs/${encodeURIComponent(orgId)}/members`, { email: person.email, role });
+  const inviteId = (invited.body.invite as { id?: string } | undefined)?.id;
+  if (invited.status !== 202 || !inviteId) throw new Error(`could not invite ${person.email}: HTTP ${invited.status}`);
+  const signedIn = await api("/api/auth/sign-in/email", { body: { email: person.email, password: person.password } });
+  const cookie = (signedIn.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+  if (!signedIn.ok || !cookie) throw new Error(`${person.email} could not sign in: HTTP ${signedIn.status}`);
+  const accepted = await api(`/api/me/invites/${encodeURIComponent(inviteId)}/accept`, { cookie, body: { expectedRole: role } });
+  if (accepted.status !== 200) throw new Error(`${person.email} could not accept the invite: HTTP ${accepted.status}`);
+}

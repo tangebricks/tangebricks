@@ -11,6 +11,7 @@ import {
   applyOps,
   collectBlueprintActionableIssues,
   computeReadiness,
+  collectOpTargets,
   createEmptyBlueprint,
   semanticHash,
   sha256HexSync,
@@ -77,8 +78,8 @@ describe("BlueprintStateSchema v2 & sha256HexSync", () => {
 });
 
 describe("Every op kind happy path and round-trip inverse (AC 3, AC 4, AC 7)", () => {
-  test("covers all 19 op kinds in OpSchema with exact inverse restoration of semanticHash", () => {
-    expect(OP_TYPES).toHaveLength(19);
+  test("covers all 21 op kinds in OpSchema with exact inverse restoration of semanticHash", () => {
+    expect(OP_TYPES).toHaveLength(21);
 
     let state = createEmptyBlueprint("studio-contract");
 
@@ -276,6 +277,29 @@ describe("Every op kind happy path and round-trip inverse (AC 3, AC 4, AC 7)", (
       nodeId: "p2",
     });
     expect(state.workflows[0]?.nodes.map((n) => n.id)).toEqual(["p1", "t1"]);
+    expect(state.workflows[0]?.edges.map((e) => e.id)).toEqual(["e-t1-p1"]);
+
+    // 14b. rename_workflow (story 9.4): the id, steps and edges stay; the inverse renames it back
+    state = assertInverseRestoresSemanticHash(state, {
+      opId: "op-14b",
+      type: "rename_workflow",
+      workflowId: "wf-onboarding",
+      name: "Account onboarding",
+    });
+    expect(state.workflows[0]?.name).toBe("Account onboarding");
+    expect(state.workflows[0]?.nodes.map((n) => n.id)).toEqual(["p1", "t1"]);
+    expect(state.workflows[0]?.edges.map((e) => e.id)).toEqual(["e-t1-p1"]);
+
+    // 14c. set_workflow_trigger (story 9.5): the trigger step t1 becomes a queue trigger in place; edges stay
+    state = assertInverseRestoresSemanticHash(state, {
+      opId: "op-14c",
+      type: "set_workflow_trigger",
+      workflowId: "wf-onboarding",
+      trigger: { kind: "queue" },
+      step: { id: "t1", type: "trigger.queue", label: "Queue trigger", data: {} },
+    });
+    expect(state.workflows[0]?.trigger).toEqual({ kind: "queue" });
+    expect(state.workflows[0]?.nodes.find((n) => n.id === "t1")?.type).toBe("trigger.queue");
     expect(state.workflows[0]?.edges.map((e) => e.id)).toEqual(["e-t1-p1"]);
 
     // 15. remove_workflow
@@ -1129,6 +1153,43 @@ describe("Purity and targetKey extraction", () => {
       random.mockRestore();
       uuid.mockRestore();
     }
+  });
+
+  test("Story 10.3 review: a workflow step whose brick is off is a readiness need (STEP_BRICK_OFF); with the brick on it is not", () => {
+    const withStep = (bricks: string[]): BlueprintState => ({
+      ...createEmptyBlueprint("step-brick-off"),
+      bricks: bricks.map((id) => ({ id, config: {} })),
+      workflows: [
+        {
+          id: "wf-pay",
+          name: "Charge",
+          nodes: [
+            { id: "t1", type: "trigger.manual", data: {} },
+            { id: "d1", type: "credit-wallet.debit", data: { amount: 5 } },
+          ],
+          edges: [{ id: "e1", source: "t1", target: "d1", sourceHandle: "out", targetHandle: "in" }],
+        },
+      ],
+    });
+    const off = computeReadiness(withStep(["multi-workspace"]), catalog).needs.filter((n) => n.code === "STEP_BRICK_OFF");
+    expect(off).toEqual([
+      {
+        code: "STEP_BRICK_OFF",
+        path: "bricks.credit-wallet.steps.wf-pay.d1",
+        message: 'workflow "wf-pay" step "d1" (credit-wallet.debit) needs brick "credit-wallet", which is not enabled',
+        suggestedFix: 'Enable brick "credit-wallet" with enable_brick, or remove step "d1" from workflow "wf-pay"',
+      },
+    ]);
+    expect(computeReadiness(withStep(["multi-workspace"]), catalog).ready).toBe(false);
+    expect(computeReadiness(withStep(["multi-workspace", "credit-wallet"]), catalog).needs.some((n) => n.code === "STEP_BRICK_OFF")).toBe(false);
+  });
+
+  test("Story 10.3 review: turning a brick on or off claims the shared brick set; a settings change does not", () => {
+    const state = createEmptyBlueprint("brick-set");
+    const keys = (op: Parameters<typeof collectOpTargets>[0]) => collectOpTargets(op, state, state);
+    expect(keys({ opId: "1", type: "enable_brick", brickId: "cron-alarms" })).toEqual(["brick:cron-alarms", "bricks:set"]);
+    expect(keys({ opId: "2", type: "remove_brick", brickId: "multi-workspace" })).toEqual(["brick:multi-workspace", "bricks:set"]);
+    expect(keys({ opId: "3", type: "configure_brick", brickId: "multi-workspace", config: {} })).toEqual(["brick:multi-workspace"]);
   });
 
   test("targetKey extracts deterministic logical targets for ops", () => {

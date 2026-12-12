@@ -197,7 +197,8 @@ prefix, so every `/messages` path stays behind the workspace guard (`/api/messag
 `omnichannel-outbound.send_message` as assembled sends through an `"outbox"` email channel with no adapter at all (the
 outbox is built in; its output says `delivered: false`), and fails `NOT_CONFIGURED` for any other provider. A host with
 adapters registers `createSendOutboundMessageExecutor({ adapters })` for that node type: it reads the message from the `in` port
-(`{ recipient, body?, subject?, template?, channel? }`), sends through the same dispatcher path in the run's verified
+(`{ recipient, body?, subject?, template?, channel? }`), or, when any of the node's `to`, `subject` and `body` settings is set, the message those settings give (since 2.1.0: the
+recipient is then `to` alone, and a `to` that resolves to no text fails `SEND_TO_EMPTY` without sending), sends through the same dispatcher path in the run's verified
 workspace (the node declares the `DB` binding and the `PX_CHANNEL_CREDENTIALS_KEY` secret), and throws on any refusal
 or failed delivery. Anyone who can run a workflow could trigger it, so it sends only through a channel an owner or
 admin marked `workflowSendAllowed`; any other channel refuses with `WORKFLOW_SEND_NOT_ALLOWED`.

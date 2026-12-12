@@ -1,20 +1,16 @@
 import { computeSemanticDiff, createEmptyBlueprint, evaluateProposalSelection, normalizeBlueprintState, semanticHash } from "@tangebricks/blueprint";
 import { create } from "zustand";
 import {
-  acceptProjectProposal,
   commitProjectOps,
   deleteProjectSecret,
   fetchProjectActivity,
   fetchProjectProposals,
-  fetchProjectApprovals,
-  decideProjectApproval,
   fetchProjectRevisionState,
   fetchProjectRunDetail,
-  fetchProjectRuns,
   fetchProjectSecrets,
   fetchWorkflowPins,
+  StudioApiError,
   pinWorkflowNodeOutput,
-  rejectProjectProposal,
   rerunWorkflowFromNode,
   revertProjectToRevision,
   runNodeTestStep,
@@ -24,10 +20,8 @@ import {
 } from "./api.ts";
 import type {
   ActivityFeedEventPayload,
-  ApprovalRequestRecord,
   CommitOpsError,
   PinnedNodeOutputRecord,
-  RunHistoryFilterParams,
   RunHistoryItem,
   RunNodeTestStepInput,
   RunReplayDetailResponse,
@@ -64,9 +58,7 @@ import type {
   SemanticDiff,
   StudioNavTab,
   StudioOrg,
-  StudioOrgRole,
   StudioProjectSummary,
-  StudioRightDockTab,
   StudioSecretMetadata,
   StudioSecretUsedByTarget,
   StudioSelection,
@@ -75,6 +67,23 @@ import type {
   SyncStatus,
   WorkflowDefinition,
 } from "./types.ts";
+import { readinessCopy, subjectOfIssue } from "./copy/readiness.ts";
+import { COMPARE_COPY, PIN_ANNOUNCEMENTS, REPLAY_COPY } from "./copy/workflows.ts";
+import { activeRoleOf, can } from "./data/permissions.ts";
+import { isDryOutput } from "./dry-output.ts";
+import {
+  DEFAULT_LOGS_FILTERS,
+  DEFAULT_VIEW,
+  isPageSelection,
+  navigateStudio,
+  sameSelection,
+  sameView,
+  studioHistoryBack,
+  studioHistoryIndex,
+  viewFromSearch,
+} from "./navigation.ts";
+import type { StudioNavigateOptions, StudioRoute, StudioView } from "./navigation.ts";
+import { connection, onPendingSavesChange, pendingSaveCount, syncStatusOf } from "./sync-status.ts";
 
 export const MAX_UNDO_STACK_DEPTH = 60;
 
@@ -132,16 +141,6 @@ export interface NodeLiveTelemetryState {
   timestamp: string;
 }
 
-interface StudioRunsFilterState {
-  env: "preview" | "production";
-  workflowId: string;
-  status: string;
-  trigger: string;
-  timeRange: string;
-  from: string;
-  to: string;
-}
-
 interface ActiveRunReplayState {
   run: RunHistoryItem;
   stepEvents: WorkflowRunStepEvent[];
@@ -151,6 +150,13 @@ interface ActiveRunReplayState {
   isHistoricalRevision: boolean;
   historicalState: BlueprintState;
   historicalWorkflow: WorkflowDefinition | null;
+  /** Story 9.8 review: which run in which environment this is (`replayKey`); an environment change loads it again. */
+  key?: string;
+}
+
+/** Story 9.8 review: a replay is one run in one environment. */
+function replayKey(env: "preview" | "production", runId: string): string {
+  return `${env}:${runId}`;
 }
 
 export interface IncomingTelemetryFrame {
@@ -185,7 +191,8 @@ export interface IncomingRevisionEnvelope {
 }
 
 interface HighlightInfo {
-  authorLabel: string;
+  /** Who made the change; pages name them with data/people.ts `authorDisplayName` (story 12.15: never an id). */
+  author: AuthorAttribution;
   isAgent: boolean;
   revision: number;
   expiresAt: number;
@@ -212,18 +219,12 @@ export interface StudioState {
   catalog: Record<string, CatalogBrickManifest>;
   integrations: Record<string, { manifest: CatalogIntegrationManifest; nodes?: CatalogNodeDefinition[] }>;
   activeNav: StudioNavTab;
-  rightDockOpen: boolean;
-  rightDockTab: StudioRightDockTab;
   selection: StudioSelection | null;
   commandPaletteOpen: boolean;
-  commandPaletteQuery: string;
+  /** Story 7.9: Saved, Saving or Offline. Derived only by refreshSyncStatus (below); nothing sets it directly. */
   syncStatus: SyncStatus;
-  isLoadingMain: boolean;
   presence: PresenceMember[];
   backendMapOutlineMode: boolean;
-  bricksShowExperimental: boolean;
-  bricksCategoryFilter: string;
-  bricksSearchQuery: string;
   activeWorkflowId: string | null;
   workflowOutlineMode: boolean;
   workflowNodeSearch: string;
@@ -233,6 +234,12 @@ export interface StudioState {
   ledgerAuthorFilter: string;
   diffComparison: DiffComparisonSelection | null;
   mutationError: string | null;
+  /**
+   * Story 9.9 review: the Workflows page's one alert (under More): a More action's failure, or a keyboard change the
+   * canvas refused (a stale paste, a change while read-only, an undo that failed).
+   */
+  canvasAlert: { text: string; details?: string } | null;
+  setCanvasAlert: (alert: { text: string; details?: string } | null) => void;
   isMutating: boolean;
   secrets: StudioSecretMetadata[];
   issuesDrawerOpen: boolean;
@@ -243,6 +250,18 @@ export interface StudioState {
   dirtyTarget: DirtyTargetState | null;
   pendingConflict: PendingConflictState | null;
   stepTestResults: Record<string, TestStepResponse>;
+  /**
+   * Story 9.7: each workflow's latest test run (the header's Test, `mode: "test"`): what was not sent, sent for real or
+   * not run, and each step's error. A step's Test tab shows that run's result for the step until the step is tested.
+   */
+  lastTestRunByWorkflow: Record<string, WorkflowRunApiResponse>;
+  /** Story 9.7: the sample payload typed for each workflow's test, kept for the session. */
+  testPayloadByWorkflow: Record<string, string>;
+  /**
+   * Story 9.7: each step's settings (JSON) when the workflow's last test run started, so a result shown from that run is
+   * marked out of date once the step's settings change.
+   */
+  testRunSettingsByWorkflow: Record<string, Record<string, string>>;
   pinnedStepOutputs: Record<string, Record<string, unknown>>;
   pinnedOutputsByWorkflow: Record<string, Record<string, PinnedNodeOutputRecord>>;
   usePinnedData: boolean;
@@ -252,31 +271,66 @@ export interface StudioState {
   lastTelemetryCursor: number;
   isRunningWorkflow: boolean;
   prefersReducedMotion: boolean;
-  runsList: RunHistoryItem[];
-  runsFilters: StudioRunsFilterState;
   runHistoryDrawerOpen: boolean;
-  isLoadingRuns: boolean;
   activeReplayRun: ActiveRunReplayState | null;
+  /**
+   * Story 9.8: the run the URL's `run=` names while its detail loads, and why it could not be shown (the code is kept,
+   * the page says it in words, AD-10). A replay that fails to load never shows a made-up run.
+   */
+  /** The `replayKey` loading. */
+  replayLoading: string | null;
+  replayProblem: { runId: string; key: string; code: string | null; message: string } | null;
   proposals: ProposalRecord[];
-  /** AD-V8: approval requests for destructive actions an MCP agent asked for (deploy, promote, rollback, revert). */
-  approvals: ApprovalRequestRecord[];
+  /** The project `proposals` was loaded for (null before the first load): an id the URL names is judged against it. */
+  proposalsProject: string | null;
   activeProposalId: string | null;
+  /**
+   * Story 8.4: a canvas preview opened from Inbox ("Show on canvas"): which suggested change, and whether the way back
+   * to Inbox was just taken (the Inbox then focuses the item's heading once). Only then does the review bar offer
+   * "Back to Inbox". `inboxEntry` is the history index of the Inbox item's entry the preview was pushed on top of.
+   */
+  inboxReview: { proposalId: string; returning: boolean; inboxEntry: number | null } | null;
   selectedProposalOpIds: string[];
-  proposalValidationError: string | null;
   activityFeed: ActivityFeedEventPayload[];
   activityAuthorFilter: string;
   activityTypeFilter: string;
   activityWindowFilter: string;
+  /** How the current page is viewed (tab, drawer, filters): mirrored from the route's search (story 7.8). */
+  view: StudioView;
+  /** A proposal the URL names (`?proposal=`) that is not under review yet: it opens once the proposals have loaded. */
+  requestedProposalId: string | null;
+  /** True once the session check on load has answered (signed in or not). */
+  authChecked: boolean;
+  /**
+   * The session check could not get an answer (a network error or a 5xx; story 7.14 review): not known to be signed
+   * out, so Studio says it couldn't reach the server, with Retry, rather than sending the visitor to sign in.
+   */
+  authUnreachable: boolean;
+  /**
+   * Which signed-in session the store holds; a sign-out (or a store reset) moves it on. An action that awaits the
+   * network drops its answer when the session it started in has ended (story 7.14 review).
+   */
+  sessionEpoch: number;
+
+  /** Mirrors a route (page, project or org, selection, search) into the store. It never navigates. */
+  applyRoute: (route: StudioRoute) => void;
+  /** Changes how the page is viewed and puts it in the URL (a replace when `replace` is set). */
+  setView: (patch: Partial<StudioView>, options?: StudioNavigateOptions) => void;
+  setAuthChecked: (checked: boolean) => void;
+  setAuthUnreachable: (unreachable: boolean) => void;
 
   loadProjectProposals: (status?: ProposalStatus) => Promise<ProposalRecord[]>;
-  loadProjectApprovals: () => Promise<ApprovalRequestRecord[]>;
-  decideApproval: (approvalId: string, decision: "approve" | "reject") => Promise<void>;
-  startProposalReview: (proposalId: string, navigateTo?: StudioNavTab) => void;
-  toggleProposalOp: (opId: string) => void;
-  setAllProposalOpsSelected: (selected: boolean) => void;
+  startProposalReview: (proposalId: string, navigateTo?: StudioNavTab, options?: StudioNavigateOptions) => void;
   exitProposalReview: () => void;
-  acceptActiveProposal: (opIds?: string[]) => Promise<{ ok: true; revision: number } | { ok: false; error: string }>;
-  rejectActiveProposal: (reason?: string) => Promise<{ ok: true } | { ok: false; error: string }>;
+  /** Story 8.4: Inbox is opening the canvas preview of this suggested change ("Show on canvas"). */
+  openReviewFromInbox: (proposalId: string) => void;
+  /**
+   * Story 8.4: leaves the canvas preview for that item in Inbox: back in history when the entry below is that Inbox
+   * item, otherwise a replace, so the history never holds the item twice.
+   */
+  returnToInbox: () => void;
+  /** Story 8.4: the Inbox has focused the item it came back to. */
+  finishInboxReturn: () => void;
   applyIncomingProposalFrame: (frame: {
     type: "proposal";
     action: "created" | "accepted" | "partially_accepted" | "rejected";
@@ -290,32 +344,42 @@ export interface StudioState {
 
   setUsePinnedData: (enabled: boolean) => void;
   loadWorkflowPins: (workflowId: string) => Promise<Record<string, PinnedNodeOutputRecord>>;
-  pinNodeOutput: (workflowId: string, nodeId: string, output: unknown, sourceRunId?: string | null) => Promise<{ ok: true } | { ok: false; error: string }>;
+  pinNodeOutput: (
+    workflowId: string,
+    nodeId: string,
+    output: unknown,
+    sourceRunId?: string | null,
+  ) => Promise<{ ok: true } | { ok: false; error: string; code?: string }>;
   unpinNodeOutput: (workflowId: string, nodeId: string) => Promise<{ ok: true } | { ok: false; error: string }>;
   rerunFromNode: (
     runId: string,
     fromNodeId: string,
     useCurrentDraftRev?: boolean,
-  ) => Promise<{ ok: true; response: WorkflowRunApiResponse } | { ok: false; error: string }>;
+  ) => Promise<{ ok: true; response: WorkflowRunApiResponse } | { ok: false; error: string; code?: string }>;
 
-  setRunHistoryDrawerOpen: (open: boolean) => void;
-  toggleRunHistoryDrawer: () => void;
-  setRunsFilters: (patch: Partial<StudioRunsFilterState>) => void;
-  loadProjectRuns: (overrideFilters?: Partial<StudioRunsFilterState>) => Promise<RunHistoryItem[]>;
+  /** Story 9.8: opens the Workflows page's runs drawer, or closes it (push). */
+  setWorkflowDrawer: (tab: "runs" | null) => void;
+  /**
+   * Replays a run on the canvas (story 9.8: its URL is `/workflows/<workflow>?run=<id>&step=<step>`). A push, or a
+   * replace for `move` (arrow keys in the runs drawer). Wallet ledger and log entries reach a replay through it too.
+   */
   startRunReplay: (
     runId: string,
     env?: "preview" | "production",
     targetNodeId?: string | null,
-  ) => Promise<{ ok: true; detail: ActiveRunReplayState } | { ok: false; error: string }>;
+    options?: StudioNavigateOptions,
+  ) => Promise<{ ok: true; detail: ActiveRunReplayState } | { ok: false; error: string; code?: string }>;
+  /** Leaves the replay (a push, so Back returns to it). */
   exitRunReplay: () => void;
+  /** Story 11.8: leaves the replay for Monitor's Logs tab, filtered to the run (a push). */
+  /** Monitor's Logs tab filtered to the run (and to its workflow when known; story 11.9: a ledger entry knows none). */
+  openRunInMonitor: (run: { runId: string; workflowId?: string }) => void;
 
-  setStepTestResult: (workflowId: string, nodeId: string, result: TestStepResponse) => void;
-  setPinnedStepOutput: (nodeId: string, output: Record<string, unknown> | null) => void;
   runTestStep: (
     workflowId: string,
     nodeId: string,
     body: RunNodeTestStepInput,
-  ) => Promise<{ ok: true; result: TestStepResponse } | { ok: false; error: string }>;
+  ) => Promise<{ ok: true; result: TestStepResponse } | { ok: false; error: string; code?: string }>;
   applyIncomingTelemetryFrame: (frame: IncomingTelemetryFrame) => void;
   reconcileTelemetryEvents: (events: WorkflowRunStepEvent[]) => void;
   clearWorkflowTelemetry: (workflowId: string) => void;
@@ -323,36 +387,25 @@ export interface StudioState {
   executeWorkflowTestRun: (
     workflowId: string,
     body?: TriggerWorkflowRunInput,
-  ) => Promise<{ ok: true; response: WorkflowRunApiResponse } | { ok: false; error: string }>;
+  ) => Promise<{ ok: true; response: WorkflowRunApiResponse } | { ok: false; error: string; code?: string }>;
+  /** Story 9.7: remembers the sample payload typed for a workflow's test. */
+  setTestPayload: (workflowId: string, text: string) => void;
 
   setAuth: (user: StudioUser | null, orgs?: StudioOrg[], activeOrgId?: string | null) => void;
   signOut: () => void;
-  setOrgs: (orgs: StudioOrg[], activeOrgId?: string | null) => void;
   selectOrg: (orgId: string) => void;
   setProjects: (projects: StudioProjectSummary[], activeProjectId?: string | null) => void;
   selectProject: (projectId: string) => void;
   setProjectData: (input: { project: string; revision?: number; state: BlueprintState; readiness?: ReadinessResult; revisions?: RevisionSummary[] }) => void;
   setRevisions: (revisions: RevisionSummary[]) => void;
-  setCatalog: (catalog: Record<string, CatalogBrickManifest>) => void;
-  setIntegrations: (integrations: Record<string, { manifest: CatalogIntegrationManifest; nodes?: CatalogNodeDefinition[] }>) => void;
   setActiveNav: (nav: StudioNavTab) => void;
-  setRightDockOpen: (open: boolean) => void;
-  toggleRightDock: () => void;
-  setRightDockTab: (tab: StudioRightDockTab) => void;
-  selectItem: (selection: StudioSelection | null, navigateTo?: StudioNavTab) => void;
+  /** Selects an object (and opens it in the inspector); `replace` for an automatic selection the user did not make. */
+  selectItem: (selection: StudioSelection | null, navigateTo?: StudioNavTab, options?: StudioNavigateOptions) => void;
   setCommandPaletteOpen: (open: boolean) => void;
-  setCommandPaletteQuery: (query: string) => void;
-  setSyncStatus: (status: SyncStatus) => void;
-  setIsLoadingMain: (loading: boolean) => void;
-  setPresence: (presence: PresenceMember[]) => void;
   setBackendMapOutlineMode: (outline: boolean) => void;
-  setBricksShowExperimental: (show: boolean) => void;
-  setBricksCategoryFilter: (category: string) => void;
-  setBricksSearchQuery: (query: string) => void;
   setActiveWorkflowId: (workflowId: string | null) => void;
   setWorkflowOutlineMode: (outline: boolean) => void;
   setWorkflowNodeSearch: (search: string) => void;
-  setHighlightedTargets: (targets: Record<string, HighlightInfo>) => void;
   setFollowAi: (follow: boolean) => void;
   setLiveAnnouncement: (message: string) => void;
   setLedgerAuthorFilter: (filter: string) => void;
@@ -362,23 +415,29 @@ export interface StudioState {
   setIssuesDrawerOpen: (open: boolean) => void;
   toggleIssuesDrawer: () => void;
   setHighlightedInspectorField: (field: string | null) => void;
-  jumpToValidationIssue: (issue: StudioValidationIssue) => void;
+  /** `navigate: false` when the caller opens the issue's page through the router itself (Overview's Fix, story 8.8). */
+  jumpToValidationIssue: (issue: StudioValidationIssue, options?: { navigate?: boolean }) => void;
   setDirtyTarget: (dirty: DirtyTargetState | null) => void;
-  setPendingConflict: (conflict: PendingConflictState | null) => void;
+  /**
+   * Story 9.3: a page with unsaved edits asks before the user leaves it. `setActiveNav` and a `selectItem` that goes
+   * to another page call it first; it returns true when it took over (it asks, and runs `proceed` if the user discards).
+   */
+  leaveGuard: ((proceed: () => void) => boolean) | null;
+  setLeaveGuard: (guard: ((proceed: () => void) => boolean) | null) => void;
   resolvePendingConflict: (
     resolution: "mine" | "ai" | "merged",
     fieldChoices?: Record<string, "mine" | "ai">,
   ) => Promise<{ ok: true } | { ok: false; error: string }>;
   startCanvasVisualDiff: (fromRev: number, toRev: number) => Promise<void>;
   clearCanvasVisualDiff: () => void;
-  undoLastBatch: () => Promise<{ ok: true; state: BlueprintState; revision: number } | { ok: false; error: string }>;
+  undoLastBatch: () => Promise<{ ok: true; state: BlueprintState; revision: number } | { ok: false; error: string; code?: string }>;
   redoLastBatch: () => Promise<{ ok: true; state: BlueprintState; revision: number } | { ok: false; error: string }>;
   undoHistoricalRevision: (
     targetRevision: number,
     mode?: "inverse" | "revert-to-parent",
   ) => Promise<{ ok: true; state: BlueprintState; revision: number } | { ok: false; error: string }>;
   loadProjectSecrets: () => Promise<StudioSecretMetadata[]>;
-  upsertSecret: (input: UpsertSecretInput) => Promise<{ ok: true; secret: StudioSecretMetadata } | { ok: false; error: string }>;
+  upsertSecret: (input: UpsertSecretInput) => Promise<{ ok: true; secret: StudioSecretMetadata } | { ok: false; error: string; code?: string }>;
   removeSecret: (ref: string, unbind?: boolean) => Promise<{ ok: true } | { ok: false; error: string }>;
   commitOps: (
     ops: Array<Record<string, unknown>>,
@@ -388,11 +447,29 @@ export interface StudioState {
       baseRevision?: number;
       nextUndoStack?: UndoRedoEntry[];
       nextRedoStack?: UndoRedoEntry[];
+      /**
+       * Story 10.2: what a 409 on a stale baseRevision does. "dialog" (the default) opens the node/brick conflict
+       * dialog; "refresh" takes the server's current state and revision instead, sets no error, and answers
+       * `stale: true`, so a sheet can recompute its preview and ask again.
+       */
+      onStale?: "dialog" | "refresh";
     },
-  ) => Promise<{ ok: true; state: BlueprintState; revision: number } | { ok: false; error: string }>;
+  ) => Promise<{ ok: true; state: BlueprintState; revision: number } | { ok: false; error: string; stale?: true; code?: string }>;
   applyIncomingRevision: (envelope: IncomingRevisionEnvelope) => void;
   applyIncomingCatchup: (revisions: IncomingRevisionEnvelope[]) => void;
   resetStore: (initial?: Partial<StudioState>) => void;
+}
+
+/**
+ * Undo and redo run one at a time. Each reads the undo and redo stacks only once the last one's commit has set them:
+ * the socket's revision frame can show the new revision before the commit's answer lands, and a quick second Ctrl+Z or
+ * Ctrl+Shift+Z would otherwise read the old stacks and undo or redo the wrong change.
+ */
+let undoRedoChain: Promise<unknown> = Promise.resolve();
+function oneAtATime<T>(run: () => Promise<T>): Promise<T> {
+  const next = undoRedoChain.then(run, run);
+  undoRedoChain = next.catch(() => undefined);
+  return next;
 }
 
 function reconcileSecretsWithBlueprint(vaultSecrets: StudioSecretMetadata[], blueprint: BlueprintState | null): StudioSecretMetadata[] {
@@ -446,6 +523,15 @@ function reconcileSecretsWithBlueprint(vaultSecrets: StudioSecretMetadata[], blu
 const initialEmptyState = createEmptyBlueprint("my-saas-app");
 const initialReadiness = computeStudioReadiness(initialEmptyState, DEFAULT_CATALOG);
 
+/** What an action that awaited the network answers when the session it started in has ended meanwhile. */
+const SIGNED_OUT = "Signed out while this was in progress";
+
+/** Story 13.7: a step by its label for an announcement, never its id. */
+function stepLabelOf(state: BlueprintState | null, workflowId: string, nodeId: string): string {
+  const node = state?.workflows.find((w) => w.id === workflowId)?.nodes.find((n) => n.id === nodeId);
+  return node?.label?.trim() || "the step";
+}
+
 const BASE_STATE = {
   user: null as StudioUser | null,
   orgs: [] as StudioOrg[],
@@ -459,18 +545,11 @@ const BASE_STATE = {
   catalog: DEFAULT_CATALOG,
   integrations: DEFAULT_INTEGRATIONS,
   activeNav: "overview" as StudioNavTab,
-  rightDockOpen: true,
-  rightDockTab: "inspector" as StudioRightDockTab,
   selection: null as StudioSelection | null,
   commandPaletteOpen: false,
-  commandPaletteQuery: "",
-  syncStatus: "Live" as SyncStatus,
-  isLoadingMain: false,
+  syncStatus: "Saved" as SyncStatus,
   presence: [] as PresenceMember[],
   backendMapOutlineMode: false,
-  bricksShowExperimental: false,
-  bricksCategoryFilter: "all",
-  bricksSearchQuery: "",
   activeWorkflowId: null as string | null,
   workflowOutlineMode: false,
   workflowNodeSearch: "",
@@ -480,6 +559,7 @@ const BASE_STATE = {
   ledgerAuthorFilter: "all",
   diffComparison: null as DiffComparisonSelection | null,
   mutationError: null as string | null,
+  canvasAlert: null as { text: string; details?: string } | null,
   isMutating: false,
   secrets: [] as StudioSecretMetadata[],
   issuesDrawerOpen: false,
@@ -488,8 +568,12 @@ const BASE_STATE = {
   redoStack: [] as UndoRedoEntry[],
   canvasVisualDiff: null as CanvasVisualDiffState | null,
   dirtyTarget: null as DirtyTargetState | null,
+  leaveGuard: null as ((proceed: () => void) => boolean) | null,
   pendingConflict: null as PendingConflictState | null,
   stepTestResults: {} as Record<string, TestStepResponse>,
+  lastTestRunByWorkflow: {} as Record<string, WorkflowRunApiResponse>,
+  testPayloadByWorkflow: {} as Record<string, string>,
+  testRunSettingsByWorkflow: {} as Record<string, Record<string, string>>,
   pinnedStepOutputs: {} as Record<string, Record<string, unknown>>,
   pinnedOutputsByWorkflow: {} as Record<string, Record<string, PinnedNodeOutputRecord>>,
   usePinnedData: true,
@@ -499,28 +583,23 @@ const BASE_STATE = {
   lastTelemetryCursor: 0,
   isRunningWorkflow: false,
   prefersReducedMotion: false,
-  runsList: [] as RunHistoryItem[],
-  runsFilters: {
-    env: "preview" as const,
-    workflowId: "all",
-    status: "all",
-    trigger: "all",
-    timeRange: "all",
-    from: "",
-    to: "",
-  } as StudioRunsFilterState,
   runHistoryDrawerOpen: false,
-  isLoadingRuns: false,
   activeReplayRun: null as ActiveRunReplayState | null,
+  replayLoading: null as string | null,
+  replayProblem: null as { runId: string; key: string; code: string | null; message: string } | null,
   proposals: [] as ProposalRecord[],
-  approvals: [] as ApprovalRequestRecord[],
+  proposalsProject: null as string | null,
   activeProposalId: null as string | null,
+  inboxReview: null as { proposalId: string; returning: boolean; inboxEntry: number | null } | null,
   selectedProposalOpIds: [] as string[],
-  proposalValidationError: null as string | null,
   activityFeed: [] as ActivityFeedEventPayload[],
   activityAuthorFilter: "all",
   activityTypeFilter: "all",
   activityWindowFilter: "all",
+  view: DEFAULT_VIEW,
+  requestedProposalId: null as string | null,
+  authChecked: false,
+  authUnreachable: false,
 };
 
 function computeProposalReviewPreview(
@@ -530,7 +609,6 @@ function computeProposalReviewPreview(
   catalog: Record<string, CatalogBrickManifest>,
 ): {
   canvasVisualDiff: CanvasVisualDiffState;
-  validationError: string | null;
 } {
   const normBase = normalizeBlueprintState(baseState as Parameters<typeof normalizeBlueprintState>[0]);
   if (selectedOpIds.length === 0) {
@@ -543,7 +621,6 @@ function computeProposalReviewPreview(
         fromState: baseState,
         toState: baseState,
       },
-      validationError: "Select at least 1 operation to accept.",
     };
   }
   const catalogLike = toBlueprintCatalog(catalog);
@@ -557,11 +634,10 @@ function computeProposalReviewPreview(
         fromState: baseState,
         toState: evalRes.state as unknown as BlueprintState,
       },
-      validationError: null,
     };
   }
 
-  // Fallback to full proposal state for canvas visualization while surfacing the 422 validation error
+  // A choice the blueprint refuses (the Inbox's accept says why): the canvas shows the whole suggestion instead
   const fullRes = evaluateProposalSelection(normBase, proposal.ops, undefined, catalogLike);
   const toState = fullRes.ok ? (fullRes.state as unknown as BlueprintState) : baseState;
   const diff = fullRes.ok
@@ -575,12 +651,269 @@ function computeProposalReviewPreview(
       fromState: baseState,
       toState,
     },
-    validationError: evalRes.error.issues.map((i) => i.message).join("; "),
   };
 }
 
+/** Story 7.8: asks the router (through the bridge in navigation.ts) for the URL of what the store now shows. */
+/** The same thing selected: the same kind and id (and workflow, for a step, when both name one). */
+function sameSelectedThing(a: StudioSelection | null, b: StudioSelection | null): boolean {
+  if (!a || !b) return a === b;
+  return a.kind === b.kind && a.id === b.id && (!a.workflowId || !b.workflowId || a.workflowId === b.workflowId);
+}
+
+function navigate(options?: StudioNavigateOptions): void {
+  navigateStudio(useStudioStore.getState(), options);
+}
+
+/**
+ * Opens the review the URL names (`?proposal=`) once both the project's state and its proposals are loaded: the
+ * review's diff is computed against that state. It opens on the page the URL names.
+ */
+function openRequestedProposal(): void {
+  const state = useStudioStore.getState();
+  const requested = state.requestedProposalId;
+  if (!requested || requested === state.activeProposalId || !state.activeProjectId) return;
+  if (state.proposalsProject !== state.activeProjectId) return;
+  if (!state.proposals.some((p) => p.proposalId === requested && p.status === "pending")) {
+    // Not a pending proposal of this project (unknown, or already accepted or rejected): the param goes, with a replace,
+    // so it does not ride along on every later URL.
+    useStudioStore.setState({ requestedProposalId: null });
+    navigate({ replace: true });
+    return;
+  }
+  if (state.projectState?.project !== state.activeProjectId) return;
+  state.startProposalReview(requested, state.activeNav, { replace: true });
+}
+
+/**
+ * Story 9.8 review: a replay is read-only for real, not only in the UI. While the URL names a replayed run (loading,
+ * failed or shown) or a replayed run is on the canvas, no change to the blueprint is sent: the canvas, undo and redo all stop here.
+ */
+export function replayLocked(state: Pick<StudioState, "view" | "activeReplayRun">): boolean {
+  return Boolean(state.view.replayRun || state.activeReplayRun);
+}
+
+/** What makes the Workflows canvas read-only now, if anything: a replay, or a compare or suggested-change preview. */
+export type CanvasLock = "replay" | "compare" | "proposal";
+
+/**
+ * Story 9.9 (owner decision 2026-12-08, the deferred 9.1 review item): comparing versions and previewing a suggested
+ * change are read-only like a replay, in the store and not only in the UI. Bricks and Data draw the compared state too,
+ * so the lock holds on every page while a compare or a preview is open; the shell's strip says so, with Exit.
+ */
+export function canvasLock(state: Pick<StudioState, "view" | "activeReplayRun" | "canvasVisualDiff" | "activeProposalId">): CanvasLock | null {
+  if (replayLocked(state)) return "replay";
+  if (state.activeProposalId) return "proposal";
+  if (state.canvasVisualDiff) return "compare";
+  return null;
+}
+
+/** The sentence a refused change shows for a canvas lock. */
+export function canvasLockReason(lock: CanvasLock): string {
+  return lock === "replay" ? REPLAY_COPY.readOnly : lock === "proposal" ? COMPARE_COPY.proposalReadOnly : COMPARE_COPY.readOnly;
+}
+
+/** Story 9.8: the environment runs are read in: the page's, with Sandbox runs read from Preview. */
+function runsEnvironment(view: StudioView): "preview" | "production" {
+  return view.environment === "production" ? "production" : "preview";
+}
+
+/**
+ * Story 9.8: loads the run the URL's `run=` names and shows it on the canvas, read-only. The URL is the source: an answer
+ * for a run the URL no longer names is dropped. Once it lands, the path is corrected to the run's workflow and the
+ * selected step (the URL's step when it is one of the run's workflow, else `targetNodeId`, the failed step, the last step
+ * that ran, the first step), with a replace. A run that cannot be loaded leaves `replayProblem`, never a made-up run.
+ */
+async function loadRunReplay(
+  runId: string,
+  targetNodeId: string | null,
+  keepUrlStep = true,
+): Promise<{ ok: true; detail: ActiveRunReplayState } | { ok: false; error: string; code?: string }> {
+  const epoch = sessionOf();
+  const state = useStudioStore.getState();
+  const project = state.activeProjectId ?? state.projectState?.project;
+  if (!project) return { ok: false, error: "No active project selected" };
+  const env = runsEnvironment(state.view);
+  const key = replayKey(env, runId);
+  const stillWanted = () => {
+    const now = useStudioStore.getState();
+    return !ended(epoch) && now.activeProjectId === project && now.view.replayRun === runId && runsEnvironment(now.view) === env;
+  };
+  useStudioStore.setState({ replayLoading: key, replayProblem: null });
+  try {
+    const detail: RunReplayDetailResponse = await fetchProjectRunDetail(project, runId, env);
+    if (!stillWanted()) return { ok: false, error: SIGNED_OUT };
+    const now = useStudioStore.getState();
+    const nodeMap: Record<string, NodeLiveTelemetryState> = {};
+    for (const ev of detail.stepEvents ?? []) {
+      nodeMap[ev.nodeId] = {
+        runId: ev.runId,
+        workflowId: ev.workflowId,
+        revision: ev.revision,
+        nodeId: ev.nodeId,
+        status: ev.status,
+        durationMs: ev.durationMs,
+        retries: ev.retries ?? 0,
+        inputPreview: ev.inputPreview,
+        outputPreview: ev.outputPreview,
+        errorStack: ev.errorStack ?? null,
+        runStatus: detail.run.status,
+        timestamp: ev.createdAt,
+      };
+    }
+    const activeReplayRun: ActiveRunReplayState = {
+      run: detail.run,
+      stepEvents: detail.stepEvents ?? [],
+      nodeMap,
+      currentRevision: detail.currentRevision ?? now.currentRevision,
+      historicalRevision: detail.historicalRevision ?? detail.run.revision,
+      isHistoricalRevision: detail.isHistoricalRevision ?? detail.run.revision !== now.currentRevision,
+      historicalState: detail.historicalState ?? now.projectState ?? createEmptyBlueprint(project),
+      historicalWorkflow: detail.historicalWorkflow,
+      key,
+    };
+    const workflowId = detail.run.workflowId;
+    const steps = detail.historicalWorkflow?.nodes ?? [];
+    const urlStep =
+      keepUrlStep && now.selection?.kind === "node" && now.selection.workflowId === workflowId && steps.some((n) => n.id === now.selection?.id)
+        ? now.selection.id
+        : null;
+    const stepId = urlStep ?? targetNodeId ?? detail.run.failedNodeId ?? detail.stepEvents?.[detail.stepEvents.length - 1]?.nodeId ?? steps[0]?.id ?? null;
+    useStudioStore.setState({
+      activeReplayRun,
+      replayLoading: null,
+      activeWorkflowId: workflowId,
+      selection: stepId ? { kind: "node", id: stepId, workflowId } : { kind: "workflow", id: workflowId },
+      liveAnnouncement: `Replaying run ${runId} at r${detail.run.revision}`,
+    });
+    navigate({ replace: true });
+    return { ok: true, detail: activeReplayRun };
+  } catch (err) {
+    if (!stillWanted()) return { ok: false, error: SIGNED_OUT };
+    const code = err instanceof StudioApiError ? err.code : null;
+    const message = err instanceof Error ? err.message : String(err);
+    useStudioStore.setState({ replayLoading: null, activeReplayRun: null, replayProblem: { runId, key, code, message } });
+    return { ok: false, error: message, ...(code ? { code } : {}) };
+  }
+}
+
+/** What a project switch clears: the open review and the page's view belong to the project they were opened on. */
+const PROJECT_SCOPED_RESET = {
+  view: DEFAULT_VIEW,
+  canvasAlert: null as { text: string; details?: string } | null,
+  runHistoryDrawerOpen: false,
+  proposals: [] as ProposalRecord[],
+  proposalsProject: null as string | null,
+  activeProposalId: null as string | null,
+  requestedProposalId: null as string | null,
+  inboxReview: null as { proposalId: string; returning: boolean; inboxEntry: number | null } | null,
+  selectedProposalOpIds: [] as string[],
+  canvasVisualDiff: null,
+  // Story 9.7: test results and samples belong to the project they were made in (workflow ids repeat across projects).
+  stepTestResults: {} as Record<string, TestStepResponse>,
+  lastTestRunByWorkflow: {} as Record<string, WorkflowRunApiResponse>,
+  testPayloadByWorkflow: {} as Record<string, string>,
+  testRunSettingsByWorkflow: {} as Record<string, Record<string, string>>,
+  // Story 9.8: a replayed run is the project's it came from.
+  activeReplayRun: null as ActiveRunReplayState | null,
+  replayLoading: null as string | null,
+  replayProblem: null as { runId: string; key: string; code: string | null; message: string } | null,
+} satisfies Partial<StudioState>;
+
+/**
+ * What a switch to another project clears besides PROJECT_SCOPED_RESET: the last project's blueprint, its revision and
+ * its history. Kept, the revision showed on the next project until its own load landed (env-chip read r10 on a project
+ * at r3), live catch-up frames were applied over the old blueprint, and a commit was based on the wrong revision. The
+ * revision starts from the project list's summary, as setProjects does on first load.
+ */
+function projectSwitchReset(state: Pick<StudioState, "projects" | "projectState">, projectId: string | null): Partial<StudioState> {
+  const summary = projectId ? state.projects.find((p) => p.project === projectId) : undefined;
+  return {
+    ...PROJECT_SCOPED_RESET,
+    currentRevision: typeof summary?.revision === "number" ? summary.revision : 0,
+    revisions: [],
+    ...(state.projectState && state.projectState.project !== projectId ? { projectState: null } : {}),
+  };
+}
+
+/** The session an action starts in; `ended(epoch)` is true once it has ended (a sign-out), so its answer is dropped. */
+const sessionOf = () => useStudioStore.getState().sessionEpoch;
+const ended = (epoch: number) => sessionOf() !== epoch;
+
 export const useStudioStore = create<StudioState>((set, get) => ({
   ...BASE_STATE,
+  sessionEpoch: 0,
+
+  applyRoute: (route) => {
+    const state = get();
+    const patch: Partial<StudioState> = {};
+    if (route.org && route.org !== state.activeOrgId) patch.activeOrgId = route.org;
+    const projectChanged = route.project !== undefined && route.project !== state.activeProjectId;
+    if (projectChanged) {
+      Object.assign(patch, projectSwitchReset(state, route.project ?? null));
+      patch.activeProjectId = route.project ?? null;
+      if (state.selection) patch.selection = null;
+    }
+    if (!route.nav) {
+      if (Object.keys(patch).length > 0) set(patch);
+      return;
+    }
+    if (route.nav !== state.activeNav) patch.activeNav = route.nav;
+    const currentSelection = projectChanged ? null : state.selection;
+    if (route.selection) {
+      if (!sameSelection(currentSelection, route.selection)) {
+        patch.selection = route.selection;
+      }
+      const workflowId = route.selection.kind === "workflow" ? route.selection.id : route.selection.kind === "node" ? route.selection.workflowId : undefined;
+      if (workflowId && workflowId !== state.activeWorkflowId) patch.activeWorkflowId = workflowId;
+    } else if (projectChanged || isPageSelection(route.nav, currentSelection)) {
+      if (state.selection) patch.selection = null;
+    }
+    const currentView = projectChanged ? DEFAULT_VIEW : state.view;
+    const view = viewFromSearch(route.nav, route.search, currentView, route.item);
+    if (!sameView(view, state.view)) patch.view = view;
+    if (route.nav === "workflows") {
+      const drawerOpen = route.search.drawer === "runs";
+      if (drawerOpen !== state.runHistoryDrawerOpen) patch.runHistoryDrawerOpen = drawerOpen;
+    }
+    // Story 9.8: the replayed run is the Workflows page's `run=`; without it (or on another page) there is no replay.
+    const replayRun = route.nav === "workflows" ? view.replayRun : "";
+    if (route.nav !== "workflows" && view.replayRun) patch.view = { ...view, replayRun: "" };
+    // Keyed on the run and the environment: the environment chip changing loads the run again from that environment.
+    const wanted = replayRun ? replayKey(runsEnvironment(view), replayRun) : null;
+    const replayShown = projectChanged ? null : (state.activeReplayRun?.key ?? null);
+    const replayPending = projectChanged ? null : state.replayLoading;
+    const replayFailed = projectChanged ? null : (state.replayProblem?.key ?? null);
+    const loadReplay = wanted !== null && wanted !== replayShown && wanted !== replayPending && wanted !== replayFailed;
+    if (!replayRun && (state.activeReplayRun || state.replayLoading || state.replayProblem)) {
+      Object.assign(patch, { activeReplayRun: null, replayLoading: null, replayProblem: null });
+    }
+    // The run shown stays until the next one lands (moving through the runs list does not flash an empty canvas).
+    const proposal = route.search.proposal ?? null;
+    const activeProposalId = projectChanged ? null : state.activeProposalId;
+    const requestedProposalId = projectChanged ? null : state.requestedProposalId;
+    if (proposal !== activeProposalId) {
+      if (proposal !== requestedProposalId) patch.requestedProposalId = proposal;
+      if (activeProposalId && !proposal) {
+        Object.assign(patch, { activeProposalId: null, selectedProposalOpIds: [], canvasVisualDiff: null });
+      }
+    } else if (requestedProposalId !== null) {
+      patch.requestedProposalId = null;
+    }
+    if (Object.keys(patch).length > 0) set(patch);
+    // A proposal the URL names opens as soon as it is known; opened from the URL, it keeps the page the URL names.
+    if (proposal) openRequestedProposal();
+    if (loadReplay) void loadRunReplay(replayRun, null);
+  },
+
+  setView: (patch, options) => {
+    set((state) => ({ view: { ...state.view, ...patch } }));
+    navigate(options);
+  },
+
+  setAuthChecked: (authChecked) => set({ authChecked }),
+
+  setAuthUnreachable: (authUnreachable) => set({ authUnreachable }),
 
   setAuth: (user, orgs, activeOrgId) =>
     set((state) => {
@@ -597,26 +930,30 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       };
     }),
 
-  signOut: () =>
-    set({
-      ...BASE_STATE,
-    }),
-
-  setOrgs: (orgs, activeOrgId) =>
+  signOut: () => {
+    // Story 7.9: the old session's socket and request signals go with it; what the browser says stays true.
+    connection.reset();
     set((state) => ({
-      orgs,
-      activeOrgId: activeOrgId !== undefined ? activeOrgId : (state.activeOrgId ?? orgs[0]?.id ?? null),
-    })),
+      ...BASE_STATE,
+      authChecked: true,
+      sessionEpoch: state.sessionEpoch + 1,
+    }));
+  },
 
-  selectOrg: (orgId) =>
+  selectOrg: (orgId) => {
     set((state) => {
       const orgProjects = state.projects.filter((p) => p.orgId === orgId);
       const nextProjectId = orgProjects[0]?.project ?? null;
       return {
+        ...(nextProjectId !== state.activeProjectId ? projectSwitchReset(state, nextProjectId) : {}),
         activeOrgId: orgId,
         activeProjectId: nextProjectId,
+        // An org with no project opens its org-level page.
+        ...(nextProjectId ? {} : { activeNav: "connected" as StudioNavTab }),
       };
-    }),
+    });
+    navigate();
+  },
 
   setProjects: (projects, activeProjectId) =>
     set((state) => {
@@ -629,13 +966,18 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       };
     }),
 
-  selectProject: (projectId) =>
-    set({
+  selectProject: (projectId) => {
+    set((state) => ({
+      ...(projectId !== state.activeProjectId ? projectSwitchReset(state, projectId) : {}),
       activeProjectId: projectId,
       selection: null,
-    }),
+      // The connected page and the project list are the org's; a project opens on its own page.
+      ...(state.activeNav === "connected" || state.activeNav === "projects" ? { activeNav: "overview" as StudioNavTab } : {}),
+    }));
+    navigate();
+  },
 
-  setProjectData: ({ project, revision, state: blueprintState, readiness, revisions }) =>
+  setProjectData: ({ project, revision, state: blueprintState, readiness, revisions }) => {
     set((prev) => {
       const computedReadiness = readiness ?? computeStudioReadiness(blueprintState, prev.catalog);
       const nextWorkflowId =
@@ -651,69 +993,42 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         activeWorkflowId: nextWorkflowId,
         secrets: reconcileSecretsWithBlueprint(prev.secrets, blueprintState),
       };
-    }),
+    });
+    openRequestedProposal();
+  },
 
   setRevisions: (revisions) => set({ revisions }),
 
-  setCatalog: (catalog) =>
-    set((prev) => ({
-      catalog,
-      readiness: prev.projectState ? computeStudioReadiness(prev.projectState, catalog) : prev.readiness,
-    })),
+  setActiveNav: (activeNav) => {
+    const guard = get().leaveGuard;
+    if (guard && activeNav !== get().activeNav && guard(() => get().setActiveNav(activeNav))) return;
+    set({ activeNav });
+    navigate();
+  },
 
-  setIntegrations: (integrations) => set({ integrations }),
-
-  setActiveNav: (activeNav) => set({ activeNav }),
-
-  setRightDockOpen: (rightDockOpen) => set({ rightDockOpen }),
-
-  toggleRightDock: () => set((state) => ({ rightDockOpen: !state.rightDockOpen })),
-
-  setRightDockTab: (rightDockTab) =>
-    set({
-      rightDockTab,
-      rightDockOpen: true,
-    }),
-
-  selectItem: (selection, navigateTo) =>
+  selectItem: (selection, navigateTo, options) => {
+    const guard = get().leaveGuard;
+    if (guard && navigateTo && navigateTo !== get().activeNav && guard(() => get().selectItem(selection, navigateTo, options))) return;
     set((state) => ({
       selection,
-      rightDockOpen: selection ? true : state.rightDockOpen,
-      rightDockTab: selection ? "inspector" : state.rightDockTab,
+      // Story 8.8 review fix 4: a field highlighted by a Fix belongs to what was selected then; another selection clears it.
+      ...(sameSelectedThing(state.selection, selection) ? {} : { highlightedInspectorField: null }),
       activeNav: navigateTo ?? state.activeNav,
       activeWorkflowId:
         selection?.kind === "workflow" ? selection.id : selection?.kind === "node" && selection.workflowId ? selection.workflowId : state.activeWorkflowId,
-    })),
+    }));
+    navigate(options);
+  },
 
-  setCommandPaletteOpen: (commandPaletteOpen) =>
-    set({
-      commandPaletteOpen,
-      commandPaletteQuery: commandPaletteOpen ? get().commandPaletteQuery : "",
-    }),
-
-  setCommandPaletteQuery: (commandPaletteQuery) => set({ commandPaletteQuery }),
-
-  setSyncStatus: (syncStatus) => set({ syncStatus }),
-
-  setIsLoadingMain: (isLoadingMain) => set({ isLoadingMain }),
-
-  setPresence: (presence) => set({ presence }),
+  setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
 
   setBackendMapOutlineMode: (backendMapOutlineMode) => set({ backendMapOutlineMode }),
-
-  setBricksShowExperimental: (bricksShowExperimental) => set({ bricksShowExperimental }),
-
-  setBricksCategoryFilter: (bricksCategoryFilter) => set({ bricksCategoryFilter }),
-
-  setBricksSearchQuery: (bricksSearchQuery) => set({ bricksSearchQuery }),
 
   setActiveWorkflowId: (activeWorkflowId) => set({ activeWorkflowId }),
 
   setWorkflowOutlineMode: (workflowOutlineMode) => set({ workflowOutlineMode }),
 
   setWorkflowNodeSearch: (workflowNodeSearch) => set({ workflowNodeSearch }),
-
-  setHighlightedTargets: (highlightedTargets) => set({ highlightedTargets }),
 
   setFollowAi: (followAi) => set({ followAi }),
 
@@ -724,6 +1039,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   setDiffComparison: (diffComparison) => set({ diffComparison }),
 
   setMutationError: (mutationError) => set({ mutationError }),
+  setCanvasAlert: (canvasAlert) => set({ canvasAlert }),
 
   setSecrets: (secrets) =>
     set((prev) => ({
@@ -736,63 +1052,34 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   setHighlightedInspectorField: (highlightedInspectorField) => set({ highlightedInspectorField }),
 
-  jumpToValidationIssue: (issue) =>
+  jumpToValidationIssue: (issue, options) => {
     set((state) => ({
       issuesDrawerOpen: false,
       activeNav: issue.nav,
       activeWorkflowId: issue.workflowId ?? state.activeWorkflowId,
       selection: issue.selection,
-      rightDockOpen: true,
-      rightDockTab: "inspector",
+      // Story 10.7: a table's problem is fixed on its Fields tab, where the highlighted field is shown.
+      view: issue.nav === "data" ? { ...state.view, dataTab: "fields" } : state.view,
       highlightedInspectorField: issue.fieldKey ?? null,
       workflowNodeSearch: issue.nodeId ?? "",
-      liveAnnouncement: `Jumped to validation issue: ${issue.message}`,
-    })),
+      liveAnnouncement: PIN_ANNOUNCEMENTS.jumped(readinessCopy(issue.code, subjectOfIssue(issue, state.projectState), { withDetails: false }).sentence),
+    }));
+    if (options?.navigate !== false) navigate();
+  },
 
   setDirtyTarget: (dirtyTarget) => set({ dirtyTarget }),
 
-  setPendingConflict: (pendingConflict) => set({ pendingConflict }),
-
-  setStepTestResult: (workflowId, nodeId, result) =>
-    set((state) => ({
-      stepTestResults: {
-        ...state.stepTestResults,
-        [`${workflowId}:${nodeId}`]: result,
-        [nodeId]: result,
-      },
-    })),
-
-  setPinnedStepOutput: (nodeId, output) =>
-    set((state) => {
-      const next = { ...state.pinnedStepOutputs };
-      const wfId = state.activeWorkflowId ?? "wf_default";
-      const nextByWf = { ...state.pinnedOutputsByWorkflow[wfId] };
-      if (output === null) {
-        delete next[nodeId];
-        delete nextByWf[nodeId];
-      } else {
-        next[nodeId] = output;
-        nextByWf[nodeId] = {
-          output,
-          pinnedAt: new Date().toISOString(),
-        };
-      }
-      return {
-        pinnedStepOutputs: next,
-        pinnedOutputsByWorkflow: {
-          ...state.pinnedOutputsByWorkflow,
-          [wfId]: nextByWf,
-        },
-      };
-    }),
+  setLeaveGuard: (leaveGuard) => set({ leaveGuard }),
 
   setUsePinnedData: (enabled) => set({ usePinnedData: enabled }),
 
   loadWorkflowPins: async (workflowId) => {
+    const epoch = sessionOf();
     const state = get();
     const project = state.activeProjectId ?? state.projectState?.project ?? "my-saas-app";
     try {
       const res = await fetchWorkflowPins(project, workflowId);
+      if (ended(epoch)) return {};
       const pins = res.pinnedOutputs ?? {};
       set((prev) => {
         const nextFlat = { ...prev.pinnedStepOutputs };
@@ -809,18 +1096,24 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       });
       return pins;
     } catch {
+      if (ended(epoch)) return {};
       return get().pinnedOutputsByWorkflow[workflowId] ?? {};
     }
   },
 
   pinNodeOutput: async (workflowId, nodeId, output, sourceRunId) => {
+    const epoch = sessionOf();
     const state = get();
-    const role = getActiveRole(state);
-    if (role === "viewer") {
-      return { ok: false, error: "Viewer role cannot pin node outputs." };
+    const gate = can("run_tests", activeRoleOf(state));
+    if (!gate.allowed) {
+      return { ok: false, error: gate.reason ?? "" };
     }
     const project = state.activeProjectId ?? state.projectState?.project ?? "my-saas-app";
     const normalizedObj = typeof output === "object" && output !== null && !Array.isArray(output) ? (output as Record<string, unknown>) : { out: output };
+    // What this step's pin was before: a refusal puts back only this entry, not a snapshot that would undo other pins.
+    const hadFlat = Object.hasOwn(state.pinnedStepOutputs, nodeId);
+    const flatBefore = state.pinnedStepOutputs[nodeId];
+    const recordBefore = state.pinnedOutputsByWorkflow[workflowId]?.[nodeId];
 
     // Optimistically update local store immediately
     set((prev) => ({
@@ -839,7 +1132,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           },
         },
       },
-      liveAnnouncement: `Pinned output for node ${nodeId}`,
+      liveAnnouncement: PIN_ANNOUNCEMENTS.pinned(stepLabelOf(prev.projectState, workflowId, nodeId)),
     }));
 
     try {
@@ -847,6 +1140,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         output: normalizedObj,
         sourceRunId: sourceRunId ?? null,
       });
+      if (ended(epoch)) return { ok: false, error: SIGNED_OUT };
       set((prev) => ({
         pinnedOutputsByWorkflow: {
           ...prev.pinnedOutputsByWorkflow,
@@ -854,17 +1148,33 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         },
       }));
       return { ok: true };
-    } catch {
-      // Keep optimistic pin if running in offline/component test mode
-      return { ok: true };
+    } catch (err) {
+      if (ended(epoch)) return { ok: false, error: SIGNED_OUT };
+      // Story 9.7: the pin wasn't saved (refused, such as a dry output's DRY_OUTPUT_NOT_PINNABLE, or not reached), so the
+      // screen never says Pinned for it: this step's entry goes back to what it was.
+      set((prev) => {
+        const flat = { ...prev.pinnedStepOutputs };
+        if (hadFlat && flatBefore !== undefined) flat[nodeId] = flatBefore;
+        else delete flat[nodeId];
+        const wfPins = { ...prev.pinnedOutputsByWorkflow[workflowId] };
+        if (recordBefore) wfPins[nodeId] = recordBefore;
+        else delete wfPins[nodeId];
+        return {
+          pinnedStepOutputs: flat,
+          pinnedOutputsByWorkflow: { ...prev.pinnedOutputsByWorkflow, [workflowId]: wfPins },
+          liveAnnouncement: PIN_ANNOUNCEMENTS.notPinned(stepLabelOf(prev.projectState, workflowId, nodeId)),
+        };
+      });
+      const msg = err instanceof Error ? err.message : String(err);
+      return { ok: false, error: msg, ...(err instanceof StudioApiError ? { code: err.code } : {}) };
     }
   },
 
   unpinNodeOutput: async (workflowId, nodeId) => {
     const state = get();
-    const role = getActiveRole(state);
-    if (role === "viewer") {
-      return { ok: false, error: "Viewer role cannot unpin node outputs." };
+    const gate = can("run_tests", activeRoleOf(state));
+    if (!gate.allowed) {
+      return { ok: false, error: gate.reason ?? "" };
     }
     const project = state.activeProjectId ?? state.projectState?.project ?? "my-saas-app";
 
@@ -879,7 +1189,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           ...prev.pinnedOutputsByWorkflow,
           [workflowId]: nextWf,
         },
-        liveAnnouncement: `Unpinned output for node ${nodeId}`,
+        liveAnnouncement: PIN_ANNOUNCEMENTS.unpinned(stepLabelOf(prev.projectState, workflowId, nodeId)),
       };
     });
 
@@ -892,10 +1202,15 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
 
   rerunFromNode: async (runId, fromNodeId, useCurrentDraftRev = true) => {
+    const epoch = sessionOf();
     const state = get();
-    const role = getActiveRole(state);
-    if (role === "viewer") {
-      return { ok: false, error: "Viewer role cannot re-run workflows." };
+    const gate = can("run_tests", activeRoleOf(state));
+    if (!gate.allowed) {
+      return { ok: false, error: gate.reason ?? "" };
+    }
+    // Story 9.8 review: reruns use preview; from a production view nothing is sent.
+    if (state.view.environment === "production") {
+      return { ok: false, error: REPLAY_COPY.rerunPreviewOnly };
     }
     const project = state.activeProjectId ?? state.projectState?.project ?? "my-saas-app";
     set({ isRunningWorkflow: true, mutationError: null });
@@ -903,31 +1218,16 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       const response = await rerunWorkflowFromNode(project, runId, {
         fromNodeId,
         useCurrentDraftRev,
-        env: state.runsFilters.env,
+        // Story 9.8 review: a rerun runs the current draft, so it always runs in preview, never on production data.
+        env: "preview",
       });
+      if (ended(epoch)) return { ok: false, error: SIGNED_OUT };
       if (Array.isArray(response.stepEvents) && response.stepEvents.length > 0) {
         get().reconcileTelemetryEvents(response.stepEvents);
       }
-      const failedNodeId = Object.keys(response.failed ?? {})[0] ?? response.stepEvents?.find((e) => e.status === "failed")?.nodeId ?? null;
       const newStatus = response.runStatus ?? response.status;
-      const summaryItem: RunHistoryItem = {
-        runId: response.runId,
-        workflowId: response.workflowId,
-        revision: response.revision,
-        triggerType: response.triggerType ?? "manual",
-        workspaceId: response.workspaceId ?? "ws_default",
-        status: newStatus,
-        durationMs: response.durationMs,
-        retries: 0,
-        retryOfRunId: runId,
-        startedAt: response.stepEvents?.[0]?.createdAt ?? new Date().toISOString(),
-        endedAt: new Date().toISOString(),
-        failedNodeId,
-        stepCount: new Set((response.stepEvents ?? []).map((e) => e.nodeId)).size,
-      };
 
       set((prev) => {
-        const updatedRuns = prev.runsList.map((r) => (r.runId === runId && newStatus === "succeeded" ? { ...r, resolvedByRunId: response.runId } : r));
         const nextReplayRun =
           prev.activeReplayRun && prev.activeReplayRun.run.runId === runId && newStatus === "succeeded"
             ? {
@@ -940,41 +1240,44 @@ export const useStudioStore = create<StudioState>((set, get) => ({
             : prev.activeReplayRun;
         return {
           isRunningWorkflow: false,
-          runsList: [summaryItem, ...updatedRuns.filter((r) => r.runId !== summaryItem.runId)],
           activeReplayRun: nextReplayRun,
           liveAnnouncement: newStatus === "succeeded" ? `Re-run from ${fromNodeId} succeeded (${response.runId}).` : `Re-run from ${fromNodeId} failed.`,
         };
       });
       return { ok: true, response };
     } catch (err) {
+      if (ended(epoch)) return { ok: false, error: SIGNED_OUT };
       const msg = err instanceof Error ? err.message : String(err);
       set({ isRunningWorkflow: false, mutationError: msg });
-      return { ok: false, error: msg };
+      return { ok: false, error: msg, ...(err instanceof StudioApiError ? { code: err.code } : {}) };
     }
   },
 
   runTestStep: async (workflowId, nodeId, body) => {
+    const epoch = sessionOf();
     const state = get();
-    const role = getActiveRole(state);
-    if (role === "viewer") {
-      return { ok: false, error: "Viewer role cannot run test steps." };
+    const gate = can("run_tests", activeRoleOf(state));
+    if (!gate.allowed) {
+      return { ok: false, error: gate.reason ?? "" };
     }
     const project = state.activeProjectId ?? state.projectState?.project ?? "my-saas-app";
     set({ isRunningTestStep: true, mutationError: null });
     try {
-      const upstreamSteps: Record<string, Record<string, unknown>> = {
-        ...body.upstreamSteps,
-      };
-      for (const [key, res] of Object.entries(state.stepTestResults)) {
-        if (!key.includes(":") && res.status === "succeeded") {
-          upstreamSteps[key] = res.output;
-        }
+      // Story 9.7: earlier steps' outputs from this workflow only (its own step tests, then its pins), and never a dry
+      // output: a step tested without sending was never sent, so it is not data.
+      const upstreamSteps: Record<string, Record<string, unknown>> = {};
+      for (const [stepId, value] of Object.entries(body.upstreamSteps ?? {})) {
+        if (!isDryOutput(value)) upstreamSteps[stepId] = value;
       }
-      for (const [pinnedNodeId, pinnedOut] of Object.entries(state.pinnedStepOutputs)) {
-        upstreamSteps[pinnedNodeId] = pinnedOut;
+      const prefix = `${workflowId}:`;
+      for (const [key, res] of Object.entries(state.stepTestResults)) {
+        if (key.startsWith(prefix) && res.status === "succeeded" && !isDryOutput(res.output)) {
+          upstreamSteps[key.slice(prefix.length)] = res.output;
+        }
       }
       const wfPins = state.pinnedOutputsByWorkflow[workflowId] ?? {};
       for (const [pinnedNodeId, pinRec] of Object.entries(wfPins)) {
+        if (isDryOutput(pinRec.output)) continue;
         upstreamSteps[pinnedNodeId] =
           typeof pinRec.output === "object" && pinRec.output !== null ? (pinRec.output as Record<string, unknown>) : { out: pinRec.output };
       }
@@ -984,6 +1287,12 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         ...(state.activeOrgId ? { orgId: state.activeOrgId } : {}),
         upstreamSteps,
       });
+      if (ended(epoch)) return { ok: false, error: SIGNED_OUT };
+      // The project changed while the test ran: its result belongs to the other project.
+      if (get().activeProjectId !== state.activeProjectId) {
+        set({ isRunningTestStep: false });
+        return { ok: true, result };
+      }
 
       set((prev) => ({
         isRunningTestStep: false,
@@ -999,9 +1308,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       }));
       return { ok: true, result };
     } catch (err) {
+      if (ended(epoch)) return { ok: false, error: SIGNED_OUT };
       const msg = err instanceof Error ? err.message : String(err);
       set({ isRunningTestStep: false, mutationError: msg });
-      return { ok: false, error: msg };
+      return { ok: false, error: msg, ...(err instanceof StudioApiError ? { code: err.code } : {}) };
     }
   },
 
@@ -1096,209 +1406,74 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   setPrefersReducedMotion: (reduced) => set({ prefersReducedMotion: reduced }),
 
-  setRunHistoryDrawerOpen: (open) => set({ runHistoryDrawerOpen: open }),
-
-  toggleRunHistoryDrawer: () => set((prev) => ({ runHistoryDrawerOpen: !prev.runHistoryDrawerOpen })),
-
-  setRunsFilters: (patch) =>
-    set((prev) => {
-      const nextFilters: StudioRunsFilterState = {
-        ...prev.runsFilters,
-        ...patch,
-      };
-      if (patch.timeRange !== undefined) {
-        const now = Date.now();
-        if (patch.timeRange === "1h") {
-          nextFilters.from = new Date(now - 3_600_000).toISOString();
-          nextFilters.to = "";
-        } else if (patch.timeRange === "24h") {
-          nextFilters.from = new Date(now - 86_400_000).toISOString();
-          nextFilters.to = "";
-        } else if (patch.timeRange === "7d") {
-          nextFilters.from = new Date(now - 7 * 86_400_000).toISOString();
-          nextFilters.to = "";
-        } else if (patch.timeRange === "14d") {
-          nextFilters.from = new Date(now - 14 * 86_400_000).toISOString();
-          nextFilters.to = "";
-        } else if (patch.timeRange === "all") {
-          nextFilters.from = "";
-          nextFilters.to = "";
-        }
-      }
-      return { runsFilters: nextFilters };
-    }),
-
-  loadProjectRuns: async (overrideFilters) => {
-    const state = get();
-    const project = state.activeProjectId ?? state.projectState?.project ?? "my-saas-app";
-    const mergedFilters: StudioRunsFilterState = {
-      ...state.runsFilters,
-      ...overrideFilters,
-    };
-    if (overrideFilters) {
-      set({ runsFilters: mergedFilters, isLoadingRuns: true });
-    } else {
-      set({ isLoadingRuns: true });
-    }
-    try {
-      const params: RunHistoryFilterParams = {
-        env: mergedFilters.env,
-        ...(mergedFilters.workflowId !== "all" ? { workflowId: mergedFilters.workflowId } : {}),
-        ...(mergedFilters.status !== "all" ? { status: mergedFilters.status } : {}),
-        ...(mergedFilters.trigger !== "all" ? { trigger: mergedFilters.trigger } : {}),
-        ...(mergedFilters.from ? { from: mergedFilters.from } : {}),
-        ...(mergedFilters.to ? { to: mergedFilters.to } : {}),
-      };
-      const page = await fetchProjectRuns(project, params);
-      set({ runsList: page.runs ?? [], isLoadingRuns: false });
-      return page.runs ?? [];
-    } catch {
-      set({ isLoadingRuns: false });
-      return get().runsList;
-    }
+  setWorkflowDrawer: (tab) => {
+    set((state) => ({
+      runHistoryDrawerOpen: tab !== null,
+      ...(tab ? { view: { ...state.view, drawerTab: tab } } : {}),
+    }));
+    navigate();
   },
 
-  startRunReplay: async (runId, env, targetNodeId) => {
+  startRunReplay: async (runId, env, targetNodeId, options) => {
     const state = get();
-    const project = state.activeProjectId ?? state.projectState?.project ?? "my-saas-app";
-    const targetEnv = env ?? state.runsFilters.env ?? "preview";
-    try {
-      const detail: RunReplayDetailResponse = await fetchProjectRunDetail(project, runId, targetEnv);
-      const nodeMap: Record<string, NodeLiveTelemetryState> = {};
-      for (const ev of detail.stepEvents ?? []) {
-        nodeMap[ev.nodeId] = {
-          runId: ev.runId,
-          workflowId: ev.workflowId,
-          revision: ev.revision,
-          nodeId: ev.nodeId,
-          status: ev.status,
-          durationMs: ev.durationMs,
-          retries: ev.retries ?? 0,
-          inputPreview: ev.inputPreview,
-          outputPreview: ev.outputPreview,
-          errorStack: ev.errorStack ?? null,
-          runStatus: detail.run.status,
-          timestamp: ev.createdAt,
-        };
-      }
-      const activeReplayRun: ActiveRunReplayState = {
-        run: detail.run,
-        stepEvents: detail.stepEvents ?? [],
-        nodeMap,
-        currentRevision: detail.currentRevision ?? state.currentRevision,
-        historicalRevision: detail.historicalRevision ?? detail.run.revision,
-        isHistoricalRevision: detail.isHistoricalRevision ?? detail.run.revision !== state.currentRevision,
-        historicalState: detail.historicalState ?? state.projectState ?? createEmptyBlueprint(project),
-        historicalWorkflow: detail.historicalWorkflow,
-      };
-      const targetSelectNodeId =
-        targetNodeId ?? detail.run.failedNodeId ?? detail.stepEvents?.[detail.stepEvents.length - 1]?.nodeId ?? detail.historicalWorkflow?.nodes[0]?.id ?? null;
-
-      set({
-        activeReplayRun,
-        runHistoryDrawerOpen: true,
-        activeNav: "workflows",
-        activeWorkflowId: detail.run.workflowId,
-        rightDockOpen: true,
-        rightDockTab: "inspector",
-        ...(targetSelectNodeId
-          ? {
-              selection: {
-                kind: "node",
-                id: targetSelectNodeId,
-                workflowId: detail.run.workflowId,
-              },
-            }
-          : {}),
-        liveAnnouncement: `Entered Run Replay for ${runId} at r${detail.run.revision}`,
-      });
-      return { ok: true, detail: activeReplayRun };
-    } catch {
-      const fallbackWf =
-        state.projectState?.workflows.find((w) => (targetNodeId && w.nodes.some((n) => n.id === targetNodeId)) || w.id === state.activeWorkflowId) ??
-        state.projectState?.workflows[0] ??
-        null;
-      const fallbackWfId = fallbackWf?.id ?? state.activeWorkflowId ?? "wf-billing";
-      const selectedNode = targetNodeId ?? fallbackWf?.nodes[0]?.id ?? "node-trigger";
-      const nowIso = new Date().toISOString();
-      const fallbackRun: RunHistoryItem = {
-        runId,
-        workflowId: fallbackWfId,
-        revision: state.currentRevision,
-        triggerType: "manual",
-        workspaceId: "workspace_A",
-        status: "succeeded",
-        durationMs: 42,
-        retries: 0,
-        startedAt: nowIso,
-        endedAt: nowIso,
-        failedNodeId: null,
-        stepCount: fallbackWf?.nodes.length ?? 1,
-      };
-      const nodeMap: Record<string, NodeLiveTelemetryState> = {};
-      if (selectedNode) {
-        nodeMap[selectedNode] = {
-          runId,
-          workflowId: fallbackWfId,
-          revision: state.currentRevision,
-          nodeId: selectedNode,
-          status: "succeeded",
-          durationMs: 42,
-          retries: 0,
-          inputPreview: "{}",
-          outputPreview: "{}",
-          errorStack: null,
-          runStatus: "succeeded",
-          timestamp: nowIso,
-        };
-      }
-      const activeReplayRun: ActiveRunReplayState = {
-        run: fallbackRun,
-        stepEvents: [],
-        nodeMap,
-        currentRevision: state.currentRevision,
-        historicalRevision: state.currentRevision,
-        isHistoricalRevision: false,
-        historicalState: state.projectState ?? createEmptyBlueprint(project),
-        historicalWorkflow: fallbackWf,
-      };
-      set({
-        activeReplayRun,
-        runHistoryDrawerOpen: true,
-        activeNav: "workflows",
-        activeWorkflowId: fallbackWfId,
-        rightDockOpen: true,
-        rightDockTab: "inspector",
-        ...(selectedNode
-          ? {
-              selection: {
-                kind: "node",
-                id: selectedNode,
-                workflowId: fallbackWfId,
-              },
-            }
-          : {}),
-        liveAnnouncement: `Entered Run Replay for ${runId} at r${state.currentRevision}`,
-      });
-      return { ok: true, detail: activeReplayRun };
-    }
-  },
-
-  exitRunReplay: () =>
+    // A run from another page (the wallet ledger, a log entry) opens the Workflows page in that run's environment.
+    const environment = env && env !== runsEnvironment(state.view) ? env : null;
+    const nextView = { ...state.view, replayRun: runId, ...(environment ? { environment } : {}) };
     set({
+      activeNav: "workflows",
+      view: nextView,
+      // Marked as loading before the URL changes, so the route does not start a second load of the same run.
+      replayLoading: replayKey(runsEnvironment(nextView), runId),
+      replayProblem: null,
+    });
+    navigate(options);
+    // A run picked now opens on its own failed step, not on the step the last replay had selected.
+    return loadRunReplay(runId, targetNodeId ?? null, false);
+  },
+
+  exitRunReplay: () => {
+    set((state) => ({
       activeReplayRun: null,
-      liveAnnouncement: "Exited Run Replay mode",
-    }),
+      replayLoading: null,
+      replayProblem: null,
+      view: { ...state.view, replayRun: "" },
+      liveAnnouncement: "Left the replay",
+    }));
+    navigate();
+  },
+
+  // Story 11.8: Monitor's Logs tab, filtered to the run, in the run's environment (a push; Back returns to the replay).
+  openRunInMonitor: (run) => {
+    set((state) => ({
+      activeNav: "monitor",
+      activeReplayRun: null,
+      replayLoading: null,
+      replayProblem: null,
+      view: {
+        ...state.view,
+        environment: runsEnvironment(state.view),
+        replayRun: "",
+        monitorTab: "logs",
+        monitorLogs: { ...DEFAULT_LOGS_FILTERS, workflowId: run.workflowId ?? "", runId: run.runId },
+      },
+    }));
+    navigate();
+  },
 
   executeWorkflowTestRun: async (workflowId, body = {}) => {
+    const epoch = sessionOf();
     const state = get();
     const project = state.activeProjectId ?? state.projectState?.project;
     if (!project) {
       return { ok: false, error: "No active project selected" };
     }
     const wf = (state.projectState?.workflows ?? []).find((w) => w.id === workflowId);
+    const settingsAtStart: Record<string, string> = Object.fromEntries((wf?.nodes ?? []).map((n) => [n.id, JSON.stringify(n.data ?? {})]));
     const nowIso = new Date().toISOString();
     const optimisticRunId = `run_optimistic_${Date.now()}`;
+    // Story 11.25: what the canvas showed before, so a request that fails takes the queued state back.
+    const telemetryBefore = state.nodeTelemetryByWorkflow[workflowId];
+    const activeRunBefore = state.activeRunIdByWorkflow[workflowId];
 
     // Immediately mark workflow nodes as queued while the run starts
     if (wf && wf.nodes.length > 0) {
@@ -1342,39 +1517,67 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         ...(body.usePinnedOutputs === undefined && state.usePinnedData ? { usePinnedOutputs: true } : {}),
       };
       const response = await triggerWorkflowRun(project, workflowId, effectiveBody);
+      if (ended(epoch)) return { ok: false, error: SIGNED_OUT };
       // Reconcile all returned stepEvents in order so store is guaranteed up-to-date even before/without WS
       if (Array.isArray(response.stepEvents) && response.stepEvents.length > 0) {
         get().reconcileTelemetryEvents(response.stepEvents);
       }
-      const failedNodeId = Object.keys(response.failed ?? {})[0] ?? response.stepEvents?.find((e) => e.status === "failed")?.nodeId ?? null;
-      const summaryItem: RunHistoryItem = {
-        runId: response.runId,
-        workflowId: response.workflowId,
-        revision: response.revision,
-        triggerType: response.triggerType ?? "manual",
-        workspaceId: response.workspaceId ?? "ws_default",
-        status: response.runStatus ?? response.status,
-        durationMs: response.durationMs,
-        retries: 0,
-        startedAt: response.stepEvents?.[0]?.createdAt ?? new Date().toISOString(),
-        endedAt: new Date().toISOString(),
-        failedNodeId,
-        stepCount: new Set((response.stepEvents ?? []).map((e) => e.nodeId)).size,
-      };
+      // Story 9.7: a test run is the newest result for each of its steps, so their older step tests give way to it.
+      const isTest = response.mode === "test" || effectiveBody.mode === "test";
+      const stepIds = new Set((wf?.nodes ?? []).map((n) => n.id));
+      const sentForReal = response.sentForReal?.length ?? 0;
+      if (isTest && get().activeProjectId !== state.activeProjectId) {
+        set({ isRunningWorkflow: false });
+        return { ok: true, response };
+      }
       set((prev) => ({
         isRunningWorkflow: false,
-        runsList: [summaryItem, ...prev.runsList.filter((r) => r.runId !== summaryItem.runId)],
-        liveAnnouncement: `Workflow ${workflowId} run ${response.runStatus ?? response.status} in ${Math.round(response.durationMs)}ms`,
+        ...(isTest
+          ? {
+              lastTestRunByWorkflow: { ...prev.lastTestRunByWorkflow, [workflowId]: response },
+              testRunSettingsByWorkflow: { ...prev.testRunSettingsByWorkflow, [workflowId]: settingsAtStart },
+              stepTestResults: Object.fromEntries(
+                Object.entries(prev.stepTestResults).filter(([key]) => {
+                  const [wfId, nodeId] = key.includes(":") ? key.split(":", 2) : [workflowId, key];
+                  return !(wfId === workflowId && stepIds.has(nodeId ?? ""));
+                }),
+              ),
+            }
+          : {}),
+        liveAnnouncement:
+          `Workflow ${workflowId} run ${response.runStatus ?? response.status} in ${Math.round(response.durationMs)}ms` +
+          (isTest && sentForReal > 0 ? `. ${sentForReal === 1 ? "1 step was" : `${sentForReal} steps were`} sent for real.` : ""),
       }));
       return { ok: true, response };
     } catch (err) {
+      if (ended(epoch)) return { ok: false, error: SIGNED_OUT };
       const msg = err instanceof Error ? err.message : String(err);
-      set({ isRunningWorkflow: false, mutationError: msg });
-      return { ok: false, error: msg };
+      // Story 11.25: the run never started, so its queued steps and "Started workflow run" are taken back (unless a
+      // newer run already replaced them).
+      set((prev) => {
+        if (prev.activeRunIdByWorkflow[workflowId] !== optimisticRunId) return { isRunningWorkflow: false, mutationError: msg };
+        const nodeTelemetryByWorkflow = { ...prev.nodeTelemetryByWorkflow };
+        const activeRunIdByWorkflow = { ...prev.activeRunIdByWorkflow };
+        if (telemetryBefore === undefined) delete nodeTelemetryByWorkflow[workflowId];
+        else nodeTelemetryByWorkflow[workflowId] = telemetryBefore;
+        if (activeRunBefore === undefined) delete activeRunIdByWorkflow[workflowId];
+        else activeRunIdByWorkflow[workflowId] = activeRunBefore;
+        return {
+          isRunningWorkflow: false,
+          mutationError: msg,
+          nodeTelemetryByWorkflow,
+          activeRunIdByWorkflow,
+          liveAnnouncement: `Workflow run on ${workflowId} didn't start`,
+        };
+      });
+      return { ok: false, error: msg, ...(err instanceof StudioApiError ? { code: err.code } : {}) };
     }
   },
 
+  setTestPayload: (workflowId, text) => set((prev) => ({ testPayloadByWorkflow: { ...prev.testPayloadByWorkflow, [workflowId]: text } })),
+
   resolvePendingConflict: async (resolution, fieldChoices) => {
+    const epoch = sessionOf();
     const current = get();
     const conflict = current.pendingConflict;
     if (!conflict) {
@@ -1459,6 +1662,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     });
 
     const res = await get().commitOps([op], summary);
+    if (ended(epoch)) return { ok: false, error: SIGNED_OUT };
     if (res.ok) {
       set({
         pendingConflict: null,
@@ -1471,6 +1675,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
 
   startCanvasVisualDiff: async (fromRev, toRev) => {
+    const epoch = sessionOf();
     const current = get();
     const project = current.activeProjectId ?? current.projectState?.project ?? "my-saas-app";
     const lo = Math.min(fromRev, toRev);
@@ -1489,6 +1694,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     } catch {
       // Deterministic local reconstruction already computed above
     }
+    if (ended(epoch)) return;
 
     const diff = computeSemanticDiff(
       normalizeBlueprintState(fromState as Parameters<typeof normalizeBlueprintState>[0]),
@@ -1508,75 +1714,42 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       activeWorkflowId: state.activeWorkflowId ?? toState.workflows[0]?.id ?? fromState.workflows[0]?.id ?? null,
       liveAnnouncement: `Comparing revision r${lo} → r${hi} on Workflow Canvas`,
     }));
+    navigate();
   },
 
-  clearCanvasVisualDiff: () =>
+  clearCanvasVisualDiff: () => {
     set({
       canvasVisualDiff: null,
       activeProposalId: null,
       selectedProposalOpIds: [],
-      proposalValidationError: null,
       liveAnnouncement: "Exited Canvas Visual Diff mode",
-    }),
-
-  loadProjectApprovals: async () => {
-    const current = get();
-    const project = current.activeProjectId ?? current.projectState?.project;
-    if (!project) return [];
-    const list = await fetchProjectApprovals(project, "pending");
-    const now = get();
-    if ((now.activeProjectId ?? now.projectState?.project) === project) set({ approvals: list });
-    return list;
-  },
-
-  decideApproval: async (approvalId, decision) => {
-    const current = get();
-    const project = current.activeProjectId ?? current.projectState?.project;
-    if (!project) return;
-    const decided = await decideProjectApproval(project, approvalId, decision);
-    if (!decided.ok) {
-      set({ liveAnnouncement: `${decided.code}: ${decided.message}` });
-    } else {
-      set({
-        liveAnnouncement: `${decision === "approve" ? "Approved" : "Rejected"} the agent's ${decided.approval.action.replace(/_/g, " ")} request`,
-      });
-    }
-    await get().loadProjectApprovals();
+    });
+    navigate();
   },
 
   loadProjectProposals: async (status) => {
+    const epoch = sessionOf();
     const current = get();
     const project = current.activeProjectId ?? current.projectState?.project;
     if (!project) return [];
     const seqAtStart = proposalFrameSeq;
     const list = await fetchProjectProposals(project, status);
+    if (ended(epoch)) return [];
     // A slow answer for a project the user has since left must not replace the current project's proposals.
     const now = get();
     if ((now.activeProjectId ?? now.projectState?.project) !== project) return list;
     // A live proposal frame arrived while this request was in flight: its answer may predate the frame, so ask again
     // rather than drop the proposal the frame added.
     if (proposalFrameSeq !== seqAtStart) return get().loadProjectProposals(status);
-    set({ proposals: list });
+    set({ proposals: list, proposalsProject: project });
 
-    // Restore active proposal review if persisted in URL or sessionStorage (survives F5 reload)
-    if (typeof window !== "undefined") {
-      try {
-        const urlParams = new URLSearchParams(window.location.search);
-        const savedId = urlParams.get("proposal") ?? window.sessionStorage.getItem(`studio:activeProposalId:${project}`);
-        if (savedId) {
-          const found = list.find((p) => p.proposalId === savedId && p.status === "pending");
-          if (found) {
-            get().startProposalReview(savedId);
-          }
-        }
-      } catch {
-        // Ignore storage errors
-      }
-    }
+    // A review the URL names (`?proposal=`, so it survives a reload) opens; an id that is not a pending proposal of
+    // this project is dropped from the URL.
+    openRequestedProposal();
     return list;
   },
 
-  startProposalReview: (proposalId, navigateTo) => {
+  startProposalReview: (proposalId, navigateTo, options) => {
     const state = get();
     const proposal = state.proposals.find((p) => p.proposalId === proposalId);
     if (!proposal) return;
@@ -1586,7 +1759,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     let initialOpIds = proposal.ops.map((op) => op.opId);
     if (typeof window !== "undefined") {
       try {
-        window.sessionStorage.setItem(`studio:activeProposalId:${project}`, proposalId);
+        // The op choices of a review in progress are a draft, kept for this tab (not navigation).
         const savedOpsRaw = window.sessionStorage.getItem(`studio:proposalOps:${project}:${proposalId}`);
         if (savedOpsRaw) {
           const parsed = JSON.parse(savedOpsRaw) as unknown;
@@ -1597,15 +1770,12 @@ export const useStudioStore = create<StudioState>((set, get) => ({
             }
           }
         }
-        const url = new URL(window.location.href);
-        url.searchParams.set("proposal", proposalId);
-        window.history.replaceState({}, "", url.toString());
       } catch {
-        // Ignore storage/history errors
+        // Ignore storage errors
       }
     }
 
-    const { canvasVisualDiff, validationError } = computeProposalReviewPreview(baseState, proposal, initialOpIds, state.catalog);
+    const { canvasVisualDiff } = computeProposalReviewPreview(baseState, proposal, initialOpIds, state.catalog);
 
     const wfDiff = canvasVisualDiff.diff.workflows;
     const hasWorkflowChanges = wfDiff.added.length > 0 || wfDiff.updated.length > 0 || wfDiff.removed.length > 0;
@@ -1630,208 +1800,55 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
     set({
       activeProposalId: proposalId,
+      requestedProposalId: null,
       selectedProposalOpIds: initialOpIds,
-      proposalValidationError: validationError,
       canvasVisualDiff,
       activeNav: targetNav,
       activeWorkflowId: affectedWfId,
       selection: nextSelection,
-      ...(firstUpdatedNode ? { rightDockOpen: true, rightDockTab: "inspector" } : {}),
       liveAnnouncement: `Reviewing draft proposal ${proposalId}: ${proposal.summary}`,
     });
-  },
-
-  toggleProposalOp: (opId) => {
-    const state = get();
-    if (!state.activeProposalId) return;
-    const proposal = state.proposals.find((p) => p.proposalId === state.activeProposalId);
-    if (!proposal) return;
-    const project = state.activeProjectId ?? state.projectState?.project ?? proposal.project;
-    const baseState = state.projectState ?? createEmptyBlueprint(project);
-
-    const exists = state.selectedProposalOpIds.includes(opId);
-    const nextSelected = exists
-      ? state.selectedProposalOpIds.filter((id) => id !== opId)
-      : proposal.ops.map((o) => o.opId).filter((id) => id === opId || state.selectedProposalOpIds.includes(id));
-
-    if (typeof window !== "undefined") {
-      try {
-        window.sessionStorage.setItem(`studio:proposalOps:${project}:${proposal.proposalId}`, JSON.stringify(nextSelected));
-      } catch {
-        // Ignore storage errors
-      }
-    }
-
-    const { canvasVisualDiff, validationError } = computeProposalReviewPreview(baseState, proposal, nextSelected, state.catalog);
-
-    set({
-      selectedProposalOpIds: nextSelected,
-      proposalValidationError: validationError,
-      canvasVisualDiff,
-    });
-  },
-
-  setAllProposalOpsSelected: (selected) => {
-    const state = get();
-    if (!state.activeProposalId) return;
-    const proposal = state.proposals.find((p) => p.proposalId === state.activeProposalId);
-    if (!proposal) return;
-    const project = state.activeProjectId ?? state.projectState?.project ?? proposal.project;
-    const baseState = state.projectState ?? createEmptyBlueprint(project);
-    const nextSelected = selected ? proposal.ops.map((o) => o.opId) : [];
-
-    if (typeof window !== "undefined") {
-      try {
-        window.sessionStorage.setItem(`studio:proposalOps:${project}:${proposal.proposalId}`, JSON.stringify(nextSelected));
-      } catch {
-        // Ignore storage errors
-      }
-    }
-
-    const { canvasVisualDiff, validationError } = computeProposalReviewPreview(baseState, proposal, nextSelected, state.catalog);
-
-    set({
-      selectedProposalOpIds: nextSelected,
-      proposalValidationError: validationError,
-      canvasVisualDiff,
-    });
+    navigate(options);
   },
 
   exitProposalReview: () => {
-    const state = get();
-    const project = state.activeProjectId ?? state.projectState?.project;
-    if (typeof window !== "undefined") {
-      try {
-        if (project) {
-          window.sessionStorage.removeItem(`studio:activeProposalId:${project}`);
-        }
-        const url = new URL(window.location.href);
-        url.searchParams.delete("proposal");
-        window.history.replaceState({}, "", url.toString());
-      } catch {
-        // Ignore storage errors
-      }
-    }
     set({
       activeProposalId: null,
+      requestedProposalId: null,
       selectedProposalOpIds: [],
-      proposalValidationError: null,
       canvasVisualDiff: null,
+      inboxReview: null,
       liveAnnouncement: "Exited Proposal Review mode",
     });
+    navigate();
   },
 
-  acceptActiveProposal: async (explicitOpIds) => {
+  // Called before Inbox pushes the canvas entry, so the current entry is the Inbox item's.
+  openReviewFromInbox: (proposalId) => set({ inboxReview: { proposalId, returning: false, inboxEntry: studioHistoryIndex() } }),
+
+  finishInboxReturn: () => set({ inboxReview: null }),
+
+  returnToInbox: () => {
     const state = get();
-    const proposalId = state.activeProposalId;
-    const project = state.activeProjectId ?? state.projectState?.project;
-    if (!project || !proposalId) {
-      return { ok: false, error: "No active proposal selected." };
-    }
-    const proposal = state.proposals.find((p) => p.proposalId === proposalId);
-    const opIdsToApply = explicitOpIds ?? (proposal && state.selectedProposalOpIds.length === proposal.ops.length ? undefined : state.selectedProposalOpIds);
-
-    set({ isMutating: true, mutationError: null });
-    const res = await acceptProjectProposal(project, proposalId, opIdsToApply);
-    if (!res.ok) {
-      set({
-        isMutating: false,
-        proposalValidationError: res.message,
-        mutationError: res.message,
-      });
-      return { ok: false, error: res.message };
-    }
-
-    if (typeof window !== "undefined") {
-      try {
-        window.sessionStorage.removeItem(`studio:activeProposalId:${project}`);
-        window.sessionStorage.removeItem(`studio:proposalOps:${project}:${proposalId}`);
-        const url = new URL(window.location.href);
-        url.searchParams.delete("proposal");
-        window.history.replaceState({}, "", url.toString());
-      } catch {
-        // Ignore
-      }
-    }
-
-    set((prev) => {
-      const updatedProposals = prev.proposals.map((p) => (p.proposalId === proposalId ? res.proposal : p));
-      const newRev: RevisionSummary = {
-        revision: res.revision,
-        parentRevision: Math.max(0, res.revision - 1),
-        author: res.proposal.reviewedBy ?? {
-          type: "human",
-          id: prev.user?.id ?? "user",
-        },
-        summary: `Accept proposal ${proposalId}: ${res.proposal.summary}`,
-        semanticHash: res.semanticHash,
-        createdAt: new Date().toISOString(),
-        ops: res.proposal.ops as unknown as Array<Record<string, unknown>>,
-      };
-      const nextRevisions = [newRev, ...prev.revisions.filter((r) => r.revision !== newRev.revision)].sort((a, b) => b.revision - a.revision);
-
-      return {
-        isMutating: false,
-        mutationError: null,
-        proposalValidationError: null,
-        activeProposalId: null,
-        selectedProposalOpIds: [],
-        canvasVisualDiff: null,
-        currentRevision: res.revision,
-        projectState: res.state,
-        readiness: res.readiness,
-        revisions: nextRevisions,
-        proposals: updatedProposals,
-        secrets: reconcileSecretsWithBlueprint(prev.secrets, res.state),
-        liveAnnouncement: `Accepted proposal ${proposalId} into revision r${res.revision}`,
-      };
+    const proposalId = state.activeProposalId ?? state.requestedProposalId ?? "";
+    const from = state.inboxReview;
+    const here = studioHistoryIndex();
+    const backToEntry = from !== null && from.proposalId === proposalId && from.inboxEntry !== null && here !== null && here === from.inboxEntry + 1;
+    set({
+      activeProposalId: null,
+      requestedProposalId: null,
+      selectedProposalOpIds: [],
+      canvasVisualDiff: null,
+      activeNav: "inbox",
+      selection: null,
+      view: { ...state.view, inboxItem: proposalId, inboxShow: "pending" },
+      inboxReview: proposalId ? { proposalId, returning: true, inboxEntry: null } : null,
+      liveAnnouncement: "Back in Inbox",
     });
-
-    void get().loadProjectActivity();
-    return { ok: true, revision: res.revision };
-  },
-
-  rejectActiveProposal: async (reason) => {
-    const state = get();
-    const proposalId = state.activeProposalId;
-    const project = state.activeProjectId ?? state.projectState?.project;
-    if (!project || !proposalId) {
-      return { ok: false, error: "No active proposal selected." };
-    }
-
-    set({ isMutating: true, mutationError: null });
-    try {
-      const res = await rejectProjectProposal(project, proposalId, reason);
-      if (typeof window !== "undefined") {
-        try {
-          window.sessionStorage.removeItem(`studio:activeProposalId:${project}`);
-          window.sessionStorage.removeItem(`studio:proposalOps:${project}:${proposalId}`);
-          const url = new URL(window.location.href);
-          url.searchParams.delete("proposal");
-          window.history.replaceState({}, "", url.toString());
-        } catch {
-          // Ignore
-        }
-      }
-
-      set((prev) => ({
-        isMutating: false,
-        mutationError: null,
-        proposalValidationError: null,
-        activeProposalId: null,
-        selectedProposalOpIds: [],
-        canvasVisualDiff: null,
-        proposals: prev.proposals.map((p) => (p.proposalId === proposalId ? res.proposal : p)),
-        liveAnnouncement: `Rejected proposal ${proposalId}`,
-      }));
-
-      void get().loadProjectActivity();
-      return { ok: true };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Failed to reject proposal";
-      set({ isMutating: false, mutationError: msg });
-      return { ok: false, error: msg };
-    }
+    // The canvas entry sits right on the Inbox item's: go back to it (the router follows the popstate), so Back then
+    // leaves the item. Anything else (more entries pushed on the canvas, a reload) replaces the canvas entry instead.
+    if (backToEntry) studioHistoryBack();
+    else navigate({ replace: true });
   },
 
   applyIncomingProposalFrame: (frame) => {
@@ -1850,17 +1867,17 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           ? {
               activeProposalId: null,
               selectedProposalOpIds: [],
-              proposalValidationError: null,
               canvasVisualDiff: null,
             }
           : {}),
-        liveAnnouncement: `Proposal ${frame.proposal.proposalId} ${frame.action}: ${frame.proposal.summary}`,
+        // Story 8.6: arrivals are announced once, in plain words, by the notification centre (src/notifications).
       };
     });
     void get().loadProjectActivity();
   },
 
   loadProjectActivity: async (overrideFilters) => {
+    const epoch = sessionOf();
     const state = get();
     const project = state.activeProjectId ?? state.projectState?.project;
     if (!project) return [];
@@ -1872,6 +1889,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       type,
       window: windowFilter,
     });
+    if (ended(epoch)) return [];
     set({ activityFeed: res.events });
     return res.events;
   },
@@ -1891,96 +1909,124 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     void get().loadProjectActivity({ window: windowFilter });
   },
 
-  undoLastBatch: async () => {
-    const current = get();
-    const project = current.activeProjectId ?? current.projectState?.project;
-    if (!project) {
-      return { ok: false, error: "No active project selected." };
-    }
-
-    let entry: UndoRedoEntry | undefined = current.undoStack[current.undoStack.length - 1];
-    let remainingUndo = current.undoStack.slice(0, -1);
-
-    if (!entry && current.revisions.length > 0 && current.currentRevision > 0) {
-      const latestRev = current.revisions[0]!;
-      const reconstructedInverse = reconstructRevisionInverseOps(
-        project,
-        current.revisions,
-        latestRev.revision,
-        current.projectState,
-        current.currentRevision,
-        current.catalog,
-      );
-      if (reconstructedInverse.length > 0) {
-        entry = {
-          ops: latestRev.ops ?? [],
-          inverseOps: reconstructedInverse,
-          summary: latestRev.summary ?? `Revision r${latestRev.revision}`,
-          revision: latestRev.revision,
-        };
-        remainingUndo = [];
+  undoLastBatch: () =>
+    oneAtATime(async () => {
+      const epoch = sessionOf();
+      const current = get();
+      const project = current.activeProjectId ?? current.projectState?.project;
+      if (!project) {
+        return { ok: false, error: "No active project selected." };
       }
-    }
+      const lock = canvasLock(current);
+      if (lock) {
+        const reason = canvasLockReason(lock);
+        // On the Workflows page a refused keyboard change (Ctrl+Z, Ctrl+Y) says why in the page's alert.
+        set({ mutationError: reason, ...(current.activeNav === "workflows" ? { canvasAlert: { text: reason } } : {}) });
+        return { ok: false, error: reason };
+      }
 
-    if (!entry || entry.inverseOps.length === 0) {
-      return { ok: false, error: "Nothing to undo." };
-    }
+      let entry: UndoRedoEntry | undefined = current.undoStack[current.undoStack.length - 1];
+      let remainingUndo = current.undoStack.slice(0, -1);
 
-    const stamp = Date.now();
-    const inverseWithFreshOpIds = entry.inverseOps.map((op, idx) => ({
-      ...op,
-      opId: `undo-r${current.currentRevision}-${idx + 1}-${stamp}`,
-    }));
+      if (!entry && current.revisions.length > 0 && current.currentRevision > 0) {
+        const latestRev = current.revisions[0]!;
+        const reconstructedInverse = reconstructRevisionInverseOps(
+          project,
+          current.revisions,
+          latestRev.revision,
+          current.projectState,
+          current.currentRevision,
+          current.catalog,
+        );
+        if (reconstructedInverse.length > 0) {
+          entry = {
+            ops: latestRev.ops ?? [],
+            inverseOps: reconstructedInverse,
+            summary: latestRev.summary ?? `Revision r${latestRev.revision}`,
+            revision: latestRev.revision,
+          };
+          remainingUndo = [];
+        }
+      }
 
-    const res = await get().commitOps(inverseWithFreshOpIds, `Undo: ${entry.summary}`, {
-      isUndoRedo: true,
-      nextUndoStack: remainingUndo,
-      nextRedoStack: [...current.redoStack, entry].slice(-MAX_UNDO_STACK_DEPTH),
-    });
-    if (res.ok) {
-      set({
-        liveAnnouncement: `Undid: ${entry.summary}`,
+      if (!entry || entry.inverseOps.length === 0) {
+        return { ok: false, error: "Nothing to undo." };
+      }
+
+      const stamp = Date.now();
+      const inverseWithFreshOpIds = entry.inverseOps.map((op, idx) => ({
+        ...op,
+        opId: `undo-r${current.currentRevision}-${idx + 1}-${stamp}`,
+      }));
+
+      const res = await get().commitOps(inverseWithFreshOpIds, `Undo: ${entry.summary}`, {
+        isUndoRedo: true,
+        nextUndoStack: remainingUndo,
+        nextRedoStack: [...current.redoStack, entry].slice(-MAX_UNDO_STACK_DEPTH),
       });
-    }
-    return res;
-  },
+      if (ended(epoch)) return { ok: false, error: SIGNED_OUT };
+      if (res.ok) {
+        set({
+          liveAnnouncement: `Undid: ${entry.summary}`,
+        });
+      }
+      return res;
+    }),
 
-  redoLastBatch: async () => {
-    const current = get();
-    const project = current.activeProjectId ?? current.projectState?.project;
-    if (!project) {
-      return { ok: false, error: "No active project selected." };
-    }
-    if (current.redoStack.length === 0) {
-      return { ok: false, error: "Nothing to redo." };
-    }
+  redoLastBatch: () =>
+    oneAtATime(async () => {
+      const epoch = sessionOf();
+      const current = get();
+      const project = current.activeProjectId ?? current.projectState?.project;
+      if (!project) {
+        return { ok: false, error: "No active project selected." };
+      }
+      const lock = canvasLock(current);
+      if (lock) {
+        const reason = canvasLockReason(lock);
+        // On the Workflows page a refused keyboard change (Ctrl+Z, Ctrl+Y) says why in the page's alert.
+        set({ mutationError: reason, ...(current.activeNav === "workflows" ? { canvasAlert: { text: reason } } : {}) });
+        return { ok: false, error: reason };
+      }
+      if (current.redoStack.length === 0) {
+        return { ok: false, error: "Nothing to redo." };
+      }
 
-    const entry = current.redoStack[current.redoStack.length - 1]!;
-    const remainingRedo = current.redoStack.slice(0, -1);
-    const stamp = Date.now();
-    const opsWithFreshOpIds = entry.ops.map((op, idx) => ({
-      ...op,
-      opId: `redo-r${current.currentRevision}-${idx + 1}-${stamp}`,
-    }));
+      const entry = current.redoStack[current.redoStack.length - 1]!;
+      const remainingRedo = current.redoStack.slice(0, -1);
+      const stamp = Date.now();
+      const opsWithFreshOpIds = entry.ops.map((op, idx) => ({
+        ...op,
+        opId: `redo-r${current.currentRevision}-${idx + 1}-${stamp}`,
+      }));
 
-    const res = await get().commitOps(opsWithFreshOpIds, `Redo: ${entry.summary}`, {
-      isUndoRedo: true,
-      nextRedoStack: remainingRedo,
-      nextUndoStack: [...current.undoStack, entry].slice(-MAX_UNDO_STACK_DEPTH),
-    });
-    if (res.ok) {
-      set({
-        liveAnnouncement: `Redid: ${entry.summary}`,
+      const res = await get().commitOps(opsWithFreshOpIds, `Redo: ${entry.summary}`, {
+        isUndoRedo: true,
+        nextRedoStack: remainingRedo,
+        nextUndoStack: [...current.undoStack, entry].slice(-MAX_UNDO_STACK_DEPTH),
       });
-    }
-    return res;
-  },
+      if (ended(epoch)) return { ok: false, error: SIGNED_OUT };
+      if (res.ok) {
+        set({
+          liveAnnouncement: `Redid: ${entry.summary}`,
+        });
+      }
+      return res;
+    }),
 
   undoHistoricalRevision: async (targetRevision, mode = "inverse") => {
+    const epoch = sessionOf();
     const current = get();
     const project = current.activeProjectId ?? current.projectState?.project;
     if (!project) {
       return { ok: false, error: "No active project selected." };
+    }
+    const lock = canvasLock(current);
+    if (lock) {
+      const reason = canvasLockReason(lock);
+      // On the Workflows page a refused keyboard change (Ctrl+Z, Ctrl+Y) says why in the page's alert.
+      set({ mutationError: reason, ...(current.activeNav === "workflows" ? { canvasAlert: { text: reason } } : {}) });
+      return { ok: false, error: reason };
     }
 
     const rev = current.revisions.find((r) => r.revision === targetRevision);
@@ -2002,6 +2048,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           opId: `ledger-undo-r${targetRevision}-${idx + 1}-${stamp}`,
         }));
         const res = await get().commitOps(freshInverse, `Undo r${targetRevision}: ${revSummary}`);
+        if (ended(epoch)) return { ok: false, error: SIGNED_OUT };
         if (res.ok) {
           return res;
         }
@@ -2013,6 +2060,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     try {
       const parentRev = Math.max(0, rev?.parentRevision ?? targetRevision - 1);
       const result = await revertProjectToRevision(project, parentRev);
+      if (ended(epoch)) return { ok: false, error: SIGNED_OUT };
       set((prev) => {
         const nextReadiness = result.readiness ?? computeStudioReadiness(result.state, prev.catalog);
         const author: AuthorAttribution = prev.user ? { type: "human", id: prev.user.id } : { type: "human", id: "user" };
@@ -2039,6 +2087,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       });
       return { ok: true, state: result.state, revision: result.revision };
     } catch (err) {
+      if (ended(epoch)) return { ok: false, error: SIGNED_OUT };
       const msg = err instanceof Error ? err.message : "Failed to undo revision";
       set({ isMutating: false, mutationError: msg });
       return { ok: false, error: msg };
@@ -2046,10 +2095,12 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
 
   loadProjectSecrets: async () => {
+    const epoch = sessionOf();
     const current = get();
     const project = current.activeProjectId ?? current.projectState?.project;
     if (!project) return [];
     const fetched = await fetchProjectSecrets(project);
+    if (ended(epoch)) return [];
     set((prev) => ({
       secrets: reconcileSecretsWithBlueprint(fetched, prev.projectState),
     }));
@@ -2057,6 +2108,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
 
   upsertSecret: async (input) => {
+    const epoch = sessionOf();
     const current = get();
     const project = current.activeProjectId ?? current.projectState?.project;
     if (!project) {
@@ -2067,6 +2119,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     set({ isMutating: true, mutationError: null });
     try {
       const result = await upsertProjectSecret(project, input);
+      if (ended(epoch)) return { ok: false, error: SIGNED_OUT };
       set((prev) => {
         const nextProjectState = result.state ?? prev.projectState;
         const nextRevision = result.revision ?? prev.currentRevision;
@@ -2096,13 +2149,16 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       });
       return { ok: true, secret: result.secret };
     } catch (err) {
+      if (ended(epoch)) return { ok: false, error: SIGNED_OUT };
       const msg = err instanceof Error ? err.message : "Failed to save secret";
+      const code = (err as { code?: unknown }).code;
       set({ isMutating: false, mutationError: msg });
-      return { ok: false, error: msg };
+      return { ok: false, error: msg, ...(typeof code === "string" ? { code } : {}) };
     }
   },
 
   removeSecret: async (ref, unbind = true) => {
+    const epoch = sessionOf();
     const current = get();
     const project = current.activeProjectId ?? current.projectState?.project;
     if (!project) {
@@ -2113,6 +2169,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     set({ isMutating: true, mutationError: null });
     try {
       const result = await deleteProjectSecret(project, ref, unbind);
+      if (ended(epoch)) return { ok: false, error: SIGNED_OUT };
       set((prev) => {
         const nextProjectState = result.state ?? prev.projectState;
         const nextRevision = result.revision ?? prev.currentRevision;
@@ -2130,6 +2187,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       });
       return { ok: true };
     } catch (err) {
+      if (ended(epoch)) return { ok: false, error: SIGNED_OUT };
       const msg = err instanceof Error ? err.message : "Failed to delete secret";
       set({ isMutating: false, mutationError: msg });
       return { ok: false, error: msg };
@@ -2137,12 +2195,20 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
 
   commitOps: async (ops, summary, options) => {
+    const epoch = sessionOf();
     const current = get();
     const project = current.activeProjectId ?? current.projectState?.project;
     if (!project) {
       const msg = "No active project selected.";
       set({ mutationError: msg });
       return { ok: false, error: msg };
+    }
+    const lock = canvasLock(current);
+    if (lock) {
+      const reason = canvasLockReason(lock);
+      // On the Workflows page a refused keyboard change (Ctrl+Z, Ctrl+Y) says why in the page's alert.
+      set({ mutationError: reason, ...(current.activeNav === "workflows" ? { canvasAlert: { text: reason } } : {}) });
+      return { ok: false, error: reason };
     }
 
     const stamp = Date.now();
@@ -2161,6 +2227,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         summary,
         ...(options?.baseRevision !== undefined ? { baseRevision: options.baseRevision } : {}),
       });
+      if (ended(epoch)) return { ok: false, error: SIGNED_OUT };
       set((prev) => {
         const nextReadiness = result.readiness ?? computeStudioReadiness(result.state, prev.catalog);
         const author: AuthorAttribution = prev.user ? { type: "human", id: prev.user.id } : { type: "human", id: "user" };
@@ -2208,8 +2275,26 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       });
       return { ok: true, state: result.state, revision: result.revision };
     } catch (err) {
+      if (ended(epoch)) return { ok: false, error: SIGNED_OUT };
       const commitErr = err as CommitOpsError;
       const msg = commitErr instanceof Error ? commitErr.message : "Failed to apply changes";
+
+      if (commitErr?.status === 409 && commitErr.conflict && options?.onStale === "refresh") {
+        const fresh = commitErr.conflict.currentState;
+        set((prev) =>
+          fresh
+            ? {
+                isMutating: false,
+                mutationError: null,
+                projectState: fresh,
+                currentRevision: commitErr.conflict?.currentRevision ?? prev.currentRevision,
+                readiness: computeStudioReadiness(fresh, prev.catalog),
+                secrets: reconcileSecretsWithBlueprint(prev.secrets, fresh),
+              }
+            : { isMutating: false, mutationError: null },
+        );
+        return { ok: false, error: msg, stale: true, code: commitErr.code ?? "CONFLICT" };
+      }
 
       if (commitErr?.status === 409 && commitErr.conflict) {
         const cDetail = commitErr.conflict;
@@ -2291,11 +2376,12 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       }
 
       set({ isMutating: false, mutationError: msg });
-      return { ok: false, error: msg };
+      return { ok: false, error: msg, ...(commitErr?.code ? { code: commitErr.code } : {}) };
     }
   },
 
   applyIncomingRevision: (envelope) => {
+    const before = get();
     const expiresAt = Date.now() + 4_000;
     set((state) => {
       if (envelope.revision <= state.currentRevision && state.revisions.some((r) => r.revision === envelope.revision)) {
@@ -2326,7 +2412,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         ...state.highlightedTargets,
       };
       const highlightEntry: HighlightInfo = {
-        authorLabel: authorInfo.displayName,
+        author: envelope.author,
         isAgent: authorInfo.isAgent,
         revision: envelope.revision,
         expiresAt,
@@ -2407,13 +2493,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           ? state.activeWorkflowId
           : (nextProjectState.workflows[0]?.id ?? null);
       let nextNodeSearch = state.workflowNodeSearch;
-      let nextRightDockOpen = state.rightDockOpen;
-      let nextRightDockTab = state.rightDockTab;
 
       if (state.followAi && authorInfo.isAgent && targets.length > 0) {
         const primary = targets[targets.length - 1]!;
-        nextRightDockOpen = true;
-        nextRightDockTab = "inspector";
         if (primary.kind === "brick") {
           nextNav = "bricks";
           nextSelection = { kind: "brick", id: primary.id };
@@ -2450,11 +2532,13 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         selection: nextSelection,
         activeWorkflowId: nextWorkflowId,
         workflowNodeSearch: nextNodeSearch,
-        rightDockOpen: nextRightDockOpen,
-        rightDockTab: nextRightDockTab,
         pendingConflict: nextPendingConflict,
       };
     });
+    // Follow AI moves to what the agent changed: the URL follows with a replace (an automatic move, not a step to go
+    // back through).
+    const after = get();
+    if (after.activeNav !== before.activeNav || after.selection !== before.selection) navigate({ replace: true });
 
     setTimeout(() => {
       const now = Date.now();
@@ -2480,22 +2564,35 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     }
   },
 
-  resetStore: (initial) =>
-    set({
+  resetStore: (initial) => {
+    connection.reset();
+    set((state) => ({
       ...BASE_STATE,
+      sessionEpoch: state.sessionEpoch + 1,
       ...initial,
       secrets: reconcileSecretsWithBlueprint(initial?.secrets ?? [], initial?.projectState ?? null),
       activeWorkflowId: initial?.activeWorkflowId ?? initial?.projectState?.workflows[0]?.id ?? null,
       readiness:
         initial?.readiness ?? (initial?.projectState ? computeStudioReadiness(initial.projectState, initial.catalog ?? DEFAULT_CATALOG) : initialReadiness),
-    }),
+    }));
+  },
 }));
+
+// Story 7.9: the one place the sync status is computed. It follows the connection monitor (sync-status.ts) and the
+// saves in flight: the store's own (`isMutating`, set while a commit or another change of the builder's is in flight)
+// and those made outside it (import, retention settings, pins: trackSave in sync-status.ts).
+function refreshSyncStatus(): void {
+  const state = useStudioStore.getState();
+  const next = syncStatusOf(connection.isOffline(), state.isMutating || pendingSaveCount() > 0);
+  if (state.syncStatus !== next) useStudioStore.setState({ syncStatus: next });
+}
+connection.subscribe(refreshSyncStatus);
+onPendingSavesChange(refreshSyncStatus);
+useStudioStore.subscribe((state, prev) => {
+  if (state.isMutating !== prev.isMutating || state.syncStatus !== prev.syncStatus) refreshSyncStatus();
+});
 
 export function getActiveOrg(state: Pick<StudioState, "orgs" | "activeOrgId">): StudioOrg | null {
   if (!state.activeOrgId) return state.orgs[0] ?? null;
   return state.orgs.find((o) => o.id === state.activeOrgId) ?? state.orgs[0] ?? null;
-}
-
-export function getActiveRole(state: Pick<StudioState, "orgs" | "activeOrgId">): StudioOrgRole {
-  return getActiveOrg(state)?.role ?? "viewer";
 }

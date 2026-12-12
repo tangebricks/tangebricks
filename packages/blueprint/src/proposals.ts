@@ -5,12 +5,15 @@ import type { BlueprintValidationError } from "./apply.ts";
 import { computeSemanticDiff } from "./diff.ts";
 import type { SemanticDiff } from "./diff.ts";
 import { semanticHash } from "./hash.ts";
-import { OpSchema } from "./ops.ts";
+import { OpSchema, triggerKindOf } from "./ops.ts";
 import type { Op } from "./ops.ts";
 import { computeReadiness } from "./readiness.ts";
 import type { ReadinessResult } from "./readiness.ts";
+import { classifyProposalRisk } from "./risk.ts";
+import type { ApplyRiskOptions, InboxRisk } from "./risk.ts";
 import { normalizeBlueprintState } from "./schema.ts";
 import type { BlueprintState } from "./schema.ts";
+import { genericChangeSentence, summarizeDiff } from "./summarize.ts";
 
 export type ProposalStatus = "pending" | "accepted" | "partially_accepted" | "rejected";
 
@@ -38,6 +41,80 @@ export interface ProposalRecord {
   rejectionReason?: string | null;
   acceptedRev?: number | null;
   acceptedOpIds?: string[] | null;
+  /**
+   * AD-9: what the change does in plain words, generated from `diff` when the proposal is created and stored. `summary`
+   * stays the proposer's own text. Proposals stored before story 8.2 get it computed when read.
+   */
+  plainSummary?: string;
+  /** AD-9: a short line per change when there is more than one (empty for a single change). */
+  plainSummaryDetails?: string[];
+  /** AD-9: risky or normal, with plain reasons, by the AD-V8 gate's rules; stored at creation like `plainSummary`. */
+  risk?: InboxRisk;
+}
+
+/** AD-9: the plain summary and risk stored on a proposal. */
+export interface ProposalDescription {
+  plainSummary: string;
+  plainSummaryDetails: string[];
+  risk: InboxRisk;
+}
+
+/** The plain summary of a diff; a diff that cannot be read gives a generic plain sentence, never the proposer's text. */
+function plainOf(diff: SemanticDiff, ops: ReadonlyArray<unknown>): { sentence: string; details: string[] } {
+  try {
+    return summarizeDiff(diff);
+  } catch {
+    return { sentence: genericChangeSentence(Array.isArray(ops) ? ops.length : 0), details: [] };
+  }
+}
+
+/** When risk cannot be worked out, the item is marked risky rather than quietly normal. */
+const UNCHECKED_RISK: InboxRisk = { level: "risky", reasons: ["Studio could not check this change, so review it with care"] };
+
+function riskOf(ops: ReadonlyArray<unknown>, options: ApplyRiskOptions): InboxRisk {
+  try {
+    return classifyProposalRisk(Array.isArray(ops) ? ops : [], options);
+  } catch {
+    return UNCHECKED_RISK;
+  }
+}
+
+/**
+ * AD-9: describes a proposal for a reviewer: the plain summary of its diff and its risk. `options` carries what the gate
+ * also uses: the blueprint the proposal is based on and whether the project is live in production.
+ */
+export function describeProposal(ops: ReadonlyArray<unknown>, diff: SemanticDiff, options: ApplyRiskOptions = {}): ProposalDescription {
+  const plain = plainOf(diff, ops);
+  return { plainSummary: plain.sentence, plainSummaryDetails: plain.details, risk: riskOf(ops, options) };
+}
+
+/** What a reader knows when it describes a proposal stored before story 8.2. */
+export interface ProposalReadContext {
+  /** The blueprint at the proposal's base revision, when it is cheaply available; else the proposed state stands in. */
+  baseState?: BlueprintState | null;
+  /** Whether the project is live in production now (unknown: not counted). */
+  liveProduction?: boolean;
+}
+
+/**
+ * AD-9: a proposal with its plain summary and risk. A record stored before they existed gets them computed from its own
+ * ops and diff, with the base blueprint and live production when the reader knows them, and never throws.
+ */
+export function withProposalDescription<T extends ProposalRecord>(proposal: T, context: ProposalReadContext = {}): T {
+  if (proposal.plainSummary !== undefined && proposal.risk !== undefined) return proposal;
+  const state = context.baseState ?? proposal.proposedState ?? null;
+  const plain = plainOf(proposal.diff, proposal.ops ?? []);
+  const risk = riskOf(proposal.ops ?? [], {
+    currentState: state,
+    currentCatalogVersion: state?.metadata?.catalogVersion ?? null,
+    ...(context.liveProduction !== undefined ? { liveProduction: context.liveProduction } : {}),
+  });
+  return {
+    ...proposal,
+    plainSummary: proposal.plainSummary ?? plain.sentence,
+    plainSummaryDetails: proposal.plainSummaryDetails ?? plain.details,
+    risk: proposal.risk ?? risk,
+  };
 }
 
 export type ProposalSelectionEvaluation =
@@ -76,7 +153,8 @@ const BLOCKING_PARTIAL_READINESS_CODES = new Set<string>([
   "incompatible_wire",
 ]);
 
-export function summarizeProposalOps(ops: ReadonlyArray<Op>): string {
+/** One line for a set of ops. `currentState`, when given, names what a change replaces (a renamed workflow's old name). */
+export function summarizeProposalOps(ops: ReadonlyArray<Op>, currentState?: BlueprintState | null): string {
   if (ops.length === 0) return "Empty proposal";
   const first = ops[0]!;
   const describeOne = (op: Op): string => {
@@ -99,6 +177,16 @@ export function summarizeProposalOps(ops: ReadonlyArray<Op>): string {
         return `Add workflow ${op.workflow.id}`;
       case "remove_workflow":
         return `Remove workflow ${op.workflowId}`;
+      case "rename_workflow": {
+        const old = currentState?.workflows.find((w) => w.id === op.workflowId)?.name.trim();
+        return `Rename workflow ${old || op.workflowId} to ${op.name.trim()}`;
+      }
+      case "set_workflow_trigger": {
+        const name = currentState?.workflows.find((w) => w.id === op.workflowId)?.name.trim();
+        // An undo of a workflow's first trigger clears it: say so, not "to manual".
+        if (op.trigger === null && op.step === null) return `Remove the trigger of ${name || op.workflowId}`;
+        return `Set the trigger of ${name || op.workflowId} to ${triggerKindOf(op.trigger)}`;
+      }
       case "add_node":
         return `Add node ${op.node.id} to ${op.workflowId}`;
       case "update_node":

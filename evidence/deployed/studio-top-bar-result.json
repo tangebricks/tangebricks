@@ -1,0 +1,253 @@
+{
+  "story": "7.7",
+  "commandStartedAt": "2026-12-03T23:04:10.631Z",
+  "finishedAt": "2026-12-03T23:10:35.817Z",
+  "completed": true,
+  "mechanism": "studio-web built with vite -> one temporary Worker: main = apps/studio-api/src/index.ts, assets = apps/studio-web/dist with not_found_handling single-page-application and run_worker_first [/api/*, /mcp/*, /mcp], D1 STUDIO_DB with Studio migrations applied remotely, BLUEPRINT_DO, generated secrets, PX_ENVIRONMENT=preview -> npx playwright test --project=live (apps/studio-web/e2e-live, STUDIO_LIVE_URL) in Chromium -> teardown from the ledger. The gallery is dev-only (not in the production build), so the gallery part (top bar and environment switcher in every state, axe, tells) ran against the local dev build in apps/studio-web/e2e/top-bar.spec.ts.",
+  "names": {
+    "worker": "px-tangebricks-test-5ae904e1-studio",
+    "database": "px-tangebricks-test-5ae904e1-studio-db"
+  },
+  "url": "https://px-tangebricks-test-5ae904e1-studio.<account-subdomain>.workers.dev",
+  "attempts": {
+    "total": 2,
+    "notes": [
+      "after review pass 1 (one env for the chip and the data browser; the invalid-search correction moved into the router's beforeLoad): top-bar.live and real-urls.live run twice in a row on one deploy; both passes passed, the 7.8 invalid-search row included",
+      "an earlier deploy for the first implementation (7 attempts) was torn down; its ledger is kept outside the repo"
+    ],
+    "runs": [
+      {
+        "attempt": 1,
+        "passed": true,
+        "specs": [
+          "top-bar.live",
+          "real-urls.live"
+        ]
+      },
+      {
+        "attempt": 2,
+        "passed": true,
+        "specs": [
+          "top-bar.live",
+          "real-urls.live"
+        ]
+      }
+    ]
+  },
+  "checks": {
+    "topBar": {
+      "story": "7.7",
+      "passed": true,
+      "rows": [
+        {
+          "row": "bar",
+          "result": "52px, blur; brand + project-switcher, env-chip, topbar-search, deploy-button, account-menu-trigger"
+        },
+        {
+          "row": "project switcher",
+          "result": "current project checked; New project listed"
+        },
+        {
+          "row": "environment chip",
+          "result": "Preview · Not deployed"
+        },
+        {
+          "row": "whole page with the menu open (observed)",
+          "result": "scrollable-region-focusable: pre"
+        },
+        {
+          "row": "environment menu (pointer)",
+          "result": "3 environments + 5 signals; axe 0 violations; {\"env-menu-sandbox\":\"No sandbox runningDeploy offers a free 7-day sandbox\",\"env-menu-upgrades\":\"No upgrades availableEvery brick is on its latest version\",\"env-menu-drift\":\"No driftLive environments match their revisions\",\"env-menu-revision\":\"Current revision r0Open History\",\"env-menu-readiness\":\"0 issuesOpen the issues list\"}"
+        },
+        {
+          "row": "environment menu (keyboard)",
+          "result": "Enter opens; ArrowDown reaches every environment and signal; Esc closes"
+        },
+        {
+          "row": "menu actions",
+          "result": "revision opens History; readiness opens the issues drawer"
+        },
+        {
+          "row": "?env=",
+          "result": "production sets env=production and survives reload; Preview removes it"
+        },
+        {
+          "row": "data browser env",
+          "result": "chip Production/Sandbox -> browser shows it; browser Preview -> chip Preview, env removed"
+        },
+        {
+          "row": "search",
+          "result": "the search control and Ctrl+K open the command palette"
+        },
+        {
+          "row": "deploy",
+          "result": "Deploy opens zero-credential-deploy-modal; closed without deploying"
+        },
+        {
+          "row": "axe + 1024px",
+          "result": "bar axe 0 violations; at 1024px bar width 1024, overflow 0, search 214px"
+        }
+      ]
+    },
+    "realUrls": {
+      "story": "7.8",
+      "passed": true,
+      "rows": [
+        {
+          "row": "page link + reload",
+          "url": "/p/<project>/overview",
+          "result": "200 text/html; nav-tab-overview current"
+        },
+        {
+          "row": "page link + reload",
+          "url": "/p/<project>/bricks",
+          "result": "200 text/html; nav-tab-bricks current"
+        },
+        {
+          "row": "page link + reload",
+          "url": "/p/<project>/data",
+          "result": "200 text/html; nav-tab-data current"
+        },
+        {
+          "row": "page link + reload",
+          "url": "/p/<project>/workflows",
+          "result": "200 text/html; nav-tab-workflows current"
+        },
+        {
+          "row": "page link + reload",
+          "url": "/p/<project>/connections",
+          "result": "200 text/html; nav-tab-connections current"
+        },
+        {
+          "row": "page link + reload",
+          "url": "/p/<project>/history",
+          "result": "200 text/html; nav-tab-history current"
+        },
+        {
+          "row": "page link + reload",
+          "url": "/o/<org>/connected",
+          "result": "nav-tab-connected current"
+        },
+        {
+          "row": "selection (table, automatic)",
+          "url": "/p/<project>/data",
+          "result": "replaced by /p/<project>/data/invoices"
+        },
+        {
+          "row": "selection (brick)",
+          "url": "/p/<project>/bricks",
+          "result": "/p/<project>/bricks/dynamic-entities"
+        },
+        {
+          "row": "selection (workflow step)",
+          "url": "/p/<project>/workflows",
+          "result": "/p/<project>/workflows/wf-billing?step=node-pick"
+        },
+        {
+          "row": "reload",
+          "url": "/p/<project>/workflows/wf-billing?step=node-pick",
+          "result": "same page and step"
+        },
+        {
+          "row": "back/forward",
+          "url": "step -> workflows -> brick -> bricks -> step",
+          "result": "each step restored"
+        },
+        {
+          "row": "tab",
+          "url": "/p/<project>/data?tab=browser",
+          "result": "browser sub-tab after reload"
+        },
+        {
+          "row": "invalid search",
+          "url": "/p/<project>/data?tab=records&bogus=1",
+          "result": "schema sub-tab; URL corrected to no search"
+        },
+        {
+          "row": "drawer + log facet",
+          "url": "/p/<project>/workflows?drawer=logs&logLevel=error",
+          "result": "logs drawer, error level after reload"
+        },
+        {
+          "row": "backend health window",
+          "url": "/p/<project>/overview?healthWindow=7d",
+          "result": "kept after reload"
+        },
+        {
+          "row": "proposal review",
+          "url": "/p/<project>/bricks?proposal=<id>",
+          "result": "review bar after reload; closing drops the param; unknown id dropped"
+        },
+        {
+          "row": "old link",
+          "url": "/?nav=data&project=<project>",
+          "result": "redirected to /p/<project>/data"
+        },
+        {
+          "row": "old link",
+          "url": "/?project=<project>&drawer=logs",
+          "result": "redirected to /p/<project>/workflows?drawer=logs"
+        },
+        {
+          "row": "old link",
+          "url": "/?nav=settings&project=<project>",
+          "result": "redirected to /p/<project>/overview"
+        },
+        {
+          "row": "old link",
+          "url": "/?nav=connected&project=<project>",
+          "result": "redirected to /o/<org>/connected"
+        },
+        {
+          "row": "not found",
+          "url": "/nope",
+          "result": "not-found (page)"
+        },
+        {
+          "row": "not found",
+          "url": "/p/<project>/nope",
+          "result": "not-found (page)"
+        },
+        {
+          "row": "not found",
+          "url": "/p/<missing>/overview",
+          "result": "not-found (project)"
+        },
+        {
+          "row": "not found",
+          "url": "/o/org_missing/connected",
+          "result": "not-found (org)"
+        },
+        {
+          "row": "not found",
+          "url": "home link",
+          "result": "back to a project's Overview"
+        },
+        {
+          "row": "signed out",
+          "url": "/p/<project>/workflows/wf-billing?step=node-pick",
+          "result": "sign-in, then back to the link"
+        }
+      ]
+    }
+  },
+  "teardown": {
+    "resources": [
+      {
+        "kind": "d1_database",
+        "name": "px-tangebricks-test-5ae904e1-studio-db",
+        "status": "removed"
+      },
+      {
+        "kind": "worker_script",
+        "name": "px-tangebricks-test-5ae904e1-studio",
+        "status": "removed"
+      }
+    ],
+    "verifiedByApi": {
+      "workerScriptsLeft": 0,
+      "d1DatabasesLeft": 0
+    },
+    "urlAfterTeardown": 404
+  }
+}

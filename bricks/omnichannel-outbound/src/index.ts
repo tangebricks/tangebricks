@@ -1,4 +1,4 @@
-import { NotConfiguredError } from "@tangebricks/sdk";
+import { NotConfiguredError, SEND_TO_EMPTY, SEND_TO_EMPTY_COPY, sendMessageFromStep } from "@tangebricks/sdk";
 import type { D1Like, DeliveryAdapter, ExecutionContext } from "@tangebricks/sdk";
 import { CHANNEL_CREDENTIALS_KEY_ENV, MessageDispatcherService } from "./dispatcher.ts";
 import type { OutboundTemplate } from "./dispatcher.ts";
@@ -62,16 +62,24 @@ function optionalSecret(ctx: Pick<ExecutionContext, "secret">, name: string): st
  * Story 2.4: the send node over the same dispatcher path as `POST /messages/send` (verified sender, one recipient, no
  * header break, retries, `sent` only with a provider id) in the run's verified workspace. The message comes from the
  * `in` port: `{ recipient, body?, subject?, template?, channel? }`; the node's `channel` setting is the default channel.
+ * Story 9.13: the node's `to`, `subject` and `body` settings, where they hold text, fill the recipient, subject and body
+ * over the input's (`sendMessageFromStep` in @tangebricks/sdk); empty settings leave the input's message as it was.
  * A refusal or a failed delivery throws, so a run never records a message as dispatched that was not.
  */
 export function createSendOutboundMessageExecutor(options: SendOutboundMessageExecutorOptions) {
   if (!options || !options.adapters)
     throw new NotConfiguredError("createSendOutboundMessageExecutor needs an adapters map (it may be empty: the outbox is built in)");
   return async (ctx: Pick<ExecutionContext, "nodeId" | "workspaceId" | "data" | "inputs" | "secret" | "binding">): Promise<Record<string, unknown>> => {
-    const input = ctx.inputs.in && typeof ctx.inputs.in === "object" ? (ctx.inputs.in as Record<string, unknown>) : {};
+    // Story 9.13: with any of Send to (`to`), Subject and Message (`body`) set, the recipient is Send to's alone; an empty
+    // Send to fails here, before anything is sent.
+    const read = sendMessageFromStep(ctx.data, ctx.inputs.in);
+    if (!read.ok && read.code === SEND_TO_EMPTY)
+      throw new Error(`omnichannel-outbound.send_message (${ctx.nodeId}): ${SEND_TO_EMPTY}: ${SEND_TO_EMPTY_COPY.why}`);
+    const input = read.ok ? read.message : {};
     const channel =
       typeof input.channel === "string" && input.channel.length > 0 ? input.channel : typeof ctx.data.channel === "string" ? ctx.data.channel : "email";
-    if (typeof input.recipient !== "string") throw new Error(`omnichannel-outbound.send_message (${ctx.nodeId}): input "recipient" is required`);
+    if (typeof input.recipient !== "string")
+      throw new Error(`omnichannel-outbound.send_message (${ctx.nodeId}): a recipient is required (the "to" setting or the input's "recipient")`);
     const service = new MessageDispatcherService(ctx.binding<D1Like>("DB"), {
       adapters: options.adapters,
       credentialsKey: optionalSecret(ctx, CHANNEL_CREDENTIALS_KEY_ENV),

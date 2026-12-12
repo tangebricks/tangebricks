@@ -1,16 +1,29 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApprovalRequestRecord, DeployPlanPayload, EnvironmentDeploymentRecordPayload } from "../src/api.ts";
-import { DeployPlanModal } from "../src/components/DeployPlanModal.tsx";
-import { PendingApprovals } from "../src/components/PendingApprovals.tsx";
-import { RollbackModal } from "../src/components/RollbackModal.tsx";
 import { majorUpgradesOf, mergeAcknowledgements } from "../src/components/UpgradeAcknowledgement.tsx";
+import { DeployPlanSheet } from "../src/pages/deploys/plan-sheet.tsx";
+import { RollbackSheet } from "../src/pages/deploys/rollback-sheet.tsx";
+import { ApprovalDetail } from "../src/pages/inbox/approval-detail.tsx";
 import { useStudioStore } from "../src/store.ts";
 import { PRESET_BLUEPRINTS } from "../src/types.ts";
 
 // Story 6.2: Studio refuses a major brick upgrade nobody acknowledged (UPGRADE_MAJOR_REQUIRES_ACK). The deploy plan,
 // deploy, promote and rollback UIs show each brick's move and send the refused action again with the acknowledgements;
-// the approval UI shows the majors an agent's request acknowledges.
+// the approval UI (story 8.5: the request's Inbox detail) shows the majors an agent's request acknowledges. Story 11.4:
+// the deploy plan's acknowledgement is in the deploy plan sheet (the legacy full plan is gone).
+
+/** Story 8.5: renders an approval request's Inbox detail (it replaced the approvals bar). */
+function renderApproval(approval: ApprovalRequestRecord) {
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+  useStudioStore.setState({ activeProjectId: "acme-saas" });
+  return render(
+    <QueryClientProvider client={client}>
+      <ApprovalDetail project="acme-saas" approval={approval} now={Date.now()} />
+    </QueryClientProvider>,
+  );
+}
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
@@ -98,6 +111,27 @@ function mockStudio(opts: { planRefuses: boolean }) {
   return calls;
 }
 
+/** Story 11.5: the rollback sheet (which replaced the rollback dialog), with its own query client. */
+function rollbackSheet(target: EnvironmentDeploymentRecordPayload, client: QueryClient) {
+  return (
+    <QueryClientProvider client={client}>
+      <RollbackSheet open project="acme-saas" orgId="org_acme" envName="preview" target={target} current={null} onClose={() => {}} />
+    </QueryClientProvider>
+  );
+}
+/** Story 11.4: the deploy plan sheet of one environment, with its own query client (a key per opening, as the shell). */
+function planSheet(envName: "preview" | "production", project = "acme-saas", key: string = envName) {
+  return (
+    <QueryClientProvider client={sheetClient()} key={key}>
+      <DeployPlanSheet open project={project} orgId="org_acme" envName={envName} onClose={() => {}} onFix={() => {}} />
+    </QueryClientProvider>
+  );
+}
+
+/** A ui Button that can't run stays focusable: it says so with aria-disabled. */
+const isDisabled = (el: HTMLElement) => el.hasAttribute("disabled") || el.getAttribute("aria-disabled") === "true";
+const sheetClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
 describe("major upgrade acknowledgement (story 6.2)", () => {
   beforeEach(() => {
     useStudioStore.getState().resetStore({
@@ -127,63 +161,68 @@ describe("major upgrade acknowledgement (story 6.2)", () => {
 
   it("a refused plan shows each major; one acknowledgement leaves the other refused; both let the plan and the deploy through", async () => {
     const calls = mockStudio({ planRefuses: true });
-    render(<DeployPlanModal open projectSlug="acme-saas" orgId="org_acme" initialEnvName="preview" onClose={() => {}} />);
+    render(planSheet("preview"));
 
     const panel = await screen.findByTestId("deploy-plan-upgrade-ack");
     expect(panel.textContent).toContain("brick-a: 1.4.0 → 2.0.0 (major)");
     expect(panel.textContent).toContain("brick-b: 3.1.2 → 4.0.0 (major)");
-    expect(screen.queryByTestId("deploy-plan-preflight")).toBeNull(); // nothing to deploy yet
-    const confirm = screen.getByTestId("deploy-plan-upgrade-ack-confirm") as HTMLButtonElement;
-    expect(confirm.disabled).toBe(true); // nothing checked
+    expect(screen.queryByTestId("deploy-plan-counts")).toBeNull(); // nothing to deploy yet
+    expect(isDisabled(screen.getByTestId("deploy-plan-upgrade-ack-confirm"))).toBe(true); // nothing checked
 
     fireEvent.click(screen.getByTestId("deploy-plan-upgrade-ack-checkbox-brick-a"));
-    expect(confirm.disabled).toBe(false);
-    fireEvent.click(confirm);
+    expect(isDisabled(screen.getByTestId("deploy-plan-upgrade-ack-confirm"))).toBe(false);
+    fireEvent.click(screen.getByTestId("deploy-plan-upgrade-ack-confirm"));
     // still refused for the other brick: only brick-b is left, brick-a shows as already acknowledged
+    await waitFor(() => expect(calls.at(-1)).toEqual({ route: "plan", body: { orgId: "org_acme", acknowledgeUpgrades: ["brick-a@2"] } }));
     await waitFor(() => expect(screen.queryByTestId("deploy-plan-upgrade-ack-row-brick-a")).toBeNull());
     expect(screen.getByTestId("deploy-plan-upgrade-ack-row-brick-b")).toBeTruthy();
     expect(screen.getByTestId("deploy-plan-upgrade-ack-sent").textContent).toContain("brick-a@2");
-    expect(calls.at(-1)).toEqual({ route: "plan", body: { orgId: "org_acme", acknowledgeUpgrades: ["brick-a@2"] } });
 
     fireEvent.click(screen.getByTestId("deploy-plan-upgrade-ack-checkbox-brick-b"));
     fireEvent.click(screen.getByTestId("deploy-plan-upgrade-ack-confirm"));
-    await screen.findByTestId("deploy-plan-preflight");
+    await screen.findByTestId("deploy-plan-counts");
     expect(screen.queryByTestId("deploy-plan-upgrade-ack")).toBeNull();
     expect(screen.getByTestId("deploy-plan-acknowledged-upgrades").textContent).toContain("brick-a@2, brick-b@4");
 
-    fireEvent.click(screen.getByTestId("confirm-and-deploy-button"));
-    await screen.findByTestId("deploy-execution-success");
+    await waitFor(() => expect(isDisabled(screen.getByTestId("deploy-plan-deploy"))).toBe(false));
+    fireEvent.click(screen.getByTestId("deploy-plan-deploy"));
+    await waitFor(() => expect(screen.getByTestId("deploy-plan-sheet").getAttribute("data-state")).toBe("deployed"));
     const deploy = calls.find((c) => c.route === "deploy");
     expect(deploy?.body.acknowledgeUpgrades).toEqual(["brick-a@2", "brick-b@4"]);
   });
 
-  it("a refused deploy is sent again with the acknowledgement, and switching environment forgets it", async () => {
+  it("a refused deploy is sent again with the acknowledgement, and another environment's sheet starts with none", async () => {
     const calls = mockStudio({ planRefuses: false });
-    render(<DeployPlanModal open projectSlug="acme-saas" orgId="org_acme" initialEnvName="preview" onClose={() => {}} />);
-    await screen.findByTestId("deploy-plan-preflight");
-    fireEvent.click(screen.getByTestId("confirm-and-deploy-button"));
+    render(planSheet("preview"));
+    await screen.findByTestId("deploy-plan-counts");
+    await waitFor(() => expect(isDisabled(screen.getByTestId("deploy-plan-deploy"))).toBe(false));
+    fireEvent.click(screen.getByTestId("deploy-plan-deploy"));
 
     await screen.findByTestId("deploy-plan-upgrade-ack");
-    expect(screen.queryByTestId("deploy-execution-success")).toBeNull(); // nothing deployed
-    expect(screen.getByTestId("deploy-plan-upgrade-ack-confirm").textContent).toBe("Acknowledge and deploy to preview");
+    expect(screen.queryByTestId("deploy-plan-progress")).toBeNull(); // nothing deployed
+    expect(screen.getByTestId("deploy-plan-upgrade-ack-confirm").textContent).toBe("Acknowledge and deploy to Preview");
     fireEvent.click(screen.getByTestId("deploy-plan-upgrade-ack-checkbox-brick-a"));
     fireEvent.click(screen.getByTestId("deploy-plan-upgrade-ack-checkbox-brick-b"));
     fireEvent.click(screen.getByTestId("deploy-plan-upgrade-ack-confirm"));
-    await screen.findByTestId("deploy-execution-success");
+    await waitFor(() => expect(screen.getByTestId("deploy-plan-sheet").getAttribute("data-state")).toBe("deployed"));
     expect(calls.filter((c) => c.route === "deploy").map((c) => c.body.acknowledgeUpgrades)).toEqual([undefined, ["brick-a@2", "brick-b@4"]]);
+    cleanup();
 
     // production: the acknowledgements given for preview do not carry over; the promotion is refused, then acknowledged
-    fireEvent.click(screen.getByTestId("deploy-plan-env-tab-production"));
-    await waitFor(() => expect(screen.queryByTestId("deploy-plan-acknowledged-upgrades")).toBeNull());
-    await waitFor(() => expect((screen.getByTestId("promote-to-production-button") as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(screen.getByTestId("promote-to-production-button"));
+    render(planSheet("production"));
+    await screen.findByTestId("deploy-plan-counts");
+    expect(screen.queryByTestId("deploy-plan-acknowledged-upgrades")).toBeNull();
+    await waitFor(() => expect(isDisabled(screen.getByTestId("deploy-plan-deploy"))).toBe(false));
+    fireEvent.click(screen.getByTestId("deploy-plan-deploy"));
     await screen.findByTestId("deploy-plan-upgrade-ack");
     expect(calls.filter((c) => c.route === "promote").at(-1)?.body.acknowledgeUpgrades).toBeUndefined();
-    expect(screen.getByTestId("deploy-plan-upgrade-ack-confirm").textContent).toBe("Acknowledge and promote");
+    expect(screen.getByTestId("deploy-plan-upgrade-ack-confirm").textContent).toBe("Acknowledge and deploy to Production");
     fireEvent.click(screen.getByTestId("deploy-plan-upgrade-ack-checkbox-brick-a"));
     fireEvent.click(screen.getByTestId("deploy-plan-upgrade-ack-checkbox-brick-b"));
     fireEvent.click(screen.getByTestId("deploy-plan-upgrade-ack-confirm"));
-    await waitFor(() => expect(screen.getByTestId("deploy-execution-success").textContent).toContain("Promoted revision r7"));
+    await waitFor(() =>
+      expect(screen.getByTestId("deploy-plan-progress").textContent).toContain("Production now runs revision r7, promoted from Preview's build"),
+    );
     expect(calls.filter((c) => c.route === "promote").at(-1)?.body.acknowledgeUpgrades).toEqual(["brick-a@2", "brick-b@4"]);
   });
 
@@ -217,16 +256,16 @@ describe("major upgrade acknowledgement (story 6.2)", () => {
       codeHash: "f".repeat(64),
       graphHash: "0".repeat(64),
     } as unknown as EnvironmentDeploymentRecordPayload;
-    render(<RollbackModal open projectSlug="acme-saas" orgId="org_acme" envName="preview" targetDeployment={target} onClose={() => {}} />);
+    render(rollbackSheet(target, sheetClient()));
 
     const panel = await screen.findByTestId("rollback-upgrade-ack");
     expect(panel.textContent).toContain("brick-a: 1.4.0 → 2.0.0 (major)");
-    expect((screen.getByTestId("confirm-rollback-button") as HTMLButtonElement).disabled).toBe(true);
+    expect(isDisabled(screen.getByTestId("confirm-rollback-button"))).toBe(true);
     fireEvent.click(screen.getByTestId("rollback-upgrade-ack-checkbox-brick-a"));
     fireEvent.click(screen.getByTestId("rollback-upgrade-ack-checkbox-brick-b"));
     fireEvent.click(screen.getByTestId("rollback-upgrade-ack-confirm"));
     await screen.findByTestId("rollback-acknowledged-upgrades");
-    await waitFor(() => expect((screen.getByTestId("confirm-rollback-button") as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect(isDisabled(screen.getByTestId("confirm-rollback-button"))).toBe(false));
     fireEvent.click(screen.getByTestId("confirm-rollback-button"));
     await screen.findByTestId("rollback-success-banner");
     expect(calls.map((c) => [c.dryRun === true, c.acknowledgeUpgrades])).toEqual([
@@ -253,8 +292,7 @@ describe("major upgrade acknowledgement (story 6.2)", () => {
         acknowledgedMajors: [{ acknowledge: "brick-a@2", brick: "brick-a", from: "1.4.0", to: "2.0.0" }, { acknowledge: "brick-z@9" }],
       },
     } as unknown as ApprovalRequestRecord;
-    useStudioStore.setState({ approvals: [approval], loadProjectApprovals: async () => [approval] });
-    render(<PendingApprovals />);
+    renderApproval(approval);
     const block = screen.getByTestId("approval-acknowledged-majors");
     expect(block.textContent).toContain("brick-a: 1.4.0 → 2.0.0 (major)");
     expect(block.textContent).toContain("brick-z@9 (no major in this plan)");
@@ -272,15 +310,14 @@ describe("major upgrade acknowledgement (story 6.2)", () => {
       requestedBy: { tokenId: "tok_1", clientName: "claude-code", userId: null },
       summary: { acknowledgeUpgrades: ["brick-a@2", "brick-a@2", "brick-b@4"] },
     } as unknown as ApprovalRequestRecord;
-    useStudioStore.setState({ approvals: [approval], loadProjectApprovals: async () => [approval] });
-    render(<PendingApprovals />);
+    renderApproval(approval);
     const items = Array.from(screen.getByTestId("approval-acknowledged-majors").querySelectorAll("li")).map((li) => li.textContent);
     expect(items).toEqual(["brick-a@2 (details not recorded)", "brick-b@4 (details not recorded)"]);
   });
 
   it("focus follows the acknowledgement: the panel heading while a brick is still refused, then the acknowledged banner", async () => {
     mockStudio({ planRefuses: true });
-    render(<DeployPlanModal open projectSlug="acme-saas" orgId="org_acme" initialEnvName="preview" onClose={() => {}} />);
+    render(planSheet("preview"));
     await screen.findByTestId("deploy-plan-upgrade-ack");
     fireEvent.click(screen.getByTestId("deploy-plan-upgrade-ack-checkbox-brick-a"));
     fireEvent.click(screen.getByTestId("deploy-plan-upgrade-ack-confirm"));
@@ -292,58 +329,41 @@ describe("major upgrade acknowledgement (story 6.2)", () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("deploy-plan-acknowledged-upgrades")));
   });
 
-  it("acknowledgements do not survive a switch to another project", async () => {
+  it("acknowledgements do not survive a switch to another project (the shell opens a new sheet)", async () => {
     const calls = mockStudio({ planRefuses: true });
-    const { rerender } = render(<DeployPlanModal open projectSlug="acme-saas" orgId="org_acme" initialEnvName="preview" onClose={() => {}} />);
+    const { rerender } = render(planSheet("preview"));
     await screen.findByTestId("deploy-plan-upgrade-ack");
     fireEvent.click(screen.getByTestId("deploy-plan-upgrade-ack-checkbox-brick-a"));
     fireEvent.click(screen.getByTestId("deploy-plan-upgrade-ack-confirm"));
     await screen.findByTestId("deploy-plan-upgrade-ack-sent");
 
-    rerender(<DeployPlanModal open projectSlug="other-app" orgId="org_acme" initialEnvName="preview" onClose={() => {}} />);
+    rerender(planSheet("preview", "other-app", "other"));
     await waitFor(() => expect(calls.length).toBeGreaterThanOrEqual(3));
     await screen.findByTestId("deploy-plan-upgrade-ack-row-brick-a"); // asked again, nothing acknowledged
     expect(screen.queryByTestId("deploy-plan-upgrade-ack-sent")).toBeNull();
     expect(calls.at(-1)?.body.acknowledgeUpgrades).toBeUndefined();
   });
 
-  it("a deploy refusal stays to be acknowledged when the plan is computed again, and blocks the plain deploy button", async () => {
+  it("a deploy refusal stays to be acknowledged when the plan loads again, and blocks Deploy", async () => {
     mockStudio({ planRefuses: false });
-    render(<DeployPlanModal open projectSlug="acme-saas" orgId="org_acme" initialEnvName="preview" onClose={() => {}} />);
-    await screen.findByTestId("deploy-plan-preflight");
-    fireEvent.click(screen.getByTestId("confirm-and-deploy-button"));
+    const client = sheetClient();
+    render(
+      <QueryClientProvider client={client}>
+        <DeployPlanSheet open project="acme-saas" orgId="org_acme" envName="preview" onClose={() => {}} onFix={() => {}} />
+      </QueryClientProvider>,
+    );
+    await screen.findByTestId("deploy-plan-counts");
+    await waitFor(() => expect(isDisabled(screen.getByTestId("deploy-plan-deploy"))).toBe(false));
+    fireEvent.click(screen.getByTestId("deploy-plan-deploy"));
     await screen.findByTestId("deploy-plan-upgrade-ack");
-    const deployButton = screen.getByTestId("confirm-and-deploy-button") as HTMLButtonElement;
-    expect(deployButton.disabled).toBe(true);
-    fireEvent.click(screen.getByTestId("refresh-deploy-plan-button"));
-    await waitFor(() => expect((screen.getByTestId("refresh-deploy-plan-button") as HTMLButtonElement).disabled).toBe(false));
+    expect(isDisabled(screen.getByTestId("deploy-plan-deploy"))).toBe(true);
+    await client.refetchQueries({ queryKey: ["p", "acme-saas", "deploy-plan"] });
     expect(screen.getByTestId("deploy-plan-upgrade-ack")).toBeTruthy();
-    expect(screen.getByTestId("deploy-plan-upgrade-ack-confirm").textContent).toBe("Acknowledge and deploy to preview");
-    expect(deployButton.disabled).toBe(true);
+    expect(screen.getByTestId("deploy-plan-upgrade-ack-confirm").textContent).toBe("Acknowledge and deploy to Preview");
+    expect(isDisabled(screen.getByTestId("deploy-plan-deploy"))).toBe(true);
   });
 
-  it("an answer to an older plan or dry run is dropped", async () => {
-    // the first preview plan answers late, with a refusal; production's plan, asked after it, answers first
-    let releaseFirst: (r: Response) => void = () => {};
-    let planCalls = 0;
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      const m = /\/environments\/(preview|production)\/plan$/.exec(url);
-      if (!m) return json({});
-      planCalls += 1;
-      if (planCalls === 1) return new Promise<Response>((resolve) => (releaseFirst = resolve));
-      return json(plan(m[1] as "preview" | "production"));
-    });
-    render(<DeployPlanModal open projectSlug="acme-saas" orgId="org_acme" initialEnvName="preview" onClose={() => {}} />);
-    await waitFor(() => expect(planCalls).toBe(1));
-    fireEvent.click(screen.getByTestId("deploy-plan-env-tab-production"));
-    await screen.findByTestId("deploy-plan-preflight");
-    releaseFirst(json(refusalFor([]), 422));
-    await new Promise((r) => setTimeout(r, 20));
-    expect(screen.queryByTestId("deploy-plan-upgrade-ack")).toBeNull();
-    expect(screen.getByTestId("deploy-plan-preflight")).toBeTruthy();
-    cleanup();
-
+  it("an answer to an older dry run is dropped (the deploy plan's answers are kept per acknowledgement set by its query key)", async () => {
     // the rollback: the first target's review answers late with a refusal, after the second target's review
     let releaseDry: (r: Response) => void = () => {};
     let dryCalls = 0;
@@ -374,11 +394,10 @@ describe("major upgrade acknowledgement (story 6.2)", () => {
         codeHash: "f".repeat(64),
         graphHash: "0".repeat(64),
       }) as unknown as EnvironmentDeploymentRecordPayload;
-    const { rerender } = render(
-      <RollbackModal open projectSlug="acme-saas" orgId="org_acme" envName="preview" targetDeployment={target("dep_5")} onClose={() => {}} />,
-    );
+    const client = sheetClient();
+    const { rerender } = render(rollbackSheet(target("dep_5"), client));
     await waitFor(() => expect(dryCalls).toBe(1));
-    rerender(<RollbackModal open projectSlug="acme-saas" orgId="org_acme" envName="preview" targetDeployment={target("dep_4")} onClose={() => {}} />);
+    rerender(rollbackSheet(target("dep_4"), client));
     await screen.findByTestId("rollback-worker-diff-card");
     releaseDry(json(refusalFor([]), 422));
     await new Promise((r) => setTimeout(r, 20));

@@ -258,4 +258,42 @@ describe("Story 6.2 — Worker Shell Read-Only Credit Wallet & Usage Ledger (/__
     const row = await db.prepare("SELECT balance FROM credit_wallets WHERE workspace_id = ?1").bind("workspace_A").first<{ balance: number }>();
     expect(row?.balance).toBe(600);
   });
+
+  it("story 10.11: the last 30 days' net change and entry count leave out older entries, while netChange30d keeps its all-time sum", async () => {
+    const db = env.DB as unknown as D1Like;
+    await setupWalletAndUsageSchema(db);
+    const day = 24 * 60 * 60 * 1000;
+    const iso = (msAgo: number) => new Date(Date.now() - msAgo).toISOString();
+    const sqliteTime = (msAgo: number) => iso(msAgo).slice(0, 19).replace("T", " ");
+    await db
+      .prepare("INSERT INTO credit_wallets (workspace_id, balance, created_at) VALUES (?1, ?2, ?3)")
+      .bind("workspace_C", 800, iso(90 * day))
+      .run();
+    const insert = (id: string, type: string, amount: number, after: number, createdAt: string) =>
+      db
+        .prepare(
+          "INSERT INTO credit_ledger (id, workspace_id, user_id, type, amount, balance_after, reason, metadata, idempotency_key, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        )
+        .bind(id, "workspace_C", "carol", type, amount, after, `${type} ${id}`, "{}", `idem_${id}`, createdAt)
+        .run();
+    // A top-up 90 days ago (outside the window), then two deductions inside it, one in SQLite's own time format.
+    await insert("led_c_1", "topup", 1000, 1000, iso(90 * day));
+    await insert("led_c_2", "deduction", -150, 850, iso(5 * day));
+    await insert("led_c_3", "deduction", -50, 800, sqliteTime(day));
+
+    const res = await callLedgerRoute(db, "/__px/data/ledger?workspaceId=workspace_C");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      wallet: { balance: number; netChange30d: number; netChangeLast30Days: number; netChangeLast30DaysMilli: number; entriesLast30Days: number };
+      totalCount: number;
+    };
+    expect(body.wallet.balance).toBe(800);
+    // The existing field is unchanged: every entry's change.
+    expect(body.wallet.netChange30d).toBe(800);
+    expect(body.totalCount).toBe(3);
+    // The window: only the two deductions.
+    expect(body.wallet.netChangeLast30Days).toBe(-200);
+    expect(body.wallet.netChangeLast30DaysMilli).toBe(-200_000);
+    expect(body.wallet.entriesLast30Days).toBe(2);
+  });
 });

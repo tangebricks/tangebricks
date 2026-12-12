@@ -9,6 +9,9 @@ import { STARTUP_LIMIT_MS, WORKER_SIZE_LIMIT_BYTES } from "@tangebricks/sdk";
 import { WORKFLOW_CLASS } from "./worker/graph-run.ts";
 import { assetsHashOf, checkAssets } from "./provisioner/assets.ts";
 import type { AssetFile } from "./provisioner/assets.ts";
+import { resolvePublicMode } from "./public-mode.ts";
+
+export { PublicModeRefusedError, resolvePublicMode } from "./public-mode.ts";
 
 export { STARTUP_LIMIT_MS, WORKER_SIZE_LIMIT_BYTES };
 
@@ -47,14 +50,6 @@ export interface WorkerBundle {
   assetsHash?: string;
 }
 
-/** Thrown when a project would be deployed in public mode with the header-trusting stub identity. */
-export class PublicModeRefusedError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "PublicModeRefusedError";
-  }
-}
-
 /** The identity recorded in the assembled project's project.json ("stub" when it says nothing). */
 function projectIdentity(projectDir: string): string {
   const path = join(projectDir, "project.json");
@@ -65,21 +60,6 @@ function projectIdentity(projectDir: string): string {
   } catch {
     return "stub";
   }
-}
-
-/**
- * Whether a project deploys in public mode: by default exactly when its identity is a real guard. Asking for public mode
- * with the stub identity is refused, as is a project that ships static assets with the stub (they would be served to anyone).
- */
-export function resolvePublicMode(identity: string, requested: boolean | undefined, hasAssets: boolean): boolean {
-  const real = identity !== "stub";
-  if (requested === true && !real)
-    throw new PublicModeRefusedError('public mode needs a real identity guard: identity "stub" trusts a request header, so it stays behind the access key');
-  if (hasAssets && !real)
-    throw new PublicModeRefusedError(
-      'static assets are served without the access key, so they need a real identity guard: identity "stub" cannot ship a public/ folder',
-    );
-  return requested ?? real;
 }
 
 /** Every file under a project's public/ folder as an asset (served at its path below public/), checked; [] when there is none. */
@@ -258,7 +238,10 @@ function brickSourcePlugin(sourceRoot: string): Plugin {
 }
 
 /** How bare imports resolve: the release tree's bricks, this repository's bricks, or node_modules; always with the 6.15 remap. */
-function resolution(options: BundleWorkerOptions): { plugins: Plugin[]; alias?: Record<string, string> } {
+export function workerResolution(options: Pick<BundleWorkerOptions, "brickSourceRoot" | "resolveRepoBricks">): {
+  plugins: Plugin[];
+  alias?: Record<string, string>;
+} {
   if (options.brickSourceRoot) return { plugins: [preRenamePlugin(), brickSourcePlugin(options.brickSourceRoot)] };
   if (options.resolveRepoBricks) {
     const alias = repoBrickAliases();
@@ -266,6 +249,28 @@ function resolution(options: BundleWorkerOptions): { plugins: Plugin[]; alias?: 
   }
   return { plugins: [preRenamePlugin()] };
 }
+
+/**
+ * The esbuild options every Worker build shares: bundleWorker's one module, and (story 11.2) the deploy kit's split
+ * modules. node:* is left as an import the Workers runtime provides under nodejs_compat (compatibilityFlags says when it
+ * is needed).
+ */
+export function workerBuildOptions() {
+  return {
+    bundle: true,
+    format: "esm" as const,
+    platform: "browser" as const,
+    target: "es2022",
+    conditions: ["workerd", "worker", "browser"],
+    mainFields: ["module", "main"],
+    external: ["cloudflare:*", "node:*"],
+    legalComments: "none" as const,
+    logLevel: "silent" as const,
+  };
+}
+
+/** The repository root this module was loaded from (where bricks/ and packages/ are). */
+export const REPO_ROOT = repoRoot;
 
 export async function bundleWorker(options: BundleWorkerOptions): Promise<WorkerBundle> {
   const { build } = await import("esbuild");
@@ -302,19 +307,10 @@ export async function bundleWorker(options: BundleWorkerOptions): Promise<Worker
 
   const result = await build({
     stdin: { contents: entry, resolveDir: projectDir, sourcefile: "deploy-entry.ts", loader: "ts" },
-    bundle: true,
+    ...workerBuildOptions(),
     write: false,
-    format: "esm",
-    platform: "browser",
-    target: "es2022",
-    conditions: ["workerd", "worker", "browser"],
-    mainFields: ["module", "main"],
-    // node:* is left as an import the Workers runtime provides under nodejs_compat (compatibilityFlags says when it is needed).
-    external: ["cloudflare:*", "node:*"],
-    ...resolution(options),
-    legalComments: "none",
+    ...workerResolution(options),
     metafile: true,
-    logLevel: "silent",
   });
 
   const code = result.outputFiles[0]!.text;

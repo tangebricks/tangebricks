@@ -5,6 +5,10 @@ import { canonicalSemanticPayload, semanticHash, toAssemblerBlueprint } from "@t
 import type { BlueprintState } from "@tangebricks/blueprint";
 import { computeBuildHash } from "../../studio-api/src/index.ts";
 import { e2eProjectToken } from "./project-token.ts";
+import { chooseSavedSecret, chooseSetting, fillSetting, insertPill, pills, saveStep, selectStep } from "./inspector-helpers.ts";
+import { addStep, chooseTrigger, newWorkflow } from "./canvas-helpers.ts";
+import { createTable } from "./data-helpers.ts";
+import { newProject } from "./shell-helpers.ts";
 
 test.describe("UI-vs-MCP 'invoice -> email' buildHash & semanticHash Parity Proof (Real Backend)", () => {
   test("builds 'invoice -> email' SaaS backend in Chromium UI vs MCP tools, proves identical normalized semanticHash and assemble() buildHash, and co-authors live credit-wallet step on canvas within 2s", async ({
@@ -21,194 +25,149 @@ test.describe("UI-vs-MCP 'invoice -> email' buildHash & semanticHash Parity Proo
     await expect(page.getByTestId("studio-shell")).toBeVisible();
 
     // Create empty project `invoice-ui` via UI button
-    await page.getByTestId("new-project-button").click();
-    await expect(page.getByTestId("project-selector")).toHaveValue("invoice-ui");
-    await expect(page.getByTestId("topbar-revision-badge")).toHaveText("r0");
+    await newProject(page);
+    await expect(page.getByTestId("project-switcher")).toHaveAttribute("data-project", "invoice-ui");
+    await expect(page.getByTestId("env-chip")).toHaveAttribute("data-current-revision", "r0");
 
     // =========================================================================
     // SURFACE 1: Visual UI in Chromium (`invoice-ui`)
     // =========================================================================
 
     // 1. Enable bricks (`core-auth`, `credit-wallet` auto-enabling `multi-workspace`, `dynamic-entities`, `omnichannel-outbound`) and configure settings
-    await page.getByTestId("nav-tab-bricks").click();
+    await page.getByTestId("sidebar-item-bricks").click();
     await expect(page.getByTestId("view-bricks")).toBeVisible();
+    // Story 10.1: the catalog is its own tab.
+    await page.getByRole("tab", { name: /^Catalog/ }).click();
 
     // Enable `core-auth` (also sets identity to `core-auth`)
     await page.getByTestId("catalog-brick-enable-core-auth").click();
     await page.getByTestId("brick-enable-confirm").click();
-    await expect(page.getByTestId("enabled-brick-card-core-auth")).toBeVisible();
+    await expect(page.getByTestId("catalog-brick-card-core-auth")).not.toHaveAttribute("data-state", "off");
 
     // Enable `credit-wallet` -> Dependency Preview auto-enables `multi-workspace` (`workspace-context`)
     await page.getByTestId("catalog-brick-enable-credit-wallet").click();
-    await expect(page.getByTestId("brick-enable-modal")).toBeVisible();
-    await expect(page.getByTestId("brick-enable-requires")).toContainText("Also turns on: multi-workspace (required)");
-    await expect(page.getByTestId("brick-enable-req-multi-workspace")).toContainText("provides workspace-context");
+    await expect(page.getByTestId("brick-enable-sheet")).toBeVisible();
+    await expect(page.getByTestId("brick-enable-requires")).toContainText("This will also turn on: Multi-Tenant Hierarchy.");
+    await expect(page.getByTestId("brick-enable-req-multi-workspace")).toContainText("Provides workspace-context");
     await page.getByTestId("brick-enable-confirm").click();
-    await expect(page.getByTestId("enabled-brick-card-multi-workspace")).toBeVisible();
-    await expect(page.getByTestId("enabled-brick-card-credit-wallet")).toBeVisible();
+    await expect(page.getByTestId("catalog-brick-card-multi-workspace")).not.toHaveAttribute("data-state", "off");
+    await expect(page.getByTestId("catalog-brick-card-credit-wallet")).not.toHaveAttribute("data-state", "off");
 
     // Enable `dynamic-entities`
     await page.getByTestId("catalog-brick-enable-dynamic-entities").click();
     await page.getByTestId("brick-enable-confirm").click();
-    await expect(page.getByTestId("enabled-brick-card-dynamic-entities")).toBeVisible();
+    await expect(page.getByTestId("catalog-brick-card-dynamic-entities")).not.toHaveAttribute("data-state", "off");
 
     // Enable `omnichannel-outbound`
     await page.getByTestId("catalog-brick-enable-omnichannel-outbound").click();
     await page.getByTestId("brick-enable-confirm").click();
-    await expect(page.getByTestId("enabled-brick-card-omnichannel-outbound")).toBeVisible();
+    await expect(page.getByTestId("catalog-brick-card-omnichannel-outbound")).not.toHaveAttribute("data-state", "off");
 
+    // Story 10.1: the project's bricks are the In your app tab.
+    await page.getByRole("tab", { name: /^In your app/ }).click();
     // Configure `credit-wallet` settings via Right Dock Inspector form (`creditsPerUnit = 25`, `minOrderAmount = 100`)
     await page.getByTestId("enabled-brick-card-credit-wallet").click();
     await expect(page.getByTestId("inspector-brick-detail")).toBeVisible();
-    await page.getByTestId("setting-input-creditsPerUnit").fill("25");
-    await page.getByTestId("setting-input-minOrderAmount").fill("100");
-    await page.getByTestId("brick-settings-save").click();
-    await expect(page.getByTestId("brick-settings-saved-badge")).toBeVisible();
+    // Story 10.4: credits per unit is a slider with its number input; the edits are one Save.
+    const creditsInput = page.getByTestId("inspector-setting-creditsPerUnit").getByRole("textbox");
+    await creditsInput.fill("25");
+    await creditsInput.press("Enter");
+    await page.getByTestId("inspector-setting-minOrderAmount").getByRole("textbox").fill("100");
+    const inspector = page.locator("[data-slot=inspector]");
+    await expect(inspector.locator("footer [role=status]")).toHaveText("2 unsaved fields");
+    await inspector.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(inspector.locator("footer [role=status]")).toHaveCount(0);
+    await expect(inspector.locator("footer").getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
+    await expect(inspector.locator("footer").getByRole("button", { name: "Discard", exact: true })).toHaveCount(0);
 
     // 2. Create entity `invoices` (`amount: number`, `status: enum(draft|paid|void)`, `customer_email: string`) in Visual Entity Designer
-    await page.getByTestId("nav-tab-data").click();
+    await page.getByTestId("sidebar-item-data").click();
     await expect(page.getByTestId("view-data")).toBeVisible();
 
-    await page.getByTestId("new-entity-button").click();
-    await page.getByTestId("entity-name-input").fill("invoices");
-
-    // Field 0: amount (number, required)
-    await page.getByTestId("field-name-input-0").fill("amount");
-    await page.getByTestId("field-type-select-0").selectOption("number");
-
-    // Field 1: status (enum: draft, paid, void, required)
-    await page.getByTestId("add-field-button").click();
-    await page.getByTestId("field-name-input-1").fill("status");
-    await page.getByTestId("field-type-select-1").selectOption("enum");
-    await page.getByTestId("field-enum-values-input-1").fill("draft, paid, void");
-    await page.getByTestId("field-required-toggle-1").check();
-
-    // Field 2: customer_email (text/string, required)
-    await page.getByTestId("add-field-button").click();
-    await page.getByTestId("field-name-input-2").fill("customer_email");
-    await page.getByTestId("field-type-select-2").selectOption("text");
-    await page.getByTestId("field-required-toggle-2").check();
-
-    await page.getByTestId("save-entity-button").click();
-    await expect(page.getByTestId("entity-saved-badge")).toBeVisible();
+    // Story 10.9: New table (the name and the first field), then each other field under Fields
+    await createTable(page, "invoices", [
+      { name: "amount", type: "number", required: true },
+      { name: "status", type: "enum", values: "draft, paid, void", required: true },
+      { name: "customer_email", type: "text", required: true },
+    ]);
 
     // 3. Create secret `email_api_key` (`sec_email_api_key`) in Connections & Secrets Center and bind via `bind_secret_ref`
-    await page.getByTestId("nav-tab-connections").click();
+    await page.getByTestId("sidebar-item-connections").click();
     await expect(page.getByTestId("view-connections")).toBeVisible();
 
     await page.getByTestId("add-secret-button").click();
-    await expect(page.getByTestId("add-secret-modal")).toBeVisible();
-    await page.getByTestId("secret-kind-select").selectOption("api_key");
+    // Story 11.10: the add-secret sheet; API key is its default kind
+    await expect(page.getByTestId("secret-sheet")).toBeAttached();
     await page.getByTestId("secret-label-input").fill("email_api_key");
     await page.getByTestId("secret-handle-input").fill("sec_email_api_key");
     await page.getByTestId("secret-app-input").fill("omnichannel-outbound");
     await page.getByTestId("secret-value-input").fill("re_live_invoice_email_key_7788");
-    await page.getByTestId("secret-bind-target-select").selectOption("brick:core-auth:BETTER_AUTH_SECRET");
-    await page.getByTestId("save-secret-submit").click();
+    await page.getByRole("combobox", { name: "Use it in" }).click();
+    await page.getByRole("option", { name: "Brick core-auth: BETTER_AUTH_SECRET" }).click();
+    await page.getByTestId("secret-sheet-submit").click();
 
     await expect(page.getByTestId("secret-row-sec_email_api_key")).toBeVisible();
     await expect(page.getByTestId("secret-key-hint-sec_email_api_key")).toHaveText("••••7788");
 
     // 4. Create workflow `"invoice-paid-email"` on the Canvas with zero typed '{{' characters
-    await page.getByTestId("nav-tab-workflows").click();
+    await page.getByTestId("sidebar-item-workflows").click();
     await expect(page.getByTestId("view-workflows")).toBeVisible();
 
-    await page.getByTestId("new-workflow-button").click();
-    await page.getByTestId("new-workflow-name-input").fill("invoice-paid-email");
-    await page.getByTestId("create-workflow-confirm").click();
-    await expect(page.getByTestId("workflow-selector")).toHaveValue("wf-invoice-paid-email");
+    await newWorkflow(page, "invoice-paid-email");
+    await expect(page.getByTestId("workflow-switcher")).toHaveAttribute("data-current", "wf-invoice-paid-email");
 
-    const trigNodeId = "node-brick-event-1";
+    // Story 9.6: the trigger is the event dynamic-entities declares (Entity Record Created), from 'Choose a trigger';
+    // each later step is added at the '+' under the output it follows (the If's 'yes' for Format Template), connected.
+    const trigNodeId = "trigger";
     const ifNodeId = "node-if-2";
     const formatNodeId = "node-format-template-3";
     const emailNodeId = "node-omnichannel-outbound-send-message-4";
 
-    await page.getByTestId("palette-add-node-core.brick_event").click();
-    await expect(page.getByTestId(`canvas-node-${trigNodeId}`)).toBeVisible();
-
-    await page.getByTestId("palette-add-node-core.if").click();
-    await expect(page.getByTestId(`canvas-node-${ifNodeId}`)).toBeVisible();
-
-    await page.getByTestId("palette-add-node-core.format_template").click();
-    await expect(page.getByTestId(`canvas-node-${formatNodeId}`)).toBeVisible();
-
-    await page.getByTestId("palette-add-node-omnichannel-outbound.send_message").click();
-    await expect(page.getByTestId(`canvas-node-${emailNodeId}`)).toBeVisible();
+    await chooseTrigger(page, "event", "dynamic-entities.record_created");
+    await addStep(page, trigNodeId, "core.if", { id: ifNodeId });
+    await addStep(page, ifNodeId, "core.format_template", { output: "true", id: formatNodeId });
+    await addStep(page, formatNodeId, "omnichannel-outbound.send_message", { id: emailNodeId });
 
     // Configure Trigger node: bind to `invoices` entity
-    await page.getByTestId(`canvas-node-${trigNodeId}`).click();
-    await expect(page.getByTestId("inspector-node-id")).toHaveText(trigNodeId);
-    await page.getByTestId("node-entity-select").selectOption("invoices");
-    await expect(page.getByTestId("dynamic-port-out-col-amount")).toContainText("col-amount:number");
-    await expect(page.getByTestId("dynamic-port-out-col-status")).toContainText("col-status:string");
-    await expect(page.getByTestId("dynamic-port-out-col-customer_email")).toContainText("col-customer_email:string");
-    await page.getByTestId("inspector-node-save").click();
-    await expect(page.getByTestId("inspector-node-saved-badge")).toBeVisible();
-
-    // Connect wires: trigNodeId::out -> ifNodeId::in, ifNodeId::true -> formatNodeId::in, formatNodeId::out -> emailNodeId::in
-    const wireSource = page.getByTestId("wire-source-select");
-    const wireTarget = page.getByTestId("wire-target-select");
-    const wireConnectBtn = page.getByTestId("wire-connect-button");
-
-    await wireSource.selectOption(`${trigNodeId}::out`);
-    await wireTarget.selectOption(`${ifNodeId}::in`);
-    await wireConnectBtn.click();
-
-    await wireSource.selectOption(`${ifNodeId}::true`);
-    await wireTarget.selectOption(`${formatNodeId}::in`);
-    await wireConnectBtn.click();
-
-    await wireSource.selectOption(`${formatNodeId}::out`);
-    await wireTarget.selectOption(`${emailNodeId}::in`);
-    await wireConnectBtn.click();
+    await selectStep(page, trigNodeId);
+    await chooseSetting(page, "entity", "invoices");
+    await expect(page.getByTestId("dynamic-port-out-col-amount")).toHaveText("amount: number");
+    await expect(page.getByTestId("dynamic-port-out-col-status")).toHaveText("status: string");
+    await expect(page.getByTestId("dynamic-port-out-col-customer_email")).toHaveText("customer_email: string");
+    await saveStep(page);
 
     // Configure `ifNodeId` via Data-Pill Picker (zero typed '{{' characters): status == "paid"
-    await page.getByTestId(`canvas-node-${ifNodeId}`).click();
-    await expect(page.getByTestId("inspector-node-id")).toHaveText(ifNodeId);
-    await page.getByTestId("open-pill-picker-field").click();
-    await page.getByTestId(`pill-option-${trigNodeId}-status`).click();
-    await expect(page.getByTestId("data-pill-chip-field-status")).toBeVisible();
-    await page.getByTestId("node-config-input-value").fill("paid");
-    await page.getByTestId("inspector-node-save").click();
-    await expect(page.getByTestId("inspector-node-saved-badge")).toBeVisible();
+    await selectStep(page, ifNodeId);
+    await insertPill(page, "field", trigNodeId, "record.status");
+    await expect(pills(page, "field")).toHaveText(["status"]);
+    await fillSetting(page, "value", "paid");
+    await saveStep(page);
 
-    // Configure `formatNodeId` via Data-Pill Picker (zero typed '{{' characters): to = customer_email, template = amount
-    await page.getByTestId(`canvas-node-${formatNodeId}`).click();
-    await expect(page.getByTestId("inspector-node-id")).toHaveText(formatNodeId);
-    await page.getByTestId("open-pill-picker-to").click();
-    await page.getByTestId(`pill-option-${trigNodeId}-customer_email`).click();
-    await expect(page.getByTestId("data-pill-chip-to-customer_email")).toBeVisible();
+    // Configure `formatNodeId`: map `customer_email` and `amount` through "Data from earlier steps"
+    await selectStep(page, formatNodeId);
+    await insertPill(page, "to", trigNodeId, "record.customer_email");
+    await expect(pills(page, "to")).toHaveText(["customer_email"]);
+    await insertPill(page, "template", trigNodeId, "record.amount");
+    await expect(pills(page, "template")).toHaveText(["amount"]);
+    await saveStep(page);
 
-    await page.getByTestId("open-pill-picker-template").click();
-    await page.getByTestId(`pill-option-${trigNodeId}-amount`).click();
-    await expect(page.getByTestId("data-pill-chip-template-amount")).toBeVisible();
-
-    await page.getByTestId("inspector-node-save").click();
-    await expect(page.getByTestId("inspector-node-saved-badge")).toBeVisible();
-
-    // Configure `emailNodeId`: bind `sec_email_api_key` via `bind_secret_ref` and map `customer_email` + formatted `out` via Data-Pill Picker
-    await page.getByTestId(`canvas-node-${emailNodeId}`).click();
-    await expect(page.getByTestId("inspector-node-id")).toHaveText(emailNodeId);
-    await page.getByTestId("select-existing-secret-node").selectOption("sec_email_api_key");
+    // Configure `emailNodeId`: bind `sec_email_api_key` and map `customer_email` + formatted `out`; Save sends
+    // `update_node` and `bind_secret_ref` as one revision
+    await selectStep(page, emailNodeId);
+    await chooseSavedSecret(page, "sec_email_api_key");
+    await insertPill(page, "to", trigNodeId, "record.customer_email");
+    await expect(pills(page, "to")).toHaveText(["customer_email"]);
+    await insertPill(page, "body", formatNodeId, "out");
+    await expect(pills(page, "body")).toHaveCount(1);
+    await saveStep(page);
     await expect(page.getByTestId("inspector-node-bound-secret-ref")).toContainText("sec_email_api_key");
-
-    await page.getByTestId("open-pill-picker-to").click();
-    await page.getByTestId(`pill-option-${trigNodeId}-customer_email`).click();
-    await expect(page.getByTestId("data-pill-chip-to-customer_email")).toBeVisible();
-
-    await page.getByTestId("open-pill-picker-body").click();
-    await page.getByTestId(`pill-option-${formatNodeId}-out`).click();
-    await expect(page.getByTestId("data-pill-chip-body-out")).toBeVisible();
-
-    await page.getByTestId("inspector-node-save").click();
-    await expect(page.getByTestId("inspector-node-saved-badge")).toBeVisible();
 
     // 5. Reload the page (F5) and verify all bricks, entities, secret bindings, and workflow nodes/edges persist from BlueprintDO
     await page.reload();
     await expect(page.getByTestId("studio-shell")).toBeVisible();
-    await expect(page.getByTestId("project-selector")).toHaveValue("invoice-ui");
+    await expect(page.getByTestId("project-switcher")).toHaveAttribute("data-project", "invoice-ui");
 
-    await page.getByTestId("nav-tab-workflows").click();
+    await page.getByTestId("sidebar-item-workflows").click();
     await expect(page.getByTestId("view-workflows")).toBeVisible();
     await expect(page.getByTestId(`canvas-node-${trigNodeId}`)).toBeVisible();
     await expect(page.getByTestId(`canvas-node-${ifNodeId}`)).toBeVisible();
@@ -365,23 +324,22 @@ test.describe("UI-vs-MCP 'invoice -> email' buildHash & semanticHash Parity Proo
           workflow: {
             id: "wf-invoice-paid-email",
             name: "invoice-paid-email",
-            trigger: { kind: "manual" },
+            trigger: { kind: "event", event: "dynamic-entities.record_created" },
             nodes: [
               {
                 id: trigNodeId,
-                type: "core.brick_event",
-                label: "Brick Event Trigger",
-                data: {
-                  entity: "invoices",
-                  event: "invoices.record_created",
-                },
+                type: "dynamic-entities.record_created",
+                label: "Entity Record Created",
+                data: { entity: "invoices" },
+                // 'Choose a trigger' (story 9.5) places the trigger step at the canvas's first spot
+                position: { x: 48, y: 48 },
               },
               {
                 id: ifNodeId,
                 type: "core.if",
                 label: "If Condition",
                 data: {
-                  field: `{{steps.${trigNodeId}.output.status}}`,
+                  field: `{{steps.${trigNodeId}.output.record.status}}`,
                   operator: "eq",
                   value: "paid",
                 },
@@ -391,9 +349,8 @@ test.describe("UI-vs-MCP 'invoice -> email' buildHash & semanticHash Parity Proo
                 type: "core.format_template",
                 label: "Format Template",
                 data: {
-                  subject: "",
-                  template: `{{steps.${trigNodeId}.output.amount}}`,
-                  to: `{{steps.${trigNodeId}.output.customer_email}}`,
+                  template: `{{steps.${trigNodeId}.output.record.amount}}`,
+                  to: `{{steps.${trigNodeId}.output.record.customer_email}}`,
                 },
               },
               {
@@ -403,8 +360,7 @@ test.describe("UI-vs-MCP 'invoice -> email' buildHash & semanticHash Parity Proo
                 data: {
                   body: `{{steps.${formatNodeId}.output.out}}`,
                   channel: "email",
-                  subject: "",
-                  to: `{{steps.${trigNodeId}.output.customer_email}}`,
+                  to: `{{steps.${trigNodeId}.output.record.customer_email}}`,
                 },
               },
             ],
@@ -583,6 +539,6 @@ test.describe("UI-vs-MCP 'invoice -> email' buildHash & semanticHash Parity Proo
     const coAuthorLatencyMs = Date.now() - tCoAuthorStart;
     expect(coAuthorLatencyMs).toBeLessThanOrEqual(2_000);
 
-    await expect(page.getByTestId(`node-author-badge-${walletNodeId}`)).toContainText("agent:Claude Desktop");
+    await expect(page.getByTestId(`node-author-badge-${walletNodeId}`)).toHaveText("Claude Desktop");
   });
 });

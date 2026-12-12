@@ -1,0 +1,76 @@
+{
+  "story": "8.1",
+  "commandStartedAt": "2026-12-04T07:37:35.096Z",
+  "finishedAt": "2026-12-04T07:39:03.010Z",
+  "completed": true,
+  "mechanism": "studio-web built with vite -> one temporary Worker: main = apps/studio-api/src/index.ts, assets = apps/studio-web/dist with not_found_handling single-page-application and run_worker_first [/api/*, /mcp/*, /mcp], D1 STUDIO_DB with Studio migrations applied remotely, BLUEPRINT_DO, generated secrets, PX_ENVIRONMENT=preview -> npx playwright test --project=live apps/studio-web/e2e-live/inbox.live.spec.ts (STUDIO_LIVE_URL) in Chromium: sign up, create a project with a workflow, issue an MCP token, open the Inbox from the sidebar, the agent proposes a change through MCP apply_ops (mode propose) while the Inbox is open, the row appears with no reload (the project WebSocket's proposal frame invalidates the react-query key ['p', project, 'proposals']), open it, Accept all through the existing accept endpoint, read the new revision back from the API, then the Done tab. No studio-api change. Only this story's live spec ran (the sign-up rate limit allows 5 sign-ups per IP; the earlier stories' live specs are unchanged except sidebar.live, whose Inbox row now expects the real page). Teardown from the ledger.",
+  "names": {
+    "worker": "px-tangebricks-test-cb3d01fa-studio",
+    "database": "px-tangebricks-test-cb3d01fa-studio-db"
+  },
+  "url": "https://px-tangebricks-test-cb3d01fa-studio.<account-subdomain>.workers.dev",
+  "attempts": {
+    "total": 1,
+    "runs": [
+      {
+        "attempt": 1,
+        "at": "2026-12-04T07:38:54.015Z",
+        "result": "passed"
+      }
+    ],
+    "notes": [
+      "attempt 1 (2026-12-04T07:38:54.015Z, apps/studio-web/e2e-live/inbox.live.spec.ts alone, one sign-up): passed on the first run. No 5xx was seen and Retry on \"Studio couldn't reach the server\" was never needed (the studio-api cross-request fix, main #128, is on this branch). No retries, no rate-limit clearing.",
+      "Then torn down: worker and D1 removed, verified by the API (0 left), URL answered 404 afterwards."
+    ]
+  },
+  "checks": {
+    "inbox": {
+      "story": "8.1",
+      "passed": true,
+      "rows": [
+        {
+          "row": "open Inbox",
+          "result": "sidebar Inbox -> /p/<project>/inbox, Inbox current; empty state: teaching sentences + Connect your coding agent"
+        },
+        {
+          "row": "live arrival",
+          "result": "MCP apply_ops mode=propose -> pending suggested change; its row appeared in the open Inbox with no navigation or reload (agent, title, \"1 change\", age)"
+        },
+        {
+          "row": "open item",
+          "result": "click -> /p/<project>/inbox/<proposalId>; detail with the change list; axe: 0 violations"
+        },
+        {
+          "row": "Accept all",
+          "result": "revision r1 -> r2; node-pick path = invoice.total; detail Accepted; pending list empty; env chip r2; no reload"
+        },
+        {
+          "row": "show done",
+          "result": "Done tab -> ?show=done; the item listed as Accepted"
+        }
+      ]
+    }
+  },
+  "teardown": {
+    "resources": [
+      {
+        "kind": "d1_database",
+        "name": "px-tangebricks-test-cb3d01fa-studio-db",
+        "status": "removed"
+      },
+      {
+        "kind": "worker_script",
+        "name": "px-tangebricks-test-cb3d01fa-studio",
+        "status": "removed"
+      }
+    ],
+    "verifiedByApi": {
+      "workerScriptsLeft": 0,
+      "d1DatabasesLeft": 0
+    },
+    "urlAfterTeardown": {
+      "at": "2026-12-04T07:39:18.149Z",
+      "status": 404
+    }
+  }
+}

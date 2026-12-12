@@ -6,7 +6,6 @@ import { readProjectLogs, signedDataBrowserRequest } from "./telemetry-reads.ts"
 import { z } from "zod";
 import {
   allowedOriginsFromEnv,
-  applyMigration,
   checkWebSocketOrigin,
   createHttpGuard,
   entityDdl,
@@ -57,6 +56,8 @@ import {
   summarizeProposalOps,
   toAssemblerBlueprint,
   toSdkEntity,
+  // AD-9: the one risk module, shared with the MCP server.
+  classifyApplyRisk,
 } from "@tangebricks/blueprint";
 import type { ProposalActor, ProposalRecord, ProposalSelectionEvaluation, ProposalStatus } from "@tangebricks/blueprint";
 import {
@@ -65,7 +66,6 @@ import {
   SERVER_INFO,
   ProjectOutOfScopeError,
   checkArguments,
-  classifyApplyRisk,
   createDurableObjectBlueprintClient,
   pinBlueprintClient,
   proposalRequiredError,
@@ -83,6 +83,11 @@ import {
   sessionReviewerRefusal,
 } from "./approvals.ts";
 import type { ApprovalBinding, ApprovalStatus } from "./approvals.ts";
+import { phoneAcceptRefusal, phoneApproveRefusal } from "./phone-decisions.ts";
+import { inboxTargetOf } from "./inbox-events.ts";
+import { createProjectRoutes } from "./routes/projects.ts";
+import { createPushRoutes } from "./routes/push.ts";
+import type { InboxDoTarget } from "./inbox-events.ts";
 import type { BlueprintAuthor, BlueprintClient, StudioRequestFn } from "@tangebricks/mcp-server";
 import {
   authorizeProjectAccess,
@@ -105,7 +110,13 @@ import {
 } from "./auth.ts";
 import type { StudioAuditLogInput, StudioAuthSession, StudioAuthUser, StudioCaller, StudioMcpScope, StudioOrgRole, StudioOrgRoleInput } from "./auth.ts";
 import { BlueprintDO, STUDIO_API_MIGRATION_SQL, ensureStudioD1Schema, generateBatchSummary } from "./blueprint-do.ts";
+import { DurableSandboxPlatform, SandboxDO, TEST_STORE_SANDBOX_ID, selectSandboxPlatform } from "./sandbox-do.ts";
+import type { ProjectDataStoreKind, SandboxDoNamespace, TestStoreStatus } from "./sandbox-do.ts";
+import { ProjectDataSchemaError, ProjectDataStoreError, applyCreateOnlySchema } from "./project-data-schema.ts";
 import { defaultSandboxIdFor } from "./project-purge.ts";
+import { claimSandboxDeploy, guardSandboxUpload, releaseUnstartedSandboxDeployClaim, sandboxDeployStarted } from "./sandbox-deploy-guard.ts";
+import type { SandboxPlatform } from "../../../packages/deploy/src/sandbox-dispatcher.ts";
+import { migrationKey } from "../../../packages/deploy/src/migration-key.ts";
 import type {
   AcceptProposalInput,
   ApplyBatchOutcome,
@@ -129,6 +140,9 @@ import type {
 import { computeSecretKeyHint, decryptSecretValue, deriveAesGcmVaultKey, encryptSecretValue } from "./secrets-vault.ts";
 import type { SealedSecretRecord } from "./secrets-vault.ts";
 import { realUploadCompatibilityFlags, storeGeneratedSecrets } from "./generated-secrets.ts";
+import { changedUploadSecrets, secretValueHashes } from "./deploy-secrets.ts";
+import { composeOrRefuse, composedBundleParts, kitRecordOf, kitsForDeploy, promotedKitHash } from "./deploy-kits.ts";
+import type { ComposedUploadFields } from "./deploy-kits.ts";
 import {
   CLOUDFLARE_API_TOKENS_DASHBOARD_URL,
   DeployTokenVaultError,
@@ -137,12 +151,18 @@ import {
   computeTokenLast4,
   createStudioTokenResolver,
   createTokenVault,
+  clearDeployTokenPending,
+  isExpiredPendingDeployToken,
+  isUsableDeployToken,
+  revokePendingDeployToken,
+  sweepExpiredPendingDeployTokens,
   decryptToken,
   generateTokenRef,
   generateUuidV7,
   getDeployTokenMetadata,
   listDeployTokenAuditLog,
   listOnboardingFunnelEvents,
+  listPendingDeployTokenRefs,
   listOrgDeployTokens,
   listProjectDeployEnvironments,
   listStudioOnboardingEvents,
@@ -175,6 +195,8 @@ import type {
   TokenResolver,
 } from "./security/token-vault.ts";
 import { STARTER_TEMPLATES, getStarterTemplate, instantiateStarterTemplateForProject, listStarterTemplates } from "./templates.ts";
+import { descendsFromRevision, loadProjectTemplate, recordProjectTemplate, seedSandboxSampleData } from "./template-sample-data.ts";
+import type { RevisionLink } from "./template-sample-data.ts";
 import type { StarterTemplateDescriptor, StarterTemplateId } from "./templates.ts";
 import {
   BETA_PARTNER_TYPES,
@@ -282,6 +304,9 @@ import {
   StudioDeployClientConfigError,
 } from "./deploy-client.ts";
 import type { StudioDeployClientEnv, StudioDeployOptions } from "./deploy-client.ts";
+import { simulationHookRefusal } from "./security/simulation-hooks.ts";
+import { rollbackReusedCachedBuild } from "./rollback-build.ts";
+import { SUCCEEDED_DEPLOYMENT_STATUS, refuseRollbackTargetIfNotSucceeded } from "./rollback-target.ts";
 export {
   deriveWorkerAccessKey,
   getStudioControlPlane,
@@ -291,6 +316,7 @@ export {
   StudioDeployClientConfigError,
 };
 export type { StudioDeployClientEnv, StudioDeployOptions };
+import { SANDBOX_SAMPLE_ROW_LIMIT, sandboxSampleRows } from "./sandbox-sample.ts";
 import { handleDataBrowserRequest, isImmutableLedgerTable, workspaceHasBrowsableData } from "../../../packages/deploy/src/worker/data-browser.ts";
 import type {
   BlueprintDriftReport,
@@ -370,6 +396,7 @@ import {
   handleStepRehearsalRequest,
   handleWorkflowRerunRequest,
   handleWorkflowRunRequest,
+  isDryRunOutput,
   isTenantWorkspaceId,
   normalizeNodePortOutput,
   unsealConnectionCredentials,
@@ -387,6 +414,7 @@ import {
   readCappedText,
 } from "./integration-import.ts";
 import type { ImportPreview, ImportRequest, SpecFetchDeps } from "./integration-import.ts";
+import { SandboxDeployReporter, loadSandboxLastDeploy } from "./sandbox-deploy-steps.ts";
 
 /** The HMAC key shared with deployed workers' /__px routes. No source fallback: a missing key fails the request. */
 export function requireTelemetrySecret(env: { PX_TELEMETRY_SECRET?: string }): string {
@@ -445,8 +473,11 @@ async function projectWorkerSecretBindings(env: { PX_TELEMETRY_SECRET?: string }
  */
 async function resolveProjectPreviewWorkspace(params: {
   studioDb: D1Like;
-  /** The project's own preview data store (resolveProjectDataStore); null when it has none. Never the shared `env.DB`. */
-  projectDataDb: D1Like | null;
+  /**
+   * The project's own data stores (resolveProjectDataStore): its preview store, and for a test run its test store too
+   * (story 11.25). Null entries are stores it does not have. Never a shared database.
+   */
+  projectDataDbs: ReadonlyArray<D1Like | null>;
   project: string;
   requested: unknown;
 }): Promise<{ ok: true; workspaceId: string } | { ok: false; response: Response }> {
@@ -482,8 +513,8 @@ async function resolveProjectPreviewWorkspace(params: {
   if (ws === STUDIO_PREVIEW_WORKSPACE) return { ok: true, workspaceId: ws };
   // The cheap indexed px_runs check first; the per-table scan of the project's own store only when it fails.
   if (await projectOwnsWorkspace(params.studioDb, params.project, ws)) return { ok: true, workspaceId: ws };
-  if (params.projectDataDb && (await workspaceHasBrowsableData(params.projectDataDb, ws).catch(() => false))) {
-    return { ok: true, workspaceId: ws };
+  for (const store of params.projectDataDbs) {
+    if (store && (await workspaceHasBrowsableData(store, ws).catch(() => false))) return { ok: true, workspaceId: ws };
   }
   return refuse();
 }
@@ -495,7 +526,7 @@ async function resolveProjectPreviewWorkspace(params: {
  */
 async function resolveConnectionWorkspace(params: {
   studioDb: D1Like;
-  projectDataDb: D1Like | null;
+  projectDataDbs: ReadonlyArray<D1Like | null>;
   project: string;
   requested: unknown;
 }): Promise<{ ok: true; workspaceId: string } | { ok: false; response: Response }> {
@@ -582,6 +613,12 @@ const runtimeRegistry = buildRegistryFromCatalog(shippedCatalog);
 export const defaultStudioRuntimeExecutors: Executors = buildExecutorsFromCatalog(shippedCatalog);
 const productionStudioRuntimeExecutors: Executors = buildExecutorsFromCatalog(shippedCatalog, { environment: "production" });
 
+/** PX_ENVIRONMENT "test" or "development": where test hooks such as a caller-set clock are honoured. */
+function isTestOrDevelopmentEnvironment(environment: string | undefined): boolean {
+  const value = (environment ?? "").trim().toLowerCase();
+  return value === "test" || value === "development";
+}
+
 /**
  * The executors for one request. The default map is built with the request's `PX_ENVIRONMENT`, and any map
  * (including one passed to `createStudioApiApp`) is refused when it holds a placeholder in production.
@@ -622,10 +659,16 @@ export interface StudioApiAppOptions {
    * release A's catalog, then on release B's, over the same Studio state.
    */
   readonly catalog?: Catalog;
+  /**
+   * Story 8.10: the clock (ms) the sandbox deploy's step and deploy times are read from. Default: Date.now. Tests pass a
+   * stepping clock to check the recorded durations exactly.
+   */
+  readonly clock?: () => number;
 }
 
 export {
   BlueprintDO,
+  SandboxDO,
   CLOUDFLARE_API_TOKENS_DASHBOARD_URL,
   DeployTokenVaultError,
   STARTER_TEMPLATES,
@@ -882,6 +925,18 @@ const ImportBodySchema = z.strictObject({
   templateId: z.string().min(1).max(80).optional(),
 });
 
+/** Marks the project's pending connection requests for these apps connected. */
+async function resolveConnectionRequests(db: D1Like, project: string, apps: readonly string[], nowIso: string): Promise<void> {
+  for (const app of new Set(apps)) {
+    await db
+      .prepare(
+        "UPDATE studio_connection_requests SET status = 'connected', resolved_at = ? WHERE project_id = ? AND app = ? AND status = 'pending_user_consent'",
+      )
+      .bind(nowIso, project, app)
+      .run();
+  }
+}
+
 const UpsertSecretBodySchema = z.strictObject({
   ref: z.string().min(1).max(128),
   kind: z.enum(["api_key", "webhook_secret", "brick_secret"]).default("api_key"),
@@ -890,6 +945,11 @@ const UpsertSecretBodySchema = z.strictObject({
   envScope: z.string().min(1).max(60).default("all"),
   value: z.string().min(1).max(8192),
   orgId: z.string().min(1).max(128).optional(),
+  /**
+   * Seal a new handle only: refuse with 409 SECRET_HANDLE_IN_USE when the handle exists, rather than overwrite it. A
+   * create-only seal also leaves the app's pending connection requests open; the commit that binds it resolves them.
+   */
+  createOnly: z.boolean().optional(),
   bindTarget: z
     .strictObject({
       targetKind: z.enum(["brick", "node", "connection"]),
@@ -947,39 +1007,70 @@ async function computePkceS256Challenge(verifier: string): Promise<string> {
   return toBase64Url(new Uint8Array(digest));
 }
 
-function getIntegrationOAuthConfig(appSlug: string): {
+/**
+ * An app's OAuth endpoints, from the shipped catalog: an integration's `auth` (type oauth2) or a node pack's
+ * `auth.oauth2`. Null when the catalog gives no https authorize and token URL for it: Studio then offers no sign-in, and
+ * never sends a user to a made-up URL.
+ */
+export function getIntegrationOAuthConfig(appSlug: string): {
   authorizationUrl: string;
   tokenUrl: string;
   defaultScopes: string[];
-} {
-  const pack = (shippedCatalog.nodePacks ?? {})[appSlug] as
+} | null {
+  const integration = ((shippedCatalog as { integrations?: Record<string, unknown> }).integrations ?? {})[appSlug] as
     | {
         manifest?: {
-          kind?: string;
           auth?: {
             type?: string;
-            oauth2?: {
-              authorizationUrl?: string;
-              tokenUrl?: string;
-              scopes?: string[];
-            };
+            authorizeUrl?: string;
+            tokenUrl?: string;
+            scopes?: string[];
+            oauth2?: { authorizeUrl?: string; tokenUrl?: string; scopes?: string[] };
           };
         };
       }
     | undefined;
-  const oauth2 = pack?.manifest?.auth?.oauth2;
-  return {
-    authorizationUrl: oauth2?.authorizationUrl ?? `https://oauth.${appSlug}.example.com/authorize`,
-    tokenUrl: oauth2?.tokenUrl ?? `https://oauth.${appSlug}.example.com/token`,
-    defaultScopes: oauth2?.scopes ?? [],
+  const pack = (shippedCatalog.nodePacks ?? {})[appSlug] as
+    { manifest?: { auth?: { oauth2?: { authorizationUrl?: string; tokenUrl?: string; scopes?: string[] } } } } | undefined;
+  const fromIntegration = integration?.manifest?.auth?.type === "oauth2" ? integration.manifest.auth : undefined;
+  const fromPack = pack?.manifest?.auth?.oauth2;
+  const authorizationUrl = fromIntegration?.authorizeUrl ?? fromIntegration?.oauth2?.authorizeUrl ?? fromPack?.authorizationUrl;
+  const tokenUrl = fromIntegration?.tokenUrl ?? fromIntegration?.oauth2?.tokenUrl ?? fromPack?.tokenUrl;
+  const isHttps = (value: string | undefined): value is string => {
+    try {
+      return Boolean(value) && new URL(value!).protocol === "https:";
+    } catch {
+      return false;
+    }
   };
+  if (!isHttps(authorizationUrl) || !isHttps(tokenUrl)) return null;
+  return { authorizationUrl, tokenUrl, defaultScopes: fromIntegration?.scopes ?? fromIntegration?.oauth2?.scopes ?? fromPack?.scopes ?? [] };
 }
 
-const studioProjectAssembleCounts = new Map<string, number>();
-let studioSandboxPlatform = new SandboxDispatchPlatform();
+/** Studio's own OAuth callback URL for an app, on the origin the request came to. */
+function studioOAuthCallbackUrl(requestUrl: string, appSlug: string): string {
+  return `${new URL(requestUrl).origin}/api/connections/oauth/${encodeURIComponent(appSlug)}/callback`;
+}
 
+const OAUTH_APP_NOT_CONFIGURED = (appSlug: string) => ({
+  error: { code: "OAUTH_APP_NOT_CONFIGURED", message: `Studio has no OAuth sign-in for "${appSlug}"` },
+});
+
+const studioProjectAssembleCounts = new Map<string, number>();
+/** The in-memory hosted sandbox platform: tests and local harnesses only (PX_SANDBOX_PLATFORM=memory), see below. */
+let studioMemorySandboxPlatform = new SandboxDispatchPlatform();
+
+/** Test-only: the in-memory platform the suite runs on (PX_SANDBOX_PLATFORM=memory in vitest.workers.config.ts). */
 export function getStudioSandboxPlatform(): SandboxDispatchPlatform {
-  return studioSandboxPlatform;
+  return studioMemorySandboxPlatform;
+}
+
+/**
+ * Story 8.15: the hosted sandbox platform for a project. In a deployed Studio each project sandbox is its own Durable
+ * Object (SANDBOX_DO), so every isolate reaches the same sandbox; the in-memory platform is for tests only.
+ */
+export function studioSandboxPlatformFor(env: Pick<StudioApiEnv, "SANDBOX_DO" | "PX_SANDBOX_PLATFORM" | "PX_ENVIRONMENT">, project: string): SandboxPlatform {
+  return selectSandboxPlatform(env, project, () => studioMemorySandboxPlatform);
 }
 
 export interface StudioSandboxSummary {
@@ -1021,7 +1112,8 @@ export async function pruneExpiredSandboxes(
   db: D1Like,
   options?: {
     now?: number | string | Date;
-    platform?: SandboxDispatchPlatform;
+    /** A platform, or the platform of each row's project (Studio: its Durable Objects). Default: the in-memory one. */
+    platform?: SandboxPlatform | ((project: string) => SandboxPlatform);
   },
 ): Promise<PruneExpiredSandboxesResult> {
   await ensureStudioD1Schema(db);
@@ -1035,11 +1127,9 @@ export async function pruneExpiredSandboxes(
           : Date.now();
   const effectiveNowMs = Number.isFinite(nowMs) ? nowMs : Date.now();
   const nowIso = new Date(effectiveNowMs).toISOString();
-  const platform = options?.platform ?? studioSandboxPlatform;
-  const targetDriver = new HostedSandboxTarget({
-    platform,
-    now: () => effectiveNowMs,
-  });
+  const platformOption = options?.platform ?? studioMemorySandboxPlatform;
+  const platformFor = (project: string): SandboxPlatform => (typeof platformOption === "function" ? platformOption(project) : platformOption);
+  const driverFor = (project: string) => new HostedSandboxTarget({ platform: platformFor(project), now: () => effectiveNowMs });
 
   const rowsRes = await db
     .prepare(
@@ -1064,7 +1154,7 @@ export async function pruneExpiredSandboxes(
     const expMs = Date.parse(row.expires_at);
     if (Number.isFinite(expMs) && expMs <= effectiveNowMs) {
       seenSandboxIds.add(row.sandbox_id);
-      await targetDriver.destroy({
+      await driverFor(row.project_id).destroy({
         type: "platform-sandbox",
         sandboxId: row.sandbox_id,
         dispatchNamespace: row.dispatch_namespace || "px-sandboxes",
@@ -1100,12 +1190,14 @@ export async function pruneExpiredSandboxes(
     }
   }
 
-  // Also check any in-memory platform sandboxes that might not have been persisted or were created directly on platform
-  for (const worker of platform.listActiveSandboxes()) {
+  // Also check any in-memory platform sandboxes that might not have been persisted or were created directly on platform.
+  // (A Durable Object platform lists none: each sandbox is its own object, and its DO deletes it a day after expiry.)
+  const listed = typeof platformOption === "function" ? [] : await platformOption.listActiveSandboxes();
+  for (const worker of listed) {
     if (seenSandboxIds.has(worker.sandboxId)) continue;
     const expMs = Date.parse(worker.expiresAt);
     if (Number.isFinite(expMs) && expMs <= effectiveNowMs) {
-      await targetDriver.destroy({
+      await driverFor(worker.projectId).destroy({
         type: "platform-sandbox",
         sandboxId: worker.sandboxId,
         dispatchNamespace: worker.dispatchNamespace || "px-sandboxes",
@@ -1136,7 +1228,12 @@ export async function pruneExpiredSandboxes(
   };
 }
 
-async function loadProjectSandboxSummary(db: D1Like, project: string, nowMs: number = Date.now()): Promise<StudioSandboxSummary | null> {
+async function loadProjectSandboxSummary(
+  db: D1Like,
+  project: string,
+  platformFor: () => SandboxPlatform,
+  nowMs: number = Date.now(),
+): Promise<StudioSandboxSummary | null> {
   await ensureStudioD1Schema(db);
   const row = await db
     .prepare(
@@ -1174,14 +1271,16 @@ async function loadProjectSandboxSummary(db: D1Like, project: string, nowMs: num
   let d1RowsUsed = Number(row.d1_rows_used ?? 0);
   let d1BytesUsed = Number(row.d1_bytes_used ?? 0);
 
-  const liveRecord = studioSandboxPlatform.getSandbox(row.sandbox_id);
-  if (liveRecord?.worker) {
-    dailyRequestsUsed = Math.max(dailyRequestsUsed, studioSandboxPlatform.getDailyRequestCount(row.sandbox_id, nowMs));
-  }
-  if (liveRecord?.d1) {
-    const stats = await liveRecord.d1.d1Binding.getStorageStats();
-    d1RowsUsed = Math.max(d1RowsUsed, stats.totalRows);
-    d1BytesUsed = Math.max(d1BytesUsed, stats.totalBytes);
+  // Story 8.15: one call to the sandbox's platform (its Durable Object in a deployed Studio) for its live usage.
+  if (row.status === "active") {
+    const usage = await platformFor().getSandboxUsage(row.sandbox_id, nowMs);
+    if (usage.hasWorker) {
+      dailyRequestsUsed = Math.max(dailyRequestsUsed, usage.dailyRequestsUsed);
+    }
+    if (usage.storage) {
+      d1RowsUsed = Math.max(d1RowsUsed, usage.storage.totalRows);
+      d1BytesUsed = Math.max(d1BytesUsed, usage.storage.totalBytes);
+    }
   }
 
   const expMs = Date.parse(row.expires_at);
@@ -1231,7 +1330,7 @@ export function getProjectAssembleCount(project: string, revision?: number): num
 export function resetStudioDeployTestState(options?: { createSandboxD1?: (sandboxId: string, dbName: string) => D1Like }): void {
   resetStudioFakeControlPlanes();
   studioProjectAssembleCounts.clear();
-  studioSandboxPlatform = new SandboxDispatchPlatform(options?.createSandboxD1 ? { createD1: options.createSandboxD1 } : undefined);
+  studioMemorySandboxPlatform = new SandboxDispatchPlatform(options?.createSandboxD1 ? { createD1: options.createSandboxD1 } : undefined);
 }
 
 function getBlueprintStub(env: StudioApiEnv, project: string): DurableObjectStub {
@@ -1248,6 +1347,20 @@ function resolveEffectiveAuthor(caller: StudioCaller): AuthorAttribution {
 }
 
 /** AD-V8 / AD-S10: true when the project has a live production deployment, so a direct edit would reach production. */
+/**
+ * Story 8.2 (AD-9): whether production is live, for the risk shown on a proposal (display only; the AD-V8 gate calls
+ * projectHasLiveProduction itself and is untouched). A failed lookup never fails the request: it is logged and answers
+ * null, which a new proposal reads as live (over-marking risk is the safe side) and a read leaves unknown.
+ */
+async function liveProductionForDescription(env: StudioApiEnv, orgId: string, project: string): Promise<boolean | null> {
+  try {
+    return await projectHasLiveProduction(env, orgId, project);
+  } catch (error) {
+    console.error("live production lookup failed; the proposal risk counts production as live:", error instanceof Error ? error.message : error);
+    return null;
+  }
+}
+
 async function projectHasLiveProduction(env: StudioApiEnv, orgId: string, project: string): Promise<boolean> {
   const environments = await listProjectDeployEnvironments(env.STUDIO_DB, {
     orgId,
@@ -1288,7 +1401,8 @@ async function gateDestructiveAction(
   binding: ApprovalBinding,
   approvalId: string | undefined,
 ): Promise<Response | null> {
-  const gate = await requireApproval(c.env.STUDIO_DB, caller, binding, approvalId);
+  const inbox = inboxTargetOf(c);
+  const gate = await requireApproval(c.env.STUDIO_DB, caller, binding, approvalId, { inbox });
   if (gate.ok) {
     if (gate.approvalId && gate.consumedAt) {
       approvalLeases.set(c.req.raw, {
@@ -1297,6 +1411,7 @@ async function gateDestructiveAction(
         approvalId: gate.approvalId,
         consumedAt: gate.consumedAt,
         caller,
+        inbox,
       });
     }
     return null;
@@ -1308,7 +1423,10 @@ async function gateDestructiveAction(
  * AD-V8: approvals consumed by the request now running. The approval is consumed before the action (so it can never be
  * used twice); if the action then fails, `settleApprovalLease` gives it back so the same bound retry can run.
  */
-const approvalLeases = new WeakMap<Request, { orgId: string; projectId: string; approvalId: string; consumedAt: string; caller: StudioCaller }>();
+const approvalLeases = new WeakMap<
+  Request,
+  { orgId: string; projectId: string; approvalId: string; consumedAt: string; caller: StudioCaller; inbox: InboxDoTarget }
+>();
 
 /** True when a gated action's answer is a failure: an error status, `ok: false`, or a failed deployment. */
 async function actionFailed(res: Response): Promise<boolean> {
@@ -1326,13 +1444,18 @@ async function settleApprovalLease(env: StudioApiEnv, request: Request, failed: 
   if (!lease) return;
   approvalLeases.delete(request);
   if (!failed) return;
-  await releaseApproval(env.STUDIO_DB, lease.caller, {
-    orgId: lease.orgId,
-    projectId: lease.projectId,
-    approvalId: lease.approvalId,
-    consumedAt: lease.consumedAt,
-    reason,
-  });
+  await releaseApproval(
+    env.STUDIO_DB,
+    lease.caller,
+    {
+      orgId: lease.orgId,
+      projectId: lease.projectId,
+      approvalId: lease.approvalId,
+      consumedAt: lease.consumedAt,
+      reason,
+    },
+    { inbox: lease.inbox },
+  );
 }
 
 /** The Studio routes AD-V8 gates for an MCP token; their consumed approval is released if the action fails. */
@@ -1427,31 +1550,6 @@ function createOrgScopedBlueprintClient(env: StudioApiEnv, orgId: string, role: 
   };
 }
 
-/**
- * `px_connections` is keyed by `ref` alone, so a ref held by one project must never be written by another (story 16):
- * the write is refused with 409 instead of overwriting (or silently skipping) the other project's credentials.
- */
-class ConnectionRefConflictError extends Error {
-  readonly ref: string;
-  constructor(ref: string) {
-    super(`Connection ref "${ref}" is already used by another project; choose a different ref`);
-    this.name = "ConnectionRefConflictError";
-    this.ref = ref;
-  }
-}
-
-async function assertConnectionRefFree(envDb: D1Like, ref: string, project: string): Promise<void> {
-  await ensureConnectionsTable(envDb);
-  const row = await envDb.prepare("SELECT project_id FROM px_connections WHERE ref = ? LIMIT 1").bind(ref).first<{ project_id: string }>();
-  if (row && row.project_id !== project) throw new ConnectionRefConflictError(ref);
-}
-
-/** After the guarded upsert: the row for `ref` must now be this project's, else another project took it in between. */
-async function assertConnectionRefOwned(envDb: D1Like, ref: string, project: string): Promise<void> {
-  const row = await envDb.prepare("SELECT project_id FROM px_connections WHERE ref = ? LIMIT 1").bind(ref).first<{ project_id: string }>();
-  if (!row || row.project_id !== project) throw new ConnectionRefConflictError(ref);
-}
-
 /** Routes authenticated by their own signature (HMAC), not by a session cookie: exempt from the CSRF Origin check. */
 const STUDIO_SIGNED_INGRESS_PATHS: ReadonlyArray<string | RegExp> = [
   "/api/webhooks/in/",
@@ -1476,13 +1574,18 @@ export class StudioDeployRefusal extends Error {
   }
 }
 
+/** Story 11.11: why a stored token cannot be used (TOKEN_NOT_ACTIVE's message). */
+function tokenNotActiveMessage(meta: { pending?: true }): string {
+  return meta.pending ? "That Cloudflare token has not passed its permission check yet" : "That Cloudflare token is revoked or expired";
+}
+
 /**
  * Story 2.14: whether an org token may become a project's deploy target when the project has none. An analytics-only
  * token (scopes carry "analytics:read" and nothing else outside "analytics:"), saved from the Connected screen, never
  * does; a token with empty or other scopes stays eligible, as before.
  */
-function isDeployFallbackToken(token: { status: string; scopes: string[] }): boolean {
-  if (token.status !== "active") return false;
+function isDeployFallbackToken(token: { status: DeployTokenStatus; scopes: string[]; pending?: true }): boolean {
+  if (!isUsableDeployToken(token)) return false;
   const analyticsOnly = token.scopes.includes("analytics:read") && token.scopes.every((scope) => scope.startsWith("analytics:"));
   return !analyticsOnly;
 }
@@ -1490,6 +1593,7 @@ function isDeployFallbackToken(token: { status: string; scopes: string[] }): boo
 export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
   const app = new Hono<{ Bindings: StudioApiEnv }>();
   const catalog: Catalog = appOptions.catalog ?? shippedCatalog;
+  const clock: () => number = appOptions.clock ?? Date.now;
   // Story 6.3: the lock of each build (by project and build hash), read once; and how many past builds the high-water marks look at.
   const buildLockCache = new Map<string, ProjectLock | null>();
   const BUILD_LOCK_CACHE_MAX = 2000;
@@ -1536,9 +1640,6 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
   });
 
   app.onError((err, c) => {
-    if (err instanceof ConnectionRefConflictError) {
-      return c.json({ error: { code: "CONNECTION_REF_IN_USE", message: err.message } }, 409);
-    }
     if (typeof (err as { getResponse?: unknown }).getResponse === "function") {
       return (err as unknown as { getResponse: () => Response }).getResponse();
     }
@@ -1560,8 +1661,15 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     });
   }
 
+  // Story 11.18: a sandbox deploy's running claim that the deploy never started is given back (sandbox-deploy-guard.ts).
+  app.use("/api/projects/:project/sandbox/deploy", releaseUnstartedSandboxDeployClaim);
+
   // Mount Better Auth (/api/auth/*) and Organizations / Members / MCP Tokens (/api/orgs/*)
-  app.route("/", createStudioAuthAndOrgRoutes({ sandboxPlatformFor: () => studioSandboxPlatform }));
+  app.route("/", createStudioAuthAndOrgRoutes({ sandboxPlatformFor: studioSandboxPlatformFor }));
+  // Story 11.17: project routes added since index.ts stopped growing (routes/projects.ts: the rename).
+  app.route("/", createProjectRoutes({ sandboxPlatformFor: studioSandboxPlatformFor }));
+  // Story 12.2: push subscriptions (routes/push.ts).
+  app.route("/", createPushRoutes());
 
   // Studio MCP endpoint (/mcp and /api/mcp) enforcing scoped MCP tokens, org isolation, RBAC, and audit log
   const handleStudioMcp = async (c: { req: { raw: Request }; env: StudioApiEnv }) => {
@@ -1799,6 +1907,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
             summary: await revertApprovalSummary(c.env, targetProject, revertArgs.targetRevision),
           },
           revertArgs.approvalId,
+          { inbox: inboxTargetOf(c) },
         );
         if (gate.ok && gate.approvalId && gate.consumedAt) {
           mcpRevertLease = { orgId: authzOrgId, projectId: targetProject, approvalId: gate.approvalId, consumedAt: gate.consumedAt };
@@ -1830,7 +1939,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         ...(caller.author.onBehalfOf ? { onBehalfOf: caller.author.onBehalfOf } : {}),
       };
 
-      const mcpDb = c.env.DB ?? c.env.STUDIO_DB;
+      const mcpDb = c.env.STUDIO_DB;
       await ensureStudioD1Schema(mcpDb);
       let toolResult: { text: string; isError: boolean };
       try {
@@ -1856,7 +1965,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       } catch (error) {
         // AD-V8: a revert that threw after its approval was consumed gives the approval back for the same retry.
         if (mcpRevertLease) {
-          await releaseApproval(c.env.STUDIO_DB, caller, { ...mcpRevertLease, reason: "the revert threw" });
+          await releaseApproval(c.env.STUDIO_DB, caller, { ...mcpRevertLease, reason: "the revert threw" }, { inbox: inboxTargetOf(c) });
         }
         if (error instanceof ProjectOutOfScopeError) {
           return Response.json(
@@ -1873,7 +1982,35 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
       // AD-V8: a revert that failed after its approval was consumed gives the approval back for the same retry.
       if (mcpRevertLease && toolResult.isError) {
-        await releaseApproval(c.env.STUDIO_DB, caller, { ...mcpRevertLease, reason: "the revert failed" });
+        await releaseApproval(c.env.STUDIO_DB, caller, { ...mcpRevertLease, reason: "the revert failed" }, { inbox: inboxTargetOf(c) });
+      }
+
+      // Story 8.14 review: an agent's suggested change made here goes to the blueprint directly, not through the proposals
+      // route, so the project.proposal.create row that route writes for a suggestion is written here, in the same shape.
+      if (name === "apply_ops" && !toolResult.isError && authzOrgId !== null && targetProject !== undefined) {
+        const proposed = (() => {
+          try {
+            return JSON.parse(toolResult.text) as { proposalId?: unknown; revision?: unknown };
+          } catch {
+            return null;
+          }
+        })();
+        if (proposed && typeof proposed.proposalId === "string" && proposed.proposalId.length > 0) {
+          await recordStudioAuditLog(c.env.STUDIO_DB, {
+            orgId: authzOrgId,
+            projectId: targetProject,
+            actorType: author.type,
+            actorId: author.id,
+            action: "project.proposal.create",
+            status: "succeeded",
+            details: {
+              httpStatus: 200,
+              proposalId: proposed.proposalId,
+              baseRevision: typeof proposed.revision === "number" ? proposed.revision : null,
+              ...(author.client ? { client: author.client } : {}),
+            },
+          });
+        }
       }
 
       if (mode === "mutate" && authzOrgId !== null) {
@@ -1968,6 +2105,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       current_revision: number;
       semantic_hash: string;
       updated_at: string;
+      display_name: string | null;
     };
     const toPayload = (rows: ProjectListRow[]) =>
       rows.map((row) => ({
@@ -1976,12 +2114,16 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         revision: Number(row.current_revision),
         semanticHash: row.semantic_hash,
         updatedAt: row.updated_at,
+        // Story 11.17: the name people read (null: none, the slug is shown).
+        displayName: row.display_name ?? null,
       }));
 
     // Story 16: an MCP token sees only the one project it is bound to; a client-sent org is ignored.
     if (resolved.caller.kind === "mcp_token") {
       const row = await db
-        .prepare("SELECT project_id, org_id, current_revision, semantic_hash, updated_at FROM projects WHERE project_id = ? AND org_id = ? LIMIT 1")
+        .prepare(
+          "SELECT project_id, org_id, current_revision, semantic_hash, updated_at, display_name FROM projects WHERE project_id = ? AND org_id = ? LIMIT 1",
+        )
         .bind(resolved.caller.projectId, resolved.caller.orgId)
         .first<ProjectListRow>();
       return c.json({ projects: toPayload(row ? [row] : []) }, 200);
@@ -2000,7 +2142,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       }
 
       const result = await db
-        .prepare("SELECT project_id, org_id, current_revision, semantic_hash, updated_at FROM projects WHERE org_id = ? ORDER BY project_id ASC")
+        .prepare("SELECT project_id, org_id, current_revision, semantic_hash, updated_at, display_name FROM projects WHERE org_id = ? ORDER BY project_id ASC")
         .bind(requestedOrgId)
         .all<ProjectListRow>();
       return c.json({ projects: toPayload(result.results ?? []) }, 200);
@@ -2008,7 +2150,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
     const result = await db
       .prepare(
-        `SELECT p.project_id, p.org_id, p.current_revision, p.semantic_hash, p.updated_at
+        `SELECT p.project_id, p.org_id, p.current_revision, p.semantic_hash, p.updated_at, p.display_name
          FROM projects p
          JOIN studio_org_members m ON m.org_id = p.org_id
          WHERE m.user_id = ?
@@ -2592,9 +2734,15 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
             action: "import",
             target: parsedBody.data.mode ?? "create",
             blueprintRev: currentSnapshot?.revision ?? 0,
-            planFingerprint: await sha256Hex(JSON.stringify(parsedBody.data.bundle)),
+            // Story 8.12 review: a named template is part of what is approved (it decides the sandbox's sample rows).
+            planFingerprint: await sha256Hex(
+              JSON.stringify(
+                parsedBody.data.templateId !== undefined ? { bundle: parsedBody.data.bundle, templateId: parsedBody.data.templateId } : parsedBody.data.bundle,
+              ),
+            ),
             summary: {
               mode: parsedBody.data.mode ?? "create",
+              ...(parsedBody.data.templateId !== undefined ? { templateId: parsedBody.data.templateId } : {}),
               fromRevision: currentSnapshot?.revision ?? 0,
               importedSemanticHash: parsedBundle.semanticHash,
               diff: summarizeSemanticDiff(computeSemanticDiff(currentSnapshot?.state ?? createEmptyBlueprint(project), parsedBundle.state)),
@@ -2637,6 +2785,26 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         explicitTemplate ??
         getStarterTemplate(sourceStr.startsWith("presets/") ? sourceStr.slice("presets/".length) : sourceStr) ??
         (typeof bundleRec.project === "string" ? getStarterTemplate(bundleRec.project) : undefined);
+      // Story 8.12: the template this blueprint now comes from, for its sandbox sample rows: the one the caller named, or
+      // the preset the bundle says it came from (metadata.source "presets/<id>"), and only when the bundle is that
+      // template (the same semantic hash, or that preset source). Anything else replaced the blueprint, so the record goes.
+      const sourceTemplate = sourceStr.startsWith("presets/") ? getStarterTemplate(sourceStr.slice("presets/".length)) : null;
+      const candidate = explicitTemplate ?? sourceTemplate ?? null;
+      let recordedTemplate: string | null = null;
+      if (candidate) {
+        const imported = parseBlueprintBundle(parsedBody.data.bundle, { targetProject: project, catalog });
+        const reference = parseBlueprintBundle({ ...candidate.bundle, project }, { targetProject: project, catalog });
+        const sameBlueprint = imported.ok && reference.ok && imported.semanticHash === reference.semanticHash;
+        if (sameBlueprint || sourceTemplate?.id === candidate.id) recordedTemplate = candidate.id;
+      }
+      await recordProjectTemplate(
+        c.env.STUDIO_DB,
+        project,
+        authz.orgId,
+        recordedTemplate,
+        typeof resultBody.revision === "number" ? resultBody.revision : null,
+        new Date().toISOString(),
+      ).catch((error: unknown) => console.error("project template not recorded:", error instanceof Error ? error.message : error));
       await recordStudioOnboardingEvent(c.env.STUDIO_DB, {
         orgId: authz.orgId,
         projectId: project,
@@ -2759,6 +2927,9 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const stub = getBlueprintStub(c.env, project);
     const targetUrl = new URL("http://blueprint-do/ws");
     targetUrl.searchParams.set("project", project);
+    // Story 11.15: the socket is tagged with the verified caller (for a token, the member it acts for), so removing that
+    // member from the org closes it.
+    targetUrl.searchParams.set("userId", resolved.caller.userId);
     if (sinceRevision !== undefined) {
       targetUrl.searchParams.set("sinceRevision", sinceRevision);
     }
@@ -2913,6 +3084,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       ...(parsedBody.data.mode !== undefined || isAgentCaller ? { mode: effectiveMode } : {}),
       ...(parsedBody.data.proposalId !== undefined ? { proposalId: parsedBody.data.proposalId } : {}),
       ops: parsedBody.data.ops,
+      // AD-9: a proposal's stored risk counts a live production deployment, as the AD-V8 gate does.
+      ...(effectiveMode === "propose" && ((await liveProductionForDescription(c.env, authz.orgId, project)) ?? true) ? { liveProduction: true } : {}),
     };
 
     const response = await stub.fetch("http://blueprint-do/ops", {
@@ -2926,6 +3099,24 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
     const resultBody = (await response.json()) as Record<string, unknown>;
     if (response.status === 200 && effectiveMode !== "propose") {
+      // A secret sealed create-only (story 10.4) resolves its app's pending connection requests when it is bound.
+      const boundRefs = parsedBody.data.ops.flatMap((op) => {
+        const o = op as { type?: unknown; ref?: unknown };
+        return o.type === "bind_secret_ref" && typeof o.ref === "string" ? [o.ref] : [];
+      });
+      if (boundRefs.length > 0) {
+        const apps = await c.env.STUDIO_DB.prepare(
+          `SELECT DISTINCT app_or_brick FROM studio_secret_vault WHERE project_id = ? AND ref IN (${boundRefs.map(() => "?").join(", ")})`,
+        )
+          .bind(project, ...boundRefs)
+          .all<{ app_or_brick: string }>();
+        await resolveConnectionRequests(
+          c.env.STUDIO_DB,
+          project,
+          (apps.results ?? []).map((r) => r.app_or_brick),
+          new Date().toISOString(),
+        );
+      }
       await recordStudioOnboardingEvent(c.env.STUDIO_DB, {
         orgId: authz.orgId,
         projectId: project,
@@ -3074,6 +3265,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         summary: body.summary ?? `Import API ${body.app} (${built.preview.selection.length} operation(s))`,
         ops: [built.op],
         mode: "propose",
+        ...(((await liveProductionForDescription(c.env, authz.orgId, project)) ?? true) ? { liveProduction: true } : {}),
       };
       const response = await getBlueprintStub(c.env, project).fetch("http://blueprint-do/proposals", {
         method: "POST",
@@ -3146,6 +3338,9 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     if (proposalId) {
       targetUrl.searchParams.set("proposalId", proposalId);
     }
+    // Story 8.2: an old proposal is described (and backfilled) with the real live-production answer when it is known.
+    const live = await liveProductionForDescription(c.env, authz.orgId, project);
+    if (live !== null) targetUrl.searchParams.set("liveProduction", live ? "1" : "0");
 
     const response = await stub.fetch(targetUrl.toString(), { method: "GET" });
     const body = (await response.json()) as Record<string, unknown>;
@@ -3243,6 +3438,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       ...(parsedBody.data.proposalId !== undefined ? { proposalId: parsedBody.data.proposalId } : {}),
       ops: parsedBody.data.ops,
       mode: "propose",
+      // AD-9: a proposal's stored risk counts a live production deployment, as the AD-V8 gate does.
+      ...(((await liveProductionForDescription(c.env, authz.orgId, project)) ?? true) ? { liveProduction: true } : {}),
     };
 
     const response = await stub.fetch("http://blueprint-do/proposals", {
@@ -3320,6 +3517,16 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       });
       return c.json({ error: authz.error }, authz.status);
     }
+    const fromPhone = await phoneAcceptRefusal({
+      db: c.env.STUDIO_DB,
+      request: c.req.raw,
+      orgId: authz.orgId,
+      project,
+      actor: resolved.caller.author,
+      blueprint: getBlueprintStub(c.env, project),
+      proposalId,
+    });
+    if (fromPhone) return c.json(fromPhone, 403);
 
     let rawJson: unknown = {};
     try {
@@ -3596,13 +3803,22 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       if (!canMutateProject(authz.role)) {
         return Response.json({ error: { code: "FORBIDDEN_ROLE", message: "Caller lacks mutate permission for project" } }, { status: 403 });
       }
-      const decided = await decideApprovalRequest(c.env.STUDIO_DB, {
-        orgId: authz.orgId,
-        projectId: project,
-        approvalId,
-        decision,
-        userId: caller.userId,
-      });
+      const fromPhone =
+        decision === "approved"
+          ? await phoneApproveRefusal({ db: c.env.STUDIO_DB, request: c.req.raw, orgId: authz.orgId, project, actor: caller.author, approvalId })
+          : null;
+      if (fromPhone) return Response.json(fromPhone, { status: 403 });
+      const decided = await decideApprovalRequest(
+        c.env.STUDIO_DB,
+        {
+          orgId: authz.orgId,
+          projectId: project,
+          approvalId,
+          decision,
+          userId: caller.userId,
+        },
+        { inbox: inboxTargetOf(c) },
+      );
       await recordStudioAuditLog(c.env.STUDIO_DB, {
         orgId: authz.orgId,
         projectId: project,
@@ -3882,9 +4098,11 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           details: { ...details, status: row.status },
         });
       } else if (
+        // Story 8.14: not `mcp.deploy_apply`. That is the MCP call's own line (no environment, no deploy id): Studio's /mcp
+        // runs deploy_apply through the deploy route, which records the deploy itself, so it showed in History as a
+        // phantom "deploy to preview" (Failed while the call waited for approval).
         row.action === "deploy.apply" ||
         row.action === "deploy.rollback" ||
-        row.action === "mcp.deploy_apply" ||
         row.action === "environment.deploy" ||
         row.action === "environment.promote" ||
         row.action === "environment.rollback"
@@ -4413,7 +4631,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       }
     }
 
-    const envDb = c.env.DB ?? db;
+    const envDb = db;
     await ensureConnectionsTable(envDb);
 
     const livePxRows = await envDb
@@ -4455,7 +4673,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
     const metaRows = await db
       .prepare(
-        `SELECT id, org_id, project_id, ref, app, auth_type, label, env_scope, scopes_json, status, expires_at, last_checked_at, key_hint, created_by, updated_at
+        `SELECT id, org_id, project_id, ref, app, auth_type, label, env_scope, scopes_json, status, expires_at, last_checked_at, key_hint, created_by, updated_at, authorized_at
          FROM studio_connections_metadata
          WHERE project_id = ?
          ORDER BY ref ASC`,
@@ -4477,6 +4695,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         key_hint: string;
         created_by: string;
         updated_at: string;
+        authorized_at: string | null;
       }>();
 
     const vaultRows = await db
@@ -4555,6 +4774,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         usedBy: usedByMap.get(meta.ref) ?? [],
         createdBy: meta.created_by,
         updatedAt: livePx?.updated_at ?? meta.updated_at,
+        authorizedAt: meta.authorized_at ?? null,
       });
     }
 
@@ -4778,14 +4998,37 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const sealed = await encryptSecretValue(parsedBody.data.value, vaultKeySecret);
     const nowIso = new Date().toISOString();
     const secretId = `vault_${project}_${parsedBody.data.ref}`;
+    const createOnly = parsedBody.data.createOnly === true;
+    const handleInUse = () =>
+      c.json(
+        {
+          error: {
+            code: "SECRET_HANDLE_IN_USE",
+            message: `Secret ref "${parsedBody.data.ref}" is already in use; seal the new value under another ref.`,
+          },
+        },
+        409,
+      );
 
-    await db
+    // A create-only seal refuses a handle a connection already holds (a Connections key has no vault row).
+    if (createOnly) {
+      const heldByConnection = await db
+        .prepare("SELECT 1 AS held FROM studio_connections_metadata WHERE project_id = ? AND ref = ? LIMIT 1")
+        .bind(project, parsedBody.data.ref)
+        .first<{ held: number }>();
+      if (heldByConnection) return handleInUse();
+    }
+
+    const vaultWrite = await db
       .prepare(
         `INSERT INTO studio_secret_vault (
            id, org_id, project_id, ref, kind, label, app_or_brick, env_scope,
            ciphertext_b64, iv_b64, key_hint, status, created_by, updated_at
          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'valid', ?, ?)
-         ON CONFLICT(project_id, ref) DO UPDATE SET
+         ON CONFLICT(project_id, ref) DO ${
+           createOnly
+             ? "NOTHING"
+             : `UPDATE SET
            kind = excluded.kind,
            label = excluded.label,
            app_or_brick = excluded.app_or_brick,
@@ -4794,7 +5037,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
            iv_b64 = excluded.iv_b64,
            key_hint = excluded.key_hint,
            status = 'valid',
-           updated_at = excluded.updated_at`,
+           updated_at = excluded.updated_at`
+         }`,
       )
       .bind(
         secretId,
@@ -4812,11 +5056,12 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         nowIso,
       )
       .run();
+    // The vault's insert is the claim: a handle sealed meanwhile is left alone, and nothing below is written.
+    if (createOnly && Number(vaultWrite.meta?.changes ?? 0) === 0) return handleInUse();
 
     // Also seal into Case A px_connections (environment D1) and record non-secret metadata in studio_connections_metadata
-    const envDb = c.env.DB ?? db;
+    const envDb = db;
     const authType = parsedBody.data.kind === "webhook_secret" ? "webhook-secret" : "api-key";
-    await assertConnectionRefFree(envDb, parsedBody.data.ref, project);
     await upsertSealedConnection(
       envDb,
       {
@@ -4837,7 +5082,6 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       },
       connKeySecret,
     );
-    await assertConnectionRefOwned(envDb, parsedBody.data.ref, project);
 
     await db
       .prepare(
@@ -4871,12 +5115,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       )
       .run();
 
-    await db
-      .prepare(
-        "UPDATE studio_connection_requests SET status = 'connected', resolved_at = ? WHERE project_id = ? AND app = ? AND status = 'pending_user_consent'",
-      )
-      .bind(nowIso, project, parsedBody.data.appOrBrick)
-      .run();
+    // A create-only seal is not bound yet: its app's requests stay open until the commit that binds it.
+    if (!createOnly || parsedBody.data.bindTarget) await resolveConnectionRequests(db, project, [parsedBody.data.appOrBrick], nowIso);
 
     await recordStudioAuditLog(db, {
       orgId: authz.orgId,
@@ -4999,7 +5239,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
 
     // Story 16: only this project's own secret can be deleted; a ref this project does not hold is 404, never a success.
-    const envDbForDelete = c.env.DB ?? db;
+    const envDbForDelete = db;
     await ensureConnectionsTable(envDbForDelete);
     const heldVault = await db
       .prepare("SELECT ref FROM studio_secret_vault WHERE project_id = ? AND ref = ? LIMIT 1")
@@ -5149,6 +5389,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
 
     const oauthCfg = getIntegrationOAuthConfig(appSlug);
+    if (!oauthCfg) return c.json(OAUTH_APP_NOT_CONFIGURED(appSlug), 400);
     const requestedScopesRaw = c.req.query("scopes") ?? (Array.isArray(rawBody.scopes) ? (rawBody.scopes as string[]).join(",") : undefined);
     const scopes = requestedScopesRaw
       ? requestedScopesRaw
@@ -5164,25 +5405,19 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     // Story 1.17: trimmed; `default` (the project-shared bucket) or one of the project's own preview workspaces.
     const connectionWorkspace = await resolveConnectionWorkspace({
       studioDb: db,
-      projectDataDb: (await resolveProjectDataStore(db, project, authz.orgId, "preview"))?.d1 ?? null,
+      projectDataDbs: [(await resolveProjectDataStore(c.env, db, project, authz.orgId, "preview"))?.d1 ?? null],
       project,
       requested: c.req.query("workspaceId") ?? rawBody.workspaceId,
     });
     if (!connectionWorkspace.ok) return connectionWorkspace.response;
     const workspaceId = connectionWorkspace.workspaceId;
 
-    const origin = (() => {
-      try {
-        return new URL(c.req.url).origin;
-      } catch {
-        return "http://localhost:8787";
-      }
-    })();
-    const redirectUri =
-      c.req.query("redirectUri") ??
-      (typeof rawBody.redirectUri === "string" && rawBody.redirectUri.trim()
-        ? rawBody.redirectUri.trim()
-        : `${origin}/api/connections/oauth/${encodeURIComponent(appSlug)}/callback`);
+    // The provider sends the code only to Studio's own callback: a caller-supplied redirect elsewhere is refused.
+    const redirectUri = studioOAuthCallbackUrl(c.req.url, appSlug);
+    const requestedRedirect = c.req.query("redirectUri") ?? (typeof rawBody.redirectUri === "string" ? rawBody.redirectUri.trim() : "");
+    if (requestedRedirect && requestedRedirect !== redirectUri) {
+      return c.json({ error: { code: "OAUTH_REDIRECT_URI_INVALID", message: "The OAuth redirect must be Studio's own callback URL" } }, 400);
+    }
 
     const state = `st_${generateRandomBase64Url(24)}`;
     const codeVerifier = generateRandomBase64Url(32);
@@ -5246,6 +5481,9 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         authorizationUrl: authUrl.toString(),
         redirectUri,
         scopes,
+        // The server's time when this sign-in began: a connection counts as signed in again only once its
+        // authorizedAt is later than this.
+        serverTime: nowIso,
       },
       200,
     );
@@ -5354,10 +5592,17 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
 
     const oauthCfg = getIntegrationOAuthConfig(appSlug);
+    if (!oauthCfg) return c.json(OAUTH_APP_NOT_CONFIGURED(appSlug), 400);
     const oauthFetcher = c.env.__OAUTH_FETCHER ?? globalThis.fetch;
 
+    // The local fixture code (no provider call) is honoured only where PX_ENVIRONMENT is "test" or "development".
+    const isLocalFixtureCode = codeParam.startsWith("studio_local_code_");
+    if (isLocalFixtureCode && !c.env.__OAUTH_FETCHER && !isTestOrDevelopmentEnvironment(c.env.PX_ENVIRONMENT)) {
+      return c.json({ error: { code: "OAUTH_LOCAL_CODE_REFUSED", message: "This sign-in code is accepted only in a test or development Studio" } }, 400);
+    }
+
     let tokenPayload: Record<string, unknown>;
-    if (!c.env.__OAUTH_FETCHER && codeParam.startsWith("studio_local_code_")) {
+    if (!c.env.__OAUTH_FETCHER && isLocalFixtureCode) {
       tokenPayload = {
         access_token: `oauth_tok_${appSlug}_${codeParam.slice("studio_local_code_".length)}`,
         refresh_token: `oauth_ref_${appSlug}_${codeParam.slice("studio_local_code_".length)}`,
@@ -5438,9 +5683,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const nowIso = new Date(nowMs).toISOString();
     const expiresAtIso = new Date(nowMs + expiresInSec * 1000).toISOString();
     const connKeySecret = c.env.PX_CONN_KEY ?? c.env.PX_VAULT_KEY ?? c.env.BETTER_AUTH_SECRET;
-    const envDb = c.env.DB ?? db;
+    const envDb = db;
 
-    await assertConnectionRefFree(envDb, stateRow.ref, stateRow.project_id);
     const sealedMeta = await upsertSealedConnection(
       envDb,
       {
@@ -5465,15 +5709,14 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       },
       connKeySecret,
     );
-    await assertConnectionRefOwned(envDb, stateRow.ref, stateRow.project_id);
 
     const connId = `conn_${stateRow.project_id}_${stateRow.ref}`;
     await db
       .prepare(
         `INSERT INTO studio_connections_metadata (
            id, org_id, project_id, ref, app, auth_type, label, env_scope, scopes_json,
-           status, expires_at, last_checked_at, key_hint, created_by, updated_at
-         ) VALUES (?, ?, ?, ?, ?, 'oauth2', ?, ?, ?, 'connected', ?, ?, ?, ?, ?)
+           status, expires_at, last_checked_at, key_hint, created_by, updated_at, authorized_at
+         ) VALUES (?, ?, ?, ?, ?, 'oauth2', ?, ?, ?, 'connected', ?, ?, ?, ?, ?, ?)
          ON CONFLICT(project_id, ref) DO UPDATE SET
            app = excluded.app,
            auth_type = 'oauth2',
@@ -5484,7 +5727,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
            expires_at = excluded.expires_at,
            last_checked_at = excluded.last_checked_at,
            key_hint = excluded.key_hint,
-           updated_at = excluded.updated_at`,
+           updated_at = excluded.updated_at,
+           authorized_at = excluded.authorized_at`,
       )
       .bind(
         connId,
@@ -5499,6 +5743,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         nowIso,
         sealedMeta.keyHint,
         stateRow.created_by,
+        nowIso,
         nowIso,
       )
       .run();
@@ -5544,6 +5789,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           lastCheckedAt: nowIso,
           keyHint: sealedMeta.keyHint,
           updatedAt: nowIso,
+          authorizedAt: nowIso,
         },
       },
       200,
@@ -5625,7 +5871,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       }
     }
 
-    const envDb = c.env.DB ?? db;
+    const envDb = db;
     await ensureConnectionsTable(envDb);
     const livePxRows = await envDb
       .prepare(
@@ -5654,7 +5900,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
     const metaRows = await db
       .prepare(
-        `SELECT id, org_id, project_id, ref, app, auth_type, label, env_scope, scopes_json, status, expires_at, last_checked_at, key_hint, created_by, updated_at
+        `SELECT id, org_id, project_id, ref, app, auth_type, label, env_scope, scopes_json, status, expires_at, last_checked_at, key_hint, created_by, updated_at, authorized_at
          FROM studio_connections_metadata
          WHERE project_id = ?
          ORDER BY ref ASC`,
@@ -5676,6 +5922,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         key_hint: string;
         created_by: string;
         updated_at: string;
+        authorized_at: string | null;
       }>();
 
     const seenRefs = new Set<string>();
@@ -5706,6 +5953,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         usedBy: usedByMap.get(meta.ref) ?? [],
         createdBy: meta.created_by,
         updatedAt: livePx?.updated_at ?? meta.updated_at,
+        // When a provider sign-in last completed (set only by the OAuth callback); null for a typed value.
+        authorizedAt: meta.authorized_at ?? null,
       });
     }
 
@@ -5866,7 +6115,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     // Story 1.17: the stored workspace is trimmed and must be `default` or one of the project's own preview workspaces.
     const connectionWorkspace = await resolveConnectionWorkspace({
       studioDb: db,
-      projectDataDb: (await resolveProjectDataStore(db, project, authz.orgId, "preview"))?.d1 ?? null,
+      projectDataDbs: [(await resolveProjectDataStore(c.env, db, project, authz.orgId, "preview"))?.d1 ?? null],
       project,
       requested: data.workspaceId,
     });
@@ -5903,10 +6152,9 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
     const nowIso = new Date().toISOString();
     const connKeySecret = c.env.PX_CONN_KEY ?? c.env.PX_VAULT_KEY ?? c.env.BETTER_AUTH_SECRET;
-    const envDb = c.env.DB ?? db;
+    const envDb = db;
     const label = data.label ?? `${data.app} (${data.authType})`;
 
-    await assertConnectionRefFree(envDb, data.ref, project);
     const sealedMeta = await upsertSealedConnection(
       envDb,
       {
@@ -5925,7 +6173,6 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       },
       connKeySecret,
     );
-    await assertConnectionRefOwned(envDb, data.ref, project);
 
     const connId = `conn_${project}_${data.ref}`;
     await db
@@ -6081,7 +6328,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       return c.json({ error: authz.error }, authz.status);
     }
 
-    const envDb = c.env.DB ?? db;
+    const envDb = db;
     await ensureConnectionsTable(envDb);
     const pxRow = await envDb
       .prepare("SELECT ref, app, auth_type, ciphertext_b64, iv_b64, status, expires_at FROM px_connections WHERE ref = ? AND project_id = ? LIMIT 1")
@@ -6187,7 +6434,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       rawBody = {};
     }
 
-    const envDb = c.env.DB ?? db;
+    const envDb = db;
     await ensureConnectionsTable(envDb);
     const existing = await envDb
       .prepare("SELECT ref, app, auth_type, label, scopes_json, workspace_id, env_name FROM px_connections WHERE ref = ? AND project_id = ? LIMIT 1")
@@ -6202,14 +6449,6 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         env_name: string;
       }>();
 
-    // Story 16: a ref held by another project is not this project's connection to update.
-    if (!existing) {
-      const foreign = await envDb.prepare("SELECT project_id FROM px_connections WHERE ref = ? LIMIT 1").bind(ref).first<{ project_id: string }>();
-      if (foreign) {
-        return c.json({ error: { code: "CONNECTION_NOT_FOUND", message: `Connection "${ref}" not found` } }, 404);
-      }
-    }
-
     const appSlug = (typeof rawBody.app === "string" && rawBody.app.trim() ? rawBody.app.trim() : existing?.app) ?? "custom";
     const authType = (typeof rawBody.authType === "string" && rawBody.authType.trim() ? rawBody.authType.trim() : existing?.auth_type) ?? "oauth2";
 
@@ -6217,6 +6456,10 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const connKeySecret = c.env.PX_CONN_KEY ?? c.env.PX_VAULT_KEY ?? c.env.BETTER_AUTH_SECRET;
 
     if (typeof rawBody.value === "string" || typeof rawBody.credentials === "object") {
+      // New credentials replace this project's own connection; a ref this project does not hold is not found here.
+      if (!existing) {
+        return c.json({ error: { code: "CONNECTION_NOT_FOUND", message: `Connection "${ref}" not found` } }, 404);
+      }
       const valStr = typeof rawBody.value === "string" ? rawBody.value : "";
       const creds: Record<string, unknown> =
         typeof rawBody.credentials === "object" && rawBody.credentials !== null
@@ -6236,7 +6479,6 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       } catch {
         scopes = [];
       }
-      await assertConnectionRefFree(envDb, ref, project);
       const sealedMeta = await upsertSealedConnection(
         envDb,
         {
@@ -6255,7 +6497,6 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         },
         connKeySecret,
       );
-      await assertConnectionRefOwned(envDb, ref, project);
       await db
         .prepare(
           "UPDATE studio_connections_metadata SET status = 'connected', expires_at = ?, last_checked_at = ?, key_hint = ?, updated_at = ? WHERE project_id = ? AND ref = ?",
@@ -6298,10 +6539,11 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
     // For OAuth2 without inline credentials, generate a fresh PKCE state & authorizationUrl AND mark connected if requested in studio local reauth
     const oauthCfg = getIntegrationOAuthConfig(appSlug);
+    if (!oauthCfg) return c.json(OAUTH_APP_NOT_CONFIGURED(appSlug), 400);
     const state = `st_${generateRandomBase64Url(24)}`;
     const codeVerifier = generateRandomBase64Url(32);
     const codeChallenge = await computePkceS256Challenge(codeVerifier);
-    const redirectUri = `http://localhost:8787/api/connections/oauth/${encodeURIComponent(appSlug)}/callback`;
+    const redirectUri = studioOAuthCallbackUrl(c.req.url, appSlug);
 
     await db
       .prepare(
@@ -6362,6 +6604,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         codeChallengeMethod: "S256",
         authorizationUrl: authUrl.toString(),
         status: existing ? "connected" : "pending",
+        // As on start: the re-authorization is done once the connection's authorizedAt is later than this.
+        serverTime: new Date().toISOString(),
       },
       200,
     );
@@ -6400,7 +6644,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       return c.json({ error: authz.error }, authz.status);
     }
 
-    const envDb = c.env.DB ?? db;
+    const envDb = db;
     await ensureConnectionsTable(envDb);
     // Story 16: only this project's own connection can be deleted; a ref that is not this project's is 404.
     const ownLive = await envDb.prepare("SELECT ref FROM px_connections WHERE ref = ? AND project_id = ? LIMIT 1").bind(ref, project).first<{ ref: string }>();
@@ -7057,7 +7301,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
 
     const connKeySecret = c.env.PX_CONN_KEY ?? c.env.PX_VAULT_KEY ?? c.env.BETTER_AUTH_SECRET;
-    const envDbForRehearse = c.env.DB ?? db;
+    const envDbForRehearse = db;
     await ensureConnectionsTable(envDbForRehearse);
     const pxConnRows = await envDbForRehearse
       .prepare("SELECT ref, ciphertext_b64, iv_b64 FROM px_connections WHERE project_id = ?")
@@ -7076,15 +7320,16 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       }
     }
 
-    // Story 17: brick executors write the app's tables; never into STUDIO_DB.
-    const rehearseDataDb = await resolveRunDataDb(c.env, db, project, authz.orgId, targetEnv === "production" ? "production" : "preview");
+    // Story 17: brick executors write the app's tables; never into STUDIO_DB. Story 11.25: Test Step is always a test,
+    // so it writes to the project's test store, never to the preview sandbox.
+    const rehearseDataDb = await resolveRunDataDb(c.env, db, project, authz.orgId, "test");
     if (!rehearseDataDb) {
-      return projectDataStoreNotConfigured(project, targetEnv === "production" ? "production" : "preview");
+      return projectDataStoreNotConfigured(project, "test");
     }
     // Story 1.17: the workspace is one of the project's own preview workspaces, checked before anything is signed.
     const rehearsalWorkspace = await resolveProjectPreviewWorkspace({
       studioDb: db,
-      projectDataDb: (await resolveProjectDataStore(db, project, authz.orgId, "preview"))?.d1 ?? null,
+      projectDataDbs: [rehearseDataDb.d1, (await resolveProjectDataStore(c.env, db, project, authz.orgId, "preview"))?.d1 ?? null],
       project,
       requested: rawBody.workspaceId,
     });
@@ -7092,7 +7337,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     // Without Studio's root secret nothing can be signed: 503, as the other signing routes answer.
     if (!(await studioProjectSecret(c.env, project, "control-plane"))) return signingSecretNotConfigured();
     const rehearsalEnv: Record<string, unknown> = {
-      DB: rehearseDataDb,
+      DB: rehearseDataDb.d1,
       PX_ENV: targetEnv,
       ...(connKeySecret ? { PX_CONN_KEY: connKeySecret } : {}),
       ...(c.env.__OAUTH_FETCHER ? { __OAUTH_FETCHER: c.env.__OAUTH_FETCHER } : {}),
@@ -7133,7 +7378,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       const incomingEdge = (workflow.edges ?? []).find((e) => e.target === nodeId);
       if (incomingEdge) {
         const pinnedUpstream = workflowPins[incomingEdge.source];
-        if (pinnedUpstream !== undefined) {
+        if (pinnedUpstream !== undefined && !isDryRunOutput(pinnedUpstream.output)) {
           effectiveInput = pinnedUpstream.output;
         } else {
           await ensureTelemetryTables(db);
@@ -7145,7 +7390,9 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
             .first<{ output_preview: string }>();
           if (lastUpstreamRow?.output_preview) {
             try {
-              effectiveInput = JSON.parse(lastUpstreamRow.output_preview);
+              const recorded: unknown = JSON.parse(lastUpstreamRow.output_preview);
+              // Story 9.2: a dry output (not sent) is never used as real upstream data.
+              effectiveInput = isDryRunOutput(recorded) ? undefined : recorded;
             } catch {
               effectiveInput = {};
             }
@@ -7156,10 +7403,13 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
     const mergedUpstreamSteps: Record<string, Record<string, unknown>> = {};
     for (const [pinnedNodeId, pinRec] of Object.entries(workflowPins)) {
+      if (isDryRunOutput(pinRec.output)) continue;
       mergedUpstreamSteps[pinnedNodeId] = normalizeNodePortOutput(pinRec.output);
     }
     if (typeof rawBody.upstreamSteps === "object" && rawBody.upstreamSteps !== null && !Array.isArray(rawBody.upstreamSteps)) {
       for (const [stepId, stepVal] of Object.entries(rawBody.upstreamSteps as Record<string, unknown>)) {
+        // Story 9.7: a dry value a client sends (not sent) is never real upstream data either.
+        if (isDryRunOutput(stepVal)) continue;
         mergedUpstreamSteps[stepId] = normalizeNodePortOutput(stepVal);
       }
     }
@@ -7191,10 +7441,15 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       db,
       telemetryProjectId: project,
       env: rehearsalEnv,
+      // Story 11.25: stored connections are Studio's (STUDIO_DB), not rows of the project's data store.
+      connectionDb: db,
       ...(connections ? { connections } : {}),
       pxEnv: targetEnv,
       telemetrySecret,
       secretValues,
+      // Story 9.2: Test Step is always a test, so a brick action with no executor is checked and described
+      // (`mode: "dry"`, `sent: false`) instead of failing NOT_CONFIGURED. Nothing is sent.
+      dryBrickActions: true,
     });
 
     if (!previewRes) {
@@ -7254,6 +7509,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         workflowId,
         nodeId,
         rehearsal: true,
+        mode: resultBody.mode,
+        ...(resultBody.mode === "dry" ? { sent: false } : {}),
         ...(resolved.caller.author.client ? { client: resolved.caller.author.client } : {}),
       },
     });
@@ -7303,6 +7560,28 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
 
     const targetEnv = typeof rawBody.env === "string" && (rawBody.env === "preview" || rawBody.env === "production") ? rawBody.env : "preview";
+
+    // Story 9.2: `mode: "test"` asks for a test run (brick actions are checked and described, never sent); absent or
+    // "run" is a real run, unchanged. Only preview can be tested.
+    if (rawBody.mode !== undefined && rawBody.mode !== "run" && rawBody.mode !== "test") {
+      return c.json({ error: { code: "INVALID_REQUEST", message: 'mode must be "run" or "test"' } }, 400);
+    }
+    const testMode = rawBody.mode === "test";
+    // "test" is reserved for test runs: a real run may not record itself as one.
+    if (!testMode && rawBody.triggerType === "test") {
+      return c.json({ error: { code: "INVALID_REQUEST", message: 'triggerType "test" is reserved for test runs (mode: "test")' } }, 400);
+    }
+    if (testMode && targetEnv === "production") {
+      return c.json(
+        {
+          error: {
+            code: "REHEARSAL_FORBIDDEN_IN_PRODUCTION",
+            message: "A test run targets the preview environment only and is forbidden against production.",
+          },
+        },
+        403,
+      );
+    }
 
     const stub = getBlueprintStub(c.env, project);
     const stateRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
@@ -7373,7 +7652,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
 
     const connKeySecret = c.env.PX_CONN_KEY ?? c.env.PX_VAULT_KEY ?? c.env.BETTER_AUTH_SECRET;
-    const envDbForRun = c.env.DB ?? db;
+    const envDbForRun = db;
     await ensureConnectionsTable(envDbForRun);
     const pxConnRows = await envDbForRun
       .prepare("SELECT ref, ciphertext_b64, iv_b64 FROM px_connections WHERE project_id = ?")
@@ -7392,15 +7671,20 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       }
     }
 
-    // Story 17: brick executors write the app's tables; never into STUDIO_DB.
-    const runDataDb = await resolveRunDataDb(c.env, db, project, authz.orgId, targetEnv);
+    // Story 17: brick executors write the app's tables; never into STUDIO_DB. Story 11.25: a test run always writes to the
+    // project's own test store (created on the first one), never to the preview sandbox; a real run to the preview's.
+    const dataKind = testMode ? "test" : targetEnv;
+    const runDataDb = await resolveRunDataDb(c.env, db, project, authz.orgId, dataKind);
     if (!runDataDb) {
-      return projectDataStoreNotConfigured(project, targetEnv);
+      return projectDataStoreNotConfigured(project, dataKind);
     }
-    // Story 1.17: the workspace is one of the project's own preview workspaces, checked before anything is signed.
+    // Story 1.17: the workspace is one of the project's own preview workspaces, checked before anything is signed. For a
+    // test run the test store is the project's own too (story 11.25).
+    const previewStoreForRun =
+      runDataDb.kind === "preview" ? runDataDb.d1 : ((await resolveProjectDataStore(c.env, db, project, authz.orgId, "preview"))?.d1 ?? null);
     const runWorkspace = await resolveProjectPreviewWorkspace({
       studioDb: db,
-      projectDataDb: (await resolveProjectDataStore(db, project, authz.orgId, "preview"))?.d1 ?? null,
+      projectDataDbs: runDataDb.kind === "test" ? [runDataDb.d1, previewStoreForRun] : [previewStoreForRun],
       project,
       requested: rawBody.workspaceId,
     });
@@ -7408,7 +7692,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     // Without Studio's root secret nothing can be signed: 503, as the other signing routes answer.
     if (!(await studioProjectSecret(c.env, project, "control-plane"))) return signingSecretNotConfigured();
     const runEnv: Record<string, unknown> = {
-      DB: runDataDb,
+      DB: runDataDb.d1,
       PX_ENV: targetEnv,
       ...(connKeySecret ? { PX_CONN_KEY: connKeySecret } : {}),
       ...(c.env.__OAUTH_FETCHER ? { __OAUTH_FETCHER: c.env.__OAUTH_FETCHER } : {}),
@@ -7452,11 +7736,13 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     if (usePinnedOutputs) {
       const storedPins = projectState.pinnedOutputs?.[workflowId] ?? {};
       for (const [pNodeId, pinRec] of Object.entries(storedPins)) {
-        pinnedOutputsMap[pNodeId] = (pinRec as { output?: unknown }).output;
+        const pinned = (pinRec as { output?: unknown }).output;
+        // Story 9.2: a dry output pinned before this check is never used as real upstream data.
+        if (!isDryRunOutput(pinned)) pinnedOutputsMap[pNodeId] = pinned;
       }
       if (typeof rawBody.pinnedOutputs === "object" && rawBody.pinnedOutputs !== null && !Array.isArray(rawBody.pinnedOutputs)) {
         for (const [pNodeId, pVal] of Object.entries(rawBody.pinnedOutputs as Record<string, unknown>)) {
-          pinnedOutputsMap[pNodeId] = pVal;
+          if (!isDryRunOutput(pVal)) pinnedOutputsMap[pNodeId] = pVal;
         }
       }
     }
@@ -7466,7 +7752,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       project,
       workflowId,
       revision: projectState.revision,
-      triggerType: typeof rawBody.triggerType === "string" ? rawBody.triggerType : "manual",
+      triggerType: testMode ? "test" : typeof rawBody.triggerType === "string" ? rawBody.triggerType : "manual",
       triggerPayload,
       workspaceId: runWorkspace.workspaceId,
       ...(usePinnedOutputs ? { usePinnedOutputs: true, pinnedOutputs: pinnedOutputsMap } : {}),
@@ -7503,6 +7789,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       db,
       telemetryProjectId: project,
       env: runEnv,
+      // Story 11.25: stored connections are Studio's (STUDIO_DB), not rows of the project's data store.
+      connectionDb: db,
       ...(connections ? { connections } : {}),
       pxEnv: targetEnv,
       telemetrySecret,
@@ -7510,6 +7798,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       telemetryWebhookSecret: await requireProjectSecret(c.env, project, "telemetry-webhook"),
       telemetryWebhookFetcher: async (input, init) => app.fetch(new Request(input, init), c.env),
       secretValues,
+      ...(testMode ? { testMode: true } : {}),
     });
 
     if (!workerRes) {
@@ -7549,12 +7838,15 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       actorType: resolved.caller.author.type,
       actorId: resolved.caller.author.id,
       action: "workflow.run",
-      status: String(resultBody.status) === "failed" ? "failed" : "succeeded",
+      // The run's own outcome (`status` is always "queued" on this response).
+      status: resultBody.runStatus === "failed" ? "failed" : "succeeded",
       details: {
         runId: resultBody.runId,
         workflowId,
         revision: projectState.revision,
         env: targetEnv,
+        mode: resultBody.mode,
+        ...(resultBody.mode === "test" ? { notSent: resultBody.notSent, notRun: resultBody.notRun, sentForReal: resultBody.sentForReal } : {}),
         ...(resolved.caller.author.client ? { client: resolved.caller.author.client } : {}),
       },
     });
@@ -7563,6 +7855,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       {
         ...resultBody,
         env: targetEnv,
+        // Story 11.25: which of the project's data stores the run wrote to ("test": its test store, apart from the preview).
+        dataStore: runDataDb.kind,
       },
       200,
     );
@@ -7917,6 +8211,18 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
 
     const rawOutput = rawBody.output !== undefined ? rawBody.output : rawBody;
+    // Story 9.2: a dry output (a brick step tested without sending) is not real data, so it cannot be pinned.
+    if (isDryRunOutput(rawOutput)) {
+      return c.json(
+        {
+          error: {
+            code: "DRY_OUTPUT_NOT_PINNABLE",
+            message: "This output comes from a test that did not send anything, so it cannot be pinned as real data.",
+          },
+        },
+        422,
+      );
+    }
     const redactedOutput = redactTelemetryPayload(rawOutput, {
       secretValues,
     });
@@ -8055,6 +8361,19 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       );
     }
 
+    // Story 9.2: a test run's brick steps were never sent, so its outputs are not real data to rerun from.
+    if (sourceRun.triggerType === "test") {
+      return c.json(
+        {
+          error: {
+            code: "TEST_RUN_NOT_RERUNNABLE",
+            message: `Run "${sourceRunId}" was a test run: its brick steps were not sent, so it cannot be rerun from a step. Run the workflow instead.`,
+          },
+        },
+        409,
+      );
+    }
+
     const failedStep = sourceStepEvents.find((ev) => ev.status === "failed");
     const fromNodeId = typeof rawBody.fromNodeId === "string" && rawBody.fromNodeId.trim() ? rawBody.fromNodeId.trim() : (failedStep?.nodeId ?? "");
 
@@ -8127,7 +8446,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       return projectDataStoreNotConfigured(project, targetEnv);
     }
     const runEnv: Record<string, unknown> = {
-      DB: rerunDataDb,
+      DB: rerunDataDb.d1,
       PX_ENV: targetEnv,
     };
     for (const [ref, plaintext] of unsealedByRef.entries()) {
@@ -8197,6 +8516,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       db,
       telemetryProjectId: project,
       env: runEnv,
+      connectionDb: db,
       pxEnv: targetEnv,
       telemetrySecret,
       telemetryWebhookUrl: webhookUrl,
@@ -8427,6 +8747,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       return c.json({ error: authz.error }, authz.status);
     }
 
+    await sweepExpiredPendingDeployTokens(db, orgId);
     const tokens = await listOrgDeployTokens(db, orgId);
     return c.json({ orgId, tokens }, 200);
   });
@@ -8473,6 +8794,28 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         details: { tokenRef, code: authz.error.code },
       });
       return c.json({ error: authz.error }, authz.status);
+    }
+
+    // Story 11.11: a pending token is its creator's own until its Re-check passes: another editor cannot delete it.
+    const deleteMeta = await getDeployTokenMetadata(db, tokenRef, orgId);
+    if (deleteMeta?.pending && deleteMeta.createdBy !== resolved.caller.author.id) {
+      return c.json({ error: { code: "TOKEN_NOT_FOUND", message: `Deploy token "${tokenRef}" not found` } }, 404);
+    }
+    // Story 11.11: the connect sheet deletes the pending token it leaves unfinished with ?pending=only. Atomic: the row is
+    // revoked only while it is still pending, so a token whose Re-check connected it a moment earlier (the sheet closed
+    // while it ran) is kept, and nothing else (its environments) is touched.
+    if (c.req.query("pending") === "only") {
+      const revokedPending = await revokePendingDeployToken(db, tokenRef, { orgId, actor: resolved.caller.author.id, deployId: "pending_discarded" });
+      if (!revokedPending) return c.json({ ok: true, tokenRef, kept: true }, 200);
+      await recordStudioAuditLog(db, {
+        orgId,
+        actorType: resolved.caller.author.type,
+        actorId: resolved.caller.author.id,
+        action: "cloudflare_token.revoke",
+        status: "succeeded",
+        details: { tokenRef, revokedAt: revokedPending.revokedAt, pending: true },
+      });
+      return c.json({ ok: true, ...revokedPending }, 200);
     }
 
     try {
@@ -8871,7 +9214,90 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     projectId: z.string().max(128).optional(),
     project: z.string().max(128).optional(),
     replaceTokenRef: z.string().max(128).optional(),
+    /**
+     * Story 11.11: the connect sheet's choice. A working token that only lacks a permission is saved pending (sealed, it
+     * deploys nothing and no list shows it) and its ref returned, so Re-check asks Cloudflare again with the stored token
+     * after the person fixes the token in Cloudflare: the browser never sends or holds the token again.
+     */
+    keepPending: z.boolean().optional(),
   });
+
+  /**
+   * Story 11.11: what connecting a verified token does, for a first save and for a pending token whose Re-check passed:
+   * the replaced token is revoked, the org's projects deploy with this one, and the funnel and the audit log record it.
+   */
+  async function completeTokenConnection(
+    db: D1Like,
+    input: {
+      orgId: string;
+      actor: { type: Parameters<typeof recordStudioAuditLog>[1]["actorType"]; id: string };
+      metadata: { tokenRef: string; accountId: string; accountName: string; tokenLast4: string };
+      requestedProject: string | null;
+      replaceTokenRef: string | undefined;
+    },
+  ) {
+    const { orgId, metadata, requestedProject } = input;
+    if (input.replaceTokenRef && input.replaceTokenRef !== metadata.tokenRef) {
+      await revokeDeployToken(db, input.replaceTokenRef, {
+        orgId,
+        actor: input.actor.id,
+        deployId: "replace",
+      }).catch(() => {});
+    }
+
+    const orgProjectRows = await db
+      .prepare("SELECT project_id FROM projects WHERE org_id = ? ORDER BY project_id ASC")
+      .bind(orgId)
+      .all<{ project_id: string }>();
+
+    const projectSet = new Set<string>();
+    if (requestedProject) {
+      projectSet.add(requestedProject);
+    }
+    for (const r of orgProjectRows.results ?? []) {
+      projectSet.add(r.project_id);
+    }
+    if (projectSet.size === 0) {
+      projectSet.add("default-project");
+    }
+
+    const environments = await upsertProjectDeployEnvironments(db, {
+      orgId,
+      projectIds: [...projectSet],
+      accountId: metadata.accountId,
+      accountName: metadata.accountName,
+      tokenRef: metadata.tokenRef,
+    });
+
+    await recordOnboardingFunnelEvent(db, {
+      orgId,
+      projectId: requestedProject,
+      actorId: input.actor.id,
+      step: "verification_succeeded",
+      metadata: {
+        tokenRef: metadata.tokenRef,
+        accountId: metadata.accountId,
+        accountName: metadata.accountName,
+        environments: ["preview", "production"],
+      },
+    });
+
+    await recordStudioAuditLog(db, {
+      orgId,
+      projectId: requestedProject,
+      actorType: input.actor.type,
+      actorId: input.actor.id,
+      action: "cloudflare_token.verify_and_save",
+      status: "succeeded",
+      details: {
+        tokenRef: metadata.tokenRef,
+        accountId: metadata.accountId,
+        accountName: metadata.accountName,
+        tokenLast4: metadata.tokenLast4,
+      },
+    });
+    return environments;
+  }
 
   app.post("/api/orgs/:orgId/cloudflare-tokens/verify-and-save", async (c) => {
     const resolved = await resolveStudioCaller(c.env, c.req.raw);
@@ -8968,11 +9394,42 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           ? "INVALID_OR_EXPIRED_TOKEN"
           : "MISSING_REQUIRED_PERMISSIONS";
 
+      // Story 11.11: a working token that only lacks a permission is kept pending for the sheet's Re-check. An earlier
+      // pending token of this person (a sheet never finished) is deleted first.
+      let pendingTokenRef: string | undefined;
+      if (parsed.data.keepPending === true && errorCode === "MISSING_REQUIRED_PERMISSIONS" && verification.accountId) {
+        await sweepExpiredPendingDeployTokens(db, orgId);
+        for (const stale of await listPendingDeployTokenRefs(db, orgId, resolved.caller.author.id)) {
+          await revokeDeployToken(db, stale, { orgId, actor: resolved.caller.author.id, deployId: "pending_replaced" }).catch(() => {});
+        }
+        const pending = await sealDeployToken(
+          db,
+          {
+            orgId,
+            accountId: verification.accountId,
+            accountName: parsed.data.accountName?.trim() || verification.accountName || "Cloudflare Account",
+            plaintextToken,
+            scopes: verification.permissions.filter((p) => p.granted).map((p) => p.label),
+            createdBy: resolved.caller.author.id,
+            pending: true,
+          },
+          c.env,
+        );
+        await markDeployTokenVerificationStatus(db, pending.tokenRef, "active", undefined, {
+          ok: false,
+          status: verification.status,
+          isGlobalApiKey: verification.isGlobalApiKey,
+          missingPermissions: [...verification.missingPermissionLabels],
+        });
+        pendingTokenRef = pending.tokenRef;
+      }
+
       return c.json(
         {
           ...verification,
           ok: false,
           verification,
+          ...(pendingTokenRef ? { pendingTokenRef } : {}),
           error: {
             code: errorCode,
             message: verification.summaryMessage,
@@ -8984,14 +9441,6 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         },
         422,
       );
-    }
-
-    if (parsed.data.replaceTokenRef) {
-      await revokeDeployToken(db, parsed.data.replaceTokenRef, {
-        orgId,
-        actor: resolved.caller.author.id,
-        deployId: "replace",
-      }).catch(() => {});
     }
 
     const resolvedAccountName = parsed.data.accountName?.trim() || verification.accountName || "Cloudflare Account";
@@ -9009,56 +9458,19 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       c.env,
     );
 
-    const orgProjectRows = await db
-      .prepare("SELECT project_id FROM projects WHERE org_id = ? ORDER BY project_id ASC")
-      .bind(orgId)
-      .all<{ project_id: string }>();
-
-    const projectSet = new Set<string>();
-    if (requestedProject) {
-      projectSet.add(requestedProject);
-    }
-    for (const r of orgProjectRows.results ?? []) {
-      projectSet.add(r.project_id);
-    }
-    if (projectSet.size === 0) {
-      projectSet.add("default-project");
-    }
-
-    const environments = await upsertProjectDeployEnvironments(db, {
-      orgId,
-      projectIds: [...projectSet],
-      accountId: metadata.accountId,
-      accountName: metadata.accountName,
-      tokenRef: metadata.tokenRef,
+    // Story 11.11: this check is the token's last check, as a Re-check's would be (the account card shows it).
+    await markDeployTokenVerificationStatus(db, metadata.tokenRef, "active", metadata.lastVerifiedAt ?? undefined, {
+      ok: true,
+      status: verification.status,
+      isGlobalApiKey: verification.isGlobalApiKey,
+      missingPermissions: [],
     });
-
-    await recordOnboardingFunnelEvent(db, {
+    const environments = await completeTokenConnection(db, {
       orgId,
-      projectId: requestedProject,
-      actorId: resolved.caller.author.id,
-      step: "verification_succeeded",
-      metadata: {
-        tokenRef: metadata.tokenRef,
-        accountId: metadata.accountId,
-        accountName: metadata.accountName,
-        environments: ["preview", "production"],
-      },
-    });
-
-    await recordStudioAuditLog(db, {
-      orgId,
-      projectId: requestedProject,
-      actorType: resolved.caller.author.type,
-      actorId: resolved.caller.author.id,
-      action: "cloudflare_token.verify_and_save",
-      status: "succeeded",
-      details: {
-        tokenRef: metadata.tokenRef,
-        accountId: metadata.accountId,
-        accountName: metadata.accountName,
-        tokenLast4: metadata.tokenLast4,
-      },
+      actor: resolved.caller.author,
+      metadata,
+      requestedProject,
+      replaceTokenRef: parsed.data.replaceTokenRef,
     });
 
     return c.json(
@@ -9091,8 +9503,10 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       return c.json({ error: authz.error }, authz.status);
     }
 
+    await sweepExpiredPendingDeployTokens(db, orgId);
     const existingMeta = await getDeployTokenMetadata(db, tokenRef, orgId);
-    if (!existingMeta) {
+    // Story 11.11: a pending token is its creator's own until its Re-check passes: another editor cannot recheck it.
+    if (!existingMeta || (existingMeta.pending && existingMeta.createdBy !== resolved.caller.author.id)) {
       return c.json(
         {
           error: {
@@ -9107,7 +9521,34 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const body = (await c.req.json().catch(() => ({}))) as {
       token?: string;
       simulatedStatus?: "active" | "expired" | "revoked" | "disabled";
+      /** Story 11.11: for a pending token whose check passes: the project the sheet was opened on, and the token it replaces. */
+      projectId?: string;
+      replaceTokenRef?: string;
     };
+
+    // Story 11.20: the made-up answer is the fake client's alone; a Studio on the real client refuses it.
+    const hookRefused = simulationHookRefusal(c.env, body);
+    if (hookRefused) return c.json(hookRefused, 400);
+
+    if (existingMeta.pending) {
+      // Story 11.11: only the stored token is checked: a pending token's Re-check takes no token and no test status.
+      if (body.token !== undefined || body.simulatedStatus !== undefined) {
+        return c.json(
+          { error: { code: "PENDING_RECHECK_TAKES_NO_TOKEN", message: "A pending token's Re-check checks the stored token only: send no token" } },
+          400,
+        );
+      }
+      // Swept above when it was past its TTL (revoked); refused here too in case the clock lands on the boundary.
+      if (isExpiredPendingDeployToken(existingMeta)) {
+        return c.json(
+          { error: { code: "PENDING_TOKEN_EXPIRED", message: "This token waited too long for its Re-check and was removed. Paste it again." } },
+          409,
+        );
+      }
+      if (existingMeta.status !== "active") {
+        return c.json({ error: { code: "PENDING_TOKEN_DISCARDED", message: "This token was removed before its Re-check. Paste it again." } }, 409);
+      }
+    }
 
     if (existingMeta.status === "revoked" && !body.token) {
       // Revoked in Studio: nothing to ask Cloudflare. The report is made locally.
@@ -9122,8 +9563,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       );
     }
 
-    // simulatedStatus is a test hook understood only by the fake client; the real client always checks the stored token.
-    const simulatedStatus = studioDeployClientMode(c.env) === "fake" ? body.simulatedStatus : undefined;
+    // simulatedStatus reaches here only with the fake client (refused above otherwise); the real one checks the stored token.
+    const simulatedStatus = body.simulatedStatus;
     let tokenToVerify: string;
     if (simulatedStatus === "expired") {
       tokenToVerify = "cf_expired_token";
@@ -9141,7 +9582,13 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           action: "recheck",
         },
         c.env,
+        { allowPending: true },
       );
+      // Story 11.11, TEST-ONLY: the fake classifies a token by its spelling, so a token spelled "..._fixed_on_recheck" stands
+      // for one whose permissions the person fixed in Cloudflare after the first check: its Re-check finds them granted.
+      if (studioDeployClientMode(c.env) === "fake" && /fixed_on_recheck/i.test(tokenToVerify)) {
+        tokenToVerify = tokenToVerify.replace(/(missing|no)_(workers|d1|queues|account)/gi, "granted_$2");
+      }
     }
 
     const recheckVerified = await verifyDeployTokenForRoute(c.env, tokenToVerify, existingMeta.accountId);
@@ -9157,7 +9604,30 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       }
     }
 
-    const updatedMeta = await markDeployTokenVerificationStatus(db, tokenRef, nextStatus);
+    // Story 11.3: the check's result is kept, passed or not, and a failed check never moves lastVerifiedAt.
+    const updatedMeta = await markDeployTokenVerificationStatus(db, tokenRef, nextStatus, undefined, {
+      ok: verification.ok,
+      status: verification.status,
+      isGlobalApiKey: verification.isGlobalApiKey,
+      missingPermissions: [...verification.missingPermissionLabels],
+    });
+
+    // Story 11.11: a pending token whose check passed is connected now, as a first save that passed would be.
+    if (existingMeta.pending && verification.ok && verification.accountId === existingMeta.accountId) {
+      // Atomic: only a row still pending, active and sealed is connected. A token the sheet's close (or a second tab's
+      // save) revoked while this check ran is not revived, and nothing is bound.
+      if (!(await clearDeployTokenPending(db, tokenRef, orgId))) {
+        return c.json({ error: { code: "PENDING_TOKEN_DISCARDED", message: "This token was removed while it was being checked. Paste it again." } }, 409);
+      }
+      const environments = await completeTokenConnection(db, {
+        orgId,
+        actor: resolved.caller.author,
+        metadata: existingMeta,
+        requestedProject: body.projectId?.trim() || null,
+        replaceTokenRef: body.replaceTokenRef?.trim() || undefined,
+      });
+      return c.json({ ok: true, token: (await getDeployTokenMetadata(db, tokenRef, orgId)) ?? updatedMeta ?? existingMeta, verification, environments }, 200);
+    }
 
     return c.json(
       {
@@ -9231,7 +9701,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
     const tokenMeta = await getDeployTokenMetadata(db, body.tokenRef, orgId);
     if (!tokenMeta) return reject(404, "TOKEN_NOT_FOUND", "No Cloudflare token with that reference in this organization");
-    if (tokenMeta.status !== "active") return reject(409, "TOKEN_NOT_ACTIVE", "That Cloudflare token is revoked or expired");
+    if (!isUsableDeployToken(tokenMeta)) return reject(409, "TOKEN_NOT_ACTIVE", tokenNotActiveMessage(tokenMeta));
 
     const project = await createConnectedProject(
       db,
@@ -9331,7 +9801,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     if (body.tokenRef !== undefined) {
       const tokenMeta = await getDeployTokenMetadata(db, body.tokenRef, orgId);
       if (!tokenMeta) return reject(404, "TOKEN_NOT_FOUND", "No Cloudflare token with that reference in this organization");
-      if (tokenMeta.status !== "active") return reject(409, "TOKEN_NOT_ACTIVE", "That Cloudflare token is revoked or expired");
+      if (!isUsableDeployToken(tokenMeta)) return reject(409, "TOKEN_NOT_ACTIVE", tokenNotActiveMessage(tokenMeta));
       if (tokenMeta.tokenRef !== row.token_ref) {
         // The dataset lives in the current token's account: a token of another account would silently read another
         // account's dataset of the same name.
@@ -9395,7 +9865,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     if (studioDeployClientMode(env) === "fake" && !appOptions.deploy?.fetch) return { ok: false, error: "ANALYTICS_UNAVAILABLE" };
     const db = env.STUDIO_DB;
     const meta = await getDeployTokenMetadata(db, row.token_ref, row.org_id);
-    if (!meta || meta.status !== "active") return { ok: false, error: "TOKEN_UNAVAILABLE" };
+    // Story 11.11: a pending token is never decrypted for analytics.
+    if (!meta || !isUsableDeployToken(meta)) return { ok: false, error: "TOKEN_UNAVAILABLE" };
     let token: string;
     try {
       token = await decryptToken(db, row.token_ref, { actor, deployId: `connected-project:${row.id}`, action: "analytics.read" }, env);
@@ -9502,7 +9973,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       projectId,
     });
     const tokens = await listOrgDeployTokens(db, orgId);
-    const activeToken = tokens.find((t) => t.status === "active") ?? null;
+    const activeToken = tokens.find((t) => isUsableDeployToken(t)) ?? null;
 
     return c.json(
       {
@@ -9744,7 +10215,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const deployments = await loadEnvironmentDeploymentHistory(db, project, envRecord.envName);
     const latestDeployment = deployments[0] ?? null;
     const tokenMeta = await getDeployTokenMetadata(db, envRecord.target.tokenRef, envRecord.orgId);
-    const controlPlane = tokenMeta && tokenMeta.status === "active" ? getStudioControlPlane(envRecord.target.accountId, env, appOptions.deploy) : undefined;
+    const controlPlane = isUsableDeployToken(tokenMeta) ? getStudioControlPlane(envRecord.target.accountId, env, appOptions.deploy) : undefined;
     // The real client needs the decrypted token to read the account; the fake finds its own registered one.
     const driftTokenResolver = controlPlane && !asFakeControlPlane(controlPlane) ? createStudioTokenResolver(db, env) : undefined;
 
@@ -9832,7 +10303,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       enrichedEnvironments.push(await enrichEnvironmentWithDriftAndHistory(db, project, envRec, currentHashes, c.env));
     }
 
-    const sandbox = await loadProjectSandboxSummary(db, project);
+    const sandbox = await loadProjectSandboxSummary(db, project, () => studioSandboxPlatformFor(c.env, project));
 
     return c.json(
       {
@@ -9949,6 +10420,9 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     deployedBy?: string;
     rollbackFromDeploymentId?: string | null;
     lastAction?: DeployPlanAction | "rollback";
+    /** Story 11.2: the kit the Worker was composed from (a rollback to this deployment replays exactly it). */
+    kitHash?: string;
+    kitCatalogVersion?: string;
     liveWithoutRedeploy?: boolean;
     noChanges?: boolean;
     reusedCachedBuild?: boolean;
@@ -10074,7 +10548,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
 
     const tokenMeta = await getDeployTokenMetadata(db, envRecord.target.tokenRef, orgId);
-    if (!tokenMeta || tokenMeta.status !== "active") {
+    if (!tokenMeta || !isUsableDeployToken(tokenMeta)) {
       return {
         ok: false,
         status: 422,
@@ -10781,6 +11255,9 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       requiresAcknowledgement: report.requiresAcknowledgement,
       downgrades: report.downgrades,
       missing: report.missing,
+      // Story 10.5: the bricks the deployed lock holds (none without a deploy), so a client can tell a brick that is
+      // current there from one turned on since the last deploy. Additive: older clients ignore it.
+      deployedBricks: (params.lock?.bricks ?? []).map((b) => b.id),
       review: params.review,
       apply:
         report.upgradeAvailable && catalogVersion !== null
@@ -10812,24 +11289,28 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     configuredSecretValues: Record<string, string>;
     /** Story 3.3: the Worker's own public origin (its workers.dev address), bound as PX_APP_BASE_URL for links in emails. */
     appOrigin?: string;
-  }): Promise<{
-    bundleCode: string;
-    /** sha256 of the whole uploaded Worker (gate and runtime included): the code hash the account and drift compare. */
-    bundleSha: string;
-    accessKey: string;
-    workflows: Array<{ name: string; className: string }>;
-    workerBindings: Array<Record<string, unknown>>;
-    /** ["nodejs_compat"] when the bundle imports `node:*` (the assembled wrangler.jsonc is not consulted); otherwise empty (story 1.19). */
-    compatibilityFlags: string[];
-    secrets: Record<string, string>;
-    /** Story 3.1: the project's static assets (its assembled public/ files), uploaded with the Worker; their hash is in bundleSha. */
-    assets: AssetFile[];
-    /** Story 3.1: the identity project.json names; assets are uploaded only with a real one. */
-    identity?: string;
-  }> {
+    kitHash?: string | undefined;
+  }): Promise<
+    ComposedUploadFields & {
+      bundleCode: string;
+      /** sha256 of the whole uploaded Worker (gate and runtime included): the code hash the account and drift compare. */
+      bundleSha: string;
+      accessKey: string;
+      workflows: Array<{ name: string; className: string }>;
+      workerBindings: Array<Record<string, unknown>>;
+      /** ["nodejs_compat"] when the bundle imports `node:*` (the assembled wrangler.jsonc is not consulted); otherwise empty (story 1.19). */
+      compatibilityFlags: string[];
+      secrets: Record<string, string>;
+      /** Story 3.1: the project's static assets (its assembled public/ files), uploaded with the Worker; their hash is in bundleSha. */
+      assets: AssetFile[];
+      /** Story 3.1: the identity project.json names; assets are uploaded only with a real one. */
+      identity?: string;
+    }
+  > {
     const { env, project, envName } = params;
     const bundle = appOptions.deploy?.bundle;
-    if (!bundle) {
+    const kits = kitsForDeploy(env, appOptions.deploy); // story 11.2: compose from a kit, unless only a bundler is there
+    if (!kits && !bundle) {
       throw new StudioDeployRefusal(
         "DEPLOY_BUNDLER_NOT_CONFIGURED",
         "This Studio has no Worker bundler, so it cannot build a deployable Worker. Run the deploy from a Studio started with a bundler (see docs/live-deploy.md).",
@@ -10854,7 +11335,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     // Story 6.1: a stored build (a promotion, a rollback, a cached revision) is bundled again here. The bricks the bundler
     // resolves must be the versions the build's lock was assembled for, or the uploaded code would not be the build.
     const lock = lockOfFiles(files);
-    if (lock?.bricks?.length) {
+    if (!kits && lock?.bricks?.length) {
       const sources =
         appOptions.deploy?.bundleSources?.({ project, envName, files }) ??
         (appOptions.deploy?.bundleSources ? null : Object.fromEntries(Object.entries(catalog.bricks).map(([id, b]) => [id, b.manifest.version])));
@@ -10872,7 +11353,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         );
       }
     }
-    const built = await bundle({ project, envName, files });
+    const built = kits ? null : await bundle!({ project, envName, files });
     // Story 3.1: the assembled public/ files are the Worker's static assets. Checked (paths, sizes) before anything is written;
     // their hash joins the code hash, so a changed page redeploys and an unchanged one is a no-op.
     const assets = assetsFromProjectFiles(files);
@@ -10906,7 +11387,16 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       if (error instanceof AssetsRefusedError) throw new StudioDeployRefusal("ASSETS_REFUSED", error.message, 422);
       throw error;
     }
-    const codeSha = built.sha256 ?? (await sha256Hex(built.code));
+    const refuse = (code: string, message: string, details?: Record<string, unknown>) => new StudioDeployRefusal(code, message, 422, details);
+    const kitArgs = {
+      buildHash: params.buildHash,
+      files,
+      envName,
+      ...(assetsHash ? { assetsHash } : {}),
+      ...(params.kitHash ? { kitHash: params.kitHash } : {}),
+    };
+    const composed = kits ? await composeOrRefuse(kits, kitArgs, refuse) : null;
+    const codeSha = composed?.codeSha ?? built!.sha256 ?? (await sha256Hex(built!.code));
     const { scriptName } = deriveEnvironmentResourceNames(project, params.target);
     const workflowName = `${scriptName}-graphs`;
     const derived = await projectWorkerSecretBindings(env, project);
@@ -10934,13 +11424,14 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       secrets[name] = await decryptSecretValue(row.ciphertext_b64, row.iv_b64, vaultKey);
     }
     return {
-      bundleCode: built.code,
-      bundleSha: assetsHash ? await sha256Hex(`${codeSha}\nassets:${assetsHash}`) : codeSha,
+      ...composed?.fields,
+      bundleCode: composed?.bundleCode ?? built!.code,
+      bundleSha: composed?.bundleSha ?? (assetsHash ? await sha256Hex(`${codeSha}\nassets:${assetsHash}`) : codeSha),
       assets,
       ...(identity ? { identity } : {}),
       accessKey: secrets.POC_ACCESS_KEY!,
-      workflows: [{ name: workflowName, className: WORKFLOW_CLASS }],
-      compatibilityFlags: realUploadCompatibilityFlags(built),
+      workflows: [{ name: workflowName, className: composed?.fields.workflowClass ?? WORKFLOW_CLASS }],
+      compatibilityFlags: composed?.compatibilityFlags ?? realUploadCompatibilityFlags(built!),
       workerBindings: [
         { type: "plain_text", name: "PX_ENVIRONMENT", text: envName },
         { type: "plain_text", name: "PX_PROJECT_ID", text: project },
@@ -10983,18 +11474,6 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         .bind(project, ref)
         .first<{ ref: string }>();
       if (row) out[name] = `sealed:${ref}`;
-    }
-    return out;
-  }
-
-  /** HMAC-SHA256 (keyed by the root secret) of each secret's name and value: what Studio keeps to know a secret changed. */
-  async function secretValueHashes(rootSecret: string, project: string, envName: string, secrets: Record<string, string>): Promise<Record<string, string>> {
-    const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(rootSecret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-    const out: Record<string, string> = {};
-    for (const [name, value] of Object.entries(secrets)) {
-      // project and environment are in the message, so one value in two environments never gives the same hash
-      const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`px-worker-secret/v1\n${project}\n${envName}\n${name}\n${value}`));
-      out[name] = [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, "0")).join("");
     }
     return out;
   }
@@ -11079,8 +11558,9 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     // success). They are bound already and are not put again.
     const carried = new Set(applied.uploadedSecrets ?? []);
     for (const name of carried) {
-      // The put path's rule: an update when the secret was bound before. The Worker lacked it before this upload (that is
-      // why it was carried; `live` is read after the upload), so only an earlier deploy's hash says it was bound.
+      // The put path's rule: an update when the secret was bound before. A secret is carried because the Worker lacked it,
+      // or (story 11.26) because Studio's earlier deploy bound another value: either way an earlier deploy's hash is what
+      // says it was bound (`live` is read after the upload). A held secret with no earlier hash is never carried.
       const action = previousHashes[name] ? "update" : "create";
       actions.push({ kind: "secret", name, action, summary: `Bound secret ${name} on ${scriptName} with the upload` });
     }
@@ -11219,8 +11699,14 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     actionOverride?: "apply" | "promote";
     promotedFromEnv?: DeployEnvName;
     reusedCachedBuild?: boolean;
+    /**
+     * The revision the shipped build was made from, when it isn't the head's: a promote ships Preview's build, so it
+     * records (and answers) Preview's revision, and drift then shows Production behind the head.
+     */
+    shippedRevision?: number;
   }) {
     const { env, project, orgId, envName, caller, ctx } = params;
+    const shippedRevision = params.shippedRevision ?? ctx.current.revision;
     const db = env.STUDIO_DB;
     // Story 6.4 review: after a data restore whose outcome could not be verified, nothing deploys until it is reconciled.
     const unknownState = (ctx.deployedState as PersistedDeployedState).dataStateUnknown;
@@ -11255,6 +11741,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           target: ctx.envRecord.target,
           configuredSecretValues: ctx.configuredSecretValues,
           ...(appOrigin ? { appOrigin } : {}),
+          kitHash: await promotedKitHash(db, project, params.promotedFromEnv, ctx.buildHash), // story 11.2: the kit Preview ran
         });
       } catch (error) {
         return failRealDeploy(error, { db, orgId, project, envName, deployId, caller, controlPlane, steps: [], hideValues: [env.PX_TELEMETRY_SECRET ?? ""] });
@@ -11304,7 +11791,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         step: "first_preview_deploy_started",
         metadata: {
           deployId,
-          revision: ctx.current.revision,
+          revision: shippedRevision,
           buildHash: ctx.buildHash,
         },
         onlyOncePerProject: true,
@@ -11314,6 +11801,9 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const doneSteps: Array<{ stepName: string; action: string; resourceName: string }> = [];
     let realSecretHashes: Record<string, string> | undefined;
     let realStudioVersionIds: string[] | undefined;
+    const previousSecretHashes = (ctx.deployedState as PersistedDeployedState).secretHashes;
+    const changedSecrets =
+      realUpload && (await changedUploadSecrets(env.PX_TELEMETRY_SECRET!, project, ctx.envRecord.target.envName, realUpload.secrets, previousSecretHashes));
     const runApply = () =>
       provisioner.apply({
         target: ctx.envRecord.target,
@@ -11326,6 +11816,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         graphHash: ctx.graphHash,
         bundle: {
           code: realUpload?.bundleCode ?? ctx.bundleCode,
+          ...composedBundleParts(realUpload),
           sha256: realUpload?.bundleSha ?? ctx.codeHash,
           ...(realUpload && realUpload.assets.length > 0 ? { assets: realUpload.assets } : {}),
           ...(realUpload?.identity ? { identity: realUpload.identity } : {}),
@@ -11342,6 +11833,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         ...(realUpload
           ? {
               uploadSecrets: realUpload.secrets,
+              changedUploadSecrets: changedSecrets ?? [], // story 11.26: a held secret whose value changed rides on the upload too
               workerBindings: realUpload.workerBindings,
               trustedVersionIds: (ctx.deployedState as PersistedDeployedState).studioVersionIds ?? [],
             }
@@ -11385,7 +11877,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
                 event: "step",
                 deployId,
                 envName,
-                revision: ctx.current.revision,
+                revision: shippedRevision,
                 buildHash: ctx.buildHash,
                 codeHash: ctx.codeHash,
                 graphHash: ctx.graphHash,
@@ -11485,6 +11977,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       reusedCachedBuild,
       ...(realSecretHashes ? { secretHashes: realSecretHashes } : {}),
       ...(realUpload ? { liveCodeHash: realUpload.bundleSha } : {}),
+      ...kitRecordOf(realUpload),
       ...(realStudioVersionIds ? { studioVersionIds: realStudioVersionIds } : {}),
       ...(realUpload
         ? {
@@ -11519,7 +12012,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
              updated_at = ?
          WHERE project_id = ? AND env_name = ?`,
       )
-      .bind(ctx.current.revision, ctx.buildHash, ctx.codeHash, ctx.graphHash, JSON.stringify(nextDeployedState), nowIso, project, envName)
+      .bind(shippedRevision, ctx.buildHash, ctx.codeHash, ctx.graphHash, JSON.stringify(nextDeployedState), nowIso, project, envName)
       .run();
 
     await db
@@ -11534,7 +12027,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         project,
         orgId,
         envName,
-        ctx.current.revision,
+        shippedRevision,
         ctx.buildHash,
         ctx.codeHash,
         ctx.graphHash,
@@ -11561,7 +12054,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         project,
         orgId,
         envName,
-        ctx.current.revision,
+        shippedRevision,
         ctx.buildHash,
         ctx.codeHash,
         ctx.graphHash,
@@ -11586,7 +12079,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           event: "completed",
           deployId,
           envName,
-          revision: ctx.current.revision,
+          revision: shippedRevision,
           buildHash: ctx.buildHash,
           codeHash: ctx.codeHash,
           graphHash: ctx.graphHash,
@@ -11609,7 +12102,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         step: "first_preview_deploy_succeeded",
         metadata: {
           deployId,
-          revision: ctx.current.revision,
+          revision: shippedRevision,
           buildHash: ctx.buildHash,
           workerUrl: applyResult.url,
         },
@@ -11623,7 +12116,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         step: "first_production_deploy_succeeded",
         metadata: {
           deployId,
-          revision: ctx.current.revision,
+          revision: shippedRevision,
           buildHash: ctx.buildHash,
           workerUrl: applyResult.url,
           action: params.actionOverride ?? "apply",
@@ -11659,7 +12152,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       details: {
         deployId,
         envName,
-        revision: ctx.current.revision,
+        revision: shippedRevision,
         buildHash: ctx.buildHash,
         codeHash: ctx.codeHash,
         graphHash: ctx.graphHash,
@@ -11694,7 +12187,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       project,
       orgId,
       envName,
-      revision: ctx.current.revision,
+      revision: shippedRevision,
       buildHash: ctx.buildHash,
       codeHash: ctx.codeHash,
       graphHash: ctx.graphHash,
@@ -11763,11 +12256,20 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     if (!authz.ok) {
       return c.json({ error: authz.error }, authz.status);
     }
+    // Story 11.4: Production is reached by promoting what Preview runs, so its plan is the promote's plan: Preview's
+    // deployed build (its diff, majors, destructive migrations and notes), as POST promote ships it. With nothing on
+    // Preview yet, the plan is of the head revision, as before.
+    const previewEnv =
+      envName === "production"
+        ? ((await listProjectDeployEnvironments(db, { orgId: authz.orgId, projectId: project })).find((e) => e.envName === "preview") ?? null)
+        : null;
+    const previewBuildHash = previewEnv?.buildHash ?? undefined;
     const ctx = await buildEnvironmentPlanContext({
       env: c.env,
       project,
       orgId: authz.orgId,
       envName,
+      ...(previewBuildHash ? { preferredBuildHash: previewBuildHash, allowPreviewScopedSecrets: true } : {}),
       customMigrationsInput: customMigs,
       persistCustomMigrations: Boolean(customMigs && customMigs.length > 0),
       ...(bodyData?.acknowledgeUpgrades ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades } : {}),
@@ -11824,11 +12326,15 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         project,
         orgId: authz.orgId,
         envName,
-        revision: ctx.current.revision,
+        // Story 11.4: a plan of Preview's build is of the revision that build was made from (what ships), not the head's.
+        revision:
+          previewBuildHash && ctx.buildHash === previewBuildHash && typeof previewEnv?.deployedRev === "number" ? previewEnv.deployedRev : ctx.current.revision,
         deployedRev: ctx.envRecord.deployedRev,
         codeHash: ctx.codeHash,
         graphHash: ctx.graphHash,
         reusedCachedBuild: ctx.reusedCachedBuild,
+        // Story 11.4: this plan is of Preview's deployed build (what promoting ships), not a build of the head revision.
+        ...(previewBuildHash && ctx.buildHash === previewBuildHash ? { promotedFromEnv: "preview" as const } : {}),
         assembleCount: ctx.assembleCount,
         liveWithoutRedeploy: ctx.plan.action === "hot_apply_graphs",
         identity: ctx.current.state.identity,
@@ -12378,6 +12884,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     });
     const previewEnv = environments.find((e) => e.envName === "preview") ?? null;
     const preferredBuildHash = previewEnv?.buildHash ?? undefined;
+    // What ships is Preview's build, made from Preview's revision: that is the revision Production records and answers.
+    const shippedRevision = preferredBuildHash && typeof previewEnv?.deployedRev === "number" ? previewEnv.deployedRev : undefined;
 
     const assembleCountBefore = getProjectAssembleCount(project);
     const customMigs = bodyData?.migrations ?? bodyData?.pendingMigrations;
@@ -12500,7 +13008,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         summary: {
           planAction: ctx.plan.action,
           promotedFromEnv: "preview",
-          revision: ctx.current.revision,
+          revision: shippedRevision ?? ctx.current.revision,
           deployedRev: ctx.envRecord.deployedRev,
           buildHash: ctx.buildHash,
           pendingMigrations: ctx.plan.d1.pendingMigrations,
@@ -12529,6 +13037,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       ctx,
       actionOverride: "promote",
       promotedFromEnv: "preview",
+      ...(shippedRevision !== undefined && ctx.buildHash === preferredBuildHash ? { shippedRevision } : {}),
       reusedCachedBuild,
     });
 
@@ -12599,7 +13108,10 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     };
     const nowInput = rawBody.now !== undefined ? rawBody.now : (c.req.query("now") ?? undefined);
 
-    const result = await pruneExpiredSandboxes(db, nowInput !== undefined ? { now: nowInput } : {});
+    const result = await pruneExpiredSandboxes(db, {
+      ...(nowInput !== undefined ? { now: nowInput } : {}),
+      platform: (project: string) => studioSandboxPlatformFor(c.env, project),
+    });
 
     return c.json(result, 200);
   });
@@ -12633,7 +13145,9 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
     const nowQuery = c.req.query("now");
     const nowMs = nowQuery && Number.isFinite(Date.parse(nowQuery)) ? Date.parse(nowQuery) : Date.now();
-    const sandbox = await loadProjectSandboxSummary(db, project, nowMs);
+    const sandbox = await loadProjectSandboxSummary(db, project, () => studioSandboxPlatformFor(c.env, project), nowMs);
+    // Story 8.10: the latest sandbox deploy's steps with their times, and the deploy's own start, finish and duration.
+    const lastDeploy = await loadSandboxLastDeploy(db, project);
 
     return c.json(
       {
@@ -12641,10 +13155,187 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         project,
         orgId: authz.orgId,
         sandbox,
+        lastDeploy,
       },
       200,
     );
   });
+
+  // Story 11.25: whether the project's test store (where test runs write) is there, and until when it is kept. Read access
+  // to the project; never its rows. The first test run shows "Preparing a test space" while `exists` is false.
+  app.get("/api/projects/:project/test-data", async (c) => {
+    const resolved = await resolveStudioCaller(c.env, c.req.raw);
+    if (!resolved.ok) {
+      return c.json({ error: resolved.error }, 401);
+    }
+    const project = c.req.param("project");
+    if (!PROJECT_SLUG_PATTERN.test(project)) {
+      return c.json({ error: { code: "INVALID_PROJECT_SLUG", message: `Invalid project slug "${project}"` } }, 400);
+    }
+    const db = c.env.STUDIO_DB;
+    await ensureStudioD1Schema(db);
+    const authz = await authorizeProjectAccess(db, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id"));
+    if (!authz.ok) {
+      return c.json({ error: authz.error }, authz.status);
+    }
+    const testData = await projectTestStoreStatus(c.env, project);
+    if (!testData) return projectDataStoreNotConfigured(project, "test");
+    return c.json({ ok: true, project, testData }, 200);
+  });
+
+  // Story 8.11: Try your app's sample request. The hosted sandbox runs inside this Worker (SandboxDispatchPlatform), and
+  // its own address (`https://<id>.sandbox.projectx.dev`) does not resolve, so Studio reaches the sandbox app through
+  // these routes. Read access to the project, as for every other sandbox read.
+  //
+  //   GET .../sandbox/app/data          -> the app's data tables this route can read, in the blueprint's order
+  //   GET .../sandbox/app/data/:entity  -> one workspace's rows of that table, read through the sandbox app's data route
+  //
+  // Like the Data Browser, a read covers one workspace (`?workspaceId=`, else the first workspace with rows in the
+  // table, by id), drops every secret column (the Data Browser's rule: its name patterns plus the brick-declared secret
+  // fields, any case) and shows at most SANDBOX_SAMPLE_ROW_LIMIT rows, with `truncated` when there are more. The answer
+  // is only `{ ok, table, rows, truncated }`.
+  const SANDBOX_SAMPLE_WORKSPACE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+
+  /** The declared entities whose tables Studio builds (and so the sandbox has, once deployed), in declaration order. */
+  function sandboxReadableEntities(description: ProjectEnvironmentDataDescription): Array<{ entity: string; table: string }> {
+    const readable: Array<{ entity: string; table: string }> = [];
+    for (const entity of description.declaredEntities) {
+      const table = entityTableName({ name: entity });
+      if (description.entityTables.has(table) && !readable.some((r) => r.table === table)) readable.push({ entity, table });
+    }
+    return readable;
+  }
+
+  async function authorizeSandboxAppRead(c: Context<{ Bindings: StudioApiEnv }>) {
+    const resolved = await resolveStudioCaller(c.env, c.req.raw);
+    if (!resolved.ok) return { ok: false as const, response: c.json({ error: resolved.error }, 401) };
+    const project = c.req.param("project") ?? "";
+    if (!PROJECT_SLUG_PATTERN.test(project)) {
+      return { ok: false as const, response: c.json({ error: { code: "INVALID_PROJECT_SLUG", message: `Invalid project slug "${project}"` } }, 400) };
+    }
+    const db = c.env.STUDIO_DB;
+    await ensureStudioD1Schema(db);
+    const authz = await authorizeProjectAccess(db, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id"));
+    if (!authz.ok) return { ok: false as const, response: c.json({ error: authz.error }, authz.status) };
+    return { ok: true as const, project, db };
+  }
+
+  app.get("/api/projects/:project/sandbox/app/data", async (c) => {
+    const access = await authorizeSandboxAppRead(c);
+    if (!access.ok) return access.response;
+    const description = await describeProjectEnvironmentData(c.env, access.project);
+    return c.json({ ok: true, tables: sandboxReadableEntities(description) }, 200);
+  });
+
+  app.get("/api/projects/:project/sandbox/app/data/:entity", async (c) => {
+    const access = await authorizeSandboxAppRead(c);
+    if (!access.ok) return access.response;
+    const { project, db } = access;
+
+    const entity = c.req.param("entity");
+    const description = await describeProjectEnvironmentData(c.env, project);
+    const readable = sandboxReadableEntities(description).find((r) => r.entity === entity);
+    if (!readable) {
+      return c.json({ error: { code: "TABLE_NOT_FOUND", message: `The app declares no data table named "${entity}".` } }, 404);
+    }
+    const table = readable.table;
+    const requestedWorkspace = c.req.query("workspaceId");
+    if (requestedWorkspace !== undefined && !SANDBOX_SAMPLE_WORKSPACE_PATTERN.test(requestedWorkspace)) {
+      return c.json({ error: { code: "VALIDATION_FAILED", message: "workspaceId must be 1-128 letters, digits, dots, colons, dashes or underscores." } }, 422);
+    }
+
+    const active = await db
+      .prepare("SELECT sandbox_id FROM studio_sandboxes WHERE project_id = ? AND status = 'active' ORDER BY created_at DESC LIMIT 1")
+      .bind(project)
+      .first<{ sandbox_id: string }>();
+    const sandboxPlatform = studioSandboxPlatformFor(c.env, project);
+    const sandboxDb = active ? ((await sandboxPlatform.getDatabaseBindings(active.sandbox_id))?.rawD1 ?? null) : null;
+    if (!active || !sandboxDb) {
+      return c.json({ error: { code: "SANDBOX_NOT_FOUND", message: "The project has no running sandbox." } }, 404);
+    }
+
+    // A table the blueprint declares now but the running sandbox was deployed without: the sandbox is out of date. The
+    // names and workspaces are compared here, not in SQL, because the sandbox's in-memory database reads only plain
+    // selects (it ignores a name filter, ORDER BY and LIMIT).
+    const tables = await sandboxDb.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all<{ name: string }>();
+    if (!(tables.results ?? []).some((t) => t.name === table)) {
+      return c.json(
+        { error: { code: "SANDBOX_OUT_OF_DATE", message: `The running sandbox has no "${entity}" table yet; deploy again to try the new table.` } },
+        409,
+      );
+    }
+    let workspaceId = requestedWorkspace ?? null;
+    if (workspaceId === null) {
+      const seen = await sandboxDb
+        .prepare(`SELECT DISTINCT "workspace_id" AS workspace_id FROM "${table}"`)
+        .all<{ workspace_id: unknown }>()
+        .catch(() => ({ results: [] as Array<{ workspace_id: unknown }> }));
+      const ids = (seen.results ?? []).map((r) => r.workspace_id).filter((id): id is string => typeof id === "string" && id.trim().length > 0);
+      workspaceId = ids.length > 0 ? ids.reduce((min, id) => (id < min ? id : min)) : null;
+    }
+    if (workspaceId === null) {
+      // No workspace has a row yet, so there is nothing to read.
+      return c.json({ ok: true, table, rows: [], truncated: false }, 200);
+    }
+
+    const query = new URLSearchParams({ workspaceId, limit: String(SANDBOX_SAMPLE_ROW_LIMIT + 1) });
+    let answer: Response;
+    try {
+      answer = await sandboxPlatform.dispatchRequest(
+        new Request(`https://${active.sandbox_id}.sandbox.projectx.dev/data/${encodeURIComponent(table)}?${query}`, {
+          method: "GET",
+          headers: { "x-px-sandbox-id": active.sandbox_id },
+        }),
+      );
+    } catch {
+      return c.json({ error: { code: "SANDBOX_APP_UNREADABLE", message: "The sandbox app failed while reading the table." } }, 502);
+    }
+    const body = (await answer.json().catch(() => null)) as { ok?: unknown; rows?: unknown; error?: { code?: unknown; message?: unknown } } | null;
+    if (body === null || typeof body !== "object") {
+      return c.json({ error: { code: "SANDBOX_APP_UNREADABLE", message: "The sandbox app answered without JSON." } }, 502);
+    }
+    if (!answer.ok) {
+      const code = typeof body.error?.code === "string" ? body.error.code : "SANDBOX_APP_UNREADABLE";
+      const message = typeof body.error?.message === "string" ? body.error.message : "The sandbox app refused the read.";
+      return c.json({ error: { code, message } }, (answer.status >= 400 && answer.status < 600 ? answer.status : 502) as 502);
+    }
+    if (!Array.isArray(body.rows)) {
+      return c.json({ error: { code: "SANDBOX_APP_UNREADABLE", message: "The sandbox app's answer has no rows." } }, 502);
+    }
+    const shaped = sandboxSampleRows(body.rows as Array<Record<string, unknown>>, description.secretColumns);
+    return c.json({ ok: true, table, rows: shaped.rows, truncated: shaped.truncated }, 200);
+  });
+
+  /**
+   * Story 8.12 review: whether the blueprint at `currentRevision` still descends from the revision a template's import
+   * made, read from the Blueprint DO's revision log (a revert below it, such as the template's Undo, ends that). A record
+   * with no revision, a current revision below it or a log that cannot be read all mean no.
+   */
+  async function blueprintStillFromTemplate(
+    stub: { fetch: (input: string, init?: RequestInit) => Promise<Response> },
+    project: string,
+    currentRevision: number,
+    templateRevision: number | null,
+  ): Promise<boolean> {
+    if (templateRevision === null || currentRevision < templateRevision) return false;
+    const links = new Map<number, RevisionLink>();
+    let before: number | null = null;
+    for (let page = 0; page < 50; page += 1) {
+      const query = new URLSearchParams({ project, limit: "100", ...(before !== null ? { beforeRevision: String(before) } : {}) });
+      const res = await stub.fetch(`http://blueprint-do/revisions?${query}`, { method: "GET" }).catch(() => null);
+      if (!res?.ok) return false;
+      const body = (await res.json().catch(() => null)) as {
+        revisions?: Array<{ revision: number; parentRevision: number; summary: string }>;
+        hasMore?: boolean;
+      } | null;
+      const revisions = body?.revisions ?? [];
+      for (const r of revisions) links.set(r.revision, { revision: r.revision, parentRevision: r.parentRevision, summary: r.summary ?? "" });
+      const lowest = revisions.length > 0 ? Math.min(...revisions.map((r) => r.revision)) : null;
+      if (lowest === null || lowest <= templateRevision || !body?.hasMore) break;
+      before = lowest;
+    }
+    return descendsFromRevision(links, currentRevision, templateRevision);
+  }
 
   const DeploySandboxBodySchema = z
     .object({
@@ -12711,13 +13402,21 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       return c.json({ error: authz.error }, authz.status);
     }
 
+    // Review 8.15 (finding 1): a caller's clock and expiry are test hooks, honoured only in test or development. Elsewhere
+    // the sandbox's day and its 7-day expiry come from the real clock, so no caller can keep a sandbox alive for ever.
+    const callerClockAllowed = isTestOrDevelopmentEnvironment(c.env.PX_ENVIRONMENT);
+    const callerNow = callerClockAllowed ? bodyData?.now : undefined;
+    const callerExpiresAt = callerClockAllowed ? bodyData?.expiresAt : undefined;
     const nowMs =
-      typeof bodyData?.now === "number"
-        ? bodyData.now
-        : typeof bodyData?.now === "string" && Number.isFinite(Date.parse(bodyData.now))
-          ? Date.parse(bodyData.now)
-          : Date.now();
+      typeof callerNow === "number" ? callerNow : typeof callerNow === "string" && Number.isFinite(Date.parse(callerNow)) ? Date.parse(callerNow) : Date.now();
     const nowIso = new Date(nowMs).toISOString();
+
+    // Story 8.11, 11.18: one sandbox deploy at a time per project, recorded as running in the statement that checks
+    // (sandbox-deploy-guard.ts) before any secret is read, so a project delete is refused from here on.
+    const deployId = `sbxdep_${generateUuidV7(nowMs)}`;
+    const claimed = { project, orgId: authz.orgId, deployId, sandboxId: bodyData?.sandboxId ?? defaultSandboxIdFor(project), nowMs: clock() };
+    const claim = await claimSandboxDeploy(db, c.req.raw, claimed);
+    if (!claim.ok) return c.json({ error: claim.error }, claim.status);
 
     // Check existing secrets in studio_secret_vault for live payment credentials
     const vaultRows = await db
@@ -12780,6 +13479,10 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const stateRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
     const current = (await stateRes.json()) as ProjectStatePayload;
 
+    // Story 8.10: the build is the deploy's first step. It runs before the approval gate (the gate binds its hashes), so
+    // its times are measured here and it is reported once the deploy is allowed to start.
+    const buildStartedMs = clock();
+    let buildOutcome: { action: "create" | "unchanged"; status: "succeeded" | "skipped"; summary: string };
     // Check content-addressed builds cache first
     const cachedRow = await db
       .prepare(
@@ -12808,6 +13511,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
     if (cachedRow) {
       reusedCachedBuild = true;
+      buildOutcome = { action: "unchanged", status: "skipped", summary: `Reused the build of revision ${current.revision}` };
       buildHash = cachedRow.build_hash;
       codeHash = cachedRow.code_hash;
       graphHash = cachedRow.graph_hash;
@@ -12844,6 +13548,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
         const fileCount = Object.keys(assembled.files).length;
         const byteCount = Object.values(assembled.files).reduce((sum, text) => sum + new TextEncoder().encode(text).length, 0);
+        buildOutcome = { action: "create", status: "succeeded", summary: `Built revision ${current.revision} (${fileCount} files)` };
         await db
           .prepare(
             `INSERT INTO studio_builds (project_id, revision, build_hash, semantic_hash, file_count, byte_count, files_json, created_at)
@@ -12901,8 +13606,14 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         codeHash = computeBlueprintCodeHash(current.state);
         graphHash = computeBlueprintGraphHash(current.state);
         bundleCode = "export default { fetch() { return new Response('ok'); } };";
+        buildOutcome = {
+          action: "create",
+          status: "succeeded",
+          summary: `Revision ${current.revision} could not be assembled; a placeholder Worker is used`,
+        };
       }
     }
+    const buildFinishedMs = clock();
 
     const existingActiveSandbox = await db
       .prepare(
@@ -12921,6 +13632,19 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       }>();
 
     const sandboxId = bodyData?.sandboxId ?? existingActiveSandbox?.sandbox_id ?? defaultSandboxIdFor(project);
+    // Story 11.25: `test` names the project's test store (`<project>/test`); a preview sandbox never takes it.
+    // A sandbox the project already holds under that name (deployed before the name was reserved) still redeploys.
+    if (sandboxId === TEST_STORE_SANDBOX_ID && existingActiveSandbox?.sandbox_id !== TEST_STORE_SANDBOX_ID) {
+      return c.json(
+        {
+          error: {
+            code: "SANDBOX_ID_RESERVED",
+            message: `Sandbox id "${TEST_STORE_SANDBOX_ID}" is reserved for the project's test data; choose another sandbox id`,
+          },
+        },
+        400,
+      );
+    }
     // Story 16: a sandbox id held by another project is never reused (or overwritten) for this one.
     const sandboxOwner = await db
       .prepare("SELECT project_id FROM studio_sandboxes WHERE sandbox_id = ? LIMIT 1")
@@ -12939,7 +13663,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
     const dispatchNamespace = bodyData?.dispatchNamespace ?? existingActiveSandbox?.dispatch_namespace ?? "px-sandboxes";
     const createdAt = existingActiveSandbox?.created_at ?? nowIso;
-    const expiresAt = bodyData?.expiresAt ?? new Date(nowMs + SANDBOX_TTL_MS).toISOString();
+    const expiresAt = callerExpiresAt ?? new Date(nowMs + SANDBOX_TTL_MS).toISOString();
 
     const workflows: Array<{ name: string; className: string }> = [];
     const graphs: Record<string, string> = {};
@@ -12965,9 +13689,11 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       expiresAt,
     };
 
+    const sandboxPlatform = studioSandboxPlatformFor(c.env, project);
     const sandboxDriver = new HostedSandboxTarget({
-      platform: studioSandboxPlatform,
+      platform: sandboxPlatform,
       now: () => nowMs,
+      clock,
     });
 
     // AD-V8: an MCP token's sandbox deploy needs a Studio approval bound to the revision and the build it would
@@ -13002,8 +13728,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
             secrets: sandboxSecretsDigest,
             // The caller's own expiry and clock (a default expiry is derived from the time of each request, so only an
             // explicit one is bound).
-            expiresAt: bodyData?.expiresAt ?? null,
-            now: bodyData?.now ?? null,
+            expiresAt: callerExpiresAt ?? null,
+            now: callerNow ?? null,
           }),
         ),
         summary: {
@@ -13011,8 +13737,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           buildHash,
           sandboxId,
           secretNames: Object.keys(bodyData?.secrets ?? {}).sort(),
-          expiresAt: bodyData?.expiresAt ?? `default (${Math.round(SANDBOX_TTL_MS / 3_600_000)} h after the deploy)`,
-          ...(bodyData?.now !== undefined ? { clock: String(bodyData.now) } : {}),
+          expiresAt: callerExpiresAt ?? `default (${Math.round(SANDBOX_TTL_MS / 3_600_000)} h after the deploy)`,
+          ...(callerNow !== undefined ? { clock: String(callerNow) } : {}),
         },
       },
       bodyData?.approvalId,
@@ -13032,38 +13758,95 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       onlyOncePerProject: true,
     });
 
-    const deployId = `sbxdep_${generateUuidV7(nowMs)}`;
-    const applyResult = await sandboxDriver.apply(
-      {
-        project,
-        actor: resolved.caller.author.id,
-        deployId,
-        buildHash,
-        codeHash,
-        graphHash,
-        bundle: {
-          code: bundleCode,
-          sha256: codeHash,
-        },
-        migrations: allMigrations,
-        cronTriggers,
-        workflows,
-        graphs,
-        schedules: cronTriggers,
-        secrets: configuredSecretValues,
-      },
-      sandboxTarget,
-    );
+    // Story 8.10: from here every step is reported on the project socket and recorded with its times. Reporting is
+    // queued (in order, best effort) and drained before deploy_finished or deploy_failed is sent.
+    const reporter = new SandboxDeployReporter({
+      db,
+      project,
+      deployId,
+      context: { sandboxId, revision: current.revision, buildHash, codeHash, graphHash },
+      broadcast: (body) =>
+        stub.fetch(`http://blueprint-do/deploy-broadcast?project=${encodeURIComponent(project)}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+    });
+    reporter.deployStarted(buildStartedMs);
+    sandboxDeployStarted(c.req.raw);
+    // Story 8.11: the deploy runs under waitUntil, so it finishes (and reports every step) even when the person reloads
+    // or leaves and the request's connection closes; this request still waits for it and answers as before.
+    const deployWork = (async (): Promise<Record<string, unknown>> => {
+      let response: Record<string, unknown>;
+      try {
+        reporter.completed("build", "build", buildHash, buildOutcome, buildStartedMs, buildFinishedMs);
+        const applyResult = await sandboxDriver.apply(
+          {
+            project,
+            actor: resolved.caller.author.id,
+            deployId,
+            buildHash,
+            codeHash,
+            graphHash,
+            bundle: {
+              code: bundleCode,
+              sha256: codeHash,
+            },
+            migrations: allMigrations,
+            cronTriggers,
+            workflows,
+            graphs,
+            schedules: cronTriggers,
+            secrets: configuredSecretValues,
+            // Story 11.18: nothing is uploaded for a project deleted meanwhile (sandbox-deploy-guard.ts).
+            onStepStart: guardSandboxUpload({ env: c.env, project, orgId: authz.orgId, target: sandboxTarget, platform: sandboxPlatform }, (step) =>
+              reporter.provisionerStepStarted(step),
+            ),
+            onStep: (step) => reporter.provisionerStepFinished(step, clock()),
+          },
+          sandboxTarget,
+        );
 
-    // Story 17: the project's schema is applied to the sandbox D1 only, never to STUDIO_DB.
-    const liveProvisionedSandbox = studioSandboxPlatform.getSandbox(sandboxId);
-    if (liveProvisionedSandbox?.d1) {
-      await applyProjectEnvironmentDataSchema(liveProvisionedSandbox.d1.rawD1, await describeProjectEnvironmentData(c.env, project));
-    }
+        // Story 17: the project's schema is applied to the sandbox D1 only, never to STUDIO_DB.
+        const liveProvisionedSandbox = await sandboxPlatform.getDatabaseBindings(sandboxId);
+        if (liveProvisionedSandbox) {
+          const schemaStep = reporter.begin("data_schema", "data_schema", applyResult.databaseName);
+          schemaStep.start(clock());
+          // Story 11.25: the deploy above ran the build's migrations through the platform's ledger; this only finds what that
+          // ledger still lacks (nothing, after a deploy of the same build), so it never runs a migration twice.
+          const dataDescription = await describeProjectEnvironmentData(c.env, project);
+          await applyPreviewDataSchema(c.env, project, sandboxId, dataDescription);
+          const statements = dataDescription.schemaSql.length;
+          reporter.finish(
+            schemaStep.stepOrder,
+            statements > 0
+              ? { action: "update", status: "succeeded", summary: `Applied the app's data tables to the sandbox database (${statements} statements)` }
+              : { action: "unchanged", status: "skipped", summary: "The app declares no data tables" },
+            clock(),
+          );
 
-    await db
-      .prepare(
-        `INSERT INTO studio_sandboxes (
+          // Story 8.12: a template project's sandbox gets the template's sample rows, once per table in the life of its
+          // database (template-sample-data.ts). Seeding never fails the deploy; a refusal is this step's own summary.
+          const sampleTemplate = await loadProjectTemplate(db, project, authz.orgId);
+          const sampleTemplateId =
+            sampleTemplate && (await blueprintStillFromTemplate(stub, project, current.revision, sampleTemplate.revision)) ? sampleTemplate.templateId : null;
+          if (sampleTemplateId) {
+            const sampleStep = reporter.begin("sample_data", "sample_data", sampleTemplateId);
+            sampleStep.start(clock());
+            const seeded = await seedSandboxSampleData({
+              templateId: sampleTemplateId,
+              entities: current.state.entities ?? [],
+              readDb: liveProvisionedSandbox.rawD1,
+              writeDb: liveProvisionedSandbox.d1Binding,
+              nowIso: new Date(clock()).toISOString(),
+            });
+            reporter.finish(sampleStep.stepOrder, { action: seeded.action, status: seeded.status, summary: seeded.summary }, clock());
+          }
+        }
+
+        await db
+          .prepare(
+            `INSERT INTO studio_sandboxes (
            sandbox_id, project_id, org_id, dispatch_namespace, build_hash, code_hash, graph_hash,
            deployed_rev, preview_url, status, daily_requests_used, d1_rows_used, d1_bytes_used,
            created_at, expires_at, destroyed_at
@@ -13080,88 +13863,104 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
            expires_at = excluded.expires_at,
            destroyed_at = NULL
          WHERE studio_sandboxes.project_id = excluded.project_id`,
-      )
-      .bind(sandboxId, project, authz.orgId, dispatchNamespace, buildHash, codeHash, graphHash, current.revision, applyResult.url, createdAt, expiresAt)
-      .run();
+          )
+          .bind(sandboxId, project, authz.orgId, dispatchNamespace, buildHash, codeHash, graphHash, current.revision, applyResult.url, createdAt, expiresAt)
+          .run();
 
-    await recordStudioOnboardingEvent(db, {
-      orgId: authz.orgId,
-      projectId: project,
-      actorId: resolved.caller.author.id,
-      step: "first_preview_deploy_succeeded",
-      metadata: {
-        deployId,
-        sandboxId,
-        revision: current.revision,
-        buildHash,
-        workerUrl: applyResult.url,
-        targetType: "platform-sandbox",
-      },
-      createdAt: nowIso,
-      onlyOncePerProject: true,
-    });
+        await recordStudioOnboardingEvent(db, {
+          orgId: authz.orgId,
+          projectId: project,
+          actorId: resolved.caller.author.id,
+          step: "first_preview_deploy_succeeded",
+          metadata: {
+            deployId,
+            sandboxId,
+            revision: current.revision,
+            buildHash,
+            workerUrl: applyResult.url,
+            targetType: "platform-sandbox",
+          },
+          createdAt: nowIso,
+          onlyOncePerProject: true,
+        });
 
-    await recordStudioAuditLog(db, {
-      orgId: authz.orgId,
-      projectId: project,
-      actorType: resolved.caller.author.type,
-      actorId: resolved.caller.author.id,
-      action: "sandbox.deploy",
-      status: "succeeded",
-      targetRef: sandboxId,
-      details: {
-        deployId,
-        sandboxId,
-        dispatchNamespace,
-        revision: current.revision,
-        buildHash,
-        codeHash,
-        graphHash,
-        previewUrl: applyResult.url,
-        expiresAt,
-        reusedCachedBuild,
-      },
-      request: c.req.raw,
-    });
+        await recordStudioAuditLog(db, {
+          orgId: authz.orgId,
+          projectId: project,
+          actorType: resolved.caller.author.type,
+          actorId: resolved.caller.author.id,
+          action: "sandbox.deploy",
+          status: "succeeded",
+          targetRef: sandboxId,
+          details: {
+            deployId,
+            sandboxId,
+            dispatchNamespace,
+            revision: current.revision,
+            buildHash,
+            codeHash,
+            graphHash,
+            previewUrl: applyResult.url,
+            expiresAt,
+            reusedCachedBuild,
+          },
+          request: c.req.raw,
+        });
 
-    const summary = await loadProjectSandboxSummary(db, project, nowMs);
+        const summary = await loadProjectSandboxSummary(db, project, () => studioSandboxPlatformFor(c.env, project), nowMs);
 
-    return c.json(
-      {
-        ok: true,
-        deployId,
-        project,
-        orgId: authz.orgId,
-        sandboxId,
-        dispatchNamespace,
-        target: sandboxTarget,
-        revision: current.revision,
-        buildHash,
-        codeHash,
-        graphHash,
-        reusedCachedBuild,
-        assembleCount,
-        previewUrl: applyResult.url,
-        url: applyResult.url,
-        versionId: applyResult.versionId,
-        databaseId: applyResult.databaseId,
-        createdAt,
-        expiresAt,
-        remainingDays: summary?.remainingDays ?? SANDBOX_TTL_DAYS,
-        quotas: summary?.quotas ?? {
-          dailyRequestLimit: SANDBOX_DAILY_REQUEST_LIMIT,
-          dailyRequestsUsed: 0,
-          d1MaxRows: SANDBOX_D1_MAX_ROWS,
-          d1RowsUsed: 0,
-          d1MaxBytes: SANDBOX_D1_MAX_BYTES,
-          d1BytesUsed: 0,
-        },
-        steps: applyResult.steps,
-        deployment: applyResult,
-        sandbox: summary,
-      },
-      200,
-    );
+        response = {
+          ok: true,
+          deployId,
+          project,
+          orgId: authz.orgId,
+          sandboxId,
+          dispatchNamespace,
+          target: sandboxTarget,
+          revision: current.revision,
+          buildHash,
+          codeHash,
+          graphHash,
+          reusedCachedBuild,
+          assembleCount,
+          previewUrl: applyResult.url,
+          url: applyResult.url,
+          versionId: applyResult.versionId,
+          databaseId: applyResult.databaseId,
+          createdAt,
+          expiresAt,
+          remainingDays: summary?.remainingDays ?? SANDBOX_TTL_DAYS,
+          quotas: summary?.quotas ?? {
+            dailyRequestLimit: SANDBOX_DAILY_REQUEST_LIMIT,
+            dailyRequestsUsed: 0,
+            d1MaxRows: SANDBOX_D1_MAX_ROWS,
+            d1RowsUsed: 0,
+            d1MaxBytes: SANDBOX_D1_MAX_BYTES,
+            d1BytesUsed: 0,
+          },
+          // Story 8.10: each step also carries its number in the frames and lastDeploy (the build is step 1 there).
+          steps: applyResult.steps.map((step) => ({ ...step, reportedStepOrder: reporter.reportedStepOrder(step.stepOrder) })),
+          deployment: applyResult,
+          sandbox: summary,
+        };
+        // Everything that can fail is done: only now is the deploy finished.
+        await reporter.deployFinished({ action: applyResult.action, url: applyResult.url, finishedMs: clock() });
+      } catch (error) {
+        // The failure frame names the step that was running (none when it failed after the last step); the request still
+        // answers exactly as before.
+        await reporter.deployFailed(error, clock());
+        throw error;
+      }
+      return response;
+    })();
+    try {
+      c.executionCtx.waitUntil(deployWork.catch(() => undefined));
+    } catch {
+      // No execution context (a direct app.fetch in tests): the request itself waits for the deploy below.
+    }
+    const response = await deployWork;
+
+    return c.json(response, 200);
   });
 
   const PromoteSandboxToByocBodySchema = z
@@ -13244,7 +14043,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
 
     // Find the active (or latest) sandbox for this project
-    const sandboxSummary = await loadProjectSandboxSummary(db, project);
+    const sandboxSummary = await loadProjectSandboxSummary(db, project, () => studioSandboxPlatformFor(c.env, project));
     if (!sandboxSummary) {
       return c.json(
         {
@@ -13288,6 +14087,20 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       }
     }
     const existingByocToken = !inlineToken && bodyData?.tokenRef ? await getDeployTokenMetadata(db, bodyData.tokenRef, authz.orgId) : null;
+    // Story 11.11: a stored token is used only when it is active and not pending (a pending token deploys nothing).
+    if (existingByocToken && !isUsableDeployToken(existingByocToken)) {
+      return c.json(
+        {
+          error: {
+            code: "TOKEN_NOT_ACTIVE",
+            message: existingByocToken.pending
+              ? "That Cloudflare token has not passed its permission check yet, so it cannot be used to deploy"
+              : "That Cloudflare token is revoked or expired",
+          },
+        },
+        409,
+      );
+    }
 
     // AD-V8: an MCP token's promotion to a Cloudflare account needs a Studio approval bound to the revision, the
     // destination account, the token that would be used (its ref, or a sha256 of an inline token, never the token), the
@@ -13298,7 +14111,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     )?.target;
     const byocDestination = inlineVerification
       ? { accountId: inlineVerification.accountId ?? "", token: `inline-sha256:${await sha256Hex(inlineToken)}` }
-      : existingByocToken && existingByocToken.status === "active"
+      : existingByocToken && isUsableDeployToken(existingByocToken)
         ? { accountId: existingByocToken.accountId, token: `ref:${existingByocToken.tokenRef}` }
         : { accountId: currentPreviewTarget?.accountId ?? "", token: `ref:${currentPreviewTarget?.tokenRef ?? ""}` };
     const byocGate = await gateDestructiveAction(
@@ -13359,7 +14172,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       });
     } else if (bodyData?.tokenRef) {
       const existingToken = existingByocToken;
-      if (existingToken && existingToken.status === "active") {
+      if (existingToken && isUsableDeployToken(existingToken)) {
         await upsertProjectDeployEnvironments(db, {
           orgId: authz.orgId,
           projectIds: [project],
@@ -13391,6 +14204,9 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const reusedCachedBuild = ctx.reusedCachedBuild || !assembleCalledDuringPromote;
 
     // Step 3: Deploy the exact same build artifact to ByocCloudflareTarget (preview, and optionally production)
+    // What ships is the sandbox's build, made from the sandbox's revision: the records say that revision, not the head's
+    // (only when that build was found; otherwise the head was assembled and is what ships).
+    const sandboxRevision = (shipped: string) => (shipped === sandboxSummary.buildHash ? { shippedRevision: sandboxSummary.deployedRev } : {});
     const byocPreviewResult = await executeEnvironmentDeployment({
       env: c.env,
       project,
@@ -13400,6 +14216,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       ctx,
       actionOverride: "apply",
       reusedCachedBuild,
+      ...sandboxRevision(ctx.buildHash),
     });
 
     let byocProductionResult: Awaited<ReturnType<typeof executeEnvironmentDeployment>> | null = null;
@@ -13423,6 +14240,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           actionOverride: "promote",
           promotedFromEnv: "preview",
           reusedCachedBuild: true,
+          ...sandboxRevision(prodCtx.buildHash),
         });
       }
     }
@@ -13430,7 +14248,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     // Step 5: Retire and destroy the ephemeral HostedSandboxTarget resources
     const nowIso = new Date().toISOString();
     const sandboxDriver = new HostedSandboxTarget({
-      platform: studioSandboxPlatform,
+      platform: studioSandboxPlatformFor(c.env, project),
     });
     await sandboxDriver.destroy({
       type: "platform-sandbox",
@@ -13556,6 +14374,9 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     if (!authz.ok) {
       return c.json({ error: authz.error }, authz.status);
     }
+    // Story 11.20: an out-of-band change is made only on the fake's account; a Studio on the real client refuses it.
+    const hookRefused = simulationHookRefusal(c.env, rawBody);
+    if (hookRefused) return c.json(hookRefused, 400);
 
     const environments = await listProjectDeployEnvironments(db, {
       orgId: authz.orgId,
@@ -13575,7 +14396,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
 
     const tokenMeta = await getDeployTokenMetadata(db, envRecord.target.tokenRef, authz.orgId);
-    if (!tokenMeta || tokenMeta.status !== "active") {
+    if (!tokenMeta || !isUsableDeployToken(tokenMeta)) {
       return c.json(
         {
           error: {
@@ -13590,7 +14411,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const controlPlane = asFakeControlPlane(getStudioControlPlane(envRecord.target.accountId, c.env, appOptions.deploy));
     const resourceNames = deriveEnvironmentResourceNames(project, envRecord.target);
 
-    // simulateOutOfBand is a test hook of the fake; against a real account it is ignored (drift is read, never made).
+    // simulateOutOfBand is a test hook of the fake (refused above on the real client): drift is read, never made.
     if (bodyData?.simulateOutOfBand && controlPlane) {
       const sim = bodyData.simulateOutOfBand;
       if (sim.workerHash || sim.deleteWorker) {
@@ -13652,6 +14473,12 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     approvalId: z.string().min(1).max(128).optional(),
     /** Story 6.1: a rollback that moves a brick forward across a major (a roll forward) needs it acknowledged. */
     acknowledgeUpgrades: AcknowledgeUpgradesSchema.optional(),
+    /**
+     * Story 11.5: the deployment the caller's dry run showed as live (its `rollbackFromDeploymentId`). When given and a
+     * newer deploy is live now, the rollback is refused (409 ROLLBACK_LIVE_CHANGED) instead of silently undoing it.
+     * Optional: an MCP token's rollback is bound by its approval's fingerprint instead, and older callers send none.
+     */
+    expectedCurrentDeploymentId: z.string().min(1).max(128).nullable().optional(),
   });
 
   /** D1 restore points: one row per pre-migration bookmark, written as soon as it is taken (before any migration runs). */
@@ -13874,7 +14701,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
 
     const tokenMeta = await getDeployTokenMetadata(db, envRecord.target.tokenRef, authz.orgId);
-    if (!tokenMeta || tokenMeta.status !== "active") {
+    if (!tokenMeta || !isUsableDeployToken(tokenMeta)) {
       return c.json(
         {
           error: {
@@ -13938,16 +14765,20 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         422,
       );
     }
+    // Story 13.4: only a deploy that succeeded is a rollback target, and only the newest one that succeeded is live.
+    const caller = { orgId: authz.orgId, projectId: project, actorType: resolved.caller.author.type, actorId: resolved.caller.author.id };
+    const notSucceeded = await refuseRollbackTargetIfNotSucceeded(targetRow, caller, (entry) => recordStudioAuditLog(db, entry));
+    if (notSucceeded) return c.json({ ok: false, error: notSucceeded }, 422);
 
     const currentDeployRow = await db
       .prepare(
         `SELECT deploy_id, revision, build_hash, code_hash, graph_hash, state_json, created_at
            FROM deployments
-           WHERE project_id = ? AND env_name = ?
+           WHERE project_id = ? AND env_name = ? AND status = ?
            ORDER BY created_at DESC, rowid DESC
            LIMIT 1`,
       )
-      .bind(project, envName)
+      .bind(project, envName, SUCCEEDED_DEPLOYMENT_STATUS)
       .first<{
         deploy_id: string;
         revision: number;
@@ -14057,6 +14888,15 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       );
     }
     const bundleCode = cachedBuild.bundle_code;
+    // Story 11.20: whether the cached build was reused is worked out from what the rollback found and did (rollback-build.ts).
+    const assemblesBefore = getProjectAssembleCount(project);
+    const rollbackBuildReused = () =>
+      rollbackReusedCachedBuild({
+        targetBuildHash: targetRow.build_hash,
+        cachedBuildHash: cachedBuild.build_hash,
+        assemblesBefore,
+        assemblesNow: getProjectAssembleCount(project),
+      });
 
     // Story 6.1: the brick moves of the rollback. Moving back is what a rollback is for, but moving a brick forward across a
     // major (a roll forward) needs the same acknowledgement as a deploy, and a target that is not older than the live
@@ -14138,6 +14978,16 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       });
       return c.json({ ok: false, error: { code, message, ...extra }, rollback: review, plan: rollbackPlan }, status);
     };
+    // Story 11.5: the rollback is bound to the deploy the caller's dry run showed. A deploy since then is never undone
+    // by a confirm that didn't see it: the caller runs the dry run again.
+    if (bodyData.dryRun !== true && bodyData.expectedCurrentDeploymentId !== undefined && bodyData.expectedCurrentDeploymentId !== rollbackFromDeploymentId) {
+      return refuseRollback(
+        409,
+        "ROLLBACK_LIVE_CHANGED",
+        `${envName} has a newer deploy (${rollbackFromDeploymentId ?? "none"}) than the one this rollback was reviewed against (${bodyData.expectedCurrentDeploymentId ?? "none"}). Nothing was changed; run the dry run again.`,
+        { expectedCurrentDeploymentId: bodyData.expectedCurrentDeploymentId, currentDeploymentId: rollbackFromDeploymentId },
+      );
+    }
     // Story 6.4 review: the target ran migrations this database does not have (a roll forward after a data restore): its
     // code would run without them, and no restore adds them (the review still shows it). It is deployed forward instead (a bookmark, then the migrations).
     if (!schema.rollbackAllowed && bodyData.dryRun !== true) {
@@ -14167,7 +15017,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           rollbackFromDeploymentId,
           currentRevision: currentSnapshot.revision,
           targetRevision: targetSnapshot.revision,
-          reusedCachedBuild: true,
+          reusedCachedBuild: rollbackBuildReused(),
           assembleCount: getProjectAssembleCount(project),
           plan: rollbackPlan,
           rollback: review,
@@ -14339,6 +15189,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
             // Exactly the vault refs the last deploy resolved each brick secret from (recorded as secretRefs), never a guess by
             // name; a ref no longer in the vault leaves that secret on the Worker untouched (a rollback never deletes a secret).
             configuredSecretValues: await stillValidVaultRefs(db, project, b.previous.secretRefs ?? {}),
+            ...(b.state.kitHash ? { kitHash: b.state.kitHash } : {}), // story 11.2: compose with exactly the recorded kit
             appOrigin: await workersDevOriginFor({
               controlPlane,
               target: envRecord.target,
@@ -14362,6 +15213,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         graphHash: b.graphHash,
         bundle: {
           code: upload?.bundleCode ?? b.bundleCode,
+          ...composedBundleParts(upload),
           sha256: nextCodeHash,
           // A rollback re-uploads the build's assets with its code, so the page goes back with it.
           ...(upload && upload.assets.length > 0 ? { assets: upload.assets } : {}),
@@ -14376,6 +15228,17 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         // Real path: secrets are synced after the upload by completeRealDeploy, as for a deploy (the ones the Worker lacks ride on the upload).
         secrets: {},
         ...(upload ? { uploadSecrets: upload.secrets, workerBindings: upload.workerBindings, trustedVersionIds: b.previous.studioVersionIds ?? [] } : {}),
+        ...(upload
+          ? {
+              changedUploadSecrets: await changedUploadSecrets(
+                c.env.PX_TELEMETRY_SECRET!,
+                project,
+                envRecord.target.envName,
+                upload.secrets,
+                b.previous.secretHashes,
+              ),
+            }
+          : {}),
         ...(upload && upload.compatibilityFlags.length > 0 ? { compatibilityFlags: upload.compatibilityFlags } : {}),
         // Real path: what is deployed is read from the account, as for a deploy.
         envState: upload
@@ -14479,6 +15342,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         action: "environment.rollback",
       });
     }
+
+    const reusedBuild = rollbackBuildReused();
 
     // The code is rolled back; now the data. A restore that fails is verified against the database itself (its answer may
     // be lost after Cloudflare restored): its own migrations say whether it went back, before anything is recorded.
@@ -14649,8 +15514,9 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       // the bindings did not change: the refs the Worker's brick secrets come from are carried forward
       ...(currentDeployedState.secretRefs ? { secretRefs: currentDeployedState.secretRefs } : {}),
       ...(rollbackUpload ? { liveCodeHash: rollbackUpload.bundleSha } : {}),
+      ...kitRecordOf(rollbackUpload), // the replayed kit, so a later rollback to this one replays it too
       noChanges: false,
-      reusedCachedBuild: true,
+      reusedCachedBuild: reusedBuild,
       // Story 6.4 review: whether D1 was restored is unknown: deploys are refused until a rollback review reconciles
       ...(restoreOutcome === "unknown"
         ? { dataStateUnknown: { since: nowIso, reason: `a data restore failed (${restoreFailure ?? "no answer"}) and the database could not be read back` } }
@@ -14742,7 +15608,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           action: "rollback",
           status: "succeeded",
           statusMessage,
-          reusedCachedBuild: true,
+          reusedCachedBuild: reusedBuild,
           liveWithoutRedeploy: applyResult.liveWithoutRedeploy,
           steps: applyResult.steps,
         }),
@@ -14763,7 +15629,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         envName,
         revision: targetRevision,
         buildHash: targetRow.build_hash,
-        reusedCachedBuild: true,
+        reusedCachedBuild: reusedBuild,
         dataKept: restoredData === null,
         ...(restoredData
           ? {
@@ -14869,7 +15735,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         graphHash: targetRow.graph_hash,
         action: "rollback",
         statusMessage,
-        reusedCachedBuild: true,
+        reusedCachedBuild: reusedBuild,
         assembleCount: getProjectAssembleCount(project),
         liveWithoutRedeploy: applyResult.liveWithoutRedeploy,
         steps: applyResult.steps,
@@ -14897,7 +15763,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           graphHash: targetRow.graph_hash,
           action: "rollback",
           status: "succeeded",
-          reusedCachedBuild: true,
+          reusedCachedBuild: reusedBuild,
         },
         environment: enrichedEnv,
       },
@@ -14917,12 +15783,64 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     secretColumns: string[];
     entityTables: Set<string>;
     schemaSql: string[];
+    /**
+     * Story 11.25: the app's migrations as its build emits them (name, SQL, hash), in order; null when the blueprint does
+     * not assemble. A preview store is migrated with these through the sandbox platform's own ledger, the one its deploys
+     * use, so a deploy and a run never apply the same migration twice.
+     */
+    migrations: Array<{ name: string; sql: string; sha256: string }> | null;
+    /** Story 11.25: false when the blueprint could not be read, so schemaSql is empty from an error, not from the app. */
+    stateRead: boolean;
+  }
+
+  interface AssembledSchema {
+    schemaSql: string[];
+    migrations: Array<{ name: string; sql: string; sha256: string }>;
+  }
+
+  /** Story 11.25: assembled schemas by project and blueprint version, so a run or a read does not assemble again. */
+  const assembledSchemaCache = new Map<string, AssembledSchema | null>();
+
+  /**
+   * The blueprint's app migrations in the build's order: as the deploy emits them (for a preview store, through the
+   * platform's ledger), and each create made IF NOT EXISTS (for the test store); null when it does not assemble.
+   */
+  async function assembledSchemaFor(project: string, current: ProjectStatePayload): Promise<AssembledSchema | null> {
+    const key = `${project}:${current.revision}:${current.semanticHash}`;
+    const cached = assembledSchemaCache.get(key);
+    if (cached !== undefined) return cached;
+    let schema: AssembledSchema | null = null;
+    try {
+      const assembled = assemble(toAssemblerBlueprint(current.state), catalogForState(catalog, current.state));
+      if (assembled.ok) {
+        const files = Object.entries(assembled.files)
+          .filter(([path]) => path.startsWith("migrations/") && path.endsWith(".sql"))
+          .sort(([a], [b]) => a.localeCompare(b));
+        schema = { schemaSql: [], migrations: [] };
+        for (const [path, sqlText] of files) {
+          schema.migrations.push({ name: path.replace(/^migrations\//, ""), sql: sqlText, sha256: await sha256Hex(sqlText) });
+          schema.schemaSql.push(
+            sqlText
+              .replace(/CREATE TABLE\s+(?!IF\s+NOT\s+EXISTS)/gi, "CREATE TABLE IF NOT EXISTS ")
+              .replace(/CREATE INDEX\s+(?!IF\s+NOT\s+EXISTS)/gi, "CREATE INDEX IF NOT EXISTS ")
+              .replace(/CREATE UNIQUE INDEX\s+(?!IF\s+NOT\s+EXISTS)/gi, "CREATE UNIQUE INDEX IF NOT EXISTS "),
+          );
+        }
+      }
+    } catch {
+      schema = null;
+    }
+    if (assembledSchemaCache.size >= 200) assembledSchemaCache.delete(assembledSchemaCache.keys().next().value!);
+    assembledSchemaCache.set(key, schema);
+    return schema;
   }
 
   async function describeProjectEnvironmentData(env: StudioApiEnv, project: string): Promise<ProjectEnvironmentDataDescription> {
     const declaredEntities: string[] = [];
     const entityTables = new Set<string>();
     const schemaSql: string[] = [];
+    let migrations: ProjectEnvironmentDataDescription["migrations"] = null;
+    let stateRead = false;
     const secretColumns = new Set<string>([
       "password",
       "password_hash",
@@ -14943,6 +15861,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       const stateRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
       if (stateRes.ok) {
         const current = (await stateRes.json()) as ProjectStatePayload;
+        stateRead = true;
         const bpEntities = current.state?.entities ?? [];
         for (const ent of bpEntities) {
           if (ent?.name) {
@@ -15004,6 +15923,15 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
             }
           }
         }
+
+        // Story 11.25: the app's migrations as its build has them (the assembler's order, with the shell's own tables), so
+        // a test store and a deployed preview store of one blueprint end with the same schema. A blueprint that does not
+        // assemble keeps the list above.
+        const assembledSchema = await assembledSchemaFor(project, current);
+        if (assembledSchema) {
+          schemaSql.splice(0, schemaSql.length, ...assembledSchema.schemaSql);
+          migrations = assembledSchema.migrations;
+        }
       }
     } catch {
       // Ignore blueprint state lookup errors when project has no DO state yet
@@ -15014,63 +15942,160 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       secretColumns: [...secretColumns],
       entityTables,
       schemaSql,
+      migrations,
+      stateRead,
     };
   }
 
-  /** Runs the project's schema against the project's own data store. Never called with STUDIO_DB. */
-  async function applyProjectEnvironmentDataSchema(targetDataDb: D1Like, description: ProjectEnvironmentDataDescription): Promise<void> {
-    for (const sqlText of description.schemaSql) {
-      await applyMigration(targetDataDb, sqlText).catch(() => {});
+  /**
+   * Story 11.25: brings a preview sandbox's database up to the app's migrations. A preview store has one schema ledger,
+   * the sandbox platform's (keyed by migrationKey), which its deploys write: Studio applies only what that ledger lacks,
+   * through the platform's own applyMigration, which records it there. So a deploy after a run, or a run after a deploy,
+   * finds the other's work recorded and never runs a migration twice. A blueprint that does not assemble has no
+   * migrations a deploy could run either, so only its create-only entries are applied (see below). A failure is
+   * DATA_SCHEMA_APPLY_FAILED. Never STUDIO_DB.
+   */
+  async function applyPreviewDataSchema(
+    env: StudioApiEnv,
+    project: string,
+    sandboxId: string,
+    description: ProjectEnvironmentDataDescription,
+  ): Promise<number> {
+    const platform = studioSandboxPlatformFor(env, project);
+    if (!description.migrations) {
+      // No build, so its deploy ran no app migrations: only the create-only entries (entity tables, bricks' first
+      // tables) are applied. They keep no ledger because running them again changes nothing, and every CREATE a later
+      // build's migrations run is IF NOT EXISTS too. Anything else (an ALTER) waits for a blueprint that assembles.
+      console.log(JSON.stringify({ event: "data_schema.preview_not_assembled", project, sandboxId }));
+      const bindings = await platform.getDatabaseBindings(sandboxId);
+      if (!bindings) return 0;
+      return applyCreateOnlySchema(bindings.rawD1, description.schemaSql);
     }
+    const record = await platform.getDatabase(sandboxId);
+    const applied = new Set((record?.appliedMigrations ?? []).map((m) => migrationKey(m.name)));
+    let count = 0;
+    for (const migration of description.migrations) {
+      if (applied.has(migrationKey(migration.name))) continue;
+      try {
+        await platform.applyMigration(sandboxId, migration);
+      } catch (error) {
+        if (error instanceof SandboxGuardrailError) throw error;
+        throw new ProjectDataSchemaError(`Migration ${migration.name} failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      count += 1;
+    }
+    return count;
   }
 
   /**
-   * The project's own data store for an environment: the active sandbox D1 for preview. Production, or a preview with
-   * no active sandbox, has no data store Studio can reach, so callers answer 503 NOT_CONFIGURED.
+   * Story 11.25: the project's test store (`<project>/test`, a test kind of the SandboxDO), created on the first test run
+   * and rebuilt when the schema changed. It always lives in the SANDBOX_DO binding (also when preview sandboxes run in
+   * memory): it has no Worker to fake. Without the binding it is a server configuration gap.
+   */
+  async function ensureProjectTestStore(
+    env: StudioApiEnv,
+    project: string,
+  ): Promise<{ sandboxId: string; d1: D1Like; rawD1: D1Like; created: boolean } | null> {
+    const namespace = env.SANDBOX_DO as unknown as SandboxDoNamespace | undefined;
+    if (!namespace) return null;
+    const description = await describeProjectEnvironmentData(env, project);
+    let store: Awaited<ReturnType<DurableSandboxPlatform["ensureTestStore"]>>;
+    try {
+      // A blueprint that could not be read gives no schema (null), never an empty one: the store is used as it is, not
+      // rebuilt empty.
+      store = await new DurableSandboxPlatform(namespace, project).ensureTestStore(description.stateRead ? description.schemaSql : null);
+    } catch (error) {
+      const code = (error as { code?: unknown }).code;
+      if (code === "DATA_SCHEMA_APPLY_FAILED") throw new ProjectDataSchemaError((error as Error).message);
+      if (code === "TEST_STORE_ID_TAKEN") throw new ProjectDataStoreError(code, 409, (error as Error).message);
+      if (code === "PROJECT_STATE_UNAVAILABLE") throw new ProjectDataStoreError(code, 503, (error as Error).message);
+      throw error;
+    }
+    return { sandboxId: TEST_STORE_SANDBOX_ID, d1: store.bindings.d1Binding, rawD1: store.bindings.rawD1, created: store.created };
+  }
+
+  /** Story 11.25: whether the project's test store is there (null when the server has no SANDBOX_DO binding). */
+  async function projectTestStoreStatus(env: StudioApiEnv, project: string): Promise<TestStoreStatus | null> {
+    const namespace = env.SANDBOX_DO as unknown as SandboxDoNamespace | undefined;
+    return namespace ? new DurableSandboxPlatform(namespace, project).testStoreStatus() : null;
+  }
+
+  /**
+   * The project's own data store of one kind (story 11.25): `test` is the project's test store, where test runs write
+   * (created on demand); `preview` is the active sandbox's database. Production, or a preview with no active sandbox, has
+   * no data store Studio can reach, so callers answer 503 (projectDataStoreNotConfigured).
    */
   async function resolveProjectDataStore(
+    env: StudioApiEnv,
     db: D1Like,
     project: string,
     orgId: string,
-    envName: DeployEnvName,
-  ): Promise<{ sandboxId: string; d1: D1Like; rawD1: D1Like } | null> {
-    if (envName !== "preview") return null;
+    kind: ProjectDataStoreKind | DeployEnvName,
+  ): Promise<{ kind: ProjectDataStoreKind; sandboxId: string; d1: D1Like; rawD1: D1Like } | null> {
+    if (kind === "test") {
+      const store = await ensureProjectTestStore(env, project);
+      return store ? { kind: "test", sandboxId: store.sandboxId, d1: store.d1, rawD1: store.rawD1 } : null;
+    }
+    if (kind !== "preview") return null;
     const activeSbx = await db
       .prepare("SELECT sandbox_id FROM studio_sandboxes WHERE project_id = ? AND org_id = ? AND status = 'active' ORDER BY created_at DESC LIMIT 1")
       .bind(project, orgId)
       .first<{ sandbox_id: string }>()
       .catch(() => null);
     if (!activeSbx) return null;
-    const sbxRec = studioSandboxPlatform.getSandbox(activeSbx.sandbox_id);
-    if (!sbxRec?.d1) return null;
+    // Only the database's bindings: no Worker record, code or secrets cross from the sandbox's DO (review 8.15).
+    const sbxDb = await studioSandboxPlatformFor(env, project).getDatabaseBindings(activeSbx.sandbox_id);
+    if (!sbxDb) return null;
     return {
+      kind: "preview",
       sandboxId: activeSbx.sandbox_id,
-      d1: sbxRec.d1.d1Binding,
-      rawD1: sbxRec.d1.rawD1,
+      d1: sbxDb.d1Binding,
+      rawD1: sbxDb.rawD1,
     };
   }
 
   /**
-   * The database a workflow run's brick executors write to: the bound app DB when the host provides one, otherwise the
-   * project's own data store (with its schema applied). Never STUDIO_DB; null means answer 503 NOT_CONFIGURED.
+   * The database a workflow run's brick executors write to: always the project's own data store of that kind, with its
+   * schema applied (the test store applies its own when it is created). Never STUDIO_DB and never a shared database
+   * (story 11.25: the `env.DB` shortcut is gone); null means answer 503 (projectDataStoreNotConfigured).
    */
-  async function resolveRunDataDb(env: StudioApiEnv, db: D1Like, project: string, orgId: string, envName: DeployEnvName): Promise<D1Like | null> {
-    if (env.DB) return env.DB as D1Like;
-    const store = await resolveProjectDataStore(db, project, orgId, envName);
+  async function resolveRunDataDb(
+    env: StudioApiEnv,
+    db: D1Like,
+    project: string,
+    orgId: string,
+    kind: ProjectDataStoreKind | DeployEnvName,
+  ): Promise<{ kind: ProjectDataStoreKind; d1: D1Like } | null> {
+    const store = await resolveProjectDataStore(env, db, project, orgId, kind);
     if (!store) return null;
-    await applyProjectEnvironmentDataSchema(store.rawD1, await describeProjectEnvironmentData(env, project));
-    return store.d1;
+    if (store.kind === "preview") await applyPreviewDataSchema(env, project, store.sandboxId, await describeProjectEnvironmentData(env, project));
+    return { kind: store.kind, d1: store.d1 };
   }
 
-  function projectDataStoreNotConfigured(project: string, envName: DeployEnvName): Response {
+  /**
+   * No data store for that kind. A preview with no sandbox is the user's next step (deploy a preview), so it has its own
+   * code (story 11.25); NOT_CONFIGURED is kept for gaps in the server's own configuration.
+   */
+  function projectDataStoreNotConfigured(project: string, kind: ProjectDataStoreKind | DeployEnvName): Response {
+    if (kind === "preview") {
+      return Response.json(
+        {
+          error: {
+            code: "PREVIEW_NOT_DEPLOYED",
+            message: `Project "${project}" has no preview yet; deploy a preview to run against preview data.`,
+          },
+        },
+        { status: 503 },
+      );
+    }
     return Response.json(
       {
         error: {
           code: "NOT_CONFIGURED",
           message:
-            envName === "preview"
-              ? `Project "${project}" has no active sandbox data store for preview; deploy a sandbox preview first.`
-              : `Project "${project}" has no data store Studio can reach for ${envName}.`,
+            kind === "test"
+              ? "This server has no SANDBOX_DO binding, so test runs have no test store."
+              : `Project "${project}" has no data store Studio can reach for ${kind}.`,
         },
       },
       { status: 503 },
@@ -15095,12 +16120,12 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       return signingSecretNotConfigured();
     }
     // Story 17: the data browser reads the project's own data store and never falls back to STUDIO_DB.
-    const dataStore = await resolveProjectDataStore(params.db, params.project, params.orgId, params.envName);
+    const dataStore = await resolveProjectDataStore(params.env, params.db, params.project, params.orgId, params.envName);
     if (!dataStore) {
       return projectDataStoreNotConfigured(params.project, params.envName);
     }
     const description = await describeProjectEnvironmentData(params.env, params.project);
-    await applyProjectEnvironmentDataSchema(dataStore.rawD1, description);
+    if (dataStore.kind === "preview") await applyPreviewDataSchema(params.env, params.project, dataStore.sandboxId, description);
     const targetDataDb: D1Like = dataStore.d1;
     const { declaredEntities, secretColumns } = description;
 
@@ -15634,7 +16659,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
     // Story 16 guards stay: raw DDL is refused and rows may only go into this project's own blueprint entity tables.
     // Story 17: the rows are written to the project's own data store (the active sandbox D1 for preview), never
-    // to STUDIO_DB; with no data store the seed answers 503 NOT_CONFIGURED and writes nothing.
+    // to STUDIO_DB; with no data store the seed answers 503 (PREVIEW_NOT_DEPLOYED, or NOT_CONFIGURED for production) and
+    // writes nothing.
     if (Array.isArray(body.ddl) && body.ddl.length > 0) {
       return c.json(
         {
@@ -15677,11 +16703,11 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       );
     }
 
-    const dataStore = await resolveProjectDataStore(db, project, authz.orgId, parsedEnvName.data);
+    const dataStore = await resolveProjectDataStore(c.env, db, project, authz.orgId, parsedEnvName.data);
     if (!dataStore) {
       return projectDataStoreNotConfigured(project, parsedEnvName.data);
     }
-    await applyProjectEnvironmentDataSchema(dataStore.rawD1, description);
+    if (dataStore.kind === "preview") await applyPreviewDataSchema(c.env, project, dataStore.sandboxId, description);
 
     let insertedCount = 0;
     for (const [tableName, rows] of Object.entries(mergedTables)) {

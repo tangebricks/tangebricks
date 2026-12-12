@@ -1,0 +1,3 @@
+# Story 11.2: the folder of the deploy kits (pnpm kit:build -- --assets), kept in git empty so Studio starts on a
+# fresh clone; its deploys then refuse with KITS_NOT_CONFIGURED. Nothing here is uploaded but the kits.
+.assetsignore

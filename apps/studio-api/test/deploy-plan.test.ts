@@ -144,8 +144,8 @@ describe("Story 5.3 — Pre-deploy Plan & Diff, Destructive-Migration Guard, and
         token: ownerSessionToken,
         headers: { "x-org-id": orgId },
         body: {
-          // Story 16: px_connections refs are unique across projects, so each project uses its own ref.
-          ref: `sec_${projectId}_${secName.toLowerCase()}`,
+          // Connection refs are per project, so every project can use the same default refs.
+          ref: `sec_${secName.toLowerCase()}`,
           kind: "brick_secret",
           label: secName,
           appOrBrick: "core-auth",
@@ -390,6 +390,176 @@ describe("Story 5.3 — Pre-deploy Plan & Diff, Destructive-Migration Guard, and
     expect(confirmedDeployRes.status).toBe(200);
     const confirmedBody = (await confirmedDeployRes.json()) as { ok: boolean };
     expect(confirmedBody.ok).toBe(true);
+  });
+  // Story 11.4: the deploy plan sheet sends the confirm only when the person ticks it, naming every migration it showed.
+  // The server is what enforces it: a flag without the names, a partial list, or names without the flag are each refused,
+  // on deploy and on promote (production gets the same data loss later, from Preview's build).
+  it("story 11.4: refuses a destructive deploy or promote unless confirmDestructive names every destructive migration", async () => {
+    const projectId = "plan-diff-destructive-promote";
+    await seedProjectAndConnectCloudflare(projectId, "core-auth");
+    const call = (path: string, body: Record<string, unknown>) =>
+      callStudio(`/api/projects/${projectId}${path}`, { token: ownerSessionToken, headers: { "x-org-id": orgId }, body });
+
+    expect((await call("/environments/preview/deploy", {})).status).toBe(200);
+    const firstPromote = await call("/environments/production/promote", {});
+    expect(firstPromote.status).toBe(200);
+
+    const mutate = await call("/ops", {
+      summary: "Drop legacy_note on invoices",
+      ops: [
+        {
+          opId: "op_upd_invoices_11_4",
+          type: "update_entity",
+          entity: { name: "invoices", workspaceScoped: true, fields: [{ name: "amount", type: "number", required: true }] },
+        },
+      ],
+    });
+    expect(mutate.status).toBe(200);
+    // A second migration that deletes data (registered by a plan with custom migrations), so a list can name one of two.
+    const second = await call("/environments/preview/plan", {
+      migrations: [{ name: "9911_drop_legacy_sessions.sql", sql: "DROP TABLE IF EXISTS legacy_sessions;" }],
+    });
+    expect(second.status).toBe(200);
+
+    type Refusal = { ok: false; error: { code: string; requiredMigrationNames: string[] } };
+    const refused = async (res: Response) => {
+      expect(res.status).toBe(422);
+      const body = (await res.json()) as Refusal;
+      expect(body.error.code).toBe("DESTRUCTIVE_MIGRATION_CONFIRMATION_REQUIRED");
+      return body.error.requiredMigrationNames;
+    };
+
+    const required = await refused(await call("/environments/preview/deploy", {}));
+    expect(required.length).toBeGreaterThanOrEqual(2);
+    expect(required).toContain("9911_drop_legacy_sessions.sql");
+    // the flag without names
+    await refused(await call("/environments/preview/deploy", { confirmDestructive: true }));
+    // a wrong name
+    await refused(await call("/environments/preview/deploy", { confirmDestructive: true, confirmedMigrationNames: ["0000_not_it.sql"] }));
+    // a partial list: one of the names
+    await refused(await call("/environments/preview/deploy", { confirmDestructive: true, confirmedMigrationNames: [required[0]] }));
+    // the names without the flag
+    await refused(await call("/environments/preview/deploy", { confirmedMigrationNames: required }));
+    expect((await call("/environments/preview/deploy", { confirmDestructive: true, confirmedMigrationNames: required })).status).toBe(200);
+
+    // Promoting that build to production deletes the same data there: refused the same ways, then let through.
+    const promoteRequired = await refused(await call("/environments/production/promote", {}));
+    // the build's own destructive migrations (the custom one was Preview's plan only, not part of the build)
+    expect(promoteRequired.length).toBeGreaterThanOrEqual(2);
+    for (const name of promoteRequired) expect(required).toContain(name);
+    await refused(await call("/environments/production/promote", { confirmDestructive: true }));
+    await refused(await call("/environments/production/promote", { confirmDestructive: true, confirmedMigrationNames: ["0000_not_it.sql"] }));
+    await refused(await call("/environments/production/promote", { confirmDestructive: true, confirmedMigrationNames: [promoteRequired[0]] }));
+    await refused(await call("/environments/production/promote", { confirmedMigrationNames: promoteRequired }));
+    const promoted = await call("/environments/production/promote", { confirmDestructive: true, confirmedMigrationNames: promoteRequired });
+    expect(promoted.status).toBe(200);
+    expect(((await promoted.json()) as { ok: boolean }).ok).toBe(true);
+  });
+  // Story 11.4: Production is reached by promoting what Preview runs. After an edit that isn't deployed to Preview yet,
+  // Production's plan is still of Preview's deployed build (the one a promote ships), not of the head revision's.
+  it("story 11.4: plans Production with Preview's deployed build, which is what the promote ships and records", async () => {
+    const projectId = "plan-production-is-preview-build";
+    await seedProjectAndConnectCloudflare(projectId, "core-auth");
+    const call = (path: string, body: Record<string, unknown>) =>
+      callStudio(`/api/projects/${projectId}${path}`, { token: ownerSessionToken, headers: { "x-org-id": orgId }, body });
+    type Plan = { revision: number; worker: { nextBuildHash: string }; promotedFromEnv?: string; reusedCachedBuild?: boolean };
+
+    // Nothing on Preview yet: the plan is of the head revision, and doesn't claim to be Preview's build.
+    const before = (await (await call("/environments/production/plan", {})).json()) as Plan;
+    expect(before.promotedFromEnv).toBeUndefined();
+
+    expect((await call("/environments/preview/deploy", {})).status).toBe(200);
+    const envs = (await (await callStudio(`/api/projects/${projectId}/environments`, { token: ownerSessionToken, headers: { "x-org-id": orgId } })).json()) as {
+      environments: Array<{ envName: string; buildHash?: string | null; deployedRev?: number | null }>;
+    };
+    const preview = envs.environments.find((e) => e.envName === "preview")!;
+    expect(preview.buildHash).toBeTruthy();
+
+    // An edit, not deployed: Preview's plan is of a new build; Production's is still of the build Preview runs.
+    const edit = await call("/ops", {
+      summary: "Add a field to invoices",
+      ops: [
+        {
+          opId: "op_11_4_add_field",
+          type: "update_entity",
+          entity: {
+            name: "invoices",
+            workspaceScoped: true,
+            fields: [
+              { name: "amount", type: "text", required: true },
+              { name: "legacy_note", type: "text" },
+              { name: "memo", type: "text" },
+            ],
+          },
+        },
+      ],
+    });
+    expect(edit.status).toBe(200);
+    const previewPlan = (await (await call("/environments/preview/plan", {})).json()) as Plan;
+    expect(previewPlan.worker.nextBuildHash).not.toBe(preview.buildHash);
+    const productionPlan = (await (await call("/environments/production/plan", {})).json()) as Plan;
+    expect(productionPlan.worker.nextBuildHash).toBe(preview.buildHash);
+    expect(productionPlan.promotedFromEnv).toBe("preview");
+    // the revision Preview's build was made from, not the head's (the edit made a newer one)
+    expect(previewPlan.revision).toBeGreaterThan(preview.deployedRev!);
+    expect(productionPlan.revision).toBe(preview.deployedRev);
+    expect(productionPlan.reusedCachedBuild).toBe(true);
+
+    // The promote ships exactly that build, and records and answers the revision it was made from (Preview's), not
+    // the head's.
+    const promoted = await call("/environments/production/promote", {});
+    expect(promoted.status).toBe(200);
+    const body = (await promoted.json()) as { ok: boolean; revision: number; buildHash?: string; deployment: { buildHash: string } };
+    expect(body.ok).toBe(true);
+    expect(body.buildHash ?? body.deployment.buildHash).toBe(productionPlan.worker.nextBuildHash);
+    expect(body.revision).toBe(preview.deployedRev);
+
+    type Env = {
+      envName: string;
+      deployedRev?: number | null;
+      currentRev: number;
+      buildHash?: string | null;
+      driftReport: { blueprintDrift: { deployedRev: number; currentRev: number; hasCodeDrift: boolean } };
+      deployments: Array<{ deployId: string; revision: number; buildHash: string }>;
+    };
+    const environments = async () =>
+      (
+        (await (await callStudio(`/api/projects/${projectId}/environments`, { token: ownerSessionToken, headers: { "x-org-id": orgId } })).json()) as {
+          environments: Env[];
+        }
+      ).environments;
+    const productionAfter = (await environments()).find((e) => e.envName === "production")!;
+    expect(productionAfter.deployedRev).toBe(preview.deployedRev);
+    expect(productionAfter.deployments[0]!.revision).toBe(preview.deployedRev);
+    // Drift tells the truth: Production runs Preview's revision, behind the head (the edit isn't deployed anywhere).
+    expect(productionAfter.currentRev).toBeGreaterThan(preview.deployedRev!);
+    expect(productionAfter.driftReport.blueprintDrift.deployedRev).toBe(preview.deployedRev);
+    expect(productionAfter.driftReport.blueprintDrift.currentRev).toBe(productionAfter.currentRev);
+    expect(productionAfter.driftReport.blueprintDrift.hasCodeDrift).toBe(true);
+    const firstProductionDeploy = productionAfter.deployments[0]!;
+
+    // The edit goes to Preview, another edit stays on the head, and Production promotes again: it records the second
+    // Preview revision. A rollback from there targets the first promote's revision.
+    expect((await call("/environments/preview/deploy", {})).status).toBe(200);
+    const previewSecond = (await environments()).find((e) => e.envName === "preview")!;
+    expect(previewSecond.deployedRev).toBeGreaterThan(preview.deployedRev!);
+    const edit2 = await call("/ops", {
+      summary: "Describe the app",
+      ops: [{ opId: "op_11_4_meta", type: "set_metadata", metadata: { description: "a newer head" } }],
+    });
+    expect(edit2.status).toBe(200);
+    const promotedAgain = (await (await call("/environments/production/promote", {})).json()) as { ok: boolean; revision: number };
+    expect(promotedAgain.ok).toBe(true);
+    expect(promotedAgain.revision).toBe(previewSecond.deployedRev);
+    const productionSecond = (await environments()).find((e) => e.envName === "production")!;
+    expect(productionSecond.deployedRev).toBe(previewSecond.deployedRev);
+    expect(productionSecond.currentRev).toBeGreaterThan(previewSecond.deployedRev!);
+
+    const dry = await call("/environments/production/rollback", { targetDeploymentId: firstProductionDeploy.deployId, dryRun: true });
+    expect(dry.status).toBe(200);
+    const review = (await dry.json()) as { currentRevision: number; targetRevision: number };
+    expect(review.currentRevision).toBe(previewSecond.deployedRev);
+    expect(review.targetRevision).toBe(preview.deployedRev);
   });
   // Story 6.18: plan detection. core-auth's authProfile left unset (a new app): the plan reads the account's subscriptions
   // with the deploy token (the fake control plane plays Cloudflare) and suggests authProfile paid on Workers Paid. Shown

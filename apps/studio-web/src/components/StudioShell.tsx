@@ -1,100 +1,184 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
+import { useRouter } from "@tanstack/react-router";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import {
-  createOrgProject,
-  deployProjectToSandbox,
-  describeUpgradeIndicator,
-  fetchEnvironmentUpgrades,
-  fetchProjectEnvironments,
-  promoteSandboxToByoc,
-} from "../api.ts";
+import { describeUpgradeIndicator, fetchEnvironmentUpgrades } from "../api.ts";
 import type { EnvironmentUpgradesPayload, ProjectDeployEnvironmentRecord, StudioSandboxSummaryPayload } from "../api.ts";
-import { getActiveOrg, getActiveRole, useStudioStore } from "../store.ts";
-import { computeStudioValidationIssues, formatRoleLabel } from "../types.ts";
+import { AccountMenu } from "../shell/account-menu.tsx";
+import type { AccountMenuProps } from "../shell/account-menu.tsx";
+import { useInviteAnswer } from "../shell/invite-answer.tsx";
+import { useProjectPeople } from "../data/people.ts";
+import { NEW_PROJECT_COPY, NO_PROJECT_COPY } from "../copy/projects.ts";
+import { ErrorState } from "../ui/error-state.tsx";
+import { EnvironmentChip } from "../shell/environment-chip.tsx";
+import { OfflineBanner } from "../shell/offline-banner.tsx";
+import { paletteGroups, rememberRecent, withRecent } from "../shell/palette-groups.ts";
+import { ProjectSwitcher } from "../shell/project-switcher.tsx";
+import { CompareStrip } from "../shell/compare-strip.tsx";
+import { ProposalPreviewStrip } from "../shell/proposal-preview-strip.tsx";
+import { inboxCount } from "../shell/sidebar-items.ts";
+import { RememberSidebarPlaces, rememberedPlace, useRememberedPlacesVersion } from "../shell/sidebar-memory.ts";
+import { Sidebar, useSidebarCollapsed } from "../shell/sidebar.tsx";
+import { signOutEverywhere } from "../shell/sign-out.ts";
+import { TopBar } from "../shell/top-bar.tsx";
+import { LockIcon, PlusIcon } from "@phosphor-icons/react";
+import { readinessCopy, subjectOfIssue } from "../copy/readiness.ts";
+import { useApprovalClock, useApprovals } from "../data/approvals.ts";
+import { useProposalList } from "../data/proposals.ts";
+import { focusInboxList } from "../notifications/arrivals.ts";
+import { InboxNotifications } from "../notifications/inbox-notifications.tsx";
+import { usePushRefresh } from "../notifications/push-control.tsx";
+import { useCan } from "../data/permissions.ts";
+import { useDeployGate } from "../data/deploy-gate.ts";
+import { getActiveOrg, useStudioStore } from "../store.ts";
+import { computeStudioValidationIssues, formatRoleLabel, projectLabel } from "../types.ts";
 import type { StudioNavTab } from "../types.ts";
-import { useLiveProjectSync } from "../useLiveProjectSync.ts";
-import { BricksView } from "./BricksView.tsx";
-import { CommandPalette } from "./CommandPalette.tsx";
-import { ConnectedProjectsView } from "./ConnectedProjectsView.tsx";
-import { ConnectionsView } from "./ConnectionsView.tsx";
-import { DeployPlanModal } from "./DeployPlanModal.tsx";
-import { UpgradeReviewDialog } from "./UpgradeReview.tsx";
-import { EntitiesView } from "./EntitiesView.tsx";
-import { HistoryAndLedgerView } from "./HistoryAndLedgerView.tsx";
-import { OverviewBackendMap } from "./OverviewBackendMap.tsx";
-import { ProposalReviewBar } from "./ProposalReviewBar.tsx";
-import { PendingApprovals } from "./PendingApprovals.tsx";
-import { RightDock } from "./RightDock.tsx";
-import { WorkflowCanvasView } from "./WorkflowCanvasView.tsx";
+import { CommandPalette } from "../ui/command-palette.tsx";
+import { EmptyState } from "../ui/empty-state.tsx";
+import { Toaster, toast } from "../ui/toast.tsx";
+import { useProjectLoad } from "../useProjectLoad.ts";
+import { openDeploysUpgrades } from "../shell/open-upgrades.ts";
+import { PromoteSheet } from "../shell/promote-sheet.tsx";
+import { IssuesSheet } from "../shell/issues-sheet.tsx";
+import { SecretsCheckState, projectCheckState } from "../shell/issues-drawer-facts.tsx";
+import type { CheckState } from "../shell/issues-drawer-facts.tsx";
+import { fetchEnvironments } from "../data/environments.ts";
+import { DeployEntrySheet, useDeployEntry } from "../shell/deploy-entry.tsx";
+import { NewProjectDialog } from "../shell/new-project-dialog.tsx";
+import { BricksPage } from "../pages/bricks/index.tsx";
+import { ConnectionsPage } from "../pages/connections/index.tsx";
+import { DataPage } from "../pages/data/index.tsx";
+import { DeploysPage } from "../pages/deploys/index.tsx";
+import { MonitorPage } from "../pages/monitor/index.tsx";
+import { ConnectedAppsPage } from "../pages/connected/index.tsx";
+import { ProjectsPage } from "../pages/projects/index.tsx";
+import { AgentsPage } from "../pages/agents/index.tsx";
+import { SettingsPage } from "../pages/settings/index.tsx";
+import { LazyWorkflowsPage } from "../pages/workflows/lazy-page.tsx";
 
-export interface StudioShellProps {
-  renderOverview?: () => ReactNode;
-  renderBricks?: () => ReactNode;
-  renderData?: () => ReactNode;
-  renderWorkflows?: () => ReactNode;
-  renderConnections?: () => ReactNode;
-  renderHistory?: () => ReactNode;
-}
-
-const NAV_ITEMS: Array<{
-  id: StudioNavTab;
-  label: string;
-  subtitle: string;
-  icon: string;
-}> = [
-  { id: "overview", label: "Overview", subtitle: "Backend Map", icon: "◈" },
-  { id: "bricks", label: "Bricks", subtitle: "Capabilities & Catalog", icon: "▣" },
-  { id: "data", label: "Data", subtitle: "Entities & Tables", icon: "▤" },
-  { id: "workflows", label: "Workflows", subtitle: "Graph Canvas", icon: "☍" },
-  { id: "connections", label: "Connections", subtitle: "Secrets & Vault", icon: "🔐" },
-  { id: "history", label: "History", subtitle: "Revisions & Ledger", icon: "◷" },
-  { id: "connected", label: "Connected", subtitle: "Existing apps on bricks", icon: "⇄" },
+/** The pages the sidebar remembers a place on. */
+const SIDEBAR_PAGES: StudioNavTab[] = [
+  "overview",
+  "bricks",
+  "data",
+  "workflows",
+  "inbox",
+  "history",
+  "deploys",
+  "monitor",
+  "agents",
+  "connections",
+  "settings",
+  "connected",
 ];
 
-export function StudioShell({ renderOverview, renderBricks, renderData, renderWorkflows, renderConnections, renderHistory }: StudioShellProps = {}) {
+/** How many readiness needs the environment chip lists in plain words; the issues list holds the rest. */
+const ENV_CHIP_NEEDS = 3;
+
+export interface StudioShellProps {
+  /**
+   * The page the route renders (story 7.8). Without it (the unit tests, the no-project landing) the shell renders the
+   * page the store's `activeNav` names.
+   */
+  children?: ReactNode;
+}
+
+/** One page of the legacy shell, as a route renders it into the shell's main area (story 7.8). */
+export function StudioPageView({ nav }: { nav: StudioNavTab }) {
+  switch (nav) {
+    case "connected":
+      // Story 11.19: the Connected apps page (src/pages/connected); its route renders it too.
+      return <ConnectedAppsPage />;
+    case "projects":
+      // Story 11.18: the org's project list (src/pages/projects); its route renders it too.
+      return <ProjectsPage />;
+    case "bricks":
+    case "data":
+    case "overview":
+    case "history":
+    case "inbox":
+    case "workflows":
+    case "deploys":
+    case "connections":
+    case "monitor":
+    case "agents":
+    case "settings":
+      // Story 8.1: the Inbox is a new page (src/pages/inbox), which its route renders itself; so is History (story 8.7,
+      // src/pages/history), Overview (story 8.8, src/pages/overview), Workflows (story 9.1, src/pages/workflows),
+      // Bricks (story 10.1, src/pages/bricks), Data (story 10.7, src/pages/data), Deploys (story 11.1, src/pages/deploys),
+      // Monitor (story 11.6, src/pages/monitor), Connections (story 11.10, src/pages/connections), Agents (story 11.13,
+      // src/pages/agents) and Settings (story 11.16, src/pages/settings).
+      return null;
+  }
+}
+
+/**
+ * Story 11.16: the account menu of someone signed in, with their open invites; one opens in a dialog to accept or
+ * decline. Rendered only with a user, so signing out leaves no invites query behind.
+ */
+function SignedInAccountMenu(props: Omit<AccountMenuProps, "invites" | "onOpenInvite">) {
+  const invites = useInviteAnswer();
+  return (
+    <>
+      <AccountMenu {...props} invites={invites.invites} onOpenInvite={invites.open} />
+      {invites.dialog}
+    </>
+  );
+}
+
+export function StudioShell({ children }: StudioShellProps = {}) {
   const user = useStudioStore((s) => s.user);
   const orgs = useStudioStore((s) => s.orgs);
   const activeOrgId = useStudioStore((s) => s.activeOrgId);
   const projects = useStudioStore((s) => s.projects);
   const activeProjectId = useStudioStore((s) => s.activeProjectId);
+  const people = useProjectPeople(activeProjectId);
   const currentRevision = useStudioStore((s) => s.currentRevision);
+  const syncStatus = useStudioStore((s) => s.syncStatus);
   const projectState = useStudioStore((s) => s.projectState);
   const readiness = useStudioStore((s) => s.readiness);
-  const revisions = useStudioStore((s) => s.revisions);
   const catalog = useStudioStore((s) => s.catalog);
   const secrets = useStudioStore((s) => s.secrets);
   const activeNav = useStudioStore((s) => s.activeNav);
-  const syncStatus = useStudioStore((s) => s.syncStatus);
-  const isLoadingMain = useStudioStore((s) => s.isLoadingMain);
-  const presence = useStudioStore((s) => s.presence);
-  const followAi = useStudioStore((s) => s.followAi);
   const liveAnnouncement = useStudioStore((s) => s.liveAnnouncement);
   const issuesDrawerOpen = useStudioStore((s) => s.issuesDrawerOpen);
-  const undoStack = useStudioStore((s) => s.undoStack);
-  const redoStack = useStudioStore((s) => s.redoStack);
-  const isMutating = useStudioStore((s) => s.isMutating);
+  const commandPaletteOpen = useStudioStore((s) => s.commandPaletteOpen);
+  const environment = useStudioStore((s) => s.view.environment);
+  // Story 8.6: the sidebar count and the notifications read the proposals hook, which `inbox` frames refresh (AD-7, AD-8).
+  const proposalsQuery = useProposalList(activeProjectId);
+  const proposals = useMemo(() => proposalsQuery.data ?? [], [proposalsQuery.data]);
+  // Story 8.3: the approvals hook (refreshed by inbox frames). Story 8.5: only the pending requests (the listing the
+  // Inbox's pending view shares); the count drops a request the moment it expires, and says so when the listing failed.
+  const approvalsQuery = useApprovals(activeProjectId, "pending");
+  const approvals = useMemo(() => approvalsQuery.data ?? [], [approvalsQuery.data]);
+  const approvalsNow = useApprovalClock(approvals);
+  const activeProposalId = useStudioStore((s) => s.activeProposalId);
+  const returnToInbox = useStudioStore((s) => s.returnToInbox);
+  const exitProposalReview = useStudioStore((s) => s.exitProposalReview);
+  // Story 9.9 review: a compare is read-only on every page; off the canvas this strip says so, with Exit compare.
+  const compare = useStudioStore((s) => s.canvasVisualDiff);
+  const clearCanvasVisualDiff = useStudioStore((s) => s.clearCanvasVisualDiff);
+  // Story 8.13: the preview strip's element, which the Inbox pop-ups measure to sit under it.
+  const [previewStrip, setPreviewStrip] = useState<HTMLElement | null>(null);
 
   const selectOrg = useStudioStore((s) => s.selectOrg);
   const selectProject = useStudioStore((s) => s.selectProject);
-  const setProjects = useStudioStore((s) => s.setProjects);
-  const setProjectData = useStudioStore((s) => s.setProjectData);
   const setActiveNav = useStudioStore((s) => s.setActiveNav);
   const setCommandPaletteOpen = useStudioStore((s) => s.setCommandPaletteOpen);
-  const setFollowAi = useStudioStore((s) => s.setFollowAi);
+  const setView = useStudioStore((s) => s.setView);
+  const selectItem = useStudioStore((s) => s.selectItem);
+  const revisions = useStudioStore((s) => s.revisions);
   const toggleIssuesDrawer = useStudioStore((s) => s.toggleIssuesDrawer);
   const setIssuesDrawerOpen = useStudioStore((s) => s.setIssuesDrawerOpen);
   const jumpToValidationIssue = useStudioStore((s) => s.jumpToValidationIssue);
   const undoLastBatch = useStudioStore((s) => s.undoLastBatch);
   const redoLastBatch = useStudioStore((s) => s.redoLastBatch);
-  const loadProjectProposals = useStudioStore((s) => s.loadProjectProposals);
   const backendMapOutlineMode = useStudioStore((s) => s.backendMapOutlineMode);
   const setBackendMapOutlineMode = useStudioStore((s) => s.setBackendMapOutlineMode);
   const workflowOutlineMode = useStudioStore((s) => s.workflowOutlineMode);
   const setWorkflowOutlineMode = useStudioStore((s) => s.setWorkflowOutlineMode);
   const setLiveAnnouncement = useStudioStore((s) => s.setLiveAnnouncement);
   const setPrefersReducedMotion = useStudioStore((s) => s.setPrefersReducedMotion);
-
-  useLiveProjectSync(true);
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
@@ -112,55 +196,49 @@ export function StudioShell({ renderOverview, renderBricks, renderData, renderWo
     return undefined;
   }, [setPrefersReducedMotion]);
 
-  const [newProjectSlug, setNewProjectSlug] = useState("");
-  const [creatingProject, setCreatingProject] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [topBarDeployModalOpen, setTopBarDeployModalOpen] = useState(false);
+  // Story 13.2: New project's name step (a dialog), opened from the switcher and the no-project screen.
+  const [newProjectOpen, setNewProjectOpen] = useState(false);
+  const urlNewProject = useStudioStore((s) => s.view.newProject);
   const [topBarEnvironments, setTopBarEnvironments] = useState<ProjectDeployEnvironmentRecord[]>([]);
   const [topBarSandbox, setTopBarSandbox] = useState<StudioSandboxSummaryPayload | null>(null);
   // Story 6.1: brick upgrades available for the live environment (production, else preview).
   const [topBarUpgrades, setTopBarUpgrades] = useState<EnvironmentUpgradesPayload | null>(null);
-  // Story 6.3: the upgrade review opened from the badge, and whether the deploy plan opens with its review expanded.
-  const [upgradeReviewOpen, setUpgradeReviewOpen] = useState(false);
-  const [deployModalReviewOpen, setDeployModalReviewOpen] = useState(false);
-  const [deployModalEnv, setDeployModalEnv] = useState<"preview" | "production">("preview");
-  const upgradeBadgeRef = useRef<HTMLButtonElement>(null);
-  const [zeroCredModalOpen, setZeroCredModalOpen] = useState(false);
-  const [moveToByocModalOpen, setMoveToByocModalOpen] = useState(false);
-  const [deployingSandbox, setDeployingSandbox] = useState(false);
-  const [promotingToByoc, setPromotingToByoc] = useState(false);
-  const [byocTokenInput, setByocTokenInput] = useState("");
-  const [byocAccountIdInput, setByocAccountIdInput] = useState("");
-  const [byocAccountNameInput, setByocAccountNameInput] = useState("");
-  const [promotedByocResult, setPromotedByocResult] = useState<{
-    buildHash: string;
-    sandboxBuildHash: string;
-    byocBuildHash: string;
-    url: string;
-    oldSandboxDestroyed: boolean;
-    assembleCalledDuringPromote: boolean;
-  } | null>(null);
-
-  const closeUpgradeReview = useCallback(() => {
-    setUpgradeReviewOpen(false);
-    upgradeBadgeRef.current?.focus();
-  }, []);
+  // Story 7.7: the environment chip; a dialog opened from its menu returns focus here.
+  const envChipRef = useRef<HTMLButtonElement>(null);
+  // Story 13.1: the promote sheet (it replaced the Move to BYOC modal and its banner).
+  const [promoteOpen, setPromoteOpen] = useState(false);
 
   const activeOrg = getActiveOrg({ orgs, activeOrgId });
-  const activeRole = getActiveRole({ orgs, activeOrgId });
-  const roleLabel = formatRoleLabel(activeRole);
-  const isViewer = activeRole === "viewer";
+  // Story 12.6: keeps this device's push subscription fresh for the org (only if push was turned on here).
+  usePushRefresh(user ? (activeOrg?.id ?? null) : null);
+  // AD-13: every gate here comes from the role helper.
+  const editGate = useCan("edit_blueprint");
+  const deployGate = useDeployGate();
+  const createProjectGate = useCan("create_project");
+  const byocGate = useCan("move_sandbox_to_byoc");
+  const approveGate = useCan("approve_requests");
 
   const orgProjects = projects.filter((p) => !activeOrg || p.orgId === activeOrg.id);
-  const displayProjectName = projectState?.project ?? activeProjectId ?? orgProjects[0]?.project ?? "unselected-project";
+  // Story 13.2 (audit P0-2): no project is no project, never a placeholder slug; the shell then shows only how to start one.
+  const displayProjectName = projectState?.project ?? activeProjectId ?? orgProjects[0]?.project ?? "";
+  const noProject = displayProjectName === "";
+  // Story 11.17: the switcher shows each project's display name (plain text), else its slug.
+  // Story 11.17: the account menu's Members opens Settings on Members, whichever section was last shown.
+  const openMembers = () => {
+    setView({ settingsSection: "members" });
+    setActiveNav("settings");
+  };
+  const projectNames = Object.fromEntries(orgProjects.map((p) => [p.project, projectLabel(p)]));
+  const queryClient = useContext(QueryClientContext) ?? null;
 
   useEffect(() => {
-    if (!displayProjectName || displayProjectName === "unselected-project" || typeof fetch !== "function") {
+    if (!displayProjectName || typeof fetch !== "function") {
       return;
     }
     let cancelled = false;
     const refreshEnvs = () => {
-      void fetchProjectEnvironments(displayProjectName, activeOrg?.id)
+      // Story 8.8 review fix 7: through the shared environments cache, so Overview and the top bar make one request.
+      void fetchEnvironments(queryClient, displayProjectName, activeOrg?.id)
         .then((res) => {
           if (!cancelled) {
             setTopBarEnvironments(res.environments ?? []);
@@ -184,56 +262,95 @@ export function StudioShell({ renderOverview, renderBricks, renderData, renderWo
     };
     refreshEnvs();
     const onEnvUpdated = () => refreshEnvs();
-    const onOpenMoveToByoc = () => setMoveToByocModalOpen(true);
     window.addEventListener("studio:environments-updated", onEnvUpdated);
-    window.addEventListener("studio:open-move-to-byoc", onOpenMoveToByoc);
     return () => {
       cancelled = true;
       window.removeEventListener("studio:environments-updated", onEnvUpdated);
-      window.removeEventListener("studio:open-move-to-byoc", onOpenMoveToByoc);
     };
-  }, [displayProjectName, activeOrg?.id, currentRevision]);
+  }, [displayProjectName, activeOrg?.id, currentRevision, queryClient]);
 
-  useEffect(() => {
-    if (!displayProjectName || displayProjectName === "unselected-project" || typeof fetch !== "function") {
-      return;
-    }
-    void loadProjectProposals();
-  }, [displayProjectName, currentRevision, loadProjectProposals]);
+  // Story 7.13: the sidebar links through the router. The unit tests render the shell without one, and get no sidebar.
+  const router = useRouter({ warn: false }) as ReturnType<typeof useRouter> | null;
+  const sidebarCollapsed = useSidebarCollapsed();
+  const pendingInboxCount = inboxCount(proposals, approvals, approvalsNow);
+  // The last place visited on each page of this project, in this tab (sidebar-memory.ts).
+  useRememberedPlacesVersion();
+  const sidebarOrg = activeOrg?.id ?? activeOrgId ?? "";
+  const sidebarPlaces = Object.fromEntries(SIDEBAR_PAGES.map((page) => [page, rememberedPlace(activeProjectId, sidebarOrg, page)]));
 
-  useEffect(() => {
-    if (typeof window !== "undefined" && activeProjectId) {
-      try {
-        window.sessionStorage.setItem("studio:activeProjectId", activeProjectId);
-      } catch {
-        // Ignore storage errors
-      }
-    }
-  }, [activeProjectId]);
+  const projectLoad = useProjectLoad(displayProjectName);
+  // A routed page whose project could not be loaded says so, with a retry (story 7.1's frame did; 7.8 keeps it).
+  const projectLoadFailed = children !== undefined && projectLoad.status === "error" && projectState?.project !== activeProjectId;
 
-  useEffect(() => {
-    if (typeof window !== "undefined" && activeNav) {
-      try {
-        window.sessionStorage.setItem("studio:activeNav", activeNav);
-      } catch {
-        // Ignore storage errors
-      }
-    }
-  }, [activeNav]);
-
+  // Story 11.21: the issues drawer's checks, on the blueprint of the project shown now and on its secrets list (which
+  // needs the app's query client; the unit tests that render the shell alone have none, so their secret checks wait).
+  const projectCheck = projectCheckState({ activeProjectId, loadedProject: projectState?.project, loadStatus: projectLoad.status });
+  const withSecretsCheck = (render: (secrets: CheckState) => ReactNode) =>
+    queryClient ? <SecretsCheckState projectId={activeProjectId}>{render}</SecretsCheckState> : render("loading");
   const validationIssues = useMemo(() => computeStudioValidationIssues(projectState, catalog, secrets, readiness), [projectState, catalog, secrets, readiness]);
   const totalIssueCount = Math.max(readiness.needs.length, validationIssues.length);
+  // Story 7.10 (AD-10): the environment chip lists the first needs in plain words, each jumping to its field.
+  const chipNeeds = useMemo(
+    () =>
+      validationIssues.slice(0, ENV_CHIP_NEEDS).map((issue) => {
+        // The menu has no Details, so an unknown code gets the fallback that does not point at one.
+        const copy = readinessCopy(issue.code, subjectOfIssue(issue, projectState), { withDetails: false });
+        return { sentence: copy.sentence, fix: copy.fix, onFix: () => jumpToValidationIssue(issue) };
+      }),
+    [validationIssues, jumpToValidationIssue, projectState],
+  );
   const isFullyReady = readiness.ready && validationIssues.length === 0;
-  const canUndo = !isViewer && !isMutating && (undoStack.length > 0 || (revisions.length > 0 && currentRevision > 0));
-  const canRedo = !isViewer && !isMutating && redoStack.length > 0;
+  const upgrade = describeUpgradeIndicator(topBarUpgrades);
+  // The palette's items (story 7.7), and what was opened through it, most recent first: in memory only.
+  const [recentPaletteIds, setRecentPaletteIds] = useState<string[]>([]);
+  const palette = useMemo(
+    () =>
+      withRecent(
+        paletteGroups({
+          projectState,
+          catalog,
+          revisions,
+          userId: user?.id ?? null,
+          people,
+          openPage: setActiveNav,
+          select: (selection, nav) => selectItem(selection, nav),
+          toggleOutline: () => {
+            setActiveNav("workflows");
+            setWorkflowOutlineMode(!workflowOutlineMode);
+          },
+        }),
+        recentPaletteIds,
+        (id) => setRecentPaletteIds((ids) => rememberRecent(ids, id)),
+      ),
+    [projectState, catalog, revisions, user, people, setActiveNav, selectItem, workflowOutlineMode, setWorkflowOutlineMode, recentPaletteIds],
+  );
+
+  // Story 7.14: Sign out ends the server session, then wipes every client trace (sign-out.ts) and the palette's recent
+  // items, and replaces this page with /sign-in. When the server did not end it, the user is still signed in: a toast
+  // says so, with Retry.
+  const handleSignOut = useCallback(() => {
+    void signOutEverywhere({
+      queryClient,
+      toSignIn: async () => {
+        setRecentPaletteIds([]);
+        if (!router) return false;
+        await router.navigate({ to: "/sign-in", search: {}, replace: true });
+        return true;
+      },
+      // One toast per failed request: a second click while it runs shares the request, not the toast.
+      onFailed: () =>
+        toast("Couldn't sign out", {
+          description: "You're still signed in. Check your connection and try again.",
+          tone: "error",
+          undo: handleSignOut,
+          undoLabel: "Retry",
+        }),
+    });
+  }, [queryClient, router]);
 
   useEffect(() => {
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setCommandPaletteOpen(true);
-        return;
-      }
+      // Ctrl+K belongs to the command palette (story 7.6), which also keeps it from opening over a sheet or dialog.
       if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "o") {
         e.preventDefault();
         if (activeNav === "overview") {
@@ -250,7 +367,7 @@ export function StudioShell({ renderOverview, renderBricks, renderData, renderWo
       const target = e.target as HTMLElement | null;
       const tagName = target?.tagName?.toLowerCase();
       const isEditable = tagName === "input" || tagName === "textarea" || tagName === "select" || Boolean(target?.isContentEditable);
-      if (isEditable || isViewer) return;
+      if (isEditable || !editGate.allowed) return;
 
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "z") {
         e.preventDefault();
@@ -267,832 +384,280 @@ export function StudioShell({ renderOverview, renderBricks, renderData, renderWo
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
-    setCommandPaletteOpen,
     activeNav,
     backendMapOutlineMode,
     setBackendMapOutlineMode,
     workflowOutlineMode,
     setWorkflowOutlineMode,
     setLiveAnnouncement,
-    isViewer,
+    editGate.allowed,
     undoLastBatch,
     redoLastBatch,
   ]);
 
-  const handleCreateProject = async () => {
-    if (isViewer || !activeOrg) return;
-    const urlNewProject = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("newProject")?.trim() : null;
-    const canUseUrlSlug = Boolean(urlNewProject) && !orgProjects.some((p) => p.project === urlNewProject);
-    let fallbackIndex = orgProjects.length + 1;
-    while (orgProjects.some((p) => p.project === `project-${fallbackIndex}`)) {
-      fallbackIndex += 1;
-    }
-    const slug = (newProjectSlug.trim() || (canUseUrlSlug ? urlNewProject! : `project-${fallbackIndex}`)).toLowerCase().replace(/[^a-z0-9-]/g, "-");
-    setCreatingProject(true);
-    setActionError(null);
-    try {
-      const created = await createOrgProject(activeOrg.id, slug);
-      const nextSummary = {
-        project: created.project,
-        orgId: activeOrg.id,
-        revision: created.revision,
-        semanticHash: "initial",
-        updatedAt: new Date().toISOString(),
-      };
-      setProjects([...projects, nextSummary], created.project);
-      setProjectData({
-        project: created.project,
-        revision: created.revision,
-        state: created.state,
-        readiness: created.readiness,
-      });
-      setNewProjectSlug("");
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Failed to create project");
-    } finally {
-      setCreatingProject(false);
-    }
+  const onProjectCreated = (project: string, nameSaved: boolean) => {
+    setNewProjectOpen(false);
+    // The new project opens at its own URL; a `?newProject=` name hint has been used.
+    if (urlNewProject) setView({ newProject: "" }, { replace: true });
+    selectProject(project);
+    if (!nameSaved) void toast(NEW_PROJECT_COPY.nameNotSaved(project), { description: NEW_PROJECT_COPY.nameNotSavedFix, tone: "error" });
   };
 
-  const syncChipContent =
-    syncStatus === "Live"
-      ? { icon: "●", text: "Live", classes: "bg-emerald-500/10 text-emerald-400 border-emerald-500/30" }
-      : syncStatus === "Connecting…"
-        ? { icon: "◌", text: "Connecting…", classes: "bg-sky-400/10 text-sky-300 border-sky-400/30" }
-        : { icon: "⚠", text: "Offline", classes: "bg-amber-500/10 text-amber-300 border-amber-500/30" };
+  // Story 11.3, 13.2: Deploy, Overview's next action and the Deploys cards open the deploy plan sheet through here.
+  const deployEntry = useDeployEntry(displayProjectName, activeOrg?.id ?? null, queryClient);
 
   return (
-    <div data-testid="studio-shell" className="min-w-[1280px] min-h-screen bg-surface-base text-text-primary flex flex-col">
-      {/* Top Bar (56px height) */}
-      <header data-testid="studio-topbar" className="h-[56px] px-4 bg-surface-raised border-b border-border flex items-center justify-between gap-4 shrink-0">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2 font-bold text-sm text-text-primary">
-            <span className="text-accent">◆</span>
-            <span>Tangebricks Studio</span>
-          </div>
-
-          <span className="text-border-strong">/</span>
-
-          {/* Organization switcher */}
-          <div className="flex items-center gap-2">
-            <label htmlFor="studio-org-select" className="sr-only">
-              Organization
-            </label>
-            <select
-              id="studio-org-select"
-              data-testid="org-selector"
-              value={activeOrg?.id ?? ""}
-              onChange={(e) => selectOrg(e.target.value)}
-              className="px-2.5 py-1 rounded bg-surface-control border border-border-strong text-xs text-text-primary"
-            >
-              {orgs.map((org) => (
-                <option key={org.id} value={org.id}>
-                  {org.name} ({formatRoleLabel(org.role)})
-                </option>
-              ))}
-            </select>
-
-            <span
-              data-testid="role-badge"
-              className={`px-2 py-0.5 rounded text-[11px] font-bold border ${
-                isViewer ? "bg-amber-500/15 text-amber-300 border-amber-500/40" : "bg-surface-control text-text-secondary border-border-strong"
-              }`}
-            >
-              {roleLabel}
-            </span>
-          </div>
-
-          <span className="text-border-strong">/</span>
-
-          {/* Project switcher */}
-          <div className="flex items-center gap-2">
-            <label htmlFor="studio-project-select" className="sr-only">
-              Project
-            </label>
-            <select
-              id="studio-project-select"
-              data-testid="project-selector"
-              value={displayProjectName}
-              onChange={(e) => selectProject(e.target.value)}
-              className="px-2.5 py-1 rounded bg-surface-control border border-border-strong text-xs font-mono text-text-primary"
-            >
-              {orgProjects.length === 0 ? (
-                <option value={displayProjectName}>{displayProjectName}</option>
-              ) : (
-                orgProjects.map((proj) => (
-                  <option key={proj.project} value={proj.project}>
-                    {proj.project}
-                  </option>
-                ))
-              )}
-            </select>
-
-            <button
-              type="button"
-              data-testid="new-project-button"
-              disabled={isViewer || creatingProject}
-              onClick={handleCreateProject}
-              title={isViewer ? "Viewer role cannot create or mutate projects" : "Create a new empty project in this organization"}
-              className="px-2.5 py-1 rounded bg-surface-control hover:bg-slate-700 border border-border-strong text-xs font-semibold text-text-primary disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              + New Project
-            </button>
-          </div>
-
-          {/* Environment badge & Current revision */}
-          {(() => {
-            const previewEnv = topBarEnvironments.find((e) => e.envName === "preview" && e.deployedRev !== null && e.deployedRev !== undefined);
-            const prodEnv = topBarEnvironments.find((e) => e.envName === "production" && e.deployedRev !== null && e.deployedRev !== undefined);
-            const activeDeployedEnv = prodEnv ?? previewEnv ?? null;
-            const envLabel = prodEnv ? `Production r${prodEnv.deployedRev}` : previewEnv ? `Preview r${previewEnv.deployedRev}` : "Draft";
-            const hasDrift = [previewEnv, prodEnv].some((e) => e && ((e.driftReport && !e.driftReport.inSync) || e.deployedRev !== currentRevision));
-            return (
-              <>
-                <span
-                  data-testid="env-badge"
-                  className={`px-2 py-0.5 rounded border text-[11px] font-semibold ${
-                    activeDeployedEnv
-                      ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
-                      : "bg-surface-control border-border-strong text-text-secondary"
-                  }`}
-                >
-                  {envLabel}
-                </span>
-                {topBarSandbox && topBarSandbox.status === "active" && (
-                  <>
-                    <span
-                      data-testid="topbar-sandbox-badge"
-                      data-sandbox-build-hash={topBarSandbox.buildHash}
-                      title={`Requests: ${topBarSandbox.dailyRequestCount}/${topBarSandbox.dailyRequestLimit} today · D1 rows: ${topBarSandbox.d1RowCount}/${topBarSandbox.d1RowLimit}`}
-                      className="px-2 py-0.5 rounded border bg-sky-500/15 border-sky-500/40 text-sky-200 text-[11px] font-semibold"
-                    >
-                      Sandbox v{topBarSandbox.revision || 1} · {topBarSandbox.remainingDays}d left
-                    </span>
-                    <span
-                      data-testid="sandbox-preview-url"
-                      className="px-2 py-0.5 rounded bg-surface-base border border-border font-mono text-[10px] text-sky-300"
-                    >
-                      {topBarSandbox.previewUrl}
-                    </span>
-                    <button
-                      type="button"
-                      data-testid="move-to-byoc-button"
-                      disabled={isViewer}
-                      onClick={() => setMoveToByocModalOpen(true)}
-                      className="px-2.5 py-0.5 rounded bg-amber-400 text-slate-950 font-bold text-[11px] hover:opacity-90 disabled:opacity-40"
-                    >
-                      Move to my Cloudflare account
-                    </button>
-                  </>
-                )}
-                {(() => {
-                  const upgrade = describeUpgradeIndicator(topBarUpgrades);
-                  if (!upgrade) return null;
-                  return (
-                    <button
-                      type="button"
-                      ref={upgradeBadgeRef}
-                      data-testid="topbar-upgrade-badge"
-                      data-upgrade-kind={topBarUpgrades?.highest ?? ""}
-                      aria-haspopup="dialog"
-                      onClick={() => setUpgradeReviewOpen(true)}
-                      title={`${upgrade.title}${upgrade.major ? "\nA major upgrade needs acknowledgement before it deploys." : ""}`}
-                      className={`px-2 py-0.5 rounded border text-[11px] font-semibold ${
-                        upgrade.major ? "bg-rose-500/15 border-rose-500/40 text-rose-200" : "bg-sky-500/15 border-sky-500/40 text-sky-200"
-                      }`}
-                    >
-                      {upgrade.label}
-                    </button>
-                  );
-                })()}
-                {hasDrift && (
-                  <button
-                    type="button"
-                    data-testid="topbar-drift-badge"
-                    onClick={() => setActiveNav("connections")}
-                    title="Environment drift detected — click to inspect in Connections & Deploy"
-                    className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/50 text-[11px] font-bold text-amber-300 hover:bg-amber-500/30"
-                  >
-                    ⚠ Drift
-                  </button>
-                )}
-              </>
-            );
-          })()}
-          <span data-testid="topbar-revision-badge" className="px-2 py-0.5 rounded bg-surface-base border border-border font-mono text-[11px] text-accent">
-            r{currentRevision}
-          </span>
-        </div>
-
-        {/* Right side of Top Bar */}
-        <div className="flex items-center gap-3">
-          {/* Undo / Redo Controls */}
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              data-testid="topbar-undo-button"
-              disabled={!canUndo}
-              onClick={() => void undoLastBatch()}
-              title={undoStack.length > 0 ? `Undo: ${undoStack[undoStack.length - 1]?.summary ?? "last action"} (Ctrl+Z)` : "Undo last revision (Ctrl+Z)"}
-              className="px-2 py-1 rounded bg-surface-control hover:bg-slate-700 border border-border-strong text-[11px] font-semibold text-text-primary disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              ↶ Undo{undoStack.length > 0 ? ` (${undoStack.length})` : ""}
-            </button>
-            <button
-              type="button"
-              data-testid="topbar-redo-button"
-              disabled={!canRedo}
-              onClick={() => void redoLastBatch()}
-              title={redoStack.length > 0 ? `Redo: ${redoStack[redoStack.length - 1]?.summary ?? "next action"} (Ctrl+Shift+Z)` : "Redo (Ctrl+Shift+Z)"}
-              className="px-2 py-1 rounded bg-surface-control hover:bg-slate-700 border border-border-strong text-[11px] font-semibold text-text-primary disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              ↷ Redo{redoStack.length > 0 ? ` (${redoStack.length})` : ""}
-            </button>
-          </div>
-
-          {/* Follow AI Toggle */}
-          <button
-            type="button"
-            data-testid="follow-ai-toggle"
-            aria-pressed={followAi}
-            onClick={() => setFollowAi(!followAi)}
-            className={`px-2.5 py-1 rounded border text-[11px] font-semibold transition ${
-              followAi ? "bg-sky-400/20 text-sky-200 border-sky-400/50" : "bg-surface-control text-text-muted border-border hover:text-text-secondary"
-            }`}
-          >
-            🤖 Follow AI: {followAi ? "On" : "Off"}
-          </button>
-
-          {/* Sync status chip */}
-          <span
-            data-testid="sync-status-chip"
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold ${syncChipContent.classes}`}
-          >
-            <span>{syncChipContent.icon}</span>
-            <span>{syncChipContent.text}</span>
-          </span>
-
-          {/* Readiness status badge (toggles Issues Drawer) */}
-          <button
-            type="button"
-            data-testid="readiness-badge"
-            aria-expanded={issuesDrawerOpen}
-            onClick={toggleIssuesDrawer}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded border text-[11px] font-semibold transition ${
-              isFullyReady
-                ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/20"
-                : "bg-amber-500/15 text-amber-300 border-amber-500/40 hover:bg-amber-500/25"
-            }`}
-          >
-            <span>{isFullyReady ? "✓" : "⚠"}</span>
-            <span>{isFullyReady ? "Ready" : `${totalIssueCount} ${totalIssueCount === 1 ? "issue" : "issues"}`}</span>
-          </button>
-
-          {/* Presence indicator */}
-          <div
-            data-testid="presence-indicator"
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-surface-control border border-border text-[11px] text-text-secondary"
-          >
-            <span>👤 {user?.name || user?.email || "Human"}</span>
-            {presence
-              .filter((p) => p.kind === "agent")
-              .map((agent) => (
-                <span key={agent.id} className="ml-1 px-1.5 py-0.5 rounded bg-sky-400/15 text-sky-300 font-mono text-[10px]">
-                  🤖 {agent.label}
-                </span>
-              ))}
-          </div>
-
-          {/* Command Palette Trigger */}
-          <button
-            type="button"
-            data-testid="command-palette-trigger"
-            onClick={() => setCommandPaletteOpen(true)}
-            className="px-3 py-1 rounded bg-surface-control hover:bg-slate-700 border border-border-strong text-xs text-text-secondary flex items-center gap-2"
-          >
-            <span>Search</span>
-            <kbd className="px-1.5 py-0.5 rounded bg-surface-base text-[10px] font-mono text-accent">Ctrl+K</kbd>
-          </button>
-
-          {/* Deploy button */}
-          <button
-            type="button"
-            disabled={isViewer}
-            data-testid="deploy-button"
-            onClick={() => {
-              void (async () => {
-                try {
-                  const envData = await fetchProjectEnvironments(displayProjectName, activeOrg?.id);
-                  if (envData.activeToken) {
-                    setTopBarDeployModalOpen(true);
-                    return;
-                  }
-                } catch {
-                  // Fallback to zero-credential choice modal
-                }
-                setZeroCredModalOpen(true);
-              })();
+    <div data-testid="studio-shell" className="flex min-h-screen flex-col bg-surface-0 text-text-primary">
+      {/* Story 7.7: the top bar spans the window. Story 7.13: under it, the sidebar beside the main area, with no minimum width. */}
+      <TopBar
+        projectSwitcher={
+          <ProjectSwitcher
+            projects={orgProjects.map((p) => p.project)}
+            names={projectNames}
+            current={displayProjectName}
+            onSelect={selectProject}
+            onNewProject={() => setNewProjectOpen(true)}
+            newProjectDisabledReason={createProjectGate.reason ?? undefined}
+            {...(noProject ? { emptyLabel: NO_PROJECT_COPY.switcher } : {})}
+          />
+        }
+        environment={
+          noProject ? null : (
+            <EnvironmentChip
+              selected={environment}
+              onSelect={(env) => setView({ environment: env })}
+              environments={topBarEnvironments}
+              sandbox={topBarSandbox}
+              upgrade={upgrade ? { ...upgrade, kind: topBarUpgrades?.highest ?? "" } : null}
+              currentRevision={currentRevision}
+              syncStatus={syncStatus}
+              ready={isFullyReady}
+              issueCount={totalIssueCount}
+              issuesOpen={issuesDrawerOpen}
+              needs={chipNeeds}
+              promoteDisabledReason={byocGate.reason ?? undefined}
+              onOpenUpgrades={openDeploysUpgrades}
+              onOpenDrift={() => setActiveNav("connections")}
+              onOpenHistory={() => setActiveNav("history")}
+              onToggleIssues={toggleIssuesDrawer}
+              onMoveToByoc={() => byocGate.allowed && setPromoteOpen(true)}
+              triggerRef={envChipRef}
+            />
+          )
+        }
+        onOpenSearch={() => setCommandPaletteOpen(true)}
+        onDeploy={() => deployEntry.openDeploy()}
+        deployPending={deployEntry.reading}
+        deployDisabledReason={deployGate.reason ?? (noProject ? NO_PROJECT_COPY.deployReason : !projectState ? "The project is still loading" : undefined)}
+        account={
+          // Invites are server state: without a query client (some shell tests) the menu has none.
+          user && queryClient ? (
+            <SignedInAccountMenu
+              userName={user.name || user.email || "you"}
+              email={user.email ?? ""}
+              orgs={orgs.map((org) => ({ id: org.id, name: org.name, role: formatRoleLabel(org.role) }))}
+              activeOrgId={activeOrg?.id ?? null}
+              onSwitchOrg={selectOrg}
+              onSignOut={handleSignOut}
+              onOpenMembers={openMembers}
+            />
+          ) : (
+            <AccountMenu
+              userName={user?.name || user?.email || "you"}
+              email={user?.email ?? ""}
+              orgs={orgs.map((org) => ({ id: org.id, name: org.name, role: formatRoleLabel(org.role) }))}
+              activeOrgId={activeOrg?.id ?? null}
+              onSwitchOrg={selectOrg}
+              onSignOut={handleSignOut}
+              onOpenMembers={openMembers}
+            />
+          )
+        }
+      />
+      {/* Story 7.9: under the top bar, the offline banner while Studio cannot reach its server */}
+      <OfflineBanner offline={syncStatus === "Offline"} />
+      <div className="flex min-h-0 flex-1">
+        {router ? <RememberSidebarPlaces /> : null}
+        {router && !noProject ? (
+          <Sidebar
+            context={{
+              project: activeProjectId,
+              org: sidebarOrg,
+              env: environment === "preview" ? undefined : environment,
+              reviewing: activeProposalId ?? undefined,
             }}
-            title={isViewer ? "Viewer role cannot deploy or connect Cloudflare accounts" : "Open Pre-deploy Plan & Diff or Instant Sandbox Preview"}
-            className="px-3 py-1.5 rounded-md bg-accent text-text-on-accent font-bold text-xs hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            Deploy
-          </button>
-        </div>
-      </header>
-
-      {/* Promoted BYOC Confirmation Banner (Story 9.3) */}
-      {promotedByocResult && (
-        <div
-          role="status"
-          data-testid="promoted-byoc-banner"
-          className="px-4 py-2 bg-emerald-950/80 border-b border-emerald-600/60 text-emerald-200 text-xs flex items-center justify-between gap-4 flex-wrap"
-        >
-          <div className="flex items-center gap-3 flex-wrap">
-            <span>
-              ✓ Promoted Sandbox to your Cloudflare account (BYOC preview) — 0 extra <code className="font-mono">assemble()</code> calls!
-            </span>
-            <span className="font-mono text-[11px]">
-              sandboxBuildHash: <strong data-testid="promoted-sandbox-build-hash">{promotedByocResult.sandboxBuildHash}</strong>
-            </span>
-            <span className="font-mono text-[11px]">
-              byocBuildHash: <strong data-testid="promoted-byoc-build-hash">{promotedByocResult.byocBuildHash}</strong>
-            </span>
-            <span className="font-mono text-[11px]">
-              oldSandboxDestroyed: <strong data-testid="promoted-old-sandbox-destroyed">{String(promotedByocResult.oldSandboxDestroyed)}</strong>
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setPromotedByocResult(null)}
-            className="px-2 py-0.5 rounded bg-emerald-900/60 hover:bg-emerald-800 text-emerald-100 text-[11px]"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
-
-      {/* Viewer Role Read-Only Banner */}
-      {isViewer && (
-        <div
-          role="status"
-          data-testid="viewer-readonly-banner"
-          className="px-4 py-1.5 bg-amber-500/15 border-b border-amber-500/30 text-amber-200 text-xs flex items-center justify-between"
-        >
-          <span>🔒 Read-only access (Viewer role) — project creation and blueprint mutations are disabled.</span>
-          <span className="font-mono text-[11px]">Role: Viewer</span>
-        </div>
-      )}
-
-      {/* Draft-Branch Proposal Visual Diff Review Bar / Pending Proposals Banner (Story 7.2) */}
-      <ProposalReviewBar />
-
-      {/* AD-V8: destructive actions an MCP agent asked for, waiting for an editor's approval */}
-      <PendingApprovals />
-
-      {/* Action Error Alert Banner */}
-      {actionError && (
-        <div
-          role="alert"
-          data-testid="studio-error-banner"
-          className="px-4 py-2 bg-red-950/80 border-b border-red-700 text-red-200 text-xs flex items-center justify-between"
-        >
-          <span>✕ {actionError}</span>
-          <button type="button" onClick={() => setActionError(null)} className="px-2 py-0.5 rounded bg-red-900/60 hover:bg-red-800 text-red-100 text-[11px]">
-            Dismiss
-          </button>
-        </div>
-      )}
-
-      {/* Top Bar Issues Drawer */}
-      {issuesDrawerOpen && (
-        <section
-          aria-label="Blueprint Validation Issues"
-          data-testid="studio-issues-drawer"
-          className="px-4 py-3 bg-surface-raised border-b border-amber-500/40 shadow-lg max-h-72 overflow-y-auto space-y-2"
-        >
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-bold uppercase tracking-wider text-amber-300">
-                {validationIssues.length === 0 ? "✓ Blueprint Validation — 0 Issues" : `⚠ Blueprint Validation Issues (${validationIssues.length})`}
-              </span>
-              <span className="text-[11px] text-text-muted">Click any issue to jump directly to the offending brick, entity, node, or field</span>
-            </div>
-            <button
-              type="button"
-              data-testid="close-issues-drawer"
-              onClick={() => setIssuesDrawerOpen(false)}
-              className="px-2 py-0.5 rounded bg-surface-control hover:bg-slate-700 border border-border text-[11px] text-text-secondary"
+            shownPage={children !== undefined ? activeNav : null}
+            inboxCount={pendingInboxCount}
+            inboxCountUnknown={approvalsQuery.error !== null || proposalsQuery.isError}
+            collapsed={sidebarCollapsed}
+            places={sidebarPlaces}
+          />
+        ) : null}
+        <div className="flex min-w-0 flex-1 flex-col">
+          {/* Viewer Role Read-Only Banner */}
+          {!editGate.allowed && (
+            <div
+              role="status"
+              data-testid="viewer-readonly-banner"
+              className="px-4 py-1.5 bg-status-warn/8 border-b border-status-warn/30 text-text-primary type-caption flex items-center justify-between"
             >
-              Close ✕
-            </button>
-          </div>
-
-          {validationIssues.length === 0 ? (
-            <div className="p-2.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-300">
-              ✓ All brick capabilities, secrets, entity relations, and workflow expressions are valid.
-            </div>
-          ) : (
-            <div className="space-y-1.5">
-              {validationIssues.map((issue, idx) => (
-                <button
-                  key={issue.id}
-                  type="button"
-                  data-testid={`issue-jump-item-${idx}`}
-                  data-issue-target={issue.nodeId ?? issue.brickId ?? issue.entityName ?? issue.id}
-                  onClick={() => jumpToValidationIssue(issue)}
-                  className="w-full p-2.5 rounded bg-surface-base hover:bg-surface-control border border-amber-500/30 text-left flex items-center justify-between gap-3 transition"
-                >
-                  <div className="flex items-start gap-2.5 min-w-0">
-                    <span className={`mt-0.5 font-bold text-xs ${issue.severity === "error" ? "text-rose-400" : "text-amber-300"}`}>
-                      {issue.severity === "error" ? "✕" : "⚠"}
-                    </span>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 font-mono text-[10px] uppercase">{issue.category}</span>
-                        <span className="font-mono text-[10px] text-text-muted">{issue.code}</span>
-                        {(issue.brickId || issue.nodeId || issue.entityName || issue.workflowId) && (
-                          <span
-                            data-testid={`issue-jump-target-${issue.nodeId ?? issue.brickId ?? issue.entityName ?? issue.workflowId}`}
-                            className="px-1.5 py-0.5 rounded bg-surface-control border border-border font-mono text-[10px] text-accent"
-                          >
-                            {issue.nodeId
-                              ? `node:${issue.nodeId}`
-                              : issue.brickId
-                                ? `brick:${issue.brickId}`
-                                : issue.entityName
-                                  ? `entity:${issue.entityName}`
-                                  : `workflow:${issue.workflowId}`}
-                            {issue.fieldKey ? `.${issue.fieldKey}` : ""}
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-xs text-text-primary mt-1">{issue.message}</div>
-                      {issue.suggestedFix && <div className="text-[11px] text-text-muted mt-0.5">Fix: {issue.suggestedFix}</div>}
-                    </div>
-                  </div>
-                  <span className="shrink-0 px-2 py-1 rounded bg-amber-500/15 text-amber-200 border border-amber-500/30 text-[11px] font-semibold">
-                    Jump to field →
-                  </span>
-                </button>
-              ))}
+              <span className="flex items-center gap-1.5">
+                <LockIcon size={14} aria-hidden="true" />
+                {editGate.reason}
+              </span>
+              {activeOrg ? <span className="font-mono type-micro text-text-secondary">Role: {formatRoleLabel(activeOrg.role)}</span> : null}
             </div>
           )}
-        </section>
-      )}
 
-      {/* 3-panel body: Left Nav Rail + Main Area + Right Dock */}
-      <div className="flex-1 flex min-h-0">
-        {/* Left Navigation Rail (256px width) */}
-        <nav
-          aria-label="Studio Navigation"
-          data-testid="studio-left-nav"
-          className="w-[256px] shrink-0 bg-surface-raised border-r border-border p-3 flex flex-col justify-between"
-        >
-          <div className="space-y-1">
-            <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-text-muted">Project Workspace</div>
-            {NAV_ITEMS.map((item) => {
-              const active = activeNav === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  data-testid={`nav-tab-${item.id}`}
-                  aria-current={active ? "page" : undefined}
-                  onClick={() => setActiveNav(item.id)}
-                  className={`w-full px-3 py-2 rounded-md text-left flex items-center gap-3 transition ${
-                    active
-                      ? "bg-surface-control text-accent font-bold border border-amber-500/40"
-                      : "text-text-secondary hover:bg-surface-control/60 hover:text-text-primary border border-transparent"
-                  }`}
-                >
-                  <span className="text-sm">{item.icon}</span>
-                  <div>
-                    <div className="text-xs leading-tight">{item.label}</div>
-                    <div className="text-[10px] text-text-muted font-normal">{item.subtitle}</div>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
+          {/* Story 8.5: a suggested change previewed on the canvas; it is accepted or rejected only in Inbox */}
+          {activeProposalId ? <ProposalPreviewStrip ref={setPreviewStrip} onBack={returnToInbox} onExit={exitProposalReview} /> : null}
+          {compare && !activeProposalId && activeNav !== "workflows" ? (
+            <CompareStrip fromRev={compare.fromRev} toRev={compare.toRev} currentRevision={currentRevision} onExit={clearCanvasVisualDiff} />
+          ) : null}
 
-          <div className="p-2.5 rounded bg-surface-base border border-border text-[11px] text-text-muted space-y-1">
-            <div className="font-semibold text-text-secondary">
-              Project: <span className="font-mono">{displayProjectName}</span>
-            </div>
-            <div>
-              Bricks: {projectState?.bricks.length ?? 0} · Entities: {projectState?.entities.length ?? 0} · Workflows: {projectState?.workflows.length ?? 0}
-            </div>
-          </div>
-        </nav>
-
-        {/* Main Area */}
-        <main data-testid="main-area" className="flex-1 bg-surface-canvas overflow-y-auto p-6">
-          {isLoadingMain ? (
-            <div data-testid="main-area-skeleton" aria-busy="true" aria-label="Loading active view" className="space-y-4 animate-pulse">
-              <div className="h-7 w-64 rounded bg-surface-control" />
-              <div className="grid grid-cols-3 gap-4">
-                <div className="h-32 rounded-lg bg-surface-raised border border-border" />
-                <div className="h-32 rounded-lg bg-surface-raised border border-border" />
-                <div className="h-32 rounded-lg bg-surface-raised border border-border" />
+          {/* The main area */}
+          <main data-testid="main-area" className="min-h-0 flex-1 overflow-y-auto p-6">
+            {projectLoadFailed ? (
+              // Story 13.1 (audit P1-4): the failure with its reason and Retry, on the shared error state.
+              <div data-testid="project-load-error">
+                <ErrorState
+                  sentence={`Studio couldn't load ${activeProjectId}. Check your connection, then try again.`}
+                  onRetry={projectLoad.retry}
+                  retryData={{ "data-testid": "project-load-retry" }}
+                />
               </div>
-              <div className="h-64 rounded-lg bg-surface-raised border border-border" />
-            </div>
-          ) : activeNav === "overview" ? (
-            renderOverview ? (
-              renderOverview()
-            ) : (
-              <div data-testid="view-overview">
-                <OverviewBackendMap />
+            ) : children !== undefined ? (
+              children
+            ) : activeNav === "overview" ? (
+              // Story 8.8: the routed Overview is src/pages/overview; the store-driven shell (no project yet, or
+              // the unit tests) shows only how to start one.
+              // Story 13.2: with no project at all, the one next step is naming the first one.
+              <div data-testid="view-overview" data-state="no-project" className="rounded-md elev-sunk">
+                <EmptyState
+                  title={noProject ? NO_PROJECT_COPY.title : "Pick a project to see where it stands."}
+                  body={noProject ? NO_PROJECT_COPY.body : "Choose one in the project switcher at the top, or start a new one."}
+                  action={{
+                    label: noProject ? NO_PROJECT_COPY.action : "New project",
+                    icon: PlusIcon,
+                    onClick: () => setNewProjectOpen(true),
+                    ...(createProjectGate.reason ? { disabledReason: createProjectGate.reason } : {}),
+                  }}
+                />
               </div>
-            )
-          ) : activeNav === "bricks" ? (
-            renderBricks ? (
-              renderBricks()
-            ) : (
-              <BricksView />
-            )
-          ) : activeNav === "data" ? (
-            renderData ? (
-              renderData()
-            ) : (
-              <EntitiesView />
-            )
-          ) : activeNav === "workflows" ? (
-            renderWorkflows ? (
-              renderWorkflows()
-            ) : (
-              <WorkflowCanvasView />
-            )
-          ) : activeNav === "connections" ? (
-            renderConnections ? (
-              renderConnections()
-            ) : (
-              <ConnectionsView />
-            )
-          ) : activeNav === "connected" ? (
-            <ConnectedProjectsView />
-          ) : renderHistory ? (
-            renderHistory()
-          ) : (
-            <HistoryAndLedgerView />
-          )}
-        </main>
-
-        {/* Collapsible Right Dock */}
-        <RightDock />
+            ) : activeNav === "bricks" ? (
+              // Story 10.1: the Bricks page (src/pages/bricks), on the store's view.
+              <BricksPage />
+            ) : activeNav === "data" ? (
+              // Story 10.7: the Data page (src/pages/data), on the store's selection and view.
+              <DataPage />
+            ) : activeNav === "workflows" ? (
+              // Story 9.1: the Workflows page (src/pages/workflows), on the store's active workflow.
+              <LazyWorkflowsPage workflowId={null} />
+            ) : activeNav === "deploys" ? (
+              // Story 11.1: the Deploys page (src/pages/deploys), on the store's environment.
+              <DeploysPage />
+            ) : activeNav === "monitor" ? (
+              // Story 11.6: the Monitor page (src/pages/monitor), on the store's environment, window and tab.
+              <MonitorPage />
+            ) : activeNav === "agents" ? (
+              // Story 11.13: the Agents page (src/pages/agents), on the store's filter.
+              <AgentsPage />
+            ) : activeNav === "settings" ? (
+              // Story 11.16: the Settings page (src/pages/settings), on the store's section.
+              <SettingsPage />
+            ) : activeNav === "connections" ? (
+              // Story 11.10: the Connections page (src/pages/connections).
+              <ConnectionsPage />
+            ) : activeNav === "connected" ? (
+              // Story 11.19: the Connected apps page (src/pages/connected), on the store's app and window.
+              <ConnectedAppsPage />
+            ) : activeNav === "projects" ? (
+              // Story 11.18: the org's project list (src/pages/projects).
+              <ProjectsPage />
+            ) : null}
+          </main>
+        </div>
       </div>
 
-      {/* Screen-reader live sync announcer */}
+      {/* The one live region for sync announcements (story 13.6: a second copy made screen readers say each twice) */}
       <div role="status" aria-live="polite" aria-atomic="true" data-testid="live-sync-announcer" className="sr-only">
         {liveAnnouncement}
       </div>
-      <div role="status" aria-live="polite" aria-atomic="true" data-testid="studio-aria-live-region" className="sr-only">
-        {liveAnnouncement}
-      </div>
 
-      {/* Ctrl/Cmd+K Command Palette Modal */}
-      <CommandPalette />
+      {/* Ctrl/Cmd+K, or the top bar's search: the command palette (story 7.6), fed with the store's pages and objects */}
+      <CommandPalette open={commandPaletteOpen} onOpenChange={setCommandPaletteOpen} recent={palette.recent} groups={palette.groups} />
 
-      {/* Pre-deploy Plan & Diff Modal triggered from Top Bar Deploy button */}
-      {/* Story 6.3: the upgrade review, from the top bar's upgrade badge; it continues to the deploy plan (preview first) */}
-      <UpgradeReviewDialog
-        open={upgradeReviewOpen}
-        upgrades={topBarUpgrades}
-        onClose={closeUpgradeReview}
-        onContinue={(envName) => {
-          setUpgradeReviewOpen(false);
-          // the deploy plan of the environment the review described
-          setDeployModalEnv(envName);
-          setDeployModalReviewOpen(true);
-          setTopBarDeployModalOpen(true);
-        }}
-      />
+      {/* Toasts for the results of the user's own actions (story 7.14: a sign-out that did not happen) */}
+      <Toaster />
 
-      <DeployPlanModal
-        open={topBarDeployModalOpen}
-        projectSlug={displayProjectName}
-        orgId={activeOrg?.id}
-        initialEnvName={deployModalEnv}
-        initialReviewOpen={deployModalReviewOpen}
-        onClose={() => {
-          setTopBarDeployModalOpen(false);
-          setDeployModalReviewOpen(false);
-          setDeployModalEnv("preview");
-        }}
-        onDeployed={() => {
-          window.dispatchEvent(new CustomEvent("studio:environments-updated"));
-        }}
-      />
+      {/* Story 8.6: in-tab notifications for new Inbox items (pop-ups, the live region, the browser notification) */}
+      {router && activeProjectId ? (
+        <InboxNotifications
+          project={activeProjectId}
+          orgId={activeOrg?.id ?? null}
+          proposals={proposalsQuery.data}
+          approvals={approvalsQuery.data}
+          now={approvalsNow}
+          userId={user?.id ?? null}
+          onInboxPage={children !== undefined && activeNav === "inbox"}
+          canApprove={approveGate.allowed}
+          previewStrip={activeProposalId ? previewStrip : null}
+          onReview={(itemId) => {
+            void router
+              .navigate({
+                to: "/p/$project/inbox/$itemId",
+                params: { project: activeProjectId, itemId },
+                search: environment === "preview" ? {} : { env: environment },
+              })
+              .then(() => focusInboxList());
+          }}
+        />
+      ) : null}
 
-      {/* Story 9.3: Zero-Credential Deploy Choice Modal */}
-      {zeroCredModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Deploy Backend"
-          data-testid="zero-credential-deploy-modal"
-          className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4"
-        >
-          <div className="w-full max-w-xl rounded-xl bg-surface-raised border border-border-strong shadow-2xl p-6 space-y-5">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <h2 className="text-base font-bold text-text-primary">Deploy Your Backend</h2>
-                <p className="text-xs text-text-secondary mt-1">
-                  Try a live preview immediately with zero credentials, or connect your own Cloudflare account (BYOC).
-                </p>
-              </div>
-              <button
-                type="button"
-                data-testid="close-zero-cred-modal"
-                onClick={() => setZeroCredModalOpen(false)}
-                className="px-2 py-1 rounded bg-surface-control hover:bg-slate-700 border border-border text-xs text-text-secondary"
-              >
-                ✕
-              </button>
-            </div>
+      {/* Story 11.3: the deploy plan sheet (its plan is server state, so it needs the app's query client; unit tests that
+          render the shell alone have none). Story 13.2: with no Cloudflare account, its sandbox path offers Connect Cloudflare. */}
+      {queryClient ? <DeployEntrySheet entry={deployEntry} project={displayProjectName} orgId={activeOrg?.id ?? null} /> : null}
 
-            <div className="space-y-3">
-              <button
-                type="button"
-                data-testid="deploy-instant-sandbox-button"
-                disabled={deployingSandbox || isViewer}
-                onClick={() => {
-                  void (async () => {
-                    setDeployingSandbox(true);
-                    setActionError(null);
-                    try {
-                      const res = await deployProjectToSandbox(displayProjectName, { orgId: activeOrg?.id });
-                      setTopBarSandbox(res.sandbox);
-                      setZeroCredModalOpen(false);
-                      window.dispatchEvent(new CustomEvent("studio:environments-updated"));
-                    } catch (err) {
-                      setActionError(err instanceof Error ? err.message : "Failed to deploy instant sandbox preview");
-                    } finally {
-                      setDeployingSandbox(false);
-                    }
-                  })();
-                }}
-                className="w-full p-4 rounded-lg bg-accent text-text-on-accent font-bold text-left hover:opacity-90 disabled:opacity-50 transition space-y-1"
-              >
-                <div className="text-sm">
-                  {deployingSandbox
-                    ? "Provisioning Instant Sandbox Preview…"
-                    : "Try in Instant Sandbox Preview (No Cloudflare account needed — free for 7 days)"}
-                </div>
-                <div className="text-xs font-normal opacity-90">
-                  Provisions an isolated Workers for Platforms preview at <code className="font-mono">*.sandbox.projectx.dev</code> with D1 &amp; test-mode
-                  integrations in seconds.
-                </div>
-              </button>
+      {newProjectOpen ? (
+        <NewProjectDialog
+          open
+          onClose={() => setNewProjectOpen(false)}
+          orgId={activeOrg?.id ?? null}
+          taken={orgProjects.map((p) => p.project)}
+          initialName={urlNewProject && !orgProjects.some((p) => p.project === urlNewProject) ? urlNewProject : ""}
+          {...(createProjectGate.reason ? { disabledReason: createProjectGate.reason } : {})}
+          onCreated={onProjectCreated}
+        />
+      ) : null}
 
-              <button
-                type="button"
-                data-testid="deploy-connect-byoc-button"
-                disabled={isViewer}
-                onClick={() => {
-                  setZeroCredModalOpen(false);
-                  setActiveNav("connections");
-                  setTimeout(() => {
-                    window.dispatchEvent(new CustomEvent("studio:open-cf-wizard"));
-                  }, 50);
-                }}
-                className="w-full p-4 rounded-lg bg-surface-base hover:bg-surface-control border border-border-strong text-left transition space-y-1"
-              >
-                <div className="text-sm font-bold text-text-primary">Connect my Cloudflare account (BYOC)</div>
-                <div className="text-xs text-text-secondary">Deploy directly into your own Cloudflare Workers &amp; D1 account with zero platform lock-in.</div>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Story 13.1: the issues the environment chip opens, on the shared sheet. */}
+      {issuesDrawerOpen
+        ? withSecretsCheck((secretsCheck) => (
+            <IssuesSheet
+              open
+              onClose={() => setIssuesDrawerOpen(false)}
+              project={projectCheck}
+              secrets={secretsCheck}
+              issues={validationIssues}
+              revision={currentRevision}
+              projectState={projectState}
+              onJump={jumpToValidationIssue}
+            />
+          ))
+        : null}
 
-      {/* Story 9.3: One-Click "Move to my Cloudflare account" Promotion Modal */}
-      {moveToByocModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Move to my Cloudflare account"
-          data-testid="move-to-byoc-modal"
-          className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4"
-        >
-          <div className="w-full max-w-xl rounded-xl bg-surface-raised border border-border-strong shadow-2xl p-6 space-y-4">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <h2 className="text-base font-bold text-text-primary">Move to my Cloudflare account (BYOC)</h2>
-                <p className="text-xs text-text-secondary mt-1">
-                  Promotes your exact verified Sandbox artifact (<code className="font-mono text-amber-300">{topBarSandbox?.buildHash ?? "cached-build"}</code>)
-                  into your own Cloudflare account without re-running <code className="font-mono">assemble()</code>, then tears down the temporary sandbox.
-                </p>
-              </div>
-              <button
-                type="button"
-                data-testid="close-move-to-byoc-modal"
-                onClick={() => setMoveToByocModalOpen(false)}
-                className="px-2 py-1 rounded bg-surface-control hover:bg-slate-700 border border-border text-xs text-text-secondary"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="space-y-3 text-xs">
-              <div>
-                <label htmlFor="move-to-byoc-token-input" className="block font-semibold text-text-secondary mb-1">
-                  Cloudflare API Token (Workers Scripts:Edit, D1:Edit, Queues:Edit)
-                </label>
-                <input
-                  id="move-to-byoc-token-input"
-                  data-testid="move-to-byoc-token-input"
-                  type="password"
-                  value={byocTokenInput}
-                  onChange={(e) => setByocTokenInput(e.target.value)}
-                  placeholder="cf_ut_..."
-                  className="w-full px-3 py-2 rounded bg-surface-base border border-border-strong font-mono text-xs text-text-primary"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="move-to-byoc-account-id-input" className="block font-semibold text-text-secondary mb-1">
-                    Cloudflare Account ID
-                  </label>
-                  <input
-                    id="move-to-byoc-account-id-input"
-                    data-testid="move-to-byoc-account-id-input"
-                    type="text"
-                    value={byocAccountIdInput}
-                    onChange={(e) => setByocAccountIdInput(e.target.value)}
-                    className="w-full px-3 py-1.5 rounded bg-surface-base border border-border font-mono text-xs text-text-primary"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="move-to-byoc-account-name-input" className="block font-semibold text-text-secondary mb-1">
-                    Account Label
-                  </label>
-                  <input
-                    id="move-to-byoc-account-name-input"
-                    data-testid="move-to-byoc-account-name-input"
-                    type="text"
-                    value={byocAccountNameInput}
-                    onChange={(e) => setByocAccountNameInput(e.target.value)}
-                    className="w-full px-3 py-1.5 rounded bg-surface-base border border-border text-xs text-text-primary"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-border">
-              <button
-                type="button"
-                onClick={() => setMoveToByocModalOpen(false)}
-                className="px-3 py-1.5 rounded bg-surface-control border border-border text-xs text-text-secondary"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                data-testid="move-to-byoc-submit-button"
-                disabled={promotingToByoc || isViewer}
-                onClick={() => {
-                  void (async () => {
-                    setPromotingToByoc(true);
-                    setActionError(null);
-                    try {
-                      const res = await promoteSandboxToByoc(displayProjectName, {
-                        orgId: activeOrg?.id,
-                        token: byocTokenInput.trim() || undefined,
-                        accountId: byocAccountIdInput.trim() || undefined,
-                        accountName: byocAccountNameInput.trim() || undefined,
-                      });
-                      setPromotedByocResult({
-                        buildHash: res.buildHash,
-                        sandboxBuildHash: res.sandboxBuildHash,
-                        byocBuildHash: res.byocBuildHash ?? res.buildHash,
-                        url: res.byocDeploy?.url ?? "",
-                        oldSandboxDestroyed: res.oldSandboxDestroyed ?? true,
-                        assembleCalledDuringPromote: res.assembleCalledDuringPromote ?? false,
-                      });
-                      setTopBarSandbox(null);
-                      if (res.environment) {
-                        setTopBarEnvironments([res.environment]);
-                      }
-                      setMoveToByocModalOpen(false);
-                      window.dispatchEvent(new CustomEvent("studio:environments-updated"));
-                    } catch (err) {
-                      setActionError(err instanceof Error ? err.message : "Failed to promote sandbox to BYOC");
-                    } finally {
-                      setPromotingToByoc(false);
-                    }
-                  })();
-                }}
-                className="px-4 py-1.5 rounded bg-amber-400 text-slate-950 font-bold text-xs hover:opacity-90 disabled:opacity-50"
-              >
-                {promotingToByoc ? "Promoting to BYOC…" : "Promote Sandbox to My Cloudflare Account"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {promoteOpen ? (
+        <PromoteSheet
+          project={displayProjectName}
+          orgId={activeOrg?.id ?? null}
+          onClose={() => setPromoteOpen(false)}
+          onPromoted={(answer) => {
+            setTopBarSandbox(null);
+            if (answer.environment) setTopBarEnvironments([answer.environment]);
+            window.dispatchEvent(new CustomEvent("studio:environments-updated"));
+          }}
+        />
+      ) : null}
     </div>
   );
 }

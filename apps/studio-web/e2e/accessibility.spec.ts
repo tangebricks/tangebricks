@@ -1,10 +1,12 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
-import type { Page } from "@playwright/test";
-import { MAJORS, ROLL_FORWARD_TARGET, stubAcknowledgingApproval, stubMajorUpgradeStudio } from "./upgrade-ack-stubs.ts";
+import type { Page, WebSocketRoute } from "@playwright/test";
+import { MAJORS, stubAcknowledgingApproval, stubMajorUpgradeStudio } from "./upgrade-ack-stubs.ts";
 import { MINOR, stubUpgradeReview } from "./upgrade-review-stubs.ts";
 import { IMPORTED_RECORD, stubImportApi } from "./import-api-stubs.ts";
-import { ROLLBACK_TARGET, SHOWN_LOSS_WINDOW, stubDataRestoreApproval, stubRollbackDataStudio } from "./rollback-data-stubs.ts";
+import { SHOWN_LOSS_WINDOW, stubDataRestoreApproval, stubRollbackDataStudio } from "./rollback-data-stubs.ts";
+import { e2eOwnerApi } from "./project-token.ts";
+import { closeMenu, openEnvironmentMenu, pickProject } from "./shell-helpers.ts";
 
 async function signInAsAlice(page: Page) {
   await page.goto("/");
@@ -19,11 +21,7 @@ async function signInAsAlice(page: Page) {
   }
 
   await expect(shell).toBeVisible({ timeout: 15_000 });
-  const projectSelect = page.getByTestId("project-selector");
-  await expect(projectSelect).toBeVisible();
-  if ((await projectSelect.inputValue()) !== "acme-saas") {
-    await projectSelect.selectOption("acme-saas");
-  }
+  await pickProject(page, "acme-saas");
 
   // Clear sessionStorage so subtabs start in clean default state
   await page.evaluate(() => {
@@ -64,38 +62,59 @@ test.describe("Story 8.3 — WCAG 2.1 AA Accessibility Audit (axe-core) & Live R
   test("AC 1 & AC 2: all 9 Studio views pass axe-core WCAG 2.1 AA audit with 0 critical and 0 serious violations and non-color status indicators", async ({
     page,
   }) => {
+    // Story 7.9: the project socket goes through a route, so the test can drop it and show the Offline state.
+    let refuse = false;
+    const open: WebSocketRoute[] = [];
+    await page.routeWebSocket(/\/api\/projects\/[^/]+\/ws/, (ws) => {
+      if (refuse) {
+        ws.close({ code: 1011 });
+        return;
+      }
+      ws.connectToServer();
+      open.push(ws);
+    });
     await signInAsAlice(page);
 
     // Non-color status indicators check (icon + text label on readiness & sync pills)
-    await expect(page.getByTestId("sync-status-chip")).toContainText(/Live|Connecting|Offline/);
-    await expect(page.getByTestId("readiness-badge")).toContainText(/Ready|issue/i);
+    // Story 7.9: the sync status is on the environment chip: a word beside its icon when offline, nothing while saved.
+    await expect.poll(() => open.length, { timeout: 15_000 }).toBeGreaterThan(0);
+    await expect(page.getByTestId("env-chip")).toHaveAttribute("data-sync", "saved");
+    // An outage: the socket refused and the API failing with no response (a drop alone is not offline while HTTP answers).
+    refuse = true;
+    await page.route(/\/api\/(?!auth\/)/, (route) => route.abort("internetdisconnected"));
+    for (const ws of open.splice(0)) await ws.close({ code: 1006 });
+    await expect(page.getByTestId("env-chip")).toHaveAttribute("data-sync", "offline", { timeout: 5_000 });
+    await expect(page.getByTestId("sync-status-marker")).toBeVisible();
+    await expect(page.getByTestId("sync-status-marker")).toContainText("Offline");
+    refuse = false;
+    await page.unroute(/\/api\/(?!auth\/)/);
+    await expect(page.getByTestId("env-chip")).toHaveAttribute("data-sync", "saved", { timeout: 10_000 });
+    await openEnvironmentMenu(page);
+    await expect(page.getByTestId("env-menu-readiness")).toContainText(/Ready|issue/i);
+    await closeMenu(page);
 
-    // 1. Overview (Backend Map)
-    await page.getByTestId("nav-tab-overview").click();
+    // 1. Overview (story 8.8: status, Needs attention, What's in your app, Recent activity; the backend map and its
+    // outline view are gone)
+    await page.getByTestId("sidebar-item-overview").click();
     await expect(page.getByTestId("view-overview")).toBeVisible();
-    await assertZeroCriticalOrSeriousAxeViolations(page, "1. Overview (Backend Map)");
-
-    // 2. Overview (Accessible Outline View)
-    await page.getByTestId("backend-map-outline-toggle").click();
-    await expect(page.getByTestId("backend-map-outline-region")).toBeVisible();
-    await assertZeroCriticalOrSeriousAxeViolations(page, "2. Overview (Outline View)");
+    await expect(page.getByTestId("overview-contents")).toBeVisible();
+    await assertZeroCriticalOrSeriousAxeViolations(page, "1. Overview");
 
     // 3. Bricks Catalog & Inspector
-    await page.getByTestId("nav-tab-bricks").click();
+    await page.getByTestId("sidebar-item-bricks").click();
     await expect(page.getByTestId("view-bricks")).toBeVisible();
     await assertZeroCriticalOrSeriousAxeViolations(page, "3. Bricks Catalog & Inspector");
 
     // 4. Data (Entities & Tables)
-    await page.getByTestId("nav-tab-data").click();
+    await page.getByTestId("sidebar-item-data").click();
     await expect(page.getByTestId("view-data")).toBeVisible();
-    const schemaTab = page.getByTestId("data-subtab-schema");
-    if (await schemaTab.isVisible()) {
-      await schemaTab.click();
-    }
+    // Story 10.7: the table list and the Fields tab (the schema designer)
+    await expect(page.getByTestId("data-table-list")).toBeVisible();
+    await page.getByRole("tab", { name: /Fields/ }).click();
     await assertZeroCriticalOrSeriousAxeViolations(page, "4. Data (Entities & Tables)");
 
     // 5. Workflows (Spatial Graph Canvas)
-    await page.getByTestId("nav-tab-workflows").click();
+    await page.getByTestId("sidebar-item-workflows").click();
     await expect(page.getByTestId("view-workflows")).toBeVisible();
     await expect(page.getByTestId("workflow-reactflow-canvas")).toBeVisible();
     await assertZeroCriticalOrSeriousAxeViolations(page, "5. Workflows (Spatial Graph Canvas)");
@@ -106,20 +125,22 @@ test.describe("Story 8.3 — WCAG 2.1 AA Accessibility Audit (axe-core) & Live R
     await assertZeroCriticalOrSeriousAxeViolations(page, "6. Workflows (Outline View)");
 
     // 7. Connections & Secrets Vault
-    await page.getByTestId("nav-tab-connections").click();
+    await page.getByTestId("sidebar-item-connections").click();
     await expect(page.getByTestId("view-connections")).toBeVisible();
     await assertZeroCriticalOrSeriousAxeViolations(page, "7. Connections & Secrets Vault");
 
     // 8. History, Revisions & AI Change Ledger
-    await page.getByTestId("nav-tab-history").click();
+    await page.getByTestId("sidebar-item-history").click();
     await expect(page.getByTestId("view-history")).toBeVisible();
     await assertZeroCriticalOrSeriousAxeViolations(page, "8. History & AI Change Ledger");
 
-    // 9. Connected projects (list and add form; the timeline is audited in connected-projects.spec.ts)
-    await page.getByTestId("nav-tab-connected").click();
-    await expect(page.getByTestId("view-connected")).toBeVisible();
-    await expect(page.getByTestId("connected-add-form")).toBeVisible();
-    await assertZeroCriticalOrSeriousAxeViolations(page, "9. Connected projects");
+    // 9. Connected apps (story 11.19: the list and the add sheet; the timeline is audited in connected-projects.spec.ts)
+    await page.getByTestId("sidebar-item-connected-apps").click();
+    await expect(page.locator('[data-testid="view-connected"]:not([data-state="loading"])')).toBeVisible();
+    await page.getByTestId("connected-add").click();
+    await expect(page.getByTestId("connected-add-form")).toBeAttached();
+    await assertZeroCriticalOrSeriousAxeViolations(page, "9. Connected apps");
+    await page.keyboard.press("Escape");
   });
 
   // Story 3.11 (deferred from 3.1): the public page files section of a review (AssetsDiffSection) is audited too. The
@@ -156,8 +177,12 @@ test.describe("Story 8.3 — WCAG 2.1 AA Accessibility Audit (axe-core) & Live R
       createdAt: new Date().toISOString(),
     };
     // Any refetch of the proposals list (the shell reloads it) answers with this proposal, so the review stays open.
+    // The proposed blueprint is acme-saas's own with the change (story 8.5: the Inbox reads its code review from it).
+    const live = ((await e2eOwnerApi("/api/projects/acme-saas")).body.state ?? {}) as Record<string, unknown>;
     await page.route("**/api/projects/acme-saas/proposals*", (route) =>
-      route.request().method() === "GET" ? route.fulfill({ json: { proposals: [proposal] } }) : route.continue(),
+      route.request().method() === "GET"
+        ? route.fulfill({ json: { proposals: [{ ...proposal, proposedState: { ...live, assets: proposal.ops[0]!.assets } }] } })
+        : route.continue(),
     );
 
     // The project's state loads after the project is selected; on a slow runner it may not be there yet when the shell
@@ -197,27 +222,38 @@ test.describe("Story 8.3 — WCAG 2.1 AA Accessibility Audit (axe-core) & Live R
       { proposal, baseAssets },
     );
 
-    const section = page.getByTestId("diff-section-assets");
-    await expect(section).toBeVisible();
-    await expect(page.getByTestId("assets-review-banner")).toBeVisible();
+    // Story 8.5: the canvas preview keeps only the slim strip; the change is reviewed in its Inbox detail.
+    await expect(page.getByTestId("proposal-preview-strip")).toBeVisible();
+    await assertZeroCriticalOrSeriousAxeViolations(page, "Preview of a suggested change to the public page files");
+    await page.getByTestId("proposal-back-to-inbox").click();
+    await expect(page.getByTestId("inbox-detail")).toHaveAttribute("data-proposal-id", "prop_a11y_assets", { timeout: 15_000 });
+    await expect(page.getByTestId("inbox-detail-changes")).toContainText("Static files");
+    await expect(page.getByTestId("inbox-detail-changes")).toContainText("2 files");
+    // review fix 1: story 3.1's code review is in the detail, before Accept: every file, its lines and the banner
+    await expect(page.getByTestId("inbox-detail-code").getByTestId("assets-review-banner")).toBeVisible();
     await expect(page.getByTestId("asset-added-app.js")).toBeVisible();
-    await expect(section).toContainText("index.html");
-    await expect(section).toContainText("old.css");
-    await assertZeroCriticalOrSeriousAxeViolations(page, "Proposal review with a public page files diff");
+    await expect(page.getByTestId("diff-section-assets")).toContainText("index.html");
+    await assertZeroCriticalOrSeriousAxeViolations(page, "Inbox review of a suggested change to the public page files");
   });
 
-  // Story 6.13: the Import API dialog (with a previewed report) and a proposal importing an API pass the audit.
+  // Story 6.13: the Import API dialog (with a previewed report) and a proposal importing an API pass the audit (story
+  // 8.5: its preview strip and its Inbox detail). Story 10.6: the dialog is the import sheet, audited on each step.
   test("Story 6.13 import API: the dialog, its report and the imported-API diff pass the axe-core audit", async ({ page }) => {
     await stubImportApi(page);
     await signInAsAlice(page);
-    await page.getByTestId("nav-tab-bricks").click();
+    await page.getByTestId("sidebar-item-bricks").click();
     await page.getByTestId("import-api-open").click();
+    await assertZeroCriticalOrSeriousAxeViolations(page, "Import API sheet, step 1 (source)");
     await page.getByTestId("import-api-url").fill("https://specs.example/petstore.json");
     await page.getByTestId("import-api-app").fill("petstore");
     await page.getByTestId("import-api-preview").click();
+    await expect(page.getByTestId("import-api-sheet")).toHaveAttribute("data-step", "2");
+    await assertZeroCriticalOrSeriousAxeViolations(page, "Import API sheet, step 2 (operations)");
+    await page.getByTestId("import-api-review").click();
     await expect(page.getByTestId("import-api-report")).toBeVisible();
-    await assertZeroCriticalOrSeriousAxeViolations(page, "Import API dialog with a report");
-    await page.getByTestId("import-api-close").click();
+    await assertZeroCriticalOrSeriousAxeViolations(page, "Import API sheet, step 3 (review) with a report");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("import-api-sheet")).toHaveCount(0);
 
     await expect
       .poll(
@@ -242,8 +278,12 @@ test.describe("Story 8.3 — WCAG 2.1 AA Accessibility Audit (axe-core) & Live R
       proposedReadiness: { ready: true, needs: [] },
       createdAt: new Date().toISOString(),
     };
+    // The proposed blueprint is acme-saas's own with the change (story 8.5: the Inbox reads its code review from it).
+    const live = ((await e2eOwnerApi("/api/projects/acme-saas")).body.state ?? {}) as Record<string, unknown>;
     await page.route("**/api/projects/acme-saas/proposals*", (route) =>
-      route.request().method() === "GET" ? route.fulfill({ json: { proposals: [proposal] } }) : route.continue(),
+      route.request().method() === "GET"
+        ? route.fulfill({ json: { proposals: [{ ...proposal, proposedState: { ...live, integrations: { petstore: IMPORTED_RECORD } } }] } })
+        : route.continue(),
     );
     await page.evaluate(
       ({ proposal, record }) => {
@@ -268,9 +308,14 @@ test.describe("Story 8.3 — WCAG 2.1 AA Accessibility Audit (axe-core) & Live R
       },
       { proposal, record: IMPORTED_RECORD },
     );
-    await expect(page.getByTestId("diff-section-integrations")).toBeVisible();
-    await expect(page.getByTestId("integrations-review-banner")).toBeVisible();
-    await assertZeroCriticalOrSeriousAxeViolations(page, "Proposal review importing an API");
+    // Story 8.5: the canvas preview keeps only the slim strip; the change is reviewed in its Inbox detail.
+    await expect(page.getByTestId("proposal-preview-strip")).toBeVisible();
+    await assertZeroCriticalOrSeriousAxeViolations(page, "Preview of a suggested change importing an API");
+    await page.getByTestId("proposal-back-to-inbox").click();
+    await expect(page.getByTestId("inbox-detail")).toHaveAttribute("data-proposal-id", "prop_a11y_import", { timeout: 15_000 });
+    await expect(page.getByTestId("inbox-detail-changes")).toContainText("Petstore");
+    await expect(page.getByTestId("inbox-detail-code").getByTestId("integration-added-petstore")).toBeVisible();
+    await assertZeroCriticalOrSeriousAxeViolations(page, "Inbox review of a suggested change importing an API");
   });
 
   // Story 6.2: the major-upgrade acknowledgement (deploy plan and rollback) and the approval that lists acknowledged
@@ -280,17 +325,18 @@ test.describe("Story 8.3 — WCAG 2.1 AA Accessibility Audit (axe-core) & Live R
     await stubAcknowledgingApproval(page);
     await signInAsAlice(page);
 
-    // the approval of an agent's deploy names each acknowledged major
+    // the approval of an agent's deploy names each acknowledged major (story 8.5: in its Inbox detail)
+    await page.goto("/p/acme-saas/inbox/apr_e2e_6_2");
     const approval = page.getByTestId("approval-acknowledged-majors");
     await expect(approval).toBeVisible({ timeout: 15_000 });
     for (const m of MAJORS) await expect(approval).toContainText(`${m.brick}: ${m.from} → ${m.to} (major)`);
     await assertZeroCriticalOrSeriousAxeViolations(page, "Pending approval acknowledging major upgrades");
 
-    // the deploy plan's acknowledgement panel
+    // the deploy plan's acknowledgement panel: story 11.4, in the deploy plan sheet (the full plan is gone)
     await page.getByTestId("deploy-button").click();
-    const modal = page.getByTestId("deploy-plan-modal");
+    const modal = page.getByTestId("deploy-plan-sheet");
     const panel = modal.getByTestId("deploy-plan-upgrade-ack");
-    await expect(panel).toBeVisible();
+    await expect(panel).toBeVisible({ timeout: 15_000 });
     await assertZeroCriticalOrSeriousAxeViolations(page, "Deploy plan: major upgrade acknowledgement");
 
     const first = modal.getByTestId(`deploy-plan-upgrade-ack-checkbox-${MAJORS[0].brick}`);
@@ -306,44 +352,48 @@ test.describe("Story 8.3 — WCAG 2.1 AA Accessibility Audit (axe-core) & Live R
     await expect(modal.getByTestId("deploy-plan-upgrade-ack-confirm")).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(modal.getByTestId("deploy-plan-acknowledged-upgrades")).toBeVisible();
-    // focus is not lost with the panel: it moves to the acknowledged banner, inside the dialog
+    // focus is not lost with the panel: it moves to the acknowledged banner, inside the sheet
     await expect(modal.getByTestId("deploy-plan-acknowledged-upgrades")).toBeFocused();
-    await expect
-      .poll(() => page.evaluate(() => document.querySelector('[data-testid="deploy-plan-modal"]')?.contains(document.activeElement) ?? false))
-      .toBe(true);
+    await expect.poll(() => page.evaluate(() => document.querySelector("[data-slot=sheet]")?.contains(document.activeElement) ?? false)).toBe(true);
     await expect
       .poll(() => sent.filter((r) => r.route === "plan" && !r.refused).map((r) => r.body.acknowledgeUpgrades))
       .toContainEqual(MAJORS.map((m) => m.acknowledge));
     await assertZeroCriticalOrSeriousAxeViolations(page, "Deploy plan with acknowledged major upgrades");
-    await modal.getByTestId("close-deploy-plan-modal").click();
+    await page.getByTestId("deploy-plan-cancel").click();
+    await expect(modal).toHaveCount(0);
 
     // the rollback's acknowledgement panel
-    await page.getByTestId("nav-tab-connections").click();
-    await page.getByTestId(`rollback-button-${ROLL_FORWARD_TARGET}`).click();
+    // Story 11.10: Roll back lives on the Deploys page; Preview's card rolls back to the deploy before the live one.
+    await page.goto("/p/acme-saas/deploys?env=preview");
+    await page.getByTestId("deploys-env-rollback-preview").click();
     await expect(page.getByTestId("rollback-upgrade-ack")).toBeVisible();
     await assertZeroCriticalOrSeriousAxeViolations(page, "Rollback: major upgrade acknowledgement");
   });
 
-  // Story 6.4: the rollback dialog (code only by default, the opt-in data restore with its loss window and typed
+  // Story 6.4: the rollback sheet (story 11.5; code only by default, the opt-in data restore with its loss window and typed
   // confirmation) and an agent's data restore approval pass the audit; the restore is opted into from the keyboard alone.
   test("Story 6.4 rollback: the data restore panel and its approval pass the axe-core audit and work from the keyboard", async ({ page }) => {
     await stubRollbackDataStudio(page);
     await stubDataRestoreApproval(page);
     await signInAsAlice(page);
 
+    // story 8.5: the request is reviewed in its Inbox detail
+    await page.goto("/p/acme-saas/inbox/apr_e2e_6_4");
     const approval = page.getByTestId("approval-data-restore");
     await expect(approval).toBeVisible({ timeout: 15_000 });
     await expect(approval).toContainText(SHOWN_LOSS_WINDOW);
     await expect(page.getByRole("group", { name: "Approving also restores the data to a snapshot" })).toBeVisible();
     await assertZeroCriticalOrSeriousAxeViolations(page, "Pending approval of an agent's data restore");
 
-    await page.getByTestId("nav-tab-connections").click();
-    await page.getByTestId(`rollback-button-${ROLLBACK_TARGET}`).click();
-    const modal = page.getByTestId("rollback-confirmation-modal");
+    // Story 11.10: Roll back lives on the Deploys page; Preview's card rolls back to the deploy before the live one.
+    await page.goto("/p/acme-saas/deploys?env=preview");
+    await page.getByTestId("deploys-env-rollback-preview").click();
+    // the whole sheet (its body, and the footer with the confirm)
+    const modal = page.getByRole("dialog", { name: "Roll back Preview" });
     await expect(modal.getByTestId("rollback-data-loss-window")).toContainText(SHOWN_LOSS_WINDOW);
     await assertZeroCriticalOrSeriousAxeViolations(page, "Rollback: code only by default, data restore offered");
 
-    const box = modal.getByTestId("rollback-restore-data-checkbox");
+    const box = modal.getByRole("checkbox", { name: "Restore data too" });
     await box.focus();
     await page.keyboard.press("Space");
     await expect(box).toBeChecked();
@@ -353,72 +403,86 @@ test.describe("Story 8.3 — WCAG 2.1 AA Accessibility Audit (axe-core) & Live R
     // the disabled confirm says why, and is described by it
     const confirm = modal.getByTestId("confirm-rollback-button");
     await expect(confirm).toBeDisabled();
-    await expect(confirm).toHaveAccessibleDescription("Type preview in the confirmation field to enable the data restore.");
+    await expect(confirm).toHaveAccessibleDescription("Type preview to confirm.");
     await page.keyboard.type("preview");
     await expect(confirm).toBeEnabled();
-    await expect(modal.getByTestId("rollback-confirm-reason")).toHaveCount(0);
+    // the reason line now says what the confirm does
+    await expect(page.getByTestId("rollback-confirm-reason")).toHaveText("Puts Preview's code and data back.");
     await assertZeroCriticalOrSeriousAxeViolations(page, "Rollback: data restore opted in and confirmed");
   });
 
-  // Story 6.3: the upgrade review (the badge's dialog and the deploy plan's section) passes the audit and works from the
-  // keyboard: the badge opens it, Escape closes it and gives focus back to the badge, and the review toggle is a button.
+  // Story 6.3: the upgrade review (the dialog and the deploy plan's section) passes the audit and works from the keyboard:
+  // the environment chip's menu leads to it (story 7.7 moved the badge there; story 11.23 through Deploys' Upgrades),
+  // Escape closes it and gives focus back to the Review that opened it, and the review toggle is a button.
   test("Story 6.3 upgrade review: the dialog and the deploy plan's review pass the axe-core audit and work from the keyboard", async ({ page }) => {
+    // Story 11.4: the review dialog is gone. Story 11.23: the chip's Upgrades line opens Deploys' Upgrades, whose Review
+    // opens the deploy plan sheet at its Upgrades.
     await stubMajorUpgradeStudio(page);
     await stubUpgradeReview(page);
     await signInAsAlice(page);
 
-    const badge = page.getByTestId("topbar-upgrade-badge");
-    await expect(badge).toBeVisible({ timeout: 15_000 });
-    await badge.focus();
+    const chip = page.getByTestId("env-chip");
+    const upgrades = page.getByTestId("env-menu-upgrades");
+    await expect(chip).toBeVisible({ timeout: 15_000 });
+    await chip.focus();
     await page.keyboard.press("Enter");
-    const dialog = page.getByTestId("upgrade-review-dialog");
-    await expect(dialog).toBeVisible();
-    await expect(page.locator("#upgrade-review-dialog-title")).toBeFocused();
-    await assertZeroCriticalOrSeriousAxeViolations(page, "Upgrade review dialog");
-    await page.keyboard.press("Escape");
-    await expect(dialog).toHaveCount(0);
-    await expect(badge).toBeFocused();
-
-    // again, then on to the deploy plan with the keyboard alone
+    await expect(upgrades).toHaveAttribute("data-upgrade-kind", "major", { timeout: 15_000 });
+    await upgrades.focus();
     await page.keyboard.press("Enter");
-    await expect(dialog).toBeVisible();
-    const cont = dialog.getByTestId("upgrade-review-dialog-continue");
-    await cont.focus();
+    // Deploys, focused at its Upgrades; Review from the keyboard
+    await expect(page.locator("#deploys-upgrades-heading")).toBeFocused({ timeout: 15_000 });
+    const reviewButton = page.getByTestId("deploys-upgrades-review-preview");
+    await reviewButton.focus();
     await page.keyboard.press("Enter");
-    const modal = page.getByTestId("deploy-plan-modal");
+    const modal = page.getByTestId("deploy-plan-sheet");
+    await expect(modal).toBeVisible();
+    await expect(page.getByTestId("upgrade-review-dialog")).toHaveCount(0);
     const review = modal.getByTestId("deploy-plan-upgrade-review");
     await expect(review).toBeVisible();
     await expect(review.getByTestId(`deploy-plan-upgrade-review-brick-${MINOR.id}`)).toBeVisible();
     await expect(modal.getByTestId("deploy-plan-upgrade-ack")).toBeVisible();
-    // focus lands on the review once it has loaded, inside the dialog
+    // focus lands on the review once it has loaded, inside the sheet
     await expect
       .poll(() => page.evaluate(() => document.querySelector('[data-testid="deploy-plan-upgrade-review"]')?.contains(document.activeElement) ?? false))
       .toBe(true);
     await assertZeroCriticalOrSeriousAxeViolations(page, "Deploy plan with the upgrade review and the acknowledgement panel");
+    await page.keyboard.press("Escape");
+    await expect(modal).toHaveCount(0);
+    await expect(reviewButton).toBeFocused();
 
+    // again, with the keyboard alone: Enter on the Review that has focus back
+    await page.keyboard.press("Enter");
+    await expect(modal.getByTestId("deploy-plan-upgrade-review")).toBeVisible();
     const toggle = modal.getByTestId("deploy-plan-review-upgrade-toggle");
     await toggle.focus();
     await page.keyboard.press("Enter");
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
-    await expect(review).toHaveCount(0);
+    await expect(modal.getByTestId("deploy-plan-upgrade-review")).toHaveCount(0);
     await page.keyboard.press("Space");
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
     await expect(modal.getByTestId("deploy-plan-upgrade-review")).toBeVisible();
     for (const m of MAJORS) await expect(modal.getByTestId(`deploy-plan-upgrade-review-ack-${m.brick}`)).toHaveAttribute("data-acknowledged", "false");
+
+    // closing the deploy plan gives focus back to the Review that opened it
+    await page.getByTestId("deploy-plan-cancel").focus();
+    await page.keyboard.press("Enter");
+    await expect(modal).toHaveCount(0);
+    await expect(reviewButton).toBeFocused();
   });
 
   test("AC 4: batched aria-live='polite' announces AI/MCP changes without stealing keyboard focus and respects prefers-reduced-motion", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await signInAsAlice(page);
 
-    await page.getByTestId("nav-tab-workflows").click();
+    await page.getByTestId("sidebar-item-workflows").click();
     await expect(page.getByTestId("view-workflows")).toBeVisible();
 
-    const searchInput = page.getByTestId("palette-search-input");
-    await searchInput.focus();
+    // Story 9.6: the input in focus is the step picker's search, opened at the '+' under the Pick step.
+    await page.locator('[data-testid^="step-add-node-pick-"]').first().click();
+    const searchInput = page.getByTestId("step-picker-search");
     await expect(searchInput).toBeFocused();
 
-    // Trigger an incoming AI/MCP revision while focus is inside the palette search input
+    // Trigger an incoming AI/MCP revision while focus is inside the step picker's search
     await page.evaluate(() => {
       const store = (
         window as unknown as {
@@ -455,7 +519,7 @@ test.describe("Story 8.3 — WCAG 2.1 AA Accessibility Audit (axe-core) & Live R
       });
     });
 
-    const liveRegion = page.getByTestId("studio-aria-live-region");
+    const liveRegion = page.getByTestId("live-sync-announcer");
     await expect(liveRegion).toHaveAttribute("aria-live", "polite");
     await expect(liveRegion).toContainText(/Claude Desktop made 1 change/i, {
       timeout: 10_000,

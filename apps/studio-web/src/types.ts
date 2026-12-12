@@ -1,27 +1,27 @@
 import { enabledSchedules } from "@tangebricks/assembler/schedules";
 import type { ScheduleSettingCondition } from "@tangebricks/assembler/schedules";
 import {
-  ENTITY_NAME_PATTERN,
-  ENTITY_RELATION_PATTERN,
-  ENUM_VALUE_PATTERN,
+  MONEY_AFFECTING_BRICKS,
   applyOp,
   applyOps,
   buildCatalogNodeRegistry,
   computeReadiness,
   createEmptyBlueprint,
+  isMoneyNodeType,
+  isTriggerStepType,
   normalizeBlueprintState,
   semanticHash as canonicalSemanticHash,
 } from "@tangebricks/blueprint";
-import { RESERVED_FIELD_NAMES } from "@tangebricks/sdk";
 import { extractStepExpressionPills, extractTemplatePlaceholders, validateStepExpression } from "@tangebricks/runtime/expressions";
+import { triggerOutputFields, triggerOutputShape } from "@tangebricks/sdk";
 import type {
   BlueprintMetadata,
   BlueprintState as CanonicalBlueprintState,
   BrickEntry,
   EntityDefinition as CanonicalEntityDefinition,
+  InboxRisk,
   ProposalRecord,
   ProposalStatus,
-  ReadinessNeed,
   ReadinessResult,
   SecretRef,
   SemanticDiff,
@@ -34,7 +34,7 @@ import type {
 import catalogDataJson from "./catalog-data.json";
 import presetsDataJson from "./presets-data.json";
 
-export { extractStepExpressionPills, validateStepExpression };
+export { validateStepExpression };
 export function semanticHash(state: BlueprintState): string {
   return canonicalSemanticHash(normalizeBlueprintState(state as CanonicalBlueprintState));
 }
@@ -89,24 +89,13 @@ export interface BlueprintState extends Omit<CanonicalBlueprintState, "metadata"
   metadata?: BlueprintMetadata;
 }
 
-export type {
-  ProposalRecord,
-  ProposalStatus,
-  ReadinessNeed,
-  ReadinessResult,
-  SemanticDiff,
-  SettingValue,
-  WorkflowDefinition,
-  WorkflowEdge,
-  WorkflowNode,
-  WorkflowTrigger,
-};
+export type { InboxRisk, ProposalRecord, ProposalStatus, ReadinessResult, SemanticDiff, WorkflowDefinition, WorkflowEdge, WorkflowNode, WorkflowTrigger };
 
 export type StudioOrgRole = "owner" | "admin" | "builder" | "viewer";
 
 export type BrickMaturity = "production" | "beta" | "experimental";
 
-export type BrickCategory = "identity" | "billing" | "data" | "automation" | "communication" | "ai" | "developer" | "governance";
+type BrickCategory = "identity" | "billing" | "data" | "automation" | "communication" | "ai" | "developer" | "governance";
 
 export type CatalogSettingDefinition =
   | {
@@ -216,6 +205,8 @@ export interface CatalogBrickManifest {
   /** A name, or { name, optional, generate } (story 1.19): see brickSecretNames. */
   secrets?: Array<string | { name: string; optional?: true; generate?: "random-32-bytes" }>;
   globalTables?: Array<{ table: string; reason: string }>;
+  /** The tables the brick keeps per workspace (manifest `workspaceData`); the turn-on sheet lists them. */
+  workspaceData?: { tables?: Array<{ table: string }> };
   worker: {
     package: string;
     guard?: { export: string; capability: string };
@@ -287,11 +278,23 @@ export interface StudioProjectSummary {
   revision: number;
   semanticHash: string;
   updatedAt: string;
+  /** Story 11.17: the name people read (plain text; null or absent: none, the slug is shown). */
+  displayName?: string | null;
 }
 
-export type StudioNavTab = "overview" | "bricks" | "data" | "workflows" | "connections" | "history" | "connected";
-export type StudioRightDockTab = "inspector" | "ledger";
-export type SyncStatus = "Live" | "Connecting…" | "Offline";
+/**
+ * Story 11.17: what a project is called on screen: its display name, else its slug. Story 12.15: between the two, the
+ * name its blueprint carries (`metadata.displayName`, a template's name), when the caller has the loaded blueprint.
+ */
+export function projectLabel(project: Pick<StudioProjectSummary, "project" | "displayName">, blueprintName?: string | null): string {
+  if (project.displayName?.trim()) return project.displayName;
+  return blueprintName?.trim() ? blueprintName.trim() : project.project;
+}
+
+export type StudioNavTab =
+  "overview" | "bricks" | "data" | "workflows" | "inbox" | "connections" | "history" | "deploys" | "monitor" | "agents" | "settings" | "connected" | "projects";
+/** Story 7.9: what the environment chip and the offline banner say (sync-status.ts derives it). */
+export type SyncStatus = "Saved" | "Saving" | "Offline";
 
 export type StudioSecretKind = "api_key" | "webhook_secret" | "brick_secret" | "oauth2";
 export type StudioSecretStatus = "valid" | "connected" | "expired" | "revoked" | "error" | "missing";
@@ -308,6 +311,8 @@ export interface StudioSecretMetadata {
   kind: StudioSecretKind;
   label: string;
   appOrBrick: string;
+  /** The app a connection belongs to, as the connections API names it (the secrets API calls it `appOrBrick`). */
+  app?: string;
   envScope: string;
   keyHint: string;
   status: StudioSecretStatus;
@@ -318,6 +323,8 @@ export interface StudioSecretMetadata {
   lastCheckedAt?: string | null;
   createdBy?: string;
   updatedAt: string;
+  /** When a provider sign-in last completed (OAuth connections only; set by the OAuth callback alone). */
+  authorizedAt?: string | null;
 }
 
 export interface StudioConnectionRequest {
@@ -745,43 +752,6 @@ export function formatAuthorBadge(author: AuthorAttribution): {
   };
 }
 
-export function matchesAuthorFilter(rev: RevisionSummary, filter: string): boolean {
-  if (!filter || filter === "all") return true;
-  if (filter === "humans") return rev.author.type === "human";
-  if (filter === "agents") return rev.author.type === "agent";
-  if (filter.startsWith("agent:")) {
-    if (rev.author.type !== "agent") return false;
-    const { agentTag } = formatAuthorBadge(rev.author);
-    return agentTag === filter || rev.author.id === filter || `agent:${rev.author.id}` === filter;
-  }
-  return true;
-}
-
-export function getDistinctAgentFilters(revisions: RevisionSummary[]): string[] {
-  const seen = new Set<string>();
-  for (const rev of revisions) {
-    if (rev.author.type === "agent") {
-      const { agentTag } = formatAuthorBadge(rev.author);
-      if (agentTag) seen.add(agentTag);
-    }
-  }
-  return [...seen].sort();
-}
-
-export function formatRelativeTimestamp(iso: string): string {
-  const ts = Date.parse(iso);
-  if (Number.isNaN(ts)) return iso;
-  const diffSec = Math.max(0, Math.round((Date.now() - ts) / 1000));
-  if (diffSec < 5) return "just now";
-  if (diffSec < 60) return `${diffSec}s ago`;
-  const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin}m ago`;
-  const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr}h ago`;
-  const diffDays = Math.floor(diffHr / 24);
-  return `${diffDays}d ago`;
-}
-
 export function extractAffectedTargets(rev: RevisionSummary): AffectedObjectTarget[] {
   const targets: AffectedObjectTarget[] = [];
   const seen = new Set<string>();
@@ -845,7 +815,9 @@ export function extractAffectedTargets(rev: RevisionSummary): AffectedObjectTarg
         }
         break;
       }
-      case "remove_workflow": {
+      case "remove_workflow":
+      case "rename_workflow":
+      case "set_workflow_trigger": {
         const workflowId = typeof rawOp.workflowId === "string" ? rawOp.workflowId : "";
         if (workflowId) {
           pushTarget({ kind: "workflow", id: workflowId, label: workflowId });
@@ -940,47 +912,6 @@ export function formatRoleLabel(role: StudioOrgRole): "Owner" | "Admin" | "Build
   }
 }
 
-export type DisplayMaturity = BrickMaturity | "unverified";
-
-export function formatMaturityBadge(tier?: DisplayMaturity): {
-  tier: DisplayMaturity;
-  label: "Production" | "Beta" | "Experimental" | "Unverified";
-  icon: "✓" | "◆" | "⚠";
-  textWithIcon: string;
-} {
-  switch (tier) {
-    case "production":
-      return {
-        tier: "production",
-        label: "Production",
-        icon: "✓",
-        textWithIcon: "Production ✓",
-      };
-    case "beta":
-      return {
-        tier: "beta",
-        label: "Beta",
-        icon: "◆",
-        textWithIcon: "Beta ◆",
-      };
-    case "experimental":
-      return {
-        tier: "experimental",
-        label: "Experimental",
-        icon: "⚠",
-        textWithIcon: "Experimental ⚠",
-      };
-    case "unverified":
-    default:
-      return {
-        tier: "unverified",
-        label: "Unverified",
-        icon: "⚠",
-        textWithIcon: "Unverified ⚠",
-      };
-  }
-}
-
 /** `config` is the brick's config in the blueprint; a schedule counts only if the assembler would wire it (story 1.20). */
 export function hasSchedulingOrQueueTriggers(manifest: CatalogBrickManifest, config: Readonly<Record<string, unknown>> = {}): boolean {
   const hasSchedules = enabledSchedules(manifest, config).length > 0;
@@ -997,120 +928,8 @@ export function takesEntitiesInManifest(manifest: CatalogBrickManifest): boolean
   );
 }
 
-const quoteSqlIdentifier = (id: string): string => `"${id}"`;
-
-function formatFieldColumnSql(field: EntityField): string {
-  const notNull = field.required ? " NOT NULL" : "";
-  const uniqueSql = field.unique ? " UNIQUE" : "";
-  const defaultSql =
-    field.default !== undefined && String(field.default) !== ""
-      ? typeof field.default === "boolean"
-        ? ` DEFAULT ${field.default ? 1 : 0}`
-        : typeof field.default === "number"
-          ? ` DEFAULT ${field.default}`
-          : ` DEFAULT '${String(field.default).replace(/'/g, "''")}'`
-      : "";
-  const name = quoteSqlIdentifier(field.name);
-  switch (field.type) {
-    case "text":
-    case "string":
-    case "json":
-    case "datetime": {
-      const maxLen = field.maxLength ?? (field.type === "json" ? 5000 : field.type === "datetime" ? 64 : 500);
-      return `${name} TEXT${notNull}${uniqueSql}${defaultSql} CHECK (length(${name}) <= ${maxLen})`;
-    }
-    // A relation holds the id (a UUID) of a row of its target entity, as the SDK stores it.
-    case "relation":
-      return `${name} TEXT${notNull}${uniqueSql}${defaultSql} CHECK (length(${name}) = 36)`;
-    case "number":
-    case "integer": {
-      const bounds = [field.min !== undefined ? `${name} >= ${field.min}` : null, field.max !== undefined ? `${name} <= ${field.max}` : null].filter(Boolean);
-      return `${name} INTEGER${notNull}${uniqueSql}${defaultSql}${bounds.length > 0 ? ` CHECK (${bounds.join(" AND ")})` : ""}`;
-    }
-    case "boolean":
-      return `${name} INTEGER${notNull}${uniqueSql}${defaultSql} CHECK (${name} IN (0, 1))`;
-    case "enum":
-      return `${name} TEXT${notNull}${uniqueSql}${defaultSql} CHECK (${name} IN (${field.values.map((v) => `'${v}'`).join(", ")}))`;
-    case "date":
-      return `${name} TEXT${notNull}${uniqueSql}${defaultSql} CHECK (${name} IS date(${name}))`;
-    case "longtext":
-      return `${name} TEXT${notNull}${uniqueSql}${defaultSql} CHECK (length(${name}) <= ${field.maxLength ?? 20000})`;
-    case "money": {
-      // Two columns, as the SDK stores it: the amount in minor units and <name>__currency.
-      const currency = quoteSqlIdentifier(`${field.name}__currency`);
-      const codes = (field.currencies ?? []).map((c) => `'${c}'`).join(", ");
-      return (
-        `${name} INTEGER${notNull}${uniqueSql} CHECK (typeof(${name}) IN ('integer', 'null')),\n  ` +
-        `${currency} TEXT${notNull} CHECK (${currency} IN (${codes}) AND ((${name} IS NULL) = (${currency} IS NULL)))`
-      );
-    }
-  }
-}
-
-export function formatEntityDdl(entity: EntityDefinition, previousEntity?: EntityDefinition | null): string {
-  const safeName = entity.name || "unnamed";
-  const table = `ent_${safeName}`;
-  const uniqueConstraints = entity.fields
-    .filter((f) => f.unique && f.name)
-    .map((f) => `UNIQUE(${quoteSqlIdentifier("workspace_id")}, ${quoteSqlIdentifier(f.name)})`);
-  const columns = [
-    `${quoteSqlIdentifier("id")} TEXT PRIMARY KEY`,
-    `${quoteSqlIdentifier("workspace_id")} TEXT NOT NULL`,
-    ...entity.fields.filter((f) => f.name).map(formatFieldColumnSql),
-    `${quoteSqlIdentifier("created_at")} TEXT NOT NULL DEFAULT (datetime('now'))`,
-    `${quoteSqlIdentifier("updated_at")} TEXT NOT NULL DEFAULT (datetime('now'))`,
-    ...uniqueConstraints,
-  ];
-  const indexLines = [
-    `CREATE INDEX IF NOT EXISTS ${quoteSqlIdentifier(`${table}_workspace_idx`)} ON ${quoteSqlIdentifier(table)}(${quoteSqlIdentifier("workspace_id")}, ${quoteSqlIdentifier("created_at")});`,
-  ];
-  for (const field of entity.fields) {
-    if (!field.name) continue;
-    if (field.indexed || field.unique || field.type === "relation" || field.relation) {
-      indexLines.push(
-        `CREATE INDEX IF NOT EXISTS ${quoteSqlIdentifier(`idx_${table}_workspace_${field.name}`)} ON ${quoteSqlIdentifier(table)}(${quoteSqlIdentifier("workspace_id")}, ${quoteSqlIdentifier(field.name)});`,
-      );
-    }
-  }
-
-  let ddl =
-    `-- Generated from the blueprint's declaration of ${safeName}. Do not edit.\n` +
-    `CREATE TABLE IF NOT EXISTS ${quoteSqlIdentifier(table)} (\n  ${columns.join(",\n  ")}\n);\n\n` +
-    `${indexLines.join("\n")}\n`;
-
-  if (previousEntity && previousEntity.name === entity.name) {
-    const prevByName = new Map(previousEntity.fields.map((f) => [f.name, f]));
-    const nextByName = new Map(entity.fields.filter((f) => f.name).map((f) => [f.name, f]));
-    const alterLines: string[] = [];
-
-    for (const [fName, nextField] of nextByName) {
-      const prevField = prevByName.get(fName);
-      if (!prevField) {
-        alterLines.push(`ALTER TABLE ${quoteSqlIdentifier(table)} ADD COLUMN ${formatFieldColumnSql(nextField)};`);
-      } else if (prevField.type !== nextField.type) {
-        alterLines.push(
-          `-- Type change on ${quoteSqlIdentifier(fName)} (${prevField.type} -> ${nextField.type}):\n` +
-            `ALTER TABLE ${quoteSqlIdentifier(table)} DROP COLUMN ${quoteSqlIdentifier(fName)};\n` +
-            `ALTER TABLE ${quoteSqlIdentifier(table)} ADD COLUMN ${formatFieldColumnSql(nextField)};`,
-        );
-      }
-    }
-
-    for (const [fName] of prevByName) {
-      if (!nextByName.has(fName)) {
-        alterLines.push(`ALTER TABLE ${quoteSqlIdentifier(table)} DROP COLUMN ${quoteSqlIdentifier(fName)};`);
-      }
-    }
-
-    if (alterLines.length > 0) {
-      ddl += `\n-- Incremental Migration Preview (ALTER TABLE diff vs committed ${table})\n${alterLines.join("\n")}\n`;
-    }
-  }
-
-  return ddl;
-}
-
-function getReservedEntityRoutePrefixes(catalog: Record<string, CatalogBrickManifest> = DEFAULT_CATALOG): Set<string> {
+/** The route prefixes the catalog's bricks serve (`/api/<prefix>`), which a table's name can't take. */
+export function getReservedEntityRoutePrefixes(catalog: Record<string, CatalogBrickManifest> = DEFAULT_CATALOG): Set<string> {
   const reserved = new Set<string>();
   for (const manifest of Object.values(catalog)) {
     for (const prefix of manifest.routePrefixes ?? []) {
@@ -1118,314 +937,6 @@ function getReservedEntityRoutePrefixes(catalog: Record<string, CatalogBrickMani
     }
   }
   return reserved;
-}
-
-export interface EntityDraftValidationResult {
-  ok: boolean;
-  nameError?: string;
-  fieldErrors: Record<number, string>;
-  generalErrors: string[];
-}
-
-export function validateEntityDraft(
-  draft: EntityDefinition,
-  existingEntities: ReadonlyArray<EntityDefinition>,
-  catalog: Record<string, CatalogBrickManifest> = DEFAULT_CATALOG,
-  editingOriginalName: string | null = null,
-): EntityDraftValidationResult {
-  const fieldErrors: Record<number, string> = {};
-  const generalErrors: string[] = [];
-  let nameError: string | undefined;
-
-  const trimmedName = draft.name.trim();
-  if (!trimmedName) {
-    nameError = "Entity name is required.";
-  } else if (!ENTITY_NAME_PATTERN.test(trimmedName)) {
-    nameError = "Entity name must start with a lowercase letter and use only lowercase letters, digits, or underscores (max 40 chars).";
-  } else {
-    const reserved = getReservedEntityRoutePrefixes(catalog);
-    if (reserved.has(trimmedName)) {
-      nameError = `Entity "${trimmedName}" collides with a reserved brick route prefix (/api/${trimmedName}).`;
-    } else if (existingEntities.some((e) => e.name === trimmedName && e.name !== editingOriginalName)) {
-      nameError = `Entity "${trimmedName}" is already declared in this project.`;
-    }
-  }
-
-  if (draft.fields.length === 0) {
-    generalErrors.push("Entity must declare at least 1 field.");
-  } else if (draft.fields.length > 30) {
-    generalErrors.push("Entity cannot declare more than 30 fields.");
-  }
-
-  const seenNames = new Set<string>();
-  draft.fields.forEach((field, idx) => {
-    const fName = field.name.trim();
-    if (!fName) {
-      fieldErrors[idx] = "Field name is required.";
-      return;
-    }
-    if (RESERVED_FIELD_NAMES.has(fName)) {
-      fieldErrors[idx] = `Field name "${fName}" is reserved by the system (id, workspace_id, created_at, updated_at, rowid).`;
-      return;
-    }
-    if (!ENTITY_NAME_PATTERN.test(fName)) {
-      fieldErrors[idx] = "Field name must be snake_case (lowercase letters, digits, underscores, starting with a letter).";
-      return;
-    }
-    if (seenNames.has(fName)) {
-      fieldErrors[idx] = `Field "${fName}" is declared twice.`;
-      return;
-    }
-    seenNames.add(fName);
-
-    if (field.type === "enum") {
-      if (!field.values || field.values.length === 0) {
-        fieldErrors[idx] = "Enum field must specify at least 1 allowed value.";
-        return;
-      }
-      if (field.values.length > 20) {
-        fieldErrors[idx] = "Enum field cannot exceed 20 values.";
-        return;
-      }
-      const badVal = field.values.find((v) => !ENUM_VALUE_PATTERN.test(v));
-      if (badVal !== undefined) {
-        fieldErrors[idx] = `Enum value "${badVal}" must use lowercase letters, digits, or underscores.`;
-        return;
-      }
-      if (new Set(field.values).size !== field.values.length) {
-        fieldErrors[idx] = "Enum values must be unique.";
-        return;
-      }
-    }
-
-    if (field.type === "number" || field.type === "integer") {
-      if (field.min !== undefined && field.max !== undefined && field.min > field.max) {
-        fieldErrors[idx] = `Field "${fName}" has min (${field.min}) > max (${field.max}).`;
-        return;
-      }
-    }
-
-    if (field.type === "money") {
-      const currencies = field.currencies ?? [];
-      if (currencies.length === 0 || currencies.length > 20) {
-        fieldErrors[idx] = "Money field must list 1 to 20 currencies.";
-        return;
-      }
-      const badCode = currencies.find((c) => !/^[A-Z]{3}$/.test(c));
-      if (badCode !== undefined) {
-        fieldErrors[idx] = `Currency "${badCode}" must be a 3-letter upper-case ISO-4217 code such as INR.`;
-        return;
-      }
-      if (new Set(currencies).size !== currencies.length) {
-        fieldErrors[idx] = "Currencies must be unique.";
-        return;
-      }
-    }
-
-    if (field.type === "longtext" && field.maxLength !== undefined && (field.maxLength < 1 || field.maxLength > 100000)) {
-      fieldErrors[idx] = "Long text max length must be between 1 and 100000.";
-      return;
-    }
-
-    if (field.type === "relation" || field.relation) {
-      const rel = (field.relation ?? "").trim();
-      if (field.type === "relation" && !rel) {
-        fieldErrors[idx] = "Relation field must select a target entity.";
-        return;
-      }
-      if (rel && !ENTITY_RELATION_PATTERN.test(rel)) {
-        fieldErrors[idx] = `Invalid relation target "${rel}".`;
-        return;
-      }
-    }
-  });
-
-  const ok = !nameError && Object.keys(fieldErrors).length === 0 && generalErrors.length === 0;
-
-  return { ok, nameError, fieldErrors, generalErrors };
-}
-
-export function formatEntityCrudPreview(entity: EntityDefinition): {
-  baseRoute: string;
-  endpoints: Array<{ method: string; path: string; description: string }>;
-  requestBodySchema: Record<string, string>;
-  responseItemSchema: Record<string, string>;
-} {
-  const safeName = entity.name || "unnamed";
-  const baseRoute = `/api/entities/${safeName}`;
-  const requestBodySchema: Record<string, string> = {};
-  const responseItemSchema: Record<string, string> = {
-    id: "string (UUID)",
-  };
-
-  for (const f of entity.fields) {
-    if (!f.name) continue;
-    const reqTag = f.required ? "required" : "optional";
-    let typeDesc: string = f.type;
-    if (f.type === "enum") {
-      typeDesc = `enum(${f.values.join(" | ")})`;
-    } else if (f.type === "date") {
-      typeDesc = "string (YYYY-MM-DD)";
-    } else if (f.type === "money") {
-      typeDesc = `{amount: integer (minor units), currency: ${(f.currencies ?? []).join(" | ")}}`;
-    } else if (f.type === "longtext") {
-      typeDesc = `string (max ${f.maxLength ?? 20000})`;
-    } else if (f.type === "relation" || f.relation) {
-      typeDesc = `string (FK -> ${f.relation ?? "entity.id"})`;
-    }
-    requestBodySchema[f.name] = `${typeDesc} (${reqTag})`;
-    responseItemSchema[f.name] = typeDesc;
-  }
-
-  responseItemSchema.created_at = "string (ISO-8601)";
-  responseItemSchema.updated_at = "string (ISO-8601)";
-
-  return {
-    baseRoute,
-    endpoints: [
-      {
-        method: "GET",
-        path: `${baseRoute}?limit=50&offset=0`,
-        description: `List workspace ${safeName} rows (newest first)`,
-      },
-      {
-        method: "POST",
-        path: baseRoute,
-        description: `Create a new ${safeName} row bound to ctx.workspace.id`,
-      },
-      {
-        method: "GET",
-        path: `${baseRoute}/:id`,
-        description: `Read a single ${safeName} row by id + workspace_id`,
-      },
-      {
-        method: "PATCH",
-        path: `${baseRoute}/:id`,
-        description: `Update declared fields on ${safeName} row in ctx.workspace.id`,
-      },
-      {
-        method: "DELETE",
-        path: `${baseRoute}/:id`,
-        description: `Delete ${safeName} row in ctx.workspace.id`,
-      },
-    ],
-    requestBodySchema,
-    responseItemSchema,
-  };
-}
-
-export function formatEntityIsolationPreview(entity: EntityDefinition): string {
-  const safeName = entity.name || "unnamed";
-  const table = `"ent_${safeName}"`;
-  const cols = entity.fields
-    .filter((f) => f.name)
-    .map((f) => `"${f.name}"`)
-    .join(", ");
-  const selectCols = ['"id"', ...(cols ? [cols] : []), '"created_at"', '"updated_at"'].join(", ");
-  return [
-    `-- Mandatory Tenant Isolation Contract (AD-7 / C1):`,
-    `-- Every query binds ctx.workspace.id from the verified session guard; body/query workspace_id is ignored.`,
-    `SELECT ${selectCols} FROM ${table} WHERE "workspace_id" = :ctx.workspaceId ORDER BY "created_at" DESC LIMIT ? OFFSET ?;`,
-    `SELECT ${selectCols} FROM ${table} WHERE "id" = ? AND "workspace_id" = :ctx.workspaceId;`,
-    `INSERT INTO ${table} ("id", "workspace_id"${cols ? `, ${cols}` : ""}) VALUES (:uuid, :ctx.workspaceId${entity.fields
-      .filter((f) => f.name)
-      .map(() => ", ?")
-      .join("")});`,
-    `UPDATE ${table} SET ... WHERE "id" = ? AND "workspace_id" = :ctx.workspaceId;`,
-    `DELETE FROM ${table} WHERE "id" = ? AND "workspace_id" = :ctx.workspaceId;`,
-  ].join("\n");
-}
-
-export interface DestructiveEntityImpact {
-  isDestructive: boolean;
-  action: "remove_entity" | "update_entity";
-  entityName: string;
-  reasons: string[];
-  droppedFields: string[];
-  retypedFields: Array<{ name: string; fromType: string; toType: string }>;
-  affectedWorkflows: Array<{
-    workflowId: string;
-    workflowName: string;
-    nodeIds: string[];
-  }>;
-}
-
-export function computeDestructiveEntityImpact(
-  action: "remove_entity" | "update_entity",
-  entityName: string,
-  beforeEntity: EntityDefinition | null | undefined,
-  afterEntity: EntityDefinition | null | undefined,
-  workflows: ReadonlyArray<WorkflowDefinition>,
-): DestructiveEntityImpact {
-  const reasons: string[] = [];
-  const droppedFields: string[] = [];
-  const retypedFields: Array<{ name: string; fromType: string; toType: string }> = [];
-
-  if (action === "remove_entity") {
-    reasons.push(`Drops table "ent_${entityName}" and permanently deletes all tenant rows in every workspace.`);
-    if (beforeEntity) {
-      for (const f of beforeEntity.fields) {
-        droppedFields.push(f.name);
-      }
-    }
-  } else if (action === "update_entity" && beforeEntity && afterEntity) {
-    const afterMap = new Map(afterEntity.fields.map((f) => [f.name, f]));
-    for (const prevField of beforeEntity.fields) {
-      const nextField = afterMap.get(prevField.name);
-      if (!nextField) {
-        droppedFields.push(prevField.name);
-        reasons.push(`Drops column "${prevField.name}" (${prevField.type}) from "ent_${entityName}", losing stored values in that column.`);
-      } else if (prevField.type !== nextField.type) {
-        retypedFields.push({
-          name: prevField.name,
-          fromType: prevField.type,
-          toType: nextField.type,
-        });
-        reasons.push(`Changes column "${prevField.name}" type from ${prevField.type} to ${nextField.type} on "ent_${entityName}".`);
-      }
-    }
-  }
-
-  const affectedWorkflows: Array<{
-    workflowId: string;
-    workflowName: string;
-    nodeIds: string[];
-  }> = [];
-
-  for (const wf of workflows) {
-    const matchingNodes: string[] = [];
-    for (const node of wf.nodes) {
-      const dataStr = JSON.stringify(node.data ?? {});
-      const touchesEntity =
-        node.data?.entity === entityName ||
-        (node.type.startsWith("dynamic-entities.") && dataStr.includes(entityName)) ||
-        dataStr.includes(`"${entityName}"`) ||
-        dataStr.includes(`${entityName}.`);
-      const touchesField = droppedFields.some(
-        (f) => dataStr.includes(f) || wf.edges.some((e) => e.sourceHandle === `col-${f}` || e.targetHandle === `col-${f}`),
-      );
-      if (touchesEntity || touchesField) {
-        matchingNodes.push(node.id);
-      }
-    }
-    if (matchingNodes.length > 0) {
-      affectedWorkflows.push({
-        workflowId: wf.id,
-        workflowName: wf.name,
-        nodeIds: matchingNodes,
-      });
-    }
-  }
-
-  return {
-    isDestructive: action === "remove_entity" || droppedFields.length > 0 || retypedFields.length > 0,
-    action,
-    entityName,
-    reasons,
-    droppedFields,
-    retypedFields,
-    affectedWorkflows,
-  };
 }
 
 interface BrickEnableConflict {
@@ -1448,9 +959,18 @@ export interface BrickEnablePreview {
     migrations: string[];
     routes: string[];
     nodes: Array<{ type: string; label: string; role: "trigger" | "action" | "logic" }>;
+    /** Story 10.2: the tables the brick creates (its workspace tables, then its global ones). */
+    tables: string[];
   };
   isExperimental: boolean;
   maturityReason?: string;
+  /**
+   * Story 10.2: the bricks this turn-on would turn on (needed bricks and the brick) that move money, by the one list in
+   * packages/blueprint (AD-9). Studio only shows it; studio-api's AD-V8 gate decides what an agent may apply.
+   */
+  moneyBricks: string[];
+  /** Story 10.2: the bricks this turn-on would turn on (needed bricks and the brick) that are experimental. */
+  experimentalBricks: string[];
 }
 
 const PREFERRED_CAPABILITY_PROVIDER: Record<string, string> = {
@@ -1573,32 +1093,71 @@ export function computeBrickEnablePreview(
     conflicts,
     adds: {
       migrations: [...(manifest.migrations ?? [])],
-      routes: (manifest.routePrefixes ?? []).map((p) => `/api/${p}`),
+      routes: brickRoutes(manifest),
       nodes: (manifest.nodes ?? []).map((n) => ({
         type: n.type,
         label: n.label,
         role: n.role,
       })),
+      tables: brickTables(manifest),
     },
     isExperimental: (manifest.ui?.maturity ?? "production") === "experimental",
     maturityReason: manifest.ui?.maturityReason,
+    moneyBricks: candidateBatchIds.filter((id) => (MONEY_AFFECTING_BRICKS as readonly string[]).includes(id)),
+    experimentalBricks: candidateBatchIds.filter((id) => catalog[id]?.ui?.maturity === "experimental"),
   };
 }
 
 export interface BrickDisableImpact {
   brickId: string;
   manifest: CatalogBrickManifest;
+  /**
+   * Every brick on that stops working without this one: those that need one of its capabilities, then (story 10.3)
+   * those that need a capability of a brick turned off with it. Each brick once, deepest first, so removing them in this
+   * order and the brick last undoes in the reverse order, providers back before the bricks that need them.
+   */
   dependentBricks: Array<{
     brickId: string;
     displayName: string;
     requiredCapability: string;
+    /** 1 for a brick that needs this one directly, 2 for one that needs such a brick, and so on. */
+    depth: number;
   }>;
+  /** The workflows holding a step of any brick this turns off; the steps stay and stop working. */
   dependentWorkflows: Array<{
     workflowId: string;
     workflowName: string;
     nodeIds: string[];
+    /** Story 10.3: those steps' labels (else their type), in the workflow's order. */
+    steps: string[];
+    /** Story 10.3: true when the workflow holds a money step. */
+    movesMoney: boolean;
   }>;
+  /** Story 10.3: what the bricks turned off take away: their routes, workflow steps and tables. */
+  removes: {
+    routes: string[];
+    nodes: Array<{ type: string; label: string; role: "trigger" | "action" | "logic" }>;
+    tables: string[];
+  };
+  /** Story 10.3: the bricks this turns off that move money, by the one list in packages/blueprint (AD-9). */
+  moneyBricks: string[];
 }
+
+/** The routes a brick mounts and the tables it creates (the turn-on preview's "What it adds", the turn-off's "What is removed"). */
+function brickRoutes(manifest: CatalogBrickManifest): string[] {
+  return (manifest.routePrefixes ?? []).map((p) => `/api/${p}`);
+}
+
+function brickTables(manifest: CatalogBrickManifest): string[] {
+  return [...new Set([...(manifest.workspaceData?.tables ?? []).map((t) => t.table), ...(manifest.globalTables ?? []).map((t) => t.table)])];
+}
+
+/**
+ * A capability without its version ("oidc-verifier@^1.0.0" -> "oidc-verifier"). Story 10.3: the turn-off impact
+ * matches requirements to providers by name and ignores versions on purpose, as readiness and the assembler compare
+ * capability names, so a brick needing "oidc-verifier@^1.0.0" is a dependent of one providing "oidc-verifier@1.0.0".
+ */
+const capabilityName = (cap: string) => (cap.includes("@") ? cap.slice(0, cap.indexOf("@")) : cap);
 
 export function computeBrickDisableImpact(
   brickId: string,
@@ -1608,50 +1167,49 @@ export function computeBrickDisableImpact(
   const manifest = catalog[brickId];
   if (!manifest) return null;
 
-  const remainingEnabledIds = (state?.bricks ?? []).map((b) => b.id).filter((id) => id !== brickId);
+  const enabledIds = [...new Set((state?.bricks ?? []).map((b) => b.id))];
+  const removed = new Set<string>([brickId]);
+  const dependentBricks: BrickDisableImpact["dependentBricks"] = [];
 
-  const remainingCapabilities = new Set<string>();
-  for (const id of remainingEnabledIds) {
-    const m = catalog[id];
-    for (const cap of m?.provides ?? []) {
-      remainingCapabilities.add(cap);
+  // Story 10.3: rounds until nothing more breaks. A brick breaks when it needs a capability that no brick left on
+  // provides; a brick turned off in one round can break more bricks in the next.
+  for (let depth = 1; ; depth += 1) {
+    const remainingCapabilities = new Set<string>();
+    for (const id of enabledIds) {
+      if (removed.has(id)) continue;
+      for (const cap of catalog[id]?.provides ?? []) remainingCapabilities.add(capabilityName(cap));
     }
-  }
+    const removedCapabilities = new Set<string>();
+    for (const id of removed) for (const cap of catalog[id]?.provides ?? []) removedCapabilities.add(capabilityName(cap));
 
-  const dependentBricks: Array<{
-    brickId: string;
-    displayName: string;
-    requiredCapability: string;
-  }> = [];
-
-  for (const id of remainingEnabledIds) {
-    const m = catalog[id];
-    if (!m) continue;
-    for (const req of m.requires ?? []) {
-      if (manifest.provides.includes(req) && !remainingCapabilities.has(req)) {
-        dependentBricks.push({
-          brickId: id,
-          displayName: m.ui?.displayName ?? id,
-          requiredCapability: req,
-        });
-      }
+    const broken: BrickDisableImpact["dependentBricks"] = [];
+    for (const id of enabledIds) {
+      if (removed.has(id)) continue;
+      const m = catalog[id];
+      if (!m) continue;
+      const need = (m.requires ?? []).map(capabilityName).find((req) => removedCapabilities.has(req) && !remainingCapabilities.has(req));
+      if (need) broken.push({ brickId: id, displayName: m.ui?.displayName ?? id, requiredCapability: need, depth });
     }
+    if (broken.length === 0) break;
+    for (const b of broken) removed.add(b.brickId);
+    dependentBricks.push(...broken);
   }
+  dependentBricks.sort((a, b) => b.depth - a.depth);
 
-  const declaredNodeTypes = new Set((manifest.nodes ?? []).map((n) => n.type));
-  const dependentWorkflows: Array<{
-    workflowId: string;
-    workflowName: string;
-    nodeIds: string[];
-  }> = [];
+  const removedManifests = [...removed].map((id) => catalog[id]).filter((m): m is CatalogBrickManifest => Boolean(m));
+  const removedNodeTypes = new Set(removedManifests.flatMap((m) => (m.nodes ?? []).map((n) => n.type)));
+  const usesRemoved = (type: string) => removedNodeTypes.has(type) || [...removed].some((id) => type.startsWith(`${id}.`));
 
+  const dependentWorkflows: BrickDisableImpact["dependentWorkflows"] = [];
   for (const wf of state?.workflows ?? []) {
-    const matchingNodes = wf.nodes.filter((n) => n.type.startsWith(`${brickId}.`) || declaredNodeTypes.has(n.type));
+    const matchingNodes = wf.nodes.filter((n) => usesRemoved(n.type));
     if (matchingNodes.length > 0) {
       dependentWorkflows.push({
         workflowId: wf.id,
         workflowName: wf.name,
         nodeIds: matchingNodes.map((n) => n.id),
+        steps: matchingNodes.map((n) => (typeof n.label === "string" && n.label.trim() ? n.label.trim() : n.type)),
+        movesMoney: wf.nodes.some((n) => isMoneyNodeType(n.type)),
       });
     }
   }
@@ -1661,10 +1219,16 @@ export function computeBrickDisableImpact(
     manifest,
     dependentBricks,
     dependentWorkflows,
+    removes: {
+      routes: [...new Set(removedManifests.flatMap(brickRoutes))],
+      nodes: removedManifests.flatMap((m) => (m.nodes ?? []).map((n) => ({ type: n.type, label: n.label, role: n.role }))),
+      tables: [...new Set(removedManifests.flatMap(brickTables))],
+    },
+    moneyBricks: [...removed].filter((id) => (MONEY_AFFECTING_BRICKS as readonly string[]).includes(id)),
   };
 }
 
-export function validateBrickSettingValue(
+function validateBrickSettingValue(
   key: string,
   rawValue: unknown,
   def: CatalogSettingDefinition,
@@ -1731,7 +1295,7 @@ export function validateBrickSettingValue(
   }
 }
 
-export type PaletteCategory = "triggers" | "brick-actions" | "integrations" | "logic" | "data" | "http";
+type PaletteCategory = "triggers" | "brick-actions" | "integrations" | "logic" | "data" | "http";
 
 export interface PaletteNodeItem {
   type: string;
@@ -1841,7 +1405,8 @@ export function isTriggerNodeType(
   catalog: Record<string, CatalogBrickManifest> = DEFAULT_CATALOG,
   projectIntegrations?: ProjectIntegrationRecords,
 ): boolean {
-  return getCatalogNodeDefinition(nodeType, catalog, projectIntegrations).role === "trigger";
+  // Story 9.5 review: the blueprint's one predicate, so Studio and set_workflow_trigger agree on the trigger step.
+  return isTriggerStepType(nodeType, getCatalogNodeDefinition(nodeType, catalog, projectIntegrations).role === "trigger" ? "trigger" : undefined);
 }
 
 export function getPaletteCatalogItems(
@@ -2139,6 +1704,21 @@ export interface UpstreamAncestorNodeInfo {
   role: CatalogNodeDefinition["role"];
   boundEntityName: string | null;
   fields: DataPillFieldOption[];
+  /**
+   * Story 9.13: the step's output also has fields nobody declared (a trigger that spreads its payload at the top), so an
+   * expression naming another field is not an error here; the run says if it is missing.
+   */
+  acceptsAnyField?: boolean;
+  /**
+   * Story 9.13 review: field names an expression may use though the picker doesn't offer them. A trigger's output port
+   * ids (`out`): earlier canvases offered them, and `{{steps.trigger.output.out}}` still resolves at run time.
+   */
+  hiddenFieldNames?: string[];
+}
+
+/** The field names an expression may use on an earlier step: those offered, hidden ones, and "*" for any. */
+export function ancestorAcceptedFields(anc: UpstreamAncestorNodeInfo): string[] {
+  return [...anc.fields.map((f) => f.fieldName), ...(anc.hiddenFieldNames ?? []), ...(anc.acceptsAnyField ? ["*"] : [])];
 }
 
 export function getUpstreamAncestorNodes(
@@ -2194,6 +1774,30 @@ export function getUpstreamAncestorNodes(
       });
     };
 
+    // Story 9.13: a trigger offers exactly the paths its output has at run time (@tangebricks/sdk trigger-outputs, which
+    // the runtime's trigger executors are tested against): Entity Record Created holds the record under `record`, so a
+    // bound table's columns are `record.<column>`.
+    const columns = boundEntity
+      ? [{ name: "id", dataType: "string" as const }, ...boundEntity.fields.map((f) => ({ name: f.name, dataType: entityFieldTypeToPortDataType(f.type) }))]
+      : [];
+    const shape = triggerOutputShape(ancNode.type);
+    const triggerFields = triggerOutputFields(ancNode.type, columns);
+    if (shape && triggerFields) {
+      const fixed = new Set(shape.fixed.map((f) => f.path));
+      for (const f of triggerFields) addField(f.path, f.label, f.dataType, fixed.has(f.path) ? "node-output" : "entity-column");
+      return {
+        node: ancNode,
+        label: nodeLabel,
+        type: ancNode.type,
+        role: baseDef.role,
+        boundEntityName: boundEntity?.name ?? null,
+        fields,
+        // A payload spread at the top whose fields nobody declared (no bound table) may hold any field.
+        acceptsAnyField: shape.payloadAt === "" && columns.length === 0,
+        hiddenFieldNames: baseDef.outputs.map((p) => p.id),
+      };
+    }
+
     if (boundEntity) {
       addField("id", "id", "string", "entity-column");
       for (const f of boundEntity.fields) {
@@ -2224,9 +1828,13 @@ export function getUpstreamAncestorNodes(
   });
 }
 
+/** Story 9.10: why a wire can't be made, so a surface can say it in its own words (the step names, not ids). */
+type WorkflowConnectionProblem = "missing" | "self" | "trigger" | "no-port" | "type" | "duplicate" | "cycle";
+
 export interface WorkflowConnectionCheckResult {
   ok: boolean;
   reason?: string;
+  problem?: WorkflowConnectionProblem;
   sourcePort?: CatalogNodePort;
   targetPort?: CatalogNodePort;
 }
@@ -2242,19 +1850,19 @@ export function validateWorkflowConnection(
   projectIntegrations?: ProjectIntegrationRecords,
 ): WorkflowConnectionCheckResult {
   if (!sourceNodeId || !targetNodeId) {
-    return { ok: false, reason: "Select both source and target nodes." };
+    return { ok: false, reason: "Select both source and target nodes.", problem: "missing" };
   }
   if (sourceNodeId === targetNodeId) {
-    return { ok: false, reason: "Cannot connect a node to itself." };
+    return { ok: false, reason: "Cannot connect a node to itself.", problem: "self" };
   }
 
   const sourceNode = workflow.nodes.find((n) => n.id === sourceNodeId);
   const targetNode = workflow.nodes.find((n) => n.id === targetNodeId);
   if (!sourceNode) {
-    return { ok: false, reason: `Source node "${sourceNodeId}" not found.` };
+    return { ok: false, reason: `Source node "${sourceNodeId}" not found.`, problem: "missing" };
   }
   if (!targetNode) {
-    return { ok: false, reason: `Target node "${targetNodeId}" not found.` };
+    return { ok: false, reason: `Target node "${targetNodeId}" not found.`, problem: "missing" };
   }
 
   const targetDef = getCatalogNodeDefinition(targetNode.type, catalog, projectIntegrations);
@@ -2265,6 +1873,7 @@ export function validateWorkflowConnection(
     return {
       ok: false,
       reason: `Cannot connect to trigger node "${targetNode.label ?? targetNode.id}" (no input ports).`,
+      problem: "trigger",
     };
   }
 
@@ -2278,12 +1887,14 @@ export function validateWorkflowConnection(
     return {
       ok: false,
       reason: `Source node "${sourceNodeId}" has no output port "${resolvedSourceHandle}".`,
+      problem: "no-port",
     };
   }
   if (!targetPort) {
     return {
       ok: false,
       reason: `Target node "${targetNodeId}" has no input port "${resolvedTargetHandle}".`,
+      problem: "no-port",
     };
   }
 
@@ -2294,6 +1905,7 @@ export function validateWorkflowConnection(
     return {
       ok: false,
       reason: `Cannot connect ${sourcePort.dataType} output to ${targetPort.dataType} input`,
+      problem: "type",
       sourcePort,
       targetPort,
     };
@@ -2307,6 +1919,7 @@ export function validateWorkflowConnection(
     return {
       ok: false,
       reason: `Port ${sourceNodeId}.${sourcePort.id} is already connected to ${targetNodeId}.${targetPort.id}.`,
+      problem: "duplicate",
       sourcePort,
       targetPort,
     };
@@ -2328,6 +1941,7 @@ export function validateWorkflowConnection(
       return {
         ok: false,
         reason: `Cannot connect ${sourceNodeId} → ${targetNodeId}: creates a cycle in the workflow DAG.`,
+        problem: "cycle",
         sourcePort,
         targetPort,
       };
@@ -2512,6 +2126,21 @@ export function computeStudioValidationIssues(
         selection: parsedBrickId ? { kind: "brick", id: parsedBrickId } : null,
         fieldKey: parsedSecretName ?? "secrets",
         brickId: parsedBrickId,
+      });
+    } else if (need.code === "STEP_BRICK_OFF") {
+      // Story 10.3 review: `bricks.<brick>.steps.<workflow>.<step>`; the fix opens the brick on Bricks.
+      pushIssue({
+        id: `need:step-brick-off:${need.path}`,
+        code: need.code,
+        severity: "error",
+        category: "brick",
+        message: need.message,
+        suggestedFix: need.suggestedFix,
+        nav: "bricks",
+        selection: parsedBrickId ? { kind: "brick", id: parsedBrickId } : null,
+        brickId: parsedBrickId,
+        workflowId: pathParts[3],
+        nodeId: pathParts[4],
       });
     } else if (
       need.code === "BRICK_CONFLICT" ||
@@ -2748,7 +2377,8 @@ export function computeStudioValidationIssues(
       const ancestorById = new Map(ancestors.map((a) => [a.node.id, a]));
       const ancestorNodeOutputs: Record<string, string[]> = {};
       for (const anc of ancestors) {
-        ancestorNodeOutputs[anc.node.id] = anc.fields.map((f) => f.fieldName);
+        // Story 9.13: as the inspector checks it (ancestorFieldMap).
+        ancestorNodeOutputs[anc.node.id] = ancestorAcceptedFields(anc);
       }
 
       for (const [fieldKey, rawVal] of Object.entries(rawData)) {

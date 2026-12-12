@@ -1,6 +1,7 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { WorkflowCanvasView } from "../src/components/WorkflowCanvasView.tsx";
+import { edgeItemCountsOf } from "../src/pages/workflows/edge-items.tsx";
 import { useStudioStore } from "../src/store.ts";
 import { DEFAULT_CATALOG } from "../src/types.ts";
 import type { BlueprintState } from "../src/types.ts";
@@ -98,7 +99,7 @@ describe("WorkflowCanvasView — Live Telemetry Node Overlays, Edge Item Counts 
   });
 
   test("renders live WebSocket telemetry transitions (queued -> running -> succeeded/skipped/failed), edge item counts, and respects prefers-reduced-motion: reduce", async () => {
-    render(<WorkflowCanvasView />);
+    render(<WorkflowCanvasView renderEmpty={() => null} />);
 
     // 1. Emit queued frames for all 4 nodes
     act(() => {
@@ -123,7 +124,6 @@ describe("WorkflowCanvasView — Live Telemetry Node Overlays, Edge Item Counts 
     for (const nodeId of ["step_trigger", "step_if", "step_debit", "step_notify"]) {
       const badge = screen.getByTestId(`node-telemetry-badge-${nodeId}`);
       expect(badge.getAttribute("data-status")).toBe("queued");
-      expect(badge.textContent).toContain("⏳");
       expect(badge.textContent).toContain("Queued");
     }
 
@@ -147,7 +147,6 @@ describe("WorkflowCanvasView — Live Telemetry Node Overlays, Edge Item Counts 
 
     const runningBadge = screen.getByTestId("node-telemetry-badge-step_trigger");
     expect(runningBadge.getAttribute("data-status")).toBe("running");
-    expect(runningBadge.textContent).toContain("⟳");
     expect(runningBadge.textContent).toContain("Running");
     expect(runningBadge.className).toContain("animate-pulse");
 
@@ -228,23 +227,23 @@ describe("WorkflowCanvasView — Live Telemetry Node Overlays, Edge Item Counts 
 
     const debitBadge = screen.getByTestId("node-telemetry-badge-step_debit");
     expect(debitBadge.getAttribute("data-status")).toBe("succeeded");
-    expect(debitBadge.textContent).toContain("✓");
     expect(debitBadge.textContent).toContain("Succeeded");
     expect(debitBadge.textContent).toContain("14 ms");
 
     const skippedBadge = screen.getByTestId("node-telemetry-badge-step_notify");
     expect(skippedBadge.getAttribute("data-status")).toBe("skipped");
-    expect(skippedBadge.textContent).toContain("—");
     expect(skippedBadge.textContent).toContain("Skipped");
 
-    // Verify traversed edge item-count pills: e_trig_if has 3 items, e_if_true has 1 item, e_if_false is not traversed
-    const edgeTrigIf = screen.getByTestId("edge-item-count-e_trig_if");
-    expect(edgeTrigIf.textContent).toContain("3 items");
-    const edgeIfTrue = screen.getByTestId("edge-item-count-e_if_true");
-    expect(edgeIfTrue.textContent).toContain("1 item");
-    expect(screen.queryByTestId("edge-item-count-e_if_false")).toBeNull();
+    // Verify traversed edge item counts (story 13.3: each is its wire's label; the "Traversed Edges" strip is gone):
+    // e_trig_if has 3 items, e_if_true has 1 item, e_if_false is not traversed
+    expect(screen.queryByTestId("canvas-edge-telemetry-bar")).toBeNull();
+    const workflow = useStudioStore.getState().projectState!.workflows.find((w) => w.id === "wf_branching")!;
+    const counts = edgeItemCountsOf(workflow.edges, useStudioStore.getState().nodeTelemetryByWorkflow.wf_branching ?? {});
+    expect(counts.get("e_trig_if")?.label).toBe("3 items");
+    expect(counts.get("e_if_true")?.label).toBe("1 item");
+    expect(counts.has("e_if_false")).toBe(false);
 
-    // 4. Click Test workflow button and verify failed step badge + error summary tooltip
+    // 4. Run the workflow as a test and verify failed step badge + error summary tooltip
     globalThis.fetch = vi.fn().mockResolvedValue(
       new Response(
         JSON.stringify({
@@ -284,12 +283,14 @@ describe("WorkflowCanvasView — Live Telemetry Node Overlays, Edge Item Counts 
       ),
     ) as unknown as typeof fetch;
 
-    fireEvent.click(screen.getByTestId("test-workflow-button"));
+    // Story 9.7: the header's Test runs the workflow (test-run-popover.tsx); the canvas shows each step's result.
+    await act(async () => {
+      await useStudioStore.getState().executeWorkflowTestRun("wf_branching", { mode: "test", triggerPayload: {} });
+    });
 
     await waitFor(() => {
       const failedBadge = screen.getByTestId("node-telemetry-badge-step_debit");
       expect(failedBadge.getAttribute("data-status")).toBe("failed");
-      expect(failedBadge.textContent).toContain("✕");
       expect(failedBadge.textContent).toContain("Failed");
     });
 

@@ -6,14 +6,17 @@ import { splitStatements } from "@tangebricks/sdk";
 import type { D1Like } from "@tangebricks/sdk";
 import backfillMigrationSql from "../migrations/0009_backfill_project_purges.sql?raw";
 import { ProjectStillExistsError, purgeProjectState } from "../src/project-purge.ts";
+import { sandboxDurableObjectName } from "../src/sandbox-do.ts";
+import type { SandboxDoNamespace, SandboxDoRpc } from "../src/sandbox-do.ts";
 
 // Project slugs are global (`projects.project_id` is the primary key). When an org is deleted its projects rows go, and
 // another org may later create a project with the same slug. Everything Studio keeps per project is keyed by that slug:
-// the Blueprint DO (named by the slug), the hosted sandbox (`sbx-<slug>`) and many STUDIO_DB tables. The new
+// the Blueprint DO (named by the slug), the sandbox DO (`<slug>/<sandboxId>`) and many STUDIO_DB tables. The new
 // project must start empty: none of the deleted org's blueprint, revisions, proposals, approvals, secrets, sandbox or
 // history may reach it.
 
 const studioEnv = env as unknown as StudioApiEnv;
+const sandboxNamespace = studioEnv.SANDBOX_DO as unknown as SandboxDoNamespace;
 
 async function signIn(label: string): Promise<{
   orgId: string;
@@ -100,7 +103,7 @@ function blueprintWithFailingPurge(): StudioApiEnv["BLUEPRINT_DO"] {
   } as unknown as StudioApiEnv["BLUEPRINT_DO"];
 }
 
-/** Writes what a project of `org.orgId` holds: a template blueprint, a secret and a hosted sandbox. */
+/** Writes what a project of `org.orgId` holds: a template blueprint, a secret and a hosted sandbox (with its DO database). */
 async function buildProject(org: { orgId: string; req: (path: string, init?: RequestInit) => Promise<Response> }, slug: string, marker: string): Promise<void> {
   const created = await org.req(`/api/orgs/${org.orgId}/projects`, {
     method: "POST",
@@ -114,17 +117,28 @@ async function buildProject(org: { orgId: string; req: (path: string, init?: Req
   expect(secret.status, await secret.clone().text()).toBeLessThan(300);
   const deploy = await org.req(`/api/projects/${slug}/sandbox/deploy`, { method: "POST", body: JSON.stringify({ orgId: org.orgId }) });
   expect(deploy.status, await deploy.clone().text()).toBe(200);
-  expect(getStudioSandboxPlatform().getWorker("px-sandboxes", `sbx-${slug}`)).not.toBeNull();
+  const sandboxId = `sbx-${slug}`;
+  const stub = sandboxNamespace.get(sandboxNamespace.idFromName(sandboxDurableObjectName(slug, sandboxId))) as unknown as SandboxDoRpc;
+  expect((await stub.call({ op: "ensureDatabase", sandboxId }, Date.now())).ok).toBe(true);
 }
 
 /** Asserts the slug holds nothing of a deleted project: no secret, sandbox or blueprint rows or objects. */
 async function expectSlugEmpty(slug: string): Promise<void> {
   const sandboxId = `sbx-${slug}`;
-  for (const table of ["studio_secret_vault", "studio_connections_metadata", "studio_sandboxes", "deployment_steps", "studio_builds", "builds"]) {
+  for (const table of [
+    "studio_secret_vault",
+    "studio_connections_metadata",
+    "studio_sandboxes",
+    "sandbox_deploys",
+    "deployment_steps",
+    "studio_builds",
+    "builds",
+  ]) {
     expect(await countRows(table, "project_id", slug), table).toBe(0);
   }
   expect(getStudioSandboxPlatform().getWorker("px-sandboxes", sandboxId)).toBeNull();
-  expect(getStudioSandboxPlatform().getDatabase(sandboxId)).toBeNull();
+  const stub = sandboxNamespace.get(sandboxNamespace.idFromName(sandboxDurableObjectName(slug, sandboxId))) as unknown as SandboxDoRpc;
+  expect(await stub.call({ op: "getDatabaseHandle", sandboxId }, Date.now())).toEqual({ ok: true, value: null });
   const blueprint = studioEnv.BLUEPRINT_DO.get(studioEnv.BLUEPRINT_DO.idFromName(slug));
   const dump = (await (await blueprint.fetch(`http://blueprint-do/sqlite-dump?project=${slug}`)).json()) as Record<string, unknown[]>;
   expect(dump.revisions).toEqual([]);
@@ -206,10 +220,13 @@ describe("a project slug reused after its org was deleted starts empty", () => {
       .bind(`apr-${marker}`, a.orgId, slug, JSON.stringify({ note: marker }), nowIso, new Date(Date.now() + 3_600_000).toISOString())
       .run();
 
-    // A hosted sandbox (Studio's in-memory platform).
+    // A hosted sandbox (in-memory platform in this suite), and the sandbox Durable Object a deployed Studio would use.
     const deployA = await a.req(`/api/projects/${slug}/sandbox/deploy`, { method: "POST", body: JSON.stringify({ orgId: a.orgId }) });
     expect(deployA.status, await deployA.clone().text()).toBe(200);
     expect(((await deployA.json()) as { sandboxId: string }).sandboxId).toBe(sandboxId);
+    const sandboxStub = sandboxNamespace.get(sandboxNamespace.idFromName(sandboxDurableObjectName(slug, sandboxId))) as unknown as SandboxDoRpc;
+    const ensured = await sandboxStub.call({ op: "ensureDatabase", sandboxId }, Date.now());
+    expect(ensured.ok).toBe(true);
 
     expect(await countRows("studio_sandboxes", "project_id", slug)).toBe(1);
     expect(await countRows("studio_secret_vault", "project_id", slug)).toBe(1);
@@ -260,10 +277,13 @@ describe("a project slug reused after its org was deleted starts empty", () => {
     expect(sandboxB.sandbox).toBeNull();
     expect(getStudioSandboxPlatform().getWorker("px-sandboxes", sandboxId)).toBeNull();
     expect(getStudioSandboxPlatform().getDatabase(sandboxId)).toBeNull();
+    const sandboxDo = await sandboxStub.call({ op: "getDatabaseHandle", sandboxId }, Date.now());
+    expect(sandboxDo).toEqual({ ok: true, value: null });
 
     // Nothing of org A's is left under the slug in STUDIO_DB's per-project tables.
     for (const table of [
       "studio_sandboxes",
+      "sandbox_deploys",
       "studio_secret_vault",
       "studio_connections_metadata",
       "studio_approval_requests",
@@ -407,41 +427,40 @@ describe("a project slug reused after its org was deleted starts empty", () => {
   test("a sandbox purge is refused once the slug belongs to a project again, mid-purge included", async () => {
     await ensureStudioD1Schema(studioEnv.STUDIO_DB);
     const slug = `sbxguard-${crypto.randomUUID().slice(0, 8)}`;
-    const a = await signIn("sbxguard-a");
-    await buildProject(a, slug, `sbxguardmark${crypto.randomUUID().slice(0, 6)}`);
-    await deleteLikeBeforeTheFix(slug);
+    const sandboxId = `sbx-${slug}`;
+    const stub = sandboxNamespace.get(sandboxNamespace.idFromName(sandboxDurableObjectName(slug, sandboxId))) as unknown as SandboxDoRpc;
+    expect((await stub.call({ op: "ensureDatabase", sandboxId }, Date.now())).ok).toBe(true);
 
-    // Another org claims the slug after the purge's first check, while it looks up the project's sandboxes.
+    // Another org claims the slug after the purge's first check, just before the sandbox step.
+    const reclaim = () =>
+      studioEnv.STUDIO_DB.prepare(
+        "INSERT INTO projects (project_id, org_id, current_revision, semantic_hash, updated_at) VALUES (?, 'org_reclaimer', 0, 'h', ?)",
+      )
+        .bind(slug, new Date().toISOString())
+        .run();
     let reclaimed = false;
-    const db = new Proxy(studioEnv.STUDIO_DB, {
-      get(target, prop) {
-        if (prop === "prepare") {
-          return (query: string) => {
-            const statement = target.prepare(query);
-            if (reclaimed || !query.startsWith("SELECT sandbox_id, dispatch_namespace FROM studio_sandboxes")) return statement;
-            reclaimed = true;
-            return {
-              bind: (...values: unknown[]) => ({
-                all: async <Row>() => {
-                  await target
-                    .prepare("INSERT INTO projects (project_id, org_id, current_revision, semantic_hash, updated_at) VALUES (?, 'org_reclaimer', 0, 'h', ?)")
-                    .bind(slug, new Date().toISOString())
-                    .run();
-                  return statement.bind(...values).all<Row>();
-                },
-              }),
-            };
-          };
-        }
-        const value = Reflect.get(target, prop) as unknown;
-        return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+    const namespace = {
+      idFromName: (name: string) => sandboxNamespace.idFromName(name),
+      get: (id: DurableObjectId) => {
+        const real = sandboxNamespace.get(id) as SandboxDoRpc;
+        return {
+          call: async (op: Parameters<SandboxDoRpc["call"]>[0], nowMs: number) => {
+            if (!reclaimed) {
+              reclaimed = true;
+              await reclaim();
+            }
+            return real.call(op, nowMs);
+          },
+        };
       },
-    });
-    await expect(purgeProjectState({ ...studioEnv, STUDIO_DB: db }, slug, { sandboxPlatformFor: () => getStudioSandboxPlatform() })).rejects.toBeInstanceOf(
+    };
+    await expect(purgeProjectState({ ...studioEnv, SANDBOX_DO: namespace as unknown as StudioApiEnv["SANDBOX_DO"] }, slug)).rejects.toBeInstanceOf(
       ProjectStillExistsError,
     );
-    expect(reclaimed).toBe(true);
-    expect(getStudioSandboxPlatform().getWorker("px-sandboxes", `sbx-${slug}`)).not.toBeNull();
+    expect(await stub.call({ op: "getDatabaseHandle", sandboxId }, Date.now())).toMatchObject({ ok: true, value: { sandboxId } });
+    // The project's own fresh claim may purge it.
+    expect(await stub.call({ op: "purge", project: slug, claimedByOrgId: "org_reclaimer" }, Date.now())).toEqual({ ok: true, value: null });
+    expect(await stub.call({ op: "getDatabaseHandle", sandboxId }, Date.now())).toEqual({ ok: true, value: null });
   });
 
   test("while a deleted project's purge is pending, a write cannot claim its slug; project create purges and clears it", async () => {

@@ -10,10 +10,13 @@ import { sha256Hex } from "@tangebricks/assembler";
 import type { Op } from "@tangebricks/blueprint";
 import type { D1Like, D1Result, D1Statement } from "@tangebricks/sdk";
 import { upsertRunRecord } from "../../../packages/telemetry/src/index.ts";
-import tailwindcss from "tailwindcss";
+import tailwindcss from "@tailwindcss/vite";
+import { tanstackRouter } from "@tanstack/router-plugin/vite";
+import { routerPluginOptions } from "../scripts/route-tree.ts";
 import { BlueprintDO, createStudioApiApp, ensureStudioD1Schema } from "../../studio-api/src/index.ts";
+import { createNodeSandboxDurableObjectNamespace } from "../../../scripts/lib/node-sandbox-do.ts";
+import { generateVapidPair } from "../../../scripts/lib/vapid-pair.ts";
 import type { StudioApiEnv } from "../../studio-api/src/index.ts";
-import tailwindConfig from "../tailwind.config.ts";
 import { e2eConnectedProjectOptions } from "./connected-project-stubs.ts";
 
 // Story 2.14: the app with stubs for a connected project's status endpoint and Cloudflare's Analytics Engine SQL API.
@@ -412,8 +415,8 @@ async function seedRealStudioBackend(env: StudioApiEnv): Promise<void> {
   const orgBody = (await createOrgRes.json()) as { org: { id: string } };
   const acmeOrgId = orgBody.org.id;
 
-  // 3. Add Viewer User to Acme Org with role 'viewer'
-  await apiCall(`/api/orgs/${encodeURIComponent(acmeOrgId)}/members`, {
+  // 3. Add Viewer User to Acme Org with role 'viewer': story 11.16, Alice invites them and they accept.
+  const inviteRes = await apiCall(`/api/orgs/${encodeURIComponent(acmeOrgId)}/members`, {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -424,19 +427,23 @@ async function seedRealStudioBackend(env: StudioApiEnv): Promise<void> {
       role: "viewer",
     }),
   });
+  const viewerInviteId = ((await inviteRes.json()) as { invite: { id: string } }).invite.id;
+  const viewerSignIn = await apiCall("/api/auth/sign-in/email", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email: "viewer@example.com", password: "viewerpass123" }),
+  });
+  const acceptRes = await apiCall(`/api/me/invites/${encodeURIComponent(viewerInviteId)}/accept`, {
+    method: "POST",
+    headers: { cookie: extractSessionCookie(viewerSignIn), "content-type": "application/json" },
+    body: JSON.stringify({ expectedRole: "viewer" }),
+  });
+  if (acceptRes.status !== 200) throw new Error(`e2e setup: the viewer's invite was not accepted (${acceptRes.status})`);
 
-  // 4. Seed scoped MCP token for Acme Org ("Claude Desktop")
+  // 4. Alice's id and the hash of the scoped MCP token for Acme Org ("Claude Desktop"), seeded once acme-saas exists (5)
   const aliceUserRow = await env.STUDIO_DB.prepare(`SELECT id FROM "user" WHERE email = ?`).bind("alice@example.com").first<{ id: string }>();
   const aliceUserId = aliceUserRow?.id ?? "alice";
   const tokenHash = await sha256Hex(E2E_MCP_TOKEN);
-  // Story 0.15: every MCP token is bound to one project; this one to "acme-saas". A spec that drives another project
-  // over MCP needs that project's own token.
-  await env.STUDIO_DB.prepare(
-    `INSERT INTO studio_mcp_tokens (id, org_id, project_id, user_id, client_name, token_hash, scopes, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
-  )
-    .bind("mcp_tok_e2e_claude", acmeOrgId, "acme-saas", aliceUserId, "Claude Desktop", tokenHash, "read,edit")
-    .run();
 
   // 5. Create project "acme-saas" and commit revisions r1 and r2 through real BlueprintDO
   await apiCall(`/api/orgs/${encodeURIComponent(acmeOrgId)}/projects`, {
@@ -448,9 +455,19 @@ async function seedRealStudioBackend(env: StudioApiEnv): Promise<void> {
     body: JSON.stringify({ project: "acme-saas" }),
   });
 
-  // Story 1.17: a Studio run may name only one of the project's own preview workspaces. Here DB is the shared Studio
-  // database, which is not acme-saas's own data store and is never consulted, so the workspace the run specs use
-  // (ws_alpha) is made acme-saas's the other way: an earlier run of acme-saas names it. It is seeded after the
+  // Story 0.15: every MCP token is bound to one project; this one to "acme-saas". A spec that drives another project
+  // over MCP needs that project's own token. Seeded after the project exists, as the real issue route requires: since
+  // story 11.18, creating a project purges agent tokens left on its slug by an earlier project of that name.
+  await env.STUDIO_DB.prepare(
+    `INSERT INTO studio_mcp_tokens (id, org_id, project_id, user_id, client_name, token_hash, scopes, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
+  )
+    .bind("mcp_tok_e2e_claude", acmeOrgId, "acme-saas", aliceUserId, "Claude Desktop", tokenHash, "read,edit")
+    .run();
+
+  // Story 1.17: a Studio run may name only one of the project's own preview workspaces. acme-saas has no rows of its own
+  // in a data store yet, so the workspace the run specs use (ws_alpha) is made acme-saas's the other way: an earlier
+  // run of acme-saas names it. It is seeded after the
   // project is created: creating a project clears any state left under its slug, run history included.
   await upsertRunRecord(
     env.STUDIO_DB,
@@ -577,7 +594,17 @@ function buildFetchHeaders(req: IncomingMessage): Headers {
   return headers;
 }
 
+/** Story 12.3: the e2e backend's VAPID keys, a pair made per run, and a test subject. */
+async function e2eVapid(): Promise<{ VAPID_PUBLIC_KEY: string; VAPID_PRIVATE_KEY: string; VAPID_SUBJECT: string }> {
+  const pair = await generateVapidPair();
+  return { VAPID_PUBLIC_KEY: pair.publicKey, VAPID_PRIVATE_KEY: pair.privateKey, VAPID_SUBJECT: "mailto:push-e2e@example.com" };
+}
+
 export default async function globalSetup() {
+  // Story 7.1: a live run (`STUDIO_LIVE_URL=<url> npx playwright test apps/studio-web/e2e-live`) talks to a deployed
+  // Studio only, so the local API and Vite servers are not started.
+  if (process.env.STUDIO_LIVE_URL) return async () => {};
+
   installNodeWebSocketPair();
 
   const studioWebRoot = resolve(import.meta.dirname, "..");
@@ -586,10 +613,14 @@ export default async function globalSetup() {
   const studioDb = createSqliteD1();
   let studioEnv!: StudioApiEnv;
   const doNamespace = createNodeDurableObjectNamespace(() => studioEnv);
+  // Story 8.15: hosted sandboxes run in the real SandboxDO class, as in a deployed Studio.
+  const sandboxNamespace = createNodeSandboxDurableObjectNamespace();
   studioEnv = {
+    // Story 11.25: no DB binding. Hosted Studio has none, so e2e takes the same path: test runs write to the project's
+    // own test store, real preview runs to its preview sandbox.
     STUDIO_DB: studioDb,
-    DB: studioDb,
     BLUEPRINT_DO: doNamespace.namespace,
+    SANDBOX_DO: sandboxNamespace.namespace,
     BETTER_AUTH_SECRET: "studio-e2e-real-backend-secret-0123456789abcdef",
     // Test-only values: studio-api has no source fallbacks for these secrets any more.
     PX_VAULT_KEY: "studio-e2e-vault-key-0123456789abcdef",
@@ -599,6 +630,8 @@ export default async function globalSetup() {
     // Story R53: the e2e backend deploys to the in-memory fake, chosen explicitly (refused in production).
     PX_DEPLOY_CLIENT: "fake",
     PX_ENVIRONMENT: "test",
+    // Story 12.3: a VAPID pair made fresh per run (no private key is committed; nothing is really pushed here).
+    ...(await e2eVapid()),
     // Test-only (story 0.21): every spec signs in as the same seeded users (alice, viewer) from one local IP, so the
     // real per-account and per-IP auth limits would refuse logins after the tenth spec. Raise them for the e2e run only;
     // the limiter itself is proven by packages/assembler/test/rate-limit.attack.test.ts and studio-api's auth-rate-limit test.
@@ -696,16 +729,7 @@ export default async function globalSetup() {
     root: studioWebRoot,
     configFile: false,
     oxc: { jsx: { runtime: "automatic" } },
-    css: {
-      postcss: {
-        plugins: [
-          tailwindcss({
-            ...tailwindConfig,
-            content: [resolve(studioWebRoot, "./index.html"), resolve(studioWebRoot, "./src/**/*.{ts,tsx}")],
-          }),
-        ],
-      },
-    },
+    plugins: [tanstackRouter(routerPluginOptions), tailwindcss()],
     server: {
       host: "127.0.0.1",
       port: 4173,
@@ -731,6 +755,7 @@ export default async function globalSetup() {
     wss.close();
     await new Promise<void>((resolveClose) => apiServer.close(() => resolveClose()));
     doNamespace.closeAll();
+    sandboxNamespace.closeAll();
     studioDb.close();
   };
 }

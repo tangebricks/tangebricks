@@ -1,8 +1,11 @@
 import type { IntegrationDiffSummary, IntegrationsDiff } from "@tangebricks/blueprint";
+import { codeAsWords } from "../copy/errors.ts";
+import { Callout } from "../ui/callout.tsx";
 
 // Story 6.13: the APIs a change imports into (or removes from) this project. An import lets the app call a new host, so a
 // reviewer sees where it calls, how it authenticates (the scheme type only; no credential is stored), every operation it
-// adds as a workflow node, where the spec came from, and the losses the approver acknowledges.
+// adds as a workflow node, where the spec came from, and the losses the approver acknowledges. Story 8.5 (review fix 1):
+// shown in the Inbox's suggested-change detail before Accept, and in History; drawn from src/ui tokens.
 
 const shortHash = (hash: string) => hash.replace(/^sha256:/, "").slice(0, 12);
 
@@ -13,41 +16,44 @@ function sourceLabel(source: IntegrationDiffSummary["source"]): string {
 function IntegrationCard({ entry, kind }: { entry: IntegrationDiffSummary; kind: "added" | "removed" }) {
   const added = kind === "added";
   return (
-    <div
-      data-testid={`integration-${kind}-${entry.app}`}
-      className={`p-2 rounded text-[11px] space-y-1 border ${added ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300" : "bg-red-500/10 border-red-500/30 text-red-300"}`}
-    >
-      <div className="font-mono font-bold">
-        {added ? "+" : "-"} {entry.displayName} ({entry.app})
-      </div>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-text-secondary">
-        <dt className="text-text-muted">Base URL</dt>
-        <dd className="font-mono break-all">{entry.baseUrl}</dd>
-        <dt className="text-text-muted">Allowed hosts</dt>
-        <dd className="font-mono">{entry.allowedHosts.join(", ")}</dd>
-        <dt className="text-text-muted">Auth</dt>
-        <dd>{entry.authType}</dd>
-        <dt className="text-text-muted">Source</dt>
-        <dd className="font-mono break-all">{sourceLabel(entry.source)}</dd>
-        <dt className="text-text-muted">Spec</dt>
-        <dd className="font-mono">sha256 {shortHash(entry.specHash)}</dd>
-        <dt className="text-text-muted">Fidelity</dt>
-        <dd>{entry.fidelityLevel}</dd>
+    <div data-testid={`integration-${kind}-${entry.app}`} className="flex min-w-0 flex-col gap-2 rounded-md elev-sunk px-4 py-3 type-body">
+      <p className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+        <span aria-hidden="true" className="w-4 shrink-0 type-mono text-text-secondary">
+          {added ? "+" : "−"}
+        </span>
+        <span className="sr-only">{added ? "Added" : "Removed"}: </span>
+        <span className="type-label text-text-primary">{entry.displayName}</span>
+        <span className="type-mono text-text-secondary">{entry.app}</span>
+      </p>
+      <dl className="flex min-w-0 flex-col gap-1">
+        {[
+          ["Base URL", entry.baseUrl, true],
+          ["Allowed hosts", entry.allowedHosts.join(", "), true],
+          ["Auth", entry.authType, false],
+          ["Source", sourceLabel(entry.source), true],
+          ["Spec", `sha256 ${shortHash(entry.specHash)}`, true],
+          ["Fidelity", entry.fidelityLevel, false],
+        ].map(([label, value, mono]) => (
+          <div key={String(label)} className="flex min-w-0 flex-wrap gap-x-2">
+            <dt className="text-text-secondary">{label}</dt>
+            <dd className={mono ? "min-w-0 type-mono break-all text-text-primary" : "text-text-primary"}>{value}</dd>
+          </div>
+        ))}
       </dl>
-      <ul aria-label={`Operations of ${entry.app}`} className="space-y-0.5">
+      <ul aria-label={`Operations of ${entry.app}`} className="flex min-w-0 flex-col gap-1">
         {entry.operations.map((op) => (
-          <li key={op.nodeType} data-testid={`integration-op-${op.nodeType}`} className="font-mono text-text-secondary">
-            {op.method} {op.path} → {op.nodeType}
+          <li key={op.nodeType} data-testid={`integration-op-${op.nodeType}`} className="type-mono break-all text-text-secondary">
+            {op.method} {op.path} to {op.nodeType}
           </li>
         ))}
       </ul>
       {added && entry.acknowledged.length > 0 && (
-        <div data-testid={`integration-acknowledged-${entry.app}`} className="text-amber-200">
-          <div className="font-semibold">Acknowledged losses ({entry.acknowledged.length})</div>
-          <ul className="space-y-0.5">
+        <div data-testid={`integration-acknowledged-${entry.app}`} className="flex min-w-0 flex-col gap-1">
+          <p className="type-label text-text-primary">Acknowledged losses ({entry.acknowledged.length})</p>
+          <ul className="flex min-w-0 flex-col gap-1">
             {entry.acknowledged.map((a, i) => (
-              <li key={`${a.code}-${a.pointer}-${i}`} className="font-mono">
-                {a.status} {a.code} {a.op ?? "<document>"} {a.pointer}
+              <li key={`${a.code}-${a.pointer}-${i}`} className="type-mono break-all text-text-secondary">
+                {a.status} {a.op ?? "<document>"}: {codeAsWords(a.code)} ({a.code}) {a.pointer}
               </li>
             ))}
           </ul>
@@ -60,15 +66,13 @@ function IntegrationCard({ entry, kind }: { entry: IntegrationDiffSummary; kind:
 export function IntegrationsDiffSection({ integrations }: { integrations: IntegrationsDiff | undefined }) {
   if (!integrations || integrations.added.length + integrations.removed.length === 0) return null;
   return (
-    <div data-testid="diff-section-integrations" className="space-y-2">
-      <div className="text-[11px] font-bold uppercase tracking-wider text-text-muted">Imported APIs</div>
+    <section aria-label="Imported APIs" data-testid="diff-section-integrations" className="flex min-w-0 flex-col gap-3">
+      <p className="type-label text-text-primary">Imported APIs</p>
       {integrations.requiresHumanApproval && (
-        <div
-          role="alert"
-          data-testid="integrations-review-banner"
-          className="p-2 rounded bg-amber-500/15 border border-amber-400/60 text-amber-200 text-[11px] font-semibold"
-        >
-          Imported API changes require human approval: the app may call the hosts listed below. Only a Studio session can accept this.
+        <div data-testid="integrations-review-banner">
+          <Callout variant="warn" title="Imported API changes require human approval.">
+            The app may call the hosts listed below. Only a Studio session can accept this.
+          </Callout>
         </div>
       )}
       {integrations.added.map((entry) => (
@@ -77,6 +81,6 @@ export function IntegrationsDiffSection({ integrations }: { integrations: Integr
       {integrations.removed.map((entry) => (
         <IntegrationCard key={`rem-${entry.app}`} entry={entry} kind="removed" />
       ))}
-    </div>
+    </section>
   );
 }

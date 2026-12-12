@@ -19,7 +19,7 @@ name: Evidence refresh
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, "ui/**"]
     types: [opened, synchronize, reopened]
 
 permissions:

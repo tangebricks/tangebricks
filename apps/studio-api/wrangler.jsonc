@@ -3,7 +3,22 @@
   "name": "studio-api",
   "main": "src/index.ts",
   "compatibility_date": "2026-10-01",
-  "compatibility_flags": ["nodejs_compat"],
+  // Story 11.22: global_fetch_strictly_public sends Studio's fetches out over the public internet. Without it, the deploy's
+  // smoke check (a fetch of the new app's workers.dev address, on the same account) gets Cloudflare's error 1042 (HTTP 404)
+  // for the whole check, so every deploy from a hosted Studio failed with SMOKE_CHECK_FAILED (measured live, 12-10).
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  // Story 12.3: push's VAPID private key is only ever a secret (`pnpm exec wrangler secret put VAPID_PRIVATE_KEY`), never
+  // a value in this file. The public key and VAPID_SUBJECT are plain vars set per deploy (docs/push-vapid-keys.md);
+  // unset, push is off and the rest of the API serves.
+  // Story 11.2: the deploy kits, in Studio's own static assets (laid out by `pnpm kit:build -- --assets ./kit-assets`, which
+  // the dev and deploy scripts run first; it also writes the pin of this Studio's own kit). Read only through the KITS
+  // binding: every request runs the Worker first, so no kit is served at a public path. A fresh clone has an empty folder:
+  // Studio starts, and its deploys refuse with KITS_NOT_CONFIGURED until the kits are built.
+  "assets": {
+    "directory": "./kit-assets",
+    "binding": "KITS",
+    "run_worker_first": true
+  },
   "d1_databases": [
     {
       "binding": "STUDIO_DB",
@@ -17,6 +32,11 @@
       {
         "name": "BLUEPRINT_DO",
         "class_name": "BlueprintDO"
+      },
+      // Story 8.15: the hosted sandboxes, one Durable Object per project sandbox (its D1 stand-in is the DO's SQLite).
+      {
+        "name": "SANDBOX_DO",
+        "class_name": "SandboxDO"
       }
     ]
   },
@@ -24,6 +44,10 @@
     {
       "tag": "v1",
       "new_sqlite_classes": ["BlueprintDO"]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": ["SandboxDO"]
     }
   ]
 }

@@ -246,6 +246,49 @@ const RULES = [
     from: { path: "^(packages|bricks)/" },
     to: { path: "(^|/)node_modules/@tangebricks/studio-(api|web)(/|$)" },
   },
+  {
+    // Story 12.1 (epic 12 Notes): the phone frame is built from the shared layers only, never from a desktop page, the
+    // desktop shell or the canvas. This rule checks direct imports; the next one checks what they reach.
+    name: "studio-web-phone-imports",
+    comment:
+      "apps/studio-web/src/phone/ imports directly only src/data, src/copy, src/ui, src/notifications, pages/_shared, its " +
+      "own files and the shared root modules store.ts, types.ts and useProjectLoad.ts. Story 12.4: also the Inbox's pure " +
+      "logic modules pages/inbox/items.ts, approvals.ts and changes.ts (no components; the next rule still checks what " +
+      "they reach).",
+    from: { path: "^apps/studio-web/src/phone/" },
+    to: {
+      path: "^apps/studio-web/src/",
+      pathNot: [
+        "^apps/studio-web/src/(phone|data|copy|ui|notifications)/",
+        "^apps/studio-web/src/pages/_shared/",
+        "^apps/studio-web/src/(store|types|useProjectLoad)\\.ts$",
+        "^apps/studio-web/src/pages/inbox/(items|approvals|changes)\\.ts$",
+      ],
+    },
+  },
+  {
+    // Review of #230 (M3, re-check L4): nothing src/phone imports may lead, through any chain of imports, to an editing
+    // surface: the desktop shell, the canvas, an inspector, a sheet or a dialog.
+    name: "studio-web-phone-no-editing-surface",
+    comment:
+      "apps/studio-web/src/phone/ never reaches (transitively) StudioShell, the workflow canvas (WorkflowCanvasView, " +
+      "src/ui/canvas/, @xyflow), an inspector (src/ui/inspector.tsx or any *inspector* module of a page), a sheet " +
+      "(src/ui/sheet.tsx or any *-sheet module: deploy plan, rollback, connect, turn on and off, ...) or a dialog " +
+      "(src/ui/dialog.tsx).",
+    from: { path: "^apps/studio-web/src/phone/" },
+    to: {
+      path: [
+        "^apps/studio-web/src/components/StudioShell\\.tsx$",
+        "^apps/studio-web/src/components/WorkflowCanvasView\\.tsx$",
+        "^apps/studio-web/src/ui/canvas/",
+        "(^|/)node_modules/@xyflow/",
+        "^apps/studio-web/src/ui/(inspector|sheet|dialog)\\.tsx$",
+        "^apps/studio-web/src/(components|pages/[^/]+)/[^/]*[Ii]nspector[^/]*\\.tsx?$",
+        "^apps/studio-web/src/pages/[^/]+/[^/]*-sheet\\.tsx$",
+      ],
+      reachable: true,
+    },
+  },
 ];
 
 const exact = (file) => `^${file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`;

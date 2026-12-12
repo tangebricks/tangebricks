@@ -1,9 +1,16 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { BricksView } from "../src/components/BricksView.tsx";
-import { MaturityBadge } from "../src/components/Badges.tsx";
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { BricksPage } from "../src/pages/bricks/index.tsx";
 import { useStudioStore } from "../src/store.ts";
 import { DEFAULT_CATALOG, DEFAULT_INTEGRATIONS, type BlueprintState, type CatalogBrickManifest, type CatalogIntegrationManifest } from "../src/types.ts";
+
+// Story 10.4: the page sits in an InspectorLayout (react-resizable-panels), which observes sizes; jsdom has none.
+class NoopResizeObserver {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+if (typeof globalThis.ResizeObserver === "undefined") vi.stubGlobal("ResizeObserver", NoopResizeObserver);
 
 const sampleBlueprint: BlueprintState = {
   schemaVersion: 2,
@@ -146,7 +153,7 @@ describe("UC5.7: Studio shows tier evidence (derived tier, last run SHA/date, li
     cleanup();
   });
 
-  it("Task 1 & AC1, AC2, AC3: BricksView renders brick row and integration row with derived tier, evidence details popover, live check, and unverified fallback", () => {
+  it("Task 1 & AC1, AC2: the Bricks page's cards show the derived tier, and Unverified (never Production) for a row without evidence", () => {
     useStudioStore.getState().resetStore({
       user: { id: "usr_1", email: "builder@example.com", name: "Builder" },
       orgs: [{ id: "org_1", slug: "acme", name: "Acme", role: "owner" }],
@@ -157,65 +164,23 @@ describe("UC5.7: Studio shows tier evidence (derived tier, last run SHA/date, li
     });
     (useStudioStore as any).setState({ integrations: customIntegrations });
 
-    render(<BricksView />);
+    render(<BricksPage />);
 
-    // 1. Brick row with derivedTier: "beta", blockers: ["ASSERTIONS_BELOW_MIN"], evidence: { gitSha, runAt }
-    const betaBrickBadge = screen.getByTestId("enabled-brick-maturity-test-beta-brick");
-    expect(betaBrickBadge.textContent).toContain("Beta");
+    // 1. A brick with derivedTier "beta" shows Beta. Its evidence details moved to the inspector (story 10.1).
+    expect(screen.getByTestId("enabled-brick-maturity-test-beta-brick").textContent).toBe("Beta");
 
-    // Open details popover
-    fireEvent.click(betaBrickBadge);
-    expect(screen.getByText(/Verified at abc1234 on 2026-11-08/i)).toBeDefined();
-    expect(screen.getByText(/Test assertions below production minimum/i)).toBeDefined();
-
-    // 2. Integration row with liveVerifiedAt
-    const stripeIntegrationBadge = screen.getByTestId("integration-maturity-stripe-live");
-    expect(stripeIntegrationBadge.textContent).toContain("Beta");
-
-    fireEvent.click(stripeIntegrationBadge);
-    expect(screen.getByText(/Verified at def5678 on 2026-11-08/i)).toBeDefined();
-    expect(screen.getByText(/Live check: 2026-11-08/i)).toBeDefined();
-
-    // 3. Integration row without liveVerifiedAt shows "Never live-checked" (AC3)
-    const discordIntegrationBadge = screen.getByTestId("integration-maturity-discord-stale");
-    expect(discordIntegrationBadge.textContent).toContain("Beta");
-    fireEvent.click(discordIntegrationBadge);
-    expect(screen.getByText(/Never live-checked/i)).toBeDefined();
-
-    // 4. Row without evidence shows "Unverified", not "Production" (AC1, AC2)
+    // 2. A brick without evidence shows Unverified, not Production (AC1, AC2)
     const unverifiedBrickBadge = screen.getByTestId("enabled-brick-maturity-test-unverified-brick");
     expect(unverifiedBrickBadge.textContent).toContain("Unverified");
     expect(unverifiedBrickBadge.textContent).not.toContain("Production");
 
+    // 3. The curated integrations sit under Apps in Catalog, read-only, with their tier.
+    act(() => useStudioStore.getState().setView({ bricksTab: "catalog" }));
+    expect(screen.getByTestId("integration-maturity-stripe-live").textContent).toContain("Beta");
+    expect(screen.getByTestId("integration-maturity-discord-stale").textContent).toContain("Beta");
     const unverifiedIntBadge = screen.getByTestId("integration-maturity-unverified-integration");
     expect(unverifiedIntBadge.textContent).toContain("Unverified");
     expect(unverifiedIntBadge.textContent).not.toContain("Production");
-  });
-
-  it("MaturityBadge standalone unit tests: handles derivedTier, evidence formatting, blockers, and unverified fallback", () => {
-    // Row without evidence must show Unverified, not Production (AC1, AC2)
-    const { unmount } = render(<MaturityBadge testId="badge-no-evidence" tier="production" />);
-    const badgeNoEv = screen.getByTestId("badge-no-evidence");
-    expect(badgeNoEv.textContent).toContain("Unverified");
-    expect(badgeNoEv.textContent).not.toContain("Production");
-    unmount();
-
-    // With evidence and derivedTier: "production"
-    render(
-      <MaturityBadge
-        testId="badge-prod"
-        tier="production"
-        derivedTier="production"
-        evidence={{
-          gitSha: "1234567890abcdef",
-          runAt: "2026-11-08T12:00:00.000Z",
-          assertionCount: 30,
-        }}
-      />,
-    );
-    const badgeProd = screen.getByTestId("badge-prod");
-    expect(badgeProd.textContent).toContain("Production");
-    fireEvent.click(badgeProd);
-    expect(screen.getByText(/Verified at 1234567 on 2026-11-08/i)).toBeDefined();
+    expect(screen.getByTestId("integration-card-stripe-live").textContent).not.toContain("Turn on");
   });
 });

@@ -1,10 +1,12 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { RightDock } from "../src/components/RightDock.tsx";
-import { WorkflowCanvasView } from "../src/components/WorkflowCanvasView.tsx";
+import { STEP_TEST_COPY } from "../src/copy/workflows.ts";
+import { WorkflowsPage } from "../src/pages/workflows/index.tsx";
 import { useStudioStore } from "../src/store.ts";
 import { DEFAULT_CATALOG } from "../src/types.ts";
 import type { BlueprintState } from "../src/types.ts";
+import { queryRunRow, runRow } from "./run-row.ts";
 
 const CURRENT_R2_BLUEPRINT: BlueprintState = {
   schemaVersion: 2,
@@ -107,8 +109,6 @@ describe("Run History Drawer, Historical Revision Replay & Run Replay Inspector"
       catalog: DEFAULT_CATALOG,
       activeNav: "workflows",
       activeWorkflowId: "wf_checkout",
-      rightDockOpen: true,
-      rightDockTab: "inspector",
     });
   });
 
@@ -210,11 +210,13 @@ describe("Run History Drawer, Historical Revision Replay & Run Replay Inspector"
         );
       }
 
+      // Story 9.8: the server filters the runs (status, trigger, a start time); this stub filters by status.
+      const status = new URL(url, "http://studio.test").searchParams.get("status");
       return new Response(
         JSON.stringify({
           project: "acme-saas",
           env: "preview",
-          runs: sampleRuns,
+          runs: sampleRuns.filter((run) => !status || run.status === status),
           nextCursor: null,
           hasMore: false,
         }),
@@ -222,41 +224,49 @@ describe("Run History Drawer, Historical Revision Replay & Run Replay Inspector"
       );
     });
 
+    // Story 9.3: the Workflows page holds the canvas and the step's inspector (RightDock is off on this page). Story 9.8:
+    // the runs drawer reads the runs through react-query.
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
-      <div>
-        <WorkflowCanvasView />
-        <RightDock />
-      </div>,
+      <QueryClientProvider client={client}>
+        <WorkflowsPage workflowId={null} />
+      </QueryClientProvider>,
     );
 
     // Initially at r2: `step_removed_in_r2` is NOT on the canvas
     expect(screen.queryByTestId("canvas-node-step_removed_in_r2")).toBeNull();
 
-    // Open Run History drawer
-    fireEvent.click(screen.getByTestId("toggle-run-history-drawer"));
+    // Story 9.8: Runs in the header opens the runs drawer with this workflow's runs.
+    fireEvent.click(screen.getByTestId("workflow-runs-button"));
+    expect(useStudioStore.getState().view.drawerTab).toBe("runs");
+    const drawer = await screen.findByTestId("runs-drawer");
     await waitFor(() => {
-      expect(screen.getByTestId("run-history-drawer")).toBeTruthy();
-      expect(screen.getByTestId("run-row-run_r1_hist")).toBeTruthy();
-      expect(screen.getByTestId("run-row-run_r2_ok")).toBeTruthy();
+      expect(runRow(drawer, "run_r1_hist")).toBeTruthy();
+      expect(runRow(drawer, "run_r2_ok")).toBeTruthy();
     });
+    expect(runRow(drawer, "run_r1_hist").textContent).toContain("Failed at Debit Wallet");
 
-    // Filter by status = failed
-    fireEvent.change(screen.getByTestId("runs-filter-status"), {
-      target: { value: "failed" },
+    // Filter by status = failed (the drawer's `runStatus`, set as the Status select does)
+    act(() => useStudioStore.getState().setView({ runsStatus: "failed" }, { replace: true }));
+    await waitFor(() => {
+      expect(queryRunRow(drawer, "run_r2_ok")).toBeNull();
     });
-    expect(screen.getByTestId("run-row-run_r1_hist")).toBeTruthy();
-    expect(screen.queryByTestId("run-row-run_r2_ok")).toBeNull();
+    expect(runRow(drawer, "run_r1_hist")).toBeTruthy();
 
-    // Click Replay on canvas for `run_r1_hist`
-    fireEvent.click(screen.getByTestId("replay-run-button-run_r1_hist"));
+    // Pick `run_r1_hist` -> it is replayed on the canvas
+    fireEvent.click(runRow(drawer, "run_r1_hist"));
 
     await waitFor(() => {
       expect(screen.getByTestId("run-replay-banner")).toBeTruthy();
       expect(screen.getByTestId("run-replay-historical-rev-badge")).toBeTruthy();
     });
+    expect(useStudioStore.getState().view.replayRun).toBe("run_r1_hist");
 
-    expect(screen.getByTestId("run-replay-banner").textContent).toContain("Revision r1");
-    expect(screen.getByTestId("run-replay-historical-rev-badge").textContent).toContain("Historical graph at r1");
+    expect(screen.getByTestId("run-replay-banner").textContent).toContain("At r1");
+    expect(screen.getByTestId("run-replay-banner").textContent).toContain("Failed at Debit Wallet");
+    expect(screen.getByTestId("run-replay-historical-rev-badge").textContent).toContain("since r1");
+    // The canvas is read-only while a run is replayed: the header says so.
+    expect(screen.getByTestId("workflow-read-only").textContent).toContain("past run");
 
     // Historical node `step_removed_in_r2` is now rendered on the replay canvas!
     expect(screen.getByTestId("canvas-node-step_removed_in_r2")).toBeTruthy();
@@ -268,6 +278,9 @@ describe("Run History Drawer, Historical Revision Replay & Run Replay Inspector"
     expect(screen.getByTestId("replay-node-retries").textContent).toContain("2 retries");
     expect(screen.getByTestId("replay-node-duration").textContent).toContain("128 ms");
     expect(screen.getByTestId("replay-node-error-stack").textContent).toContain("Wallet debit failed after 2 retries");
+    // The message is the copy, never the stack's first line; the raw stack sits under Details, collapsed.
+    expect(screen.getByTestId("replay-node-error-message").textContent).toBe(STEP_TEST_COPY.replay.failedBody);
+    expect(screen.getByTestId("replay-node-error-stack").querySelector("details")?.open).toBe(false);
     expect(screen.getByTestId("replay-node-input-preview").textContent).toContain("[REDACTED]");
 
     // Click `step_removed_in_r2` on the canvas -> Inspector shows 16 KB truncation notice badge
@@ -275,7 +288,7 @@ describe("Run History Drawer, Historical Revision Replay & Run Replay Inspector"
     await waitFor(() => {
       expect(screen.getByTestId("replay-preview-truncated-notice")).toBeTruthy();
     });
-    expect(screen.getByTestId("replay-preview-truncated-notice").textContent).toContain("truncated at 16 KB");
+    expect(screen.getByTestId("replay-preview-truncated-notice").textContent).toContain("cut short at 16 KB");
 
     // Exit Replay -> restores current r2 graph without `step_removed_in_r2`
     fireEvent.click(screen.getByTestId("exit-run-replay-button"));

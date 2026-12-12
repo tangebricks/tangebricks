@@ -18,6 +18,7 @@ import {
 import type { StudioApiEnv } from "../src/index.ts";
 import { MockCloudflareControlPlane, createByocProvisioner } from "../../../packages/deploy/src/target.ts";
 import type { DeployTarget } from "../../../packages/deploy/src/target.ts";
+import { joinOrgDirectly } from "./org-member.ts";
 
 const rawEnv = env as unknown as StudioApiEnv;
 const studioDb = rawEnv.STUDIO_DB as D1Like;
@@ -361,14 +362,8 @@ describe("Story 5.1 — Token Vault AES-256-GCM Envelope Encryption, Audit Log &
     const orgData = (await createOrgRes.json()) as { id: string };
     const orgId = orgData.id;
 
-    await callStudio(`/api/orgs/${orgId}/members`, {
-      token: ownerData.token,
-      body: { userId: builderData.user.id, role: "editor" },
-    });
-    await callStudio(`/api/orgs/${orgId}/members`, {
-      token: ownerData.token,
-      body: { userId: viewerData.user.id, role: "viewer" },
-    });
+    await joinOrgDirectly(studioDb, orgId, builderData.user.id, "editor");
+    await joinOrgDirectly(studioDb, orgId, viewerData.user.id, "viewer");
 
     // 3. Issue two MCP tokens for builder: one without 'connect' scope, one with 'connect' scope. Story 0.15: each is
     // bound to a project of the org.

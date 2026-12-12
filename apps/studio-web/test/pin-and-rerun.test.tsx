@@ -1,10 +1,14 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { RightDock } from "../src/components/RightDock.tsx";
-import { WorkflowCanvasView } from "../src/components/WorkflowCanvasView.tsx";
+import { WorkflowsPage } from "../src/pages/workflows/index.tsx";
 import { useStudioStore } from "../src/store.ts";
 import { DEFAULT_CATALOG } from "../src/types.ts";
 import type { BlueprintState } from "../src/types.ts";
+import userEvent from "@testing-library/user-event";
+import { MORE_COPY } from "../src/copy/workflows.ts";
+import { chooseMore, openMore } from "./top-bar-helpers.ts";
+import { runRow } from "./run-row.ts";
 
 const SAMPLE_BLUEPRINT: BlueprintState = {
   schemaVersion: 2,
@@ -62,8 +66,6 @@ describe("Pin Step Output, Use Pinned Data Toggle & Re-Run From Node UI", () => 
       activeNav: "workflows",
       activeWorkflowId: "wf_orders",
       selection: { kind: "node", id: "step_trigger", workflowId: "wf_orders" },
-      rightDockOpen: true,
-      rightDockTab: "inspector",
     });
   });
 
@@ -129,6 +131,27 @@ describe("Pin Step Output, Use Pinned Data Toggle & Re-Run From Node UI", () => 
                   },
                 }
               : {},
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+
+      if (url.endsWith("/workflows/wf_orders/nodes/step_trigger/test-step") && method === "POST") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { input: unknown };
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            runId: "rehearsal:trigger-1",
+            workflowId: "wf_orders",
+            revision: 1,
+            nodeId: "step_trigger",
+            nodeType: "core.webhook",
+            status: "succeeded",
+            mode: "run",
+            durationMs: 3,
+            inputPreview: JSON.stringify(body.input),
+            outputPreview: JSON.stringify(body.input),
+            output: body.input,
           }),
           { status: 200, headers: { "content-type": "application/json" } },
         );
@@ -293,18 +316,23 @@ describe("Pin Step Output, Use Pinned Data Toggle & Re-Run From Node UI", () => 
       });
     });
 
+    // Story 9.3: the Workflows page holds the canvas and the step's inspector (RightDock is off on this page).
+    // Story 9.8: the runs drawer reads the runs through react-query.
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
-      <div>
-        <WorkflowCanvasView />
-        <RightDock />
-      </div>,
+      <QueryClientProvider client={client}>
+        <WorkflowsPage workflowId={null} />
+      </QueryClientProvider>,
     );
 
-    // 1. Switch Node Inspector to `I/O & Test Step` tab and click `pin-node-output-button`
-    fireEvent.click(screen.getByTestId("inspector-node-tab-io"));
+    // 1. Open the inspector's Test tab, test the step, and pin its output (story 9.7: only a result can be pinned).
+    fireEvent.click(screen.getByRole("tab", { name: "Test" }));
+    expect(screen.queryByTestId("pin-node-output-button")).toBeNull();
     fireEvent.change(screen.getByTestId("test-step-input-editor"), {
       target: { value: '{"orderId":"ord_pinned_ui","amount":40}' },
     });
+    fireEvent.click(screen.getByTestId("run-test-step-button"));
+    await waitFor(() => expect(screen.getByTestId("pin-node-output-button")).toBeTruthy());
     fireEvent.click(screen.getByTestId("pin-node-output-button"));
 
     await waitFor(() => {
@@ -315,16 +343,18 @@ describe("Pin Step Output, Use Pinned Data Toggle & Re-Run From Node UI", () => 
     // 2. Select downstream node `step_debit` -> verify test step input defaults to pinned output from `step_trigger`
     fireEvent.click(screen.getByTestId("canvas-node-step_debit"));
     await waitFor(() => {
-      expect(screen.getByTestId("test-step-input-source-badge").textContent).toContain("Pinned output from step_trigger");
+      expect(screen.getByRole("radio", { name: "Pinned data from Webhook Trigger" }).getAttribute("aria-checked")).toBe("true");
     });
 
-    // 3. Toggle `use-pinned-data-toggle` on canvas toolbar
-    const usePinnedCheckbox = screen.getByTestId("use-pinned-data-toggle") as HTMLInputElement;
-    expect(usePinnedCheckbox.checked).toBe(true);
-    fireEvent.click(usePinnedCheckbox);
-    expect(usePinnedCheckbox.checked).toBe(false);
-    fireEvent.click(usePinnedCheckbox);
-    expect(usePinnedCheckbox.checked).toBe(true);
+    // 3. Toggle Use pinned data (story 9.9: in the header's More, its state under its label)
+    expect(useStudioStore.getState().usePinnedData).toBe(true);
+    await chooseMore("more-pinned");
+    expect(useStudioStore.getState().usePinnedData).toBe(false);
+    const menu = await openMore();
+    expect(within(menu).getByTestId("more-pinned").getAttribute("aria-checked")).toBe("false");
+    expect(within(menu).getByTestId("more-pinned").textContent).toContain(MORE_COPY.pinnedOff);
+    await userEvent.setup().click(within(menu).getByTestId("more-pinned"));
+    expect(useStudioStore.getState().usePinnedData).toBe(true);
 
     // 4. Select `step_trigger` and click `unpin-node-output-button`
     fireEvent.click(screen.getByTestId("canvas-node-step_trigger"));
@@ -336,12 +366,13 @@ describe("Pin Step Output, Use Pinned Data Toggle & Re-Run From Node UI", () => 
       expect(screen.queryByTestId("node-pinned-badge-step_trigger")).toBeNull();
     });
 
-    // 5. Open Run History drawer, replay `run_failed_101`, and click `rerun-from-node-button` on `step_debit`
-    fireEvent.click(screen.getByTestId("toggle-run-history-drawer"));
+    // 5. Open Runs (story 9.8's drawer), replay `run_failed_101`, and click `rerun-from-node-button` on `step_debit`
+    fireEvent.click(screen.getByTestId("workflow-runs-button"));
+    const drawer = await screen.findByTestId("runs-drawer");
     await waitFor(() => {
-      expect(screen.getByTestId("run-row-run_failed_101")).toBeTruthy();
+      expect(runRow(drawer, "run_failed_101")).toBeTruthy();
     });
-    fireEvent.click(screen.getByTestId("replay-run-button-run_failed_101"));
+    fireEvent.click(runRow(drawer, "run_failed_101"));
 
     await waitFor(() => {
       expect(screen.getByTestId("inspector-run-replay-panel")).toBeTruthy();
@@ -354,6 +385,10 @@ describe("Pin Step Output, Use Pinned Data Toggle & Re-Run From Node UI", () => 
     await waitFor(() => {
       expect(screen.getByTestId("run-resolved-by-retry-badge-run_failed_101")).toBeTruthy();
     });
-    expect(screen.getByTestId("run-resolved-by-retry-badge-run_failed_101").textContent).toContain("Resolved by retry (run_retry_202)");
+    expect(screen.getByTestId("run-resolved-by-retry-badge-run_failed_101").textContent).toContain("Resolved by retry run_retry_202");
+    // The rerun refreshes the drawer's list: the failed run is marked resolved there too.
+    await waitFor(() => {
+      expect(runRow(drawer, "run_failed_101").textContent).toContain("Resolved by retry");
+    });
   });
 });

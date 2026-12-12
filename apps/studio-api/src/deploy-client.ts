@@ -3,6 +3,7 @@ import type { CloudflareApiClient } from "../../../packages/deploy/src/target.ts
 import { createHttpCloudflareApiClient } from "../../../packages/deploy/src/http-control-plane.ts";
 import type { HttpCloudflareApiClient } from "../../../packages/deploy/src/http-control-plane.ts";
 import type { RequestBudget } from "../../../packages/deploy/src/provisioner/cloudflare.ts";
+import type { StudioKitConfig } from "./deploy-kits.ts";
 
 // Which Cloudflare client Studio's deploy routes talk to (story R53 / 1.2).
 //
@@ -55,6 +56,14 @@ export interface StudioDeployOptions {
    * upgrade drill) answers by the lock.
    */
   bundleSources?: (input: { project: string; envName: string; files: Record<string, string> }) => Record<string, string> | null;
+  /**
+   * Story 11.2: the deploy kits a real deploy composes the Worker from (the CLI passes the kit it built from the repository;
+   * tests pass theirs). Hosted Studio needs none here: it reads its KITS assets binding. With kits, `bundle` is used only
+   * when `builder` (or PX_DEPLOY_BUILDER) is "esbuild".
+   */
+  kits?: StudioKitConfig;
+  /** Story 11.2: "esbuild" keeps the Node bundler (`bundle`) as a dev fallback; "kit" (the default) composes when kits exist. */
+  builder?: "kit" | "esbuild";
   /** Test seam (story 1.19): runs after a deploy's approval gate, before Studio binds the secrets it generated. */
   beforeGeneratedSecretBind?: (input: { project: string; envName: string }) => Promise<void>;
 }
@@ -121,6 +130,7 @@ function httpControlPlane(deps: StudioDeployOptions | undefined): HttpCloudflare
     ...(deps?.sleep ? { sleep: deps.sleep } : {}),
     ...(deps?.now ? { now: deps.now } : {}),
     ...(deps?.budgetFor ? { budgetFor: deps.budgetFor } : {}),
+    keepReads: true, // story 11.26: one client per request (a deploy, a rollback, a drift check)
   });
 }
 

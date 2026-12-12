@@ -18,6 +18,20 @@ export function deterministicMeasurementSources(prefix = "prop_measured"): InMem
     nowIso: () => "2026-01-01T00:00:00.000Z",
   };
 }
+let measuredSuites = 0;
+/**
+ * Standalone run ids and a clock for the budget measurement only: 8 digits, the suite's number (3) then the run's (5),
+ * so ids stay unique when several suites share one database, and every id is the same number of tokens (fixed-width
+ * digits); random hex ids tokenized to different lengths and moved Session B by up to ~80 tokens from run to run.
+ */
+function deterministicRunSources(): { newRunId: () => string; nowIso: () => string } {
+  const suite = String((measuredSuites = (measuredSuites + 1) % 1000)).padStart(3, "0");
+  let n = 0;
+  return {
+    newRunId: () => `run_${suite}${String((n += 1) % 100_000).padStart(5, "0")}`,
+    nowIso: () => "2026-01-01T00:00:00.000Z",
+  };
+}
 import { TOOLS, toolDescriptions } from "./tools.ts";
 import type { Tool } from "./tools.ts";
 
@@ -228,6 +242,9 @@ export async function runMcpTokenBudgetSuite(options: McpTokenBudgetOptions): Pr
     verifyToken: budgetTokenVerifier,
     // Standalone runs record an explicit, verified workspace (story 1.4); the budget harness names its own.
     standaloneWorkspaceId: "ws_budget",
+    // The measured answers carry run ids and times; random ids tokenize to a different length on every run, so the
+    // harness fixes their shape and the time (as it fixes proposal ids above) and Session B is the same every run.
+    runSources: deterministicRunSources(),
   });
 
   const violations: TokenBudgetViolation[] = [];

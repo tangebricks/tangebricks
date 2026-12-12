@@ -1,0 +1,150 @@
+{
+  "story": "8.10",
+  "commandStartedAt": "2026-12-04T08:58:14.072Z",
+  "finishedAt": "2026-12-04T08:59:48.413Z",
+  "completed": true,
+  "mechanism": "studio-web built with vite -> one temporary Worker: main = apps/studio-api/src/index.ts (this branch: the sandbox deploy reports its steps), assets = apps/studio-web/dist with not_found_handling single-page-application and run_worker_first [/api/*, /mcp/*, /mcp], D1 STUDIO_DB with Studio migrations applied remotely (the new nullable timing columns are added by ensureStudioD1Schema's guarded ALTERs), BLUEPRINT_DO, generated secrets, PX_ENVIRONMENT=preview -> npx playwright test --project=live apps/studio-web/e2e-live/sandbox-steps.live.spec.ts (STUDIO_LIVE_URL) in Chromium: sign up, create a project (multi-workspace, core-auth with stub identity, dynamic-entities, an orders table), open the project WebSocket in the page with the browser's own session, POST /api/projects/<project>/sandbox/deploy, capture every type=deploy frame of that deployId (deploy_started, step_started and step per step, deploy_finished) and check their order and times (durationMs = finishedAt - startedAt; each step starts after the previous finished), then GET /api/projects/<project>/sandbox and check lastDeploy carries the same step times and the deploy's total; then a second deploy with no changes and its skipped steps. Step times are read on the Worker, whose clock advances only across I/O; reporting (row writes, broadcasts) is queued off the steps' measured time (review fixes), so in-memory sandbox steps measure 0 ms and the build and data_schema steps their own D1 I/O; the deploy total is the wall time until deploy_finished, sent after the onboarding and audit writes. Re-run after the review fixes; an earlier run before them was torn down and superseded. Teardown from the ledger.",
+  "names": {
+    "worker": "px-tangebricks-test-46334375-studio",
+    "database": "px-tangebricks-test-46334375-studio-db"
+  },
+  "url": "https://px-tangebricks-test-46334375-studio.<account-subdomain>.workers.dev",
+  "attempts": {
+    "total": 1,
+    "runs": [
+      {
+        "attempt": 1,
+        "at": "2026-12-04T08:59:38.611Z",
+        "result": "passed"
+      }
+    ],
+    "notes": [
+      "Re-run after the review fixes (reporting queued off the steps measured time). The first run (suffix ce9070d6, before the fixes) is archived in run-1/, torn down and verified then.",
+      "attempt 1 (2026-12-04T08:59:38.611Z, apps/studio-web/e2e-live/sandbox-steps.live.spec.ts alone, one sign-up): passed on the first run. No retries, no rate-limit clearing.",
+      "Then torn down: worker and D1 removed, verified by the API (0 left), URL answered 404 afterwards."
+    ]
+  },
+  "checks": {
+    "sandboxSteps": {
+      "story": "8.10",
+      "passed": true,
+      "rows": [
+        {
+          "row": "project",
+          "result": "signed up in the browser; project with multi-workspace, core-auth (stub identity), dynamic-entities and an orders table"
+        },
+        {
+          "row": "live frames",
+          "result": "socket open before POST /sandbox/deploy (200); 22 deploy frames in order: deploy_started, 10 x (step_started, step), deploy_finished; steps: build succeeded 213 ms, d1_database succeeded 0 ms, d1_migrations succeeded 0 ms, d1_migrations succeeded 0 ms, d1_migrations succeeded 0 ms, d1_migrations succeeded 0 ms, d1_migrations succeeded 0 ms, d1_migrations succeeded 0 ms, worker_bundle succeeded 0 ms, data_schema succeeded 67 ms; total 2396 ms"
+        },
+        {
+          "row": "read after",
+          "result": "GET /api/projects/<project>/sandbox -> lastDeploy succeeded, 10 steps with the frames' startedAt/finishedAt/durationMs, total 2396 ms"
+        },
+        {
+          "row": "redeploy, no changes",
+          "result": "steps: build skipped 80 ms, d1_database skipped 0 ms, data_schema succeeded 59 ms; total 2109 ms"
+        }
+      ],
+      "timings": {
+        "firstDeploy": {
+          "durationMs": 2396,
+          "steps": [
+            {
+              "step": "build",
+              "status": "succeeded",
+              "durationMs": 213
+            },
+            {
+              "step": "d1_database",
+              "status": "succeeded",
+              "durationMs": 0
+            },
+            {
+              "step": "d1_migrations",
+              "status": "succeeded",
+              "durationMs": 0
+            },
+            {
+              "step": "d1_migrations",
+              "status": "succeeded",
+              "durationMs": 0
+            },
+            {
+              "step": "d1_migrations",
+              "status": "succeeded",
+              "durationMs": 0
+            },
+            {
+              "step": "d1_migrations",
+              "status": "succeeded",
+              "durationMs": 0
+            },
+            {
+              "step": "d1_migrations",
+              "status": "succeeded",
+              "durationMs": 0
+            },
+            {
+              "step": "d1_migrations",
+              "status": "succeeded",
+              "durationMs": 0
+            },
+            {
+              "step": "worker_bundle",
+              "status": "succeeded",
+              "durationMs": 0
+            },
+            {
+              "step": "data_schema",
+              "status": "succeeded",
+              "durationMs": 67
+            }
+          ]
+        },
+        "redeploy": {
+          "durationMs": 2109,
+          "steps": [
+            {
+              "step": "build",
+              "status": "skipped",
+              "durationMs": 80
+            },
+            {
+              "step": "d1_database",
+              "status": "skipped",
+              "durationMs": 0
+            },
+            {
+              "step": "data_schema",
+              "status": "succeeded",
+              "durationMs": 59
+            }
+          ]
+        }
+      }
+    }
+  },
+  "teardown": {
+    "resources": [
+      {
+        "kind": "d1_database",
+        "name": "px-tangebricks-test-46334375-studio-db",
+        "status": "removed"
+      },
+      {
+        "kind": "worker_script",
+        "name": "px-tangebricks-test-46334375-studio",
+        "status": "removed"
+      }
+    ],
+    "verifiedByApi": {
+      "workerScriptsLeft": 0,
+      "d1DatabasesLeft": 0
+    },
+    "urlAfterTeardown": {
+      "at": "2026-12-04T09:00:03.647Z",
+      "status": 404
+    }
+  }
+}

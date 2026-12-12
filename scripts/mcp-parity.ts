@@ -281,6 +281,13 @@ export const STUDIO_ROUTE_PARITY_RULES: ReadonlyArray<UIRouteParityRule> = [
     rationale: "Inspect hosted sandbox preview deployment status, quota, row count, and TTL",
   },
   {
+    method: "GET",
+    path: "/api/projects/:project/test-data",
+    category: "mapped",
+    mappedTools: ["test_workflow"],
+    rationale: "Status of the project's own test data store, which test_workflow's first test run creates (story 11.25)",
+  },
+  {
     method: "POST",
     path: "/api/projects/:project/sandbox/deploy",
     category: "mapped",
@@ -293,6 +300,18 @@ export const STUDIO_ROUTE_PARITY_RULES: ReadonlyArray<UIRouteParityRule> = [
     category: "mapped",
     mappedTools: ["deploy_apply"],
     rationale: "Promote hosted sandbox build artifact to BYOC Cloudflare account preserving buildHash",
+  },
+  {
+    method: "GET",
+    path: "/api/projects/:project/sandbox/app/data/:entity",
+    category: "human_only_custody_or_transport",
+    rationale: "Story 8.11: Try your app's sample request, run from Studio against the sandbox app (a read of one declared data table)",
+  },
+  {
+    method: "GET",
+    path: "/api/projects/:project/sandbox/app/data",
+    category: "human_only_custody_or_transport",
+    rationale: "Story 8.11: the data tables Try your app's sample request can read (it picks the first)",
   },
   {
     method: "POST",
@@ -601,6 +620,24 @@ export const STUDIO_ROUTE_PARITY_RULES: ReadonlyArray<UIRouteParityRule> = [
   },
   {
     method: "GET",
+    path: "/api/me/invites",
+    category: "human_only_custody_or_transport",
+    rationale: "Story 11.16: the signed-in person's own invites to organizations; consent to join is human-only (tokens are refused)",
+  },
+  {
+    method: "POST",
+    path: "/api/me/invites/:inviteId/accept",
+    category: "human_only_custody_or_transport",
+    rationale: "Story 11.16: the invited person accepts an invite (human consent to join; tokens are refused)",
+  },
+  {
+    method: "POST",
+    path: "/api/me/invites/:inviteId/decline",
+    category: "human_only_custody_or_transport",
+    rationale: "Story 11.16: the invited person declines an invite (human-only; tokens are refused)",
+  },
+  {
+    method: "GET",
     path: "/api/projects/:project/audit-logs",
     category: "mapped",
     mappedTools: ["get_blueprint_summary", "list_runs", "query_logs"],
@@ -645,6 +682,55 @@ export const STUDIO_ROUTE_PARITY_RULES: ReadonlyArray<UIRouteParityRule> = [
     path: "/api/projects/:project/settings/retention",
     category: "human_only_custody_or_transport",
     rationale: "Project retention and privacy redaction settings patch endpoint",
+  },
+  {
+    method: "PATCH",
+    path: "/api/projects/:project",
+    category: "human_only_custody_or_transport",
+    rationale:
+      "Story 11.17: a project's display name is renamed by a person in Settings (builder or higher); MCP tokens are refused with 403 and the refusal is audited, so there is deliberately no MCP tool",
+  },
+  {
+    method: "DELETE",
+    path: "/api/projects/:project",
+    category: "human_only_custody_or_transport",
+    rationale:
+      "Story 11.18: deleting a project is done by a person in Settings' Danger zone (owner or admin, the slug typed to confirm); MCP tokens are refused with 403 and the refusal is audited, so there is deliberately no MCP tool",
+  },
+  {
+    method: "GET",
+    path: "/api/push/public-key",
+    category: "human_only_custody_or_transport",
+    rationale:
+      "Story 12.2: the VAPID public key a browser subscribes with; signed-in people only, MCP tokens are refused with 403 FORBIDDEN_TOKEN_CALLER, so there is deliberately no MCP tool",
+  },
+  {
+    method: "POST",
+    path: "/api/orgs/:orgId/push/subscriptions",
+    category: "human_only_custody_or_transport",
+    rationale:
+      "Story 12.2: a person's own push devices; push is turned on per browser by the signed-in person, MCP tokens are refused with 403 FORBIDDEN_TOKEN_CALLER, so there is deliberately no MCP tool",
+  },
+  {
+    method: "GET",
+    path: "/api/orgs/:orgId/push/subscriptions",
+    category: "human_only_custody_or_transport",
+    rationale:
+      "Story 12.2: a person's own push devices; push is turned on per browser by the signed-in person, MCP tokens are refused with 403 FORBIDDEN_TOKEN_CALLER, so there is deliberately no MCP tool",
+  },
+  {
+    method: "DELETE",
+    path: "/api/orgs/:orgId/push/subscriptions",
+    category: "human_only_custody_or_transport",
+    rationale:
+      "Story 12.2: a person's own push devices; push is turned on per browser by the signed-in person, MCP tokens are refused with 403 FORBIDDEN_TOKEN_CALLER, so there is deliberately no MCP tool",
+  },
+  {
+    method: "DELETE",
+    path: "/api/orgs/:orgId/push/subscriptions/:id",
+    category: "human_only_custody_or_transport",
+    rationale:
+      "Story 12.2: a person's own push devices; push is turned on per browser by the signed-in person, MCP tokens are refused with 403 FORBIDDEN_TOKEN_CALLER, so there is deliberately no MCP tool",
   },
 ];
 

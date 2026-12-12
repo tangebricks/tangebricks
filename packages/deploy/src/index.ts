@@ -126,6 +126,8 @@ export type {
   ProvisionerApplyInput,
   ProvisionerApplyResult,
   ProvisionerDeploymentStep,
+  ProvisionerDeploymentStepStart,
+  ProvisionerStepStartListener,
   ProvisionerDestroyInput,
   ProvisionerDestroyResult,
   ProvisionerMigrationItem,

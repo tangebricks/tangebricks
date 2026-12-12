@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StudioApp } from "../src/App.tsx";
 import { useStudioStore } from "../src/store.ts";
@@ -129,8 +129,6 @@ describe("Structured Data-Pill Picker and Dynamic Data-Driven Ports", () => {
       projectState: structuredClone(invoiceWorkflowBlueprint),
       activeNav: "workflows",
       activeWorkflowId: "wf-invoice-email",
-      rightDockOpen: true,
-      rightDockTab: "inspector",
       selection: {
         kind: "node",
         id: "trig_invoice",
@@ -144,19 +142,30 @@ describe("Structured Data-Pill Picker and Dynamic Data-Driven Ports", () => {
     vi.restoreAllMocks();
   });
 
+  // Story 9.3: the step's inspector is the Workflows page's; pills come from the ExpressionField's "Data from earlier
+  // steps" tree, the raw toggle is "Edit as text", and Save is the inspector footer's.
+  const setting = (key: string) => document.querySelector<HTMLElement>(`[data-setting="${key}"]`)!;
+  const pills = (key: string) => [...setting(key).querySelectorAll<HTMLElement>("[data-slot=expression-pill]")];
+  async function pick(key: string, field: string) {
+    fireEvent.click(within(setting(key)).getByRole("button", { name: "Data from earlier steps" }));
+    const tree = await screen.findByRole("tree", { name: "Upstream fields" });
+    expect(within(tree).getByRole("treeitem", { name: "Invoice Created" })).toBeTruthy();
+    fireEvent.click(within(tree).getByRole("treeitem", { name: field }));
+    await waitFor(() => expect(screen.queryByRole("tree")).toBeNull());
+  }
+
   it("1. exposes dynamic col-* entity column ports and ph-* template placeholder ports in the Inspector and Canvas", async () => {
     installBackendFetchHandler();
 
     render(<StudioApp />);
 
-    // Trigger node bound to `invoices` entity exposes dynamic `col-*` output ports
-    expect(screen.getByTestId("inspector-node-dynamic-ports")).toBeTruthy();
-    expect(screen.getByTestId("dynamic-port-out-col-id").textContent).toContain("col-id:string");
-    expect(screen.getByTestId("dynamic-port-out-col-amount").textContent).toContain("col-amount:number");
-    expect(screen.getByTestId("dynamic-port-out-col-status").textContent).toContain("col-status:string");
-    expect(screen.getByTestId("dynamic-port-out-col-customer_email").textContent).toContain("col-customer_email:string");
+    // Trigger node bound to `invoices` entity exposes its columns as outputs
+    expect(screen.getByTestId("dynamic-port-out-col-id").textContent).toBe("id: string");
+    expect(screen.getByTestId("dynamic-port-out-col-amount").textContent).toBe("amount: number");
+    expect(screen.getByTestId("dynamic-port-out-col-status").textContent).toBe("status: string");
+    expect(screen.getByTestId("dynamic-port-out-col-customer_email").textContent).toBe("customer_email: string");
 
-    // Select `format_email` node to verify dynamic `ph-customer_name` input port from `{{customer_name}}`
+    // Select `format_email` node to verify the `customer_name` field its `{{customer_name}}` template reads
     useStudioStore.getState().selectItem({
       kind: "node",
       id: "format_email",
@@ -167,7 +176,7 @@ describe("Structured Data-Pill Picker and Dynamic Data-Driven Ports", () => {
       expect(screen.getByTestId("inspector-node-id").textContent).toBe("format_email");
     });
 
-    expect(screen.getByTestId("dynamic-port-in-ph-customer_name").textContent).toContain("ph-customer_name:string");
+    expect(screen.getByTestId("dynamic-port-in-ph-customer_name").textContent).toBe("customer_name: string");
   });
 
   it("2. maps upstream entity fields in the Data-Pill Picker with zero typed expressions, renders pill chips, and commits update_node", async () => {
@@ -181,23 +190,16 @@ describe("Structured Data-Pill Picker and Dynamic Data-Driven Ports", () => {
 
     render(<StudioApp />);
 
-    // Open Data-Pill Picker for `field` on `if_paid`
-    fireEvent.click(screen.getByTestId("open-pill-picker-field"));
+    // Pick `status` from `trig_invoice` into "Check this value" (zero typed keystrokes)
+    await pick("field", "status");
 
-    const picker = screen.getByTestId("data-pill-picker-field");
-    expect(picker).toBeTruthy();
-    expect(screen.getByTestId("pill-group-trig_invoice")).toBeTruthy();
-
-    // Pick `status` from `trig_invoice` via click (zero typed keystrokes)
-    fireEvent.click(screen.getByTestId("pill-option-trig_invoice-status"));
-
-    // Verify Data Pill chip is rendered with step title, field name, and type badge
-    const statusChip = screen.getByTestId("data-pill-chip-field-status");
-    expect(statusChip.textContent).toContain("[Invoice Created → status : string]");
-    expect(statusChip.getAttribute("data-pill-expression")).toBe("{{steps.trig_invoice.output.status}}");
+    // The pill names the field; it keeps the exact expression it stands for
+    const [statusPill] = pills("field");
+    expect(statusPill!.textContent).toBe("status");
+    expect(statusPill!.getAttribute("data-raw")).toBe("{{steps.trig_invoice.output.status}}");
 
     // Save `if_paid` node and verify `update_node` payload
-    fireEvent.click(screen.getByTestId("inspector-node-save"));
+    fireEvent.click(within(document.querySelector<HTMLElement>("[data-slot=inspector] footer")!).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
       expect(dispatchedOps.some((op) => op.type === "update_node" && op.nodeId === "if_paid")).toBe(true);
@@ -222,52 +224,46 @@ describe("Structured Data-Pill Picker and Dynamic Data-Driven Ports", () => {
 
     render(<StudioApp />);
 
-    // Pick `customer_email` into `to`
-    fireEvent.click(screen.getByTestId("open-pill-picker-to"));
-    fireEvent.click(screen.getByTestId("pill-option-trig_invoice-customer_email"));
-    expect(screen.getByTestId("data-pill-chip-to-customer_email").textContent).toContain("[Invoice Created → customer_email : string]");
+    // Pick `customer_email` into "Send to"
+    await pick("to", "customer_email");
+    expect(pills("to").map((p) => p.textContent)).toEqual(["customer_email"]);
 
-    // Clear default template and pick `id` and `amount` into `template`
-    const templateInput = screen.getByTestId("node-config-input-template") as HTMLInputElement;
-    fireEvent.change(templateInput, { target: { value: "" } });
+    // Clear the template (as text), then pick `id` and `amount` into it
+    fireEvent.click(within(setting("template")).getByRole("button", { name: "Edit as text" }));
+    fireEvent.change(setting("template").querySelector("input")!, { target: { value: "" } });
+    fireEvent.click(within(setting("template")).getByRole("button", { name: "Show as pills" }));
+    await pick("template", "id");
+    await pick("template", "amount");
+    expect(pills("template").map((p) => p.textContent)).toEqual(["id", "amount"]);
 
-    fireEvent.click(screen.getByTestId("open-pill-picker-template"));
-    fireEvent.click(screen.getByTestId("pill-option-trig_invoice-id"));
-    fireEvent.click(screen.getByTestId("pill-option-trig_invoice-amount"));
+    // Remove the `amount` pill (editing the expression text)
+    fireEvent.click(within(setting("template")).getByRole("button", { name: "Edit as text" }));
+    const rawInput = setting("template").querySelector("input")!;
+    expect(rawInput.value).toBe("{{steps.trig_invoice.output.id}}{{steps.trig_invoice.output.amount}}");
+    fireEvent.change(rawInput, { target: { value: "{{steps.trig_invoice.output.id}}" } });
+    fireEvent.click(within(setting("template")).getByRole("button", { name: "Show as pills" }));
+    expect(pills("template").map((p) => p.textContent)).toEqual(["id"]);
 
-    expect(screen.getByTestId("data-pill-chip-template-id")).toBeTruthy();
-    expect(screen.getByTestId("data-pill-chip-template-amount").textContent).toContain("[Invoice Created → amount : number]");
-
-    // Remove `amount` pill chip via its × button
-    fireEvent.click(screen.getByTestId("remove-pill-template-amount"));
-    expect(screen.queryByTestId("data-pill-chip-template-amount")).toBeNull();
-    expect(screen.getByTestId("data-pill-chip-template-id")).toBeTruthy();
-
-    // Toggle "Advanced: Edit raw expression" on `template`
-    fireEvent.click(screen.getByTestId("toggle-raw-expression-template"));
-    const rawInput = screen.getByTestId("raw-expression-input-template") as HTMLInputElement;
-    expect(rawInput.value).toContain("{{steps.trig_invoice.output.id}}");
-
-    // Enter a reference to a non-ancestor node -> live validation error
-    fireEvent.change(rawInput, {
-      target: { value: "{{steps.non_ancestor.output.id}}" },
-    });
-    expect(screen.getByTestId("expression-validation-error-template").textContent).toContain("Node 'non_ancestor' is not an upstream ancestor");
-
-    // Enter a reference to an unknown field on `trig_invoice` -> live validation error
-    fireEvent.change(rawInput, {
-      target: { value: "{{steps.trig_invoice.output.missing_col}}" },
-    });
-    expect(screen.getByTestId("expression-validation-error-template").textContent).toContain(
-      "Field 'missing_col' does not exist on upstream node 'trig_invoice'",
+    // A reference to a non-ancestor step is an error once the field is left, and Save says why it can't save
+    fireEvent.click(within(setting("template")).getByRole("button", { name: "Edit as text" }));
+    const raw = setting("template").querySelector("input")!;
+    fireEvent.change(raw, { target: { value: "{{steps.non_ancestor.output.id}}" } });
+    fireEvent.blur(raw);
+    await waitFor(() =>
+      expect(setting("template").querySelector("[data-slot=field-error]")?.textContent).toContain("Node 'non_ancestor' is not an upstream ancestor"),
     );
 
-    // Fix back to a valid expression -> validation error clears
-    fireEvent.change(rawInput, {
-      target: {
-        value: "Invoice {{steps.trig_invoice.output.id}} for {{steps.trig_invoice.output.customer_email}}",
-      },
+    // An unknown field on `trig_invoice` is an error too
+    fireEvent.change(raw, { target: { value: "{{steps.trig_invoice.output.missing_col}}" } });
+    expect(setting("template").querySelector("[data-slot=field-error]")?.textContent).toContain(
+      "Field 'missing_col' does not exist on upstream node 'trig_invoice'",
+    );
+    expect(document.querySelector("[data-slot=inspector] footer")?.textContent).toContain("Fix the 1 error above to save");
+
+    // Fix back to a valid expression -> the error clears
+    fireEvent.change(raw, {
+      target: { value: "Invoice {{steps.trig_invoice.output.id}} for {{steps.trig_invoice.output.customer_email}}" },
     });
-    expect(screen.queryByTestId("expression-validation-error-template")).toBeNull();
+    expect(setting("template").querySelector("[data-slot=field-error]")).toBeNull();
   });
 });

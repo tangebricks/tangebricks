@@ -4,6 +4,7 @@ import type { SQLInputValue } from "node:sqlite";
 import type { D1Like, D1Result, D1Statement } from "../../packages/sdk/src/index.ts";
 import { BlueprintDO } from "../../apps/studio-api/src/index.ts";
 import type { StudioApiEnv } from "../../apps/studio-api/src/index.ts";
+import { createNodeSandboxDurableObjectNamespace } from "./node-sandbox-do.ts";
 
 // Studio's API run in-process under Node (story R53): its STUDIO_DB on node:sqlite and its BlueprintDO behind a small Durable
 // Object namespace, as the e2e backend does (apps/studio-web/e2e/global-setup.ts), without the WebSocket bridge. Used by
@@ -161,10 +162,11 @@ export function createNodeStudioEnv(options: { rootSecret: string; studioDbPath?
   const key = () => randomBytes(32).toString("hex");
   let env!: StudioApiEnv;
   const durableObjects = createNodeDurableObjectNamespace(() => env);
+  const sandboxes = createNodeSandboxDurableObjectNamespace();
   env = {
     STUDIO_DB: studioDb,
-    DB: studioDb,
     BLUEPRINT_DO: durableObjects.namespace,
+    SANDBOX_DO: sandboxes.namespace,
     BETTER_AUTH_SECRET: key(),
     PX_VAULT_KEY: key(),
     PX_CONN_KEY: key(),
@@ -177,6 +179,7 @@ export function createNodeStudioEnv(options: { rootSecret: string; studioDbPath?
     env,
     close() {
       durableObjects.closeAll();
+      sandboxes.closeAll();
       studioDb.close();
     },
   };

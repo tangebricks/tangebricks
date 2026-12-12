@@ -55,4 +55,14 @@ declare module "cloudflare:test" {
   export function createScheduledController(options?: ScheduledControllerOptions): ScheduledController;
   export function createMessageBatch<Body = unknown>(queueName: string, messages: MessageBatchMessage<Body>[]): MessageBatch<Body>;
   export function getQueueResult(batch: MessageBatch, ctx: ExecutionContext): Promise<QueueResult>;
+  /** Runs `callback` inside the Durable Object behind `stub`, with its instance and state (story 8.2 reaches its SQL). */
+  export function runInDurableObject<O, R>(
+    stub: unknown,
+    callback: (
+      instance: O,
+      state: { storage: { sql: { exec(query: string, ...bindings: unknown[]): unknown }; getAlarm(): Promise<number | null>; deleteAlarm(): Promise<void> } },
+    ) => R | Promise<R>,
+  ): Promise<R>;
+  /** Runs the Durable Object's scheduled alarm now, if one is set; true when it ran (story 8.3's expiry alarm). */
+  export function runDurableObjectAlarm(stub: unknown): Promise<boolean>;
 }

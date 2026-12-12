@@ -1,0 +1,7 @@
+-- Story 11.10: studio_connections_metadata.authorized_at (when a provider sign-in last completed for a connection; set
+-- only by the OAuth callback, so the Connections page can tell a finished re-authorization from a Test or a rotation).
+--
+-- This migration is intentionally a no-op. The column is added by Studio's runtime schema step (ensureStudioD1Schema in
+-- apps/studio-api/src/blueprint-do.ts), as studio_mcp_tokens.last_used_at is (see 0011). SQLite has no ADD COLUMN IF NOT
+-- EXISTS, so an ALTER here would fail with a duplicate-column error on any database the Worker reached first, and every
+-- later `wrangler d1 migrations apply` would stop on it. The file keeps the number so the sequence stays intact.

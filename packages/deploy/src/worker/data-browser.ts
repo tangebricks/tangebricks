@@ -113,8 +113,14 @@ export interface DataBrowserWalletSummary {
   balanceMilli: number;
   currencyOrUnit: string;
   updatedAt: string;
+  /** The sum of every journal entry's change (all time, despite its name); kept as it is for existing callers. */
   netChange30d: number;
   netChange30dMilli: number;
+  /** Story 10.11: the net change of the entries made in the last 30 days (`created_at` at or after now - 30 days). */
+  netChangeLast30Days: number;
+  netChangeLast30DaysMilli: number;
+  /** Story 10.11: how many journal entries the last 30 days hold. */
+  entriesLast30Days: number;
 }
 
 export interface DataBrowserUsageSummaryItem {
@@ -481,6 +487,15 @@ function parseFilterClauses(url: URL): {
   return { clauses };
 }
 
+const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** A journal entry's time in ms: ISO 8601, or SQLite's `YYYY-MM-DD HH:MM:SS` (UTC); null when it can't be read. */
+function ledgerEntryTime(createdAt: string): number | null {
+  const sqlite = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(createdAt) ? `${createdAt.replace(" ", "T")}Z` : createdAt;
+  const at = Date.parse(sqlite);
+  return Number.isFinite(at) ? at : null;
+}
+
 export async function queryWorkspaceLedger(
   db: D1Like,
   workspaceId: string,
@@ -488,6 +503,8 @@ export async function queryWorkspaceLedger(
     pxEnv?: "preview" | "production";
     cursor?: string | null;
     limit?: number;
+    /** The clock the 30-day window ends at (ms); Date.now() by default. */
+    now?: number;
   } = {},
 ): Promise<DataBrowserLedgerResponse> {
   const pxEnv = options.pxEnv === "production" ? "production" : "preview";
@@ -671,6 +688,13 @@ export async function queryWorkspaceLedger(
 
   // Summed in whole thousandths, never as floats (story 2.5).
   const netChange30dMilli = allEntries.reduce((acc, entry) => acc + entry.deltaMilli, 0);
+  // Story 10.11: the last 30 days only. An entry whose time can't be read is left out of the window.
+  const windowStart = (options.now ?? Date.now()) - THIRTY_DAYS_MS;
+  const recentEntries = allEntries.filter((entry) => {
+    const at = ledgerEntryTime(entry.createdAt);
+    return at !== null && at >= windowStart;
+  });
+  const netChangeLast30DaysMilli = recentEntries.reduce((acc, entry) => acc + entry.deltaMilli, 0);
 
   // 3. Collect usage summaries strictly scoped by WHERE "workspace_id" = ?1
   const usageSummary: DataBrowserUsageSummaryItem[] = [];
@@ -768,6 +792,9 @@ export async function queryWorkspaceLedger(
       updatedAt: walletUpdatedAt,
       netChange30d: netChange30dMilli / 1000,
       netChange30dMilli,
+      netChangeLast30Days: netChangeLast30DaysMilli / 1000,
+      netChangeLast30DaysMilli,
+      entriesLast30Days: recentEntries.length,
     },
     usageSummary,
     journalEntries: pagedEntries,

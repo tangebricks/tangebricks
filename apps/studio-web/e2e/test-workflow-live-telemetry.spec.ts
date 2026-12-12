@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { pickWorkflow } from "./shell-helpers.ts";
 
 test.describe("Test Workflow Trigger & Live Canvas Node Highlighting (Real Backend E2E)", () => {
   test("triggers a branching 4-node workflow from Studio against the real preview backend and transitions canvas nodes through Succeeded / Skipped / Failed with edge item counts", async ({
@@ -92,13 +93,13 @@ test.describe("Test Workflow Trigger & Live Canvas Node Highlighting (Real Backe
     });
 
     // Navigate to Workflows view and select wf-branching-e2e
-    await page.getByTestId("nav-tab-workflows").click();
+    await page.getByTestId("sidebar-item-workflows").click();
     await expect(page.getByTestId("view-workflows")).toBeVisible();
-    await page.getByTestId("workflow-selector-card-wf-branching-e2e").click();
+    await pickWorkflow(page, "wf-branching-e2e");
 
-    // Open Test Workflow Payload drawer and supply a VIP payload with a non-zero divisor
-    await page.getByTestId("toggle-test-workflow-payload-button").click();
-    const payloadInput = page.getByTestId("test-workflow-payload-input");
+    // Story 9.7: the header's Test opens the sample payload; supply a VIP payload with a non-zero divisor
+    await page.getByTestId("workflow-test-button").click();
+    const payloadInput = page.getByTestId("workflow-test-payload");
     await payloadInput.fill(
       JSON.stringify(
         {
@@ -112,30 +113,19 @@ test.describe("Test Workflow Trigger & Live Canvas Node Highlighting (Real Backe
       ),
     );
 
-    // Click Test workflow button
-    await page.getByTestId("test-workflow-button").click();
+    // Run the test (a test run: core steps really run, brick steps are not sent)
+    await page.getByTestId("workflow-test-run").click();
 
     // Assert within 2 seconds that active nodes transition to Succeeded and the false branch transitions to Skipped
     await expect(page.getByTestId("node-telemetry-badge-node_trigger")).toHaveAttribute("data-status", "succeeded", { timeout: 2000 });
     await expect(page.getByTestId("node-telemetry-badge-node_if")).toHaveAttribute("data-status", "succeeded", { timeout: 2000 });
     await expect(page.getByTestId("node-telemetry-badge-node_split_true")).toHaveAttribute("data-status", "succeeded", { timeout: 2000 });
-    await expect(page.getByTestId("node-telemetry-badge-node_split_true")).toContainText("✓");
     await expect(page.getByTestId("node-telemetry-badge-node_split_true")).toContainText("Succeeded");
 
-    // Verify compiled Tailwind styles on the succeeded badge via getComputedStyle
-    const badgeStyles = await page.getByTestId("node-telemetry-badge-node_split_true").evaluate((el) => {
-      const s = window.getComputedStyle(el);
-      return {
-        display: s.display,
-        fontWeight: s.fontWeight,
-        borderRadius: s.borderRadius,
-      };
-    });
-    expect(badgeStyles.display).toBe("flex");
-    expect(Number(badgeStyles.fontWeight)).toBeGreaterThanOrEqual(600);
+    // Story 9.1: the step card's status is a dot in its colour beside the word.
+    await expect(page.getByTestId("node-telemetry-badge-node_split_true").locator("[data-slot=status-dot]")).toHaveAttribute("data-status", "ok");
 
     await expect(page.getByTestId("node-telemetry-badge-node_notify_false")).toHaveAttribute("data-status", "skipped", { timeout: 2000 });
-    await expect(page.getByTestId("node-telemetry-badge-node_notify_false")).toContainText("—");
     await expect(page.getByTestId("node-telemetry-badge-node_notify_false")).toContainText("Skipped");
 
     // Verify traversed edge item-count pills
@@ -156,10 +146,9 @@ test.describe("Test Workflow Trigger & Live Canvas Node Highlighting (Real Backe
         2,
       ),
     );
-    await page.getByTestId("test-workflow-button").click();
+    await page.getByTestId("workflow-test-run").click();
 
     await expect(page.getByTestId("node-telemetry-badge-node_split_true")).toHaveAttribute("data-status", "failed", { timeout: 2000 });
-    await expect(page.getByTestId("node-telemetry-badge-node_split_true")).toContainText("✕");
     await expect(page.getByTestId("node-telemetry-badge-node_split_true")).toContainText("Failed");
     await expect(page.getByTestId("node-telemetry-error-node_split_true")).toContainText("division by zero");
   });

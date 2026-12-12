@@ -1,0 +1,336 @@
+/*
+ * Generated from tokens.json by apps/studio-web/scripts/build-tokens.ts. Do not edit: change tokens.json and run
+ * `node apps/studio-web/scripts/build-tokens.ts`. The unit suite and `--check` fail when this file is stale (AD-4).
+ */
+@theme {
+  /* Colours (DESIGN.md colors) */
+  --color-surface-0: #000000;
+  --color-surface-1: #0c0d0f;
+  --color-surface-2: #121417;
+  --color-surface-3: #1a1c20;
+  --color-surface-4: #23262a;
+  --color-surface-sunk: #040506;
+  --color-border-1: rgb(255 255 255 / 0.07);
+  --color-border-2: rgb(255 255 255 / 0.11);
+  --color-border-3: rgb(255 255 255 / 0.17);
+  --color-border-4: rgb(255 255 255 / 0.26);
+  --color-text-primary: #f3f4f6;
+  --color-text-secondary: #c0c3c8;
+  --color-text-muted: #93979d;
+  --color-platinum-high: #eef0f3;
+  --color-platinum: #d3d7dc;
+  --color-platinum-low: #b7bcc2;
+  --color-on-platinum: #0b0b0b;
+  --color-status-ok: #4ccf8a;
+  --color-status-warn: #f0c04a;
+  --color-status-danger: #f06a5b;
+  --color-status-info: #78a8e8;
+
+  /* Font families (Fontsource, self-hosted); an optical size pins Inter's opsz axis; OpenType features */
+  --font-ui: "Inter Variable", system-ui, -apple-system, sans-serif;
+  --font-ui--font-feature-settings: "tnum", "cv11", "ss01";
+  --font-display: "Inter Variable", system-ui, -apple-system, sans-serif;
+  --font-display--font-feature-settings: "tnum", "cv11", "ss01";
+  --font-display--font-variation-settings: "opsz" 32;
+  --font-code: "Geist Mono Variable", ui-monospace, SFMono-Regular, monospace;
+  --font-code--font-feature-settings: "tnum";
+
+  /* Type ramp (DESIGN.md typography): text-<role> sets size, line height, tracking and weight */
+  --text-display: 32px;
+  --text-display--line-height: 38px;
+  --text-display--letter-spacing: -0.028em;
+  --text-display--font-weight: 600;
+  --text-h1: 24px;
+  --text-h1--line-height: 30px;
+  --text-h1--letter-spacing: -0.022em;
+  --text-h1--font-weight: 600;
+  --text-h2: 15px;
+  --text-h2--line-height: 22px;
+  --text-h2--letter-spacing: -0.01em;
+  --text-h2--font-weight: 600;
+  --text-lead: 15px;
+  --text-lead--line-height: 24px;
+  --text-lead--font-weight: 400;
+  --text-body: 14px;
+  --text-body--line-height: 20px;
+  --text-body--font-weight: 400;
+  --text-label: 13px;
+  --text-label--line-height: 18px;
+  --text-label--font-weight: 500;
+  --text-caption: 12.5px;
+  --text-caption--line-height: 18px;
+  --text-caption--font-weight: 400;
+  --text-micro: 12px;
+  --text-micro--line-height: 16px;
+  --text-micro--font-weight: 400;
+  --text-mono: 12.5px;
+  --text-mono--line-height: 18px;
+  --text-mono--font-weight: 400;
+  --text-mono-stat: 22px;
+  --text-mono-stat--line-height: 28px;
+  --text-mono-stat--letter-spacing: -0.02em;
+  --text-mono-stat--font-weight: 500;
+
+  /* Radius tiers (DESIGN.md rounded); DEFAULT is the bare `rounded` class */
+  --radius-xs: 2px;
+  --radius-sm: 3px;
+  --radius: 4px;
+  --radius-md: 6px;
+  --radius-full: 9999px;
+
+  /* Spacing, control and row heights, layout widths (DESIGN.md spacing) */
+  --spacing-1: 4px;
+  --spacing-2: 8px;
+  --spacing-3: 12px;
+  --spacing-4: 16px;
+  --spacing-5: 20px;
+  --spacing-6: 24px;
+  --spacing-8: 32px;
+  --spacing-9: 36px;
+  --spacing-10: 40px;
+  --spacing-control-height: 32px;
+  --spacing-control-height-dense: 28px;
+  --spacing-row-height: 36px;
+  --spacing-row-height-two-line: 56px;
+  --spacing-tag-height: 20px;
+  --spacing-badge-height: 18px;
+  --spacing-status-dot: 6px;
+  --spacing-topbar-height: 52px;
+  --spacing-touch-target: 44px;
+  --spacing-search-min: 150px;
+  --spacing-search-max: 320px;
+  --spacing-sidebar-width: 236px;
+  --spacing-sidebar-collapsed-width: 56px;
+  --spacing-inspector-width: 384px;
+  --spacing-inspector-min: 320px;
+  --spacing-inspector-max: 560px;
+  --spacing-sheet-width: 640px;
+  --spacing-sheet-min: 560px;
+  --spacing-sheet-max: 720px;
+  --spacing-dialog-max: 480px;
+  --spacing-inbox-popup-width: 360px;
+  --spacing-inbox-popup-top: 64px;
+  --spacing-palette-width: 600px;
+  --spacing-palette-list-height: 360px;
+  --spacing-code-block-height: 320px;
+  --spacing-stage-height: 480px;
+  --spacing-page-max: 1080px;
+
+  /* Breakpoints (DESIGN.md Layout): `<name>:` from the width up, `max-<name>:` below it */
+  --breakpoint-phone: 1024px;
+  --breakpoint-hints: 1180px;
+  --breakpoint-sidebar: 1280px;
+
+  /* Motion */
+  --duration-instant: 70ms;
+  --duration-fast: 110ms;
+  --duration-base: 150ms;
+  --duration-slow: 240ms;
+  --duration-highlight: 2000ms;
+  --ease-out: cubic-bezier(0, 0, 0.2, 1);
+  --press-depth: 0.5px;
+
+  /* Focus ring (DESIGN.md: 2px platinum, offset 2px) */
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+  --focus-ring-color: #d3d7dc;
+}
+
+/* Type ramp roles (DESIGN.md Typography): type-<role> sets family, features, optical size, size, line height, tracking, weight, wrap. */
+@utility type-display {
+  font-family: var(--font-display);
+  font-feature-settings: var(--font-display--font-feature-settings);
+  font-variation-settings: var(--font-display--font-variation-settings);
+  font-size: var(--text-display);
+  line-height: var(--text-display--line-height);
+  letter-spacing: var(--text-display--letter-spacing);
+  font-weight: var(--text-display--font-weight);
+  text-wrap: balance;
+}
+
+@utility type-h1 {
+  font-family: var(--font-display);
+  font-feature-settings: var(--font-display--font-feature-settings);
+  font-variation-settings: var(--font-display--font-variation-settings);
+  font-size: var(--text-h1);
+  line-height: var(--text-h1--line-height);
+  letter-spacing: var(--text-h1--letter-spacing);
+  font-weight: var(--text-h1--font-weight);
+  text-wrap: balance;
+}
+
+@utility type-h2 {
+  font-family: var(--font-ui);
+  font-feature-settings: var(--font-ui--font-feature-settings);
+  font-size: var(--text-h2);
+  line-height: var(--text-h2--line-height);
+  letter-spacing: var(--text-h2--letter-spacing);
+  font-weight: var(--text-h2--font-weight);
+  text-wrap: balance;
+}
+
+@utility type-lead {
+  font-family: var(--font-ui);
+  font-feature-settings: var(--font-ui--font-feature-settings);
+  font-size: var(--text-lead);
+  line-height: var(--text-lead--line-height);
+  font-weight: var(--text-lead--font-weight);
+}
+
+@utility type-body {
+  font-family: var(--font-ui);
+  font-feature-settings: var(--font-ui--font-feature-settings);
+  font-size: var(--text-body);
+  line-height: var(--text-body--line-height);
+  font-weight: var(--text-body--font-weight);
+}
+
+@utility type-label {
+  font-family: var(--font-ui);
+  font-feature-settings: var(--font-ui--font-feature-settings);
+  font-size: var(--text-label);
+  line-height: var(--text-label--line-height);
+  font-weight: var(--text-label--font-weight);
+}
+
+@utility type-caption {
+  font-family: var(--font-ui);
+  font-feature-settings: var(--font-ui--font-feature-settings);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  font-weight: var(--text-caption--font-weight);
+}
+
+@utility type-micro {
+  font-family: var(--font-ui);
+  font-feature-settings: var(--font-ui--font-feature-settings);
+  font-size: var(--text-micro);
+  line-height: var(--text-micro--line-height);
+  font-weight: var(--text-micro--font-weight);
+}
+
+@utility type-mono {
+  font-family: var(--font-code);
+  font-feature-settings: var(--font-code--font-feature-settings);
+  font-size: var(--text-mono);
+  line-height: var(--text-mono--line-height);
+  font-weight: var(--text-mono--font-weight);
+}
+
+@utility type-mono-stat {
+  font-family: var(--font-code);
+  font-feature-settings: var(--font-code--font-feature-settings);
+  font-size: var(--text-mono-stat);
+  line-height: var(--text-mono-stat--line-height);
+  letter-spacing: var(--text-mono-stat--letter-spacing);
+  font-weight: var(--text-mono-stat--font-weight);
+}
+
+/* Elevation (DESIGN.md Elevation & Depth): background plus ring, edge and shadow layers. */
+@utility elev-1 {
+  background: linear-gradient(180deg, #0c0d0f 0%, #0b0c0e 100%);
+  box-shadow: 0px 0px 0px 1px rgb(255 255 255 / 0.07), inset 0px 1px 0px 0px rgb(255 255 255 / 0.05);
+}
+
+@utility elev-2 {
+  background: linear-gradient(180deg, #1a1c20 0%, #121417 100%);
+  box-shadow: 0px 0px 0px 1px rgb(255 255 255 / 0.11), inset 0px 1px 0px 0px rgb(255 255 255 / 0.08), 0px 1px 2px 0px rgb(0 0 0 / 0.6);
+}
+
+@utility elev-3 {
+  background: linear-gradient(180deg, #1a1c20 0%, #121417 100%);
+  box-shadow: 0px 0px 0px 1px rgb(255 255 255 / 0.17), inset 0px 1px 0px 0px rgb(255 255 255 / 0.08), 0px 4px 8px 0px rgb(0 0 0 / 0.5), 0px 16px 40px 0px rgb(0 0 0 / 0.55);
+}
+
+@utility elev-4 {
+  background: linear-gradient(180deg, #1a1c20 0%, #121417 100%);
+  box-shadow: 0px 0px 0px 1px rgb(255 255 255 / 0.17), inset 0px 1px 0px 0px rgb(255 255 255 / 0.08), 0px 4px 8px 0px rgb(0 0 0 / 0.5), 0px 16px 40px 0px rgb(0 0 0 / 0.55), -24px 0px 64px 0px rgb(0 0 0 / 0.6);
+}
+
+@utility elev-sunk {
+  background: #040506;
+  box-shadow: inset 0px 1px 2px 0px rgb(0 0 0 / 0.7), 0px 0px 0px 1px rgb(255 255 255 / 0.07), inset 0px -1px 0px 0px rgb(255 255 255 / 0.04);
+}
+
+@utility elev-lit {
+  background: linear-gradient(180deg, #23262a 0%, #1a1c20 100%);
+  box-shadow: 0px 0px 0px 1px #d3d7dc, 0px 0px 0px 4px rgb(211 215 220 / 0.1), inset 0px 1px 0px 0px rgb(255 255 255 / 0.12), 0px 12px 32px -10px rgb(0 0 0 / 0.9);
+}
+
+/* Status halos (DESIGN.md Components, Status dot): a hard ring in the dot's own colour. */
+@utility halo-ok {
+  box-shadow: 0 0 0 3px rgb(76 207 138 / 0.22);
+}
+
+@utility halo-warn {
+  box-shadow: 0 0 0 3px rgb(240 192 74 / 0.22);
+}
+
+@utility halo-danger {
+  box-shadow: 0 0 0 3px rgb(240 106 91 / 0.22);
+}
+
+@utility halo-info {
+  box-shadow: 0 0 0 3px rgb(120 168 232 / 0.22);
+}
+
+@utility halo-neutral {
+  box-shadow: 0 0 0 3px rgb(147 151 157 / 0.22);
+}
+
+/* Materials (DESIGN.md Colors): platinum, a vertical gradient only on actions and checked states; raised, the secondary control fill. */
+@utility platinum {
+  background: linear-gradient(180deg, #eef0f3 0%, #d3d7dc 50%, #b7bcc2 100%);
+}
+
+@utility raised {
+  background: linear-gradient(180deg, #1a1c20 0%, #121417 100%);
+}
+
+/* Light pool (DESIGN.md Elevation rules): the faint pool of light under the selected canvas step. */
+@utility light-pool {
+  background: radial-gradient(closest-side, rgb(211 215 220 / 0.07), transparent);
+}
+
+/* Scrim (DESIGN.md Elevation, e4): the page behind a sheet or dialog, dimmed and blurred. */
+@utility scrim {
+  background: rgb(0 0 0 / 0.55);
+  backdrop-filter: blur(2px);
+}
+
+/* Bar (DESIGN.md Elevation rules): the top bar and canvas toolbars, translucent black with a backdrop blur. */
+@utility bar {
+  background: rgb(0 0 0 / 0.72);
+  backdrop-filter: blur(12px);
+}
+
+/* Motion (EXPERIENCE.md): duration-<name> sets a transition's duration; press moves a pressed button down. */
+@utility duration-instant {
+  transition-duration: var(--duration-instant);
+}
+
+@utility duration-fast {
+  transition-duration: var(--duration-fast);
+}
+
+@utility duration-base {
+  transition-duration: var(--duration-base);
+}
+
+@utility duration-slow {
+  transition-duration: var(--duration-slow);
+}
+
+@utility duration-highlight {
+  transition-duration: var(--duration-highlight);
+}
+
+@utility press {
+  translate: 0 var(--press-depth);
+}
+
+/* Focus (DESIGN.md Do's): apply it under focus-visible, as `focus-visible:focus-ring`. */
+@utility focus-ring {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}

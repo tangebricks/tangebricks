@@ -7,6 +7,7 @@ import {
   computeReadiness,
   computeSemanticDiff,
   createEmptyBlueprint,
+  describeProposal,
   evaluateProposalSelection,
   semanticHash,
   summarizeProposalOps,
@@ -120,6 +121,8 @@ export interface BlueprintClient {
     ops: unknown[];
     mode?: "apply" | "propose";
     proposalId?: string;
+    /** AD-9: whether the project is live in production, for the risk stored on a new proposal. */
+    liveProduction?: boolean;
   }): Promise<BlueprintApplyResult>;
   revertToRevision(input: { project: string; targetRevision: number; baseRevision?: number; author: BlueprintAuthor }): Promise<BlueprintApplyResult>;
   seedProject?(project: string, state: BlueprintState, revision?: number): Promise<{ revision: number; semanticHash: string }>;
@@ -670,7 +673,7 @@ export function createInMemoryBlueprintClient(catalog: Catalog, maxProjects = MA
 
       const nextState = applied.state;
       const nextHash = semanticHash(nextState);
-      const summary = input.summary?.trim() || summarizeProposalOps(parsedIncomingOps);
+      const summary = input.summary?.trim() || summarizeProposalOps(parsedIncomingOps, currentState);
 
       if (input.mode === "propose") {
         const proposalId = input.proposalId?.trim() || newProposalId();
@@ -688,6 +691,12 @@ export function createInMemoryBlueprintClient(catalog: Catalog, maxProjects = MA
           diff,
           proposedState: nextState,
           proposedReadiness,
+          // AD-9: the plain summary and risk, stored with the proposal like the DO's columns.
+          ...describeProposal(parsedIncomingOps, diff, {
+            currentState,
+            currentCatalogVersion: currentState.metadata?.catalogVersion ?? null,
+            liveProduction: input.liveProduction === true,
+          }),
         };
         storeProposal(proposal);
         return {

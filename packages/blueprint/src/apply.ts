@@ -30,6 +30,7 @@ import {
 import type { BlueprintMetadata, BlueprintState, SettingValue, Workflow, WorkflowEdge, WorkflowNode } from "./schema.ts";
 import { catalogForState, projectIntegrationsProblem, registryForState } from "./integrations.ts";
 import { applySetIntegration } from "./apply-integration.ts";
+import { isTriggerStepType, triggerKindOfStep } from "./trigger.ts";
 
 export interface BlueprintValidationError {
   code: string;
@@ -893,6 +894,23 @@ export function applyOp(state: BlueprintState, rawOp: unknown, baseCatalog: Cata
         };
       }
 
+      // Story 9.4 review: a new workflow's name is trimmed and must not be empty, as for rename_workflow; an inverse
+      // (restore) puts a workflow back exactly as it was, whatever name it had.
+      const workflowName = op.restore ? op.workflow.name : op.workflow.name.trim();
+      if (workflowName.trim().length === 0 && !op.restore) {
+        return {
+          ok: false,
+          errors: [
+            {
+              code: "INVALID_WORKFLOW_NAME",
+              path: `workflows.${wfId}.name`,
+              message: "a workflow name cannot be empty",
+              suggestedFix: "Give the workflow a name of 1-120 characters",
+            },
+          ],
+        };
+      }
+
       const nodes = op.workflow.nodes ?? [];
       const edges = op.workflow.edges ?? [];
       if (nodes.length > 0 || edges.length > 0) {
@@ -907,7 +925,7 @@ export function applyOp(state: BlueprintState, rawOp: unknown, baseCatalog: Cata
 
       const newWorkflow: Workflow = {
         id: wfId,
-        name: op.workflow.name,
+        name: workflowName,
         ...(op.workflow.trigger !== undefined ? { trigger: op.workflow.trigger } : {}),
         nodes: structuredClone(nodes),
         edges: structuredClone(edges),
@@ -960,6 +978,225 @@ export function applyOp(state: BlueprintState, rawOp: unknown, baseCatalog: Cata
             opId: `${op.opId}:inv`,
             type: "add_workflow",
             workflow: structuredClone(existing),
+            restore: true,
+          },
+        ],
+      };
+    }
+
+    case "rename_workflow": {
+      // Story 9.4 (AD-S2): one op renames a workflow in place; the id, steps, edges and layout are untouched.
+      const existing = state.workflows.find((w) => w.id === op.workflowId);
+      if (!existing) {
+        return {
+          ok: false,
+          errors: [
+            {
+              code: "UNKNOWN_WORKFLOW",
+              path: `workflows.${op.workflowId}`,
+              message: `workflow "${op.workflowId}" does not exist`,
+              suggestedFix: "Rename a workflow that exists; get_blueprint_summary lists them",
+            },
+          ],
+        };
+      }
+      const name = op.restore ? op.name : op.name.trim();
+      if (name.trim().length === 0 && !op.restore) {
+        return {
+          ok: false,
+          errors: [
+            {
+              code: "INVALID_WORKFLOW_NAME",
+              path: `workflows.${op.workflowId}.name`,
+              message: "a workflow name cannot be empty",
+              suggestedFix: "Give the workflow a name of 1-120 characters",
+            },
+          ],
+        };
+      }
+
+      const nextState = normalizeBlueprintState({
+        ...state,
+        workflows: state.workflows.map((w) => (w.id === op.workflowId ? { ...w, name } : w)),
+      });
+
+      return {
+        ok: true,
+        state: nextState,
+        inverseOps: [
+          {
+            opId: `${op.opId}:inv`,
+            type: "rename_workflow",
+            workflowId: op.workflowId,
+            name: existing.name,
+            restore: true,
+          },
+        ],
+      };
+    }
+
+    case "set_workflow_trigger": {
+      // Story 9.5 (R2; AD-S2): how a workflow starts is one op: its trigger record and its trigger step together.
+      const wf = state.workflows.find((w) => w.id === op.workflowId);
+      if (!wf) {
+        return {
+          ok: false,
+          errors: [
+            {
+              code: "UNKNOWN_WORKFLOW",
+              path: `workflows.${op.workflowId}`,
+              message: `workflow "${op.workflowId}" does not exist`,
+              suggestedFix: "Set the trigger of a workflow that exists; get_blueprint_summary lists them",
+            },
+          ],
+        };
+      }
+
+      // Story 9.5 review: one predicate decides what the trigger step is (a trigger from a brick or an API that has since
+      // left the registry still is one, so it is replaced, not joined by a second trigger).
+      const isTriggerStep = (type: string) => isTriggerStepType(type, effectiveNodeRegistry.get(type)?.category);
+      const existing = wf.nodes.find((n) => isTriggerStep(n.type)) ?? null;
+      const step = op.step;
+
+      // Only an inverse (restore) may clear the record or remove the step: it puts back a workflow that had none.
+      if (!op.restore && (op.trigger === null || step === null)) {
+        return {
+          ok: false,
+          errors: [
+            {
+              code: "INVALID_TRIGGER",
+              path: `workflows.${op.workflowId}.trigger`,
+              message: "set_workflow_trigger needs both a trigger and a trigger step",
+              suggestedFix: 'Give a trigger such as { "kind": "manual" } and its step, such as { "id": "trigger", "type": "trigger.manual", "data": {} }',
+            },
+          ],
+        };
+      }
+
+      // A restore still puts back only a trigger step (an inverse never carries anything else).
+      if (step && !isTriggerStep(step.type)) {
+        return {
+          ok: false,
+          errors: [
+            {
+              code: "INVALID_TRIGGER_STEP",
+              path: `workflows.${op.workflowId}.nodes.${step.id}`,
+              message: `"${step.type}" is not a trigger step`,
+              suggestedFix: "Use a trigger step such as trigger.manual, core.webhook, core.schedule or a brick's event",
+            },
+          ],
+        };
+      }
+      const record = op.trigger;
+      if (step && !op.restore && record !== null && record !== undefined) {
+        // The record and the step say the same: an event names its step's type, other kinds match the step's kind.
+        const recordKind = typeof record === "string" ? record : record.kind;
+        const recordEvent = typeof record === "string" ? undefined : record.event;
+        const stepKind = triggerKindOfStep(step.type);
+        const mismatch = recordKind === "event" ? recordEvent !== step.type : recordKind !== stepKind;
+        if (mismatch) {
+          return {
+            ok: false,
+            errors: [
+              {
+                code: "TRIGGER_KIND_MISMATCH",
+                path: `workflows.${op.workflowId}.trigger`,
+                message:
+                  recordKind === "event"
+                    ? `an event trigger must name its step's type ("${step.type}") as its event`
+                    : `a ${recordKind} trigger can't start with "${step.type}" (a ${stepKind} step)`,
+                suggestedFix:
+                  recordKind === "event"
+                    ? `Set trigger to { "kind": "event", "event": "${step.type}" }`
+                    : `Set trigger to { "kind": "${stepKind}" }, or use a ${recordKind} trigger step`,
+              },
+            ],
+          };
+        }
+      }
+      if (step && wf.nodes.some((n) => n.id === step.id && n.id !== existing?.id)) {
+        return {
+          ok: false,
+          errors: [
+            {
+              code: "duplicate_node",
+              path: `workflows.${op.workflowId}.nodes.${step.id}`,
+              message: `node "${step.id}" already exists in workflow "${op.workflowId}"`,
+              suggestedFix: "Give the trigger step the id of the current trigger step, or an id no other step has",
+            },
+          ],
+        };
+      }
+      if (!step && existing && wf.edges.some((e) => e.source === existing.id || e.target === existing.id)) {
+        return {
+          ok: false,
+          errors: [
+            {
+              code: "TRIGGER_STEP_CONNECTED",
+              path: `workflows.${op.workflowId}.nodes.${existing.id}`,
+              message: `trigger step "${existing.id}" is connected to other steps`,
+              suggestedFix: "Give a new trigger step instead of null, or disconnect the trigger step first",
+            },
+          ],
+        };
+      }
+
+      // The step takes the old trigger step's place: its edges follow it to the new id, and it keeps the old position
+      // when it brings none.
+      let nextNodes: WorkflowNode[];
+      let nextEdges: WorkflowEdge[] = wf.edges;
+      if (step) {
+        const placed: WorkflowNode = structuredClone({
+          ...step,
+          ...(step.position === undefined && existing?.position !== undefined ? { position: existing.position } : {}),
+        });
+        nextNodes = existing ? wf.nodes.map((n) => (n.id === existing.id ? placed : n)) : [...wf.nodes, placed];
+        if (existing && existing.id !== step.id) {
+          nextEdges = wf.edges.map((e) => ({
+            ...e,
+            ...(e.source === existing.id ? { source: step.id } : {}),
+            ...(e.target === existing.id ? { target: step.id } : {}),
+          }));
+        }
+      } else {
+        nextNodes = existing ? wf.nodes.filter((n) => n.id !== existing.id) : wf.nodes;
+      }
+
+      // An inverse puts back a step the workflow had; its type may have left the registry since (an imported API
+      // removed), so only the registry's graph check is skipped for it, never the trigger-step check above.
+      const graphErrors = op.restore
+        ? []
+        : validateWorkflowGraph(op.workflowId, nextNodes, nextEdges, effectiveNodeRegistry, {
+            requireTrigger: false,
+            rejectOrphans: false,
+          });
+      if (graphErrors.length > 0) {
+        return { ok: false, errors: graphErrors };
+      }
+
+      const nextWorkflow: Workflow = {
+        id: wf.id,
+        name: wf.name,
+        ...(op.trigger !== null ? { trigger: structuredClone(op.trigger) } : {}),
+        nodes: nextNodes,
+        edges: nextEdges,
+      };
+      const nextState = normalizeBlueprintState({
+        ...state,
+        workflows: state.workflows.map((w) => (w.id === op.workflowId ? nextWorkflow : w)),
+      });
+
+      return {
+        ok: true,
+        state: nextState,
+        inverseOps: [
+          {
+            opId: `${op.opId}:inv`,
+            type: "set_workflow_trigger",
+            workflowId: op.workflowId,
+            trigger: wf.trigger !== undefined ? structuredClone(wf.trigger) : null,
+            step: existing ? structuredClone(existing) : null,
+            restore: true,
           },
         ],
       };

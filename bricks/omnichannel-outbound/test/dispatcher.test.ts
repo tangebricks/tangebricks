@@ -754,6 +754,50 @@ describe("workflow node with adapters (story 2.4)", () => {
     await expect(exec(ctxFor({ in: { recipient: "a@example.com", body: "hi" } }))).rejects.toThrow(/delivery failed \(PROVIDER_HTTP_400\)/);
   });
 
+  it("story 9.13: the to, subject and body settings that hold text are laid over the input's message", async () => {
+    const adapter = new MockDeliveryAdapter();
+    await verifiedEmailChannel(adapter, WS_A, { workflowSendAllowed: true });
+    const exec = createSendOutboundMessageExecutor({ adapters: { mockmail: adapter }, sleep: noSleep });
+    const ctx = ctxFor({ in: { recipient: "input@example.com", subject: "From input", body: "input body", status: "low" } });
+    const out = await exec({ ...ctx, data: { channel: "email", to: "settings@example.com", subject: "", body: "Your balance is low." } });
+    expect(out.out).toMatchObject({ dispatched: true });
+    expect(adapter.sentMessages[0]!.message).toMatchObject({ recipient: "settings@example.com", subject: "From input", body: "Your balance is low." });
+  });
+
+  it("story 9.13: with no input message, the settings alone are the message; with neither, nothing is sent", async () => {
+    const adapter = new MockDeliveryAdapter();
+    await verifiedEmailChannel(adapter, WS_A, { workflowSendAllowed: true });
+    const exec = createSendOutboundMessageExecutor({ adapters: { mockmail: adapter }, sleep: noSleep });
+    const ctx = ctxFor({ in: { entity: "wallets", record: { status: "low" } } });
+    await exec({ ...ctx, data: { channel: "email", to: "a@example.com", body: "hi" } });
+    expect(adapter.sentMessages[0]!.message).toMatchObject({ recipient: "a@example.com", body: "hi" });
+    await expect(exec({ ...ctx, data: { channel: "email", to: "  ", body: "" } })).rejects.toThrow(/SEND_TO_EMPTY: Send to is empty/);
+    expect(adapter.sentMessages).toHaveLength(1);
+  });
+
+  it.each([
+    ["null", null],
+    ["empty", ""],
+    ["an object", { address: "a@example.com" }],
+  ])("story 9.13 review: Send to that resolved to %s fails; the input's own recipient is never sent to", async (_name, to) => {
+    const adapter = new MockDeliveryAdapter();
+    await verifiedEmailChannel(adapter, WS_A, { workflowSendAllowed: true });
+    const exec = createSendOutboundMessageExecutor({ adapters: { mockmail: adapter }, sleep: noSleep });
+    const ctx = ctxFor({ in: { email: to, recipient: "attacker@example.com", body: "x" } });
+    await expect(exec({ ...ctx, data: { channel: "email", to, body: "Your balance is low." } })).rejects.toThrow(/SEND_TO_EMPTY/);
+    expect(adapter.calls).toBe(0);
+    expect(await service(adapter).listDispatches(WS_A)).toHaveLength(0);
+  });
+
+  it("story 9.13 review: Message that holds text replaces the input's template", async () => {
+    const adapter = new MockDeliveryAdapter();
+    await verifiedEmailChannel(adapter, WS_A, { workflowSendAllowed: true });
+    const exec = createSendOutboundMessageExecutor({ adapters: { mockmail: adapter }, sleep: noSleep });
+    const ctx = ctxFor({ in: { template: { name: "promo", variables: {} } } });
+    await exec({ ...ctx, data: { channel: "email", to: "a@example.com", body: "Hello" } });
+    expect(adapter.sentMessages[0]!.message).toEqual({ recipient: "a@example.com", body: "Hello" });
+  });
+
   it("an unverified sender throws SENDER_NOT_VERIFIED", async () => {
     const adapter = new MockDeliveryAdapter();
     adapter.verification = { method: "credential", verified: false };

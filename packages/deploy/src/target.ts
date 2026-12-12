@@ -12,6 +12,9 @@ import { APP_WORKSPACE, GRAPH_TABLE, LATENCY_TABLE } from "./worker/graph-run.ts
 import { synthesizeDeterministicTokenEntry } from "./fake-token-classifier.ts";
 import { CloudflareApiError, CloudflareNetworkError } from "./provisioner/cloudflare.ts";
 import type { AssetFile } from "./provisioner/assets.ts";
+import { composedParts } from "./kit/upload-parts.ts";
+import { applyPendingMigrations, carriedUploadSecrets, scheduleRowsOf, writeDeployRecords } from "./deploy-writes.ts";
+import type { ComposedWorkerParts } from "./kit/upload-parts.ts";
 import {
   DEFAULT_SANDBOX_DISPATCH_NAMESPACE,
   SANDBOX_D1_BYTES_CAP,
@@ -44,6 +47,7 @@ import type {
   SandboxDispatcherEnv,
   SandboxErrorCode,
   SandboxGuardrailCode,
+  SandboxPlatform,
   SandboxStorageCapOptions,
   SandboxStorageStats,
   SandboxWorkerRecord,
@@ -80,6 +84,7 @@ export type {
   SandboxDispatcherEnv,
   SandboxErrorCode,
   SandboxGuardrailCode,
+  SandboxPlatform,
   SandboxStorageCapOptions,
   SandboxStorageStats,
   SandboxWorkerRecord,
@@ -335,14 +340,14 @@ export interface CloudflareApiClient {
       deployBindings?: Array<Record<string, unknown>>;
       /**
        * Story 4.8: secrets the Worker does not hold yet, carried by this upload (secret_text) so its first version already
-       * has them. Only names the Worker lacks; a held secret's new value goes through putScriptSecret.
+       * has them; story 11.26: also a held secret whose value changed. Secrets not carried keep their values.
        */
       secrets?: Record<string, string>;
       /** Story 3.1: static assets to upload (direct upload) and attach to this upload. */
       assets?: AssetFile[];
       /** Story 3.1: the project's identity; assets are refused unless it is known and not "stub" (fail closed). */
       identity?: string;
-    },
+    } & ComposedWorkerParts,
   ): Promise<{
     scriptName: string;
     versionId: string;
@@ -525,6 +530,8 @@ export interface DeployBuildArtifactInput {
   actor?: string;
   deployId?: string;
   onStep?: (step: ProvisionerDeploymentStep) => void | Promise<void>;
+  /** Story 8.10: called when a step begins its work (only the hosted sandbox target emits it). */
+  onStepStart?: ProvisionerStepStartListener;
   buildHash: string;
   codeHash?: string;
   graphHash?: string;
@@ -535,7 +542,7 @@ export interface DeployBuildArtifactInput {
     assets?: AssetFile[];
     /** Story 3.1: the project's identity (project.json). Assets are uploaded only when it is known and not "stub". */
     identity?: string;
-  };
+  } & ComposedWorkerParts;
   migrations?: Array<{ name?: string; migrationName?: string; sql: string; sha256?: string }> | Record<string, string>;
   queues?: string[];
   cronTriggers?: string[];
@@ -586,7 +593,7 @@ export interface ProvisionerPlanInput {
     assets?: AssetFile[];
     /** Story 3.1: the project's identity (project.json). Assets are uploaded only when it is known and not "stub". */
     identity?: string;
-  };
+  } & ComposedWorkerParts;
   migrations?: ProvisionerMigrationItem[];
   queues?: string[];
   cronTriggers?: string[];
@@ -643,7 +650,27 @@ export interface ProvisionerDeploymentStep {
   status: "succeeded" | "skipped";
   summary: string;
   timestamp: string;
+  /** Story 8.10: when the step's work began and ended (ISO), and the difference in ms. Set by the hosted sandbox target. */
+  startedAt?: string;
+  finishedAt?: string;
+  durationMs?: number;
 }
+
+/** Story 8.10: a step about to begin its work. Its finish arrives later through `onStep` with the same `stepOrder`. */
+export interface ProvisionerDeploymentStepStart {
+  stepOrder: number;
+  stepName: string;
+  resourceKind: ProvisionerResourceAction["kind"];
+  resourceName: string;
+}
+
+/**
+ * Story 8.10: called before a step's work. The step's start time is read only once it returned, so what it does is not
+ * part of the step's measured time; it may return a function that is then given that start time (ISO).
+ */
+export type ProvisionerStepStartListener = (
+  step: ProvisionerDeploymentStepStart,
+) => void | ((startedAt: string) => void) | Promise<void | ((startedAt: string) => void)>;
 
 export interface ProvisionerApplyInput extends ProvisionerPlanInput {
   graphs?: Record<string, string>;
@@ -656,11 +683,16 @@ export interface ProvisionerApplyInput extends ProvisionerPlanInput {
    * Story 4.8: secrets an upload carries in its metadata when the Worker does not hold them yet (a first deploy above
    * all). Every secret put makes and deploys a new version, so a first upload without them would be deployed with no
    * access key, and Cloudflare can still route a request to it after the deploy reports success (the gate's keyless 503).
-   * Carried on the upload, every version of the Worker holds them. A secret the Worker holds is never carried: its value
-   * changes go through putScriptSecret. The names carried are returned in `uploadedSecrets`.
+   * Carried on the upload, every version of the Worker holds them. A secret the Worker holds is carried only when named in
+   * `changedUploadSecrets` (story 11.26); otherwise its value changes go through putScriptSecret. The names carried are
+   * returned in `uploadedSecrets`.
    */
   uploadSecrets?: Record<string, string>;
+  /** Story 11.26: names of `uploadSecrets` the Worker holds whose value changed; an upload carries them too (deploy-writes.ts). */
+  changedUploadSecrets?: string[];
   onStep?: (step: ProvisionerDeploymentStep) => void | Promise<void>;
+  /** Story 8.10: called when a step begins its work (only the hosted sandbox target emits it). */
+  onStepStart?: ProvisionerStepStartListener;
   /**
    * Called with the pre-migration bookmark as soon as it is taken, before any migration runs, so the caller can keep it
    * durably even if the deploy fails later. If it throws, the deploy stops before any migration.
@@ -759,7 +791,7 @@ export interface ProvisionerPromoteInput {
     assets?: AssetFile[];
     /** Story 3.1: the project's identity (project.json). Assets are uploaded only when it is known and not "stub". */
     identity?: string;
-  };
+  } & ComposedWorkerParts;
   migrations?: ProvisionerMigrationItem[];
   queues?: string[];
   cronTriggers?: string[];
@@ -808,6 +840,7 @@ export interface DeployProvisioner {
       actor?: string;
       deployId?: string;
       onStep?: (step: ProvisionerDeploymentStep) => void | Promise<void>;
+      onStepStart?: ProvisionerStepStartListener;
     },
   ): Promise<ProvisionerApplyResult>;
   putGraph(
@@ -1662,6 +1695,7 @@ function normalizeApplyCallArguments(
     actor?: string;
     deployId?: string;
     onStep?: (step: ProvisionerDeploymentStep) => void | Promise<void>;
+    onStepStart?: ProvisionerStepStartListener;
   },
 ): ProvisionerApplyInput {
   if (
@@ -1714,6 +1748,7 @@ function normalizeApplyCallArguments(
     schedules: artifact.schedules,
     secrets: artifact.secrets,
     onStep: options?.onStep ?? artifactWithMeta.onStep,
+    onStepStart: options?.onStepStart ?? artifactWithMeta.onStepStart,
   };
 }
 
@@ -1913,6 +1948,7 @@ export function createByocProvisioner(options: { apiClient: CloudflareApiClient;
         actor?: string;
         deployId?: string;
         onStep?: (step: ProvisionerDeploymentStep) => void | Promise<void>;
+        onStepStart?: ProvisionerStepStartListener;
       },
     ): Promise<ProvisionerApplyResult> {
       const input = normalizeApplyCallArguments(inputOrTargetOrArtifact, planOrArtifactOrTarget, artifactArg, optionsArg);
@@ -2050,34 +2086,25 @@ export function createByocProvisioner(options: { apiClient: CloudflareApiClient;
       if (resolvedPlan.action === "hot_apply_graphs" && existingScript && accountCodeMatches) {
         const dbState = existingDbState ?? (await apiClient.ensureDatabase(target.accountId, token, databaseName));
 
+        // Story 11.26: the graphs and schedule rows in one write, then the Cron Triggers, the step, and the deploy-state record
+        // last (the order of the item-by-item writes before it).
         const graphEntries = Object.entries(input.graphs ?? {});
-        if (graphEntries.length > 0) {
-          for (const [graphId, graphJson] of graphEntries) {
-            await apiClient.putStoredGraph(target.accountId, token, dbState.uuid, APP_WORKSPACE, graphId, graphJson);
-            appliedActions.push({
-              kind: "graph",
-              name: graphId,
-              action: "update",
-              summary: `Hot-applied workflow graph ${graphId} to D1 ${databaseName} (Live without redeploy)`,
-            });
-          }
-        } else {
-          await apiClient.putStoredGraph(target.accountId, token, dbState.uuid, APP_WORKSPACE, "__workflows__", JSON.stringify({ graphHash: nextGraphHash }));
-          appliedActions.push({
-            kind: "graph",
-            name: databaseName,
-            action: "update",
-            summary: `Hot-applied workflow graphs (${nextGraphHash.slice(0, 8)}) to D1 ${databaseName} (Live without redeploy)`,
-          });
-        }
-
-        if (input.schedules && input.schedules.length > 0 && apiClient.putScheduleRows) {
-          const scheduleObjs = input.schedules.map((s, idx) => (typeof s === "string" ? { id: `sched_${idx + 1}`, cron_expression: s, active: 1 } : s));
-          await apiClient.putScheduleRows(target.accountId, token, dbState.uuid, scheduleObjs);
-        }
-
+        const marker: Array<[string, string]> = [["__workflows__", JSON.stringify({ graphHash: nextGraphHash })]];
+        const where = { accountId: target.accountId, token, databaseId: dbState.uuid, scriptName, databaseName };
+        await writeDeployRecords(apiClient, where, {
+          graphs: (graphEntries.length > 0 ? graphEntries : marker).map(([graphId, graphJson]) => ({ workspaceId: APP_WORKSPACE, graphId, graphJson })),
+          ...(input.schedules && input.schedules.length > 0 ? { schedules: scheduleRowsOf(input.schedules) } : {}),
+        });
         if (resolvedPlan.cronTriggers.changed && input.cronTriggers) {
           await apiClient.putCronTriggers(target.accountId, token, scriptName, input.cronTriggers);
+        }
+        for (const [graphId] of graphEntries) {
+          const summary = `Hot-applied workflow graph ${graphId} to D1 ${databaseName} (Live without redeploy)`;
+          appliedActions.push({ kind: "graph", name: graphId, action: "update", summary });
+        }
+        if (graphEntries.length === 0) {
+          const summary = `Hot-applied workflow graphs (${nextGraphHash.slice(0, 8)}) to D1 ${databaseName} (Live without redeploy)`;
+          appliedActions.push({ kind: "graph", name: databaseName, action: "update", summary });
         }
 
         await emitStep(
@@ -2088,14 +2115,7 @@ export function createByocProvisioner(options: { apiClient: CloudflareApiClient;
           "succeeded",
           `Live without redeploy — updated workflow graphs (${nextGraphHash.slice(0, 8)}) in ${databaseName}`,
         );
-
-        if (apiClient.recordDeployState) {
-          await apiClient.recordDeployState(target.accountId, token, scriptName, databaseName, {
-            buildHash: input.buildHash,
-            codeHash: nextCodeHash,
-            graphHash: nextGraphHash,
-          });
-        }
+        await writeDeployRecords(apiClient, where, { state: { buildHash: input.buildHash, codeHash: nextCodeHash, graphHash: nextGraphHash } });
 
         const newCalls = apiClient.calls.slice(callsBefore);
         const mutatingCallCount = newCalls.filter(isMutatingApiCall).length;
@@ -2145,21 +2165,16 @@ export function createByocProvisioner(options: { apiClient: CloudflareApiClient;
         preMigrationBookmark = await apiClient.getD1Bookmark(target.accountId, token, dbState.uuid);
         await input.onPreMigrationBookmark?.({ databaseId: dbState.uuid, bookmark: preMigrationBookmark });
       }
-      for (const mig of input.migrations ?? []) {
-        if (!appliedMigrationNames.has(mig.name)) {
-          await apiClient.applyDatabaseMigration(target.accountId, token, dbState.uuid, {
-            name: mig.name,
-            sql: mig.sql,
-            sha256: mig.sha256 ?? `sha256_${mig.name}`,
-          });
-          appliedActions.push({
-            kind: "d1_migration",
-            name: mig.name,
-            action: "create",
-            summary: `Applied D1 migration ${mig.name}`,
-          });
-          await emitStep("d1_migrations", "d1_migration", mig.name, "create", "succeeded", `Applied D1 migration ${mig.name}`);
-        }
+      const pending = (input.migrations ?? []).filter((m) => !appliedMigrationNames.has(m.name));
+      const where = { accountId: target.accountId, token, databaseId: dbState.uuid };
+      await applyPendingMigrations(
+        apiClient,
+        where,
+        pending.map((m) => ({ name: m.name, sql: m.sql, sha256: m.sha256 ?? `sha256_${m.name}` })),
+      );
+      for (const mig of pending) {
+        appliedActions.push({ kind: "d1_migration", name: mig.name, action: "create", summary: `Applied D1 migration ${mig.name}` });
+        await emitStep("d1_migrations", "d1_migration", mig.name, "create", "succeeded", `Applied D1 migration ${mig.name}`);
       }
 
       const existingQueueSet = new Set(existingQueuesFromApi ?? []);
@@ -2181,10 +2196,11 @@ export function createByocProvisioner(options: { apiClient: CloudflareApiClient;
       const scriptChanged = !existingScript || (existingScript.codeHash ?? existingScript.sha256) !== nextCodeHash || missingSecrets.length > 0;
 
       // Story 4.8: the secrets the Worker does not hold yet ride on the upload (see ProvisionerApplyInput.uploadSecrets).
-      const carriedSecrets = scriptChanged ? missingSecrets : [];
+      const carriedSecrets = scriptChanged ? carriedUploadSecrets(input.uploadSecrets, heldSecrets, input.changedUploadSecrets) : [];
       if (scriptChanged) {
         const uploaded = await apiClient.putScript(target.accountId, token, scriptName, {
           code: input.bundle.code,
+          ...composedParts(input.bundle),
           sha256: nextCodeHash,
           ...(carriedSecrets.length > 0 ? { secrets: Object.fromEntries(carriedSecrets) } : {}),
           cronTriggers: input.cronTriggers,
@@ -2230,17 +2246,24 @@ export function createByocProvisioner(options: { apiClient: CloudflareApiClient;
         }
       }
 
+      // Story 11.26: the graphs and schedule rows go in one write (deploy-writes.ts); the deploy-state record goes last, after
+      // the step and the secrets (the order of the item-by-item writes before it).
       const graphChanged = (existingDbState?.graphHash ?? existingScript?.graphHash ?? null) !== nextGraphHash;
       const graphEntries = Object.entries(input.graphs ?? {});
-      if (graphEntries.length > 0 && (graphChanged || !existingDbState)) {
-        for (const [graphId, graphJson] of graphEntries) {
-          await apiClient.putStoredGraph(target.accountId, token, dbState.uuid, APP_WORKSPACE, graphId, graphJson);
-          appliedActions.push({
-            kind: "graph",
-            name: graphId,
-            action: existingDbState ? "update" : "create",
-            summary: `Stored workflow graph ${graphId} in D1 ${databaseName}`,
-          });
+      const writeGraphs = graphEntries.length > 0 && (graphChanged || !existingDbState);
+      const writeSchedules = Boolean(input.schedules && input.schedules.length > 0 && (graphChanged || !existingDbState));
+      await writeDeployRecords(
+        apiClient,
+        { ...where, scriptName, databaseName },
+        {
+          ...(writeGraphs ? { graphs: graphEntries.map(([graphId, graphJson]) => ({ workspaceId: APP_WORKSPACE, graphId, graphJson })) } : {}),
+          ...(writeSchedules ? { schedules: scheduleRowsOf(input.schedules!) } : {}),
+        },
+      );
+      if (writeGraphs) {
+        for (const [graphId] of graphEntries) {
+          const action = existingDbState ? "update" : "create";
+          appliedActions.push({ kind: "graph", name: graphId, action, summary: `Stored workflow graph ${graphId} in D1 ${databaseName}` });
         }
         await emitStep(
           "workflow_graphs",
@@ -2252,31 +2275,19 @@ export function createByocProvisioner(options: { apiClient: CloudflareApiClient;
         );
       }
 
-      if (input.schedules && input.schedules.length > 0 && apiClient.putScheduleRows && (graphChanged || !existingDbState)) {
-        const scheduleObjs = input.schedules.map((s, idx) => (typeof s === "string" ? { id: `sched_${idx + 1}`, cron_expression: s, active: 1 } : s));
-        await apiClient.putScheduleRows(target.accountId, token, dbState.uuid, scheduleObjs);
-      }
-
       const existingSecrets = new Set(existingScript?.secrets ?? []);
       for (const [secName, secVal] of Object.entries(input.secrets ?? {})) {
         if (!existingSecrets.has(secName)) {
           await apiClient.putScriptSecret(target.accountId, token, scriptName, secName, secVal);
-          appliedActions.push({
-            kind: "secret",
-            name: secName,
-            action: "update",
-            summary: `Bound secret ${secName} on ${scriptName}`,
-          });
+          appliedActions.push({ kind: "secret", name: secName, action: "update", summary: `Bound secret ${secName} on ${scriptName}` });
         }
       }
 
-      if (apiClient.recordDeployState) {
-        await apiClient.recordDeployState(target.accountId, token, scriptName, databaseName, {
-          buildHash: input.buildHash,
-          codeHash: nextCodeHash,
-          graphHash: nextGraphHash,
-        });
-      }
+      await writeDeployRecords(
+        apiClient,
+        { ...where, scriptName, databaseName },
+        { state: { buildHash: input.buildHash, codeHash: nextCodeHash, graphHash: nextGraphHash } },
+      );
 
       const newCalls = apiClient.calls.slice(callsBefore);
       const mutatingCallCount = newCalls.filter(isMutatingApiCall).length;
@@ -2468,18 +2479,25 @@ export function createByocProvisioner(options: { apiClient: CloudflareApiClient;
 }
 
 export interface HostedSandboxProvisionerOptions {
-  platform?: SandboxDispatchPlatform;
+  /** The in-memory SandboxDispatchPlatform by default; Studio passes its Durable Object backed platform (story 8.15). */
+  platform?: SandboxPlatform;
   byocProvisioner?: DeployProvisioner;
   now?: () => number;
+  /**
+   * Story 8.10: the clock the deploy steps' start and finish times are read from (ms). Default: Date.now. Separate from
+   * `now`, which sets the platform's notion of the current day (quotas, expiry) and may be pinned by a caller.
+   */
+  clock?: () => number;
 }
 
 export type HostedSandboxProvisioner = DeployProvisioner;
 
 export function createHostedSandboxProvisioner(options?: HostedSandboxProvisionerOptions): DeployProvisioner {
-  const platform = options?.platform ?? defaultSandboxDispatchPlatform;
+  const platform: SandboxPlatform = options?.platform ?? defaultSandboxDispatchPlatform;
   if (options?.now) {
     platform.setNow(options.now);
   }
+  const clock = options?.clock ?? Date.now;
 
   function toExistingScriptState(record: SandboxWorkerRecord | null): CloudflareWorkerScriptState | null {
     if (!record || !record.buildHash) {
@@ -2514,8 +2532,8 @@ export function createHostedSandboxProvisioner(options?: HostedSandboxProvisione
       const target = PlatformSandboxDeployTargetSchema.parse(normalizedInput.target);
       const { scriptName, databaseName } = deriveEnvironmentResourceNames(normalizedInput.project || target.projectId || "project", target);
 
-      const existingRecord = platform.getWorker(target.dispatchNamespace, target.sandboxId);
-      const existingDb = platform.getDatabase(target.sandboxId);
+      const existingRecord = await platform.getWorker(target.dispatchNamespace, target.sandboxId);
+      const existingDb = await platform.getDatabase(target.sandboxId);
       const existingScript = toExistingScriptState(existingRecord);
       const envState = normalizedInput.envState;
       const dbExists = envState?.databaseExists !== undefined ? envState.databaseExists : Boolean(existingDb) || Boolean(existingRecord?.buildHash);
@@ -2560,6 +2578,7 @@ export function createHostedSandboxProvisioner(options?: HostedSandboxProvisione
         actor?: string;
         deployId?: string;
         onStep?: (step: ProvisionerDeploymentStep) => void | Promise<void>;
+        onStepStart?: ProvisionerStepStartListener;
       },
     ): Promise<ProvisionerApplyResult> {
       const input = normalizeApplyCallArguments(inputOrTargetOrArtifact, planOrArtifactOrTarget, artifactArg, optionsArg);
@@ -2571,8 +2590,8 @@ export function createHostedSandboxProvisioner(options?: HostedSandboxProvisione
         assertNoLivePaymentCredential(secName, secVal);
       }
 
-      const existingRecord = platform.getWorker(target.dispatchNamespace, target.sandboxId);
-      const existingDb = platform.getDatabase(target.sandboxId);
+      const existingRecord = await platform.getWorker(target.dispatchNamespace, target.sandboxId);
+      const existingDb = await platform.getDatabase(target.sandboxId);
       const existingScript = toExistingScriptState(existingRecord);
       const hadExistingDatabase = Boolean(existingDb);
       const appliedMigrationNames = new AppliedMigrationSet([
@@ -2609,28 +2628,37 @@ export function createHostedSandboxProvisioner(options?: HostedSandboxProvisione
       const appliedActions: ProvisionerResourceAction[] = [];
       const steps: ProvisionerDeploymentStep[] = [];
       let stepOrder = 1;
-      const emitStep = async (
-        stepName: string,
-        resourceKind: ProvisionerResourceAction["kind"],
-        resourceName: string,
-        action: ProvisionerDeploymentStep["action"],
-        status: "succeeded" | "skipped",
-        summary: string,
-      ) => {
-        const step: ProvisionerDeploymentStep = {
-          stepOrder: stepOrder++,
-          stepName,
-          resourceKind,
-          resourceName,
-          action,
-          status,
-          summary,
-          timestamp: new Date().toISOString(),
+      // Story 8.10: a step is begun before its work (onStepStart) and finished after it (onStep), both timed by one clock.
+      // A step whose work throws is never finished: the caller sees its start and then the error.
+      const beginStep = async (stepName: string, resourceKind: ProvisionerResourceAction["kind"], resourceName: string) => {
+        const order = stepOrder++;
+        // The start is read after the listener returned, and the finish before onStep is called: only the step's work
+        // is inside its measured time.
+        const giveStart = input.onStepStart ? await input.onStepStart({ stepOrder: order, stepName, resourceKind, resourceName }) : undefined;
+        const startedMs = clock();
+        const startedAt = new Date(startedMs).toISOString();
+        if (typeof giveStart === "function") giveStart(startedAt);
+        return async (action: ProvisionerDeploymentStep["action"], status: "succeeded" | "skipped", summary: string) => {
+          const finishedMs = Math.max(clock(), startedMs);
+          const finishedAt = new Date(finishedMs).toISOString();
+          const step: ProvisionerDeploymentStep = {
+            stepOrder: order,
+            stepName,
+            resourceKind,
+            resourceName,
+            action,
+            status,
+            summary,
+            timestamp: finishedAt,
+            startedAt,
+            finishedAt,
+            durationMs: finishedMs - startedMs,
+          };
+          steps.push(step);
+          if (input.onStep) {
+            await input.onStep(step);
+          }
         };
-        steps.push(step);
-        if (input.onStep) {
-          await input.onStep(step);
-        }
       };
 
       const nextCodeHash = input.codeHash ?? input.bundle.sha256;
@@ -2638,14 +2666,8 @@ export function createHostedSandboxProvisioner(options?: HostedSandboxProvisione
       const previewUrl = `https://${target.sandboxId}.sandbox.projectx.dev`;
 
       if (resolvedPlan.action === "noop" && existingRecord) {
-        await emitStep(
-          "d1_database",
-          "d1_database",
-          databaseName,
-          "noop",
-          "skipped",
-          `No changes — sandbox ${target.sandboxId} already at build ${input.buildHash.slice(0, 12)}`,
-        );
+        const finishNoop = await beginStep("d1_database", "d1_database", databaseName);
+        await finishNoop("noop", "skipped", `No changes — sandbox ${target.sandboxId} already at build ${input.buildHash.slice(0, 12)}`);
         return {
           target,
           deployId: input.deployId ?? "dep_sandbox_apply",
@@ -2677,6 +2699,7 @@ export function createHostedSandboxProvisioner(options?: HostedSandboxProvisione
       }
 
       if (resolvedPlan.action === "hot_apply_graphs" && existingRecord) {
+        const finishHotApply = await beginStep("workflow_graphs", "graph", databaseName);
         const graphEntries = Object.entries(input.graphs ?? {});
         if (graphEntries.length > 0) {
           for (const [graphId, graphJson] of graphEntries) {
@@ -2705,11 +2728,9 @@ export function createHostedSandboxProvisioner(options?: HostedSandboxProvisione
 
         existingRecord.buildHash = input.buildHash;
         existingRecord.graphHash = nextGraphHash;
+        await platform.updateWorkerHashes(target.dispatchNamespace, target.sandboxId, { buildHash: input.buildHash, graphHash: nextGraphHash });
 
-        await emitStep(
-          "workflow_graphs",
-          "graph",
-          databaseName,
+        await finishHotApply(
           "hot_apply_graphs",
           "succeeded",
           `Live without redeploy — updated workflow graphs (${nextGraphHash.slice(0, 8)}) in ${databaseName}`,
@@ -2745,6 +2766,7 @@ export function createHostedSandboxProvisioner(options?: HostedSandboxProvisione
         };
       }
 
+      const finishDatabase = await beginStep("d1_database", "d1_database", databaseName);
       const dbRecord = await platform.ensureDatabase(target.sandboxId);
 
       if (!hadExistingDatabase) {
@@ -2754,13 +2776,14 @@ export function createHostedSandboxProvisioner(options?: HostedSandboxProvisione
           action: "create",
           summary: `Created isolated sandbox D1 database ${databaseName}`,
         });
-        await emitStep("d1_database", "d1_database", databaseName, "create", "succeeded", `Created isolated sandbox D1 database ${databaseName}`);
+        await finishDatabase("create", "succeeded", `Created isolated sandbox D1 database ${databaseName}`);
       } else {
-        await emitStep("d1_database", "d1_database", databaseName, "unchanged", "skipped", `Reused isolated sandbox D1 database ${databaseName}`);
+        await finishDatabase("unchanged", "skipped", `Reused isolated sandbox D1 database ${databaseName}`);
       }
 
       for (const mig of input.migrations ?? []) {
         if (!appliedMigrationNames.has(mig.name)) {
+          const finishMigration = await beginStep("d1_migrations", "d1_migration", mig.name);
           await platform.applyMigration(target.sandboxId, {
             name: mig.name,
             sql: mig.sql,
@@ -2772,26 +2795,28 @@ export function createHostedSandboxProvisioner(options?: HostedSandboxProvisione
             action: "create",
             summary: `Applied D1 migration ${mig.name} on ${databaseName}`,
           });
-          await emitStep("d1_migrations", "d1_migration", mig.name, "create", "succeeded", `Applied D1 migration ${mig.name} on ${databaseName}`);
+          await finishMigration("create", "succeeded", `Applied D1 migration ${mig.name} on ${databaseName}`);
         }
       }
 
       const existingQueueSet = new Set(existingRecord?.queues ?? []);
       for (const q of input.queues ?? []) {
         if (!existingQueueSet.has(q)) {
+          const finishQueue = await beginStep("queues", "queue", q);
           appliedActions.push({
             kind: "queue",
             name: q,
             action: "create",
             summary: `Ensured sandbox Queue ${q}`,
           });
-          await emitStep("queues", "queue", q, "create", "succeeded", `Ensured sandbox Queue ${q}`);
+          await finishQueue("create", "succeeded", `Ensured sandbox Queue ${q}`);
         }
       }
 
       const scriptChanged = !existingScript || (existingScript.codeHash ?? existingScript.sha256) !== nextCodeHash;
 
       let record: SandboxWorkerRecord;
+      const finishWorker = await beginStep("worker_bundle", "worker_script", scriptName);
       if (scriptChanged || !existingRecord) {
         record = await platform.putWorker({
           sandboxId: target.sandboxId,
@@ -2812,10 +2837,7 @@ export function createHostedSandboxProvisioner(options?: HostedSandboxProvisione
           action: scriptAction,
           summary: `Uploaded sandbox Worker ${scriptName} to dispatch namespace ${target.dispatchNamespace} (${record.versionId})`,
         });
-        await emitStep(
-          "worker_bundle",
-          "worker_script",
-          scriptName,
+        await finishWorker(
           scriptAction,
           "succeeded",
           `Uploaded sandbox Worker ${scriptName} to dispatch namespace ${target.dispatchNamespace} (${record.versionId})`,
@@ -2825,12 +2847,18 @@ export function createHostedSandboxProvisioner(options?: HostedSandboxProvisione
         record.buildHash = input.buildHash;
         record.codeHash = nextCodeHash;
         record.graphHash = nextGraphHash;
-        await emitStep("worker_bundle", "worker_script", scriptName, "unchanged", "skipped", `Sandbox Worker ${scriptName} unchanged (${record.versionId})`);
+        await platform.updateWorkerHashes(target.dispatchNamespace, target.sandboxId, {
+          buildHash: input.buildHash,
+          codeHash: nextCodeHash,
+          graphHash: nextGraphHash,
+        });
+        await finishWorker("unchanged", "skipped", `Sandbox Worker ${scriptName} unchanged (${record.versionId})`);
       }
 
       const graphChanged = (existingDb?.graphHash ?? existingRecord?.graphHash ?? null) !== nextGraphHash;
       const graphEntries = Object.entries(input.graphs ?? {});
       if (graphEntries.length > 0 && (graphChanged || !hadExistingDatabase)) {
+        const finishGraphs = await beginStep("workflow_graphs", "graph", databaseName);
         for (const [graphId, graphJson] of graphEntries) {
           await platform.putStoredGraph(target.sandboxId, APP_WORKSPACE, graphId, graphJson, nextGraphHash);
           appliedActions.push({
@@ -2840,16 +2868,14 @@ export function createHostedSandboxProvisioner(options?: HostedSandboxProvisione
             summary: `Stored workflow graph ${graphId} in sandbox D1 ${databaseName}`,
           });
         }
-        await emitStep(
-          "workflow_graphs",
-          "graph",
-          databaseName,
+        await finishGraphs(
           hadExistingDatabase ? "update" : "create",
           "succeeded",
           `Stored ${graphEntries.length} workflow graph(s) in sandbox D1 ${databaseName}`,
         );
       } else if (graphChanged && graphEntries.length === 0) {
         dbRecord.graphHash = nextGraphHash;
+        await platform.setDatabaseGraphHash(target.sandboxId, nextGraphHash);
       }
 
       if (input.schedules && input.schedules.length > 0 && (graphChanged || !hadExistingDatabase)) {
@@ -2860,7 +2886,7 @@ export function createHostedSandboxProvisioner(options?: HostedSandboxProvisione
       const existingSecrets = new Set(Object.keys(existingRecord?.secrets ?? {}));
       for (const [secName, secVal] of Object.entries(input.secrets ?? {})) {
         if (!existingSecrets.has(secName)) {
-          platform.putSecret(target.dispatchNamespace, target.sandboxId, secName, secVal);
+          await platform.putSecret(target.dispatchNamespace, target.sandboxId, secName, secVal);
           appliedActions.push({
             kind: "secret",
             name: secName,
@@ -2915,7 +2941,7 @@ export function createHostedSandboxProvisioner(options?: HostedSandboxProvisione
       const normalized = normalizePutGraphCallArguments(inputOrTargetOrGraphs, graphsOrTarget, schedulesArg, optionsArg);
       const target = PlatformSandboxDeployTargetSchema.parse(normalized.target);
       const dbRecord = await platform.ensureDatabase(target.sandboxId);
-      const existingWorker = platform.getWorker(target.dispatchNamespace, target.sandboxId);
+      const existingWorker = await platform.getWorker(target.dispatchNamespace, target.sandboxId);
 
       const graphMap: Record<string, string> =
         normalized.graphs && Object.keys(normalized.graphs).length > 0
@@ -2934,6 +2960,7 @@ export function createHostedSandboxProvisioner(options?: HostedSandboxProvisione
 
       if (existingWorker && normalized.graphHash) {
         existingWorker.graphHash = normalized.graphHash;
+        await platform.updateWorkerHashes(target.dispatchNamespace, target.sandboxId, { graphHash: normalized.graphHash });
       }
 
       let schedulesUpdatedCount = 0;
@@ -2971,7 +2998,7 @@ export function createHostedSandboxProvisioner(options?: HostedSandboxProvisione
     ): Promise<ProvisionerPutSecretResult> {
       const input = normalizePutSecretCallArguments(inputOrTarget, secretNameArg, secretValueArg, optionsArg);
       const target = PlatformSandboxDeployTargetSchema.parse(input.target);
-      const res = platform.putSecret(target.dispatchNamespace, target.sandboxId, input.secretName, input.secretValue);
+      const res = await platform.putSecret(target.dispatchNamespace, target.sandboxId, input.secretName, input.secretValue);
       return {
         target,
         scriptName: target.sandboxId,
@@ -3019,7 +3046,7 @@ export function createHostedSandboxProvisioner(options?: HostedSandboxProvisione
       const input = normalizeDestroyCallArguments(inputOrTarget, optionsArg);
       const target = PlatformSandboxDeployTargetSchema.parse(input.target);
       const { scriptName, databaseName } = deriveEnvironmentResourceNames(input.project || target.projectId || "project", target);
-      platform.destroySandbox(target.dispatchNamespace, target.sandboxId);
+      await platform.destroySandbox(target.dispatchNamespace, target.sandboxId);
       return {
         target,
         scriptName,
@@ -3032,7 +3059,7 @@ export function createHostedSandboxProvisioner(options?: HostedSandboxProvisione
 }
 
 export class HostedSandboxTarget implements DeployProvisioner {
-  readonly platform: SandboxDispatchPlatform;
+  readonly platform: SandboxPlatform;
   private readonly provisioner: DeployProvisioner;
 
   constructor(options?: HostedSandboxProvisionerOptions) {
@@ -3063,6 +3090,7 @@ export class HostedSandboxTarget implements DeployProvisioner {
       actor?: string;
       deployId?: string;
       onStep?: (step: ProvisionerDeploymentStep) => void | Promise<void>;
+      onStepStart?: ProvisionerStepStartListener;
     },
   ): Promise<ProvisionerApplyResult> {
     return this.provisioner.apply(inputOrTargetOrArtifact, planOrArtifactOrTarget, artifactArg, options);
@@ -3129,6 +3157,7 @@ export class HostedSandboxTarget implements DeployProvisioner {
       actor?: string;
       deployId?: string;
       onStep?: (step: ProvisionerDeploymentStep) => void | Promise<void>;
+      onStepStart?: ProvisionerStepStartListener;
     },
   ): Promise<ProvisionerApplyResult> {
     return HostedSandboxTarget.defaultInstance.apply(inputOrTargetOrArtifact, planOrArtifactOrTarget, artifactArg, options);
@@ -3214,6 +3243,7 @@ export class ByocCloudflareTarget implements DeployProvisioner {
       actor?: string;
       deployId?: string;
       onStep?: (step: ProvisionerDeploymentStep) => void | Promise<void>;
+      onStepStart?: ProvisionerStepStartListener;
     },
   ): Promise<ProvisionerApplyResult> {
     return this.provisioner.apply(inputOrTargetOrArtifact, planOrArtifactOrTarget, artifactArg, options);

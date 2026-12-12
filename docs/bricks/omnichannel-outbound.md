@@ -2,7 +2,7 @@
 
 # Omnichannel Outbound Dispatcher
 
-`@tangebricks/omnichannel-outbound` · version 2.0.0 · beta tier · communication
+`@tangebricks/omnichannel-outbound` · version 2.1.0 · beta tier · communication
 
 > Outbound messaging across email, SMS, chat, and Slack.
 
@@ -44,7 +44,7 @@ The manifest declares no routes one by one; the brick serves everything under `/
 
 ## Conformance
 
-Behaviour test `bricks/omnichannel-outbound/test/dispatcher.test.ts`: executed and passed; 64 tests run, 0 skipped, 307 assertions. The checks are described in the [brick conformance kit](../brick-conformance-kit.md).
+Behaviour test `bricks/omnichannel-outbound/test/dispatcher.test.ts`: executed and passed; 70 tests run, 0 skipped, 328 assertions. The checks are described in the [brick conformance kit](../brick-conformance-kit.md).
 
 Skipped conformance checks: none.
 

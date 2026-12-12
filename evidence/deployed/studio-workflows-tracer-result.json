@@ -1,0 +1,100 @@
+{
+  "story": "9.1",
+  "commandStartedAt": "2026-12-07T14:36:41.903Z",
+  "finishedAt": "2026-12-07T14:40:58.166Z",
+  "completed": true,
+  "mechanism": "studio-web built with vite -> one temporary Worker: main = apps/studio-api/src/index.ts, assets = apps/studio-web/dist with not_found_handling single-page-application and run_worker_first [/api/*, /mcp/*, /mcp], D1 STUDIO_DB with Studio migrations applied remotely, BLUEPRINT_DO and SANDBOX_DO, generated secrets -> npx playwright test --project=live --workers=1 apps/studio-web/e2e-live/workflows-tracer.live.spec.ts (STUDIO_LIVE_URL) in Chromium: an owner signs up, makes a project and two workflows (one with a webhook trigger and a math step) in the UI; /p/<project>/workflows/wf-order-intake reloaded opens that workflow; selecting a step lights its card (platinum ring, light pool) and sets ?step=, which a reload keeps; a rename on the card is exactly one revision; the switcher moves between workflows; axe (serious/critical) and the tells check on the header and the cards; a second user signs up, is added to the owner's org as a viewer, opens the same URL and sees the lock and no rename field. Teardown from the ledger.",
+  "names": {
+    "worker": "px-tangebricks-test-de30dac7-studio",
+    "database": "px-tangebricks-test-de30dac7-studio-db"
+  },
+  "url": "https://px-tangebricks-test-de30dac7-studio.<account-subdomain>.workers.dev",
+  "attempts": {
+    "total": 1,
+    "runs": [
+      {
+        "attempt": 1,
+        "at": "2026-12-07T14:40:53.925Z",
+        "result": "passed"
+      }
+    ],
+    "attemptNotes": [
+      "1: passed on the first deploy."
+    ]
+  },
+  "checks": {
+    "workflowsTracer": {
+      "project": "wf-tracer-bbe78af9",
+      "workflowUrl": {
+        "path": "/p/wf-tracer-bbe78af9/workflows/wf-order-intake",
+        "reloadStatus": 200,
+        "cards": [
+          "node-math-2",
+          "node-webhook-1"
+        ],
+        "triggerTag": "Manual trigger"
+      },
+      "selection": {
+        "step": "node-math-2",
+        "lit": true,
+        "lightPool": true,
+        "litShadowHasPlatinum": true,
+        "stepAfterReload": "node-math-2"
+      },
+      "rename": {
+        "step": "node-math-2",
+        "to": "Total the order",
+        "revisionBefore": 4,
+        "revisionAfter": 5,
+        "revisions": 1
+      },
+      "switcher": {
+        "switchedTo": "wf-refunds",
+        "path": "/p/wf-tracer-bbe78af9/workflows/wf-refunds"
+      },
+      "viewer": {
+        "memberAdded": 201,
+        "lock": "Viewers can't change this project. Ask an owner, admin or builder.",
+        "renameFields": 0
+      },
+      "axe": {
+        "scope": [
+          "workflow-bar",
+          "step cards"
+        ],
+        "seriousOrCritical": []
+      },
+      "tells": {
+        "scope": [
+          "workflow-bar",
+          "node-math-2",
+          "node-webhook-1"
+        ],
+        "findings": 0
+      }
+    }
+  },
+  "teardown": {
+    "resources": [
+      {
+        "kind": "d1_database",
+        "name": "px-tangebricks-test-de30dac7-studio-db",
+        "status": "removed"
+      },
+      {
+        "kind": "worker_script",
+        "name": "px-tangebricks-test-de30dac7-studio",
+        "status": "removed"
+      }
+    ],
+    "verifiedByApi": {
+      "workerScriptsLeft": 0,
+      "d1DatabasesLeft": 0,
+      "durableObjectNamespacesLeft": 0
+    },
+    "urlAfterTeardown": {
+      "at": "2026-12-07T14:41:13.238Z",
+      "status": 404
+    }
+  }
+}

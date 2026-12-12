@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, test } from "vitest";
 import { app as studioApp, createStudioApiApp, ensureDefaultTestAuth, ensureStudioD1Schema } from "../src/index.ts";
 import type { StudioApiEnv } from "../src/index.ts";
+import { joinOrgDirectly } from "./org-member.ts";
 
 const studioEnv = env as unknown as StudioApiEnv;
 
@@ -433,8 +434,12 @@ describe("Story 8.2 — Cross-Org Isolation, Route Scanner & RBAC / MCP Scope Ma
         },
         studioEnv,
       );
-      expect(addRes.status).toBe(201);
+      // Story 11.16: an invite; the test then puts each person in the org directly (joining is not what it tests).
+      expect(addRes.status).toBe(202);
     }
+    await joinOrgDirectly(studioEnv.STUDIO_DB, owner.orgId, editor.userId, "editor");
+    await joinOrgDirectly(studioEnv.STUDIO_DB, owner.orgId, builder.userId, "builder");
+    await joinOrgDirectly(studioEnv.STUDIO_DB, owner.orgId, viewer.userId, "viewer");
 
     const project = `rbac-matrix-proj-${suffix}`;
 

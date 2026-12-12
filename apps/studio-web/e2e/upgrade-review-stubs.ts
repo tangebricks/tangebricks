@@ -87,3 +87,51 @@ export async function stubUpgradeReview(page: Page): Promise<void> {
     });
   });
 }
+
+/** Story 10.5: the notes of the brick inspector spec's major upgrade (markup that must show as text). */
+export const INSPECTOR_MAJOR_NOTES = "<b>Breaking</b>: balances are kept in cents; read the migration guide.";
+
+/**
+ * Story 10.5: a major upgrade of one brick waiting in a project's Preview, for the brick inspector's Upgrades tab. Only
+ * Preview is answered here: Production goes to the real server, so the real answer's shape is read end to end. A project
+ * of the spec's own, so no other spec's state is involved.
+ */
+export async function stubBrickMajorUpgrade(page: Page, project: string, brick: { id: string; from: string; to: string }): Promise<void> {
+  const path = `/api/projects/${encodeURIComponent(project)}/environments/preview/upgrades`;
+  const major = Number(brick.to.split(".")[0]);
+  await page.route(
+    (url) => url.pathname === path,
+    (route) =>
+      route.fulfill({
+        json: {
+          project,
+          envName: "preview",
+          catalogVersion: "f".repeat(64),
+          deployed: { buildHash: "a".repeat(64), revision: 1 },
+          upgradeAvailable: true,
+          highest: "major",
+          bricks: [{ id: brick.id, from: brick.from, to: brick.to, kind: "major" }],
+          requiresAcknowledgement: [`${brick.id}@${major}`],
+          downgrades: [],
+          missing: [],
+          deployedBricks: [brick.id],
+          review: {
+            bricks: [
+              {
+                id: brick.id,
+                from: brick.from,
+                to: brick.to,
+                kind: "major",
+                acknowledgement: { key: `${brick.id}@${major}`, acknowledged: false },
+                changelog: [{ version: brick.to, notes: INSPECTOR_MAJOR_NOTES }],
+                migrations: [],
+                settings: [],
+                settingErrors: [],
+              },
+            ],
+          },
+          apply: null,
+        },
+      }),
+  );
+}

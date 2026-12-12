@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { assemble, computeBuildHash, computeCodeHash, computeGraphHash } from "@tangebricks/assembler";
 import { catalog } from "@tangebricks/assembler/catalog";
 import aiCreditsSaasJson from "../../../presets/ai-credits-saas.blueprint.json";
@@ -317,5 +317,43 @@ describe("Story 9.2 — Sandbox quotas, 7-day TTL expiry, and abuse/SSRF/live-pa
       headers: { authorization: "Bearer sk_test_12345" },
     });
     expect(testChargeRes.status).toBe(200);
+  });
+
+  it("Story 8.11: a /data read may name one workspace and a row limit of 1-100, read at the source", async () => {
+    const platform = new SandboxDispatchPlatform();
+    const target = PlatformSandboxDeployTargetSchema.parse({
+      type: "platform-sandbox",
+      sandboxId: "sbx-data-limit",
+      dispatchNamespace: "px-sandbox-preview",
+      projectId: "ai-credits-saas",
+    });
+    await new HostedSandboxTarget({ platform }).apply(await buildPresetArtifact(), target);
+    const dbRecord = platform.getDatabase("sbx-data-limit");
+    if (!dbRecord) throw new Error("no sandbox database");
+    await dbRecord.d1Binding.prepare("CREATE TABLE IF NOT EXISTS ent_items (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, title TEXT)").run();
+    for (const [id, ws] of [
+      ["i1", "ws-1"],
+      ["i2", "ws-2"],
+      ["i3", "ws-1"],
+    ]) {
+      await dbRecord.d1Binding.prepare("INSERT INTO ent_items (id, workspace_id, title) VALUES (?, ?, ?)").bind(id, ws, id).run();
+    }
+    const prepared = vi.spyOn(dbRecord.rawD1, "prepare");
+    const dispatcher = createSandboxDispatcher(platform);
+    const read = async (query: string) => {
+      prepared.mockClear();
+      const res = await dispatcher.fetch(new Request(`https://sbx-data-limit.sandbox.projectx.dev/data/ent_items${query}`));
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { rows: Array<{ id: string }> };
+      return { ids: body.rows.map((r) => r.id).sort(), sql: prepared.mock.calls.map((call) => call[0]).filter((sql) => sql.startsWith("SELECT * FROM")) };
+    };
+
+    const scoped = await read("?workspaceId=ws-1&limit=21");
+    expect(scoped.ids).toEqual(["i1", "i3"]);
+    expect(scoped.sql).toEqual(['SELECT * FROM "ent_items" WHERE "workspace_id" = ? LIMIT 21']);
+    expect((await read("")).sql).toEqual(['SELECT * FROM "ent_items"']);
+    expect((await read("?limit=500")).sql).toEqual(['SELECT * FROM "ent_items"']);
+    expect((await read("?limit=0")).sql).toEqual(['SELECT * FROM "ent_items"']);
+    prepared.mockRestore();
   });
 });

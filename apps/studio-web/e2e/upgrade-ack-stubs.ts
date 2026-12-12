@@ -23,8 +23,10 @@ export interface SentRequest {
 export interface MajorUpgradeStudioOptions {
   /** The plan passes without acknowledgements (only deploy, promote and rollback refuse), as when the build is reused. */
   planAccepts?: boolean;
-  /** The first plan request is answered only once this settles (an answer that arrives late). */
+  /** The first plan request (or the `holdPlanAt`th) is answered only once this settles (an answer that arrives late). */
   holdFirstPlan?: Promise<void>;
+  /** Story 11.3: which plan request `holdFirstPlan` holds (1 by default; 2 when the deploy plan sheet plans first). */
+  holdPlanAt?: number;
 }
 
 const hash = (c: string) => c.repeat(64);
@@ -164,7 +166,7 @@ export async function stubMajorUpgradeStudio(page: Page, options: MajorUpgradeSt
     const refused = kind === "plan" && options.planAccepts ? null : refusal(acks);
     const record: SentRequest = { route: kind, envName, body, refused: refused !== null, answered: false };
     sent.push(record);
-    if (kind === "plan" && (plans += 1) === 1 && options.holdFirstPlan) await options.holdFirstPlan;
+    if (kind === "plan" && (plans += 1) === (options.holdPlanAt ?? 1) && options.holdFirstPlan) await options.holdFirstPlan;
     await answer(route, refused, kind, envName, body);
     record.answered = true;
   });

@@ -1,0 +1,372 @@
+{
+  "story": "11.22",
+  "commandStartedAt": "2026-12-10T11:50:02.742Z",
+  "finishedAt": "2026-12-10T20:24:19.262Z",
+  "completed": false,
+  "passed": false,
+  "verdict": "Partial, second budget (owner-approved 3 attempts; attempts 1 and 2 used, attempt 3 held). Part 1 passed twice on a temporary Worker-hosted Studio on Workers Free with the real (http) deploy client: the plan sheet's honest checks, a first preview deploy (24 subrequests, CPU 313 ms, wall 29 s), axe on the plan sheet and Deploys, the upgrades list. Parts 2 to 4 and story 12.1's final phone guard did not pass: the Studio Worker hit Workers Free's CPU limit on sign-in, the environments read, a workflow run and finally on GET /api/auth/me, so pages showed their error states. The run also found two product bugs, both fixed in this PR: a first upload's version not yet listed (DEPLOY_FAILED), and the top-bar Deploy treating a failed environments read as 'no Cloudflare account'. Every attempt was torn down and verified by listing the prefix.",
+  "mechanism": "As the first budget (2026-12-10T09-53-00-000Z-studio-ship-pages-result.json): studio-web's build in one temporary Worker's assets with the deploy kits, main = a counting entry around apps/studio-api's app (x-px-measure), D1 STUDIO_DB, BLUEPRINT_DO and SANDBOX_DO, nodejs_compat + global_fetch_strictly_public, PX_ENVIRONMENT staging, readiness gate, wrangler tail --format json on every part, then playwright --project=live ship-pages.live.spec.ts --grep 'part N:' under the shared lock. The project is named tangebricks-test-<suffix>[r], so its preview app is px-tangebricks-test-<suffix>...-preview(-db, -graphs).",
+  "attempts": [
+    {
+      "attempt": 1,
+      "suffix": "6e34a56b",
+      "outcome": "Part 1 passed; then the owner paused the run (machine shutdown) before parts 2 to 4. Torn down, 0 left.",
+      "checks": [
+        {
+          "at": "2026-12-10T11:53:20.417Z",
+          "check": "signed up and made a project"
+        },
+        {
+          "at": "2026-12-10T11:54:04.415Z",
+          "check": "blueprint and token",
+          "verification": "active"
+        },
+        {
+          "at": "2026-12-10T11:55:09.093Z",
+          "check": "plan sheet first",
+          "counts": "Will create+3Will change~0Will remove−0",
+          "reason": "Deploys revision r1 to Preview."
+        },
+        {
+          "at": "2026-12-10T11:55:09.753Z",
+          "check": "axe deploy plan sheet",
+          "serious": 0,
+          "passes": 18
+        },
+        {
+          "at": "2026-12-10T11:56:13.083Z",
+          "check": "deploy request first",
+          "status": 200,
+          "ok": true,
+          "action": "create",
+          "mutatingCallCount": 8,
+          "error": null,
+          "measure": {
+            "fetch": 24,
+            "cloudflareApi": 23,
+            "workersDev": 1,
+            "kits": 3,
+            "d1": 261,
+            "d1Batch": 58,
+            "wallMs": 63231
+          }
+        },
+        {
+          "at": "2026-12-10T11:56:21.247Z",
+          "check": "deployed first",
+          "revision": "r1"
+        },
+        {
+          "at": "2026-12-10T11:56:21.751Z",
+          "check": "axe deploys",
+          "serious": 0,
+          "passes": 14
+        },
+        {
+          "at": "2026-12-10T11:56:21.771Z",
+          "check": "upgrades list",
+          "text": "PreviewEvery brick in Preview is on its latest version."
+        }
+      ]
+    },
+    {
+      "attempt": 2,
+      "suffix": "d892dce9",
+      "runs": [
+        {
+          "part": 1,
+          "run": 1,
+          "passed": false,
+          "failure": "deploy first: 502 DEPLOY_FAILED 'the Worker ...-preview was uploaded but Cloudflare lists no version for it'. The version was created 2 s before Studio read the list and was listed when read again by hand: the versions list lags a first upload. Fixed: putScript re-reads an empty list (1 s, 2 s, 4 s).",
+          "tail": [
+            {
+              "path": "/api/projects/<project>/environments/preview/plan",
+              "outcome": "ok",
+              "cpuTime": 124,
+              "wallTime": 5873,
+              "status": 200,
+              "exceptions": []
+            },
+            {
+              "path": "/api/projects/<project>/environments/preview/deploy",
+              "outcome": "ok",
+              "cpuTime": 263,
+              "wallTime": 20488,
+              "status": 502,
+              "exceptions": []
+            }
+          ]
+        },
+        {
+          "part": 1,
+          "run": 2,
+          "project": "tangebricks-test-<suffix>r",
+          "passed": true,
+          "tail": [
+            {
+              "path": "/api/projects/<project>/environments/preview/plan",
+              "outcome": "ok",
+              "cpuTime": 79,
+              "wallTime": 5821,
+              "status": 200,
+              "exceptions": []
+            },
+            {
+              "path": "/api/projects/<project>/environments/preview/deploy",
+              "outcome": "ok",
+              "cpuTime": 313,
+              "wallTime": 29128,
+              "status": 200,
+              "exceptions": []
+            },
+            {
+              "path": "/api/projects/<project>/environments/preview/plan",
+              "outcome": "canceled",
+              "cpuTime": 58,
+              "wallTime": 4332,
+              "status": null,
+              "exceptions": []
+            }
+          ]
+        },
+        {
+          "part": 2,
+          "passed": false,
+          "failure": "Deploys showed 'The server couldn't finish that just now': GET .../environments (CPU 76 ms) and GET .../environments/preview/upgrades (37 ms) ended exceededCpu (503). The top-bar Deploy then opened the zero-credential 'Deploy Your Backend' choice instead of the plan sheet. Fixed: a failed environments read opens the plan sheet, which shows its own error and retry.",
+          "notOk": [
+            {
+              "method": "GET",
+              "path": "/api/projects/<project>/environments/preview/upgrades",
+              "outcome": "exceededCpu",
+              "cpuTime": 37,
+              "status": 503
+            },
+            {
+              "method": "GET",
+              "path": "/api/projects/<project>/environments",
+              "outcome": "exceededCpu",
+              "cpuTime": 76,
+              "status": 503
+            }
+          ]
+        },
+        {
+          "part": 3,
+          "passed": false,
+          "failure": "POST .../workflows/wf-ship-second/runs answered 503 with Cloudflare's HTML error page; account analytics show exceededResources for the Studio Worker that minute (20:15 UTC)."
+        },
+        {
+          "part": 4,
+          "run": 1,
+          "passed": false,
+          "failure": "sign-in: POST /api/auth/sign-in/email exceededCpu (CPU 156 ms, 503)",
+          "notOk": [
+            {
+              "method": "POST",
+              "path": "/api/auth/sign-in/email",
+              "outcome": "exceededCpu",
+              "cpuTime": 156,
+              "wallTime": 2610,
+              "status": 503,
+              "exceptions": [
+                "Worker exceeded CPU time limit."
+              ]
+            }
+          ]
+        },
+        {
+          "part": 4,
+          "run": 2,
+          "passed": false,
+          "failure": "GET /api/auth/me exceededCpu at the 10 ms cap (503), so 'Studio couldn't reach the server' stayed after Retry",
+          "notOk": [
+            {
+              "method": "GET",
+              "path": "/api/auth/me",
+              "outcome": "exceededCpu",
+              "cpuTime": 10,
+              "wallTime": 829,
+              "status": 503,
+              "exceptions": [
+                "Worker exceeded CPU time limit."
+              ]
+            },
+            {
+              "method": "GET",
+              "path": "/api/auth/me",
+              "outcome": "exceededCpu",
+              "cpuTime": 9,
+              "wallTime": 806,
+              "status": 503,
+              "exceptions": [
+                "Worker exceeded CPU time limit."
+              ]
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "at": "2026-12-10T20:04:02.263Z",
+          "check": "signed up and made a project"
+        },
+        {
+          "at": "2026-12-10T20:04:20.403Z",
+          "check": "blueprint and token",
+          "verification": "active"
+        },
+        {
+          "at": "2026-12-10T20:04:46.926Z",
+          "check": "plan sheet first",
+          "counts": "Will create+3Will change~0Will remove−0",
+          "reason": "Deploys revision r1 to Preview."
+        },
+        {
+          "at": "2026-12-10T20:04:47.860Z",
+          "check": "axe deploy plan sheet",
+          "serious": 0,
+          "passes": 18
+        },
+        {
+          "at": "2026-12-10T20:05:08.453Z",
+          "check": "deploy request first",
+          "status": 502,
+          "ok": null,
+          "action": null,
+          "mutatingCallCount": null,
+          "error": {
+            "code": "DEPLOY_FAILED",
+            "message": "the Worker px-tangebricks-test-d892dce9-preview was uploaded but Cloudflare lists no version for it"
+          },
+          "measure": {
+            "fetch": 10,
+            "cloudflareApi": 10,
+            "workersDev": 0,
+            "kits": 3,
+            "d1": 180,
+            "d1Batch": 39,
+            "wallMs": 20482
+          }
+        },
+        {
+          "at": "2026-12-10T20:09:03.673Z",
+          "check": "signed up and made a project"
+        },
+        {
+          "at": "2026-12-10T20:09:22.013Z",
+          "check": "blueprint and token",
+          "verification": "active"
+        },
+        {
+          "at": "2026-12-10T20:09:48.101Z",
+          "check": "plan sheet first",
+          "counts": "Will create+3Will change~0Will remove−0",
+          "reason": "Deploys revision r1 to Preview."
+        },
+        {
+          "at": "2026-12-10T20:09:48.941Z",
+          "check": "axe deploy plan sheet",
+          "serious": 0,
+          "passes": 18
+        },
+        {
+          "at": "2026-12-10T20:10:18.187Z",
+          "check": "deploy request first",
+          "status": 200,
+          "ok": true,
+          "action": "create",
+          "mutatingCallCount": 8,
+          "error": null,
+          "measure": {
+            "fetch": 24,
+            "cloudflareApi": 23,
+            "workersDev": 1,
+            "kits": 3,
+            "d1": 261,
+            "d1Batch": 58,
+            "wallMs": 29121
+          }
+        },
+        {
+          "at": "2026-12-10T20:10:22.202Z",
+          "check": "deployed first",
+          "revision": "r1"
+        },
+        {
+          "at": "2026-12-10T20:10:22.778Z",
+          "check": "axe deploys",
+          "serious": 0,
+          "passes": 14
+        },
+        {
+          "at": "2026-12-10T20:10:22.793Z",
+          "check": "upgrades list",
+          "text": "PreviewEvery brick in Preview is on its latest version."
+        }
+      ]
+    }
+  ],
+  "measurements": {
+    "firstHostedDeploy": {
+      "plan": "Workers Free",
+      "subrequests": 24,
+      "detail": {
+        "fetch": 24,
+        "cloudflareApi": 23,
+        "workersDev": 1,
+        "kits": 3,
+        "d1": 261,
+        "d1Batch": 58,
+        "wallMs": 29121
+      },
+      "cpuMs": 313,
+      "wallMs": 29128,
+      "planRequest": {
+        "cpuMs": 79,
+        "wallMs": 5821
+      },
+      "attempt1": {
+        "cpuMs": 270,
+        "wallMs": 63236,
+        "mutatingCallCount": 8
+      }
+    },
+    "workersFreeCpu": {
+      "finding": "The account enforces Workers Free's 10 ms CPU limit (the first budget's note said it did not): requests over it end exceededCpu or exceededResources (503) at random. Seen: sign-in 156 ms, GET environments 76 ms, GET upgrades 37 ms, a workflow run, and GET /api/auth/me at the cap. The deploy (313 ms) and plan (79 ms) passed in the same run.",
+      "analyticsByMinuteUtc": [
+        {
+          "minute": "20:15",
+          "exceededResources": 1
+        },
+        {
+          "minute": "20:16",
+          "exceededResources": 1,
+          "cpuMs": 157
+        },
+        {
+          "minute": "20:19",
+          "exceededResources": 1
+        }
+      ],
+      "decisionNeeded": "Workers Paid for the test account, or less CPU per Studio request; parts 2 to 4 can't pass reliably on Free."
+    }
+  },
+  "phoneGuard12_1": {
+    "attempt": 4,
+    "final": true,
+    "passed": false,
+    "failure": "the first step: GET /?newProject= never reached /sign-in; the session check answered 5xx (exceededResources at 20:19 UTC) and 'Studio couldn't reach the server' stayed after Retry. No phone route was walked, so the route-tree guard has no live result."
+  },
+  "teardown": {
+    "6e34a56b": "verified 2026-12-10: 0 workers, D1, workflows, DO namespaces",
+    "d892dce9": {
+      "at": "2026-12-10T20:24:19Z",
+      "prefix": "px-tangebricks-test-d892dce9",
+      "workerScripts": [],
+      "d1Databases": [],
+      "workflows": [],
+      "durableObjectNamespaces": [],
+      "note": "includes the -d892dce9r preview app"
+    }
+  }
+}

@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { E2E_MCP_TOKEN } from "./global-setup.ts";
 
 test.describe("Story 7.2 — Draft Branch / Proposal Mode, Visual Diff Review & Unified Activity Feed (Real Backend)", () => {
-  test("renders added/modified/removed visual diff across Canvas + Bricks + Entities + Inspector, enforces per-op dependency validation, commits partial accept, rejects a second proposal, survives F5 reload, and filters Unified Activity Feed by human vs agent", async ({
+  test("renders added/modified/removed visual diff across Canvas + Bricks + Entities + Inspector, refuses a broken partial accept in Inbox, commits a partial accept, rejects a second proposal, survives F5 reload, and filters the History timeline by author", async ({
     page,
   }) => {
     await page.goto("/");
@@ -13,9 +13,9 @@ test.describe("Story 7.2 — Draft Branch / Proposal Mode, Visual Diff Review & 
     await page.getByTestId("auth-submit-button").click();
 
     await expect(page.getByTestId("studio-shell")).toBeVisible();
-    await expect(page.getByTestId("project-selector")).toHaveValue("acme-saas");
-    await expect(page.getByTestId("topbar-revision-badge")).toHaveText(/^r\d+$/);
-    const initBadgeText = await page.getByTestId("topbar-revision-badge").textContent();
+    await expect(page.getByTestId("project-switcher")).toHaveAttribute("data-project", "acme-saas");
+    await expect(page.getByTestId("env-chip")).toHaveAttribute("data-current-revision", /^r\d+$/);
+    const initBadgeText = await page.getByTestId("env-chip").getAttribute("data-current-revision");
     const baseRev = Number((initBadgeText ?? "r2").replace("r", ""));
     const rPlus1 = baseRev + 1;
     const rPlus2 = baseRev + 2;
@@ -56,10 +56,10 @@ test.describe("Story 7.2 — Draft Branch / Proposal Mode, Visual Diff Review & 
       },
     });
     expect(r3Res.status()).toBe(200);
-    await expect(page.getByTestId("topbar-revision-badge")).toHaveText(`r${rPlus1}`);
+    await expect(page.getByTestId("env-chip")).toHaveAttribute("data-current-revision", `r${rPlus1}`);
 
     // Switch to Workflows canvas view and confirm baseline r3 nodes
-    await page.getByTestId("nav-tab-workflows").click();
+    await page.getByTestId("sidebar-item-workflows").click();
     await expect(page.getByTestId("canvas-node-node-trigger")).toBeVisible();
     await expect(page.getByTestId("canvas-node-node-pick")).toBeVisible();
     await expect(page.getByTestId("canvas-node-node-legacy")).toBeVisible();
@@ -141,44 +141,33 @@ test.describe("Story 7.2 — Draft Branch / Proposal Mode, Visual Diff Review & 
     expect(proposalPayload1.status).toBe("pending");
     expect(proposalPayload1.revision).toBe(rPlus1);
 
-    // 4. Mainline revision badge remains while proposal is pending, and WS broadcast surfaces Pending Proposals Banner
-    await expect(page.getByTestId("topbar-revision-badge")).toHaveText(`r${rPlus1}`);
-    await expect(page.getByTestId("pending-proposals-banner")).toBeVisible({
-      timeout: 5000,
-    });
+    // 4. Mainline revision badge remains while proposal is pending, and the WS broadcast puts it in the sidebar's count
+    await expect(page.getByTestId("env-chip")).toHaveAttribute("data-current-revision", `r${rPlus1}`);
+    await expect(page.getByTestId("sidebar-item-inbox")).toHaveAccessibleName(/^Inbox,? [1-9]\d* to review$/, { timeout: 5000 });
 
-    // 5. Click "Review Visual Diff" -> enters Visual Diff Review Mode
-    await page.getByTestId("review-latest-proposal-button").click();
-    await expect(page.getByTestId("proposal-review-bar")).toBeVisible();
-    await expect(page.getByTestId("proposal-accept-selected")).toContainText("Accept selected (4/4)");
+    // 5. Story 8.5: the canvas preview opens from its URL (Inbox's Show on canvas leads here too) with the slim strip
+    await page.goto(`/p/acme-saas/workflows/wf-billing?proposal=${proposalPayload1.proposalId}`);
+    await expect(page.getByTestId("proposal-preview-strip")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("proposal-preview-strip")).toContainText("Previewing a suggested change");
 
     // Verify added node (+ Added), modified node (~ Changed), and removed node (- Removed) on canvas
     const addedNode = page.getByTestId("canvas-node-node-added");
     const modifiedNode = page.getByTestId("canvas-node-node-pick");
 
     await expect(addedNode).toBeVisible();
-    await expect(page.getByTestId("diff-badge-added-node-added")).toHaveText("+ Added");
-    await expect(page.getByTestId("diff-badge-changed-node-pick")).toHaveText("~ Changed");
-    await expect(page.getByTestId("diff-badge-removed-node-legacy")).toHaveText("- Removed");
+    await expect(page.getByTestId("diff-badge-added-node-added")).toHaveText("Added");
+    await expect(page.getByTestId("diff-badge-changed-node-pick")).toHaveText("Changed");
+    await expect(page.getByTestId("diff-badge-removed-node-legacy")).toHaveText("Removed");
 
-    // Verify computed visual styles (border colors + strikethrough on removed node label)
-    const styles = await page.evaluate(() => {
-      const addedEl = document.querySelector('[data-testid="canvas-node-node-added"]') as HTMLElement | null;
-      const modifiedEl = document.querySelector('[data-testid="canvas-node-node-pick"]') as HTMLElement | null;
-      const removedEl = document.querySelector('[data-testid="canvas-node-node-legacy"]') as HTMLElement | null;
-      const removedLabelEl = removedEl?.querySelector(".line-through") as HTMLElement | null;
-
-      return {
-        addedBorderColor: addedEl ? window.getComputedStyle(addedEl).borderColor : "",
-        modifiedBorderColor: modifiedEl ? window.getComputedStyle(modifiedEl).borderColor : "",
-        removedBorderStyle: removedEl ? window.getComputedStyle(removedEl).borderStyle : "",
-        removedTextDecoration: removedLabelEl ? window.getComputedStyle(removedLabelEl).textDecorationLine : "",
-      };
-    });
-    expect(styles.addedBorderColor).not.toBe("");
-    expect(styles.addedBorderColor).not.toBe(styles.modifiedBorderColor);
-    expect(styles.removedBorderStyle).toBe("dashed");
-    expect(styles.removedTextDecoration).toContain("line-through");
+    // Story 9.1: the step cards mark each change with a word and the removed step's name struck through.
+    await expect(page.getByTestId("canvas-node-node-added")).toHaveAttribute("data-review", "added");
+    await expect(page.getByTestId("canvas-node-node-pick")).toHaveAttribute("data-review", "changed");
+    await expect(page.getByTestId("canvas-node-node-legacy")).toHaveAttribute("data-review", "removed");
+    const removedDecoration = await page
+      .getByTestId("canvas-node-node-legacy")
+      .locator("[data-slot=step-name]")
+      .evaluate((el) => window.getComputedStyle(el).textDecorationLine);
+    expect(removedDecoration).toContain("line-through");
 
     // Click modified node -> verify side-by-side parameter diff in RightDock Inspector
     await modifiedNode.click();
@@ -189,30 +178,34 @@ test.describe("Story 7.2 — Draft Branch / Proposal Mode, Visual Diff Review & 
     // 6. Verify Visual Diff Review Mode survives full page reload (F5)
     await page.reload();
     await expect(page.getByTestId("studio-shell")).toBeVisible();
-    await expect(page.getByTestId("topbar-revision-badge")).toHaveText(`r${rPlus1}`);
-    await expect(page.getByTestId("proposal-review-bar")).toBeVisible();
-    await expect(page.getByTestId("diff-badge-added-node-added")).toHaveText("+ Added");
+    await expect(page.getByTestId("env-chip")).toHaveAttribute("data-current-revision", `r${rPlus1}`);
+    await expect(page.getByTestId("proposal-preview-strip")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("diff-badge-added-node-added")).toHaveText("Added");
+    // the canvas offers no accept or reject: that happens in Inbox
+    await expect(page.getByTestId("proposal-preview-strip").getByRole("button")).toHaveText(["Back to Inbox", "Exit preview"]);
 
-    // 7. Per-op dependency guard: deselect `prop-add-node` while keeping `prop-connect-edge`
-    await page.getByTestId("proposal-op-checkbox-prop-add-node").uncheck();
-    await expect(page.getByTestId("proposal-validation-error")).toBeVisible();
-    await expect(page.getByTestId("proposal-validation-error")).toContainText('references missing target node "node-added"');
-    await expect(page.getByTestId("proposal-validation-error")).toContainText("422 VALIDATION_FAILED");
-    await expect(page.getByTestId("proposal-accept-selected")).toBeDisabled();
+    // 7. Per-op dependency guard, in Inbox (story 8.5): accepting the connection without the step it targets is refused
+    await page.getByTestId("proposal-back-to-inbox").click();
+    await expect(page.getByTestId("inbox-detail")).toHaveAttribute("data-proposal-id", proposalPayload1.proposalId, { timeout: 15_000 });
+    const changeBox = (name: RegExp) => page.getByTestId("inbox-detail-changes").getByRole("checkbox", { name });
+    await changeBox(/Added\s*Step\s*Calculate Invoice Tax/).click();
+    await page.getByTestId("inbox-accept-selected").click();
+    await expect(page.getByTestId("inbox-detail-error")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("inbox-detail")).toHaveAttribute("data-status", "pending");
+    await expect(page.getByTestId("env-chip")).toHaveAttribute("data-current-revision", `r${rPlus1}`);
 
-    // 8. Re-select `prop-add-node` and deselect `prop-remove-node` (keep `node-legacy`) -> Accept selected (3/4)
-    await page.getByTestId("proposal-op-checkbox-prop-add-node").check();
-    await page.getByTestId("proposal-op-checkbox-prop-remove-node").uncheck();
-    await expect(page.getByTestId("proposal-validation-error")).toHaveCount(0);
-    await expect(page.getByTestId("proposal-accept-selected")).toBeEnabled();
-    await expect(page.getByTestId("proposal-accept-selected")).toContainText("Accept selected (3/4)");
+    // 8. Re-select the added step and leave out the removal (keep `node-legacy`): 3 of 4 accepted
+    await changeBox(/Added\s*Step\s*Calculate Invoice Tax/).click();
+    await changeBox(/Removed\s*Step\s*Legacy Audit Node/).click();
+    await expect(page.getByTestId("inbox-accept-selected")).toContainText("Accept 3 changes");
+    await page.getByTestId("inbox-accept-selected").click();
 
-    await page.getByTestId("proposal-accept-selected").click();
-
-    // Mainline revision advances, review bar closes, and both `node-added` and `node-legacy` are on mainline canvas
-    await expect(page.getByTestId("topbar-revision-badge")).toHaveText(`r${rPlus2}`);
-    await expect(page.getByTestId("proposal-review-bar")).toHaveCount(0);
-    await expect(page.getByTestId("canvas-node-node-added")).toBeVisible();
+    // Mainline revision advances, and both `node-added` and `node-legacy` are on the mainline canvas
+    await expect(page.getByTestId("env-chip")).toHaveAttribute("data-current-revision", `r${rPlus2}`);
+    await expect(page.getByTestId("inbox-detail")).toHaveAttribute("data-status", "partially_accepted");
+    await page.goto("/p/acme-saas/workflows/wf-billing");
+    await expect(page.getByTestId("proposal-preview-strip")).toHaveCount(0);
+    await expect(page.getByTestId("canvas-node-node-added")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId("canvas-node-node-legacy")).toBeVisible();
 
     // 9. Agent submits Proposal #2 modifying Bricks + Entities (`configure_brick: credit-wallet`, `add_entity: audit_logs`)
@@ -262,44 +255,39 @@ test.describe("Story 7.2 — Draft Branch / Proposal Mode, Visual Diff Review & 
     const proposalPayload2 = JSON.parse(mcpRpc2.result.content[0]!.text) as {
       proposalId: string;
     };
+    expect(proposalPayload2.proposalId).toBeTruthy();
 
-    // Enter review for Proposal #2, inspect Bricks diff + Entities diff, then Reject it
-    await expect(page.getByTestId("pending-proposals-banner")).toBeVisible();
-    await page.getByTestId("review-latest-proposal-button").click();
-    await expect(page.getByTestId("proposal-review-bar")).toBeVisible();
-
-    // Jump to Bricks Diff view and verify `diff-badge-brick-changed-credit-wallet`
-    await page.getByTestId("proposal-jump-bricks").click();
+    // Preview Proposal #2 on the Bricks page, then the Data page (the preview rides along), then Reject it in Inbox
+    await page.goto(`/p/acme-saas/bricks?proposal=${proposalPayload2.proposalId}`);
+    await expect(page.getByTestId("proposal-preview-strip")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId("diff-badge-brick-changed-credit-wallet").first()).toBeVisible();
 
-    // Jump to Entities Diff view and verify `diff-badge-entity-added-audit_logs`
-    await page.getByTestId("proposal-jump-entities").click();
+    await page.getByTestId("sidebar-item-data").click();
+    await expect(page.getByTestId("proposal-preview-strip")).toBeVisible();
     await expect(page.getByTestId("diff-badge-entity-added-audit_logs")).toBeVisible();
 
-    // Reject Proposal #2 -> mainline rev stays unchanged
-    await page.getByTestId("proposal-reject").click();
-    await expect(page.getByTestId("proposal-review-bar")).toHaveCount(0);
-    await expect(page.getByTestId("topbar-revision-badge")).toHaveText(`r${rPlus2}`);
+    // Reject Proposal #2 in Inbox -> mainline rev stays unchanged
+    await page.getByTestId("proposal-back-to-inbox").click();
+    await expect(page.getByTestId("inbox-detail")).toHaveAttribute("data-proposal-id", proposalPayload2.proposalId, { timeout: 15_000 });
+    await expect(page.getByTestId("proposal-preview-strip")).toHaveCount(0);
+    await page.getByTestId("inbox-reject").click();
+    await expect(page.getByTestId("inbox-detail")).toHaveAttribute("data-status", "rejected");
+    await expect(page.getByTestId("env-chip")).toHaveAttribute("data-current-revision", `r${rPlus2}`);
 
-    // 10. Navigate to History & Activity Feed view and verify proposal statuses + Unified Activity Feed author filters
-    await page.getByTestId("nav-tab-history").click();
-    await expect(page.getByTestId("history-proposals-section")).toBeVisible();
-    await expect(page.getByTestId(`proposal-status-badge-${proposalPayload1.proposalId}`)).toContainText("partially accepted");
-    await expect(page.getByTestId(`proposal-status-badge-${proposalPayload2.proposalId}`)).toContainText("rejected");
-
-    const activityFeed = page.getByTestId("unified-activity-feed");
-    await expect(activityFeed).toBeVisible();
-
-    // Filter by AI Agents only -> shows agent proposals & commits, 0 human events
-    await page.getByTestId("activity-author-filter-agents").click();
-    const agentEvents = activityFeed.locator('[data-actor-type="agent"]');
-    await expect(agentEvents.first()).toBeVisible();
-    await expect(activityFeed.locator('[data-actor-type="human"]')).toHaveCount(0);
-
-    // Filter by Humans only -> shows human commits & reviews, 0 agent events
-    await page.getByTestId("activity-author-filter-humans").click();
-    const humanEvents = activityFeed.locator('[data-actor-type="human"]');
-    await expect(humanEvents.first()).toBeVisible();
-    await expect(activityFeed.locator('[data-actor-type="agent"]')).toHaveCount(0);
+    // 10. History is one timeline (story 8.7; proposal statuses live in the Inbox now): filtering by an author keeps
+    // only that author's entries, and filtering by everyone brings the rest back.
+    await page.getByTestId("sidebar-item-history").click();
+    await expect(page.getByTestId("view-history")).toBeVisible();
+    const timeline = page.getByTestId("view-history").getByRole("listbox", { name: "Changes and deploys" });
+    await expect(timeline.getByRole("option").first()).toBeVisible({ timeout: 15_000 });
+    const everyone = await timeline.getByRole("option").count();
+    await page.getByTestId("view-history").getByRole("combobox", { name: "Author" }).click();
+    await page.getByRole("option", { name: "Claude Desktop", exact: true }).click();
+    await expect.poll(() => new URL(page.url()).searchParams.get("author")).toBe("agent:Claude Desktop");
+    await expect(timeline.getByRole("option").first()).toBeVisible();
+    for (const text of await timeline.getByRole("option").allTextContents()) expect(text).toContain("Claude Desktop");
+    await page.getByTestId("view-history").getByRole("combobox", { name: "Author" }).click();
+    await page.getByRole("option", { name: "Anyone", exact: true }).click();
+    await expect(timeline.getByRole("option")).toHaveCount(everyone);
   });
 });

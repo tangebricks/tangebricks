@@ -7,6 +7,7 @@ import type { StudioApiEnv } from "../src/index.ts";
 import { signInTestHuman } from "./human-session.ts";
 import { postOpsWithReview } from "./human-session.ts";
 import { ensureTestProjectToken } from "./project-token.ts";
+import { activateTestSandbox } from "./sandbox-data-store.ts";
 
 const rawEnv = env as unknown as StudioApiEnv;
 const studioDb = rawEnv.STUDIO_DB as D1Like;
@@ -26,7 +27,9 @@ describe("GET /api/projects/:projectId/runs and GET /api/projects/:projectId/run
 
   test("replays a historical run at r1 with its original workflow graph even after a node is deleted in r2, and supports filtering and pruning", async () => {
     const project = "run-history-replay-proj";
-    const { headers: ownerHeaders } = await ensureTestProjectToken(TEST_ENV, project);
+    const { headers: ownerHeaders, orgId } = await ensureTestProjectToken(TEST_ENV, project);
+    // A real run writes to the project's preview data store (story 11.25: there is no shared database to fall back on).
+    await activateTestSandbox(studioDb, { project, orgId });
 
     // 1. Create r1 workflow with 3 nodes: step_trigger -> step_removed_in_r2 -> step_debit
     const r1Res = await postOpsWithReview(TEST_ENV, project, ownerHeaders, {

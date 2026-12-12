@@ -1,14 +1,44 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { computeSemanticDiff } from "@tangebricks/blueprint";
 import type { BlueprintState, ProposalRecord } from "@tangebricks/blueprint";
-import { HistoryAndLedgerView } from "../src/components/HistoryAndLedgerView.tsx";
-import { PendingApprovals } from "../src/components/PendingApprovals.tsx";
-import { ProposalReviewBar } from "../src/components/ProposalReviewBar.tsx";
+import type { ApprovalRequestRecord } from "../src/api.ts";
+import { AssetsDiffSection } from "../src/components/AssetsDiffSection.tsx";
+import { ApprovalDetail } from "../src/pages/inbox/approval-detail.tsx";
+import { InboxDetail } from "../src/pages/inbox/detail.tsx";
 import { useStudioStore } from "../src/store.ts";
 
 // Story 3.1: a change to the public page files (static assets, served without the access key) must be visible to the
 // person who approves it: every file with its size and hash, the changed lines, and a banner asking for a code review.
+
+/** Story 8.5: renders an approval request's Inbox detail (the approvals bar is gone). */
+function renderApproval(approval: Partial<ApprovalRequestRecord>) {
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+  const record = {
+    approvalId: "apr_1",
+    projectId: "acme-saas",
+    action: "import",
+    env: null,
+    target: null,
+    blueprintRev: 3,
+    planFingerprint: null,
+    status: "pending",
+    requestedBy: { tokenId: "tok_1", clientName: "claude-code", userId: null },
+    decidedBy: null,
+    summary: {},
+    createdAt: new Date().toISOString(),
+    decidedAt: null,
+    consumedAt: null,
+    expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    ...approval,
+  } as ApprovalRequestRecord;
+  return render(
+    <QueryClientProvider client={client}>
+      <ApprovalDetail project="acme-saas" approval={record} now={Date.now()} />
+    </QueryClientProvider>,
+  );
+}
 
 const BASE: BlueprintState = {
   project: "ref-app",
@@ -55,76 +85,63 @@ describe("story 3.1: the public page files in review", () => {
   });
   afterEach(() => cleanup());
 
-  test("a proposal that changes the assets shows the banner, every file, and the changed lines", () => {
-    useStudioStore.getState().startProposalReview("prop_assets_1");
-    render(<ProposalReviewBar />);
-    const section = screen.getByTestId("diff-section-assets");
-    expect(within(section).getByRole("alert").textContent).toContain("Public page files change — review the code");
-    expect(within(section).getByTestId("asset-added-evil.js").textContent).toContain("evil.js");
-    expect(within(section).getByTestId("asset-added-evil.js").textContent).toContain("+steal(document.cookie)");
-    expect(within(section).getByTestId("asset-removed-app.js").textContent).toMatch(/- app\.js \(\d+ B, sha256 [0-9a-f]{12}\)/);
-    const changed = within(section).getByTestId("asset-changed-index.html");
-    expect(changed.textContent).toMatch(/sha256 [0-9a-f]{12} → [0-9a-f]{12}/);
-    const lines = within(changed)
-      .getAllByTestId("assets-diff-line")
-      .map((l) => l.textContent);
-    expect(lines).toContain("+<script src=/evil.js></script>");
-    expect(lines).toContain(" <h1>Welcome</h1>");
-    // each diff block is a focusable, labelled region (keyboard scrolling)
-    expect(within(changed).getByLabelText("Changes to index.html").getAttribute("tabindex")).toBe("0");
-  });
-
-  test("a revision diff shows the same section; a diff without asset changes shows none", async () => {
-    const revision = {
-      revision: 4,
-      parentRevision: 3,
-      author: { type: "agent", id: "agent:claude-code", client: "claude-code" },
-      summary: "Update the landing page",
-      semanticHash: "hash_r4",
-      createdAt: "2026-11-29T00:00:00.000Z",
-      ops: [{ opId: "op-assets", type: "set_assets", assets: NEXT_ASSETS }],
-    };
-    useStudioStore.setState({ revisions: [revision] as unknown as ReturnType<typeof useStudioStore.getState>["revisions"] });
-    render(<HistoryAndLedgerView initialDiff={proposal().diff} />);
-    fireEvent.click(screen.getAllByTestId("view-diff-rev-4")[0]!);
-    await waitFor(() => expect(screen.getByTestId("asset-changed-index.html")).toBeTruthy());
+  test("a revision diff shows the same section; a diff without asset changes shows none", () => {
+    // Story 13.1: History's revision detail (src/pages/history/detail.tsx) renders this section; the legacy History view is gone.
+    render(<AssetsDiffSection assets={proposal().diff.assets} />);
+    expect(screen.getByTestId("asset-changed-index.html")).toBeTruthy();
     expect(screen.getByTestId("assets-review-banner").textContent).toContain("review the code");
     cleanup();
-    render(<HistoryAndLedgerView initialDiff={computeSemanticDiff(BASE, BASE)} />);
-    fireEvent.click(screen.getAllByTestId("view-diff-rev-4")[0]!);
-    await waitFor(() => expect(screen.getByTestId("semantic-diff-viewer")).toBeTruthy());
+    render(<AssetsDiffSection assets={computeSemanticDiff(BASE, BASE).assets} />);
     expect(screen.queryByTestId("diff-section-assets")).toBeNull();
   });
 
-  test("an approval summary lists the public files and asks for a code review", () => {
-    useStudioStore.setState({
-      approvals: [
-        {
-          id: "apr_1",
-          action: "import",
-          status: "pending",
-          blueprintRev: 3,
-          createdAt: new Date().toISOString(),
-          requestedBy: { tokenId: "tok_1", clientName: "claude-code" },
-          summary: {
-            mode: "replace",
-            diff: {
-              isEmpty: false,
-              assets: {
-                added: [{ path: "evil.js", size: 22, sha256: "a".repeat(64) }],
-                removed: [],
-                changed: [{ path: "index.html", size: 70, before: "b".repeat(64), after: "c".repeat(64) }],
-                requiresHumanApproval: true,
-              },
-            },
+  test("story 8.5 review fix 1: the Inbox's suggestion detail shows every file and the banner before Accept", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <InboxDetail project="ref-app" proposal={proposal()} userId="usr_alice" now={Date.now()} />
+      </QueryClientProvider>,
+    );
+    const code = screen.getByTestId("inbox-detail-code");
+    expect(code.querySelector('[data-testid="assets-review-banner"]')?.textContent).toContain("They can change what your visitors run.");
+    expect(code.querySelector('[data-testid="asset-added-evil.js"]')?.textContent).toContain("steal(document.cookie)");
+    expect(code.querySelector('[data-testid="asset-changed-index.html"]')?.textContent).toContain("evil.js");
+    // the files' code is a labelled, focusable region (keyboard scrolls it), and it sits above Accept
+    expect(screen.getByRole("region", { name: "New file evil.js" }).getAttribute("tabindex")).toBe("0");
+    expect(screen.getByTestId("inbox-accept-all")).toBeTruthy();
+  });
+
+  test("story 8.5 review fix 1: a record without a diff is worked out from the project's state to the proposed one", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <InboxDetail project="ref-app" proposal={{ ...proposal(), diff: null as unknown as ProposalRecord["diff"] }} userId="usr_alice" now={Date.now()} />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId("asset-added-evil.js")).toBeTruthy();
+  });
+
+  test("an approval request's bound plan lists the public files and asks for a code review", () => {
+    renderApproval({
+      summary: {
+        mode: "replace",
+        diff: {
+          isEmpty: false,
+          assets: {
+            added: [{ path: "evil.js", size: 22, sha256: "a".repeat(64) }],
+            removed: [],
+            changed: [{ path: "index.html", size: 70, before: "b".repeat(64), after: "c".repeat(64) }],
+            requiresHumanApproval: true,
           },
         },
-      ] as unknown as ReturnType<typeof useStudioStore.getState>["approvals"],
+      },
     });
-    render(<PendingApprovals />);
-    const text = document.body.textContent ?? "";
-    expect(text).toContain("Public page files change — review the code");
-    expect(text).toContain("public file +evil.js");
-    expect(text).toContain("public file ~index.html");
+    expect(screen.getByTestId("approval-code-review").textContent).toContain("Public page files change.");
+    const creates = document.querySelector('[data-slot="bound-plan-section"][data-part="creates"]')!;
+    const changes = document.querySelector('[data-slot="bound-plan-section"][data-part="changes"]')!;
+    expect(creates.textContent).toContain("Public file");
+    expect(creates.textContent).toContain("evil.js");
+    expect(changes.textContent).toContain("index.html");
+    expect(changes.textContent).toContain(`${"b".repeat(12)} to ${"c".repeat(12)}`);
   });
 });

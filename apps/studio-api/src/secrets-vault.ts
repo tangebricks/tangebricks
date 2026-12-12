@@ -26,10 +26,13 @@ export async function deriveAesGcmVaultKey(rawSecret?: string) {
   return crypto.subtle.importKey("raw", hashBuffer, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
 }
 
+/** Shortest value whose last 4 characters may be shown: on a shorter one they are too much of the secret. */
+const KEY_HINT_MIN_LENGTH = 12;
+
+/** `••••` plus the last 4 characters, only for a value of at least KEY_HINT_MIN_LENGTH characters; else `••••` alone. */
 export function computeSecretKeyHint(plaintext: string): string {
   const trimmed = plaintext.trim();
-  const suffix = trimmed.length >= 4 ? trimmed.slice(-4) : trimmed.padStart(4, "•");
-  return `••••${suffix}`;
+  return trimmed.length >= KEY_HINT_MIN_LENGTH ? `••••${trimmed.slice(-4)}` : "••••";
 }
 
 export interface SealedSecretRecord {

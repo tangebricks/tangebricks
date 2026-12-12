@@ -67,13 +67,21 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/**
+ * The rate limiter's clock in these tests: the middle of a ten-minute (and of an hour) window. The limiter counts in
+ * fixed windows aligned to the epoch, so on the real clock a test whose requests straddle a window edge splits its count
+ * across two windows and never reaches the limit (the CI flake on "the 21st sign-in from one address is 429").
+ */
+const PINNED_RATE_LIMIT_NOW = Date.UTC(2026, 0, 1, 0, 5, 0);
+
 /** The assembled shape: identity on /api/*, the manifest's rate limits (when asked), core-auth's routes, the outbox route. */
-function buildApp(options: { mailer?: TransactionalEmailSender | null; rateLimits?: boolean; authProfile?: string } = {}) {
+function buildApp(options: { mailer?: TransactionalEmailSender | null; rateLimits?: boolean; rateLimitNow?: () => number; authProfile?: string } = {}) {
   const app = new Hono<{ Bindings: TestEnv }>();
   app.use("/api/*", sessionMiddleware);
   if (options.rateLimits) {
+    const now = options.rateLimitNow ?? (() => PINNED_RATE_LIMIT_NOW);
     for (const rule of manifest.rateLimits) {
-      app.on(rule.method, `/api${rule.path}`, rateLimit({ ...rule, key: rule.key as RateLimitKey }));
+      app.on(rule.method, `/api${rule.path}`, rateLimit({ ...rule, key: rule.key as RateLimitKey }, { now }));
     }
   }
   const mailer = options.mailer === null ? undefined : (options.mailer ?? transactionalEmail);
@@ -587,5 +595,32 @@ describe("rate limits on password sign-up and sign-in (story 6.10)", () => {
       statuses.push((await post(app, "/api/auth/sign-in/email", { email: `n${i}@example.com`, password: "wrong-password-1" }, "203.0.113.21")).status);
     expect(statuses.slice(0, 20).every((s) => s === 401)).toBe(true);
     expect(statuses[20]).toBe(429);
+  });
+
+  test("sign-in per IP at the window edge: 21 attempts inside one window are refused, a new window counts afresh", async () => {
+    // Ten-minute windows start on multiples of 600 s since the epoch. Attempt i is made at startMs + i.
+    const edge = Date.UTC(2026, 0, 1, 0, 10, 0);
+    const sendFrom = async (startMs: number, ip: string) => {
+      let t = startMs;
+      const app = buildApp({ rateLimits: true, rateLimitNow: () => t });
+      const statuses: number[] = [];
+      for (let i = 0; i < 21; i += 1) {
+        t = startMs + i;
+        statuses.push((await post(app, "/api/auth/sign-in/email", { email: `e${i}@example.com`, password: "wrong-password-1" }, ip)).status);
+      }
+      return { statuses, lastMs: t };
+    };
+
+    // All 21 end on the last millisecond before the edge: one window, so the 21st is refused.
+    const inside = await sendFrom(edge - 21, "203.0.113.22");
+    expect(inside.lastMs).toBe(edge - 1);
+    expect(inside.statuses.slice(0, 20).every((s) => s === 401)).toBe(true);
+    expect(inside.statuses[20]).toBe(429);
+
+    // Starting one attempt later, the 21st lands on the edge: the old window's 20 are gone and it counts as the first
+    // of a new window. This is what an unpinned clock did to the test above.
+    const straddling = await sendFrom(edge - 20, "203.0.113.23");
+    expect(straddling.lastMs).toBe(edge);
+    expect(straddling.statuses.every((s) => s === 401)).toBe(true);
   });
 });

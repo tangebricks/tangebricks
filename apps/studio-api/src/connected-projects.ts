@@ -215,7 +215,9 @@ export async function updateConnectedProject(
   }
   if (sets.length > 0) {
     const tokenGuard =
-      update.tokenRef !== undefined ? " AND EXISTS (SELECT 1 FROM deploy_tokens WHERE token_ref = ? AND org_id = ? AND status = 'active')" : "";
+      update.tokenRef !== undefined
+        ? " AND EXISTS (SELECT 1 FROM deploy_tokens WHERE token_ref = ? AND org_id = ? AND status = 'active' AND pending_at IS NULL)"
+        : "";
     const binds = [...values, orgId, id, ...(update.tokenRef !== undefined ? [update.tokenRef, orgId] : [])];
     const result = await db
       .prepare(`UPDATE connected_projects SET ${sets.join(", ")} WHERE org_id = ? AND id = ?${tokenGuard}`)

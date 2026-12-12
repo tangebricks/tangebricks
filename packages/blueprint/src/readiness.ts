@@ -1,6 +1,6 @@
 import { assemble, secretDeclarations } from "@tangebricks/assembler";
 import type { BrickManifestFile, Catalog } from "@tangebricks/assembler";
-import { validateGraph } from "@tangebricks/sdk";
+import { toyRegistry, validateGraph } from "@tangebricks/sdk";
 import type { Registry } from "@tangebricks/sdk";
 import { buildCatalogNodeRegistry } from "./apply.ts";
 import { catalogForState, registryForState } from "./integrations.ts";
@@ -175,6 +175,29 @@ export function computeReadiness(state: BlueprintState, baseCatalog: Catalog, ba
   }
 
   // 5. Workflow graph readiness checks
+  // Story 10.3 review: the node registry holds every catalog brick's steps (so a step reads and validates while its
+  // brick is off), so a step whose brick is off is a need of its own: the brick is turned off, the step stays.
+  const enabledBricks = new Set(state.bricks.map((b) => b.id));
+  const stepBrick = new Map<string, string>();
+  for (const [id, entry] of Object.entries(catalog.bricks)) {
+    for (const node of entry.manifest.nodes ?? []) if (!stepBrick.has(node.type)) stepBrick.set(node.type, id);
+  }
+  // A step the core registry or a node pack also provides runs whatever bricks are on.
+  const elsewhere = new Set<string>(toyRegistry.keys());
+  for (const pack of Object.values(catalog.nodePacks ?? {})) for (const node of pack.manifest.nodes ?? []) elsewhere.add(node.type);
+  for (const wf of state.workflows) {
+    for (const node of wf.nodes) {
+      const brick = stepBrick.get(node.type);
+      if (!brick || enabledBricks.has(brick) || elsewhere.has(node.type)) continue;
+      needs.push({
+        code: "STEP_BRICK_OFF",
+        path: `bricks.${brick}.steps.${wf.id}.${node.id}`,
+        message: `workflow "${wf.id}" step "${node.id}" (${node.type}) needs brick "${brick}", which is not enabled`,
+        suggestedFix: `Enable brick "${brick}" with enable_brick, or remove step "${node.id}" from workflow "${wf.id}"`,
+      });
+    }
+  }
+
   for (const wf of state.workflows) {
     if (wf.nodes.length === 0) {
       needs.push({

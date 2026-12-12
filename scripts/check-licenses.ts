@@ -71,6 +71,13 @@ export const LICENSE_EXCEPTIONS: readonly LicenseException[] = [
     reason: "Prebuilt libvips shared library loaded dynamically by sharp (Linux CI resolves these); LGPL permits this use.",
   },
   {
+    match: "@fontsource-variable/",
+    prefix: true,
+    license: "OFL-1.1",
+    reason:
+      "Story 7.3: Studio self-hosts Inter and Geist Mono (AD-5). The SIL Open Font License allows bundling and serving the font files with the app; it only restricts selling the fonts alone and reusing their reserved names.",
+  },
+  {
     match: "splaytree-ts",
     license: "BDS-3-Clause",
     reason: "Typo for BSD-3-Clause in the package manifest; upstream licence file is BSD-3-Clause.",

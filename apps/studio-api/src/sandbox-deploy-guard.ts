@@ -1,0 +1,146 @@
+import type { D1Like } from "@tangebricks/sdk";
+import type { ProvisionerStepStartListener } from "../../../packages/deploy/src/target.ts";
+import type { StudioApiEnv } from "./blueprint-do.ts";
+import { purgeProjectState } from "./project-purge.ts";
+
+// Story 11.18 (security review round, finding M1): a sandbox deploy and a project delete must not overlap.
+//
+//  1. claimSandboxDeploy records the deploy as running (sandbox_deploys, status 'running') in the same statement that
+//     checks that no other deploy of the project is running and that the project is still the caller org's. The
+//     handler claims before it reads any secret, so from that moment a project delete (project-purge.ts
+//     deleteProject, which refuses while a deploy is running) is refused. The reporter's deploy start later writes the
+//     same row (an upsert). A deploy that answers before it starts (a refusal, a failed build) gives its claim back:
+//     releaseUnstartedSandboxDeployClaim (middleware on the route) deletes the unstarted row when the handler returns.
+//  2. guardSandboxUpload checks, right before the Worker is uploaded, that the project is still the deploying org's. A
+//     deploy that outlived the running window (SANDBOX_DEPLOY_RUNNING_MS) may meet a delete (and the slug may even be
+//     another org's by then); then nothing is uploaded and what the deploy made is destroyed.
+
+/**
+ * A running sandbox deploy younger than this refuses another one and a project delete (story 8.11's rule; 8.10 measured
+ * ~2.4 s for a first deploy).
+ */
+const SANDBOX_DEPLOY_RUNNING_MS = 120_000;
+
+const claims = new WeakMap<Request, { deployId: string; started: boolean }>();
+
+export type SandboxDeployClaim = { ok: true } | { ok: false; status: 404 | 409; error: { code: string; message: string; deployId?: string } };
+
+/**
+ * Records `deployId` as the project's running sandbox deploy, unless another one started less than
+ * SANDBOX_DEPLOY_RUNNING_MS ago (409 SANDBOX_DEPLOY_RUNNING) or the project is no longer `orgId`'s (404). One statement:
+ * a delete and this claim cannot both succeed.
+ */
+export async function claimSandboxDeploy(
+  db: D1Like,
+  request: Request,
+  claim: { project: string; orgId: string; deployId: string; sandboxId: string; nowMs: number },
+): Promise<SandboxDeployClaim> {
+  const since = new Date(claim.nowMs - SANDBOX_DEPLOY_RUNNING_MS).toISOString();
+  await db
+    .prepare(
+      `INSERT INTO sandbox_deploys (deploy_id, project_id, sandbox_id, env_name, status, started_at)
+       SELECT ?1, ?2, ?3, 'preview', 'running', ?4
+       WHERE EXISTS (SELECT 1 FROM projects WHERE project_id = ?2 AND org_id = ?5)
+         AND NOT EXISTS (
+           SELECT 1 FROM sandbox_deploys
+           WHERE project_id = ?2 AND status = 'running' AND deploy_id LIKE 'sbxdep\\_%' ESCAPE '\\' AND started_at > ?6
+         )`,
+    )
+    .bind(claim.deployId, claim.project, claim.sandboxId, new Date(claim.nowMs).toISOString(), claim.orgId, since)
+    .run();
+  const mine = await db.prepare("SELECT 1 AS hit FROM sandbox_deploys WHERE deploy_id = ? LIMIT 1").bind(claim.deployId).first<{ hit: number }>();
+  if (mine) {
+    claims.set(request, { deployId: claim.deployId, started: false });
+    return { ok: true };
+  }
+  const running = await db
+    .prepare(
+      `SELECT deploy_id FROM sandbox_deploys
+       WHERE project_id = ? AND status = 'running' AND deploy_id LIKE 'sbxdep\\_%' ESCAPE '\\' AND started_at > ?
+       ORDER BY started_at DESC LIMIT 1`,
+    )
+    .bind(claim.project, since)
+    .first<{ deploy_id: string }>();
+  if (running) {
+    return {
+      ok: false,
+      status: 409,
+      error: { code: "SANDBOX_DEPLOY_RUNNING", message: "A sandbox deploy of this project is already running.", deployId: running.deploy_id },
+    };
+  }
+  return { ok: false, status: 404, error: { code: "PROJECT_NOT_FOUND", message: `Project "${claim.project}" not found` } };
+}
+
+/** The claimed deploy has started: its row is now the deploy's own record, kept whatever the answer. */
+export function sandboxDeployStarted(request: Request): void {
+  const claim = claims.get(request);
+  if (claim) claim.started = true;
+}
+
+/** Middleware on the sandbox deploy route: a claim the deploy never started is given back when the handler returns. */
+export async function releaseUnstartedSandboxDeployClaim(c: { env: StudioApiEnv; req: { raw: Request } }, next: () => Promise<void>): Promise<void> {
+  try {
+    await next();
+  } finally {
+    const claim = claims.get(c.req.raw);
+    claims.delete(c.req.raw);
+    if (claim && !claim.started) {
+      await c.env.STUDIO_DB.prepare("DELETE FROM sandbox_deploys WHERE deploy_id = ? AND status = 'running'")
+        .bind(claim.deployId)
+        .run()
+        .catch((error: unknown) => console.error("an unstarted sandbox deploy claim was not released:", error instanceof Error ? error.message : error));
+    }
+  }
+}
+
+class ProjectDeletedDuringDeployError extends Error {
+  readonly code = "PROJECT_NOT_FOUND";
+  constructor(project: string) {
+    super(`Project "${project}" was deleted while its sandbox deployed; nothing was uploaded and the sandbox was removed`);
+    this.name = "ProjectDeletedDuringDeployError";
+  }
+
+  /** The answer app.onError sends for it. */
+  getResponse(): Response {
+    return Response.json({ error: { code: this.code, message: this.message } }, { status: 404 });
+  }
+}
+
+/**
+ * Wraps the sandbox apply's step-start listener: right before the Worker upload step (`worker_bundle`), the project
+ * must still be the deploying org's. If it is gone, or the slug now belongs to another org (deleted and created again
+ * meanwhile), the apply stops (ProjectDeletedDuringDeployError, 404) before anything is uploaded. What this deploy made
+ * is destroyed: its sandbox, unless the slug's new owner already holds that sandbox. Only a slug with no project at all
+ * is purged again; a new owner's state is never touched.
+ */
+export function guardSandboxUpload(
+  input: {
+    env: StudioApiEnv;
+    project: string;
+    orgId: string;
+    target: { dispatchNamespace: string; sandboxId: string };
+    platform: { destroySandbox(dispatchNamespace: string, sandboxId: string): unknown };
+  },
+  listener: ProvisionerStepStartListener,
+): ProvisionerStepStartListener {
+  return async (step) => {
+    if (step.stepName === "worker_bundle") {
+      const db = input.env.STUDIO_DB;
+      const row = await db.prepare("SELECT org_id FROM projects WHERE project_id = ? LIMIT 1").bind(input.project).first<{ org_id: string }>();
+      if (!row || row.org_id !== input.orgId) {
+        const heldByOther = await db
+          .prepare("SELECT 1 AS hit FROM studio_sandboxes WHERE sandbox_id = ? AND org_id IS NOT ? LIMIT 1")
+          .bind(input.target.sandboxId, input.orgId)
+          .first<{ hit: number }>();
+        if (!heldByOther) await input.platform.destroySandbox(input.target.dispatchNamespace, input.target.sandboxId);
+        if (!row) {
+          await purgeProjectState(input.env, input.project, { sandboxPlatformFor: () => input.platform }).catch((error: unknown) => {
+            console.error(`purge after a deploy of deleted project ${input.project} failed:`, error instanceof Error ? error.message : error);
+          });
+        }
+        throw new ProjectDeletedDuringDeployError(input.project);
+      }
+    }
+    return listener(step);
+  };
+}

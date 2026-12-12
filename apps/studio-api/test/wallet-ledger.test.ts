@@ -10,6 +10,7 @@ import { app as studioApp, ensureStudioD1Schema, resetStudioDeployTestState } fr
 import type { StudioApiEnv } from "../src/index.ts";
 import { seedRowsDirectly } from "./seed-direct.ts";
 import { activateTestSandbox, dropAllTables } from "./sandbox-data-store.ts";
+import { joinOrgDirectly } from "./org-member.ts";
 
 const rawEnv = env as unknown as StudioApiEnv;
 const studioDb = rawEnv.STUDIO_DB as D1Like;
@@ -123,13 +124,7 @@ describe("Story 6.2 — Studio API Read-Only Credit Wallet & Usage Ledger (/api/
     };
     orgId = orgData.id ?? orgData.org?.id ?? "";
 
-    await callStudio(`/api/orgs/${orgId}/members`, {
-      token: ownerToken,
-      body: {
-        userId: viewerData.user.id,
-        role: "viewer",
-      },
-    });
+    await joinOrgDirectly(studioDb, orgId, viewerData.user.id, "viewer");
 
     await callStudio(`/api/orgs/${orgId}/projects`, {
       token: ownerToken,

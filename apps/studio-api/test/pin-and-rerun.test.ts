@@ -7,6 +7,7 @@ import { appWithPlaceholderExecutors as app } from "./placeholder-executors.ts";
 import type { StudioApiEnv } from "../src/index.ts";
 import { ensureTestProjectToken } from "./project-token.ts";
 import { postOpsWithReview } from "./human-session.ts";
+import { activateTestSandbox } from "./sandbox-data-store.ts";
 
 const rawEnv = env as unknown as StudioApiEnv;
 const studioDb = rawEnv.STUDIO_DB as D1Like;
@@ -26,7 +27,9 @@ describe("Pin Step Output & Re-Run From Node API", () => {
 
   test("pins and unpins node output with secret redaction, preserves semanticHash and buildHash unchanged, feeds pinned output to downstream rehearse and preview runs, and re-runs failed runs from a specific node marking original run as Resolved by retry", async () => {
     const project = "pin-and-rerun-proj";
-    const { headers: ownerHeaders } = await ensureTestProjectToken(TEST_ENV, project);
+    const { headers: ownerHeaders, orgId } = await ensureTestProjectToken(TEST_ENV, project);
+    // A real run writes to the project's preview data store (story 11.25: there is no shared database to fall back on).
+    await activateTestSandbox(studioDb, { project, orgId });
 
     // 1. Create workflow with 3 nodes: step_trigger -> step_transform -> step_debit
     // AD-V8: the token's edit holds a money brick, so it is proposed and the owner accepts it in Studio.

@@ -51,6 +51,13 @@ const config: KnipConfig = {
       ],
     },
     "apps/*": {},
+    "apps/studio-web": {
+      ignore: [
+        // Story 12.6: the service worker, plain browser code served as a static file (/sw.js) and registered by URL from
+        // src/notifications/push-subscribe.ts; nothing imports it.
+        "public/sw.js",
+      ],
+    },
     "packages/*": {},
     "packages/deploy": {
       entry: [

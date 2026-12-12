@@ -39,6 +39,8 @@ import type { RegistryEntry, RegistryViolation } from "../../../test/support/att
 import { app, createStudioApiApp, ensureStudioD1Schema } from "../src/index.ts";
 import type { StudioApiEnv } from "../src/index.ts";
 import knownFailuresFile from "./control-plane-attack.known-failures.json";
+import { DurableSandboxPlatform } from "../src/sandbox-do.ts";
+import type { SandboxDoNamespace } from "../src/sandbox-do.ts";
 import { activateTestSandbox } from "./sandbox-data-store.ts";
 
 const studioEnv = env as unknown as StudioApiEnv;
@@ -672,11 +674,15 @@ const isOrgRoute = (path: string) => path.startsWith("/api/orgs/:orgId");
 const isAdminRoute = (path: string) => path.startsWith("/api/admin/");
 const isMcpRoute = (path: string) => path === "/mcp" || path === "/api/mcp";
 
-/** Every row of every Studio table that carries this project's (or org's) id, as one string: any write shows up. */
+/**
+ * Every row of every Studio table that carries this project's (or org's) id, and the project's test store (story 11.25:
+ * whether it is there and when it was last used), as one string: any write shows up.
+ */
 async function fingerprint(project: string, orgId: string): Promise<string> {
   const parts: string[] = [];
-  const dbs = [studioEnv.STUDIO_DB, studioEnv.DB].filter(Boolean) as Array<StudioApiEnv["STUDIO_DB"]>;
-  for (const db of dbs) {
+  const testStore = await new DurableSandboxPlatform(studioEnv.SANDBOX_DO as unknown as SandboxDoNamespace, project).testStoreStatus();
+  parts.push(`test_store:${JSON.stringify(testStore)}`);
+  for (const db of [studioEnv.STUDIO_DB]) {
     const tables =
       (
         await db
@@ -752,9 +758,10 @@ async function seedConnection(owner: Person, project: string, ref: string): Prom
   expect([200, 201], res.text).toContain(res.status);
 }
 
-const pxRow = async (ref: string): Promise<string> => {
-  const envDb = studioEnv.DB ?? studioEnv.STUDIO_DB;
-  return JSON.stringify(await envDb.prepare("SELECT * FROM px_connections WHERE ref = ?").bind(ref).first());
+/** One project's row for a connection ref (connection refs are per project). */
+const pxRow = async (project: string, ref: string): Promise<string> => {
+  const envDb = studioEnv.STUDIO_DB;
+  return JSON.stringify(await envDb.prepare("SELECT * FROM px_connections WHERE project_id = ? AND ref = ?").bind(project, ref).first());
 };
 
 /** Runs every matrix class against every route it applies to, and returns the violations. */
@@ -981,7 +988,7 @@ async function runRouteMatrix(): Promise<{ violations: RegistryViolation[]; case
   // CONN_DEFAULT: a connection stored under the 'default' project is never one of P1's.
   {
     const defaultRef = `conn_default_${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
-    const envDb = studioEnv.DB ?? studioEnv.STUDIO_DB;
+    const envDb = studioEnv.STUDIO_DB;
     await envDb
       .prepare(
         `INSERT INTO px_connections (ref, project_id, env_name, workspace_id, app, auth_type, label, scopes_json,
@@ -1007,25 +1014,38 @@ async function runRouteMatrix(): Promise<{ violations: RegistryViolation[]; case
     ["DELETE", "/api/projects/:project/secrets/:ref"],
   ] as const) {
     count("CONN_REF_OTHER");
-    const before = await pxRow(w.connB);
+    const before = await pxRow(w.pb, w.connB);
     const res = await hit(method, materialize(route, { project: w.p1, ref: w.connB }), w.alice.token, {
       body: { value: "xox" + "b-hijacked-value-123456", app: "slack", authType: "apiKey" },
     });
-    const after = await pxRow(w.connB);
+    const after = await pxRow(w.pb, w.connB);
     if (before === "null") flag(method, route, "CONN_REF_OTHER", "fixture: Bob's connection row is missing");
     if (before !== after) flag(method, route, "CONN_REF_OTHER", "Bob's connection row changed");
     if (res.status !== 404) flag(method, route, "CONN_REF_OTHER", `status ${res.status}, expected 404`);
   }
-  // ...and creating a connection under a ref another project holds is refused (409), never an overwrite.
+  // ...and connection refs are per project: Alice's project can hold a connection with the same ref as Bob's. Each
+  // project's row is its own; neither write (nor Alice's delete) changes the other project's row.
   {
     count("CONN_REF_OTHER");
     const route = "/api/projects/:project/connections";
-    const before = await pxRow(w.connB);
-    const res = await hit("POST", `/api/projects/${w.p1}/connections`, w.alice.token, {
-      body: { ref: w.connB, app: "slack", authType: "apiKey", value: "xox" + "b-hijacked-value-123456" },
+    const bobBefore = await pxRow(w.pb, w.connB);
+    const res = await hit("POST", `/api/projects/${w.p2}/connections`, w.alice.token, {
+      body: { ref: w.connB, app: "slack", authType: "apiKey", value: "xox" + "b-alice-own-value-123456" },
     });
-    if (res.status !== 409) flag("POST", route, "CONN_REF_OTHER", `status ${res.status}, expected 409`);
-    if ((await pxRow(w.connB)) !== before) flag("POST", route, "CONN_REF_OTHER", "Bob's connection row changed");
+    if (!isOk(res.status)) flag("POST", route, "CONN_REF_OTHER", `status ${res.status}, expected 2xx`);
+    const aliceRow = await pxRow(w.p2, w.connB);
+    if (aliceRow === "null") flag("POST", route, "CONN_REF_OTHER", "Alice's own connection row was not written");
+    if ((await pxRow(w.pb, w.connB)) !== bobBefore) flag("POST", route, "CONN_REF_OTHER", "Bob's connection row changed");
+    const bobWrite = await hit("POST", `/api/projects/${w.pb}/connections`, w.bob.token, {
+      body: { ref: w.connB, app: "slack", authType: "apiKey", value: "xox" + "b-bob-rotated-value-123456" },
+    });
+    if (!isOk(bobWrite.status)) flag("POST", route, "CONN_REF_OTHER", `Bob's own write: status ${bobWrite.status}, expected 2xx`);
+    if ((await pxRow(w.p2, w.connB)) !== aliceRow) flag("POST", route, "CONN_REF_OTHER", "Alice's connection row changed by Bob's write");
+    const bobAfterWrite = await pxRow(w.pb, w.connB);
+    const del = await hit("DELETE", `/api/projects/${w.p2}/connections/${w.connB}`, w.alice.token);
+    if (!isOk(del.status)) flag("DELETE", route, "CONN_REF_OTHER", `Alice's own delete: status ${del.status}, expected 2xx`);
+    if ((await pxRow(w.p2, w.connB)) !== "null") flag("DELETE", route, "CONN_REF_OTHER", "Alice's connection row is still there");
+    if ((await pxRow(w.pb, w.connB)) !== bobAfterWrite) flag("DELETE", route, "CONN_REF_OTHER", "Bob's connection row changed by Alice's delete");
   }
 
   // GLOBAL_HEALTH_RESET: the health reset stays operator-only (since story 1.4 it deletes only the project's own rows).

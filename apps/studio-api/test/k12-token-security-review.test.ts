@@ -18,6 +18,7 @@ import {
 import type { StudioApiEnv } from "../src/index.ts";
 import { createByocProvisioner } from "../../../packages/deploy/src/target.ts";
 import type { DeployTarget } from "../../../packages/deploy/src/target.ts";
+import { activateTestSandbox } from "./sandbox-data-store.ts";
 
 const rawEnv = env as unknown as StudioApiEnv;
 const studioDb = rawEnv.STUDIO_DB as D1Like;
@@ -561,7 +562,9 @@ describe("Story 5.6 — K12 Cloudflare Token Custody Security Review & End-to-En
     });
     expect(exportRes.status).toBe(200);
 
-    // 13. Execute a workflow run (`POST /api/projects/:project/workflows/:workflowId/runs`) to populate `px_runs` and `px_step_events`
+    // 13. Execute a workflow run (`POST /api/projects/:project/workflows/:workflowId/runs`) to populate `px_runs` and `px_step_events`.
+    // A real run writes to the project's preview data store (story 11.25: Studio has no shared database to fall back on).
+    await activateTestSandbox(studioDb, { project, orgId });
     const runWorkflowRes = await callStudio(`/api/projects/${project}/workflows/wf_k12_orders/runs`, {
       token: ownerToken,
       orgId,

@@ -14,20 +14,21 @@ test.describe("R45 Performance & Visual Layout Gate", () => {
     const coldLoadElapsedMs = performance.now() - coldLoadStart;
 
     const bodyBg = await page.evaluate(() => window.getComputedStyle(document.body).backgroundColor);
-    expect(bodyBg).toBe("rgb(2, 6, 23)");
+    expect(bodyBg).toBe("rgb(0, 0, 0)");
     expect(coldLoadElapsedMs).toBeLessThan(3_000);
 
     // 2. Navigate to 200-node, 240-edge workflow canvas benchmark
     await page.goto("/?benchmark=200");
     await expect(page.getByTestId("workflow-reactflow-canvas")).toBeVisible();
-    await expect(page.getByText("200 nodes · 240 edges")).toBeVisible();
+    await expect(page.locator('.react-flow__node [aria-roledescription="step"]')).toHaveCount(200);
+    await expect(page.locator(".react-flow__edge")).toHaveCount(240);
 
     // Verify Minimap and all 200 node bounding boxes have non-zero size, compiled Tailwind background, and zero pairwise overlaps
     const layoutVerification = await page.evaluate(() => {
       const minimap = document.querySelector(".react-flow__minimap") as HTMLElement | null;
       const nodeEls = Array.from(document.querySelectorAll('[data-testid^="canvas-node-"]')) as HTMLElement[];
 
-      const firstBg = nodeEls[0] ? window.getComputedStyle(nodeEls[0]).backgroundColor : "";
+      const firstRole = nodeEls[0]?.getAttribute("aria-roledescription") ?? "";
 
       const rects = nodeEls.map((el) => {
         const r = el.getBoundingClientRect();
@@ -57,7 +58,7 @@ test.describe("R45 Performance & Visual Layout Gate", () => {
       return {
         minimapPresent: Boolean(minimap),
         nodeCount: rects.length,
-        firstBg,
+        firstRole,
         minWidth: rects.reduce((acc, r) => Math.min(acc, r.width), Infinity),
         minHeight: rects.reduce((acc, r) => Math.min(acc, r.height), Infinity),
         overlappingPairs,
@@ -66,7 +67,8 @@ test.describe("R45 Performance & Visual Layout Gate", () => {
 
     expect(layoutVerification.minimapPresent).toBe(true);
     expect(layoutVerification.nodeCount).toBe(200);
-    expect(layoutVerification.firstBg).toBe("rgb(15, 23, 42)");
+    // Story 9.1: steps are the redesigned step cards.
+    expect(layoutVerification.firstRole).toBe("step");
     expect(layoutVerification.minWidth).toBeGreaterThan(0);
     expect(layoutVerification.minHeight).toBeGreaterThan(0);
     expect(layoutVerification.overlappingPairs).toBe(0);

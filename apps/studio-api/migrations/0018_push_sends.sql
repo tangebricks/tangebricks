@@ -1,0 +1,12 @@
+-- Story 12.7: the push sender's coalescing record on STUDIO_DB (one row per device and project).
+--
+-- This migration is intentionally a no-op, as 0011 to 0017 are. The table and its index are made by Studio's runtime
+-- schema step (ensureStudioD1Schema in apps/studio-api/src/blueprint-do.ts) with CREATE TABLE IF NOT EXISTS, so a
+-- database the Worker reached first and one that `wrangler d1 migrations apply` reaches first end up the same. The file
+-- keeps the number so the sequence stays intact.
+--
+-- Table studio_push_sends: subscription_id (a studio_push_subscriptions row), project_id and sent_at (the last push to
+-- that device for that project). The sender (src/push/send.ts) claims a device's slot with one conditional upsert, so a
+-- device gets at most one push per project per minute; rows past the window are deleted on each send for the project
+-- (index studio_push_sends_project_idx on project_id, sent_at), and a device's rows go when it is deleted for a 404 or
+-- 410.

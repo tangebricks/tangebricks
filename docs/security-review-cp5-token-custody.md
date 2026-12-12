@@ -86,7 +86,7 @@ Studio never asks for a Cloudflare Global API Key or full account administrator 
 ## 4. End-to-End Token Lifecycle
 
 1. **Connect (`wizard_opened` → `template_link_clicked`)**:
-   A human user with `role >= editor` opens the **Connect Cloudflare** wizard in Studio (`apps/studio-web/src/components/ConnectCloudflareModal.tsx`). Funnel events are recorded in `onboarding_funnel_events` (`apps/studio-api/src/index.ts:4394-4438`).
+   A human user with `role >= editor` opens the **Connect Cloudflare** sheet in Studio (`apps/studio-web/src/pages/connections/connect-cloudflare-sheet.tsx`, story 11.11). Funnel events are recorded in `onboarding_funnel_events` (`apps/studio-api/src/index.ts:4394-4438`).
 2. **Verify (`token_submitted` → `verification_succeeded` / `verification_failed`)**:
    `POST /api/orgs/:orgId/cloudflare-tokens/verify-and-save` (`apps/studio-api/src/index.ts:4481-4700`) blocks MCP agent callers (`403 HUMAN_CONSENT_REQUIRED`), enforces `role >= editor` and `connect` scope, and runs `verifyCloudflareToken()`.
 3. **Seal (`sealDeployToken`)**:

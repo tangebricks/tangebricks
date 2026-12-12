@@ -209,6 +209,26 @@
       "runTimestamp": "2026-12-01T05:24:29.974Z",
       "status": "recorded"
     },
+    "evidence/deployed/attempts/2026-12-09T13-26-21-528Z-studio-test-data-store-result.json": {
+      "sha256": "d7be6365382c27c862fb333677fc74f1dae77c0eebd3ca1f2e2d1d6217f1df23",
+      "runTimestamp": "2026-12-09T13:26:21.528Z",
+      "status": "recorded"
+    },
+    "evidence/deployed/attempts/2026-12-10T09-53-00-000Z-studio-ship-pages-result.json": {
+      "sha256": "d539b35b8c8e5cf4a6010ce83cbdde81d523021bb73b112cf24bee846a0397d0",
+      "runTimestamp": "2026-12-10T09:53:00.000Z",
+      "status": "recorded"
+    },
+    "evidence/deployed/attempts/2026-12-10T11-50-02-742Z-studio-ship-pages-result.json": {
+      "sha256": "6231bb78f42b46577dfeed082df985912a7758d9c699103ade08470d59ce173d",
+      "runTimestamp": "2026-12-10T11:50:02.742Z",
+      "status": "recorded"
+    },
+    "evidence/deployed/attempts/2026-12-11T05-34-00-171Z-studio-ship-pages-result.json": {
+      "sha256": "92adf660403f200c5741f44f0e39f49415a277464230e434d3d7638245cff53d",
+      "runTimestamp": "2026-12-11T05:34:00.171Z",
+      "status": "recorded"
+    },
     "evidence/deployed/create-live-npm-result.json": {
       "sha256": "382913fc2cca418d347d20eceedeb14342a886827dc0918312ffa59604ab4878",
       "runTimestamp": "2026-12-10T06:38:00.172Z",
@@ -254,6 +274,21 @@
       "runTimestamp": "2026-11-26T17:22:23.678Z",
       "status": "recorded"
     },
+    "evidence/deployed/studio-account-result.json": {
+      "sha256": "6da56f277de8c015090dadfe25ba2cbea2c946aaea223c35a10f4ff61c13fbde",
+      "runTimestamp": "2026-12-04T02:42:04.882Z",
+      "status": "recorded"
+    },
+    "evidence/deployed/studio-bricks-data-result.json": {
+      "sha256": "c1b07a096e442b5d9c21e9376ed681b74d423fdd273f5b7760fa9361903129a2",
+      "runTimestamp": "2026-12-09T03:34:59.991Z",
+      "status": "recorded"
+    },
+    "evidence/deployed/studio-bricks-tracer-result.json": {
+      "sha256": "b87816a239d8276573e41b525809e7653c2cc6790033bc6ee4ca46cf2e56ddff",
+      "runTimestamp": "2026-12-08T04:33:33.286Z",
+      "status": "recorded"
+    },
     "evidence/deployed/studio-core-auth-result.json": {
       "sha256": "36e2c0b4a2dee9de3d65369ff4633ddb699bbad6278ffbf30f3eaf03c636ff2e",
       "runTimestamp": "2026-11-26T20:10:55.041Z",
@@ -264,14 +299,54 @@
       "runTimestamp": "2026-12-03T10:35:09.113Z",
       "status": "recorded"
     },
+    "evidence/deployed/studio-deploys-tracer-result.json": {
+      "sha256": "e733b52b1ddda3906af329eb6c78bbad169b1b613ade751249587aa7c28e63dd",
+      "runTimestamp": "2026-12-09T08:40:05.155Z",
+      "status": "recorded"
+    },
     "evidence/deployed/studio-eject-drill-result.json": {
       "sha256": "bd510c6127d13c0628c894beebbaff976fb72aa0c9240bad65550bd02b011873",
       "runTimestamp": "2026-12-01T07:24:34.229Z",
       "status": "recorded"
     },
+    "evidence/deployed/studio-inbox-result.json": {
+      "sha256": "ec2a6742dbe71f1b2df1039c9d8ff6923bca350eaffa4475c06224b0b34ab3d0",
+      "runTimestamp": "2026-12-04T07:37:35.096Z",
+      "status": "recorded"
+    },
     "evidence/deployed/studio-integration-import-result.json": {
       "sha256": "e5ef4c4d79ea873105c9a20246d33dbc7ea9af1ef5aabe068127531de9bfda0a",
       "runTimestamp": "2026-12-01T18:59:32.246Z",
+      "status": "recorded"
+    },
+    "evidence/deployed/studio-j3-phone-result.json": {
+      "sha256": "799649600cd09cd102acb7c172468acf81414874be28a9cfbd15f86a7c9ec26d",
+      "runTimestamp": "2026-12-11T09:28:08.760Z",
+      "status": "recorded"
+    },
+    "evidence/deployed/studio-journeys-result.json": {
+      "sha256": "4fd17103fc4deab8383636c5f81a1cffaeeef98d1971078240fc8416f72d89ef",
+      "runTimestamp": "2026-12-07T10:24:28.807Z",
+      "status": "recorded"
+    },
+    "evidence/deployed/studio-overview-tracer-result.json": {
+      "sha256": "1352cbdb50cc2e0590b7dca4744848f81ad7433ba6e6e3783dc45d1e00554e3f",
+      "runTimestamp": "2026-12-03T15:09:54.858Z",
+      "status": "recorded"
+    },
+    "evidence/deployed/studio-phone-shell-result.json": {
+      "sha256": "3c750a64addec2f75429b71045666fefeddcad0b9f0e373984beaa81f96894bb",
+      "runTimestamp": "2026-12-11T08:38:01.869Z",
+      "status": "recorded"
+    },
+    "evidence/deployed/studio-push-live-result.json": {
+      "sha256": "49dc30af92f1933ee0a15bc7a1286ad8babb36e4a6d9dc819bf19f76ac22e7f4",
+      "runTimestamp": "2026-12-11T08:34:15.338Z",
+      "status": "recorded"
+    },
+    "evidence/deployed/studio-real-urls-result.json": {
+      "sha256": "8271343ce97e6bce6b953932d7ff0b4771371eb188e9798900bed17662456638",
+      "runTimestamp": "2026-12-03T21:22:24.222Z",
       "status": "recorded"
     },
     "evidence/deployed/studio-reference-app-result.json": {
@@ -284,9 +359,54 @@
       "runTimestamp": "2026-11-30T15:56:48.279Z",
       "status": "recorded"
     },
+    "evidence/deployed/studio-sample-data-result.json": {
+      "sha256": "1d87f492e179eb4d70b18e50d8641cc0f37975cee586e65cbd88786bbf2b6a47",
+      "runTimestamp": "2026-12-06T20:59:55.272Z",
+      "status": "recorded"
+    },
+    "evidence/deployed/studio-sandbox-do-result.json": {
+      "sha256": "785bb78738baea3b7307f6b84b61abe2e471f1cc5379523bf19828d99bbb7953",
+      "runTimestamp": "2026-12-06T17:33:56.295Z",
+      "status": "recorded"
+    },
+    "evidence/deployed/studio-sandbox-steps-result.json": {
+      "sha256": "c361a2fb6de38ee61207a29d63552e1ad5de677f5ab65ba2d1b97df7413e552b",
+      "runTimestamp": "2026-12-04T08:58:14.072Z",
+      "status": "recorded"
+    },
+    "evidence/deployed/studio-sidebar-result.json": {
+      "sha256": "7268eafebb45996d4fe69e0088b7aece236fb01c8a05c02260385d364b3636af",
+      "runTimestamp": "2026-12-04T01:18:27.232Z",
+      "status": "recorded"
+    },
+    "evidence/deployed/studio-sync-status-result.json": {
+      "sha256": "229f2b1e225b5e0d5d4b1a786be45933d33749b57448ea4fe296b01db6788160",
+      "runTimestamp": "2026-12-04T04:28:16.320Z",
+      "status": "recorded"
+    },
+    "evidence/deployed/studio-top-bar-result.json": {
+      "sha256": "bf3cdefb2a2b846ba7399ea98337f54b819a05f86677a1a2fd4ccdf335f3ebec",
+      "runTimestamp": "2026-12-03T23:04:10.631Z",
+      "status": "recorded"
+    },
+    "evidence/deployed/studio-try-your-app-result.json": {
+      "sha256": "b983f96bd272eb09bdff649440b3a694560b427c923637aad2aa84c556543006",
+      "runTimestamp": "2026-12-06T19:51:56.199Z",
+      "status": "recorded"
+    },
     "evidence/deployed/studio-upgrade-drill-result.json": {
       "sha256": "331ac47c0f213ee5dfed05742744e59068e64e5a46fc6a35305e996ca11a90b9",
       "runTimestamp": "2026-12-01T08:15:58.719Z",
+      "status": "recorded"
+    },
+    "evidence/deployed/studio-workflows-j2-result.json": {
+      "sha256": "9d5ff64e3795e23e38242f6bd2ed6de506a6ae9e8fa3569aedd7a4419402c9d7",
+      "runTimestamp": "2026-12-09T18:45:50.882Z",
+      "status": "recorded"
+    },
+    "evidence/deployed/studio-workflows-tracer-result.json": {
+      "sha256": "9ed645483e0ea34466104cd7d68844ed8851fd467d60731d94820f6bf43d5599",
+      "runTimestamp": "2026-12-07T14:36:41.903Z",
       "status": "recorded"
     }
   }

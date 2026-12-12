@@ -7,10 +7,12 @@ import studioAuthOrgsSql from "../migrations/0001_studio_auth_orgs.sql?raw";
 import studioSecretVaultSql from "../migrations/0002_studio_secret_vault.sql?raw";
 import { app as studioApp } from "../src/index.ts";
 import type { StudioApiEnv } from "../src/index.ts";
+import { computeSecretKeyHint } from "../src/secrets-vault.ts";
 
 const rawEnv = env as unknown as StudioApiEnv;
 const studioDb = rawEnv.STUDIO_DB as D1Like;
-const envDb = ((rawEnv as unknown as { DB?: D1Like }).DB ?? studioDb) as D1Like;
+// px_connections lives in STUDIO_DB: Studio reads no other database (story 11.25).
+const envDb = studioDb;
 const PX_CONN_KEY = "studio-api-oauth-test-conn-key-2026";
 
 const BASE_TEST_ENV: StudioApiEnv = {
@@ -363,5 +365,157 @@ describe("Story 10.2 — OAuth2 PKCE S256 Start/Callback, Case A Connections Vau
       body: { workspaceId: "ws_someone_else" },
     });
     expect(start.status).toBe(403);
+  });
+
+  test("6. Story 11.10: only the OAuth callback sets authorizedAt; start and reauthorize answer the server's time, and a Test is no sign-in", async () => {
+    const { aliceCookie, orgId } = await seedHumanOwnerAndAgentToken();
+    type Listed = { connections: Array<{ ref: string; status: string; authorizedAt: string | null; updatedAt: string }> };
+    const listed = async () =>
+      ((await (await callStudio("/api/projects/oauth-proj/connections", { method: "GET", cookie: aliceCookie, orgId })).json()) as Listed).connections.find(
+        (c) => c.ref === "sec_slack_reauth",
+      );
+
+    const start = await callStudio("/api/projects/oauth-proj/connections/oauth/slack/start", { cookie: aliceCookie, orgId, body: { ref: "sec_slack_reauth" } });
+    expect(start.status).toBe(200);
+    const started = (await start.json()) as { state: string; serverTime: string };
+    expect(Number.isFinite(Date.parse(started.serverTime))).toBe(true);
+    const cb = await callStudio(`/api/connections/oauth/slack/callback?state=${encodeURIComponent(started.state)}&code=studio_local_code_s1110`, {
+      method: "GET",
+      cookie: aliceCookie,
+    });
+    expect(cb.status).toBe(200);
+    const first = await listed();
+    expect(first?.authorizedAt).toBeTruthy();
+    expect(Date.parse(first!.authorizedAt!)).toBeGreaterThanOrEqual(Date.parse(started.serverTime));
+
+    // Re-authorize: the answer carries the server's time; a Test while it waits moves updatedAt, never authorizedAt.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const reauth = await callStudio("/api/projects/oauth-proj/connections/sec_slack_reauth/reauthorize", { cookie: aliceCookie, orgId, body: {} });
+    expect(reauth.status).toBe(200);
+    const reauthJson = (await reauth.json()) as { authorizationUrl: string; serverTime: string };
+    expect(Date.parse(reauthJson.serverTime)).toBeGreaterThan(Date.parse(first!.authorizedAt!));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const tested = await callStudio("/api/projects/oauth-proj/connections/sec_slack_reauth/test", { method: "POST", cookie: aliceCookie, orgId });
+    expect(((await tested.json()) as { status: string }).status).toBe("connected");
+    const afterTest = await listed();
+    expect(afterTest?.status).toBe("connected");
+    expect(afterTest?.authorizedAt).toBe(first!.authorizedAt);
+    expect(Date.parse(afterTest!.authorizedAt!) > Date.parse(reauthJson.serverTime)).toBe(false);
+
+    // The new sign-in completes: authorizedAt is now later than the reauthorize's server time.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const reauthState = new URL(reauthJson.authorizationUrl).searchParams.get("state")!;
+    const cb2 = await callStudio(`/api/connections/oauth/slack/callback?state=${encodeURIComponent(reauthState)}&code=studio_local_code_s1110b`, {
+      method: "GET",
+      cookie: aliceCookie,
+    });
+    expect(cb2.status).toBe(200);
+    const after = await listed();
+    expect(Date.parse(after!.authorizedAt!)).toBeGreaterThan(Date.parse(reauthJson.serverTime));
+  });
+
+  test("7. Story 11.10: the redirect_uri is Studio's own callback on the request's origin, for start and reauthorize; any other is refused", async () => {
+    const { aliceCookie, orgId } = await seedHumanOwnerAndAgentToken();
+    const own = "https://example.test/api/connections/oauth/slack/callback";
+
+    const start = await callStudio("/api/projects/oauth-proj/connections/oauth/slack/start", {
+      cookie: aliceCookie,
+      orgId,
+      body: { ref: "sec_slack_redirect" },
+    });
+    const startJson = (await start.json()) as { redirectUri: string; authorizeUrl: string; state: string };
+    expect(startJson.redirectUri).toBe(own);
+    expect(new URL(startJson.authorizeUrl).searchParams.get("redirect_uri")).toBe(own);
+    expect(new URL(startJson.authorizeUrl).protocol).toBe("https:");
+
+    // Naming Studio's own callback is fine; anything else is refused before any state is stored.
+    const same = await callStudio("/api/projects/oauth-proj/connections/oauth/slack/start", { cookie: aliceCookie, orgId, body: { redirectUri: own } });
+    expect(same.status).toBe(200);
+    const statesBefore = await studioDb.prepare("SELECT COUNT(*) AS c FROM studio_oauth_states").first<{ c: number }>();
+    for (const evil of [
+      "https://evil.example/api/connections/oauth/slack/callback",
+      "https://example.test/elsewhere",
+      "http://example.test/api/connections/oauth/slack/callback",
+    ]) {
+      const refused = await callStudio("/api/projects/oauth-proj/connections/oauth/slack/start", { cookie: aliceCookie, orgId, body: { redirectUri: evil } });
+      expect(refused.status, evil).toBe(400);
+      expect(((await refused.json()) as { error: { code: string } }).error.code).toBe("OAUTH_REDIRECT_URI_INVALID");
+    }
+    const viaQuery = await callStudio(`/api/projects/oauth-proj/connections/oauth/slack/start?redirectUri=${encodeURIComponent("https://evil.example/cb")}`, {
+      cookie: aliceCookie,
+      orgId,
+      body: {},
+    });
+    expect(viaQuery.status).toBe(400);
+    const statesAfter = await studioDb.prepare("SELECT COUNT(*) AS c FROM studio_oauth_states").first<{ c: number }>();
+    expect(Number(statesAfter?.c)).toBe(Number(statesBefore?.c));
+
+    // Reauthorize uses the same origin logic (never a hard-coded localhost).
+    const cb = await callStudio(`/api/connections/oauth/slack/callback?state=${encodeURIComponent(startJson.state)}&code=studio_local_code_redirect`, {
+      method: "GET",
+      cookie: aliceCookie,
+    });
+    expect(cb.status).toBe(200);
+    const reauth = await callStudio("/api/projects/oauth-proj/connections/sec_slack_redirect/reauthorize", { cookie: aliceCookie, orgId, body: {} });
+    const reauthUrl = new URL(((await reauth.json()) as { authorizationUrl: string }).authorizationUrl);
+    expect(reauthUrl.searchParams.get("redirect_uri")).toBe(own);
+    expect(reauthUrl.toString()).not.toContain("localhost");
+    const stored = await studioDb
+      .prepare("SELECT redirect_uri FROM studio_oauth_states WHERE state = ?")
+      .bind(reauthUrl.searchParams.get("state"))
+      .first<{ redirect_uri: string }>();
+    expect(stored?.redirect_uri).toBe(own);
+  });
+
+  test("8. Story 11.10: an app with no real OAuth config in the catalog gets no sign-in (never a made-up oauth.<app>.example.com)", async () => {
+    const { aliceCookie, orgId } = await seedHumanOwnerAndAgentToken();
+    const res = await callStudio("/api/projects/oauth-proj/connections/oauth/not-a-real-app/start", { cookie: aliceCookie, orgId, body: {} });
+    expect(res.status).toBe(400);
+    const body = await res.text();
+    expect(JSON.parse(body).error.code).toBe("OAUTH_APP_NOT_CONFIGURED");
+    expect(body).not.toContain("example.com");
+  });
+
+  test("9. Story 11.10: the studio_local_code_ fixture is honoured only where PX_ENVIRONMENT is test or development", async () => {
+    const { aliceCookie, orgId } = await seedHumanOwnerAndAgentToken();
+    const begin = async () =>
+      (
+        (await (
+          await callStudio("/api/projects/oauth-proj/connections/oauth/slack/start", { cookie: aliceCookie, orgId, body: { ref: "sec_slack_fixture" } })
+        ).json()) as {
+          state: string;
+        }
+      ).state;
+
+    for (const environment of ["production", "staging", undefined]) {
+      const state = await begin();
+      const prodEnv = { ...BASE_TEST_ENV, PX_ENVIRONMENT: environment } as StudioApiEnv;
+      const refused = await callStudio(`/api/connections/oauth/slack/callback?state=${encodeURIComponent(state)}&code=studio_local_code_prod`, {
+        method: "GET",
+        cookie: aliceCookie,
+        env: prodEnv,
+      });
+      expect(refused.status, String(environment)).toBe(400);
+      expect(((await refused.json()) as { error: { code: string } }).error.code).toBe("OAUTH_LOCAL_CODE_REFUSED");
+    }
+    const none = await envDb.prepare("SELECT COUNT(*) AS c FROM px_connections WHERE ref = ?").bind("sec_slack_fixture").first<{ c: number }>();
+    expect(Number(none?.c ?? 0)).toBe(0);
+
+    const state = await begin();
+    const devEnv = { ...BASE_TEST_ENV, PX_ENVIRONMENT: "development" } as StudioApiEnv;
+    const accepted = await callStudio(`/api/connections/oauth/slack/callback?state=${encodeURIComponent(state)}&code=studio_local_code_dev`, {
+      method: "GET",
+      cookie: aliceCookie,
+      env: devEnv,
+    });
+    expect(accepted.status).toBe(200);
+  });
+
+  test("10. Story 11.10: a key hint shows the last 4 characters only of a value at least 12 long", () => {
+    expect(computeSecretKeyHint("sk_live_abcdef_7788")).toBe("••••7788");
+    expect(computeSecretKeyHint("  abcdefgh1234  ")).toBe("••••1234");
+    expect(computeSecretKeyHint("abcdefg1234")).toBe("••••");
+    expect(computeSecretKeyHint("pass")).toBe("••••");
+    expect(computeSecretKeyHint("")).toBe("••••");
   });
 });

@@ -1,8 +1,10 @@
-import { splitStatements } from "@tangebricks/sdk";
 import { CloudflareApiError, createClient, sharedRequestBudget } from "./provisioner/cloudflare.ts";
 import { ASSETS_BINDING, ASSETS_BINDING_METADATA, assetsMetadata, uploadAssets } from "./provisioner/assets.ts";
 import type { CallRecord, Client, RequestBudget } from "./provisioner/cloudflare.ts";
 import { storedGraphKey } from "./sandbox-dispatcher.ts";
+import { createControlPlaneMemo } from "./control-plane-memo.ts";
+import { bootstrapBatch, deployRecordsBatches, LIST_TABLES_SQL, migrationsBatches, MIGRATIONS_TABLE, STUDIO_STATE_TABLE } from "./d1-deploy-sql.ts";
+import type { D1BatchWriter, D1Statement, DeployRecords } from "./d1-deploy-sql.ts";
 import { REQUIRED_CLOUDFLARE_PERMISSIONS } from "./target.ts";
 import type {
   CloudflareApiCallRecord,
@@ -14,7 +16,7 @@ import type {
   CloudflareWorkerScriptState,
   CloudflareWorkflowState,
 } from "./target.ts";
-import { APP_WORKSPACE, GRAPH_TABLE, LATENCY_TABLE, TELEMETRY_MIGRATION } from "./worker/graph-run.ts";
+import { APP_WORKSPACE, GRAPH_TABLE } from "./worker/graph-run.ts";
 
 // The real CloudflareApiClient: Studio's deploy path over Cloudflare's REST API (story R53 / 1.2). Every call goes through the
 // provisioner's one REST client (provisioner/cloudflare.ts), so auth, retries (429 with Retry-After, GET on 5xx), error
@@ -28,12 +30,13 @@ import { APP_WORKSPACE, GRAPH_TABLE, LATENCY_TABLE, TELEMETRY_MIGRATION } from "
 // downloading code. Endpoint shapes follow Cloudflare's v4 API documentation; where an endpoint was not yet exercised against
 // the live API, the method in provisioner/cloudflare.ts says so.
 
-export const STUDIO_STATE_TABLE = "_projectx_studio_state";
-const MIGRATIONS_TABLE = "_projectx_migrations"; // same as provisioner/deploy.ts (not imported: that module is Node-side)
+export { STUDIO_STATE_TABLE };
 const DB_BINDING = "DB";
 const MAIN_MODULE = "worker.mjs";
 export const STUDIO_COMPATIBILITY_DATE = "2026-10-01";
 const ANNOTATION_PREFIX = "projectx-studio code=";
+/** The waits before each read of a just-uploaded Worker's versions (uploadScript): the first read is at once. */
+const VERSION_LIST_RETRY_MS = [0, 1000, 2000, 4000] as const;
 /** How many versions without list annotations are read one by one, looking for Studio's newest annotated upload. */
 const MAX_VERSION_DETAIL_READS = 25;
 
@@ -56,17 +59,6 @@ const GLOBAL_API_KEY = /^[0-9a-f]{37}$/i;
 export const isHttpWriteCall = (call: CallRecord): boolean =>
   call.method !== "GET" && !(call.method === "POST" && call.sqlKind === "select" && /\/d1\/database\/[^/]+\/query$/.test(call.path));
 
-const BOOKKEEPING_SQL = [
-  `CREATE TABLE IF NOT EXISTS ${MIGRATIONS_TABLE} (name TEXT PRIMARY KEY, sha256 TEXT NOT NULL, applied_at TEXT NOT NULL)`,
-  `CREATE TABLE IF NOT EXISTS ${STUDIO_STATE_TABLE} (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)`,
-];
-/** The deploy's own tables (the graph rows the deployed GraphRunner reads, its scratch table, the runtime's telemetry tables). Not project migrations, so not recorded as such. */
-const PLATFORM_TABLES_SQL = [
-  `CREATE TABLE IF NOT EXISTS ${GRAPH_TABLE} (workspace_id TEXT NOT NULL, id TEXT NOT NULL, graph TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (workspace_id, id))`,
-  `CREATE TABLE IF NOT EXISTS ${LATENCY_TABLE} (id TEXT PRIMARY KEY, body TEXT NOT NULL, updated_at TEXT NOT NULL)`,
-  ...splitStatements(TELEMETRY_MIGRATION.sql),
-];
-
 export interface HttpControlPlaneOptions {
   /** How requests reach Cloudflare: global fetch in production, a fake in tests. */
   fetch: (request: Request) => Promise<Response>;
@@ -78,9 +70,15 @@ export interface HttpControlPlaneOptions {
   /** Extra values the call log and error texts must hide. */
   alsoHide?: string[];
   nowIso?: () => string;
+  /**
+   * Story 11.26: keep this client's reads for its lifetime (control-plane-memo.ts), so one deploy does not ask Cloudflare the
+   * same thing twice. Only for a client made for one request (Studio makes one per deploy, rollback or drift check): a
+   * long-lived client would not see changes made elsewhere. Off by default.
+   */
+  keepReads?: boolean;
 }
 
-export interface HttpCloudflareApiClient extends CloudflareApiClient {
+export interface HttpCloudflareApiClient extends CloudflareApiClient, D1BatchWriter {
   readonly kind: "http";
   /** Every REST call made, in order, as the provisioner's client recorded it (no header, no body, account id hidden). */
   readonly httpCalls: ReadonlyArray<CallRecord>;
@@ -95,6 +93,8 @@ export function createHttpCloudflareApiClient(options: HttpControlPlaneOptions):
   const clients = new Map<string, { client: Client; accountId: string; seen: number }>();
   const log: CloudflareApiCallRecord[] = [];
   const httpLog: CallRecord[] = [];
+  const memo = createControlPlaneMemo({ enabled: options.keepReads === true }); // story 11.26: see control-plane-memo.ts
+  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 
   const restClient = (accountId: string, token: string): Client => {
     const key = `${accountId}\u0000${token}`;
@@ -137,23 +137,43 @@ export function createHttpCloudflareApiClient(options: HttpControlPlaneOptions):
 
   const isStatus = (error: unknown, ...statuses: number[]) => error instanceof CloudflareApiError && statuses.includes(error.status);
 
-  async function findDatabase(c: Client, nameOrId: string): Promise<{ uuid: string; name: string } | null> {
-    const byName = (await c.listDatabases(nameOrId)).filter((d) => d.name === nameOrId);
+  // Story 11.26: the database a deploy works on is looked up once. A full list this client already read answers by name or id;
+  // an id this client found or created answers without a read; otherwise a name is listed by name and an id-like value lists
+  // every database once (it used to list by name and then list everything).
+  async function findDatabase(c: Client, accountId: string, nameOrId: string): Promise<{ uuid: string; name: string } | null> {
+    const idLike = /^[0-9a-f-]{32,36}$/i.test(nameOrId);
+    const known = idLike ? memo.databaseById(accountId, nameOrId) : undefined;
+    if (known) return known;
+    let list = memo.databases(accountId);
+    if (!list && idLike) {
+      list = await c.listDatabases();
+      memo.setDatabases(accountId, list);
+    }
+    const byName = list ? list.filter((d) => d.name === nameOrId) : (await c.listDatabases(nameOrId)).filter((d) => d.name === nameOrId);
     if (byName.length > 1) throw new Error(`${byName.length} D1 databases are named "${nameOrId}"; refusing to guess which one is meant`);
-    if (byName[0]) return byName[0];
-    if (!/^[0-9a-f-]{32,36}$/i.test(nameOrId)) return null;
-    return (await c.listDatabases()).find((d) => d.uuid === nameOrId) ?? null;
+    const found = byName[0] ?? (idLike ? list?.find((d) => d.uuid === nameOrId) : undefined) ?? null;
+    if (found) memo.rememberDatabase(accountId, found);
+    return found;
   }
 
   async function readDatabaseState(c: Client, db: { uuid: string; name: string }): Promise<CloudflareD1DatabaseState> {
-    const [tablesResult] = await c.queryDatabase(db.uuid, [{ sql: "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name" }]);
+    const [tablesResult] = await c.queryDatabase(db.uuid, [{ sql: LIST_TABLES_SQL }]);
     const tables = (tablesResult?.results ?? []).map((r) => String(r.name));
     const has = (t: string) => tables.includes(t);
-    const reads: Array<{ sql: string }> = [];
+    const reads: D1Statement[] = [];
     if (has(MIGRATIONS_TABLE)) reads.push({ sql: `SELECT name, sha256, applied_at FROM ${MIGRATIONS_TABLE} ORDER BY rowid` });
     if (has(STUDIO_STATE_TABLE)) reads.push({ sql: `SELECT key, value FROM ${STUDIO_STATE_TABLE}` });
     if (has(GRAPH_TABLE)) reads.push({ sql: `SELECT workspace_id, id, graph, updated_at FROM ${GRAPH_TABLE}` });
     const results = reads.length > 0 ? await c.queryDatabase(db.uuid, reads) : [];
+    return databaseStateOf(db, tables, results);
+  }
+
+  function databaseStateOf(
+    db: { uuid: string; name: string },
+    tables: string[],
+    results: ReadonlyArray<{ results: Record<string, unknown>[] }>,
+  ): CloudflareD1DatabaseState {
+    const has = (t: string) => tables.includes(t);
     let i = 0;
     const migrations = has(MIGRATIONS_TABLE) ? (results[i++]?.results ?? []) : [];
     const stateRows = has(STUDIO_STATE_TABLE) ? (results[i++]?.results ?? []) : [];
@@ -183,16 +203,19 @@ export function createHttpCloudflareApiClient(options: HttpControlPlaneOptions):
     };
   }
 
-  async function databaseIdOf(c: Client, nameOrId: string): Promise<string> {
-    const db = await findDatabase(c, nameOrId);
+  async function databaseIdOf(c: Client, accountId: string, nameOrId: string): Promise<string> {
+    const db = await findDatabase(c, accountId, nameOrId);
     if (!db) throw new Error(`D1 database "${nameOrId}" was not found in the account`);
     return db.uuid;
   }
 
-  const upsertState = (key: string, value: string) => ({
-    sql: `INSERT INTO ${STUDIO_STATE_TABLE} (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-    params: [key, value, nowIso()],
-  });
+  /** Sends the batches to a database, in order, one /query each; nothing is sent when there are none. */
+  async function writeBatches(accountId: string, token: string, databaseId: string, batches: D1Statement[][]): Promise<void> {
+    if (batches.length === 0) return;
+    const c = restClient(accountId, token);
+    const id = await databaseIdOf(c, accountId, databaseId);
+    for (const batch of batches) await c.queryDatabase(id, batch);
+  }
 
   const client: HttpCloudflareApiClient = {
     kind: "http",
@@ -334,11 +357,13 @@ export function createHttpCloudflareApiClient(options: HttpControlPlaneOptions):
 
     async getScript(accountId, token, scriptName, options): Promise<CloudflareWorkerScriptState | null> {
       const c = restClient(accountId, token);
-      const versions = await c.listVersions(scriptName);
+      const versions = await memo.versions(accountId, scriptName, () => c.listVersions(scriptName));
       if (versions === null) return null;
       const latest = versions[0];
-      const bindings = (await c.getScriptBindings(scriptName)) ?? [];
-      const crons = (await c.getSchedules(scriptName)) ?? [];
+      // Story 11.26: the two independent reads go out together.
+      const [settings, schedules] = await Promise.all([c.getScriptBindings(scriptName), c.getSchedules(scriptName)]);
+      const bindings = settings ?? [];
+      const crons = schedules ?? [];
       // Where the annotation is: the version's own `annotations` at the top level, or `metadata.annotations` (the client's
       // listVersions folds both into `annotations`). Neither list shape is yet checked against the live API, so a version whose
       // list entry carries no annotations at all is read again through its detail (GET .../versions/{id}, also unverified live).
@@ -380,7 +405,7 @@ export function createHttpCloudflareApiClient(options: HttpControlPlaneOptions):
     },
 
     async getWorkersSubdomain(accountId, token) {
-      return restClient(accountId, token).getAccountSubdomain();
+      return memo.subdomain(accountId, () => restClient(accountId, token).getAccountSubdomain());
     },
 
     async getAccountSubscriptions(accountId, token) {
@@ -388,13 +413,13 @@ export function createHttpCloudflareApiClient(options: HttpControlPlaneOptions):
     },
 
     async listScriptVersionIds(accountId, token, scriptName) {
-      const versions = await restClient(accountId, token).listVersions(scriptName);
+      const versions = await memo.versions(accountId, scriptName, () => restClient(accountId, token).listVersions(scriptName));
       return versions === null ? null : versions.map((v) => v.id);
     },
 
     async putScript(accountId, token, scriptName, input) {
       const c = restClient(accountId, token);
-      const subdomain = await c.getAccountSubdomain();
+      const subdomain = await memo.subdomain(accountId, () => c.getAccountSubdomain());
       if (subdomain === null) throw new Error(NO_WORKERS_DEV_SUBDOMAIN_MESSAGE);
       const bindings: Array<Record<string, unknown>> = [
         ...(input.databaseId ? [{ type: "d1", name: DB_BINDING, database_id: input.databaseId }] : []),
@@ -427,9 +452,11 @@ export function createHttpCloudflareApiClient(options: HttpControlPlaneOptions):
         bindings.push({ ...ASSETS_BINDING_METADATA });
       }
       const assetsUpload = hasAssets ? await uploadAssets(c, scriptName, input.assets!) : null;
+      memo.forgetScript(accountId, scriptName);
       await c.uploadScript(scriptName, {
-        mainModule: MAIN_MODULE,
+        mainModule: input.mainModule ?? MAIN_MODULE,
         code: input.code,
+        ...(input.modules && input.modules.length > 0 ? { modules: input.modules } : {}),
         metadata: {
           compatibility_date: input.compatibilityDate ?? STUDIO_COMPATIBILITY_DATE,
           ...(input.compatibilityFlags && input.compatibilityFlags.length > 0 ? { compatibility_flags: input.compatibilityFlags } : {}),
@@ -441,8 +468,17 @@ export function createHttpCloudflareApiClient(options: HttpControlPlaneOptions):
           annotations: { "workers/message": `${ANNOTATION_PREFIX}${input.sha256}` },
         },
       });
-      const versions = await c.listVersions(scriptName);
-      const versionId = versions?.[0]?.id;
+      // Cloudflare's versions list can lag a Worker's first upload: live (story 11.22) it was empty about 2 s after the
+      // upload and listed the version moments later. So an empty list is read again, a bounded few times (at most 3 more
+      // GETs over 7 s), before the upload is called failed.
+      let versionId: string | undefined;
+      for (const wait of VERSION_LIST_RETRY_MS) {
+        if (wait > 0) await sleep(wait);
+        memo.forgetScript(accountId, scriptName);
+        const versions = await memo.versions(accountId, scriptName, () => c.listVersions(scriptName));
+        versionId = versions?.[0]?.id;
+        if (versionId) break;
+      }
       if (!versionId) throw new Error(`the Worker ${scriptName} was uploaded but Cloudflare lists no version for it`);
       const address = await c.getScriptSubdomain(scriptName);
       if (address === null || !address.enabled) await c.setScriptSubdomain(scriptName, true);
@@ -450,6 +486,7 @@ export function createHttpCloudflareApiClient(options: HttpControlPlaneOptions):
     },
 
     async deleteScript(accountId, token, scriptName) {
+      memo.forgetScript(accountId, scriptName);
       try {
         await restClient(accountId, token).deleteScript(scriptName);
       } catch (error) {
@@ -458,11 +495,13 @@ export function createHttpCloudflareApiClient(options: HttpControlPlaneOptions):
     },
 
     async putScriptSecret(accountId, token, scriptName, secretName, secretValue) {
+      memo.forgetScript(accountId, scriptName);
       const put = await restClient(accountId, token).putScriptSecret(scriptName, secretName, secretValue);
       return { name: secretName, type: "secret_text" as const, ...(put.versionId ? { versionId: put.versionId } : {}) };
     },
 
     async deleteScriptSecret(accountId, token, scriptName, secretName) {
+      memo.forgetScript(accountId, scriptName);
       try {
         await restClient(accountId, token).deleteScriptSecret(scriptName, secretName);
       } catch (error) {
@@ -475,31 +514,34 @@ export function createHttpCloudflareApiClient(options: HttpControlPlaneOptions):
     },
 
     async listDatabases(accountId, token) {
-      return restClient(accountId, token).listDatabases();
+      const list = await restClient(accountId, token).listDatabases();
+      memo.setDatabases(accountId, list);
+      return list;
     },
 
     async getDatabase(accountId, token, nameOrId) {
       const c = restClient(accountId, token);
-      const db = await findDatabase(c, nameOrId);
+      const db = await findDatabase(c, accountId, nameOrId);
       return db ? readDatabaseState(c, db) : null;
     },
 
     async ensureDatabase(accountId, token, name) {
       const c = restClient(accountId, token);
-      const existing = await findDatabase(c, name);
+      const existing = await findDatabase(c, accountId, name);
       if (existing) return readDatabaseState(c, existing);
       const created = await c.createDatabase(name);
-      await c.queryDatabase(
-        created.uuid,
-        [...BOOKKEEPING_SQL, ...PLATFORM_TABLES_SQL].map((sql) => ({ sql })),
-      );
-      return readDatabaseState(c, created);
+      memo.rememberDatabase(accountId, created);
+      // Story 11.26: the tables and the table list in one call; a new database has no rows to read back.
+      const results = await c.queryDatabase(created.uuid, bootstrapBatch());
+      const tables = (results[results.length - 1]?.results ?? []).map((r) => String(r.name));
+      return databaseStateOf(created, tables, []);
     },
 
     async deleteDatabase(accountId, token, databaseId) {
       const c = restClient(accountId, token);
-      const db = await findDatabase(c, databaseId);
+      const db = await findDatabase(c, accountId, databaseId);
       if (!db) return;
+      memo.forgetDatabase(accountId, db.uuid);
       try {
         await c.deleteDatabase(db.uuid);
       } catch (error) {
@@ -508,73 +550,76 @@ export function createHttpCloudflareApiClient(options: HttpControlPlaneOptions):
     },
 
     async applyDatabaseMigration(accountId, token, databaseId, migration) {
-      const c = restClient(accountId, token);
-      const id = await databaseIdOf(c, databaseId);
-      // One atomic batch: the migration and its record land together or not at all.
-      await c.queryDatabase(id, [
-        ...BOOKKEEPING_SQL.map((sql) => ({ sql })),
-        ...splitStatements(migration.sql).map((sql) => ({ sql })),
-        { sql: `INSERT INTO ${MIGRATIONS_TABLE} (name, sha256, applied_at) VALUES (?, ?, ?)`, params: [migration.name, migration.sha256, nowIso()] },
-      ]);
+      // One batch: the migration and its record land together or not at all.
+      await writeBatches(accountId, token, databaseId, migrationsBatches([migration], nowIso()));
+    },
+
+    async applyDatabaseMigrations(accountId, token, databaseId, migrations) {
+      // Story 11.26: every pending migration in one batch, each followed by its ledger row (see d1-deploy-sql.ts).
+      await writeBatches(accountId, token, databaseId, migrationsBatches(migrations, nowIso()));
+    },
+
+    async writeDeployRecords(accountId, token, databaseId, records: DeployRecords) {
+      const graphs = (records.graphs ?? []).map((g) => ({ ...g, workspaceId: g.workspaceId || APP_WORKSPACE }));
+      await writeBatches(accountId, token, databaseId, deployRecordsBatches({ ...records, graphs }, nowIso()));
     },
 
     async getD1Bookmark(accountId, token, databaseId, timestamp) {
       const c = restClient(accountId, token);
-      return c.getD1Bookmark(await databaseIdOf(c, databaseId), timestamp);
+      return c.getD1Bookmark(await databaseIdOf(c, accountId, databaseId), timestamp);
     },
 
     async restoreD1(accountId, token, databaseId, bookmark) {
       const c = restClient(accountId, token);
-      return c.restoreD1(await databaseIdOf(c, databaseId), bookmark);
+      return c.restoreD1(await databaseIdOf(c, accountId, databaseId), bookmark);
     },
 
     async putStoredGraph(accountId, token, databaseId, workspaceId, graphId, graphJson) {
-      const c = restClient(accountId, token);
-      const id = await databaseIdOf(c, databaseId);
       const updatedAt = nowIso();
-      await c.queryDatabase(id, [
-        { sql: PLATFORM_TABLES_SQL[0]! },
-        {
-          sql: `INSERT INTO ${GRAPH_TABLE} (workspace_id, id, graph, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(workspace_id, id) DO UPDATE SET graph = excluded.graph, updated_at = excluded.updated_at`,
-          params: [workspaceId || APP_WORKSPACE, graphId, graphJson, updatedAt],
-        },
-      ]);
+      await writeBatches(
+        accountId,
+        token,
+        databaseId,
+        deployRecordsBatches({ graphs: [{ workspaceId: workspaceId || APP_WORKSPACE, graphId, graphJson }] }, updatedAt),
+      );
       return { graphId, updatedAt };
     },
 
     async putScheduleRows(accountId, token, databaseId, schedules) {
-      const c = restClient(accountId, token);
-      const id = await databaseIdOf(c, databaseId);
-      await c.queryDatabase(id, [...BOOKKEEPING_SQL.map((sql) => ({ sql })), upsertState("schedules", JSON.stringify(schedules))]);
+      await writeBatches(accountId, token, databaseId, deployRecordsBatches({ schedules }, nowIso()));
       return { count: schedules.length, updatedAt: nowIso() };
     },
 
     async recordDeployState(accountId, token, _scriptName, databaseName, meta) {
       const c = restClient(accountId, token);
-      const db = await findDatabase(c, databaseName);
+      const db = await findDatabase(c, accountId, databaseName);
       if (!db) return;
-      const writes = [
-        ...(meta.buildHash !== undefined ? [upsertState("build_hash", meta.buildHash)] : []),
-        ...(meta.codeHash !== undefined ? [upsertState("code_hash", meta.codeHash)] : []),
-        ...(meta.graphHash !== undefined ? [upsertState("graph_hash", meta.graphHash)] : []),
-      ];
-      if (writes.length === 0) return;
-      await c.queryDatabase(db.uuid, [...BOOKKEEPING_SQL.map((sql) => ({ sql })), ...writes]);
+      await writeBatches(accountId, token, db.uuid, deployRecordsBatches({ state: meta }, nowIso()));
     },
 
     async listQueues(accountId, token): Promise<CloudflareQueueState[]> {
-      return (await restClient(accountId, token).listQueues()).map((q) => ({ queueId: q.id, queueName: q.name, createdAt: "" }));
+      const list = await restClient(accountId, token).listQueues();
+      memo.setQueues(accountId, list);
+      return list.map((q) => ({ queueId: q.id, queueName: q.name, createdAt: "" }));
     },
 
     async ensureQueue(accountId, token, queueName) {
+      // Story 11.26: the queue list this client already read answers; only without one is the account listed (once).
       const c = restClient(accountId, token);
-      const existing = (await c.listQueues()).find((q) => q.name === queueName);
+      let list = memo.queues(accountId);
+      if (!list) {
+        list = await c.listQueues();
+        memo.setQueues(accountId, list);
+      }
+      const existing = list.find((q) => q.name === queueName);
       const queue = existing ?? (await c.createQueue(queueName));
+      if (!existing) memo.addQueue(accountId, queue);
       return { queueId: queue.id, queueName: queue.name, createdAt: "" };
     },
 
     async deleteQueue(accountId, token, queueName) {
       const c = restClient(accountId, token);
+      memo.forgetQueues(accountId);
       const existing = (await c.listQueues()).find((q) => q.name === queueName);
       if (!existing) return;
       try {

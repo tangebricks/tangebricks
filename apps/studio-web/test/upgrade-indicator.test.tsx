@@ -4,9 +4,11 @@ import { StudioApp } from "../src/App.tsx";
 import { describeUpgradeIndicator } from "../src/api.ts";
 import { useStudioStore } from "../src/store.ts";
 import { PRESET_BLUEPRINTS } from "../src/types.ts";
+import { openEnvironmentMenu } from "./top-bar-helpers.ts";
 
 // Story 6.1: Studio's "upgrade available" indicator. The top bar asks the live environment's upgrades (production, else
-// preview) and shows the largest move; a major says it needs acknowledgement.
+// preview) and shows the largest move; a major says it needs acknowledgement. Since story 7.7 it is the Upgrades line of
+// the environment chip's menu, which says "No upgrades available" when there is nothing to move.
 
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
 
@@ -56,30 +58,36 @@ describe("the upgrade-available indicator", () => {
       requiresAcknowledgement: [],
     });
     render(<StudioApp />);
-    const badge = await screen.findByTestId("topbar-upgrade-badge");
-    expect(badge.textContent).toBe("Upgrade available (patch)");
-    expect(badge.getAttribute("title")).toBe("audit-trail 1.3.0 → 1.3.1 (patch)");
+    await waitFor(() => expect(asked.some((u) => u.includes("/upgrades"))).toBe(true));
+    await openEnvironmentMenu();
+    const badge = await screen.findByTestId("env-menu-upgrades");
+    await waitFor(() => expect(badge.textContent).toContain("Upgrade available (patch)"));
+    expect(badge.textContent).toContain("audit-trail 1.3.0 → 1.3.1 (patch)");
     expect(asked.some((u) => u.includes("/api/projects/upgrade-app/environments/production/upgrades"))).toBe(true);
   });
 
   it("a major says it needs acknowledgement", async () => {
-    mockStudio({
+    const asked = mockStudio({
       upgradeAvailable: true,
       highest: "major",
       bricks: [{ id: "audit-trail", from: "1.3.1", to: "2.0.0", kind: "major" }],
       requiresAcknowledgement: ["audit-trail@2"],
     });
     render(<StudioApp />);
-    const badge = await screen.findByTestId("topbar-upgrade-badge");
-    expect(badge.getAttribute("data-upgrade-kind")).toBe("major");
-    expect(badge.getAttribute("title")).toContain("needs acknowledgement");
+    await waitFor(() => expect(asked.some((u) => u.includes("/upgrades"))).toBe(true));
+    await openEnvironmentMenu();
+    await waitFor(() => expect(screen.getByTestId("env-menu-upgrades").getAttribute("data-upgrade-kind")).toBe("major"));
+    expect(screen.getByTestId("env-menu-upgrades").textContent).toContain("Needs acknowledgement");
   });
 
-  it("nothing to upgrade: no indicator", async () => {
+  it("nothing to upgrade: a calm line, not an indicator", async () => {
     const asked = mockStudio({ upgradeAvailable: false, highest: null, bricks: [], requiresAcknowledgement: [] });
     render(<StudioApp />);
     await waitFor(() => expect(asked.some((u) => u.includes("/upgrades"))).toBe(true));
-    expect(screen.queryByTestId("topbar-upgrade-badge")).toBeNull();
+    await openEnvironmentMenu();
+    const line = await screen.findByTestId("env-menu-upgrades");
+    expect(line.textContent).toContain("No upgrades available");
+    expect(line.getAttribute("data-upgrade-kind")).toBeNull();
   });
 
   it("describeUpgradeIndicator ignores downgrades and reports nothing without a forward move", () => {

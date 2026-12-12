@@ -12,6 +12,8 @@ corpus/real-specs/.cache/
 
 # Projects the assembler writes for the tests to import; rebuilt by the test setup on every run.
 out/
+apps/studio-api/kit-assets/*
+!apps/studio-api/kit-assets/.assetsignore
 
 # Credential files. The real ones live outside both repositories; these patterns are a second safeguard.
 .env

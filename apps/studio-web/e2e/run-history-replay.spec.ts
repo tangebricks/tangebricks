@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
-import { e2eAgentOpsWithReview, e2eProjectToken } from "./project-token.ts";
+import { e2eAgentOpsWithReview, e2eDeployPreviewSandbox, e2eProjectToken } from "./project-token.ts";
+import { pickProject } from "./shell-helpers.ts";
 
 test.describe("Run History drawer, filtering, historical revision replay, and Run Replay inspector (Real Workerd Backend)", () => {
   test("filters runs in the Run History drawer, replays an r1 run after a node is removed in r2, and inspects node I/O, retries, and error stack", async ({
@@ -79,6 +80,8 @@ test.describe("Run History drawer, filtering, historical revision replay, and Ru
     });
     expect(opsR1Res.ok()).toBe(true);
 
+    // Story 11.25: a real run writes to the project's preview data store, so the project's preview sandbox is deployed first.
+    await e2eDeployPreviewSandbox(project);
     // 2. Execute a succeeded run at r1 (`run_e2e_r1`) and a failed webhook run (`run_e2e_r1_fail`) for filtering
     const runR1Res = await request.post(`/api/projects/${project}/workflows/wf_replay_e2e/runs`, {
       headers: authHeaders,
@@ -141,35 +144,45 @@ test.describe("Run History drawer, filtering, historical revision replay, and Ru
     await page.getByTestId("auth-submit-button").click();
 
     await expect(page.getByTestId("studio-shell")).toBeVisible();
-    await page.getByTestId("project-selector").selectOption(project);
-    await page.getByTestId("nav-tab-workflows").click();
+    await pickProject(page, project);
+    await page.getByTestId("sidebar-item-workflows").click();
 
     await expect(page.getByTestId("view-workflows")).toBeVisible();
     // At current r2, `step_audit_r1` is not on the canvas
     await expect(page.getByTestId("canvas-node-step_audit_r1")).toHaveCount(0);
 
-    // 5. Open Run History drawer, exercise status & trigger filters, and click Replay on `run_e2e_r1`
-    await page.getByTestId("toggle-run-history-drawer").click();
-    await expect(page.getByTestId("run-history-drawer")).toBeVisible();
-    await expect(page.getByTestId("run-row-run_e2e_r1")).toBeVisible();
-    await expect(page.getByTestId("run-row-run_e2e_r1_fail")).toBeVisible();
+    // 5. Open Runs (story 9.8's drawer), exercise the status & trigger filters, and pick `run_e2e_r1`
+    await page.getByTestId("workflow-runs-button").click();
+    const drawer = page.getByTestId("runs-drawer");
+    await expect(drawer).toBeVisible();
+    const r1 = drawer.locator('[role="option"][data-row-id="run_e2e_r1"]');
+    const r1Fail = drawer.locator('[role="option"][data-row-id="run_e2e_r1_fail"]');
+    await expect(r1).toBeVisible();
+    await expect(r1Fail).toBeVisible();
+
+    const choose = async (filter: string, option: string) => {
+      await drawer.getByRole("combobox", { name: filter }).click();
+      await page.getByRole("option", { name: option, exact: true }).click();
+      // The list closes before the next filter opens its own (both have an "All").
+      await expect(page.getByRole("option", { name: option, exact: true })).toHaveCount(0);
+    };
 
     // Filter by status = failed -> only run_e2e_r1_fail visible
-    await page.getByTestId("runs-filter-status").selectOption("failed");
-    await expect(page.getByTestId("run-row-run_e2e_r1_fail")).toBeVisible();
-    await expect(page.getByTestId("run-row-run_e2e_r1")).toHaveCount(0);
+    await choose("Status", "Failed");
+    await expect(r1Fail).toBeVisible();
+    await expect(r1).toHaveCount(0);
 
     // Filter by status = succeeded & trigger = manual -> only run_e2e_r1 visible
-    await page.getByTestId("runs-filter-status").selectOption("succeeded");
-    await page.getByTestId("runs-filter-trigger").selectOption("manual");
-    await expect(page.getByTestId("run-row-run_e2e_r1")).toBeVisible();
-    await expect(page.getByTestId("run-row-run_e2e_r1_fail")).toHaveCount(0);
+    await choose("Status", "Succeeded");
+    await choose("Started by", "Manual");
+    await expect(r1).toBeVisible();
+    await expect(r1Fail).toHaveCount(0);
 
     // Reset filters to all
-    await page.getByTestId("runs-filter-status").selectOption("all");
-    await page.getByTestId("runs-filter-trigger").selectOption("all");
+    await choose("Status", "All");
+    await choose("Started by", "All");
 
-    await page.getByTestId("replay-run-button-run_e2e_r1").click();
+    await r1.click();
 
     // 6. Verify Run Replay banner + computed styles, historical revision badge, and historical node `step_audit_r1` on canvas
     const replayBanner = page.getByTestId("run-replay-banner");
@@ -179,12 +192,18 @@ test.describe("Run History drawer, filtering, historical revision replay, and Ru
       return {
         display: cs.display,
         borderRadius: cs.borderRadius,
-        backgroundColor: cs.backgroundColor,
+        backgroundImage: cs.backgroundImage,
+        boxShadow: cs.boxShadow,
+        elevated: el.classList.contains("elev-2"),
       };
     });
     expect(bannerStyles.display).toBe("flex");
     expect(Number.parseFloat(bannerStyles.borderRadius)).toBeGreaterThan(0);
-    expect(bannerStyles.backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+    // Story 9.8: the banner is a raised panel on the elev-2 token (DESIGN.md Elevation): its gradient surface and its
+    // 1px ring at 11% white, not a bare strip.
+    expect(bannerStyles.elevated).toBe(true);
+    expect(bannerStyles.backgroundImage).toContain("linear-gradient");
+    expect(bannerStyles.boxShadow).toContain("rgba(255, 255, 255, 0.11) 0px 0px 0px 1px");
 
     await expect(page.getByTestId("run-replay-historical-rev-badge")).toBeVisible();
     await expect(page.getByTestId("canvas-node-step_audit_r1")).toBeVisible();
@@ -202,10 +221,10 @@ test.describe("Run History drawer, filtering, historical revision replay, and Ru
     // 9. Verify F5 reload persistence of D1 run history
     await page.reload();
     await expect(page.getByTestId("studio-shell")).toBeVisible();
-    await page.getByTestId("project-selector").selectOption(project);
-    await page.getByTestId("nav-tab-workflows").click();
-    await page.getByTestId("toggle-run-history-drawer").click();
-    await expect(page.getByTestId("run-row-run_e2e_r1")).toBeVisible();
-    await expect(page.getByTestId("run-row-run_e2e_r1_fail")).toBeVisible();
+    await pickProject(page, project);
+    // Story 7.8: the open drawer is in the URL (`?drawer=runs`), so the reload keeps it open. (The sidebar's Workflows
+    // link would open the page fresh, drawer closed: story 7.13.)
+    await expect(page.getByTestId("runs-drawer").locator('[role="option"][data-row-id="run_e2e_r1"]')).toBeVisible();
+    await expect(page.getByTestId("runs-drawer").locator('[role="option"][data-row-id="run_e2e_r1_fail"]')).toBeVisible();
   });
 });

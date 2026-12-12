@@ -1,0 +1,327 @@
+{
+  "story": "8.11",
+  "commandStartedAt": "2026-12-06T19:51:56.199Z",
+  "finishedAt": "2026-12-06T19:54:09.012Z",
+  "completed": true,
+  "mechanism": "studio-web built with vite -> one temporary Worker: main = apps/studio-api/src/index.ts (this branch: the sandbox app's sample-request route), assets = apps/studio-web/dist with not_found_handling single-page-application and run_worker_first [/api/*, /mcp/*, /mcp], D1 STUDIO_DB with Studio migrations applied remotely, BLUEPRINT_DO and SANDBOX_DO (story 8.15: each project's hosted sandbox is its own Durable Object, its database the DO's SQLite), generated secrets, PX_ENVIRONMENT=preview -> npx playwright test --project=live apps/studio-web/e2e-live/try-your-app.live.spec.ts (STUDIO_LIVE_URL) in Chromium: sign up, create an empty project, pick AI Credits SaaS in Overview's template picker, press Try your app (the status panel's next action), record every change of the Try your app section (phase, each step's title and state) with a MutationObserver, leave for Bricks through the sidebar as soon as the first step shows and come back to Overview, wait for done, then check the sample request text, press Send request 5 times (each status 200, JSON shown) and GET the same path 5 times with the browser's session (each 200 application/json, { ok, table, rows, truncated }). The steps come only from the real sandbox deploy's frames on the project socket (story 8.10) and its recorded read; the sandbox app's own address does not resolve, so the sample request is a Studio route that forwards a read of the template's data table (one workspace, at most 20 rows, no secret columns) to the sandbox app in its Durable Object, which every Studio isolate reaches. Teardown from the ledger.",
+  "names": {
+    "worker": "px-tangebricks-test-0c82a509-studio",
+    "database": "px-tangebricks-test-0c82a509-studio-db"
+  },
+  "url": "https://px-tangebricks-test-0c82a509-studio.<account-subdomain>.workers.dev",
+  "attempts": {
+    "total": 1,
+    "runs": [
+      {
+        "attempt": 1,
+        "at": "2026-12-06T19:53:52.843Z",
+        "result": "passed"
+      }
+    ],
+    "notes": [
+      "An earlier run of this story (another temporary prefix, torn down and verified) ran before story 8.15: the sandbox then lived in each Studio isolate's memory, and the sample request failed when it reached another isolate. That is why 8.15 moved the sandbox into a Durable Object."
+    ]
+  },
+  "checks": {
+    "tryYourApp": {
+      "story": "8.11",
+      "passed": true,
+      "rows": [
+        {
+          "row": "project",
+          "result": "signed up in the browser; new empty project; picked AI Credits SaaS from the picker; next action Try your app"
+        },
+        {
+          "row": "leave and return",
+          "result": "left for Bricks with phase running and 1 step(s) shown; back on Overview 4851 ms after pressing: phase running, 2 step(s) (2 done, 0 running)"
+        },
+        {
+          "row": "steps live",
+          "result": "127 section changes observed; phases starting -> running -> done; steps shown grew 0,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,6,6,6,6,7,7,7,7,8,8,8,8,9,9,9,9,10,10,10,10,11,11,11,11,12,12,12,12,13,13,13,13,14,14,14,14,15,15,15,15,16,16,16,16,17,17,17,17,18,18,18,18,19,19,19,19,20,20,20,20,21,21,21,21,22,22,22,22,23,23,23,23,24,24,24,24,25,25,25,25,26,26,26,26,27,27,27,27,28,28,28,28,29,29,29,29,30,30,30,30,30,30,30,30; a step was seen running: true; final 30 steps all done: Build your app, Create the database, Set up the database, Set up the database, Set up the database, Set up the database, Set up the database, Set up the database, Set up the database, Set up the database, Set up the database, Set up the database, Set up the database, Set up the database, Set up the database, Set up the database, Set up the database, Set up the database, Set up the database, Set up the database, Set up the database, Set up the database, Set up the database, Set up the database, Set up the database, Set up the database, Set up the database, Start your app, Load your workflows, Add your data tables; \"Your app is running in the sandbox. Done in 11.9 seconds.\"; one POST /sandbox/deploy (200)"
+        },
+        {
+          "row": "sample request",
+          "result": "shown as \"GET <studio>/api/projects/<project>/sandbox/app/data/usage_ledgers\"; Send request from the page 5 times -> 200,200,200,200,200, each showing the JSON; GET with the browser session 5 times -> 200,200,200,200,200 application/json, each { ok: true, table: \"ent_usage_ledgers\", rows: 0 rows, truncated: false } (rows are empty until story 8.12 seeds them)"
+        }
+      ],
+      "observed": {
+        "phases": [
+          "starting",
+          "running",
+          "done"
+        ],
+        "stepCounts": [
+          0,
+          1,
+          1,
+          2,
+          2,
+          2,
+          2,
+          3,
+          3,
+          3,
+          3,
+          4,
+          4,
+          4,
+          4,
+          5,
+          5,
+          5,
+          5,
+          6,
+          6,
+          6,
+          6,
+          7,
+          7,
+          7,
+          7,
+          8,
+          8,
+          8,
+          8,
+          9,
+          9,
+          9,
+          9,
+          10,
+          10,
+          10,
+          10,
+          11,
+          11,
+          11,
+          11,
+          12,
+          12,
+          12,
+          12,
+          13,
+          13,
+          13,
+          13,
+          14,
+          14,
+          14,
+          14,
+          15,
+          15,
+          15,
+          15,
+          16,
+          16,
+          16,
+          16,
+          17,
+          17,
+          17,
+          17,
+          18,
+          18,
+          18,
+          18,
+          19,
+          19,
+          19,
+          19,
+          20,
+          20,
+          20,
+          20,
+          21,
+          21,
+          21,
+          21,
+          22,
+          22,
+          22,
+          22,
+          23,
+          23,
+          23,
+          23,
+          24,
+          24,
+          24,
+          24,
+          25,
+          25,
+          25,
+          25,
+          26,
+          26,
+          26,
+          26,
+          27,
+          27,
+          27,
+          27,
+          28,
+          28,
+          28,
+          28,
+          29,
+          29,
+          29,
+          29,
+          30,
+          30,
+          30,
+          30,
+          30,
+          30,
+          30,
+          30
+        ],
+        "finalSteps": [
+          {
+            "title": "Build your app",
+            "state": "done"
+          },
+          {
+            "title": "Create the database",
+            "state": "done"
+          },
+          {
+            "title": "Set up the database",
+            "state": "done"
+          },
+          {
+            "title": "Set up the database",
+            "state": "done"
+          },
+          {
+            "title": "Set up the database",
+            "state": "done"
+          },
+          {
+            "title": "Set up the database",
+            "state": "done"
+          },
+          {
+            "title": "Set up the database",
+            "state": "done"
+          },
+          {
+            "title": "Set up the database",
+            "state": "done"
+          },
+          {
+            "title": "Set up the database",
+            "state": "done"
+          },
+          {
+            "title": "Set up the database",
+            "state": "done"
+          },
+          {
+            "title": "Set up the database",
+            "state": "done"
+          },
+          {
+            "title": "Set up the database",
+            "state": "done"
+          },
+          {
+            "title": "Set up the database",
+            "state": "done"
+          },
+          {
+            "title": "Set up the database",
+            "state": "done"
+          },
+          {
+            "title": "Set up the database",
+            "state": "done"
+          },
+          {
+            "title": "Set up the database",
+            "state": "done"
+          },
+          {
+            "title": "Set up the database",
+            "state": "done"
+          },
+          {
+            "title": "Set up the database",
+            "state": "done"
+          },
+          {
+            "title": "Set up the database",
+            "state": "done"
+          },
+          {
+            "title": "Set up the database",
+            "state": "done"
+          },
+          {
+            "title": "Set up the database",
+            "state": "done"
+          },
+          {
+            "title": "Set up the database",
+            "state": "done"
+          },
+          {
+            "title": "Set up the database",
+            "state": "done"
+          },
+          {
+            "title": "Set up the database",
+            "state": "done"
+          },
+          {
+            "title": "Set up the database",
+            "state": "done"
+          },
+          {
+            "title": "Set up the database",
+            "state": "done"
+          },
+          {
+            "title": "Set up the database",
+            "state": "done"
+          },
+          {
+            "title": "Start your app",
+            "state": "done"
+          },
+          {
+            "title": "Load your workflows",
+            "state": "done"
+          },
+          {
+            "title": "Add your data tables",
+            "state": "done"
+          }
+        ],
+        "line": "Your app is running in the sandbox. Done in 11.9 seconds."
+      }
+    }
+  },
+  "teardown": {
+    "resources": [
+      {
+        "kind": "d1_database",
+        "name": "px-tangebricks-test-0c82a509-studio-db",
+        "status": "removed"
+      },
+      {
+        "kind": "worker_script",
+        "name": "px-tangebricks-test-0c82a509-studio",
+        "status": "removed"
+      }
+    ],
+    "verifiedByApi": {
+      "workerScriptsLeft": 0,
+      "d1DatabasesLeft": 0,
+      "durableObjectNamespacesLeft": 0
+    },
+    "urlAfterTeardown": {
+      "at": "2026-12-06T19:54:24.105Z",
+      "status": 404
+    }
+  }
+}

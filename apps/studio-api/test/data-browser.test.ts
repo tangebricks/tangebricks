@@ -10,6 +10,7 @@ import cp5DeployTokensSql from "../migrations/0003_cp5_deploy_tokens.sql?raw";
 import cp6DataBrowserSql from "../migrations/0005_cp6_data_browser.sql?raw";
 import { app as studioApp, ensureStudioD1Schema, resetStudioDeployTestState } from "../src/index.ts";
 import type { StudioApiEnv } from "../src/index.ts";
+import { joinOrgDirectly } from "./org-member.ts";
 
 const rawEnv = env as unknown as StudioApiEnv;
 const studioDb = rawEnv.STUDIO_DB as D1Like;
@@ -122,13 +123,7 @@ describe("Story 6.1 — Studio API Data Browser (/api/projects/:project/environm
     };
     orgId = orgData.id ?? orgData.org?.id ?? "";
 
-    await callStudio(`/api/orgs/${orgId}/members`, {
-      token: ownerToken,
-      body: {
-        userId: viewerData.user.id,
-        role: "viewer",
-      },
-    });
+    await joinOrgDirectly(studioDb, orgId, viewerData.user.id, "viewer");
 
     const createProjRes = await callStudio(`/api/orgs/${orgId}/projects`, {
       token: ownerToken,

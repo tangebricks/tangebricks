@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, "ui/**"]
   schedule:
     # Weekly, Monday 06:00 UTC: catches new advisories against an unchanged lockfile.
     - cron: "0 6 * * 1"

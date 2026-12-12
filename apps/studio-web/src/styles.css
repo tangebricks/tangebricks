@@ -1,31 +1,102 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import "tailwindcss";
 
-:root {
-  --surface-base: #020617;
-  --surface-canvas: #090d16;
-  --surface-raised: #0f172a;
-  --surface-control: #1e293b;
-  --border: #1e293b;
-  --border-strong: #334155;
-  --text-primary: #f1f5f9;
-  --text-secondary: #cbd5e1;
-  --text-muted: #a3b3c6;
-  --text-on-accent: #020617;
-  --accent: #f59e0b;
-  --accent-hover: #fbbf24;
-  --success: #10b981;
-  --success-text: #34d399;
-  --info: #38bdf8;
-  --topbar-height: 56px;
-  --left-panel-width: 256px;
-  --canvas-grid: 22px;
+/* Studio's design tokens (AD-4), generated from src/design/tokens.json: the only colours Studio uses. */
+@import "./design/tokens.css";
+
+/* Dark mode follows the `dark` class on <html> (Tailwind 3's darkMode: "class"). */
+@custom-variant dark (&:is(.dark *));
+
+/* hover: applies on every device, as in Tailwind 3; Tailwind 4 limits it to @media (hover: hover). */
+@custom-variant hover (&:hover);
+
+/*
+ * Story 13.1 (owner, 2026-12-11: "remove whatever colour from old design"): every colour comes from the DESIGN.md tokens
+ * in tokens.css. The pre-redesign aliases (surface-base/canvas/raised/control, border, border-strong, accent,
+ * accent-hover, text-on-accent), the Tailwind 3 palette shades, the 8px radius-lg, Tailwind 3's blue default ring and
+ * its grey preflight border and placeholder are gone; `lint:studio-ui` (rule legacy-palette) refuses them coming back.
+ * What is left here is not colour: the legacy font stacks and Tailwind 3's line heights.
+ */
+@theme {
+  --font-sans: Inter, system-ui, -apple-system, sans-serif;
+  --font-mono: JetBrains Mono, ui-monospace, SFMono-Regular, monospace;
+
+  /*
+   * Tailwind 3 gave text sizes a fixed line height (text-xs: 1rem), which children with their own font size inherited
+   * as that length; Tailwind 4's are ratios. The sizes Studio uses keep Tailwind 3's lengths.
+   */
+  --text-xs--line-height: 1rem;
+  --text-sm--line-height: 1.25rem;
+  --text-base--line-height: 1.5rem;
+  --text-lg--line-height: 1.75rem;
+  --text-2xl--line-height: 2rem;
+
+  /* A ring with no colour class is platinum (DESIGN.md: the focus ring). */
+  --default-ring-color: var(--color-platinum);
+}
+
+/*
+ * Tailwind 3 preflight defaults that Tailwind 4 changed. Kept so nothing renders differently; remove each one when the
+ * pages that rely on it are redesigned.
+ */
+@layer base {
+  /* A bare `border` is the border-2 hairline (DESIGN.md Colors); Tailwind 4 would use currentcolor. */
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: var(--color-border-2);
+  }
+
+  /*
+   * Tailwind 3 left the file input's "Choose file" button with the browser's look; Tailwind 4 strips it to plain text.
+   * After the border-color rule above, so the browser's border colour comes back too.
+   */
+  ::file-selector-button {
+    all: revert;
+    font: inherit;
+  }
+
+  /* Placeholders are text-muted (DESIGN.md Colors). */
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--color-text-muted);
+  }
+
+  /* Tailwind 4's preflight zeroes every element's padding; Tailwind 3 left <option> with the browser's. */
+  option {
+    padding: revert;
+  }
+
+  /* Tailwind 4's preflight zeroes table cell padding; Tailwind 3 left the browser's 1px. Utilities still override it. */
+  td,
+  th {
+    padding: revert;
+  }
+
+  /* Tailwind 3 drew a search field's outline 2px inside it. */
+  [type="search"] {
+    outline-offset: -2px;
+  }
+
+  /*
+   * React Flow's stylesheet (@layer xyflow) gives its panels (controls, minimap) a 15px margin, which Tailwind 3's
+   * preflight left alone. Tailwind 4's preflight zeroes every margin in a later layer, so it is set again here.
+   */
+  .react-flow__panel {
+    margin: 15px;
+  }
+
+  /* Buttons had a pointer cursor in Tailwind 3; Tailwind 4 uses the browser default. */
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
 }
 
 body {
-  background-color: var(--surface-base);
-  color: var(--text-primary);
+  background-color: var(--color-surface-0);
+  color: var(--color-text-primary);
   font-family:
     Inter,
     system-ui,
@@ -48,4 +119,32 @@ body {
   .react-flow__edge-path {
     animation: none !important;
   }
+}
+
+/*
+ * Story 12.1: the phone frame keeps its header and its bottom tab bar clear of a phone's notch and home indicator
+ * (the frame sets viewport-fit=cover while it is shown, so the insets are reported). Layout insets, not design values.
+ */
+@utility pt-safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+@utility pb-safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+@utility pl-safe-left {
+  padding-left: env(safe-area-inset-left, 0px);
+}
+@utility pr-safe-right {
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+/*
+ * Story 13.5 (audit P1-14): while the phone frame is shown it marks <html data-touch> (src/phone/touch-targets.ts), and
+ * every tap target, in the frame and in its menus and pop-ups (portalled to <body>), is at least the touch-target token
+ * (44px) each way. Unlayered, so a control's own height or min-height utility never wins over it on the phone.
+ */
+:root[data-touch]
+  :is(button, a[href], summary, select, [role="button"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"], [role="tab"]) {
+  min-height: var(--spacing-touch-target);
+  min-width: var(--spacing-touch-target);
 }

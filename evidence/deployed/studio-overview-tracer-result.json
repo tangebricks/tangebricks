@@ -1,0 +1,67 @@
+{
+  "story": "7.1",
+  "commandStartedAt": "2026-12-03T15:09:54.858Z",
+  "finishedAt": "2026-12-03T15:13:17.492Z",
+  "completed": true,
+  "mechanism": "studio-web built with vite (TanStack Router, tokens.css from tokens.json) -> one temporary Worker: main = apps/studio-api/src/index.ts, assets = apps/studio-web/dist with not_found_handling single-page-application and run_worker_first [/api/*, /mcp/*, /mcp], D1 STUDIO_DB with Studio migrations applied remotely, BLUEPRINT_DO, generated secrets, PX_ENVIRONMENT=preview -> apps/studio-web/e2e-live/overview-tracer.live.spec.ts (STUDIO_LIVE_URL) in Chromium -> teardown from the ledger.",
+  "names": {
+    "worker": "px-tangebricks-test-6acad164-studio",
+    "database": "px-tangebricks-test-6acad164-studio-db"
+  },
+  "url": "https://px-tangebricks-test-6acad164-studio.<account-subdomain>.workers.dev",
+  "attempts": {
+    "total": 2,
+    "first": {
+      "passed": false,
+      "step": "legacy shell: the new project did not appear in the project selector within 30s after the + New Project click (before any tracer step); a probe with the same flow then created a project in about 2s"
+    },
+    "second": {
+      "passed": true
+    }
+  },
+  "checks": {
+    "project": "tracer-1faa5fcb",
+    "reload": {
+      "path": "/p/tracer-1faa5fcb/overview",
+      "status": 200,
+      "contentType": "text/html"
+    },
+    "frame": {
+      "visible": true,
+      "overviewVisible": true,
+      "computed": {
+        "background": "rgb(0, 0, 0)",
+        "text": "rgb(243, 244, 246)"
+      },
+      "tokens": {
+        "background": "rgb(0, 0, 0)",
+        "text": "rgb(243, 244, 246)"
+      },
+      "equal": true
+    },
+    "spaFallback": {
+      "path": "/p/tracer-1faa5fcb/no-such-page",
+      "status": 200,
+      "contentType": "text/html"
+    }
+  },
+  "teardown": {
+    "resources": [
+      {
+        "kind": "d1_database",
+        "name": "px-tangebricks-test-6acad164-studio-db",
+        "status": "removed"
+      },
+      {
+        "kind": "worker_script",
+        "name": "px-tangebricks-test-6acad164-studio",
+        "status": "removed"
+      }
+    ],
+    "verifiedByApi": {
+      "workerScriptsLeft": 0,
+      "d1DatabasesLeft": 0
+    },
+    "urlAfterTeardown": 404
+  }
+}

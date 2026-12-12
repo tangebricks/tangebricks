@@ -1,7 +1,10 @@
 import { createEmptyBlueprint } from "@tangebricks/blueprint";
 import { QueryClient } from "@tanstack/react-query";
+import { errorText } from "./copy/errors.ts";
+import { connection, isNetworkFailure, trackSave } from "./sync-status.ts";
 import type {
   BlueprintState,
+  InboxRisk,
   ProposalRecord,
   ProposalStatus,
   ReadinessResult,
@@ -9,6 +12,7 @@ import type {
   SemanticDiffPayload,
   StudioConnectionRequest,
   StudioOrg,
+  StudioOrgRole,
   StudioProjectSummary,
   StudioSecretKind,
   StudioSecretMetadata,
@@ -16,6 +20,39 @@ import type {
   StudioUser,
   WorkflowDefinition,
 } from "./types.ts";
+
+/**
+ * Every request Studio makes to its server goes through here (story 7.9), so the connection monitor hears about it: an
+ * HTTP answer of any status means the server is reachable, and a fetch that rejects with no response (a TypeError, not
+ * an abort) is a network failure that can make Studio say Offline. A 5xx is an answer, never offline.
+ */
+export async function studioFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  let res: Response;
+  try {
+    res = await globalThis.fetch(input, init);
+  } catch (error) {
+    if (isNetworkFailure(error)) connection.requestFailed();
+    throw error;
+  }
+  connection.answered();
+  if (res.status === 401 && unauthorizedListener && !isAuthRequest(input)) unauthorizedListener();
+  return res;
+}
+
+let unauthorizedListener: (() => void) | null = null;
+
+/**
+ * Story 13.6: hears every 401 from a route outside `/api/auth/` (session-expiry.ts decides whether the session ended).
+ * The auth routes answer 401 as part of their job (a wrong password, no session yet), so they never count.
+ */
+export function setUnauthorizedListener(listener: (() => void) | null): void {
+  unauthorizedListener = listener;
+}
+
+function isAuthRequest(input: RequestInfo | URL): boolean {
+  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  return url.includes("/api/auth/");
+}
 
 export function createStudioQueryClient(): QueryClient {
   return new QueryClient({
@@ -28,23 +65,29 @@ export function createStudioQueryClient(): QueryClient {
   });
 }
 
-export async function fetchAuthMe(): Promise<{
-  user: StudioUser | null;
-  orgs: StudioOrg[];
-}> {
+/**
+ * What the session check found (story 7.14 review). Only a 401 or 403 means signed out. Any other failure (a network
+ * error, a 5xx, an answer that is not a session) is "unreachable": Studio does not know, so it must not sign anyone out.
+ */
+export type SessionCheck = { status: "signed-in"; user: StudioUser; orgs: StudioOrg[] } | { status: "signed-out" } | { status: "unreachable"; detail: string };
+
+export async function fetchAuthMe(): Promise<SessionCheck> {
+  let res: Response;
   try {
-    const res = await fetch("/api/auth/me", { credentials: "include" });
-    if (!res.ok) {
-      return { user: null, orgs: [] };
-    }
+    res = await studioFetch("/api/auth/me", { credentials: "include" });
+  } catch (error) {
+    return { status: "unreachable", detail: error instanceof Error ? error.message : String(error) };
+  }
+  if (res.status === 401 || res.status === 403) return { status: "signed-out" };
+  if (!res.ok) return { status: "unreachable", detail: `GET /api/auth/me answered ${res.status}` };
+  try {
     const data = (await res.json()) as {
       user?: { id: string; email?: string; name?: string; displayName?: string };
       orgs?: StudioOrg[];
     };
-    if (!data.user?.id) {
-      return { user: null, orgs: [] };
-    }
+    if (!data.user?.id) return { status: "signed-out" };
     return {
+      status: "signed-in",
       user: {
         id: data.user.id,
         email: data.user.email ?? "",
@@ -52,13 +95,13 @@ export async function fetchAuthMe(): Promise<{
       },
       orgs: data.orgs ?? [],
     };
-  } catch {
-    return { user: null, orgs: [] };
+  } catch (error) {
+    return { status: "unreachable", detail: error instanceof Error ? error.message : String(error) };
   }
 }
 
 export async function signInWithEmail(input: { email: string; password: string }): Promise<{ user: StudioUser }> {
-  const res = await fetch("/api/auth/sign-in/email", {
+  const res = await studioFetch("/api/auth/sign-in/email", {
     method: "POST",
     headers: { "content-type": "application/json" },
     credentials: "include",
@@ -82,7 +125,7 @@ export async function signInWithEmail(input: { email: string; password: string }
 }
 
 export async function signUpWithEmail(input: { name: string; email: string; password: string }): Promise<{ user: StudioUser }> {
-  const res = await fetch("/api/auth/sign-up/email", {
+  const res = await studioFetch("/api/auth/sign-up/email", {
     method: "POST",
     headers: { "content-type": "application/json" },
     credentials: "include",
@@ -105,8 +148,26 @@ export async function signUpWithEmail(input: { name: string; email: string; pass
   };
 }
 
+/**
+ * Ends the session on the server (story 7.14): Better Auth's own sign-out, which studio-api serves under `/api/auth/*`.
+ * It deletes the session and clears the cookie. Throws when it did not happen (offline, or any non-2xx answer), so the
+ * caller keeps the user signed in rather than pretend.
+ */
+export async function signOutSession(): Promise<void> {
+  const res = await studioFetch("/api/auth/sign-out", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    credentials: "include",
+    body: "{}",
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as { error?: { message?: string }; message?: string } | null;
+    throw new Error(body?.error?.message ?? body?.message ?? `Sign-out failed (${res.status})`);
+  }
+}
+
 export async function fetchStudioOrgs(): Promise<StudioOrg[]> {
-  const res = await fetch("/api/orgs", { credentials: "include" });
+  const res = await studioFetch("/api/orgs", { credentials: "include" });
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as {
       error?: { message?: string };
@@ -119,7 +180,7 @@ export async function fetchStudioOrgs(): Promise<StudioOrg[]> {
 }
 
 export async function fetchStudioProjects(): Promise<StudioProjectSummary[]> {
-  const res = await fetch("/api/projects", { credentials: "include" });
+  const res = await studioFetch("/api/projects", { credentials: "include" });
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as {
       error?: { message?: string };
@@ -141,18 +202,16 @@ export async function createOrgProject(
   state: BlueprintState;
   readiness?: ReadinessResult;
 }> {
-  const res = await fetch(`/api/orgs/${encodeURIComponent(orgId)}/projects`, {
+  const res = await studioFetch(`/api/orgs/${encodeURIComponent(orgId)}/projects`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     credentials: "include",
     body: JSON.stringify({ project }),
   });
   if (!res.ok) {
-    const err = (await res.json().catch(() => null)) as {
-      error?: { message?: string };
-      message?: string;
-    } | null;
-    throw new Error(err?.error?.message ?? err?.message ?? `Failed to create project (${res.status})`);
+    // Story 13.2: with the server's code, so the New project dialog words it (AD-10).
+    const err = (await res.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
+    throw new StudioApiError(res.status, err?.error?.code ?? "REQUEST_FAILED", err?.error?.message ?? `Failed to create project (${res.status})`);
   }
   const data = (await res.json()) as {
     project: string;
@@ -170,48 +229,6 @@ export async function createOrgProject(
   };
 }
 
-export async function importProjectBundle(
-  project: string,
-  blueprint: BlueprintState,
-  mode: "create" | "replace" = "replace",
-  templateId?: string,
-): Promise<{
-  project: string;
-  revision: number;
-  state: BlueprintState;
-  semanticHash?: string;
-  readiness?: ReadinessResult;
-}> {
-  const bundle = {
-    ...blueprint,
-    project,
-  };
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/import`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    credentials: "include",
-    body: JSON.stringify({
-      bundle,
-      mode,
-      ...(templateId ? { templateId } : {}),
-    }),
-  });
-  if (!res.ok) {
-    const err = (await res.json().catch(() => null)) as {
-      error?: { message?: string };
-      message?: string;
-    } | null;
-    throw new Error(err?.error?.message ?? err?.message ?? `Failed to import preset (${res.status})`);
-  }
-  return (await res.json()) as {
-    project: string;
-    revision: number;
-    state: BlueprintState;
-    semanticHash?: string;
-    readiness?: ReadinessResult;
-  };
-}
-
 export async function fetchProjectDetail(project: string): Promise<{
   project: string;
   revision: number;
@@ -220,7 +237,7 @@ export async function fetchProjectDetail(project: string): Promise<{
   readiness: ReadinessResult;
   revisions?: RevisionSummary[];
 }> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}`, {
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}`, {
     credentials: "include",
   });
   if (!res.ok) {
@@ -238,21 +255,13 @@ export async function fetchProjectDetail(project: string): Promise<{
 
 export async function fetchProjectRevisions(project: string, limit = 50): Promise<RevisionSummary[]> {
   try {
-    const res = await fetch(`/api/projects/${encodeURIComponent(project)}/revisions?limit=${limit}`, { credentials: "include" });
+    const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/revisions?limit=${limit}`, { credentials: "include" });
     if (!res.ok) return [];
     const data = (await res.json()) as { revisions?: RevisionSummary[] };
     return data.revisions ?? [];
   } catch {
     return [];
   }
-}
-
-export async function fetchProjectDiff(project: string, fromRev: number, toRev: number): Promise<SemanticDiffPayload> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/diff?from=${fromRev}&to=${toRev}`, { credentials: "include" });
-  if (!res.ok) {
-    throw new Error(`Failed to load diff r${fromRev}..r${toRev} (${res.status})`);
-  }
-  return (await res.json()) as SemanticDiffPayload;
 }
 
 export interface CommitOpsResponse {
@@ -286,6 +295,8 @@ interface CommitOpsConflictDetail {
 
 export interface CommitOpsError extends Error {
   status?: number;
+  /** The server's error code, kept for Details (the message is the copy's sentence when the server sent none). */
+  code?: string;
   conflict?: CommitOpsConflictDetail;
 }
 
@@ -297,7 +308,7 @@ export async function commitProjectOps(
     summary?: string;
   },
 ): Promise<CommitOpsResponse> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/ops`, {
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/ops`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     credentials: "include",
@@ -315,9 +326,11 @@ export async function commitProjectOps(
       message?: string;
     } | null;
     const issueMessages = body?.error?.issues?.map((iss) => `${iss.path ? `${iss.path}: ` : ""}${iss.message ?? iss.code ?? "Invalid"}`).join("; ");
-    const detail = issueMessages || body?.error?.message || body?.message || body?.error?.code || `Request failed (${res.status})`;
+    const detail =
+      issueMessages || body?.error?.message || body?.message || (body?.error?.code ? errorText(body.error.code) : `Request failed (${res.status})`);
     const err = new Error(detail) as CommitOpsError;
     err.status = res.status;
+    if (body?.error?.code) err.code = body.error.code;
     if (res.status === 409 && body?.error) {
       err.conflict = body.error;
     }
@@ -336,7 +349,7 @@ export async function fetchProjectRevisionState(
   semanticHash: string;
   readiness: ReadinessResult;
 }> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/revisions/${revision}`, { credentials: "include" });
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/revisions/${revision}`, { credentials: "include" });
   if (!res.ok) {
     throw new Error(`Failed to load revision r${revision} (${res.status})`);
   }
@@ -350,7 +363,7 @@ export async function fetchProjectRevisionState(
 }
 
 export async function revertProjectToRevision(project: string, targetRevision: number, baseRevision?: number): Promise<CommitOpsResponse> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/revert`, {
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/revert`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     credentials: "include",
@@ -364,20 +377,26 @@ export async function revertProjectToRevision(project: string, targetRevision: n
       error?: { message?: string; code?: string };
       message?: string;
     } | null;
-    throw new Error(body?.error?.message ?? body?.message ?? body?.error?.code ?? `Revert to r${targetRevision} failed (${res.status})`);
+    // The message is the server's, or the copy's sentence for its code; the code stays on the error for Details.
+    throw Object.assign(
+      new Error(
+        body?.error?.message ?? body?.message ?? (body?.error?.code ? errorText(body.error.code) : `Revert to r${targetRevision} failed (${res.status})`),
+      ),
+      body?.error?.code ? { code: body.error.code } : {},
+    );
   }
   return (await res.json()) as CommitOpsResponse;
 }
 
-export async function fetchProjectSecrets(project: string): Promise<StudioSecretMetadata[]> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/secrets`, { credentials: "include" });
-  if (!res.ok) {
-    const body = (await res.json().catch(() => null)) as {
-      error?: { message?: string };
-      message?: string;
-    } | null;
-    throw new Error(body?.error?.message ?? body?.message ?? `Failed to load secrets (${res.status})`);
-  }
+/** A refused connections or secrets call: the server's code (or REQUEST_FAILED) and message, for the copy module (AD-10). */
+async function connectionsError(res: Response, fallback: string): Promise<StudioApiError> {
+  const body = (await res.json().catch(() => null)) as { error?: { message?: string; code?: string }; message?: string } | null;
+  return new StudioApiError(res.status, body?.error?.code ?? "REQUEST_FAILED", body?.error?.message ?? body?.message ?? `${fallback} (${res.status})`);
+}
+
+export async function fetchProjectSecrets(project: string, signal?: AbortSignal): Promise<StudioSecretMetadata[]> {
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/secrets`, { credentials: "include", ...(signal ? { signal } : {}) });
+  if (!res.ok) throw await connectionsError(res, "Failed to load secrets");
   const data = (await res.json()) as { secrets?: StudioSecretMetadata[] };
   return data.secrets ?? [];
 }
@@ -389,6 +408,8 @@ export interface UpsertSecretInput {
   appOrBrick: string;
   envScope?: string;
   value: string;
+  /** Seal a new handle only: the server refuses one in use with 409 SECRET_HANDLE_IN_USE rather than overwrite it. */
+  createOnly?: boolean;
   bindTarget?: {
     targetKind: "brick" | "node" | "connection";
     targetId: string;
@@ -405,7 +426,7 @@ export interface UpsertSecretResponse {
 }
 
 export async function upsertProjectSecret(project: string, input: UpsertSecretInput): Promise<UpsertSecretResponse> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/secrets`, {
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/secrets`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     credentials: "include",
@@ -413,10 +434,14 @@ export async function upsertProjectSecret(project: string, input: UpsertSecretIn
   });
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as {
-      error?: { message?: string };
+      error?: { message?: string; code?: string };
       message?: string;
     } | null;
-    throw new Error(body?.error?.message ?? body?.message ?? `Failed to save secret (${res.status})`);
+    // The code stays on the error, so a caller can tell a handle in use (SECRET_HANDLE_IN_USE) from a failure.
+    throw Object.assign(
+      new Error(body?.error?.message ?? body?.message ?? `Failed to save secret (${res.status})`),
+      body?.error?.code ? { code: body.error.code } : {},
+    );
   }
   return (await res.json()) as UpsertSecretResponse;
 }
@@ -432,7 +457,7 @@ export interface DeleteSecretResponse {
 
 export async function deleteProjectSecret(project: string, ref: string, unbind = true): Promise<DeleteSecretResponse> {
   const url = `/api/projects/${encodeURIComponent(project)}/secrets/${encodeURIComponent(ref)}${unbind ? "?unbind=true" : ""}`;
-  const res = await fetch(url, {
+  const res = await studioFetch(url, {
     method: "DELETE",
     credentials: "include",
   });
@@ -446,88 +471,135 @@ export async function deleteProjectSecret(project: string, ref: string, unbind =
   return (await res.json()) as DeleteSecretResponse;
 }
 
-export async function fetchProjectConnections(project: string): Promise<{
+export interface ProjectConnectionsPayload {
   connections: StudioSecretMetadata[];
   connectionRequests: StudioConnectionRequest[];
-}> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/connections`, { credentials: "include" });
-  if (!res.ok) {
-    return { connections: [], connectionRequests: [] };
-  }
-  const data = (await res.json()) as {
-    connections?: StudioSecretMetadata[];
-    connectionRequests?: StudioConnectionRequest[];
-  };
+}
+
+/** Story 11.10: the project's connections and the agents' pending connection requests; a refusal throws (AD-10). */
+export async function fetchProjectConnections(project: string, signal?: AbortSignal): Promise<ProjectConnectionsPayload> {
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/connections`, { credentials: "include", ...(signal ? { signal } : {}) });
+  if (!res.ok) throw await connectionsError(res, "Failed to load connections");
+  const data = (await res.json()) as Partial<ProjectConnectionsPayload>;
   return {
     connections: data.connections ?? [],
     connectionRequests: data.connectionRequests ?? [],
   };
 }
 
-export async function testProjectConnection(
-  project: string,
-  ref: string,
-): Promise<{
+export interface ConnectionTestResult {
   ok: boolean;
   ref: string;
   status: StudioSecretStatus;
   lastCheckedAt: string;
   keyHint?: string;
-}> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/connections/${encodeURIComponent(ref)}/test`, {
+}
+
+export async function testProjectConnection(project: string, ref: string): Promise<ConnectionTestResult> {
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/connections/${encodeURIComponent(ref)}/test`, {
     method: "POST",
     credentials: "include",
   });
-  if (!res.ok) {
-    const body = (await res.json().catch(() => null)) as {
-      error?: { message?: string };
-      message?: string;
-    } | null;
-    throw new Error(body?.error?.message ?? body?.message ?? `Connection test failed (${res.status})`);
+  if (!res.ok) throw await connectionsError(res, "Connection test failed");
+  return (await res.json()) as ConnectionTestResult;
+}
+
+export interface ConnectionReauthorizeResult {
+  ok: boolean;
+  ref: string;
+  status: StudioSecretStatus | "pending";
+  /** Where to sign in again; the server answers `authorizationUrl` (older answers `authorizeUrl`). */
+  authorizeUrl?: string;
+  state?: string;
+  /** The server's time when the new sign-in began; it is done once the connection's `authorizedAt` is later. */
+  serverTime?: string;
+}
+
+/** A sign-in URL Studio sends a person to: https, or http only to localhost. */
+function isSignInUrl(value: string | undefined): value is string {
+  if (!value) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" || (url.protocol === "http:" && (url.hostname === "localhost" || url.hostname === "127.0.0.1"));
+  } catch {
+    return false;
   }
-  return (await res.json()) as {
-    ok: boolean;
-    ref: string;
-    status: StudioSecretStatus;
-    lastCheckedAt: string;
-    keyHint?: string;
-  };
 }
 
 export async function reauthorizeProjectConnection(
   project: string,
   ref: string,
   input?: { value?: string; accessToken?: string; refreshToken?: string },
-): Promise<{
-  ok: boolean;
-  ref: string;
-  status: StudioSecretStatus;
-  authorizeUrl?: string;
-  state?: string;
-}> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/connections/${encodeURIComponent(ref)}/reauthorize`, {
+): Promise<ConnectionReauthorizeResult> {
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/connections/${encodeURIComponent(ref)}/reauthorize`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     credentials: "include",
     body: JSON.stringify(input ?? {}),
   });
-  if (!res.ok) {
-    const body = (await res.json().catch(() => null)) as {
-      error?: { message?: string };
-      message?: string;
-    } | null;
-    throw new Error(body?.error?.message ?? body?.message ?? `Connection re-authorization failed (${res.status})`);
+  if (!res.ok) throw await connectionsError(res, "Connection re-authorization failed");
+  const data = (await res.json()) as ConnectionReauthorizeResult & { authorizationUrl?: string };
+  const authorizeUrl = data.authorizationUrl ?? data.authorizeUrl;
+  if (authorizeUrl !== undefined && !isSignInUrl(authorizeUrl)) {
+    throw new StudioApiError(0, "REQUEST_FAILED", "The sign-in address Studio got back isn't a secure one");
   }
-  return (await res.json()) as {
-    ok: boolean;
-    ref: string;
-    status: StudioSecretStatus;
-    authorizeUrl?: string;
-    state?: string;
+  return {
+    ok: data.ok,
+    ref: data.ref,
+    status: data.status,
+    ...(authorizeUrl ? { authorizeUrl } : {}),
+    ...(data.state ? { state: data.state } : {}),
+    ...(data.serverTime ? { serverTime: data.serverTime } : {}),
   };
 }
 
-interface TestStepStructuredError {
+export interface OAuthStartResult {
+  /** The handle the connection is saved under once the sign-in finishes. */
+  ref: string;
+  state: string;
+  /** Where the person signs in to the app: https (http only to localhost). */
+  authorizeUrl: string;
+  /** The server's time when the sign-in began; the connection counts once its `authorizedAt` is later. */
+  serverTime: string;
+}
+
+/** Story 11.10: starts an app's OAuth sign-in for the project (`POST .../connections/oauth/:app/start`). */
+export async function startProjectOAuth(project: string, app: string, options: { ref?: string; orgId?: string } = {}): Promise<OAuthStartResult> {
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/connections/oauth/${encodeURIComponent(app)}/start`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify({ ...(options.ref ? { ref: options.ref } : {}), ...(options.orgId ? { orgId: options.orgId } : {}) }),
+  });
+  if (!res.ok) throw await connectionsError(res, "Couldn't start the sign-in");
+  const data = (await res.json()) as {
+    ref?: string;
+    connectionRef?: string;
+    state?: string;
+    authorizeUrl?: string;
+    authorizationUrl?: string;
+    serverTime?: string;
+  };
+  const ref = data.ref ?? data.connectionRef ?? options.ref ?? "";
+  const authorizeUrl = data.authorizeUrl ?? data.authorizationUrl;
+  // An answer with no handle, no secure sign-in address or no start time can't be followed or checked: it is a failure.
+  if (!ref || !isSignInUrl(authorizeUrl) || !data.serverTime) {
+    throw new StudioApiError(0, "REQUEST_FAILED", "The sign-in didn't start: Studio's answer was incomplete");
+  }
+  return { ref, state: data.state ?? "", authorizeUrl, serverTime: data.serverTime };
+}
+
+/** Story 11.10: deletes one of the project's connections (`DELETE .../connections/:ref`). */
+export async function deleteProjectConnection(project: string, ref: string): Promise<{ deleted: boolean; ref: string }> {
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/connections/${encodeURIComponent(ref)}`, {
+    method: "DELETE",
+    credentials: "include",
+  });
+  if (!res.ok) throw await connectionsError(res, "Failed to delete the connection");
+  return (await res.json()) as { deleted: boolean; ref: string };
+}
+
+export interface TestStepStructuredError {
   message: string;
   whatHappened: string;
   why: string;
@@ -544,6 +616,13 @@ export interface TestStepResponse {
   nodeId: string;
   nodeType: string;
   status: "succeeded" | "failed";
+  /**
+   * Story 9.2: "dry" when the step is a brick action that was tested without running: `output.out` holds what it would
+   * do (summary, wouldDo, note) and `sent` is false. "run" when the step really ran.
+   */
+  mode?: "run" | "dry";
+  /** Present, and always false, for a dry step: nothing was sent. */
+  sent?: false;
   durationMs: number;
   inputPreview: string;
   outputPreview: string;
@@ -562,7 +641,7 @@ export interface RunNodeTestStepInput {
 }
 
 export async function runNodeTestStep(project: string, workflowId: string, nodeId: string, body: RunNodeTestStepInput): Promise<TestStepResponse> {
-  const res = await fetch(
+  const res = await studioFetch(
     `/api/projects/${encodeURIComponent(project)}/workflows/${encodeURIComponent(workflowId)}/nodes/${encodeURIComponent(nodeId)}/test-step`,
     {
       method: "POST",
@@ -577,7 +656,8 @@ export async function runNodeTestStep(project: string, workflowId: string, nodeI
       message?: string;
     } | null;
     const msg = errBody?.error?.message ?? errBody?.message ?? `Test step failed (${res.status})`;
-    throw new Error(msg);
+    // Story 9.7 (AD-10): the code stays with the error, so the Test tab shows its copy.
+    throw new StudioApiError(res.status, errBody?.error?.code ?? "REQUEST_FAILED", msg);
   }
   return (await res.json()) as TestStepResponse;
 }
@@ -612,6 +692,18 @@ export interface WorkflowRunApiResponse {
   env?: "preview" | "production";
   status: "queued" | "running" | "succeeded" | "failed";
   runStatus?: "succeeded" | "failed";
+  /** Story 9.2: "test" for a test run (brick actions checked and described, not sent), "run" for a real run. */
+  mode?: "run" | "test";
+  /** Story 11.25: the project data store the run wrote to: "test" is its own test data, apart from the preview. */
+  dataStore?: "test" | "preview";
+  /** Story 9.2: the steps of a test run whose action was not run (each step's output says `sent: false`). */
+  notSent?: string[];
+  /** Story 9.2: test-run steps not run because they depend on a step that was not sent. */
+  notRun?: string[];
+  /** Story 9.2: test-run steps that did run and reached outside Studio (HTTP, app operations, writes). */
+  sentForReal?: string[];
+  /** Story 9.2, test runs only: each failed step's error as what happened, why and what to do. */
+  stepErrors?: Record<string, TestStepStructuredError>;
   durationMs: number;
   outputs: Record<string, Record<string, unknown>>;
   failed: Record<string, string>;
@@ -628,10 +720,12 @@ export interface TriggerWorkflowRunInput {
   workspaceId?: string;
   triggerType?: string;
   usePinnedOutputs?: boolean;
+  /** Story 9.2: "test" runs the workflow as a test (brick actions are not sent); absent or "run" is a real run. */
+  mode?: "run" | "test";
 }
 
 export async function triggerWorkflowRun(project: string, workflowId: string, body: TriggerWorkflowRunInput = {}): Promise<WorkflowRunApiResponse> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/workflows/${encodeURIComponent(workflowId)}/runs`, {
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/workflows/${encodeURIComponent(workflowId)}/runs`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     credentials: "include",
@@ -643,7 +737,7 @@ export async function triggerWorkflowRun(project: string, workflowId: string, bo
       message?: string;
     } | null;
     const msg = errBody?.error?.message ?? errBody?.message ?? `Workflow run failed (${res.status})`;
-    throw new Error(msg);
+    throw new StudioApiError(res.status, errBody?.error?.code ?? "REQUEST_FAILED", msg);
   }
   return (await res.json()) as WorkflowRunApiResponse;
 }
@@ -661,7 +755,7 @@ export async function fetchTelemetryEvents(project: string, params: { after?: nu
   if (params.runId) search.set("runId", params.runId);
   if (params.limit !== undefined) search.set("limit", String(params.limit));
   const qs = search.toString();
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/telemetry/events${qs ? `?${qs}` : ""}`, { credentials: "include" });
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/telemetry/events${qs ? `?${qs}` : ""}`, { credentials: "include" });
   if (!res.ok) {
     throw new Error(`Failed to fetch telemetry events (${res.status})`);
   }
@@ -705,7 +799,7 @@ export interface RunHistoryPageResponse {
   hasMore: boolean;
 }
 
-export async function fetchProjectRuns(project: string, filters: RunHistoryFilterParams = {}): Promise<RunHistoryPageResponse> {
+export async function fetchProjectRuns(project: string, filters: RunHistoryFilterParams = {}, signal?: AbortSignal): Promise<RunHistoryPageResponse> {
   const search = new URLSearchParams();
   if (filters.env) search.set("env", filters.env);
   if (filters.workflowId && filters.workflowId !== "all") {
@@ -723,13 +817,21 @@ export async function fetchProjectRuns(project: string, filters: RunHistoryFilte
   if (filters.limit !== undefined) search.set("limit", String(filters.limit));
 
   const qs = search.toString();
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/runs${qs ? `?${qs}` : ""}`, { credentials: "include" });
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/runs${qs ? `?${qs}` : ""}`, {
+    credentials: "include",
+    ...(signal ? { signal } : {}),
+  });
   if (!res.ok) {
     const errBody = (await res.json().catch(() => null)) as {
-      error?: { message?: string };
+      error?: { code?: string; message?: string };
       message?: string;
     } | null;
-    throw new Error(errBody?.error?.message ?? errBody?.message ?? `Failed to load run history (${res.status})`);
+    // Story 9.8: the code is kept, so the runs drawer says what happened in plain words (AD-10).
+    throw new StudioApiError(
+      res.status,
+      errBody?.error?.code ?? "REQUEST_FAILED",
+      errBody?.error?.message ?? errBody?.message ?? `Failed to load run history (${res.status})`,
+    );
   }
   return (await res.json()) as RunHistoryPageResponse;
 }
@@ -747,15 +849,19 @@ export interface RunReplayDetailResponse {
 }
 
 export async function fetchProjectRunDetail(project: string, runId: string, env: "preview" | "production" = "preview"): Promise<RunReplayDetailResponse> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/runs/${encodeURIComponent(runId)}?env=${encodeURIComponent(env)}`, {
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/runs/${encodeURIComponent(runId)}?env=${encodeURIComponent(env)}`, {
     credentials: "include",
   });
   if (!res.ok) {
     const errBody = (await res.json().catch(() => null)) as {
-      error?: { message?: string };
+      error?: { code?: string; message?: string };
       message?: string;
     } | null;
-    throw new Error(errBody?.error?.message ?? errBody?.message ?? `Failed to load run replay detail (${res.status})`);
+    throw new StudioApiError(
+      res.status,
+      errBody?.error?.code ?? "REQUEST_FAILED",
+      errBody?.error?.message ?? errBody?.message ?? `Failed to load run replay detail (${res.status})`,
+    );
   }
   return (await res.json()) as RunReplayDetailResponse;
 }
@@ -773,14 +879,19 @@ export interface WorkflowPinsResponse {
 }
 
 export async function fetchWorkflowPins(project: string, workflowId: string): Promise<WorkflowPinsResponse> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/workflows/${encodeURIComponent(workflowId)}/pins`, { credentials: "include" });
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/workflows/${encodeURIComponent(workflowId)}/pins`, { credentials: "include" });
   if (!res.ok) {
     throw new Error(`Failed to fetch pinned outputs (${res.status})`);
   }
   return (await res.json()) as WorkflowPinsResponse;
 }
 
-export async function pinWorkflowNodeOutput(
+/** Story 7.9: a save outside the store's commit path, so Studio shows Saving while it is in flight. */
+export function pinWorkflowNodeOutput(...args: Parameters<typeof pinWorkflowNodeOutputRequest>): ReturnType<typeof pinWorkflowNodeOutputRequest> {
+  return trackSave(() => pinWorkflowNodeOutputRequest(...args));
+}
+
+async function pinWorkflowNodeOutputRequest(
   project: string,
   workflowId: string,
   nodeId: string,
@@ -793,18 +904,26 @@ export async function pinWorkflowNodeOutput(
   pin: PinnedNodeOutputRecord;
   pinnedOutputs: Record<string, PinnedNodeOutputRecord>;
 }> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/workflows/${encodeURIComponent(workflowId)}/nodes/${encodeURIComponent(nodeId)}/pin`, {
-    method: "PUT",
-    headers: { "content-type": "application/json" },
-    credentials: "include",
-    body: JSON.stringify(body),
-  });
+  const res = await studioFetch(
+    `/api/projects/${encodeURIComponent(project)}/workflows/${encodeURIComponent(workflowId)}/nodes/${encodeURIComponent(nodeId)}/pin`,
+    {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify(body),
+    },
+  );
   if (!res.ok) {
     const errBody = (await res.json().catch(() => null)) as {
-      error?: { message?: string };
+      error?: { message?: string; code?: string };
       message?: string;
     } | null;
-    throw new Error(errBody?.error?.message ?? errBody?.message ?? `Failed to pin node output (${res.status})`);
+    // Story 9.7: a refusal (DRY_OUTPUT_NOT_PINNABLE) keeps its code, so the store can undo the optimistic pin and say why.
+    throw new StudioApiError(
+      res.status,
+      errBody?.error?.code ?? "REQUEST_FAILED",
+      errBody?.error?.message ?? errBody?.message ?? `Failed to pin the step's output (${res.status})`,
+    );
   }
   return (await res.json()) as {
     ok: true;
@@ -816,7 +935,12 @@ export async function pinWorkflowNodeOutput(
   };
 }
 
-export async function unpinWorkflowNodeOutput(
+/** Story 7.9: a save outside the store's commit path, so Studio shows Saving while it is in flight. */
+export function unpinWorkflowNodeOutput(...args: Parameters<typeof unpinWorkflowNodeOutputRequest>): ReturnType<typeof unpinWorkflowNodeOutputRequest> {
+  return trackSave(() => unpinWorkflowNodeOutputRequest(...args));
+}
+
+async function unpinWorkflowNodeOutputRequest(
   project: string,
   workflowId: string,
   nodeId: string,
@@ -827,12 +951,15 @@ export async function unpinWorkflowNodeOutput(
   nodeId: string;
   pinnedOutputs: Record<string, PinnedNodeOutputRecord>;
 }> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/workflows/${encodeURIComponent(workflowId)}/nodes/${encodeURIComponent(nodeId)}/pin`, {
-    method: "DELETE",
-    credentials: "include",
-  });
+  const res = await studioFetch(
+    `/api/projects/${encodeURIComponent(project)}/workflows/${encodeURIComponent(workflowId)}/nodes/${encodeURIComponent(nodeId)}/pin`,
+    {
+      method: "DELETE",
+      credentials: "include",
+    },
+  );
   if (!res.ok) {
-    throw new Error(`Failed to unpin node output (${res.status})`);
+    throw new Error(`Failed to unpin the step's output (${res.status})`);
   }
   return (await res.json()) as {
     ok: true;
@@ -852,7 +979,7 @@ export async function rerunWorkflowFromNode(
     env?: "preview" | "production";
   },
 ): Promise<WorkflowRunApiResponse> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/runs/${encodeURIComponent(runId)}/rerun`, {
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/runs/${encodeURIComponent(runId)}/rerun`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     credentials: "include",
@@ -863,7 +990,11 @@ export async function rerunWorkflowFromNode(
       error?: { message?: string; code?: string };
       message?: string;
     } | null;
-    throw new Error(errBody?.error?.message ?? errBody?.message ?? `Re-run from node failed (${res.status})`);
+    throw new StudioApiError(
+      res.status,
+      errBody?.error?.code ?? "REQUEST_FAILED",
+      errBody?.error?.message ?? errBody?.message ?? `Failed to re-run from the step (${res.status})`,
+    );
   }
   return (await res.json()) as WorkflowRunApiResponse;
 }
@@ -894,6 +1025,19 @@ export interface CloudflareTokenMetadataSummary {
   createdAt: string;
   lastVerifiedAt: string | null;
   revokedAt?: string | null;
+  /** Story 11.3: the last Re-check's result, passed or not (absent from an older Studio, null before any Re-check). */
+  lastCheck?: CloudflareTokenLastCheck | null;
+  /** Story 11.11: saved by the connect sheet while a permission was missing; connected once a Re-check passes. */
+  pending?: true;
+}
+
+/** Story 11.3: one Re-check of a deploy token. `lastVerifiedAt` moves only when a check passes; this keeps a failed one. */
+interface CloudflareTokenLastCheck {
+  at: string;
+  ok: boolean;
+  status: "active" | "disabled" | "expired" | "invalid";
+  isGlobalApiKey: boolean;
+  missingPermissions: string[];
 }
 
 interface BlueprintDriftReportPayload {
@@ -1006,7 +1150,7 @@ export const DEFAULT_CLOUDFLARE_TEMPLATE_URL =
   "https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22d1%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22queues%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22account_settings%22%2C%22type%22%3A%22read%22%7D%5D&name=Tangebricks+Studio+Deploy";
 
 export async function fetchCloudflareTokenTemplate(orgId: string): Promise<CloudflareTemplateUrlPayload> {
-  const res = await fetch(`/api/orgs/${encodeURIComponent(orgId)}/cloudflare-tokens/template-url`, { credentials: "include" });
+  const res = await studioFetch(`/api/orgs/${encodeURIComponent(orgId)}/cloudflare-tokens/template-url`, { credentials: "include" });
   if (!res.ok) {
     throw new Error(`Failed to fetch Cloudflare token template (${res.status})`);
   }
@@ -1017,12 +1161,14 @@ export interface StudioSandboxSummaryPayload {
   sandboxId: string;
   projectId: string;
   orgId: string;
-  status: "active" | "expired" | "promoted";
+  status: "active" | "expired" | "promoted" | "destroyed";
   previewUrl: string;
   buildHash: string;
   codeHash: string;
   graphHash: string;
   revision: number;
+  /** Story 8.11: what studio-api's summary actually names the revision it runs (`revision` is not sent). */
+  deployedRev?: number;
   createdAt: string;
   expiresAt: string;
   remainingDays: number;
@@ -1035,6 +1181,7 @@ export interface StudioSandboxSummaryPayload {
 export async function fetchProjectEnvironments(
   project: string,
   orgId?: string,
+  signal?: AbortSignal,
 ): Promise<{
   project: string;
   orgId: string;
@@ -1043,8 +1190,11 @@ export async function fetchProjectEnvironments(
   sandbox?: StudioSandboxSummaryPayload | null;
 }> {
   const qs = orgId ? `?orgId=${encodeURIComponent(orgId)}` : "";
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/environments${qs}`, { credentials: "include" });
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/environments${qs}`, { credentials: "include", ...(signal ? { signal } : {}) });
   if (!res.ok) {
+    // Story 11.1 (AD-10): a refusal keeps its code, so the Deploys page words it.
+    const body = (await res.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
+    if (body?.error?.code) throw new StudioApiError(res.status, body.error.code, body.error.message ?? `Failed to fetch project environments (${res.status})`);
     throw new Error(`Failed to fetch project environments (${res.status})`);
   }
   return (await res.json()) as {
@@ -1056,8 +1206,168 @@ export async function fetchProjectEnvironments(
   };
 }
 
+/** Story 11.1: an environment's deploy history (`GET .../environments/:env/deployments`), newest first. */
+export async function fetchEnvironmentDeployments(
+  project: string,
+  envName: "preview" | "production",
+  orgId?: string,
+  signal?: AbortSignal,
+): Promise<EnvironmentDeploymentRecordPayload[]> {
+  const qs = orgId ? `?orgId=${encodeURIComponent(orgId)}` : "";
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(envName)}/deployments${qs}`, {
+    credentials: "include",
+    ...(signal ? { signal } : {}),
+  });
+  const data = await readJsonOrThrow<{ deployments?: EnvironmentDeploymentRecordPayload[] }>(res, "Failed to load the deploy history");
+  return data.deployments ?? [];
+}
+
+/**
+ * Story 11.1: the part of an environment's health summary (`GET .../environments/:env/health`) the Deploys cards read;
+ * story 11.6 adds what the Monitor page's health cards read. The optional fields are read defensively.
+ */
+export interface EnvironmentHealthPayload {
+  window: "1h" | "24h" | "7d";
+  generatedAt: string;
+  requestCount: number;
+  error5xxCount: number;
+  workflows: {
+    totalRuns: number;
+    succeededRuns: number;
+    failedRuns: number;
+    successRatePercent?: number;
+    /** Story 11.7: the workflows with the most failed runs in the window. */
+    topFailingWorkflows?: Array<{ workflowId: string; failedCount: number; lastFailedRunId: string | null }>;
+  };
+  requestsPerMinute?: number;
+  errorRatePercent?: number;
+  latencyP50Ms?: number;
+  latencyP95Ms?: number;
+  latencyP99Ms?: number;
+  d1?: { queryCount: number; p50Ms: number; p95Ms: number; errorCount: number };
+  queues?: Array<{ queueName: string; depth: number; dlqCount: number; updatedAt: string }>;
+  /** Where the numbers come from: the app's own records alone, or those reconciled with Cloudflare's analytics. */
+  analyticsReconciliation?: { source: "d1-sovereign" | "cloudflare-graphql+d1" };
+}
+
+/** Story 11.1: an environment's health over `window`; a refusal keeps its code (AD-10). */
+export async function fetchEnvironmentHealth(
+  project: string,
+  envName: "preview" | "production",
+  window: "1h" | "24h" | "7d",
+  orgId?: string,
+  signal?: AbortSignal,
+): Promise<EnvironmentHealthPayload> {
+  const qs = new URLSearchParams({ window });
+  if (orgId) qs.set("orgId", orgId);
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(envName)}/health?${qs.toString()}`, {
+    credentials: "include",
+    ...(signal ? { signal } : {}),
+  });
+  return readJsonOrThrow<EnvironmentHealthPayload>(res, "Failed to load the environment's health");
+}
+
+/** Story 8.10: one step of the latest sandbox deploy, with its recorded times (null on rows written before them). */
+export interface SandboxLastDeployStepPayload {
+  stepOrder: number;
+  stepName: string;
+  resourceKind: string;
+  resourceName: string;
+  action: string;
+  status: string;
+  summary: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  durationMs: number | null;
+}
+
+/** Story 8.10: the project's latest sandbox deploy (`lastDeploy` of `GET /api/projects/:project/sandbox`). */
+export interface SandboxLastDeployPayload {
+  deployId: string;
+  status: "succeeded" | "failed" | "running";
+  startedAt: string | null;
+  finishedAt: string | null;
+  failedAt: string | null;
+  durationMs: number | null;
+  errorCode: string | null;
+  steps: SandboxLastDeployStepPayload[];
+  /**
+   * Story 8.11, client only (never sent): when this tab last saw the deploy move (a frame, or a read that showed new
+   * progress), on this computer's clock; and this computer's clock minus the server's, from the first frame it received.
+   */
+  seenAt?: number;
+  offsetMs?: number;
+}
+
+export interface ProjectSandboxPayload {
+  project: string;
+  orgId: string;
+  /** The sandbox now running (or expired, or promoted), if the project ever had one. */
+  sandbox: StudioSandboxSummaryPayload | null;
+  /** The latest sandbox deploy, or null when none was ever recorded. */
+  lastDeploy: SandboxLastDeployPayload | null;
+}
+
+/** Story 8.8: the project's sandbox summary and its latest recorded sandbox deploy; a refusal keeps its code (AD-10). */
+export async function fetchProjectSandbox(project: string, orgId?: string): Promise<ProjectSandboxPayload> {
+  const qs = orgId ? `?orgId=${encodeURIComponent(orgId)}` : "";
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/sandbox${qs}`, { credentials: "include" });
+  const data = await readJsonOrThrow<Partial<ProjectSandboxPayload>>(res, "Failed to load the project's sandbox");
+  return { project: data.project ?? project, orgId: data.orgId ?? orgId ?? "", sandbox: data.sandbox ?? null, lastDeploy: data.lastDeploy ?? null };
+}
+
+/** Story 11.25: the project's test data (where test runs write): whether it is there yet, and until when it is kept. */
+export type TestDataStatus = { exists: false } | { exists: true; createdAt: string; lastUsedAt: string; expiresAt: string };
+
+export async function fetchTestData(project: string, orgId?: string): Promise<TestDataStatus> {
+  const qs = orgId ? `?orgId=${encodeURIComponent(orgId)}` : "";
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/test-data${qs}`, { credentials: "include" });
+  const data = await readJsonOrThrow<{ testData?: TestDataStatus }>(res, "Failed to load the project's test data");
+  return data.testData ?? { exists: false };
+}
+
+/**
+ * Story 8.11: starts a sandbox deploy for Try your app. Resolves when the deploy has finished (its steps arrive on the
+ * project socket meanwhile); a refusal or a failure keeps its code (AD-10).
+ */
+export async function startSandboxDeploy(project: string, orgId?: string): Promise<{ deployId: string; revision: number }> {
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/sandbox/deploy`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify(orgId ? { orgId } : {}),
+  });
+  return readJsonOrThrow<{ deployId: string; revision: number }>(res, "The sandbox deploy didn't finish");
+}
+
+/** Story 8.11: a data table Try your app's sample request can read: the entity's name and its table. */
+export interface SandboxAppTablePayload {
+  entity: string;
+  table: string;
+}
+
+/** Story 8.11: the app's data tables the sample request can read, in the blueprint's order. */
+export async function fetchSandboxAppTables(project: string, orgId?: string): Promise<SandboxAppTablePayload[]> {
+  const qs = orgId ? `?orgId=${encodeURIComponent(orgId)}` : "";
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/sandbox/app/data${qs}`, { credentials: "include" });
+  const data = await readJsonOrThrow<{ tables?: SandboxAppTablePayload[] }>(res, "Failed to load the app's data tables");
+  return Array.isArray(data.tables) ? data.tables : [];
+}
+
+/** Story 8.11: the path of Try your app's sample request: a read of one of the app's data tables in its sandbox. */
+export function sandboxSampleRequestPath(project: string, table: string): string {
+  return `/api/projects/${encodeURIComponent(project)}/sandbox/app/data/${encodeURIComponent(table)}`;
+}
+
+/** Story 8.11: runs Try your app's sample request and answers its status and JSON; a refusal keeps its code (AD-10). */
+export async function runSandboxSampleRequest(path: string): Promise<{ status: number; body: unknown }> {
+  const res = await studioFetch(path, { credentials: "include" });
+  const body = await readJsonOrThrow<unknown>(res, "The sample request didn't get an answer");
+  return { status: res.status, body };
+}
+
 /** Story 6.1: one brick's move from the environment's deployed version to the catalog's. */
-interface EnvironmentBrickUpgrade {
+export interface EnvironmentBrickUpgrade {
   id: string;
   from: string;
   to: string;
@@ -1074,6 +1384,12 @@ export interface EnvironmentUpgradesPayload {
   highest: "patch" | "minor" | "major" | null;
   bricks: EnvironmentBrickUpgrade[];
   requiresAcknowledgement: string[];
+  /** Bricks the deployed lock has at a newer version than the catalog (a deploy would downgrade them, and is refused). */
+  downgrades?: EnvironmentBrickUpgrade[];
+  /** Bricks of the deployed lock the catalog no longer has. */
+  missing?: string[];
+  /** Story 10.5: the bricks the deployed lock holds, none without a deploy (absent from an older Studio). */
+  deployedBricks?: string[];
   /** Story 6.3: what the next deploy changes, brick by brick (absent from an older Studio). */
   review?: UpgradeReviewPayload;
 }
@@ -1110,15 +1426,14 @@ export interface UpgradeReviewPayload {
   bricks: UpgradeReviewBrickPayload[];
 }
 
-export async function fetchEnvironmentUpgrades(project: string, envName: string, orgId?: string): Promise<EnvironmentUpgradesPayload> {
+/** Story 10.5: a refusal is a StudioApiError with the server's code (copy words it), and a caller can abort it. */
+export async function fetchEnvironmentUpgrades(project: string, envName: string, orgId?: string, signal?: AbortSignal): Promise<EnvironmentUpgradesPayload> {
   const qs = orgId ? `?orgId=${encodeURIComponent(orgId)}` : "";
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(envName)}/upgrades${qs}`, {
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(envName)}/upgrades${qs}`, {
     credentials: "include",
+    ...(signal ? { signal } : {}),
   });
-  if (!res.ok) {
-    throw new Error(`Failed to fetch environment upgrades (${res.status})`);
-  }
-  return (await res.json()) as EnvironmentUpgradesPayload;
+  return readJsonOrThrow<EnvironmentUpgradesPayload>(res, "Failed to fetch environment upgrades");
 }
 
 /** Story 6.1: the top bar's indicator text for an upgrade report, or null when nothing can be upgraded. */
@@ -1133,57 +1448,6 @@ export function describeUpgradeIndicator(upgrades: Pick<EnvironmentUpgradesPaylo
     label: `Upgrade available (${upgrades.highest})`,
     title: moves.map((b) => `${b.id} ${b.from} → ${b.to} (${b.kind})`).join("\n"),
     major: upgrades.highest === "major",
-  };
-}
-
-export async function deployProjectToSandbox(
-  project: string,
-  body: {
-    orgId?: string;
-    rev?: number;
-  } = {},
-): Promise<{
-  ok: true;
-  project: string;
-  orgId: string;
-  sandboxId: string;
-  previewUrl: string;
-  buildHash: string;
-  codeHash: string;
-  graphHash: string;
-  revision: number;
-  reusedCachedBuild: boolean;
-  assembleCount: number;
-  timeToPreviewMs: number;
-  expiresAt: string;
-  sandbox: StudioSandboxSummaryPayload;
-}> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/sandbox/deploy`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    credentials: "include",
-    body: JSON.stringify(body),
-  });
-  const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-  if (!res.ok || !data?.ok) {
-    const errObj = data?.error as { message?: string } | undefined;
-    throw new Error(errObj?.message ?? `Failed to deploy instant sandbox preview (${res.status})`);
-  }
-  return data as unknown as {
-    ok: true;
-    project: string;
-    orgId: string;
-    sandboxId: string;
-    previewUrl: string;
-    buildHash: string;
-    codeHash: string;
-    graphHash: string;
-    revision: number;
-    reusedCachedBuild: boolean;
-    assembleCount: number;
-    timeToPreviewMs: number;
-    expiresAt: string;
-    sandbox: StudioSandboxSummaryPayload;
   };
 }
 
@@ -1222,7 +1486,7 @@ export async function promoteSandboxToByoc(
   environment: ProjectDeployEnvironmentRecord;
   token: CloudflareTokenMetadataSummary;
 }> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/sandbox/promote-to-byoc`, {
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/sandbox/promote-to-byoc`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     credentials: "include",
@@ -1231,7 +1495,7 @@ export async function promoteSandboxToByoc(
   const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
   if (!res.ok || !data?.ok) {
     const errObj = data?.error as { message?: string } | undefined;
-    throw new Error(errObj?.message ?? `Failed to promote sandbox to BYOC (${res.status})`);
+    throw new Error(errObj?.message ?? `Failed to move the sandbox to your Cloudflare account (${res.status})`);
   }
   return data as unknown as {
     ok: true;
@@ -1271,7 +1535,7 @@ export async function postCloudflareFunnelEvent(
   },
 ): Promise<void> {
   try {
-    await fetch(`/api/orgs/${encodeURIComponent(orgId)}/cloudflare-tokens/funnel-event`, {
+    await studioFetch(`/api/orgs/${encodeURIComponent(orgId)}/cloudflare-tokens/funnel-event`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       credentials: "include",
@@ -1290,6 +1554,8 @@ export async function verifyAndSaveCloudflareToken(
     accountName?: string;
     projectId?: string;
     replaceTokenRef?: string;
+    /** Story 11.11: keep a working token that only lacks a permission, pending, for the sheet's Re-check. */
+    keepPending?: boolean;
   },
 ): Promise<
   | {
@@ -1306,6 +1572,8 @@ export async function verifyAndSaveCloudflareToken(
       ok: false;
       status: number;
       verification?: CloudflareVerificationReportPayload;
+      /** Story 11.11: the token saved pending (keepPending), which Re-check checks again server-side. */
+      pendingTokenRef?: string;
       error: {
         code: string;
         message: string;
@@ -1316,7 +1584,7 @@ export async function verifyAndSaveCloudflareToken(
       };
     }
 > {
-  const res = await fetch(`/api/orgs/${encodeURIComponent(orgId)}/cloudflare-tokens/verify-and-save`, {
+  const res = await studioFetch(`/api/orgs/${encodeURIComponent(orgId)}/cloudflare-tokens/verify-and-save`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     credentials: "include",
@@ -1350,6 +1618,7 @@ export async function verifyAndSaveCloudflareToken(
     ok: false,
     status: res.status,
     verification,
+    ...(typeof data.pendingTokenRef === "string" ? { pendingTokenRef: data.pendingTokenRef } : {}),
     error: {
       code: errObj.code ?? "VERIFICATION_FAILED",
       message: errObj.message ?? verification?.summaryMessage ?? "Cloudflare token verification failed",
@@ -1365,33 +1634,38 @@ export async function recheckCloudflareToken(
   orgId: string,
   tokenRef: string,
   body: {
-    simulatedStatus?: "active" | "expired" | "revoked" | "disabled";
     token?: string;
+    /** Story 11.11: for a pending token whose check passes: the project the sheet was opened on, and the token it replaces. */
+    projectId?: string;
+    replaceTokenRef?: string;
   } = {},
 ): Promise<{
   ok: boolean;
   token: CloudflareTokenMetadataSummary;
   verification: CloudflareVerificationReportPayload;
+  /** Story 11.11: a pending token connected by this check: the environments it now deploys to. */
+  environments?: ProjectDeployEnvironmentRecord[];
 }> {
-  const res = await fetch(`/api/orgs/${encodeURIComponent(orgId)}/cloudflare-tokens/${encodeURIComponent(tokenRef)}/recheck`, {
+  const res = await studioFetch(`/api/orgs/${encodeURIComponent(orgId)}/cloudflare-tokens/${encodeURIComponent(tokenRef)}/recheck`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     credentials: "include",
     body: JSON.stringify(body),
   });
-  if (!res.ok) {
-    throw new Error(`Failed to re-verify Cloudflare token (${res.status})`);
-  }
+  if (!res.ok) throw await connectionsError(res, "Failed to re-verify Cloudflare token");
   return (await res.json()) as {
     ok: boolean;
     token: CloudflareTokenMetadataSummary;
     verification: CloudflareVerificationReportPayload;
+    environments?: ProjectDeployEnvironmentRecord[];
   };
 }
 
 export async function disconnectCloudflareToken(
   orgId: string,
   tokenRef: string,
+  /** Story 11.11: delete it only while it is still pending (the connect sheet's clean-up). */
+  options: { onlyIfPending?: boolean } = {},
 ): Promise<{
   ok: boolean;
   tokenRef: string;
@@ -1400,13 +1674,14 @@ export async function disconnectCloudflareToken(
   cloudflareDashboardUrl: string;
   workersKeepRunningMessage?: string;
 }> {
-  const res = await fetch(`/api/orgs/${encodeURIComponent(orgId)}/cloudflare-tokens/${encodeURIComponent(tokenRef)}`, {
-    method: "DELETE",
-    credentials: "include",
-  });
-  if (!res.ok) {
-    throw new Error(`Failed to disconnect Cloudflare token (${res.status})`);
-  }
+  const res = await studioFetch(
+    `/api/orgs/${encodeURIComponent(orgId)}/cloudflare-tokens/${encodeURIComponent(tokenRef)}${options.onlyIfPending ? "?pending=only" : ""}`,
+    {
+      method: "DELETE",
+      credentials: "include",
+    },
+  );
+  if (!res.ok) throw await connectionsError(res, "Failed to disconnect Cloudflare token");
   return (await res.json()) as {
     ok: boolean;
     tokenRef: string;
@@ -1465,6 +1740,10 @@ interface StudioActionErrorPayload {
   requiredMigrationNames?: string[];
   refusals?: UpgradeRefusalPayload[];
   requiresAcknowledgement?: string[];
+  /** Story 11.5: a rollback whose code went back while its data restore failed or is unknown. */
+  codeRolledBack?: boolean;
+  dataRestored?: boolean | "unknown";
+  deployId?: string;
 }
 
 /** Story 6.2: a refused plan, with the refusal's code and, for an unacknowledged major, its per-brick details. */
@@ -1491,6 +1770,8 @@ export interface DeployPlanPayload {
   codeHash?: string;
   graphHash?: string;
   reusedCachedBuild?: boolean;
+  /** Story 11.4: a Production plan of Preview's deployed build (what promoting ships). */
+  promotedFromEnv?: "preview";
   assembleCount?: number;
   liveWithoutRedeploy?: boolean;
   identity?: string;
@@ -1572,6 +1853,12 @@ interface DeploymentStepPayload {
   status: "succeeded" | "skipped";
   summary: string;
   timestamp: string;
+  /** Story 8.10: when the step's work began and ended, and the difference in ms (sandbox deploys; null on older rows). */
+  startedAt?: string | null;
+  finishedAt?: string | null;
+  durationMs?: number | null;
+  /** Story 8.10: in a sandbox deploy's response, the step's number in the deploy frames and lastDeploy (build = 1). */
+  reportedStepOrder?: number | null;
 }
 
 export type DeployExecutionResponse =
@@ -1640,7 +1927,7 @@ export async function fetchEnvironmentDeployPlan(
     acknowledgeUpgrades?: string[];
   } = {},
 ): Promise<DeployPlanPayload> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(envName)}/plan`, {
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(envName)}/plan`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     credentials: "include",
@@ -1668,7 +1955,7 @@ export async function executeEnvironmentDeploy(
     acknowledgeUpgrades?: string[];
   } = {},
 ): Promise<DeployExecutionResponse> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(envName)}/deploy`, {
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(envName)}/deploy`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     credentials: "include",
@@ -1710,7 +1997,7 @@ export async function promoteEnvironmentDeployment(
     acknowledgeUpgrades?: string[];
   } = {},
 ): Promise<DeployExecutionResponse> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(envName)}/promote`, {
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(envName)}/promote`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     credentials: "include",
@@ -1740,18 +2027,15 @@ export async function promoteEnvironmentDeployment(
   };
 }
 
+/**
+ * Asks Cloudflare whether an environment still matches what Studio deployed. The answer is returned only: Studio
+ * records nothing (the environments list works drift out again each time it loads).
+ */
 export async function checkProjectEnvironmentDrift(
   project: string,
   envName: "preview" | "production",
   body: {
     orgId?: string;
-    simulateOutOfBand?: {
-      workerHash?: string;
-      deleteWorker?: boolean;
-      appliedMigrations?: string[];
-      deleteQueue?: string;
-      cronTriggers?: string[];
-    };
   } = {},
 ): Promise<{
   ok: boolean;
@@ -1761,15 +2045,13 @@ export async function checkProjectEnvironmentDrift(
   driftReport: DriftReportPayload;
   environment: ProjectDeployEnvironmentRecord;
 }> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(envName)}/check-drift`, {
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(envName)}/check-drift`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     credentials: "include",
     body: JSON.stringify(body),
   });
-  if (!res.ok) {
-    throw new Error(`Failed to check environment drift (${res.status})`);
-  }
+  if (!res.ok) throw await connectionsError(res, "Failed to check environment drift");
   return (await res.json()) as {
     ok: boolean;
     project: string;
@@ -1849,6 +2131,10 @@ export type RollbackExecutionResponse =
         message: string;
         refusals?: UpgradeRefusalPayload[];
         requiresAcknowledgement?: string[];
+        /** Story 11.5: the code went back, but the data restore failed (false) or its outcome is unknown. */
+        codeRolledBack?: boolean;
+        dataRestored?: boolean | "unknown";
+        deployId?: string;
       };
       plan?: DeployPlanPayload;
       rollback?: RollbackReviewPayload;
@@ -1867,9 +2153,11 @@ export async function rollbackProjectEnvironment(
     orgId?: string;
     /** Story 6.2: the major brick upgrades a roll forward acknowledges (`<brick>@<major>`). */
     acknowledgeUpgrades?: string[];
+    /** Story 11.5: the deploy the dry run showed as live; a newer one live now is refused (ROLLBACK_LIVE_CHANGED). */
+    expectedCurrentDeploymentId?: string | null;
   },
 ): Promise<RollbackExecutionResponse> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(envName)}/rollback`, {
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(envName)}/rollback`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     credentials: "include",
@@ -1890,6 +2178,9 @@ export async function rollbackProjectEnvironment(
       message: errObj.message ?? "Rollback failed",
       ...(errObj.refusals ? { refusals: errObj.refusals } : {}),
       ...(errObj.requiresAcknowledgement ? { requiresAcknowledgement: errObj.requiresAcknowledgement } : {}),
+      ...(errObj.codeRolledBack === true ? { codeRolledBack: true } : {}),
+      ...(errObj.dataRestored !== undefined ? { dataRestored: errObj.dataRestored } : {}),
+      ...(errObj.deployId ? { deployId: errObj.deployId } : {}),
     },
     plan: data.plan as DeployPlanPayload | undefined,
     ...(data.rollback ? { rollback: data.rollback as RollbackReviewPayload } : {}),
@@ -1988,13 +2279,15 @@ export interface DataBrowserAuditEntryPayload {
 
 /**
  * Story 17: the environment has no data store Studio can reach (no active preview sandbox, or production). The API
- * answers 503 NOT_CONFIGURED; the data browser and ledger views show a dedicated state for it.
+ * answers 503 PREVIEW_NOT_DEPLOYED (story 11.25) for a preview with no sandbox and NOT_CONFIGURED otherwise; the data
+ * browser and ledger views show a dedicated state for either.
  */
 export class DataStoreNotConfiguredError extends Error {
-  readonly code = "NOT_CONFIGURED" as const;
-  constructor(message: string) {
+  readonly code: "NOT_CONFIGURED" | "PREVIEW_NOT_DEPLOYED";
+  constructor(message: string, code: "NOT_CONFIGURED" | "PREVIEW_NOT_DEPLOYED" = "NOT_CONFIGURED") {
     super(message);
     this.name = "DataStoreNotConfiguredError";
+    this.code = code;
   }
 }
 
@@ -2007,16 +2300,23 @@ async function throwDataBrowserReadError(res: Response, fallback: string): Promi
     error?: { message?: string; code?: string };
   } | null;
   const message = errBody?.error?.message ?? `${fallback} (${res.status})`;
-  if (errBody?.error?.code === "NOT_CONFIGURED") {
-    throw new DataStoreNotConfiguredError(message);
+  if (errBody?.error?.code === "NOT_CONFIGURED" || errBody?.error?.code === "PREVIEW_NOT_DEPLOYED") {
+    throw new DataStoreNotConfiguredError(message, errBody.error.code);
   }
-  throw new Error(message);
+  // Story 10.8 (AD-10): the wire code rides along, so the Records tab maps it to copy.
+  throw new StudioApiError(res.status, errBody?.error?.code ?? "REQUEST_FAILED", message);
 }
 
-export async function fetchDataBrowserWorkspaces(project: string, envName: "preview" | "production", orgId?: string): Promise<DataBrowserWorkspacesResponse> {
+export async function fetchDataBrowserWorkspaces(
+  project: string,
+  envName: "preview" | "production",
+  orgId?: string,
+  signal?: AbortSignal,
+): Promise<DataBrowserWorkspacesResponse> {
   const qs = orgId ? `?orgId=${encodeURIComponent(orgId)}` : "";
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(envName)}/data/workspaces${qs}`, {
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(envName)}/data/workspaces${qs}`, {
     credentials: "include",
+    signal,
   });
   if (!res.ok) {
     await throwDataBrowserReadError(res, "Failed to load workspaces");
@@ -2028,13 +2328,15 @@ export async function fetchDataBrowserTables(
   project: string,
   envName: "preview" | "production",
   params: { workspaceId?: string; orgId?: string } = {},
+  signal?: AbortSignal,
 ): Promise<DataBrowserTablesResponse> {
   const search = new URLSearchParams();
   if (params.workspaceId) search.set("workspaceId", params.workspaceId);
   if (params.orgId) search.set("orgId", params.orgId);
   const qs = search.toString();
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(envName)}/data/tables${qs ? `?${qs}` : ""}`, {
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(envName)}/data/tables${qs ? `?${qs}` : ""}`, {
     credentials: "include",
+    signal,
   });
   if (!res.ok) {
     await throwDataBrowserReadError(res, "Failed to load tables");
@@ -2057,6 +2359,7 @@ export async function fetchDataBrowserRows(
     limit?: number;
     offset?: number;
   },
+  signal?: AbortSignal,
 ): Promise<DataBrowserRowsResponse> {
   const search = new URLSearchParams();
   search.set("workspaceId", params.workspaceId);
@@ -2071,9 +2374,9 @@ export async function fetchDataBrowserRows(
   if (params.limit !== undefined) search.set("limit", String(params.limit));
   if (params.offset !== undefined) search.set("offset", String(params.offset));
 
-  const res = await fetch(
+  const res = await studioFetch(
     `/api/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(envName)}/data/tables/${encodeURIComponent(tableName)}/rows?${search.toString()}`,
-    { credentials: "include" },
+    { credentials: "include", signal },
   );
   if (!res.ok) {
     await throwDataBrowserReadError(res, "Failed to load rows");
@@ -2096,7 +2399,7 @@ export async function mutateDataBrowserRow(
   },
 ): Promise<DataBrowserWriteResponse> {
   const rowSuffix = input.rowId && (input.method === "PATCH" || input.method === "DELETE") ? `/${encodeURIComponent(input.rowId)}` : "";
-  const res = await fetch(
+  const res = await studioFetch(
     `/api/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(envName)}/data/tables/${encodeURIComponent(tableName)}/rows${rowSuffix}`,
     {
       method: input.method,
@@ -2135,6 +2438,7 @@ export async function fetchDataBrowserAuditLog(
   project: string,
   envName: "preview" | "production",
   params: { workspaceId?: string; tableName?: string; orgId?: string } = {},
+  signal?: AbortSignal,
 ): Promise<{
   ok: boolean;
   entries: DataBrowserAuditEntryPayload[];
@@ -2144,11 +2448,15 @@ export async function fetchDataBrowserAuditLog(
   if (params.tableName) search.set("tableName", params.tableName);
   if (params.orgId) search.set("orgId", params.orgId);
   const qs = search.toString();
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(envName)}/data/audit-log${qs ? `?${qs}` : ""}`, {
-    credentials: "include",
-  });
+  const res = await studioFetch(
+    `/api/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(envName)}/data/audit-log${qs ? `?${qs}` : ""}`,
+    {
+      credentials: "include",
+      signal,
+    },
+  );
   if (!res.ok) {
-    throw new Error(`Failed to load data browser audit log (${res.status})`);
+    await throwDataBrowserReadError(res, "Failed to load data browser audit log");
   }
   return (await res.json()) as {
     ok: boolean;
@@ -2156,7 +2464,7 @@ export async function fetchDataBrowserAuditLog(
   };
 }
 
-export interface WorkspaceUsageSummaryItemPayload {
+interface WorkspaceUsageSummaryItemPayload {
   metricKey: string;
   periodStart: string;
   periodEnd: string;
@@ -2190,8 +2498,13 @@ export interface WorkspaceLedgerResponse {
     balanceMilli?: number;
     currencyOrUnit: string;
     updatedAt: string;
+    /** The sum of every entry's change (all time, despite its name). */
     netChange30d: number;
     netChange30dMilli?: number;
+    /** Story 10.11: the last 30 days' net change and entry count; absent from an older data browser. */
+    netChangeLast30Days?: number;
+    netChangeLast30DaysMilli?: number;
+    entriesLast30Days?: number;
   };
   usageSummary: WorkspaceUsageSummaryItemPayload[];
   journalEntries: WorkspaceLedgerEntryPayload[];
@@ -2208,14 +2521,16 @@ export async function fetchWorkspaceLedger(
     limit?: number;
     orgId?: string;
   },
+  signal?: AbortSignal,
 ): Promise<WorkspaceLedgerResponse> {
   const search = new URLSearchParams();
   search.set("workspaceId", params.workspaceId);
   if (params.cursor) search.set("cursor", params.cursor);
   if (params.limit !== undefined) search.set("limit", String(params.limit));
   if (params.orgId) search.set("orgId", params.orgId);
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(envName)}/ledger?${search.toString()}`, {
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(envName)}/ledger?${search.toString()}`, {
     credentials: "include",
+    signal,
   });
   if (!res.ok) {
     await throwDataBrowserReadError(res, "Failed to load workspace ledger");
@@ -2275,6 +2590,7 @@ export async function fetchEnvironmentLogs(
     limit?: number;
     orgId?: string;
   } = {},
+  signal?: AbortSignal,
 ): Promise<EnvironmentLogsResponse> {
   const search = new URLSearchParams();
   if (params.level && params.level !== "all") search.set("level", params.level);
@@ -2306,122 +2622,17 @@ export async function fetchEnvironmentLogs(
     search.set("orgId", params.orgId);
   }
   const qs = search.toString();
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(envName)}/logs${qs ? `?${qs}` : ""}`, {
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(envName)}/logs${qs ? `?${qs}` : ""}`, {
     credentials: "include",
+    ...(signal ? { signal } : {}),
   });
-  if (!res.ok) {
-    const errBody = (await res.json().catch(() => null)) as {
-      error?: { message?: string; code?: string };
-    } | null;
-    throw new Error(errBody?.error?.message ?? `Failed to load structured logs (${res.status})`);
-  }
-  return (await res.json()) as EnvironmentLogsResponse;
+  // Story 11.8: a refusal keeps its code (AD-10: the Logs tab says why in words).
+  return readJsonOrThrow<EnvironmentLogsResponse>(res, "Failed to load the logs");
 }
 
 // ============================================================================
 // CP6 Story 6.4 — Backend Health & Metrics Panel API Client
 // ============================================================================
-
-export type HealthWindowPayload = "1h" | "24h" | "7d";
-
-interface BrickHealthMetricPayload {
-  brickId: string;
-  routePrefix: string;
-  requestCount: number;
-  error4xxCount: number;
-  error5xxCount: number;
-  errorRatePercent: number;
-  p50Ms: number;
-  p95Ms: number;
-  p99Ms: number;
-}
-
-interface QueueHealthMetricPayload {
-  queueName: string;
-  depth: number;
-  dlqCount: number;
-  updatedAt: string;
-}
-
-interface TopFailingWorkflowMetricPayload {
-  workflowId: string;
-  failedCount: number;
-  lastFailedRunId: string | null;
-}
-
-interface HealthTimeSeriesBucketPayload {
-  bucketTs: string;
-  requestCount: number;
-  error5xxCount: number;
-  p95Ms: number;
-  failedRuns: number;
-}
-
-export interface EnvironmentHealthSummaryPayload {
-  ok: boolean;
-  project?: string;
-  envName?: "preview" | "production";
-  env: string;
-  window: HealthWindowPayload;
-  generatedAt: string;
-  requestCount: number;
-  requestsPerMinute: number;
-  error4xxCount: number;
-  error5xxCount: number;
-  errorRatePercent: number;
-  latencyP50Ms: number;
-  latencyP95Ms: number;
-  latencyP99Ms: number;
-  d1: {
-    queryCount: number;
-    p50Ms: number;
-    p95Ms: number;
-    errorCount: number;
-  };
-  workflows: {
-    totalRuns: number;
-    succeededRuns: number;
-    failedRuns: number;
-    successRatePercent: number;
-    topFailingWorkflows: TopFailingWorkflowMetricPayload[];
-  };
-  queues: QueueHealthMetricPayload[];
-  perBrick: BrickHealthMetricPayload[];
-  series: HealthTimeSeriesBucketPayload[];
-  analyticsReconciliation?: {
-    source: "d1-sovereign" | "cloudflare-graphql+d1";
-    cloudflareRequests?: number;
-    cloudflareErrors?: number;
-    cloudflareP95Ms?: number;
-    deltaPercent?: number;
-  };
-}
-
-export async function fetchEnvironmentHealth(
-  project: string,
-  envName: "preview" | "production",
-  params: {
-    window?: HealthWindowPayload;
-    now?: string;
-    orgId?: string;
-  } = {},
-): Promise<EnvironmentHealthSummaryPayload> {
-  const search = new URLSearchParams();
-  search.set("window", params.window ?? "1h");
-  if (params.now) search.set("now", params.now);
-  if (params.orgId) search.set("orgId", params.orgId);
-
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(envName)}/health?${search.toString()}`, {
-    credentials: "include",
-  });
-  if (!res.ok) {
-    const errBody = (await res.json().catch(() => null)) as {
-      error?: { message?: string; code?: string };
-    } | null;
-    throw new Error(errBody?.error?.message ?? `Failed to load backend health metrics (${res.status})`);
-  }
-  return (await res.json()) as EnvironmentHealthSummaryPayload;
-}
 
 // ============================================================================
 // CP7 Story 7.2 — Draft-Branch Proposal Mode & Unified Activity Feed API Client
@@ -2465,7 +2676,7 @@ export async function fetchProjectProposals(project: string, status?: ProposalSt
     const search = new URLSearchParams();
     if (status) search.set("status", status);
     const qs = search.toString();
-    const res = await fetch(`/api/projects/${encodeURIComponent(project)}/proposals${qs ? `?${qs}` : ""}`, { credentials: "include" });
+    const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/proposals${qs ? `?${qs}` : ""}`, { credentials: "include" });
     if (!res.ok) {
       return [];
     }
@@ -2476,10 +2687,24 @@ export async function fetchProjectProposals(project: string, status?: ProposalSt
   }
 }
 
+/**
+ * Every suggested change of a project, any status (story 8.1: the Inbox's react-query hook). Unlike
+ * fetchProjectProposals, a failure throws a StudioApiError, so the Inbox can show its error state with Retry.
+ */
+export async function listProjectProposals(project: string): Promise<ProposalRecord[]> {
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/proposals`, { credentials: "include" });
+  const data = await readJsonOrThrow<{ proposals?: ProposalRecord[] }>(res, "Failed to load suggested changes");
+  return Array.isArray(data.proposals) ? data.proposals : [];
+}
+
+/** Story 12.5: the header the phone sets on its accepts and approves, so studio-api refuses a risky one (RISKY_NEEDS_DESKTOP). */
+const FROM_PHONE: Record<string, string> = { "x-studio-client": "phone" };
+
 export async function acceptProjectProposal(
   project: string,
   proposalId: string,
   opIds?: string[],
+  fromPhone = false,
 ): Promise<
   | {
       ok: true;
@@ -2493,13 +2718,15 @@ export async function acceptProjectProposal(
   | {
       ok: false;
       status: number;
+      /** The wire code (AD-10), for the copy module; absent when the answer had none. */
+      code?: string;
       message: string;
       issues?: Array<{ code: string; path: string; message: string; suggestedFix?: string }>;
     }
 > {
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/proposals/${encodeURIComponent(proposalId)}/accept`, {
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/proposals/${encodeURIComponent(proposalId)}/accept`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...(fromPhone ? FROM_PHONE : {}) },
     credentials: "include",
     body: JSON.stringify(opIds !== undefined ? { opIds } : {}),
   });
@@ -2507,6 +2734,7 @@ export async function acceptProjectProposal(
   if (!res.ok || !data) {
     const errObj = data?.error as
       | {
+          code?: string;
           message?: string;
           issues?: Array<{ code: string; path: string; message: string; suggestedFix?: string }>;
         }
@@ -2515,6 +2743,7 @@ export async function acceptProjectProposal(
     return {
       ok: false,
       status: res.status,
+      ...(typeof errObj?.code === "string" ? { code: errObj.code } : {}),
       message,
       ...(errObj?.issues ? { issues: errObj.issues } : {}),
     };
@@ -2539,7 +2768,7 @@ export async function rejectProjectProposal(
   proposal: ProposalRecord;
   revision: number;
 }> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/proposals/${encodeURIComponent(proposalId)}/reject`, {
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/proposals/${encodeURIComponent(proposalId)}/reject`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     credentials: "include",
@@ -2547,8 +2776,8 @@ export async function rejectProjectProposal(
   });
   const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
   if (!res.ok || !data) {
-    const errObj = data?.error as { message?: string } | undefined;
-    throw new Error(errObj?.message ?? `Failed to reject proposal (${res.status})`);
+    const errObj = data?.error as { code?: string; message?: string } | undefined;
+    throw new StudioApiError(res.status, errObj?.code ?? "REQUEST_FAILED", errObj?.message ?? `Failed to reject proposal (${res.status})`);
   }
   return {
     ok: true,
@@ -2573,7 +2802,7 @@ export async function fetchProjectActivity(
     if (filters.window) search.set("window", filters.window);
     if (filters.limit !== undefined) search.set("limit", String(filters.limit));
     const qs = search.toString();
-    const res = await fetch(`/api/projects/${encodeURIComponent(project)}/activity${qs ? `?${qs}` : ""}`, { credentials: "include" });
+    const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/activity${qs ? `?${qs}` : ""}`, { credentials: "include" });
     if (!res.ok) {
       return {
         project,
@@ -2613,7 +2842,7 @@ export async function downloadProjectOpenApiSpec(
   const url = getProjectOpenApiUrl(project, rev);
   const filename = `${project}-openapi.json`;
   try {
-    const res = await fetch(url, { credentials: "include" });
+    const res = await studioFetch(url, { credentials: "include" });
     if (!res.ok) {
       return { ok: false, spec: null, url, filename };
     }
@@ -2667,24 +2896,6 @@ interface StudioAuditLogsResponse {
   entries: StudioAuditLogEntry[];
 }
 
-export async function fetchProjectAuditLogs(project: string, params: { action?: string; actor?: string; limit?: number } = {}): Promise<StudioAuditLogEntry[]> {
-  try {
-    const search = new URLSearchParams();
-    if (params.action) search.set("action", params.action);
-    if (params.actor) search.set("actor", params.actor);
-    if (params.limit !== undefined) search.set("limit", String(params.limit));
-    const qs = search.toString();
-    const res = await fetch(`/api/projects/${encodeURIComponent(project)}/audit-logs${qs ? `?${qs}` : ""}`, { credentials: "include" });
-    if (!res.ok) {
-      return [];
-    }
-    const data = (await res.json()) as Partial<StudioAuditLogsResponse>;
-    return data.auditLogs ?? data.entries ?? [];
-  } catch {
-    return [];
-  }
-}
-
 export interface ProjectRetentionSettingsPayload {
   projectId: string;
   orgId: string;
@@ -2708,7 +2919,7 @@ export async function fetchProjectRetentionSettings(project: string): Promise<Pr
     updatedBy: null,
   };
   try {
-    const res = await fetch(`/api/projects/${encodeURIComponent(project)}/settings/retention`, { credentials: "include" });
+    const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/settings/retention`, { credentials: "include" });
     if (!res.ok) {
       return fallback;
     }
@@ -2734,7 +2945,14 @@ export async function fetchProjectRetentionSettings(project: string): Promise<Pr
   }
 }
 
-export async function updateProjectRetentionSettings(
+/** Story 7.9: a save outside the store's commit path, so Studio shows Saving while it is in flight. */
+export function updateProjectRetentionSettings(
+  ...args: Parameters<typeof updateProjectRetentionSettingsRequest>
+): ReturnType<typeof updateProjectRetentionSettingsRequest> {
+  return trackSave(() => updateProjectRetentionSettingsRequest(...args));
+}
+
+async function updateProjectRetentionSettingsRequest(
   project: string,
   body: {
     runRetentionDays?: number;
@@ -2743,7 +2961,7 @@ export async function updateProjectRetentionSettings(
     additionalRedactKeys?: string[];
   },
 ): Promise<ProjectRetentionSettingsPayload> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/settings/retention`, {
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/settings/retention`, {
     method: "PUT",
     headers: { "content-type": "application/json" },
     credentials: "include",
@@ -2781,20 +2999,19 @@ export interface ApprovalRequestRecord {
   decidedAt: string | null;
   consumedAt: string | null;
   expiresAt: string;
+  /** AD-9: from the server (risky for a production deploy or a destructive migration); Studio never works it out. */
+  risk?: InboxRisk;
 }
 
+/**
+ * Story 8.5 (review fix 2) and 8.8 (review fix 2): a listing that fails throws (a `StudioApiError`), so the Inbox can
+ * say so and retry, and Overview can say the Inbox wasn't checked. One behaviour for every caller.
+ */
 export async function fetchProjectApprovals(project: string, status?: ApprovalRequestStatus): Promise<ApprovalRequestRecord[]> {
-  try {
-    const qs = status ? `?status=${encodeURIComponent(status)}` : "";
-    const res = await fetch(`/api/projects/${encodeURIComponent(project)}/approvals${qs}`, {
-      credentials: "include",
-    });
-    if (!res.ok) return [];
-    const data = (await res.json()) as { approvals?: ApprovalRequestRecord[] };
-    return data.approvals ?? [];
-  } catch {
-    return [];
-  }
+  const qs = status ? `?status=${encodeURIComponent(status)}` : "";
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/approvals${qs}`, { credentials: "include" });
+  const data = await readJsonOrThrow<{ approvals?: ApprovalRequestRecord[] } | null>(res, "Failed to load the approval requests");
+  return data?.approvals ?? [];
 }
 
 /** Approves or rejects a pending request as the signed-in Studio user (editor+). */
@@ -2802,10 +3019,11 @@ export async function decideProjectApproval(
   project: string,
   approvalId: string,
   decision: "approve" | "reject",
+  fromPhone = false,
 ): Promise<{ ok: true; approval: ApprovalRequestRecord } | { ok: false; status: number; code: string; message: string }> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/approvals/${encodeURIComponent(approvalId)}/${decision}`, {
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/approvals/${encodeURIComponent(approvalId)}/${decision}`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...(fromPhone ? FROM_PHONE : {}) },
     credentials: "include",
     body: "{}",
   });
@@ -2844,7 +3062,7 @@ export interface ConnectedProjectSummary {
 export type ConnectedProjectShadowEntry =
   { group: string; exact: boolean; compared: number; differing: number; checkedAt: string; exactSince?: string } | { group: string; error: true };
 
-export interface ConnectedProjectStatus {
+interface ConnectedProjectStatus {
   version: 1;
   project?: string;
   generatedAt: string;
@@ -2873,7 +3091,8 @@ export interface ConnectedProjectOverview {
   timeline: ConnectedProjectTimelineEntry[];
 }
 
-class StudioApiError extends Error {
+/** An API refusal with its wire code (AD-10): `describeError` maps the code to copy. */
+export class StudioApiError extends Error {
   readonly status: number;
   readonly code: string;
   constructor(status: number, code: string, message: string) {
@@ -2895,7 +3114,7 @@ async function readJsonOrThrow<T>(res: Response, fallback: string): Promise<T> {
 const orgPath = (orgId: string) => `/api/orgs/${encodeURIComponent(orgId)}`;
 
 export async function fetchOrgCloudflareTokens(orgId: string): Promise<CloudflareTokenMetadataSummary[]> {
-  const res = await fetch(`${orgPath(orgId)}/cloudflare-tokens`, { credentials: "include" });
+  const res = await studioFetch(`${orgPath(orgId)}/cloudflare-tokens`, { credentials: "include" });
   return (await readJsonOrThrow<{ tokens: CloudflareTokenMetadataSummary[] }>(res, "Failed to load Cloudflare tokens")).tokens ?? [];
 }
 
@@ -2907,7 +3126,7 @@ export async function saveAnalyticsToken(
   orgId: string,
   body: { accountId: string; accountName?: string; token: string },
 ): Promise<CloudflareTokenMetadataSummary> {
-  const res = await fetch(`${orgPath(orgId)}/cloudflare-tokens`, {
+  const res = await studioFetch(`${orgPath(orgId)}/cloudflare-tokens`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     credentials: "include",
@@ -2917,7 +3136,7 @@ export async function saveAnalyticsToken(
 }
 
 export async function fetchConnectedProjects(orgId: string): Promise<ConnectedProjectSummary[]> {
-  const res = await fetch(`${orgPath(orgId)}/connected-projects`, { credentials: "include" });
+  const res = await studioFetch(`${orgPath(orgId)}/connected-projects`, { credentials: "include" });
   return (await readJsonOrThrow<{ projects: ConnectedProjectSummary[] }>(res, "Failed to load connected projects")).projects ?? [];
 }
 
@@ -2925,7 +3144,7 @@ export async function createConnectedProject(
   orgId: string,
   body: { name: string; baseUrl: string; statusKey: string; tokenRef: string; dataset: string },
 ): Promise<ConnectedProjectSummary> {
-  const res = await fetch(`${orgPath(orgId)}/connected-projects`, {
+  const res = await studioFetch(`${orgPath(orgId)}/connected-projects`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     credentials: "include",
@@ -2943,7 +3162,7 @@ export async function updateConnectedProjectSecrets(
   id: string,
   body: { statusKey?: string; tokenRef?: string },
 ): Promise<ConnectedProjectSummary> {
-  const res = await fetch(`${orgPath(orgId)}/connected-projects/${encodeURIComponent(id)}`, {
+  const res = await studioFetch(`${orgPath(orgId)}/connected-projects/${encodeURIComponent(id)}`, {
     method: "PATCH",
     headers: { "content-type": "application/json" },
     credentials: "include",
@@ -2953,12 +3172,12 @@ export async function updateConnectedProjectSecrets(
 }
 
 export async function deleteConnectedProject(orgId: string, id: string): Promise<void> {
-  const res = await fetch(`${orgPath(orgId)}/connected-projects/${encodeURIComponent(id)}`, { method: "DELETE", credentials: "include" });
+  const res = await studioFetch(`${orgPath(orgId)}/connected-projects/${encodeURIComponent(id)}`, { method: "DELETE", credentials: "include" });
   await readJsonOrThrow<{ ok: true }>(res, "Failed to remove the connected project");
 }
 
 export async function fetchConnectedProjectOverview(orgId: string, id: string, window: ConnectedProjectWindow): Promise<ConnectedProjectOverview> {
-  const res = await fetch(`${orgPath(orgId)}/connected-projects/${encodeURIComponent(id)}/overview?window=${encodeURIComponent(window)}`, {
+  const res = await studioFetch(`${orgPath(orgId)}/connected-projects/${encodeURIComponent(id)}/overview?window=${encodeURIComponent(window)}`, {
     credentials: "include",
   });
   return readJsonOrThrow<ConnectedProjectOverview>(res, "Failed to load the overview");
@@ -2979,7 +3198,7 @@ export interface IntegrationImportRequest {
   summary?: string;
 }
 
-export type ImportReportStatus = "mapped" | "normalized" | "curated" | "approximated" | "unsupported";
+type ImportReportStatus = "mapped" | "normalized" | "curated" | "approximated" | "unsupported";
 
 interface ImportReportEntry {
   op: string | null;
@@ -3028,13 +3247,13 @@ export class IntegrationImportApiError extends Error {
   }
 }
 
-async function postIntegrationImport<T>(project: string, route: "preview" | "proposal", body: IntegrationImportRequest): Promise<T> {
+async function postIntegrationImport<T>(project: string, route: "preview" | "proposal", body: IntegrationImportRequest, signal?: AbortSignal): Promise<T> {
   const path = `/api/projects/${encodeURIComponent(project)}/integrations/import/${route}`;
   // An uploaded spec is sent as the raw body (the rest in the query), so Studio caps the spec's own bytes as they stream.
   const src = body.source;
   const res =
     src.kind === "upload"
-      ? await fetch(
+      ? await studioFetch(
           `${path}?${new URLSearchParams({
             app: body.app,
             ...(src.filename ? { filename: src.filename } : {}),
@@ -3043,9 +3262,15 @@ async function postIntegrationImport<T>(project: string, route: "preview" | "pro
             ...(body.expectedSpecHash ? { expectedSpecHash: body.expectedSpecHash } : {}),
             ...(body.summary ? { summary: body.summary } : {}),
           }).toString()}`,
-          { method: "POST", headers: { "content-type": "application/octet-stream" }, credentials: "include", body: src.text },
+          { method: "POST", headers: { "content-type": "application/octet-stream" }, credentials: "include", body: src.text, ...(signal ? { signal } : {}) },
         )
-      : await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, credentials: "include", body: JSON.stringify(body) });
+      : await studioFetch(path, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify(body),
+          ...(signal ? { signal } : {}),
+        });
   const data = (await res.json().catch(() => null)) as (Record<string, unknown> & { error?: { code?: string; message?: string } }) | null;
   if (!res.ok || !data) {
     throw new IntegrationImportApiError(data?.error?.code ?? "IMPORT_FAILED", data?.error?.message ?? `Import request failed (${res.status})`, res.status);
@@ -3053,8 +3278,12 @@ async function postIntegrationImport<T>(project: string, route: "preview" | "pro
   return data as T;
 }
 
-export function previewIntegrationImport(project: string, body: IntegrationImportRequest): Promise<{ project: string; preview: IntegrationImportPreview }> {
-  return postIntegrationImport(project, "preview", body);
+export function previewIntegrationImport(
+  project: string,
+  body: IntegrationImportRequest,
+  signal?: AbortSignal,
+): Promise<{ project: string; preview: IntegrationImportPreview }> {
+  return postIntegrationImport(project, "preview", body, signal);
 }
 
 export function proposeIntegrationImport(
@@ -3062,4 +3291,349 @@ export function proposeIntegrationImport(
   body: IntegrationImportRequest,
 ): Promise<{ project: string; proposalId: string; status: string; revision?: number; proposal?: ProposalRecord; preview: IntegrationImportPreview }> {
   return postIntegrationImport(project, "proposal", body);
+}
+
+// ============================================================================
+// Story 8.7 — History as one timeline: the reads and the revert the History page's hooks (src/data/) use. Unlike the
+// legacy fetchers above, a refusal is thrown with its wire code (AD-10), so the page shows a sentence, Retry and Details.
+// ============================================================================
+
+const projectPath = (project: string) => `/api/projects/${encodeURIComponent(project)}`;
+
+/** One page of a project's revisions, newest first, as the server pages them (`beforeRevision` asks for older ones). */
+export interface RevisionHistoryPage {
+  revisions: RevisionSummary[];
+  hasMore: boolean;
+  nextBeforeRevision: number | null;
+}
+
+export async function fetchRevisionHistory(project: string, params: { limit?: number; beforeRevision?: number } = {}): Promise<RevisionHistoryPage> {
+  const search = new URLSearchParams();
+  if (params.limit !== undefined) search.set("limit", String(params.limit));
+  if (params.beforeRevision !== undefined) search.set("beforeRevision", String(params.beforeRevision));
+  const qs = search.toString();
+  const res = await studioFetch(`${projectPath(project)}/revisions${qs ? `?${qs}` : ""}`, { credentials: "include" });
+  const data = await readJsonOrThrow<Partial<RevisionHistoryPage>>(res, "Failed to load the project's revisions");
+  return { revisions: data.revisions ?? [], hasMore: data.hasMore === true, nextBeforeRevision: data.nextBeforeRevision ?? null };
+}
+
+/** The project's activity feed, filtered as the server filters it (`type` takes a comma-separated list). */
+export async function fetchActivityEvents(
+  project: string,
+  filters: { type?: string; author?: string; window?: string; limit?: number } = {},
+): Promise<ActivityFeedEventPayload[]> {
+  const search = new URLSearchParams();
+  if (filters.type) search.set("type", filters.type);
+  if (filters.author) search.set("author", filters.author);
+  if (filters.window) search.set("window", filters.window);
+  if (filters.limit !== undefined) search.set("limit", String(filters.limit));
+  const qs = search.toString();
+  const res = await studioFetch(`${projectPath(project)}/activity${qs ? `?${qs}` : ""}`, { credentials: "include" });
+  const data = await readJsonOrThrow<Partial<ProjectActivityFeedResponse>>(res, "Failed to load the project's activity");
+  return data.events ?? [];
+}
+
+/** The semantic diff between two revisions of the project. */
+export async function fetchRevisionDiff(project: string, fromRevision: number, toRevision: number): Promise<SemanticDiffPayload> {
+  const res = await studioFetch(`${projectPath(project)}/diff?from=${fromRevision}&to=${toRevision}`, { credentials: "include" });
+  return readJsonOrThrow<SemanticDiffPayload>(res, `Failed to load the changes between revisions ${fromRevision} and ${toRevision}`);
+}
+
+/** The newest `limit` entries of the project's audit log (the server pages by limit only, at most 500). */
+export async function fetchAuditLogPage(project: string, params: { limit: number }): Promise<StudioAuditLogEntry[]> {
+  const res = await studioFetch(`${projectPath(project)}/audit-logs?limit=${params.limit}`, { credentials: "include" });
+  const data = await readJsonOrThrow<Partial<StudioAuditLogsResponse>>(res, "Failed to load the audit log");
+  return data.auditLogs ?? data.entries ?? [];
+}
+
+/**
+ * Makes a new revision that puts the project back the way it was at `targetRevision` (the existing revert endpoint).
+ * `baseRevision` is the latest revision the person saw: when someone changed the project since, the server refuses with
+ * CONFLICT. A refusal keeps its wire code; a validation refusal's issue messages are its message.
+ */
+export function revertProject(project: string, targetRevision: number, baseRevision: number): Promise<CommitOpsResponse> {
+  return trackSave(async () => {
+    const res = await studioFetch(`${projectPath(project)}/revert`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ targetRevision, baseRevision }),
+    });
+    const data = (await res.json().catch(() => null)) as
+      (CommitOpsResponse & { error?: { code?: string; message?: string; issues?: Array<{ message?: string }> } }) | null;
+    if (!res.ok || !data) {
+      const issues = data?.error?.issues?.map((issue) => issue.message).filter((m): m is string => Boolean(m)) ?? [];
+      const message = issues.length > 0 ? issues.join("; ") : (data?.error?.message ?? `Revert to revision ${targetRevision} failed (${res.status})`);
+      throw new StudioApiError(res.status, data?.error?.code ?? "REQUEST_FAILED", message);
+    }
+    return data;
+  });
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Story 8.9: starter templates (`GET /api/templates`) and applying one to a project through the import endpoint.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** A starter template as the server lists it: what Studio's template cards show. */
+export interface StarterTemplate {
+  id: string;
+  name: string;
+  /** The preset's own description (long and technical). */
+  description: string;
+  /** What you get, in one line of plain words; older servers may not send it. */
+  summary?: string;
+  /** The brick ids it turns on, in order. */
+  bricks: string[];
+  entities: string[];
+  workflows: string[];
+  /** The template's blueprint, as the server builds it. */
+  blueprint?: BlueprintState;
+}
+
+/** The starter templates, in the server's order. */
+export async function fetchStarterTemplates(): Promise<StarterTemplate[]> {
+  const res = await studioFetch("/api/templates", { credentials: "include" });
+  const data = await readJsonOrThrow<{ templates?: StarterTemplate[] }>(res, "Failed to load the templates");
+  return data.templates ?? [];
+}
+
+/** What the import endpoint answers: the one new revision the template made. */
+export interface ApplyTemplateResult {
+  project: string;
+  revision: number;
+  parentRevision?: number;
+  state: BlueprintState;
+  readiness?: ReadinessResult;
+}
+
+/**
+ * Applies a template's blueprint to the project through the import endpoint, as the old Overview's preset buttons did
+ * (mode "replace", with the template id for the onboarding funnel). The server makes exactly one revision. A refusal
+ * keeps its wire code; a validation refusal's issue messages are its message.
+ */
+export function applyTemplate(project: string, blueprint: BlueprintState, templateId: string): Promise<ApplyTemplateResult> {
+  return trackSave(async () => {
+    const res = await studioFetch(`${projectPath(project)}/import`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ bundle: { ...blueprint, project }, mode: "replace", templateId }),
+    });
+    const data = (await res.json().catch(() => null)) as
+      (ApplyTemplateResult & { error?: { code?: string; message?: string; issues?: Array<{ message?: string }> } }) | null;
+    if (!res.ok || !data) {
+      const issues = data?.error?.issues?.map((issue) => issue.message).filter((m): m is string => Boolean(m)) ?? [];
+      const message = issues.length > 0 ? issues.join("; ") : (data?.error?.message ?? `Adding the template failed (${res.status})`);
+      throw new StudioApiError(res.status, data?.error?.code ?? "REQUEST_FAILED", message);
+    }
+    return data;
+  });
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Story 11.16: the org's members and invites (the 11.15 members API, with invites), and the signed-in person's own
+// invites. Adding someone who is not a member is an invite they accept in Studio.
+
+interface OrgMember {
+  userId: string;
+  name: string | null;
+  /** Only owners and admins get emails. */
+  email?: string | null;
+  role: StudioOrgRole;
+  joinedAt: string;
+}
+
+interface OrgInvite {
+  id: string;
+  /** The email the admin typed. */
+  email: string;
+  role: StudioOrgRole;
+  invitedBy: { userId: string; name: string | null };
+  createdAt: string;
+  expiresAt: string;
+}
+
+export interface OrgMembersPayload {
+  members: OrgMember[];
+  /** Open invites; only owners and admins get them. */
+  invites?: OrgInvite[];
+}
+
+/** `GET /api/orgs/:orgId/members`: any member. */
+export async function fetchOrgMembers(orgId: string): Promise<OrgMembersPayload> {
+  const res = await studioFetch(`${orgPath(orgId)}/members`, { credentials: "include" });
+  const data = await readJsonOrThrow<OrgMembersPayload>(res, "Failed to load members");
+  return { members: data.members ?? [], ...(data.invites ? { invites: data.invites } : {}) };
+}
+
+/**
+ * `POST /api/orgs/:orgId/members` by email: an existing member's role changes (201); anyone else gets an invite (202),
+ * the same answer whether or not the email has an account.
+ */
+export async function inviteOrgMember(orgId: string, email: string, role: StudioOrgRole): Promise<{ kind: "invited" | "member" }> {
+  const res = await studioFetch(`${orgPath(orgId)}/members`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email, role }),
+  });
+  await readJsonOrThrow<unknown>(res, "Failed to add the member");
+  return { kind: res.status === 202 ? "invited" : "member" };
+}
+
+/** `PATCH /api/orgs/:orgId/members/:userId`. */
+export async function changeOrgMemberRole(orgId: string, userId: string, role: StudioOrgRole): Promise<void> {
+  const res = await studioFetch(`${orgPath(orgId)}/members/${encodeURIComponent(userId)}`, {
+    method: "PATCH",
+    credentials: "include",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ role }),
+  });
+  await readJsonOrThrow<unknown>(res, "Failed to change the role");
+}
+
+/** `DELETE /api/orgs/:orgId/members/:userId`. */
+export async function removeOrgMember(orgId: string, userId: string): Promise<void> {
+  const res = await studioFetch(`${orgPath(orgId)}/members/${encodeURIComponent(userId)}`, { method: "DELETE", credentials: "include" });
+  await readJsonOrThrow<unknown>(res, "Failed to remove the member");
+}
+
+/** `DELETE /api/orgs/:orgId/invites/:inviteId`. */
+export async function cancelOrgInvite(orgId: string, inviteId: string): Promise<void> {
+  const res = await studioFetch(`${orgPath(orgId)}/invites/${encodeURIComponent(inviteId)}`, { method: "DELETE", credentials: "include" });
+  await readJsonOrThrow<unknown>(res, "Failed to cancel the invite");
+}
+
+/**
+ * Story 11.17: `PATCH /api/projects/:project`: the project's display name (a person only, builder or higher). An empty
+ * name clears it (the slug is shown). The slug never changes.
+ */
+export async function renameProject(project: string, displayName: string): Promise<{ project: string; orgId: string; displayName: string | null }> {
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}`, {
+    method: "PATCH",
+    credentials: "include",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ displayName }),
+  });
+  return readJsonOrThrow<{ project: string; orgId: string; displayName: string | null }>(res, "Failed to rename the project");
+}
+
+/**
+ * Story 11.18: `DELETE /api/projects/:project`: deletes the project and Studio's state for it (owner or admin, a person
+ * only). `confirmProject` is the slug as typed; the server compares it exactly. The app on Cloudflare keeps running.
+ */
+export async function deleteProject(project: string, confirmProject: string): Promise<{ deletedProject: string; orgId: string; pendingPurge: boolean }> {
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}`, {
+    method: "DELETE",
+    credentials: "include",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ confirmProject }),
+  });
+  return readJsonOrThrow<{ deletedProject: string; orgId: string; pendingPurge: boolean }>(res, "Failed to delete the project");
+}
+
+export interface MyInvite {
+  id: string;
+  orgId: string;
+  orgName: string;
+  role: StudioOrgRole;
+  invitedByName: string | null;
+  createdAt: string;
+  expiresAt: string;
+}
+
+/** `GET /api/me/invites`: the signed-in person's open invites. */
+export async function fetchMyInvites(): Promise<MyInvite[]> {
+  const res = await studioFetch("/api/me/invites", { credentials: "include" });
+  return (await readJsonOrThrow<{ invites: MyInvite[] }>(res, "Failed to load invites")).invites ?? [];
+}
+
+/**
+ * `POST /api/me/invites/:inviteId/accept` or `/decline`. An accept names the role the person saw (`expectedRole`); if
+ * the invite changed meanwhile the server answers 409 INVITE_CHANGED and nothing happens.
+ */
+export async function answerMyInvite(inviteId: string, answer: "accept" | "decline", expectedRole: StudioOrgRole): Promise<void> {
+  const res = await studioFetch(`/api/me/invites/${encodeURIComponent(inviteId)}/${answer}`, {
+    method: "POST",
+    credentials: "include",
+    ...(answer === "accept" ? { headers: { "content-type": "application/json" }, body: JSON.stringify({ expectedRole }) } : {}),
+  });
+  await readJsonOrThrow<unknown>(res, answer === "accept" ? "Failed to accept the invite" : "Failed to decline the invite");
+}
+
+// Story 11.13: the org's agents (MCP tokens), from the 11.12 API: the list, a scope change and a revoke.
+
+export type AgentScope = "read" | "edit" | "deploy" | "connect";
+
+export interface AgentTokenSummary {
+  id: string;
+  orgId: string;
+  /** The agent's name, as the client gave it when it was connected. */
+  clientName: string;
+  projectId: string | null;
+  scopes: AgentScope[];
+  /** The member the token acts for, and their role now (null once they left the org). */
+  userId: string;
+  userName: string | null;
+  userRole?: "owner" | "admin" | "builder" | "viewer" | null;
+  createdAt: string;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+}
+
+/** `GET /api/orgs/:orgId/mcp-tokens?projectId=`: owner or admin only (the server refuses everyone else). */
+export async function fetchProjectAgents(orgId: string, projectId: string): Promise<AgentTokenSummary[]> {
+  const res = await studioFetch(`${orgPath(orgId)}/mcp-tokens?projectId=${encodeURIComponent(projectId)}`, { credentials: "include" });
+  return (await readJsonOrThrow<{ tokens: AgentTokenSummary[] }>(res, "Failed to load agents")).tokens ?? [];
+}
+
+/** Story 11.14: a token just issued. `token` is the secret itself: shown once, never stored or logged. */
+export interface IssuedAgentToken {
+  token: string;
+  id: string;
+  clientName: string;
+  projectId: string;
+  scopes: AgentScope[];
+}
+
+/**
+ * `POST /api/orgs/:orgId/mcp-tokens`: issues a token bound to one project that acts for the signed-in person (owner or
+ * admin; the server refuses anyone else). The answer is the only time the token is ever sent.
+ */
+export async function issueAgentToken(orgId: string, input: { projectId: string; scopes: AgentScope[]; clientName: string }): Promise<IssuedAgentToken> {
+  const res = await studioFetch(`${orgPath(orgId)}/mcp-tokens`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  const body = await readJsonOrThrow<{ token?: unknown; id?: unknown; clientName?: unknown; projectId?: unknown; scopes?: unknown }>(
+    res,
+    "Failed to connect the agent",
+  );
+  if (typeof body.token !== "string" || typeof body.id !== "string") throw new StudioApiError(res.status, "REQUEST_FAILED", "The answer had no token");
+  return {
+    token: body.token,
+    id: body.id,
+    clientName: typeof body.clientName === "string" ? body.clientName : input.clientName,
+    projectId: typeof body.projectId === "string" ? body.projectId : input.projectId,
+    scopes: Array.isArray(body.scopes) ? (body.scopes.filter((s) => typeof s === "string") as AgentScope[]) : input.scopes,
+  };
+}
+
+/** `PATCH /api/orgs/:orgId/mcp-tokens/:tokenId`: replaces the agent's scopes (one to four). */
+export async function updateAgentScopes(orgId: string, tokenId: string, scopes: AgentScope[]): Promise<AgentTokenSummary> {
+  const res = await studioFetch(`${orgPath(orgId)}/mcp-tokens/${encodeURIComponent(tokenId)}`, {
+    method: "PATCH",
+    credentials: "include",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ scopes }),
+  });
+  return (await readJsonOrThrow<{ mcpToken: AgentTokenSummary }>(res, "Failed to change the agent's scopes")).mcpToken;
+}
+
+/** `DELETE /api/orgs/:orgId/mcp-tokens/:tokenId`: the agent's token stops working at once. */
+export async function revokeAgent(orgId: string, tokenId: string): Promise<void> {
+  const res = await studioFetch(`${orgPath(orgId)}/mcp-tokens/${encodeURIComponent(tokenId)}`, { method: "DELETE", credentials: "include" });
+  await readJsonOrThrow<unknown>(res, "Failed to revoke the agent");
 }

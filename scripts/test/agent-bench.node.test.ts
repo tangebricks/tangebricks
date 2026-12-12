@@ -2657,8 +2657,23 @@ describe("story 1.32: payloads built from the published schema; full CRUD for ev
 describe("briefs and results stay private", () => {
   const repo = resolve(import.meta.dirname, "..", "..");
   const privateDir = join(repo, "_bmad-output", "initiative-projectx-roadmap");
-  const gitGrep = (needle: string) =>
-    spawnSync("git", ["grep", "-I", "-l", "-i", "-F", "--untracked", "--exclude-standard", "-e", needle], { cwd: repo, encoding: "utf8" });
+  // The files, tracked or to be committed, that hold any of the needles (fixed strings, any case), read from stdin. One
+  // `git grep` for all of them: one per needle took ~30s on its own, past the test timeout under a full parallel run
+  // (story 8.13). Exit 1 is "no match"; anything else (a git error) fails rather than passing as "nothing found".
+  const gitGrep = (needles: readonly string[], paths: readonly string[] = []): string[] => {
+    const res = spawnSync(
+      "git",
+      ["-c", "core.quotePath=false", "grep", "-I", "-l", "-i", "-F", "--untracked", "--exclude-standard", "-f", "-", "--", ...paths],
+      {
+        cwd: repo,
+        encoding: "utf8",
+        input: needles.map((n) => `${n}\n`).join(""),
+        maxBuffer: 64 * 1024 * 1024,
+      },
+    );
+    expect([0, 1], res.stderr).toContain(res.status);
+    return res.stdout.split(/\r?\n/).filter((line) => line !== "");
+  };
 
   test("nothing under the private roadmap folder is tracked", () => {
     const tracked = spawnSync("git", ["ls-files", "--", "_bmad-output/initiative-projectx-roadmap"], { cwd: repo, encoding: "utf8" });
@@ -2687,8 +2702,11 @@ describe("briefs and results stay private", () => {
         }
       }
     }
-    const found = needles.filter((n) => gitGrep(n).stdout.trim() !== "").map((n) => n.slice(0, 20));
+    // Only when some file matches: which needles, checked one by one against just those files, for the message.
+    const files = needles.length > 0 ? gitGrep(needles) : [];
+    const found = files.length > 0 ? needles.filter((n) => gitGrep([n], files).length > 0).map((n) => n.slice(0, 20)) : [];
     expect(found).toEqual([]);
+    expect(files).toEqual([]);
   });
 });
 

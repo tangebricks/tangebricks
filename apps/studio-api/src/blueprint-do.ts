@@ -1,5 +1,9 @@
 import type { DurableObject as CfDurableObject } from "cloudflare:workers";
 import { STUDIO_PREVIEW_WORKSPACE } from "./preview-workspace.ts";
+import { approvalInboxTitle, deliverInboxFrame, emitInboxEvent, inboxFrameOf } from "./inbox-events.ts";
+import { agentConnectedFrameOf, deliverAgentFrame } from "./agent-events.ts";
+import type { InboxFrame, InboxSocketTarget } from "./inbox-events.ts";
+import { InboxPusher } from "./push/send.ts";
 import { catalog } from "@tangebricks/assembler/catalog";
 
 const DurableObjectBase = (await import("cloudflare:workers")
@@ -35,14 +39,20 @@ import {
   applyOps,
   buildCatalogNodeRegistry,
   buildImportOps,
+  carriesRestore,
+  classifyApprovalRisk,
   collectOpTargets,
   computeReadiness,
   computeSemanticDiff,
   createEmptyBlueprint,
+  describeProposal,
   evaluateProposalSelection,
   exportBlueprintBundle,
+  inverseFingerprint,
   parseBlueprintBundle,
   semanticHash,
+  triggerKindOf,
+  withProposalDescription,
 } from "@tangebricks/blueprint";
 
 const catalogNodeRegistry = buildCatalogNodeRegistry(catalog);
@@ -50,7 +60,9 @@ import type {
   BlueprintBundle,
   BlueprintState,
   BlueprintValidationError,
+  InboxRisk,
   Op,
+  ProposalReadContext,
   ProposalRecord,
   ProposalStatus,
   ReadinessResult,
@@ -64,11 +76,22 @@ import type { RunRecord, StepEvent, TelemetryWebhookPayload, TelemetryWsFrame } 
 export interface StudioApiEnv {
   BLUEPRINT_DO: DurableObjectNamespace;
   STUDIO_DB: D1Like;
-  DB?: D1Like;
   /** Deploy environment switch; "production" refuses placeholder executors (story 0.9). */
   PX_ENVIRONMENT?: string;
   /** "fake" deploys to the in-memory Cloudflare fake (tests only; refused in production). Absent: the real Cloudflare client. */
   PX_DEPLOY_CLIENT?: string;
+  /**
+   * Story 11.2: the deploy kits, in Studio's own static assets (/__kits/<kitHash>/{manifest.json,kit.pack}, and
+   * /__kits/current.json, this Studio's own kit, both written by `pnpm kit:build -- --assets`). With it, a real deploy
+   * composes the Worker from a kit; with no kit installed it refuses with KITS_NOT_CONFIGURED.
+   */
+  KITS?: { fetch(request: Request): Promise<Response> };
+  /** Story 11.2: "esbuild" uses the injected Node bundler (a dev fallback) even where kits are configured. */
+  PX_DEPLOY_BUILDER?: string;
+  /** Story 8.15: the hosted sandboxes, one Durable Object (SandboxDO) per project sandbox. Required unless PX_SANDBOX_PLATFORM=memory. */
+  SANDBOX_DO?: DurableObjectNamespace;
+  /** "memory" runs hosted sandboxes in one isolate's memory (tests and local harnesses only; refused outside test/development). */
+  PX_SANDBOX_PLATFORM?: string;
   /** Comma-separated user ids of platform operators; only they may use `/api/admin/*` (story 16). */
   PX_PLATFORM_OPERATORS?: string;
   /** Comma-separated origins allowed to call with credentials (CORS, CSRF, WebSocket); unset = same origin only. */
@@ -76,6 +99,15 @@ export interface StudioApiEnv {
   BETTER_AUTH_SECRET?: string;
   PX_VAULT_KEY?: string;
   PX_CONN_KEY?: string;
+  /** Story 12.2: the VAPID public key (base64url, uncompressed P-256) push subscriptions are made with; unset = push off. */
+  VAPID_PUBLIC_KEY?: string;
+  /**
+   * Story 12.3: the VAPID private key (base64url of the P-256 scalar). A secret, set with `wrangler secret put`: never in
+   * wrangler.jsonc, the repo, a response, a log line or the web bundle. Read only by push/vapid-config.ts.
+   */
+  VAPID_PRIVATE_KEY?: string;
+  /** Story 12.3: the contact subject push services see (mailto: or https:); a plain var. */
+  VAPID_SUBJECT?: string;
   PX_TOKEN_KEK?: string;
   PX_TOKEN_KEK_VERSION?: string;
   PX_TOKEN_KEK_MAP?: Record<number, string>;
@@ -104,6 +136,8 @@ export interface ApplyOpsInput {
   ops: unknown[];
   mode?: "apply" | "propose";
   proposalId?: string;
+  /** AD-9: whether the project is live in production, for the risk stored on a new proposal (studio-api sets it). */
+  liveProduction?: boolean;
 }
 
 export interface AcceptProposalInput {
@@ -397,7 +431,8 @@ CREATE TABLE IF NOT EXISTS studio_mcp_tokens (
   scopes TEXT NOT NULL,
   revoked_at TEXT,
   created_at TEXT NOT NULL,
-  project_id TEXT
+  project_id TEXT,
+  last_used_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS studio_audit_log (
@@ -577,9 +612,35 @@ CREATE TABLE IF NOT EXISTS deployment_steps (
   action TEXT NOT NULL,
   status TEXT NOT NULL,
   summary TEXT NOT NULL,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  started_at TEXT,
+  finished_at TEXT,
+  duration_ms INTEGER
 );
 CREATE INDEX IF NOT EXISTS deployment_steps_deploy_idx ON deployment_steps(deploy_id, step_order);
+CREATE INDEX IF NOT EXISTS deployment_steps_project_env_idx ON deployment_steps(project_id, env_name, created_at);
+CREATE TABLE IF NOT EXISTS sandbox_deploys (
+  deploy_id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  sandbox_id TEXT NOT NULL,
+  env_name TEXT NOT NULL DEFAULT 'preview',
+  status TEXT NOT NULL CHECK (status IN ('running', 'succeeded', 'failed')),
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  failed_at TEXT,
+  duration_ms INTEGER,
+  error_code TEXT,
+  failed_step TEXT
+);
+CREATE INDEX IF NOT EXISTS sandbox_deploys_project_idx ON sandbox_deploys(project_id, started_at);
+-- Story 8.12: the starter template a project's blueprint came from, so its first sandbox deploy can add sample rows.
+CREATE TABLE IF NOT EXISTS studio_project_templates (
+  project_id TEXT PRIMARY KEY,
+  org_id TEXT NOT NULL,
+  template_id TEXT NOT NULL,
+  revision INTEGER,
+  applied_at TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS onboarding_funnel_events (
   event_id TEXT PRIMARY KEY,
@@ -688,22 +749,23 @@ CREATE TABLE IF NOT EXISTS studio_connection_requests (
 CREATE INDEX IF NOT EXISTS studio_connection_requests_project_idx ON studio_connection_requests(project_id, status);
 
 CREATE TABLE IF NOT EXISTS px_connections (
-  ref TEXT PRIMARY KEY,
+  ref TEXT NOT NULL,
   project_id TEXT NOT NULL DEFAULT 'default',
   env_name TEXT NOT NULL DEFAULT 'preview',
   workspace_id TEXT NOT NULL DEFAULT 'default',
   app TEXT NOT NULL,
-  auth_type TEXT NOT NULL,
+  auth_type TEXT NOT NULL DEFAULT 'apiKey',
   label TEXT NOT NULL DEFAULT '',
   scopes_json TEXT NOT NULL DEFAULT '[]',
   ciphertext_b64 TEXT NOT NULL,
   iv_b64 TEXT NOT NULL,
   key_hint TEXT NOT NULL DEFAULT '••••',
   status TEXT NOT NULL DEFAULT 'connected',
-  expires_at TEXT,
-  refresh_lock_until TEXT,
+  expires_at INTEGER,
+  refresh_lock_until INTEGER,
   last_checked_at TEXT,
-  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (project_id, ref)
 );
 CREATE INDEX IF NOT EXISTS idx_px_connections_project_app ON px_connections(project_id, app, status);
 
@@ -789,6 +851,73 @@ export const STUDIO_APPROVAL_REQUESTS_DDL: readonly string[] = [
   "CREATE INDEX IF NOT EXISTS studio_approval_requests_project_idx ON studio_approval_requests(org_id, project_id, status, created_at)",
 ];
 
+/**
+ * Story 8.10: the step times, added to deployment_steps tables created before they existed (nullable, so old rows read as
+ * null). Tables created now already have them. A database is marked done (per isolate) only when every ALTER either
+ * added its column or found it there already (a duplicate-column error); any other error leaves it unmarked, so the next
+ * request tries again.
+ */
+const SANDBOX_DEPLOY_TIMING_COLUMNS: readonly string[] = [
+  "ALTER TABLE deployment_steps ADD COLUMN started_at TEXT",
+  "ALTER TABLE deployment_steps ADD COLUMN finished_at TEXT",
+  "ALTER TABLE deployment_steps ADD COLUMN duration_ms INTEGER",
+];
+const sandboxDeployTimingColumnsAdded = new WeakSet<object>();
+
+/** Story 8.2 (AD-9): the plain summary and risk stored on each proposal, added to proposals tables created before them. */
+const PROPOSAL_DESCRIPTION_COLUMNS: readonly string[] = [
+  "ALTER TABLE proposals ADD COLUMN plain_summary_json TEXT",
+  "ALTER TABLE proposals ADD COLUMN risk_json TEXT",
+];
+
+/** A stored JSON column, or null when it is empty or does not parse (an old row is then described on read). */
+function parseStoredJson<T>(text: string | null | undefined): T | null {
+  if (!text) return null;
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    return parsed && typeof parsed === "object" ? (parsed as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+function isMissingColumnError(error: unknown): boolean {
+  const message = error instanceof Error ? `${error.message} ${String((error as { cause?: unknown }).cause ?? "")}` : String(error);
+  return /no such column|has no column named/i.test(message);
+}
+
+function isDuplicateColumnError(error: unknown): boolean {
+  const message = error instanceof Error ? `${error.message} ${String((error as { cause?: unknown }).cause ?? "")}` : String(error);
+  return /duplicate column/i.test(message);
+}
+
+/** Exported for its test only. */
+export async function addSandboxDeployTimingColumnsOnce(db: D1Like): Promise<void> {
+  if (sandboxDeployTimingColumnsAdded.has(db)) return;
+  let allPresent = true;
+  for (const sql of SANDBOX_DEPLOY_TIMING_COLUMNS) {
+    try {
+      await db.prepare(sql).run();
+    } catch (error) {
+      if (!isDuplicateColumnError(error)) {
+        allPresent = false;
+        console.error("deployment_steps timing column not added yet:", error instanceof Error ? error.message : error);
+      }
+    }
+  }
+  if (allPresent) sandboxDeployTimingColumnsAdded.add(db);
+}
+
+/** Story 11.15: a user id as studio-api writes it (Better Auth ids and seeded test ids); the socket tag is built from it. */
+const SOCKET_USER_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+
+/** Story 11.15: the close code a removed member's open socket gets (application range, "forbidden"). */
+export const MEMBER_REMOVED_CLOSE_CODE = 4403;
+
+function socketUserTag(userId: string): string {
+  return `user:${userId}`;
+}
+
 export async function ensureStudioD1Schema(db: D1Like): Promise<void> {
   await db.batch([
     db.prepare(
@@ -811,7 +940,7 @@ export async function ensureStudioD1Schema(db: D1Like): Promise<void> {
       "CREATE TABLE IF NOT EXISTS studio_org_members (org_id TEXT NOT NULL, user_id TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('owner', 'admin', 'builder', 'viewer')), created_at TEXT NOT NULL, PRIMARY KEY (org_id, user_id))",
     ),
     db.prepare(
-      "CREATE TABLE IF NOT EXISTS studio_mcp_tokens (id TEXT PRIMARY KEY, org_id TEXT NOT NULL, user_id TEXT NOT NULL, client_name TEXT NOT NULL, token_hash TEXT UNIQUE NOT NULL, scopes TEXT NOT NULL, revoked_at TEXT, created_at TEXT NOT NULL, project_id TEXT)",
+      "CREATE TABLE IF NOT EXISTS studio_mcp_tokens (id TEXT PRIMARY KEY, org_id TEXT NOT NULL, user_id TEXT NOT NULL, client_name TEXT NOT NULL, token_hash TEXT UNIQUE NOT NULL, scopes TEXT NOT NULL, revoked_at TEXT, created_at TEXT NOT NULL, project_id TEXT, last_used_at TEXT)",
     ),
     db.prepare(
       "CREATE TABLE IF NOT EXISTS studio_audit_log (id TEXT PRIMARY KEY, org_id TEXT NOT NULL, project_id TEXT, actor_type TEXT NOT NULL, actor_id TEXT NOT NULL, action TEXT NOT NULL, status TEXT NOT NULL, details_json TEXT, created_at TEXT NOT NULL)",
@@ -855,9 +984,17 @@ export async function ensureStudioD1Schema(db: D1Like): Promise<void> {
     ),
     db.prepare("CREATE INDEX IF NOT EXISTS deployments_project_env_idx ON deployments(project_id, env_name, created_at)"),
     db.prepare(
-      "CREATE TABLE IF NOT EXISTS deployment_steps (step_id TEXT PRIMARY KEY, deploy_id TEXT NOT NULL, project_id TEXT NOT NULL, env_name TEXT NOT NULL, step_order INTEGER NOT NULL, step_name TEXT NOT NULL, resource_kind TEXT NOT NULL, resource_name TEXT NOT NULL, action TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NOT NULL, created_at TEXT NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS deployment_steps (step_id TEXT PRIMARY KEY, deploy_id TEXT NOT NULL, project_id TEXT NOT NULL, env_name TEXT NOT NULL, step_order INTEGER NOT NULL, step_name TEXT NOT NULL, resource_kind TEXT NOT NULL, resource_name TEXT NOT NULL, action TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NOT NULL, created_at TEXT NOT NULL, started_at TEXT, finished_at TEXT, duration_ms INTEGER)",
     ),
     db.prepare("CREATE INDEX IF NOT EXISTS deployment_steps_deploy_idx ON deployment_steps(deploy_id, step_order)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS deployment_steps_project_env_idx ON deployment_steps(project_id, env_name, created_at)"),
+    db.prepare(
+      "CREATE TABLE IF NOT EXISTS sandbox_deploys (deploy_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, sandbox_id TEXT NOT NULL, env_name TEXT NOT NULL DEFAULT 'preview', status TEXT NOT NULL CHECK (status IN ('running', 'succeeded', 'failed')), started_at TEXT NOT NULL, finished_at TEXT, failed_at TEXT, duration_ms INTEGER, error_code TEXT, failed_step TEXT)",
+    ),
+    db.prepare("CREATE INDEX IF NOT EXISTS sandbox_deploys_project_idx ON sandbox_deploys(project_id, started_at)"),
+    db.prepare(
+      "CREATE TABLE IF NOT EXISTS studio_project_templates (project_id TEXT PRIMARY KEY, org_id TEXT NOT NULL, template_id TEXT NOT NULL, revision INTEGER, applied_at TEXT NOT NULL)",
+    ),
     db.prepare(
       "CREATE TABLE IF NOT EXISTS onboarding_funnel_events (event_id TEXT PRIMARY KEY, org_id TEXT NOT NULL, project_id TEXT, actor_id TEXT NOT NULL, step TEXT NOT NULL CHECK (step IN ('wizard_opened', 'template_link_clicked', 'token_submitted', 'verification_failed', 'verification_succeeded', 'token_disconnected')), metadata_json TEXT, created_at TEXT NOT NULL)",
     ),
@@ -891,7 +1028,7 @@ export async function ensureStudioD1Schema(db: D1Like): Promise<void> {
     ),
     db.prepare("CREATE INDEX IF NOT EXISTS studio_connection_requests_project_idx ON studio_connection_requests(project_id, status)"),
     db.prepare(
-      "CREATE TABLE IF NOT EXISTS px_connections (ref TEXT PRIMARY KEY, project_id TEXT NOT NULL DEFAULT 'default', env_name TEXT NOT NULL DEFAULT 'preview', workspace_id TEXT NOT NULL DEFAULT 'default', app TEXT NOT NULL, auth_type TEXT NOT NULL, label TEXT NOT NULL DEFAULT '', scopes_json TEXT NOT NULL DEFAULT '[]', ciphertext_b64 TEXT NOT NULL, iv_b64 TEXT NOT NULL, key_hint TEXT NOT NULL DEFAULT '••••', status TEXT NOT NULL DEFAULT 'connected', expires_at TEXT, refresh_lock_until TEXT, last_checked_at TEXT, updated_at TEXT NOT NULL DEFAULT (datetime('now')))",
+      "CREATE TABLE IF NOT EXISTS px_connections (ref TEXT NOT NULL, project_id TEXT NOT NULL DEFAULT 'default', env_name TEXT NOT NULL DEFAULT 'preview', workspace_id TEXT NOT NULL DEFAULT 'default', app TEXT NOT NULL, auth_type TEXT NOT NULL DEFAULT 'apiKey', label TEXT NOT NULL DEFAULT '', scopes_json TEXT NOT NULL DEFAULT '[]', ciphertext_b64 TEXT NOT NULL, iv_b64 TEXT NOT NULL, key_hint TEXT NOT NULL DEFAULT '••••', status TEXT NOT NULL DEFAULT 'connected', expires_at INTEGER, refresh_lock_until INTEGER, last_checked_at TEXT, updated_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (project_id, ref))",
     ),
     db.prepare("CREATE INDEX IF NOT EXISTS idx_px_connections_project_app ON px_connections(project_id, app, status)"),
     db.prepare(
@@ -931,12 +1068,97 @@ export async function ensureStudioD1Schema(db: D1Like): Promise<void> {
     .prepare("ALTER TABLE deployments ADD COLUMN rollback_from_deploy_id TEXT")
     .run()
     .catch(() => {});
+  await addSandboxDeployTimingColumnsOnce(db);
   // Story 0.15: every MCP token is bound to one project. Older databases get the column here; rows
   // without a project are refused by resolveStudioCaller.
   await db
     .prepare("ALTER TABLE studio_mcp_tokens ADD COLUMN project_id TEXT")
     .run()
     .catch(() => {});
+  // Story 11.12: when each token was last used. Added here only (migration 0011 is a no-op, see its comment). Only the
+  // duplicate-column answer means the column is there; anything else is logged, since every token call reads it.
+  await db
+    .prepare("ALTER TABLE studio_mcp_tokens ADD COLUMN last_used_at TEXT")
+    .run()
+    .catch((error: unknown) => {
+      if (!/duplicate column name/i.test(error instanceof Error ? `${error.message} ${String((error as { cause?: unknown }).cause ?? "")}` : String(error))) {
+        console.error("studio_mcp_tokens.last_used_at column not added:", error instanceof Error ? error.message : error);
+      }
+    });
+  // Story 11.3: each deploy token's last Re-check result (passed or not). Added here only, as last_used_at is (migration
+  // 0012 is a no-op for the same reason as 0011).
+  await db
+    .prepare("ALTER TABLE deploy_tokens ADD COLUMN last_check_json TEXT")
+    .run()
+    .catch((error: unknown) => {
+      if (!/duplicate column name/i.test(error instanceof Error ? `${error.message} ${String((error as { cause?: unknown }).cause ?? "")}` : String(error))) {
+        console.error("deploy_tokens.last_check_json column not added:", error instanceof Error ? error.message : error);
+      }
+    });
+  // Story 11.10: when a provider sign-in last completed for a connection (set only by the OAuth callback). Added here
+  // only, as last_used_at is (migration 0013 is a no-op for the same reason as 0011).
+  await db
+    .prepare("ALTER TABLE studio_connections_metadata ADD COLUMN authorized_at TEXT")
+    .run()
+    .catch((error: unknown) => {
+      if (!/duplicate column name/i.test(error instanceof Error ? `${error.message} ${String((error as { cause?: unknown }).cause ?? "")}` : String(error))) {
+        console.error("studio_connections_metadata.authorized_at column not added:", error instanceof Error ? error.message : error);
+      }
+    });
+  // Story 11.16: in-app invites to an organization (migration 0014 is a no-op; the table is made here). An invite is
+  // pending until the invited person accepts or declines it, an owner or admin cancels it, or it expires. At most one
+  // pending invite per org and email.
+  await db.batch([
+    db.prepare(
+      "CREATE TABLE IF NOT EXISTS studio_org_invites (id TEXT PRIMARY KEY, org_id TEXT NOT NULL, email TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('owner', 'admin', 'builder', 'viewer')), invited_by TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'declined', 'cancelled')), created_at TEXT NOT NULL, expires_at TEXT NOT NULL, responded_at TEXT, responded_by TEXT, issued_at TEXT)",
+    ),
+    db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS studio_org_invites_pending_idx ON studio_org_invites(org_id, email) WHERE status = 'pending'"),
+    db.prepare("CREATE INDEX IF NOT EXISTS studio_org_invites_email_idx ON studio_org_invites(email, status)"),
+  ]);
+  // Story 11.16 review: when the invite was first issued (a refresh never moves it; created_at and expires_at do). The
+  // account-age check for an owner or admin accept compares against it. Earlier builds of this story made the table
+  // without the column, so it is added here too; a row without it falls back to created_at.
+  await db
+    .prepare("ALTER TABLE studio_org_invites ADD COLUMN issued_at TEXT")
+    .run()
+    .catch((error: unknown) => {
+      if (!/duplicate column name/i.test(error instanceof Error ? `${error.message} ${String((error as { cause?: unknown }).cause ?? "")}` : String(error))) {
+        console.error("studio_org_invites.issued_at column not added:", error instanceof Error ? error.message : error);
+      }
+    });
+  // Story 11.11: a token saved while it still lacks a permission (the connect sheet's Re-check finishes it). Added here
+  // only, as last_used_at is (migration 0015 is a no-op for the same reason as 0011).
+  await db
+    .prepare("ALTER TABLE deploy_tokens ADD COLUMN pending_at TEXT")
+    .run()
+    .catch((error: unknown) => {
+      if (!/duplicate column name/i.test(error instanceof Error ? `${error.message} ${String((error as { cause?: unknown }).cause ?? "")}` : String(error))) {
+        console.error("deploy_tokens.pending_at column not added:", error instanceof Error ? error.message : error);
+      }
+    });
+  // Story 11.17: a project's display name (migration 0016 is a no-op; the column is added here). Null means none: the
+  // slug is shown. The Blueprint DO's own projects table is not touched; the name lives on STUDIO_DB only.
+  await db
+    .prepare("ALTER TABLE projects ADD COLUMN display_name TEXT")
+    .run()
+    .catch((error: unknown) => {
+      if (!/duplicate column name/i.test(error instanceof Error ? `${error.message} ${String((error as { cause?: unknown }).cause ?? "")}` : String(error))) {
+        console.error("projects.display_name column not added:", error instanceof Error ? error.message : error);
+      }
+    });
+  // Story 12.2: web push subscriptions, one row per device and org (migration 0017 is a no-op; the table is made here).
+  // Keyed by the org and the endpoint's sha256 (endpoint_hash); the sender (12.7) reads it.
+  await db.batch([
+    db.prepare(
+      "CREATE TABLE IF NOT EXISTS studio_push_subscriptions (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, org_id TEXT NOT NULL, endpoint TEXT NOT NULL, endpoint_hash TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL, device_label TEXT, vapid_key_id TEXT NOT NULL, created_at TEXT NOT NULL, last_seen_at TEXT NOT NULL, last_success_at TEXT, failure_count INTEGER NOT NULL DEFAULT 0, expires_at TEXT, UNIQUE (org_id, endpoint_hash))",
+    ),
+    db.prepare("CREATE INDEX IF NOT EXISTS studio_push_subscriptions_member_idx ON studio_push_subscriptions(org_id, user_id, last_seen_at)"),
+    // Story 12.7: each device's last push per project, for the one-push-per-minute coalescing (migration 0018 is a no-op).
+    db.prepare(
+      "CREATE TABLE IF NOT EXISTS studio_push_sends (subscription_id TEXT NOT NULL, project_id TEXT NOT NULL, sent_at TEXT NOT NULL, PRIMARY KEY (subscription_id, project_id))",
+    ),
+    db.prepare("CREATE INDEX IF NOT EXISTS studio_push_sends_project_idx ON studio_push_sends(project_id, sent_at)"),
+  ]);
   // Story 0.21: the shared rate limiter's counters for the custom login and signup (hashed keys only, no workspace).
   // A failure is logged, not thrown: the limiter then fails closed with 503 RATE_LIMIT_UNAVAILABLE on auth routes.
   await applyMigration(db, PX_RATE_LIMITS_DDL).catch((error: unknown) => {
@@ -971,6 +1193,12 @@ function summarizeOp(op: Op): string {
       return `add workflow ${op.workflow.id}`;
     case "remove_workflow":
       return `remove workflow ${op.workflowId}`;
+    case "rename_workflow":
+      return `rename workflow ${op.workflowId} to ${op.name.trim()}`;
+    case "set_workflow_trigger":
+      return op.trigger === null && op.step === null
+        ? `remove the trigger of workflow ${op.workflowId}`
+        : `set the trigger of workflow ${op.workflowId} to ${triggerKindOf(op.trigger)}`;
     case "add_node":
       return `add node ${op.node.id} in ${op.workflowId}`;
     case "update_node":
@@ -1009,12 +1237,63 @@ export function generateBatchSummary(ops: Op[]): string {
   return `${summarizeOp(ops[0]!)} (+${ops.length - 1} more)`;
 }
 
-export class BlueprintDO extends DurableObjectBase<StudioApiEnv> {
+/** Story 8.3: how long after an approval expired its `expired` event may still be sent (a late alarm's grace). */
+const APPROVAL_EXPIRY_GRACE_MS = 24 * 60 * 60 * 1000;
+
+/** Story 8.3 review fix 4: where the alarm counts its failed runs in a row (reset by a run that succeeds). */
+const ALARM_FAILURES_KEY = "approval_expiry_alarm_failures";
+const ALARM_RETRY_DELAYS_MS = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000] as const;
+
+/** How long the alarm waits after its `failures`-th failure in a row: 1 min, 5 min, 15 min, then hourly. */
+export function alarmRetryDelayMs(failures: number): number {
+  const index = Math.min(Math.max(1, Math.floor(failures)), ALARM_RETRY_DELAYS_MS.length) - 1;
+  return ALARM_RETRY_DELAYS_MS[index]!;
+}
+
+/** Story 8.3: an approval row as the expiry sweep reads it from STUDIO_DB. */
+interface ExpiringApprovalRow {
+  id: string;
+  project_id: string;
+  action: string;
+  env: string;
+  target: string;
+  summary_json: string;
+  expires_at: string;
+}
+
+export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements InboxSocketTarget {
   private tablesInitialized = false;
+  /** Story 8.2: whether the proposals table has plain_summary_json and risk_json (false until an ALTER confirms it). */
+  private proposalColumnsReady = false;
+
+  /** Story 12.7: web push for new Inbox items, run in the background (push/send.ts). */
+  public readonly inboxPusher: InboxPusher;
 
   constructor(ctx: DurableObjectState, env: StudioApiEnv) {
     super(ctx, env);
     this.ensureTables();
+    this.inboxPusher = new InboxPusher(
+      () => ({ db: this.env.STUDIO_DB, env: this.env, fetch: (url, init) => fetch(url, init), proposalAgent: (id) => this.proposalAgentName(id) }),
+      // A DO keeps running a started promise after it answers; waitUntil (where the runtime has it) says so explicitly.
+      (promise) => (this.ctx as unknown as { waitUntil?: (p: Promise<unknown>) => void }).waitUntil?.(promise),
+    );
+  }
+
+  /** Story 12.7 (AD-8): each delivered inbox frame; a created item's push starts here and never holds the caller. */
+  public inboxFrameSent(frame: InboxFrame): void {
+    this.inboxPusher.frameSent(frame);
+  }
+
+  /** Story 12.7: the agent's name (its MCP client name) on a proposal an agent made, or null. */
+  private proposalAgentName(proposalId: string): string | null {
+    const row = this.ctx.storage.sql.exec("SELECT actor_json FROM proposals WHERE proposal_id = ? LIMIT 1", proposalId).toArray()[0] as
+      { actor_json?: unknown } | undefined;
+    try {
+      const actor = JSON.parse(String(row?.actor_json ?? "null")) as { type?: unknown; client?: unknown } | null;
+      return actor?.type === "agent" && typeof actor.client === "string" ? actor.client : null;
+    } catch {
+      return null;
+    }
   }
 
   public ensureTables(): void {
@@ -1112,7 +1391,9 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> {
         reviewed_by TEXT,
         rejection_reason TEXT,
         accepted_rev INTEGER,
-        accepted_op_ids_json TEXT
+        accepted_op_ids_json TEXT,
+        plain_summary_json TEXT,
+        risk_json TEXT
       );
 
       CREATE INDEX IF NOT EXISTS idx_proposals_project_created
@@ -1128,7 +1409,22 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> {
     } catch {
       // Column already exists
     }
-    this.tablesInitialized = true;
+    // Story 8.2 (AD-9): proposals tables created before the plain summary and risk get them as nullable columns, so old
+    // rows read as null (and are described on read). The tables count as ready only when each ALTER added its column or
+    // found it there already; any other error leaves them unmarked, so the next call tries again.
+    let proposalColumnsReady = true;
+    for (const sql of PROPOSAL_DESCRIPTION_COLUMNS) {
+      try {
+        this.ctx.storage.sql.exec(sql);
+      } catch (error) {
+        if (!isDuplicateColumnError(error)) {
+          proposalColumnsReady = false;
+          console.error("proposals column not added yet:", error instanceof Error ? error.message : error);
+        }
+      }
+    }
+    this.proposalColumnsReady = proposalColumnsReady;
+    this.tablesInitialized = proposalColumnsReady;
   }
 
   /** Deletes all of this object's storage (every table and key) and its alarm, closes its sockets, and starts empty. */
@@ -1156,6 +1452,7 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> {
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
     this.tablesInitialized = false;
+    this.proposalColumnsReady = false;
     this.ensureTables();
   }
 
@@ -1677,6 +1974,37 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> {
     }));
   }
 
+  /** A 422 when an op carries `restore` but is not an inverse a revision of this project stored; else null. */
+  private refuseUnstoredRestore(ops: readonly unknown[]): ApplyBatchOutcome | null {
+    const restoring = ops.filter(carriesRestore);
+    if (restoring.length === 0) return null;
+    const rows = this.ctx.storage.sql
+      .exec<{ inverse_ops_json: string }>(`SELECT inverse_ops_json FROM revisions WHERE inverse_ops_json LIKE '%"restore":true%'`)
+      .toArray();
+    const stored = new Set<string>();
+    for (const row of rows) {
+      for (const inv of JSON.parse(row.inverse_ops_json) as unknown[]) stored.add(inverseFingerprint(inv));
+    }
+    const stray = restoring.find((op) => !stored.has(inverseFingerprint(op)));
+    if (!stray) return null;
+    const opId = typeof (stray as { opId?: unknown }).opId === "string" ? (stray as { opId: string }).opId : "op";
+    return {
+      ok: false,
+      status: 422,
+      error: {
+        code: "VALIDATION_FAILED",
+        issues: [
+          {
+            code: "RESTORE_NOT_ALLOWED",
+            path: `ops.${opId}.restore`,
+            message: "restore is set only on the undo of a stored revision; a new change can't carry it",
+            suggestedFix: "Remove restore from the op, or undo with the revert endpoint (revert_to_revision)",
+          },
+        ],
+      },
+    };
+  }
+
   public async applyBatch(rawInput: ApplyOpsInput): Promise<ApplyBatchOutcome> {
     this.ensureTables();
     // Story 6.13: an imported API applied directly by a human records that human as the one who acknowledged its losses.
@@ -1703,6 +2031,12 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> {
         },
       };
     }
+
+    // Story 9.5 review: `restore` skips checks a new change must pass, so only an inverse this project stored with one
+    // of its revisions may carry it (undo, revert and Studio's history replay send exactly those). A caller's own op
+    // with `restore` is refused, for an apply and a proposal alike.
+    const restoreRefusal = this.refuseUnstoredRestore(input.ops);
+    if (restoreRefusal) return restoreRefusal;
 
     const txResult = this.ctx.storage.transactionSync((): ApplyBatchOutcome & { updatedAt?: string; committedOps?: Op[] } => {
       // 1. Check idempotent retry: if every op in the batch has an opId already recorded in committed_ops
@@ -1964,21 +2298,26 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> {
           );
         }
 
-        this.ctx.storage.sql.exec(
-          `INSERT INTO proposals (
-            proposal_id, project, base_rev, actor_json, ops_json, summary, status,
-            diff_json, proposed_state_json, proposed_readiness_json, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`,
-          proposalId,
-          input.project,
-          currentRevision,
-          JSON.stringify(input.author),
-          JSON.stringify(parsedIncomingOps),
-          summary,
-          JSON.stringify(diff),
-          JSON.stringify(proposedState),
-          JSON.stringify(proposedReadiness),
-          nowIso,
+        // AD-9: the plain summary and risk are worked out once, here, and stored, so every read gives the same answer.
+        const description = describeProposal(parsedIncomingOps, diff, {
+          currentState,
+          currentCatalogVersion: currentState.metadata?.catalogVersion ?? null,
+          liveProduction: input.liveProduction === true,
+        });
+        this.insertProposalRow(
+          [
+            proposalId,
+            input.project,
+            currentRevision,
+            JSON.stringify(input.author),
+            JSON.stringify(parsedIncomingOps),
+            summary,
+            JSON.stringify(diff),
+            JSON.stringify(proposedState),
+            JSON.stringify(proposedReadiness),
+            nowIso,
+          ],
+          description,
         );
 
         const proposalRecord: ProposalRecord = {
@@ -1998,6 +2337,7 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> {
           rejectionReason: null,
           acceptedRev: null,
           acceptedOpIds: null,
+          ...description,
         };
 
         const currentSemanticHash = semanticHash(currentState);
@@ -2186,6 +2526,15 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> {
   }
 
   private broadcastProposalEvent(action: "created" | "accepted" | "partially_accepted" | "rejected", proposal: ProposalRecord, revision?: number): void {
+    // AD-8: every proposal write sends its Inbox event (ids, plain summary, risk level). The full `proposal` frame below
+    // stays only for the legacy store until stories 8.5 and 8.13 remove its readers.
+    void emitInboxEvent(this, proposal.project, {
+      kind: "proposal",
+      id: proposal.proposalId,
+      event: action === "created" ? "created" : "decided",
+      title: proposal.plainSummary ?? null,
+      risk: proposal.risk?.level ?? null,
+    });
     const payload = JSON.stringify({
       type: "proposal",
       action,
@@ -2203,25 +2552,45 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> {
     }
   }
 
-  private rowToProposalRecord(row: {
-    proposal_id: string;
-    project: string;
-    base_rev: number;
-    actor_json: string;
-    ops_json: string;
-    summary: string;
-    status: string;
-    diff_json: string;
-    proposed_state_json: string;
-    proposed_readiness_json: string;
-    created_at: string;
-    reviewed_at: string | null;
-    reviewed_by: string | null;
-    rejection_reason: string | null;
-    accepted_rev: number | null;
-    accepted_op_ids_json: string | null;
-  }): ProposalRecord {
-    return {
+  private rowToProposalRecord(
+    row: {
+      proposal_id: string;
+      project: string;
+      base_rev: number;
+      actor_json: string;
+      ops_json: string;
+      summary: string;
+      status: string;
+      diff_json: string;
+      proposed_state_json: string;
+      proposed_readiness_json: string;
+      created_at: string;
+      reviewed_at: string | null;
+      reviewed_by: string | null;
+      rejection_reason: string | null;
+      accepted_rev: number | null;
+      accepted_op_ids_json: string | null;
+      plain_summary_json?: string | null;
+      risk_json?: string | null;
+    },
+    context: ProposalReadContext = {},
+  ): ProposalRecord {
+    // AD-9: the stored plain summary and risk; a row from before story 8.2 (or one that does not parse) is described now.
+    const plain = parseStoredJson<{ sentence?: unknown; details?: unknown }>(row.plain_summary_json);
+    const risk = parseStoredJson<InboxRisk>(row.risk_json);
+    const stored = {
+      ...(plain && typeof plain.sentence === "string"
+        ? {
+            plainSummary: plain.sentence,
+            plainSummaryDetails: Array.isArray(plain.details) ? plain.details.filter((d): d is string => typeof d === "string") : [],
+          }
+        : {}),
+      ...(risk && (risk.level === "risky" || risk.level === "normal") && Array.isArray(risk.reasons)
+        ? { risk: { level: risk.level, reasons: risk.reasons } }
+        : {}),
+    };
+    const record: ProposalRecord = {
+      ...stored,
       proposalId: row.proposal_id,
       project: row.project,
       baseRev: Number(row.base_rev),
@@ -2239,54 +2608,86 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> {
       acceptedRev: row.accepted_rev !== null && row.accepted_rev !== undefined ? Number(row.accepted_rev) : null,
       acceptedOpIds: row.accepted_op_ids_json ? (JSON.parse(row.accepted_op_ids_json) as string[]) : null,
     };
+    if (record.plainSummary !== undefined && record.risk !== undefined) return record;
+    // A row from before story 8.2 (or with unreadable values): described from its base revision's snapshot when one is
+    // stored for exactly that revision (cheap), else its proposed state, and with live production when the reader knows.
+    const described = withProposalDescription(record, { baseState: this.snapshotStateAt(record.project, record.baseRev), ...context });
+    // Lazy backfill: written back once the description used the real live-production answer, so later reads are stable.
+    if (context.liveProduction !== undefined && this.proposalColumnsReady) {
+      try {
+        this.ctx.storage.sql.exec(
+          "UPDATE proposals SET plain_summary_json = ?, risk_json = ? WHERE proposal_id = ? AND project = ?",
+          JSON.stringify({ sentence: described.plainSummary, details: described.plainSummaryDetails }),
+          JSON.stringify(described.risk),
+          record.proposalId,
+          record.project,
+        );
+      } catch (error) {
+        console.error("proposal description not backfilled:", error instanceof Error ? error.message : error);
+      }
+    }
+    return described;
   }
 
-  public listProposals(project: string, statusFilter?: string): ProposalRecord[] {
-    this.ensureTables();
+  /** The stored snapshot for exactly `revision` (revision 0 is the empty blueprint), or null: no replay. */
+  private snapshotStateAt(project: string, revision: number): BlueprintState | null {
+    if (revision === 0) return createEmptyBlueprint(project);
+    try {
+      const rows = this.ctx.storage.sql.exec<{ state_json: string }>("SELECT state_json FROM snapshots WHERE revision = ? LIMIT 1", revision).toArray();
+      return rows[0] ? (JSON.parse(rows[0].state_json) as BlueprintState) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Inserts a proposal with its description; when the description columns are missing, without them (described on read). */
+  private insertProposalRow(values: unknown[], description: { plainSummary: string; plainSummaryDetails: string[]; risk: InboxRisk }): void {
+    const base = "proposal_id, project, base_rev, actor_json, ops_json, summary, status, diff_json, proposed_state_json, proposed_readiness_json, created_at";
+    if (this.proposalColumnsReady) {
+      try {
+        this.ctx.storage.sql.exec(
+          `INSERT INTO proposals (${base}, plain_summary_json, risk_json) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)`,
+          ...values,
+          JSON.stringify({ sentence: description.plainSummary, details: description.plainSummaryDetails }),
+          JSON.stringify(description.risk),
+        );
+        return;
+      } catch (error) {
+        if (!isMissingColumnError(error)) throw error;
+        this.proposalColumnsReady = false;
+      }
+    }
+    this.ctx.storage.sql.exec(`INSERT INTO proposals (${base}) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`, ...values);
+  }
+
+  /** Reads proposal rows with the description columns when they exist, and without them otherwise (never a 500). */
+  private selectProposalRows(where: string, ...bindings: unknown[]): Array<Parameters<BlueprintDO["rowToProposalRecord"]>[0]> {
     type ProposalSqlRow = Parameters<BlueprintDO["rowToProposalRecord"]>[0];
+    const base =
+      "proposal_id, project, base_rev, actor_json, ops_json, summary, status, diff_json, proposed_state_json, proposed_readiness_json, created_at, reviewed_at, reviewed_by, rejection_reason, accepted_rev, accepted_op_ids_json";
+    if (this.proposalColumnsReady) {
+      try {
+        return this.ctx.storage.sql.exec<ProposalSqlRow>(`SELECT ${base}, plain_summary_json, risk_json FROM proposals ${where}`, ...bindings).toArray();
+      } catch (error) {
+        if (!isMissingColumnError(error)) throw error;
+        this.proposalColumnsReady = false;
+      }
+    }
+    return this.ctx.storage.sql.exec<ProposalSqlRow>(`SELECT ${base} FROM proposals ${where}`, ...bindings).toArray();
+  }
+
+  public listProposals(project: string, statusFilter?: string, context: ProposalReadContext = {}): ProposalRecord[] {
+    this.ensureTables();
     const rows = statusFilter
-      ? this.ctx.storage.sql
-          .exec<ProposalSqlRow>(
-            `SELECT proposal_id, project, base_rev, actor_json, ops_json, summary, status,
-                    diff_json, proposed_state_json, proposed_readiness_json, created_at,
-                    reviewed_at, reviewed_by, rejection_reason, accepted_rev, accepted_op_ids_json
-             FROM proposals
-             WHERE project = ? AND status = ?
-             ORDER BY created_at DESC, rowid DESC`,
-            project,
-            statusFilter,
-          )
-          .toArray()
-      : this.ctx.storage.sql
-          .exec<ProposalSqlRow>(
-            `SELECT proposal_id, project, base_rev, actor_json, ops_json, summary, status,
-                    diff_json, proposed_state_json, proposed_readiness_json, created_at,
-                    reviewed_at, reviewed_by, rejection_reason, accepted_rev, accepted_op_ids_json
-             FROM proposals
-             WHERE project = ?
-             ORDER BY created_at DESC, rowid DESC`,
-            project,
-          )
-          .toArray();
-    return rows.map((r) => this.rowToProposalRecord(r));
+      ? this.selectProposalRows("WHERE project = ? AND status = ? ORDER BY created_at DESC, rowid DESC", project, statusFilter)
+      : this.selectProposalRows("WHERE project = ? ORDER BY created_at DESC, rowid DESC", project);
+    return rows.map((r) => this.rowToProposalRecord(r, context));
   }
 
-  public getProposal(project: string, proposalId: string): ProposalRecord | null {
+  public getProposal(project: string, proposalId: string, context: ProposalReadContext = {}): ProposalRecord | null {
     this.ensureTables();
-    type ProposalSqlRow = Parameters<BlueprintDO["rowToProposalRecord"]>[0];
-    const rows = this.ctx.storage.sql
-      .exec<ProposalSqlRow>(
-        `SELECT proposal_id, project, base_rev, actor_json, ops_json, summary, status,
-                diff_json, proposed_state_json, proposed_readiness_json, created_at,
-                reviewed_at, reviewed_by, rejection_reason, accepted_rev, accepted_op_ids_json
-         FROM proposals
-         WHERE project = ? AND proposal_id = ?
-         LIMIT 1`,
-        project,
-        proposalId,
-      )
-      .toArray();
-    return rows[0] ? this.rowToProposalRecord(rows[0]) : null;
+    const rows = this.selectProposalRows("WHERE project = ? AND proposal_id = ? LIMIT 1", project, proposalId);
+    return rows[0] ? this.rowToProposalRecord(rows[0], context) : null;
   }
 
   public async acceptProposal(
@@ -2470,6 +2871,139 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> {
     };
   }
 
+  /** AD-8 (story 8.3): the sockets an Inbox event for `project` goes to: that project's only. */
+  public inboxSockets(project: string): WebSocket[] {
+    return this.ctx.getWebSockets(project);
+  }
+
+  /** Story 8.3: the DO-local record of approval expiry: the project it watches and the `expired` events already sent. */
+  private ensureApprovalExpiryTables(): void {
+    this.ctx.storage.sql.exec(`
+      CREATE TABLE IF NOT EXISTS approval_expiry_watch (
+        project TEXT PRIMARY KEY
+      );
+      CREATE TABLE IF NOT EXISTS approval_expiry_sent (
+        approval_id TEXT PRIMARY KEY,
+        expires_at TEXT NOT NULL,
+        sent_at TEXT NOT NULL
+      );
+    `);
+  }
+
+  /**
+   * Story 8.3: keeps the DO's alarm at the earliest `expires_at` of the project's open (pending, or approved and unused)
+   * approval requests. Called after every approval write's Inbox event and by the alarm itself. Composes with any other
+   * alarm duty: an earlier alarm already set is kept.
+   */
+  public async armApprovalExpiry(project: string, nowMs: number = Date.now()): Promise<number | null> {
+    const db = this.env.STUDIO_DB;
+    if (!db) return null;
+    this.ensureApprovalExpiryTables();
+    this.ctx.storage.sql.exec("INSERT OR IGNORE INTO approval_expiry_watch (project) VALUES (?)", project);
+    // Review fix 3: an open approval already past its expiry and not yet announced (one given back by releaseApproval
+    // after its time ran out) is announced now.
+    const due = await db
+      .prepare(
+        `SELECT id FROM studio_approval_requests
+         WHERE project_id = ? AND status IN ('pending', 'approved') AND consumed_at IS NULL AND expires_at <= ? AND expires_at > ?
+         ORDER BY expires_at ASC LIMIT 200`,
+      )
+      .bind(project, new Date(nowMs).toISOString(), new Date(nowMs - APPROVAL_EXPIRY_GRACE_MS).toISOString())
+      .all<{ id: string }>();
+    const unsent = (due.results ?? []).some(
+      (row) => this.ctx.storage.sql.exec("SELECT 1 FROM approval_expiry_sent WHERE approval_id = ? LIMIT 1", row.id).toArray().length === 0,
+    );
+    if (unsent) {
+      await this.scheduleAlarm(nowMs);
+      return nowMs;
+    }
+    const next = await db
+      .prepare(
+        `SELECT MIN(expires_at) AS next FROM studio_approval_requests
+         WHERE project_id = ? AND status IN ('pending', 'approved') AND consumed_at IS NULL AND expires_at > ?`,
+      )
+      .bind(project, new Date(nowMs).toISOString())
+      .first<{ next: string | null }>();
+    const nextMs = next?.next ? Date.parse(next.next) : Number.NaN;
+    if (!Number.isFinite(nextMs)) return null;
+    await this.scheduleAlarm(nextMs);
+    return nextMs;
+  }
+
+  /** Sets the alarm to `atMs` unless one is already set earlier (every duty re-checks its own time when it fires). */
+  private async scheduleAlarm(atMs: number): Promise<void> {
+    const current = await this.ctx.storage.getAlarm();
+    // An alarm time already past is the one running now (or about to): it is replaced, not kept.
+    if (current === null || current > atMs || current <= Date.now()) await this.ctx.storage.setAlarm(atMs);
+  }
+
+  /**
+   * Story 8.3: sends `expired` once for each approval of the watched project that expired since (within a day's grace),
+   * then re-arms for the next open one. The read side already derives "expired" from `expires_at`; this only announces it.
+   */
+  public async sweepExpiredApprovals(nowMs: number = Date.now()): Promise<string[]> {
+    const db = this.env.STUDIO_DB;
+    if (!db) return [];
+    this.ensureApprovalExpiryTables();
+    const nowIso = new Date(nowMs).toISOString();
+    const graceIso = new Date(nowMs - APPROVAL_EXPIRY_GRACE_MS).toISOString();
+    const projects = this.ctx.storage.sql.exec<{ project: string }>("SELECT project FROM approval_expiry_watch").toArray();
+    const sent: string[] = [];
+    for (const { project } of projects) {
+      const rows = await db
+        .prepare(
+          `SELECT id, project_id, action, env, target, summary_json, expires_at FROM studio_approval_requests
+           WHERE project_id = ? AND status IN ('pending', 'approved') AND consumed_at IS NULL AND expires_at <= ? AND expires_at > ?
+           ORDER BY expires_at ASC LIMIT 200`,
+        )
+        .bind(project, nowIso, graceIso)
+        .all<ExpiringApprovalRow>();
+      for (const row of rows.results ?? []) {
+        // Once per approval: the DO is single-threaded and the marker is written before the event goes out.
+        const inserted = this.ctx.storage.sql.exec(
+          "INSERT OR IGNORE INTO approval_expiry_sent (approval_id, expires_at, sent_at) VALUES (?, ?, ?)",
+          row.id,
+          row.expires_at,
+          nowIso,
+        );
+        if (inserted.rowsWritten === 0) continue;
+        let summary: Record<string, unknown> = {};
+        try {
+          const parsed = JSON.parse(row.summary_json) as unknown;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) summary = parsed as Record<string, unknown>;
+        } catch {
+          summary = {};
+        }
+        await emitInboxEvent(this, project, {
+          kind: "approval",
+          id: row.id,
+          event: "expired",
+          title: approvalInboxTitle(row.action, row.env || null, row.target || null),
+          risk: classifyApprovalRisk({ action: row.action, env: row.env || null, summary }).level,
+        });
+        sent.push(row.id);
+      }
+      // A marker past the grace can never be needed again: its approval is out of the sweep's window.
+      this.ctx.storage.sql.exec("DELETE FROM approval_expiry_sent WHERE expires_at <= ?", graceIso);
+      await this.armApprovalExpiry(project, nowMs);
+    }
+    return sent;
+  }
+
+  /** The DO's alarm: runs every alarm duty (today: approval expiry, story 8.3). Each duty re-arms for its own next time. */
+  async alarm(): Promise<void> {
+    try {
+      await this.sweepExpiredApprovals();
+      await this.ctx.storage.delete(ALARM_FAILURES_KEY);
+    } catch (error) {
+      console.error("approval expiry sweep failed:", error instanceof Error ? error.message : error);
+      // Review fix 4: try again with a bounded backoff (1 min, 5 min, 15 min, then hourly) rather than lose the events.
+      const failures = ((await this.ctx.storage.get<number>(ALARM_FAILURES_KEY)) ?? 0) + 1;
+      await this.ctx.storage.put(ALARM_FAILURES_KEY, failures);
+      await this.scheduleAlarm(Date.now() + alarmRetryDelayMs(failures));
+    }
+  }
+
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const project = url.searchParams.get("project") ?? "default-project";
@@ -2632,8 +3166,11 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> {
 
     if (request.method === "GET" && url.pathname === "/proposals") {
       const proposalId = url.searchParams.get("proposalId");
+      // Story 8.2: studio-api says whether production is live, so an old proposal is described (and backfilled) with it.
+      const live = url.searchParams.get("liveProduction");
+      const readContext: ProposalReadContext = live === "1" ? { liveProduction: true } : live === "0" ? { liveProduction: false } : {};
       if (proposalId) {
-        const proposal = this.getProposal(project, proposalId);
+        const proposal = this.getProposal(project, proposalId, readContext);
         if (!proposal) {
           return Response.json(
             {
@@ -2648,7 +3185,7 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> {
         return Response.json({ project, proposal }, { status: 200 });
       }
       const statusFilter = url.searchParams.get("status") ?? undefined;
-      return Response.json({ project, proposals: this.listProposals(project, statusFilter) }, { status: 200 });
+      return Response.json({ project, proposals: this.listProposals(project, statusFilter, readContext) }, { status: 200 });
     }
 
     if (request.method === "POST" && url.pathname === "/proposals") {
@@ -2842,8 +3379,12 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> {
 
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair) as [WebSocket, WebSocket];
-      this.ctx.acceptWebSocket(server, [project]);
-      server.serializeAttachment({ project });
+      // Story 11.15: the socket is also tagged with the person it was opened for (studio-api passes the verified caller's
+      // user id), so removing that person from the org can close it. Tags survive hibernation.
+      const socketUserId = url.searchParams.get("userId");
+      const userTagged = socketUserId !== null && SOCKET_USER_ID_PATTERN.test(socketUserId);
+      this.ctx.acceptWebSocket(server, userTagged ? [project, socketUserTag(socketUserId)] : [project]);
+      server.serializeAttachment(userTagged ? { project, userId: socketUserId } : { project });
 
       const current = this.getProjectState(project);
       server.send(
@@ -2983,6 +3524,56 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> {
         },
         { status: 200 },
       );
+    }
+
+    // Story 11.15: the person was removed from the project's org, so every socket opened for them closes now.
+    if (request.method === "POST" && url.pathname === "/close-user-sockets") {
+      const body = (await request.json().catch(() => ({}))) as { userId?: unknown };
+      const userId = typeof body.userId === "string" ? body.userId : "";
+      if (!SOCKET_USER_ID_PATTERN.test(userId)) {
+        return Response.json({ error: { code: "VALIDATION_FAILED", message: "Expected a user id" } }, { status: 400 });
+      }
+      let closedCount = 0;
+      for (const ws of this.ctx.getWebSockets(socketUserTag(userId))) {
+        try {
+          ws.close(MEMBER_REMOVED_CLOSE_CODE, "membership removed");
+          closedCount += 1;
+        } catch {
+          // Already closed.
+        }
+      }
+      return Response.json({ ok: true, closedCount }, { status: 200 });
+    }
+
+    if (request.method === "POST" && url.pathname === "/inbox-broadcast") {
+      // AD-8: an Inbox event from studio-api's emitInboxEvent. Only the frame's allowed fields are sent on, to this
+      // project's sockets only. An approval event also re-arms the expiry alarm.
+      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      const frame = inboxFrameOf(project, body);
+      if (!frame) {
+        return Response.json({ error: { code: "INVALID_INBOX_EVENT", message: "Expected kind, id and event" } }, { status: 400 });
+      }
+      const broadcastedCount = deliverInboxFrame(this.inboxSockets(project), frame);
+      this.inboxFrameSent(frame);
+      if (frame.kind === "approval") {
+        // Review fix 2: answered first; the alarm is armed after (a slow STUDIO_DB never holds the caller).
+        void this.armApprovalExpiry(project).catch((error: unknown) => {
+          console.error("approval expiry alarm not armed:", error instanceof Error ? error.message : error);
+        });
+      }
+      return Response.json({ ok: true, project, broadcastedCount }, { status: 200 });
+    }
+
+    if (request.method === "POST" && url.pathname === "/agent-broadcast") {
+      // Story 11.24: an agent-connected frame from studio-api's emitAgentConnected. The frame is rebuilt from its allowed
+      // fields only (token id, agent name, the org for the Agents list key) and sent to this project's sockets only.
+      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      const frame = agentConnectedFrameOf(project, body);
+      if (!frame) {
+        return Response.json({ error: { code: "INVALID_AGENT_EVENT", message: "Expected orgId, id and name" } }, { status: 400 });
+      }
+      const broadcastedCount = deliverAgentFrame(this.inboxSockets(project), frame);
+      return Response.json({ ok: true, project, broadcastedCount }, { status: 200 });
     }
 
     if (request.method === "POST" && url.pathname === "/deploy-broadcast") {

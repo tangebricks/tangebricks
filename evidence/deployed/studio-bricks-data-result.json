@@ -1,0 +1,285 @@
+{
+  "story": "10.13",
+  "commandStartedAt": "2026-12-09T03:34:59.991Z",
+  "finishedAt": "2026-12-09T03:39:15.288Z",
+  "completed": true,
+  "mechanism": "studio-web built with vite -> one temporary Worker: main = apps/studio-api/src/index.ts, assets = apps/studio-web/dist with not_found_handling single-page-application and run_worker_first [/api/*, /mcp/*, /mcp], D1 STUDIO_DB with Studio migrations applied remotely, BLUEPRINT_DO and SANDBOX_DO, generated secrets -> npx playwright test --project=live --workers=1 apps/studio-web/e2e-live/bricks-data.live.spec.ts (STUDIO_LIVE_URL) in Chromium: a new owner sees the empty Bricks (In your app, Imported APIs) and Data pages; Import an API refuses an http URL and a loopback host, each with a sentence and a fix and the code only in the closed Details; Turn on Workspace Integration Connections from the Catalog opens the turn-on sheet saying it also turns on Multi-Tenant Hierarchy and listing what it adds, and confirming is one revision; its inspector shows the PX_CONN_KEY need first, Fix lands on the secret, the value typed there and one slider step save as one revision (the server holds the binding, the need is gone); Turn off Multi-Tenant Hierarchy opens the turn-off sheet listing Integration Connections as depending on it, confirming turns off both in one revision and one Ctrl+Z brings both back; in a second project with the Data tables brick and no tables, then an invoices table, the preview sandbox is deployed and seeded, rec_2 is edited in Preview through its confirm and read back after a reload, and Records in Production shows the read-only reason with Add record disabled; the field status is removed only after its name is typed, as one revision. Axe (serious/critical) and the tells check on Bricks and Data, their empty states, the sheets and the inspector. Teardown from the ledger, then confirmed independently with the Cloudflare API.",
+  "names": {
+    "worker": "px-tangebricks-test-f1f2f31e-studio",
+    "database": "px-tangebricks-test-f1f2f31e-studio-db"
+  },
+  "url": "https://px-tangebricks-test-f1f2f31e-studio.<account-subdomain>.workers.dev",
+  "attempts": {
+    "total": 2,
+    "runs": [
+      {
+        "attempt": 1,
+        "at": "2026-12-09T03:30:46.808Z",
+        "result": "failed"
+      },
+      {
+        "attempt": 2,
+        "at": "2026-12-09T03:39:10.928Z",
+        "result": "passed"
+      }
+    ],
+    "attemptNotes": [
+      "Deploy 1 (px-tangebricks-test-8f103d9d): the harness process died during wrangler deploy before any test ran; torn down from its ledger and confirmed gone by the Cloudflare API (0 scripts, D1, DO namespaces, KV).",
+      "Deploy 2 (px-tangebricks-test-6b56551c), run 1: failed at Records in Production. The spec expected no Add record button, but over Production records the deployed Studio shows it disabled beside the read-only reason (the designed lock). The spec now accepts absent or disabled and always asserts the reason. Torn down and confirmed gone.",
+      "Deploy 3 (px-tangebricks-test-f1f2f31e), run 2: passed (3.6 min)."
+    ]
+  },
+  "checks": {
+    "bricksAndData": {
+      "project": "bricks-data-<suffix>",
+      "dataProject": "bricks-data-tables-<suffix>",
+      "importRefusals": [
+        {
+          "url": "http://specs.example/openapi.json",
+          "sentence": "The spec URL must start with https://.",
+          "fix": "Use the https address of the spec.",
+          "code": "IMPORT_URL_NOT_HTTPS",
+          "detailsClosed": true
+        },
+        {
+          "url": "https://127.0.0.1/openapi.json",
+          "sentence": "That address isn't a public https address; private, loopback and metadata hosts are refused.",
+          "fix": "Use a public URL, or upload the file.",
+          "code": "IMPORT_URL_FORBIDDEN",
+          "detailsClosed": true
+        }
+      ],
+      "turnOn": {
+        "brick": "integration-connections",
+        "alsoTurnsOn": "This will also turn on: Multi-Tenant Hierarchy.\n\nMulti-Tenant Hierarchy\nProvides workspace-context",
+        "adds": [
+          {
+            "name": "Routes",
+            "items": [
+              "/api/integrations",
+              "/api/connect"
+            ]
+          },
+          {
+            "name": "Tables",
+            "items": [
+              "int_connections",
+              "int_oauth_states"
+            ]
+          }
+        ],
+        "revisionBefore": 0,
+        "revisionAfter": 1,
+        "revisions": 1,
+        "bricksOnAfter": [
+          "integration-connections",
+          "multi-workspace"
+        ]
+      },
+      "inspector": {
+        "brick": "integration-connections",
+        "blockingNeed": "What it needs first\n\nThe integration-connections brick needs the secret PX_CONN_KEY.\n\nFix\n\nOpen the brick to add the key in its settings.",
+        "needFirstInBody": true,
+        "fixLandedOn": "PX_CONN_KEY",
+        "saved": {
+          "secretBound": [
+            "PX_CONN_KEY"
+          ],
+          "refreshWindowSeconds": 61
+        },
+        "revisionBefore": 1,
+        "revisionAfter": 2,
+        "revisions": 1,
+        "needAfterSave": 0
+      },
+      "turnOff": {
+        "brick": "multi-workspace",
+        "dependentListed": "Workspace Integration Connections\nNeeds workspace-context",
+        "confirmButton": "Turn off 2 bricks",
+        "revisionBefore": 2,
+        "revisionAfterTurnOff": 3,
+        "bricksOnAfterTurnOff": [],
+        "revisionAfterUndo": 4,
+        "bricksOnAfterUndo": [
+          "integration-connections",
+          "multi-workspace"
+        ]
+      },
+      "dataSetup": {
+        "sandboxDeploy": 200,
+        "sandboxDeploySeconds": 7.6,
+        "seed": 200,
+        "seededRows": 3
+      },
+      "records": {
+        "table": "invoices",
+        "edited": {
+          "id": "rec_2",
+          "field": "title",
+          "confirm": "Save the changes to rec_2?",
+          "readBackAfterReload": true
+        },
+        "auditLatest": "You changed rec_2 (title) · less than a minute ago",
+        "production": {
+          "reason": "Production is read-only. Switch to Preview to add or edit records.",
+          "addRecord": "disabled",
+          "editingOn": 0
+        }
+      },
+      "fields": {
+        "table": "invoices",
+        "removed": "status",
+        "disabledUntilTyped": true,
+        "mismatchMessage": "That doesn't match.",
+        "revisionBefore": 2,
+        "revisionAfter": 3,
+        "fieldsAfter": [
+          "title",
+          "amount_cents"
+        ]
+      },
+      "checks": [
+        {
+          "where": "Bricks, In your app, empty",
+          "scope": "[data-testid=view-bricks]",
+          "axeSeriousOrCritical": [],
+          "tells": 0
+        },
+        {
+          "where": "Bricks, Imported APIs, empty",
+          "scope": "[data-testid=view-bricks]",
+          "axeSeriousOrCritical": [],
+          "tells": 0
+        },
+        {
+          "where": "Data, Data tables brick off",
+          "scope": "[data-testid=view-data]",
+          "axeSeriousOrCritical": [],
+          "tells": 0
+        },
+        {
+          "where": "Import sheet with a refusal",
+          "scope": "[data-slot=sheet]",
+          "axeSeriousOrCritical": [],
+          "tells": null
+        },
+        {
+          "where": "Turn-on sheet",
+          "scope": "[data-slot=sheet]",
+          "axeSeriousOrCritical": [],
+          "tells": 0
+        },
+        {
+          "where": "Brick inspector with the blocking need",
+          "scope": "[data-slot=inspector]",
+          "axeSeriousOrCritical": [],
+          "tells": 0
+        },
+        {
+          "where": "Brick inspector with two unsaved fields",
+          "scope": "[data-slot=inspector]",
+          "axeSeriousOrCritical": [],
+          "tells": 0
+        },
+        {
+          "where": "Turn-off sheet",
+          "scope": "[data-slot=sheet]",
+          "axeSeriousOrCritical": [],
+          "tells": 0
+        },
+        {
+          "where": "Turn-off sheet, confirm step",
+          "scope": "[data-slot=sheet]",
+          "axeSeriousOrCritical": [],
+          "tells": 0
+        },
+        {
+          "where": "Bricks, In your app, with bricks",
+          "scope": "[data-testid=view-bricks]",
+          "axeSeriousOrCritical": [],
+          "tells": 0
+        },
+        {
+          "where": "Data, no tables yet",
+          "scope": "[data-testid=view-data]",
+          "axeSeriousOrCritical": [],
+          "tells": 0
+        },
+        {
+          "where": "Records, Preview",
+          "scope": "[data-testid=records-tab]",
+          "axeSeriousOrCritical": [],
+          "tells": 0
+        },
+        {
+          "where": "Data, table list",
+          "scope": "[data-testid=data-list-column]",
+          "axeSeriousOrCritical": [],
+          "tells": 0
+        },
+        {
+          "where": "Records, Production read-only",
+          "scope": "[data-testid=records-tab]",
+          "axeSeriousOrCritical": [],
+          "tells": 0
+        },
+        {
+          "where": "Fields",
+          "scope": "[data-testid=fields-tab]",
+          "axeSeriousOrCritical": [],
+          "tells": 0
+        },
+        {
+          "where": "Remove field confirm",
+          "scope": "[data-slot=dialog]",
+          "axeSeriousOrCritical": [],
+          "tells": null
+        }
+      ],
+      "axe": {
+        "runs": 16,
+        "seriousOrCritical": []
+      },
+      "tells": {
+        "runs": 14,
+        "findings": 0
+      },
+      "seconds": 211
+    }
+  },
+  "teardown": {
+    "resources": [
+      {
+        "kind": "d1_database",
+        "name": "px-tangebricks-test-f1f2f31e-studio-db",
+        "status": "removed"
+      },
+      {
+        "kind": "worker_script",
+        "name": "px-tangebricks-test-f1f2f31e-studio",
+        "status": "removed"
+      }
+    ],
+    "verifiedByApi": {
+      "workerScriptsLeft": 0,
+      "d1DatabasesLeft": 0,
+      "durableObjectNamespacesLeft": 0
+    },
+    "urlAfterTeardown": {
+      "at": "2026-12-09T03:39:30.360Z",
+      "status": 404
+    },
+    "independentCheck": {
+      "at": "2026-12-09T03:39:34.041Z",
+      "workerScriptGet": {
+        "success": false,
+        "errorCode": 10007
+      },
+      "scriptsMatching": 0,
+      "d1Matching": 0,
+      "durableObjectNamespacesMatching": 0,
+      "kvMatching": 0,
+      "r2Matching": null
+    }
+  }
+}

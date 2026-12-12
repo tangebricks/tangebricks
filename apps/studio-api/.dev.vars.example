@@ -12,3 +12,9 @@ PX_TELEMETRY_SECRET=replace-with-32-plus-random-characters
 # Optional: comma-separated user ids of platform operators, the only callers allowed to write all-tenant tables
 # (global feature flags, meter definitions, plan prices) and create admin-console super-admins. Unset means nobody.
 # PX_PLATFORM_OPERATORS=
+# Optional: web push (story 12.3). Without all three, push is off and the rest of the API serves. Make a local pair with
+# `pnpm vapid:keys --state-dir <a folder outside the repo>` and copy the values here; never commit a private key.
+# See docs/push-vapid-keys.md.
+# VAPID_PUBLIC_KEY=
+# VAPID_PRIVATE_KEY=
+# VAPID_SUBJECT=mailto:you@example.com

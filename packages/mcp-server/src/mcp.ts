@@ -6,7 +6,17 @@ import { isMcpScope, requiredScopeForTool, scopesAllow } from "./auth.ts";
 import type { McpTokenVerifier, McpVerifiedToken } from "./auth.ts";
 import { ProjectOutOfScopeError, createInMemoryBlueprintClient, pinBlueprintClient, resolveBlueprintClient, withinRateLimit } from "./store.ts";
 import type { BlueprintAuthor, BlueprintClient, BlueprintDoNamespaceLike } from "./store.ts";
-import { ALL_TOOLS, LEGACY_TOOLS, TOOLS, checkArguments, revertToRevisionTool, toolDescriptions, type StudioRequestFn, type Tool } from "./tools.ts";
+import {
+  ALL_TOOLS,
+  LEGACY_TOOLS,
+  TOOLS,
+  checkArguments,
+  revertToRevisionTool,
+  toolDescriptions,
+  type StandaloneRunSources,
+  type StudioRequestFn,
+  type Tool,
+} from "./tools.ts";
 
 // A stateless MCP server over HTTP, written against the 2025-11-25 revision of the protocol (Streamable HTTP, JSON
 // responses only). "Stateless" means the Worker keeps nothing between calls: it assigns no session id (the revision
@@ -63,6 +73,8 @@ export interface McpOptions {
   standaloneWorkspaceId?: string;
   /** Optional custom tool registry (used for negative tamper testing of token budgets). */
   tools?: ReadonlyArray<Tool>;
+  /** Fixed run ids and clock for standalone test_workflow: the token budget harness only (ToolContext.runSources). */
+  runSources?: StandaloneRunSources;
 }
 
 type Id = string | number;
@@ -260,6 +272,7 @@ export function createMcpApp(options: McpOptions): Hono<McpEnv> {
               baseUrl,
               projectId: caller.projectId,
               ...(options.standaloneWorkspaceId ? { workspaceId: options.standaloneWorkspaceId } : {}),
+              ...(options.runSources ? { runSources: options.runSources } : {}),
             },
             checked.value,
           );

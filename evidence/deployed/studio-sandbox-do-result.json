@@ -1,0 +1,103 @@
+{
+  "story": "8.15",
+  "commandStartedAt": "2026-12-06T17:33:56.295Z",
+  "finishedAt": "2026-12-06T17:56:08.223Z",
+  "completed": true,
+  "mechanism": "studio-web built with vite -> one temporary Worker: main = apps/studio-api/src/index.ts (this branch: each project sandbox is its own Durable Object, SandboxDO, named <project>/<sandboxId>; its D1 stand-in is the DO's SQLite and its records live in DO storage), assets = apps/studio-web/dist (SPA fallback, run_worker_first /api/*, /mcp/*, /mcp), D1 STUDIO_DB with Studio migrations applied remotely, BLUEPRINT_DO and SANDBOX_DO (migrations v1 BlueprintDO, v2 SandboxDO, both new_sqlite_classes), generated secrets, PX_ENVIRONMENT=preview (the in-memory sandbox platform is refused there) -> npx playwright test --project=live apps/studio-web/e2e-live/sandbox-durable-object.live.spec.ts (STUDIO_LIVE_URL) in Chromium: sign up, create a project (multi-workspace, core-auth with stub identity, dynamic-entities, an orders table), POST /api/projects/<project>/sandbox/deploy, seed two rows into the sandbox database (POST .../environments/preview/data/seed), then 40 parallel requests (20 from the page with the browser's fetch, 20 from the same session outside the page) and 20 sequential ones (data rows read alternating with GET /sandbox, whose d1BytesUsed comes from the sandbox) -- every one must answer 200 from the sandbox, none SANDBOX_NOT_FOUND or NOT_CONFIGURED (what a request on an isolate without the old in-memory sandbox got); then one more row written and 15 parallel reads all see 3 rows; then a redeploy of the same build is a noop with the same version. Attempt 1 failed only on the spec's 7-minute timeout (the temporary Studio's D1 made authenticated routes take seconds each: GET /sandbox of a project with no sandbox, no DO call, ~7 s), every request it completed had answered 200; the timeout was raised and attempt 2 passed. Teardown from the ledger; the script's DO namespaces went with the force-deleted script.",
+  "names": {
+    "worker": "px-tangebricks-test-1a7a19b6-studio",
+    "database": "px-tangebricks-test-1a7a19b6-studio-db"
+  },
+  "url": "https://px-tangebricks-test-1a7a19b6-studio.<account-subdomain>.workers.dev",
+  "attempts": {
+    "total": 2,
+    "runs": [
+      {
+        "attempt": 1,
+        "at": "2026-12-06T17:41:41.303Z",
+        "result": "failed"
+      },
+      {
+        "attempt": 2,
+        "at": "2026-12-06T17:55:42.080Z",
+        "result": "passed"
+      }
+    ],
+    "notes": []
+  },
+  "checks": {
+    "sandboxDurableObject": {
+      "story": "8.15",
+      "passed": true,
+      "rows": [
+        {
+          "row": "project",
+          "result": "signed up in the browser; project with multi-workspace, core-auth (stub identity), dynamic-entities and an orders table"
+        },
+        {
+          "row": "deploy",
+          "result": "POST /api/projects/<project>/sandbox/deploy -> 200, action create, 8 provisioner steps"
+        },
+        {
+          "row": "seed",
+          "result": "POST .../environments/preview/data/seed -> 200: two rows written to the sandbox's database"
+        },
+        {
+          "row": "many requests, one session",
+          "result": "60 requests (40 in parallel: 20 from the page, 20 from the same session outside it; then 20 in sequence alternating the data read and GET /sandbox): 60 answered 200 from the sandbox (rows = 2 each; GET /sandbox d1BytesUsed > 0), 0 SANDBOX_NOT_FOUND or NOT_CONFIGURED"
+        },
+        {
+          "row": "write then read",
+          "result": "one more row written; 15 parallel reads after it (page and session) all answered 200 with 3 rows"
+        },
+        {
+          "row": "redeploy, same build",
+          "result": "POST .../sandbox/deploy -> 200, same sandbox and version, action noop"
+        }
+      ],
+      "requests": {
+        "total": 75,
+        "answered200": 75,
+        "sandboxNotFoundOrNotConfigured": 0,
+        "cloudflareColos": [
+          "CNN"
+        ],
+        "msMedian": 11706,
+        "msMax": 197951
+      }
+    }
+  },
+  "teardown": {
+    "resources": [
+      {
+        "kind": "d1_database",
+        "name": "px-tangebricks-test-1a7a19b6-studio-db",
+        "status": "removed"
+      },
+      {
+        "kind": "worker_script",
+        "name": "px-tangebricks-test-1a7a19b6-studio",
+        "status": "removed"
+      },
+      {
+        "kind": "durable_object_namespace",
+        "name": "px-tangebricks-test-1a7a19b6-studio_BlueprintDO",
+        "status": "removed"
+      },
+      {
+        "kind": "durable_object_namespace",
+        "name": "px-tangebricks-test-1a7a19b6-studio_SandboxDO",
+        "status": "removed"
+      }
+    ],
+    "verifiedByApi": {
+      "workerScriptsLeft": 0,
+      "d1DatabasesLeft": 0,
+      "durableObjectNamespacesLeft": 0
+    },
+    "urlAfterTeardown": {
+      "at": "2026-12-06T17:56:23.300Z",
+      "status": 404
+    }
+  }
+}

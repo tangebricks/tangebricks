@@ -1,9 +1,11 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StudioApp } from "../src/App.tsx";
 import { useStudioStore } from "../src/store.ts";
-import { PRESET_BLUEPRINTS } from "../src/types.ts";
+import { DEFAULT_CATALOG, PRESET_BLUEPRINTS, computeStudioValidationIssues } from "../src/types.ts";
 import type { BlueprintState } from "../src/types.ts";
+import { openMenu } from "./top-bar-helpers.ts";
 
 const sampleBlueprint: BlueprintState = {
   ...PRESET_BLUEPRINTS["b2b-workspace-app"]!,
@@ -23,6 +25,8 @@ const sampleBlueprint: BlueprintState = {
 
 describe("Story 2.2: Clean-room apps/studio-web scaffold, login flow, and 3-panel Studio shell", () => {
   beforeEach(() => {
+    // jsdom has no scrolling; cmdk scrolls the active option into view.
+    Element.prototype.scrollIntoView = function scrollIntoView() {};
     useStudioStore.getState().resetStore();
   });
 
@@ -87,12 +91,16 @@ describe("Story 2.2: Clean-room apps/studio-web scaffold, login flow, and 3-pane
     });
 
     expect(fetchSpy).toHaveBeenCalled();
-    expect(screen.getByTestId("role-badge").textContent).toBe("Owner");
-    expect(screen.getByTestId("env-badge").textContent).toBe("Draft");
-    expect(screen.getByTestId("sync-status-chip").textContent).toContain("Live");
+    // Story 7.7: the role is in the account menu, beside the org; nothing is live yet.
+    expect(screen.getByTestId("env-chip").textContent).toContain("Preview · Not deployed");
+    // Story 7.9: saved and connected, the chip says nothing more and there is no offline banner.
+    expect(screen.getByTestId("env-chip").getAttribute("data-sync")).toBe("saved");
+    expect(screen.queryByTestId("offline-banner")).toBeNull();
+    await openMenu("account-menu-trigger");
+    expect(screen.getByTestId("account-org-org_acme").textContent).toContain("Owner");
   });
 
-  it("2. renders organization role badges (Owner, Admin, Builder, Viewer) and enforces Viewer read-only banner and disabled create/mutate actions (AC 3, AC 4, AC 6)", () => {
+  it("2. shows the role in each org (Owner, Admin, Builder, Viewer) and enforces Viewer read-only banner and disabled create/mutate actions (AC 3, AC 4, AC 6)", async () => {
     useStudioStore.getState().resetStore({
       user: { id: "usr_1", email: "viewer@example.com", name: "Meera Viewer" },
       orgs: [
@@ -106,38 +114,50 @@ describe("Story 2.2: Clean-room apps/studio-web scaffold, login flow, and 3-pane
     });
 
     render(<StudioApp />);
+    const user = userEvent.setup();
 
-    expect(screen.getByTestId("role-badge").textContent).toBe("Owner");
+    // Story 7.7: the account menu switches org and says the role in each; the current org is checked.
+    const switchOrg = async (orgId: string, role: string) => {
+      await openMenu("account-menu-trigger");
+      const option = screen.getByTestId(`account-org-${orgId}`);
+      expect(option.textContent).toContain(role);
+      await user.click(option);
+      await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+      await openMenu("account-menu-trigger");
+      expect(screen.getByTestId(`account-org-${orgId}`).getAttribute("aria-checked")).toBe("true");
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    };
+
+    await openMenu("account-menu-trigger");
+    expect(screen.getByTestId("account-org-org_owner").getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByTestId("account-org-org_owner").textContent).toContain("Owner");
+    await user.keyboard("{Escape}");
     expect(screen.queryByTestId("viewer-readonly-banner")).toBeNull();
-    expect((screen.getByTestId("new-project-button") as HTMLButtonElement).disabled).toBe(false);
+    await openMenu("project-switcher");
+    expect(screen.getByTestId("new-project-button").getAttribute("aria-disabled")).toBeNull();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
 
-    // Switch to Admin org
-    fireEvent.change(screen.getByTestId("org-selector"), {
-      target: { value: "org_admin" },
-    });
-    expect(screen.getByTestId("role-badge").textContent).toBe("Admin");
-
-    // Switch to Builder org
-    fireEvent.change(screen.getByTestId("org-selector"), {
-      target: { value: "org_builder" },
-    });
-    expect(screen.getByTestId("role-badge").textContent).toBe("Builder");
-
-    // Switch to Viewer org
-    fireEvent.change(screen.getByTestId("org-selector"), {
-      target: { value: "org_viewer" },
-    });
-    expect(screen.getByTestId("role-badge").textContent).toBe("Viewer");
+    await switchOrg("org_admin", "Admin");
+    await switchOrg("org_builder", "Builder");
+    await switchOrg("org_viewer", "Viewer");
 
     const banner = screen.getByTestId("viewer-readonly-banner");
-    expect(banner.textContent).toContain("Read-only access (Viewer role)");
+    // Story 7.10: the banner gives the role helper's reason.
+    expect(banner.textContent).toContain("Viewers can't change this project. Ask an owner, admin or builder.");
 
-    const newProjectBtn = screen.getByTestId("new-project-button") as HTMLButtonElement;
-    expect(newProjectBtn.disabled).toBe(true);
-    expect(newProjectBtn.getAttribute("title")).toContain("Viewer role cannot create or mutate projects");
+    // A viewer: Deploy and New project are disabled, each saying why.
+    const deploy = screen.getByTestId("deploy-button");
+    expect(deploy.getAttribute("aria-disabled")).toBe("true");
+    expect(document.getElementById(deploy.getAttribute("aria-describedby") ?? "")?.textContent).toBe("Viewers can't deploy. Ask an owner, admin or builder.");
+    const menu = await openMenu("project-switcher");
+    const newProject = within(menu).getByTestId("new-project-button");
+    expect(newProject.getAttribute("aria-disabled")).toBe("true");
+    expect(newProject.textContent).toContain("Viewers can't create projects. Ask an owner, admin or builder.");
   });
 
-  it("3. switches Main Area views via the Left Navigation Rail and preserves layout with skeleton loading states (AC 4, AC 6)", () => {
+  it("3. switches Main Area views as the page changes, inside the same shell (AC 4, AC 6)", () => {
     useStudioStore.getState().resetStore({
       user: { id: "usr_1", email: "asha@example.com", name: "Asha" },
       orgs: [{ id: "org_1", slug: "acme", name: "Acme", role: "owner" }],
@@ -159,27 +179,100 @@ describe("Story 2.2: Clean-room apps/studio-web scaffold, login flow, and 3-pane
 
     expect(screen.getByTestId("view-overview")).toBeDefined();
 
-    fireEvent.click(screen.getByTestId("nav-tab-bricks"));
+    act(() => useStudioStore.getState().setActiveNav("bricks"));
     expect(screen.getByTestId("view-bricks")).toBeDefined();
 
-    fireEvent.click(screen.getByTestId("nav-tab-data"));
+    act(() => useStudioStore.getState().setActiveNav("data"));
     expect(screen.getByTestId("view-data")).toBeDefined();
 
-    fireEvent.click(screen.getByTestId("nav-tab-workflows"));
+    act(() => useStudioStore.getState().setActiveNav("workflows"));
     expect(screen.getByTestId("view-workflows")).toBeDefined();
 
-    fireEvent.click(screen.getByTestId("nav-tab-history"));
-    expect(screen.getByTestId("view-history")).toBeDefined();
+    // History is a routed page (story 8.7, src/pages/history); story 13.1 removed the legacy History view the
+    // store-driven shell fell back to, so the main area stays empty here rather than showing the old design.
+    act(() => useStudioStore.getState().setActiveNav("history"));
+    expect(screen.queryByTestId("view-history")).toBeNull();
+    expect(screen.getByTestId("main-area").childElementCount).toBe(0);
 
-    // Verify skeleton loading state preserves shell layout
-    useStudioStore.getState().setIsLoadingMain(true);
-    fireEvent.click(screen.getByTestId("nav-tab-overview"));
-    expect(screen.getByTestId("main-area-skeleton")).toBeDefined();
+    act(() => useStudioStore.getState().setActiveNav("overview"));
     expect(screen.getByTestId("studio-topbar")).toBeDefined();
-    expect(screen.getByTestId("studio-left-nav")).toBeDefined();
+    // The sidebar needs the router (story 7.13); the unit tests render the shell without one.
+    expect(screen.queryByTestId("studio-sidebar")).toBeNull();
   });
 
-  it("4. toggles Right Dock tabs between Inspector and AI Change Ledger and supports collapsing/expanding (AC 4, AC 6)", () => {
+  describe("3b. the issues drawer says nothing to fix only after its checks ran on this project's data (story 11.21)", () => {
+    const user = { id: "usr_1", email: "asha@example.com", name: "Asha" };
+    const orgs = [{ id: "org_1", slug: "acme", name: "Acme", role: "owner" as const }];
+    // A blueprint the checks find nothing in, with a ready readiness: pinned, so the clean claim is always asserted.
+    const ready = { ready: true, needs: [] };
+    const clean: BlueprintState = { ...sampleBlueprint, project: "clean-app", bricks: [], entities: [], workflows: [], secretRefs: [] };
+    const drawerText = () => screen.getByTestId("studio-issues-drawer").textContent ?? "";
+    const status = () => screen.queryByTestId("issues-drawer-status")?.textContent;
+
+    /** Answers the secrets list as given (others 404), and never settles it when `secrets` is "hang". */
+    function stubSecrets(secrets: "ok" | "fail" | "hang") {
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+        const url = String(input instanceof Request ? input.url : input);
+        if (url.includes("/secrets")) {
+          if (secrets === "hang") return new Promise<Response>(() => {});
+          return secrets === "ok"
+            ? new Response(JSON.stringify({ secrets: [] }), { status: 200, headers: { "content-type": "application/json" } })
+            : new Response(JSON.stringify({ error: { code: "INTERNAL", message: "boom" } }), { status: 500, headers: { "content-type": "application/json" } });
+        }
+        return new Response(JSON.stringify({ error: { code: "NOT_FOUND", message: "no" } }), { status: 404, headers: { "content-type": "application/json" } });
+      });
+    }
+
+    function open(project: Partial<{ projectState: BlueprintState; activeProjectId: string }>) {
+      useStudioStore.getState().resetStore({ user, orgs, activeOrgId: "org_1", issuesDrawerOpen: true, currentRevision: 4, readiness: ready, ...project });
+      render(<StudioApp />);
+    }
+
+    it("the pinned blueprint has no issues", () => {
+      expect(computeStudioValidationIssues(clean, DEFAULT_CATALOG, [], ready)).toEqual([]);
+    });
+
+    it("before the project loads: no count and no clean claim", () => {
+      stubSecrets("ok");
+      open({ activeProjectId: "clean-app" });
+      expect(screen.getByTestId("issues-drawer-title").textContent).toBe("Readiness checks");
+      expect(status()).toBe("The project is still loading; its checks run once it has loaded.");
+      expect(drawerText()).not.toMatch(/✓|nothing to fix/);
+    });
+
+    it("another project's blueprint still in the store is not reported as this one's", () => {
+      stubSecrets("ok");
+      open({ projectState: clean, activeProjectId: "next-app" });
+      expect(screen.getByTestId("issues-drawer-title").textContent).toBe("Readiness checks");
+      expect(status()).toBe("The project is still loading; its checks run once it has loaded.");
+      expect(drawerText()).not.toContain("nothing to fix");
+    });
+
+    it("while the secrets load: the secret checks are still running, no clean claim", () => {
+      stubSecrets("hang");
+      open({ projectState: clean, activeProjectId: "clean-app" });
+      expect(screen.getByTestId("issues-drawer-title").textContent).toBe("Readiness checks: 0 issues");
+      expect(status()).toBe("The secret checks are still running.");
+      expect(drawerText()).not.toContain("nothing to fix");
+    });
+
+    it("when the secrets failed: says the secret checks could not run, no clean claim", async () => {
+      stubSecrets("fail");
+      open({ projectState: clean, activeProjectId: "clean-app" });
+      await waitFor(() => expect(status()).toBe("The secrets could not be loaded, so the secret checks could not run."));
+      expect(drawerText()).not.toContain("nothing to fix");
+    });
+
+    it("with the project and its secrets loaded: nothing to fix in this revision, with no check mark", async () => {
+      stubSecrets("ok");
+      open({ projectState: clean, activeProjectId: "clean-app" });
+      await waitFor(() => expect(status()).toBe("Studio's checks found nothing to fix in revision r4."));
+      expect(screen.getByTestId("issues-drawer-title").textContent).toBe("Readiness checks: 0 issues");
+      expect(drawerText()).not.toContain("✓");
+    });
+  });
+
+  it("4. renders no part of the legacy shell: no Inspector rail, page tools strip or legacy History view (story 13.1)", () => {
     useStudioStore.getState().resetStore({
       user: { id: "usr_1", email: "asha@example.com", name: "Asha" },
       orgs: [{ id: "org_1", slug: "acme", name: "Acme", role: "owner" }],
@@ -199,23 +292,15 @@ describe("Story 2.2: Clean-room apps/studio-web scaffold, login flow, and 3-pane
 
     render(<StudioApp />);
 
-    expect(screen.getByTestId("right-dock-inspector-panel")).toBeDefined();
-
-    // Switch to AI Change Ledger tab
-    fireEvent.click(screen.getByTestId("right-dock-tab-ledger"));
-    expect(screen.getByTestId("right-dock-ledger-panel")).toBeDefined();
-    expect(screen.getByTestId("ledger-entry-2").textContent).toContain("agent:claude-desktop");
-
-    // Collapse Right Dock
-    fireEvent.click(screen.getByTestId("right-dock-toggle"));
-    expect(screen.getByTestId("right-dock-collapsed")).toBeDefined();
-
-    // Expand Right Dock
-    fireEvent.click(screen.getByTestId("right-dock-toggle"));
-    expect(screen.getByTestId("right-dock")).toBeDefined();
+    // Story 13.1: no legacy shell part renders: no Inspector rail (open or collapsed), no page tools strip, no legacy
+    // History view; the shell ground is the black surface-0.
+    for (const id of ["right-dock", "right-dock-collapsed", "right-dock-inspector-panel", "same-object-conflict-card", "legacy-page-toolbar"]) {
+      expect(screen.queryByTestId(id), id).toBeNull();
+    }
+    expect(screen.getByTestId("studio-shell").className).toContain("bg-surface-0");
   });
 
-  it("5. opens Ctrl/Cmd+K Command Palette, searches across bricks/entities/workflows/nodes/revisions, and navigates + opens Inspector on selection (AC 5, AC 6)", () => {
+  it("5. opens Ctrl/Cmd+K Command Palette, searches across pages, bricks, tables, workflows and steps, and navigates + opens Inspector on selection (AC 5, AC 6)", async () => {
     useStudioStore.getState().resetStore({
       user: { id: "usr_1", email: "asha@example.com", name: "Asha" },
       orgs: [{ id: "org_1", slug: "acme", name: "Acme", role: "owner" }],
@@ -235,29 +320,33 @@ describe("Story 2.2: Clean-room apps/studio-web scaffold, login flow, and 3-pane
 
     render(<StudioApp />);
 
-    // Trigger Ctrl+K on window
-    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
-    expect(screen.getByTestId("command-palette-modal")).toBeDefined();
-
-    const searchInput = screen.getByTestId("command-palette-input");
-    fireEvent.change(searchInput, { target: { value: "projects" } });
-
-    const entityResult = screen.getByTestId("command-palette-item-entity:projects");
-    expect(entityResult).toBeDefined();
-    fireEvent.click(entityResult);
+    // Story 7.7: Ctrl+K opens the command palette (7.6), fed with the store's pages, bricks, tables, workflows and steps
+    const user = userEvent.setup();
+    await user.keyboard("{Control>}k{/Control}");
+    const palette = () => screen.findByRole("dialog", { name: "Command palette" });
+    const searchInput = within(await palette()).getByRole("combobox");
+    await user.type(searchInput, "projects");
+    const entityResult = await screen.findByRole("option", { name: /^projects/ });
+    expect(within(await palette()).getByRole("group", { name: "Data tables" })).toBeTruthy();
+    await user.click(entityResult);
 
     // Command palette closes, activeNav switches to "data", and Inspector opens entity "projects"
-    expect(screen.queryByTestId("command-palette-modal")).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull());
     expect(screen.getByTestId("view-data")).toBeDefined();
-    expect(screen.getByTestId("inspector-entity-detail").textContent).toContain("Entity: projects");
+    // Story 10.12: the table opens on the Data page itself (the dock's legacy entity inspector is gone).
+    expect(useStudioStore.getState().selection).toEqual({ kind: "entity", id: "projects" });
+    expect(screen.getByTestId("entity-list-item-projects").getAttribute("aria-selected")).toBe("true");
+    expect(within(screen.getByTestId("data-detail")).getByRole("heading", { name: "projects" })).toBeDefined();
 
-    // Reopen Command Palette and navigate to a workflow node via keyboard Enter
-    fireEvent.keyDown(window, { key: "k", metaKey: true });
-    const searchInput2 = screen.getByTestId("command-palette-input");
-    fireEvent.change(searchInput2, { target: { value: "Send Welcome Alert" } });
-    fireEvent.keyDown(screen.getByTestId("command-palette-modal"), { key: "Enter" });
+    // Reopen it from the top bar's search and open a workflow step with Enter
+    await user.click(screen.getByTestId("topbar-search"));
+    const searchInput2 = within(await palette()).getByRole("combobox");
+    await user.type(searchInput2, "Send Welcome Alert");
+    await screen.findByRole("option", { name: /Send Welcome Alert/ });
+    await user.keyboard("{Enter}");
 
-    expect(screen.getByTestId("view-workflows")).toBeDefined();
-    expect(screen.getByTestId("inspector-node-detail").textContent).toContain("Send Welcome Alert");
+    await waitFor(() => expect(screen.getByTestId("view-workflows")).toBeDefined());
+    // Story 9.3: the step opens in the Workflows page's own inspector.
+    await waitFor(() => expect(document.querySelector("[data-slot=inspector] h2")?.textContent).toBe("Send Welcome Alert"));
   });
 });

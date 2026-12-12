@@ -1,5 +1,16 @@
 import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { addStep, chooseTrigger, newWorkflow } from "./canvas-helpers.ts";
+import { fillSetting, saveStep, savedSettings, selectStep } from "./inspector-helpers.ts";
 import { e2eAgentOpsWithReview, e2eProjectToken } from "./project-token.ts";
+import { closeMenu, currentProject, newProject, openEnvironmentMenu, pickProject } from "./shell-helpers.ts";
+
+/** Story 7.7: readiness is a line in the environment chip's menu; open it, read the line, close it. */
+async function expectReadiness(page: Page, text: string): Promise<void> {
+  await openEnvironmentMenu(page);
+  await expect(page.getByTestId("env-menu-readiness")).toContainText(text);
+  await closeMenu(page);
+}
 
 test.describe("Inline Validation, Multi-Step Undo/Redo, Canvas Visual Diff & Conflict Resolution (Real Backend)", () => {
   test("validates broken pills via Issues Drawer click-to-jump, executes multi-step Undo/Redo + Ledger Undo, renders Canvas Visual Diff overlay, and resolves Human + AI same-object conflicts", async ({
@@ -16,9 +27,9 @@ test.describe("Inline Validation, Multi-Step Undo/Redo, Canvas Visual Diff & Con
     await expect(page.getByTestId("studio-shell")).toBeVisible();
 
     // Create a dedicated empty project
-    await page.getByTestId("new-project-button").click();
-    await expect(page.getByTestId("topbar-revision-badge")).toHaveText("r0");
-    const projectSlug = await page.getByTestId("project-selector").inputValue();
+    await newProject(page);
+    await expect(page.getByTestId("env-chip")).toHaveAttribute("data-current-revision", "r0");
+    const projectSlug = await currentProject(page);
     expect(projectSlug).toMatch(/^project-\d+$/);
 
     // Enable multi-workspace brick so project has a base brick enabled
@@ -42,97 +53,78 @@ test.describe("Inline Validation, Multi-Step Undo/Redo, Canvas Visual Diff & Con
       },
     });
     expect(enableRes.ok()).toBe(true);
-    await expect(page.getByTestId("topbar-revision-badge")).toHaveText("r1");
+    await expect(page.getByTestId("env-chip")).toHaveAttribute("data-current-revision", "r1");
 
     // 1. Navigate to Workflows and create a workflow with Webhook Trigger + Noop + Format Template + HTTP Request
-    await page.getByTestId("nav-tab-workflows").click();
+    await page.getByTestId("sidebar-item-workflows").click();
     await expect(page.getByTestId("view-workflows")).toBeVisible();
 
-    await page.getByTestId("new-workflow-button").click();
-    await page.getByTestId("new-workflow-name-input").fill("Validation & Diff Flow");
-    await page.getByTestId("create-workflow-confirm").click();
+    await newWorkflow(page, "Validation & Diff Flow");
 
-    const trigNodeId = "node-webhook-1";
+    const trigNodeId = "trigger";
     const noopNodeId = "node-noop-2";
     const tplNodeId = "node-format-template-3";
     const httpNodeId = "node-http-request-4";
 
-    await page.getByTestId("palette-add-node-core.webhook").click();
-    await expect(page.getByTestId(`canvas-node-${trigNodeId}`)).toBeVisible();
-
-    await page.getByTestId("palette-add-node-core.noop").click();
-    await expect(page.getByTestId(`canvas-node-${noopNodeId}`)).toBeVisible();
-
-    await page.getByTestId("palette-add-node-core.format_template").click();
-    await expect(page.getByTestId(`canvas-node-${tplNodeId}`)).toBeVisible();
-
-    await page.getByTestId("palette-add-node-core.http_request").click();
-    await expect(page.getByTestId(`canvas-node-${httpNodeId}`)).toBeVisible();
-
-    // Wire trigNodeId -> noopNodeId -> tplNodeId -> httpNodeId
-    const wireSource = page.getByTestId("wire-source-select");
-    const wireTarget = page.getByTestId("wire-target-select");
-    const wireConnectBtn = page.getByTestId("wire-connect-button");
-
-    await wireSource.selectOption(`${trigNodeId}::out`);
-    await wireTarget.selectOption(`${noopNodeId}::in`);
-    await wireConnectBtn.click();
-
-    await wireSource.selectOption(`${noopNodeId}::out`);
-    await wireTarget.selectOption(`${tplNodeId}::in`);
-    await wireConnectBtn.click();
-
-    await wireSource.selectOption(`${tplNodeId}::out`);
-    await wireTarget.selectOption(`${httpNodeId}::in`);
-    await wireConnectBtn.click();
+    // Story 9.6: the trigger comes from 'Choose a trigger'; each step is added at the '+' under the one before, and
+    // arrives connected to it: trigNodeId -> noopNodeId -> tplNodeId -> httpNodeId
+    await chooseTrigger(page, "webhook");
+    await addStep(page, trigNodeId, "core.noop", { search: "no-op", id: noopNodeId });
+    await addStep(page, noopNodeId, "core.format_template", { id: tplNodeId });
+    await addStep(page, tplNodeId, "core.http_request", { id: httpNodeId });
 
     // 2. Configure Format Template node to reference upstream `noopNodeId` (`{{steps.node-noop-2.output.out}}`) and save
-    await page.getByTestId(`canvas-node-${tplNodeId}`).click();
-    await expect(page.getByTestId("inspector-node-id")).toHaveText(tplNodeId);
-
-    const rawToggle = page.getByTestId("toggle-raw-expression-template");
-    if (await rawToggle.isVisible()) {
-      await rawToggle.click();
-      await page.getByTestId("raw-expression-input-template").fill(`Hello {{steps.${noopNodeId}.output.out}}`);
-    } else {
-      await page.getByTestId("node-config-input-template").fill(`Hello {{steps.${noopNodeId}.output.out}}`);
-    }
-    await page.getByTestId("inspector-node-save").click();
-    await expect(page.getByTestId("inspector-node-saved-badge")).toBeVisible();
+    await selectStep(page, tplNodeId);
+    await fillSetting(page, "template", `Hello {{steps.${noopNodeId}.output.out}}`);
+    await saveStep(page);
 
     // Delete `noopNodeId` and wire `trigNodeId -> tplNodeId` so `tplNodeId` now has a broken pill reference to deleted `noopNodeId`
+    // Story 9.9: Delete Selected is the Delete key.
     await page.getByTestId(`canvas-node-${noopNodeId}`).click();
-    await page.getByTestId("delete-selected-button").click();
+    await page.keyboard.press("Delete");
+    await expect(page.getByTestId(`canvas-node-${noopNodeId}`)).toHaveCount(0);
 
-    await wireSource.selectOption(`${trigNodeId}::out`);
-    await wireTarget.selectOption(`${tplNodeId}::in`);
-    await wireConnectBtn.click();
+    // Story 13.3: wired with 'Connect to…' (C on the trigger), the legacy Connect Ports bar being gone.
+    await page.getByTestId(`canvas-node-${trigNodeId}`).focus();
+    await page.keyboard.press("c");
+    const connect = page.getByRole("dialog", { name: /^Connect .+ to…$/ });
+    await connect.getByTestId(`connect-to-option-${tplNodeId}-in`).click();
+    // The dialog closes once the wire is made, and the wire is on the canvas.
+    await expect(connect).toHaveCount(0);
+    await expect(page.getByTestId(`rf__edge-e-${trigNodeId}-out-${tplNodeId}-in`)).toHaveCount(1);
 
-    // Verify inline validation badge on canvas node + Top Bar Readiness badge shows 1 issue
+    // Verify inline validation badge on canvas node + the readiness line in the environment chip's menu shows 1 issue
     await expect(page.getByTestId(`inline-issue-badge-${tplNodeId}`)).toBeVisible();
-    const readinessBadge = page.getByTestId("readiness-badge");
-    await expect(readinessBadge).toContainText("1 issue");
+    const readinessLine = page.getByTestId("env-menu-readiness");
+    await openEnvironmentMenu(page);
+    await expect(readinessLine).toContainText("1 issue");
+    await closeMenu(page);
 
-    // Navigate to Overview, open Top Bar Issues Drawer, and click the issue to jump back to offending node & field
-    await page.getByTestId("nav-tab-overview").click();
+    // Navigate to Overview, open the Issues Drawer from the environment chip's menu, and click the issue to jump back to
+    // the offending node & field
+    await page.getByTestId("sidebar-item-overview").click();
     await expect(page.getByTestId("view-overview")).toBeVisible();
 
-    await readinessBadge.click();
+    await openEnvironmentMenu(page);
+    await readinessLine.click();
     const issuesDrawer = page.getByTestId("studio-issues-drawer");
     await expect(issuesDrawer).toBeVisible();
     await expect(issuesDrawer).toContainText(noopNodeId);
 
-    // Verify computed style of the Issues Drawer
+    // Verify computed style of the issues sheet (story 13.1: the shared Sheet, elev-4 on the DESIGN.md surfaces)
     const drawerStyle = await issuesDrawer.evaluate((el) => {
-      const cs = window.getComputedStyle(el);
-      const rect = el.getBoundingClientRect();
+      const panel = el.closest("[data-slot=sheet]")!;
+      const cs = window.getComputedStyle(panel);
+      const rect = panel.getBoundingClientRect();
       return {
-        bg: cs.backgroundColor,
+        bgImage: cs.backgroundImage,
         width: rect.width,
         height: rect.height,
       };
     });
-    expect(drawerStyle.bg).toBe("rgb(15, 23, 42)");
+    // elev-4 runs from surface-3 (#1a1c20) to surface-2 (#121417)
+    expect(drawerStyle.bgImage).toContain("rgb(26, 28, 32)");
+    expect(drawerStyle.bgImage).toContain("rgb(18, 20, 23)");
     expect(drawerStyle.width).toBeGreaterThan(280);
     expect(drawerStyle.height).toBeGreaterThan(80);
 
@@ -142,44 +134,28 @@ test.describe("Inline Validation, Multi-Step Undo/Redo, Canvas Visual Diff & Con
     await expect(page.getByTestId("inspector-highlighted-field")).toHaveAttribute("data-field-key", "template");
 
     // Fix the broken expression in the Inspector and save -> readiness badge transitions to Ready
-    const rawInput = page.getByTestId("raw-expression-input-template");
-    if (await rawInput.isVisible()) {
-      await rawInput.fill("Hello clean template v1");
-    } else {
-      const toggleRawAgain = page.getByTestId("toggle-raw-expression-template");
-      if (await toggleRawAgain.isVisible()) {
-        await toggleRawAgain.click();
-        await page.getByTestId("raw-expression-input-template").fill("Hello clean template v1");
-      } else {
-        await page.getByTestId("node-config-input-template").fill("Hello clean template v1");
-      }
-    }
-    await page.getByTestId("inspector-node-save").click();
-    await expect(readinessBadge).toContainText("Ready");
+    await fillSetting(page, "template", "Hello clean template v1");
+    await saveStep(page);
+    await expectReadiness(page, "Ready");
 
-    // 3. Test Top Bar Undo / Redo + Ctrl+Z / Ctrl+Shift+Z
-    const revBeforeUndo = await page.getByTestId("topbar-revision-badge").textContent();
-    await page.getByTestId("topbar-undo-button").click();
-    await expect(readinessBadge).toContainText("1 issue");
-    await expect(page.getByTestId("topbar-redo-button")).toBeEnabled();
-
-    await page.getByTestId("topbar-redo-button").click();
-    await expect(readinessBadge).toContainText("Ready");
-    await expect(page.getByTestId("topbar-undo-button")).toBeEnabled();
-    expect(await page.getByTestId("topbar-revision-badge").textContent()).not.toBe(revBeforeUndo);
-
-    // Test keyboard Ctrl+Z and Ctrl+Shift+Z on window
+    // 3. Undo / redo from the keyboard: Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z (story 13.1: the page tools strip's buttons are gone)
+    const revBeforeUndo = await page.getByTestId("env-chip").getAttribute("data-current-revision");
     await page.locator("body").click({ position: { x: 10, y: 10 } });
     await page.keyboard.press("Control+z");
-    await expect(readinessBadge).toContainText("1 issue");
-    await expect(page.getByTestId("topbar-redo-button")).toBeEnabled();
+    await expectReadiness(page, "1 issue");
+
+    await page.keyboard.press("Control+y");
+    await expectReadiness(page, "Ready");
+    expect(await page.getByTestId("env-chip").getAttribute("data-current-revision")).not.toBe(revBeforeUndo);
+
+    await page.keyboard.press("Control+z");
+    await expectReadiness(page, "1 issue");
 
     await page.keyboard.press("Control+Shift+Z");
-    await expect(readinessBadge).toContainText("Ready");
-    await expect(page.getByTestId("topbar-undo-button")).toBeEnabled();
+    await expectReadiness(page, "Ready");
 
     // 4. Visual Diff Overlay on the Workflow Canvas
-    const revBeforeAiDiffText = (await page.getByTestId("topbar-revision-badge").textContent()) ?? "r10";
+    const revBeforeAiDiffText = (await page.getByTestId("env-chip").getAttribute("data-current-revision")) ?? "r10";
     const revBeforeAiDiff = Number(revBeforeAiDiffText.replace(/^r/, ""));
 
     // AI commits a revision that removes httpNodeId, adds node-ai-added, and updates tplNodeId
@@ -235,25 +211,30 @@ test.describe("Inline Validation, Multi-Step Undo/Redo, Canvas Visual Diff & Con
     expect(aiDiffRes.status).toBe(200);
     const aiDiffPayload = aiDiffRes.body as { revision: number };
     const revAfterAiDiff = aiDiffPayload.revision;
-    await expect(page.getByTestId("topbar-revision-badge")).toHaveText(`r${revAfterAiDiff}`);
+    await expect(page.getByTestId("env-chip")).toHaveAttribute("data-current-revision", `r${revAfterAiDiff}`);
 
-    // Open History & AI Change Ledger and click Compare on Canvas between revBeforeAiDiff and revAfterAiDiff
-    await page.getByTestId("nav-tab-history").click();
+    // Open History, compare revAfterAiDiff with revBeforeAiDiff (story 8.7) and show the comparison on the canvas
+    await page.getByTestId("sidebar-item-history").click();
     await expect(page.getByTestId("view-history")).toBeVisible();
-
-    await page.getByTestId("diff-from-select").selectOption(String(revBeforeAiDiff));
-    await page.getByTestId("diff-to-select").selectOption(String(revAfterAiDiff));
-    await page.getByTestId("compare-on-canvas-button").click();
+    await page
+      .getByTestId("view-history")
+      .getByRole("option")
+      .filter({ has: page.getByText(new RegExp(`· revision ${revAfterAiDiff}$`)) })
+      .click();
+    await expect(page.getByTestId("history-detail")).toHaveAttribute("data-revision", String(revAfterAiDiff));
+    await page.getByTestId("view-history").getByRole("combobox", { name: "Compare with" }).click();
+    await page.getByRole("option", { name: new RegExp(`^Revision ${revBeforeAiDiff}:`) }).click();
+    await page.getByTestId("history-compare-on-canvas").click();
 
     await expect(page.getByTestId("view-workflows")).toBeVisible();
     await expect(page.getByTestId("canvas-visual-diff-banner")).toBeVisible();
 
     // Verify + Added, - Removed (ghosted dashed), and ~ Changed badges on canvas
-    await expect(page.getByTestId("diff-badge-added-node-ai-added")).toContainText("+ Added");
-    await expect(page.getByTestId(`diff-badge-removed-${httpNodeId}`)).toContainText("- Removed");
-    await expect(page.getByTestId(`diff-badge-changed-${tplNodeId}`)).toContainText("~ Changed");
+    await expect(page.getByTestId("diff-badge-added-node-ai-added")).toHaveText("Added");
+    await expect(page.getByTestId(`diff-badge-removed-${httpNodeId}`)).toHaveText("Removed");
+    await expect(page.getByTestId(`diff-badge-changed-${tplNodeId}`)).toHaveText("Changed");
 
-    // Click ~ Changed node to inspect side-by-side field diff in Right Dock Inspector
+    // Click ~ Changed node to inspect the field diff in the Inspector
     await page.getByTestId(`canvas-node-${tplNodeId}`).click();
     const sideBySide = page.getByTestId("inspector-node-side-by-side-diff");
     await expect(sideBySide).toBeVisible();
@@ -265,20 +246,9 @@ test.describe("Inline Validation, Multi-Step Undo/Redo, Canvas Visual Diff & Con
     await expect(page.getByTestId("canvas-visual-diff-banner")).toHaveCount(0);
 
     // 5. Human + AI Same-Object Conflict Resolution Card
-    // Human edits `tplNodeId` in the Right Dock Inspector without saving yet (dirtyTarget)
-    await page.getByTestId(`canvas-node-${tplNodeId}`).click();
-    const tplRaw = page.getByTestId("raw-expression-input-template");
-    if (await tplRaw.isVisible()) {
-      await tplRaw.fill("Human draft template v3");
-    } else {
-      const toggleBtn = page.getByTestId("toggle-raw-expression-template");
-      if (await toggleBtn.isVisible()) {
-        await toggleBtn.click();
-        await page.getByTestId("raw-expression-input-template").fill("Human draft template v3");
-      } else {
-        await page.getByTestId("node-config-input-template").fill("Human draft template v3");
-      }
-    }
+    // Human edits `tplNodeId` in the Inspector without saving yet (dirtyTarget)
+    await selectStep(page, tplNodeId);
+    await fillSetting(page, "template", "Human draft template v3");
 
     // Concurrently, AI commits a conflicting update to the same node (`tplNodeId`)
     const conflictRes = await request.post(`http://127.0.0.1:8787/api/projects/${encodeURIComponent(projectSlug)}/ops`, {
@@ -307,21 +277,21 @@ test.describe("Inline Validation, Multi-Step Undo/Redo, Canvas Visual Diff & Con
     });
     expect(conflictRes.ok()).toBe(true);
 
-    // Same-Object Conflict Card appears in the Right Dock Inspector
-    const conflictCard = page.getByTestId("same-object-conflict-card");
+    // The conflict card appears in the Inspector
+    const conflictCard = page.locator("[data-slot=conflict-card]");
     await expect(conflictCard).toBeVisible();
     await expect(conflictCard).toContainText("Human draft template v3");
     await expect(conflictCard).toContainText("AI concurrent template v3");
 
     // Resolve via Keep mine and verify persistence across reload
-    await page.getByTestId("conflict-keep-mine-button").click();
+    await conflictCard.getByRole("button", { name: "Keep mine" }).click();
     await expect(conflictCard).toHaveCount(0);
 
     await page.reload();
     await expect(page.getByTestId("studio-shell")).toBeVisible();
-    await page.getByTestId("project-selector").selectOption(projectSlug);
-    await page.getByTestId("nav-tab-workflows").click();
-    await page.getByTestId(`canvas-node-${tplNodeId}`).click();
-    await expect(page.getByTestId("inspector-node-detail")).toContainText("Human draft template v3");
+    await pickProject(page, projectSlug);
+    await page.getByTestId("sidebar-item-workflows").click();
+    await selectStep(page, tplNodeId);
+    expect((await savedSettings(page)).template).toBe("Human draft template v3");
   });
 });

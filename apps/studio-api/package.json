@@ -6,6 +6,11 @@
   "exports": {
     ".": "./src/index.ts"
   },
+  "scripts": {
+    "kits": "node ../../scripts/kit-build.ts --assets kit-assets",
+    "dev": "pnpm kits && npx wrangler dev",
+    "deploy": "pnpm kits && npx wrangler deploy"
+  },
   "dependencies": {
     "@tangebricks/assembler": "workspace:*",
     "@tangebricks/blueprint": "workspace:*",

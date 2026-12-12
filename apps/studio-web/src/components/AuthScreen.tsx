@@ -1,10 +1,30 @@
+import { GithubLogoIcon } from "@phosphor-icons/react";
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { fetchStudioOrgs, fetchStudioProjects, signInWithEmail, signUpWithEmail } from "../api.ts";
+import { AUTH_COPY } from "../copy/auth.ts";
 import { useStudioStore } from "../store.ts";
+import { Button } from "../ui/button.tsx";
+import { Callout } from "../ui/callout.tsx";
+import { Field } from "../ui/field.tsx";
+import { Input } from "../ui/input.tsx";
+import { FOCUS_RING, HOVER_MOTION, cn } from "../ui/lib/utils.ts";
+
+// The sign-in and sign-up screen (story 12.15, DESIGN.md): the page is surface-0 black, the form an e1 panel holding sunk
+// wells, a sunk segmented control between the two modes, and the one platinum action. GitHub is a secondary action
+// under a hairline. The test ids, the requests and the error handling are the ones the screen always had.
+
+type Mode = "signin" | "signup";
+
+const MODE_BUTTON = cn(
+  "flex h-control-height-dense min-w-0 flex-1 items-center justify-center rounded px-3 type-label whitespace-nowrap text-text-secondary hover:text-text-primary",
+  "aria-pressed:raised aria-pressed:text-text-primary aria-pressed:ring-1 aria-pressed:ring-border-2",
+  HOVER_MOTION,
+  FOCUS_RING,
+);
 
 export function AuthScreen() {
-  const [mode, setMode] = useState<"signin" | "signup">("signin");
+  const [mode, setMode] = useState<Mode>("signin");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -16,6 +36,8 @@ export function AuthScreen() {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    // The loading button stays enabled (it keeps its look and focus), so Enter in a field could submit again.
+    if (submitting) return;
     setError(null);
     setSubmitting(true);
     try {
@@ -29,130 +51,108 @@ export function AuthScreen() {
       setAuth(result.user, orgs, orgs[0]?.id ?? null);
       setProjects(projects, projects[0]?.project ?? null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Authentication failed");
+      setError(err instanceof Error ? err.message : AUTH_COPY.fallbackError);
     } finally {
       setSubmitting(false);
     }
   };
 
+  const choose = (next: Mode) => {
+    setMode(next);
+    setError(null);
+  };
+
   return (
-    <div data-testid="auth-screen" className="min-h-screen bg-surface-base text-text-primary flex items-center justify-center p-6">
-      <div className="w-full max-w-md bg-surface-raised border border-border rounded-lg p-6 shadow-xl">
-        <div className="mb-6">
-          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded bg-surface-control text-accent text-xs font-bold tracking-wider uppercase mb-3">
-            <span>◆</span>
-            <span>Tangebricks Studio</span>
+    <main data-testid="auth-screen" className="flex min-h-screen items-center justify-center bg-surface-0 px-4 py-10 text-text-primary">
+      <div className="flex w-full max-w-sm min-w-0 flex-col gap-6">
+        <div className="flex flex-col gap-3">
+          <span className="flex items-center gap-2">
+            <span aria-hidden="true" className="size-5 shrink-0 rounded-xs platinum" />
+            <span className="type-label text-text-primary">{AUTH_COPY.brand}</span>
+          </span>
+          <div className="flex flex-col gap-1">
+            <h1 className="type-h1 text-balance text-text-primary">{mode === "signin" ? AUTH_COPY.signInHeading : AUTH_COPY.signUpHeading}</h1>
+            <p className="type-body text-text-secondary">{AUTH_COPY.lead}</p>
           </div>
-          <h1 className="text-lg font-bold text-text-primary">{mode === "signin" ? "Sign in to Tangebricks Studio" : "Create your Studio account"}</h1>
-          <p className="text-xs text-text-muted mt-1">Visual + AI builder for full-stack Cloudflare SaaS backends.</p>
         </div>
 
-        <div className="flex gap-2 mb-4 bg-surface-base p-1 rounded-md border border-border">
-          <button
-            type="button"
-            data-testid="auth-tab-signin"
-            onClick={() => {
-              setMode("signin");
-              setError(null);
-            }}
-            className={`flex-1 py-1.5 px-3 rounded text-xs font-semibold transition ${
-              mode === "signin" ? "bg-surface-control text-text-primary" : "text-text-muted hover:text-text-secondary"
-            }`}
-          >
-            Sign in
-          </button>
-          <button
-            type="button"
-            data-testid="auth-tab-signup"
-            onClick={() => {
-              setMode("signup");
-              setError(null);
-            }}
-            className={`flex-1 py-1.5 px-3 rounded text-xs font-semibold transition ${
-              mode === "signup" ? "bg-surface-control text-text-primary" : "text-text-muted hover:text-text-secondary"
-            }`}
-          >
-            Sign up
-          </button>
-        </div>
-
-        {error && (
-          <div role="alert" data-testid="auth-error" className="mb-4 p-3 rounded bg-red-950/60 border border-red-700 text-red-200 text-xs">
-            ✕ {error}
+        <div className="flex flex-col gap-5 rounded-md p-5 elev-1">
+          <div role="group" aria-label={AUTH_COPY.modeLabel} className="flex min-w-0 gap-0.5 rounded elev-sunk p-0.5">
+            <button type="button" data-testid="auth-tab-signin" aria-pressed={mode === "signin"} onClick={() => choose("signin")} className={MODE_BUTTON}>
+              {AUTH_COPY.signInTab}
+            </button>
+            <button type="button" data-testid="auth-tab-signup" aria-pressed={mode === "signup"} onClick={() => choose("signup")} className={MODE_BUTTON}>
+              {AUTH_COPY.signUpTab}
+            </button>
           </div>
-        )}
 
-        <form onSubmit={handleSubmit} className="space-y-3">
-          {mode === "signup" && (
-            <div>
-              <label htmlFor="auth-name" className="block text-xs text-text-secondary mb-1">
-                Full name
-              </label>
-              <input
-                id="auth-name"
-                data-testid="auth-name-input"
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Asha Founder"
-                className="w-full px-3 py-2 rounded bg-surface-control border border-border-strong text-text-primary text-xs focus:outline-none focus:ring-2 focus:ring-accent"
+          {error ? (
+            <div role="alert" data-testid="auth-error">
+              <Callout variant="danger" title={mode === "signin" ? AUTH_COPY.signInFailed : AUTH_COPY.signUpFailed}>
+                {error}
+              </Callout>
+            </div>
+          ) : null}
+
+          <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+            {mode === "signup" ? (
+              <Field label={AUTH_COPY.name} id="auth-name">
+                <Input
+                  data-testid="auth-name-input"
+                  autoComplete="name"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder={AUTH_COPY.namePlaceholder}
+                  required
+                />
+              </Field>
+            ) : null}
+            <Field label={AUTH_COPY.email} id="auth-email">
+              <Input
+                data-testid="auth-email-input"
+                type="email"
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder={AUTH_COPY.emailPlaceholder}
                 required
               />
-            </div>
-          )}
+            </Field>
+            <Field label={AUTH_COPY.password} id="auth-password" helper={mode === "signup" ? AUTH_COPY.passwordHelper : undefined}>
+              <Input
+                data-testid="auth-password-input"
+                type="password"
+                autoComplete={mode === "signin" ? "current-password" : "new-password"}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+              />
+            </Field>
+            <Button type="submit" variant="primary" reasonPlacement="tooltip" loading={submitting} data-testid="auth-submit-button" className="w-full">
+              {mode === "signin" ? AUTH_COPY.signInSubmit : AUTH_COPY.signUpSubmit}
+            </Button>
+          </form>
 
-          <div>
-            <label htmlFor="auth-email" className="block text-xs text-text-secondary mb-1">
-              Email address
-            </label>
-            <input
-              id="auth-email"
-              data-testid="auth-email-input"
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="asha@example.com"
-              className="w-full px-3 py-2 rounded bg-surface-control border border-border-strong text-text-primary text-xs focus:outline-none focus:ring-2 focus:ring-accent"
-              required
-            />
+          <div className="flex items-center gap-3" aria-hidden="true">
+            <span className="h-px flex-1 bg-border-1" />
+            <span className="type-caption text-text-muted">{AUTH_COPY.or}</span>
+            <span className="h-px flex-1 bg-border-1" />
           </div>
 
-          <div>
-            <label htmlFor="auth-password" className="block text-xs text-text-secondary mb-1">
-              Password
-            </label>
-            <input
-              id="auth-password"
-              data-testid="auth-password-input"
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••••••"
-              className="w-full px-3 py-2 rounded bg-surface-control border border-border-strong text-text-primary text-xs focus:outline-none focus:ring-2 focus:ring-accent"
-              required
-            />
-          </div>
-
-          <button
-            type="submit"
-            disabled={submitting}
-            data-testid="auth-submit-button"
-            className="w-full py-2 px-4 rounded-md bg-accent hover:bg-accent-hover text-text-on-accent font-bold text-xs transition disabled:opacity-50"
-          >
-            {submitting ? "Authenticating…" : mode === "signin" ? "Sign in with Email" : "Create Account"}
-          </button>
-        </form>
-
-        <div className="mt-4 pt-4 border-t border-border">
           <a
             href="/api/auth/sign-in/social?provider=github"
             data-testid="auth-github-link"
-            className="w-full inline-flex items-center justify-center gap-2 py-2 px-4 rounded-md bg-surface-control hover:bg-slate-700 border border-border-strong text-text-primary text-xs font-semibold transition"
+            className={cn(
+              "inline-flex h-control-height w-full items-center justify-center gap-2 rounded px-3 type-label whitespace-nowrap raised text-text-primary ring-1 ring-border-2 hover:ring-border-3 hover:brightness-125",
+              HOVER_MOTION,
+              FOCUS_RING,
+            )}
           >
-            <span>Continue with GitHub OAuth</span>
+            <GithubLogoIcon size={16} aria-hidden="true" className="shrink-0" />
+            <span className="truncate">{AUTH_COPY.github}</span>
           </a>
         </div>
       </div>
-    </div>
+    </main>
   );
 }

@@ -2,7 +2,8 @@
   "extends": "../../tsconfig.json",
   "compilerOptions": {
     "jsx": "react-jsx",
-    "lib": ["ES2023", "DOM", "DOM.Iterable"]
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "paths": { "@/*": ["./src/*"] }
   },
   "include": [
     "./src/**/*.ts",
@@ -10,7 +11,8 @@
     "./test/**/*.ts",
     "./test/**/*.tsx",
     "./e2e/**/*.ts",
-    "./tailwind.config.ts",
+    "./e2e-live/**/*.ts",
+    "./scripts/**/*.ts",
     "./vite.config.ts",
     "./vitest.config.ts",
     "../studio-api/src/cloudflare-env.d.ts",

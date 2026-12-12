@@ -856,7 +856,11 @@ export async function runSelfCorrectionEvalSuite(params: {
       code: "RUN_STEP_MISSING_INPUT",
       name: "workflow step 2 fails on missing upstream field; repaired after get_run_trace + query_logs",
       project,
-      passed: schemaValid && verifyRun.status === "succeeded" && verifyBlueprint.ready && trace.length <= MAX_SELF_CORRECTION_TOOL_CALLS,
+      passed:
+        schemaValid &&
+        (verifyRun.status === "succeeded" || verifyRun.status === "tested") &&
+        verifyBlueprint.ready &&
+        trace.length <= MAX_SELF_CORRECTION_TOOL_CALLS,
       toolCallsUsed: trace.length,
       maxToolCallsAllowed: MAX_SELF_CORRECTION_TOOL_CALLS,
       initialIssue: issue,

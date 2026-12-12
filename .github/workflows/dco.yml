@@ -4,7 +4,7 @@ name: DCO
 # (see CONTRIBUTING.md). Only the pull request's own range is checked, never commits already on main.
 on:
   pull_request:
-    branches: [main]
+    branches: [main, "ui/**"]
     types: [opened, synchronize, reopened]
 
 permissions:

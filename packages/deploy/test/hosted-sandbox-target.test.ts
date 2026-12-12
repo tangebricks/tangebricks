@@ -370,3 +370,156 @@ describe("Story 9.1 — HostedSandboxTarget on Workers for Platforms dispatch na
     }
   });
 });
+
+describe("Story 8.10 — HostedSandboxTarget reports each step's start and finish with times", () => {
+  const target = {
+    type: "platform-sandbox" as const,
+    sandboxId: "sbx-steps-810",
+    dispatchNamespace: DEFAULT_SANDBOX_DISPATCH_NAMESPACE,
+    projectId: "b2b-workspace-app",
+  };
+
+  /** A clock that moves 7 ms on every read, so each duration is a known, non-zero difference. */
+  function steppingClock(startMs = Date.parse("2026-12-04T10:00:00.000Z")) {
+    let t = startMs;
+    return () => {
+      t += 7;
+      return t;
+    };
+  }
+
+  type Event = {
+    kind: "start" | "started" | "finish";
+    stepOrder: number;
+    stepName?: string;
+    startedAt?: string;
+    finishedAt?: string;
+    durationMs?: number;
+    status?: string;
+  };
+
+  function listen(events: Event[]) {
+    return {
+      onStepStart: (s: { stepOrder: number; stepName: string }) => {
+        events.push({ kind: "start", stepOrder: s.stepOrder, stepName: s.stepName });
+        return (startedAt: string) => void events.push({ kind: "started", stepOrder: s.stepOrder, startedAt });
+      },
+      onStep: (s: { stepOrder: number; stepName: string; startedAt?: string; finishedAt?: string; durationMs?: number; status: string }) => {
+        events.push({
+          kind: "finish",
+          stepOrder: s.stepOrder,
+          stepName: s.stepName,
+          startedAt: s.startedAt,
+          finishedAt: s.finishedAt,
+          durationMs: s.durationMs,
+          status: s.status,
+        });
+      },
+    };
+  }
+
+  it("a first deploy begins every step before its work and finishes it after, in order, timed by the injected clock", async () => {
+    const platform = new SandboxDispatchPlatform();
+    const sandboxTarget = new HostedSandboxTarget({ platform, clock: steppingClock() });
+    const artifact = await buildPresetDeployArtifact(b2bWorkspaceJson);
+    const events: Event[] = [];
+
+    const applied = await sandboxTarget.apply({ ...artifact, ...listen(events) }, target);
+
+    expect(applied.steps.length).toBeGreaterThanOrEqual(3);
+    // start(n), started(n) with its time, finish(n), then step n+1: no step starts before the previous one finished.
+    expect(events.length).toBe(applied.steps.length * 3);
+    for (let i = 0; i < applied.steps.length; i += 1) {
+      const [start, started, finish] = [events[i * 3]!, events[i * 3 + 1]!, events[i * 3 + 2]!];
+      expect([start.kind, started.kind, finish.kind]).toEqual(["start", "started", "finish"]);
+      expect(start.stepOrder).toBe(i + 1);
+      expect(finish.stepOrder).toBe(i + 1);
+      expect(finish.stepName).toBe(start.stepName);
+      expect(finish.startedAt).toBe(started.startedAt);
+      expect(finish.durationMs).toBe(Date.parse(finish.finishedAt!) - Date.parse(finish.startedAt!));
+      expect(finish.durationMs).toBeGreaterThan(0);
+    }
+    const names = applied.steps.map((s) => s.stepName);
+    expect(names[0]).toBe("d1_database");
+    expect(names).toContain("d1_migrations");
+    expect(names).toContain("worker_bundle");
+    // The result's steps carry the same times; `timestamp` stays, now the finish time.
+    for (const step of applied.steps) {
+      expect(step.timestamp).toBe(step.finishedAt);
+      expect(step.durationMs).toBe(Date.parse(step.finishedAt!) - Date.parse(step.startedAt!));
+    }
+  });
+
+  it("reporting stays out of a step's measured time: the start is read after onStepStart returned, the finish before onStep", async () => {
+    let now = Date.parse("2026-12-04T10:00:00.000Z");
+    const clock = () => now;
+    const platform = new SandboxDispatchPlatform();
+    const sandboxTarget = new HostedSandboxTarget({ platform, clock });
+    const artifact = await buildPresetDeployArtifact(b2bWorkspaceJson);
+
+    // Each listener "takes" 1000 ms of reporting; the work itself takes none on this clock.
+    const applied = await sandboxTarget.apply(
+      {
+        ...artifact,
+        onStepStart: async () => {
+          now += 1000;
+        },
+        onStep: async () => {
+          now += 1000;
+        },
+      },
+      target,
+    );
+
+    expect(applied.steps.length).toBeGreaterThan(1);
+    for (const step of applied.steps) expect(step.durationMs).toBe(0);
+  });
+
+  it("a redeploy with no changes reports its real, short step list as skipped, with times", async () => {
+    const platform = new SandboxDispatchPlatform();
+    const sandboxTarget = new HostedSandboxTarget({ platform, clock: steppingClock() });
+    const artifact = await buildPresetDeployArtifact(b2bWorkspaceJson);
+    await sandboxTarget.apply(artifact, target);
+    const events: Event[] = [];
+
+    const again = await sandboxTarget.apply({ ...artifact, ...listen(events) }, target);
+
+    expect(again.action).toBe("noop");
+    expect(again.steps).toHaveLength(1);
+    expect(again.steps[0]).toMatchObject({ stepOrder: 1, status: "skipped", action: "noop", durationMs: 7 });
+    expect(events.map((e) => e.kind)).toEqual(["start", "started", "finish"]);
+  });
+
+  it("a step whose work throws is begun but never finished, and the error reaches the caller", async () => {
+    const platform = new SandboxDispatchPlatform({
+      createD1: () => {
+        throw new Error("sandbox database could not be created");
+      },
+    });
+    const sandboxTarget = new HostedSandboxTarget({ platform, clock: steppingClock() });
+    const artifact = await buildPresetDeployArtifact(b2bWorkspaceJson);
+    const events: Event[] = [];
+
+    await expect(sandboxTarget.apply({ ...artifact, ...listen(events) }, target)).rejects.toThrow("sandbox database could not be created");
+    expect(events).toEqual([
+      { kind: "start", stepOrder: 1, stepName: "d1_database" },
+      { kind: "started", stepOrder: 1, startedAt: expect.any(String) },
+    ]);
+  });
+
+  it("callers that pass only onStep keep working, and the default clock is the wall clock", async () => {
+    const platform = new SandboxDispatchPlatform();
+    const sandboxTarget = new HostedSandboxTarget({ platform });
+    const artifact = await buildPresetDeployArtifact(b2bWorkspaceJson);
+    const finished: number[] = [];
+    const before = Date.now();
+
+    const applied = await sandboxTarget.apply(artifact, target, undefined, { onStep: (s) => void finished.push(s.stepOrder) });
+
+    expect(finished).toEqual(applied.steps.map((s) => s.stepOrder));
+    for (const step of applied.steps) {
+      expect(Date.parse(step.startedAt!)).toBeGreaterThanOrEqual(before);
+      expect(step.durationMs).toBeGreaterThanOrEqual(0);
+    }
+  });
+});

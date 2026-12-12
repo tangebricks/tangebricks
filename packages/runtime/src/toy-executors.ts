@@ -12,6 +12,8 @@ function dig(value: unknown, path: string): unknown {
 /** Behaviour for the toy bricks in @tangebricks/sdk. Real bricks bring their own executors. */
 export const toyExecutors: ReadonlyMap<string, Executor> = new Map<string, Executor>([
   ["trigger.manual", ({ payload }) => ({ out: payload })],
+  // Story 9.5: a queue trigger step passes the message it starts with through, as a manual trigger passes its payload.
+  ["trigger.queue", ({ payload }) => ({ out: payload })],
   ["transform.pick", ({ data, inputs }) => ({ out: dig(inputs.in, String(data.path)) })],
   ["sink.text", () => ({})],
   [

@@ -84,7 +84,7 @@ describe("BlueprintClient over BlueprintDO in workerd and in-memory adapter", ()
       project,
       baseRevision: 1,
       author: DEFAULT_MCP_AUTHOR,
-      ops: [{ opId: "add-de", type: "enable_brick", brickId: "dynamic-entities" }],
+      ops: [{ opId: "add-wf", type: "add_workflow", workflow: { id: "wf-1", name: "Flow", nodes: [], edges: [] } }],
     });
 
     expect(first.ok).toBe(true);
@@ -92,7 +92,22 @@ describe("BlueprintClient over BlueprintDO in workerd and in-memory adapter", ()
     if (second.ok) {
       expect(second.data.revision).toBe(3);
       expect(second.data.rebasedFrom).toBe(1);
-      expect(second.data.state.bricks.map((b) => b.id)).toEqual(["credit-wallet", "dynamic-entities", "multi-workspace"]);
+      expect(second.data.state.bricks.map((b) => b.id)).toEqual(["credit-wallet", "multi-workspace"]);
+      expect(second.data.state.workflows.map((w) => w.id)).toEqual(["wf-1"]);
+    }
+
+    // Story 10.3 review: which bricks are on is one shared target, so a stale brick turned on (or off) after another
+    // brick changed conflicts instead of rebasing; the caller re-reads what is on.
+    const brickSet = await client.applyOps({
+      project,
+      baseRevision: 1,
+      author: DEFAULT_MCP_AUTHOR,
+      ops: [{ opId: "add-de", type: "enable_brick", brickId: "dynamic-entities" }],
+    });
+    expect(brickSet.ok).toBe(false);
+    if (!brickSet.ok) {
+      expect(brickSet.status).toBe(409);
+      expect(brickSet.error.code).toBe("CONFLICT");
     }
 
     // Overlapping edit at stale baseRevision: 1 on credit-wallet -> 409 CONFLICT

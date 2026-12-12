@@ -1,0 +1,7 @@
+-- Story 11.11: deploy_tokens.pending_at (a token the Connect Cloudflare sheet saved while a permission was still missing;
+-- it deploys nothing and no list shows it until the sheet's Re-check passes, which clears it).
+--
+-- This migration is intentionally a no-op. The column is added by Studio's runtime schema step (ensureStudioD1Schema in
+-- apps/studio-api/src/blueprint-do.ts), as studio_mcp_tokens.last_used_at is (see 0011). SQLite has no ADD COLUMN IF NOT
+-- EXISTS, so an ALTER here would fail with a duplicate-column error on any database the Worker reached first, and every
+-- later `wrangler d1 migrations apply` would stop on it. The file keeps the number so the sequence stays intact.

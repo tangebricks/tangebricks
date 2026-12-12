@@ -259,9 +259,12 @@ export interface Client {
   listScripts(): Promise<string[]>;
   uploadScript(
     name: string,
-    upload: { mainModule: string; code: string; metadata: Record<string, unknown> },
+    upload: { mainModule: string; code: string; metadata: Record<string, unknown>; modules?: readonly WorkerUploadModule[] },
   ): Promise<{ etag?: string; startupTimeMs?: number }>;
-  uploadVersion(name: string, upload: { mainModule: string; code: string; metadata: Record<string, unknown> }): Promise<{ id: string; number?: number }>;
+  uploadVersion(
+    name: string,
+    upload: { mainModule: string; code: string; metadata: Record<string, unknown>; modules?: readonly WorkerUploadModule[] },
+  ): Promise<{ id: string; number?: number }>;
   createDeployment(
     name: string,
     versions: Array<{ versionId: string; percentage: number }>,
@@ -705,7 +708,7 @@ export function createClient(options: ClientOptions): Client {
     async uploadScript(name, upload) {
       const form = new FormData();
       form.set("metadata", new Blob([JSON.stringify({ ...upload.metadata, main_module: upload.mainModule })], { type: "application/json" }), "metadata.json");
-      form.set(upload.mainModule, new Blob([upload.code], { type: "application/javascript+module" }), upload.mainModule);
+      appendWorkerModules(form, upload);
       const r = must(
         await send<{ etag?: string; startup_time_ms?: number }>({ method: "PUT", path: `/workers/scripts/${encodeURIComponent(name)}`, form }),
         "/workers/scripts",
@@ -715,7 +718,7 @@ export function createClient(options: ClientOptions): Client {
     async uploadVersion(name, upload) {
       const form = new FormData();
       form.set("metadata", new Blob([JSON.stringify({ ...upload.metadata, main_module: upload.mainModule })], { type: "application/json" }), "metadata.json");
-      form.set(upload.mainModule, new Blob([upload.code], { type: "application/javascript+module" }), upload.mainModule);
+      appendWorkerModules(form, upload);
       const r = must(
         await send<{ id: string; number?: number }>({
           method: "POST",
@@ -1106,4 +1109,25 @@ export async function queryAnalyticsEngineSql(options: AnalyticsEngineSqlOptions
   const data = body && typeof body === "object" ? (body as { data?: unknown }).data : undefined;
   if (!Array.isArray(data)) throw new CloudflareMalformedError("POST", shownPath, response.status, "no data list");
   return data.filter((row): row is Record<string, unknown> => row !== null && typeof row === "object" && !Array.isArray(row));
+}
+
+/**
+ * Story 11.2: one module of a multi-module Worker upload (a composed deploy: the entry, the app's modules and the kit's).
+ * Its bytes go up as they are (no decoding), each as its own part named by the module's path.
+ */
+export interface WorkerUploadModule {
+  name: string;
+  content: Uint8Array;
+}
+
+/** The upload's module parts: the given modules (story 11.2), or the one main module holding `code`. */
+function appendWorkerModules(form: FormData, upload: { mainModule: string; code: string; modules?: readonly WorkerUploadModule[] }): void {
+  if (upload.modules && upload.modules.length > 0) {
+    if (!upload.modules.some((m) => m.name === upload.mainModule)) throw new Error(`the upload's main module ${upload.mainModule} is not one of its modules`);
+    // the entry first: the order Cloudflare and workerd read the parts in does not matter to them, but it keeps one shape
+    const ordered = [...upload.modules.filter((m) => m.name === upload.mainModule), ...upload.modules.filter((m) => m.name !== upload.mainModule)];
+    for (const m of ordered) form.append(m.name, new Blob([m.content as Uint8Array<ArrayBuffer>], { type: "application/javascript+module" }), m.name);
+    return;
+  }
+  form.set(upload.mainModule, new Blob([upload.code], { type: "application/javascript+module" }), upload.mainModule);
 }

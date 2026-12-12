@@ -225,10 +225,14 @@ describe("Story 1.7 — Project WebSocket hub in BlueprintDO for live revision b
 
     // AD-V8: the money brick makes this a proposal; both clients see it, then the token's user accepts it in Studio
     // and both see the revision.
+    // Story 8.3 (AD-8): the inbox frame of the write comes first (ids only), then the legacy proposal frame.
+    const proposalId = mcpRes2.json<{ proposalId: string }>().proposalId;
+    const [inbox2Client1, inbox2Client2] = await Promise.all([client1.nextMessage(200), client2.nextMessage(200)]);
+    expect(inbox2Client1).toEqual(inbox2Client2);
+    expect(inbox2Client1).toMatchObject({ type: "inbox", project, kind: "proposal", id: proposalId, event: "created" });
     const [prop2Client1, prop2Client2] = await Promise.all([client1.nextMessage(200), client2.nextMessage(200)]);
     expect(prop2Client1).toEqual(prop2Client2);
     expect(prop2Client1).toMatchObject({ type: "proposal", project });
-    const proposalId = mcpRes2.json<{ proposalId: string }>().proposalId;
     const startApplyOps = Date.now();
     const accepted = await createDurableObjectBlueprintClient(rawDo).acceptProposal!({
       project,

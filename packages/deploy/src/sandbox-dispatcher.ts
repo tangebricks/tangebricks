@@ -10,6 +10,13 @@ export const SANDBOX_D1_MAX_ROWS = 10_000;
 export const SANDBOX_D1_ROW_CAP = SANDBOX_D1_MAX_ROWS;
 export const SANDBOX_D1_MAX_BYTES = 25 * 1024 * 1024; // 25 MB
 export const SANDBOX_D1_BYTES_CAP = SANDBOX_D1_MAX_BYTES;
+/**
+ * Story 11.25: a project's test store (the `test` kind of the sandbox Durable Object, where test runs write) has a
+ * tighter cap than a preview sandbox, and is deleted after this long without a test run.
+ */
+export const TEST_STORE_MAX_ROWS = 5_000;
+export const TEST_STORE_MAX_BYTES = 5 * 1024 * 1024; // 5 MB
+export const TEST_STORE_IDLE_MS = 72 * 60 * 60 * 1000; // 72 h
 export const SANDBOX_TTL_DAYS = 7;
 export const SANDBOX_TTL_MS = SANDBOX_TTL_DAYS * 24 * 60 * 60 * 1000; // 7 days
 export const SANDBOX_OUTBOUND_RPM_LIMIT = 60;
@@ -234,6 +241,8 @@ export function inspectOutboundPaymentAndSsrf(
 export interface SandboxStorageCapOptions {
   maxRows?: number;
   maxBytes?: number;
+  /** The refusal's message (the default names a preview sandbox's limits and the move to the user's own account). */
+  capMessage?: string;
   initialRows?: number;
   initialBytes?: number;
 }
@@ -285,7 +294,8 @@ export function wrapSandboxD1WithStorageCap(underlyingDb: D1Like, options: Sandb
     if (simulatedRows === null) {
       try {
         const tablesRes = await underlyingDb
-          .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'")
+          // `_` is a LIKE wildcard: escaped, so only the real sqlite_ and _cf_ tables are left out (not, say, xcfy_items).
+          .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\'")
           .all<{ name: string }>();
         let sum = 0;
         for (const tbl of tablesRes.results ?? []) {
@@ -316,13 +326,15 @@ export function wrapSandboxD1WithStorageCap(underlyingDb: D1Like, options: Sandb
       throw new SandboxGuardrailError(
         "SANDBOX_STORAGE_CAP_EXCEEDED",
         403,
-        "Sandbox D1 storage cap (10,000 rows / 25 MB) reached. Move to your Cloudflare account to continue.",
+        options.capMessage ?? "Sandbox D1 storage cap (10,000 rows / 25 MB) reached. Move to your Cloudflare account to continue.",
       );
     }
   }
 
+  const underlyingOf = new WeakMap<D1Statement, { stmt: D1Statement; sql: string }>();
+
   function wrapStatement(stmt: D1Statement, sql: string): D1Statement {
-    return {
+    const wrapped: D1Statement = {
       bind(...values: unknown[]): D1Statement {
         return wrapStatement(stmt.bind(...values), sql);
       },
@@ -339,6 +351,8 @@ export function wrapSandboxD1WithStorageCap(underlyingDb: D1Like, options: Sandb
         return stmt.all<T>();
       },
     };
+    underlyingOf.set(wrapped, { stmt, sql });
+    return wrapped;
   }
 
   return {
@@ -350,6 +364,13 @@ export function wrapSandboxD1WithStorageCap(underlyingDb: D1Like, options: Sandb
       return underlyingDb.prepare(sql).run();
     },
     async batch<T = unknown>(statements: D1Statement[]): Promise<D1Result<T>[]> {
+      // Story 8.15: the cap is checked for every write first, then the batch runs as one underlying batch, so a database
+      // that runs a batch in one transaction (the sandbox's Durable Object) keeps all of it or none of it.
+      const underlying = statements.map((s) => underlyingOf.get(s));
+      if (underlying.every((u) => u !== undefined)) {
+        for (const u of underlying) await assertWithinStorageCap(u!.sql);
+        return (await underlyingDb.batch(underlying.map((u) => u!.stmt))) as unknown as D1Result<T>[];
+      }
       const results: D1Result<T>[] = [];
       for (const s of statements) {
         results.push((await s.run()) as unknown as D1Result<T>);
@@ -852,12 +873,97 @@ export interface DispatchNamespaceBinding {
   get(sandboxId: string): DispatchWorkerStub;
 }
 
+type MaybePromise<T> = T | Promise<T>;
+
+/** A sandbox database's name and its two D1 bindings (raw, and guarded by the storage cap). */
+export interface SandboxDatabaseBindings {
+  name: string;
+  sandboxId: string;
+  rawD1: D1Like;
+  d1Binding: GuardedSandboxD1;
+}
+
+/** Sandbox ids are bare: `px_sbx_` names a sandbox's database, so an id that starts with it would be ambiguous. */
+export function assertSandboxIdIsBare(sandboxId: string): void {
+  if (sandboxId.startsWith("px_sbx_")) {
+    throw new Error(`Sandbox id "${sandboxId}" must not start with "px_sbx_" (that prefix names a sandbox's database).`);
+  }
+}
+
+export interface SandboxPutWorkerInput {
+  dispatchNamespace: string;
+  sandboxId: string;
+  projectId: string;
+  code: string;
+  buildHash: string;
+  codeHash: string;
+  graphHash: string;
+  cronTriggers?: string[];
+  queues?: string[];
+  workflows?: Array<{ name: string; className: string }>;
+  secrets?: Record<string, string>;
+  customHandler?: SandboxWorkerRecord["customHandler"];
+}
+
+/** What the hosted sandbox reports about its use: today's request count and its database's size (story 8.15). */
+export interface SandboxUsage {
+  hasWorker: boolean;
+  dailyRequestsUsed: number;
+  storage: SandboxStorageStats | null;
+}
+
+/**
+ * Everything a hosted sandbox platform offers the provisioner and Studio (story 8.15). SandboxDispatchPlatform (in
+ * memory, one isolate) answers synchronously where it can; the Durable Object backed platform in studio-api answers
+ * every call with a promise, so callers always await. Records a caller receives are copies to read: a change goes
+ * through a method (updateWorkerHashes, setDatabaseGraphHash), never by writing a field.
+ */
+export interface SandboxPlatform {
+  setNow(now: () => number): void;
+  now(): number;
+  getWorker(dispatchNamespace: string, sandboxId: string): MaybePromise<SandboxWorkerRecord | null>;
+  getDatabase(sandboxIdOrDbName: string): MaybePromise<SandboxDatabaseRecord | null>;
+  getSandbox(sandboxId: string): MaybePromise<{ worker: SandboxWorkerRecord | null; d1: SandboxDatabaseRecord | null } | null>;
+  /**
+   * The sandbox database's bindings only (no Worker record, code or secrets): for callers that read or write its data.
+   * Null when the sandbox has no database.
+   */
+  getDatabaseBindings(sandboxId: string): MaybePromise<SandboxDatabaseBindings | null>;
+  getSandboxUsage(sandboxId: string, nowMs?: number): MaybePromise<SandboxUsage>;
+  listActiveSandboxes(): MaybePromise<SandboxWorkerRecord[]>;
+  ensureDatabase(sandboxId: string): Promise<SandboxDatabaseRecord>;
+  applyMigration(sandboxId: string, migration: { name: string; sql: string; sha256: string }): Promise<void>;
+  putStoredGraph(
+    sandboxId: string,
+    workspaceId: string,
+    graphId: string,
+    graphJson: string,
+    graphHash?: string,
+  ): Promise<{ graphId: string; updatedAt: string }>;
+  putScheduleRows(sandboxId: string, schedules: Array<Record<string, unknown>>): Promise<{ count: number; updatedAt: string }>;
+  putWorker(input: SandboxPutWorkerInput): Promise<SandboxWorkerRecord>;
+  putSecret(dispatchNamespace: string, sandboxId: string, secretName: string, secretValue: string): MaybePromise<SandboxWorkerRecord>;
+  updateWorkerHashes(dispatchNamespace: string, sandboxId: string, hashes: { buildHash?: string; codeHash?: string; graphHash?: string }): MaybePromise<void>;
+  setDatabaseGraphHash(sandboxId: string, graphHash: string): MaybePromise<void>;
+  destroySandbox(dispatchNamespace: string, sandboxId: string): MaybePromise<{ removedWorker: boolean; removedDatabase: boolean }>;
+  dispatchRequest(request: Request, options?: number | { dispatchNamespace?: string; now?: number }): Promise<Response>;
+}
+
+/** One sandbox's platform state, as plain data (story 8.15: what the sandbox's Durable Object keeps between wakes). */
+export interface SandboxPlatformState {
+  sandboxId: string;
+  worker: Omit<SandboxWorkerRecord, "customHandler"> | null;
+  database: Omit<SandboxDatabaseRecord, "d1Binding" | "rawD1"> | null;
+  versionCounter: number;
+  dailyRequestCounts: Array<[string, number]>;
+}
+
 function randomKeyHex(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-export class SandboxDispatchPlatform {
+export class SandboxDispatchPlatform implements SandboxPlatform {
   private readonly workers = new Map<string, SandboxWorkerRecord>();
   private readonly databases = new Map<string, SandboxDatabaseRecord>();
   private readonly dailyRequestCounts = new Map<string, number>();
@@ -871,6 +977,7 @@ export class SandboxDispatchPlatform {
   private outboundRpmLimit: number;
   private maxRows: number;
   private maxBytes: number;
+  private capMessage: string | undefined;
   private studioEventsSink?: (sandboxId: string, request: Request) => Response | Promise<Response>;
 
   constructor(options?: {
@@ -880,6 +987,8 @@ export class SandboxDispatchPlatform {
     outboundRpmLimit?: number;
     maxD1Rows?: number;
     maxD1Bytes?: number;
+    /** The storage-cap refusal's message for this platform's databases (story 11.25: the test store names its own). */
+    storageCapMessage?: string;
     studioEventsSink?: (sandboxId: string, request: Request) => Response | Promise<Response>;
   }) {
     this.nowFn = options?.now ?? (() => Date.now());
@@ -888,6 +997,7 @@ export class SandboxDispatchPlatform {
     this.outboundRpmLimit = options?.outboundRpmLimit ?? SANDBOX_OUTBOUND_RPM_LIMIT;
     this.maxRows = options?.maxD1Rows ?? SANDBOX_D1_MAX_ROWS;
     this.maxBytes = options?.maxD1Bytes ?? SANDBOX_D1_MAX_BYTES;
+    this.capMessage = options?.storageCapMessage;
     this.studioEventsSink = options?.studioEventsSink;
   }
 
@@ -994,7 +1104,14 @@ export class SandboxDispatchPlatform {
     return this.databases.get(normalized) ?? null;
   }
 
-  async ensureDatabase(sandboxId: string): Promise<SandboxDatabaseRecord> {
+  getDatabaseBindings(sandboxId: string): SandboxDatabaseBindings | null {
+    const db = this.getDatabase(sandboxId);
+    return db ? { name: db.name, sandboxId: db.sandboxId, rawD1: db.rawD1, d1Binding: db.d1Binding } : null;
+  }
+
+  /** `nowMs` (story 8.15): the caller's time for this call, instead of the platform's clock. */
+  async ensureDatabase(sandboxId: string, nowMs?: number): Promise<SandboxDatabaseRecord> {
+    assertSandboxIdIsBare(sandboxId);
     const dbName = `px_sbx_${sandboxId}`;
     const existing = this.databases.get(dbName);
     if (existing) {
@@ -1013,10 +1130,7 @@ export class SandboxDispatchPlatform {
     const graphColumns = ((await rawD1.prepare(`PRAGMA table_info(${GRAPH_TABLE})`).all<{ name: string }>()).results ?? []).map((c) => c.name);
     const pendingGraphMigrations = graphColumns.includes("workspace_id") ? [] : graphColumns.length > 0 ? GRAPH_MIGRATIONS.slice(1) : GRAPH_MIGRATIONS;
     for (const migration of pendingGraphMigrations) await applyMigration(rawD1, migration.sql);
-    const guarded = wrapSandboxD1WithStorageCap(rawD1, {
-      maxRows: this.maxRows,
-      maxBytes: this.maxBytes,
-    });
+    const guarded = wrapSandboxD1WithStorageCap(rawD1, this.capOptions());
     const record: SandboxDatabaseRecord = {
       uuid: `d1_${dbName}`,
       name: dbName,
@@ -1026,14 +1140,14 @@ export class SandboxDispatchPlatform {
       schedules: [],
       d1Binding: guarded,
       rawD1,
-      createdAt: new Date(this.nowFn()).toISOString(),
+      createdAt: new Date(nowMs ?? this.nowFn()).toISOString(),
     };
     this.databases.set(dbName, record);
     return record;
   }
 
-  async applyMigration(sandboxId: string, migration: { name: string; sql: string; sha256: string }): Promise<void> {
-    const db = await this.ensureDatabase(sandboxId);
+  async applyMigration(sandboxId: string, migration: { name: string; sql: string; sha256: string }, nowMs?: number): Promise<void> {
+    const db = await this.ensureDatabase(sandboxId, nowMs);
     // keyed: a migration that only moved to a new counter (a brick added one before it) has already run
     if (db.appliedMigrations.some((m) => migrationKey(m.name) === migrationKey(migration.name))) {
       return;
@@ -1044,7 +1158,7 @@ export class SandboxDispatchPlatform {
       name: migration.name,
       sql: migration.sql,
       sha256: migration.sha256,
-      appliedAt: new Date(this.nowFn()).toISOString(),
+      appliedAt: new Date(nowMs ?? this.nowFn()).toISOString(),
     });
   }
 
@@ -1055,10 +1169,11 @@ export class SandboxDispatchPlatform {
     graphId: string,
     graphJson: string,
     graphHash?: string,
+    nowMs?: number,
   ): Promise<{ graphId: string; updatedAt: string }> {
-    const db = await this.ensureDatabase(sandboxId);
+    const db = await this.ensureDatabase(sandboxId, nowMs);
     this.mutatingOps += 1;
-    const updatedAt = new Date(this.nowFn()).toISOString();
+    const updatedAt = new Date(nowMs ?? this.nowFn()).toISOString();
     db.graphs[storedGraphKey(workspaceId, graphId)] = { graph: graphJson, updatedAt, workspaceId };
     if (graphHash !== undefined) {
       db.graphHash = graphHash;
@@ -1070,38 +1185,26 @@ export class SandboxDispatchPlatform {
     return { graphId, updatedAt };
   }
 
-  async putScheduleRows(sandboxId: string, schedules: Array<Record<string, unknown>>): Promise<{ count: number; updatedAt: string }> {
-    const db = await this.ensureDatabase(sandboxId);
+  async putScheduleRows(sandboxId: string, schedules: Array<Record<string, unknown>>, nowMs?: number): Promise<{ count: number; updatedAt: string }> {
+    const db = await this.ensureDatabase(sandboxId, nowMs);
     this.mutatingOps += 1;
     db.schedules = [...schedules];
     return {
       count: schedules.length,
-      updatedAt: new Date(this.nowFn()).toISOString(),
+      updatedAt: new Date(nowMs ?? this.nowFn()).toISOString(),
     };
   }
 
-  async putWorker(input: {
-    dispatchNamespace: string;
-    sandboxId: string;
-    projectId: string;
-    code: string;
-    buildHash: string;
-    codeHash: string;
-    graphHash: string;
-    cronTriggers?: string[];
-    queues?: string[];
-    workflows?: Array<{ name: string; className: string }>;
-    secrets?: Record<string, string>;
-    customHandler?: SandboxWorkerRecord["customHandler"];
-  }): Promise<SandboxWorkerRecord> {
+  async putWorker(input: SandboxPutWorkerInput, nowMs?: number): Promise<SandboxWorkerRecord> {
+    assertSandboxIdIsBare(input.sandboxId);
     for (const [secName, secVal] of Object.entries(input.secrets ?? {})) {
       assertNoLivePaymentCredential(secName, secVal);
     }
-    const db = await this.ensureDatabase(input.sandboxId);
+    const db = await this.ensureDatabase(input.sandboxId, nowMs);
     this.mutatingOps += 1;
     const key = `${input.dispatchNamespace}:${input.sandboxId}`;
     const existing = this.workers.get(key);
-    const nowIso = new Date(this.nowFn()).toISOString();
+    const nowIso = new Date(nowMs ?? this.nowFn()).toISOString();
     const createdAt = existing?.createdAt ?? nowIso;
     const expiresAt = existing?.expiresAt ?? new Date(Date.parse(createdAt) + SANDBOX_TTL_MS).toISOString();
     const versionId = `sbx_ver_${this.versionCounter++}_${input.codeHash.slice(0, 8)}`;
@@ -1136,7 +1239,7 @@ export class SandboxDispatchPlatform {
     return record;
   }
 
-  putSecret(dispatchNamespace: string, sandboxId: string, secretName: string, secretValue: string): SandboxWorkerRecord {
+  putSecret(dispatchNamespace: string, sandboxId: string, secretName: string, secretValue: string, nowMs?: number): SandboxWorkerRecord {
     assertNoLivePaymentCredential(secretName, secretValue);
     const key = `${dispatchNamespace}:${sandboxId}`;
     const existing = this.workers.get(key);
@@ -1145,7 +1248,7 @@ export class SandboxDispatchPlatform {
     }
     this.mutatingOps += 1;
     existing.secrets[secretName] = secretValue;
-    existing.updatedAt = new Date(this.nowFn()).toISOString();
+    existing.updatedAt = new Date(nowMs ?? this.nowFn()).toISOString();
     return existing;
   }
 
@@ -1159,6 +1262,79 @@ export class SandboxDispatchPlatform {
       this.mutatingOps += 1;
     }
     return { removedWorker: hadWorker, removedDatabase: hadDb };
+  }
+
+  /** Records a redeploy's or a hot apply's new hashes on the sandbox Worker (no-op when it is not deployed). */
+  updateWorkerHashes(dispatchNamespace: string, sandboxId: string, hashes: { buildHash?: string; codeHash?: string; graphHash?: string }): void {
+    const record = this.getWorker(dispatchNamespace, sandboxId);
+    if (!record) return;
+    if (hashes.buildHash !== undefined) record.buildHash = hashes.buildHash;
+    if (hashes.codeHash !== undefined) record.codeHash = hashes.codeHash;
+    if (hashes.graphHash !== undefined) record.graphHash = hashes.graphHash;
+  }
+
+  /** Records the graph hash the sandbox database now holds (no-op when it has no database). */
+  setDatabaseGraphHash(sandboxId: string, graphHash: string): void {
+    const db = this.getDatabase(sandboxId);
+    if (db) db.graphHash = graphHash;
+  }
+
+  async getSandboxUsage(sandboxId: string, nowMs?: number): Promise<SandboxUsage> {
+    const db = this.getDatabase(sandboxId);
+    return {
+      hasWorker: this.findWorkerBySandboxId(sandboxId) !== null,
+      dailyRequestsUsed: this.getDailyRequestCount(sandboxId, nowMs),
+      storage: db ? await db.d1Binding.getStorageStats() : null,
+    };
+  }
+
+  /** One sandbox's state as plain data, for a host that keeps it between wakes (story 8.15). Null when nothing exists. */
+  exportSandboxState(sandboxId: string): SandboxPlatformState | null {
+    const worker = this.findWorkerBySandboxId(sandboxId);
+    const db = this.getDatabase(sandboxId);
+    if (!worker && !db) return null;
+    const dayPrefix = `${sandboxId}:`;
+    let plainWorker: SandboxPlatformState["worker"] = null;
+    if (worker) {
+      const { customHandler: _handler, ...rest } = worker;
+      plainWorker = { ...rest, secrets: { ...rest.secrets }, cronTriggers: [...rest.cronTriggers], queues: [...rest.queues], workflows: [...rest.workflows] };
+    }
+    let plainDatabase: SandboxPlatformState["database"] = null;
+    if (db) {
+      const { d1Binding: _guarded, rawD1: _raw, ...rest } = db;
+      plainDatabase = { ...rest, appliedMigrations: [...rest.appliedMigrations], graphs: { ...rest.graphs }, schedules: [...rest.schedules] };
+    }
+    return {
+      sandboxId,
+      worker: plainWorker,
+      database: plainDatabase,
+      versionCounter: this.versionCounter,
+      dailyRequestCounts: [...this.dailyRequestCounts.entries()].filter(([key]) => key.startsWith(dayPrefix)),
+    };
+  }
+
+  /**
+   * Puts back a sandbox's state saved by exportSandboxState. Its database comes from the platform's createD1 (which
+   * must reach the same storage as before); nothing is migrated again.
+   */
+  private capOptions(): SandboxStorageCapOptions {
+    return { maxRows: this.maxRows, maxBytes: this.maxBytes, ...(this.capMessage !== undefined ? { capMessage: this.capMessage } : {}) };
+  }
+
+  importSandboxState(state: SandboxPlatformState): void {
+    this.versionCounter = Math.max(this.versionCounter, state.versionCounter);
+    for (const [key, count] of state.dailyRequestCounts) this.dailyRequestCounts.set(key, count);
+    if (state.database) {
+      const rawD1 = this.createD1Factory(state.sandboxId, state.database.name);
+      this.databases.set(state.database.name, {
+        ...state.database,
+        rawD1,
+        d1Binding: wrapSandboxD1WithStorageCap(rawD1, this.capOptions()),
+      });
+    }
+    if (state.worker) {
+      this.workers.set(`${state.worker.dispatchNamespace}:${state.worker.sandboxId}`, { ...state.worker });
+    }
   }
 
   createOutboundFetchForSandbox(sandboxId: string, baseFetch?: typeof fetch): typeof fetch {
@@ -1266,7 +1442,14 @@ export class SandboxDispatchPlatform {
                       headers: { "content-type": "application/json" },
                     });
                   }
-                  const rowsRes = await db.d1Binding.prepare(`SELECT * FROM "${tableName}"`).all();
+                  // Story 8.11: a read may name one workspace and a row limit (1-100); without them it reads every row.
+                  const limitParam = Number(url.searchParams.get("limit"));
+                  const limit = Number.isInteger(limitParam) && limitParam >= 1 && limitParam <= 100 ? limitParam : null;
+                  const workspaceId = url.searchParams.get("workspaceId");
+                  const select = db.d1Binding.prepare(
+                    `SELECT * FROM "${tableName}"${workspaceId !== null ? ` WHERE "workspace_id" = ?` : ""}${limit !== null ? ` LIMIT ${limit}` : ""}`,
+                  );
+                  const rowsRes = await (workspaceId !== null ? select.bind(workspaceId) : select).all();
                   return new Response(
                     JSON.stringify({
                       ok: true,

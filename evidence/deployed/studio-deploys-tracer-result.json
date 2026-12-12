@@ -1,0 +1,150 @@
+{
+  "story": "11.1",
+  "commandStartedAt": "2026-12-09T08:40:05.155Z",
+  "commandStartedAtNote": "attempt 2: the harness kept attempt 1's start (a ??= bug, fixed after this run); this is the time attempt 2 wrote url.txt when its Worker came up, the earliest recorded moment of that run",
+  "finishedAt": "2026-12-09T08:46:32.783Z",
+  "completed": true,
+  "mechanism": "studio-web built with vite -> one temporary Worker: main = apps/studio-api/src/index.ts, assets = apps/studio-web/dist with not_found_handling single-page-application and run_worker_first [/api/*, /mcp/*, /mcp], D1 STUDIO_DB with Studio migrations applied remotely, BLUEPRINT_DO and SANDBOX_DO, generated secrets, PX_ENVIRONMENT development with PX_DEPLOY_CLIENT fake (a Worker-hosted Studio has no bundler until story 11.2, as in 8.14) -> npx playwright test --project=live --workers=1 apps/studio-web/e2e-live/deploys-tracer.live.spec.ts (STUDIO_LIVE_URL, STUDIO_LIVE_DEPLOY_CLIENT=fake) in Chromium: a new owner's project (core-auth with its secret bound, a Cloudflare account connected through the in-memory control plane) is deployed to Preview and twice to Production through Studio's deploy API; /p/<project>/deploys?env=production is reloaded (200) and shows the Production, Preview and Sandbox cards with their revisions, health words (No traffic yet on Production and Preview, 24h window) and meta lines, no partial-health callout, Production selected, Production's deploy history from the deployments API newest first, and the sidebar's Deploys item current; Deploy on the Production card opens the legacy deploy plan on Production; a viewer added to the org sees the lock and the reason and no Deploy or Roll back. Axe (serious/critical) and the tells check on the page for the owner and the viewer. Teardown from the ledger, then confirmed independently with the Cloudflare API.",
+  "names": {
+    "worker": "px-tangebricks-test-b877ef73-studio",
+    "database": "px-tangebricks-test-b877ef73-studio-db"
+  },
+  "url": "https://px-tangebricks-test-b877ef73-studio.<account-subdomain>.workers.dev",
+  "attempts": {
+    "total": 2,
+    "runs": [
+      {
+        "attempt": 1,
+        "at": "2026-12-09T04:53:26.941Z",
+        "result": "passed"
+      },
+      {
+        "attempt": 2,
+        "at": "2026-12-09T08:46:28.689Z",
+        "result": "passed"
+      }
+    ],
+    "attemptNotes": [
+      "attempt 1 passed (first spec); attempt 2 passed after the review fixes added the 24h health-word and no-partial assertions"
+    ]
+  },
+  "checks": {
+    "deploys": {
+      "project": "deploys-tracer-f261a881",
+      "deploys": {
+        "preview": 2,
+        "production": [
+          2,
+          3
+        ],
+        "through": "fake deploy client (PX_DEPLOY_CLIENT=fake)"
+      },
+      "productionUrl": {
+        "path": "/p/deploys-tracer-f261a881/deploys?env=production",
+        "reloadStatus": 200,
+        "cards": [
+          {
+            "id": "deploys-env-card-production",
+            "selected": "true",
+            "revision": "r3",
+            "health": "No traffic yet",
+            "meta": "Deployed just now · Up to date"
+          },
+          {
+            "id": "deploys-env-card-preview",
+            "selected": "false",
+            "revision": "r2",
+            "health": "No traffic yet",
+            "meta": "Deployed 1 min ago · 1 change not live"
+          },
+          {
+            "id": "deploys-env-card-sandbox",
+            "selected": "false",
+            "revision": "None",
+            "health": "Not deployed",
+            "meta": "Try your app from Overview to start one."
+          }
+        ]
+      },
+      "history": {
+        "env": "production",
+        "rows": [
+          [
+            "v2",
+            "r3",
+            "Hot apply graphsLive",
+            "Succeeded",
+            "You",
+            "just now",
+            ""
+          ],
+          [
+            "v1",
+            "r2",
+            "Deploy",
+            "Succeeded",
+            "You",
+            "just now",
+            ""
+          ]
+        ]
+      },
+      "sidebar": {
+        "deploysAriaCurrent": "page"
+      },
+      "legacyPlan": {
+        "opened": true,
+        "environment": "production"
+      },
+      "viewer": {
+        "memberAdded": 201,
+        "lock": "Viewers can't deploy. Ask an owner, admin or builder.",
+        "deployOrRollbackActions": 0
+      },
+      "axe": {
+        "scope": "view-deploys",
+        "seriousOrCritical": []
+      },
+      "tells": {
+        "scope": "view-deploys",
+        "findings": 0,
+        "runs": 2
+      }
+    }
+  },
+  "teardown": {
+    "resources": [
+      {
+        "kind": "d1_database",
+        "name": "px-tangebricks-test-b877ef73-studio-db",
+        "status": "removed"
+      },
+      {
+        "kind": "worker_script",
+        "name": "px-tangebricks-test-b877ef73-studio",
+        "status": "removed"
+      }
+    ],
+    "verifiedByApi": {
+      "workerScriptsLeft": 0,
+      "d1DatabasesLeft": 0,
+      "durableObjectNamespacesLeft": 0
+    },
+    "urlAfterTeardown": {
+      "at": "2026-12-09T08:46:47.952Z",
+      "status": 404
+    },
+    "independentCheck": {
+      "at": "2026-12-09T08:47:02.325Z",
+      "workerScriptGet": {
+        "success": false,
+        "errorCode": 10007
+      },
+      "scriptsMatching": 0,
+      "d1Matching": 0,
+      "durableObjectNamespacesMatching": 0,
+      "kvMatching": 0,
+      "r2Matching": null
+    }
+  }
+}

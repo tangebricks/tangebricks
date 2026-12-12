@@ -1,11 +1,16 @@
+import { SealCheckIcon } from "@phosphor-icons/react";
 import { useId } from "react";
 import type { Ref } from "react";
 import type { UpgradeRefusalPayload } from "../api.ts";
+import { UPGRADE_ACK_COPY as COPY } from "../copy/deploys.ts";
+import { Button } from "../ui/button.tsx";
+import { Checkbox } from "../ui/checkbox.tsx";
 
 // Story 6.2: Studio refuses a major brick upgrade nobody acknowledged (UPGRADE_MAJOR_REQUIRES_ACK, story 6.1). This panel
 // shows which bricks need it, one checkbox per brick, and a confirm that sends the refused action again with the
 // acknowledgements (`<brick>@<major>`). Patch and minor upgrades never reach it. One acknowledgement covers one brick's
-// major only: what is not checked stays refused.
+// major only: what is not checked stays refused. Story 11.4: drawn with the ui parts (Checkbox, Button) and worded by
+// src/copy/deploys.ts, for the deploy plan sheet and the rollback sheet.
 
 /** One major move a refused plan, deploy, promote or rollback named. */
 export interface MajorUpgrade {
@@ -53,6 +58,8 @@ export interface UpgradeAcknowledgementProps {
   testIdPrefix: string;
   /** The heading, focusable from code (tabIndex -1): where focus goes when a brick is still refused after a confirm. */
   headingRef?: Ref<HTMLHeadingElement>;
+  /** Story 11.4: why the confirm can't run yet, besides nothing ticked (e.g. the data a resent deploy deletes, unconfirmed). */
+  blockedReason?: string | null;
 }
 
 export function UpgradeAcknowledgement({
@@ -65,6 +72,7 @@ export function UpgradeAcknowledgement({
   confirmLabel,
   testIdPrefix,
   headingRef,
+  blockedReason = null,
 }: UpgradeAcknowledgementProps) {
   const headingId = useId();
   if (upgrades.length === 0) return null;
@@ -72,65 +80,46 @@ export function UpgradeAcknowledgement({
     <section
       aria-labelledby={headingId}
       data-testid={`${testIdPrefix}-upgrade-ack`}
-      className="p-4 rounded-md bg-amber-950/80 border-2 border-amber-500 text-amber-50 space-y-3 text-xs"
+      className="flex min-w-0 flex-col gap-3 rounded-md border border-status-warn elev-sunk px-4 py-3"
     >
-      <h4
-        id={headingId}
-        ref={headingRef}
-        tabIndex={-1}
-        className="font-bold text-amber-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
-      >
-        Major brick upgrade needs your acknowledgement (<code className="font-mono">UPGRADE_MAJOR_REQUIRES_ACK</code>)
+      <h4 id={headingId} ref={headingRef} tabIndex={-1} className="type-h3 text-text-primary outline-hidden">
+        {COPY.title}
       </h4>
-      <p className="text-amber-100/90">
-        A major version can change how a brick behaves. Nothing was deployed. Before you acknowledge a brick, read its release notes for the breaking changes
-        (the upgrade review shows them, with the migrations and settings that change). Each acknowledgement covers that brick&apos;s major only.
-      </p>
-      <fieldset className="space-y-1.5">
-        <legend className="sr-only">Bricks to acknowledge</legend>
+      <p className="type-body text-text-secondary">{COPY.body}</p>
+      <fieldset className="flex min-w-0 flex-col gap-2">
+        <legend className="sr-only">{COPY.legend}</legend>
         {upgrades.map((u) => (
-          <div
-            key={u.acknowledge}
-            data-testid={`${testIdPrefix}-upgrade-ack-row-${u.brick}`}
-            className="p-2 rounded bg-slate-950/60 border border-amber-600/60 space-y-1"
-          >
-            <label className="flex items-center gap-2.5 cursor-pointer select-none font-semibold">
-              <input
-                type="checkbox"
-                data-testid={`${testIdPrefix}-upgrade-ack-checkbox-${u.brick}`}
-                checked={checked.includes(u.acknowledge)}
-                onChange={(e) => onToggle(u.acknowledge, e.target.checked)}
-                className="h-4 w-4 rounded border-amber-400"
-              />
-              <span>
-                <code className="font-mono">{u.brick}</code>: {u.from} → {u.to} (major)
-              </span>
-            </label>
-            <div className="pl-6 text-[11px] text-amber-200/90">
-              Read the {u.to} release notes in the upgrade review first · acknowledges <code className="font-mono">{u.acknowledge}</code>
-            </div>
+          <div key={u.acknowledge} data-testid={`${testIdPrefix}-upgrade-ack-row-${u.brick}`} className="min-w-0">
+            <Checkbox
+              testId={`${testIdPrefix}-upgrade-ack-checkbox-${u.brick}`}
+              label={<span className="font-mono">{COPY.move(u.brick, u.from, u.to)}</span>}
+              description={COPY.note(u.to, u.acknowledge)}
+              checked={checked.includes(u.acknowledge)}
+              onCheckedChange={(on) => onToggle(u.acknowledge, on)}
+            />
           </div>
         ))}
       </fieldset>
-      {acknowledged.length > 0 && (
-        <p data-testid={`${testIdPrefix}-upgrade-ack-sent`} className="text-[11px] text-amber-200">
-          Already acknowledged: <span className="font-mono">{acknowledged.join(", ")}</span>
+      {acknowledged.length > 0 ? (
+        <p data-testid={`${testIdPrefix}-upgrade-ack-sent`} className="type-caption text-text-secondary">
+          {COPY.sent(acknowledged.join(", "))}
         </p>
-      )}
+      ) : null}
       <div className="flex justify-end">
-        <button
-          type="button"
+        <Button
+          variant="primary"
+          icon={SealCheckIcon}
           data-testid={`${testIdPrefix}-upgrade-ack-confirm`}
-          // busy: aria-disabled, not disabled, so the button keeps focus while the request runs
-          disabled={checked.length === 0}
-          aria-disabled={busy || undefined}
+          // While the request runs the button stays focusable (loading), so focus is never lost.
+          loading={busy}
+          disabled={checked.length === 0 || blockedReason !== null}
+          disabledReason={checked.length === 0 ? COPY.pickOne : (blockedReason ?? "")}
           onClick={() => {
-            if (!busy) onConfirm();
+            if (!busy && checked.length > 0 && blockedReason === null) onConfirm();
           }}
-          className="px-3.5 py-1.5 rounded bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs disabled:opacity-40 disabled:cursor-not-allowed aria-disabled:opacity-40 aria-disabled:cursor-wait"
         >
           {confirmLabel}
-        </button>
+        </Button>
       </div>
     </section>
   );

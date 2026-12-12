@@ -14,6 +14,9 @@ import type { ProjectLock } from "../packages/assembler/src/index.ts";
 import { assemble } from "../packages/assembler/src/index.ts";
 import { catalog } from "../packages/assembler/catalog.generated.ts";
 import { bundleWorker } from "../packages/deploy/src/bundle.ts";
+import { compose } from "../packages/deploy/src/kit/compose.ts";
+import { buildLocalKit, createFsKitSource } from "../packages/deploy/src/kit/fs-source.ts";
+import { loadKit } from "../packages/deploy/src/kit/source.ts";
 import { canonical, evaluateH10, runH10, withLeakScan } from "../packages/deploy/src/h10.ts";
 import type { H10Result } from "../packages/deploy/src/h10.ts";
 import { scanTreesForSecrets } from "../packages/deploy/src/leak-scan.ts";
@@ -96,11 +99,32 @@ async function build(variant: "base" | "changed") {
   const projectDir = join(OUT_DIR, "deploy", `invoice-flow-${variant}`);
   await writeProject(projectDir, assembled.files);
   // The proof stack is a test fixture, not a shipped app: H11's graphs run the proof.add / proof.multiply bricks, which story 1.1
-  // took out of the default bundle, so they are added here as fixtures (bundleWorker's fixtureBricksModule).
-  const bundle = await bundleWorker({ projectDir, environment, fixtureBricksModule: PROOF_FIXTURES });
+  // took out of the default bundle, so they are added here as fixtures (a test kit built with them, or bundleWorker's
+  // fixtureBricksModule under PX_DEPLOY_BUILDER=esbuild).
+  if (process.env.PX_DEPLOY_BUILDER?.trim().toLowerCase() === "esbuild") {
+    const bundle = await bundleWorker({ projectDir, environment, fixtureBricksModule: PROOF_FIXTURES });
+    return {
+      bundle: { code: bundle.code, sha256: bundle.sha256, bytes: bundle.bytes },
+      compatibilityFlags: bundle.compatibilityFlags,
+      migrations: migrationsFrom(assembled.files),
+      lock: JSON.parse(assembled.files["project.json"]!) as ProjectLock,
+    };
+  }
+  // Story 11.2: the same compose hosted Studio runs, with a kit built from this working tree (plus the proof fixtures).
+  const kitsDir = join(OUT_DIR, "kits-fixtures");
+  const pin = await buildLocalKit({ fixtureBricksModule: PROOF_FIXTURES, dir: kitsDir });
+  const kit = await loadKit(createFsKitSource(kitsDir), pin, { verifyModules: true });
+  const composed = await compose({ files: assembled.files, kit, environment, allowFixtures: true });
+  const main = composed.modules.find((m) => m.name === composed.mainModule)!;
   return {
-    bundle: { code: bundle.code, sha256: bundle.sha256, bytes: bundle.bytes },
-    compatibilityFlags: bundle.compatibilityFlags,
+    bundle: {
+      code: new TextDecoder().decode(main.content),
+      sha256: composed.codeSha,
+      bytes: composed.modules.reduce((sum, m) => sum + m.content.byteLength, 0),
+      modules: composed.modules,
+      mainModule: composed.mainModule,
+    },
+    compatibilityFlags: composed.compatibilityFlags,
     migrations: migrationsFrom(assembled.files),
     lock: JSON.parse(assembled.files["project.json"]!) as ProjectLock,
   };

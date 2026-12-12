@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { Hono } from "hono";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { PX_RATE_LIMITS_DDL, applyMigration } from "@tangebricks/sdk";
 import type { D1Like } from "@tangebricks/sdk";
 import migration from "../migrations/0001_omnichannel_outbound.sql?raw";
@@ -286,6 +286,14 @@ describe("GET /message-outbox is gated by the access key or a platform operator"
   });
 
   it("a refused caller never reaches the limiter: request after request is the same 404; an allowed reader is limited", async () => {
+    // The limiter counts in fixed 60 s windows aligned to the epoch. On the real clock the reads can straddle a window
+    // edge, split their count across two windows and never reach the limit (CI: "expected 200 to be 429"). Date is held
+    // inside one window for this test.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.UTC(2026, 0, 1, 0, 5, 30));
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const app = appFor();
     const unmounted = await get(app, "/api/no-such-route");
     for (let i = 0; i < OUTBOX_READS_PER_MINUTE + 5; i += 1) {

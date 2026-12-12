@@ -1,0 +1,426 @@
+{
+  "story": "7.14",
+  "commandStartedAt": "2026-12-04T02:42:04.882Z",
+  "finishedAt": "2026-12-04T03:20:41.064Z",
+  "completed": true,
+  "mechanism": "studio-web built with vite -> one temporary Worker: main = apps/studio-api/src/index.ts, assets = apps/studio-web/dist with not_found_handling single-page-application and run_worker_first [/api/*, /mcp/*, /mcp], D1 STUDIO_DB with Studio migrations applied remotely, BLUEPRINT_DO, generated secrets, PX_ENVIRONMENT=preview -> npx playwright test --project=live (apps/studio-web/e2e-live, STUDIO_LIVE_URL) in Chromium -> teardown from the ledger. Sign-out calls Better Auth's POST /api/auth/sign-out, which studio-api already serves (no studio-api change). The gallery is dev-only (not in the production build), so the account menu's gallery states (owner, viewer, failed sign-out; axe; tells) ran against the local dev build in apps/studio-web/e2e/account-menu.spec.ts, as did the failed sign-out (offline and 503) and the second-account check, which need request interception or the seeded second user. Round 2 (after the story 7.14 review): a 5xx from /api/auth/me shows \"Studio couldn't reach the server\" with Retry instead of the sign-in page, and the live spec clicks Retry when it sees it, counting the times; the 500 stub of /api/auth/me itself runs locally (e2e/account-menu.spec.ts), as it needs request interception.",
+  "names": {
+    "worker": "px-tangebricks-test-511368b2-studio",
+    "database": "px-tangebricks-test-511368b2-studio-db"
+  },
+  "url": "https://px-tangebricks-test-511368b2-studio.<account-subdomain>.workers.dev",
+  "round": 2,
+  "attempts": {
+    "total": 6,
+    "runs": [
+      {
+        "attempt": 8,
+        "at": "2026-12-04T02:51:03.580Z",
+        "result": "failed"
+      },
+      {
+        "attempt": 9,
+        "at": "2026-12-04T02:57:11.576Z",
+        "result": "failed"
+      },
+      {
+        "attempt": 10,
+        "at": "2026-12-04T03:04:35.300Z",
+        "result": "failed"
+      },
+      {
+        "attempt": 11,
+        "at": "2026-12-04T03:11:27.337Z",
+        "result": "failed"
+      },
+      {
+        "attempt": 12,
+        "at": "2026-12-04T03:19:33.407Z",
+        "result": "failed"
+      },
+      {
+        "attempt": 13,
+        "at": "2026-12-04T03:20:31.407Z",
+        "result": "passed"
+      }
+    ],
+    "notes": [
+      "round 2 (story 7.14 review patches: session epoch; a 5xx from /api/auth/me is unreachable, not signed out): new suffix, new temporary Worker and D1; attempt numbers continue from round 1 (attempts.txt, live-run-<n>.log).",
+      "attempt 8 (2026-12-04T02:46Z-02:51Z, whole live project, round 2): 4/5 passed (account, overview-tracer, sidebar, top-bar). account.live saw no 5xx on /api/auth/me this time (Retry clicked 0 times). real-urls.live failed after a reload of /o/<org>/connected: the page showed \"Studio couldn't reach the server.\" with Retry (the new review behaviour: a server 5xx is no longer read as signed out), and real-urls had no Retry handler yet. Fix (spec only): the Retry handler moved to e2e-live/session-retry.ts and every live spec now clicks Retry on that state, as a visitor would.",
+      "before attempt 9: cleared this run own sign-up rate-limit rows (px_rate_limits key auth-signup-ip:%, temporary D1 only; attempt 8 used 5 sign-ups).",
+      "attempt 9 (2026-12-04T02:52Z-02:57Z, whole live project): 4/5 passed again. real-urls.live failed at /p/<project>/data, where it waits for /p/<project>/data/invoices: the page showed \"Studio couldn't reach the server.\" with Retry (a server 5xx on the session check). The locator handler had not run because Playwright runs locator handlers only before actions and locator assertions, not inside expect.poll URL waits. Fix (spec only): every expect.poll in the live specs reads through retrying(page, ...), which clicks Retry first when that state shows; the signed-out page in real-urls gets the handler too.",
+      "before attempt 10: cleared this run own sign-up rate-limit rows (temporary D1 only).",
+      "attempt 10 (2026-12-04T03:00Z-03:04Z, whole live project): 3/5 passed (account, overview-tracer, top-bar). real-urls.live: on /p/<project>/data the shell showed the invoices table selected, but the URL stayed /p/<project>/data (it should become /p/<project>/data/invoices). sidebar.live: /p/<project>/data/invoices?tab=ledger&proposal=<id> showed the view but no proposal review bar. Checked locally that a Retry from the unreachable state on /p/<project>/data does put the auto-selected table in the URL (scratch e2e with a 500 stub on /api/auth/me, passed). Rerun with wrangler tail on this run own Worker to find the cause.",
+      "before attempt 11: cleared this run own sign-up rate-limit rows (temporary D1 only).",
+      "attempt 11 (2026-12-04T03:05Z-03:11Z, whole live project, wrangler tail on this run own Worker: tail-attempt-11.jsonl, private): 4/5 passed (account, overview-tracer, real-urls, top-bar). The tail shows GET /api/auth/me answered 500 at 03:09:11 during sidebar.live; Studio showed Retry, the spec clicked it, and the run went on (the review fix working live). sidebar.live failed on /p/<project>/data/invoices?tab=ledger&proposal=<id> (no proposal review bar) because GET /api/projects/<sidebar project> answered 500 at 03:10:18 and /approvals answered 500 at 03:10:32 and 03:10:46, each with studio-api \"This promise was created by a request that has since ended\" (handle_cross_request_promise_resolution). That is the known pre-existing studio-api issue, not this story. Attempt 10 failures match the same pattern (data/proposal loads, no tail captured).",
+      "before attempt 12: redeployed the Worker (same temporary D1) with the final build. The only code change since attempt 8 is store.ts restructured so the epoch helpers sit at module level, with the same behaviour. Cleared this run own sign-up rate-limit rows (temporary D1 only).",
+      "attempt 12 (2026-12-04T03:12Z-03:19Z, whole live project on the final build, wrangler tail: tail-attempt-12.jsonl, private): 4/5 passed (overview-tracer, real-urls, sidebar, top-bar). account.live failed when signing in from /sign-in?redirect=<deep link>: POST /api/auth/sign-in/email answered HTTP 500 at 03:13:09 (the tail shows it; the form said \"Sign-in failed (500)\"). This is a server error on the sign-in request itself, not the session check or the sign-out; the other non-2xx in the tail are 503s from preview environment health/data (no preview deployed).",
+      "before attempt 13: cleared this run own sign-up rate-limit rows (temporary D1 only); attempt 13 reruns account.live alone on the same final deploy, as round 1 did for real-urls.",
+      "attempt 13 (2026-12-04T03:20Z, account.live alone, final deploy): passed. Then torn down: worker and D1 removed, verified by the API, URL checked."
+    ]
+  },
+  "checks": {
+    "account": {
+      "story": "7.14",
+      "passed": true,
+      "rows": [
+        {
+          "row": "account menu",
+          "result": "trigger \"Account: <name>\"; header name, <email>, \"Owner in <org>\"; Switch org; Members disabled: \"Members and roles arrive with Settings\"; Sign out; axe 0 violations"
+        },
+        {
+          "row": "sign out",
+          "result": "/p/<project>/bricks -> Sign out -> /sign-in (no redirect param), sign-in form shown"
+        },
+        {
+          "row": "old session cookie",
+          "result": "/api/auth/me with the cookie from before sign-out: 200 before, 401 after"
+        },
+        {
+          "row": "Back after sign-out",
+          "result": "Back -> /p/<project>/overview -> /sign-in?redirect=/p/<project>/overview; no project data rendered"
+        },
+        {
+          "row": "deep link signed out",
+          "result": "/p/<project>/workflows/wf-billing?step=node-pick -> /sign-in?redirect=<that> -> sign in -> same URL, inspector on node-pick"
+        },
+        {
+          "row": "unsafe redirect",
+          "result": "/sign-in?redirect=//evil.example/p/x -> sign in -> / -> /p/<project>/overview on Studio's own origin"
+        },
+        {
+          "row": "session check unreachable",
+          "result": "/api/auth/me answered 5xx 0 time(s) in this run; \"Studio couldn't reach the server\" Retry clicked 0 time(s) by the handler; never read as signed out"
+        }
+      ]
+    },
+    "sidebar": {
+      "story": "7.13",
+      "passed": true,
+      "rows": [
+        {
+          "row": "sidebar at 1440px",
+          "result": "nav \"Studio\", 236px; Build, Review, Ship + Settings pinned; Inbox with no count"
+        },
+        {
+          "row": "follow every item",
+          "result": "overview -> /p/<project>/overview (current: overview); bricks -> /p/<project>/bricks (current: bricks); data -> /p/<project>/data (current: data); workflows -> /p/<project>/workflows (current: workflows); inbox -> /p/<project>/history (current: history); history -> /p/<project>/history (current: history); deploys -> /p/<project>/connections (current: connections); monitor -> /p/<project>/workflows?drawer=logs (current: workflows); connections -> /p/<project>/connections (current: connections); agents -> /p/<project>/overview (current: overview); connected-apps -> /o/<org>/connected (current: connected-apps); settings -> /p/<project>/connections (current: connections)"
+        },
+        {
+          "row": "Inbox count",
+          "result": "2 pending suggested changes -> badge \"2\"; Inbox -> /p/<project>/history?proposal=<oldest>, review open, History current"
+        },
+        {
+          "row": "axe",
+          "result": "sidebar: 0 violations"
+        },
+        {
+          "row": "remembered place",
+          "result": "/p/<project>/workflows/wf-billing?step=node-pick -> Bricks -> Workflows: back at the same URL, inspector on node-pick; Workflows again -> /p/<project>/workflows"
+        },
+        {
+          "row": "1200px",
+          "result": "icons only (56px, no visible labels); tooltip \"Bricks\" on hover; Inbox count as a dot"
+        },
+        {
+          "row": "1024px, no sideways scroll",
+          "result": "/p/<project>/overview?proposal=<proposal>: document 0px, main 0px; /p/<project>/bricks?proposal=<proposal>: document 0px, main 0px; /p/<project>/bricks/multi-workspace?proposal=<proposal>: document 0px, main 0px; /p/<project>/data/invoices?proposal=<proposal>: document 0px, main 0px; /p/<project>/data/invoices?tab=browser&proposal=<proposal>: document 0px, main 0px; /p/<project>/data/invoices?tab=ledger&proposal=<proposal>: document 0px, main 0px; /p/<project>/workflows/wf-billing?proposal=<proposal>: document 0px, main 0px; /p/<project>/workflows/wf-billing?drawer=runs&proposal=<proposal>: document 0px, main 0px; /p/<project>/workflows/wf-billing?drawer=logs&proposal=<proposal>: document 0px, main 0px; /p/<project>/connections?proposal=<proposal>: document 0px, main 0px; /p/<project>/history?proposal=<proposal>: document 0px, main 0px; /o/<org>/connected: document 0px, main 0px"
+        }
+      ]
+    },
+    "topBar": {
+      "story": "7.7",
+      "passed": true,
+      "rows": [
+        {
+          "row": "bar",
+          "result": "52px, blur; brand + project-switcher, env-chip, topbar-search, deploy-button, account-menu-trigger"
+        },
+        {
+          "row": "project switcher",
+          "result": "current project checked; New project listed"
+        },
+        {
+          "row": "environment chip",
+          "result": "Preview · Not deployed"
+        },
+        {
+          "row": "whole page with the menu open (observed)",
+          "result": "scrollable-region-focusable: pre"
+        },
+        {
+          "row": "environment menu (pointer)",
+          "result": "3 environments + 5 signals; axe 0 violations; {\"env-menu-sandbox\":\"No sandbox runningDeploy offers a free 7-day sandbox\",\"env-menu-upgrades\":\"No upgrades availableEvery brick is on its latest version\",\"env-menu-drift\":\"No driftLive environments match their revisions\",\"env-menu-revision\":\"Current revision r0Open History\",\"env-menu-readiness\":\"0 issuesOpen the issues list\"}"
+        },
+        {
+          "row": "environment menu (keyboard)",
+          "result": "Enter opens; ArrowDown reaches every environment and signal; Esc closes"
+        },
+        {
+          "row": "menu actions",
+          "result": "revision opens History; readiness opens the issues drawer"
+        },
+        {
+          "row": "?env=",
+          "result": "production sets env=production and survives reload; Preview removes it"
+        },
+        {
+          "row": "data browser env",
+          "result": "chip Production/Sandbox -> browser shows it; browser Preview -> chip Preview, env removed"
+        },
+        {
+          "row": "search",
+          "result": "the search control and Ctrl+K open the command palette"
+        },
+        {
+          "row": "deploy",
+          "result": "Deploy opens zero-credential-deploy-modal; closed without deploying"
+        },
+        {
+          "row": "axe + 1024px",
+          "result": "bar axe 0 violations; at 1024px bar width 1024, overflow 0, search 215px"
+        }
+      ]
+    },
+    "realUrls": {
+      "story": "7.8",
+      "passed": true,
+      "rows": [
+        {
+          "row": "page link + reload",
+          "url": "/p/<project>/overview",
+          "result": "200 text/html; sidebar-item-overview current"
+        },
+        {
+          "row": "page link + reload",
+          "url": "/p/<project>/bricks",
+          "result": "200 text/html; sidebar-item-bricks current"
+        },
+        {
+          "row": "page link + reload",
+          "url": "/p/<project>/data",
+          "result": "200 text/html; sidebar-item-data current"
+        },
+        {
+          "row": "page link + reload",
+          "url": "/p/<project>/workflows",
+          "result": "200 text/html; sidebar-item-workflows current"
+        },
+        {
+          "row": "page link + reload",
+          "url": "/p/<project>/connections",
+          "result": "200 text/html; sidebar-item-connections current"
+        },
+        {
+          "row": "page link + reload",
+          "url": "/p/<project>/history",
+          "result": "200 text/html; sidebar-item-history current"
+        },
+        {
+          "row": "page link + reload",
+          "url": "/o/<org>/connected",
+          "result": "sidebar-item-connected-apps current"
+        },
+        {
+          "row": "selection (table, automatic)",
+          "url": "/p/<project>/data",
+          "result": "replaced by /p/<project>/data/invoices"
+        },
+        {
+          "row": "selection (brick)",
+          "url": "/p/<project>/bricks",
+          "result": "/p/<project>/bricks/dynamic-entities"
+        },
+        {
+          "row": "selection (workflow step)",
+          "url": "/p/<project>/workflows",
+          "result": "/p/<project>/workflows/wf-billing?step=node-pick"
+        },
+        {
+          "row": "reload",
+          "url": "/p/<project>/workflows/wf-billing?step=node-pick",
+          "result": "same page and step"
+        },
+        {
+          "row": "back/forward",
+          "url": "step -> workflows -> brick -> bricks -> step",
+          "result": "each step restored"
+        },
+        {
+          "row": "tab",
+          "url": "/p/<project>/data?tab=browser",
+          "result": "browser sub-tab after reload"
+        },
+        {
+          "row": "invalid search",
+          "url": "/p/<project>/data?tab=records&bogus=1",
+          "result": "schema sub-tab; URL corrected to no search"
+        },
+        {
+          "row": "drawer + log facet",
+          "url": "/p/<project>/workflows?drawer=logs&logLevel=error",
+          "result": "logs drawer, error level after reload"
+        },
+        {
+          "row": "backend health window",
+          "url": "/p/<project>/overview?healthWindow=7d",
+          "result": "kept after reload"
+        },
+        {
+          "row": "proposal review",
+          "url": "/p/<project>/bricks?proposal=<id>",
+          "result": "review bar after reload; closing drops the param; unknown id dropped"
+        },
+        {
+          "row": "old link",
+          "url": "/?nav=data&project=<project>",
+          "result": "redirected to /p/<project>/data"
+        },
+        {
+          "row": "old link",
+          "url": "/?project=<project>&drawer=logs",
+          "result": "redirected to /p/<project>/workflows?drawer=logs"
+        },
+        {
+          "row": "old link",
+          "url": "/?nav=settings&project=<project>",
+          "result": "redirected to /p/<project>/overview"
+        },
+        {
+          "row": "old link",
+          "url": "/?nav=connected&project=<project>",
+          "result": "redirected to /o/<org>/connected"
+        },
+        {
+          "row": "not found",
+          "url": "/nope",
+          "result": "not-found (page)"
+        },
+        {
+          "row": "not found",
+          "url": "/p/<project>/nope",
+          "result": "not-found (page)"
+        },
+        {
+          "row": "not found",
+          "url": "/p/<missing>/overview",
+          "result": "not-found (project)"
+        },
+        {
+          "row": "not found",
+          "url": "/o/org_missing/connected",
+          "result": "not-found (org)"
+        },
+        {
+          "row": "not found",
+          "url": "home link",
+          "result": "back to a project's Overview"
+        },
+        {
+          "row": "signed out",
+          "url": "/p/<project>/workflows/wf-billing?step=node-pick",
+          "result": "sign-in, then back to the link"
+        }
+      ]
+    }
+  },
+  "teardown": {
+    "resources": [
+      {
+        "kind": "d1_database",
+        "name": "px-tangebricks-test-511368b2-studio-db",
+        "status": "removed"
+      },
+      {
+        "kind": "worker_script",
+        "name": "px-tangebricks-test-511368b2-studio",
+        "status": "removed"
+      }
+    ],
+    "verifiedByApi": {
+      "workerScriptsLeft": 0,
+      "d1DatabasesLeft": 0
+    },
+    "urlAfterTeardown": {
+      "at": "2026-12-04T03:21:01.478Z",
+      "status": 404
+    }
+  },
+  "round1": {
+    "why": "the first live run of this story, before the review patches; its Worker and D1 were torn down and verified then",
+    "names": {
+      "worker": "px-tangebricks-test-619bd5c7-studio",
+      "database": "px-tangebricks-test-619bd5c7-studio-db"
+    },
+    "commandStartedAt": "2026-12-04T01:46:04.156Z",
+    "attempts": [
+      {
+        "attempt": 1,
+        "at": "2026-12-04T01:57:10.174Z",
+        "result": "failed"
+      },
+      {
+        "attempt": 2,
+        "at": "2026-12-04T02:00:27.088Z",
+        "result": "failed"
+      },
+      {
+        "attempt": 3,
+        "at": "2026-12-04T02:06:47.951Z",
+        "result": "failed"
+      },
+      {
+        "attempt": 4,
+        "at": "2026-12-04T02:12:20.461Z",
+        "result": "failed"
+      },
+      {
+        "attempt": 5,
+        "at": "2026-12-04T02:15:32.835Z",
+        "result": "failed"
+      },
+      {
+        "attempt": 6,
+        "at": "2026-12-04T02:18:41.803Z",
+        "result": "failed"
+      },
+      {
+        "attempt": 7,
+        "at": "2026-12-04T02:20:58.551Z",
+        "result": "passed"
+      }
+    ],
+    "notes": [
+      "attempt 1 (2026-12-04T01:57Z): account.live (this story) passed; overview-tracer and top-bar passed; real-urls.live and sidebar.live failed: after a reload / goto the page showed the sign-in form or no view (real-urls: data-subtab-browser missing, page at the sign-in form after reload; sidebar: /p/<project>/history?proposal=<id> no view). Pattern matches the known intermittent studio-api 500s (fetchAuthMe treats a 5xx on /api/auth/me as signed out). Rerun with wrangler tail on this run own Worker to confirm the cause.",
+      "attempt 2 (2026-12-04T02:00Z): all 5 failed at sign-up: wrangler tail on this run own Worker (tail-attempt-2.jsonl, private) shows POST sign-up answered 429 five times, the sign-up rate limit (attempt 1 had already used 5 sign-ups from this IP). Cleared only this run own temporary D1 rows: DELETE FROM px_rate_limits WHERE key LIKE auth-signup-ip:% (clear-rl-7.14.mjs; ledgered DB, prefixed name, account guard). Nothing else touched.",
+      "attempt 3 (2026-12-04T02:07Z): 4/5 passed (account, overview-tracer, sidebar, top-bar); real-urls.live failed (page at /sign-in where /p/<project>/overview was expected). wrangler tail on this run own Worker (tail-attempt-3.jsonl, private): five HTTP 500s on GET /api/projects/<urls project>/environments, /activity, /revisions and /api/projects/<topbar project>/approvals, each logging studio-api \"This promise was created by a request that has since ended\" (handle_cross_request_promise_resolution), plus one 503 on environments/preview/health: the known pre-existing intermittent studio-api issue, not this story; no code changed for it.",
+      "before attempt 4: cleared this run own sign-up rate-limit rows again (px_rate_limits key auth-signup-ip:%, temporary D1 only), so the retry is not refused at sign-up.",
+      "attempt 4 (2026-12-04T02:07Z-02:12Z, whole live project): 4/5 passed again (account, overview-tracer, sidebar, top-bar); real-urls.live failed after a reload of /p/<project>/workflows/wf-billing?step=node-pick (the shell did not come back: sidebar-item-workflows not found within 30s). wrangler tail (tail-attempt-4.jsonl, private) in the same minute: HTTP 500 on GET /api/projects/<urls project>/revisions and /api/orgs/<org>/cloudflare-tokens, and earlier /api/projects/<account project>/telemetry/events, each with studio-api \"This promise was created by a request that has since ended\"; one 503 on environments/preview/data/workspaces; the other non-200s are 401s on /api/auth/me for signed-out visitors (expected) and client-cancelled requests from reloads. Same pre-existing cause; no code changed.",
+      "before attempt 5: cleared this run own sign-up rate-limit rows (temporary D1 only); attempt 5 reruns real-urls.live alone, as the other four live specs passed in attempts 3 and 4.",
+      "attempt 5 (2026-12-04T02:13Z, real-urls.live alone): failed after a reload of /p/<project>/bricks?proposal=<id>: the page showed the sign-in form. wrangler tail is sampled under load and did not capture that reload; the other 500 in the window was GET /approvals with the same cross-request promise error.",
+      "diagnosis (probe-7.14.mjs, scratch): one sign-up on this run own Worker, then 20 reloads of /p/<project>/overview recording /api/auth/me in the browser: 19 answered 200 and showed the shell; reload 13 answered HTTP 500 (Internal Server Error) and Studio showed the sign-in form (fetchAuthMe treats a failed session check as signed out). So the real-urls failures are the known intermittent studio-api 500s hitting the session check on one of its ~15 reloads, not the sign-out change (nothing in this story runs on a reload: the sign-out flag is module state, false on load). Probe user and project live only in the temporary D1/DO.",
+      "attempt 6 (2026-12-04T02:17Z, real-urls.live alone): failed after a reload of /p/<project>/connections: the page said Project not found (the projects list failed to load: Studio treats a failed /api/projects as no projects); same intermittent studio-api 5xx pattern. Sign-up rate-limit rows of this run own D1 cleared before it.",
+      "attempt 7 (2026-12-04T02:19Z, real-urls.live alone): passed. Every live spec has now passed on this deploy: account.live (this story) in attempts 1, 3 and 4; overview-tracer, sidebar and top-bar in 3 and 4; real-urls in 7. Sign-up rate-limit rows of this run own D1 cleared before it.",
+      "teardown verified by API: 0 worker scripts, 0 D1 databases with the run prefix left; URL answered 404 after teardown. No other app on the account was touched."
+    ],
+    "teardown": {
+      "resources": [
+        {
+          "kind": "d1_database",
+          "name": "px-tangebricks-test-619bd5c7-studio-db",
+          "status": "removed"
+        },
+        {
+          "kind": "worker_script",
+          "name": "px-tangebricks-test-619bd5c7-studio",
+          "status": "removed"
+        }
+      ],
+      "verifiedByApi": {
+        "workerScriptsLeft": 0,
+        "d1DatabasesLeft": 0
+      },
+      "urlAfterTeardown": 404
+    }
+  }
+}

@@ -1,4 +1,7 @@
 import { expect, test } from "@playwright/test";
+import { addStep, chooseTrigger, newWorkflow } from "./canvas-helpers.ts";
+import { fillSetting, insertPill, inspector, pills, saveStep, savedSettings, selectStep, setting } from "./inspector-helpers.ts";
+import { newProject } from "./shell-helpers.ts";
 
 test.describe("Data-Pill Expression Mode Validation & Dynamic Placeholder Ports (Real Backend)", () => {
   test("exposes ph-* template placeholder ports, validates raw step expressions against upstream ancestors, and removes pill chips", async ({ page }) => {
@@ -10,47 +13,39 @@ test.describe("Data-Pill Expression Mode Validation & Dynamic Placeholder Ports 
 
     await expect(page.getByTestId("studio-shell")).toBeVisible();
 
-    await page.getByTestId("new-project-button").click();
-    await expect(page.getByTestId("topbar-revision-badge")).toHaveText("r0");
+    await newProject(page);
+    await expect(page.getByTestId("env-chip")).toHaveAttribute("data-current-revision", "r0");
 
-    await page.getByTestId("nav-tab-workflows").click();
+    await page.getByTestId("sidebar-item-workflows").click();
     await expect(page.getByTestId("view-workflows")).toBeVisible();
 
-    await page.getByTestId("new-workflow-button").click();
-    await page.getByTestId("new-workflow-name-input").fill("Template Pill Validation Flow");
-    await page.getByTestId("create-workflow-confirm").click();
+    await newWorkflow(page, "Template Pill Validation Flow");
 
-    await page.getByTestId("palette-add-node-core.webhook").click();
-    await expect(page.getByTestId("canvas-node-node-webhook-1")).toBeVisible();
-
-    await page.getByTestId("palette-add-node-core.format_template").click();
-    await expect(page.getByTestId("canvas-node-node-format-template-2")).toBeVisible();
-
-    // Connect webhook -> format_template
-    await page.getByTestId("wire-source-select").selectOption("node-webhook-1::out");
-    await page.getByTestId("wire-target-select").selectOption("node-format-template-2::in");
-    await page.getByTestId("wire-connect-button").click();
+    // Story 9.6: the webhook trigger from 'Choose a trigger', then the template step at its '+' (connected to it)
+    await chooseTrigger(page, "webhook");
+    await addStep(page, "trigger", "core.format_template", { id: "node-format-template-2" });
 
     // Select format_template and verify dynamic ph-* placeholder port when typing a placeholder
-    await page.getByTestId("canvas-node-node-format-template-2").click();
-    await page.getByTestId("node-config-input-template").fill("Hello {{customer_name}}");
-    await expect(page.getByTestId("dynamic-port-in-ph-customer_name")).toContainText("ph-customer_name:string");
+    await selectStep(page, "node-format-template-2");
+    await fillSetting(page, "template", "Hello {{customer_name}}");
+    await expect(page.getByTestId("dynamic-port-in-ph-customer_name")).toHaveText("customer_name: string");
 
-    // Pick `out` from `node-webhook-1` via Data-Pill Picker
-    await page.getByTestId("open-pill-picker-to").click();
-    await page.getByTestId("pill-option-node-webhook-1-out").click();
-    await expect(page.getByTestId("data-pill-chip-to-out")).toBeVisible();
+    // Pick `body` (the webhook's request body; story 9.13: the trigger's own output, not its port) from `trigger` through "Data from earlier steps"
+    await insertPill(page, "to", "trigger", "body");
+    await expect(pills(page, "to")).toHaveCount(1);
 
-    // Toggle "Advanced: Edit raw expression" and verify ancestor validation
-    await page.getByTestId("toggle-raw-expression-to").click();
-    const rawInput = page.getByTestId("raw-expression-input-to");
+    // "Edit as text" shows the raw expression, and an unknown step is flagged
+    await setting(page, "to").getByRole("button", { name: "Edit as text" }).click();
+    const rawInput = setting(page, "to").locator("input");
     await rawInput.fill("{{steps.unknown_step.output.email}}");
-    await expect(page.getByTestId("expression-validation-error-to")).toContainText("Node 'unknown_step' is not an upstream ancestor");
+    await rawInput.blur(); // a field shows its error after blur
+    await expect(setting(page, "to")).toContainText("Node 'unknown_step' is not an upstream ancestor");
+    await expect(inspector(page).getByRole("button", { name: "Save", exact: true })).toBeDisabled();
 
-    // Restore valid pill via raw mode and save
-    await rawInput.fill("{{steps.node-webhook-1.output.out}}");
-    await expect(page.getByTestId("expression-validation-error-to")).toHaveCount(0);
-    await page.getByTestId("inspector-node-save").click();
-    await expect(page.getByTestId("inspector-node-saved-badge")).toBeVisible();
+    // Restore the valid pill as text and save
+    await rawInput.fill("{{steps.trigger.output.body}}");
+    await expect(setting(page, "to")).not.toContainText("is not an upstream ancestor");
+    await saveStep(page);
+    expect((await savedSettings(page)).to).toBe("{{steps.trigger.output.body}}");
   });
 });

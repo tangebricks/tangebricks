@@ -9,6 +9,7 @@ import cp5DeployTokensSql from "../migrations/0003_cp5_deploy_tokens.sql?raw";
 import cp6DataBrowserSql from "../migrations/0005_cp6_data_browser.sql?raw";
 import { app as studioApp, ensureStudioD1Schema } from "../src/index.ts";
 import type { StudioApiEnv } from "../src/index.ts";
+import { joinOrgDirectly } from "./org-member.ts";
 
 const rawEnv = env as unknown as StudioApiEnv;
 const studioDb = rawEnv.STUDIO_DB as D1Like;
@@ -128,14 +129,7 @@ describe("apps/studio-api — Story 6.4 Backend Health & Metrics Panel Endpoints
     };
     const viewerToken = viewerData.token;
 
-    const addMemberRes = await callStudio(`/api/orgs/${orgId}/members`, {
-      token: ownerToken,
-      body: {
-        userId: viewerData.user.id,
-        role: "viewer",
-      },
-    });
-    expect(addMemberRes.status).toBe(201);
+    await joinOrgDirectly(studioDb, orgId, viewerData.user.id, "viewer");
 
     const createProjRes = await callStudio(`/api/orgs/${orgId}/projects`, {
       token: ownerToken,

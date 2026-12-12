@@ -5,7 +5,7 @@
 // login buckets), and another email, IP, workspace or
 // subscription is not affected. The auth rules fail closed (503) when the limiter cannot count; the money rules fail open.
 import { env } from "cloudflare:workers";
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { D1Like } from "@tangebricks/sdk";
 import { call, resetAndMigrate } from "./support/assembled-app.ts";
 import type { App } from "./support/assembled-app.ts";
@@ -43,6 +43,22 @@ async function newWorkspace(owner: string, name: string): Promise<string> {
   expect(created.status).toBe(201);
   return (JSON.parse(created.text) as { workspace: { id: string } }).workspace.id;
 }
+
+/**
+ * The limiter counts in fixed windows aligned to the epoch (60 s, 600 s and 3600 s here). On the real clock, attempts
+ * that straddle a window edge split their count across two windows and never reach the limit (a CI flake: "4th attempt
+ * for one email via sign-in/email: expected 401 to be 429"). Date is held inside every window for the whole test.
+ */
+const PINNED_NOW = Date.UTC(2026, 0, 1, 0, 5, 30);
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(PINNED_NOW);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("rate limits on auth, money and fan-out paths of the assembled max-compatible app (story 0.21)", () => {
   test("the N+1th login, signup, top-up and inbound webhook get 429; other keys are not affected", async () => {

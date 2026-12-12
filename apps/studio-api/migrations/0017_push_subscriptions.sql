@@ -1,0 +1,12 @@
+-- Story 12.2: web push subscriptions on STUDIO_DB (one row per device a person turned push on for, per org).
+--
+-- This migration is intentionally a no-op, as 0011 to 0016 are. The table is made by Studio's runtime schema step
+-- (ensureStudioD1Schema in apps/studio-api/src/blueprint-do.ts) with CREATE TABLE IF NOT EXISTS, so a database the
+-- Worker reached first and one that `wrangler d1 migrations apply` reaches first end up the same. The file keeps the
+-- number so the sequence stays intact.
+--
+-- Table studio_push_subscriptions: id, user_id, org_id, endpoint (https, on the closed list of browser push service
+-- hosts in src/push/subscriptions.ts), endpoint_hash (sha256 of the endpoint; unique per org), p256dh and auth (the browser's
+-- keys), device_label, vapid_key_id (the public key it was made with), created_at, last_seen_at, last_success_at,
+-- failure_count and expires_at (the browser's expirationTime). Written only by the person's own signed-in session
+-- through /api/orgs/:orgId/push/subscriptions; agents (MCP tokens) are refused.

@@ -1,0 +1,112 @@
+{
+  "story": "10.1",
+  "commandStartedAt": "2026-12-08T04:33:33.286Z",
+  "finishedAt": "2026-12-08T04:35:59.630Z",
+  "completed": true,
+  "mechanism": "studio-web built with vite -> one temporary Worker: main = apps/studio-api/src/index.ts, assets = apps/studio-web/dist with not_found_handling single-page-application and run_worker_first [/api/*, /mcp/*, /mcp], D1 STUDIO_DB with Studio migrations applied remotely, BLUEPRINT_DO and SANDBOX_DO, generated secrets -> npx playwright test --project=live --workers=1 apps/studio-web/e2e-live/bricks-tracer.live.spec.ts (STUDIO_LIVE_URL) in Chromium: an owner signs up and makes a project in the UI; /p/<project>/bricks?tab=catalog&category=billing reloaded opens Catalog on the Money chip with only that category's cards, each saying Off; Turn on on the credit-wallet card opens the legacy turn-on modal and confirming is exactly one revision, after which the card's state word is On or Needs setup; selecting another card puts it in the path with the view kept in the search, lit, and a reload keeps both; axe (serious/critical) and the tells check on the page before and after; a second user signs up, is added to the owner's org as a viewer, opens the same URL and sees the lock and the reason with no Turn on or Turn off action, with axe and the tells check again. Teardown from the ledger, then confirmed independently with the Cloudflare API.",
+  "names": {
+    "worker": "px-tangebricks-test-8997de45-studio",
+    "database": "px-tangebricks-test-8997de45-studio-db"
+  },
+  "url": "https://px-tangebricks-test-8997de45-studio.<account-subdomain>.workers.dev",
+  "attempts": {
+    "total": 1,
+    "runs": [
+      {
+        "attempt": 1,
+        "at": "2026-12-08T04:35:55.699Z",
+        "result": "passed"
+      }
+    ],
+    "attemptNotes": [
+      "1: passed on the first deploy."
+    ]
+  },
+  "checks": {
+    "bricksTracer": {
+      "project": "bricks-tracer-7917a2c6",
+      "catalogUrl": {
+        "path": "/p/bricks-tracer-7917a2c6/bricks?tab=catalog&category=billing",
+        "reloadStatus": 200,
+        "groups": [
+          "bricks-group-billing"
+        ],
+        "cards": [
+          {
+            "id": "catalog-brick-card-credit-wallet",
+            "state": "off",
+            "word": "Off"
+          },
+          {
+            "id": "catalog-brick-card-metered-usage",
+            "state": "off",
+            "word": "Off"
+          },
+          {
+            "id": "catalog-brick-card-checkout-gateway",
+            "state": "off",
+            "word": "Off"
+          },
+          {
+            "id": "catalog-brick-card-subscription-plans",
+            "state": "off",
+            "word": "Off"
+          }
+        ]
+      },
+      "turnOn": {
+        "brick": "credit-wallet",
+        "through": "legacy turn-on modal",
+        "revisionBefore": 0,
+        "revisionAfter": 1,
+        "revisions": 1,
+        "stateWord": "On"
+      },
+      "selection": {
+        "brick": "subscription-plans",
+        "path": "/p/bricks-tracer-7917a2c6/bricks/subscription-plans",
+        "search": "?tab=catalog&category=billing",
+        "litShadowHasPlatinum": true,
+        "pathAfterReload": "/p/bricks-tracer-7917a2c6/bricks/subscription-plans",
+        "searchAfterReload": "?tab=catalog&category=billing"
+      },
+      "viewer": {
+        "memberAdded": 201,
+        "lock": "Viewers can't change this project. Ask an owner, admin or builder.",
+        "turnOnOrOffActions": 0
+      },
+      "axe": {
+        "scope": "view-bricks",
+        "seriousOrCritical": []
+      },
+      "tells": {
+        "scope": "view-bricks",
+        "findings": 0,
+        "runs": 3
+      }
+    }
+  },
+  "teardown": {
+    "resources": [
+      {
+        "kind": "d1_database",
+        "name": "px-tangebricks-test-8997de45-studio-db",
+        "status": "removed"
+      },
+      {
+        "kind": "worker_script",
+        "name": "px-tangebricks-test-8997de45-studio",
+        "status": "removed"
+      }
+    ],
+    "verifiedByApi": {
+      "workerScriptsLeft": 0,
+      "d1DatabasesLeft": 0,
+      "durableObjectNamespacesLeft": 0
+    },
+    "urlAfterTeardown": {
+      "at": "2026-12-08T04:36:14.703Z",
+      "status": 404
+    }
+  }
+}

@@ -509,20 +509,20 @@ describe("Story 2.1 — Studio Better Auth login, organizations, roles, and audi
     expect(createOrgRes.status).toBe(201);
     const orgId = ((await createOrgRes.json()) as { id: string }).id;
 
-    // Olivia invites Ben as "editor" (verified mapped to "builder") and Vera as "viewer"
-    const addBenRes = await callStudio(`/api/orgs/${orgId}/members`, {
-      token: olivia.token,
-      body: { userId: ben.user.id, role: "editor" },
-    });
-    expect(addBenRes.status).toBe(201);
-    expect(((await addBenRes.json()) as { role: string }).role).toBe("builder");
-
-    const addVeraRes = await callStudio(`/api/orgs/${orgId}/members`, {
-      token: olivia.token,
-      body: { userId: vera.user.id, role: "viewer" },
-    });
-    expect(addVeraRes.status).toBe(201);
-    expect(((await addVeraRes.json()) as { role: string }).role).toBe("viewer");
+    // Olivia invites Ben as "editor" (verified mapped to "builder") and Vera as "viewer"; story 11.16: each joins by
+    // accepting the invite.
+    for (const [person, email, asked, stored] of [
+      [ben, "ben@studio.test", "editor", "builder"],
+      [vera, "vera@studio.test", "viewer", "viewer"],
+    ] as const) {
+      const inviteRes = await callStudio(`/api/orgs/${orgId}/members`, { token: olivia.token, body: { email, role: asked } });
+      expect(inviteRes.status).toBe(202);
+      const invite = ((await inviteRes.json()) as { invite: { id: string; role: string } }).invite;
+      expect(invite.role).toBe(stored);
+      const acceptRes = await callStudio(`/api/me/invites/${invite.id}/accept`, { token: person.token, body: { expectedRole: stored } });
+      expect(acceptRes.status).toBe(200);
+      expect(((await acceptRes.json()) as { member: { role: string } }).member.role).toBe(stored);
+    }
 
     // Ben (builder) creates project "rbac-workflow-app" and applies revision 1 and revision 2
     const createProjRes = await callStudio(`/api/orgs/${orgId}/projects`, {

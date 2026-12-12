@@ -15,6 +15,8 @@ export interface StarterTemplateDescriptor {
   id: StarterTemplateId;
   name: string;
   description: string;
+  /** Story 8.9: what you get, in one line of plain words, for Studio's template cards ("Sign-in, credits and plans"). */
+  summary: string;
   maturity: "production";
   bricks: string[];
   entities: string[];
@@ -32,6 +34,17 @@ const RAW_PRESETS: Record<StarterTemplateId, Record<string, unknown>> = {
   marketplace: marketplacePreset as unknown as Record<string, unknown>,
   "stripe-discord-ops": stripeDiscordOpsPreset as unknown as Record<string, unknown>,
   "reference-ai-saas": referenceAiSaasPreset as unknown as Record<string, unknown>,
+};
+
+// Story 8.9: the template cards on an empty project's Overview say in plain words what each template gives you. The
+// presets' own descriptions are long and technical (brick ids, "Case A"), so the one-line summaries live here, beside
+// the list of templates, and reach Studio with the rest of the template data.
+const STARTER_TEMPLATE_SUMMARIES: Record<StarterTemplateId, string> = {
+  "ai-credits-saas": "Sign-in, workspaces, credits, plans and usage metering",
+  "b2b-workspace-app": "Sign-in, team workspaces with roles, an audit trail and webhooks",
+  marketplace: "Sign-in, listings, seller payouts, file uploads, search and discussions",
+  "stripe-discord-ops": "Stripe payment alerts in Discord, and Google Calendar sync",
+  "reference-ai-saas": "Email sign-in, credits, plans, AI generation and a landing page",
 };
 
 function coercePresetToBlueprintState(raw: Record<string, unknown>, projectOverride?: string): BlueprintState {
@@ -86,6 +99,7 @@ function buildTemplateDescriptor(id: StarterTemplateId): StarterTemplateDescript
     id,
     name: state.metadata?.displayName ?? id,
     description: state.metadata?.description ?? "",
+    summary: STARTER_TEMPLATE_SUMMARIES[id],
     maturity: "production",
     bricks: state.bricks.map((b) => b.id),
     entities: state.entities.map((e) => e.name),

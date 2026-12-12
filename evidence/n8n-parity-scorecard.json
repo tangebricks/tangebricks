@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-09T12:37:38.091Z",
+  "generatedAt": "2026-12-12T04:31:55.088Z",
   "scorecardPath": "docs/n8n-parity-scorecard.md",
   "totalInScope": 12,
   "passedInScope": 12,
@@ -20,7 +20,7 @@
       "capability": "Canvas drag/drop, pan/zoom (>= 50 fps at 200 nodes), multi-select, copy/paste, auto-layout, minimap, collapsible groups, and Outline View",
       "checkpoint": "CP3 / CP8",
       "testFile": "apps/studio-web/test/workflow-canvas.test.tsx",
-      "testCase": "3. opens the Right Dock Node Inspector on node click or Enter key and toggles Accessible Outline View (AC 3)",
+      "testCase": "3. opens the step's inspector on node click or Enter key and toggles Accessible Outline View (AC 3; story 9.3: the page's inspector)",
       "status": "passed"
     },
     {
@@ -36,7 +36,7 @@
       "capability": "Undo/redo (>= 50 steps) and revision history with visual diff and revert",
       "checkpoint": "CP3 / CP7",
       "testFile": "apps/studio-web/test/validation-undo-diff.test.tsx",
-      "testCase": "maintains a >= 50-step Undo/Redo stack, supports Top Bar & Ctrl+Z / Ctrl+Shift+Z undo/redo, and undoes historical revisions from the AI Change Ledger",
+      "testCase": "maintains a >= 50-step Undo/Redo stack and walks 50 steps back and forward with Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z alone",
       "status": "passed"
     },
     {
@@ -131,8 +131,8 @@
     }
   ],
   "provenance": {
-    "generatedAt": "2026-12-09T12:37:38.091Z",
-    "gitSha": "ef9a793f20f2789af54409c327bc63dc51fd0164",
+    "generatedAt": "2026-12-12T04:31:55.088Z",
+    "gitSha": "6256f8fefe6f637e85953b63009e8ec22b4ef09a",
     "gitDirty": false,
     "generator": "scripts/parity-scorecard.ts",
     "inputKind": "measured"

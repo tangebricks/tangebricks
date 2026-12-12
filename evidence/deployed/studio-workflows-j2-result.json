@@ -1,0 +1,387 @@
+{
+  "story": "9.13",
+  "commandStartedAt": "2026-12-09T18:45:50.882Z",
+  "finishedAt": "2026-12-09T18:49:58.421Z",
+  "completed": true,
+  "mechanism": "THROWAWAY STACK ONLY. studio-web built with vite -> one temporary Worker per attempt: main = apps/studio-api/src/index.ts, assets = apps/studio-web/dist with not_found_handling single-page-application and run_worker_first [/api/*, /mcp/*, /mcp], D1 STUDIO_DB with Studio migrations applied remotely, BLUEPRINT_DO and SANDBOX_DO, generated secrets, PX_ENVIRONMENT development with PX_DEPLOY_CLIENT fake -> npx playwright test --project=live --workers=1 apps/studio-web/e2e-live/workflows-j2.live.spec.ts (STUDIO_LIVE_URL) in Chromium: a new owner makes a table on Data (the Data tables brick declares Entity Record Created), a new workflow that opens on 'Choose a trigger', the event trigger bound to the table, an If whose field is the trigger's record.status picked from 'Data from earlier steps', Send message from the picker at the If's yes (its brick off, so the turn-on sheet; brick and step in one revision) with Send to and Message settings (Message holds the record's status as a pill), a passing Test with a sample record: every dot green, Send message Not sent, its Test tab showing the message that would be sent, the run reporting sentForReal []; a keyboard rename in one revision undone by one Ctrl+Z; a second workflow built with the keyboard only; axe (serious/critical) and the tells check on the canvas with the inspector, the picker, the Test popover and the runs drawer open. Every one-revision claim is checked against the server's revision and its ops, and the server's final revision equals the expected total. Nothing is sent: test mode only. Teardown from the ledger in a finally, then confirmed independently with the Cloudflare API.",
+  "names": {
+    "worker": "px-tangebricks-test-a0d00689-studio-a1",
+    "database": "px-tangebricks-test-a0d00689-studio-a1-db"
+  },
+  "url": "https://px-tangebricks-test-a0d00689-studio-a1.<account-subdomain>.workers.dev",
+  "attempts": {
+    "total": 1,
+    "passed": 1,
+    "failed": 0,
+    "runs": [
+      {
+        "attempt": 1,
+        "deploy": "px-tangebricks-test-a0d00689-studio-a1",
+        "commandStartedAt": "2026-12-09T18:45:50.882Z",
+        "finishedAt": "2026-12-09T18:49:54.119Z",
+        "result": "passed"
+      }
+    ],
+    "attemptNotes": [
+      "Round 2 (this record): one fresh Worker per attempt, budget 3. Attempt 1 passed on px-tangebricks-test-a0d00689-studio-a1; no further attempts were needed.",
+      "Round 1 (2026-12-09, before story 11.25): 3 attempts on px-tangebricks-test-bfd10170-studio, all failed. Attempt 1: the sign-in screen did not appear within 30s (the deploy was not answering yet). Attempt 2: a 5s wait for the picker to close was too short against the server. Attempt 3: Test answered without a test-mode run because test runs had no data store. Fixes: a 10-good-answers readiness gate, 30s waits on server-backed steps, and story 11.25 (per-project test store). Round 1 was torn down and verified at the time."
+    ]
+  },
+  "checks": {
+    "j2": {
+      "project": "j2-<suffix>",
+      "table": {
+        "name": "wallets",
+        "fields": [
+          "status"
+        ],
+        "bricksOn": [
+          "dynamic-entities",
+          "multi-workspace"
+        ]
+      },
+      "newWorkflow": {
+        "id": "wf-workflow-1",
+        "name": "Workflow 1",
+        "chooseATriggerKinds": 5
+      },
+      "trigger": {
+        "kind": "event",
+        "event": "dynamic-entities.record_created",
+        "eventsOffered": 1,
+        "entity": "wallets",
+        "tag": "Event trigger"
+      },
+      "if": {
+        "step": "node-if-2",
+        "field": "{{steps.trigger.output.record.status}}",
+        "operator": "eq",
+        "value": "low",
+        "pickedFrom": "Data from earlier steps"
+      },
+      "sendMessage": {
+        "step": "node-omnichannel-outbound-send-message-3",
+        "pickerRow": "Send Outbound Message\nDispatch an outbound message over email, SMS, WhatsApp, or Slack.\nTurn on first",
+        "sheetExtraStep": "This also adds Send Outbound Message after If Condition: yes, in the same change.",
+        "revision": 7,
+        "ops": [
+          "enable_brick",
+          "add_node",
+          "connect_edges",
+          "set_metadata"
+        ],
+        "bricksOnAfter": [
+          "dynamic-entities",
+          "multi-workspace",
+          "omnichannel-outbound"
+        ],
+        "to": "priya@example.com",
+        "body": "Your wallet is {{steps.trigger.output.record.status}}"
+      },
+      "test": {
+        "payload": {
+          "status": "low"
+        },
+        "passed": true,
+        "mode": "test",
+        "notSent": [
+          "node-omnichannel-outbound-send-message-3"
+        ],
+        "sentForReal": [],
+        "notRun": [],
+        "dots": {
+          "trigger": "ok",
+          "node-if-2": "ok",
+          "node-omnichannel-outbound-send-message-3": "ok"
+        },
+        "sendMark": "Not sent",
+        "wouldDo": "Would send an email to priya@example.com.\n\nNothing was sent. This is what the step would do when the workflow runs for real."
+      },
+      "rename": {
+        "from": "Workflow 1",
+        "to": "Low balance alert",
+        "renameRevision": 9,
+        "renameOps": [
+          "rename_workflow"
+        ],
+        "undoRevision": 10,
+        "undoOps": [
+          "rename_workflow"
+        ],
+        "nameAfterUndo": "Workflow 1",
+        "stepsKept": true,
+        "byKeyboard": true
+      },
+      "keyboardOnly": {
+        "workflow": "wf-workflow-2",
+        "keys": [
+          "Enter",
+          "End",
+          "ArrowUp",
+          "Enter",
+          "Tab",
+          "Tab",
+          "Tab",
+          "Tab",
+          "Tab",
+          "Tab",
+          "Enter",
+          "Tab",
+          "Tab",
+          "Enter",
+          "type \"if condition\"",
+          "Enter",
+          "Tab",
+          "Tab",
+          "Enter",
+          "type \"send message\"",
+          "Enter",
+          "Enter",
+          "Escape",
+          "Delete",
+          "ControlOrMeta+z",
+          "Tab",
+          "Tab",
+          "Tab",
+          "Enter",
+          "Enter",
+          "f",
+          "Shift+Tab",
+          "Shift+Tab",
+          "ArrowUp",
+          "c",
+          "Escape"
+        ],
+        "built": [
+          "core.if",
+          "omnichannel-outbound.send_message",
+          "core.webhook"
+        ],
+        "inspectorByEnter": true,
+        "connectToByC": true,
+        "deleteAndUndo": true,
+        "fitByF": {
+          "from": "139%",
+          "to": "138%"
+        }
+      },
+      "revisions": {
+        "expected": 16,
+        "server": 16,
+        "steps": [
+          {
+            "what": "New table wallets (status)",
+            "revision": 1,
+            "ops": [
+              "enable_brick",
+              "enable_brick",
+              "add_entity"
+            ]
+          },
+          {
+            "what": "New workflow",
+            "revision": 2,
+            "ops": [
+              "add_workflow"
+            ]
+          },
+          {
+            "what": "Event trigger: Entity Record Created",
+            "revision": 3,
+            "ops": [
+              "set_workflow_trigger"
+            ]
+          },
+          {
+            "what": "Trigger bound to wallets",
+            "revision": 4,
+            "ops": [
+              "update_node"
+            ]
+          },
+          {
+            "what": "Add If after the trigger",
+            "revision": 5,
+            "ops": [
+              "add_node",
+              "connect_edges",
+              "set_metadata"
+            ]
+          },
+          {
+            "what": "If: status equals low",
+            "revision": 6,
+            "ops": [
+              "update_node"
+            ]
+          },
+          {
+            "what": "Turn on omnichannel-outbound and add Send message on yes",
+            "revision": 7,
+            "ops": [
+              "enable_brick",
+              "add_node",
+              "connect_edges",
+              "set_metadata"
+            ]
+          },
+          {
+            "what": "Send message: Send to and Message",
+            "revision": 8,
+            "ops": [
+              "update_node"
+            ]
+          },
+          {
+            "what": "Rename the workflow",
+            "revision": 9,
+            "ops": [
+              "rename_workflow"
+            ]
+          },
+          {
+            "what": "Undo the rename (one Ctrl+Z)",
+            "revision": 10,
+            "ops": [
+              "rename_workflow"
+            ]
+          },
+          {
+            "what": "Keyboard: New workflow",
+            "revision": 11,
+            "ops": [
+              "add_workflow"
+            ]
+          },
+          {
+            "what": "Keyboard: webhook trigger",
+            "revision": 12,
+            "ops": [
+              "set_workflow_trigger"
+            ]
+          },
+          {
+            "what": "Keyboard: If at the trigger's +",
+            "revision": 13,
+            "ops": [
+              "add_node",
+              "connect_edges",
+              "set_metadata"
+            ]
+          },
+          {
+            "what": "Keyboard: Send message at the If's yes (its brick is on now)",
+            "revision": 14,
+            "ops": [
+              "add_node",
+              "connect_edges",
+              "set_metadata"
+            ]
+          },
+          {
+            "what": "Keyboard: Delete Send message",
+            "revision": 15,
+            "ops": [
+              "remove_node"
+            ]
+          },
+          {
+            "what": "Keyboard: Ctrl+Z restores it",
+            "revision": 16,
+            "ops": [
+              "add_node",
+              "connect_edges"
+            ]
+          }
+        ]
+      },
+      "axe": {
+        "runs": 10,
+        "seriousOrCritical": [],
+        "checks": [
+          {
+            "where": "Choose a trigger",
+            "seriousOrCritical": []
+          },
+          {
+            "where": "Turn-on sheet from the picker",
+            "seriousOrCritical": []
+          },
+          {
+            "where": "Test popover with a passing result",
+            "seriousOrCritical": []
+          },
+          {
+            "where": "Send message's Test tab",
+            "seriousOrCritical": []
+          },
+          {
+            "where": "Connect to… dialog",
+            "seriousOrCritical": []
+          },
+          {
+            "where": "Canvas page, inspector open",
+            "seriousOrCritical": []
+          },
+          {
+            "where": "Canvas page, step picker open",
+            "seriousOrCritical": []
+          },
+          {
+            "where": "Canvas page, Test popover open",
+            "seriousOrCritical": []
+          },
+          {
+            "where": "Canvas page",
+            "seriousOrCritical": []
+          },
+          {
+            "where": "Canvas page, runs drawer open",
+            "seriousOrCritical": []
+          }
+        ]
+      },
+      "tells": {
+        "runs": 4,
+        "findings": 0
+      },
+      "seconds": 189
+    }
+  },
+  "teardown": {
+    "resources": [
+      {
+        "kind": "d1_database",
+        "name": "px-tangebricks-test-a0d00689-studio-a1-db",
+        "status": "removed"
+      },
+      {
+        "kind": "worker_script",
+        "name": "px-tangebricks-test-a0d00689-studio-a1",
+        "status": "removed"
+      }
+    ],
+    "verifiedByApi": {
+      "workerScriptsLeft": 0,
+      "d1DatabasesLeft": 0,
+      "durableObjectNamespacesLeft": 0
+    },
+    "urlAfterTeardown": {
+      "at": "2026-12-09T18:50:13.486Z",
+      "status": 404
+    },
+    "independentCheck": {
+      "at": "2026-12-09T18:51:36.061Z",
+      "workerScriptGet": {
+        "success": false,
+        "errorCode": 10007
+      },
+      "scriptsMatching": 0,
+      "d1Matching": 0,
+      "durableObjectNamespacesMatching": 0,
+      "kvMatching": 0,
+      "r2Matching": null,
+      "r2Note": "The R2 bucket list is not readable with this token (success false); the harness creates no R2 bucket."
+    }
+  }
+}

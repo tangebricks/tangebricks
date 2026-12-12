@@ -1,0 +1,4 @@
+{
+  "$comment": "Story 11.2: every released deploy kit, oldest first: its catalog version, the sha256 of its canonical manifest (the kit hash, unique), the release it shipped in and its brick versions. One catalog may have several kits. Append-only: an entry is never changed or removed (test/kits-lock.node.test.ts checks it against main). A release appends its kit with pnpm kit:build -- --pin <tag>.",
+  "kits": []
+}

@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StudioApp } from "../src/App.tsx";
 import { useStudioStore } from "../src/store.ts";
@@ -34,6 +35,8 @@ const baseBlueprint: BlueprintState = {
   ],
   secretRefs: [],
 };
+
+const openCatalog = () => fireEvent.click(screen.getByRole("tab", { name: /Catalog/ }));
 
 describe("Brick catalog enable/disable & auto-generated JSON-Schema settings inspector", () => {
   const originalFetch = globalThis.fetch;
@@ -92,16 +95,19 @@ describe("Brick catalog enable/disable & auto-generated JSON-Schema settings ins
 
     render(<StudioApp />);
 
+    // Turn on lives on the Catalog tab's cards.
+    openCatalog();
     // Click Turn on on credit-wallet (requires workspace-context provided by multi-workspace)
     fireEvent.click(screen.getByTestId("catalog-brick-enable-credit-wallet"));
 
-    const modal = screen.getByTestId("brick-enable-modal");
-    expect(modal).toBeDefined();
-    expect(screen.getByTestId("brick-enable-requires").textContent).toContain("Also turns on: multi-workspace (required)");
-    expect(screen.getByTestId("brick-enable-req-multi-workspace").textContent).toContain("provides workspace-context");
-    expect(screen.getByTestId("brick-enable-adds").textContent).toContain("migrations/0001_credit_wallet.sql");
+    // Story 10.2: the turn-on sheet (it replaced the legacy modal) names what else turns on and what the brick adds.
+    const sheet = screen.getByTestId("brick-enable-sheet");
+    expect(sheet).toBeDefined();
+    expect(screen.getByTestId("brick-enable-requires").textContent).toContain("This will also turn on: Multi-Tenant Hierarchy.");
+    expect(screen.getByTestId("brick-enable-req-multi-workspace").textContent).toContain("Provides workspace-context");
+    expect(screen.getByTestId("brick-enable-adds").textContent).toContain("credit_wallets");
     expect(screen.getByTestId("brick-enable-adds").textContent).toContain("/api/wallet");
-    expect(screen.getByTestId("brick-enable-adds").textContent).toContain("credit-wallet.debit (action)");
+    expect(screen.getByTestId("brick-enable-adds").textContent).toContain("Debit Credits");
 
     fireEvent.click(screen.getByTestId("brick-enable-confirm"));
 
@@ -119,6 +125,9 @@ describe("Brick catalog enable/disable & auto-generated JSON-Schema settings ins
       brickId: "credit-wallet",
     });
 
+    // Turned-on bricks show on the In your app tab.
+    await waitFor(() => expect(useStudioStore.getState().projectState?.bricks.some((b) => b.id === "credit-wallet")).toBe(true));
+    fireEvent.click(screen.getByRole("tab", { name: /In your app/ }));
     await waitFor(() => {
       expect(screen.getByTestId("enabled-brick-card-credit-wallet")).toBeDefined();
       expect(screen.getByTestId("enabled-brick-card-multi-workspace")).toBeDefined();
@@ -137,11 +146,15 @@ describe("Brick catalog enable/disable & auto-generated JSON-Schema settings ins
 
     render(<StudioApp />);
 
+    // Turn on lives on the Catalog tab's cards.
+    openCatalog();
     // Click Turn on on outbound-webhooks (conflicts with enabled subscription-plans)
     fireEvent.click(screen.getByTestId("catalog-brick-enable-outbound-webhooks"));
-    expect(screen.getByTestId("brick-enable-conflicts").textContent).toContain("subscription-plans");
+    expect(screen.getByTestId("brick-enable-conflicts").textContent).toContain("Subscription & Plan Entitlements");
     expect(screen.getByTestId("brick-enable-conflicts").textContent).toContain("Both mount routes under the /api/subscriptions prefix");
-    expect((screen.getByTestId("brick-enable-confirm") as HTMLButtonElement).disabled).toBe(true);
+    // The ui Button marks a disabled button aria-disabled and says why beside it.
+    expect(screen.getByTestId("brick-enable-confirm").getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByTestId("brick-enable-sheet").ownerDocument.body.textContent).toContain("Turn off Subscription & Plan Entitlements first");
 
     fireEvent.click(screen.getByTestId("brick-enable-cancel"));
 
@@ -149,12 +162,12 @@ describe("Brick catalog enable/disable & auto-generated JSON-Schema settings ins
     fireEvent.click(screen.getByTestId("bricks-experimental-toggle"));
     fireEvent.click(screen.getByTestId("catalog-brick-enable-scripting-sandbox"));
 
-    const confirmBtn = screen.getByTestId("brick-enable-confirm") as HTMLButtonElement;
-    expect(confirmBtn.disabled).toBe(true);
-    expect(screen.getByTestId("experimental-confirm-box").textContent).toContain("I understand this brick is experimental: Executes in isolated Worker");
+    expect(screen.getByTestId("brick-enable-confirm").getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByTestId("experimental-confirm-box").textContent).toContain("I understand this brick is experimental");
+    expect(screen.getByTestId("experimental-confirm-box").textContent).toContain("Executes in isolated Worker");
 
-    fireEvent.click(screen.getByTestId("experimental-confirm-checkbox"));
-    expect(confirmBtn.disabled).toBe(false);
+    fireEvent.click(screen.getByRole("checkbox", { name: "I understand this brick is experimental" }));
+    expect(screen.getByTestId("brick-enable-confirm").getAttribute("aria-disabled")).not.toBe("true");
   });
 
   it("3. displays dependent bricks and referencing workflows in Disable Brick Impact modal before dispatching remove_brick", () => {
@@ -174,59 +187,73 @@ describe("Brick catalog enable/disable & auto-generated JSON-Schema settings ins
 
     render(<StudioApp />);
 
-    // Clicking Turn off on multi-workspace warns that credit-wallet and subscription-plans depend on workspace-context
+    // Clicking Turn off on multi-workspace opens the turn-off sheet (story 10.3): credit-wallet needs workspace-context
     fireEvent.click(screen.getByTestId("enabled-brick-disable-multi-workspace"));
-    expect(screen.getByTestId("brick-disable-modal")).toBeDefined();
-    expect(screen.getByTestId("brick-disable-dep-credit-wallet").textContent).toContain("requires workspace-context");
+    expect(screen.getByTestId("brick-disable-sheet")).toBeDefined();
+    expect(screen.getByTestId("brick-disable-dep-credit-wallet").textContent).toContain("Needs workspace-context");
     fireEvent.click(screen.getByTestId("brick-disable-cancel"));
 
-    // Clicking Turn off on credit-wallet warns that Checkout Flow (wf-checkout) uses credit-wallet.debit
+    // Clicking Turn off on credit-wallet says Checkout Flow uses its Debit Wallet step
     fireEvent.click(screen.getByTestId("enabled-brick-disable-credit-wallet"));
-    expect(screen.getByTestId("brick-disable-wf-wf-checkout").textContent).toContain("Checkout Flow (wf-checkout): nodes [n2]");
+    expect(screen.getByTestId("brick-disable-wf-wf-checkout").textContent).toContain("Checkout Flow");
+    expect(screen.getByTestId("brick-disable-wf-wf-checkout").textContent).toContain("Step: Debit Wallet");
   });
 
   it("4. renders auto-generated Inspector forms for 3 distinct brick settings shapes (integer + slider, enum select, boolean switch), validates live, and dispatches configure_brick + bind_secret_ref", async () => {
+    // Story 10.4: the form is the src/ui Inspector's, generated from the setting types; Save is one revision per brick.
+    const user = userEvent.setup();
     const sentPayloads: Array<{ ops: Array<Record<string, unknown>> }> = [];
+    const sealed: Array<Record<string, unknown>> = [];
     const fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (String(url).endsWith("/secrets") && init?.method === "POST") {
+        const body = JSON.parse(String(init.body ?? "{}"));
+        sealed.push(body);
+        return new Response(
+          JSON.stringify({
+            secret: {
+              id: `vault_${body.ref}`,
+              ref: body.ref,
+              kind: body.kind,
+              label: body.label,
+              appOrBrick: body.appOrBrick,
+              envScope: "all",
+              keyHint: "••••1234",
+              status: "valid",
+              usedBy: [],
+              updatedAt: "2026-12-08T00:00:00Z",
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      // The saved secrets are listed before a new one is sealed (story 10.4 review): none yet.
+      if (String(url).endsWith("/secrets")) {
+        return new Response(JSON.stringify({ secrets: [] }), { status: 200, headers: { "content-type": "application/json" } });
+      }
       if (!String(url).endsWith("/ops")) {
         return new Response(JSON.stringify({}), { status: 404 });
       }
       const body = JSON.parse(String(init?.body ?? "{}"));
       sentPayloads.push(body);
       const currentState = useStudioStore.getState().projectState!;
-      const op = body.ops[0];
       let nextBricks = currentState.bricks;
       let nextSecrets = currentState.secretRefs;
-      if (op.type === "configure_brick") {
-        nextBricks = currentState.bricks.map((b) => (b.id === op.brickId ? { ...b, config: op.config } : b));
-      } else if (op.type === "bind_secret_ref") {
-        nextSecrets = [
-          ...currentState.secretRefs,
-          {
-            targetKind: op.targetKind,
-            targetId: op.targetId,
-            secretName: op.secretName,
-            ref: op.ref,
-          },
-        ];
+      for (const op of body.ops) {
+        if (op.type === "configure_brick") {
+          nextBricks = nextBricks.map((b) => (b.id === op.brickId ? { ...b, config: op.config } : b));
+        } else if (op.type === "bind_secret_ref") {
+          nextSecrets = [
+            ...nextSecrets.filter((r) => !(r.targetId === op.targetId && r.secretName === op.secretName)),
+            { targetKind: op.targetKind, targetId: op.targetId, secretName: op.secretName, ref: op.ref },
+          ];
+        }
       }
       return new Response(
         JSON.stringify({
           revision: sentPayloads.length + 1,
           semanticHash: `hash-${sentPayloads.length + 1}`,
-          state: {
-            ...currentState,
-            bricks: nextBricks,
-            secretRefs: nextSecrets,
-          },
-          readiness: {
-            state: "Ready",
-            ready: true,
-            bricksCount: nextBricks.length,
-            entitiesCount: 0,
-            workflowsCount: 1,
-            needs: [],
-          },
+          state: { ...currentState, bricks: nextBricks, secretRefs: nextSecrets },
+          readiness: { state: "Ready", ready: true, bricksCount: nextBricks.length, entitiesCount: 0, workflowsCount: 1, needs: [] },
         }),
         { status: 200, headers: { "content-type": "application/json" } },
       );
@@ -248,89 +275,100 @@ describe("Brick catalog enable/disable & auto-generated JSON-Schema settings ins
     });
 
     render(<StudioApp />);
+    const inspector = () => document.querySelector<HTMLElement>("[data-slot=inspector]")!;
+    const save = () => within(inspector()).getByRole("button", { name: "Save" });
 
-    // Brick 1: credit-wallet (integer input + slider + live min/max validation)
+    // Brick 1: credit-wallet. Credits per unit is a slider with its number input; Min order amount (a range of a
+    // billion) a number field, validated with a sentence.
     fireEvent.click(screen.getByTestId("enabled-brick-card-credit-wallet"));
-    const creditsInput = screen.getByTestId("setting-input-creditsPerUnit") as HTMLInputElement;
-    const creditsSlider = screen.getByTestId("setting-slider-creditsPerUnit") as HTMLInputElement;
-    expect(creditsInput.value).toBe("1");
-    expect(creditsSlider.value).toBe("1");
+    const slider = within(screen.getByTestId("inspector-setting-creditsPerUnit")).getByRole("slider");
+    expect(slider.getAttribute("aria-valuenow")).toBe("1");
+    expect(screen.getByTestId("inspector-setting-creditsPerUnit").textContent).toContain("Max 1000000");
+    const minOrder = within(screen.getByTestId("inspector-setting-minOrderAmount")).getByRole("textbox") as HTMLInputElement;
+    expect(minOrder.value).toBe("1");
 
-    // Out-of-bounds value (0 < min 1) shows field error immediately and disables Save
-    fireEvent.change(creditsInput, { target: { value: "0" } });
-    expect(screen.getByTestId("setting-error-creditsPerUnit").textContent).toContain("between 1 and 1000000");
-    expect((screen.getByTestId("brick-settings-save") as HTMLButtonElement).disabled).toBe(true);
+    // An empty or out-of-range value shows its error after blur, and Save says why it is off.
+    fireEvent.change(minOrder, { target: { value: "" } });
+    fireEvent.blur(minOrder);
+    await waitFor(() => expect(screen.getByTestId("inspector-setting-minOrderAmount").textContent).toContain("Enter a value."));
+    fireEvent.change(minOrder, { target: { value: "0" } });
+    expect(screen.getByTestId("inspector-setting-minOrderAmount").textContent).toContain("Enter a whole number from 1 to 1000000000.");
+    expect(save().getAttribute("aria-disabled")).toBe("true");
+    expect(inspector().textContent).toContain("Fix the 1 error above to save");
 
-    // Valid integer (25) clears error and enables Save
-    fireEvent.change(creditsInput, { target: { value: "25" } });
-    expect(screen.queryByTestId("setting-error-creditsPerUnit")).toBeNull();
-    const saveBtn = screen.getByTestId("brick-settings-save") as HTMLButtonElement;
-    expect(saveBtn.disabled).toBe(false);
-    fireEvent.click(saveBtn);
+    fireEvent.change(minOrder, { target: { value: "100" } });
+    expect(screen.getByTestId("inspector-setting-minOrderAmount").textContent).not.toContain("Enter a whole number");
+    fireEvent.keyDown(slider, { key: "ArrowRight" });
+    await waitFor(() => expect(slider.getAttribute("aria-valuenow")).toBe("2"));
+    expect(inspector().textContent).toContain("2 unsaved fields");
+    fireEvent.click(save());
 
-    await waitFor(() => {
-      expect(sentPayloads).toHaveLength(1);
-    });
+    await waitFor(() => expect(sentPayloads).toHaveLength(1));
+    expect(sentPayloads[0]?.ops).toHaveLength(1);
     expect(sentPayloads[0]?.ops[0]).toMatchObject({
       type: "configure_brick",
       brickId: "credit-wallet",
-      config: { creditsPerUnit: 25, minOrderAmount: 1 },
+      config: { creditsPerUnit: 2, minOrderAmount: 100 },
     });
+    await waitFor(() => expect(within(inspector()).queryByRole("button", { name: "Save" })).toBeNull());
 
-    // Brick 2: omnichannel-outbound (enum select dropdown)
+    // Brick 2: omnichannel-outbound (enum select)
     fireEvent.click(screen.getByTestId("enabled-brick-card-omnichannel-outbound"));
-    const channelSelect = screen.getByTestId("setting-select-defaultChannel") as HTMLSelectElement;
-    expect(channelSelect.value).toBe("email");
-    fireEvent.change(channelSelect, { target: { value: "slack" } });
-    fireEvent.click(screen.getByTestId("brick-settings-save"));
+    const channel = within(screen.getByTestId("inspector-setting-defaultChannel")).getByRole("combobox");
+    expect(channel.textContent).toContain("email");
+    act(() => channel.focus());
+    await user.keyboard("{ArrowDown}");
+    const listbox = await screen.findByRole("listbox");
+    await user.click(within(listbox).getByRole("option", { name: "slack" }));
+    await waitFor(() => expect(channel.textContent).toContain("slack"));
+    fireEvent.click(save());
 
-    await waitFor(() => {
-      expect(sentPayloads).toHaveLength(2);
-    });
+    await waitFor(() => expect(sentPayloads).toHaveLength(2));
     expect(sentPayloads[1]?.ops[0]).toMatchObject({
       type: "configure_brick",
       brickId: "omnichannel-outbound",
       config: { defaultChannel: "slack" },
     });
 
-    // Brick 3: rbac-policy (boolean toggle switch)
+    // Brick 3: rbac-policy (boolean switch)
     fireEvent.click(screen.getByTestId("enabled-brick-card-rbac-policy"));
-    const roleToggle = screen.getByTestId("setting-toggle-allowCustomRoles");
+    const roleToggle = within(screen.getByTestId("inspector-setting-allowCustomRoles")).getByRole("switch");
     expect(roleToggle.getAttribute("aria-checked")).toBe("true");
     fireEvent.click(roleToggle);
     expect(roleToggle.getAttribute("aria-checked")).toBe("false");
-    fireEvent.click(screen.getByTestId("brick-settings-save"));
+    fireEvent.click(save());
 
-    await waitFor(() => {
-      expect(sentPayloads).toHaveLength(3);
-    });
+    await waitFor(() => expect(sentPayloads).toHaveLength(3));
     expect(sentPayloads[2]?.ops[0]).toMatchObject({
       type: "configure_brick",
       brickId: "rbac-policy",
       config: { allowCustomRoles: false },
     });
 
-    // Secret reference binding on core-auth: rejects raw plaintext and binds sec_* handle
+    // Secret on core-auth: a new value is sealed under a fresh handle of the brick and bound in the same commit; the
+    // value never reaches the page.
     fireEvent.click(screen.getByTestId("enabled-brick-card-core-auth"));
-    const secretInput = screen.getByTestId("secret-ref-input-BETTER_AUTH_SECRET") as HTMLInputElement;
-    fireEvent.change(secretInput, { target: { value: "sk_" + "live_plaintext_secret" } });
-    expect(screen.getByTestId("secret-ref-error-BETTER_AUTH_SECRET").textContent).toContain("opaque handle matching sec_*");
-    expect((screen.getByTestId("secret-ref-bind-BETTER_AUTH_SECRET") as HTMLButtonElement).disabled).toBe(true);
+    const box = screen.getByTestId("inspector-secret-BETTER_AUTH_SECRET");
+    fireEvent.click(within(box).getByRole("radio", { name: "Add new" }));
+    fireEvent.change(within(box).getByLabelText("Secret value"), { target: { value: "sk_" + "live_plaintext_secret" } });
+    fireEvent.click(save());
 
-    fireEvent.change(secretInput, { target: { value: "sec_better_auth_prod" } });
-    expect(screen.queryByTestId("secret-ref-error-BETTER_AUTH_SECRET")).toBeNull();
-    fireEvent.click(screen.getByTestId("secret-ref-bind-BETTER_AUTH_SECRET"));
-
-    await waitFor(() => {
-      expect(sentPayloads).toHaveLength(4);
-    });
-    expect(sentPayloads[3]?.ops[0]).toMatchObject({
-      type: "bind_secret_ref",
-      targetKind: "brick",
-      targetId: "core-auth",
-      secretName: "BETTER_AUTH_SECRET",
-      ref: "sec_better_auth_prod",
-    });
+    await waitFor(() => expect(sentPayloads).toHaveLength(4));
+    expect(sealed).toHaveLength(1);
+    expect(sealed[0]).toMatchObject({ ref: "sec_core_auth_better_auth_secret_key", kind: "brick_secret", appOrBrick: "core-auth", createOnly: true });
+    expect(sentPayloads[3]?.ops).toEqual([
+      expect.objectContaining({
+        type: "bind_secret_ref",
+        targetKind: "brick",
+        targetId: "core-auth",
+        secretName: "BETTER_AUTH_SECRET",
+        ref: "sec_core_auth_better_auth_secret_key",
+      }),
+    ]);
+    await waitFor(() =>
+      expect(within(screen.getByTestId("inspector-secret-BETTER_AUTH_SECRET")).getAllByText("sec_core_auth_better_auth_secret_key").length).toBeGreaterThan(0),
+    );
+    expect(document.body.innerHTML).not.toContain("live_plaintext_secret");
   });
 
   it("5. surfaces server 403/422 errors in role='alert' banner with zero silent fake-state fallbacks (AD-S2)", async () => {
@@ -358,14 +396,18 @@ describe("Brick catalog enable/disable & auto-generated JSON-Schema settings ins
 
     render(<StudioApp />);
 
+    // Turn on lives on the Catalog tab's cards.
+    openCatalog();
     // Attempt to enable cron-alarms when server returns 422
     fireEvent.click(screen.getByTestId("catalog-brick-enable-cron-alarms"));
     fireEvent.click(screen.getByTestId("brick-enable-confirm"));
 
+    // Story 10.2: the turn-on sheet shows the refusal itself, as an alert; the page's banner waits until it closes.
     await waitFor(() => {
-      expect(screen.getByTestId("mutation-error-alert")).toBeDefined();
+      expect(screen.getByTestId("brick-enable-error").getAttribute("role")).toBe("alert");
     });
-    expect(screen.getByTestId("mutation-error-alert").textContent).toContain("422");
+    expect(screen.getByTestId("brick-enable-error").textContent).toContain("422");
+    expect(screen.queryByTestId("mutation-error-alert")).toBeNull();
     // Server state is preserved — cron-alarms was NOT fake-enabled locally
     expect(useStudioStore.getState().projectState?.bricks.some((b) => b.id === "cron-alarms")).toBe(false);
   });

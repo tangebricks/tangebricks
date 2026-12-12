@@ -1,0 +1,9 @@
+{
+  "$comment": "Known Studio UI violations, generated (AD-6). lint: file -> rule -> count (pnpm lint:studio-ui). tells: page -> tell -> count (apps/studio-web/e2e/tells.spec.ts). Counts may only shrink: fix a violation, then lower the count with `pnpm lint:studio-ui --update` or `UI_BASELINE_UPDATE=1 npx playwright test apps/studio-web/e2e/tells.spec.ts`. Never add an entry by hand.",
+  "lint": {
+    "src/useLiveProjectSync.ts": {
+      "url-access": 6
+    }
+  },
+  "tells": {}
+}

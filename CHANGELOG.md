@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Real deploys from the hosted Studio (story 11.2).** A Studio running as a Worker now builds the app's Worker from a
+  prebuilt deploy kit (`pnpm kit:build`) kept in its own static assets, instead of refusing with
+  `DEPLOY_BUNDLER_NOT_CONFIGURED`. The CLI composes the same way, so both upload the same bytes. Each deployment records
+  its kit; a rollback replays exactly that kit and a promotion keeps the kit Preview ran. Kits are kept by their hash, so a
+  release that changes only platform code keeps its older kit too. See "Deploy kits" in [docs/live-deploy.md](docs/live-deploy.md).
+
+### Changed
+
+- **One extra redeploy per environment.** A composed Worker's code hash is computed over its modules, so the first deploy
+  of each environment after upgrading uploads the Worker once more, even with no other change.
+
 ## [0.6.0-rc.3] - 2026-12-10
 
 ### Changed

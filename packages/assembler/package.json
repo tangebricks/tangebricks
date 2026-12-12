@@ -15,7 +15,8 @@
     "./changelogs": "./changelogs.generated.ts",
     "./schedules": "./src/schedules.ts",
     "./migration-lint": "./src/migration-lint.ts",
-    "./assets": "./src/assets.ts"
+    "./assets": "./src/assets.ts",
+    "./openapi-sample": "./src/openapi-sample.ts"
   },
   "publishConfig": {
     "access": "public",
@@ -43,6 +44,10 @@
       "./assets": {
         "types": "./dist/src/assets.d.ts",
         "default": "./dist/src/assets.js"
+      },
+      "./openapi-sample": {
+        "types": "./dist/src/openapi-sample.d.ts",
+        "default": "./dist/src/openapi-sample.js"
       }
     },
     "types": "./dist/src/index.d.ts"

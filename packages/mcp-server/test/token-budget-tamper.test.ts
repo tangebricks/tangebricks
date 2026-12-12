@@ -52,6 +52,14 @@ describe("Story 7.4 — CI Token Budget Enforcement & Negative Tamper Detection 
     expect(report.sessionB.passed).toBe(true);
   });
 
+  it("measures the same Session B every run: the harness fixes run ids and time (random ids tokenized to different lengths)", async () => {
+    const first = await runMcpTokenBudgetSuite({ db, catalog, sessionAEmittedTokens: H9_EMITTED_SOURCE_TOKENS });
+    // The same database: the second suite's run ids differ from the first's but are the same shape.
+    const second = await runMcpTokenBudgetSuite({ db, catalog, sessionAEmittedTokens: H9_EMITTED_SOURCE_TOKENS });
+    expect(second.sessionB.byCall).toEqual(first.sessionB.byCall);
+    expect(second.sessionB.totalTokens).toBe(first.sessionB.totalTokens);
+  });
+
   it("fails and names both violations when a bloated tool description (+3,000 tokens) and an unpaged 40-item discovery response are injected (AC 4)", async () => {
     const bloatSuffix = " bloated_schema_doc_token".repeat(1600);
     expect(countBudgetTokens(bloatSuffix)).toBeGreaterThanOrEqual(3000);

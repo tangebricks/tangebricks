@@ -6,7 +6,7 @@ const REFRESH_LOCK_DURATION_MS = 15_000;
 
 export const PX_CONNECTIONS_MIGRATION_SQL = `
 CREATE TABLE IF NOT EXISTS px_connections (
-  ref TEXT PRIMARY KEY,
+  ref TEXT NOT NULL,
   project_id TEXT NOT NULL DEFAULT 'default',
   env_name TEXT NOT NULL DEFAULT 'preview',
   workspace_id TEXT NOT NULL DEFAULT 'default',
@@ -16,13 +16,15 @@ CREATE TABLE IF NOT EXISTS px_connections (
   scopes_json TEXT NOT NULL DEFAULT '[]',
   ciphertext_b64 TEXT NOT NULL,
   iv_b64 TEXT NOT NULL,
-  key_hint TEXT NOT NULL,
+  key_hint TEXT NOT NULL DEFAULT '••••',
   status TEXT NOT NULL DEFAULT 'connected',
   expires_at INTEGER,
   refresh_lock_until INTEGER,
   last_checked_at TEXT,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (project_id, ref)
 );
+CREATE UNIQUE INDEX IF NOT EXISTS idx_px_connections_project_ref ON px_connections(project_id, ref);
 CREATE INDEX IF NOT EXISTS idx_px_connections_app ON px_connections(project_id, env_name, app);
 CREATE INDEX IF NOT EXISTS idx_px_connections_ws ON px_connections(workspace_id, app);
 `;
@@ -183,13 +185,10 @@ function fromBase64(b64: string): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
+/** `••••` plus the last 4 characters, only for a value of at least 12 characters (a shorter one shows `••••` alone). */
 export function computeConnectionKeyHint(plaintext: string): string {
   const trimmed = plaintext.trim();
-  if (trimmed.length === 0) {
-    return "••••";
-  }
-  const suffix = trimmed.length <= 4 ? trimmed : trimmed.slice(-4);
-  return `••••${suffix}`;
+  return trimmed.length >= 12 ? `••••${trimmed.slice(-4)}` : "••••";
 }
 
 export async function deriveConnectionVaultKey(rawKeyMaterial?: string) {
@@ -255,7 +254,7 @@ export async function ensureConnectionsTable(db: D1Like): Promise<void> {
   await db
     .prepare(
       `CREATE TABLE IF NOT EXISTS px_connections (
-        ref TEXT PRIMARY KEY,
+        ref TEXT NOT NULL,
         project_id TEXT NOT NULL DEFAULT 'default',
         env_name TEXT NOT NULL DEFAULT 'preview',
         workspace_id TEXT NOT NULL DEFAULT 'default',
@@ -265,15 +264,19 @@ export async function ensureConnectionsTable(db: D1Like): Promise<void> {
         scopes_json TEXT NOT NULL DEFAULT '[]',
         ciphertext_b64 TEXT NOT NULL,
         iv_b64 TEXT NOT NULL,
-        key_hint TEXT NOT NULL,
+        key_hint TEXT NOT NULL DEFAULT '••••',
         status TEXT NOT NULL DEFAULT 'connected',
         expires_at INTEGER,
         refresh_lock_until INTEGER,
         last_checked_at TEXT,
-        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+        PRIMARY KEY (project_id, ref)
       )`,
     )
     .run();
+  // Connection refs are per project. A table created before the composite key still has `ref` as its primary key; this
+  // index lets the upsert below name (project_id, ref) as its conflict target there too.
+  await db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_px_connections_project_ref ON px_connections(project_id, ref)").run();
 }
 
 export const ensurePxConnectionsTable = ensureConnectionsTable;
@@ -310,8 +313,7 @@ export async function upsertSealedConnection(db: D1Like, input: UpsertSealedConn
         scopes_json, ciphertext_b64, iv_b64, key_hint, status,
         expires_at, refresh_lock_until, last_checked_at, updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
-      ON CONFLICT(ref) DO UPDATE SET
-        project_id = excluded.project_id,
+      ON CONFLICT(project_id, ref) DO UPDATE SET
         env_name = excluded.env_name,
         workspace_id = excluded.workspace_id,
         app = excluded.app,
@@ -325,8 +327,7 @@ export async function upsertSealedConnection(db: D1Like, input: UpsertSealedConn
         expires_at = excluded.expires_at,
         refresh_lock_until = NULL,
         last_checked_at = excluded.last_checked_at,
-        updated_at = excluded.updated_at
-      WHERE px_connections.project_id = excluded.project_id`,
+        updated_at = excluded.updated_at`,
     )
     .bind(
       input.ref,
@@ -792,12 +793,17 @@ export async function resolveCaseAConnection(
 
   if (isExpiringOrExpired) {
     if (!refreshToken) {
-      await db.prepare("UPDATE px_connections SET status = 'expired', updated_at = ? WHERE ref = ?").bind(new Date(nowMs).toISOString(), row.ref).run();
+      await db
+        .prepare("UPDATE px_connections SET status = 'expired', updated_at = ? WHERE project_id = ? AND ref = ?")
+        .bind(new Date(nowMs).toISOString(), row.project_id, row.ref)
+        .run();
       await emitConnectionExpiredTelemetry(db, row, "OAuth2 token expired and no refresh_token is available", options);
       throw new Error(`CONNECTION_EXPIRED: Connection "${row.ref}" for app "${row.app}" is expired and has no refresh token`);
     }
 
-    const existingPromise = activeRefreshPromises.get(row.ref);
+    // Connection refs are per project, so an in-flight refresh is shared only within the same project.
+    const refreshKey = `px_connections:${row.project_id}:${row.ref}`;
+    const existingPromise = activeRefreshPromises.get(refreshKey);
     if (existingPromise) {
       return existingPromise;
     }
@@ -806,8 +812,10 @@ export async function resolveCaseAConnection(
       try {
         const lockUntil = nowMs + REFRESH_LOCK_DURATION_MS;
         await db
-          .prepare("UPDATE px_connections SET refresh_lock_until = ? WHERE ref = ? AND (refresh_lock_until IS NULL OR refresh_lock_until < ?)")
-          .bind(lockUntil, row.ref, nowMs)
+          .prepare(
+            "UPDATE px_connections SET refresh_lock_until = ? WHERE project_id = ? AND ref = ? AND (refresh_lock_until IS NULL OR refresh_lock_until < ?)",
+          )
+          .bind(lockUntil, row.project_id, row.ref, nowMs)
           .run();
 
         const tokenUrl =
@@ -849,8 +857,8 @@ export async function resolveCaseAConnection(
         if (response.status === 400 || response.status === 401 || !response.ok) {
           const errCode = typeof parsedTokenBody.error === "string" ? parsedTokenBody.error : `http_${response.status}`;
           await db
-            .prepare("UPDATE px_connections SET status = 'expired', refresh_lock_until = NULL, updated_at = ? WHERE ref = ?")
-            .bind(new Date(nowMs).toISOString(), row.ref)
+            .prepare("UPDATE px_connections SET status = 'expired', refresh_lock_until = NULL, updated_at = ? WHERE project_id = ? AND ref = ?")
+            .bind(new Date(nowMs).toISOString(), row.project_id, row.ref)
             .run();
           await emitConnectionExpiredTelemetry(db, row, `Token refresh failed with ${errCode} (HTTP ${response.status})`, options);
           throw new Error(`CONNECTION_EXPIRED: OAuth2 token refresh failed (${errCode}) for connection "${row.ref}"`);
@@ -907,11 +915,11 @@ export async function resolveCaseAConnection(
           status: "connected",
         };
       } finally {
-        activeRefreshPromises.delete(row.ref);
+        activeRefreshPromises.delete(refreshKey);
       }
     })();
 
-    activeRefreshPromises.set(row.ref, refreshTask);
+    activeRefreshPromises.set(refreshKey, refreshTask);
     return refreshTask;
   }
 

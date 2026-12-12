@@ -559,7 +559,8 @@ describe("Story 7.1 — Evolved MCP Tool Surface & Dual-Surface Contract (AC 1, 
       status: string;
       revision: number;
     }>();
-    expect(mcpTestRun.status).toBe("succeeded");
+    // Story 9.2: test_workflow is a test run, so a passing one reads "tested", never a bare "succeeded".
+    expect(mcpTestRun.status).toBe("tested");
 
     // Ingest a structured log for this run
     await studioApp.request(
@@ -641,5 +642,197 @@ describe("Story 7.1 — Evolved MCP Tool Surface & Dual-Surface Contract (AC 1, 
     expect(mcpLogs.items.length).toBe(httpLogs.logs.length);
     expect(mcpLogs.items[0]?.message).toBe("Order processed in preview");
     expect(mcpLogs.items[0]?.message).toBe(httpLogs.logs[0]?.message);
+  });
+
+  it("story 9.2: test_workflow is a test run, so a brick step says what it would send and is marked not sent", async () => {
+    const project = `mcp-dry-${crypto.randomUUID().slice(0, 8)}`;
+    const setup = await callStudioMcp("apply_ops", {
+      project,
+      expectedRev: 0,
+      mode: "apply",
+      ops: [
+        { opId: "d1", type: "enable_brick", brickId: "multi-workspace" },
+        { opId: "d2", type: "enable_brick", brickId: "omnichannel-outbound" },
+        {
+          opId: "d3",
+          type: "add_workflow",
+          workflow: {
+            id: "wf_alert",
+            name: "Low balance alert",
+            trigger: "core.brick_event",
+            nodes: [
+              { id: "trig", type: "core.brick_event", data: {} },
+              { id: "check", type: "core.if", data: { field: "balance", operator: "lt", value: 50 } },
+              { id: "send", type: "omnichannel-outbound.send_message", data: { channel: "email" } },
+            ],
+            edges: [
+              { id: "e1", source: "trig", sourceHandle: "out", target: "check", targetHandle: "in" },
+              { id: "e2", source: "check", sourceHandle: "true", target: "send", targetHandle: "in" },
+            ],
+          },
+        },
+      ],
+    });
+    expect(setup.isError, setup.text).toBe(false);
+
+    const reply = await callStudioMcp("test_workflow", {
+      project,
+      workflowId: "wf_alert",
+      input: { balance: 20, recipient: "priya@example.com", body: "Your balance is below 50 credits." },
+    });
+    expect(reply.isError, reply.text).toBe(false);
+    const run = reply.json<{
+      status: string;
+      mode: string;
+      triggerType: string;
+      notSent: string[];
+      outputs: Record<string, { out?: Record<string, unknown> }>;
+    }>();
+    expect(run.status).toBe("tested");
+    expect((run as unknown as { summary: string }).summary).toBe("Test run: 1 steps not sent, 0 not run, 0 sent for real");
+    expect(run.mode).toBe("test");
+    expect(run.triggerType).toBe("test");
+    expect(run.notSent).toEqual(["send"]);
+    expect(run.outputs.send?.out).toMatchObject({
+      sent: false,
+      mode: "dry",
+      wouldDo: { channel: "email", recipient: "priya@example.com", body: "Your balance is below 50 credits." },
+    });
+  });
+  it("story 9.4: apply_ops accepts rename_workflow as a preview-safe edit: one revision, the id and steps kept", async () => {
+    const project = `mcp-rename-${crypto.randomUUID().slice(0, 8)}`;
+    const setup = await callStudioMcp("apply_ops", {
+      project,
+      expectedRev: 0,
+      mode: "apply",
+      ops: [
+        { opId: "r1", type: "enable_brick", brickId: "multi-workspace" },
+        {
+          opId: "r2",
+          type: "add_workflow",
+          workflow: {
+            id: "wf_intake",
+            name: "Intake",
+            trigger: { kind: "manual" },
+            nodes: [
+              { id: "t", type: "trigger.manual", data: {} },
+              { id: "p", type: "transform.pick", data: { path: "amount" } },
+            ],
+            edges: [{ id: "e1", source: "t", target: "p", sourceHandle: "out", targetHandle: "in" }],
+          },
+        },
+      ],
+    });
+    expect(setup.isError, setup.text).toBe(false);
+    const setupRev = setup.json<{ revision: number }>().revision;
+
+    const reply = await callStudioMcp("apply_ops", {
+      project,
+      expectedRev: setupRev,
+      mode: "apply",
+      ops: [{ opId: "rn", type: "rename_workflow", workflowId: "wf_intake", name: "Order intake" }],
+    });
+    expect(reply.isError, reply.text).toBe(false);
+    const renamed = reply.json<{ revision: number; status?: string; safety: { destructiveHint: boolean; moneyAffectingHint: boolean } }>();
+    expect(renamed.status).not.toBe("pending");
+    expect(renamed.revision).toBe(setupRev + 1);
+    expect(renamed.safety).toMatchObject({ destructiveHint: false, moneyAffectingHint: false });
+
+    const slice = (await callStudioMcp("get_blueprint_slice", { project, workflowId: "wf_intake" })).json<{
+      slice: { workflow: { id: string; name: string; nodes: Array<{ id: string }>; edges: Array<{ id: string }> } };
+    }>();
+    expect(slice.slice.workflow).toMatchObject({ id: "wf_intake", name: "Order intake" });
+    expect(slice.slice.workflow.nodes.map((n) => n.id).sort()).toEqual(["p", "t"]);
+    expect(slice.slice.workflow.edges.map((e) => e.id)).toEqual(["e1"]);
+
+    // An empty name is refused with its own code and a fix; nothing changes.
+    const empty = await callStudioMcp("apply_ops", {
+      project,
+      expectedRev: setupRev + 1,
+      mode: "apply",
+      ops: [{ opId: "rn2", type: "rename_workflow", workflowId: "wf_intake", name: "   " }],
+    });
+    expect(empty.isError).toBe(true);
+    expect(empty.text).toContain("INVALID_WORKFLOW_NAME");
+  });
+  it("story 9.5: apply_ops accepts set_workflow_trigger as a preview-safe edit: one revision, the step replaced in place", async () => {
+    const project = `mcp-trigger-${crypto.randomUUID().slice(0, 8)}`;
+    const setup = await callStudioMcp("apply_ops", {
+      project,
+      expectedRev: 0,
+      mode: "apply",
+      ops: [
+        { opId: "r1", type: "enable_brick", brickId: "multi-workspace" },
+        {
+          opId: "r2",
+          type: "add_workflow",
+          workflow: {
+            id: "wf_intake",
+            name: "Intake",
+            trigger: { kind: "manual" },
+            nodes: [
+              { id: "t", type: "trigger.manual", data: {} },
+              { id: "n", type: "core.noop", data: {} },
+            ],
+            edges: [{ id: "e1", source: "t", target: "n", sourceHandle: "out", targetHandle: "in" }],
+          },
+        },
+      ],
+    });
+    expect(setup.isError, setup.text).toBe(false);
+    const setupRev = setup.json<{ revision: number }>().revision;
+
+    const reply = await callStudioMcp("apply_ops", {
+      project,
+      expectedRev: setupRev,
+      mode: "apply",
+      ops: [
+        {
+          opId: "st",
+          type: "set_workflow_trigger",
+          workflowId: "wf_intake",
+          trigger: { kind: "webhook" },
+          step: { id: "t", type: "core.webhook", label: "Order in", data: { method: "post" } },
+        },
+      ],
+    });
+    expect(reply.isError, reply.text).toBe(false);
+    const set = reply.json<{ revision: number; status?: string; safety: { destructiveHint: boolean; moneyAffectingHint: boolean } }>();
+    expect(set.status).not.toBe("pending");
+    expect(set.revision).toBe(setupRev + 1);
+    expect(set.safety).toMatchObject({ destructiveHint: false, moneyAffectingHint: false });
+
+    const slice = (await callStudioMcp("get_blueprint_slice", { project, workflowId: "wf_intake" })).json<{
+      slice: { workflow: { trigger?: unknown; nodes: Array<{ id: string; type: string }>; edges: Array<{ id: string }> } };
+    }>();
+    expect(slice.slice.workflow.trigger).toEqual({ kind: "webhook" });
+    expect(slice.slice.workflow.nodes.find((n) => n.id === "t")?.type).toBe("core.webhook");
+    expect(slice.slice.workflow.edges.map((e) => e.id)).toEqual(["e1"]);
+
+    // Story 9.5 review: restore marks the server's stored undo only; an agent's op with it is refused (here a money step
+    // passed off as a restore), in apply and propose mode, and nothing changes.
+    for (const mode of ["apply", "propose"] as const) {
+      const smuggled = await callStudioMcp("apply_ops", {
+        project,
+        expectedRev: setupRev + 1,
+        mode,
+        ops: [
+          {
+            opId: `st-r-${mode}`,
+            type: "set_workflow_trigger",
+            workflowId: "wf_intake",
+            trigger: { kind: "manual" },
+            step: { id: "t", type: "credit-wallet.debit", data: {} },
+            restore: true,
+          },
+        ],
+      });
+      expect(smuggled.isError).toBe(true);
+      expect(smuggled.text).toContain("RESTORE_NOT_ALLOWED");
+    }
+    const after = (await callStudioMcp("get_blueprint_slice", { project, workflowId: "wf_intake" })).json<{
+      slice: { workflow: { nodes: Array<{ id: string; type: string }> } };
+    }>();
+    expect(after.slice.workflow.nodes.find((n) => n.id === "t")?.type).toBe("core.webhook");
   });
 });

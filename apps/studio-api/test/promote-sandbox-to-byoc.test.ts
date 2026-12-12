@@ -239,11 +239,11 @@ describe("Story 9.3 — Zero-credential sandbox preview (<= 2 min) & one-click M
       expect(promoteBody).not.toHaveProperty(removed);
     }
 
-    // With the sandbox gone, preview has no data store Studio can reach: NOT_CONFIGURED, never a STUDIO_DB fallback
+    // With the sandbox gone, preview has no data store Studio can reach: PREVIEW_NOT_DEPLOYED, never a STUDIO_DB fallback
     const byocRowsRes = await req(`/api/projects/${project}/environments/preview/data/tables/usage_ledgers/rows?workspaceId=ws_demo`);
     expect(byocRowsRes.status).toBe(503);
     const byocRowsErr = (await byocRowsRes.json()) as { error: { code: string } };
-    expect(byocRowsErr.error.code).toBe("NOT_CONFIGURED");
+    expect(byocRowsErr.error.code).toBe("PREVIEW_NOT_DEPLOYED");
 
     // Verify ephemeral HostedSandboxTarget resources were destroyed
     expect(promoteBody.sandboxDestroyed).toBe(true);
@@ -324,7 +324,107 @@ describe("Story 9.3 — Zero-credential sandbox preview (<= 2 min) & one-click M
     const byocRowsRes = await req(`/api/projects/${project}/environments/preview/data/tables/usage_ledgers/rows?workspaceId=ws_ephemeral`);
     expect(byocRowsRes.status).toBe(503);
     const byocRowsErr = (await byocRowsRes.json()) as { error: { code: string } };
-    expect(byocRowsErr.error.code).toBe("NOT_CONFIGURED");
+    expect(byocRowsErr.error.code).toBe("PREVIEW_NOT_DEPLOYED");
     expect(JSON.stringify(byocRowsErr)).not.toContain("ephemeral_only_row");
+  });
+
+  // The move ships the sandbox's build, made from the sandbox's revision. After an edit since that build, the records and
+  // the answer still say the sandbox's revision (not the head's), and drift shows the environments behind the head.
+  test("the move records the revision the sandbox build was made from, and drift shows it behind the head", async () => {
+    const { req, orgId } = await createZeroCredentialUser("revision");
+    const project = `ai-sbx-rev-${Date.now()}`;
+    const json = { "content-type": "application/json" };
+    expect(
+      (await req("/api/projects", { method: "POST", headers: json, body: JSON.stringify({ project, orgId, templateId: "ai-credits-saas" }) })).status,
+    ).toBe(201);
+    const sbx = await req(`/api/projects/${project}/sandbox/deploy`, { method: "POST", headers: json, body: JSON.stringify({ orgId }) });
+    expect(sbx.status).toBe(200);
+    const sandboxBuild = ((await sbx.json()) as { buildHash: string }).buildHash;
+    type Envs = {
+      sandbox: { deployedRev: number; buildHash: string } | null;
+      environments: Array<{
+        envName: string;
+        deployedRev?: number | null;
+        currentRev: number;
+        driftReport: { blueprintDrift: { deployedRev: number; currentRev: number } };
+        deployments: Array<{ revision: number; buildHash: string }>;
+      }>;
+    };
+    const envs = async () => (await (await req(`/api/projects/${project}/environments?orgId=${orgId}`)).json()) as Envs;
+    const sandboxRev = (await envs()).sandbox!.deployedRev;
+
+    // An edit after the sandbox build: the head moves on.
+    const edit = await req(`/api/projects/${project}/ops`, {
+      method: "POST",
+      headers: json,
+      body: JSON.stringify({
+        orgId,
+        summary: "Describe the app",
+        ops: [{ opId: "op_rev_meta", type: "set_metadata", metadata: { description: "newer head" } }],
+      }),
+    });
+    expect(edit.status).toBe(200);
+
+    const moved = await req(`/api/projects/${project}/sandbox/promote-to-byoc`, {
+      method: "POST",
+      headers: json,
+      body: JSON.stringify({ orgId, token: "cf_valid_token_revision_0123456789", accountId: "c3d4e5f60718293a4b5c6d7e8f90a1b2", deployProduction: true }),
+    });
+    expect(moved.status).toBe(200);
+    const body = (await moved.json()) as {
+      buildHash: string;
+      byocDeployment: { revision: number };
+      byocProductionDeployment?: { revision: number; buildHash: string };
+    };
+    expect(body.buildHash).toBe(sandboxBuild);
+    expect(body.byocDeployment.revision).toBe(sandboxRev);
+
+    const after = await envs();
+    const preview = after.environments.find((e) => e.envName === "preview")!;
+    expect(preview.deployedRev).toBe(sandboxRev);
+    expect(preview.deployments[0]).toMatchObject({ revision: sandboxRev, buildHash: sandboxBuild });
+    expect(preview.currentRev).toBeGreaterThan(sandboxRev);
+    expect(preview.driftReport.blueprintDrift).toMatchObject({ deployedRev: sandboxRev, currentRev: preview.currentRev });
+    // Production too (deployProduction): the same build, the same revision.
+    expect(body.byocProductionDeployment).toMatchObject({ revision: sandboxRev, buildHash: sandboxBuild });
+    const production = after.environments.find((e) => e.envName === "production")!;
+    expect(production.deployedRev).toBe(sandboxRev);
+    expect(production.driftReport.blueprintDrift.deployedRev).toBe(sandboxRev);
+  });
+
+  test("story 11.11: promoting with a pending token's ref refuses 409 TOKEN_NOT_ACTIVE and binds nothing", async () => {
+    const { req, orgId } = await createZeroCredentialUser("pending-ref");
+    const project = `ai-sbx-pending-${Date.now()}`;
+    await req("/api/projects", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ project, orgId, templateId: "ai-credits-saas" }),
+    });
+    const sbx = await req(`/api/projects/${project}/sandbox/deploy`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ orgId }),
+    });
+    expect(sbx.status).toBe(200);
+    const saved = await req(`/api/orgs/${orgId}/cloudflare-tokens/verify-and-save`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: "cf_missing_d1_edit_token_pending_promote", keepPending: true }),
+    });
+    expect(saved.status).toBe(422);
+    const pendingRef = ((await saved.json()) as { pendingTokenRef: string }).pendingTokenRef;
+    expect(pendingRef).toMatch(/.+/);
+
+    const promoteRes = await req(`/api/projects/${project}/sandbox/promote-to-byoc`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ orgId, tokenRef: pendingRef }),
+    });
+    expect(promoteRes.status).toBe(409);
+    expect(((await promoteRes.json()) as { error: { code: string } }).error.code).toBe("TOKEN_NOT_ACTIVE");
+    const bound = await studioEnv.STUDIO_DB.prepare("SELECT COUNT(*) AS n FROM project_environments WHERE token_ref = ?")
+      .bind(pendingRef)
+      .first<{ n: number }>();
+    expect(Number(bound!.n)).toBe(0);
   });
 });

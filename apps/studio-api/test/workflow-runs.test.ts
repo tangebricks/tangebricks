@@ -12,6 +12,7 @@ import type { StudioApiEnv } from "../src/index.ts";
 import { ensureTestProjectToken } from "./project-token.ts";
 import { postOpsWithReview } from "./human-session.ts";
 import { seedPreviewWorkspace } from "./preview-workspace-seed.ts";
+import { activateTestSandbox } from "./sandbox-data-store.ts";
 
 const rawEnv = env as unknown as StudioApiEnv;
 const studioDb = rawEnv.STUDIO_DB as D1Like;
@@ -166,7 +167,9 @@ describe("POST /__px/runs and POST /api/projects/:projectId/workflows/:workflowI
 
   test("POST /api/projects/:projectId/workflows/:workflowId/runs enforces role >= editor, broadcasts live WebSocket telemetry (queued -> running -> succeeded/skipped/failed), and persists run events", async () => {
     const project = "wf-runs-studio-proj";
-    const { headers: ownerHeaders } = await ensureTestProjectToken(TEST_ENV, project);
+    const { headers: ownerHeaders, orgId } = await ensureTestProjectToken(TEST_ENV, project);
+    // Story 11.25: a real run writes to the project's own preview store; Studio has no shared database to fall back on.
+    await activateTestSandbox(studioDb, { project, orgId });
 
     // Seed branching 4-node workflow on project
     const setupRes = await postOpsWithReview(TEST_ENV, project, ownerHeaders, {
@@ -339,7 +342,7 @@ describe("POST /__px/runs and POST /api/projects/:projectId/workflows/:workflowI
       );
     await seedPreviewWorkspace(studioDb, "wf-runs-other-project-a", "ws_of_project_a");
     expect((await runIn("ws_of_project_a")).status).toBe(403);
-    const sharedDb = rawEnv.DB as D1Like;
+    const sharedDb = (env as unknown as { DB: D1Like }).DB;
     await sharedDb.prepare("CREATE TABLE IF NOT EXISTS shared_rows_s117 (id INTEGER PRIMARY KEY, workspace_id TEXT NOT NULL)").run();
     await sharedDb.prepare("INSERT INTO shared_rows_s117 (workspace_id) VALUES ('ws_only_in_shared_db')").run();
     expect((await runIn("ws_only_in_shared_db")).status).toBe(403);

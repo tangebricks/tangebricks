@@ -1,9 +1,9 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { StudioApp } from "../src/App.tsx";
-import { MaturityBadge } from "../src/components/Badges.tsx";
+import { DEFAULT_VIEW } from "../src/navigation.ts";
 import { useStudioStore } from "../src/store.ts";
-import { DEFAULT_INTEGRATIONS, type BlueprintState } from "../src/types.ts";
+import { DEFAULT_CATALOG, type BlueprintState } from "../src/types.ts";
 
 const sampleBlueprint: BlueprintState = {
   schemaVersion: 2,
@@ -57,7 +57,7 @@ describe("Story 2.4: Read-only Bricks and Entities views with maturity badges", 
     cleanup();
   });
 
-  it("1. renders maturity badges (Production ✓, Beta ◆, Experimental ⚠) with icon + text, maturityReason, and 'Needs scheduling / queues' markers (AC 1, AC 3)", () => {
+  it("1. brick cards show the version for a production brick and a Beta or Experimental tag otherwise, with their state words (AC 1, AC 3; story 10.1)", () => {
     useStudioStore.getState().resetStore({
       user: { id: "usr_1", email: "asha@example.com", name: "Asha" },
       orgs: [{ id: "org_1", slug: "acme", name: "Acme", role: "owner" }],
@@ -68,33 +68,28 @@ describe("Story 2.4: Read-only Bricks and Entities views with maturity badges", 
 
     render(<StudioApp />);
 
-    // Production badge on dynamic-entities, Beta on core-auth
-    expect(screen.getByTestId("enabled-brick-maturity-dynamic-entities").textContent).toBe("Production ✓");
-    expect(screen.getByTestId("enabled-brick-maturity-core-auth").textContent).toBe("Production ✓"); // production since story 3.2
+    // In your app: a production brick shows its version in mono, a beta one its tag (no glyphs).
+    expect(screen.getByTestId("enabled-brick-maturity-dynamic-entities").textContent).toBe(`v${DEFAULT_CATALOG["dynamic-entities"]!.version}`);
+    expect(screen.getByTestId("enabled-brick-maturity-core-auth").textContent).toBe(`v${DEFAULT_CATALOG["core-auth"]!.version}`);
+    expect(screen.getByTestId("enabled-brick-maturity-llm-gateway").textContent).toBe("Beta");
+    expect(screen.getByTestId("enabled-brick-card-dynamic-entities").getAttribute("data-state")).not.toBe("off");
 
-    // Beta badge + maturityReason on llm-gateway (agent-sandbox, used here before, is quarantined since story 0.11)
-    expect(screen.getByTestId("enabled-brick-maturity-llm-gateway").textContent).toBe("Beta ◆");
-    expect(screen.getByTestId("enabled-brick-reason-llm-gateway").textContent).toContain("Persists prompt templates and token usage logs in D1");
-
-    // "Needs scheduling / queues" marker on cron-alarms and queue-jobs
-    expect(screen.getByTestId("enabled-brick-scheduling-cron-alarms").textContent).toContain("Needs scheduling / queues");
-    expect(screen.getByTestId("catalog-brick-scheduling-queue-jobs").textContent).toContain("Needs scheduling / queues");
-
-    // Enable experimental toggle to verify Experimental ⚠ badge and maturityReason
+    // Catalog, with Include experimental: an experimental brick shows its tag, and an Off brick says Off.
+    act(() => useStudioStore.getState().setView({ bricksTab: "catalog" }));
     fireEvent.click(screen.getByTestId("bricks-experimental-toggle"));
-    expect(screen.getByTestId("catalog-brick-maturity-scripting-sandbox").textContent).toBe("Experimental ⚠");
-    expect(screen.getByTestId("catalog-brick-reason-scripting-sandbox").textContent).toContain("Executes in isolated Worker");
-    expect(screen.getByTestId("catalog-brick-scheduling-workflow-dag").textContent).toContain("Needs scheduling / queues");
+    expect(screen.getByTestId("catalog-brick-maturity-scripting-sandbox").textContent).toBe("Experimental");
+    expect(screen.getByTestId("catalog-brick-card-scripting-sandbox").getAttribute("data-state")).toBe("off");
+    expect(screen.getByTestId("catalog-brick-card-scripting-sandbox").textContent).toContain("Off");
   });
 
-  it("2. hides experimental bricks in the Brick Catalog by default until toggled on, and filters by search and category (AC 1, AC 3)", () => {
+  it("2. hides experimental bricks in the Catalog tab by default until toggled on, and filters by search and category chip (AC 1, AC 3; story 10.1)", () => {
     useStudioStore.getState().resetStore({
       user: { id: "usr_1", email: "asha@example.com", name: "Asha" },
       orgs: [{ id: "org_1", slug: "acme", name: "Acme", role: "owner" }],
       activeOrgId: "org_1",
       projectState: {
         ...sampleBlueprint,
-        // Even if an experimental brick is enabled in the project, it remains visible in Enabled in Project
+        // Even if an experimental brick is enabled in the project, it remains visible in In your app
         bricks: [...sampleBlueprint.bricks, { id: "scripting-sandbox", config: {} }],
       },
       activeNav: "bricks",
@@ -102,22 +97,22 @@ describe("Story 2.4: Read-only Bricks and Entities views with maturity badges", 
 
     render(<StudioApp />);
 
-    // Enabled in Project always shows scripting-sandbox even when Include experimental is off
+    // In your app always shows scripting-sandbox even when Include experimental is off
     expect(screen.getByTestId("enabled-brick-card-scripting-sandbox")).toBeDefined();
 
-    // Brick Catalog hides experimental bricks (scripting-sandbox, workflow-dag) by default
-    expect(screen.queryByTestId("catalog-brick-card-scripting-sandbox")).toBeNull();
+    // Catalog hides experimental bricks (workflow-dag) by default; one the project has stays listed with its state
+    act(() => useStudioStore.getState().setView({ bricksTab: "catalog" }));
+    expect(screen.getByTestId("catalog-brick-card-scripting-sandbox")).toBeDefined();
     expect(screen.queryByTestId("catalog-brick-card-workflow-dag")).toBeNull();
 
     // Toggle "Include experimental" on -> experimental bricks appear in catalog
     fireEvent.click(screen.getByTestId("bricks-experimental-toggle"));
-    expect(screen.getByTestId("catalog-brick-card-scripting-sandbox")).toBeDefined();
+    expect(screen.getByTestId("bricks-experimental-toggle").getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByTestId("catalog-brick-card-workflow-dag")).toBeDefined();
 
-    // Category filter: filter to "billing"
-    fireEvent.change(screen.getByTestId("bricks-category-filter"), {
-      target: { value: "billing" },
-    });
+    // Category chip: Money (billing)
+    fireEvent.click(screen.getByTestId("bricks-category-billing"));
+    expect(screen.getByTestId("bricks-category-billing").getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByTestId("catalog-brick-card-credit-wallet")).toBeDefined();
     expect(screen.queryByTestId("catalog-brick-card-core-auth")).toBeNull();
 
@@ -127,9 +122,15 @@ describe("Story 2.4: Read-only Bricks and Entities views with maturity badges", 
     });
     expect(screen.getByTestId("catalog-brick-card-subscription-plans")).toBeDefined();
     expect(screen.queryByTestId("catalog-brick-card-credit-wallet")).toBeNull();
+    expect(useStudioStore.getState().view).toMatchObject({
+      bricksTab: "catalog",
+      bricksCategory: "billing",
+      bricksQuery: "subscription",
+      bricksExperimental: true,
+    });
   });
 
-  it("3. opens the Right Dock Inspector when a brick is clicked, displaying capabilities, routes, migrations, secrets, and read-only config settings (AC 1, AC 3)", () => {
+  it("3. opens the Right Dock Inspector when a brick is clicked, displaying capabilities, routes, migrations, secrets, and read-only config settings (AC 1, AC 3)", async () => {
     useStudioStore.getState().resetStore({
       user: { id: "usr_1", email: "asha@example.com", name: "Asha" },
       orgs: [{ id: "org_1", slug: "acme", name: "Acme", role: "owner" }],
@@ -143,15 +144,18 @@ describe("Story 2.4: Read-only Bricks and Entities views with maturity badges", 
     // Click core-auth (which has configured sessionDuration = 7200 vs default 86400)
     fireEvent.click(screen.getByTestId("enabled-brick-card-core-auth"));
 
+    // Story 10.4: the brick inspector's Settings: what it adds (its routes), the form with the current value and its
+    // range, and what it needs (its secrets). What it provides and its migrations move to About (story 10.5).
     expect(screen.getByTestId("inspector-brick-detail")).toBeDefined();
-    expect(screen.getByTestId("inspector-brick-provides").textContent).toContain("user-identity");
-    expect(screen.getByTestId("inspector-brick-routes").textContent).toContain("/api/auth");
-    expect(screen.getByTestId("inspector-brick-migrations").textContent).toContain("migrations/0001_core_auth.sql");
-    expect(screen.getByTestId("inspector-brick-secrets").textContent).toContain("BETTER_AUTH_SECRET");
+    expect(screen.getByTestId("inspector-brick-adds").textContent).toContain("/api/auth");
+    expect(screen.getByTestId("brick-needs").textContent).toContain("BETTER_AUTH_SECRET");
 
-    // Verify read-only setting value (7200) and schema constraints (300..2592000, default 86400)
-    expect(screen.getByTestId("inspector-setting-value-sessionDuration").textContent).toBe("7200");
-    expect(screen.getByTestId("inspector-setting-sessionDuration").textContent).toContain("integer (300..2592000, default 86400)");
+    // The current setting value (7200) in its field; a range this wide is a number field, and the bounds are checked.
+    const duration = within(screen.getByTestId("inspector-setting-sessionDuration")).getByRole("textbox") as HTMLInputElement;
+    expect(duration.value).toBe("7200");
+    fireEvent.change(duration, { target: { value: "10" } });
+    fireEvent.blur(duration);
+    await waitFor(() => expect(screen.getByTestId("inspector-setting-sessionDuration").textContent).toContain("Enter a whole number from 300 to 2592000."));
   });
 
   it("4. renders declared entities, field table with constraints/relations, 'Used by' references, and workspace_id-scoped SQLite DDL + REST route preview in Data view (AC 2, AC 3)", () => {
@@ -161,6 +165,8 @@ describe("Story 2.4: Read-only Bricks and Entities views with maturity badges", 
       activeOrgId: "org_1",
       projectState: sampleBlueprint,
       activeNav: "data",
+      // Story 10.7: the field table is the Data page's Fields tab.
+      view: { ...DEFAULT_VIEW, dataTab: "fields" },
     });
 
     render(<StudioApp />);
@@ -170,47 +176,39 @@ describe("Story 2.4: Read-only Bricks and Entities views with maturity badges", 
     expect(screen.getByTestId("entity-list-item-accounts")).toBeDefined();
 
     // First entity ("deals") is selected by default; verify its fields and constraints
-    expect(screen.getByTestId("entity-field-row-title").textContent).toContain("maxLength: 160");
-    expect(screen.getByTestId("entity-field-row-value_cents").textContent).toContain("min: 0 · max: 100000000");
-    expect(screen.getByTestId("entity-field-row-stage").textContent).toContain("values: [lead, qualified, won, lost]");
-    expect(screen.getByTestId("entity-field-row-account_id").textContent).toContain("relation: accounts.id");
+    // Story 10.9: the Fields tab says each field's settings in words.
+    const row = (field: string) => screen.getByTestId(`field-row-${field}`).closest("tr")?.textContent ?? "";
+    expect(row("title")).toContain("Up to 160 characters");
+    expect(row("value_cents")).toContain("From 0 to 100,000,000");
+    expect(row("stage")).toContain("One of lead, qualified, won, lost");
+    expect(row("account_id")).toContain("Links to accounts.id");
 
-    // Verify "Used by" panel lists dynamic-entities brick and wf-deal-won workflow
-    expect(screen.getByTestId("entity-used-by-brick-dynamic-entities")).toBeDefined();
-    expect(screen.getByTestId("entity-used-by-workflow-wf-deal-won")).toBeDefined();
+    // Story 10.12: the table's REST routes and its workspace_id-scoped SQL are on the Data page's API tab (the dock's
+    // legacy entity inspector, which showed /api/entities/<name>, is gone). The routes are the ones the app serves.
+    fireEvent.click(screen.getByRole("tab", { name: "API" }));
+    expect(screen.getByTestId("api-route-list").textContent).toContain("GET /api/deals");
+    expect(screen.getByTestId("api-route-create").textContent).toContain("POST /api/deals");
+    expect(screen.getByTestId("api-route-update").textContent).toContain("PATCH /api/deals/{id}");
+    expect(screen.getByTestId("api-routes").textContent).not.toContain("/api/entities/");
 
-    // Verify Inspector REST CRUD route paths and deterministic workspace_id-scoped SQLite CREATE TABLE DDL
-    const routesText = screen.getByTestId("inspector-entity-routes").textContent ?? "";
-    expect(routesText).toContain("GET /api/entities/deals");
-    expect(routesText).toContain("POST /api/entities/deals");
-    expect(routesText).toContain("PATCH /api/entities/deals/:id");
-
-    const ddlText = screen.getByTestId("inspector-entity-ddl").textContent ?? "";
+    fireEvent.click(screen.getByRole("button", { name: "Show SQL" }));
+    const ddlText = screen.getByTestId("api-sql-code").textContent ?? "";
     expect(ddlText).toContain('CREATE TABLE IF NOT EXISTS "ent_deals"');
     expect(ddlText).toContain('"workspace_id" TEXT NOT NULL');
     expect(ddlText).toContain('CREATE INDEX IF NOT EXISTS "ent_deals_workspace_idx" ON "ent_deals"("workspace_id", "created_at")');
 
     // Switch to "accounts" entity and verify its unique constraint and DDL
     fireEvent.click(screen.getByTestId("entity-list-item-accounts"));
-    expect(screen.getByTestId("entity-field-row-company_name").textContent).toContain("✓ Unique");
-    expect(screen.getByTestId("inspector-entity-ddl").textContent).toContain('CREATE TABLE IF NOT EXISTS "ent_accounts"');
-  });
+    fireEvent.click(screen.getByRole("tab", { name: /^Fields/ }));
+    expect(screen.getByTestId("field-row-company_name").closest("tr")?.textContent).toContain("Unique");
+    fireEvent.click(screen.getByRole("tab", { name: "API" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show SQL" }));
+    expect(screen.getByTestId("api-sql-code").textContent).toContain('CREATE TABLE IF NOT EXISTS "ent_accounts"');
 
-  it("5. renders integration beta badge with maturityReason as tooltip (Story UC5.1 AC 3)", () => {
-    const reason =
-      "Verified only against recorded fixtures; promotion requires a passing live canary within the freshness window (UC5.5) and fidelity gate (UC2).";
-
-    for (const app of ["discord", "github", "google", "slack", "stripe"]) {
-      const integration = DEFAULT_INTEGRATIONS[app]?.manifest;
-      expect(integration).toBeDefined();
-      expect(integration?.ui.maturity).toBe("beta");
-      expect(integration?.ui.maturityReason).toBe(reason);
-
-      render(<MaturityBadge testId={`integration-maturity-badge-${app}`} tier={integration?.ui.maturity} reason={integration?.ui.maturityReason} />);
-
-      const badge = screen.getByTestId(`integration-maturity-badge-${app}`);
-      expect(badge.textContent).toBe("Beta ◆");
-      expect(badge.getAttribute("title")).toBe(reason);
-    }
+    // Story 10.10: "Used by" is on the API tab: the dynamic-entities brick and the wf-deal-won workflow (of deals)
+    fireEvent.click(screen.getByTestId("entity-list-item-deals"));
+    fireEvent.click(screen.getByRole("tab", { name: "API" }));
+    expect(screen.getByTestId("api-used-by-brick-dynamic-entities")).toBeDefined();
+    expect(screen.getByTestId("api-used-by-workflow-wf-deal-won")).toBeDefined();
   });
 });

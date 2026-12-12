@@ -8,6 +8,7 @@ import cp5DeployTokensSql from "../migrations/0003_cp5_deploy_tokens.sql?raw";
 import { getProjectAssembleCount, resetStudioDeployTestState } from "../src/index.ts";
 import { appWithPlaceholderExecutors as studioApp } from "./placeholder-executors.ts";
 import type { StudioApiEnv } from "../src/index.ts";
+import { activateTestSandbox } from "./sandbox-data-store.ts";
 
 const rawEnv = env as unknown as StudioApiEnv;
 const studioDb = rawEnv.STUDIO_DB as D1Like;
@@ -319,7 +320,9 @@ describe("Story 5.4 — Content-Addressed Build Cache, Preview-to-Production Pro
     // Total Worker script uploads across preview + production is now 2 (1 for preview, 1 for production)
     expect(promoteBody.scriptUploadCount).toBe(2);
 
-    // Verify workflow run before graph edit debits amount: 15 (balance 100 -> 85)
+    // Verify workflow run before graph edit debits amount: 15 (balance 100 -> 85).
+    // A real run writes to the project's preview data store (story 11.25: there is no shared database to fall back on).
+    await activateTestSandbox(studioDb, { project: projectId, orgId });
     const runV1Res = await callStudio(`/api/projects/${projectId}/workflows/wf-order-notify/run`, {
       token: ownerSessionToken,
       headers: { "x-org-id": orgId },

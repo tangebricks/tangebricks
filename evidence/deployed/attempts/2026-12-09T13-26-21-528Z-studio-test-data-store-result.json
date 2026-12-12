@@ -1,0 +1,111 @@
+{
+  "story": "11.25",
+  "commandStartedAt": "2026-12-09T13:26:21.528Z",
+  "finishedAt": "2026-12-09T13:33:30.339Z",
+  "completed": false,
+  "passed": false,
+  "verdict": "Partial. Attempt 3 of 3 proved the test-store path on a deployed Studio (below) and then hit the spec's 5-minute limit while creating a second project, so the cross-project and real-preview-run checks did not run live (they pass in the local workerd and Playwright suites). No further attempt was made (limit of 3).",
+  "mechanism": "studio-web built with vite -> one temporary Worker: main = apps/studio-api/src/index.ts, assets = apps/studio-web/dist (SPA fallback, run_worker_first /api/*, /mcp/*, /mcp), D1 STUDIO_DB with Studio migrations applied remotely, BLUEPRINT_DO and SANDBOX_DO (the test store is a SandboxDO named <project>/test), generated secrets, no DB binding -> readiness gate (page and API answer 10 times in a row) -> npx playwright test --project=live --workers=1 apps/studio-web/e2e-live/test-data-store.live.spec.ts in Chromium: a new owner's brand-new project (never deployed, no sandbox) with one workflow; Test through the popover shows Preparing a test space, the run answers mode test, dataStore test, succeeded, the result says it ran on test data; GET /test-data says the store exists with a 72 h idle window and GET /sandbox stays null; a second test reuses the store (same createdAt, later lastUsedAt); a schema change (multi-workspace turned on) rebuilds it (new createdAt). Teardown from the ledger, then confirmed independently with the Cloudflare API.",
+  "names": {
+    "worker": "px-tangebricks-test-62ca6d1c-studio",
+    "database": "px-tangebricks-test-62ca6d1c-studio-db"
+  },
+  "url": "https://px-tangebricks-test-62ca6d1c-studio.<account-subdomain>.workers.dev",
+  "attempts": {
+    "total": 3,
+    "runs": [
+      {
+        "attempt": 1,
+        "at": "2026-12-09T13:22:05.413Z",
+        "result": "failed"
+      },
+      {
+        "attempt": 2,
+        "at": "2026-12-09T13:25:27.450Z",
+        "result": "failed"
+      },
+      {
+        "attempt": 3,
+        "at": "2026-12-09T13:33:25.949Z",
+        "result": "failed"
+      }
+    ],
+    "attemptNotes": [
+      "1: sign-up and the API calls passed; the workflow page then showed Could not load <project> (the project's state catch-up failed on the fresh Worker); the spec had no Try again handler then. Torn down; independent check 0 left.",
+      "2: the same Worker name re-created right after attempt 1's teardown; sign-up answered 404 (the edge did not know the new script yet). Torn down; independent check 0 left. The harness then took a new name and waits for 10 good answers in a row before testing.",
+      "3: new name; the checks in checks.testDataStore passed (failedApi empty, no project-load retry); creating the second project did not answer before the 5-minute test limit. Torn down; independent check 0 left."
+    ]
+  },
+  "checks": {
+    "testDataStore": {
+      "project": "test-data-cb3a1837",
+      "before": {
+        "testData": {
+          "exists": false
+        },
+        "sandbox": null
+      },
+      "preparingShown": true,
+      "firstTest": {
+        "status": "succeeded",
+        "mode": "test",
+        "dataStore": "test",
+        "ms": 50148
+      },
+      "afterFirst": {
+        "exists": true,
+        "idleHours": 72,
+        "sandbox": null
+      },
+      "second": {
+        "sameStore": true,
+        "lastUsedMoved": true
+      },
+      "schemaChangeStatus": 200,
+      "rebuilt": {
+        "newStore": true
+      },
+      "failedApi": [],
+      "projectLoadRetries": 0
+    },
+    "notRunLive": [
+      "another project has no test data of its own",
+      "a real preview run with no preview answers 503 PREVIEW_NOT_DEPLOYED and makes no sandbox"
+    ]
+  },
+  "teardown": {
+    "resources": [
+      {
+        "kind": "d1_database",
+        "name": "px-tangebricks-test-62ca6d1c-studio-db",
+        "status": "removed"
+      },
+      {
+        "kind": "worker_script",
+        "name": "px-tangebricks-test-62ca6d1c-studio",
+        "status": "removed"
+      }
+    ],
+    "verifiedByApi": {
+      "workerScriptsLeft": 0,
+      "d1DatabasesLeft": 0,
+      "durableObjectNamespacesLeft": 0
+    },
+    "urlAfterTeardown": {
+      "at": "2026-12-09T13:33:45.573Z",
+      "status": 404
+    },
+    "independentCheck": {
+      "at": "2026-12-09T13:34:14.353Z",
+      "workerScriptGet": {
+        "success": false,
+        "errorCode": 10007
+      },
+      "scriptsMatching": 0,
+      "d1Matching": 0,
+      "durableObjectNamespacesMatching": 0,
+      "kvMatching": 0,
+      "r2Matching": null
+    }
+  }
+}

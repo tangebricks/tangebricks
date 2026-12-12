@@ -2,7 +2,7 @@
 import type { Catalog } from "./src/schemas.ts";
 
 export const catalog: Catalog = {
-  "catalogVersion": "e42eee9f15de5caa56ae58404ce0fd856d6844dd451355f8b303f9193c6717b7",
+  "catalogVersion": "1bb4acda419412269a985b4742994be07b67edf57080dd59093609d2261e56b6",
   "bricks": {
     "admin-console": {
       "manifest": {
@@ -3793,7 +3793,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "omnichannel-outbound",
-        "version": "2.0.0",
+        "version": "2.1.0",
         "trust": "first-party",
         "isolation": "none",
         "provides": [

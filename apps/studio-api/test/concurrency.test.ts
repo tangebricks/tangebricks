@@ -5,7 +5,7 @@ import type { BlueprintState } from "@tangebricks/blueprint";
 import { app } from "../src/index.ts";
 import type { AuthorAttribution, ConflictErrorPayload, ProjectStatePayload, StudioApiEnv } from "../src/index.ts";
 import { ensureTestProjectToken } from "./project-token.ts";
-import { postOpsWithReview } from "./human-session.ts";
+import { defaultOwnerSessionHeaders, postOpsWithReview } from "./human-session.ts";
 
 const studioEnv = env as unknown as StudioApiEnv;
 
@@ -436,7 +436,9 @@ describe("Story 1.3 — Optimistic concurrency: baseRevision, auto-rebase, and 4
     const docPdfConflict = (await docPdfRes.json()) as { error: ConflictErrorPayload };
     expect(docPdfConflict.error.code).toBe("CONFLICT");
     expect(docPdfConflict.error.currentRevision).toBe(4);
-    expect(docPdfConflict.error.conflicts[0]?.target).toBe("brick:document-pdf");
+    // Story 10.3 review: turning bricks on or off claims the shared brick set, so the stale enable conflicts on it
+    // before its apply against the current state is even tried.
+    expect(docPdfConflict.error.conflicts[0]?.target).toBe("bricks:set");
 
     // 4. baseRevision > currentRevision -> 409 Conflict
     const futureBaseRes = await postOps(project, {
@@ -449,6 +451,53 @@ describe("Story 1.3 — Optimistic concurrency: baseRevision, auto-rebase, and 4
     expect(futureConflict.error.code).toBe("CONFLICT");
     expect(futureConflict.error.baseRevision).toBe(99);
     expect(futureConflict.error.currentRevision).toBe(4);
+  });
+
+  test("Story 10.3 review: a stale turn-off conflicts with a brick turned on meanwhile that needs it, instead of rebasing past it", async () => {
+    const project = "concurrent-brick-set";
+    const seed = await postOps(project, {
+      author: { type: "human", id: "alice" },
+      ops: [{ opId: "set-mw", type: "enable_brick", brickId: "multi-workspace" }],
+    });
+    expect(seed.status).toBe(200);
+
+    // Revision 2: someone turns on cron-alarms, which needs multi-workspace's workspace-context.
+    const cron = await postOps(project, {
+      baseRevision: 1,
+      author: { type: "agent", id: "claude" },
+      ops: [{ opId: "set-cron", type: "enable_brick", brickId: "cron-alarms" }],
+    });
+    expect(cron.status).toBe(200);
+
+    // The turn-off sheet, still at revision 1, turns multi-workspace off: refused, so the sheet re-reads and lists cron-alarms.
+    const turnOff = await app.request(
+      `/api/projects/${project}/ops`,
+      {
+        method: "POST",
+        headers: { ...(await defaultOwnerSessionHeaders(studioEnv)), "content-type": "application/json" },
+        body: JSON.stringify({
+          baseRevision: 1,
+          summary: "Turn off Multi-Tenant Hierarchy",
+          ops: [{ opId: "off-mw", type: "remove_brick", brickId: "multi-workspace" }],
+        }),
+      },
+      studioEnv,
+    );
+    expect(turnOff.status).toBe(409);
+    const conflict = (await turnOff.json()) as { error: ConflictErrorPayload };
+    expect(conflict.error.conflicts).toEqual([
+      { opId: "off-mw", target: "bricks:set", conflictingRevision: 2, conflictingAuthor: await conflictAuthor(project, "claude") },
+    ]);
+    expect(conflict.error.currentState.bricks.map((b) => b.id).sort()).toEqual(["cron-alarms", "multi-workspace"]);
+
+    // A settings change still rebases past a stale brick-set change: it adds or removes no brick.
+    const configure = await postOps(project, {
+      baseRevision: 1,
+      author: { type: "human", id: "alice" },
+      ops: [{ opId: "cfg-mw", type: "configure_brick", brickId: "multi-workspace", config: {} }],
+    });
+    expect(configure.status).toBe(200);
+    expect(((await configure.json()) as ProjectStatePayload).rebasedFrom).toBe(1);
   });
 
   test("idempotent opId retry returns 200 OK with the committed revision state without creating a duplicate revision (AC 1, AC 4)", async () => {

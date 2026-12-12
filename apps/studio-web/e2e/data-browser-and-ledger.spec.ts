@@ -12,7 +12,7 @@ test.describe("Workspace-Scoped Data Browser & Read-Only Production Guardrails (
     await page.getByTestId("auth-submit-button").click();
 
     await expect(page.getByTestId("studio-shell")).toBeVisible();
-    await expect(page.getByTestId("project-selector")).toHaveValue("acme-saas");
+    await expect(page.getByTestId("project-switcher")).toHaveAttribute("data-project", "acme-saas");
 
     // 2. Story 17: the project's data lives in its own data store, the active preview sandbox D1 (never STUDIO_DB).
     // Deploy a preview sandbox, then seed 10 rows in workspace_A and 10 in workspace_B into the blueprint's invoices
@@ -50,66 +50,74 @@ test.describe("Workspace-Scoped Data Browser & Read-Only Production Guardrails (
     });
     expect(seedRes.status()).toBe(200);
 
-    // 3. Navigate to Data -> Data Browser sub-tab
-    await page.getByTestId("nav-tab-data").click();
+    // 3. Data -> invoices: Records (story 10.8) is the table's default tab
+    await page.getByTestId("sidebar-item-data").click();
     await expect(page.getByTestId("view-data")).toBeVisible();
-    await page.getByTestId("data-subtab-browser").click();
-    await expect(page.getByTestId("data-browser-view")).toBeVisible();
+    await page.getByTestId("entity-list-item-invoices").click();
+    const records = page.getByTestId("records-tab");
+    await expect(records).toBeVisible();
+    const grid = page.getByRole("table", { name: "Records in invoices" });
+    const cell = (id: string) => grid.getByRole("cell", { name: id, exact: true });
 
-    // 4. Verify non-trivial computed styles on Data Browser view, workspace select, and grid table
-    await expect(page.getByTestId("data-browser-grid")).toBeVisible();
-    const browserStyles = await page.evaluate(() => {
-      const view = document.querySelector('[data-testid="data-browser-view"]');
-      const wsSelect = document.querySelector('[data-testid="data-browser-workspace-select"]');
-      const grid = document.querySelector('[data-testid="data-browser-grid"]');
-      const badge = document.querySelector('[data-testid="data-browser-preview-badge"]');
-      if (!view || !wsSelect || !grid || !badge) return null;
+    // 4. The grid sits beside the Data page's table list, a real table with typed headers
+    await expect(grid).toBeVisible();
+    const box = await records.boundingBox();
+    expect(box!.width).toBeGreaterThan(500);
+    expect(await grid.evaluate((el) => window.getComputedStyle(el).display)).toBe("table");
+    await expect(grid.getByRole("columnheader", { name: /amount_cents/ })).toContainText("number");
+
+    // 5. workspace_A is selected and strictly isolates workspace_A's 10 invoices; system tables are not listed
+    const wsWell = page.getByTestId("records-workspace");
+    await expect(wsWell).toHaveAttribute("data-workspace", "workspace_A");
+    await expect(page.getByTestId("entity-list-item-px_connections")).toHaveCount(0);
+    await expect(cell("inv_a_1")).toBeVisible();
+    await expect(cell("inv_a_10")).toBeVisible();
+    await expect(cell("inv_b_1")).toHaveCount(0);
+
+    // The workspace well and the "Editing on" badge are styled, not bare browser controls.
+    await expect(page.getByTestId("records-editing-on")).toBeVisible();
+    const styles = await page.evaluate(() => {
+      const trigger = document.querySelector('[data-testid="records-workspace"] [role="combobox"]');
+      const badge = document.querySelector('[data-testid="records-editing-on"]');
+      if (!trigger || !badge) return null;
+      const badgeStyle = window.getComputedStyle(badge);
       return {
-        viewDisplay: window.getComputedStyle(view).display,
-        viewWidth: view.getBoundingClientRect().width,
-        gridDisplay: window.getComputedStyle(grid).display,
-        wsSelectBg: window.getComputedStyle(wsSelect).backgroundColor,
-        badgeBg: window.getComputedStyle(badge).backgroundColor,
+        wsBg: window.getComputedStyle(trigger).backgroundColor,
+        badgeColor: badgeStyle.color,
+        badgeFontSize: parseFloat(badgeStyle.fontSize),
       };
     });
-    expect(browserStyles).not.toBeNull();
-    expect(browserStyles!.viewWidth).toBeGreaterThan(600);
-    expect(browserStyles!.gridDisplay).toBe("table");
-    expect(browserStyles!.wsSelectBg).not.toBe("rgba(0, 0, 0, 0)");
-    expect(browserStyles!.badgeBg).not.toBe("rgba(0, 0, 0, 0)");
+    expect(styles).not.toBeNull();
+    expect(styles!.wsBg).not.toBe("rgba(0, 0, 0, 0)");
+    expect(styles!.badgeColor).not.toBe("rgba(0, 0, 0, 0)");
+    expect(styles!.badgeFontSize).toBeGreaterThanOrEqual(12);
 
-    // 5. Verify workspace_A is selected and strictly isolates workspace_A's 10 invoice rows
-    const wsSelect = page.getByTestId("data-browser-workspace-select");
-    await expect(wsSelect).toHaveValue("workspace_A");
+    // 6. The workspace well to workspace_B -> only workspace_B's 10 invoices
+    const pickWorkspace = async (ws: string) => {
+      await wsWell.getByRole("combobox").click();
+      await page.getByRole("option", { name: ws, exact: true }).click();
+      await expect(wsWell).toHaveAttribute("data-workspace", ws);
+    };
+    await pickWorkspace("workspace_B");
+    await expect(cell("inv_b_1")).toBeVisible();
+    await expect(cell("inv_b_10")).toBeVisible();
+    await expect(cell("inv_a_1")).toHaveCount(0);
 
-    await expect(page.getByTestId("data-browser-table-invoices")).toBeVisible();
-    await expect(page.getByTestId("data-browser-table-px_connections")).toHaveCount(0);
-
-    await page.getByTestId("data-browser-table-invoices").click();
-    await expect(page.getByTestId("data-browser-row-inv_a_1")).toBeVisible();
-    await expect(page.getByTestId("data-browser-row-inv_a_10")).toBeVisible();
-    await expect(page.getByTestId("data-browser-row-inv_b_1")).toHaveCount(0);
-
-    // 6. Switch Workspace selector to workspace_B -> only workspace_B's 10 rows are visible
-    await wsSelect.selectOption("workspace_B");
-    await expect(page.getByTestId("data-browser-row-inv_b_1")).toBeVisible();
-    await expect(page.getByTestId("data-browser-row-inv_b_10")).toBeVisible();
-    await expect(page.getByTestId("data-browser-row-inv_a_1")).toHaveCount(0);
-
-    // Switch back to workspace_A and test filter (gt 800 -> only inv_a_9 and inv_a_10)
-    await wsSelect.selectOption("workspace_A");
-    await expect(page.getByTestId("data-browser-row-inv_a_1")).toBeVisible();
-    await page.getByTestId("data-browser-filter-column").selectOption("amount_cents");
-    await page.getByTestId("data-browser-filter-op").selectOption("gt");
-    await page.getByTestId("data-browser-filter-value").fill("800");
-    await page.getByTestId("data-browser-filter-apply").click();
-
-    await expect(page.getByTestId("data-browser-row-inv_a_9")).toBeVisible();
-    await expect(page.getByTestId("data-browser-row-inv_a_10")).toBeVisible();
-    await expect(page.getByTestId("data-browser-row-inv_a_1")).toHaveCount(0);
-
-    await page.getByTestId("data-browser-filter-clear").click();
-    await expect(page.getByTestId("data-browser-row-inv_a_1")).toBeVisible();
+    // Back to workspace_A and the filter well (amount_cents is more than 800 -> only inv_a_9 and inv_a_10)
+    await pickWorkspace("workspace_A");
+    await expect(cell("inv_a_1")).toBeVisible();
+    const filter = page.getByTestId("records-filter");
+    await filter.getByRole("combobox", { name: "Filter field" }).click();
+    await page.getByRole("option", { name: "amount_cents", exact: true }).click();
+    await filter.getByRole("combobox", { name: "Filter condition" }).click();
+    await page.getByRole("option", { name: "is more than", exact: true }).click();
+    await filter.getByRole("textbox", { name: "Filter value" }).fill("800");
+    await filter.getByRole("button", { name: "Apply" }).click();
+    await expect(cell("inv_a_9")).toBeVisible();
+    await expect(cell("inv_a_10")).toBeVisible();
+    await expect(cell("inv_a_1")).toHaveCount(0);
+    await filter.getByRole("button", { name: "Clear" }).click();
+    await expect(cell("inv_a_1")).toBeVisible();
 
     // 7. Ledger tables are immutable in the API whatever the data store holds
     const ledgerWriteRes = await page.request.post("/api/projects/acme-saas/environments/preview/data/tables/wallet_ledger/rows?workspaceId=workspace_A", {
@@ -129,15 +137,17 @@ test.describe("Workspace-Scoped Data Browser & Read-Only Production Guardrails (
     const ledgerWriteJson = (await ledgerWriteRes.json()) as { error: { code: string } };
     expect(ledgerWriteJson.error.code).toBe("LEDGER_IMMUTABLE_READ_ONLY");
 
-    // 8. Switch to production -> "Read-only in production" badge; Studio cannot reach production data (story 17), so
-    // the browser shows the no-data-store state instead of rows; writes are still refused with 403
-    await page.getByTestId("data-browser-table-invoices").click();
-    await page.getByTestId("data-browser-env-production").click();
-    await expect(page.getByTestId("data-browser-readonly-badge")).toContainText("Read-only in production");
-    await expect(page.getByTestId("data-browser-no-data-store")).toBeVisible();
-    await expect(page.getByTestId("data-browser-error-alert")).toHaveCount(0);
-    await expect(page.getByTestId("data-browser-add-row-button")).toHaveCount(0);
-    await expect(page.getByTestId("data-browser-edit-row-inv_a_1")).toHaveCount(0);
+    // 8. Production -> the lock and its reason; Studio cannot reach production data (story 17), so the tab shows the
+    // no-data-store state instead of records; Add record is gone with the grid, and writes are still refused with 403
+    const envWell = page.getByTestId("records-env");
+    await envWell.getByRole("combobox").click();
+    await page.getByRole("option", { name: "Production", exact: true }).click();
+    await expect(envWell).toHaveAttribute("data-env", "production");
+    await expect(page.getByTestId("records-lock")).toContainText("Production is read-only");
+    await expect(page.getByTestId("records-no-data-store")).toBeVisible();
+    await expect(records.getByRole("alert")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Add record" })).toHaveCount(0);
+    await expect(cell("inv_a_1")).toHaveCount(0);
 
     const prodWriteRes = await page.request.post("/api/projects/acme-saas/environments/production/data/tables/ent_invoices/rows?workspaceId=workspace_A", {
       data: {
@@ -155,38 +165,33 @@ test.describe("Workspace-Scoped Data Browser & Read-Only Production Guardrails (
     const prodWriteJson = (await prodWriteRes.json()) as { error: { code: string } };
     expect(prodWriteJson.error.code).toBe("PRODUCTION_DATA_WRITE_FORBIDDEN");
 
-    // 9. Switch back to preview -> edit dynamic entity row inv_a_1 with confirmation modal -> verify audit log & F5 reload persistence
-    await page.getByTestId("data-browser-env-preview").click();
-    await expect(page.getByTestId("data-browser-preview-badge")).toBeVisible();
-    await expect(page.getByTestId("data-browser-no-data-store")).toHaveCount(0);
-    await page.getByTestId("data-browser-table-invoices").click();
-    await expect(page.getByTestId("data-browser-row-inv_a_1")).toBeVisible();
+    // 9. Back to Preview -> edit inv_a_1 in its sheet with a confirm -> the grid, the audit trail and an F5 reload agree
+    await envWell.getByRole("combobox").click();
+    await page.getByRole("option", { name: "Preview", exact: true }).click();
+    await expect(page.getByTestId("records-editing-on")).toBeVisible();
+    await expect(page.getByTestId("records-no-data-store")).toHaveCount(0);
+    await expect(cell("inv_a_1")).toBeVisible();
 
-    await page.getByTestId("data-browser-edit-row-inv_a_1").click();
-    await page.getByTestId("data-browser-inline-input-title").fill("Invoice A-1 Updated E2E");
-    await page.getByTestId("data-browser-inline-input-amount_cents").fill("2500");
-    await page.getByTestId("data-browser-save-edit-inv_a_1").click();
+    await cell("inv_a_1").click();
+    await page.getByTestId("record-field-title").fill("Invoice A-1 Updated E2E");
+    await page.getByTestId("record-field-amount_cents").fill("2500");
+    await page.getByTestId("record-sheet-save").click();
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByTestId("record-sheet-save")).toHaveCount(0);
 
-    await expect(page.getByTestId("data-browser-confirm-modal")).toBeVisible();
-    await page.getByTestId("data-browser-confirm-submit").click();
+    const row = grid.getByRole("row").filter({ has: page.getByRole("cell", { name: "inv_a_1", exact: true }) });
+    await expect(row).toContainText("Invoice A-1 Updated E2E");
+    await expect(row).toContainText("2500");
+    await expect(page.getByTestId("records-audit-latest")).toContainText("changed inv_a_1");
 
-    await expect(page.getByTestId("data-browser-confirm-modal")).toHaveCount(0);
-    await expect(page.getByTestId("data-browser-row-inv_a_1")).toContainText("Invoice A-1 Updated E2E");
-    await expect(page.getByTestId("data-browser-row-inv_a_1")).toContainText("2500");
-    await expect(page.getByTestId("data-browser-audit-panel")).toContainText("update");
-    await expect(page.getByTestId("data-browser-audit-panel")).toContainText("inv_a_1");
-
-    // 10. Reload page (F5) and confirm updated row and audit log persist from real D1
+    // 10. Reload (F5): the updated record and its audit entry persist in real D1
     await page.reload();
     await expect(page.getByTestId("studio-shell")).toBeVisible();
-    await page.getByTestId("nav-tab-data").click();
-    await page.getByTestId("data-subtab-browser").click();
-    await expect(page.getByTestId("data-browser-view")).toBeVisible();
-
-    await page.getByTestId("data-browser-table-invoices").click();
-    await expect(page.getByTestId("data-browser-row-inv_a_1")).toContainText("Invoice A-1 Updated E2E");
-    await expect(page.getByTestId("data-browser-audit-panel")).toContainText("update");
-    await expect(page.getByTestId("data-browser-audit-panel")).toContainText("inv_a_1");
+    await page.getByTestId("sidebar-item-data").click();
+    await page.getByTestId("entity-list-item-invoices").click();
+    await expect(page.getByTestId("records-tab")).toBeVisible();
+    await expect(grid.getByRole("row").filter({ has: page.getByRole("cell", { name: "inv_a_1", exact: true }) })).toContainText("Invoice A-1 Updated E2E");
+    await expect(page.getByTestId("records-audit-latest")).toContainText("changed inv_a_1");
   });
 
   test("Story 6.2: renders Read-Only Credit Wallet & Usage Ledger viewer from the preview sandbox, shows the no-data-store state in production, enforces LEDGER_IMMUTABLE_READ_ONLY in preview & production, and persists across F5 reload", async ({
@@ -205,33 +210,33 @@ test.describe("Workspace-Scoped Data Browser & Read-Only Production Guardrails (
     expect(sandboxDeployRes.status()).toBe(200);
 
     // 2. Navigate to Data -> Wallet & Usage Ledger tab
-    await page.getByTestId("nav-tab-data").click();
+    await page.getByTestId("sidebar-item-data").click();
     await expect(page.getByTestId("view-data")).toBeVisible();
-    await page.getByTestId("data-subtab-ledger").click();
+    // Story 10.7: the wallet ledger sits under System ledgers
+    await page.getByTestId("data-ledger-item-wallet-ledger").click();
     await expect(page.getByTestId("wallet-ledger-view")).toBeVisible();
 
-    // 3. The preview sandbox's credit-wallet tables are empty: the immutable ledger renders with a zero balance
-    await expect(page.getByTestId("ledger-immutable-badge")).toContainText("Immutable Ledger (Read-only)");
-    await expect(page.getByTestId("ledger-current-balance-value")).toContainText("0");
-    await expect(page.getByTestId("ledger-no-data-store")).toHaveCount(0);
-    await expect(page.getByTestId("ledger-error-alert")).toHaveCount(0);
+    // 3. The preview sandbox's credit-wallet tables are empty: the read-only ledger (story 10.11's page) renders with a
+    // zero balance, the lock and its reason, and the journal's teaching empty state
+    await expect(page.getByTestId("wallet-ledger-lock")).toContainText("Read-only in every environment.");
+    await expect(page.getByTestId("wallet-ledger-balance-value")).toHaveText("0");
+    await expect(page.getByTestId("wallet-ledger-no-data-store")).toHaveCount(0);
+    await expect(page.getByTestId("wallet-ledger-error")).toHaveCount(0);
+    await expect(page.getByRole("table", { name: "Journal" })).toBeVisible();
     const ledgerStyles = await page.evaluate(() => {
       const view = document.querySelector('[data-testid="wallet-ledger-view"]');
-      const badge = document.querySelector('[data-testid="ledger-immutable-badge"]');
-      const balanceCard = document.querySelector('[data-testid="ledger-current-balance"]');
-      if (!view || !badge || !balanceCard) return null;
+      const balanceTile = document.querySelector('[data-testid="wallet-ledger-balance"]');
+      if (!view || !balanceTile) return null;
       return {
         viewDisplay: window.getComputedStyle(view).display,
         viewWidth: view.getBoundingClientRect().width,
-        badgeBg: window.getComputedStyle(badge).backgroundColor,
-        balanceBg: window.getComputedStyle(balanceCard).backgroundColor,
+        balanceElevated: balanceTile.classList.contains("elev-1"),
       };
     });
     expect(ledgerStyles).not.toBeNull();
     expect(ledgerStyles!.viewDisplay).toBe("flex");
-    expect(ledgerStyles!.viewWidth).toBeGreaterThan(600);
-    expect(ledgerStyles!.badgeBg).not.toBe("rgba(0, 0, 0, 0)");
-    expect(ledgerStyles!.balanceBg).not.toBe("rgba(0, 0, 0, 0)");
+    expect(ledgerStyles!.viewWidth).toBeGreaterThan(500);
+    expect(ledgerStyles!.balanceElevated).toBe(true);
 
     // 4. Production has no data store Studio can reach: the API answers 503 NOT_CONFIGURED
     const prodLedgerRes = await page.request.get("/api/projects/acme-saas/environments/production/ledger?workspaceId=workspace_A");
@@ -251,9 +256,9 @@ test.describe("Workspace-Scoped Data Browser & Read-Only Production Guardrails (
 
     // 6. Reload page (F5) and verify the Wallet & Usage Ledger tab persists
     await page.reload();
+    // (the wallet ledger is in the path, /data/wallet-ledger; the sidebar's Data link opens the page fresh, on its first table)
     await expect(page.getByTestId("studio-shell")).toBeVisible();
-    await page.getByTestId("nav-tab-data").click();
     await expect(page.getByTestId("wallet-ledger-view")).toBeVisible();
-    await expect(page.getByTestId("ledger-immutable-badge")).toBeVisible();
+    await expect(page.getByTestId("wallet-ledger-lock")).toBeVisible();
   });
 });

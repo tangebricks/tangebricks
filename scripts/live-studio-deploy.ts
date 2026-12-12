@@ -159,6 +159,7 @@ import {
   LiveProofRefusal,
   connectStudioOwner,
   nodeBundler,
+  nodeKits,
   openGuardedStudio,
   resourceKey,
   runTeardownOnly,
@@ -511,6 +512,8 @@ export interface LiveStudioDeployDeps {
    * versions (BUILD_SOURCE_MISMATCH). Default: the catalog Studio serves. The upgrade drill passes releaseBundleSources.
    */
   bundleSources?: StudioDeployOptions["bundleSources"];
+  /** Story 11.2: the kits Studio composes the Workers from (nodeKits); absent: `bundle` builds them (the esbuild fallback). */
+  kits?: StudioDeployOptions["kits"];
   ledgerStore: LedgerStore;
   randomHex: (bytes: number) => string;
   /** The repository root the evidence is written under (evidence/deployed). */
@@ -711,6 +714,7 @@ export async function runLiveStudioDeploy(deps: LiveStudioDeployDeps): Promise<L
     workerFetch: deps.workerFetch,
     bundle: deps.bundle,
     ...(deps.bundleSources ? { bundleSources: deps.bundleSources } : {}),
+    ...(deps.kits ? { kits: deps.kits } : {}),
     rootSecret: deps.rootSecret,
     ownPrefix,
     ledger,
@@ -3446,6 +3450,11 @@ async function main(argv: string[]): Promise<number> {
           )
         : nodeBundler,
       ...(releases ? { bundleSources: releaseBundleSources([releases.a, releases.b]) } : {}),
+      // Story 11.2: the Workers are composed from kits (this tree's, and each drill release's), as a hosted Studio does;
+      // PX_DEPLOY_BUILDER=esbuild keeps the bundler above (a dev fallback).
+      ...(process.env.PX_DEPLOY_BUILDER?.trim().toLowerCase() === "esbuild"
+        ? {}
+        : { kits: await nodeKits(releases ? [releases.a, releases.b].map((r) => ({ tag: r.tag, root: r.root })) : []) }),
       ledgerStore,
       randomHex: (n) => randomBytes(n).toString("hex"),
       root: repoRoot,

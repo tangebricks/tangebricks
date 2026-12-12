@@ -149,6 +149,10 @@ describe("Studio brick upgrades (story 6.1)", () => {
       const { session, orgId } = w;
       const P = `/api/projects/${PROJECT}/environments`;
 
+      // Story 10.5: before any deploy, nothing is deployed and no brick is in a lock.
+      const undeployed = await w.call("GET", `${P}/preview/upgrades`, undefined, session, orgId);
+      expect(undeployed.body).toMatchObject({ deployed: null, bricks: [], deployedBricks: [] });
+
       // ---- A: a fresh deploy has no previous lock and behaves as before
       const first = await w.call("POST", `${P}/preview/deploy`, {}, session, orgId);
       expect(first.status, JSON.stringify(first.body).slice(0, 600)).toBe(200);
@@ -158,6 +162,8 @@ describe("Studio brick upgrades (story 6.1)", () => {
       const filesA = await w.filesIn("production");
       const none = await w.call("GET", `${P}/production/upgrades`, undefined, session, orgId);
       expect(none.body).toMatchObject({ upgradeAvailable: false, highest: null, bricks: [], apply: null });
+      // Story 10.5: the bricks the deployed lock holds, so a brick turned on since the deploy is not "current".
+      expect(none.body.deployedBricks).toContain(BRICK);
 
       // ---- Studio now serves release B (a patch of one brick)
       const onB = w.studioOn(withVersion(shipped, B));
@@ -228,7 +234,8 @@ describe("Studio brick upgrades (story 6.1)", () => {
       const agentPlan = await onC(
         "POST",
         "/mcp",
-        { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "deploy_plan", arguments: { project: PROJECT, env: "production" } } },
+        // Story 11.4: Production's plan is of Preview's deployed build (still B here), so the refused move is Preview's.
+        { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "deploy_plan", arguments: { project: PROJECT, env: "preview" } } },
         String(issued.body.token),
       );
       expect((agentPlan.body.result as { content?: Array<{ text?: string }> }).content?.[0]?.text).toContain("UPGRADE_MAJOR_REQUIRES_ACK");
@@ -237,7 +244,11 @@ describe("Studio brick upgrades (story 6.1)", () => {
       const acked = await onC("POST", `${P}/preview/deploy`, { acknowledgeUpgrades: [upgradeAckKey(BRICK, C)] }, session, orgId);
       expect(acked.status, JSON.stringify(acked.body).slice(0, 600)).toBe(200);
       expect(await w.versionOf("preview")).toBe(C);
-      // promoting that build to production checks the reused build too
+      // promoting that build to production checks the reused build too, and so does Production's plan (story 11.4: of
+      // Preview's build, which now runs C)
+      const prodPlanRefused = await onC("POST", `${P}/production/plan`, {}, session, orgId);
+      expect(prodPlanRefused.status).toBe(422);
+      expect((prodPlanRefused.body.error as { code?: string }).code).toBe("UPGRADE_MAJOR_REQUIRES_ACK");
       const promoteRefused = await onC("POST", `${P}/production/promote`, {}, session, orgId);
       expect((promoteRefused.body.error as { code?: string }).code).toBe("UPGRADE_MAJOR_REQUIRES_ACK");
       expect(await w.versionOf("production")).toBe(B);

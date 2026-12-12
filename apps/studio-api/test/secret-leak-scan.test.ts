@@ -6,6 +6,7 @@ import studioAuthOrgsSql from "../migrations/0001_studio_auth_orgs.sql?raw";
 import studioSecretVaultSql from "../migrations/0002_studio_secret_vault.sql?raw";
 import { app as studioApp, decryptSecretValue } from "../src/index.ts";
 import type { StudioApiEnv } from "../src/index.ts";
+import { joinOrgDirectly } from "./org-member.ts";
 
 const rawEnv = env as unknown as StudioApiEnv;
 const studioDb = rawEnv.STUDIO_DB as D1Like;
@@ -150,10 +151,7 @@ describe("AES-GCM Secret Vault, bind_secret_ref, RBAC/Agent Protection, and Zero
     expect(orgRes.status).toBe(201);
     const orgId = ((await orgRes.json()) as { id: string }).id;
 
-    await callStudio(`/api/orgs/${orgId}/members`, {
-      cookie: aliceCookie,
-      body: { userId: bobUserId, role: "viewer" },
-    });
+    await joinOrgDirectly(studioDb, orgId, bobUserId, "viewer");
 
     const projectSlug = "vault-canary-proj";
     const createProjRes = await callStudio(`/api/orgs/${orgId}/projects`, {

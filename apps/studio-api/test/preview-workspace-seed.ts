@@ -1,7 +1,6 @@
-// Story 1.17: a Studio run, `/run` or Test Step may name only one of the project's own preview workspaces. These tests
-// run Studio on a shared `env.DB` (every project's rows in one database), which is not the project's own data store and
-// is never consulted; there, a named workspace counts only when the project's own runs already name it. A test that
-// runs in a named workspace first records an earlier run of the project in that workspace.
+// Story 1.17: a Studio run, `/run` or Test Step may name only one of the project's own preview workspaces. A named
+// workspace counts when the project's data store holds it, or when the project's own runs already name it. A test that
+// runs in a named workspace before its data store holds any workspace first records an earlier run of the project there.
 import type { D1Like } from "@tangebricks/sdk";
 import { upsertRunRecord } from "@tangebricks/telemetry";
 

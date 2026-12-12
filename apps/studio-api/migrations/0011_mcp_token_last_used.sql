@@ -1,0 +1,6 @@
+-- Story 11.12: studio_mcp_tokens.last_used_at (when each MCP token was last used, for the Agents page's "last seen").
+--
+-- This migration is intentionally a no-op. The column is added by Studio's runtime schema step (ensureStudioD1Schema in
+-- apps/studio-api/src/blueprint-do.ts), as studio_mcp_tokens.project_id is. SQLite has no ADD COLUMN IF NOT EXISTS, so an
+-- ALTER here would fail with a duplicate-column error on any database the Worker reached first, and every later
+-- `wrangler d1 migrations apply` would stop on it. The file keeps the number so the sequence stays intact.

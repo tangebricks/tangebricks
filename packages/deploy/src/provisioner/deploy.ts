@@ -6,7 +6,7 @@ import { lintMigration } from "../migration-lint.ts";
 import { planDeploy } from "./plan.ts";
 import { migrationKey } from "./plan-core.ts";
 import { CloudflareApiError, isCloudflareError } from "./cloudflare.ts";
-import type { CallRecord, Client } from "./cloudflare.ts";
+import type { CallRecord, Client, WorkerUploadModule } from "./cloudflare.ts";
 import type { Ledger } from "./ledger.ts";
 import type { ResourceNames } from "./names.ts";
 import { KEY_HEADER } from "../worker/gate.ts";
@@ -84,7 +84,8 @@ export interface DeployInput {
   names: ResourceNames;
   /** The per-deploy access key, bound to the Worker as a secret. */
   accessKey: string;
-  bundle: { code: string; sha256: string };
+  /** The Worker: one module (`code`), or (story 11.2) a composed Worker's modules and the entry among them. */
+  bundle: { code: string; sha256: string; modules?: readonly WorkerUploadModule[]; mainModule?: string };
   migrations: Migration[];
   compatibilityDate: string;
   compatibilityFlags?: string[];
@@ -879,8 +880,9 @@ async function uploadWithDiagnosis(input: DeployInput, databaseId: string, finge
   const send = async (name: string, withWorkflow: boolean) => {
     const metadata = uploadMetadata(input, databaseId, withWorkflow, fingerprint);
     return client.uploadScript(name, {
-      mainModule: MAIN_MODULE,
+      mainModule: input.bundle.mainModule ?? MAIN_MODULE,
       code: input.bundle.code,
+      ...(input.bundle.modules && input.bundle.modules.length > 0 ? { modules: input.bundle.modules } : {}),
       metadata: name === names.script ? await metadataWithAssets(input, metadata) : withoutAssets(metadata),
     });
   };
@@ -930,8 +932,9 @@ async function uploadVersionWithDiagnosis(input: DeployInput, databaseId: string
   const send = async (name: string, withWorkflow: boolean) => {
     const metadata = uploadMetadata(input, databaseId, withWorkflow, fingerprint);
     return client.uploadVersion(name, {
-      mainModule: MAIN_MODULE,
+      mainModule: input.bundle.mainModule ?? MAIN_MODULE,
       code: input.bundle.code,
+      ...(input.bundle.modules && input.bundle.modules.length > 0 ? { modules: input.bundle.modules } : {}),
       metadata: name === names.script ? await metadataWithAssets(input, metadata) : withoutAssets(metadata),
     });
   };

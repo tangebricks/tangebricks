@@ -27,7 +27,8 @@ import { ensureTestProjectToken } from "./project-token.ts";
 
 const rawEnv = env as unknown as StudioApiEnv;
 const studioDb = rawEnv.STUDIO_DB as D1Like;
-const workerDb = (rawEnv.DB ?? rawEnv.STUDIO_DB) as D1Like;
+// The deployed Worker's own app database in these tests (Studio itself never reads a DB binding).
+const workerDb = ((env as unknown as { DB?: D1Like }).DB ?? rawEnv.STUDIO_DB) as D1Like;
 
 const TELEMETRY_SECRET = "px-studio-webhook-hmac-secret-2026";
 const CANARY_SECRET_1 = "sk_live_canary_webhook_secret_102938";

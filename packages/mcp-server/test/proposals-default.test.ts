@@ -114,6 +114,49 @@ describe.each(clients)("the %s client stores and reviews proposals", (_name, mak
     expect(twice).toMatchObject({ ok: false, status: 409, error: { code: "PROPOSAL_ALREADY_REVIEWED" } });
   });
 
+  it("story 8.2 (AD-9): a proposal stores its plain summary and risk, the same on both clients", async () => {
+    const client = make();
+    const project = `prop-describe-${epoch}`;
+    await client.applyOps({ project, author: reviewer, ops: seedOps, mode: "apply" });
+    const money = await client.applyOps({
+      project,
+      author: agent,
+      mode: "propose",
+      ops: [{ opId: "d-wallet", type: "enable_brick", brickId: "credit-wallet" }],
+    });
+    if (!money.ok) throw new Error("propose failed");
+    expect(money.data.proposal).toMatchObject({
+      plainSummary: "Adds the brick Credit wallet",
+      plainSummaryDetails: [],
+      risk: { level: "risky", reasons: ["Turns on a money brick: Credit wallet"] },
+    });
+    const plain = await client.applyOps({
+      project,
+      author: agent,
+      mode: "propose",
+      ops: [{ opId: "d-name", type: "add_entity", entity: { name: "customers", workspaceScoped: true, fields: [{ name: "email", type: "text" }] } }],
+    });
+    if (!plain.ok) throw new Error("propose failed");
+    expect(await client.getProposal!(project, plain.data.proposalId!)).toMatchObject({
+      plainSummary: "Adds the table Customers",
+      risk: { level: "normal", reasons: [] },
+    });
+    const live = await client.applyOps({
+      project,
+      author: agent,
+      mode: "propose",
+      liveProduction: true,
+      ops: [{ opId: "d-live", type: "set_metadata", metadata: { displayName: "Live" } }],
+    });
+    if (!live.ok) throw new Error("propose failed");
+    expect(live.data.proposal?.risk).toEqual({ level: "risky", reasons: ["Your app is live in production, so this change reaches it"] });
+    const listed = await client.listProposals!(project);
+    expect(listed.find((p) => p.proposalId === money.data.proposalId)).toMatchObject({
+      plainSummary: "Adds the brick Credit wallet",
+      risk: { level: "risky" },
+    });
+  });
+
   it("rejecting leaves the blueprint unchanged; an unknown proposal is 404; a partial accept follows the selection rules", async () => {
     const client = make();
     const project = `prop-reject-${epoch}`;
@@ -206,6 +249,36 @@ describe.each(surfaces)("the MCP tools on the %s client: proposals by default, r
     const stored = await client.listProposals!(project, "pending");
     expect(stored.map((p) => p.proposalId)).toEqual([reply.json.proposalId]);
     expect((await client.getProject(project))?.revision ?? 0).toBe(0);
+  });
+
+  it("story 8.2 (AD-9): apply_ops returns the stored plain summary and risk, the same as the client lists", async () => {
+    const project = `tool-describe-${epoch}`;
+    const reply = await callTool(app, "apply_ops", { project, ops: [{ opId: "x-ws", type: "enable_brick", brickId: "multi-workspace" }] });
+    expect(reply.isError, reply.text).toBe(false);
+    // Review fix 7: in an MCP answer a normal risk is left out (absent means normal); the client still stores it.
+    expect(reply.json.proposal.plainSummary).toBe("Adds the brick Multi workspace");
+    expect(reply.json.proposal).not.toHaveProperty("risk");
+    expect((await client.getProposal!(project, reply.json.proposalId as string))?.risk).toEqual({ level: "normal", reasons: [] });
+    // A plainSummary equal to the proposer's summary is left out too.
+    const same = await callTool(app, "apply_ops", {
+      project,
+      summary: "Adds the table Notes",
+      ops: [{ opId: "x-notes", type: "add_entity", entity: { name: "notes", workspaceScoped: true, fields: [{ name: "body", type: "text" }] } }],
+    });
+    expect(same.isError, same.text).toBe(false);
+    expect(same.json.proposal.summary).toBe("Adds the table Notes");
+    expect(same.json.proposal).not.toHaveProperty("plainSummary");
+    expect((await client.getProposal!(project, same.json.proposalId as string))?.plainSummary).toBe("Adds the table Notes");
+    const risky = await callTool(app, "apply_ops", { project, ops: [{ opId: "x-pay", type: "enable_brick", brickId: "checkout-gateway" }] });
+    expect(risky.json.proposal).toMatchObject({
+      plainSummary: "Adds the brick Checkout gateway",
+      risk: { level: "risky", reasons: ["Turns on a money brick: Checkout gateway"] },
+    });
+    const stored = await client.getProposal!(project, risky.json.proposalId as string);
+    expect({ plainSummary: stored?.plainSummary, risk: stored?.risk }).toEqual({
+      plainSummary: risky.json.proposal.plainSummary,
+      risk: risky.json.proposal.risk,
+    });
   });
 
   it("mode apply applies a preview-safe edit", async () => {
