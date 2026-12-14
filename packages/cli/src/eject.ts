@@ -5,7 +5,7 @@
 // npm like any other package; `--vendor` copies what the code reaches into vendor/ as TypeScript source instead.
 import { homedir } from "node:os";
 import { posix, resolve, sep } from "node:path";
-import { GENERATED_FILE_HEADERS, assemble, secretDeclarations } from "@tangebricks/assembler";
+import { GENERATED_FILE_HEADERS, assemble, entityApiContextOf, reservedRouteNames, secretDeclarations } from "@tangebricks/assembler";
 import type { Catalog } from "@tangebricks/assembler";
 import { SOURCE_FILE, escapes, exportTarget, importSpecifiers, isRelative, isRuntimeModule, packageNameOf, resolveRelative } from "./imports.ts";
 import { isExactVersion } from "./lockfile.ts";
@@ -14,11 +14,15 @@ import { envReads, repositorySource } from "./first-party.ts";
 import type { FirstPartyPackage, FirstPartySource, PackageJson } from "./first-party.ts";
 import { FIRST_PARTY_SCOPE, VENDOR_DIR, checkEjectedFiles, pathSpellings } from "./self-check.ts";
 import {
+  ADD_ENTITY_LIBRARY,
+  ADD_ENTITY_SCRIPT,
   ADOPT_LIBRARY,
   ADOPT_SCRIPT,
   ASSETS_MODULE,
   DEPLOY_WORKFLOW,
   GITATTRIBUTES,
+  addEntityCommand,
+  addEntityLibrary,
   adoptCommand,
   adoptLibrary,
   assetsModule,
@@ -411,6 +415,11 @@ export function planEject(options: EjectOptions): EjectPlan {
   // 5. The app's own files: "yours to edit" headers, the lock marked ejected, and what a plain checkout needs.
   const catalogVersion = (catalog.catalogVersion ?? "").slice(0, 12) || "unknown";
   const header = ejectedHeader(catalogVersion, options.date);
+  // Story 4.18: `npm run add-entity` in an app with entity routes, when its SDK is the installed built package.
+  const entityApi =
+    mode === "registry" && appFiles["src/entities.json"] && registry["@tangebricks/sdk"]
+      ? entityApiContextOf(assembled.order.map((id) => ({ id, manifest: catalog.bricks[id]!.manifest })))
+      : undefined;
   for (const [path, text] of Object.entries(appFiles)) {
     if (path === "package.json" || path === "project.json") continue;
     if (path.startsWith(ASSET_DIR)) {
@@ -474,6 +483,7 @@ export function planEject(options: EjectOptions): EjectPlan {
       deploy: "wrangler deploy",
       typecheck: "tsc --noEmit",
       "adopt-database": `node ${ADOPT_SCRIPT}`,
+      ...(entityApi ? { "add-entity": `node ${ADD_ENTITY_SCRIPT}` } : {}),
     },
     dependencies: sortKeys(appDependencies),
     devDependencies: {
@@ -515,6 +525,10 @@ export function planEject(options: EjectOptions): EjectPlan {
   if (!database) return { ok: false, errors: ["wrangler.jsonc: declares no D1 database, so there is nothing to migrate or hand over"] };
   files[ADOPT_LIBRARY] = adoptLibrary(header);
   files[ADOPT_SCRIPT] = adoptCommand(header);
+  if (entityApi) {
+    files[ADD_ENTITY_LIBRARY] = addEntityLibrary(header);
+    files[ADD_ENTITY_SCRIPT] = addEntityCommand(header, { reserved: reservedRouteNames(catalog), api: entityApi });
+  }
   const stubIdentity = (lock.identity ?? "stub") === "stub";
   files[DEPLOY_WORKFLOW] = deployWorkflow({ binding: database.binding, lockfile: options.lockfile !== false, stubIdentity });
   files["README.md"] = readme(
@@ -528,6 +542,7 @@ export function planEject(options: EjectOptions): EjectPlan {
       lockfile: options.lockfile !== false,
       stubIdentity,
       mode,
+      addEntity: Boolean(entityApi),
     },
   );
   // The marker's list of written files and their hashes is added when the folder is written (writeEject).
@@ -704,7 +719,7 @@ function readme(
   hasWorkflows: boolean,
   settings: string[],
   database: EjectedDatabase,
-  shape: { servesAssets: boolean; lockfile: boolean; stubIdentity: boolean; mode: EjectMode },
+  shape: { servesAssets: boolean; lockfile: boolean; stubIdentity: boolean; mode: EjectMode; addEntity?: boolean },
 ): string {
   const { servesAssets } = shape;
   const vendor = shape.mode === "vendor";
@@ -730,6 +745,13 @@ function readme(
     "- `wrangler.jsonc`: the Worker's configuration. `tsconfig.json`: type-checking (`npm run typecheck`).",
     "- `.dev.vars.example`: the secrets and settings the app reads, with no values.",
     `- \`${ADOPT_SCRIPT}\` (its code in \`${ADOPT_LIBRARY}\`): hands a database a Tangebricks deploy migrated over to wrangler (below).`,
+    ...(shape.addEntity
+      ? [
+          `- \`${ADD_ENTITY_SCRIPT}\` (its code in \`${ADD_ENTITY_LIBRARY}\`): \`npm run add-entity <name> [field:type ...]\` adds a table`,
+          "  (its declaration, migration, readiness entry, OpenAPI description and privacy rule). Run it with no name for its",
+          "  usage; the first lines of its code list the field types. The steps by hand: docs/add-a-table.md in the Tangebricks repository.",
+        ]
+      : []),
     `- \`${DEPLOY_WORKFLOW}\`: a GitHub Actions workflow that deploys on every push to main (below).`,
     "",
     ...(vendor

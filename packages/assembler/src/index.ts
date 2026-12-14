@@ -1,6 +1,7 @@
 export { assemble, checkBrickConfig, checkSettingsUpgrade } from "./assemble.ts";
 export type { AssembleResult, SettingUpgradeAdded, SettingsUpgradeResult } from "./assemble.ts";
-export { generateOpenApiSpec } from "./openapi.ts";
+export { entityApiContextOf, generateOpenApiSpec } from "./openapi.ts";
+export { reservedRouteNames } from "./entity-runtime.ts";
 export { PROJECT_INTEGRATIONS_FILE, looksLikeCredentialValue, projectIntegrationManifests, withProjectIntegrations } from "./project-integrations.ts";
 export { enabledSchedules, settingConditionHolds } from "./schedules.ts";
 export type { ScheduleSettingCondition } from "./schedules.ts";

@@ -1149,6 +1149,9 @@ importers:
       '@tangebricks/blueprint':
         specifier: workspace:*
         version: link:../blueprint
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../sdk
       typescript:
         specifier: 5.9.3
         version: 5.9.3

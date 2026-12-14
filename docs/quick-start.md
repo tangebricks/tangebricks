@@ -77,6 +77,14 @@ billed to it.
 `BETTER_AUTH_SECRET`) a random value. `.gitignore` lists `.dev.vars`: never commit it. `.dev.vars.example` lists every
 setting the app reads.
 
+## Add a table
+
+`npm run add-entity notes title:text! done:boolean` adds a table named `notes` to the app: its declaration in
+`src/entities.json`, its migration, the migration's entry in the readiness check, its routes in `openapi.json` and its
+privacy rule. Its routes (`/api/notes`) and its MCP tools come with it, bound to the caller's workspace like every
+other table. Run `npm run dev` again to apply the migration locally, and `npm run deploy` to apply it to your database.
+See [Add a table](add-a-table.md) for the field types and the same steps by hand.
+
 ## Deploy it
 
 ```sh
@@ -117,11 +125,13 @@ test mode only: see [Payments (beta)](payments-beta.md).
 
 `pnpm create:check` (CI's `create` job) publishes every package to a local registry and, outside the repository with no
 terminal, runs each `npm create` line of this page as written (only the folder differs). It fails on any line in the
-command blocks here that it neither runs nor accounts for. It checks that each app installs from that registry,
-type-checks, builds, and answers `/readyz` under `npm run dev`; the `--no-install` line must write the app and install
+command blocks here that it neither runs nor accounts for. It checks that each app installs from that registry, takes a
+table from `npm run add-entity` (and refuses the same name a second time, changing nothing), type-checks, builds, and
+answers `/readyz` under `npm run dev`; the `--no-install` line must write the app and install
 nothing. `npx wrangler login` and `npm run deploy` need an account and a person, so they are not run there. On that same local app it
-then checks agent access: a user signs in by emailed code, creates a workspace and mints an API key; an outside agent
-with only the key creates a row of the preset's entity through `/mcp`; the row is listed over REST with the key
+then checks agent access: a user signs in by emailed code, creates a workspace and mints an API key; the added table
+refuses a request with no credential; an outside agent with only the key creates a row of the added table through
+`/mcp`; the row is listed over REST with the key
 (`GET /api/<entity>`); and the key's own audit (`GET /api/audit/events?actor=self`) has the `mcp.tool_call` row of
 that create. `scripts/create-live.ts`
 runs the same app's `npm run deploy` (twice) on a test account and tears it down.

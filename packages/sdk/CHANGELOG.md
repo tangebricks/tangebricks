@@ -3,6 +3,13 @@
 `@tangebricks/sdk` stays at 0.0.0: it is consumed from this repository or as a packed tarball, and not yet from the public npm
 registry. Notable changes are listed here.
 
+## Story 4.18 — add a table with one command
+
+- `entityOpenApi(entity, context)` and `entityPrivacyTable(entity)`: a declared table's OpenAPI paths and schemas and its
+  privacy rule, moved here from the assembler (which reuses them; its output is unchanged) so an app's
+  `npm run add-entity` writes the same. `EntityApiContext` says where the entity routes are and how they are guarded.
+  An app's `npm run add-entity` needs an `@tangebricks/sdk` with these exports.
+
 ## Story 4.17 — agents see every table
 
 - `withEntityTools(mcpTools, entities)`: an assembled app's MCP tools are `mcp-tools.json`'s brick tools plus the entity

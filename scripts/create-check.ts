@@ -17,12 +17,14 @@
  *    line the app is written and installed (npm install ran), the
  *    printed steps name `npm run dev` and `npm run deploy`, it is named after its folder, every @tangebricks package is
  *    a built registry copy (no vendor/, nothing from the repository), no file but package-lock.json names the registry,
- *    `npm run typecheck` and `npm run build` pass (every bundled @tangebricks file from node_modules/<name>/dist/), and
+ *    `npm run add-entity field_notes ...` adds a table and a second run for the name fails and changes nothing (story
+ *    4.18; scripts/lib/create-add-entity.ts), `npm run typecheck` and `npm run build` pass (every bundled @tangebricks file from node_modules/<name>/dist/), and
  *    `npm run dev` (local migrations, then wrangler dev) answers GET /readyz 200 and serves the landing page. All of
  *    step 2 runs with no Cloudflare login (empty home and wrangler config, no CLOUDFLARE_* or WRANGLER_*), as on CI.
  *    Story 1.34: each app is then agent-operable on that local `npm run dev` (a random POC_ACCESS_KEY in .dev.vars opens
  *    its dev outbox to this check only, and is never printed): a user signs in by emailed code, creates a workspace and
- *    mints an API key; an outside agent with only that key creates a row of the template's entity through the app's own
+ *    mints an API key; the added table refuses a request with no credential; an outside agent with only that key creates
+ *    a row of the added table (so `npm run dev` applied its migration and it is in tools/list) through the app's own
  *    MCP server (/mcp), the row is listed over REST with the key (GET /api/<entity>), and the key's own audit
  *    (GET /api/audit/events?actor=self) holds the `mcp.tool_call` row of that create.
  * 3. `npm create` into the now non-empty default folder exits 1 and changes nothing.
@@ -43,6 +45,7 @@ import { DEFAULT_PRESET } from "../packages/create/src/index.ts";
 import { auditApiKey } from "./app-audit.ts";
 import { registryInstallProblems, registryLeaks } from "./eject-build-check.ts";
 import { signInByEmailCode } from "./lib/auth-profile-drill.ts";
+import { ADDED_TABLE, addEntityProblems } from "./lib/create-add-entity.ts";
 import { createCookieClient } from "./lib/cookie-client.ts";
 import {
   CREATE_PACKAGE,
@@ -134,7 +137,7 @@ const ACCESS_KEY_HEADER = "x-poc-key";
  * entity's collection is then listed over REST with the key, and the key's own audit is read with the key. Throws with
  * agentAccessProblems' findings (no secret in them); returns the summary line.
  */
-async function agentAccessCheck(base: string, template: string, accessKey: string): Promise<string> {
+async function agentAccessCheck(base: string, template: string, accessKey: string, entity: string): Promise<string> {
   const appFetch = (request: Request) => fetch(request);
   const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
   const client = createCookieClient(appFetch, base);
@@ -182,7 +185,10 @@ async function agentAccessCheck(base: string, template: string, accessKey: strin
   }
 
   // The outside agent: nothing but the key, over the app's own MCP server.
-  const report = await secondAgentViaMcp({ origin: base, key, fetch: appFetch, clientName: "tangebricks-create-check-agent" });
+  // Story 4.18: the table `npm run add-entity` added: refused with no credential, then created by the agent.
+  const anonymous = await appFetch(new Request(`${base}/api/${entity}`, { headers: { accept: "application/json" } }));
+  if (anonymous.status !== 401) throw new Error(`agent access (${template}): GET /api/${entity} with no credential answered ${anonymous.status}, not 401`);
+  const report = await secondAgentViaMcp({ origin: base, key, fetch: appFetch, clientName: "tangebricks-create-check-agent", entity });
   const created = report.detail.create;
   steps.mcp = {
     connected: report.detail.protocolVersion !== null || report.detail.toolCount > 0,
@@ -207,8 +213,8 @@ async function agentAccessCheck(base: string, template: string, accessKey: strin
   }
   judge();
   return (
-    `agent access: signed in, a workspace and an API key minted (201); with only the key, ${steps.mcp.tool} over /mcp ${steps.mcp.status}, ` +
-    `GET ${steps.rest?.path} lists the row, and the key's own audit holds its mcp.tool_call row (actor apikey:<keyId>)`
+    `agent access: signed in, a workspace and an API key minted (201); GET /api/${entity} with no credential 401; with only the key, ` +
+    `${steps.mcp.tool} over /mcp ${steps.mcp.status}, GET ${steps.rest?.path} lists the row, and the key's own audit holds its mcp.tool_call row (actor apikey:<keyId>)`
   );
 }
 
@@ -216,7 +222,7 @@ async function agentAccessCheck(base: string, template: string, accessKey: strin
  * `npm run dev` on a free port: GET /readyz must answer 200 and GET / the landing page; then the agent-access probe
  * (story 1.34). It is stopped at the end.
  */
-async function devCheck(folder: string, env: NodeJS.ProcessEnv, template: string): Promise<string> {
+async function devCheck(folder: string, env: NodeJS.ProcessEnv, template: string, entity: string): Promise<string> {
   // Story 1.34: a random access key opens the app's dev outbox (the sign-in code mails) to this check only. Never printed.
   const accessKey = randomBytes(32).toString("hex");
   const varsPath = join(folder, ".dev.vars");
@@ -258,7 +264,7 @@ async function devCheck(folder: string, env: NodeJS.ProcessEnv, template: string
       throw new Error(`npm run dev did not apply the local migrations first:\n${hide(out.slice(-2000))}`);
     let agent: string;
     try {
-      agent = await agentAccessCheck(base, template, accessKey);
+      agent = await agentAccessCheck(base, template, accessKey, entity);
     } catch (error) {
       throw new Error(`${hide((error as Error).message)}\nwrangler dev's output:\n${hide(out.slice(-3000))}`);
     }
@@ -359,6 +365,14 @@ export async function main(argv: string[]): Promise<number> {
           `the install (${c.dir})`,
         );
         fail(registryLeaks(folder, registry.url), `the registry address is only for installing (${c.dir})`);
+        // Story 4.18: a table added with one command, before the app is type-checked, built and started.
+        fail(
+          addEntityProblems(folder, (args) => {
+            const ran = runNpm("npm", ["run", "add-entity", "--", ...args], folder, "pipe", env);
+            return { status: ran.error ? null : ran.status, output: `${ran.output ?? ""}${ran.error?.message ?? ""}` };
+          }),
+          `npm run add-entity (${c.dir})`,
+        );
         run("npm", ["run", "typecheck"], folder, env);
         run("npm", ["run", "build", "--", "--metafile", "dist/meta.json"], folder, env);
         const meta = JSON.parse(readFileSync(join(folder, "dist", "meta.json"), "utf8")) as { inputs?: Record<string, unknown> };
@@ -372,7 +386,7 @@ export async function main(argv: string[]): Promise<number> {
           ),
           `the build (${c.dir})`,
         );
-        const dev = await devCheck(folder, env, c.preset);
+        const dev = await devCheck(folder, env, c.preset, ADDED_TABLE);
         passed.push(
           `${QUICK_START}:${k.line} ${c.dir} (${c.preset}): written and installed by npm create, ${direct.length} @tangebricks packages from the registry, type-checked, built; ${dev}`,
         );

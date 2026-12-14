@@ -43,6 +43,7 @@
   "dependencies": {
     "@tangebricks/assembler": "workspace:*",
     "@tangebricks/blueprint": "workspace:*",
+    "@tangebricks/sdk": "workspace:*",
     "typescript": "5.9.3"
   },
   "devDependencies": {

@@ -2,7 +2,7 @@ import { BlueprintSchema, IMPORTABLE_MODULES, capabilityReference, entryBindingC
 import type { ObservabilityConfig } from "./schemas.ts";
 import { lintMigration } from "./migration-lint.ts";
 import { ASSETS_BINDING, ASSETS_CONFIG, MAX_ASSET_COUNT, MAX_ASSET_FILE_BYTES, MAX_ASSETS_TOTAL_BYTES, assetPathProblem } from "./assets.ts";
-import { PX_RATE_LIMITS_DDL, entityDdl, parseEntities, tableName } from "@tangebricks/sdk";
+import { PX_RATE_LIMITS_DDL, entityDdl, entityPrivacyTable, parseEntities, tableName } from "@tangebricks/sdk";
 import type { Entity, EntityToolsConfig } from "@tangebricks/sdk";
 import type { BrickManifestFile, Catalog, ProjectLock, SettingCondition, SettingDefinition, ValueExpr } from "./schemas.ts";
 import { compare, parse, satisfies } from "./semver.ts";
@@ -10,7 +10,7 @@ import { IDENTITY_STUB_SOURCE } from "./identity-stub.ts";
 import { PROJECT_INTEGRATIONS_FILE, projectIntegrationManifests } from "./project-integrations.ts";
 import { duplicateOperationIds, generateOpenApiSpec } from "./openapi.ts";
 import { declaredToolRoutes, deriveMcpTools } from "./mcp-tools.ts";
-import { entityToolsConfig, namesEntity, useOnPath } from "./entity-runtime.ts";
+import { entityToolsConfig, namesEntity, reservedRouteNames, useOnPath } from "./entity-runtime.ts";
 import { sha256Sync } from "./hash.ts";
 import { renderTailWorker, renderTailWrangler } from "./tail-worker.ts";
 import { enabledSchedules, settingConditionHolds } from "./schedules.ts";
@@ -197,7 +197,7 @@ export function assemble(input: unknown, catalog: Catalog, opts?: AssembleOption
 
   // 1c. Declared entities: checked in full, against the route names the bricks already use, and handed to a brick that
   // says it takes them. The assembler writes the tables and the declaration; it contains no code for any entity.
-  const reserved = new Set([...Object.values(catalog.bricks).flatMap((b) => b.manifest.routePrefixes), "healthz", "readyz"]);
+  const reserved = new Set(reservedRouteNames(catalog));
   const parsedEntities = parseEntities(blueprint.entities, reserved);
   if (!parsedEntities.ok) return { ok: false, errors: parsedEntities.errors };
   const entities = parsedEntities.entities;
@@ -1926,16 +1926,9 @@ function renderPrivacyGenerated(ordered: Chosen[], entities: Entity[]): string {
     export: boolean;
   }> = [];
 
-  // Declared entities default to subject: "workspace", erase: "delete", export: true
-  // Reverse order for entities (entity migrations are after brick migrations)
-  for (const entity of [...entities].reverse()) {
-    tables.push({
-      table: `ent_${entity.name}`,
-      subject: "workspace",
-      erase: "delete",
-      export: true,
-    });
-  }
+  // Declared entities: the sdk's entityPrivacyTable (workspace data, deleted, exported), which `npm run add-entity` uses
+  // too. Reverse order for entities (entity migrations are after brick migrations).
+  for (const entity of [...entities].reverse()) tables.push(entityPrivacyTable(entity));
 
   const hooks: Array<{
     brickId: string;

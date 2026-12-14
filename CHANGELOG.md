@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `DEPLOY_BUNDLER_NOT_CONFIGURED`. The CLI composes the same way, so both upload the same bytes. Each deployment records
   its kit; a rollback replays exactly that kit and a promotion keeps the kit Preview ran. Kits are kept by their hash, so a
   release that changes only platform code keeps its older kit too. See "Deploy kits" in [docs/live-deploy.md](docs/live-deploy.md).
+- **Add a table with one command (story 4.18).** An app made by `npm create @tangebricks` has
+  `npm run add-entity <name> [field:type ...]`: it writes the table's declaration, its migration (registered for the
+  readiness check with its sha256), its OpenAPI description and its privacy rule, and refuses a taken or reserved name
+  without changing a file. The table's routes, workspace guard and MCP tools follow. See
+  [docs/add-a-table.md](docs/add-a-table.md), which also lists the steps by hand.
 
 ### Changed
 

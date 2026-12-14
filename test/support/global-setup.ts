@@ -23,6 +23,7 @@ import {
 } from "./blueprints.ts";
 import { OUT_DIR, compareProject, hashesPath, verifiedPath, writeProject } from "./emitted.ts";
 import { writeH9EmittedSource } from "./h9-emitted-source.ts";
+import { writeAddEntityProject } from "./add-entity-project.ts";
 
 /** Every project the tests import. scripts/verify.ts reads the same list. */
 export const ASSEMBLED_PROJECTS = [TWO_BRICK_BLUEPRINT, INVOICE_FLOW_BLUEPRINT] as const;
@@ -103,6 +104,7 @@ export default async function setup(): Promise<() => Promise<void>> {
     await writeProject(dir, result.files);
   }
   await writeAddedTableProject();
+  await writeAddEntityProject(getBootBlueprints().at(-1)!, catalog);
 
   return async () => {
     const problems: string[] = [];

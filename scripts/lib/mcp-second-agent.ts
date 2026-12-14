@@ -132,7 +132,7 @@ export interface SecondAgentReport {
  * lists tools, creates a row of an entity and reads it back through MCP alone, and a read-only key lists no write tool
  * and its write is refused. Without a read-only key the line is partial at best.
  */
-export async function secondAgentViaMcp(options: McpAgentOptions & { readKey?: string }): Promise<SecondAgentReport> {
+export async function secondAgentViaMcp(options: McpAgentOptions & { readKey?: string; entity?: string }): Promise<SecondAgentReport> {
   const detail: SecondAgentReport["detail"] = {
     protocolVersion: null,
     toolCount: 0,
@@ -155,8 +155,10 @@ export async function secondAgentViaMcp(options: McpAgentOptions & { readKey?: s
     detail.toolCount = agent.tools.length;
     const spec = openApiFromTools(agent.tools, toolPath);
     const createTools = new Map(agent.tools.filter((t) => t.name.startsWith("create_")).map((t) => [toolPath(t), t]));
-    const entityTool = agent.tools.find((t) => t.name.startsWith("create_") && spec.paths?.[`${toolPath(t)}/{id}`]?.get);
-    if (!entityTool) return fail(`${agent.tools.length} tools listed, but no entity create and read tool pair`);
+    const entityTool = agent.tools.find(
+      (t) => t.name.startsWith("create_") && spec.paths?.[`${toolPath(t)}/{id}`]?.get && (!options.entity || t.name === `create_${options.entity}`),
+    );
+    if (!entityTool) return fail(`${agent.tools.length} tools listed, but no ${options.entity ? `${options.entity} ` : ""}entity create and read tool pair`);
     const entity = entityTool.name.slice("create_".length);
     detail.entity = entity;
     const post = async (path: string, body: Record<string, unknown>): Promise<PostAnswer> => {

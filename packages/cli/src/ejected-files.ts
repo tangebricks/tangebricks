@@ -3,6 +3,7 @@
 // keeps the migrations byte for byte. Generic: none of it knows a brick.
 import { existsSync, readFileSync } from "node:fs";
 import ts from "typescript";
+import type { AddEntityConfig } from "./add-entity.ts";
 
 /** Where the hand-over command lands in the ejected folder (run with `npm run adopt-database -- --remote`). */
 export const ADOPT_SCRIPT = "scripts/adopt-database.mjs";
@@ -28,26 +29,54 @@ const WORKFLOW_NODE = "24";
 const SOURCE_FOOTER = /\nif \(process\.argv\[1\] && resolve\(process\.argv\[1\]\) === fileURLToPath\(import\.meta\.url\)\)[^\n]*\n?$/;
 
 /**
- * The hand-over's TypeScript source: beside this module in the repository (src/), or, when this module runs from an
- * installed package's built dist/ (story 4.2), in the src/ the package ships beside it.
+ * A TypeScript source of this package (checked and tested here) as plain JavaScript, its types removed. The source is
+ * `beside` this module in the repository (src/), or, when this module runs from an installed package's built dist/
+ * (story 4.2), `shipped` in the src/ the package ships beside it. (Literal URLs, so the unused-code check sees the file.)
  */
-function adoptDatabaseSource(): URL {
-  const beside = new URL("./adopt-database.ts", import.meta.url);
-  return existsSync(beside) ? beside : new URL("../src/adopt-database.ts", import.meta.url);
-}
-
-/**
- * The hand-over's code as plain JavaScript: the TypeScript source in this package (checked and tested here), with its
- * types removed and without the source's own "am I the command" footer. It imports only `node:` modules, so it runs
- * with `node` and nothing installed but wrangler.
- */
-export function adoptLibrary(header: string): string {
-  const source = readFileSync(adoptDatabaseSource(), "utf8").replace(/\r\n/g, "\n");
-  if (!SOURCE_FOOTER.test(source)) throw new Error("adopt-database.ts does not end with its command footer");
-  const out = ts.transpileModule(source.replace(SOURCE_FOOTER, "\n"), {
+function scriptLibrary(header: string, beside: URL, shipped: URL, footer: boolean): string {
+  const file = beside.pathname.split("/").pop();
+  const source = readFileSync(existsSync(beside) ? beside : shipped, "utf8").replace(/\r\n/g, "\n");
+  if (footer && !SOURCE_FOOTER.test(source)) throw new Error(`${file} does not end with its command footer`);
+  const out = ts.transpileModule(footer ? source.replace(SOURCE_FOOTER, "\n") : source, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, verbatimModuleSyntax: true, removeComments: false },
   });
   return `${header}\n${out.outputText.replace(/\r\n/g, "\n")}`;
+}
+
+/**
+ * The hand-over's code as plain JavaScript, without the source's own "am I the command" footer. It imports only `node:`
+ * modules, so it runs with `node` and nothing installed but wrangler.
+ */
+export function adoptLibrary(header: string): string {
+  return scriptLibrary(header, new URL("./adopt-database.ts", import.meta.url), new URL("../src/adopt-database.ts", import.meta.url), true);
+}
+
+/** Story 4.18: where `npm run add-entity` lands in an ejected app, and its code (add-entity.ts as JavaScript). */
+export const ADD_ENTITY_SCRIPT = "scripts/add-entity.mjs";
+export const ADD_ENTITY_LIBRARY = "scripts/add-entity.lib.mjs";
+
+/**
+ * Story 4.18: the add-entity code. It imports the SDK's entity rules from the app's installed @tangebricks/sdk (its
+ * built JavaScript), so it is written only for a registry-mode app.
+ */
+export function addEntityLibrary(header: string): string {
+  return scriptLibrary(header, new URL("./add-entity.ts", import.meta.url), new URL("../src/add-entity.ts", import.meta.url), false);
+}
+
+/**
+ * Story 4.18: the add-entity command, with what eject knows and the app does not: the route names a table may not take
+ * (every brick's, as the assembler checks a blueprint's tables) and where the app's entity routes are.
+ */
+export function addEntityCommand(header: string, config: AddEntityConfig): string {
+  return [
+    header,
+    "// Adds a table: npm run add-entity <name> [field:type ...]. The code is in add-entity.lib.mjs; see its first lines.",
+    `import { main } from "./${ADD_ENTITY_LIBRARY.slice("scripts/".length)}";`,
+    "",
+    `const config = ${JSON.stringify({ reserved: config.reserved, api: config.api })};`,
+    "process.exitCode = main(process.argv.slice(2), config);",
+    "",
+  ].join("\n");
 }
 
 /**
