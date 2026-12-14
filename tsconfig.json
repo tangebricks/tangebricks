@@ -25,6 +25,7 @@
     "packages/*/src",
     "packages/*/test",
     "packages/create/scripts",
+    "packages/cli/scripts",
     "bricks/*/src",
     "bricks/*/test",
     "packages/assembler/catalog.generated.ts",
