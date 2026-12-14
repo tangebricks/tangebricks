@@ -71,7 +71,7 @@
     "calls": 4,
     "maxCalls": 5,
     "tokens": 3450,
-    "emittedTokens": 63816,
+    "emittedTokens": 63878,
     "ratioPct": 5.4,
     "maxRatioPct": 15,
     "passed": true
@@ -130,8 +130,8 @@
   },
   "violations": [],
   "provenance": {
-    "generatedAt": "2026-12-13T17:03:43.385Z",
-    "gitSha": "2f90fc0caec2f0c65acf671ceecae131ea74037d",
+    "generatedAt": "2026-12-14T16:33:21.019Z",
+    "gitSha": "eb5abc5bf30ab9c6ef695be69a7229bcc8ed9b5c",
     "gitDirty": false,
     "generator": "scripts/mcp-budget.ts",
     "inputKind": "measured"
