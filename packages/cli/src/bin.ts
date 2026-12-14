@@ -10,6 +10,9 @@
 // <blueprint-file-or-preset> is a blueprint JSON file, a Studio export (the JSON Studio's export gives), or the name of a preset in presets/ (for example
 // `reference-ai-saas` for presets/reference-ai-saas.blueprint.json). Relative paths are read from the folder the command
 // was started in (pnpm passes it as INIT_CWD), not from the repository root that pnpm runs scripts in.
+//
+// Story 4.16: installed from npm (no repository around it), the command reads the release index and the presets this
+// release carries (dist/release/, first-party.ts) instead of the repository's packages and presets/.
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,9 +20,12 @@ import { catalog } from "@tangebricks/assembler/catalog";
 import { toAssemblerBlueprint } from "@tangebricks/blueprint";
 import type { BlueprintState } from "@tangebricks/blueprint";
 import { planEject } from "./eject.ts";
+import { firstPartySource, presetNames, presetsDir } from "./first-party.ts";
 import { cleanEnv, lockFolder, registryEnv, writeEject } from "./write.ts";
 
 const repoRoot = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
+/** Story 4.16: the release index and presets the published command line carries (dist/release/, beside dist/bin.js). */
+const releaseDir = fileURLToPath(new URL("./release/", import.meta.url));
 
 const USAGE =
   "usage: projectx eject <blueprint-file-or-preset> --out <dir> [--vendor] [--registry <url>] [--force] [--no-lockfile] [--date YYYY-MM-DD] [--allow-stub-identity]";
@@ -74,11 +80,19 @@ export function userCwd(env: NodeJS.ProcessEnv = process.env): string {
   return env.INIT_CWD && env.INIT_CWD.length > 0 ? env.INIT_CWD : process.cwd();
 }
 
-/** The blueprint file an input names: the path (relative to the user's folder), or presets/<name>.blueprint.json. */
-export function blueprintPath(input: string, root: string = repoRoot, cwd: string = userCwd()): string | undefined {
+/**
+ * The blueprint file an input names: the path (relative to the user's folder), or <presets>/<name>.blueprint.json, where
+ * <presets> is the repository's presets/ or, installed from npm, the presets the release carries.
+ */
+export function blueprintPath(
+  input: string,
+  root: string = repoRoot,
+  cwd: string = userCwd(),
+  presets: string = presetsDir(root, releaseDir),
+): string | undefined {
   const asPath = resolve(cwd, input);
   if (existsSync(asPath)) return asPath;
-  const preset = join(root, "presets", `${input}.blueprint.json`);
+  const preset = join(presets, `${input}.blueprint.json`);
   return existsSync(preset) ? preset : undefined;
 }
 
@@ -101,8 +115,14 @@ function runEject(argv: string[], env: NodeJS.ProcessEnv): number {
   }
   const path = blueprintPath(args.input);
   if (!path) {
-    console.error(`projectx eject: "${args.input}" is neither a blueprint file nor a preset in presets/`);
+    const names = presetNames(presetsDir(repoRoot, releaseDir));
+    console.error(`projectx eject: "${args.input}" is neither a blueprint file nor a preset (presets: ${names.join(", ") || "none found"})`);
     return 2;
+  }
+  const source = firstPartySource(repoRoot, releaseDir);
+  if (typeof source === "string") {
+    console.error(`projectx eject: ${source}`);
+    return 1;
   }
   let blueprint: unknown;
   try {
@@ -121,6 +141,7 @@ function runEject(argv: string[], env: NodeJS.ProcessEnv): number {
     blueprint,
     catalog,
     repoRoot,
+    source,
     date: args.date ?? new Date().toISOString().slice(0, 10),
     allowStubIdentity: args.allowStubIdentity,
     lockfile: args.lockfile,
@@ -131,7 +152,7 @@ function runEject(argv: string[], env: NodeJS.ProcessEnv): number {
     return 1;
   }
   const out = resolve(userCwd(), args.out);
-  const problems = writeEject(out, plan.files, { force: args.force, repoRoot });
+  const problems = writeEject(out, plan.files, { force: args.force, ...(source.kind === "repository" ? { repoRoot } : {}) });
   if (problems.length > 0) {
     console.error(`projectx eject: ${out} failed\n  ${problems.join("\n  ")}`);
     return 1;
