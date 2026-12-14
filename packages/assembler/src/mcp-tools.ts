@@ -1,3 +1,4 @@
+import { finishMcpTools, isDeniedMcpPath, mcpToolName } from "@tangebricks/sdk";
 import type { AppMcpTool, AppMcpToolSet } from "@tangebricks/sdk";
 import type { OpenApiSpec } from "./openapi.ts";
 import type { BrickManifestFile } from "./schemas.ts";
@@ -21,20 +22,10 @@ import type { ResolvedRoute } from "./declared-routes.ts";
 // body schema, its component references resolved) and, when the route reads an Idempotency-Key header,
 // `idempotencyKey`. The workspace header is never an argument: the key decides the workspace.
 
-/** Internal path prefixes that are never tools (matched on whole segments). */
-export const MCP_TOOL_DENYLIST: readonly string[] = Object.freeze([
-  "/api/auth",
-  "/api/platform",
-  "/api/message-outbox",
-  "/api/mcp",
-  "/platform",
-  "/__px",
-  "/poc",
-  "/mcp",
-]);
+// Story 4.17: the denylist lives in the sdk, which derives the entity tools when the app starts.
+export { MCP_TOOL_DENYLIST, isDeniedMcpPath } from "@tangebricks/sdk";
 
 const METHODS = ["get", "post", "put", "patch", "delete"] as const;
-const TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/;
 
 export interface DeriveMcpToolsOptions {
   /**
@@ -97,13 +88,6 @@ export function declaredToolRoutes(
   );
 }
 
-const underPrefix = (path: string, prefix: string) => path === prefix || path.startsWith(`${prefix}/`);
-
-/** Whether a path is internal and never a tool. */
-export function isDeniedMcpPath(path: string): boolean {
-  return MCP_TOOL_DENYLIST.some((prefix) => underPrefix(path, prefix));
-}
-
 const normalisePath = (path: string) => path.replace(/:([A-Za-z0-9_]+)/g, "{$1}").replace(/\/+$/, "");
 
 function resolveRefs(value: unknown, schemas: Record<string, unknown>, depth = 0): unknown {
@@ -123,16 +107,6 @@ function resolveRefs(value: unknown, schemas: Record<string, unknown>, depth = 0
 function workspaceGuarded(operation: Record<string, unknown>): boolean {
   const security = operation.security;
   return Array.isArray(security) && security.some((s) => typeof s === "object" && s !== null && "BearerAuth" in s && "WorkspaceHeader" in s);
-}
-
-function toolNameFor(method: string, path: string, operationId: unknown): string {
-  if (typeof operationId === "string" && TOOL_NAME.test(operationId)) return operationId;
-  const fromPath = `${method}_${path}`
-    .replace(/[{}]/g, "")
-    .replace(/[^A-Za-z0-9_.-]+/g, "_")
-    .replace(/_+/g, "_")
-    .replace(/_$/, "");
-  return fromPath.slice(0, 128);
 }
 
 /** The MCP tools of an app, from its OpenAPI document. Sorted by name; a name used twice gets a numeric suffix. */
@@ -193,7 +167,7 @@ export function deriveMcpTools(spec: OpenApiSpec, options: DeriveMcpToolsOptions
       }
       const summary = typeof operation.summary === "string" ? operation.summary : `${upper} ${path}`;
       tools.push({
-        name: toolNameFor(method, path, operation.operationId),
+        name: mcpToolName(method, path, operation.operationId),
         title: summary,
         description: `${summary}. Calls ${upper} ${path} with your API key and answers the route's HTTP status and JSON body.`,
         method: upper,
@@ -213,19 +187,5 @@ export function deriveMcpTools(spec: OpenApiSpec, options: DeriveMcpToolsOptions
       });
     }
   }
-  tools.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  // A name taken already gets the first free numeric suffix (never one another tool already has).
-  const taken = new Set(tools.map((t) => t.name));
-  const seen = new Set<string>();
-  for (const tool of tools) {
-    if (seen.has(tool.name)) {
-      let n = 2;
-      while (taken.has(`${tool.name.slice(0, 120)}_${n}`)) n += 1;
-      tool.name = `${tool.name.slice(0, 120)}_${n}`;
-      taken.add(tool.name);
-    }
-    seen.add(tool.name);
-  }
-  if (new Set(tools.map((t) => t.name)).size !== tools.length) throw new Error("mcp-tools: two tools have the same name");
-  return { version: 1, tools };
+  return finishMcpTools(tools);
 }

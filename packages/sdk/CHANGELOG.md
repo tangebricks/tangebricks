@@ -3,6 +3,14 @@
 `@tangebricks/sdk` stays at 0.0.0: it is consumed from this repository or as a packed tarball, and not yet from the public npm
 registry. Notable changes are listed here.
 
+## Story 4.17 — agents see every table
+
+- `withEntityTools(mcpTools, entities)`: an assembled app's MCP tools are `mcp-tools.json`'s brick tools plus the entity
+  tools derived from `src/entities.json` when the app starts, so a table added after create or eject is a tool too.
+  `AppMcpToolSet` gains `entityTools` (where the entity routes are mounted and which an API key reaches).
+- `entityMcpTools`, `entityFieldJsonSchema`, `finishMcpTools`, `mcpToolName`, `isDeniedMcpPath` and
+  `MCP_TOOL_DENYLIST` move here from the assembler, which reuses them.
+
 ## Fix — the legacy session-token sweep no longer shares a promise across requests
 
 - `hashLegacySessionTokensOnce` (and the hashed-session adapter that calls it) keeps only the fact that a database was

@@ -11,7 +11,7 @@ import { WORKFLOW_RUNS_PATH } from "../../packages/deploy/src/worker/proof-route
 import { isTenantWorkspaceId } from "../../packages/deploy/src/worker/graph-run.ts";
 import { assemble } from "../../packages/assembler/src/index.ts";
 import { catalog } from "../../packages/assembler/catalog.generated.ts";
-import { PX_RATE_LIMITS_DDL, createAppMcpHandler } from "../../packages/sdk/src/index.ts";
+import { PX_RATE_LIMITS_DDL, createAppMcpHandler, withEntityTools } from "../../packages/sdk/src/index.ts";
 import { openSqliteD1 } from "../lib/sqlite-d1.ts";
 import referencePreset from "../../presets/reference-ai-saas.blueprint.json" with { type: "json" };
 import { RequestGuardError, STUDIO_TEST_NAME_POLICY, createClient, memoryStore, openLedger } from "../../packages/deploy/src/provisioner/index.ts";
@@ -832,7 +832,7 @@ describe("scripts/live-studio-deploy.ts --blueprint reference-ai-saas (story 3.1
     const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
       new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
     const mcpHandler = createAppMcpHandler({
-      tools: JSON.parse(referenceAssembly.files["mcp-tools.json"]!),
+      tools: withEntityTools(JSON.parse(referenceAssembly.files["mcp-tools.json"]!), JSON.parse(referenceAssembly.files["src/entities.json"]!)),
       authenticate: async (token) => {
         const k = apiKeys.get(token);
         if (!k) return { ok: false, status: 401, code: "INVALID_API_KEY", message: "Invalid API key" };

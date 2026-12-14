@@ -18,8 +18,12 @@ Without public-api-keys there is no `/mcp` at all. The reference template (`pres
 
 ## The tools
 
-At assembly, the tools are derived from the app's `openapi.json` and written beside it as `mcp-tools.json`, in a fixed
-order (the same blueprint always gives the same bytes). One tool per real route a key can call:
+The brick tools are derived at assembly from the app's `openapi.json` and written beside it as `mcp-tools.json`, in a
+fixed order (the same blueprint always gives the same bytes). The entity tools are derived when the app starts, from
+`src/entities.json` (`withEntityTools` in `@tangebricks/sdk`; `mcp-tools.json`'s `entityTools` says where the entity
+routes are mounted). So a table you add to `src/entities.json` after create or eject is a tool as soon as the app
+restarts, and its routes get the same workspace guard and API-key identity as the others (its table still needs its
+migration). One tool per real route a key can call, sorted by name:
 
 - **Included:** only routes the assembler knows are mounted, behind the workspace guard and the API-key identity:
   - the declared entities' CRUD routes (`list_`, `create_`, `get_`, `update_`, `delete_<entity>`), served by the entity
@@ -121,6 +125,7 @@ stays behind the access key, like every other path.
 ## Where it lives
 
 - `packages/sdk/src/app-mcp.ts`: the handler (`createAppMcpHandler`).
+- `packages/sdk/src/entity-mcp-tools.ts`: the entity tools, from `src/entities.json` at start (`withEntityTools`).
 - `packages/assembler/src/mcp-tools.ts`: the tool derivation and the eligibility of declared routes
   (`declaredToolExclusion`); `declared-routes.ts` resolves a brick's `httpRoutes`; `openapi.ts` writes their operations;
   `assemble.ts` mounts it all.

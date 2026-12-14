@@ -134,7 +134,7 @@ const ACCESS_KEY_HEADER = "x-poc-key";
  * entity's collection is then listed over REST with the key, and the key's own audit is read with the key. Throws with
  * agentAccessProblems' findings (no secret in them); returns the summary line.
  */
-async function agentAccessCheck(folder: string, base: string, template: string, accessKey: string): Promise<string> {
+async function agentAccessCheck(base: string, template: string, accessKey: string): Promise<string> {
   const appFetch = (request: Request) => fetch(request);
   const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
   const client = createCookieClient(appFetch, base);
@@ -192,9 +192,9 @@ async function agentAccessCheck(folder: string, base: string, template: string, 
     id: created?.id ?? null,
   };
   if (created && created.status === 201 && created.id) {
-    // The entity route itself holds the row: its collection, as the app's mcp-tools.json names it, read with the key.
-    const tools = (JSON.parse(readFileSync(join(folder, "mcp-tools.json"), "utf8")) as { tools?: Array<{ name?: string; path?: string }> }).tools ?? [];
-    const path = tools.find((t) => t.name === created.tool)?.path;
+    // The entity route itself holds the row: its collection, as the app's create tool named it (story 4.17: the entity
+    // tools are derived from entities.json when the app starts, so they are not in mcp-tools.json), read with the key.
+    const path = created.path;
     if (path) {
       const listed = await appFetch(new Request(`${base}${path}?limit=100`, { headers: { accept: "application/json", authorization: `Bearer ${key}` } }));
       const body = (await listed.json().catch(() => ({}))) as { items?: Array<{ id?: unknown }> };
@@ -258,7 +258,7 @@ async function devCheck(folder: string, env: NodeJS.ProcessEnv, template: string
       throw new Error(`npm run dev did not apply the local migrations first:\n${hide(out.slice(-2000))}`);
     let agent: string;
     try {
-      agent = await agentAccessCheck(folder, base, template, accessKey);
+      agent = await agentAccessCheck(base, template, accessKey);
     } catch (error) {
       throw new Error(`${hide((error as Error).message)}\nwrangler dev's output:\n${hide(out.slice(-3000))}`);
     }

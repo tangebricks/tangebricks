@@ -1,5 +1,6 @@
 import { parseEntities } from "@tangebricks/sdk";
-import type { Entity, EntityField } from "@tangebricks/sdk";
+import { entityFieldJsonSchema } from "@tangebricks/sdk";
+import type { Entity } from "@tangebricks/sdk";
 import type { Blueprint, BrickManifestFile, Catalog } from "./schemas.ts";
 import { resolveDeclaredRoutes } from "./declared-routes.ts";
 import type { ResolvedRoute } from "./declared-routes.ts";
@@ -74,80 +75,6 @@ interface RawFieldShape {
 interface RawEntityShape {
   name: string;
   fields: RawFieldShape[];
-}
-
-function mapFieldToJsonSchema(field: RawFieldShape | EntityField): Record<string, unknown> {
-  const f = field as RawFieldShape;
-  switch (f.type) {
-    case "text":
-    case "string":
-      return {
-        type: "string",
-        ...(typeof f.maxLength === "number" ? { maxLength: f.maxLength } : {}),
-      };
-    case "number":
-    case "integer":
-      return {
-        type: "integer",
-        ...(typeof f.min === "number" ? { minimum: f.min } : {}),
-        ...(typeof f.max === "number" ? { maximum: f.max } : {}),
-      };
-    case "boolean":
-      return {
-        type: "boolean",
-      };
-    case "datetime":
-      return {
-        type: "string",
-        format: "date-time",
-      };
-    case "json":
-      return {
-        type: "object",
-        additionalProperties: true,
-      };
-    case "enum":
-      return {
-        type: "string",
-        enum: Array.isArray(f.values) ? [...f.values] : [],
-      };
-    case "relation": {
-      const target = typeof f.relation === "string" ? f.relation : f.target;
-      return {
-        type: "string",
-        format: "uuid",
-        description: typeof target === "string" ? `Relation to ${target}: the id of a ${target} in the same workspace` : "Relation identifier",
-        // Story 1.32: the target entity, machine-readable (an OpenAPI vendor extension), so a client that has only this
-        // document can create the target row first (see openapi-sample.ts).
-        ...(typeof target === "string" ? { "x-relation": target } : {}),
-      };
-    }
-    case "date":
-      return {
-        type: "string",
-        format: "date",
-      };
-    case "longtext":
-      return {
-        type: "string",
-        ...(typeof f.maxLength === "number" ? { maxLength: f.maxLength } : {}),
-      };
-    case "money":
-      return {
-        type: "object",
-        description: "An amount in minor units (1999 for 19.99) and its currency",
-        properties: {
-          amount: { type: "integer" },
-          currency: { type: "string", enum: Array.isArray(f.currencies) ? [...f.currencies] : [] },
-        },
-        required: ["amount", "currency"],
-        additionalProperties: false,
-      };
-    default:
-      return {
-        type: "string",
-      };
-  }
 }
 
 function normalizeOrderedBricks(
@@ -508,7 +435,7 @@ export function generateOpenApiSpec(
       const requiredInputFields: string[] = [];
 
       for (const field of entity.fields) {
-        fieldProps[field.name] = mapFieldToJsonSchema(field);
+        fieldProps[field.name] = entityFieldJsonSchema(field);
         if (field.required) {
           requiredInputFields.push(field.name);
         }

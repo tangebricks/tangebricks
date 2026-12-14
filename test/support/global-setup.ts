@@ -56,6 +56,21 @@ export function getBootBlueprints() {
   ];
 }
 
+/** Story 4.17: the table added-table.attack.test.ts adds to entities.json after assembly (no blueprint names it). */
+export const ADDED_TABLE = { name: "added_notes", fields: [{ name: "body", type: "text", required: true }] };
+
+/**
+ * Story 4.17: the max-compatible app assembled as out/added-table/, then one table added to its src/entities.json only
+ * (as a developer or agent would after eject or create), so the workerd test proves the app picks it up when it starts.
+ */
+async function writeAddedTableProject(): Promise<void> {
+  const max = getBootBlueprints().at(-1)!;
+  const result = assemble({ ...max, project: "added-table" }, catalog);
+  if (!result.ok) throw new Error(`the added-table blueprint did not assemble:\n  ${result.errors.join("\n  ")}`);
+  const entities = [...(JSON.parse(result.files["src/entities.json"]!) as unknown[]), ADDED_TABLE];
+  await writeProject(join(OUT_DIR, "added-table"), { ...result.files, "src/entities.json": JSON.stringify(entities, null, 2) + "\n" });
+}
+
 export default async function setup(): Promise<() => Promise<void>> {
   // Story 7.4: the token budget's Session A denominator, measured from the bricks on disk for the workerd tests.
   mkdirSync(OUT_DIR, { recursive: true });
@@ -87,6 +102,7 @@ export default async function setup(): Promise<() => Promise<void>> {
     const dir = join(OUT_DIR, project);
     await writeProject(dir, result.files);
   }
+  await writeAddedTableProject();
 
   return async () => {
     const problems: string[] = [];

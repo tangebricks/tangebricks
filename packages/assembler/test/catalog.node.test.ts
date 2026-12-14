@@ -117,6 +117,7 @@ describe("the assembler knows no brick", () => {
       "assemble.ts",
       "assets.ts",
       "declared-routes.ts",
+      "entity-runtime.ts",
       "hash.ts",
       "identity-stub.ts",
       "index.ts",

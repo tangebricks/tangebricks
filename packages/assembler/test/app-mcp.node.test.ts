@@ -4,6 +4,8 @@ import { assemble, generateOpenApiSpec } from "../src/index.ts";
 import type { Catalog } from "../src/index.ts";
 import { MCP_TOOL_DENYLIST, deriveMcpTools, isDeniedMcpPath } from "../src/mcp-tools.ts";
 import { catalog } from "../catalog.generated.ts";
+import { withEntityTools } from "@tangebricks/sdk";
+import type { AppMcpToolSet } from "@tangebricks/sdk";
 import referencePreset from "../../../presets/reference-ai-saas.blueprint.json" with { type: "json" };
 
 type Manifest = Catalog["bricks"][string]["manifest"];
@@ -84,16 +86,23 @@ describe("mounting the app's MCP server (story 3.8)", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     const entry = result.files["src/index.ts"]!;
-    expect(entry).toContain('import { createAppMcpHandler, createHttpGuard } from "@tangebricks/sdk";');
+    expect(entry).toContain('import { createAppMcpHandler, createHttpGuard, withEntityTools } from "@tangebricks/sdk";');
     expect(entry).toContain('import { recorder } from "@x/audit-brick";');
     expect(entry).toContain('import { createKeyRoutes, keyIdentity, keyMcpAuth } from "@x/key-brick";');
     expect(entry).toContain('import mcpTools from "../mcp-tools.json";');
-    expect(entry).toContain('app.all("/mcp", createAppMcpHandler({ tools: mcpTools as never, authenticate: keyMcpAuth, audit: recorder,');
+    // Story 4.17: the entity tools are derived from entities.json when the app starts.
+    expect(entry).toContain(
+      'app.all("/mcp", createAppMcpHandler({ tools: withEntityTools(mcpTools as never, entities), authenticate: keyMcpAuth, audit: recorder,',
+    );
     // Before the API guards: /mcp is not under /api, and it is its own route.
     expect(entry.indexOf('app.all("/mcp"')).toBeLessThan(entry.indexOf("createHttpGuard({"));
     expect(Object.keys(result.files).some((f) => f.endsWith("px_rate_limits.sql"))).toBe(true);
-    const tools = JSON.parse(result.files["mcp-tools.json"]!) as { version: number; tools: Array<{ name: string; method: string; path: string }> };
-    expect(tools.version).toBe(1);
+    const file = JSON.parse(result.files["mcp-tools.json"]!) as AppMcpToolSet;
+    expect(file.version).toBe(1);
+    // Story 4.17: the file lists the brick tools (none here) and says where the entity tools come from.
+    expect(file.tools).toEqual([]);
+    expect(file.entityTools).toEqual({ mount: "/api", brick: "records-brick", collection: true, item: true });
+    const tools = withEntityTools(file, JSON.parse(result.files["src/entities.json"]!));
     // Only the declared entity's real CRUD routes: never a brick-level placeholder (GET/POST /api/things, /api/meters),
     // never the key brick's own routes.
     expect(tools.tools.map((t) => `${t.method} ${t.path}`)).toEqual([
@@ -149,11 +158,8 @@ describe("mounting the app's MCP server (story 3.8)", () => {
     const result = assemble(referencePreset, catalog);
     expect(result.ok, result.ok ? "" : result.errors.join("; ")).toBe(true);
     if (!result.ok) return;
-    const tools = (
-      JSON.parse(result.files["mcp-tools.json"]!) as {
-        tools: Array<{ name: string; method: string; path: string; readOnly: boolean; brick?: string; idempotencyKey?: string }>;
-      }
-    ).tools;
+    // Story 4.17: the brick tools of mcp-tools.json and the entity tools of entities.json, as the app serves them.
+    const tools = withEntityTools(JSON.parse(result.files["mcp-tools.json"]!) as AppMcpToolSet, JSON.parse(result.files["src/entities.json"]!)).tools;
     // The entity's five working routes, and (story 6.11) the routes subscription-plans, metered-usage and
     // edge-traffic-armor declare behind their workspace guard: no brick-level placeholder, no webhook prefix
     // (/api/payments, /api/message-webhooks), nothing that is not mounted behind the workspace guard and the key identity.

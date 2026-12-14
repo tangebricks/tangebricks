@@ -247,6 +247,8 @@ export type {
   AppMcpTool,
   AppMcpToolSet,
 } from "./app-mcp.ts";
+export { MCP_TOOL_DENYLIST, entityFieldJsonSchema, entityMcpTools, finishMcpTools, isDeniedMcpPath, mcpToolName, withEntityTools } from "./entity-mcp-tools.ts";
+export type { EntityToolsConfig } from "./entity-mcp-tools.ts";
 export { SEND_MESSAGE_SETTINGS, SEND_TO_EMPTY, SEND_TO_EMPTY_COPY, sendMessageFromStep } from "./send-message-settings.ts";
 export type { SendMessageFromStep } from "./send-message-settings.ts";
 export { TRIGGER_OUTPUT_SHAPES, correctedTriggerPath, triggerOutputFields, triggerOutputShape } from "./trigger-outputs.ts";
