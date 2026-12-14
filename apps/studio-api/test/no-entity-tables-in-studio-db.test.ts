@@ -20,7 +20,7 @@ const sandboxDbB = (env as unknown as { SANDBOX_DB_B: D1Like }).SANDBOX_DB_B;
 const envWithoutAppDb: StudioApiEnv = studioEnv;
 
 /** Tables a generated app (entities or bricks) would create; none may ever appear in STUDIO_DB. */
-const APP_TABLES = ["ent_usage_ledgers", "ent_invoices", "credit_wallets", "credit_ledger"];
+const APP_TABLES = ["ent_sample_usage_entries", "ent_invoices", "credit_wallets", "credit_ledger"];
 
 interface TestUser {
   userId: string;
@@ -138,14 +138,16 @@ describe("story 17: generated-app entity tables stay out of STUDIO_DB", () => {
     const deploy = (await deployRes.json()) as { sandboxId: string };
     expect(getStudioSandboxPlatform().getDatabase(deploy.sandboxId)?.rawD1).toBe(sandboxDbA);
     const sandboxTables = await listTableNames(sandboxDbA);
-    expect(sandboxTables).toContain("ent_usage_ledgers");
+    expect(sandboxTables).toContain("ent_sample_usage_entries");
     expect(sandboxTables).toContain("credit_wallets");
     expectNoAppTables(await listTableNames(studioDb));
 
     // Data browser list and read go to the sandbox D1.
     const tablesRes = await user.req(`/api/projects/${project}/environments/preview/data/tables?workspaceId=ws_s17&orgId=${user.orgId}`);
     expect(tablesRes.status).toBe(200);
-    const rowsRes = await user.req(`/api/projects/${project}/environments/preview/data/tables/usage_ledgers/rows?workspaceId=ws_s17&orgId=${user.orgId}`);
+    const rowsRes = await user.req(
+      `/api/projects/${project}/environments/preview/data/tables/sample_usage_entries/rows?workspaceId=ws_s17&orgId=${user.orgId}`,
+    );
     expect(rowsRes.status).toBe(200);
 
     // SEED_SANDBOX: rows (real entity columns) land in the sandbox D1, not STUDIO_DB.
@@ -153,7 +155,7 @@ describe("story 17: generated-app entity tables stay out of STUDIO_DB", () => {
       body: {
         orgId: user.orgId,
         tables: {
-          ent_usage_ledgers: [{ id: "s17_row_1", workspace_id: "ws_s17", title: "Seeded into the sandbox", status: "active" }],
+          ent_sample_usage_entries: [{ id: "s17_row_1", workspace_id: "ws_s17", title: "Seeded into the sandbox", status: "active" }],
         },
       },
     });
@@ -163,11 +165,13 @@ describe("story 17: generated-app entity tables stay out of STUDIO_DB", () => {
     expect(seedBody.dataStore).toEqual({ kind: "sandbox", sandboxId: deploy.sandboxId });
     // Story 8.12: the template's sample rows are in the sandbox too (workspace ws_default); this seed wrote ws_s17's.
     const sandboxRows = await sandboxDbA
-      .prepare("SELECT id, title, status FROM ent_usage_ledgers WHERE workspace_id = ?")
+      .prepare("SELECT id, title, status FROM ent_sample_usage_entries WHERE workspace_id = ?")
       .bind("ws_s17")
       .all<{ id: string; title: string; status: string }>();
     expect(sandboxRows.results).toEqual([{ id: "s17_row_1", title: "Seeded into the sandbox", status: "active" }]);
-    const readBackRes = await user.req(`/api/projects/${project}/environments/preview/data/tables/usage_ledgers/rows?workspaceId=ws_s17&orgId=${user.orgId}`);
+    const readBackRes = await user.req(
+      `/api/projects/${project}/environments/preview/data/tables/sample_usage_entries/rows?workspaceId=ws_s17&orgId=${user.orgId}`,
+    );
     expect(readBackRes.status).toBe(200);
     const readBack = (await readBackRes.json()) as { rows: Array<{ id: string }> };
     expect(readBack.rows.map((r) => r.id)).toEqual(["s17_row_1"]);

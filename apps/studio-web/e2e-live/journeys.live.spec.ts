@@ -136,8 +136,8 @@ test("J1 on the deployed Studio: a new user signs up, starts from the AI Credits
   expect(stepStates.every((s) => s === "done")).toBe(true);
   const sampleStep = steps.filter({ hasText: "Add sample data" });
   await expect(sampleStep).toHaveCount(1);
-  const sampleSentence = ((await sampleStep.textContent()) ?? "").match(/Added \d+ sample rows to usage_ledgers\./)?.[0] ?? "";
-  expect(sampleSentence).toMatch(/^Added \d+ sample rows to usage_ledgers\.$/);
+  const sampleSentence = ((await sampleStep.textContent()) ?? "").match(/Added \d+ sample rows to sample_usage_entries\./)?.[0] ?? "";
+  expect(sampleSentence).toMatch(/^Added \d+ sample rows to sample_usage_entries\.$/);
   const line = (await page.getByTestId("try-line").textContent()) ?? "";
   j1.record(
     "Try your app",
@@ -145,7 +145,7 @@ test("J1 on the deployed Studio: a new user signs up, starts from the AI Credits
   );
 
   // Send request: a working JSON answer with the sample rows.
-  const samplePath = `/api/projects/${project}/sandbox/app/data/usage_ledgers`;
+  const samplePath = `/api/projects/${project}/sandbox/app/data/sample_usage_entries`;
   expect((await section.locator('[data-slot="sample-request"]').textContent()) ?? "").toBe(`GET ${new URL(samplePath, liveUrl).href}`);
   const answered = page.waitForResponse((r) => new URL(r.url()).pathname === samplePath && r.request().method() === "GET", { timeout: 30_000 });
   await section.getByTestId("try-send-request").click();
@@ -155,8 +155,8 @@ test("J1 on the deployed Studio: a new user signs up, starts from the AI Credits
   const answer = (await fromPage.json()) as SampleAnswer;
   const response = section.getByTestId("try-response");
   await expect(response).toHaveAttribute("data-status", "200", { timeout: 30_000 });
-  await expect(response).toContainText('"table": "ent_usage_ledgers"');
-  expect(answer).toMatchObject({ ok: true, table: "ent_usage_ledgers", truncated: false });
+  await expect(response).toContainText('"table": "ent_sample_usage_entries"');
+  expect(answer).toMatchObject({ ok: true, table: "ent_sample_usage_entries", truncated: false });
   expect(answer.rows).toHaveLength(Number(sampleSentence.match(/\d+/)?.[0]));
   for (const row of answer.rows ?? []) expect(String(row.title)).toMatch(/credits/);
   const people = [...new Set((answer.rows ?? []).map((r) => String(r.title).split(/ (?:bought|used)|'s /)[0]))].sort();

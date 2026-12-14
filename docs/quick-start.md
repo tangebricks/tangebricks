@@ -12,6 +12,16 @@ npm run dev
 folder must not exist yet, or must be empty. Its name becomes the Worker's name and the D1 database's name, lowercased,
 with anything but letters, digits and dashes turned into dashes (the name it uses is shown when it differs).
 
+npm 11 may warn during the install that `esbuild` and `workerd` have install scripts not covered by `allowScripts`
+(or that their install scripts were skipped). The warning is safe to ignore: both get their program from a
+platform-specific package that npm installs as an optional dependency, and their install script only checks that it is
+there (and fetches it if it is missing, which happens only when optional dependencies are turned off). To approve them anyway, run `npm approve-scripts esbuild workerd` in the app's folder (it records them under
+`allowScripts` in `package.json`), then `npm rebuild esbuild workerd`.
+
+Until the v0.6.0 release, npm's `latest` tag may point at an older release candidate than `next`. To get the newest
+one, use `npm create @tangebricks@next my-app` instead. The app pins the exact `@tangebricks/*` versions it was made
+with either way.
+
 ## What you get
 
 The default app is `reference-ai-saas`: an AI SaaS on credits, with sign-in, workspaces, an LLM gateway billed in
@@ -26,6 +36,11 @@ npm create @tangebricks@latest my-app -- --preset b2b-workspace-app
 |---|---|
 | `reference-ai-saas` (default) | AI SaaS on credits: sign-in, workspaces, LLM gateway billed in credits, plans, usage metering, API keys, audit trail |
 | `b2b-workspace-app` | B2B workspace app: sign-in, workspaces, roles, API keys, audit trail, feature flags, in-app notifications, outbound webhooks |
+
+`reference-ai-saas` also has one sample table, `sample_usage_entries` (a title and a status), and a sample workflow,
+`credit_grant_flow`, that grants credits and writes a row to it. They show how a table and a workflow fit together;
+the real credit ledger and usage meters belong to the `credit-wallet` and `metered-usage` bricks. Keep them, or replace them with your own tables
+(see [Add a table](#add-a-table)).
 
 ### Agents can use it from day one
 
@@ -72,6 +87,13 @@ This applies the migrations to a local D1 database, then starts `wrangler dev --
 in dev is Workers AI, which has no local version: in `reference-ai-saas` the LLM gateway's calls fail under
 `npm run dev`. To try them, log in and run `npx wrangler dev` instead; the AI calls then run on your account and are
 billed to it.
+
+Locally, nothing is emailed: the app prints each sign-in code in the terminal running `npm run dev`
+(`Sign-in code for you@example.com: 123456`), and core-auth's own sign-in limits are raised for local use (Better
+Auth's short burst limits still apply). See
+[Where is my sign-in code?](troubleshooting.md#where-is-my-sign-in-code). On Windows, if a new `npm run dev` starts on
+port 8788 instead of 8787, an old one is still running: see
+[`npm run dev` starts on 8788](troubleshooting.md#npm-run-dev-starts-on-8788-with-old-settings).
 
 `.dev.vars` holds the local secrets. `npm create` gave each secret the app makes for itself (the session secret,
 `BETTER_AUTH_SECRET`) a random value. `.gitignore` lists `.dev.vars`: never commit it. `.dev.vars.example` lists every

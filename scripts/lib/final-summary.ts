@@ -47,7 +47,7 @@ export interface FinalSummaryJudgement {
   unknown: string[];
 }
 
-// Markdown `*`, backticks and `_` emphasis wrappers go; an underscore inside a name (usage_ledgers) stays.
+// Markdown `*`, backticks and `_` emphasis wrappers go; an underscore inside a name (sample_usage_entries) stays.
 const normalise = (text: string) =>
   text
     .replace(/\r\n?/g, "\n")

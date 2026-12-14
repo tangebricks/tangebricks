@@ -2902,7 +2902,7 @@ async function runChangeLiveApp(p: {
 /**
  * Story 3.8: benchmark line 12 on the live reference app. The signed-in owner (the cookie client) creates two API keys in
  * its workspace, a full one and a read-only one. A second agent (the official MCP client, nothing but the key) then
- * connects to the app's /mcp, lists the tools, creates a usage_ledgers row through the create tool and reads it back
+ * connects to the app's /mcp, lists the tools, creates a sample_usage_entries row through the create tool and reads it back
  * through the read tool; with the read-only key it sees no write tool and its create is refused (403). The same read over
  * plain HTTP with the key must give the same answer. A caller with no key, or with only the session cookie, is refused
  * (401). The owner then reads the audit log: one mcp.tool_call row per call, with the tool, the status and the key id.
@@ -2946,7 +2946,9 @@ async function runMcpSecondAgent(p: {
   const report = await secondAgentViaMcp({ origin, key: fullKey, readKey, fetch: p.workerFetch, clientName: "tangebricks-live-second-agent" });
   const createdId = report.detail.create?.id ?? null;
   const viaHttp = createdId
-    ? await p.workerFetch(new Request(`${origin}/api/usage_ledgers/${encodeURIComponent(createdId)}`, { headers: { authorization: `Bearer ${fullKey}` } }))
+    ? await p.workerFetch(
+        new Request(`${origin}/api/sample_usage_entries/${encodeURIComponent(createdId)}`, { headers: { authorization: `Bearer ${fullKey}` } }),
+      )
     : null;
   const httpBody = viaHttp ? ((await viaHttp.json().catch(() => ({}))) as { item?: { id?: unknown } }) : {};
   const audit = await browser.request("GET", "/api/audit/events?action=mcp.tool_call&limit=100", undefined, inWorkspace);

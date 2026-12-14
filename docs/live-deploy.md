@@ -126,8 +126,8 @@ It proves that a stranger can open a deployed app and sign up, with no access ke
    - is refused on the graph Workflow trigger (`POST /__px/workflow-runs`) and on `/readyz` (401: they keep the key);
    - story 3.8 (step 4a): creates a full and a read-only API key in its workspace with its cookie session. A second agent
      (the official MCP client, holding only a key, never the access key or a cookie) connects to the app's `/mcp`, lists
-     the tools, creates a `usage_ledgers` row through `create_usage_ledgers` and reads it back through
-     `get_usage_ledgers`; with the read-only key it sees no write tool and its create is refused (403 `API_KEY_SCOPE`).
+     the tools, creates a `sample_usage_entries` row through `create_sample_usage_entries` and reads it back through
+     `get_sample_usage_entries`; with the read-only key it sees no write tool and its create is refused (403 `API_KEY_SCOPE`).
      This is benchmark line 12, judged by the same code (`scripts/lib/mcp-second-agent.ts`), and it must pass. The same
      read over plain HTTP with the key must answer the same; `/mcp` with no key, or with only the session cookie, must
      answer 401; the owner's audit log, counting only the rows the app wrote itself (`via_capability`), must hold an

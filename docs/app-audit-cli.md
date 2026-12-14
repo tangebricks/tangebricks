@@ -14,9 +14,9 @@ https://my-app.example.workers.dev: actor apikey:key_3f… in workspace ws_…
 3 MCP tool call(s), 0 other event(s)
 
 TIME                      TOOL                            STATUS                ROUTE
-2026-11-29T03:10:01.120Z  list_usage_ledgers              200                   GET /api/usage_ledgers
-2026-11-29T03:10:01.480Z  get_usage_ledgers               200                   GET /api/usage_ledgers/{id}
-2026-11-29T03:10:02.015Z  create_usage_ledgers            403 (over-scope)      POST /api/usage_ledgers
+2026-11-29T03:10:01.120Z  list_sample_usage_entries       200                   GET /api/sample_usage_entries
+2026-11-29T03:10:01.480Z  get_sample_usage_entries        200                   GET /api/sample_usage_entries/{id}
+2026-11-29T03:10:02.015Z  create_sample_usage_entries     403 (over-scope)      POST /api/sample_usage_entries
 ```
 
 | Option | Meaning |

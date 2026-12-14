@@ -37,7 +37,7 @@
   ],
   "entities": [
     {
-      "name": "usage_ledgers",
+      "name": "sample_usage_entries",
       "fields": [
         {
           "name": "title",
@@ -99,9 +99,9 @@
         {
           "id": "n_record",
           "type": "dynamic-entities.create_record",
-          "label": "Log Usage Ledger Entry",
+          "label": "Log Sample Usage Entry",
           "data": {
-            "entity": "usage_ledgers"
+            "entity": "sample_usage_entries"
           },
           "position": {
             "x": 720,

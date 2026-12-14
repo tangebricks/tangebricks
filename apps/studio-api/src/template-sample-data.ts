@@ -38,7 +38,7 @@ export const STARTER_TEMPLATE_SAMPLE_DATA: Record<StarterTemplateId, TemplateSam
   "ai-credits-saas": {
     workspaceId: STUDIO_PREVIEW_WORKSPACE,
     tables: {
-      usage_ledgers: [
+      sample_usage_entries: [
         { title: "Asha Rao bought 500 credits on the Starter plan", status: "active" },
         { title: "Asha Rao used 40 credits to summarise a sales call", status: "active" },
         { title: "Ben Okafor bought 2000 credits on the Pro plan", status: "active" },
@@ -85,7 +85,7 @@ export const STARTER_TEMPLATE_SAMPLE_DATA: Record<StarterTemplateId, TemplateSam
   "reference-ai-saas": {
     workspaceId: STUDIO_PREVIEW_WORKSPACE,
     tables: {
-      usage_ledgers: [
+      sample_usage_entries: [
         { title: "Asha Rao signed up and got 100 free credits", status: "active" },
         { title: "Asha Rao used 8 credits to generate a product tagline", status: "active" },
         { title: "Ben Okafor bought 1000 credits on the Pro plan", status: "active" },

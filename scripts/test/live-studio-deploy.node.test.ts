@@ -819,7 +819,7 @@ describe("scripts/live-studio-deploy.ts --blueprint reference-ai-saas (story 3.1
     // signature itself is verified by the real library in the workerd tests, not by this fake.
     const passkeyChallenges = new Map<string, { challenge: string; user?: string }>();
     const passkeys = new Map<string, string>();
-    // Story 3.8: API keys (minted by a signed-in owner), the usage_ledgers entity behind them, the audit log, and /mcp as
+    // Story 3.8: API keys (minted by a signed-in owner), the sample_usage_entries entity behind them, the audit log, and /mcp as
     // the real sdk handler with the reference template's own derived tools.
     const apiKeys = new Map<string, { id: string; scopes: string[] }>();
     let auditClock = 0;
@@ -955,7 +955,7 @@ describe("scripts/live-studio-deploy.ts --blueprint reference-ai-saas (story 3.1
         const offset = Number(url.searchParams.get("offset") ?? 0);
         return json(200, { events: own.slice(offset, offset + Number(url.searchParams.get("limit") ?? 50)) });
       }
-      if (url.pathname.startsWith("/api/usage_ledgers")) {
+      if (url.pathname.startsWith("/api/sample_usage_entries")) {
         if (!apiKey) return json(401, { error: { code: "INVALID_API_KEY" } });
         if (!apiKey.scopes.includes("*") && request.method !== "GET")
           return json(403, { error: { code: "API_KEY_SCOPE", message: "This API key may only read" } });
@@ -1351,9 +1351,9 @@ describe("scripts/live-studio-deploy.ts --blueprint reference-ai-saas (story 3.1
         benchmarkLine12: { outcome: "pass" },
         agent: {
           protocolVersion: "2025-11-25",
-          entity: "usage_ledgers",
-          create: { tool: "create_usage_ledgers", status: 201 },
-          read: { tool: "get_usage_ledgers", status: 200, sameRow: true },
+          entity: "sample_usage_entries",
+          create: { tool: "create_sample_usage_entries", status: 201 },
+          read: { tool: "get_sample_usage_entries", status: 200, sameRow: true },
           readOnlyKey: { writeToolsListed: 0, writeRefusedStatus: 403, writeRefusedCode: "API_KEY_SCOPE" },
         },
         sameAnswerOverHttp: true,
@@ -1370,8 +1370,8 @@ describe("scripts/live-studio-deploy.ts --blueprint reference-ai-saas (story 3.1
         auditCli: {
           benchmarkLine11: { outcome: "pass" },
           keys: [
-            { label: "full key", exitCode: 0, listed: ["create_usage_ledgers 201", "get_usage_ledgers 200"], match: true, error: null },
-            { label: "read-only key", exitCode: 0, listed: ["create_usage_ledgers 403"], match: true, error: null },
+            { label: "full key", exitCode: 0, listed: ["create_sample_usage_entries 201", "get_sample_usage_entries 200"], match: true, error: null },
+            { label: "read-only key", exitCode: 0, listed: ["create_sample_usage_entries 403"], match: true, error: null },
           ],
         },
       });

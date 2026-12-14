@@ -76,8 +76,8 @@ test("Template sample data on the deployed Studio: the first sandbox deploy of a
   const sampleStep = stepItems.filter({ hasText: "Add sample data" });
   await expect(sampleStep).toHaveCount(1);
   await expect(sampleStep).toHaveAttribute("data-state", "done");
-  const sampleSentence = ((await sampleStep.textContent()) ?? "").match(/Added \d+ sample rows to usage_ledgers\./)?.[0] ?? "";
-  expect(sampleSentence).toMatch(/^Added \d+ sample rows to usage_ledgers\.$/);
+  const sampleSentence = ((await sampleStep.textContent()) ?? "").match(/Added \d+ sample rows to sample_usage_entries\./)?.[0] ?? "";
+  expect(sampleSentence).toMatch(/^Added \d+ sample rows to sample_usage_entries\.$/);
   const stepTitles = await stepItems.locator(".type-label").allTextContents();
   const line = (await page.getByTestId("try-line").textContent()) ?? "";
   record(
@@ -86,7 +86,7 @@ test("Template sample data on the deployed Studio: the first sandbox deploy of a
   );
 
   // The sample request from the page: Send request shows the rows.
-  const samplePath = `/api/projects/${project}/sandbox/app/data/usage_ledgers`;
+  const samplePath = `/api/projects/${project}/sandbox/app/data/sample_usage_entries`;
   expect((await section.locator('[data-slot="sample-request"]').textContent()) ?? "").toBe(`GET ${new URL(samplePath, liveUrl).href}`);
   const answered = page.waitForResponse((r) => new URL(r.url()).pathname === samplePath && r.request().method() === "GET", { timeout: 30_000 });
   await section.getByTestId("try-send-request").click();
@@ -94,10 +94,10 @@ test("Template sample data on the deployed Studio: the first sandbox deploy of a
   const pageAnswer = (await fromPage.json()) as SampleAnswer;
   const response = section.getByTestId("try-response");
   await expect(response).toHaveAttribute("data-status", "200", { timeout: 30_000 });
-  await expect(response).toContainText('"table": "ent_usage_ledgers"');
+  await expect(response).toContainText('"table": "ent_sample_usage_entries"');
   await expect(response).toContainText("credits");
   expect(fromPage.status()).toBe(200);
-  expect(pageAnswer).toMatchObject({ ok: true, table: "ent_usage_ledgers", truncated: false });
+  expect(pageAnswer).toMatchObject({ ok: true, table: "ent_sample_usage_entries", truncated: false });
   const rowCount = Number(sampleSentence.match(/\d+/)?.[0]);
   expect(pageAnswer.rows).toHaveLength(rowCount);
   for (const row of pageAnswer.rows ?? []) {

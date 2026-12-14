@@ -95,13 +95,13 @@ test.describe("Story 8.11: Try your app", () => {
     }
     await expect(section(page).getByText("Start your app", { exact: true })).toBeVisible();
     await expect(section(page).getByText("Add sample data", { exact: true })).toBeVisible();
-    await expect(section(page)).toContainText("Added 6 sample rows to usage_ledgers.");
+    await expect(section(page)).toContainText("Added 6 sample rows to sample_usage_entries.");
     await expect(page.getByTestId("try-line")).toHaveText(/^Your app is running in the sandbox\. Done in \d+(\.\d)? seconds?\.$/);
 
-    // The sample request: the app's usage_ledgers table, copyable, and Send request answers its JSON.
+    // The sample request: the app's sample_usage_entries table, copyable, and Send request answers its JSON.
     const request = section(page).locator('[data-slot="sample-request"]');
-    await expect(request).toHaveText(`GET http://127.0.0.1:4173/api/projects/${project}/sandbox/app/data/usage_ledgers`);
-    await expect(section(page)).toContainText("Studio reads your app's usage_ledgers table at");
+    await expect(request).toHaveText(`GET http://127.0.0.1:4173/api/projects/${project}/sandbox/app/data/sample_usage_entries`);
+    await expect(section(page)).toContainText("Studio reads your app's sample_usage_entries table at");
     await expect(page.getByTestId("overview-try-announcer")).toHaveText(/^Your app is running in the sandbox\. Done in /);
     await section(page).getByRole("button", { name: "Copy request" }).click();
     await expect(
@@ -112,10 +112,10 @@ test.describe("Story 8.11: Try your app", () => {
     await section(page).getByTestId("try-send-request").click();
     const response = section(page).getByTestId("try-response");
     await expect(response).toHaveAttribute("data-status", "200", { timeout: 15_000 });
-    await expect(response).toContainText('"table": "ent_usage_ledgers"');
+    await expect(response).toContainText('"table": "ent_sample_usage_entries"');
     // Story 8.12: the first deploy wrote the template's sample rows, so the request answers them.
     await expect(response).toContainText("Asha Rao bought 500 credits on the Starter plan");
-    const direct = await page.request.get(`/api/projects/${project}/sandbox/app/data/usage_ledgers`);
+    const direct = await page.request.get(`/api/projects/${project}/sandbox/app/data/sample_usage_entries`);
     expect(direct.status()).toBe(200);
     expect(direct.headers()["content-type"]).toContain("application/json");
     const answer = (await direct.json()) as {
@@ -124,7 +124,7 @@ test.describe("Story 8.11: Try your app", () => {
       rows: Array<{ title: string; status: string; workspace_id: string }>;
       truncated: boolean;
     };
-    expect(answer).toMatchObject({ ok: true, table: "ent_usage_ledgers", truncated: false });
+    expect(answer).toMatchObject({ ok: true, table: "ent_sample_usage_entries", truncated: false });
     expect(answer.rows).toHaveLength(6);
     expect(answer.rows.every((row) => row.workspace_id === "ws_default")).toBe(true);
     expect(answer.rows.map((row) => row.title)).toContain("Ben Okafor used 120 credits to draft three product descriptions");

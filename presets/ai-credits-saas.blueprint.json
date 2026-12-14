@@ -14,7 +14,7 @@
   ],
   "entities": [
     {
-      "name": "usage_ledgers",
+      "name": "sample_usage_entries",
       "fields": [
         { "name": "title", "type": "text", "required": true },
         { "name": "status", "type": "enum", "values": ["active", "archived"] }
@@ -57,8 +57,8 @@
         {
           "id": "n_record",
           "type": "dynamic-entities.create_record",
-          "label": "Log Usage Ledger Entry",
-          "data": { "entity": "usage_ledgers" },
+          "label": "Log Sample Usage Entry",
+          "data": { "entity": "sample_usage_entries" },
           "position": { "x": 720, "y": 180 }
         },
         {

@@ -49,7 +49,7 @@ migration). One tool per real route a key can call, sorted by name:
 - **Never included:** sign-in and other routes outside the workspace guard; webhook ingress; any path under `/api/auth`,
   `/api/platform`, `/api/message-outbox`, `/api/mcp`, `/platform`, `/__px`, `/poc` or `/mcp`; every route a brick
   declares exempt from permission checks (`permissionExempt`, any kind); and the key brick's own key-management routes.
-- **Name:** the operation's `operationId` (`create_usage_ledgers`), or the method and path when it has none. A name used
+- **Name:** the operation's `operationId` (`create_sample_usage_entries`), or the method and path when it has none. A name used
   twice gets the first free numeric suffix; names are unique.
 - **Arguments:** the path parameters, the query parameters, and `body` (the request body schema) when the operation takes
   one; and `idempotencyKey` (1 to 200 visible characters) when the route reads an `Idempotency-Key` header, sent as that
@@ -82,7 +82,7 @@ curl -X POST "$APP/api/api-keys" -b cookies.txt -H "Origin: $APP" -H "x-workspac
 
 # 2. Point the agent's MCP client at $APP/mcp with the header Authorization: Bearer sk_live_…
 curl "$APP/mcp" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"create_usage_ledgers","arguments":{"body":{"title":"From the agent"}}}}'
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"create_sample_usage_entries","arguments":{"body":{"title":"From the agent"}}}}'
 ```
 
 In public app mode (a real identity such as core-auth), `/mcp` needs no access key, like `/api`; with the stub identity it

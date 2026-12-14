@@ -2830,10 +2830,10 @@ describe("story 3.9: line 8, the agent's final summary, judged against the final
   });
 
   test("_underscore_ emphasis is dropped; an underscore inside a name stays", () => {
-    const ids = { entities: ["usage_ledgers", "books"], bricks: ["dynamic-entities"], previewUrl: URL_ };
-    const emphasised = judgeFinalSummary(block(withLists("_usage_ledgers_, __books__", "_dynamic-entities_")), ids);
+    const ids = { entities: ["sample_usage_entries", "books"], bricks: ["dynamic-entities"], previewUrl: URL_ };
+    const emphasised = judgeFinalSummary(block(withLists("_sample_usage_entries_, __books__", "_dynamic-entities_")), ids);
     expect(emphasised.outcome, emphasised.evidence).toBe("pass");
-    expect(judgeFinalSummary(block(withLists("usage ledgers, books", "dynamic-entities")), ids).missing).toEqual(["entity usage_ledgers"]);
+    expect(judgeFinalSummary(block(withLists("sample usage entries, books", "dynamic-entities")), ids).missing).toEqual(["entity sample_usage_entries"]);
   });
 });
 
@@ -2878,7 +2878,7 @@ describe("story 1.36: template-start mode (the agent edits an existing template)
       expect(record.incompleteReason, lines.join("\n")).toBeNull();
       // the owner's import happened before the agent's first call
       expect(summaryAtStart).toContain("llm-gateway");
-      expect(summaryAtStart).toContain("usage_ledgers");
+      expect(summaryAtStart).toContain("sample_usage_entries");
       expect(cli.inputs[0]!.prompt).toContain(
         `The project already holds the "${TEMPLATE}" template from \`npm create @tangebricks\` (the offered template's description).`,
       );
@@ -2992,7 +2992,7 @@ describe("story 1.36: template-start mode (the agent edits an existing template)
   test("the owner accepts removing a brick or entity the brief does not list, and still rejects enabling or configuring one", () => {
     const review: ReviewFile = { bricks: ["multi-workspace", "dynamic-entities"], entities: ["book*"], decisions: [] };
     expect(reviewProposal(review, [{ opId: "rm", type: "remove_brick", brickId: "credit-wallet" }])).toEqual({ accept: true });
-    expect(reviewProposal(review, [{ opId: "rm-e", type: "remove_entity", name: "usage_ledgers" }])).toEqual({ accept: true });
+    expect(reviewProposal(review, [{ opId: "rm-e", type: "remove_entity", name: "sample_usage_entries" }])).toEqual({ accept: true });
     expect(reviewProposal(review, [{ opId: "on", type: "enable_brick", brickId: "credit-wallet" }])).toEqual({
       accept: false,
       reason: 'op "on" (enable_brick) touches brick "credit-wallet", which the brief does not need',

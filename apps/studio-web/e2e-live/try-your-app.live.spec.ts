@@ -139,7 +139,7 @@ test("Try your app on the deployed Studio: a new template project shows each ste
   );
 
   const sample = (await section.locator('[data-slot="sample-request"]').textContent()) ?? "";
-  const samplePath = `/api/projects/${project}/sandbox/app/data/usage_ledgers`;
+  const samplePath = `/api/projects/${project}/sandbox/app/data/sample_usage_entries`;
   expect(sample).toBe(`GET ${new URL(samplePath, liveUrl).href}`);
   // The sample request reaches the sandbox every time: Send request from the page, then GETs with the same session.
   const SENDS = 5;
@@ -151,7 +151,7 @@ test("Try your app on the deployed Studio: a new template project shows each ste
     const r = await answered;
     pageStatuses.push(r.status());
     await expect(response).toHaveAttribute("data-status", "200", { timeout: 30_000 });
-    await expect(response).toContainText('"table": "ent_usage_ledgers"');
+    await expect(response).toContainText('"table": "ent_sample_usage_entries"');
   }
   expect(pageStatuses).toEqual(Array.from({ length: SENDS }, () => 200));
   const directs: Array<{ status: number; type: string; body: { ok?: boolean; table?: string; rows?: unknown[]; truncated?: boolean } }> = [];
@@ -163,13 +163,13 @@ test("Try your app on the deployed Studio: a new template project shows each ste
   for (const direct of directs) {
     expect(direct.status, JSON.stringify(direct.body)).toBe(200);
     expect(direct.type).toContain("application/json");
-    expect(direct.body).toMatchObject({ ok: true, table: "ent_usage_ledgers", truncated: false });
+    expect(direct.body).toMatchObject({ ok: true, table: "ent_sample_usage_entries", truncated: false });
     expect(Object.keys(direct.body).sort()).toEqual(["ok", "rows", "table", "truncated"]);
     expect(Array.isArray(direct.body.rows)).toBe(true);
   }
   record(
     "sample request",
-    `shown as "GET <studio>${samplePath.replace(project, "<project>")}"; Send request from the page ${SENDS} times -> ${pageStatuses.join(",")}, each showing the JSON; GET with the browser session ${SENDS} times -> ${directs.map((d) => d.status).join(",")} ${directs[0]?.type}, each { ok: true, table: "ent_usage_ledgers", rows: ${directs[0]?.body.rows?.length ?? 0} rows, truncated: false }`,
+    `shown as "GET <studio>${samplePath.replace(project, "<project>")}"; Send request from the page ${SENDS} times -> ${pageStatuses.join(",")}, each showing the JSON; GET with the browser session ${SENDS} times -> ${directs.map((d) => d.status).join(",")} ${directs[0]?.type}, each { ok: true, table: "ent_sample_usage_entries", rows: ${directs[0]?.body.rows?.length ?? 0} rows, truncated: false }`,
   );
 
   const resultPath = process.env.STUDIO_LIVE_TRY_RESULT;
