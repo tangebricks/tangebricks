@@ -44,7 +44,8 @@ digits and `_`, start with a letter, and are at most 40 characters. If your shel
 The command refuses, and changes no file, when:
 
 - the app already has a table by that name (running it twice for the same name is safe);
-- a brick uses the name for its routes (`wallet`, `workspaces`, `api-keys` and the rest), or it is `healthz` or `readyz`;
+- a brick uses the name for its routes (`wallet`, `workspaces`, `audit` and the rest), it is `healthz` or `readyz`, or
+  one of the table's operations would take the name of another route's (`api_keys` would give a second `list_api_keys`);
 - a name or a field is not allowed (an unknown type, a field named `id`, a relation to a table the app does not have).
 
 It adds tables only. To change a table that exists (a new column, say), write a migration of your own, list it in

@@ -146,7 +146,7 @@ function planAddEntity(folder: string, args: readonly string[], config: AddEntit
   // The SDK's rules, on the whole set: name, fields, relations, the route names bricks use.
   const raw = { name, workspaceScoped: true, fields };
   const parsed = parseEntities([...existing, raw], new Set(config.reserved));
-  if (!parsed.ok) return { ok: false, errors: parsed.errors.map((e) => e.replace(`entities.${existing.length}.`, `table ${name}: `)) };
+  if (!parsed.ok) return { ok: false, errors: parsed.errors.map((e) => e.replace(new RegExp(`^entities\\.${existing.length}[.:] ?`), `table ${name}: `)) };
   const entity = parsed.entities.find((e) => e.name === name)!;
 
   // The migration, next after the last one, and its entry in MIGRATIONS with the sha256 the readiness check compares.
@@ -164,6 +164,14 @@ function planAddEntity(folder: string, args: readonly string[], config: AddEntit
   const schemas = { ...openapi?.components?.schemas };
   for (const path of Object.keys(api.paths)) if (path in paths) errors.push(`${OPENAPI} already describes ${path}`);
   for (const schema of Object.keys(api.schemas)) if (schema in schemas) errors.push(`${OPENAPI} already has a schema ${schema}`);
+  // An operationId a brick's route already uses (`api_keys` would make list_api_keys twice), as the assembler refuses.
+  const operationIds = new Set(
+    Object.values(paths).flatMap((item) => Object.values((item ?? {}) as Record<string, { operationId?: unknown }>).map((op) => op?.operationId)),
+  );
+  for (const item of Object.values(api.paths))
+    for (const op of Object.values(item as Record<string, { operationId?: unknown }>))
+      if (typeof op?.operationId === "string" && operationIds.has(op.operationId))
+        errors.push(`${OPENAPI}: operationId "${op.operationId}" is already used by another route; pick another table name`);
 
   // The privacy rules (only in an app with workspace data to export and erase): the table goes first, as the newest.
   const row = entityPrivacyTable(entity);
@@ -189,7 +197,11 @@ function planAddEntity(folder: string, args: readonly string[], config: AddEntit
     sortKeys({
       ...openapi,
       paths: { ...paths, ...api.paths },
-      components: { ...openapi?.components, schemas: { ...schemas, ...api.schemas }, securitySchemes },
+      components: {
+        ...openapi?.components,
+        schemas: { ...schemas, ...api.schemas },
+        ...(Object.keys(securitySchemes).length > 0 ? { securitySchemes } : {}),
+      },
     }),
   );
   if (privacy && rules) files[PRIVACY] = privacyText!.replace(PRIVACY_LIST, (_, head: string) => `${head}${JSON.stringify([row, ...rules], null, 2)};\n`);
@@ -206,6 +218,9 @@ export function main(argv: readonly string[], config: AddEntityConfig, folder = 
   mkdirSync(join(folder, MIGRATIONS_DIR), { recursive: true });
   for (const [path, text] of Object.entries(plan.files)) writeFileSync(join(folder, path), text);
   log(`add-entity: added table ${plan.entity}:\n  ${Object.keys(plan.files).join("\n  ")}`);
-  log("Next: `npm run dev` applies the new migration locally; `npm run deploy` applies it to your Cloudflare database.");
+  log(
+    "Next: apply the new migration. In an app made by npm create, `npm run dev` applies it locally and `npm run deploy` to your " +
+      "Cloudflare database; otherwise run `npx wrangler d1 migrations apply <binding> --local` (and `--remote`).",
+  );
   return 0;
 }

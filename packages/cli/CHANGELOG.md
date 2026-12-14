@@ -2,6 +2,14 @@
 
 `@tangebricks/cli` stays at 0.0.0. Notable changes are listed here.
 
+## Story 4.18 — add a table with one command
+
+- A registry-mode eject of an app with entity routes writes `scripts/add-entity.mjs` (its code, `src/add-entity.ts` as
+  JavaScript, in `scripts/add-entity.lib.mjs`) and `npm run add-entity <name> [field:type ...]`. It checks everything
+  first, then writes the table's declaration, migration (registered in `MIGRATIONS` with its sha256), OpenAPI
+  description and privacy rule; a refusal changes no file. A `--vendor` eject has no such command (its SDK is source).
+- The package now depends on `@tangebricks/sdk` (the entity rules the command uses).
+
 ## Story 4.2 — built tarball
 
 - The packed tarball carries `dist/` (JavaScript and `.d.ts`, built by `pnpm pack`'s `prepack`) and its `exports`

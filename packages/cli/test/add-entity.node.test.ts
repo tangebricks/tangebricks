@@ -135,6 +135,8 @@ describe("npm run add-entity in an ejected app (story 4.18)", () => {
     ["projects", "already exists"],
     ["Notes", "must match pattern"],
     ["1x", "must match pattern"],
+    // `api-keys` is a brick's route; `api_keys` is not, but its list_api_keys would be that brick's operationId twice.
+    ["api_keys", 'operationId "list_api_keys" is already used'],
     ["", "usage:"],
   ])("refuses the name %j and changes nothing", (name, why) => {
     const dir = app();
@@ -160,6 +162,13 @@ describe("npm run add-entity in an ejected app (story 4.18)", () => {
     expect(result.code).toBe(1);
     expect(result.out).toContain(why);
     expect(snapshot(dir)).toEqual(before);
+  });
+
+  test("a problem with the table as a whole names the table, not an index in entities.json", () => {
+    const dir = app();
+    const result = run(dir, "notes", "a:text", "a:number");
+    expect(result.code).toBe(1);
+    expect(result.out).toContain('table notes: field "a" is declared twice');
   });
 
   test("with no field the table gets a required title; arguments and relations to existing tables work", () => {

@@ -2,6 +2,12 @@
 
 `@tangebricks/assembler` stays at 0.0.0. Notable changes are listed here.
 
+## Story 4.18 — add a table with one command
+
+- `reservedRouteNames(catalog)` (the route names a table may not take) and `entityApiContextOf(bricks)` (where the entity
+  routes are and how they are guarded), used by assembly and by eject's `npm run add-entity`. The per-table OpenAPI
+  block and privacy rule now come from the SDK (`entityOpenApi`, `entityPrivacyTable`); assembled output is unchanged.
+
 ## Story 4.2 — built tarball
 
 - The packed tarball carries `dist/` (JavaScript and `.d.ts`, built by `pnpm pack`'s `prepack`) and its `exports`

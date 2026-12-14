@@ -2,6 +2,11 @@
 
 `@tangebricks/create` stays at 0.0.0 until the first release. Notable changes are listed here.
 
+## Story 4.18 — add a table with one command
+
+- Every template has `npm run add-entity <name> [field:type ...]` (from eject): one command adds a table's declaration,
+  migration, readiness entry, OpenAPI description and privacy rule. See docs/add-a-table.md.
+
 ## Story 1.34 — agent access in every template
 
 - `b2b-workspace-app` now includes `public-api-keys`, so both templates ship API keys and the audit trail and serve
