@@ -1,6 +1,5 @@
-import { parseEntities } from "@tangebricks/sdk";
-import { entityFieldJsonSchema } from "@tangebricks/sdk";
-import type { Entity } from "@tangebricks/sdk";
+import { entityOpenApi, parseEntities } from "@tangebricks/sdk";
+import type { Entity, EntityApiContext } from "@tangebricks/sdk";
 import type { Blueprint, BrickManifestFile, Catalog } from "./schemas.ts";
 import { resolveDeclaredRoutes } from "./declared-routes.ts";
 import type { ResolvedRoute } from "./declared-routes.ts";
@@ -33,12 +32,23 @@ function takesEntities(manifest: BrickManifestFile): boolean {
   return manifest.worker.routes.some((r) => Object.values(r.options).some((v) => typeof v === "object" && v !== null && "$entities" in v));
 }
 
-function toPascalCase(value: string): string {
-  return value
-    .split(/[^a-zA-Z0-9]+/)
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join("");
+/**
+ * Story 4.18: where the app's entity routes are and how they are guarded: from the enabled brick that takes the entities
+ * (none: no entity routes), or, with no brick at all, `/api` guarded as `hasNonIdentityGuard` says. Eject hands it to
+ * the app's `npm run add-entity`, so a table added later is described as the assembler would describe it.
+ */
+export function entityApiContextOf(
+  ordered: ReadonlyArray<Pick<OrderedBrickInput, "id" | "manifest">>,
+  hasNonIdentityGuard = false,
+): EntityApiContext | undefined {
+  const brick = ordered.find((b) => takesEntities(b.manifest));
+  if (!brick) return ordered.length === 0 ? { mountAt: "/api", tag: "entities", workspaceHeader: hasNonIdentityGuard } : undefined;
+  return {
+    mountAt: (brick.manifest.worker.routes[0]?.mountAt ?? "/api").replace(/\/+$/, ""),
+    brick: brick.id,
+    tag: brick.id,
+    workspaceHeader: brick.manifest.worker.routes.some((r) => Boolean(r.guardWith) && r.guardWith !== IDENTITY_CAPABILITY),
+  };
 }
 
 function canonicalize<T>(value: T): T {
@@ -391,17 +401,11 @@ export function generateOpenApiSpec(
     }
   }
 
-  // 2. Emit JSON Schema components & CRUD paths for declared entities
-  const entityBrick = ordered.find((b) => takesEntities(b.manifest));
-  const shouldEmitEntities = entities.length > 0 && (Boolean(entityBrick) || ordered.length === 0);
-  if (shouldEmitEntities) {
-    const entityMountAt = (entityBrick?.manifest.worker.routes[0]?.mountAt ?? "/api").replace(/\/+$/, "");
-    const entityTag = entityBrick?.id ?? "entities";
-    const entityRequiresTenancy = entityBrick
-      ? entityBrick.manifest.worker.routes.some((r) => Boolean(r.guardWith) && r.guardWith !== IDENTITY_CAPABILITY)
-      : hasNonIdentityGuard;
-
-    if (entityRequiresTenancy && !securitySchemes.WorkspaceHeader) {
+  // 2. Emit JSON Schema components & CRUD paths for declared entities (story 4.18: the sdk's entityOpenApi, which an
+  //    app's `npm run add-entity` uses too).
+  const entityContext = entityApiContextOf(ordered, hasNonIdentityGuard);
+  if (entities.length > 0 && entityContext) {
+    if (entityContext.workspaceHeader && !securitySchemes.WorkspaceHeader) {
       securitySchemes.WorkspaceHeader = {
         type: "apiKey",
         in: "header",
@@ -409,211 +413,12 @@ export function generateOpenApiSpec(
         description: "Active workspace identifier header",
       };
     }
-
-    const entitySecurity: Array<Record<string, string[]>> = entityRequiresTenancy
-      ? [
-          { BearerAuth: [], WorkspaceHeader: [] },
-          { SessionCookie: [], WorkspaceHeader: [] },
-        ]
-      : [{ BearerAuth: [] }, { SessionCookie: [] }];
-
-    const workspaceHeaderParam = entityRequiresTenancy
-      ? [
-          {
-            name: "X-Workspace-Id",
-            in: "header",
-            required: true,
-            schema: { type: "string" },
-            description: "Workspace context identifier",
-          },
-        ]
-      : [];
-
     for (const entity of entities) {
-      const pascalName = toPascalCase(entity.name) || entity.name;
-      const fieldProps: Record<string, Record<string, unknown>> = {};
-      const requiredInputFields: string[] = [];
-
-      for (const field of entity.fields) {
-        fieldProps[field.name] = entityFieldJsonSchema(field);
-        if (field.required) {
-          requiredInputFields.push(field.name);
-        }
-      }
-
-      const fullEntitySchema: Record<string, unknown> = {
-        type: "object",
-        properties: {
-          id: { type: "string" },
-          workspace_id: { type: "string" },
-          ...fieldProps,
-          created_at: { type: "string", format: "date-time" },
-          updated_at: { type: "string", format: "date-time" },
-        },
-        required: ["id", "workspace_id", ...requiredInputFields, "created_at", "updated_at"],
-      };
-
-      const createEntitySchema: Record<string, unknown> = {
-        type: "object",
-        properties: { ...fieldProps },
-        ...(requiredInputFields.length > 0 ? { required: requiredInputFields } : {}),
-      };
-
-      const updateEntitySchema: Record<string, unknown> = {
-        type: "object",
-        properties: { ...fieldProps },
-      };
-
-      schemas[pascalName] = fullEntitySchema;
-      schemas[`${pascalName}Create`] = createEntitySchema;
-      schemas[`${pascalName}Update`] = updateEntitySchema;
-      if (entity.name !== pascalName) {
-        schemas[entity.name] = fullEntitySchema;
-        schemas[`${entity.name}Create`] = createEntitySchema;
-        schemas[`${entity.name}Update`] = updateEntitySchema;
-      }
-
-      const collectionPath = `${entityMountAt}/${entity.name}`;
-      const itemPath = `${entityMountAt}/${entity.name}/{id}`;
-
-      paths[collectionPath] = {
-        ...(entityBrick ? { "x-px-brick": entityBrick.id } : {}),
-        get: {
-          operationId: `list_${entity.name}`,
-          summary: `List ${entity.name}`,
-          tags: [entityTag, entity.name],
-          ...(entityBrick ? { "x-px-brick": entityBrick.id } : {}),
-          security: entitySecurity,
-          ...(workspaceHeaderParam.length > 0 ? { parameters: workspaceHeaderParam } : {}),
-          responses: {
-            "200": {
-              description: `List of ${entity.name}`,
-              content: {
-                "application/json": {
-                  schema: {
-                    type: "object",
-                    properties: {
-                      items: {
-                        type: "array",
-                        items: { $ref: `#/components/schemas/${pascalName}` },
-                      },
-                    },
-                    required: ["items"],
-                  },
-                },
-              },
-            },
-          },
-        },
-        post: {
-          operationId: `create_${entity.name}`,
-          summary: `Create ${entity.name}`,
-          tags: [entityTag, entity.name],
-          ...(entityBrick ? { "x-px-brick": entityBrick.id } : {}),
-          security: entitySecurity,
-          ...(workspaceHeaderParam.length > 0 ? { parameters: workspaceHeaderParam } : {}),
-          requestBody: {
-            required: true,
-            content: {
-              "application/json": {
-                schema: { $ref: `#/components/schemas/${pascalName}Create` },
-              },
-            },
-          },
-          responses: {
-            "201": {
-              description: `Created ${entity.name}`,
-              content: {
-                "application/json": {
-                  schema: { $ref: `#/components/schemas/${pascalName}` },
-                },
-              },
-            },
-          },
-        },
-      };
-
-      const idPathParam = {
-        name: "id",
-        in: "path",
-        required: true,
-        schema: { type: "string" },
-        description: `${entity.name} record ID`,
-      };
-      const itemParameters = [...workspaceHeaderParam, idPathParam];
-
-      paths[itemPath] = {
-        ...(entityBrick ? { "x-px-brick": entityBrick.id } : {}),
-        get: {
-          operationId: `get_${entity.name}`,
-          summary: `Get ${entity.name} by ID`,
-          tags: [entityTag, entity.name],
-          ...(entityBrick ? { "x-px-brick": entityBrick.id } : {}),
-          security: entitySecurity,
-          parameters: itemParameters,
-          responses: {
-            "200": {
-              description: `${entity.name} record`,
-              content: {
-                "application/json": {
-                  schema: { $ref: `#/components/schemas/${pascalName}` },
-                },
-              },
-            },
-            "404": {
-              description: "Record not found",
-            },
-          },
-        },
-        patch: {
-          operationId: `update_${entity.name}`,
-          summary: `Update ${entity.name}`,
-          tags: [entityTag, entity.name],
-          ...(entityBrick ? { "x-px-brick": entityBrick.id } : {}),
-          security: entitySecurity,
-          parameters: itemParameters,
-          requestBody: {
-            required: true,
-            content: {
-              "application/json": {
-                schema: { $ref: `#/components/schemas/${pascalName}Update` },
-              },
-            },
-          },
-          responses: {
-            "200": {
-              description: `Updated ${entity.name}`,
-              content: {
-                "application/json": {
-                  schema: { $ref: `#/components/schemas/${pascalName}` },
-                },
-              },
-            },
-            "404": {
-              description: "Record not found",
-            },
-          },
-        },
-        delete: {
-          operationId: `delete_${entity.name}`,
-          summary: `Delete ${entity.name}`,
-          tags: [entityTag, entity.name],
-          ...(entityBrick ? { "x-px-brick": entityBrick.id } : {}),
-          security: entitySecurity,
-          parameters: itemParameters,
-          responses: {
-            "200": {
-              description: `Deleted ${entity.name}`,
-            },
-            "404": {
-              description: "Record not found",
-            },
-          },
-        },
-      };
+      const generated = entityOpenApi(entity as Entity, entityContext);
+      Object.assign(schemas, generated.schemas);
+      Object.assign(paths, generated.paths);
     }
   }
-
   // 3. Emit inbound webhook endpoint when a webhook brick is enabled or a workflow has a webhook trigger
   const webhookBrick = ordered.find((b) => b.manifest.routePrefixes.some((p) => p === "webhooks" || p.startsWith("webhooks/")));
   if (webhookBrick || hasWebhookTriggerInWorkflows(blueprint.workflows)) {

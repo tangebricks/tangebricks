@@ -52,3 +52,12 @@ export function entityToolsConfig(ordered: ReadonlyArray<{ id: string; manifest:
   if (!collection && !item) return undefined;
   return { mount, brick: entityBrick.id, collection, item };
 }
+
+/**
+ * Story 4.18: the route names an entity may not take: every brick's route prefixes in the catalog (not only the enabled
+ * ones, so enabling a brick later cannot clash with a table) and the health and readiness probes. The assembler checks a
+ * blueprint's entities against it; eject hands it to the app's `npm run add-entity`, which checks an added table.
+ */
+export function reservedRouteNames(catalog: { bricks: Record<string, { manifest: Pick<BrickManifestFile, "routePrefixes"> }> }): string[] {
+  return [...new Set([...Object.values(catalog.bricks).flatMap((b) => b.manifest.routePrefixes), "healthz", "readyz"])].sort();
+}
