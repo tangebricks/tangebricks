@@ -33,8 +33,8 @@ const TWO_TABLE_BLUEPRINT = {
     },
   ],
 };
-/** The preset ejected by name (the default of `npm create @tangebricks`). */
-const OUTSIDE_PRESET = "ai-credits-saas";
+/** The preset ejected by name: the reference app, which names its identity brick (a preset that names none is refused, as in the repo). */
+const OUTSIDE_PRESET = "reference-ai-saas";
 
 function step(command: "npm" | "npx", args: string[], cwd: string, env: NodeJS.ProcessEnv): void {
   console.log(`$ ${command} ${args.join(" ")}   (in ${cwd})`);
@@ -57,9 +57,15 @@ function ejectedDependencyProblems(folder: string, published: ReadonlyMap<string
 /**
  * Runs the outside eject in `work` (a new folder outside the repository) against the registry `env` names
  * (npm_config_registry and a throwaway npm cache). `published` maps each package on the registry to its version.
- * Returns one line per app that passed; throws on the first failure.
+ * `folderProblems` runs on each app after its build (the registry address leaks and eject's folder self-check, as for the
+ * registry runs). Returns one line per app that passed; throws on the first failure.
  */
-export function ejectFromInstalledCli(work: string, env: NodeJS.ProcessEnv, published: ReadonlyMap<string, string>): string[] {
+export function ejectFromInstalledCli(
+  work: string,
+  env: NodeJS.ProcessEnv,
+  published: ReadonlyMap<string, string>,
+  folderProblems: (folder: string) => string[],
+): string[] {
   const cliVersion = published.get("@tangebricks/cli");
   if (!cliVersion) throw new Error("@tangebricks/cli is not on the local registry");
   const tool = join(work, "tool");
@@ -81,6 +87,8 @@ export function ejectFromInstalledCli(work: string, env: NodeJS.ProcessEnv, publ
     step("npm", ["run", "typecheck"], folder, env);
     step("npx", ["--no-install", "wrangler", "deploy", "--dry-run", "--outdir", "dist"], folder, env);
     if (!existsSync(join(folder, "dist", "index.js"))) throw new Error(`${app}: wrangler wrote no dist/index.js`);
+    const after = folderProblems(folder);
+    if (after.length > 0) throw new Error(`${app} after install and build:\n  ${after.join("\n  ")}`);
     passed.push(
       `${input} ejected by @tangebricks/cli@${cliVersion} installed outside the repository: installed, type-checked (strict) and built with wrangler`,
     );

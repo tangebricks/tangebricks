@@ -14,6 +14,7 @@ import { SOURCE_FILE, escapes, exportTarget, importSpecifiers, isRelative, isRun
 import { parseLockImporters } from "./lockfile.ts";
 import type { LockVersions } from "./lockfile.ts";
 import { publishList } from "./publish-list.ts";
+import { FIRST_PARTY_SCOPE } from "./self-check.ts";
 
 export interface PackageJson {
   name: string;
@@ -57,7 +58,6 @@ export interface FirstPartySource {
 
 /** Where workspace packages that may be ejected live (apps never are). */
 const PACKAGE_FOLDERS = ["packages", "bricks"];
-const FIRST_PARTY_SCOPE = "@tangebricks/";
 /** The release index's file name inside the release folder, and the presets folder beside it. */
 export const RELEASE_INDEX = "index.json";
 export const RELEASE_PRESETS = "presets";
@@ -215,7 +215,11 @@ export function firstPartySource(repoRoot: string, releaseDir: string): FirstPar
   const file = join(releaseDir, RELEASE_INDEX);
   if (!isFile(file))
     return `no repository at ${repoRoot} and no release index at ${file}: reinstall @tangebricks/cli, or run it from a checkout of the repository`;
-  return releaseSource(JSON.parse(readFileSync(file, "utf8")) as ReleaseIndex, releaseDir);
+  try {
+    return releaseSource(JSON.parse(readFileSync(file, "utf8")) as ReleaseIndex, releaseDir);
+  } catch (error) {
+    return `the release index at ${file} cannot be read (${(error as Error).message}): reinstall @tangebricks/cli`;
+  }
 }
 
 /** The folder preset names are looked up in: presets/ of the repository, or the presets the release carries. */

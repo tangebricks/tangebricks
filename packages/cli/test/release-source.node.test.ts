@@ -25,7 +25,8 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", ".
 const DATE = "2026-12-14";
 // Round-tripped through JSON, as the published CLI reads it from dist/release/index.json.
 const index = JSON.parse(JSON.stringify(buildReleaseIndex(repoRoot))) as ReleaseIndex;
-const release = releaseSource(index, "/release");
+// A root no generated file can contain, so the self-check's forbidden paths do not depend on the output's wording.
+const release = releaseSource(index, join(tmpdir(), "px-release-root-4f9c2e"));
 const repository = repositorySource(repoRoot);
 const scratch = mkdtempSync(join(tmpdir(), "px-release-test-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -41,6 +42,15 @@ const TWO_TABLES = {
   ],
 };
 
+/** The inputs that must eject (registry mode, core-auth as the identity); any other is only compared with the repository. */
+const EJECTS = new Set([
+  "ai-credits-saas.blueprint.json",
+  "b2b-workspace-app.blueprint.json",
+  "reference-ai-saas.blueprint.json",
+  "stripe-discord-ops.blueprint.json",
+  "two tables",
+]);
+
 describe("the release index", () => {
   test("holds every published package at its repository version, and source facts only (no source text)", () => {
     expect(index.published).toEqual([...repository.published()].sort());
@@ -54,10 +64,11 @@ describe("the release index", () => {
   test.each([
     ...presetFiles.map((f) => [f, JSON.parse(readFileSync(join(repoRoot, "presets", f), "utf8")) as Record<string, unknown>]),
     ["two tables", TWO_TABLES],
-  ] as Array<[string, Record<string, unknown>]>)("%s: registry-mode eject from the release index writes what the repository writes", (_name, blueprint) => {
+  ] as Array<[string, Record<string, unknown>]>)("%s: registry-mode eject from the release index writes what the repository writes", (name, blueprint) => {
     const options = { blueprint: { ...blueprint, identity: blueprint.identity ?? "core-auth" }, catalog, repoRoot, date: DATE, mode: "registry" as const };
     const fromRepo = planEject({ ...options, source: repository });
     const fromRelease = planEject({ ...options, source: release });
+    if (EJECTS.has(name)) expect(fromRepo.ok, fromRepo.ok ? "" : fromRepo.errors.join("\n")).toBe(true);
     expect(fromRelease.ok).toBe(fromRepo.ok);
     if (fromRepo.ok && fromRelease.ok) {
       expect(fromRelease.files).toEqual(fromRepo.files);
@@ -102,6 +113,11 @@ describe("choosing the source and the presets", () => {
     const releaseDir = join(scratch, "release");
     mkdirSync(installed, { recursive: true });
     expect(firstPartySource(installed, releaseDir)).toMatch(/no release index/);
+    mkdirSync(releaseDir, { recursive: true });
+    writeFileSync(join(releaseDir, RELEASE_INDEX), "{ truncated");
+    expect(firstPartySource(installed, releaseDir)).toMatch(/cannot be read .*reinstall @tangebricks\/cli/);
+    writeFileSync(join(releaseDir, RELEASE_INDEX), JSON.stringify({ ...index, version: 99 }));
+    expect(firstPartySource(installed, releaseDir)).toMatch(/version 99/);
     mkdirSync(join(releaseDir, RELEASE_PRESETS), { recursive: true });
     writeFileSync(join(releaseDir, RELEASE_INDEX), JSON.stringify(index));
     writeFileSync(join(releaseDir, RELEASE_PRESETS, "ai-credits-saas.blueprint.json"), "{}");

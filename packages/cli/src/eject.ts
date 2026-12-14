@@ -605,7 +605,6 @@ function secretNamesOf(order: string[], catalog: Catalog): string[] {
 
 /** Binding names a wrangler.jsonc declares (`"binding": "DB"`): bindings, not settings. */
 const BINDING = /"binding"\s*:\s*"([A-Za-z_][A-Za-z0-9_]*)"/g;
-/** `env.NAME`, `env?.NAME` and `env["NAME"]` reads, and quoted `PX_*` names (the platform's convention for settings). */
 
 /** The environment settings the app's code (vendored code included) reads, minus secrets and bindings, sorted. */
 function settingsRead(files: Record<string, string>, secrets: Set<string>, alsoRead: readonly string[] = []): string[] {
