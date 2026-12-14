@@ -80,9 +80,9 @@ test.describe("Story 9.3 — Zero-Credential Instant Sandbox Preview & One-Click
     expect(sandboxBuildHash).toBeTruthy();
     await closeMenu(page);
 
-    // 5. Insert a sample entity row into usage_ledgers in the sandbox preview
+    // 5. Insert a sample entity row into sample_usage_entries in the sandbox preview
     const insertStatus = await page.evaluate(async (slug) => {
-      const res = await fetch(`/api/projects/${encodeURIComponent(slug)}/environments/preview/data/tables/usage_ledgers/rows`, {
+      const res = await fetch(`/api/projects/${encodeURIComponent(slug)}/environments/preview/data/tables/sample_usage_entries/rows`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         credentials: "include",
@@ -137,9 +137,12 @@ test.describe("Story 9.3 — Zero-Credential Instant Sandbox Preview & One-Click
     // 8. Story 17: with the sandbox destroyed there is no data store Studio can reach (PREVIEW_NOT_DEPLOYED, story 11.25; no STUDIO_DB
     // fallback), and the sandbox status is promoted
     const verifyByocData = await page.evaluate(async (slug) => {
-      const rowsRes = await fetch(`/api/projects/${encodeURIComponent(slug)}/environments/preview/data/tables/usage_ledgers/rows?workspaceId=ws_e2e_promote`, {
-        credentials: "include",
-      });
+      const rowsRes = await fetch(
+        `/api/projects/${encodeURIComponent(slug)}/environments/preview/data/tables/sample_usage_entries/rows?workspaceId=ws_e2e_promote`,
+        {
+          credentials: "include",
+        },
+      );
       const rowsBody = (await rowsRes.json()) as { error?: { code?: string } };
       const sbRes = await fetch(`/api/projects/${encodeURIComponent(slug)}/sandbox`, { credentials: "include" });
       const sbText = await sbRes.text();

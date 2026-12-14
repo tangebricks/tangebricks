@@ -104,7 +104,7 @@ async function deploy(w: { project: string; token: string; headers: Record<strin
   return { deployed: deployed.body, steps, sampleStep: steps.find((s) => s.stepName === "sample_data") ?? null };
 }
 
-async function sample(w: { project: string; token: string; headers: Record<string, string> }, entity = "usage_ledgers") {
+async function sample(w: { project: string; token: string; headers: Record<string, string> }, entity = "sample_usage_entries") {
   const read = await call(`/api/projects/${w.project}/sandbox/app/data/${entity}`, { token: w.token, headers: w.headers });
   expect(read.status, read.text).toBe(200);
   return read.body as { ok: boolean; table: string; rows: Array<Record<string, unknown>>; truncated: boolean };
@@ -116,7 +116,7 @@ function sandboxDb(sandboxId: string) {
   return bindings!;
 }
 
-const AI_CREDITS_TITLES = STARTER_TEMPLATE_SAMPLE_DATA["ai-credits-saas"].tables.usage_ledgers!.map((r) => r.title);
+const AI_CREDITS_TITLES = STARTER_TEMPLATE_SAMPLE_DATA["ai-credits-saas"].tables.sample_usage_entries!.map((r) => r.title);
 
 beforeEach(async () => {
   resetStudioDeployTestState();
@@ -190,12 +190,12 @@ describe("Story 8.12: the first sandbox deploy of a template project writes its 
     expect(first.sampleStep).toMatchObject({
       status: "succeeded",
       action: "create",
-      summary: `Added ${AI_CREDITS_TITLES.length} sample rows to usage_ledgers.`,
+      summary: `Added ${AI_CREDITS_TITLES.length} sample rows to sample_usage_entries.`,
     });
     expect(typeof first.sampleStep!.durationMs).toBe("number");
 
     const read = await sample(w);
-    expect(read).toMatchObject({ ok: true, table: "ent_usage_ledgers", truncated: false });
+    expect(read).toMatchObject({ ok: true, table: "ent_sample_usage_entries", truncated: false });
     expect(read.rows.map((r) => r.title).sort()).toEqual([...AI_CREDITS_TITLES].sort());
     for (const row of read.rows) {
       expect(row.workspace_id).toBe(STUDIO_PREVIEW_WORKSPACE);
@@ -215,9 +215,9 @@ describe("Story 8.12: the first sandbox deploy of a template project writes its 
     const w = await templateProject("edited");
     const first = await deploy(w);
     const db = sandboxDb(first.deployed.sandboxId as string);
-    const [id1, id2] = [sampleRowId("ai-credits-saas", "usage_ledgers", 0), sampleRowId("ai-credits-saas", "usage_ledgers", 1)];
-    await db.rawD1.prepare('DELETE FROM "ent_usage_ledgers" WHERE "id" = ?1').bind(id1).run();
-    await db.rawD1.prepare('UPDATE "ent_usage_ledgers" SET "title" = ?1 WHERE "id" = ?2').bind("Renamed by me", id2).run();
+    const [id1, id2] = [sampleRowId("ai-credits-saas", "sample_usage_entries", 0), sampleRowId("ai-credits-saas", "sample_usage_entries", 1)];
+    await db.rawD1.prepare('DELETE FROM "ent_sample_usage_entries" WHERE "id" = ?1').bind(id1).run();
+    await db.rawD1.prepare('UPDATE "ent_sample_usage_entries" SET "title" = ?1 WHERE "id" = ?2').bind("Renamed by me", id2).run();
 
     await deploy(w);
     const rows = (await sample(w)).rows;
@@ -232,19 +232,19 @@ describe("Story 8.12: the first sandbox deploy of a template project writes its 
     const db = sandboxDb(first.deployed.sandboxId as string);
     // As if the sandbox were made before sample data existed: the person's own row, no marker.
     await db.rawD1.prepare(`DELETE FROM "${SAMPLE_DATA_MARKER_TABLE}"`).run();
-    await db.rawD1.prepare('DELETE FROM "ent_usage_ledgers"').run();
+    await db.rawD1.prepare('DELETE FROM "ent_sample_usage_entries"').run();
     await db.rawD1
-      .prepare('INSERT INTO "ent_usage_ledgers" ("id", "workspace_id", "title", "status") VALUES (?1, ?2, ?3, ?4)')
+      .prepare('INSERT INTO "ent_sample_usage_entries" ("id", "workspace_id", "title", "status") VALUES (?1, ?2, ?3, ?4)')
       .bind("mine-1", "ws_team", "My own row", "active")
       .run();
 
     const second = await deploy(w);
-    expect(second.sampleStep).toMatchObject({ status: "skipped", summary: "usage_ledgers already has rows, so no sample rows were added." });
+    expect(second.sampleStep).toMatchObject({ status: "skipped", summary: "sample_usage_entries already has rows, so no sample rows were added." });
     // Emptied by the person afterwards: still not seeded, and the step says why (review 8.12, fix 6: the marker's
     // rows_added is 0, so it was the person's rows, not sample rows, that were there).
-    await db.rawD1.prepare('DELETE FROM "ent_usage_ledgers"').run();
+    await db.rawD1.prepare('DELETE FROM "ent_sample_usage_entries"').run();
     const third = await deploy(w);
-    expect(third.sampleStep?.summary).toBe("usage_ledgers already had your rows, so no sample rows were added.");
+    expect(third.sampleStep?.summary).toBe("sample_usage_entries already had your rows, so no sample rows were added.");
     expect((await sample(w)).rows).toEqual([]);
   });
 
@@ -253,7 +253,7 @@ describe("Story 8.12: the first sandbox deploy of a template project writes its 
     const first = await deploy(w);
     const db = sandboxDb(first.deployed.sandboxId as string);
     await db.rawD1.prepare(`DELETE FROM "${SAMPLE_DATA_MARKER_TABLE}"`).run();
-    await db.rawD1.prepare('DELETE FROM "ent_usage_ledgers"').run();
+    await db.rawD1.prepare('DELETE FROM "ent_sample_usage_entries"').run();
 
     const full: D1Like = {
       prepare: (sql: string) => db.d1Binding.prepare(sql),
@@ -358,7 +358,7 @@ describe("Story 8.12: only template projects' sandboxes are seeded", () => {
     const steps = await studioDb.prepare("SELECT step_name FROM deployment_steps WHERE project_id = ?").bind(w.project).all<{ step_name: string }>();
     expect((steps.results ?? []).map((s) => s.step_name)).not.toContain("sample_data");
     // No sandbox was made, so there is nothing to read.
-    expect((await call(`/api/projects/${w.project}/sandbox/app/data/usage_ledgers`, { token: w.token, headers: w.headers })).status).toBe(404);
+    expect((await call(`/api/projects/${w.project}/sandbox/app/data/sample_usage_entries`, { token: w.token, headers: w.headers })).status).toBe(404);
   });
 });
 
@@ -394,7 +394,7 @@ describe("Story 8.12 review fixes", () => {
 
     const b = await owner("org-b");
     expect((await call(`/api/orgs/${b.orgId}/projects`, { token: b.token, body: { project } })).status).toBe(201);
-    // The reused slug starts blank (its old state is purged). Org B then declares the same usage_ledgers table by a plain
+    // The reused slug starts blank (its old state is purged). Org B then declares the same sample_usage_entries table by a plain
     // import (no template), so the template's rows would fit: only the cleared, org-scoped record keeps them out.
     const imported = await call(`/api/projects/${project}/import`, {
       token: b.token,
@@ -445,7 +445,7 @@ describe("Story 8.12 review fixes", () => {
             opId: "u-own",
             type: "add_entity",
             entity: {
-              name: "usage_ledgers",
+              name: "sample_usage_entries",
               fields: [
                 { name: "title", type: "text", required: true },
                 { name: "status", type: "enum", values: ["active", "archived"] },
@@ -482,33 +482,35 @@ describe("Story 8.12 review fixes", () => {
     const first = await deploy(w);
     const db = sandboxDb(first.deployed.sandboxId as string);
     await db.rawD1.prepare(`DELETE FROM "${SAMPLE_DATA_MARKER_TABLE}"`).run();
-    await db.rawD1.prepare('DROP TABLE "ent_usage_ledgers"').run();
+    await db.rawD1.prepare('DROP TABLE "ent_sample_usage_entries"').run();
     await db.rawD1
       .prepare(
-        'CREATE TABLE "ent_usage_ledgers" ("id" TEXT PRIMARY KEY, "workspace_id" TEXT NOT NULL, "title" TEXT NOT NULL, "created_at" TEXT, "updated_at" TEXT)',
+        'CREATE TABLE "ent_sample_usage_entries" ("id" TEXT PRIMARY KEY, "workspace_id" TEXT NOT NULL, "title" TEXT NOT NULL, "created_at" TEXT, "updated_at" TEXT)',
       )
       .run();
     const second = await deploy(w);
     expect(second.sampleStep).toMatchObject({
       status: "skipped",
-      summary: "The sandbox's usage_ledgers table has no status column, so no sample rows were added.",
+      summary: "The sandbox's sample_usage_entries table has no status column, so no sample rows were added.",
     });
     expect(second.sampleStep!.summary).not.toMatch(/deploy again/);
     expect((await sample(w)).rows).toEqual([]);
   });
 
   it("fix 4: sample row ids are fixed, UUID-shaped and unique, so a relation can point at one", async () => {
-    const ids = STARTER_TEMPLATE_SAMPLE_DATA["ai-credits-saas"].tables.usage_ledgers!.map((_, i) => sampleRowId("ai-credits-saas", "usage_ledgers", i));
+    const ids = STARTER_TEMPLATE_SAMPLE_DATA["ai-credits-saas"].tables.sample_usage_entries!.map((_, i) =>
+      sampleRowId("ai-credits-saas", "sample_usage_entries", i),
+    );
     expect(new Set(ids).size).toBe(ids.length);
     for (const id of ids) expect(id).toHaveLength(36);
-    expect(sampleRowId("ai-credits-saas", "usage_ledgers", 0)).toBe(ids[0]);
+    expect(sampleRowId("ai-credits-saas", "sample_usage_entries", 0)).toBe(ids[0]);
 
     const invoices: EntityDefinition = {
       name: "invoices",
       workspaceScoped: true,
       fields: [
         { name: "title", type: "text", required: true, maxLength: 200 },
-        { name: "ledger", type: "relation", relation: "usage_ledgers", required: false },
+        { name: "ledger", type: "relation", relation: "sample_usage_entries", required: false },
       ],
     } as EntityDefinition;
     const { db, entities } = await doSandbox("relation", [invoices]);
@@ -530,9 +532,9 @@ describe("Story 8.12 review fixes", () => {
   it("fix 5: on the sandbox's Durable Object, a row refused mid-batch leaves no rows and no marker", async () => {
     const { db, entities } = await doSandbox("mid-batch");
     // The third sample row ("Ben Okafor bought ...") breaks this table's own rule; rows 1-2 and the marker go first.
-    await db.rawD1.exec('DROP TABLE "ent_usage_ledgers"');
+    await db.rawD1.exec('DROP TABLE "ent_sample_usage_entries"');
     await db.rawD1.exec(
-      `CREATE TABLE "ent_usage_ledgers" ("id" TEXT PRIMARY KEY, "workspace_id" TEXT NOT NULL, "title" TEXT NOT NULL CHECK ("title" NOT LIKE 'Ben%'), "status" TEXT, "created_at" TEXT NOT NULL DEFAULT (datetime('now')), "updated_at" TEXT NOT NULL DEFAULT (datetime('now')))`,
+      `CREATE TABLE "ent_sample_usage_entries" ("id" TEXT PRIMARY KEY, "workspace_id" TEXT NOT NULL, "title" TEXT NOT NULL CHECK ("title" NOT LIKE 'Ben%'), "status" TEXT, "created_at" TEXT NOT NULL DEFAULT (datetime('now')), "updated_at" TEXT NOT NULL DEFAULT (datetime('now')))`,
     );
     const refused = await seedSandboxSampleData({
       templateId: "ai-credits-saas",
@@ -546,7 +548,7 @@ describe("Story 8.12 review fixes", () => {
       rowsAdded: 0,
       summary: "Sample data wasn't added because the sandbox database refused the rows. Your app works without it.",
     });
-    expect(await countOf(db.rawD1, "ent_usage_ledgers")).toBe(0);
+    expect(await countOf(db.rawD1, "ent_sample_usage_entries")).toBe(0);
     expect(await countOf(db.rawD1, SAMPLE_DATA_MARKER_TABLE)).toBe(0);
   });
 
@@ -563,7 +565,7 @@ describe("Story 8.12 review fixes", () => {
           first: async <T>() => {
             const counted = await stmt.first<T>();
             await db.rawD1
-              .prepare('INSERT INTO "ent_usage_ledgers" ("id", "workspace_id", "title", "status") VALUES (?1, ?2, ?3, ?4)')
+              .prepare('INSERT INTO "ent_sample_usage_entries" ("id", "workspace_id", "title", "status") VALUES (?1, ?2, ?3, ?4)')
               .bind(crypto.randomUUID(), "ws_team", "Written by the app", "active")
               .run();
             return counted;
@@ -581,9 +583,9 @@ describe("Story 8.12 review fixes", () => {
     expect(outcome).toMatchObject({
       status: "skipped",
       rowsAdded: 0,
-      summary: "usage_ledgers got rows of its own while Studio was adding the sample rows, so none were added.",
+      summary: "sample_usage_entries got rows of its own while Studio was adding the sample rows, so none were added.",
     });
-    const rows = (await db.rawD1.prepare('SELECT "title" FROM "ent_usage_ledgers"').all<{ title: string }>()).results ?? [];
+    const rows = (await db.rawD1.prepare('SELECT "title" FROM "ent_sample_usage_entries"').all<{ title: string }>()).results ?? [];
     expect(rows.map((r) => r.title)).toEqual(["Written by the app"]);
     expect(await countOf(db.rawD1, SAMPLE_DATA_MARKER_TABLE)).toBe(0);
     // The next try sees the person's row and leaves the table to them.
@@ -594,7 +596,7 @@ describe("Story 8.12 review fixes", () => {
       writeDb: db.d1Binding,
       nowIso: new Date().toISOString(),
     });
-    expect(next.summary).toBe("usage_ledgers already has rows, so no sample rows were added.");
+    expect(next.summary).toBe("sample_usage_entries already has rows, so no sample rows were added.");
   });
 
   it("fix 8: the picker's bundle is recorded; a bundle naming a template it is not is not; a metadata.source bundle never lands", async () => {

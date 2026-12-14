@@ -138,9 +138,9 @@ describe("Story 9.3 — Zero-credential sandbox preview (<= 2 min) & one-click M
     const timeToPreviewMs = Date.now() - startTimeMs;
     expect(timeToPreviewMs).toBeLessThan(120_000);
 
-    // 3. Insert sample entity rows into usage_ledgers while on Sandbox Preview
+    // 3. Insert sample entity rows into sample_usage_entries while on Sandbox Preview
     const insertViaDispatcherRes = await dispatcher.fetch(
-      new Request(`${sandboxDeploy.previewUrl}/data/usage_ledgers`, {
+      new Request(`${sandboxDeploy.previewUrl}/data/sample_usage_entries`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -155,7 +155,7 @@ describe("Story 9.3 — Zero-credential sandbox preview (<= 2 min) & one-click M
     );
     expect(insertViaDispatcherRes.status).toBe(201);
 
-    const insertViaDataBrowserRes = await req(`/api/projects/${project}/environments/preview/data/tables/usage_ledgers/rows`, {
+    const insertViaDataBrowserRes = await req(`/api/projects/${project}/environments/preview/data/tables/sample_usage_entries/rows`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -240,7 +240,7 @@ describe("Story 9.3 — Zero-credential sandbox preview (<= 2 min) & one-click M
     }
 
     // With the sandbox gone, preview has no data store Studio can reach: PREVIEW_NOT_DEPLOYED, never a STUDIO_DB fallback
-    const byocRowsRes = await req(`/api/projects/${project}/environments/preview/data/tables/usage_ledgers/rows?workspaceId=ws_demo`);
+    const byocRowsRes = await req(`/api/projects/${project}/environments/preview/data/tables/sample_usage_entries/rows?workspaceId=ws_demo`);
     expect(byocRowsRes.status).toBe(503);
     const byocRowsErr = (await byocRowsRes.json()) as { error: { code: string } };
     expect(byocRowsErr.error.code).toBe("PREVIEW_NOT_DEPLOYED");
@@ -287,7 +287,7 @@ describe("Story 9.3 — Zero-credential sandbox preview (<= 2 min) & one-click M
     const platform = getStudioSandboxPlatform();
     const dispatcher = createSandboxDispatcher({ platform });
     await dispatcher.fetch(
-      new Request(`${sandboxDeploy.previewUrl}/data/usage_ledgers`, {
+      new Request(`${sandboxDeploy.previewUrl}/data/sample_usage_entries`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -321,7 +321,7 @@ describe("Story 9.3 — Zero-credential sandbox preview (<= 2 min) & one-click M
     expect(promoteBody.assembleCalledDuringPromote).toBe(false);
     expect(promoteBody.sandboxDestroyed).toBe(true);
 
-    const byocRowsRes = await req(`/api/projects/${project}/environments/preview/data/tables/usage_ledgers/rows?workspaceId=ws_ephemeral`);
+    const byocRowsRes = await req(`/api/projects/${project}/environments/preview/data/tables/sample_usage_entries/rows?workspaceId=ws_ephemeral`);
     expect(byocRowsRes.status).toBe(503);
     const byocRowsErr = (await byocRowsRes.json()) as { error: { code: string } };
     expect(byocRowsErr.error.code).toBe("PREVIEW_NOT_DEPLOYED");

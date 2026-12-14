@@ -53,9 +53,9 @@ confirms (it posts the token to `/api/auth/magic-link/confirm`).
 
 public-api-keys and audit-trail are enabled, so the app serves an MCP server at `/mcp` (Streamable HTTP, JSON answers).
 Its tools are the app's own API operations (`mcp-tools.json`, derived from `openapi.json` when the app is assembled): for
-the `usage_ledgers` entity, `create_usage_ledgers`, `get_usage_ledgers`, `list_usage_ledgers`, `update_usage_ledgers` and
-`delete_usage_ledgers`, plus the bricks' workspace routes. A workspace owner or admin creates a key, then gives it to the
-agent:
+the `sample_usage_entries` entity, `create_sample_usage_entries`, `get_sample_usage_entries`,
+`list_sample_usage_entries`, `update_sample_usage_entries` and `delete_sample_usage_entries`, plus the bricks' workspace
+routes. A workspace owner or admin creates a key, then gives it to the agent:
 
 ```
 curl -X POST "$APP/api/api-keys" -b cookies.txt -H "Origin: $APP" -H "x-workspace-id: $WS" -H "Content-Type: application/json" -d '{"name":"agent","scopes":["*"]}'

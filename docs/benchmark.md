@@ -257,7 +257,7 @@ END SUMMARY
 
 The check (`scripts/lib/final-summary.ts`) reads the last such block of the last agent call's message. It is
 deterministic: case and whitespace are normalised, and markdown `*`, backticks and `_` emphasis wrappers dropped (an
-underscore inside a name such as `usage_ledgers` stays). It fails when the block is missing; when a field (Purpose,
+underscore inside a name such as `sample_usage_entries` stays). It fails when the block is missing; when a field (Purpose,
 Entities, Bricks, Decisions, Preview) is empty; when an entity of the final blueprint is not listed under Entities, or an
 enabled brick id not under Bricks (a mention in another field does not count); when the preview URL Studio recorded is
 not in the block (a trailing `/` does not matter); or when a name listed under Entities or Bricks is not in the

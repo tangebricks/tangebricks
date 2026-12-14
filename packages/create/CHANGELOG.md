@@ -2,6 +2,13 @@
 
 `@tangebricks/create` stays at 0.0.0 until the first release. Notable changes are listed here.
 
+## Story 4.20 — a clearer sample table
+
+- `reference-ai-saas`'s sample table is now `sample_usage_entries`, so it no longer reads like the
+  credit wallet's real ledger. Its sample workflow, `credit_grant_flow`, writes to it as before; its routes and MCP tools
+  are renamed with it (`/api/sample_usage_entries`, `create_sample_usage_entries`, ...). Apps already created keep
+  their table.
+
 ## Story 4.18 — add a table with one command
 
 - Every template has `npm run add-entity <name> [field:type ...]` (from eject): one command adds a table's declaration,

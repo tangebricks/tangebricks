@@ -22,6 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A clearer sample table, and first-run notes (story 4.20).** The `reference-ai-saas` and `ai-credits-saas`
+  templates' sample table is now `sample_usage_entries`; their sample workflow writes to it as
+  before. The quick start and troubleshooting guide now cover npm 11's install-script warning for `esbuild` and
+  `workerd`, a stale `workerd` holding port 8787 after `npm run dev` stops, npm's `latest` tag lagging `next` before
+  v0.6.0, and Better Auth's own sign-in limits as the code sets them.
 - **One extra redeploy per environment.** A composed Worker's code hash is computed over its modules, so the first deploy
   of each environment after upgrading uploads the Worker once more, even with no other change.
 

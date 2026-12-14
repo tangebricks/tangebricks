@@ -41,6 +41,26 @@ was passed.
 `npm create @tangebricks@latest my-app -- --preset b2b-workspace-app --no-install`. An unknown preset name is refused
 with `unknown preset "<name>"; the presets are: ...`.
 
+### npm warns about install scripts for `esbuild` and `workerd`
+
+**Symptom.** npm 11 warns during the install that `esbuild` and `workerd` have install scripts not covered by
+`allowScripts`, or that their install scripts were skipped.
+
+**Cause.** npm now asks a project to list the packages allowed to run install scripts. The app's `package.json` lists
+none.
+
+**Fix.** Nothing: the warning is safe. Both packages get their program from a platform-specific optional dependency
+that npm installs anyway; the install script only checks that it is there. To approve them, run
+`npm approve-scripts esbuild workerd` in the app's folder, then `npm rebuild esbuild workerd`.
+
+### `npm create @tangebricks@latest` makes an older release
+
+**Cause.** Until the v0.6.0 release, npm's `latest` tag for `@tangebricks/create` may point at an older release
+candidate than its `next` tag. `npm view @tangebricks/create dist-tags` shows both.
+
+**Fix.** Use `npm create @tangebricks@next my-app` for the newest release candidate. After the release, `latest` is the
+one to use.
+
 ### `npm install exited ...`
 
 **Symptom.** `npm install exited <code>. The app is written; run npm install in <folder>, then npm run dev.`
@@ -65,6 +85,29 @@ added, shows as pending. `mismatched: <names>` means a migration that ran differ
 - Deployed, run `npm run deploy`: it applies only new migrations.
 - When you add a migration file, add its name to `MIGRATIONS` too, or `/readyz` will not wait for it.
 - Never edit a migration that has already run. Add a new one instead.
+
+### `npm run dev` starts on 8788 with old settings
+
+**Symptom.** `npm run dev` says it is ready on `http://localhost:8788` (or a later port) instead of 8787, and
+`http://localhost:8787` still answers, but with the settings, secrets or code of an earlier run.
+
+**Cause.** An earlier `npm run dev` did not stop cleanly, most often on Windows after the terminal window was closed
+or Ctrl+C reached only part of the process tree. Its `workerd` process still holds port 8787, so the next run takes the
+next free port.
+
+**Fix.** Find the process that listens on 8787 and stop it, then run `npm run dev` again.
+
+On Windows, in PowerShell:
+
+```powershell
+Get-NetTCPConnection -LocalPort 8787 -State Listen | Select-Object OwningProcess
+Get-Process -Id <OwningProcess>          # expect workerd
+Stop-Process -Id <OwningProcess>
+```
+
+Or in Command Prompt: `netstat -ano | findstr :8787` shows the process id in its last column, and
+`taskkill /PID <pid> /F` stops it. On macOS or Linux, `lsof -nP -iTCP:8787 -sTCP:LISTEN` shows the process id, and
+`kill <pid>` stops it.
 
 ### Workers AI calls fail under `npm run dev`
 
@@ -129,9 +172,21 @@ lists what is on. To allow passwords, set `authProfile: "paid"` and run the app 
 | Password sign-up | 5 an hour per IP, 5 an hour per email |
 | Password sign-in | 20 per 10 minutes per IP, 10 per 10 minutes per email |
 
-Better Auth's own limiter also allows 3 per 60 seconds per IP on sending a code, and 3 per 10 seconds on `/sign-in/*`.
-Testing from one machine reaches these quickly. Better Auth's two limits are fixed in the code: `PX_RATE_LIMITS` does
-not change them, so wait a minute between code requests.
+Better Auth's own limiter adds these, counted per IP and per route in each Worker instance's memory, whenever the
+request carries Cloudflare's client address (`cf-connecting-ip`):
+
+| Route | Better Auth's limit |
+|---|---|
+| `/sign-in/*` (an emailed code, a link, a password) and `/sign-up/*` | 3 per 10 seconds |
+| `/change-password`, `/change-email` | 3 per 10 seconds |
+| Send an emailed code (`/email-otp/send-verification-otp`) | 3 per 60 seconds |
+| `/request-password-reset`, `/send-verification-email`, `/forget-password/*` | 3 per 60 seconds |
+| Any other `/api/auth/*` route | 100 per 10 seconds |
+
+So signing in with a code allows a burst of 3 tries in 10 seconds from one IP. These limits are fixed in the code
+(`packages/sdk/src/better-auth-hardening.ts`, and the email-code plugin's own rule for sending a code): `PX_RATE_LIMITS`
+does not change them. Testing from one machine reaches them quickly; wait 10 seconds between sign-in tries and a
+minute between code requests.
 
 **Fix.** Wait for `Retry-After`. To change a limit for your app, set `PX_RATE_LIMITS` to a JSON object keyed by bucket
 name, for example `{"auth-otp-send-account":{"limit":10,"windowSeconds":3600}}`. The bucket names are in

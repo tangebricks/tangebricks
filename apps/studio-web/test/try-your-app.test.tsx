@@ -205,8 +205,8 @@ describe("where Try your app stands", () => {
       title: "Add sample data",
       sentence: "Studio adds the template's sample rows to your app's data.",
     });
-    expect(stepCopy({ stepName: "sample_data", resourceName: "", status: "succeeded", summary: "Added 6 sample rows to usage_ledgers." }).sentence).toBe(
-      "Added 6 sample rows to usage_ledgers.",
+    expect(stepCopy({ stepName: "sample_data", resourceName: "", status: "succeeded", summary: "Added 6 sample rows to sample_usage_entries." }).sentence).toBe(
+      "Added 6 sample rows to sample_usage_entries.",
     );
     expect(
       stepCopy({
@@ -250,7 +250,7 @@ const blueprint = {
   project: "acme",
   identity: "stub",
   bricks: [{ id: "credit-wallet", config: {} }],
-  entities: [{ name: "usage_ledgers", fields: [] }],
+  entities: [{ name: "sample_usage_entries", fields: [] }],
   workflows: [],
   secretRefs: [],
 } as unknown as BlueprintState;
@@ -277,9 +277,9 @@ function mockApi(api: Api = {}) {
       if (api.deployGate) await api.deployGate;
       return api.deploy ?? json({ ok: true, deployId: "sbxdep_0002", revision: 3 });
     }
-    if (url.includes("/sandbox/app/data/")) return api.sample ?? json({ ok: true, table: "ent_usage_ledgers", rows: [], truncated: false });
+    if (url.includes("/sandbox/app/data/")) return api.sample ?? json({ ok: true, table: "ent_sample_usage_entries", rows: [], truncated: false });
     if (url.includes("/sandbox/app/data"))
-      return json({ ok: true, tables: (api.tables ?? ["usage_ledgers"]).map((entity) => ({ entity, table: `ent_${entity}` })) });
+      return json({ ok: true, tables: (api.tables ?? ["sample_usage_entries"]).map((entity) => ({ entity, table: `ent_${entity}` })) });
     if (url.includes("/environments")) return json({ environments: api.environments ?? [], sandbox: api.sandbox ?? null });
     if (url.includes("/sandbox")) {
       if (api.sandboxGate) await api.sandboxGate;
@@ -379,12 +379,12 @@ describe("Try your app on Overview", () => {
     expect(within(section()).getByTestId("try-line").textContent).toBe("Your app is running in the sandbox. Done in 2.4 seconds.");
     await waitFor(() => expect(section().querySelector('[data-slot="sample-request"]')).not.toBeNull());
     const request = section().querySelector('[data-slot="sample-request"]')?.textContent ?? "";
-    expect(request).toMatch(/^GET http.*\/api\/projects\/acme\/sandbox\/app\/data\/usage_ledgers$/);
-    expect(section().textContent).toContain("Studio reads your app's usage_ledgers table at");
+    expect(request).toMatch(/^GET http.*\/api\/projects\/acme\/sandbox\/app\/data\/sample_usage_entries$/);
+    expect(section().textContent).toContain("Studio reads your app's sample_usage_entries table at");
     expect(section().textContent).toContain("This is a Studio address");
     fireEvent.click(within(section()).getByTestId("try-send-request"));
     await waitFor(() => expect(within(section()).getByTestId("try-response").getAttribute("data-status")).toBe("200"));
-    expect(within(section()).getByTestId("try-response").textContent).toContain('"table": "ent_usage_ledgers"');
+    expect(within(section()).getByTestId("try-response").textContent).toContain('"table": "ent_sample_usage_entries"');
   });
 
   it("resumes a deploy that is running when the page loads (a reload), without starting another", async () => {
@@ -653,11 +653,13 @@ describe("Try your app on Overview, after review", () => {
     mockApi({
       lastDeploy: { ...running([row(1, "build", "succeeded", 0, 80)]), status: "succeeded", durationMs: 900 },
       sandbox: { sandboxId: "sbx-acme", status: "active", deployedRev: 3 },
-      tables: ["usage_ledgers"],
+      tables: ["sample_usage_entries"],
       sample: json({ error: { code: "SANDBOX_OUT_OF_DATE", message: "no table" } }, 409),
     });
     renderPage();
-    await waitFor(() => expect(section().querySelector('[data-slot="sample-request"]')?.textContent ?? "").toMatch(/\/sandbox\/app\/data\/usage_ledgers$/));
+    await waitFor(() =>
+      expect(section().querySelector('[data-slot="sample-request"]')?.textContent ?? "").toMatch(/\/sandbox\/app\/data\/sample_usage_entries$/),
+    );
     fireEvent.click(within(section()).getByTestId("try-send-request"));
     await waitFor(() => expect(within(section()).getByTestId("try-response-error").textContent).toContain("Deploy again to try the new table."));
   });

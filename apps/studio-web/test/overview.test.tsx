@@ -896,13 +896,13 @@ describe("Story 8.9: an empty project's Overview", () => {
     description: "A long technical description with brick-ids.",
     summary: `What ${name} gives you`,
     bricks,
-    entities: ["usage_ledgers"],
+    entities: ["sample_usage_entries"],
     workflows: ["wf-1"],
   }));
   const applied = {
     ...blueprint,
     bricks: [{ id: "credit-wallet", config: {} }],
-    entities: [{ name: "usage_ledgers", fields: [] }],
+    entities: [{ name: "sample_usage_entries", fields: [] }],
     workflows: [{ id: "wf-1", name: "Charge credits", nodes: [], edges: [] }],
   } as unknown as BlueprintState;
 
@@ -1069,7 +1069,7 @@ describe("Story 8.9: an empty project's Overview", () => {
     expect(imports[0]!.body).toMatchObject({ mode: "replace", templateId: "ai-credits-saas", bundle: { project: "acme" } });
     expect((imports[0]!.body as { bundle: { bricks: unknown[] } }).bundle.bricks).toEqual(PRESET_BLUEPRINTS["ai-credits-saas"]!.bricks);
     expect(useStudioStore.getState().currentRevision).toBe(1);
-    expect(screen.getByTestId("overview-tables-usage_ledgers")).toBeDefined();
+    expect(screen.getByTestId("overview-tables-sample_usage_entries")).toBeDefined();
     await waitFor(() => expect(nextActionOf()).toBe("try"));
     expect(screen.getByTestId("overview-next-action").textContent).toContain("Try your app");
 
