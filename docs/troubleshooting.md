@@ -179,13 +179,14 @@ request carries Cloudflare's client address (`cf-connecting-ip`):
 |---|---|
 | `/sign-in/*` (an emailed code, a link, a password) and `/sign-up/*` | 3 per 10 seconds |
 | `/change-password`, `/change-email` | 3 per 10 seconds |
-| Send an emailed code (`/email-otp/send-verification-otp`) | 3 per 60 seconds |
 | `/request-password-reset`, `/send-verification-email`, `/forget-password/*` | 3 per 60 seconds |
+| Send or check an emailed code (`/email-otp/*`) | 3 per 60 seconds |
+| Open a sign-in link (`/magic-link/verify`, also behind `POST /api/auth/magic-link/confirm`) | 5 per 60 seconds |
 | Any other `/api/auth/*` route | 100 per 10 seconds |
 
-So signing in with a code allows a burst of 3 tries in 10 seconds from one IP. These limits are fixed in the code
-(`packages/sdk/src/better-auth-hardening.ts`, and the email-code plugin's own rule for sending a code): `PX_RATE_LIMITS`
-does not change them. Testing from one machine reaches them quickly; wait 10 seconds between sign-in tries and a
+So signing in with a code allows a burst of 3 tries in 10 seconds from one IP. These limits are fixed in the code: the
+first two rows and the last in `packages/sdk/src/better-auth-hardening.ts`, the emailed-code and sign-in-link rows in
+Better Auth's email-OTP and magic-link plugins. `PX_RATE_LIMITS` does not change them. Testing from one machine reaches them quickly; wait 10 seconds between sign-in tries and a
 minute between code requests.
 
 **Fix.** Wait for `Retry-After`. To change a limit for your app, set `PX_RATE_LIMITS` to a JSON object keyed by bucket

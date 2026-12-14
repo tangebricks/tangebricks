@@ -89,7 +89,8 @@ in dev is Workers AI, which has no local version: in `reference-ai-saas` the LLM
 billed to it.
 
 Locally, nothing is emailed: the app prints each sign-in code in the terminal running `npm run dev`
-(`Sign-in code for you@example.com: 123456`), and its local sign-in rate limits are generous. See
+(`Sign-in code for you@example.com: 123456`), and core-auth's own sign-in limits are raised for local use (Better
+Auth's short burst limits still apply). See
 [Where is my sign-in code?](troubleshooting.md#where-is-my-sign-in-code). On Windows, if a new `npm run dev` starts on
 port 8788 instead of 8787, an old one is still running: see
 [`npm run dev` starts on 8788](troubleshooting.md#npm-run-dev-starts-on-8788-with-old-settings).
