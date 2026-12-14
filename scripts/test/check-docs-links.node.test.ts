@@ -68,10 +68,33 @@ describe("linksOf: targets in angle brackets", () => {
       { line: 2, target: "with space.md#top" },
       { line: 2, target: "plain.md" },
       { line: 2, target: "" },
-      { line: 3, target: "ref" },
+      { line: 3, target: "ref target.md" },
       { line: 4, target: "docs/a b.md" },
       { line: 4, target: "docs/c.md" },
     ]);
+  });
+
+  test("a reference definition reads a <target with spaces> whole, like an inline link", () => {
+    const links = linksOf(
+      ["[a]: <docs/my guide.md>", '[b]: <docs/my guide.md> "Title"', "[c]: docs/c.md", "[^1]: a footnote, not a link", "[d]: <docs/plain.md>"].join("\n"),
+    );
+    expect(links).toEqual([
+      { line: 1, target: "docs/my guide.md" },
+      { line: 2, target: "docs/my guide.md" },
+      { line: 3, target: "docs/c.md" },
+      { line: 5, target: "docs/plain.md" },
+    ]);
+  });
+
+  test("a reference definition to a missing file with spaces is reported, and an existing one passes", () => {
+    const root = repo({
+      "README.md": ["# Readme", "", "[gone]: <docs/missing file.md>", "[here]: <docs/my guide.md>", "", "See [here] and [gone]."].join("\n"),
+      "docs/my guide.md": "# Intro\n",
+    });
+    expect(checkDocsLinks(root, ["README.md"])).toEqual({
+      problems: [{ file: "README.md", line: 3, link: "docs/missing file.md", why: "docs/missing file.md does not exist" }],
+      checked: 1,
+    });
   });
 
   test("a link to a missing file with spaces is reported, and an existing one passes", () => {
