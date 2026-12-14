@@ -29,17 +29,13 @@ const WORKFLOW_NODE = "24";
 const SOURCE_FOOTER = /\nif \(process\.argv\[1\] && resolve\(process\.argv\[1\]\) === fileURLToPath\(import\.meta\.url\)\)[^\n]*\n?$/;
 
 /**
- * A script's TypeScript source in this package: beside this module in the repository (src/), or, when this module runs
- * from an installed package's built dist/ (story 4.2), in the src/ the package ships beside it.
+ * A TypeScript source of this package (checked and tested here) as plain JavaScript, its types removed. The source is
+ * `beside` this module in the repository (src/), or, when this module runs from an installed package's built dist/
+ * (story 4.2), `shipped` in the src/ the package ships beside it. (Literal URLs, so the unused-code check sees the file.)
  */
-function packageSource(file: string): URL {
-  const beside = new URL(`./${file}`, import.meta.url);
-  return existsSync(beside) ? beside : new URL(`../src/${file}`, import.meta.url);
-}
-
-/** A TypeScript source of this package (checked and tested here) as plain JavaScript, its types removed. */
-function scriptLibrary(header: string, file: string, footer: boolean): string {
-  const source = readFileSync(packageSource(file), "utf8").replace(/\r\n/g, "\n");
+function scriptLibrary(header: string, beside: URL, shipped: URL, footer: boolean): string {
+  const file = beside.pathname.split("/").pop();
+  const source = readFileSync(existsSync(beside) ? beside : shipped, "utf8").replace(/\r\n/g, "\n");
   if (footer && !SOURCE_FOOTER.test(source)) throw new Error(`${file} does not end with its command footer`);
   const out = ts.transpileModule(footer ? source.replace(SOURCE_FOOTER, "\n") : source, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, verbatimModuleSyntax: true, removeComments: false },
@@ -52,7 +48,7 @@ function scriptLibrary(header: string, file: string, footer: boolean): string {
  * modules, so it runs with `node` and nothing installed but wrangler.
  */
 export function adoptLibrary(header: string): string {
-  return scriptLibrary(header, "adopt-database.ts", true);
+  return scriptLibrary(header, new URL("./adopt-database.ts", import.meta.url), new URL("../src/adopt-database.ts", import.meta.url), true);
 }
 
 /** Story 4.18: where `npm run add-entity` lands in an ejected app, and its code (add-entity.ts as JavaScript). */
@@ -64,7 +60,7 @@ export const ADD_ENTITY_LIBRARY = "scripts/add-entity.lib.mjs";
  * built JavaScript), so it is written only for a registry-mode app.
  */
 export function addEntityLibrary(header: string): string {
-  return scriptLibrary(header, "add-entity.ts", false);
+  return scriptLibrary(header, new URL("./add-entity.ts", import.meta.url), new URL("../src/add-entity.ts", import.meta.url), false);
 }
 
 /**
