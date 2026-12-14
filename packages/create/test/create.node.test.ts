@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { publishList } from "../../cli/src/publish-list.ts";
-import { APP_NAME_PLACEHOLDER, DEFAULT_PRESET, USAGE, appName, createApp, devVars, nextSteps, parseArgs } from "../src/index.ts";
+import { APP_NAME_PLACEHOLDER, DEFAULT_PRESET, LOCAL_RATE_LIMIT_BUCKETS, USAGE, appName, createApp, devVars, nextSteps, parseArgs } from "../src/index.ts";
 import type { TemplateIndex } from "../src/index.ts";
 import { main } from "../src/bin.ts";
 import type { Io } from "../src/bin.ts";
@@ -103,6 +103,15 @@ function templates(): string {
 }
 
 const hex = (bytes: number) => "ab".repeat(bytes);
+/** A .dev.vars file's NAME=value lines (a single-quoted value unquoted), as wrangler dev reads them. */
+function parseDevVars(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const line of text.split("\n")) {
+    const m = /^([A-Z][A-Z0-9_]*)=(.*)$/.exec(line);
+    if (m) out[m[1]!] = m[2]!.replace(/^'(.*)'$/, "$1");
+  }
+  return out;
+}
 
 describe("story 4.4: arguments and names", () => {
   test("flags: --preset (both spellings), --yes, --no-install, --help; anything else is refused", () => {
@@ -137,6 +146,19 @@ describe("story 4.4: arguments and names", () => {
     expect(text).toContain(`BETTER_AUTH_SECRET=${"ab".repeat(32)}\n`);
     expect(text).toContain("# Required, fill in:\nSOME_API_KEY=\n");
     expect(devVars({ generatedSecrets: [], requiredSecrets: [] }, hex)).not.toContain("Required");
+  });
+
+  test("story 4.19: .dev.vars opens the outbox, prints sign-in codes and raises every core-auth limit, locally", () => {
+    const vars = parseDevVars(devVars({ generatedSecrets: ["BETTER_AUTH_SECRET"], requiredSecrets: [] }, hex));
+    expect(vars.POC_ACCESS_KEY!.length).toBeGreaterThanOrEqual(16);
+    expect(vars.PX_DEV_PRINT_SIGNIN_CODES).toBe("true");
+    const limits = JSON.parse(vars.PX_RATE_LIMITS!) as Record<string, { limit: number; windowSeconds: number }>;
+    const manifest = JSON.parse(readFileSync(join(repoRoot, "bricks", "core-auth", "brick.manifest.json"), "utf8")) as {
+      rateLimits: Array<{ bucket: string; limit: number }>;
+    };
+    expect(new Set(Object.keys(limits))).toEqual(new Set(manifest.rateLimits.map((r) => r.bucket)));
+    expect([...LOCAL_RATE_LIMIT_BUCKETS].sort()).toEqual(Object.keys(limits).sort());
+    for (const rule of manifest.rateLimits) expect(limits[rule.bucket]!.limit, rule.bucket).toBeGreaterThan(rule.limit);
   });
 
   test("the next steps name npm run dev and npm run deploy, and npm install first when it did not run", () => {
@@ -176,6 +198,13 @@ describe("story 4.4: createApp", () => {
     expect(readFileSync(join(folder, ".gitignore"), "utf8")).toContain(".dev.vars");
     expect(existsSync(join(folder, ".github", "workflows", "deploy.yml"))).toBe(true);
     expect(readFileSync(join(folder, ".dev.vars"), "utf8")).toContain(`BETTER_AUTH_SECRET=${"ab".repeat(32)}`);
+    // Story 4.19: the local-only settings are in .dev.vars and nowhere a deploy reads.
+    expect(Object.keys(parseDevVars(readFileSync(join(folder, ".dev.vars"), "utf8")))).toEqual(
+      expect.arrayContaining(["POC_ACCESS_KEY", "PX_DEV_PRINT_SIGNIN_CODES", "PX_RATE_LIMITS"]),
+    );
+    for (const file of ["wrangler.jsonc", "package.json"]) {
+      for (const name of ["PX_DEV_PRINT_SIGNIN_CODES", "PX_RATE_LIMITS"]) expect(readFileSync(join(folder, file), "utf8"), file).not.toContain(name);
+    }
     expect(result.ok && result.steps).toMatch(/npm run dev[\s\S]*npm run deploy/);
   });
 
@@ -453,6 +482,11 @@ describe("story 4.4: the baked templates", () => {
       expect(JSON.parse(files["project.json"]!).project).toBe(APP_NAME_PLACEHOLDER);
       expect(JSON.parse(files["openapi.json"]!).info.title).toBe(APP_NAME_PLACEHOLDER);
       expect(info.generatedSecrets).toContain("BETTER_AUTH_SECRET");
+      // Story 4.19: no baked file names the local-only switch (not wrangler.jsonc, deploy.mjs, .dev.vars.example or the
+      // README's settings list), and it is not a generated (deployed) secret.
+      for (const [path, text] of Object.entries(files)) expect(text, `${preset.name}: ${path}`).not.toContain("PX_DEV_PRINT_SIGNIN_CODES");
+      expect(info.generatedSecrets).not.toContain("PX_DEV_PRINT_SIGNIN_CODES");
+      expect(files["wrangler.jsonc"]).not.toContain("PX_RATE_LIMITS");
       expect(files[".gitignore"]!.split("\n")).toContain(".dev.vars");
       // Story 1.34: agent-operable from day one: API keys and the audit trail, and the app's MCP server.
       expect(Object.keys(info.packages)).toEqual(expect.arrayContaining(["@tangebricks/public-api-keys", "@tangebricks/audit-trail"]));

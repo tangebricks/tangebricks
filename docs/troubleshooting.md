@@ -79,7 +79,18 @@ account and are billed to it (see [Workers Free vs Paid](workers-free-vs-paid.md
 **Cause.** With no email provider configured, sign-in codes and links are stored in the app's own outbox, in D1. Nothing
 leaves the app.
 
-**Fix.** Set a long random `POC_ACCESS_KEY` in `.dev.vars`, restart `npm run dev`, and read the outbox with it:
+**Fix.** Look in the terminal running `npm run dev`. An app made by `npm create @tangebricks` has
+`PX_DEV_PRINT_SIGNIN_CODES=true` in `.dev.vars`, so each code sent is printed there once:
+
+```text
+Sign-in code for you@example.com: 123456
+```
+
+The switch is for local use only. It lives in `.dev.vars`, never in `wrangler.jsonc`, and the app ignores it when
+`PX_ENVIRONMENT` is `production`; never set it on a deployed Worker. Without it, no code is ever logged.
+
+The outbox can also be read directly. `npm create` puts a random `POC_ACCESS_KEY` in `.dev.vars` (for an app made
+another way, set a long random one there and restart `npm run dev`):
 
 ```sh
 curl "http://localhost:8787/api/message-outbox?recipient=you@example.com" -H "x-poc-key: <your POC_ACCESS_KEY>"
@@ -119,11 +130,25 @@ lists what is on. To allow passwords, set `authProfile: "paid"` and run the app 
 | Password sign-in | 20 per 10 minutes per IP, 10 per 10 minutes per email |
 
 Better Auth's own limiter also allows 3 per 60 seconds per IP on sending a code, and 3 per 10 seconds on `/sign-in/*`.
-Testing from one machine reaches these quickly.
+Testing from one machine reaches these quickly. Better Auth's two limits are fixed in the code: `PX_RATE_LIMITS` does
+not change them, so wait a minute between code requests.
 
 **Fix.** Wait for `Retry-After`. To change a limit for your app, set `PX_RATE_LIMITS` to a JSON object keyed by bucket
 name, for example `{"auth-otp-send-account":{"limit":10,"windowSeconds":3600}}`. The bucket names are in
 `bricks/core-auth/brick.manifest.json` (`rateLimits`).
+
+Locally, an app made by `npm create @tangebricks` already has generous limits: its `.dev.vars` sets every core-auth
+bucket to 1000 a minute in `PX_RATE_LIMITS`. The deployed app keeps the brick's own limits.
+
+To clear a local app's counters at once, stop `npm run dev` and empty the limit tables in the local D1:
+
+```sh
+npx wrangler d1 execute DB --local --command "DELETE FROM px_rate_limits"
+# only when the app has the edge-traffic-armor brick:
+npx wrangler d1 execute DB --local --command "DELETE FROM arm_rate_limits"
+```
+
+Both tables hold only counters, so emptying them loses nothing else.
 
 ### `503 RATE_LIMIT_UNAVAILABLE`
 

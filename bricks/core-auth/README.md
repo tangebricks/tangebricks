@@ -330,6 +330,13 @@ and 30 a day per email (the daily bucket counts every attempt, successful ones t
 address can be tried against). Code checks: 20 per 10 minutes per IP. All fail closed and can be changed per app with
 `PX_RATE_LIMITS`. Better Auth's own limiter adds 3 per 60 s per IP on sending a code, and 3 per 10 s on `/sign-in/*`.
 
+### Sign-in codes in the terminal, locally (story 4.19)
+
+With `PX_DEV_PRINT_SIGNIN_CODES` set to `true` (or `1`), each emailed sign-in code is also printed once to the console:
+`Sign-in code for <email>: <code>`. It is for `npm run dev` only: `npm create @tangebricks` writes it into `.dev.vars`
+and nowhere else, and the brick ignores it when `PX_ENVIRONMENT` is `production`. Never set it on a deployed Worker.
+Without it, no code is ever logged.
+
 ## Password hashes (story 6.10)
 
 Each stored password hash says how it was made, so the parameters can change without locking anyone out:
