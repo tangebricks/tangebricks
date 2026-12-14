@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.7.0 — sign-in codes in the terminal, locally (story 4.19)
+
+### Added
+
+- `PX_DEV_PRINT_SIGNIN_CODES`: set to `true` (or `1`), each emailed sign-in code is also printed once to the console
+  (`Sign-in code for <email>: <code>`), so an app signs in under `npm run dev` without reading the outbox. Local only:
+  `npm create @tangebricks` writes it into `.dev.vars` and nowhere else, and it is ignored when `PX_ENVIRONMENT` is
+  `production`. Unset, nothing about a code is logged, as before.
+
 ## 2.6.0 — routes declared one by one (story 6.11)
 
 ### Added
