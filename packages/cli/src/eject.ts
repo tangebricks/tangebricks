@@ -3,15 +3,15 @@
 // by import from the generated sources into this repository's first-party packages. Story 4.3: by default (registry
 // mode) the app depends on the published @tangebricks/* packages it imports directly, at their versions, installed from
 // npm like any other package; `--vendor` copies what the code reaches into vendor/ as TypeScript source instead.
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, posix, resolve, sep } from "node:path";
+import { posix, resolve, sep } from "node:path";
 import { GENERATED_FILE_HEADERS, assemble, secretDeclarations } from "@tangebricks/assembler";
 import type { Catalog } from "@tangebricks/assembler";
 import { SOURCE_FILE, escapes, exportTarget, importSpecifiers, isRelative, isRuntimeModule, packageNameOf, resolveRelative } from "./imports.ts";
-import { isExactVersion, parseLockImporters } from "./lockfile.ts";
+import { isExactVersion } from "./lockfile.ts";
 import type { LockVersions } from "./lockfile.ts";
-import { publishList } from "./publish-list.ts";
+import { envReads, repositorySource } from "./first-party.ts";
+import type { FirstPartyPackage, FirstPartySource, PackageJson } from "./first-party.ts";
 import { FIRST_PARTY_SCOPE, VENDOR_DIR, checkEjectedFiles, pathSpellings } from "./self-check.ts";
 import {
   ADOPT_LIBRARY,
@@ -36,8 +36,6 @@ const NODE_TYPES = "@types/node";
 export const WRANGLER_MIGRATIONS_TABLE = "d1_migrations";
 /** The file that marks a folder as written by eject; `--force` overwrites only such a folder. */
 export const EJECT_MARKER = ".tangebricks-eject.json";
-/** Where workspace packages that may be vendored live (apps are never vendored). */
-const PACKAGE_FOLDERS = ["packages", "bricks"];
 /** A package's own notices and docs, copied with its sources when present. */
 const PACKAGE_META = ["README.md", "CHANGELOG.md", "LICENSE", "NOTICE"];
 /** Browser assets of the app, served as they are: never followed as Worker code. */
@@ -50,16 +48,6 @@ const DATABASE_ID_PLACEHOLDER = "REPLACE_AT_DEPLOY";
  * may still read the key (a route that opens to it, such as an outbox read), so it is listed as an optional secret.
  */
 const ACCESS_KEY_SETTING = "POC_ACCESS_KEY";
-
-interface PackageJson {
-  name: string;
-  version?: string;
-  license?: string;
-  exports?: unknown;
-  main?: unknown;
-  dependencies?: Record<string, string>;
-  peerDependencies?: Record<string, string>;
-}
 
 /**
  * Story 4.5: every first-party package named in a `peerDependencies` of `roots` or of any first-party package they reach
@@ -99,13 +87,7 @@ export function peerProblems(peers: readonly string[], index: ReadonlyMap<string
   );
 }
 
-interface WorkspacePackage {
-  name: string;
-  dir: string;
-  /** Repo-relative folder with forward slashes, as the lockfile names it. */
-  rel: string;
-  json: PackageJson;
-}
+type WorkspacePackage = FirstPartyPackage;
 
 export interface EjectOptions {
   /** The blueprint (a parsed blueprint or preset file). */
@@ -113,6 +95,11 @@ export interface EjectOptions {
   catalog: Catalog;
   /** The root of this repository: where the first-party packages and the lockfile are read from. */
   repoRoot: string;
+  /**
+   * Story 4.16: where the first-party packages, the lockfile and the publish list are read from. Defaults to the
+   * repository at `repoRoot`; a CLI installed from npm passes the release index it carries (first-party.ts).
+   */
+  source?: FirstPartySource;
   /** The date written in the headers (YYYY-MM-DD); tests pin it. */
   date: string;
   /** Eject a project whose identity is the header-trusting test stub (refused by default). */
@@ -158,25 +145,6 @@ const sortKeys = <T>(record: Record<string, T>): Record<string, T> =>
   Object.fromEntries(Object.entries(record).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 const shortName = (name: string) => name.slice(FIRST_PARTY_SCOPE.length);
 
-/** Every first-party package of the repository that may be vendored, by name. */
-function workspacePackages(repoRoot: string): Map<string, WorkspacePackage> {
-  const out = new Map<string, WorkspacePackage>();
-  for (const folder of PACKAGE_FOLDERS) {
-    const base = join(repoRoot, folder);
-    if (!existsSync(base)) continue;
-    for (const entry of readdirSync(base).sort()) {
-      const file = join(base, entry, "package.json");
-      if (!existsSync(file)) continue;
-      const pkg = JSON.parse(readFileSync(file, "utf8")) as PackageJson;
-      if (typeof pkg.name === "string" && pkg.name.startsWith(FIRST_PARTY_SCOPE))
-        out.set(pkg.name, { name: pkg.name, dir: join(base, entry), rel: `${folder}/${entry}`, json: pkg });
-    }
-  }
-  return out;
-}
-
-const isFile = (path: string) => existsSync(path) && statSync(path).isFile();
-
 /** The first line a generated file starts with when it is one the assembler wrote in full ("Assembled by" / "Emitted by"). */
 function generatedHeader(text: string): boolean {
   return GENERATED_FILE_HEADERS.some((h) => h.includes("@tangebricks/assembler") && text.startsWith(h));
@@ -201,6 +169,7 @@ function rewriteHeader(path: string, text: string, header: string): string {
 /** Plans an eject: assembles the blueprint, follows its imports and returns the folder's files. Writes nothing. */
 export function planEject(options: EjectOptions): EjectPlan {
   const { catalog, repoRoot } = options;
+  const source = options.source ?? repositorySource(repoRoot);
   if (!DATE.test(options.date)) return { ok: false, errors: [`date "${options.date}" is not YYYY-MM-DD`] };
   const assembled = assemble(options.blueprint, catalog);
   if (!assembled.ok) return { ok: false, errors: assembled.errors };
@@ -234,7 +203,15 @@ export function planEject(options: EjectOptions): EjectPlan {
   }
 
   // 1. Follow every import from the generated sources into first-party packages, file by file.
-  const index = workspacePackages(repoRoot);
+  const mode: EjectMode = options.mode ?? "registry";
+  if (mode === "vendor" && source.kind !== "repository")
+    return {
+      ok: false,
+      errors: [
+        "--vendor copies the packages' TypeScript sources into the folder, and the command line installed from npm carries none: run --vendor from a checkout of the repository, or eject without it (the app installs the published packages)",
+      ],
+    };
+  const index = source.packages;
   const appFiles = assembled.files;
   const kept = new Map<string, Set<string>>();
   const firstPartyOf = new Map<string, Set<string>>([["", new Set()]]);
@@ -251,9 +228,13 @@ export function planEject(options: EjectOptions): EjectPlan {
     const { name, subpath } = packageNameOf(spec);
     const chain = via.at(-1) === name ? via : [...via, name];
     const pkg = index.get(name);
-    if (!pkg) return fail(chain, `${from} imports "${spec}", which is not a first-party package of this repository`);
+    if (!pkg)
+      return fail(
+        chain,
+        `${from} imports "${spec}", which is not ${source.kind === "repository" ? "a first-party package of this repository" : "a published @tangebricks package of this release"}`,
+      );
     const target = exportTarget(pkg.json, subpath);
-    if (!target || escapes(target) || !isFile(join(pkg.dir, target))) return fail(chain, `${from}: "${spec}" is not exported by ${name}`);
+    if (!target || escapes(target) || !source.hasFile(pkg, target)) return fail(chain, `${from}: "${spec}" is not exported by ${name}`);
     if (owner !== name) firstPartyOf.get(owner)!.add(name);
     queue.push({ pkg, file: target, via: chain });
     return undefined;
@@ -279,10 +260,10 @@ export function planEject(options: EjectOptions): EjectPlan {
     if (!thirdPartyOf.has(pkg.name)) thirdPartyOf.set(pkg.name, new Set());
     if (!SOURCE_FILE.test(file)) continue;
     const from = `${pkg.rel}/${file}`;
-    for (const spec of importSpecifiers(readFileSync(join(pkg.dir, file), "utf8"))) {
+    for (const spec of source.imports(pkg, file)) {
       if (isRuntimeModule(spec)) continue;
       if (isRelative(spec)) {
-        const found = resolveRelative(file, spec, (p) => !escapes(p) && isFile(join(pkg.dir, p)));
+        const found = resolveRelative(file, spec, (p) => !escapes(p) && source.hasFile(pkg, p));
         if (found === undefined) fail(via, `${from}: "${spec}" does not resolve`);
         else if (escapes(found)) fail(via, `${from}: "${spec}" reaches outside ${pkg.name}, so ${pkg.name} cannot be vendored on its own`);
         else queue.push({ pkg, file: found, via });
@@ -304,11 +285,10 @@ export function planEject(options: EjectOptions): EjectPlan {
   if (errors.length > 0) return { ok: false, errors: [...new Set(errors)].sort() };
 
   // Story 4.3: registry mode installs every first-party package the code reaches from npm, so each must be published.
-  const mode: EjectMode = options.mode ?? "registry";
   let published: ReadonlySet<string> = new Set();
   if (mode === "registry") {
     try {
-      published = new Set(options.published ?? publishList(repoRoot).map((p) => p.name));
+      published = new Set(options.published ?? source.published());
     } catch (error) {
       return { ok: false, errors: [`cannot read the publish list: ${(error as Error).message}`] };
     }
@@ -324,8 +304,7 @@ export function planEject(options: EjectOptions): EjectPlan {
   }
 
   // 2. Exact third-party versions, from the repository's lockfile.
-  const lockPath = join(repoRoot, "pnpm-lock.yaml");
-  const lockVersions: LockVersions = existsSync(lockPath) ? parseLockImporters(readFileSync(lockPath, "utf8")) : new Map();
+  const lockVersions: LockVersions = source.lockVersions();
   const anywhereInLock = (dep: string) => new Set([...lockVersions.values()].flatMap((deps) => (deps.has(dep) ? [deps.get(dep)!] : [])));
   const versionOf = (pkg: WorkspacePackage, dep: string): string | undefined => {
     const locked = lockVersions.get(pkg.rel)?.get(dep);
@@ -341,8 +320,8 @@ export function planEject(options: EjectOptions): EjectPlan {
   const reachedPackages = [...kept.keys()].sort();
   const vendored = mode === "vendor" ? reachedPackages : [];
   const files: Record<string, string> = {};
-  const rootLicense = readFileSync(join(repoRoot, "LICENSE"), "utf8");
-  const rootNotice = existsSync(join(repoRoot, "NOTICE")) ? readFileSync(join(repoRoot, "NOTICE"), "utf8") : undefined;
+  const rootLicense = source.license();
+  const rootNotice = source.notice();
   const rootThirdParty = new Map<string, Set<string>>();
   const markdown: string[] = [];
   for (const name of reachedPackages) {
@@ -356,10 +335,10 @@ export function planEject(options: EjectOptions): EjectPlan {
     }
     const dir = `${VENDOR_DIR}/${shortName(name)}`;
     const reached = kept.get(name)!;
-    for (const file of [...reached].sort()) files[`${dir}/${file}`] = readFileSync(join(pkg.dir, file), "utf8");
+    for (const file of [...reached].sort()) files[`${dir}/${file}`] = source.readText(pkg, file);
     for (const meta of PACKAGE_META) {
-      if (!isFile(join(pkg.dir, meta))) continue;
-      files[`${dir}/${meta}`] = readFileSync(join(pkg.dir, meta), "utf8");
+      if (!source.hasFile(pkg, meta)) continue;
+      files[`${dir}/${meta}`] = source.readText(pkg, meta);
       if (meta.endsWith(".md")) markdown.push(`${dir}/${meta}`);
     }
     if (!files[`${dir}/LICENSE`]) files[`${dir}/LICENSE`] = rootLicense;
@@ -467,10 +446,11 @@ export function planEject(options: EjectOptions): EjectPlan {
   // Story 6.10: code that imports `node:*` (under nodejs_compat) needs Node's types to type-check, next to the Workers
   // types. Decided by the files' imports, never by which package they came from; the version is the repository's own.
   // In registry mode the packages' sources are not in the folder, but the app still runs (and type-checks) them.
-  const packageSources = mode === "registry" ? reachedSources(kept, index) : {};
-  const usesNodeModules = Object.entries({ ...files, ...packageSources }).some(
-    ([path, text]) => SOURCE_FILE.test(path) && importSpecifiers(text).some((spec) => spec.startsWith("node:")),
-  );
+  // Story 4.16: asked of the source (imports and settings read), so a release index answers as the repository does.
+  const packageFiles = mode === "registry" ? reachedSourceFiles(kept, index) : [];
+  const usesNodeModules =
+    Object.entries(files).some(([path, text]) => SOURCE_FILE.test(path) && importSpecifiers(text).some((spec) => spec.startsWith("node:"))) ||
+    packageFiles.some(([pkg, file]) => source.imports(pkg, file).some((spec) => spec.startsWith("node:")));
   let nodeTypesVersion: string | undefined;
   if (usesNodeModules) {
     const atRoot = lockVersions.get(".")?.get(NODE_TYPES);
@@ -521,7 +501,11 @@ export function planEject(options: EjectOptions): EjectPlan {
     exclude: ["node_modules", "dist", ".wrangler", "public"],
   });
   const secretNames = new Set([...secretNamesOf(assembled.order, catalog), ...(lock.secretRefs ?? []).flatMap((r) => (r.secretName ? [r.secretName] : []))]);
-  const settings = settingsRead({ ...files, ...packageSources }, secretNames);
+  const settings = settingsRead(
+    files,
+    secretNames,
+    packageFiles.flatMap(([pkg, file]) => source.envReads(pkg, file)),
+  );
   files["LICENSE"] = rootLicense;
   if (rootNotice) files["NOTICE"] = rootNotice;
   files[".gitignore"] = ["node_modules/", "dist/", ".wrangler/", ".dev.vars", ""].join("\n");
@@ -550,19 +534,16 @@ export function planEject(options: EjectOptions): EjectPlan {
   files[EJECT_MARKER] = json({ ejectedFrom: "Tangebricks", project: assembled.project, catalogVersion: catalog.catalogVersion ?? null, date: options.date });
 
   const sorted = sortKeys(files);
-  const problems = checkEjectedFiles(sorted, { forbiddenPaths: forbiddenPaths(repoRoot), mode });
+  const problems = checkEjectedFiles(sorted, { forbiddenPaths: forbiddenPaths(source.kind === "repository" ? repoRoot : source.root), mode });
   if (problems.length > 0) return { ok: false, errors: problems.map((p) => `self-check: ${p}`) };
   return { ok: true, project: assembled.project, mode, files: sorted, vendored, registry, warnings };
 }
 
-/** The source files of the reached packages, keyed as they would sit under node_modules (registry mode reads them, never writes them). */
-function reachedSources(kept: Map<string, Set<string>>, index: Map<string, WorkspacePackage>): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [name, reached] of kept) {
-    const pkg = index.get(name)!;
-    for (const file of reached) if (SOURCE_FILE.test(file)) out[`node_modules/${name}/${file}`] = readFileSync(join(pkg.dir, file), "utf8");
-  }
-  return out;
+/** The source files of the reached packages (registry mode asks the source about them; it never reads or writes them). */
+function reachedSourceFiles(kept: Map<string, Set<string>>, index: Map<string, WorkspacePackage>): Array<[WorkspacePackage, string]> {
+  return [...kept].flatMap(([name, reached]) =>
+    [...reached].filter((file) => SOURCE_FILE.test(file)).map((file): [WorkspacePackage, string] => [index.get(name)!, file]),
+  );
 }
 
 /** The repository's location and this machine's home folder, in every spelling a file could carry them. */
@@ -625,16 +606,15 @@ function secretNamesOf(order: string[], catalog: Catalog): string[] {
 /** Binding names a wrangler.jsonc declares (`"binding": "DB"`): bindings, not settings. */
 const BINDING = /"binding"\s*:\s*"([A-Za-z_][A-Za-z0-9_]*)"/g;
 /** `env.NAME`, `env?.NAME` and `env["NAME"]` reads, and quoted `PX_*` names (the platform's convention for settings). */
-const ENV_READ = /\benv\??\.([A-Z][A-Z0-9_]+)\b|\benv\??\.?\[\s*["']([A-Z][A-Z0-9_]+)["']\s*\]|["'](PX_[A-Z0-9_]+)["']/g;
 
 /** The environment settings the app's code (vendored code included) reads, minus secrets and bindings, sorted. */
-function settingsRead(files: Record<string, string>, secrets: Set<string>): string[] {
+function settingsRead(files: Record<string, string>, secrets: Set<string>, alsoRead: readonly string[] = []): string[] {
   const bindings = new Set<string>();
-  const found = new Set<string>();
+  const found = new Set<string>(alsoRead);
   for (const [path, text] of Object.entries(files)) {
     if (path.endsWith("wrangler.jsonc")) for (const m of text.matchAll(BINDING)) bindings.add(m[1]!);
     if (!SOURCE_FILE.test(path) || path.startsWith(ASSET_DIR)) continue;
-    for (const m of text.matchAll(ENV_READ)) found.add((m[1] ?? m[2] ?? m[3])!);
+    for (const name of envReads(text)) found.add(name);
   }
   return [...found].filter((name) => !secrets.has(name) && !bindings.has(name)).sort();
 }

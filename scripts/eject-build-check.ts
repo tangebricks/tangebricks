@@ -16,6 +16,9 @@
  * 2. registry of the stripe-discord-ops preset (webhook-gateway and integration-connections), with its core-auth brick as
  *    the identity (the preset names none, and eject refuses the stub): installed from the local registry, type-checked
  *    and built with wrangler.
+ * 2b. story 4.16: @tangebricks/cli installed from the local registry into a folder outside the repository ejects a
+ *    hand-written two-table blueprint and the ai-credits-saas preset by name; each installs, type-checks and builds
+ *    (scripts/lib/eject-outside.ts).
  * 3. `--vendor` of the reference preset, as story 6.5 proved it: installed from public packages only, every installed
  *    @tangebricks/* package the folder's own vendor/ copy, and every check below.
  *
@@ -59,6 +62,7 @@ import {
 } from "../packages/cli/src/index.ts";
 import type { EjectMode } from "../packages/cli/src/index.ts";
 import { NPM_CACHE_DIR, npmEnv, publishLocally } from "./registry-check.ts";
+import { ejectFromInstalledCli } from "./lib/eject-outside.ts";
 import { appImports, installProblems as publishedInstallProblems, metafileProblems as publishedMetafileProblems } from "./lib/registry-tracer.ts";
 
 const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -461,6 +465,10 @@ export async function main(argv: string[]): Promise<number> {
       );
       passed.push(`${WEBHOOK_PRESET} (registry): ${hookDirect.join(", ")} installed from the registry, type-checked and built; ${bundleSize(webhookApp)}`);
       done(webhookApp);
+
+      // 2b. Story 4.16: the CLI installed from the registry, outside the repository, ejects a blueprint and a preset.
+      passed.push(...ejectFromInstalledCli(join(root, "outside"), env, new Map(packages.map((p) => [p.name, p.version]))));
+      done(join(root, "outside"));
     } finally {
       await registry.stop();
     }

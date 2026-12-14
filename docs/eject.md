@@ -44,6 +44,22 @@ The input is one of:
 Relative paths (the input and `--out`) are read from the folder you ran the command in (pnpm passes it as `INIT_CWD`),
 not from the repository root. `--out` must be outside the repository.
 
+### Without a checkout: `@tangebricks/cli` from npm
+
+Eject also runs from an npm install, with no checkout of this repository:
+
+```sh
+npm install @tangebricks/cli
+npx projectx eject my-blueprint.json --out ../my-app
+npx projectx eject ai-credits-saas --out ../my-app   # a preset by name
+```
+
+The published command line carries what eject needs: the list of published `@tangebricks/*` packages at the versions
+its release pins, what each of their files imports, the third-party versions they were tested with, and the preset
+blueprints (`ai-credits-saas`, `b2b-workspace-app`, `reference-ai-saas`, ...). The app it writes is the app a checkout of
+the same release writes in the default mode. `--vendor` needs the packages' TypeScript sources, which the published
+command line does not carry, so it is refused there: run it from a checkout.
+
 ## What eject gives you
 
 1. The assembled app, as `assemble` writes it, with each generated file's "Do not edit" header replaced by
@@ -258,6 +274,9 @@ nothing goes to the real npm registry). Then it runs three ejects:
 2. The `stripe-discord-ops` preset (webhook-gateway, integration-connections), default mode, with its `core-auth` brick
    as the identity (the preset names none, and eject refuses the `stub` identity): installed from the local registry,
    type-checked and built with wrangler.
+   Then `@tangebricks/cli` is installed from the local registry into a new folder, and its own `projectx eject` writes
+   a hand-written blueprint with two tables and the `ai-credits-saas` preset by name; each app installs with `npm ci`,
+   type-checks under its strict `tsconfig.json` and builds with wrangler.
 3. The reference preset with `--vendor`, installed from public packages only.
 
 Every npm and npx child uses a throwaway cache inside the run's folder, removed at the end, so the check never grows
