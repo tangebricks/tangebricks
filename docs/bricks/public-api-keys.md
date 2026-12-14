@@ -39,7 +39,7 @@ No secrets.
 
 ## Conformance
 
-Behaviour test `bricks/public-api-keys/test/keys.test.ts`: executed and passed; 15 tests run, 0 skipped, 101 assertions. The checks are described in the [brick conformance kit](../brick-conformance-kit.md).
+Behaviour test `bricks/public-api-keys/test/keys.test.ts`: executed and passed; 15 tests run, 0 skipped, 107 assertions. The checks are described in the [brick conformance kit](../brick-conformance-kit.md).
 
 Skipped conformance checks: none.
 
