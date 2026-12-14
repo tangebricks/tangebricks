@@ -8,6 +8,7 @@ import { emailOTP } from "better-auth/plugins/email-otp";
 import { magicLink } from "better-auth/plugins/magic-link";
 import { allowedOriginsFromEnv, hardenedBetterAuthOptions, hashedSessionDatabase, sessionCookieSecure } from "@tangebricks/sdk";
 import type { AuthUser, D1Like, TransactionalEmail, TransactionalEmailSender } from "@tangebricks/sdk";
+import { printDevSignInCode } from "./dev-sign-in-code.ts";
 import { hashPassword, verifyPasswordHash } from "./password.ts";
 
 export type { AuthUser };
@@ -473,6 +474,7 @@ export function createBetterAuth(
               sendVerificationOTP: async ({ email: to, otp, type }) => {
                 // Only sign-in codes are mailed; the routes refuse the other kinds before this.
                 if (type !== "sign-in") return;
+                printDevSignInCode(env, to, otp); // Story 4.19: local `npm run dev` only (PX_DEV_PRINT_SIGNIN_CODES).
                 await deliver(otpEmail(to, await userIdByEmail(env.DB, to), otp));
               },
             }),

@@ -1,5 +1,5 @@
 {
-  "catalogVersion": "1bb4acda419412269a985b4742994be07b67edf57080dd59093609d2261e56b6",
+  "catalogVersion": "9cd2f64c7f48b473c4c5a20f192134343011e8e81b20633a12b69af1fe1d949f",
   "bricks": {
     "admin-console": {
       "manifestVersion": 2,
@@ -602,7 +602,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "core-auth",
-      "version": "2.6.0",
+      "version": "2.7.0",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
