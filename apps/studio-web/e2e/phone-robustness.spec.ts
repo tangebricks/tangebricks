@@ -75,7 +75,8 @@ async function smallTargets(page: Page): Promise<string[]> {
 
 async function expectTouchTargets(page: Page, label: string): Promise<void> {
   await settlePhone(page, 5_000);
-  expect(await smallTargets(page), `${label}: tap targets under ${TOUCH}px`).toEqual([]);
+  // Polled: an opening menu is measured mid-animation (scaled a little under its size) on a slow runner.
+  await expect.poll(() => smallTargets(page), { message: `${label}: tap targets under ${TOUCH}px`, timeout: 5_000 }).toEqual([]);
 }
 
 test.describe("Story 13.5: phone robustness", () => {
