@@ -538,7 +538,8 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       "src/entities.json": "5b153446783e693c0ada62b9c2626071e38f3e3e9bb047dd5a3a39c24179ba0a",
       "src/identity.stub.ts": "f6f7e26885eca9904d03068a7f72620808ab584ee1a66c8b41af7e04fd3907f3",
       // Story 1.10: only the entry changed (purge, including the declared entity's table, and the suspension check).
-      "src/index.ts": "5f131be7cee89b8ff4a9aac8590aa561cdac0351d9feb94868cd352fe25c5b01",
+      // Story 4.17: the entity guards are mounted per entity of entities.json at start (a loop, not one line each).
+      "src/index.ts": "b597f080f8da7c822a8440ef04994a344a8e365f7a9c8625bb2237b10a7c6b92",
       "src/privacy.generated.ts": "8e0b1029afe105f25b50c94533b7fcf13d0a522dc07616a7f03cb3485cacc11c",
       "wrangler.jsonc": "eeea48db4f51d12b62d2129dc27274b2686d605957c4317ee9cd6f15ca289df3",
     });

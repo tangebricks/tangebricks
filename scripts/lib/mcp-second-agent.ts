@@ -119,7 +119,7 @@ export interface SecondAgentReport {
     protocolVersion: string | null;
     toolCount: number;
     entity: string | null;
-    create: { tool: string; status: number; id: string | null } | null;
+    create: { tool: string; status: number; id: string | null; path?: string } | null;
     read: { tool: string; status: number; sameRow: boolean } | null;
     readOnlyKey: { toolCount: number; writeToolsListed: number; writeRefusedStatus: number; writeRefusedCode: string | null } | null;
     /** Story 3.9: every tool call each key made, in order (what `pnpm app:audit` must list for that key). */
@@ -171,7 +171,7 @@ export async function secondAgentViaMcp(options: McpAgentOptions & { readKey?: s
     } catch (error) {
       return fail(`creating ${entity}: ${error instanceof Error ? error.message.slice(0, 200) : String(error)}`);
     }
-    detail.create = { tool: entityTool.name, status: built.status, id: built.id };
+    detail.create = { tool: entityTool.name, status: built.status, id: built.id, path: built.path };
     if (built.status !== 201 || !built.id) return fail(`${entityTool.name} answered ${built.status}`);
     const readTool = (spec.paths?.[`${built.path}/{id}`]?.get as { operationId?: string } | undefined)?.operationId;
     if (!readTool) return fail(`no read tool for ${built.path}/{id}`);

@@ -3,13 +3,14 @@ import type { ObservabilityConfig } from "./schemas.ts";
 import { lintMigration } from "./migration-lint.ts";
 import { ASSETS_BINDING, ASSETS_CONFIG, MAX_ASSET_COUNT, MAX_ASSET_FILE_BYTES, MAX_ASSETS_TOTAL_BYTES, assetPathProblem } from "./assets.ts";
 import { PX_RATE_LIMITS_DDL, entityDdl, parseEntities, tableName } from "@tangebricks/sdk";
-import type { Entity } from "@tangebricks/sdk";
+import type { Entity, EntityToolsConfig } from "@tangebricks/sdk";
 import type { BrickManifestFile, Catalog, ProjectLock, SettingCondition, SettingDefinition, ValueExpr } from "./schemas.ts";
 import { compare, parse, satisfies } from "./semver.ts";
 import { IDENTITY_STUB_SOURCE } from "./identity-stub.ts";
 import { PROJECT_INTEGRATIONS_FILE, projectIntegrationManifests } from "./project-integrations.ts";
 import { duplicateOperationIds, generateOpenApiSpec } from "./openapi.ts";
 import { declaredToolRoutes, deriveMcpTools } from "./mcp-tools.ts";
+import { entityToolsConfig, namesEntity, useOnPath } from "./entity-runtime.ts";
 import { sha256Sync } from "./hash.ts";
 import { renderTailWorker, renderTailWrangler } from "./tail-worker.ts";
 import { enabledSchedules, settingConditionHolds } from "./schedules.ts";
@@ -43,6 +44,8 @@ interface McpMount {
   auditExport: string;
   /** The brick that authenticates MCP callers; its own routes are never tools. */
   authBrick: string;
+  /** Story 4.17: the entity tools the entry derives from entities.json at start; none when undefined. */
+  entityTools?: EntityToolsConfig;
 }
 
 const PX_SCHEDULES_DDL = [
@@ -468,7 +471,7 @@ export function assemble(input: unknown, catalog: Catalog, opts?: AssembleOption
   const assets = checkBlueprintAssets(blueprint.assets ?? {}, blueprint.identity, errors);
   // Story 3.8: the app's MCP server, mounted when a brick authenticates MCP callers and an audit recorder is enabled.
   const mcpWarnings: string[] = [];
-  const mcp = resolveMcpMount(chosen, providerOf, catalog, errors, mcpWarnings);
+  let mcp = resolveMcpMount(chosen, providerOf, catalog, errors, mcpWarnings);
   if (errors.length > 0) return { ok: false, errors };
 
   // 3. Dependency order, with ties broken by brick id so the order never depends on how the blueprint was written.
@@ -702,8 +705,13 @@ export function assemble(input: unknown, catalog: Catalog, opts?: AssembleOption
       const mount = (b.manifest.worker.routes[0]?.mountAt ?? API_PREFIX).replace(/\/+$/, "");
       return (b.manifest.permissionExempt ?? []).map((e) => ({ method: e.method, path: mount + e.path }));
     });
-    const routes = mcpRoutes(ordered, entities, mcp);
-    files["mcp-tools.json"] = json(deriveMcpTools(openapi, { routes, excludeBricks: [mcp.authBrick], exemptRoutes }));
+    // Story 4.17: the brick tools, and where the entity tools come from: the entry derives them from entities.json when
+    // the app starts (sdk withEntityTools), so a table added later is a tool too.
+    const routes = mcpRoutes(ordered, mcp);
+    const entityTools = entityToolsConfig(ordered, mcp.authBrick);
+    const brickTools = deriveMcpTools(openapi, { routes, excludeBricks: [mcp.authBrick], exemptRoutes });
+    files["mcp-tools.json"] = json(entityTools ? { ...brickTools, entityTools } : brickTools);
+    if (entityTools) mcp = { ...mcp, entityTools };
   }
   try {
     files["src/index.ts"] = renderEntry(
@@ -799,36 +807,16 @@ export function assemble(input: unknown, catalog: Catalog, opts?: AssembleOption
 }
 
 /**
- * Story 3.8: the real routes an MCP tool may call: the declared entities' CRUD routes of the brick that serves them (its
- * own route factory mounts exactly these), kept only when its workspace guard covers them, so the API-key identity
- * (mounted on every guarded path) runs there. Story 6.11: and every eligible route a brick declares in `httpRoutes`
- * (`declaredToolRoutes`: behind the brick's own workspace guard, not exempt, a write naming a declared permission, not
- * `tool: false`, not the authenticator brick's). A brick that declares no routes offers none.
+ * Story 3.8: the real routes a brick tool may call (story 6.11: every eligible route a brick declares in `httpRoutes`,
+ * `declaredToolRoutes`: behind the brick's own workspace guard, not exempt, a write naming a declared permission, not
+ * `tool: false`, not the authenticator brick's). A brick that declares no routes offers none. Story 4.17: the entity
+ * routes' tools are derived by the entry at start (`entityToolsConfig`).
  */
-function mcpRoutes(ordered: Chosen[], entities: Entity[], mcp: McpMount): Array<{ method: string; path: string }> {
+function mcpRoutes(ordered: Chosen[], mcp: McpMount): Array<{ method: string; path: string }> {
   const keyBrick = ordered.find((b) => b.id === mcp.authBrick);
   if (!keyBrick?.manifest.worker.identityAlternative) return [];
   const keyRoles = keyBrick.manifest.worker.mcpAuthenticator?.keyRoles ?? [];
-  const declared = declaredToolRoutes(ordered, { authBrick: mcp.authBrick, keyRoles });
-  return [...entityRoutes(ordered, entities), ...declared];
-}
-
-/** Story 3.8: the declared entities' CRUD routes, when the brick that serves them guards them with a workspace guard. */
-function entityRoutes(ordered: Chosen[], entities: Entity[]): Array<{ method: string; path: string }> {
-  const entityBrick = ordered.find((b) => takesEntities(b.manifest));
-  if (!entityBrick) return [];
-  const route = entityBrick.manifest.worker.routes.find((r) => Object.values(r.options).some((v) => typeof v === "object" && v !== null && "$entities" in v));
-  if (!route?.guardWith) return [];
-  const mount = route.mountAt.replace(/\/+$/, "");
-  const guarded = route.guardPaths.flatMap((p) => expandGuardPath(p, entities));
-  const covers = (concrete: string) => guarded.some((g) => g === concrete || (g.endsWith("/*") && concrete.startsWith(g.slice(0, -1))));
-  const out: Array<{ method: string; path: string }> = [];
-  for (const entity of entities) {
-    const collection = `${mount}/${entity.name}`;
-    if (covers(collection)) out.push({ method: "GET", path: collection }, { method: "POST", path: collection });
-    if (covers(`${collection}/x`)) for (const method of ["GET", "PATCH", "DELETE"]) out.push({ method, path: `${collection}/{id}` });
-  }
-  return out;
+  return declaredToolRoutes(ordered, { authBrick: mcp.authBrick, keyRoles });
 }
 
 /**
@@ -1221,10 +1209,6 @@ function renderRateLimits(brick: Chosen): string[] {
 }
 
 /** A guard path may name each declared entity with {entity}; every other path stands for itself. */
-function expandGuardPath(path: string, entities: Entity[]): string[] {
-  return path.includes("{entity}") ? entities.map((entity) => path.replaceAll("{entity}", entity.name)) : [path];
-}
-
 /** Thrown by renderEntry when two packages would be imported under one name (story 1.13); assemble() reports it. */
 class ImportConflictError extends Error {
   readonly conflicts: string[];
@@ -1414,12 +1398,12 @@ function renderEntry(
           suspensionChecks.set(route.guardWith, { name: check, suspension: guard.suspension });
         }
         for (const path of route.guardPaths) {
-          for (const concrete of expandGuardPath(path, entities)) {
-            emitGuard(`app.use(${JSON.stringify(concrete)}, ${guard.export});`);
-            if (!guardedPaths.includes(concrete)) guardedPaths.push(concrete);
-            // Story 1.10: right after the guard that resolved the workspace, refuse a suspended one.
-            if (check) emitGuard(`app.use(${JSON.stringify(concrete)}, ${check});`);
-          }
+          // Story 4.17: a path naming {entity} is mounted per entity of entities.json, when the app starts.
+          if (namesEntity(path)) needsEntities = true;
+          emitGuard(useOnPath(path, guard.export));
+          if (!guardedPaths.includes(path)) guardedPaths.push(path);
+          // Story 1.10: right after the guard that resolved the workspace, refuse a suspended one.
+          if (check) emitGuard(useOnPath(path, check));
         }
       }
       if (isIsolated) {
@@ -1502,7 +1486,7 @@ function renderEntry(
     [
       "// Assembled by @tangebricks/assembler. Do not edit: change the blueprint and assemble again.",
       'import { Hono } from "hono";',
-      `import { ${mcp ? "createAppMcpHandler, " : ""}createHttpGuard${hasRateLimits ? ", rateLimit" : ""}${purgeEntities ? ", tableName" : ""} } from "@tangebricks/sdk";`,
+      `import { ${mcp ? "createAppMcpHandler, " : ""}createHttpGuard${hasRateLimits ? ", rateLimit" : ""}${purgeEntities ? ", tableName" : ""}${mcp?.entityTools ? ", withEntityTools" : ""} } from "@tangebricks/sdk";`,
       ...importLines,
       ...(identityGuard ? [] : ['import { stubIdentity } from "./identity.stub.ts";']),
       ...(needsEntities ? ['import entities from "./entities.json";'] : []),
@@ -1520,7 +1504,7 @@ function renderEntry(
             "",
             "// Story 3.8: the app's MCP server. Bearer API keys only; each tool is an OpenAPI operation, called back into this app",
             "// with the caller's own bearer header (so every guard applies), audited, and rate-limited per key.",
-            `app.all("/mcp", createAppMcpHandler({ tools: mcpTools as never, authenticate: ${mcp.authExport}, audit: ${mcp.auditExport}, dispatch: (request, env, ctx) => app.fetch(request, env as never, ctx as never) }));`,
+            `app.all("/mcp", createAppMcpHandler({ tools: ${mcpToolsExpression(mcp)}, authenticate: ${mcp.authExport}, audit: ${mcp.auditExport}, dispatch: (request, env, ctx) => app.fetch(request, env as never, ctx as never) }));`,
           ]
         : []),
       "",
@@ -1603,6 +1587,11 @@ function renderEntry(
   );
 }
 
+/** Story 4.17: the entry's MCP tools: mcp-tools.json's brick tools, and the entity tools of entities.json at start. */
+function mcpToolsExpression(mcp: McpMount): string {
+  return mcp.entityTools ? `withEntityTools(mcpTools as never, entities)` : "mcpTools as never";
+}
+
 /**
  * The identity steps on the API routes. Without alternatives: the session identity (or the stub) alone, as before.
  * With them (story 1.11): each alternative first, mounted only on the guarded paths (the routes that act inside one
@@ -1618,7 +1607,7 @@ function renderIdentity(sessionExport: string | undefined, alternatives: string[
   return [
     "// Alternative identities first, on the workspace-guarded paths only: a request carrying one of their credentials is",
     "// resolved (or refused) there and skips the session identity; any other request goes on to the session identity.",
-    ...alternatives.flatMap((name) => guardedPaths.map((path) => `app.use(${JSON.stringify(path)}, ${name});`)),
+    ...alternatives.flatMap((name) => guardedPaths.map((path) => useOnPath(path, name))),
     ...lines,
     `app.use(${all}, (c: any, next: any) => (c.get("authenticatedBy") ? next() : ${session}(c, next)));`,
   ];
@@ -1633,7 +1622,7 @@ function renderApprovalGates(gates: string[], paths: string[]): string[] {
   if (gates.length === 0) return [];
   return [
     "// User approval gate (story 2.6): a signed-in user the operators have not approved is refused on workspace routes.",
-    ...gates.flatMap((name) => paths.map((path) => `app.use(${JSON.stringify(path)}, ${name});`)),
+    ...gates.flatMap((name) => paths.map((path) => useOnPath(path, name))),
   ];
 }
 

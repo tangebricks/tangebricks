@@ -72,9 +72,10 @@ describe("a blueprint that declares entities", () => {
     expect(entry).toContain('import entities from "./entities.json";');
     expect(entry).toContain('import { createEntityRoutes } from "@tangebricks/dynamic-entities";');
     expect(entry).toContain("createEntityRoutes({ entities: entities })");
-    const first = entry.indexOf('app.use("/api/invoices", workspaceMiddleware);');
+    // Story 4.17: the guard is mounted per entity of entities.json when the app starts, so a table added later is guarded.
+    const first = entry.indexOf('for (const entity of entities) app.use("/api/{entity}".replaceAll("{entity}", entity.name), workspaceMiddleware);');
     expect(first).toBeGreaterThan(-1);
-    expect(entry).toContain('app.use("/api/invoices/*", workspaceMiddleware);');
+    expect(entry).toContain('for (const entity of entities) app.use("/api/{entity}/*".replaceAll("{entity}", entity.name), workspaceMiddleware);');
     expect(first).toBeLessThan(entry.indexOf("createEntityRoutes({ entities: entities })"));
     // no entity or field name is in the code that runs; the declaration is data
     for (const word of ["client_name", "pdf_r2_url", "overdue"]) expect(entry).not.toContain(word);
@@ -102,8 +103,11 @@ describe("a blueprint that declares entities", () => {
         .filter((f) => f.startsWith("migrations/"))
         .slice(7),
     ).toEqual(["migrations/0008_entity__invoices.sql", "migrations/0009_entity__widgets.sql", "migrations/0010_shell__px_rate_limits.sql"]);
-    const entry = both.files["src/index.ts"]!;
-    expect(entry.indexOf('"/api/invoices"')).toBeLessThan(entry.indexOf('"/api/widgets"'));
+    // Story 4.17: the entry mounts the guards over entities.json, which lists both in name order.
+    expect((JSON.parse(both.files["src/entities.json"]!) as Array<{ name: string }>).map((e) => e.name)).toEqual(["invoices", "widgets"]);
+    expect(both.files["src/index.ts"]).toContain(
+      'for (const entity of entities) app.use("/api/{entity}".replaceAll("{entity}", entity.name), workspaceMiddleware);',
+    );
     expect(both.files["migrations/0009_entity__widgets.sql"]).toContain('"done" INTEGER CHECK ("done" IN (0, 1))');
   });
 });

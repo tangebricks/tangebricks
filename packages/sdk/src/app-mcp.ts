@@ -20,6 +20,7 @@
 import { isOriginAllowed, allowedOriginsFromEnv } from "./http-guards.ts";
 import { effectiveRateLimit, hitRateLimit, RATE_LIMITS_ENV, rateLimitStorageKey } from "./rate-limit.ts";
 import type { D1Like } from "./d1.ts";
+import type { EntityToolsConfig } from "./entity-mcp-tools.ts";
 
 /** Where an assembled app serves its MCP server. */
 export const APP_MCP_PATH = "/mcp";
@@ -68,6 +69,11 @@ export interface AppMcpTool {
 export interface AppMcpToolSet {
   version: 1;
   tools: AppMcpTool[];
+  /**
+   * Story 4.17: where the entity tools come from. The brick tools are listed; the entity tools are derived from the
+   * app's entities.json when it starts (`withEntityTools`), with these rules.
+   */
+  entityTools?: EntityToolsConfig;
 }
 
 /** The verified caller of one MCP request. */

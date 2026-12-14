@@ -13,17 +13,18 @@
 //   - per-key rate limit (429), oversized bodies (413) and batches (400) are refused.
 import { env } from "cloudflare:workers";
 import { describe, expect, test } from "vitest";
-import type { D1Like } from "@tangebricks/sdk";
+import { withEntityTools } from "@tangebricks/sdk";
+import type { AppMcpToolSet, D1Like } from "@tangebricks/sdk";
 import { call, resetAndMigrate } from "./support/assembled-app.ts";
 import type { App } from "./support/assembled-app.ts";
 
 const entryLoaders = import.meta.glob("../../../out/max-compatible/src/index.ts") as Record<string, () => Promise<{ default: App }>>;
 const app = (await Object.values(entryLoaders)[0]?.())?.default;
-const toolFiles = import.meta.glob("../../../out/max-compatible/mcp-tools.json", { eager: true, import: "default" }) as Record<
-  string,
-  { version: number; tools: Array<{ name: string; method: string; path: string; readOnly: boolean }> }
->;
-const toolSet = Object.values(toolFiles)[0];
+const toolFiles = import.meta.glob("../../../out/max-compatible/mcp-tools.json", { eager: true, import: "default" }) as Record<string, AppMcpToolSet>;
+const entityFiles = import.meta.glob("../../../out/max-compatible/src/entities.json", { eager: true, import: "default" }) as Record<string, unknown>;
+// Story 4.17: the tools the app serves: mcp-tools.json's brick tools and the entity tools derived from entities.json.
+const toolFile = Object.values(toolFiles)[0];
+const toolSet = toolFile ? withEntityTools(toolFile, Object.values(entityFiles)[0]) : undefined;
 const sql = import.meta.glob("../../../out/max-compatible/migrations/*.sql", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 const db = env.DB as unknown as D1Like;
 
