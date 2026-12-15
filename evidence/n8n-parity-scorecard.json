@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-15T04:33:07.874Z",
+  "generatedAt": "2026-12-15T19:35:23.096Z",
   "scorecardPath": "docs/n8n-parity-scorecard.md",
   "totalInScope": 12,
   "passedInScope": 12,
@@ -109,7 +109,7 @@
       "id": "OOS-01",
       "capability": "400+ community connectors",
       "decision": "out-of-scope",
-      "rationale": "ProjectX Studio ships curated, audited Cloudflare-native bricks, OpenAPI-imported packs, and generic HTTP/Webhook/Queue primitives rather than unverified third-party node wrappers"
+      "rationale": "tangebricks Studio ships curated, audited Cloudflare-native bricks, OpenAPI-imported packs, and generic HTTP/Webhook/Queue primitives rather than unverified third-party node wrappers"
     },
     {
       "id": "OOS-02",
@@ -131,8 +131,8 @@
     }
   ],
   "provenance": {
-    "generatedAt": "2026-12-15T04:33:07.874Z",
-    "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+    "generatedAt": "2026-12-15T19:35:23.096Z",
+    "gitSha": "92571c854acc7ed811f09cf46a35e26e02ace6d9",
     "gitDirty": false,
     "generator": "scripts/parity-scorecard.ts",
     "inputKind": "measured"
