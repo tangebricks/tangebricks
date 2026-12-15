@@ -660,7 +660,7 @@ const tour = [
     order: 1,
     title: "Scientific Proof & Initiative Verdict (H0-H12)",
     description:
-      "Explore the ProjectX hypothesis register: 13 out of 13 empirical claims passed with 0 kills across 1,368 automated tests, giving an unambiguous GO verdict.",
+      "Explore the tangebricks hypothesis register: 13 out of 13 empirical claims passed with 0 kills across 1,368 automated tests, giving an unambiguous GO verdict.",
     nodeIds: ["file:PROOF.md", "file:scripts/verify.ts", "file:scripts/poc-verdict.ts", "module:packages/harness"],
     languageLesson: "Every claim was defined with explicit pass and kill thresholds before code was written. The harness verifies these inside native workerd.",
   },
@@ -668,7 +668,7 @@ const tour = [
     order: 2,
     title: "The 107-Line Pure Graph Validator (H1)",
     description:
-      "Learn how ProjectX eradicated 3,078 lines of brittle compiler code-generation by creating a compact, AST-free graph validator in packages/sdk/src/validate.ts.",
+      "Learn how tangebricks eradicated 3,078 lines of brittle compiler code-generation by creating a compact, AST-free graph validator in packages/sdk/src/validate.ts.",
     nodeIds: ["concept:hypothesis/H1", "function:packages/sdk/src/validate.ts#validateGraph", "file:packages/sdk/src/validate.ts"],
     languageLesson:
       "Detects cycles via depth-first search, catches orphaned nodes, validates socket types, and calculates topological layers without compiling to JS strings.",
@@ -747,7 +747,7 @@ const knowledgeGraph = {
     name: "projectx-poc",
     languages: ["TypeScript", "TSX", "SQL", "WASM", "JSON"],
     frameworks: ["Cloudflare Workers", "Cloudflare Workflows", "Cloudflare D1", "Hono", "React", "Vitest", "Model Context Protocol"],
-    description: "Scientific proof-of-concept monorepo for ProjectX: composable full-stack SaaS platform on Cloudflare edge.",
+    description: "Scientific proof-of-concept monorepo for tangebricks: composable full-stack SaaS platform on Cloudflare edge.",
     analyzedAt: new Date().toISOString(),
     gitCommitHash: commitHash,
   },

@@ -24,7 +24,7 @@ import { boundProjectInstructions, boundProjectRefusal, withBoundProject } from 
 // makes sessions optional), and project state lives in BlueprintDO.
 
 export const PROTOCOL_VERSION = "2025-11-25";
-export const SERVER_INFO = { name: "projectx-poc-assembler", version: "0.0.0" } as const;
+export const SERVER_INFO = { name: "tangebricks", version: "0.0.0" } as const;
 
 /**
  * What `initialize` tells an agent before its first call. Generic for any app (story 4.8): the pairings an agent misses

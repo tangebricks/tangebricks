@@ -1,4 +1,4 @@
-// Story 4.16: where `projectx eject` reads the first-party (@tangebricks/*) packages from.
+// Story 4.16: where `tangebricks eject` reads the first-party (@tangebricks/*) packages from.
 //
 // Inside a checkout of the repository (the "repository" source) it reads the workspace's packages/ and bricks/, the
 // lockfile and the publish list, as it always has. A CLI installed from npm has no repository around it, so the build

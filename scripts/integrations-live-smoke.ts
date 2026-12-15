@@ -50,7 +50,7 @@ const SMOKE_OPS: Record<
     operationId: "getGuild",
     envKey: "DISCORD_BOT_TOKEN",
     input: { guildId: process.env.DISCORD_TEST_GUILD_ID ?? "guild_smoke_1" },
-    fixtureResponse: { id: "guild_smoke_1", name: "ProjectX Guild" },
+    fixtureResponse: { id: "guild_smoke_1", name: "tangebricks Guild" },
   },
   stripe: {
     operationId: "listCustomers",
@@ -81,7 +81,7 @@ const SMOKE_OPS: Record<
     operationId: "listRepos",
     envKey: "GITHUB_TOKEN",
     input: { per_page: 1 },
-    fixtureResponse: { items: [{ id: 1, full_name: "acme/projectx" }] },
+    fixtureResponse: { items: [{ id: 1, full_name: "acme/tangebricks" }] },
   },
 };
 

@@ -1,6 +1,7 @@
 // What this proof is allowed to name in the owner's account. Every Cloudflare resource it creates carries the prefix and
 // a random suffix, so it is recognisable at a glance and teardown can refuse to touch anything else.
 
+// Old internal name, kept: renaming would break deployed apps.
 export const PROOF_PREFIX = "projectx-poc-";
 const NAME = /^projectx-poc-[a-z0-9][a-z0-9-]{0,60}$/;
 

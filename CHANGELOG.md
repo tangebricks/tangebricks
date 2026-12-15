@@ -12,6 +12,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Each release tag gets its GitHub Release.** After the release workflow has every package on npm, a separate job
   creates the tag's GitHub Release from its `CHANGELOG.md` section: a candidate as a pre-release, a release as Latest.
   See "The release workflow" in [RELEASING.md](RELEASING.md).
+- **The command line is `tangebricks`.** `@tangebricks/cli` installs a `tangebricks` command (`npx tangebricks --help`,
+  `pnpm tangebricks eject ...` in the repository). `projectx`, its old name, still works and runs the same file.
+
+### Changed
+
+- **Outbound webhook headers carry the product name.** `@tangebricks/outbound-webhooks` sends `X-Tangebricks-Event` and
+  `X-Tangebricks-Signature`, and its User-Agent is `tangebricks-webhook-dispatcher/1.0`. The MCP server reports its name
+  as `tangebricks`. The old internal name "ProjectX" is gone from docs, comments and messages; storage names that
+  deployed apps rely on (`_projectx_*` tables, key derivation strings, Cloudflare resource prefixes) are unchanged.
+
+### Deprecated
+
+- `X-ProjectX-Event` and `X-ProjectX-Signature` on outbound webhooks. They are still sent with the same values as the
+  new headers, so existing receivers keep verifying; they will be removed in a future major version.
 
 ## [0.6.0] - 2026-12-15
 

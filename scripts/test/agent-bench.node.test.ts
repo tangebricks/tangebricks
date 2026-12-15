@@ -314,7 +314,7 @@ function fakeCli(
       const callNumber = inputs.length;
       expect(readdirSync(input.cwd)).toEqual([]);
       const config = JSON.parse(readFileSync(input.mcpConfigPath, "utf8")) as { mcpServers: Record<string, { type: string; url: string }> };
-      expect(Object.keys(config.mcpServers)).toEqual(["projectx"]);
+      expect(Object.keys(config.mcpServers)).toEqual(["tangebricks"]);
       const client = new Client({ name: "fake-claude", version: "0.0.0" });
       await client.connect(new StreamableHTTPClientTransport(new URL(input.mcp.url), { requestInit: { headers: input.mcp.headers } }));
       const agent: Agent = {
@@ -676,7 +676,7 @@ describe("scripts/agent-bench.ts, offline with a fake CLI and a fake Cloudflare"
       expect(RunRecordSchema.parse(record)).toBeTruthy();
       expect(record.checks).toHaveLength(12);
 
-      // the CLI ran with ProjectX as its only tool source, in an empty folder, with the budget cap
+      // the CLI ran with tangebricks as its only tool source, in an empty folder, with the budget cap
       const args = claudeArgs(cli.inputs[0]!);
       expect(args).toEqual(expect.arrayContaining(["-p", "--strict-mcp-config"]));
       expect(args).not.toContain("--no-session-persistence");

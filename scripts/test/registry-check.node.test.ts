@@ -254,12 +254,12 @@ describe("story 4.2: every subpath, bin, file and field of a tarball", () => {
 
   test("a bin must be built JavaScript under dist/ in the tarball", () => {
     const withBin = (bin: unknown) => ({ ...builtFiles("@tangebricks/cli", { bin }), "dist/bin.js": "#!/usr/bin/env node\n" });
-    expect(problemsOf("@tangebricks/cli", withBin({ projectx: "./dist/bin.js" }))).toEqual([]);
-    expect(problemsOf("@tangebricks/cli", withBin({ projectx: "./src/bin.ts" }))).toEqual([
-      '@tangebricks/cli: bin "projectx" points at TypeScript source (./src/bin.ts), not built output',
+    expect(problemsOf("@tangebricks/cli", withBin({ tangebricks: "./dist/bin.js" }))).toEqual([]);
+    expect(problemsOf("@tangebricks/cli", withBin({ tangebricks: "./src/bin.ts" }))).toEqual([
+      '@tangebricks/cli: bin "tangebricks" points at TypeScript source (./src/bin.ts), not built output',
     ]);
-    expect(problemsOf("@tangebricks/cli", withBin({ projectx: "./dist/other.js" }))).toEqual([
-      '@tangebricks/cli: bin "projectx" (./dist/other.js) is not in the tarball',
+    expect(problemsOf("@tangebricks/cli", withBin({ tangebricks: "./dist/other.js" }))).toEqual([
+      '@tangebricks/cli: bin "tangebricks" (./dist/other.js) is not in the tarball',
     ]);
   });
 

@@ -121,7 +121,7 @@ export async function encodeRequestBody(
   }
 
   if (contentType === "multipart/related") {
-    const boundary = "----ProjectXBoundary" + Math.random().toString(36).slice(2, 10);
+    const boundary = "----TangebricksBoundary" + Math.random().toString(36).slice(2, 10);
     requestHeaders["content-type"] = `multipart/related; boundary=${boundary}`;
 
     const metadataVal = args.metadata ?? {};

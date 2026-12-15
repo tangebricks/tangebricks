@@ -32,7 +32,7 @@ No secrets.
 
 ## Conformance
 
-Behaviour test `bricks/outbound-webhooks/test/outbound.test.ts`: executed and passed; 11 tests run, 0 skipped, 91 assertions. The checks are described in the [brick conformance kit](../brick-conformance-kit.md).
+Behaviour test `bricks/outbound-webhooks/test/outbound.test.ts`: executed and passed; 11 tests run, 0 skipped, 94 assertions. The checks are described in the [brick conformance kit](../brick-conformance-kit.md).
 
 Skipped conformance checks: none.
 

@@ -31,6 +31,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** The table a Tangebricks deploy records each applied migration in, with its sha256. */
+// Old internal name, kept: renaming would break deployed apps.
 export const PIPELINE_MIGRATIONS_TABLE = "_projectx_migrations";
 /** Wrangler's default migrations table (wrangler.jsonc's `migrations_table` when set). */
 export const DEFAULT_WRANGLER_TABLE = "d1_migrations";

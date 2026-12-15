@@ -1,4 +1,4 @@
-// `projectx eject`: an assembled app as a self-contained folder its owner can keep, edit, build and deploy with plain
+// `tangebricks eject`: an assembled app as a self-contained folder its owner can keep, edit, build and deploy with plain
 // tooling, with no dependency on this repository. Generic: it knows no brick by name. The app's code is followed import
 // by import from the generated sources into this repository's first-party packages. Story 4.3: by default (registry
 // mode) the app depends on the published @tangebricks/* packages it imports directly, at their versions, installed from
@@ -639,6 +639,7 @@ function settingsRead(files: Record<string, string>, secrets: Set<string>, alsoR
  * the ejected one reads whichever exist, so a database migrated either way reports ready, and a sha256 is still compared
  * where one was recorded. What the assembler emits for Tangebricks deploys is unchanged.
  */
+// Old internal name, kept: renaming would break deployed apps.
 const PIPELINE_MIGRATIONS_TABLE = "_projectx_migrations";
 const GENERATED_READINESS_QUERY = `db!.prepare("SELECT name, sha256 FROM ${PIPELINE_MIGRATIONS_TABLE}").all<{ name: string; sha256?: string }>()`;
 const EJECTED_READINESS_QUERY = [

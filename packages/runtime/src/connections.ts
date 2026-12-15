@@ -197,6 +197,7 @@ export async function deriveConnectionVaultKey(rawKeyMaterial?: string) {
     throw new Error("Missing required secret PX_CONN_KEY");
   }
   const material = rawKeyMaterial.trim();
+  // Old internal name, kept: renaming would break deployed apps.
   const encoded = new TextEncoder().encode(`projectx-studio-vault-v1:${material}`);
   const digest = await crypto.subtle.digest("SHA-256", encoded);
   return crypto.subtle.importKey("raw", digest, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);

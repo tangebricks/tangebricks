@@ -1,6 +1,6 @@
 # n8n Parity Scorecard (CP3 Visual Editing & CP4 Test and Run)
 
-This scorecard tracks ProjectX Studio's visual workflow and backend editing + run-half parity against n8n, verified by automated real-backend Playwright E2E tests (`apps/studio-web/e2e/*.spec.ts`) and enforced in CI via `pnpm studio:scorecard` (`scripts/check-parity-scorecard.ts`).
+This scorecard tracks tangebricks Studio's visual workflow and backend editing + run-half parity against n8n, verified by automated real-backend Playwright E2E tests (`apps/studio-web/e2e/*.spec.ts`) and enforced in CI via `pnpm studio:scorecard` (`scripts/check-parity-scorecard.ts`).
 
 ## 1. CP3 Build Rows
 
@@ -45,7 +45,7 @@ Every `CP4` row below must reference an existing Playwright E2E spec file in `ap
 
 | ID | Capability | Decision | Rationale |
 | --- | --- | --- | --- |
-| OOS-01 | 400+ community connectors | `out-of-scope` | ProjectX Studio ships curated, audited Cloudflare-native bricks, OpenAPI-imported packs, and generic HTTP/Webhook/Queue primitives rather than unverified third-party node wrappers |
+| OOS-01 | 400+ community connectors | `out-of-scope` | tangebricks Studio ships curated, audited Cloudflare-native bricks, OpenAPI-imported packs, and generic HTTP/Webhook/Queue primitives rather than unverified third-party node wrappers |
 | OOS-02 | Self-hosted Docker control plane | `out-of-scope` | Control plane and assembled runtimes target Cloudflare Workers, Durable Objects, D1, R2, and Queues natively |
 | OOS-03 | Multi-cursor live pointers | `out-of-scope` | Human + AI co-editing is coordinated through `BlueprintDO` monotonic revisions, SSE/WS live sync, and same-object conflict resolution cards |
 | OOS-04 | Embeddable end-user canvas | `out-of-scope` | End-user workspaces consume generated APIs and embeddable connection/wallet widgets (`bricks/integration-connections`, `bricks/credit-wallet`), while the workflow canvas remains a builder Studio surface |

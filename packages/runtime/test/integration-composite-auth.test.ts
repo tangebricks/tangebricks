@@ -25,7 +25,7 @@ const compositeAuthManifest: IntegrationManifestFile = IntegrationManifestSchema
     },
   },
   defaultHeaders: {
-    "x-platform-source": "projectx",
+    "x-platform-source": "tangebricks",
   },
   baseUrl: "https://sandbox.cashfree.com/pg",
   allowedHosts: ["sandbox.cashfree.com"],
@@ -114,7 +114,7 @@ describe("Story UC3.3 — Composite header auth, static default headers, and pub
     expect(capturedHeaders["x-client-id"]).toBe("cf_id_canary");
     expect(capturedHeaders["x-client-secret"]).toBe("cf_secret_canary");
     expect(capturedHeaders["x-api-version"]).toBe("2023-08-01");
-    expect(capturedHeaders["x-platform-source"]).toBe("projectx");
+    expect(capturedHeaders["x-platform-source"]).toBe("tangebricks");
 
     // Both canaries must be absent from outputs and serialized response
     const outputString = JSON.stringify(res);
@@ -180,7 +180,7 @@ describe("Story UC3.3 — Composite header auth, static default headers, and pub
     expect(capturedHeaders["x-client-secret"]).toBeUndefined();
     expect(capturedHeaders["authorization"]).toBeUndefined();
     // Default headers are still applied
-    expect(capturedHeaders["x-platform-source"]).toBe("projectx");
+    expect(capturedHeaders["x-platform-source"]).toBe("tangebricks");
 
     // Also works when connection is omitted
     await callOperation(

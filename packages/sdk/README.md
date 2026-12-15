@@ -1,6 +1,6 @@
 # @tangebricks/sdk
 
-Core SDK for ProjectX bricks and integrations on Cloudflare Workers and D1.
+Core SDK for tangebricks bricks and integrations on Cloudflare Workers and D1.
 
 ## Tenant-scoped queries
 

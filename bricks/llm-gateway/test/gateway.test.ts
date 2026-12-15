@@ -50,7 +50,7 @@ describe("LLM Gateway & Prompt Router Core Logic", () => {
     // Complete with template
     const compRes = await service.complete(WS_A, USER_A, {
       templateId: tmplRes.template.id,
-      variables: { doc: "ProjectX is a modular full-stack SaaS builder." },
+      variables: { doc: "tangebricks is a modular full-stack SaaS builder." },
     });
 
     expect(compRes.ok).toBe(true);

@@ -40,7 +40,7 @@ describe("Vector Similarity & Chunking Math", () => {
   });
 
   it("splits text into chunks respecting words and overlap", () => {
-    const text = "ProjectX is an autonomous edge native engine for Cloudflare Workers. It provides 40 modular bricks for instant SaaS scaffolding.";
+    const text = "tangebricks is an autonomous edge native engine for Cloudflare Workers. It provides 40 modular bricks for instant SaaS scaffolding.";
     const chunks = chunkText(text, 50, 10);
 
     expect(chunks.length).toBeGreaterThan(1);

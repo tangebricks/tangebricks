@@ -1,6 +1,6 @@
 # Eject: take your app with you
 
-`projectx eject` writes an app as a self-contained folder. The folder builds and deploys with plain `npm` and `wrangler`
+`tangebricks eject` writes an app as a self-contained folder. The folder builds and deploys with plain `npm` and `wrangler`
 and needs nothing from this repository. The code is yours to edit. An app that already runs on Tangebricks can be
 ejected and take over its own database: the ejected Worker deploys over the same D1, no migration runs twice and no data
 is lost.
@@ -8,8 +8,10 @@ is lost.
 To start a new app from a preset without a checkout of this repository, use `npm create @tangebricks` instead: see
 [quick-start.md](quick-start.md).
 
+The command was called `projectx` before the rename, and `projectx eject ...` still works the same way.
+
 ```sh
-pnpm projectx eject <blueprint-file | studio-export | preset> --out <dir> [--vendor] [--registry <url>] [--force] [--no-lockfile] [--date YYYY-MM-DD] [--allow-stub-identity]
+pnpm tangebricks eject <blueprint-file | studio-export | preset> --out <dir> [--vendor] [--registry <url>] [--force] [--no-lockfile] [--date YYYY-MM-DD] [--allow-stub-identity]
 ```
 
 ## Two modes: packages from npm, or copies you own
@@ -50,8 +52,8 @@ Eject also runs from an npm install, with no checkout of this repository:
 
 ```sh
 npm install @tangebricks/cli
-npx projectx eject my-blueprint.json --out ../my-app
-npx projectx eject reference-ai-saas --out ../my-app   # a preset by name
+npx tangebricks eject my-blueprint.json --out ../my-app
+npx tangebricks eject reference-ai-saas --out ../my-app   # a preset by name
 ```
 
 The published command line carries what eject needs: the list of published `@tangebricks/*` packages at the versions
@@ -126,7 +128,7 @@ missing. Run `wrangler d1 migrations apply` on it as it is and wrangler would ru
 closes that gap, once:
 
 ```sh
-pnpm projectx eject studio-export.json --out ../my-app      # the export of the project that runs now
+pnpm tangebricks eject studio-export.json --out ../my-app      # the export of the project that runs now
 cd ../my-app && npm ci --ignore-scripts
 # wrangler.jsonc: database_id = the id of the D1 database the app runs on, database_name = its name
 npm run adopt-database -- --remote --dry-run   # what it would record; writes nothing
@@ -275,7 +277,7 @@ nothing goes to the real npm registry). Then it runs these ejects:
    as the identity (the preset names none, and eject refuses the `stub` identity): installed from the local registry,
    type-checked and built with wrangler.
 3. `@tangebricks/cli` installed from the local registry into a new folder, with no checkout around it: its own
-   `projectx eject` writes a hand-written blueprint with two tables and the `reference-ai-saas` preset by name. Each app
+   `tangebricks eject` writes a hand-written blueprint with two tables and the `reference-ai-saas` preset by name. Each app
    installs with `npm ci`, type-checks under its strict `tsconfig.json`, builds with wrangler and passes the same
    registry-address and folder checks as run 1.
 4. The reference preset with `--vendor`, installed from public packages only.

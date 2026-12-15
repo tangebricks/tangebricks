@@ -1,6 +1,6 @@
 # Integration Egress Security Policy
 
-All outbound integration network traffic in the ProjectX runtime passes through a hardened egress wrapper (`createHardenedFetch`) defined in `@tangebricks/runtime`.
+All outbound integration network traffic in the tangebricks runtime passes through a hardened egress wrapper (`createHardenedFetch`) defined in `@tangebricks/runtime`.
 
 The wrapper protects Worker execution environments and internal resources against Server-Side Request Forgery (SSRF), DNS rebinding, internal network scanning, memory exhaustion DoS, and credential leakage across redirect boundaries.
 

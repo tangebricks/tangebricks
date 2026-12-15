@@ -70,12 +70,12 @@ describe("Identity Federation Core Logic", () => {
       authorizationEndpoint: "https://login.microsoftonline.com/oauth2/v2.0/authorize",
     });
 
-    const url = service.buildAuthorizeUrl(conn, "https://app.projectx.dev/callback", "random_state_xyz");
+    const url = service.buildAuthorizeUrl(conn, "https://app.example.com/callback", "random_state_xyz");
     const parsed = new URL(url);
 
     expect(parsed.origin + parsed.pathname).toBe("https://login.microsoftonline.com/oauth2/v2.0/authorize");
     expect(parsed.searchParams.get("client_id")).toBe("azure_client_999");
-    expect(parsed.searchParams.get("redirect_uri")).toBe("https://app.projectx.dev/callback");
+    expect(parsed.searchParams.get("redirect_uri")).toBe("https://app.example.com/callback");
     expect(parsed.searchParams.get("state")).toBe("random_state_xyz");
     expect(parsed.searchParams.get("response_type")).toBe("code");
   });
@@ -200,7 +200,7 @@ describe("Identity Federation HTTP API", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           domain: "cyberdyne.com",
-          redirectUri: "https://app.projectx.dev/auth/callback",
+          redirectUri: "https://app.example.com/auth/callback",
           state: "state_12345",
         }),
       },

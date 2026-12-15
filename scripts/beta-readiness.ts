@@ -73,7 +73,7 @@ export function createInMemorySqliteD1(): D1Like {
 
 export function formatBetaReadinessSummary(report: BetaReadinessReport): string {
   const lines: string[] = [];
-  lines.push("=== ProjectX Studio Cohort-1 Beta Readiness Report (Story 8.4) ===");
+  lines.push("=== tangebricks Studio Cohort-1 Beta Readiness Report (Story 8.4) ===");
   lines.push(`Cohort ID                   : ${report.cohortId}`);
   lines.push(
     `Partner Composition (D1)    : ${report.composition.totalPartners} total (${report.composition.agencyCount} agency, ${report.composition.mcpFirstDevCount} mcp-first-dev, ${report.composition.soloFounderCount} solo-founder) -> ${report.composition.d1CompositionPassed ? "PASS" : "FAIL"}`,

@@ -1,4 +1,4 @@
-// Story 4.16: bakes what `projectx eject` needs outside the repository into dist/release/ (run by `pnpm build`, after
+// Story 4.16: bakes what `tangebricks eject` needs outside the repository into dist/release/ (run by `pnpm build`, after
 // tsc): index.json, the release index of this repository (first-party.ts: every published package at its version, the
 // imports and settings of the files their exports reach, the lockfile's versions, the licence and the publish list), and
 // presets/, a copy of the repository's preset blueprints. Generated, never written by hand, so it cannot drift from the

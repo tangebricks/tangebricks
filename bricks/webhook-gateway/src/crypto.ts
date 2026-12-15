@@ -79,6 +79,7 @@ export async function unsealPxConnectionSecret(ciphertextB64: string, ivB64: str
     throw new Error("Missing required secret PX_CONN_KEY");
   }
   const material = connKey.trim();
+  // Old internal name, kept: renaming would break deployed apps.
   const encodedKey = new TextEncoder().encode(`projectx-studio-vault-v1:${material}`);
   const digest = await crypto.subtle.digest("SHA-256", encodedKey);
   const key = await crypto.subtle.importKey("raw", digest, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);

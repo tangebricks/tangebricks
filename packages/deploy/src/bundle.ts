@@ -106,7 +106,7 @@ export function compatibilityFlagsFor(code: string): string[] {
 /** Wraps the page's script in one HTML document. A `</script` inside the script would end the tag early and let the rest run as page markup, so it is written as `<\/script`, which JavaScript reads as the same text. */
 export function wrapDemoPage(script: string): string {
   const safe = script.replace(/<\/script/gi, "<\\/script");
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>ProjectX proof: credit balance</title></head><body><main id="root">Loading…</main><script>${safe}</script></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>tangebricks proof: credit balance</title></head><body><main id="root">Loading…</main><script>${safe}</script></body></html>`;
 }
 
 /** Where a bundle of this size stands against Cloudflare's limit. */

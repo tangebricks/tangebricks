@@ -2,7 +2,7 @@
 
 ## Overview
 
-In accordance with finding **F-TRUST-4**, ProjectX mandates strict provenance and empirical verification for all story deliverables. Stories cannot be marked `done` based merely on prose or paper claims; every completed story must record who authored the implementation, which model was used, the exact Git commit SHAs produced, and an accompanying plan/evidence artifact. Furthermore, a story cannot be closed as `done` unless those commits change substantive code outside of Markdown documentation.
+In accordance with finding **F-TRUST-4**, tangebricks mandates strict provenance and empirical verification for all story deliverables. Stories cannot be marked `done` based merely on prose or paper claims; every completed story must record who authored the implementation, which model was used, the exact Git commit SHAs produced, and an accompanying plan/evidence artifact. Furthermore, a story cannot be closed as `done` unless those commits change substantive code outside of Markdown documentation.
 
 ## Provenance Front Matter Schema
 
@@ -60,7 +60,7 @@ Prior to this initiative (checkpoints CP0 through CP10), 77 legacy stories were 
 
 ## Task-File Stories & Epic Task Lists
 
-Stories in ProjectX can live in ticket files (`_bmad-output/**/tickets/**/story-*.md`) or in a central task file (`UPDATIONS-BY-CLAUDE-TASKS.md`). The task file was retired when the repository went public; `stories:gate` skips it when it is absent, and the rules below still apply to any task file passed to it.
+Stories in tangebricks can live in ticket files (`_bmad-output/**/tickets/**/story-*.md`) or in a central task file (`UPDATIONS-BY-CLAUDE-TASKS.md`). The task file was retired when the repository went public; `stories:gate` skips it when it is absent, and the rules below still apply to any task file passed to it.
 
 For task-file stories (`UC0.1` through `UC9.9`):
 - Each story is declared by a section header matching `#### [ ] UCn.m — <title>`.

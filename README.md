@@ -154,7 +154,7 @@ MCP to your deployed app.
 
 - **Your Cloudflare account.** The app is one Worker and one D1 database there.
   [Workers Free vs Paid](docs/workers-free-vs-paid.md) says which limits matter on each plan.
-- **Your code.** An app made with `npm create` is an ordinary Workers project from day one. `projectx eject` writes any
+- **Your code.** An app made with `npm create` is an ordinary Workers project from day one. `tangebricks eject` writes any
   blueprint as a folder that builds with plain `npm` and `wrangler`, and an app already running can take over its own
   database. See [eject](docs/eject.md).
 - **Open source.** Apache-2.0, no hosted service, no lock-in.
@@ -181,11 +181,11 @@ Everything in this section is generated from the committed evidence by `pnpm rea
 | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- |
 | H0 | Infrastructure: tests run inside workerd | pass | 1/1 checks | — | — | 1 | local re-measure 2026-12-15 |
 | H1 | A graph validator is small and catches eight error classes | pass | 111 lines | ≤ 120 lines | ≥ 201 lines | 2 | local re-measure 2026-12-15 |
-| H2 | The runtime interprets graphs with no code generation and runs branches concurrently | pass | 0.502 ratio | < 1 ratio | — | 3 | local re-measure 2026-12-15 |
+| H2 | The runtime interprets graphs with no code generation and runs branches concurrently | pass | 0.505 ratio | < 1 ratio | — | 3 | local re-measure 2026-12-15 |
 | H3 | Executors cannot read secrets their manifest does not declare | pass | 4/4 checks | — | — | 4 | local re-measure 2026-12-15 |
 | H5 | The extracted wallet stays correct under concurrency | pass | 0 runs of 20 | ≤ 0 runs of 20 | ≥ 1 runs of 20 | 5 | local re-measure 2026-12-15; hosted D1 half: live run, **stale (run 2026-12-03)** |
 | H6 | Bricks compose from a blueprint without hand edits | pass | 5/5 checks | — | — | 5 | local re-measure 2026-12-15 |
-| H7 | Assembly is deterministic, offline and fast | pass | 0.42 seconds | < 5 seconds | > 30 seconds | 2 | local re-measure 2026-12-15 |
+| H7 | Assembly is deterministic, offline and fast | pass | 0.318 seconds | < 5 seconds | > 30 seconds | 2 | local re-measure 2026-12-15 |
 | H8 | An entity declaration yields tenant-safe CRUD | pass | 7/7 checks | — | — | 7 | local re-measure 2026-12-15 |
 | H9 | An MCP session builds the project at a fraction of the source tokens | pass | 5.4 percent | ≤ 15 percent | > 40 percent | 3 | local re-measure 2026-12-15; deployed MCP Worker half: live run, **stale (run 2026-10-21)** |
 | H10 | The project deploys to the owner's Cloudflare account over REST, idempotently | pass | 29.911 seconds | ≤ 120 seconds | > 600 seconds | 7 | live run, **stale (run 2026-12-03)** |
@@ -257,8 +257,9 @@ Tangebricks is **pre-1.0 beta** and **not production-ready**. Do not put real cu
 
 The [threat model](docs/threat-model.md) lists known risks and the stories that fix them.
 
-**Name.** The project was renamed to Tangebricks. Packages are `@tangebricks/*`; the command line tool is still
-`projectx`, and some code and older docs still say ProjectX.
+**Name.** The project was renamed to Tangebricks. Packages are `@tangebricks/*`; the command line tool is
+`tangebricks` (`projectx`, its old name, still works). Storage names that deployed apps rely on, such as the
+`_projectx_migrations` table and the `projectx-poc-` resource prefix, keep the old internal name on purpose.
 
 ## Beta terms and support
 

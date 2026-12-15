@@ -30,6 +30,7 @@ import type { AssetFile } from "./assets.ts";
 // Provisioners should configure an R2 lifecycle rule expiring prefix `int-blobs/` after 7 days
 // to avoid unbounded storage growth.
 
+// Old internal name, kept: renaming would break deployed apps.
 export const MIGRATIONS_TABLE = "_projectx_migrations";
 export const DEPLOY_TABLE = "_projectx_deploy";
 export const DEPLOY_HISTORY_TABLE = "_projectx_deploy_history";
@@ -292,6 +293,7 @@ export function uploadMetadata(input: DeployInput, databaseId: string, withWorkf
     ...(input.observability?.alerts ? { tail_consumers: [{ service: `${input.names.script}-tail` }] } : {}),
     bindings,
     annotations: {
+      // Old internal name, kept: plan.ts compares it, so renaming would mark every deployed bundle as changed.
       "workers/message": `projectx-poc ${input.bundle.sha256}`,
       ...(fingerprint ? { "workers/tag": fingerprintTag(fingerprint) } : {}),
     },

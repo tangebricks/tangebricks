@@ -108,7 +108,7 @@ describe("the protocol", () => {
       result: {
         protocolVersion: "2025-11-25",
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "projectx-poc-assembler", version: "0.0.0" },
+        serverInfo: { name: "tangebricks", version: "0.0.0" },
       },
     });
     expect(reply.body.result.instructions).toMatch(/enable_brick/);

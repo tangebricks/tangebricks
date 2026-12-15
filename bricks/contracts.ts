@@ -1,5 +1,5 @@
 /**
- * 4-Layer Brick Contract for ProjectX
+ * 4-Layer Brick Contract for tangebricks
  * Every brick exposes:
  * Layer 1: D1 Database Migrations (SQL)
  * Layer 2: Hono REST API Routes (Server)

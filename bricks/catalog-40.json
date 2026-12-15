@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "name": "projectx-40-primitives",
   "version": "1.0.0",
-  "description": "Comprehensive specification of the 40 Orthogonal Functional Primitives across 8 Core Domains for ProjectX edge SaaS architecture.",
+  "description": "Comprehensive specification of the 40 Orthogonal Functional Primitives across 8 Core Domains for tangebricks edge SaaS architecture.",
   "domains": [
     {
       "id": "domain-1",

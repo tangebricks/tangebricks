@@ -330,7 +330,7 @@ describe("Story 10.1 — Generic integration.operation executor", () => {
     };
     const slackInput = {
       channel: "C_GENERAL",
-      text: "Hello from ProjectX",
+      text: "Hello from tangebricks",
     };
 
     const slackRehearsal = await rehearseStep(

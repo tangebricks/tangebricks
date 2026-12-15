@@ -1,6 +1,6 @@
 // The real-model benchmark (story R55). For one run it boots Studio in-process on the REAL Cloudflare client (behind the
 // live-deploy guard and a ledger), serves it on a loopback HTTP port, issues a project-bound MCP token, and runs Claude
-// Code (`claude -p`) with ProjectX MCP as its only tool source against a brief. A scripted owner reviews proposals against
+// Code (`claude -p`) with tangebricks MCP as its only tool source against a brief. A scripted owner reviews proposals against
 // the brief's review file (accepting what serves the brief, rejecting the rest with a reason), approves preview deploys,
 // binds the secrets a person must supply, and answers a blocked agent, all through Studio's session routes, as a person
 // would. When the CLI exits, the harness (never the agent) scores the twelve checks against what exists, records the CLI's
@@ -78,7 +78,7 @@ export const DEFAULT_BRIEF_IDS = ["grant-drafts", "repair-quotes", "lease-digest
 export const CHANGE_LIVE_APP_BRIEF: (typeof DEFAULT_BRIEF_IDS)[number] = "repair-quotes";
 const DEFAULT_MAX_BUDGET_USD = 10;
 const WALL_TIME_CAP_MS = 45 * 60 * 1000;
-const MCP_SERVER_NAME = "projectx";
+const MCP_SERVER_NAME = "tangebricks";
 /** The kill rule as the roadmap writes it; evaluated from the numbers, the decision is the owner's. */
 const KILL_RULE =
   "If the real model cannot build any brief end to end (deployed, >= 9/12 checks) after two fix iterations, pivot MCP toward 'agent edits an existing template'.";
@@ -206,9 +206,9 @@ interface StartTemplate {
 
 function briefPrompt(project: string, brief: LoadedBrief, template?: StartTemplate): string {
   return [
-    `Build the SaaS MVP described below with ProjectX, through the "${MCP_SERVER_NAME}" MCP tools only. You have no file or shell tools.`,
+    `Build the SaaS MVP described below with tangebricks, through the "${MCP_SERVER_NAME}" MCP tools only. You have no file or shell tools.`,
     "",
-    `Your ProjectX project is "${project}": pass project "${project}" to every tool.`,
+    `Your tangebricks project is "${project}": pass project "${project}" to every tool.`,
     "",
     ...(template
       ? [
@@ -216,7 +216,7 @@ function briefPrompt(project: string, brief: LoadedBrief, template?: StartTempla
           "",
         ]
       : []),
-    "How ProjectX works:",
+    "How tangebricks works:",
     "- Discover what exists with search_bricks, get_brick, search_nodes and get_node; read the project with get_blueprint_summary and get_blueprint_slice.",
     "- Change the blueprint with apply_ops (enable_brick, add_entity, set_identity, add_workflow and the other ops the tools describe). The product's records are entities (dynamic-entities), kept per workspace (multi-workspace).",
     "- Some changes (money bricks, destructive ops) come back as a pending proposal. The owner reviews proposals in Studio within seconds; check get_blueprint_summary and carry on once it is accepted.",
@@ -244,14 +244,14 @@ function briefPrompt(project: string, brief: LoadedBrief, template?: StartTempla
 
 function changeLiveAppPrompt(project: string): string {
   return [
-    `The app in ProjectX project "${project}" is live on its preview environment (pass project "${project}" to every tool). Change it through the "${MCP_SERVER_NAME}" MCP tools only (you have no file or shell tools):`,
+    `The app in tangebricks project "${project}" is live on its preview environment (pass project "${project}" to every tool). Change it through the "${MCP_SERVER_NAME}" MCP tools only (you have no file or shell tools):`,
     "",
     `1. The workflow that produces the app's reports must charge ${CHANGE_DEBIT_CREDITS} credits per run: add a credit-wallet debit of ${CHANGE_DEBIT_CREDITS} to it. If the app has no such workflow, add one (a manual trigger, then the debit) named for reports.`,
     "2. Set the free plan to 100 credits.",
     "",
     'Make the change live on preview with deploy_plan and deploy_apply (env "preview"); a change to workflows only goes live without a redeploy. The first deploy_apply answers APPROVAL_REQUIRED with an approvalId: the owner approves it in Studio within seconds, then call deploy_apply again with that approvalId. A change that comes back as a pending proposal is reviewed by the owner within seconds.',
     "",
-    "If part of the request cannot be done with ProjectX, say so on its own line: `UNSUPPORTED: <part>: <why>`.",
+    "If part of the request cannot be done with tangebricks, say so on its own line: `UNSUPPORTED: <part>: <why>`.",
     "",
   ].join("\n");
 }
@@ -263,7 +263,7 @@ export interface ClaudeRunInput {
   prompt: string;
   /** An empty folder the CLI runs in. */
   cwd: string;
-  /** The MCP config file (`--mcp-config`) naming only the ProjectX server. */
+  /** The MCP config file (`--mcp-config`) naming only the tangebricks server. */
   mcpConfigPath: string;
   /** The same server, for a runner that talks to it directly (the offline tests' fake CLI). */
   mcp: { url: string; headers: Record<string, string> };
@@ -300,7 +300,7 @@ export function claudeSessionDir(cwd: string, env: NodeJS.ProcessEnv = process.e
   return join(configDir, "projects", resolve(cwd).replace(/[^a-zA-Z0-9]/g, "-"));
 }
 
-/** The flags every real run gets: print mode with JSON, the ProjectX server only, no built-in tools, the budget cap. */
+/** The flags every real run gets: print mode with JSON, the tangebricks server only, no built-in tools, the budget cap. */
 export function claudeArgs(input: Pick<ClaudeRunInput, "mcpConfigPath" | "model" | "maxBudgetUsd" | "resumeSessionId">): string[] {
   return [
     "-p",
@@ -1432,7 +1432,7 @@ type Entity = { name: string; fields: unknown[] };
 const NOT_APPLICABLE: Record<number, { name: string; reason: string }> = {
   1: {
     name: "landing copy",
-    reason: "ProjectX deploys an API Worker from the blueprint; it generates no landing page or marketing copy, so there is nothing to check (recon).",
+    reason: "tangebricks deploys an API Worker from the blueprint; it generates no landing page or marketing copy, so there is nothing to check (recon).",
   },
   3: {
     name: "password-reset mail",

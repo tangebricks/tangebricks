@@ -1,6 +1,6 @@
 # @tangebricks/deploy
 
-Deployment orchestration, Cloudflare API client, provisioning ledger, and safe deployment protocols for ProjectX workers and workflows.
+Deployment orchestration, Cloudflare API client, provisioning ledger, and safe deployment protocols for tangebricks workers and workflows.
 
 ## Safe Deploy Fault Matrix (UC8.7)
 

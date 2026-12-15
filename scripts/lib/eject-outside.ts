@@ -1,8 +1,8 @@
 /**
- * Story 4.16: `projectx eject` run from an npm install, outside the repository (part of `pnpm eject:check`).
+ * Story 4.16: `tangebricks eject` run from an npm install, outside the repository (part of `pnpm eject:check`).
  *
  * With the publish list already on a local registry, installs @tangebricks/cli from it into a new folder (no repository
- * around it), and runs its own `projectx eject` twice: (a) a hand-written blueprint with two tables, (b) a preset by name
+ * around it), and runs its own `tangebricks eject` twice: (a) a hand-written blueprint with two tables, (b) a preset by name
  * (the presets ship with the CLI). Each app is then installed with `npm ci --ignore-scripts`, type-checked under its strict
  * tsconfig and built with wrangler; it must have no vendor/ and depend on each @tangebricks package at the version the
  * registry holds. The MCP tool list of the app is not checked here (story 4.17).
@@ -79,7 +79,7 @@ export function ejectFromInstalledCli(
     [OUTSIDE_PRESET, OUTSIDE_PRESET],
   ] as const) {
     // Relative paths only: on Windows runNpm joins the arguments into one shell line.
-    step("npx", ["--no-install", "projectx", "eject", input, "--out", `../${app}`], tool, env);
+    step("npx", ["--no-install", "tangebricks", "eject", input, "--out", `../${app}`], tool, env);
     const folder = join(work, app);
     const problems = ejectedDependencyProblems(folder, published);
     if (problems.length > 0) throw new Error(`the app ejected from ${input} outside the repository:\n  ${problems.join("\n  ")}`);

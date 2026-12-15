@@ -70,7 +70,7 @@ export async function generateBetaFunnelReport(db: D1Like, filter?: { orgId?: st
 
 export function formatBetaFunnelReportTable(report: OnboardingFunnelAnalytics): string {
   const lines: string[] = [];
-  lines.push("=== ProjectX Studio Private Beta Onboarding Funnel Report (Story 8.1) ===");
+  lines.push("=== tangebricks Studio Private Beta Onboarding Funnel Report (Story 8.1) ===");
   lines.push(`Org Filter          : ${report.orgId ?? "ALL"}`);
   lines.push(
     `Median TTFD         : ${report.medianTtfdMinutes !== null ? `${report.medianTtfdMinutes} min` : "N/A"} (target <= ${report.ttfdTargetMinutes} min) -> ${report.ttfdPassed ? "PASS" : "EXCEEDED"}`,

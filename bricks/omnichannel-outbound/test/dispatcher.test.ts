@@ -58,7 +58,7 @@ describe("Omnichannel Outbound Dispatcher Core Engine", () => {
   it("creates a verified channel and delivers outbound email: sent with the provider id, attempts 1", async () => {
     const adapter = new MockDeliveryAdapter();
     await verifiedEmailChannel(adapter);
-    const sendRes = await service(adapter).sendMessage(WS_A, "email", { recipient: "customer@test.com", body: "Welcome to ProjectX!", subject: "Welcome" });
+    const sendRes = await service(adapter).sendMessage(WS_A, "email", { recipient: "customer@test.com", body: "Welcome to tangebricks!", subject: "Welcome" });
     expect(sendRes.ok).toBe(true);
     if (!sendRes.ok) return;
     expect(sendRes.dispatch.status).toBe("sent");
@@ -443,7 +443,7 @@ describe("Message Route Handlers (/api/messages/*)", () => {
     const chanRes = await post(app, "channels", {
       channelType: "email",
       provider: "mockmail",
-      senderAddress: "team@projectx.dev",
+      senderAddress: "team@example.com",
       config: { region: "com" },
       credentials: { apiKey: "sk_live_route" },
     });
@@ -471,13 +471,13 @@ describe("Message Route Handlers (/api/messages/*)", () => {
 
   it("secret-like config keys 400; credentials without the key 503", async () => {
     const app = createApp(new MockDeliveryAdapter());
-    expect((await post(app, "channels", { channelType: "email", provider: "mockmail", senderAddress: "a@projectx.dev", config: { apiKey: "x" } })).status).toBe(
+    expect((await post(app, "channels", { channelType: "email", provider: "mockmail", senderAddress: "a@example.com", config: { apiKey: "x" } })).status).toBe(
       400,
     );
     const res = await post(
       app,
       "channels",
-      { channelType: "email", provider: "mockmail", senderAddress: "a@projectx.dev", credentials: { apiKey: "x" } },
+      { channelType: "email", provider: "mockmail", senderAddress: "a@example.com", credentials: { apiKey: "x" } },
       { DB: db },
     );
     expect(res.status).toBe(503);
@@ -495,7 +495,7 @@ describe("Message Route Handlers (/api/messages/*)", () => {
   it("send: CR/LF in subject and multi-recipient are 400; an unverified sender is 409", async () => {
     const adapter = new MockDeliveryAdapter();
     const app = createApp(adapter);
-    await post(app, "channels", { channelType: "email", provider: "mockmail", senderAddress: "team@projectx.dev" });
+    await post(app, "channels", { channelType: "email", provider: "mockmail", senderAddress: "team@example.com" });
     expect((await post(app, "send", { recipient: "a@x.com", subject: "a\r\nBcc: b@x.com", body: "x" })).status).toBe(400);
     expect((await post(app, "send", { recipient: "a@x.com,b@x.com", body: "x" })).status).toBe(400);
 
@@ -511,7 +511,7 @@ describe("Message Route Handlers (/api/messages/*)", () => {
     const adapter = new MockDeliveryAdapter();
     adapter.verification = { method: "code" };
     const app = createApp(adapter);
-    const created = await post(app, "channels", { channelType: "email", provider: "mockmail", senderAddress: "team@projectx.dev" });
+    const created = await post(app, "channels", { channelType: "email", provider: "mockmail", senderAddress: "team@example.com" });
     const id = ((await created.json()) as { channel: { id: string; verified: boolean } }).channel.id;
     const code = /(\d{6})/.exec(adapter.sentMessages.at(-1)!.message.body)![1]!;
 
@@ -529,7 +529,7 @@ describe("Message Route Handlers (/api/messages/*)", () => {
 
   it("story 0.6: channel create and send refuse no user (401) and a plain member (403, before validation); admin may", async () => {
     const adapter = new MockDeliveryAdapter();
-    const channel = { channelType: "email", provider: "mockmail", senderAddress: "ceo@projectx.dev" };
+    const channel = { channelType: "email", provider: "mockmail", senderAddress: "ceo@example.com" };
     const send = { channel: "email", recipient: "victim@example.com", body: "hi" };
     for (const [role, status] of [
       [null, 401],
@@ -643,7 +643,7 @@ describe("status webhook", () => {
 describe("no delivery adapter (story 0.9, B11)", () => {
   it("OUTBOUND_NO_ADAPTER: the service refuses with 503 NOT_CONFIGURED and records nothing as sent", async () => {
     const s = new MessageDispatcherService(db);
-    await s.createChannel(WS_A, "email", "workers_mail", "noreply@projectx.dev");
+    await s.createChannel(WS_A, "email", "workers_mail", "noreply@example.com");
     const res = await s.sendMessage(WS_A, "email", { recipient: "user@example.com", body: "Hello" });
     expect(res.ok).toBe(false);
     if (res.ok) return;
@@ -661,7 +661,7 @@ describe("no delivery adapter (story 0.9, B11)", () => {
       await next();
     });
     app.route("/api", createMessageRoutes());
-    await new MessageDispatcherService(db).createChannel(WS_A, "email", "workers_mail", "noreply@projectx.dev");
+    await new MessageDispatcherService(db).createChannel(WS_A, "email", "workers_mail", "noreply@example.com");
     const res = await app.fetch(
       new Request("http://localhost/api/messages/send", {
         method: "POST",

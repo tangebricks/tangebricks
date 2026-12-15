@@ -1,7 +1,7 @@
 # Runbook: Workers Observability Preset, Logpush & Tail Worker Alerts
 
 ## Overview
-ProjectX provides a production observability preset configured through a single blueprint field. When enabled, it provisions:
+tangebricks provides a production observability preset configured through a single blueprint field. When enabled, it provisions:
 1. **Workers Logs & Traces:** Real-time log capture and invocation tracing enabled natively on Cloudflare Workers.
 2. **Logpush Readiness:** Metadata flag enabling Logpush trace streaming to long-term audit/analytics storage (R2, S3, Datadog, Splunk).
 3. **Tail Worker Alert Path:** A dedicated tail consumer Worker (`<project>-tail`) that receives invocations asynchronously, filters for failures and 5xx errors, scrubs secrets via `@tangebricks/telemetry` value patterns, and dispatches HMAC-signed alert batches to an alert webhook.
@@ -165,7 +165,7 @@ curl -X POST "https://api.cloudflare.com/client/v4/accounts/${ACCOUNT_ID}/logpus
   -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
   -H "Content-Type: application/json" \
   -d '{
-    "name": "projectx-workers-logpush",
+    "name": "tangebricks-workers-logpush",
     "dataset": "workers_trace_events",
     "filter": "{\"where\":{\"and\":[{\"key\":\"ScriptName\",\"operator\":\"eq\",\"value\":\"my-service\"}]}}",
     "destination_conf": "r2://<bucket-path>?account-id=<account-id>&access-key-id=<key>&secret-access-key=<secret>",

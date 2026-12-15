@@ -1,7 +1,7 @@
 # Runbook: D1 Time Travel Database Restore
 
 ## Overview
-ProjectX uses Cloudflare D1 Time Travel bookmarks to guarantee point-in-time recovery before any migration batch is applied. Before the first pending migration of any deploy is executed, `deploy()` captures a bookmark via the D1 Time Travel API (`GET /d1/database/{id}/time_travel/bookmark`) and commits it atomically alongside the first migration in `_projectx_deploy_history`.
+tangebricks uses Cloudflare D1 Time Travel bookmarks to guarantee point-in-time recovery before any migration batch is applied. Before the first pending migration of any deploy is executed, `deploy()` captures a bookmark via the D1 Time Travel API (`GET /d1/database/{id}/time_travel/bookmark`) and commits it atomically alongside the first migration in `_projectx_deploy_history`.
 
 Studio's deploy path (Studio and MCP deploys) does the same for an existing database: before it applies the first pending migration it takes a bookmark and records it at once as a restore point (Studio's `deploy_restore_points` table, by project, environment, deploy id and time), before any migration runs. A deploy that migrates and then fails still leaves its restore point. If the bookmark cannot be taken or recorded, the deploy stops before any migration runs. A deploy that creates the database, or applies no migration, records no bookmark.
 
@@ -103,7 +103,7 @@ A Studio rollback (`POST /api/projects/:project/environments/:envName/rollback`)
 - **Undo.** The answer carries `previous_bookmark`: the database as it was just before the restore. The audit log entry (`environment.rollback`) records `restoreData`, the bookmark used and `previous_bookmark`. To undo, restore to `previous_bookmark` (for example `wrangler d1 time-travel restore <database-name> --bookmark=<previous_bookmark>`).
 
 ## Automated Restore Drill (`ops:restore-drill`)
-ProjectX includes an automated restore drill script (`scripts/restore-drill.ts`) to ensure that database recovery is a rehearsed, timed operation backed by cryptographic evidence.
+tangebricks includes an automated restore drill script (`scripts/restore-drill.ts`) to ensure that database recovery is a rehearsed, timed operation backed by cryptographic evidence.
 
 ### Modes
 - **CI / Simulation (`--fake`):**
