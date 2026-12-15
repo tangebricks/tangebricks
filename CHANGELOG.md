@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Each release tag gets its GitHub Release.** After the release workflow has every package on npm, a separate job
+  creates the tag's GitHub Release from its `CHANGELOG.md` section: a candidate as a pre-release, a release as Latest.
+  See "The release workflow" in [RELEASING.md](RELEASING.md).
+
 ## [0.6.0] - 2026-12-15
 
 ### Added

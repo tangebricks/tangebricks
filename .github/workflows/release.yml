@@ -6,6 +6,7 @@
 # tag that differs from the release-version packages' version, publishes in dependency order with provenance, skips what
 # npm already has with identical files, fails on a same-version package with other content, uploads the rest, then
 # confirms them all (and their provenance attestations) on npm, waiting up to 20 minutes for npm to list them.
+# Then the github-release job creates the tag's GitHub Release from its CHANGELOG.md section.
 #
 # Authentication: trusted publishing (OIDC, `id-token: write`) once `pnpm npm:trust -- --apply` has set it up. For the
 # very first publish only, the owner's short-lived bootstrap token in the NPM_BOOTSTRAP_TOKEN secret; when that secret is
@@ -66,3 +67,43 @@ jobs:
           SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
           export SOURCE_DATE_EPOCH
           pnpm release:publish --tag "$GITHUB_REF_NAME" --registry https://registry.npmjs.org/
+
+  # After npm has every package, the tag gets its GitHub Release (the repository page's "Releases" box): the tag's
+  # CHANGELOG.md section as notes, a candidate (v0.x.y-rc.N) as a pre-release, a release as Latest. Its own job, so the
+  # contents: write token never sits beside the publish credentials. A re-run leaves an existing Release alone.
+  github-release:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout the tagged commit
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; leaving it as it is"
+            exit 0
+          fi
+          version="${TAG#v}"
+          base="https://github.com/$GITHUB_REPOSITORY/blob/$TAG"
+          {
+            printf 'Install: `npm create @tangebricks@%s`. See the [quick start](%s/docs/quick-start.md).\n\n' "$version" "$base"
+            awk -v v="$version" 'index($0, "## [" v "] ") == 1 { p = 1; next } /^## \[/ { if (p) exit } p' CHANGELOG.md \
+              | sed -E "s#\]\((\./)?((docs|bricks|packages|releases|apps|scripts|evidence)/[^)]*)\)#](${base}/\2)#g; s#\]\((CHANGELOG|README|RELEASING|CONTRIBUTING|PROOF)\.md\)#](${base}/\1.md)#g"
+          } > release-notes.md
+          if [ "$(wc -l < release-notes.md)" -lt 4 ]; then
+            echo "CHANGELOG.md has no section for $version"; exit 1
+          fi
+          case "$TAG" in
+            *-*) kind="--prerelease" ;;
+            *) kind="--latest" ;;
+          esac
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --notes-file release-notes.md "$kind"
