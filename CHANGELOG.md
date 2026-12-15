@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-15
+
 ### Added
 
 - **Real deploys from the hosted Studio (story 11.2).** A Studio running as a Worker now builds the app's Worker from a
@@ -30,6 +32,299 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   v0.6.0, and Better Auth's own sign-in limits as the code sets them.
 - **One extra redeploy per environment.** A composed Worker's code hash is computed over its modules, so the first deploy
   of each environment after upgrading uploads the Worker once more, even with no other change.
+
+### Bricks
+
+34 bricks changed version since v0.6.0-rc.3 (its release snapshot, releases/v0.6.0-rc.3.json). Each quotes its own CHANGELOG.md for the versions it gained.
+
+#### audit-trail 1.3.0 → 1.3.1
+
+> **1.3.1** — current copyright holders in NOTICE
+>
+> ### Changed
+>
+> - NOTICE names the current copyright holders; no code change.
+
+#### binary-assets 1.0.0 → 1.0.1
+
+> **1.0.1** — current copyright holders in NOTICE
+>
+> ### Changed
+>
+> - NOTICE names the current copyright holders; no code change.
+
+#### checkout-gateway 1.2.0 → 1.2.1
+
+> **1.2.1** — current copyright holders in NOTICE
+>
+> ### Changed
+>
+> - NOTICE names the current copyright holders; no code change.
+
+#### core-auth 2.6.0 → 2.7.0
+
+> **2.7.0** — sign-in codes in the terminal, locally (story 4.19)
+>
+> ### Added
+>
+> - `PX_DEV_PRINT_SIGNIN_CODES`: set to `true` (or `1`), each emailed sign-in code is also printed once to the console
+>   (`Sign-in code for <email>: <code>`), so an app signs in under `npm run dev` without reading the outbox. Local only:
+>   `npm create @tangebricks` writes it into `.dev.vars` and nowhere else, and it is ignored when `PX_ENVIRONMENT` is
+>   `production`. Unset, nothing about a code is logged, as before.
+
+#### credit-wallet 2.1.0 → 2.1.1
+
+> **2.1.1** — source comments tidied (story 4.12)
+>
+> ### Changed
+>
+> - Two option comments in `src/routes.ts` no longer refer to another product's settings; no behaviour change.
+> - NOTICE names the current copyright holders.
+
+#### cron-alarms 1.0.0 → 1.0.1
+
+> **1.0.1** — current copyright holders in NOTICE
+>
+> ### Changed
+>
+> - NOTICE names the current copyright holders; no code change.
+
+#### data-privacy-gdpr 1.0.0 → 1.0.1
+
+> **1.0.1** — current copyright holders in NOTICE
+>
+> ### Changed
+>
+> - NOTICE names the current copyright holders; no code change.
+
+#### document-parsing 1.0.0 → 1.0.1
+
+> **1.0.1** — current copyright holders in NOTICE
+>
+> ### Changed
+>
+> - NOTICE names the current copyright holders; no code change.
+
+#### dynamic-entities 1.1.0 → 1.1.1
+
+> **1.1.1** — current copyright holders in NOTICE
+>
+> ### Changed
+>
+> - NOTICE names the current copyright holders; no code change.
+
+#### edge-traffic-armor 3.1.0 → 3.1.1
+
+> **3.1.1** — current copyright holders in NOTICE
+>
+> ### Changed
+>
+> - NOTICE names the current copyright holders; no code change.
+
+#### feature-flags 1.0.0 → 1.0.1
+
+> **1.0.1** — current copyright holders in NOTICE
+>
+> ### Changed
+>
+> - NOTICE names the current copyright holders; no code change.
+
+#### identity-federation 1.0.0 → 1.0.1
+
+> **1.0.1** — current copyright holders in NOTICE
+>
+> ### Changed
+>
+> - NOTICE names the current copyright holders; no code change.
+
+#### in-app-notifications 3.1.0 → 3.1.1
+
+> **3.1.1** — current copyright holders in NOTICE
+>
+> ### Changed
+>
+> - NOTICE names the current copyright holders; no code change.
+
+#### integration-connections 1.0.0 → 1.0.1
+
+> **1.0.1** — current copyright holders in NOTICE
+>
+> ### Changed
+>
+> - NOTICE names the current copyright holders; no code change.
+
+#### live-chat 1.0.0 → 1.0.1
+
+> **1.0.1** — current copyright holders in NOTICE
+>
+> ### Changed
+>
+> - NOTICE names the current copyright holders; no code change.
+
+#### llm-gateway 1.2.0 → 1.2.1
+
+> **1.2.1** — current copyright holders in NOTICE
+>
+> ### Changed
+>
+> - NOTICE names the current copyright holders; no code change.
+
+#### metered-usage 2.2.0 → 2.2.1
+
+> **2.2.1** — current copyright holders in NOTICE
+>
+> ### Changed
+>
+> - NOTICE names the current copyright holders; no code change.
+
+#### multi-workspace 2.0.0 → 2.0.1
+
+> **2.0.1** — source comment tidied (story 4.12)
+>
+> ### Changed
+>
+> - The `requireNotSuspended` comment in `src/middleware.ts` no longer refers to another product; no behaviour change.
+> - NOTICE names the current copyright holders.
+
+#### oidc-verify 2.1.0 → 2.1.1
+
+> **2.1.1** — current copyright holders in NOTICE
+>
+> ### Changed
+>
+> - NOTICE names the current copyright holders; no code change.
+
+#### omnichannel-outbound 2.0.0 → 2.1.0
+
+> **2.1.0** — the message from the step's settings (story 9.13)
+>
+> ### Added
+>
+> - **Send to, Subject and Message settings.** The `send_message` node can take its message from its `to`, `subject`
+>   and `body` settings (after their `{{steps.…}}` expressions are resolved). With none of them set, it sends its `in`
+>   message as before. With any of them set, the recipient comes from `to` alone, never from the input: a `to` that
+>   resolves to no text (null, empty, an object) fails the step with `SEND_TO_EMPTY` and sends nothing. A `body` that
+>   holds text replaces the input's body and template, a `subject` that holds text its subject, and the `channel`
+>   setting the input's channel. The rule is `sendMessageFromStep` in `@tangebricks/sdk`, shared with Studio's test
+>   mode, which shows the same message as "would be sent" and sends nothing.
+
+#### outbound-webhooks 2.0.0 → 2.0.1
+
+> **2.0.1** — current copyright holders in NOTICE
+>
+> ### Changed
+>
+> - NOTICE names the current copyright holders; no code change.
+
+#### platform-admin 2.2.0 → 2.2.1
+
+> **2.2.1** — current copyright holders in NOTICE
+>
+> ### Changed
+>
+> - NOTICE names the current copyright holders; no code change.
+
+#### product-analytics 1.0.0 → 1.0.1
+
+> **1.0.1** — current copyright holders in NOTICE
+>
+> ### Changed
+>
+> - NOTICE names the current copyright holders; no code change.
+
+#### public-api-keys 3.2.0 → 3.2.1
+
+> **3.2.1** — rate-limited key requests answer in the promised error shape (PR #244)
+>
+> ### Fixed
+>
+> - A key request refused by the rate limiter now answers 429 with `{ "error": { "code": "RATE_LIMITED", "message":
+>   "Too many requests" } }`, the shape this brick promises since 2.0.0, instead of the shared limiter's flat shape. The
+>   `Retry-After` and `RateLimit-*` headers are kept.
+>
+> ### Changed
+>
+> - NOTICE names the current copyright holders.
+
+#### queue-jobs 1.0.0 → 1.0.1
+
+> **1.0.1** — current copyright holders in NOTICE
+>
+> ### Changed
+>
+> - NOTICE names the current copyright holders; no code change.
+
+#### rbac-policy 3.1.0 → 3.1.1
+
+> **3.1.1** — current copyright holders in NOTICE
+>
+> ### Changed
+>
+> - NOTICE names the current copyright holders; no code change.
+
+#### search-faceted 1.0.0 → 1.0.1
+
+> **1.0.1** — current copyright holders in NOTICE
+>
+> ### Changed
+>
+> - NOTICE names the current copyright holders; no code change.
+
+#### subscription-plans 4.2.0 → 4.2.1
+
+> **4.2.1** — current copyright holders in NOTICE
+>
+> ### Changed
+>
+> - NOTICE names the current copyright holders; no code change.
+
+#### tabular-engine 1.0.0 → 1.0.1
+
+> **1.0.1** — current copyright holders in NOTICE
+>
+> ### Changed
+>
+> - NOTICE names the current copyright holders; no code change.
+
+#### threaded-discussions 1.0.0 → 1.0.1
+
+> **1.0.1** — current copyright holders in NOTICE
+>
+> ### Changed
+>
+> - NOTICE names the current copyright holders; no code change.
+
+#### user-onboarding 1.0.0 → 1.0.1
+
+> **1.0.1** — current copyright holders in NOTICE
+>
+> ### Changed
+>
+> - NOTICE names the current copyright holders; no code change.
+
+#### user-profile 1.0.0 → 1.0.1
+
+> **1.0.1** — current copyright holders in NOTICE
+>
+> ### Changed
+>
+> - NOTICE names the current copyright holders; no code change.
+
+#### vector-memory 1.0.0 → 1.0.1
+
+> **1.0.1** — current copyright holders in NOTICE
+>
+> ### Changed
+>
+> - NOTICE names the current copyright holders; no code change.
+
+#### webhook-gateway 1.0.0 → 1.0.1
+
+> **1.0.1** — current copyright holders in NOTICE
+>
+> ### Changed
+>
+> - NOTICE names the current copyright holders; no code change.
 
 ## [0.6.0-rc.3] - 2026-12-10
 
@@ -1787,7 +2082,8 @@ Public repository:
 
 - Proof of concept merged to `main` in the private pre-public repository (story 0.1): the hypothesis register, its evidence and `PROOF.md`, the bricks, assembler, runtime, deploy tooling, MCP endpoint and studio, with a green CI gate.
 
-[Unreleased]: https://github.com/tangebricks/tangebricks/compare/v0.6.0-rc.3...HEAD
+[Unreleased]: https://github.com/tangebricks/tangebricks/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/tangebricks/tangebricks/releases/tag/v0.6.0
 [0.6.0-rc.3]: https://github.com/tangebricks/tangebricks/releases/tag/v0.6.0-rc.3
 [0.6.0-rc.2]: https://github.com/tangebricks/tangebricks/releases/tag/v0.6.0-rc.2
 [0.6.0-rc.1]: https://github.com/tangebricks/tangebricks/releases/tag/v0.6.0-rc.1
