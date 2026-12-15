@@ -2,7 +2,7 @@
 
 # Product Analytics & Funnel Tracking
 
-`@tangebricks/product-analytics` · version 1.0.0 · beta tier · governance
+`@tangebricks/product-analytics` · version 1.0.1 · beta tier · governance
 
 > Product telemetry, event ingestion, and funnel queries.
 

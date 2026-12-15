@@ -2,7 +2,7 @@
 
 # User Onboarding & Activation Tours
 
-`@tangebricks/user-onboarding` · version 1.0.0 · beta tier · governance
+`@tangebricks/user-onboarding` · version 1.0.1 · beta tier · governance
 
 > Onboarding checklists, steps, and progress tracking.
 

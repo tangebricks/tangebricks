@@ -2,7 +2,7 @@
 
 # Background Job Queue & Dead-Letter Handling
 
-`@tangebricks/queue-jobs` · version 1.0.0 · beta tier · automation
+`@tangebricks/queue-jobs` · version 1.0.1 · beta tier · automation
 
 > Background job queues, retries, and dead-letter recovery.
 

@@ -2,7 +2,7 @@
 
 # Multi-Gateway Checkout & Taxes
 
-`@tangebricks/checkout-gateway` · version 1.2.0 · beta tier · billing
+`@tangebricks/checkout-gateway` · version 1.2.1 · beta tier · billing
 
 > Multi-gateway checkout sessions, tax, and invoicing.
 

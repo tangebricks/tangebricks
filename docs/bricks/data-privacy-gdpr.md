@@ -2,7 +2,7 @@
 
 # Data Privacy & GDPR Toolkit
 
-`@tangebricks/data-privacy-gdpr` · version 1.0.0 · beta tier · governance
+`@tangebricks/data-privacy-gdpr` · version 1.0.1 · beta tier · governance
 
 > GDPR erasure cascade, data export, and user consent.
 

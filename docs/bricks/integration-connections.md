@@ -2,7 +2,7 @@
 
 # Workspace Integration Connections
 
-`@tangebricks/integration-connections` · version 1.0.0 · beta tier · identity
+`@tangebricks/integration-connections` · version 1.0.1 · beta tier · identity
 
 > Per-workspace multi-tenant OAuth2 connections and token refresh.
 

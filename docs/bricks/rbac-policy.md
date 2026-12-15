@@ -2,7 +2,7 @@
 
 # RBAC & ABAC Policy Engine
 
-`@tangebricks/rbac-policy` · version 3.1.0 · production tier · identity
+`@tangebricks/rbac-policy` · version 3.1.1 · production tier · identity
 
 > Workspace role-based access control and permissions.
 

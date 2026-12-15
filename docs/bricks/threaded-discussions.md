@@ -2,7 +2,7 @@
 
 # Contextual Threaded Discussions
 
-`@tangebricks/threaded-discussions` · version 1.0.0 · beta tier · communication
+`@tangebricks/threaded-discussions` · version 1.0.1 · beta tier · communication
 
 > Nested comment threads, @mentions, and resolution.
 

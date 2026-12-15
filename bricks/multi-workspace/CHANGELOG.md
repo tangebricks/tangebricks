@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.1 — source comment tidied (story 4.12)
+
+### Changed
+
+- The `requireNotSuspended` comment in `src/middleware.ts` no longer refers to another product; no behaviour change.
+- NOTICE names the current copyright holders.
+
 ## Unreleased — story 3.8
 
 - Manifest only: each `permissionExempt` entry names its `kind` (`"self"`), so the app's MCP tools exclude routes by type

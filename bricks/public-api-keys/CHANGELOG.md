@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.2.1 — rate-limited key requests answer in the promised error shape (PR #244)
+
+### Fixed
+
+- A key request refused by the rate limiter now answers 429 with `{ "error": { "code": "RATE_LIMITED", "message":
+  "Too many requests" } }`, the shape this brick promises since 2.0.0, instead of the shared limiter's flat shape. The
+  `Retry-After` and `RateLimit-*` headers are kept.
+
+### Changed
+
+- NOTICE names the current copyright holders.
+
 ## 3.2.0 — routes declared one by one (story 6.11)
 
 ### Added

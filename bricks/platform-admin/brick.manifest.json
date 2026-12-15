@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "kind": "brick",
   "id": "platform-admin",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "trust": "first-party",
   "provides": [
     "platform-admin"

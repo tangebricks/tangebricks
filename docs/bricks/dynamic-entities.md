@@ -2,7 +2,7 @@
 
 # Dynamic Entity CRUD
 
-`@tangebricks/dynamic-entities` · version 1.1.0 · production tier · data
+`@tangebricks/dynamic-entities` · version 1.1.1 · production tier · data
 
 > Dynamic entity CRUD router compiling JSON schemas into row-level tenant-isolated REST endpoints.
 

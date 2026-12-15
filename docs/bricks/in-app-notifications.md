@@ -2,7 +2,7 @@
 
 # In-App Notification Center
 
-`@tangebricks/in-app-notifications` · version 3.1.0 · production tier · communication
+`@tangebricks/in-app-notifications` · version 3.1.1 · production tier · communication
 
 > In-app notification feed, unread badges, and alerts.
 

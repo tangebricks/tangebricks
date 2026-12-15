@@ -2,7 +2,7 @@
 
 # LLM Gateway & Prompt Router
 
-`@tangebricks/llm-gateway` · version 1.2.0 · beta tier · ai
+`@tangebricks/llm-gateway` · version 1.2.1 · beta tier · ai
 
 > Multi-provider LLM router, prompts, and token usage.
 

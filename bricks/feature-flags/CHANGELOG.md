@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.1 — current copyright holders in NOTICE
+
+### Changed
+
+- NOTICE names the current copyright holders; no code change.
+
 ## Unreleased (story 2.6: declared override capability)
 
 - `flagOverrides`, declared in `worker.capabilityExports` for `feature-flags`: `list`, `set` and `clear` one
