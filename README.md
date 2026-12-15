@@ -35,21 +35,22 @@
 <img src="docs/readme/tuck-wave.svg" alt="Tuck, the tangebricks mascot, waving" width="124" align="right" />
 
 **Bricks, not boilerplate.** Sign-in, workspaces, a credit wallet, webhooks and an audit trail are each a brick with its
-own routes, D1 migrations and tests, and every row stays inside its tenant's workspace. You pick bricks, and the
-assembler turns them into a Cloudflare Worker project. The same blueprint always gives the same files.
+own routes, D1 migrations and tests. A cross-tenant attack suite checks that one workspace cannot reach another's rows.
+You pick bricks, and the assembler turns them into a Cloudflare Worker project. The same blueprint always gives the same
+files.
 
 **Your account, your code.** The app deploys with `wrangler` to your Cloudflare account and bills there. There is no
 tangebricks server in the middle. The generated project is plain TypeScript (a Hono app) that you can read, change, or
 eject and keep.
 
 **Agents can use it and build it.** An app made from either template serves its own MCP server, so an agent with an
-API key can call its routes under the same checks a person gets. Studio has an MCP endpoint too, so Claude Code or Cursor can edit your blueprint
-while you review each change.
+API key can call its routes under the same checks a person gets. Studio has an MCP endpoint too, so Claude Code or Cursor can edit your
+blueprint. Changes that touch money or delete things, and every deploy, wait for you.
 
 ## Start in 60 seconds
 
-You need **Node.js 22.12 or later** and a **Cloudflare account** (only for deploying). No checkout of this repository is
-needed.
+You need **Node.js 22.12 or later** and a **Cloudflare account** (to deploy, and for Workers AI calls, which have no local
+version). No checkout of this repository is needed.
 
 ```sh
 npm create @tangebricks@latest my-app
@@ -85,8 +86,8 @@ already cover:
 
 | App | Bricks it leans on |
 | :-- | :-- |
-| Expense tracker with receipt scanning | an `expenses` table, [binary-assets](docs/bricks/binary-assets.md) for receipts, [document-parsing](docs/bricks/document-parsing.md) for extraction, [audit-trail](docs/bricks/audit-trail.md) |
-| Parts inventory for a team | a `parts` table, [search-faceted](docs/bricks/search-faceted.md), [rbac-policy](docs/bricks/rbac-policy.md), [tabular-engine](docs/bricks/tabular-engine.md) for imports |
+| Expense tracker for a team | an `expenses` table, [binary-assets](docs/bricks/binary-assets.md) for receipt files, [tabular-engine](docs/bricks/tabular-engine.md) for CSV imports, [rbac-policy](docs/bricks/rbac-policy.md) for approvers, [audit-trail](docs/bricks/audit-trail.md) |
+| Parts inventory | a `parts` table, [search-faceted](docs/bricks/search-faceted.md), [tabular-engine](docs/bricks/tabular-engine.md) for CSV imports, [in-app-notifications](docs/bricks/in-app-notifications.md) |
 | Digital-goods store | [checkout-gateway](docs/bricks/checkout-gateway.md) (test mode), [binary-assets](docs/bricks/binary-assets.md) for the files, [outbound-webhooks](docs/bricks/outbound-webhooks.md) |
 | Internal tools | [platform-admin](docs/bricks/platform-admin.md), [feature-flags](docs/bricks/feature-flags.md), [rbac-policy](docs/bricks/rbac-policy.md), [audit-trail](docs/bricks/audit-trail.md) |
 
@@ -132,7 +133,7 @@ that touches money. It arrives in Studio's Inbox marked risky, and nothing chang
 
 <p align="center">
   <img src="docs/readme/tuck-cheer.svg" alt="Tuck, the tangebricks mascot, cheering" width="140" /><br />
-  <sub>Accepted, approved, deployed to preview. Every step is a revision you can roll back.</sub>
+  <sub>Accepted, approved, deployed to preview. Each accepted change is a blueprint revision you can revert.</sub>
 </p>
 
 ## Studio
@@ -233,15 +234,18 @@ Test counts are not part of the committed evidence, so none is shown here; run `
 **How the evidence works.** `pnpm proof:check` re-measures the offline hypotheses and compares them with
 `evidence/verdicts.json`, checks [`PROOF.md`](PROOF.md) and the section above, and checks the sha256 of every recorded
 live run in `evidence/deployed/`. Live runs are recorded, not re-run, and are labelled **stale** once a newer release
-ships. No pass or kill threshold has changed since it was committed. The full method, including one past hand edit that
-is recorded rather than hidden, is in [PROOF.md](PROOF.md) and [evidence provenance](docs/evidence-provenance.md).
+ships. No pass or kill threshold has changed since it was committed; for H0–H3 the thresholds and the code arrived in
+the same commit, so they were not set in advance. The full method, including one past hand edit that is recorded rather
+than hidden, is in [CONTRIBUTING.md](CONTRIBUTING.md#evidence-and-proof-commands), with the results in
+[PROOF.md](PROOF.md) and the stamps explained in [evidence provenance](docs/evidence-provenance.md).
 
 ## Status, honestly
 
 Tangebricks is **pre-1.0 beta** and **not production-ready**. Do not put real customers' data or money on it yet.
 
 - **Payments are test mode only.** The wallet has no default payment gateway: until one is configured its payment routes
-  answer 503 `NOT_CONFIGURED`. No live payment has been taken. See [payments (beta)](docs/payments-beta.md).
+  answer 503 `NOT_CONFIGURED`. Stripe and Cashfree adapters exist in `packages/gateway-adapters`; no live payment has been
+  taken. See [payments (beta)](docs/payments-beta.md).
 - **Quarantined bricks** (listed in the evidence above) are unsafe or stubs. They are hidden from the default catalog and
   from the MCP `list_bricks` answer, and must not be used.
 - **Studio deploys** use the real Cloudflare REST client ([live deploy](docs/live-deploy.md)) but have been proved only by
@@ -264,6 +268,7 @@ Cloudflare account, and you own your code and data.
 
 - **Questions and ideas:** [GitHub Discussions](https://github.com/tangebricks/tangebricks/discussions)
 - **Bugs and feature requests:** [GitHub issues](https://github.com/tangebricks/tangebricks/issues/new/choose)
+- **Security problems:** report privately, as [SECURITY.md](SECURITY.md) describes
 - **Private beta:** a small group of builders tries bricks on real features. Ask in
   [Discussions](https://github.com/tangebricks/tangebricks/discussions) if you'd like to join.
 

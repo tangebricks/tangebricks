@@ -21,12 +21,13 @@ You need Node.js 24 or later (`engines` in `package.json`) and pnpm 10.18.0 (`pa
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm test
-pnpm check:changed
+pnpm test            # the complete test suite
+pnpm typecheck       # every package and client
+pnpm check:changed   # local gate before a pull request: typecheck plus the tests your change affects
 ```
 
-`pnpm install` also installs the git hooks (see [Git hooks](#git-hooks)). `pnpm test` runs the whole suite;
-`pnpm check:changed` typechecks and runs only the tests your change affects, and is what you run before a pull request.
+`pnpm install` also installs the git hooks (see [Git hooks](#git-hooks)). `pnpm check:changed` is what you run before
+a pull request.
 
 ### Where things live
 
@@ -40,16 +41,11 @@ pnpm check:changed
 - `evidence/`: measured results that scripts write. Never edit a file there by hand (see
   [Tests and the working tree](#tests-and-the-working-tree)).
 
+The full layout is under [Repository layout](#repository-layout).
+
 ## Working on this repository
 
-Everyday commands, from the root of a clone:
-
-```sh
-pnpm install --frozen-lockfile
-pnpm test            # the complete test suite
-pnpm typecheck       # every package and client
-pnpm check:changed   # local gate before a pull request: typecheck plus the tests your change affects
-```
+[Set up](#set-up) has the everyday commands. This section covers the evidence, the live scripts and the layout.
 
 ### Evidence and proof commands
 
