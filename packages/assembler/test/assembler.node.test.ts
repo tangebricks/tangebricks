@@ -501,10 +501,11 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       // Story 3.6: credit-wallet 1.3.0 (three new payment settings, default off) changes project.json and the entry's BUILD_SHA.
       // Story 3.11: credit-wallet 2.0.0 (a version bump; the entry passes no gateway) changes them again.
       // Story 6.9: credit-wallet 2.1.0 (its migration 0005, which project.json and the entry list) changes them again.
-      "project.json": "ea9f3a2b87d447369326f4efdb9371767b59f7daf24634227eabb937a23410d9",
+      // v0.6.0: its bricks' patch bumps (NOTICE names the current copyright holders) change them again.
+      "project.json": "0dc9b3ddeb85ff472d6be3978421271e6c991629b1995f9ae01019cd2fc0b227",
       "src/identity.stub.ts": "f6f7e26885eca9904d03068a7f72620808ab584ee1a66c8b41af7e04fd3907f3",
       // Story 1.10: only the entry changed (the workspace-data purge, the suspension check and its app.use lines).
-      "src/index.ts": "a687127adf134aa19edbefcc02b438650e381a5e3049bffdfec45f68ec9d2904",
+      "src/index.ts": "351703122013899f4546124d99ff3ee00d4790d2470b5e6cafeaf68fe86f0d7c",
       // Story 6.9: credit-wallet's credit_paid_marks table changes the privacy manifest and the entry's purge.
       "src/privacy.generated.ts": "62f7cf77ff5b7798a527f539b8a5225d0284a8853ce1fa93d77e3b80e76d4127",
       "wrangler.jsonc": "f152b12604a300e0b375ac96cb24249770a3e1ca4ba8cd84cef896a59c0568a4",
@@ -534,12 +535,13 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       // Story 3.6: credit-wallet 1.3.0 changes project.json and the entry's BUILD_SHA, as above.
       // Story 3.11: credit-wallet 2.0.0 changes them again, as above.
       // Story 6.9: credit-wallet 2.1.0 changes them again, as above.
-      "project.json": "cdf029000b0552911e471deca3e5e3ac6fa4fd0ce97b7c5d2a9cdb8d130eea84",
+      // v0.6.0: its bricks' patch bumps (NOTICE names the current copyright holders) change them again.
+      "project.json": "c3e2b674cad46387856aba3e4ee2889427a6a39b3efc8ca4d9b1432d672a859b",
       "src/entities.json": "5b153446783e693c0ada62b9c2626071e38f3e3e9bb047dd5a3a39c24179ba0a",
       "src/identity.stub.ts": "f6f7e26885eca9904d03068a7f72620808ab584ee1a66c8b41af7e04fd3907f3",
       // Story 1.10: only the entry changed (purge, including the declared entity's table, and the suspension check).
       // Story 4.17: the entity guards are mounted per entity of entities.json at start (a loop, not one line each).
-      "src/index.ts": "b597f080f8da7c822a8440ef04994a344a8e365f7a9c8625bb2237b10a7c6b92",
+      "src/index.ts": "371f26fedc455eb9dc78629e56d96552db3955a14d79f571b686784758c1a8b3",
       "src/privacy.generated.ts": "8e0b1029afe105f25b50c94533b7fcf13d0a522dc07616a7f03cb3485cacc11c",
       "wrangler.jsonc": "eeea48db4f51d12b62d2129dc27274b2686d605957c4317ee9cd6f15ca289df3",
     });
@@ -570,10 +572,11 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       // Story 3.8: audit-trail 1.2.0 (a version bump only: mcp.* joins the reserved actions; no public-api-keys here, so no
       // /mcp) changes project.json and the entry's BUILD_SHA again. Every other file is as before.
       // Story 3.9: audit-trail 1.3.0 (actor=self and the audit_events.read permission) changes the same two again.
-      "project.json": "26341e768be251fc33c520a00e504e166f07fe627db94d3968a933dee155ee25",
+      // v0.6.0: its bricks' patch bumps (NOTICE names the current copyright holders) change the same two again.
+      "project.json": "a72121088687cf1c6f75cae7c8aee57d5a2aac09f0a999a13ae003195977a2a6",
       "src/identity.stub.ts": "f6f7e26885eca9904d03068a7f72620808ab584ee1a66c8b41af7e04fd3907f3",
       // Story 6.5: the scheduled handler's env types DB as D1Like (it was unknown), with its type-only import.
-      "src/index.ts": "2c2c88a45a44256cd105eaadf8a234b06b9c3723d5da6622835752aeb2badd1e",
+      "src/index.ts": "b69de80f1e0bc042e3fefd49a436480fec10cd612ebc2422f08b7fa3f8a52c70",
       "src/privacy.generated.ts": "80c5360cbd6da7af4831935dae4f8b03b26b0a8c5484101ef437428a5ebb21cf",
       "wrangler.jsonc": "357965185dae73a8e90414828e1d5c7689f677d6a5cd0f598013c47775c194b0",
     });
