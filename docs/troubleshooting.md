@@ -55,11 +55,13 @@ that npm installs anyway; the install script only checks that it is there. To ap
 
 ### `npm create @tangebricks@latest` makes an older release
 
-**Cause.** Until the v0.6.0 release, npm's `latest` tag for `@tangebricks/create` may point at an older release
-candidate than its `next` tag. `npm view @tangebricks/create dist-tags` shows both.
+**Cause.** npm caches package information, so right after a release `latest` can still resolve to the previous
+version for a while. While a release candidate is out, the newest code is on the `next` tag, not `latest`.
+`npm view @tangebricks/create dist-tags` shows both.
 
-**Fix.** Use `npm create @tangebricks@next my-app` for the newest release candidate. After the release, `latest` is the
-one to use.
+**Fix.** Ask for the version you want, such as `npm create @tangebricks@0.6.0 my-app`, or
+`npm create @tangebricks@next my-app` for a release candidate. Run `npm cache clean --force` if `latest` still looks
+old.
 
 ### `npm install exited ...`
 

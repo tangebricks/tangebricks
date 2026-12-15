@@ -18,9 +18,7 @@ platform-specific package that npm installs as an optional dependency, and their
 there (and fetches it if it is missing, which happens only when optional dependencies are turned off). To approve them anyway, run `npm approve-scripts esbuild workerd` in the app's folder (it records them under
 `allowScripts` in `package.json`), then `npm rebuild esbuild workerd`.
 
-Until the v0.6.0 release, npm's `latest` tag may point at an older release candidate than `next`. To get the newest
-one, use `npm create @tangebricks@next my-app` instead. The app pins the exact `@tangebricks/*` versions it was made
-with either way.
+The app pins the exact `@tangebricks/*` versions it was made with.
 
 ## What you get
 
