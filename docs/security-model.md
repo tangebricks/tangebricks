@@ -2,7 +2,7 @@
 
 ## Overview
 
-The ProjectX integration runtime executes actions and queries against third-party SaaS APIs (GitHub, Slack, Discord, Stripe, Google, etc.). Because workflow nodes process untrusted user data and outputs from upstream steps, the integration executor enforces strict separation between platform execution parameters and untrusted workflow data.
+The tangebricks integration runtime executes actions and queries against third-party SaaS APIs (GitHub, Slack, Discord, Stripe, Google, etc.). Because workflow nodes process untrusted user data and outputs from upstream steps, the integration executor enforces strict separation between platform execution parameters and untrusted workflow data.
 
 ## Key Principles
 

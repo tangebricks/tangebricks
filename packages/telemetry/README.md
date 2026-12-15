@@ -1,6 +1,6 @@
 # @tangebricks/telemetry
 
-Runtime telemetry, structured logging, run retention, and secret redaction for ProjectX workers and workflows.
+Runtime telemetry, structured logging, run retention, and secret redaction for tangebricks workers and workflows.
 
 ## Value-Pattern Secret Scrubbing (UC9.3)
 

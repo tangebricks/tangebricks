@@ -1,4 +1,4 @@
-// Applies the ProjectX hypothesis register's verdict rule to evidence/verdicts.json (epic 5, story 10).
+// Applies the tangebricks hypothesis register's verdict rule to evidence/verdicts.json (epic 5, story 10).
 //
 // Rules from hypotheses.md:
 //   stop:  a kill on any mechanism the idea cannot survive without: H2, H5, H6, H10, H11.

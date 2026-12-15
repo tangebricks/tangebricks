@@ -56,7 +56,7 @@ drop API keys entirely, also delete the `public-api-keys` import, its `app.use(.
 `createApiKeyRoutes()` block, and remove `@tangebricks/public-api-keys` from `package.json` (the `key_api_keys` table
 stays in the database until you drop it with a migration of your own). To start without them instead, copy the preset's blueprint from this repository
 (`presets/<preset>.blueprint.json`), take `public-api-keys` (and, if you want, `audit-trail`) out of its `bricks`, and
-run `pnpm projectx eject <your blueprint> --out <dir>` (see [eject.md](eject.md)). `/mcp` is only mounted when both
+run `pnpm tangebricks eject <your blueprint> --out <dir>` (see [eject.md](eject.md)). `/mcp` is only mounted when both
 bricks are there.
 
 With a terminal, `npm create` asks for the folder and the preset when you leave them out. With no terminal, or with
@@ -69,7 +69,7 @@ npm create @tangebricks@latest my-app -- --preset b2b-workspace-app --yes --no-i
 
 The app is an ordinary Cloudflare Workers project: `src/` (a Hono app), `migrations/` (D1), `public/` (the landing page, in `reference-ai-saas`),
 `wrangler.jsonc`, and a `package.json` that depends on the published `@tangebricks/*` packages at exact versions. It is
-what [`projectx eject`](eject.md) writes for the preset, with `npm run dev` and `npm run deploy` added; the app's own
+what [`tangebricks eject`](eject.md) writes for the preset, with `npm run dev` and `npm run deploy` added; the app's own
 `README.md` covers the rest (upgrades, settings, the GitHub Actions deploy workflow).
 
 ## Run it locally

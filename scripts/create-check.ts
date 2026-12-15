@@ -6,7 +6,7 @@
  * published to the real npm registry.
  *
  * 1. Every package on the publish list (now with @tangebricks/create) is packed, checked and published to a local
- *    Verdaccio (registry-check.ts's `publishLocally`; create's prepack bakes its templates from `projectx eject`). The
+ *    Verdaccio (registry-check.ts's `publishLocally`; create's prepack bakes its templates from `tangebricks eject`). The
  *    create tarball holds only dist/, README, LICENSE, NOTICE, CHANGELOG and package.json, and every @tangebricks
  *    version a template names is the published one.
  * 2. In a folder outside the repository, with the local registry and a throwaway npm cache in the environment only (no

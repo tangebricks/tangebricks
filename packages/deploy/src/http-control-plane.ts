@@ -34,6 +34,7 @@ export { STUDIO_STATE_TABLE };
 const DB_BINDING = "DB";
 const MAIN_MODULE = "worker.mjs";
 export const STUDIO_COMPATIBILITY_DATE = "2026-10-01";
+// Old internal name, kept: renaming would break deployed apps.
 const ANNOTATION_PREFIX = "projectx-studio code=";
 /** The waits before each read of a just-uploaded Worker's versions (uploadScript): the first read is at once. */
 const VERSION_LIST_RETRY_MS = [0, 1000, 2000, 4000] as const;

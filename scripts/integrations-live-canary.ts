@@ -14,7 +14,7 @@ async function main() {
     }
   }
 
-  console.log("=== ProjectX Live Integration Canary ===");
+  console.log("=== tangebricks Live Integration Canary ===");
   let hasFailure = false;
 
   if (targetApp) {

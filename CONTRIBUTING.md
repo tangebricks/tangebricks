@@ -115,7 +115,7 @@ tangebricks/
 │   ├── mcp-server/  # MCP endpoint (Streamable HTTP) over the blueprint
 │   ├── deploy/      # Cloudflare REST provisioner, bundler, Workflow runner
 │   ├── create/      # npm create @tangebricks
-│   ├── cli/         # the projectx command line tool (eject and more)
+│   ├── cli/         # the tangebricks command line tool (eject and more)
 │   ├── integrations/# OpenAPI importer and integration packs
 │   ├── telemetry/   # events and redaction
 │   ├── core-nodes/  # first-party workflow nodes: triggers, logic, transforms, batch, HTTP

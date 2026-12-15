@@ -175,7 +175,7 @@ describe("Story 5.6 — K12 Cloudflare Token Custody Security Review & End-to-En
     // 1. Sign up human Owner, create Org, create Project, and issue scoped MCP token
     const signupRes = await callStudio("/api/auth/signup", {
       body: {
-        email: "security-reviewer@projectx.test",
+        email: "security-reviewer@example.test",
         password: "K12ReviewerPassword123!",
         displayName: "K12 Security Reviewer",
       },

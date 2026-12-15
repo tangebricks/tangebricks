@@ -142,6 +142,7 @@ export function parseMigrationHeader(sql: string): MigrationHeader | undefined {
   for (const rawLine of lines) {
     const line = rawLine.trim();
     if (!line || line.startsWith("--")) {
+      // Old internal name, kept: migrations already applied (and hashed) carry this directive.
       const match = line.match(/^--\s*projectx:\s*(.+)$/i);
       if (match) {
         const rest = match[1]!;

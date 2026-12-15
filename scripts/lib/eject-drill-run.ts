@@ -3,7 +3,7 @@
 //
 //   1. The reference app is deployed to preview through Studio (llm-gateway with dailyCallCap 0, checked in the deployed
 //      build: no model call can happen). A user signs up and creates a workspace: the data before.
-//   2. The project is exported from Studio and ejected (`projectx eject`'s own code) to a folder outside the repository;
+//   2. The project is exported from Studio and ejected (`tangebricks eject`'s own code) to a folder outside the repository;
 //      its migrations must be byte for byte the ones the preview deploy ran. `npm ci` installs it.
 //   3. wrangler.jsonc is pointed at the preview's own D1 database (its id and name) and given a Worker name of this run
 //      (px-tangebricks-test-<suffix>-ejected). Wrangler first lists every migration as pending (the gap the hand-over
@@ -36,7 +36,7 @@ import { signInByEmailCode } from "./auth-profile-drill.ts";
 
 /** How the drill reaches Cloudflare and what it ejects with, as recorded in its evidence. */
 export const EJECT_DRILL_MECHANISM =
-  "The reference app deployed to preview through Studio; the project exported from Studio and ejected with projectx eject's own code to a folder outside the repository, installed with npm ci; the folder's own wrangler and hand-over script run against the preview's D1 through a local proxy into the run's guard (wrangler holds a one-run proxy token, never the API token); the ejected Worker deployed with wrangler under this run's prefix.";
+  "The reference app deployed to preview through Studio; the project exported from Studio and ejected with tangebricks eject's own code to a folder outside the repository, installed with npm ci; the folder's own wrangler and hand-over script run against the preview's D1 through a local proxy into the run's guard (wrangler holds a one-run proxy token, never the API token); the ejected Worker deployed with wrangler under this run's prefix.";
 
 /** The ejected Worker's name: this run's prefix plus this. */
 const EJECTED_WORKER_SUFFIX = "ejected";

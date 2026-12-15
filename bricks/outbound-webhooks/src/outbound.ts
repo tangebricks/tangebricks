@@ -239,9 +239,13 @@ export class OutboundWebhookService {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          "X-Tangebricks-Event": eventType,
+          "X-Tangebricks-Signature": signature,
+          // Deprecated duplicates under the old internal name, so receivers that verify them keep working.
+          // Remove in a future major.
           "X-ProjectX-Event": eventType,
           "X-ProjectX-Signature": signature,
-          "User-Agent": "ProjectX-Webhook-Dispatcher/1.0",
+          "User-Agent": "tangebricks-webhook-dispatcher/1.0",
         },
         body: payloadStr,
       });

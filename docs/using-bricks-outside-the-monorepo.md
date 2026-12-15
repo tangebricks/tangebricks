@@ -94,12 +94,12 @@ npmjs) in dependency order, and in folders outside the repository installs three
   credit-wallet ships. With `--live` (the owner's test account) the same Worker is deployed to a workers.dev preview
   behind a random bearer secret, checked and torn down (`evidence/deployed/registry-tracer-result.json`);
 - an app importing every export subpath of every listed package, type-checked with `tsc --strict`, where
-  `npx projectx --help` from the installed cli exits 0;
+  `npx tangebricks --help` from the installed cli exits 0;
 - the app the assembler makes from every production-tier brick, type-checked with `tsc --strict` and built with
   `wrangler deploy --dry-run`.
 
 Every `@tangebricks` file wrangler bundles must be under `node_modules/@tangebricks/<name>/dist/`. The cli installs and
-runs, but `projectx eject` still needs a checkout of this repository (it assembles the blueprint there; by default the
+runs, but `tangebricks eject` still needs a checkout of this repository (it assembles the blueprint there; by default the
 ejected app then installs these published packages, and `--vendor` copies their sources instead).
 
 `pnpm release -- <version> --publish-dry-run` runs the same pack, checks and publish against a throwaway local registry

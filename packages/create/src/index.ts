@@ -1,7 +1,7 @@
 // `npm create @tangebricks <dir>` (story 4.4): writes a new app from a template into <dir>, names its Worker after the
 // folder, generates its local secrets (.dev.vars), runs `npm install` and prints the next steps.
 //
-// The templates are baked at build time (scripts/build-templates.ts): each is the output of `projectx eject` (registry
+// The templates are baked at build time (scripts/build-templates.ts): each is the output of `tangebricks eject` (registry
 // mode) for one preset, with `npm run dev` and `npm run deploy` wired in. They live in dist/templates/, listed in
 // dist/templates/presets.json. This module depends on nothing but Node.
 import { spawnSync } from "node:child_process";

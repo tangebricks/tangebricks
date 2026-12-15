@@ -29,7 +29,7 @@ at run time (assembler, blueprint, runtime, core-nodes, gateway-adapters).
 - A release-version package names a brick as a peer too (gateway-adapters -> credit-wallet). Release-version packages
   depend on each other with normal, exact dependencies (they are released together). The tools (cli, create,
   mcp-server) keep normal dependencies.
-- Apps made by `projectx eject` and `npm create @tangebricks` pin the SDK and every first-party peer of what they use,
+- Apps made by `tangebricks eject` and `npm create @tangebricks` pin the SDK and every first-party peer of what they use,
   so npm never installs a peer on its own.
 - The published `package.json` has no `devDependencies`: consumers never install them.
 

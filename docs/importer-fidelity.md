@@ -4,7 +4,7 @@ This document outlines the measurement harness, baseline registry, and workflow 
 
 ## Overview
 
-ProjectX measures integration importer fidelity against a pinned corpus of upstream API specifications:
+tangebricks measures integration importer fidelity against a pinned corpus of upstream API specifications:
 - **Stripe** (OpenAPI 3.0, ~8.3 MB)
 - **GitHub** (OpenAPI 3.0, ~13.9 MB)
 - **Discord** (OpenAPI 3.1, ~1.2 MB)

@@ -24,7 +24,7 @@ const SANDBOX: StudioSandboxSummaryPayload = {
   projectId: "acme-saas",
   orgId: "org_a",
   status: "active",
-  previewUrl: "https://acme.sandbox.projectx.dev",
+  previewUrl: "https://acme.sandbox.example.test",
   buildHash: "f".repeat(64),
   codeHash: "c",
   graphHash: "g",

@@ -14,6 +14,7 @@ import { GRAPH_TABLE, LATENCY_TABLE, TELEMETRY_MIGRATION } from "./worker/graph-
 // loop left; the deploy-state record is then not written, so the next deploy writes again. A set split over several batches is
 // all-or-nothing per batch only: a failing batch leaves the batches before it applied, each migration with its ledger row.
 
+// Old internal name, kept: renaming would break deployed apps.
 export const MIGRATIONS_TABLE = "_projectx_migrations"; // same as provisioner/deploy.ts (not imported: that module is Node-side)
 export const STUDIO_STATE_TABLE = "_projectx_studio_state";
 

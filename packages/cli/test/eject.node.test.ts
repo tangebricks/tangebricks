@@ -276,7 +276,7 @@ describe("writing the folder", () => {
   });
 });
 
-describe("the projectx command", () => {
+describe("the tangebricks command", () => {
   test("parses eject's arguments", () => {
     expect(parseEjectArgs(["reference-ai-saas", "--out", "x", "--force", "--no-lockfile", "--date", DATE])).toEqual({
       input: "reference-ai-saas",

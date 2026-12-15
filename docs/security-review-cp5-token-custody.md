@@ -9,7 +9,7 @@
 
 ## 1. Threat Model (Risk K12)
 
-Per Owner Decision **D1**, ProjectX Studio deploys every generated application—both `preview` and `production`—into the customer's own Cloudflare account (**BYOC**). Holding a user's Cloudflare API token introduces six primary threat vectors (**Risk K12**):
+Per Owner Decision **D1**, tangebricks Studio deploys every generated application—both `preview` and `production`—into the customer's own Cloudflare account (**BYOC**). Holding a user's Cloudflare API token introduces six primary threat vectors (**Risk K12**):
 
 | Threat ID | Threat Description | Blast Radius if Unmitigated | K12 Mitigation Summary |
 |---|---|---|---|
@@ -77,7 +77,7 @@ Studio never asks for a Cloudflare Global API Key or full account administrator 
 | `queues_edit` | `Queues: Edit` | `queues: edit` | Create and bind Cloudflare Queues required by asynchronous bricks and workflows. |
 
 - **Pre-filled Dashboard Template URL**:
-  `https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=[{"key":"workers_scripts","type":"edit"},{"key":"d1","type":"edit"},{"key":"queues","type":"edit"},{"key":"account_settings","type":"read"}]&name=ProjectX+Studio+Deploy`
+  `https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=[{"key":"workers_scripts","type":"edit"},{"key":"d1","type":"edit"},{"key":"queues","type":"edit"},{"key":"account_settings","type":"read"}]&name=tangebricks+Studio+Deploy`
 - **Immediate Per-Permission Verification**:
   Upon paste into `POST /api/orgs/:orgId/cloudflare-tokens/verify-and-save`, `verifyCloudflareToken()` (`packages/deploy/src/target.ts:996-1174`) checks token status, rejects Global API Keys (`isGlobalApiKey === true`), and verifies each of the 4 permissions individually. Missing permissions return HTTP `422 MISSING_REQUIRED_PERMISSIONS` with plain-language diagnostics (e.g., `"Workers Scripts: Edit missing ✕"`, `"D1: Edit missing ✕"`), a direct `"Fix in Cloudflare"` remediation link, and **zero rows written to `deploy_tokens`**.
 

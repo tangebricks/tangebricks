@@ -27,6 +27,6 @@ repository (`docs/quick-start.md`) says how to turn this off.
 The folder must not exist or must be empty. Its name becomes the Worker's and the database's name (lowercased, with
 anything but letters, digits and dashes turned into dashes).
 
-Each template is the output of `projectx eject <preset>` from the Tangebricks repository, baked into this package when
+Each template is the output of `tangebricks eject <preset>` from the Tangebricks repository, baked into this package when
 it is built, with `npm run dev` and `npm run deploy` wired in. The package has no dependencies. Apache-2.0: see
 `LICENSE` and `NOTICE`.

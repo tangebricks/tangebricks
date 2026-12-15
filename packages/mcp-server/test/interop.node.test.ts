@@ -43,7 +43,7 @@ describe("the official MCP client against this server", () => {
   test("connects: negotiates 2025-11-25, sends initialized, and learns the server's name and tools capability", async () => {
     calls.length = 0;
     const { client } = await connect();
-    expect(client.getServerVersion()).toMatchObject({ name: "projectx-poc-assembler", version: "0.0.0" });
+    expect(client.getServerVersion()).toMatchObject({ name: "tangebricks", version: "0.0.0" });
     expect(client.getServerCapabilities()?.tools).toBeDefined();
     expect(client.getInstructions()).toMatch(/enable_brick/);
     const methods = calls.map((c) => (c.body ? (JSON.parse(c.body) as { method?: string }).method : c.method));

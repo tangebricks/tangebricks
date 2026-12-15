@@ -5,7 +5,7 @@
 // followed to the end). Experimental bricks,
 // apps/* and the packages in NEVER_PUBLISHED never join it; a listed package that needs one of them fails, naming both.
 // `pnpm registry:check` and `pnpm release -- <version> --publish-dry-run` publish this list and nothing else. Story 4.3:
-// it lives in the command line so `projectx eject` (registry mode) can refuse a package that is never published;
+// it lives in the command line so `tangebricks eject` (registry mode) can refuse a package that is never published;
 // scripts/lib/publish-list.ts re-exports it.
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";

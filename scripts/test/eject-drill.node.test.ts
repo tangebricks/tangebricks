@@ -1,7 +1,7 @@
 // Story 6.6, --eject-check, offline. Cloudflare's API is the fake (real SQLite D1); the deployed Workers (Studio's preview
 // and the ejected one) are stood in for by a small simulator that keeps its users and workspaces in the D1 database each
 // Worker is bound to, so data written on one is seen on the other only when both use the same database. The ejected
-// folder is the real one (projectx eject's own code from the Studio export) and its hand-over code is the shipped
+// folder is the real one (tangebricks eject's own code from the Studio export) and its hand-over code is the shipped
 // .mjs; only npm and wrangler are stood in for. The stand-in wrangler talks HTTP to the run's real proxy with the proxy
 // token, so every request it sends goes through the proxy and the run's guard as the real one would. What this proves:
 // the drill's logic, the proxy, the guard and the ledger. What it does not: that the real wrangler and the deployed app

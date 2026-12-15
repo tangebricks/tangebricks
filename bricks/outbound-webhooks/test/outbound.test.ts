@@ -100,8 +100,12 @@ describe("Outbound Webhook Signatures & Core Logic", () => {
     expect(deliveries[0]?.attempt_number).toBe(1);
 
     // Verify headers sent
+    expect(recordedCalls[0]?.headers["X-Tangebricks-Event"]).toBe("invoice.paid");
+    expect(recordedCalls[0]?.headers["X-Tangebricks-Signature"]).toMatch(/^t=\d+,v1=[a-f0-9]{64}$/);
+    expect(recordedCalls[0]?.headers["User-Agent"]).toBe("tangebricks-webhook-dispatcher/1.0");
+    // The old header names are still sent, with the same values, until a future major removes them.
     expect(recordedCalls[0]?.headers["X-ProjectX-Event"]).toBe("invoice.paid");
-    expect(recordedCalls[0]?.headers["X-ProjectX-Signature"]).toMatch(/^t=\d+,v1=[a-f0-9]{64}$/);
+    expect(recordedCalls[0]?.headers["X-ProjectX-Signature"]).toBe(recordedCalls[0]?.headers["X-Tangebricks-Signature"]);
 
     // Replay delivery
     // deliveries has length 2 (asserted above), so [0] exists.

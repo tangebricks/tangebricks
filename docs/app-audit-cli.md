@@ -56,7 +56,7 @@ rows the app wrote itself count (`via_capability`; `mcp.*` is reserved, so nobod
   3xx is exit 1.
 - **An invalid, expired or revoked key** is exit 1: `the app refused the key: it is invalid, expired or revoked (401
   INVALID_API_KEY)`. An app without audit-trail is exit 1 too (`404`, "is audit-trail enabled?").
-- **A ProjectX preview with the stub identity** keeps every path behind its access key: put it in `APP_ACCESS_KEY` and
+- **A tangebricks preview with the stub identity** keeps every path behind its access key: put it in `APP_ACCESS_KEY` and
   the CLI sends it in the access-key header (never printed either).
 
 ## Where it lives

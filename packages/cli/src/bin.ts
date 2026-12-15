@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// The `projectx` command line.
+// The `tangebricks` command line (also installed as `projectx`, its old name).
 //
-//   pnpm projectx eject <blueprint-file-or-preset> --out <dir> [--vendor] [--registry <url>] [--force] [--no-lockfile] [--date YYYY-MM-DD] [--allow-stub-identity]
+//   pnpm tangebricks eject <blueprint-file-or-preset> --out <dir> [--vendor] [--registry <url>] [--force] [--no-lockfile] [--date YYYY-MM-DD] [--allow-stub-identity]
 //
 // By default (story 4.3) the ejected app depends on the published @tangebricks/* packages its code imports, at their
 // versions, and package-lock.json is resolved against the npm registry in effect; `--registry <url>` names another one
@@ -28,7 +28,7 @@ const repoRoot = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
 const releaseDir = fileURLToPath(new URL("./release/", import.meta.url));
 
 const USAGE =
-  "usage: projectx eject <blueprint-file-or-preset> --out <dir> [--vendor] [--registry <url>] [--force] [--no-lockfile] [--date YYYY-MM-DD] [--allow-stub-identity]";
+  "usage: tangebricks eject <blueprint-file-or-preset> --out <dir> [--vendor] [--registry <url>] [--force] [--no-lockfile] [--date YYYY-MM-DD] [--allow-stub-identity]";
 
 export interface EjectArgs {
   input: string;
@@ -110,31 +110,31 @@ export function blueprintFromInput(input: unknown): unknown {
 function runEject(argv: string[], env: NodeJS.ProcessEnv): number {
   const args = parseEjectArgs(argv);
   if (typeof args === "string") {
-    console.error(`projectx eject: ${args}\n${USAGE}`);
+    console.error(`tangebricks eject: ${args}\n${USAGE}`);
     return 2;
   }
   const path = blueprintPath(args.input);
   if (!path) {
     const names = presetNames(presetsDir(repoRoot, releaseDir));
-    console.error(`projectx eject: "${args.input}" is neither a blueprint file nor a preset (presets: ${names.join(", ") || "none found"})`);
+    console.error(`tangebricks eject: "${args.input}" is neither a blueprint file nor a preset (presets: ${names.join(", ") || "none found"})`);
     return 2;
   }
   const source = firstPartySource(repoRoot, releaseDir);
   if (typeof source === "string") {
-    console.error(`projectx eject: ${source}`);
+    console.error(`tangebricks eject: ${source}`);
     return 1;
   }
   let blueprint: unknown;
   try {
     blueprint = JSON.parse(readFileSync(path, "utf8"));
   } catch (error) {
-    console.error(`projectx eject: ${path} is not valid JSON (${(error as Error).message})`);
+    console.error(`tangebricks eject: ${path} is not valid JSON (${(error as Error).message})`);
     return 1;
   }
   try {
     blueprint = blueprintFromInput(blueprint);
   } catch (error) {
-    console.error(`projectx eject: ${path} is not a valid Studio export (${(error as Error).message})`);
+    console.error(`tangebricks eject: ${path} is not a valid Studio export (${(error as Error).message})`);
     return 1;
   }
   const plan = planEject({
@@ -148,13 +148,13 @@ function runEject(argv: string[], env: NodeJS.ProcessEnv): number {
     mode: args.vendor ? "vendor" : "registry",
   });
   if (!plan.ok) {
-    console.error(`projectx eject: refused\n  ${plan.errors.join("\n  ")}`);
+    console.error(`tangebricks eject: refused\n  ${plan.errors.join("\n  ")}`);
     return 1;
   }
   const out = resolve(userCwd(), args.out);
   const problems = writeEject(out, plan.files, { force: args.force, ...(source.kind === "repository" ? { repoRoot } : {}) });
   if (problems.length > 0) {
-    console.error(`projectx eject: ${out} failed\n  ${problems.join("\n  ")}`);
+    console.error(`tangebricks eject: ${out} failed\n  ${problems.join("\n  ")}`);
     return 1;
   }
   for (const warning of plan.warnings) console.warn(`warning: ${warning}`);
@@ -163,7 +163,7 @@ function runEject(argv: string[], env: NodeJS.ProcessEnv): number {
   const lock: { problem?: string; missing?: string[] } = args.lockfile ? lockFolder(out, "pipe", npmEnv) : { problem: "--no-lockfile" };
   if (lock.missing && plan.mode === "registry") {
     console.error(
-      `projectx eject: ${lock.problem}\n` +
+      `tangebricks eject: ${lock.problem}\n` +
         `  ${out} was written without package-lock.json. Eject again with --vendor (copies the Tangebricks packages into the folder),\n` +
         "  or with --no-lockfile (resolve later, once the packages are on the registry), or name the registry that has them with --registry <url>.",
     );
@@ -193,7 +193,7 @@ export function main(argv: string[], env: NodeJS.ProcessEnv = process.env): numb
     console.log(USAGE);
     return 0;
   }
-  console.error(command ? `projectx: unknown command "${command}"\n${USAGE}` : USAGE);
+  console.error(command ? `tangebricks: unknown command "${command}"\n${USAGE}` : USAGE);
   return 2;
 }
 

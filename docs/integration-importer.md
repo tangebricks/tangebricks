@@ -1,6 +1,6 @@
 # Integration Importer Contract & Import Reports
 
-The integration importer (`packages/integrations/src/importer.ts`, a facade over the modules in section 11) converts upstream API specifications (OpenAPI 3.x, Swagger 2.0, Google Discovery v1) and companion curation configs into validated `IntegrationManifestFile` artifacts for the ProjectX catalog.
+The integration importer (`packages/integrations/src/importer.ts`, a facade over the modules in section 11) converts upstream API specifications (OpenAPI 3.x, Swagger 2.0, Google Discovery v1) and companion curation configs into validated `IntegrationManifestFile` artifacts for the tangebricks catalog.
 
 Starting in **UC2.1**, every import produces an explicit, byte-stable report detailing what elements were mapped faithfully, curated, normalized, approximated, or unsupported.
 

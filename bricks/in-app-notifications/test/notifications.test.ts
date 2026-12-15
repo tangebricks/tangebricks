@@ -66,7 +66,7 @@ describe("In-App Notification Service Core Logic", () => {
     const n = await service.create({
       userId: USER_ALICE,
       title: "Welcome!",
-      body: "Thanks for joining ProjectX",
+      body: "Thanks for joining tangebricks",
     });
 
     expect(await service.getUnreadCount(USER_ALICE)).toBe(1);

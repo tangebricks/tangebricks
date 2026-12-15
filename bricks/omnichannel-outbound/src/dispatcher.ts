@@ -332,6 +332,7 @@ export class MessageDispatcherService {
     return {
       keyMaterial: this.credentialsKey,
       keyName: CHANNEL_CREDENTIALS_KEY_ENV,
+      // Old internal name, kept: renaming would break deployed apps.
       domain: "projectx-omnichannel-credentials-v1",
       associatedData: `${workspaceId}:${channelId}`,
     };

@@ -170,7 +170,7 @@ For APIs requiring multi-header credentials (e.g. Cashfree, Razorpay, or multi-k
 - `auth.connectionFields` exposes the extracted connection field names in the catalog entry so connection widgets can build input forms without provider-specific logic.
 
 ### Static Default Headers & Header Precedence
-1. **Manifest Default Headers**: Declared via `manifest.defaultHeaders` (e.g. `{"x-platform-source": "projectx"}`).
+1. **Manifest Default Headers**: Declared via `manifest.defaultHeaders` (e.g. `{"x-platform-source": "tangebricks"}`).
    - Forbidden headers: `authorization`, `cookie`, `host`, `content-length` (case-insensitive).
    - Templates (`{{`) are strictly forbidden.
 2. **Execution Header Precedence**:

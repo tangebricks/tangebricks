@@ -1,6 +1,6 @@
 # Generic OIDC Verification (`oidc-verify`)
 
-The `oidc-verify` brick enables bringing any external OpenID Connect (OIDC) identity provider to a ProjectX application without provider-specific code. Bearer JWTs are cryptographically verified against the issuer's JWKS and their claims (`exp` required, `iss`, `aud`, `nbf`, `iat`) checked, then mapped to `{userId, email, workspaceId, roles}` for downstream authorization guards (`multi-workspace`, RBAC). A workspace named by the token is honoured only when the subject is a member of it in the `multi-workspace` membership table; the workspace role comes from that membership row, never from the token. The brick therefore requires `workspace-context` (the `multi-workspace` brick) since version 2.0.0.
+The `oidc-verify` brick enables bringing any external OpenID Connect (OIDC) identity provider to a tangebricks application without provider-specific code. Bearer JWTs are cryptographically verified against the issuer's JWKS and their claims (`exp` required, `iss`, `aud`, `nbf`, `iat`) checked, then mapped to `{userId, email, workspaceId, roles}` for downstream authorization guards (`multi-workspace`, RBAC). A workspace named by the token is honoured only when the subject is a member of it in the `multi-workspace` membership table; the workspace role comes from that membership row, never from the token. The brick therefore requires `workspace-context` (the `multi-workspace` brick) since version 2.0.0.
 
 ---
 

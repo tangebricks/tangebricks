@@ -18,7 +18,7 @@
  *   .d.ts files checked too), `wrangler deploy --dry-run` (every @tangebricks file wrangler bundles must be
  *   node_modules/@tangebricks/<name>/dist/*), the shipped credit-wallet migrations applied to a local D1 with wrangler,
  *   and the built Worker run in the app's own Miniflare: 401 without the secret, 200 with a zero balance with it;
- * - an app importing every export subpath of every published package: strict `tsc`, and `npx projectx --help` from the
+ * - an app importing every export subpath of every published package: strict `tsc`, and `npx tangebricks --help` from the
  *   installed command line exits 0;
  * - the app the assembler makes from every production-tier brick: strict `tsc` and `wrangler deploy --dry-run`, every
  *   brick bundled from its dist/.
@@ -453,11 +453,11 @@ async function dryRun(work: string): Promise<{ folder: string; packages: PackedP
   // 2. The all-exports app: every subpath type-checks strictly, and the installed command line runs.
   fail(installProblems(allExports, repoRoot, published, published), "the all-exports app's install");
   run("npx", ["--no-install", "tsc", "--noEmit", "-p", "tsconfig.json"], allExports, work);
-  const help = npxOutput(["--no-install", "projectx", "--help"], allExports, work);
-  if (help.status !== 0 || !help.out.includes("usage: projectx"))
-    throw new Error(`npx projectx --help exited ${help.status} in the all-exports app:\n${help.out.slice(-1500)}`);
+  const help = npxOutput(["--no-install", "tangebricks", "--help"], allExports, work);
+  if (help.status !== 0 || !help.out.includes("usage: tangebricks"))
+    throw new Error(`npx tangebricks --help exited ${help.status} in the all-exports app:\n${help.out.slice(-1500)}`);
   const subpaths = packages.reduce((n, p) => n + publishedExports(p.manifest).subpaths.length, 0);
-  console.log(`all-exports app: ${subpaths} export subpaths of ${packages.length} packages pass tsc --strict; npx projectx --help exits 0`);
+  console.log(`all-exports app: ${subpaths} export subpaths of ${packages.length} packages pass tsc --strict; npx tangebricks --help exits 0`);
 
   // 3. The production-bricks app: installs, type-checks and builds.
   fail(installProblems(production, repoRoot, published, productionNames), "the production-bricks app's install");

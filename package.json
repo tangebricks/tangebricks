@@ -70,6 +70,7 @@
     "poc:teardown": "node scripts/poc-teardown.ts",
     "live:studio-deploy": "node scripts/live-studio-deploy.ts",
     "app:audit": "node scripts/app-audit.ts",
+    "tangebricks": "node packages/cli/src/bin.ts",
     "projectx": "node packages/cli/src/bin.ts",
     "eject:check": "node scripts/eject-build-check.ts",
     "registry:check": "node scripts/registry-check.ts",

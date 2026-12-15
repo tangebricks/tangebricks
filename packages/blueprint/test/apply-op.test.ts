@@ -67,7 +67,7 @@ describe("BlueprintStateSchema v2 & sha256HexSync", () => {
       "",
       "abc",
       "The quick brown fox jumps over the lazy dog",
-      "🚀 ProjectX Studio — Clean-Room SHA-256 Verification ✓",
+      "🚀 tangebricks Studio — Clean-Room SHA-256 Verification ✓",
       JSON.stringify(createEmptyBlueprint("invoice-flow")),
       "x".repeat(2048),
     ];

@@ -88,11 +88,11 @@ jobs:
   #                       prepack builds dist/), checks each tarball, publishes them to a local Verdaccio, and outside the
   #                       checkout installs with npm and strictly type-checks three apps: the 4.1 tracer (also built with
   #                       `wrangler deploy --dry-run` and run in Miniflare), one importing every export subpath (and running
-  #                       `npx projectx --help`), and the assembler's app of every production-tier brick (also built with
+  #                       `npx tangebricks --help`), and the assembler's app of every production-tier brick (also built with
   #                       wrangler). Fails if a tarball exports TypeScript source, ships tests, maps or a token-shaped string,
   #                       or anything resolves into the repo. Nothing deploys.
   #   create            - `pnpm create:check` (story 4.4): publishes the publish list (with @tangebricks/create, whose
-  #                       prepack bakes its templates from `projectx eject`) to a local Verdaccio, checks the create
+  #                       prepack bakes its templates from `tangebricks eject`) to a local Verdaccio, checks the create
   #                       tarball (dist/ and the papers only) and that each template names the published versions, then
   #                       outside the checkout, with no terminal, runs every `npm create` line of docs/quick-start.md
   #                       (story 4.7; together they cover each offered preset): the app is written and installed, named

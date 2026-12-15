@@ -154,7 +154,7 @@ MCP to your deployed app.
 
 - **Your Cloudflare account.** The app is one Worker and one D1 database there.
   [Workers Free vs Paid](docs/workers-free-vs-paid.md) says which limits matter on each plan.
-- **Your code.** An app made with `npm create` is an ordinary Workers project from day one. `projectx eject` writes any
+- **Your code.** An app made with `npm create` is an ordinary Workers project from day one. `tangebricks eject` writes any
   blueprint as a folder that builds with plain `npm` and `wrangler`, and an app already running can take over its own
   database. See [eject](docs/eject.md).
 - **Open source.** Apache-2.0, no hosted service, no lock-in.
@@ -257,8 +257,9 @@ Tangebricks is **pre-1.0 beta** and **not production-ready**. Do not put real cu
 
 The [threat model](docs/threat-model.md) lists known risks and the stories that fix them.
 
-**Name.** The project was renamed to Tangebricks. Packages are `@tangebricks/*`; the command line tool is still
-`projectx`, and some code and older docs still say ProjectX.
+**Name.** The project was renamed to Tangebricks. Packages are `@tangebricks/*`; the command line tool is
+`tangebricks` (`projectx`, its old name, still works). Storage names that deployed apps rely on, such as the
+`_projectx_migrations` table and the `projectx-poc-` resource prefix, keep the old internal name on purpose.
 
 ## Beta terms and support
 

@@ -10,6 +10,7 @@
   },
   "type": "module",
   "bin": {
+    "tangebricks": "./src/bin.ts",
     "projectx": "./src/bin.ts"
   },
   "exports": {
@@ -25,6 +26,7 @@
     },
     "types": "./dist/index.d.ts",
     "bin": {
+      "tangebricks": "./dist/bin.js",
       "projectx": "./dist/bin.js"
     }
   },

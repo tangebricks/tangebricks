@@ -1,6 +1,6 @@
 // Story 4.4: bakes the templates of `npm create @tangebricks` into dist/templates/ (run by `pnpm build`, after tsc).
 //
-// Each template is what `projectx eject <preset>` writes in registry mode (planEject, from this repository): the app's
+// Each template is what `tangebricks eject <preset>` writes in registry mode (planEject, from this repository): the app's
 // package.json names the published @tangebricks/* packages at their versions, and there is no vendor/. Nothing is written
 // by hand, so a template cannot drift from eject. On top of eject's output:
 // - the app's name is a placeholder (package.json, wrangler.jsonc: the Worker and its D1 database; README.md;

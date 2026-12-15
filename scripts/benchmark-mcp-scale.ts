@@ -289,7 +289,7 @@ async function runMcpBenchmark(tier: ScaleTier) {
 
 async function main() {
   console.log("===============================================================");
-  console.log("   PROJECTX-POC: EMPIRICAL MCP TOKEN SCALING BENCHMARK");
+  console.log("   TANGEBRICKS: EMPIRICAL MCP TOKEN SCALING BENCHMARK");
   console.log(`   Tokenizer: ${TOKENIZER}`);
   console.log("===============================================================\n");
 

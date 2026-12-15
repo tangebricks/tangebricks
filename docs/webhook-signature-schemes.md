@@ -1,6 +1,6 @@
 # Declarative Webhook Signature Schemes
 
-This document defines the schema, template vocabulary, and verification semantics for inbound third-party webhook signatures in ProjectX (`bricks/webhook-gateway` and `@tangebricks/assembler`).
+This document defines the schema, template vocabulary, and verification semantics for inbound third-party webhook signatures in tangebricks (`bricks/webhook-gateway` and `@tangebricks/assembler`).
 
 ## Overview
 
@@ -140,7 +140,7 @@ Verification semantics for Ed25519:
 
 ## Replay Protection Policy (UC4.4)
 
-Replay protection prevents an adversary from capturing a validly signed webhook and resending it to re-trigger workflows or duplicate actions. ProjectX enforces a two-tier defense:
+Replay protection prevents an adversary from capturing a validly signed webhook and resending it to re-trigger workflows or duplicate actions. tangebricks enforces a two-tier defense:
 
 ### 1. Timestamp Tolerance Window
 - For every scheme that defines a `timestampHeader` or a `signatureFormat` containing a timestamp key, the gateway enforces `|now - timestamp| <= toleranceSec`.

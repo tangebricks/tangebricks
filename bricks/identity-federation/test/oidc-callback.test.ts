@@ -151,7 +151,7 @@ describe("UC9.7 — Enterprise SSO OIDC callback & authorization-code flow", () 
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           domain: "acme.corp",
-          redirectUri: "https://app.projectx.dev/sso/callback",
+          redirectUri: "https://app.example.com/sso/callback",
         }),
       },
       { DB: db },
@@ -246,7 +246,7 @@ describe("UC9.7 — Enterprise SSO OIDC callback & authorization-code flow", () 
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           domain: "acme.corp",
-          redirectUri: "https://app.projectx.dev/sso/callback",
+          redirectUri: "https://app.example.com/sso/callback",
           state: "state_replay_test_123",
         }),
       },
@@ -341,7 +341,7 @@ describe("UC9.7 — Enterprise SSO OIDC callback & authorization-code flow", () 
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           domain: "acme.corp",
-          redirectUri: "https://app.projectx.dev/sso/callback",
+          redirectUri: "https://app.example.com/sso/callback",
           state: "state_wrong_nonce_test_456",
         }),
       },
@@ -378,7 +378,7 @@ describe("UC9.7 — Enterprise SSO OIDC callback & authorization-code flow", () 
         expiredState,
         conn.id,
         WS_TEST,
-        "https://app.projectx.dev/sso/callback",
+        "https://app.example.com/sso/callback",
         "nonce_exp",
         "verifier_exp",
         "challenge_exp",

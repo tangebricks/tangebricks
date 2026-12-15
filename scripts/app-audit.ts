@@ -12,11 +12,11 @@
 //
 // The key comes from the APP_API_KEY environment variable, never from an argument, and is never printed. Only https
 // URLs are accepted, except loopback (localhost, 127.0.0.0/8, [::1]) for a local app. APP_ACCESS_KEY, when set, is sent
-// as the preview access key header (a ProjectX preview with the stub identity keeps every path behind it).
+// as the preview access key header (a tangebricks preview with the stub identity keeps every path behind it).
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** The header a ProjectX preview's access key travels in (packages/deploy/src/worker/gate.ts KEY_HEADER). */
+/** The header a tangebricks preview's access key travels in (packages/deploy/src/worker/gate.ts KEY_HEADER). */
 const ACCESS_KEY_HEADER = "x-poc-key";
 const PAGE_SIZE = 100;
 const DEFAULT_MAX_EVENTS = 1000;

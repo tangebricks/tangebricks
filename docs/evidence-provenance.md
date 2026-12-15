@@ -2,7 +2,7 @@
 
 ## Overview
 
-ProjectX enforces strict empirical provenance for every evidence artifact published under `evidence/`.
+tangebricks enforces strict empirical provenance for every evidence artifact published under `evidence/`.
 Per finding **F-TRUST-3**, evidence files must reflect real measurements from executable test suites or verified scripts, stamped with actual wall-clock time and the exact Git commit SHA that produced them.
 
 Hardcoded timestamps (such as `2026-11-01T00:00:00.000Z`) and literal `true` boolean constants standing in for live verification are strictly rejected.

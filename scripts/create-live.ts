@@ -109,7 +109,7 @@ function writeLiveEvidence(result: CreateLiveResult, packages: Array<{ name: str
     ...(fromNpm ? { registry: NPM_REGISTRY } : {}),
     mechanism: fromNpm
       ? FROM_NPM_MECHANISM
-      : "publish list packed (create's prepack bakes its templates from projectx eject) -> local Verdaccio -> npm create @tangebricks@latest <name> outside the repository, no terminal (writes the reference-ai-saas app, npm install) -> the app's own npm run deploy, twice, with wrangler going through a local proxy into the run's guard (creates the D1 database and writes its id, applies the migrations remotely, sets the generated secret, deploys; the second run reuses the database and keeps the secret) -> /readyz and the landing page on workers.dev -> teardown from the ledger.",
+      : "publish list packed (create's prepack bakes its templates from tangebricks eject) -> local Verdaccio -> npm create @tangebricks@latest <name> outside the repository, no terminal (writes the reference-ai-saas app, npm install) -> the app's own npm run deploy, twice, with wrangler going through a local proxy into the run's guard (creates the D1 database and writes its id, applies the migrations remotely, sets the generated secret, deploys; the second run reuses the database and keeps the secret) -> /readyz and the landing page on workers.dev -> teardown from the ledger.",
     packages: packages.filter((p) => p.name === "@tangebricks/create").map((p) => ({ name: p.name, version: p.version })),
     names: result.names,
     url: result.url ?? null,

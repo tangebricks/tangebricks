@@ -49,8 +49,8 @@ jobs:
       - name: Commit evidence to branch evidence/live-canary
         if: success()
         run: |
-          git config user.name "projectx-bot"
-          git config user.email "bot@projectx.internal"
+          git config user.name "tangebricks-bot"
+          git config user.email "bot@tangebricks.internal"
           git fetch origin evidence/live-canary:evidence/live-canary || git branch evidence/live-canary
           git checkout evidence/live-canary
           mkdir -p evidence/live-canary
