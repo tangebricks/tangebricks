@@ -175,10 +175,11 @@ describe("compose", () => {
 
   test("buildHash of the fixtures is what it was before compose existed: the assembler's output is untouched", async () => {
     // Story 4.17: the invoice-flow entry mounts its entity guards per entity of entities.json at start (one loop line).
-    expect(await computeBuildHash(files)).toBe("b4b410d7ec5ae3c6a7f8d39e42aa706e18d61742142b9df31a8e01855f359b6b");
+    // v0.6.0: the bricks' patch bumps (NOTICE) change project.json and the entry's BUILD_SHA, so both hashes move.
+    expect(await computeBuildHash(files)).toBe("c4412031b06241c3cd9ba0c18d6e186ece8157f48138364e69263c907861b151");
     const two = assemble(TWO_BRICK_BLUEPRINT, catalog);
     if (!two.ok) throw new Error(two.errors.join("; "));
-    expect(await computeBuildHash(two.files)).toBe("8d96f3f6cfae5576e6ee21b03870bc21dc17148e12f1ed09e71d8e2dd3d51e99");
+    expect(await computeBuildHash(two.files)).toBe("d9718873203c24c9d61963f632e20a0d9b402aab76027435c885fc8c1f4848f3");
   });
 
   test.each([

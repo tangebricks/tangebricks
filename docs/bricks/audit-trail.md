@@ -2,7 +2,7 @@
 
 # Audit Trail & Compliance Ledger
 
-`@tangebricks/audit-trail` · version 1.3.0 · production tier · governance
+`@tangebricks/audit-trail` · version 1.3.1 · production tier · governance
 
 > Immutable admin audit ledger and SOC2 CSV exports.
 

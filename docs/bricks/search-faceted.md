@@ -2,7 +2,7 @@
 
 # Full-Text & Faceted Search
 
-`@tangebricks/search-faceted` · version 1.0.0 · beta tier · data
+`@tangebricks/search-faceted` · version 1.0.1 · beta tier · data
 
 > SQLite FTS5 full-text search and faceted filtering.
 

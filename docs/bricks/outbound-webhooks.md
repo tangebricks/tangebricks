@@ -2,7 +2,7 @@
 
 # Outbound Developer Webhooks
 
-`@tangebricks/outbound-webhooks` · version 2.0.0 · beta tier · developer
+`@tangebricks/outbound-webhooks` · version 2.0.1 · beta tier · developer
 
 > Customer webhook subscriptions, HMAC signing, and replay.
 

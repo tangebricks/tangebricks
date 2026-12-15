@@ -2,7 +2,7 @@
 
 # Live Chat & Support Messenger
 
-`@tangebricks/live-chat` · version 1.0.0 · beta tier · communication
+`@tangebricks/live-chat` · version 1.0.1 · beta tier · communication
 
 > Visitor chat widget, agent inbox, and canned replies.
 

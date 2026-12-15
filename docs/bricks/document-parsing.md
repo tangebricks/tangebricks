@@ -2,7 +2,7 @@
 
 # Document Parsing & Structured Extraction
 
-`@tangebricks/document-parsing` · version 1.0.0 · beta tier · ai
+`@tangebricks/document-parsing` · version 1.0.1 · beta tier · ai
 
 > OCR, markdown chunking, and structured JSON extraction.
 

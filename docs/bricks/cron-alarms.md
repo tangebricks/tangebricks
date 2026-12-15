@@ -2,7 +2,7 @@
 
 # Cron & Distributed Alarms
 
-`@tangebricks/cron-alarms` · version 1.0.0 · beta tier · automation
+`@tangebricks/cron-alarms` · version 1.0.1 · beta tier · automation
 
 > Workspace recurring cron schedules and run logs.
 

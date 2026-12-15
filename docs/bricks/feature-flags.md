@@ -2,7 +2,7 @@
 
 # Feature Flags & Progressive Rollouts
 
-`@tangebricks/feature-flags` · version 1.0.0 · beta tier · governance
+`@tangebricks/feature-flags` · version 1.0.1 · beta tier · governance
 
 > Global feature flags, rollouts, and tenant overrides.
 

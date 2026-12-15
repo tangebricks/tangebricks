@@ -2,7 +2,7 @@
 
 # Metered Usage & Event Ingestion
 
-`@tangebricks/metered-usage` · version 2.2.0 · production tier · billing
+`@tangebricks/metered-usage` · version 2.2.1 · production tier · billing
 
 > Usage event counters, windows, and overage tracking.
 

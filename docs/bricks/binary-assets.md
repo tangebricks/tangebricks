@@ -2,7 +2,7 @@
 
 # Binary Asset Pipeline
 
-`@tangebricks/binary-assets` · version 1.0.0 · beta tier · data
+`@tangebricks/binary-assets` · version 1.0.1 · beta tier · data
 
 > Workspace asset metadata and R2 upload/download storage.
 

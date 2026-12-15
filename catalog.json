@@ -1,5 +1,5 @@
 {
-  "catalogVersion": "9cd2f64c7f48b473c4c5a20f192134343011e8e81b20633a12b69af1fe1d949f",
+  "catalogVersion": "073383be98e7bc69c5362fa246925ee95bc10243ca4524308fe3672d4e5ade55",
   "bricks": {
     "admin-console": {
       "manifest": {
@@ -181,7 +181,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "audit-trail",
-        "version": "1.3.0",
+        "version": "1.3.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -284,6 +284,7 @@
         "migrations/0002_capability_rows.sql": "-- audit-trail 0002 (story 2.6): rows written through the declared auditRecorder capability.\n-- via_capability marks a row written by another brick through the capability (always 1 there); the public\n-- POST /audit/events route never writes it, so readers that must trust a row (a pending operator grant, an outcome)\n-- ignore anything a workspace member posted. dedupe_key lets the capability write at most one row per key in a\n-- workspace, so concurrent first attempts of one operation share one row. Additive only: existing rows get 0 and NULL.\n\nALTER TABLE audit_events ADD COLUMN via_capability INTEGER NOT NULL DEFAULT 0 CHECK (via_capability IN (0, 1));\nALTER TABLE audit_events ADD COLUMN dedupe_key TEXT CHECK (dedupe_key IS NULL OR length(dedupe_key) <= 200);\n\nCREATE UNIQUE INDEX IF NOT EXISTS audit_events_ws_dedupe_idx ON audit_events(workspace_id, dedupe_key) WHERE dedupe_key IS NOT NULL;\nCREATE INDEX IF NOT EXISTS audit_events_capability_idx ON audit_events(via_capability, action, target_id);\n"
       },
       "changelog": {
+        "1.3.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "1.3.0": "a caller reads its own events (story 3.9: the API-key audit CLI)\n\n### Added\n\n- `GET /audit/events?actor=self` lists only the caller's own events: for an API key, the rows whose actor is\n  `apikey:<keyId>` (its MCP `mcp.tool_call` rows among them). It needs nothing beyond the verified workspace context, so\n  a read-only key can audit itself (`pnpm app:audit`). `actorId` naming the caller's own actor is the same read. Any\n  other `actor` value is 400 `VALIDATION_ERROR`, and so is `actor=self` with an `actorId` naming someone else.\n- Permission `audit_events.read` (\"Read every actor's audit events in the workspace\"): checked by `GET /audit/events`\n  without `actor=self` (all actors, or `actorId` naming another actor) and by `GET /audit/export`, with the sdk's\n  `requirePermission`. Its default roles are every member, which is what both routes allowed before, so no caller's\n  access changes. Minor: one query value and one permission are added; the request and answer shapes do not change.\n\n### Changed\n\n- `GET /audit/events` (and the CSV export) order rows by `created_at DESC, id DESC`: rows with the same timestamp come in\n  a fixed order, so `limit`/`offset` paging neither repeats nor skips one. The order of rows with different timestamps\n  does not change.",
         "1.2.0": "the app's MCP server audits through this brick (story 3.8)\n\n### Changed (public route behaviour)\n\n- `POST /audit/events` also refuses `mcp.*` actions with 400 `RESERVED_ACTION` (as it already did `platform.*` and\n  `audit.*`). Only the app writes them, through `auditRecorder` (`via_capability = 1`): its MCP server records every\n  tool call as `mcp.tool_call`, so a workspace member cannot plant or fake one. A client that posted its own `mcp.*`\n  actions must use another namespace. Minor, not major: the route's request and answer shapes do not change; one more\n  namespace joins the reserved list.\n\n### Added\n\n- `GET /audit/events` rows carry `via_capability` (boolean): true for a row the app wrote through `auditRecorder`.\n  Additive.",
         "1.1.0": "permissions (story 3.4: rbac-policy on every mutating route)\n\n- `POST /audit/events` checks `audit-trail/audit_events.record` (every member by default, as before) with the sdk's\n  `requirePermission`. Manifest `permissions`. No behaviour change.",
@@ -295,7 +296,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "binary-assets",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -401,6 +402,7 @@
         "migrations/0001_binary_assets.sql": "-- binary-assets 0001: R2 object references and uploaded file metadata.\n-- Hardened: content_type and filename bounded, size strictly capped at 100MB.\n-- Prefixed with asset_ to prevent collisions.\n\nCREATE TABLE IF NOT EXISTS asset_files (\n  id TEXT PRIMARY KEY,\n  workspace_id TEXT NOT NULL,\n  uploaded_by TEXT NOT NULL,\n  filename TEXT NOT NULL CHECK (length(filename) BETWEEN 1 AND 255),\n  content_type TEXT NOT NULL CHECK (length(content_type) BETWEEN 1 AND 128),\n  size_bytes INTEGER NOT NULL CHECK (size_bytes >= 0 AND size_bytes <= 104857600),\n  r2_key TEXT NOT NULL UNIQUE CHECK (length(r2_key) <= 512),\n  public_url TEXT CHECK (public_url IS NULL OR length(public_url) <= 1024),\n  created_at TEXT NOT NULL DEFAULT (datetime('now'))\n);\n\nCREATE INDEX IF NOT EXISTS asset_files_workspace_idx ON asset_files(workspace_id);\n"
       },
       "changelog": {
+        "1.0.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "1.0.0": "initial versioned release"
       }
     },
@@ -409,7 +411,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "checkout-gateway",
-        "version": "1.2.0",
+        "version": "1.2.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -595,6 +597,7 @@
         "migrations/0002_verified_payments.sql": "-- checkout-gateway 0002: what a verified provider payment is checked against, and one invoice per session (story 2.3).\n--\n-- customer_id: the caller a provider order was created for (NULL for a session made without a gateway).\n-- payment_session_id: the provider's session id returned to the client instead of a placeholder URL.\n-- provider_ref: the provider's own reference for the order, which the order is fetched by.\n-- line_items_json: the session's line items, copied onto the invoice the verified webhook issues (gateway sessions only).\n-- The unique index makes a second invoice for one session impossible to commit.\n\nALTER TABLE pay_checkout_sessions ADD COLUMN customer_id TEXT CHECK (customer_id IS NULL OR length(customer_id) BETWEEN 1 AND 200);\nALTER TABLE pay_checkout_sessions ADD COLUMN payment_session_id TEXT CHECK (payment_session_id IS NULL OR length(payment_session_id) <= 512);\nALTER TABLE pay_checkout_sessions ADD COLUMN provider_ref TEXT CHECK (provider_ref IS NULL OR length(provider_ref) BETWEEN 1 AND 255);\nALTER TABLE pay_checkout_sessions ADD COLUMN line_items_json TEXT CHECK (line_items_json IS NULL OR length(line_items_json) <= 4096);\n\nCREATE UNIQUE INDEX IF NOT EXISTS pay_invoices_session_uidx ON pay_invoices(session_id) WHERE session_id IS NOT NULL;\n"
       },
       "changelog": {
+        "1.2.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "1.2.0": "webhook retried until the payment shows\n\n### Story 3.7\n\n- `POST /checkout/webhook` answers 409 `PAYMENT_NOT_CONFIRMED` (was 200) when the order re-fetched from the provider is\n  not paid yet, so the provider retries a webhook that arrived before the payment shows. The session stays pending.",
         "1.1.0": "payments by configuration\n\n### Story 3.6: test-mode checkout\n\n- New settings `paymentProvider` (`cashfree`, `stripe`, or empty, the default) and `paymentEnvironment` (`sandbox` or\n  `production`, empty by default and set explicitly), and the optional Worker secrets `PX_PAYMENT_KEY_ID`,\n  `PX_PAYMENT_SECRET_KEY` and `PX_PAYMENT_WEBHOOK_SECRET`. With a provider set, sessions create the provider's order\n  through `resolvePaymentGateway` (`@poc/gateway-adapters/configured`), and the provider is told to notify\n  `/checkout/webhook`. A missing secret answers 503 `NOT_CONFIGURED`. Without a provider nothing changes.\n- `POST /checkout/sessions` takes an optional `customerPhone` for providers that require one (Cashfree).\n- A refused webhook now writes a warning log line. The line holds no header, body or secret.\n- New setting `publicOrigin` and optional secret `PX_CHECKOUT_WEBHOOK_SECRET` (this brick's own Stripe endpoint secret,\n  falling back to `PX_PAYMENT_WEBHOOK_SECRET`). A host no provider can reach is 503 `NOTIFY_URL_UNAVAILABLE`.",
         "1.0.0": "initial versioned release"
@@ -1179,7 +1182,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "credit-wallet",
-        "version": "2.1.0",
+        "version": "2.1.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -1550,6 +1553,7 @@
         "migrations/0005_paid_credits.sql": "-- credit-wallet 0005 (story 6.9): each ledger row says whether a verified payment credited the workspace.\n--\n-- Other bricks need to know whether a workspace has ever paid (llm-gateway gives workspaces that never paid a smaller\n-- share of its daily AI cap). \"Paid\" is an explicit marker on the row, set by the code that writes it, never guessed\n-- from a key: the wallet's own verified-order top-up (confirmOrder) sets it, and so does a grant made with\n-- `{ paid: true }` (subscription-plans' refill after a verified plan payment). Everything else (free-plan grants,\n-- operator grants, refunds, imports, transfers, deductions) stays 0.\n--\n-- The column is added with DEFAULT 0, so every existing writer and reader keeps working. CHECK keeps it a flag.\nALTER TABLE credit_ledger ADD COLUMN paid INTEGER NOT NULL DEFAULT 0 CHECK (paid IN (0, 1));\n\n-- The one prefix-based step: rows written before this migration are marked from the ledger keys that only a verified\n-- payment ever wrote. GLOB is case-sensitive, so only these exact prefixes match.\n--   * `order:<id>`: the wallet's verified-order top-up. Clients cannot use the prefix (400 IDEMPOTENCY_KEY_RESERVED),\n--     and the row must be the order's own top-up (its metadata names the same order), as confirmOrder itself checks.\n--   * `plan-credits:<plan>:order:<id>`: subscription-plans' refill after a verified plan payment. Clients cannot use\n--     the prefix either; a free plan's period grant is `plan-credits:<plan>:<period>` and has no `:order:` part (a plan\n--     id cannot contain ':').\nUPDATE credit_ledger SET paid = 1\nWHERE type = 'topup'\n  AND (\n    (idempotency_key GLOB 'order:?*'\n      AND (CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.order_id') END) = substr(idempotency_key, 7))\n    OR idempotency_key GLOB 'plan-credits:?*:order:?*'\n  );\n\n-- hasPaid reads one row per workspace through this index.\nCREATE INDEX IF NOT EXISTS credit_ledger_paid_idx ON credit_ledger(workspace_id) WHERE paid = 1;\n\n-- A payment that credits nothing (a paid plan with no plan credits, say) still makes the workspace one that has paid.\n-- `walletCharger.markPaid` records it here, once per (workspace, key), without a ledger row: the ledger holds money\n-- movements only. hasPaid reads this table and the ledger.\nCREATE TABLE IF NOT EXISTS credit_paid_marks (\n  workspace_id TEXT NOT NULL,\n  mark_key TEXT NOT NULL CHECK (length(mark_key) BETWEEN 1 AND 200),\n  created_at TEXT NOT NULL DEFAULT (datetime('now')),\n  PRIMARY KEY (workspace_id, mark_key)\n);\n"
       },
       "changelog": {
+        "2.1.1": "source comments tidied (story 4.12)\n\n### Changed\n\n- Two option comments in `src/routes.ts` no longer refer to another product's settings; no behaviour change.\n- NOTICE names the current copyright holders.",
         "2.1.0": "paid credits (story 6.9)\n\n- **`walletCharger.hasPaid(db, workspaceId)`**: true once a verified payment has been applied to the workspace (a paid\n  ledger row, a paid mark, or a top-up only a verified payment writes), false otherwise, including for a workspace with\n  no wallet. It never turns false again. llm-gateway asks it to decide whether a workspace shares the unpaid pool of its\n  daily AI cap. Any verified payment counts, sandbox (test mode) payments included.\n- **`walletCharger.markPaid(db, workspaceId, key)`**: records a verified payment that credits nothing (a paid plan with\n  no plan credits), once per key, in the new `credit_paid_marks` table. No ledger row is written.\n- **Migration 0005** adds `credit_ledger.paid` (0 or 1, default 0), a partial index on the paid rows and the\n  `credit_paid_marks` table. Existing writers and readers keep working: a row written without the column is unpaid.\n- **Rolling deploys.** A provider's retry of an order that is already processed marks that order's own top-up paid, and\n  `hasPaid` also recognises a verified-payment top-up by its key, so a top-up an older Worker wrote while the deploy\n  rolled out still counts.\n- **What is paid.** The wallet's own verified-order top-up (`order:<id>`, written by `confirmOrder`) and a grant made with\n  `walletCharger.grant(..., metadata, { paid: true })` (subscription-plans 4.1.0 passes it for a verified plan payment's\n  refill). Free-plan grants, operator grants, refunds, imported balances and transfers are not.\n- **Backfill.** Rows written before 0005 are marked from the only keys a verified payment ever wrote: an `order:<id>`\n  top-up whose metadata names the same order, and a `plan-credits:<plan>:order:<id>` top-up. This is the one place\n  \"paid\" is read from a key; from 0005 on the marker is written by the code that verified the payment.\n- **Grant retries.** A retry is the same operation as before (`op: \"grant\"`, same amount). A paid retry of a grant\n  already on the ledger is a […]",
         "2.0.0": "webhook-only by default\n\n### Story 3.11: a host-passed gateway no longer credits on the client's verify (breaking)\n\n- `createWalletRoutes({ gateway })` (a host passing its own `PaymentGateway` in code) is now credited only by the\n  verified webhook, like an assembled app with `paymentProvider` set. `POST /payments/verify` reports the stored order's\n  state (`pending` or `PAID`, always `credited: false`) and never credits.\n- **Required change for hosts:** a host that mounts `createWalletRoutes` with its own `gateway` and relies on\n  `POST /payments/verify` to credit must either deliver the provider's signed webhook to `POST /payments/webhook` (the\n  recommended path) or opt in explicitly with `createWalletRoutes({ gateway, clientVerifyCredits: true })`, which\n  restores the 1.x verify behaviour (re-fetch the order, check it as the webhook does, credit it once). The option is a\n  host option in code, not a manifest setting, and has no effect without a host-passed `gateway`.\n- **Existing projects:** a major version. An assembly checked against a project's previous lock refuses the move from\n  1.x (`UPGRADE_MAJOR_REQUIRES_ACK`) until it is acknowledged with `acknowledgeUpgrades: [\"credit-wallet@2\"]`, and a\n  provisioner deploy over a deployed 1.x lock is blocked (`BRICK_MAJOR_UNACKNOWLEDGED`) until it is planned with\n  `allowMajor`. Assembled apps never pass a gateway, so their behaviour does not change.\n- Hosts that use only the wallet library (`createWallet`, `walletCharger`, `importWalletBalances`, `reconcileWallets`)\n  and do not mount `createWalletRoutes` are not affected. Assembled apps are not affected (they never pass a gateway).\n\n### Story 3.7: plan payments\n\n- `POST /payments/webhook` answers 409 `PAYMENT_NOT_CONFIRMED` (was 200) when the order re-fetched from the provider is\n  not paid yet, so the provider retries a webhook that arrived before the payment shows. Nothing is credited. The\n  client's `POST /payments/verify` is unchanged.\n- Client idempotency […]",
         "1.3.0": "payments by configuration, credited only by the verified webhook\n\n### Story 3.6: test-mode checkout\n\n- New settings `paymentProvider` (`cashfree`, `stripe`, or empty, the default) and `paymentEnvironment` (`sandbox` or\n  `production`, empty by default: either one must be set explicitly, neither is assumed). With a provider set, the assembler passes\n  `resolvePaymentGateway` from `@poc/gateway-adapters/configured`, and the routes build that provider's gateway per\n  request from the optional Worker secrets `PX_PAYMENT_KEY_ID`, `PX_PAYMENT_SECRET_KEY` and `PX_PAYMENT_WEBHOOK_SECRET`.\n  A missing secret, an unknown provider or a Stripe key for the other environment answers 503 `NOT_CONFIGURED`. Without\n  a provider nothing changes, and the assembled entry is the same apart from the version.\n- With a configured gateway the wallet is credited only by the verified webhook. `POST /payments/verify` (the client's\n  return path) then reports the stored order's state (`pending` or `PAID`, always `credited: false`) and never credits. A\n  host that passes its own `gateway` keeps the earlier verify behaviour.\n- `POST /payments/create-order` takes an optional `customerPhone` (8 to 15 digits, optional leading +). It is passed to\n  the provider and never stored. Cashfree refuses an order without one (400 `CUSTOMER_DETAILS_REQUIRED`). The provider is\n  told to notify this brick's own `/payments/webhook` (Cashfree's `order_meta.notify_url`).\n- A refused webhook (missing, forged or stale signature) now writes a warning log line. The line holds no header, body\n  or secret.\n- New setting `publicOrigin` (the app's public `https://` address) and optional secret `PX_WALLET_WEBHOOK_SECRET` (this\n  brick's own Stripe endpoint secret, falling back to `PX_PAYMENT_WEBHOOK_SECRET`). The notify URL is `publicOrigin`,\n  else the request's host over https; a host no provider can reach is 503 `NOTIFY_URL_UNAVAILABLE`.\n- Client idempotency keys starting with `order:` are refused (400 `IDEMPOTENCY_K […]",
@@ -1563,7 +1567,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "cron-alarms",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -1658,6 +1662,7 @@
         "migrations/0002_catch_up.sql": "-- cron-alarms 0002: Add catchUp and maxCatchUp columns for missed-run policy.\n-- Defaults: catch_up = 'once' (single catch-up run), max_catch_up = 10.\nALTER TABLE cron_schedules ADD COLUMN catch_up TEXT NOT NULL DEFAULT 'once' CHECK (catch_up IN ('skip', 'once', 'all'));\nALTER TABLE cron_schedules ADD COLUMN max_catch_up INTEGER NOT NULL DEFAULT 10 CHECK (max_catch_up >= 1 AND max_catch_up <= 100);\n"
       },
       "changelog": {
+        "1.0.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "1.0.0": "initial versioned release"
       }
     },
@@ -1738,7 +1743,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "data-privacy-gdpr",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -1831,6 +1836,7 @@
         "migrations/0001_data_privacy.sql": "-- Data Privacy & GDPR Toolkit Migration\n-- Schema prefix: dpr_\n\nCREATE TABLE IF NOT EXISTS dpr_consents (\n  id TEXT PRIMARY KEY,\n  user_id TEXT NOT NULL,\n  workspace_id TEXT NOT NULL,\n  category TEXT NOT NULL CHECK(category IN ('necessary', 'analytics', 'marketing', 'preferences')),\n  granted INTEGER NOT NULL DEFAULT 0,\n  ip_address TEXT,\n  user_agent TEXT,\n  updated_at TEXT NOT NULL,\n  UNIQUE(workspace_id, user_id, category)\n);\n\nCREATE INDEX IF NOT EXISTS idx_dpr_consents_user ON dpr_consents(workspace_id, user_id);\n\nCREATE TABLE IF NOT EXISTS dpr_erasure_requests (\n  id TEXT PRIMARY KEY,\n  user_id TEXT NOT NULL,\n  workspace_id TEXT NOT NULL,\n  status TEXT NOT NULL CHECK(status IN ('pending', 'processing', 'completed', 'rejected')) DEFAULT 'pending',\n  reason TEXT,\n  deleted_records_count INTEGER NOT NULL DEFAULT 0,\n  requested_at TEXT NOT NULL,\n  completed_at TEXT\n);\n\nCREATE INDEX IF NOT EXISTS idx_dpr_erasure_status ON dpr_erasure_requests(workspace_id, status);\nCREATE INDEX IF NOT EXISTS idx_dpr_erasure_user ON dpr_erasure_requests(workspace_id, user_id);\n\nCREATE TABLE IF NOT EXISTS dpr_export_requests (\n  id TEXT PRIMARY KEY,\n  user_id TEXT NOT NULL,\n  workspace_id TEXT NOT NULL,\n  status TEXT NOT NULL CHECK(status IN ('pending', 'completed', 'failed')) DEFAULT 'pending',\n  export_data_json TEXT,\n  download_url TEXT,\n  requested_at TEXT NOT NULL,\n  completed_at TEXT\n);\n\nCREATE INDEX IF NOT EXISTS idx_dpr_export_user ON dpr_export_requests(workspace_id, user_id);\n"
       },
       "changelog": {
+        "1.0.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "1.0.0": "initial versioned release"
       }
     },
@@ -1839,7 +1845,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "document-parsing",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -1926,6 +1932,7 @@
         "migrations/0001_document_parsing.sql": "-- Document Parsing & Structured Extraction Migration\n-- Schema prefix: docp_\n\nCREATE TABLE IF NOT EXISTS docp_documents (\n  id TEXT PRIMARY KEY,\n  workspace_id TEXT NOT NULL,\n  title TEXT NOT NULL,\n  mime_type TEXT NOT NULL,\n  file_size INTEGER NOT NULL DEFAULT 0,\n  status TEXT NOT NULL CHECK(status IN ('uploaded', 'processing', 'completed', 'failed')) DEFAULT 'uploaded',\n  error_message TEXT,\n  raw_content TEXT,\n  created_at TEXT NOT NULL,\n  completed_at TEXT\n);\n\nCREATE INDEX IF NOT EXISTS idx_docp_docs_ws_status ON docp_documents(workspace_id, status);\nCREATE INDEX IF NOT EXISTS idx_docp_docs_created ON docp_documents(created_at);\n\nCREATE TABLE IF NOT EXISTS docp_chunks (\n  id TEXT PRIMARY KEY,\n  document_id TEXT NOT NULL REFERENCES docp_documents(id) ON DELETE CASCADE,\n  workspace_id TEXT NOT NULL,\n  chunk_index INTEGER NOT NULL,\n  heading TEXT,\n  content TEXT NOT NULL,\n  token_count INTEGER NOT NULL DEFAULT 0,\n  metadata_json TEXT NOT NULL DEFAULT '{}',\n  created_at TEXT NOT NULL\n);\n\nCREATE INDEX IF NOT EXISTS idx_docp_chunks_doc ON docp_chunks(document_id, chunk_index);\nCREATE INDEX IF NOT EXISTS idx_docp_chunks_ws ON docp_chunks(workspace_id);\n\nCREATE TABLE IF NOT EXISTS docp_extractions (\n  id TEXT PRIMARY KEY,\n  document_id TEXT NOT NULL REFERENCES docp_documents(id) ON DELETE CASCADE,\n  workspace_id TEXT NOT NULL,\n  schema_name TEXT NOT NULL,\n  extracted_data_json TEXT NOT NULL,\n  confidence REAL NOT NULL DEFAULT 1.0,\n  created_at TEXT NOT NULL\n);\n\nCREATE INDEX IF NOT EXISTS idx_docp_ext_doc ON docp_extractions(document_id);\nCREATE INDEX IF NOT EXISTS idx_docp_ext_ws_schema ON docp_extractions(workspace_id, schema_name);\n"
       },
       "changelog": {
+        "1.0.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "1.0.0": "initial versioned release"
       }
     },
@@ -2021,7 +2028,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "dynamic-entities",
-        "version": "1.1.0",
+        "version": "1.1.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -2157,6 +2164,7 @@
       },
       "files": {},
       "changelog": {
+        "1.1.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "1.1.0": "permissions (story 3.4: rbac-policy on every mutating route)\n\n- Entity writes check `dynamic-entities/entities.create`, `entities.update` and `entities.delete` (every member by\n  default, as before) with the sdk's `requirePermission`, for every declared entity. Manifest `permissions` and\n  `permissionHelpers` (`mayWrite`). No behaviour change.",
         "1.0.0": "initial versioned release"
       }
@@ -2166,7 +2174,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "edge-traffic-armor",
-        "version": "3.1.0",
+        "version": "3.1.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -2335,6 +2343,7 @@
         "migrations/0002_px_rate_limits.sql": "CREATE TABLE IF NOT EXISTS px_rate_limits (\n  key TEXT NOT NULL,\n  window_start INTEGER NOT NULL,\n  count INTEGER NOT NULL,\n  PRIMARY KEY (key, window_start)\n);\n"
       },
       "changelog": {
+        "3.1.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "3.1.0": "routes declared one by one (story 6.11)\n\n### Added\n\n- Declares its routes one by one in the manifest (`httpRoutes`). On an app with an MCP server, `list_ip_rules`,\n  `add_ip_rule`, `remove_ip_rule` and `list_armor_incidents` are tools, each the HTTP request with the same\n  `ip_rules.write` check. The body schemas are generated from `AddRuleSchema` and `RemoveRuleSchema`, now exported from\n  the package. No behaviour change over HTTP.",
         "3.0.0": "permissions (story 3.4: rbac-policy on every mutating route)\n\n### Breaking\n\n- A member refused on `POST` or `DELETE /armor/rules` now gets 403 `FORBIDDEN_PERMISSION` (with\n  `permission: \"edge-traffic-armor/ip_rules.write\"`) instead of `FORBIDDEN`. Clients: match the new code; the status is still 403.\n\n### Added\n\n- `POST` and `DELETE /armor/rules` check `edge-traffic-armor/ip_rules.write` (owner or admin by default, as before)\n  with the sdk's `requirePermission`.\n  With rbac-policy installed, a custom role passes only through an exact grant of the qualified permission (resource `<brick>/<resource>`, action `<action>`); wildcard and unqualified grants never count, and an owner-only permission is never delegated.\n- Manifest `permissions`.",
         "2.0.0": "conformance kit (story 3.2)\n\n### Breaking\n\n- Every error answer of the routes and the IP-rule check has the shared shape `{ error: { code, message } }` (codes\n  `MISSING_WORKSPACE_CONTEXT`, `INVALID_JSON`, `VALIDATION_ERROR`, `FORBIDDEN`, `NOT_FOUND`, and `IP_BLOCKED` for the\n  middleware's 403). Before, `error` was a plain string. Clients: read `body.error.code` (and `body.error.message`) instead of a string `body.error` or a top-level `code`. The rate limiter's 429 is the SDK's and is unchanged.\n- `POST /armor/rules` and `DELETE /armor/rules` are owner/admin only (403 `FORBIDDEN` for a plain member). Before, any\n  member could block the owner's own IP. Reading rules and incidents is unchanged.\n\n### Added\n\n- Runs the shared brick conformance kit (`test/conformance.workerd.test.ts`).\n\n### Fixed\n\n- Two racing `POST /armor/rules` for one IP in one workspace could fail with a 500 (the second insert hit the unique\n  `(workspace_id, ip_or_cidr)` key). The loser now updates the winner's rule: one rule, both answer 201.",
@@ -2347,7 +2356,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "feature-flags",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -2432,6 +2441,7 @@
         "migrations/0001_feature_flags.sql": "-- feature-flags 0001: Flags, rules, and workspace overrides.\n-- Hardened: key length bounded, percentage strictly 0..100.\n-- Prefixed with flag_ to prevent collisions.\n\nCREATE TABLE IF NOT EXISTS flag_definitions (\n  key TEXT PRIMARY KEY CHECK (length(key) BETWEEN 1 AND 64),\n  description TEXT CHECK (description IS NULL OR length(description) <= 255),\n  enabled_default INTEGER NOT NULL DEFAULT 0 CHECK (enabled_default IN (0, 1)),\n  percentage_rollout INTEGER NOT NULL DEFAULT 100 CHECK (percentage_rollout BETWEEN 0 AND 100),\n  created_at TEXT NOT NULL DEFAULT (datetime('now'))\n);\n\nCREATE TABLE IF NOT EXISTS flag_overrides (\n  flag_key TEXT NOT NULL,\n  workspace_id TEXT NOT NULL,\n  enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),\n  updated_at TEXT NOT NULL DEFAULT (datetime('now')),\n  PRIMARY KEY (flag_key, workspace_id),\n  FOREIGN KEY (flag_key) REFERENCES flag_definitions(key) ON DELETE CASCADE\n);\n\nCREATE INDEX IF NOT EXISTS flag_overrides_workspace_idx ON flag_overrides(workspace_id);\n"
       },
       "changelog": {
+        "1.0.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "1.0.0": "initial versioned release"
       }
     },
@@ -2440,7 +2450,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "identity-federation",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -2525,6 +2535,7 @@
         "migrations/0002_auth_requests.sql": "-- identity-federation 0002: Transient SSO authorization requests for PKCE, nonce, and state tracking\n-- 10-minute TTL\n\nCREATE TABLE IF NOT EXISTS sso_auth_requests (\n  state TEXT PRIMARY KEY CHECK (length(state) BETWEEN 1 AND 256),\n  connection_id TEXT NOT NULL REFERENCES sso_connections(id) ON DELETE CASCADE,\n  workspace_id TEXT NOT NULL CHECK (length(workspace_id) BETWEEN 1 AND 128),\n  redirect_uri TEXT NOT NULL CHECK (length(redirect_uri) <= 1024),\n  nonce TEXT NOT NULL CHECK (length(nonce) BETWEEN 1 AND 256),\n  code_verifier TEXT CHECK (code_verifier IS NULL OR length(code_verifier) <= 256),\n  code_challenge TEXT NOT NULL CHECK (length(code_challenge) <= 256),\n  code_challenge_method TEXT NOT NULL DEFAULT 'S256',\n  expires_at INTEGER NOT NULL,\n  created_at TEXT NOT NULL DEFAULT (datetime('now'))\n);\n\nCREATE INDEX IF NOT EXISTS sso_auth_req_exp_idx ON sso_auth_requests(expires_at);\n"
       },
       "changelog": {
+        "1.0.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "1.0.0": "initial versioned release"
       }
     },
@@ -2533,7 +2544,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "in-app-notifications",
-        "version": "3.1.0",
+        "version": "3.1.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -2766,6 +2777,7 @@
         "migrations/0002_notification_idempotency.sql": "-- in-app-notifications 0002 (story 3.2): a notification sent with an Idempotency-Key is stored once.\n-- The key belongs to the sending workspace: the same key from another workspace is a different notification.\n-- Rows made before this migration have no key. Platform-wide rows (workspace_id NULL) are never sent with a key.\nALTER TABLE notif_notifications ADD COLUMN idempotency_key TEXT CHECK (idempotency_key IS NULL OR length(idempotency_key) BETWEEN 1 AND 200);\nCREATE UNIQUE INDEX IF NOT EXISTS notif_workspace_idempotency_idx ON notif_notifications(workspace_id, idempotency_key) WHERE idempotency_key IS NOT NULL;\n"
       },
       "changelog": {
+        "3.1.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "3.1.0": "routes declared one by one (story 6.11)\n\n### Added\n\n- Declares its routes one by one in the manifest (`httpRoutes`). On an app with an MCP server, `list_notifications`,\n  `get_unread_notification_count` and `send_notification` (with an `idempotencyKey` argument) are tools, each the HTTP\n  request with the same `notifications.send` check; the routes that act on the caller's own notifications (exempt\n  `self`) are not, since a key acts for a workspace, not a person. `CreateNotificationSchema` is now exported from the\n  package. No behaviour change over HTTP.\n\n### Also in this version (story 3.8)\n\n- Manifest only: each `permissionExempt` entry names its `kind` (`\"self\"`), so the app's MCP tools exclude routes by type\n  rather than by reading the guard's text. No route or behaviour change.",
         "3.0.0": "permissions (story 3.4: rbac-policy on every mutating route)\n\n### Breaking\n\n- A caller refused on `POST /notifications` now gets 403 `FORBIDDEN_PERMISSION` (with\n  `permission: \"in-app-notifications/notifications.send\"`) instead of `FORBIDDEN`. A signed-in caller without a verified\n  workspace context gets 403 `FORBIDDEN_PERMISSION` too. Clients: match the new code; the status is unchanged.\n- `NotificationService.delete` is renamed `deleteForUser` (same arguments and result).\n\n### Added\n\n- `POST /notifications` checks `in-app-notifications/notifications.send` (owner or admin by default, as before) with the\n  sdk's `requirePermission`.\n  With rbac-policy installed, a custom role passes only through an exact grant of the qualified permission (resource `<brick>/<resource>`, action `<action>`); wildcard and unqualified grants never count, and an owner-only permission is never delegated.\n- Manifest `permissions`, and `permissionExempt` (with their guards) for marking read, marking all read and deleting:\n  they act on the caller's own notifications only.",
         "2.0.0": "conformance kit (story 3.2)\n\n### Breaking\n\n- Every error answer has the shared shape `{ error: { code, message } }` (codes `UNAUTHORIZED`, `FORBIDDEN`,\n  `MISSING_WORKSPACE_CONTEXT`, `INVALID_JSON`, `VALIDATION_ERROR`, `NOT_A_MEMBER`, `NOT_FOUND`,\n  `IDEMPOTENCY_KEY_REUSED`). Before, `error` was a plain string. Clients: read `body.error.code` (and `body.error.message`) instead of a string `body.error` or a top-level `code`.\n- `PATCH /notifications/:id/read` and `DELETE /notifications/:id` need the verified workspace: without it they answer\n  400 `MISSING_WORKSPACE_CONTEXT` (they are behind the workspace guard in an assembled app, so a guarded app sees no\n  change). `NotificationService.markAsRead`, `existsForUser` and `delete` take a required `workspaceId`.\n\n### Added\n\n- `POST /notifications` honours an `Idempotency-Key` header (1 to 200 characters): the notification is stored once per\n  key in the caller's workspace. A retry with the same content (user, title, body, type, action URL and metadata)\n  answers 200 with the stored notification (`replayed: true`); the same key with different content answers 409\n  `IDEMPOTENCY_KEY_REUSED`. Racing retries store one row. Without the header nothing changes. New\n  `NotificationService.createOnce`.\n- Migration 0002: `idempotency_key` and a unique index on `(workspace_id, idempotency_key)`. Additive.\n- Runs the shared brick conformance kit (`test/conformance.workerd.test.ts`).\n\n### Fixed\n\n- `PATCH /notifications/:id/read` and `DELETE /notifications/:id` match only a notification of the caller's verified\n  workspace (or a platform-wide one). Before, a user who belongs to two workspaces could mark read or delete their\n  workspace A notification while acting in workspace B.",
@@ -2777,7 +2789,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "integration-connections",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -2886,6 +2898,7 @@
         "migrations/0001_integration_connections.sql": "-- Workspace Integration Connections (Case B Multi-Tenant OAuth2)\n-- Schema prefix: int_\n\nCREATE TABLE IF NOT EXISTS int_connections (\n  id TEXT PRIMARY KEY,\n  workspace_id TEXT NOT NULL,\n  provider TEXT NOT NULL,\n  external_account_id TEXT,\n  account_label TEXT,\n  sealed_credentials TEXT NOT NULL,\n  scopes TEXT NOT NULL DEFAULT '[]',\n  status TEXT NOT NULL DEFAULT 'connected' CHECK (status IN ('connected', 'expired', 'revoked', 'error')),\n  expires_at INTEGER,\n  refresh_lock_until INTEGER,\n  created_at TEXT NOT NULL DEFAULT (datetime('now')),\n  updated_at TEXT NOT NULL DEFAULT (datetime('now')),\n  UNIQUE(workspace_id, provider)\n);\n\nCREATE INDEX IF NOT EXISTS idx_int_connections_ws_provider ON int_connections(workspace_id, provider);\n\nCREATE TABLE IF NOT EXISTS int_oauth_states (\n  state TEXT PRIMARY KEY,\n  workspace_id TEXT NOT NULL,\n  user_id TEXT NOT NULL,\n  provider TEXT NOT NULL,\n  code_verifier TEXT,\n  redirect_uri TEXT,\n  scopes TEXT NOT NULL DEFAULT '[]',\n  expires_at INTEGER NOT NULL,\n  created_at TEXT NOT NULL DEFAULT (datetime('now'))\n);\n\nCREATE INDEX IF NOT EXISTS idx_int_oauth_states_ws_provider ON int_oauth_states(workspace_id, provider);\n"
       },
       "changelog": {
+        "1.0.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "1.0.0": "initial versioned release"
       }
     },
@@ -2894,7 +2907,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "live-chat",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -2976,6 +2989,7 @@
         "migrations/0001_live_chat.sql": "-- live-chat 0001: Support conversations, messages, and canned replies\n-- Modular: No cross-brick foreign key on workspace_id or user_id.\n-- Prefixed with chat_ to avoid schema collision.\n\nCREATE TABLE IF NOT EXISTS chat_conversations (\n  id TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 128),\n  workspace_id TEXT NOT NULL CHECK (length(workspace_id) BETWEEN 1 AND 128),\n  customer_id TEXT NOT NULL CHECK (length(customer_id) <= 128),\n  customer_email TEXT CHECK (customer_email IS NULL OR length(customer_email) <= 255),\n  customer_name TEXT CHECK (customer_name IS NULL OR length(customer_name) <= 100),\n  assigned_agent_id TEXT CHECK (assigned_agent_id IS NULL OR length(assigned_agent_id) <= 128),\n  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'assigned', 'resolved', 'closed')),\n  priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('low', 'normal', 'urgent')),\n  channel TEXT NOT NULL DEFAULT 'widget' CHECK (channel IN ('widget', 'email', 'in_app')),\n  last_message_preview TEXT CHECK (last_message_preview IS NULL OR length(last_message_preview) <= 255),\n  last_message_at TEXT NOT NULL DEFAULT (datetime('now')),\n  created_at TEXT NOT NULL DEFAULT (datetime('now'))\n);\n\nCREATE INDEX IF NOT EXISTS chat_conv_ws_status_idx ON chat_conversations(workspace_id, status, last_message_at DESC);\n\nCREATE TABLE IF NOT EXISTS chat_messages (\n  id TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 128),\n  conversation_id TEXT NOT NULL REFERENCES chat_conversations(id) ON DELETE CASCADE,\n  workspace_id TEXT NOT NULL CHECK (length(workspace_id) BETWEEN 1 AND 128),\n  sender_type TEXT NOT NULL CHECK (sender_type IN ('customer', 'agent', 'bot', 'system')),\n  sender_id TEXT NOT NULL CHECK (length(sender_id) <= 128),\n  sender_name TEXT NOT NULL CHECK (length(sender_name) <= 100),\n  body TEXT NOT NULL CHECK (length(body) BETWEEN 1 AND 8192),\n  attachments_json TEXT NOT NULL DEFAULT '[]' CHECK (length(attachments_json) <= 2048),\n  created_at TEXT NOT NULL DEFAULT (datetime('now'))\n);\n\nCREATE INDEX IF NOT EXISTS chat_messages_conv_idx ON chat_messages(conversation_id, created_at ASC);\n\nCREATE TABLE IF NOT EXISTS chat_canned_replies (\n  id TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 128),\n  workspace_id TEXT NOT NULL CHECK (length(workspace_id) BETWEEN 1 AND 128),\n  shortcut TEXT NOT NULL CHECK (length(shortcut) BETWEEN 1 AND 32),\n  title TEXT NOT NULL CHECK (length(title) <= 100),\n  content TEXT NOT NULL CHECK (length(content) <= 4096),\n  created_at TEXT NOT NULL DEFAULT (datetime('now')),\n  UNIQUE(workspace_id, shortcut)\n);\n"
       },
       "changelog": {
+        "1.0.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "1.0.0": "initial versioned release"
       }
     },
@@ -2984,7 +2998,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "llm-gateway",
-        "version": "1.2.0",
+        "version": "1.2.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -3170,6 +3184,7 @@
         "migrations/0003_daily_call_caps.sql": "-- llm-gateway 0003 (story 3.5): hard daily caps on model calls, and request idempotency keys.\n--\n-- ai_daily_call_counters: one row per scope and UTC day. scope is 'global' (the whole app) or 'ws:<workspace id>'.\n-- A call takes a slot with one conditional upsert (calls = calls + 1 WHERE calls < cap) before the model is called, so\n-- parallel calls can never push a counter past its cap. A global table: it holds counts only, never a prompt or output.\nCREATE TABLE IF NOT EXISTS ai_daily_call_counters (\n  scope TEXT NOT NULL CHECK (length(scope) BETWEEN 1 AND 200),\n  day TEXT NOT NULL CHECK (length(day) = 10),\n  calls INTEGER NOT NULL DEFAULT 0 CHECK (calls >= 0),\n  PRIMARY KEY (scope, day)\n);\n\n-- ai_request_keys: a client's Idempotency-Key, claimed once per workspace (status 'pending') before anything is charged\n-- or generated, and marked 'done' when the call delivered text. A repeated key gets 409 (with the first call's log id)\n-- and never reaches the model or the wallet. A call that ends without delivering text releases its key, so it can be\n-- retried. A 'done' key expires after 24 hours, and a 'pending' one left by a crashed call after 10 minutes.\nCREATE TABLE IF NOT EXISTS ai_request_keys (\n  workspace_id TEXT NOT NULL,\n  request_key TEXT NOT NULL CHECK (length(request_key) BETWEEN 1 AND 128),\n  log_id TEXT NOT NULL CHECK (length(log_id) <= 64),\n  user_id TEXT NOT NULL,\n  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'done')),\n  created_at TEXT NOT NULL DEFAULT (datetime('now')),\n  PRIMARY KEY (workspace_id, request_key)\n);\n"
       },
       "changelog": {
+        "1.2.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "1.2.0": "the unpaid share of the daily cap (story 6.9)\n\n- New setting **`unpaidDailyCallCap`**: model calls per UTC day shared by every workspace that has never paid. Default\n  `-1`: 20% of `dailyCallCap`, rounded down, at least 1, and 0 when `dailyCallCap` is 0. Otherwise 0 to 5000; a value\n  above `dailyCallCap` is clamped to it with a warning logged once (it does not stop the Worker).\n- A call from a workspace that never paid takes a slot of the shared `unpaid` counter between its workspace slot and the\n  app slot (same atomic upsert, same give-back rules); over it the call answers `429 DAILY_CAP_REACHED`. Paid\n  workspaces use only the app-wide pool.\n- \"Paid\" comes from credit-wallet's `walletCharger.hasPaid` (credit-wallet 2.1.0), read through the `charger` the\n  assembler wires with `billingMode` `wallet`. New host-only route option `paidLookup` (not in the manifest) for a host\n  that mounts the routes with billing `none` and still wants the split.\n- **No lookup, no split:** with no wallet (billing `none` in an assembled app, or no credit-wallet), a host charger\n  without `hasPaid` or a wallet older than credit-wallet 2.1.0, every workspace keeps the whole `dailyCallCap`, as before,\n  and a warning is logged once. **Fail closed** only when a configured lookup throws or answers something that is not a\n  boolean: the workspace is then held to the unpaid pool.\n- Any verified payment counts as paid, sandbox (test mode) payments included.\n- Existing projects take the new setting at its default on their next assembly. The assembled entry passes the new\n  option, so its hash changes.",
         "1.1.0": "Workers AI provider and hard cost caps (story 3.5)\n\n- **Workers AI adapter** (`WorkersAiAdapter`, provider `workers-ai`): generation through the Worker's `AI` binding, no\n  key and no external account. The routes register it whenever the binding is present; without it, generate still\n  answers `503 NOT_CONFIGURED`. The brick declares the binding (`bindings: { \"AI\": \"ai\" }`), so every assembled app with\n  llm-gateway gets `\"ai\": { \"binding\": \"AI\" }` in its wrangler.jsonc and Studio attaches it on deploy. Each call has a\n  30-second time limit (`504 PROVIDER_TIMEOUT`).\n- **Daily call caps** (migration 0003, table `ai_daily_call_counters`): `dailyCallCap` (whole app, default 200 per UTC\n  day) and `workspaceDailyCallCap` (per workspace, default 50). A slot is taken atomically before the model is called;\n  over the cap answers `429 DAILY_CAP_REACHED`, a counter error refuses the call (`503 DAILY_CAP_UNAVAILABLE`), and 0\n  turns generation off.\n- **Defaults are cheap**: `models` is `@cf/ibm-granite/granite-4.0-h-micro:0.1:0.5` and `maxTokens` 256 (was\n  `gpt-4o-mini:1:2` and 4096).\n- **maxTokens is clamped**: a request asking for more than the ceiling gets the ceiling instead of `400`. A value that is\n  not a whole number of 1 or more is still `400`.\n- **Idempotency-Key**: a repeated key in the same workspace answers `409 IDEMPOTENCY_KEY_REUSED` and never reaches the\n  model or the wallet (table `ai_request_keys`).\n- **Usage**: a provider that reports no token usage is billed the whole reservation.\n- **The account's cost is covered**: a call whose Workers AI attempt timed out or came back empty is charged the whole\n  reservation, not refunded. Each provider attempt takes its own daily slot, and nothing falls back after a timeout.\n- **Hard maxima**: `dailyCallCap` and `workspaceDailyCallCap` at most 5000, `maxTokens` at most 4096. The global cap is\n  per app database, so per environment. A cheap balance read comes before the slots; the workspace slot is taken first.\n- […]",
         "1.0.0": "initial versioned release"
@@ -3273,7 +3288,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "metered-usage",
-        "version": "2.2.0",
+        "version": "2.2.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -3495,6 +3510,7 @@
         "migrations/0002_workspace_scoped_idempotency.sql": "-- metered-usage 0002: usage idempotency keys are unique per workspace, not across the platform (AD-V2, story 0.7).\n--\n-- 0001 declared `meter_events.idempotency_key TEXT UNIQUE`, so a key one workspace used made another workspace's\n-- event with the same key a \"duplicate\" and its usage was never recorded. The key is now unique per\n-- (workspace_id, idempotency_key).\n--\n-- SQLite cannot drop a column-level UNIQUE, so the table is rebuilt: create the new table, copy every row, drop the\n-- old table, rename, and recreate its index. Every column, type, default, CHECK and the foreign key of 0001 is kept;\n-- 0001 defines no triggers on this table. meter_definitions and meter_aggregates are not touched.\n\nCREATE TABLE IF NOT EXISTS meter_events_v2 (\n  id TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 128),\n  workspace_id TEXT NOT NULL CHECK (length(workspace_id) BETWEEN 1 AND 128),\n  meter_key TEXT NOT NULL REFERENCES meter_definitions(key) ON DELETE CASCADE,\n  value REAL NOT NULL DEFAULT 1.0,\n  idempotency_key TEXT CHECK (idempotency_key IS NULL OR length(idempotency_key) <= 128),\n  timestamp TEXT NOT NULL DEFAULT (datetime('now')),\n  metadata_json TEXT CHECK (metadata_json IS NULL OR length(metadata_json) <= 1024),\n  UNIQUE (workspace_id, idempotency_key)\n);\n\nINSERT INTO meter_events_v2 (id, workspace_id, meter_key, value, idempotency_key, timestamp, metadata_json)\nSELECT id, workspace_id, meter_key, value, idempotency_key, timestamp, metadata_json\nFROM meter_events\nORDER BY rowid;\n\nDROP TABLE meter_events;\n\nALTER TABLE meter_events_v2 RENAME TO meter_events;\n\nCREATE INDEX IF NOT EXISTS meter_events_ws_time_idx ON meter_events(workspace_id, meter_key, timestamp);\n"
       },
       "changelog": {
+        "2.2.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "2.2.0": "routes declared one by one (story 6.11)\n\n### Added\n\n- Declares its routes one by one in the manifest (`httpRoutes`). On an app with an MCP server, `list_meters`,\n  `record_usage_event` (with an `idempotencyKey` argument, sent as the Idempotency-Key header) and `get_usage_summary`\n  are tools; the operator's `POST /meters` is not. The body schemas are generated from `DefineMeterSchema` and\n  `IngestEventSchema`, now exported from the package. No behaviour change over HTTP.\n\n### Also in this version (story 3.8)\n\n- Manifest only: each `permissionExempt` entry names its `kind` (`\"operator\"`), so the app's MCP tools exclude routes by type\n  rather than by reading the guard's text. No route or behaviour change.",
         "2.1.0": "permissions (story 3.4: rbac-policy on every mutating route)\n\n- `POST /events` checks `metered-usage/usage.record` (every member by default, as before) with the sdk's `requirePermission`.\n- Manifest `permissions`, and `permissionExempt` for `POST /meters` (a platform-operator route, guard `platformOperatorRefusal`).\n  No behaviour change.",
         "2.0.0": "conformance kit (story 3.2)\n\n### Breaking\n\n- Every error answer has the shared shape `{ error: { code, message } }` (codes `UNAUTHORIZED`, `FORBIDDEN`,\n  `MISSING_WORKSPACE_CONTEXT`, `INVALID_JSON`, `VALIDATION_ERROR`, `METER_NOT_DEFINED`, `INVALID_VALUE`,\n  `IDEMPOTENCY_KEY_REUSED`, `INGEST_FAILED`). Before, `error` was a plain string. Clients: read `body.error.code` (and `body.error.message`) instead of a string `body.error` or a top-level `code`.\n- The same idempotency key with a different meter or value is refused with 409 `IDEMPOTENCY_KEY_REUSED` and counts\n  nothing; before it was answered as a duplicate of the first event.\n- A database failure while recording an event answers 500 `INGEST_FAILED` without the database message; before it was a\n  400 carrying the raw message.\n\n### Added\n\n- `POST /events` honours the `Idempotency-Key` header (1 to 128 characters) as the same key as the body's\n  `idempotencyKey`; sending both with different values is a 400. Before, the header was ignored and a retried request\n  counted twice.\n- `ingestEvent` results carry a `code` when `ok` is false.\n- Runs the shared brick conformance kit (`test/conformance.workerd.test.ts`), with racing-write tests.\n\n### Changed\n\n- `meterRoute` reads the verified workspace (`ctx`) first, then the older `workspace` variable.",
@@ -3506,7 +3522,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "multi-workspace",
-        "version": "2.0.0",
+        "version": "2.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -3674,6 +3690,7 @@
         "migrations/0002_invite_email_expiry.sql": "-- multi-workspace 0002: invites addressed to an email and invites that expire (version 1.1.0).\n--\n-- Both columns are nullable and added, never back-filled: an invite made before this migration (or without the new\n-- fields) is an open invite that never expires, exactly as before.\n--   * email: stored lower-cased. Only a caller whose verified email matches (ignoring case) can accept the invite, and\n--     it is listed in that caller's pending invites.\n--   * expires_at: ISO-8601 in UTC (for example 2026-12-04T09:30:00.000Z). An invite past it is refused on accept.\n\nALTER TABLE mw_invites ADD COLUMN email TEXT CHECK (email IS NULL OR length(email) BETWEEN 3 AND 254);\nALTER TABLE mw_invites ADD COLUMN expires_at TEXT;\n\nCREATE INDEX IF NOT EXISTS mw_invites_email_idx ON mw_invites(email);\n"
       },
       "changelog": {
+        "2.0.1": "source comment tidied (story 4.12)\n\n### Changed\n\n- The `requireNotSuspended` comment in `src/middleware.ts` no longer refers to another product; no behaviour change.\n- NOTICE names the current copyright holders.",
         "2.0.0": "permissions (story 3.4: rbac-policy on every mutating route)\n\n### Breaking\n\n- A caller refused by a workspace write now gets 403 `{ error: { code: \"FORBIDDEN_PERMISSION\", message }, permission }`\n  (for example `\"multi-workspace/workspace.delete\"`). Before: `FORBIDDEN` with a route-specific message. The rank\n  refusals (`Cannot invite at a role above your own`, and so on) keep `FORBIDDEN`. Clients: match both codes.\n- Rename, invite and set-role check the permission before reading the body: a caller without it now gets 403 rather\n  than 400 for a malformed body.\n- New memberships record `joined_at` to the millisecond (`2026-11-29 06:00:00.123`; before, to the second). The\n  layout is otherwise the same, and older rows are unchanged.\n\n### Added\n\n- Every workspace write checks a declared permission with the sdk's `requirePermission`, from the caller's membership\n  row: `multi-workspace/workspace.delete` (owner), `workspace.rename`, `invites.create`, `invites.revoke`,\n  `members.remove` (removing someone else; leaving is always allowed) and `members.set_role` (owner or admin, not\n  delegable). The defaults are the roles that were allowed before, and the role-rank rules still apply on top.\n  With rbac-policy installed, a custom role passes only through an exact grant of the qualified permission (resource `<brick>/<resource>`, action `<action>`); wildcard and unqualified grants never count, and an owner-only permission is never delegated.\n- Manifest `permissions`, `permissionHelpers` (`checkPermission`) and `permissionExempt` (`POST /workspaces` and invite\n  acceptance, with their reasons and guards).",
         "1.1.0": "emailed and expiring invites, members, roles, rename, invite list and revoke (story 2.8)\n\n- Migration `0002_invite_email_expiry.sql`: `mw_invites` gains nullable `email` (stored lower-cased) and `expires_at`\n  (ISO-8601, UTC). Existing invites stay open and never expire.\n- `POST /workspaces/:id/invites` takes an optional `email` and an optional `expiresInSeconds` (60 seconds to 90 days;\n  no expiry by default), and answers them back as `email` and `expiresAt`.\n- Accept refuses an expired invite (410 `INVITE_EXPIRED`) and an emailed invite whose address is not the caller's\n  email, ignoring case, or whose identity step marked the email unverified (`emailVerified: false`) (403\n  `INVITE_EMAIL_MISMATCH`); `/workspaces/invites/mine` lists nothing for such a caller. It still never changes an existing member's role\n  (409 `ALREADY_MEMBER`).\n- New routes, with the same auth (API keys refused) and rank rules: `GET /workspaces/:id/members`, `PATCH\n  /workspaces/:id` (rename; admin or owner), `PATCH /workspaces/:id/members/:userId` (set a role; the caller must rank\n  strictly above the old and the new role, so no owner is made or unmade), `GET /workspaces/:id/invites` (unused\n  invites, expired ones flagged; admin or owner), `DELETE /workspaces/:id/invites/:token` (admin or owner) and\n  `GET /workspaces/invites/mine` (pending, unexpired invites addressed to the caller's email). Writes on a suspended\n  workspace are refused.\n- Every route takes the caller from `user.uid`, or `user.id` when there is no `uid`.\n- The routes no longer read change counts: accept, member removal and the delete fence read their outcome back. The\n  same SQL then works when `mw_*` are views over an app's own tables (docs/adopting-existing-tables.md).",
         "1.0.0": "initial versioned release"
@@ -3774,7 +3791,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "oidc-verify",
-        "version": "2.1.0",
+        "version": "2.1.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -3890,6 +3907,7 @@
       },
       "files": {},
       "changelog": {
+        "2.1.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "2.1.0": "email, explicit issuer, algorithm lists, packable (story 2.8)\n\n- `user.email` is set from the `emailClaim` setting (default `email`) when the claim is a string and the\n  `emailVerifiedClaim` claim (default `email_verified`) is `true`; that boolean is set as `user.emailVerified`.\n  `trustUnverifiedEmail: true` (default false, risky) sets the email without it. `verifyJwt` returns `email` and\n  `emailVerified`.\n- No default issuer: with none configured (setting or `createOidcMiddleware` config) the middleware answers 500\n  `{ error: \"oidc_not_configured\" }` to every request, instead of checking tokens against a placeholder issuer.\n- The `algorithms` setting is a comma-separated list and may include `HS256` (for example `ES256,HS256`); HS256 still\n  needs the secret named by `hs256SecretName`. Spaces after the commas are allowed.\n- `hs256SecretName` passed to `createOidcMiddleware(config)` is honoured; before, only the env setting was read.\n- The package can be packed and installed outside the monorepo: a `files` list, `license` Apache-2.0 with `LICENSE` and\n  `NOTICE`, and a README with a \"Using outside the monorepo\" section.",
         "2.0.0": "Breaking changes (story 0.14, session hardening):\n\n- `exp` is required. A validly signed token without a numeric `exp` is refused (`missing_exp`); an expired one beyond\n  `clockSkewSec` (default 60) is refused as before (`token_expired`).\n- `iat` in the future beyond the skew is refused (`token_issued_in_future`); `nbf` in the future beyond the skew stays\n  refused (`token_not_yet_valid`). A non-numeric `nbf` or `iat` is `malformed_token`.\n- An empty configured `issuer` or `audience` refuses every token.\n- A token that maps to a workspace (`workspaceClaim`) is honoured only when the subject is a member of that workspace in\n  the multi-workspace membership table; otherwise 403 `not_workspace_member`. If the table cannot be read, the request\n  fails with 500 `workspace_membership_unavailable` (logged), never with a quiet 403.\n- The workspace role now comes from the membership row, not from the token's first role. `user.roles` still carries the\n  token's roles.\n- The brick now requires `workspace-context` (the multi-workspace brick), so a blueprint with oidc-verify but without\n  multi-workspace no longer assembles.\n- Errors thrown by handlers after the middleware are no longer turned into 401s; they reach the app's error handler.",
         "1.0.0": "- Initial release of generic OIDC verification brick."
@@ -4148,7 +4166,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "outbound-webhooks",
-        "version": "2.0.0",
+        "version": "2.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -4237,6 +4255,7 @@
         "migrations/0001_outbound_webhooks.sql": "-- outbound-webhooks 0001: Developer webhook endpoints, HMAC secrets, and delivery logs\n-- Modular: No cross-brick foreign key on workspace_id.\n-- Prefixed with owh_ to avoid schema collision.\n\nCREATE TABLE IF NOT EXISTS owh_endpoints (\n  id TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 128),\n  workspace_id TEXT NOT NULL CHECK (length(workspace_id) BETWEEN 1 AND 128),\n  target_url TEXT NOT NULL CHECK (length(target_url) BETWEEN 8 AND 512),\n  description TEXT CHECK (description IS NULL OR length(description) <= 255),\n  events_json TEXT NOT NULL CHECK (length(events_json) <= 2048),\n  secret TEXT NOT NULL CHECK (length(secret) BETWEEN 16 AND 128),\n  is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),\n  created_at TEXT NOT NULL DEFAULT (datetime('now'))\n);\n\nCREATE INDEX IF NOT EXISTS owh_endpoints_ws_idx ON owh_endpoints(workspace_id, is_active);\n\nCREATE TABLE IF NOT EXISTS owh_deliveries (\n  id TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 128),\n  endpoint_id TEXT NOT NULL REFERENCES owh_endpoints(id) ON DELETE CASCADE,\n  workspace_id TEXT NOT NULL CHECK (length(workspace_id) BETWEEN 1 AND 128),\n  event_type TEXT NOT NULL CHECK (length(event_type) BETWEEN 1 AND 64),\n  payload_json TEXT NOT NULL CHECK (length(payload_json) <= 16384),\n  status_code INTEGER,\n  response_body TEXT CHECK (response_body IS NULL OR length(response_body) <= 2048),\n  success INTEGER NOT NULL CHECK (success IN (0, 1)),\n  attempt_number INTEGER NOT NULL DEFAULT 1 CHECK (attempt_number >= 1),\n  duration_ms INTEGER NOT NULL DEFAULT 0 CHECK (duration_ms >= 0),\n  created_at TEXT NOT NULL DEFAULT (datetime('now'))\n);\n\nCREATE INDEX IF NOT EXISTS owh_deliveries_ep_time_idx ON owh_deliveries(endpoint_id, created_at DESC);\nCREATE INDEX IF NOT EXISTS owh_deliveries_ws_time_idx ON owh_deliveries(workspace_id, created_at DESC);\n"
       },
       "changelog": {
+        "2.0.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "2.0.0": "permissions (story 4.10: release review)\n\n### Breaking\n\n- Every route checks `outbound-webhooks/webhooks.manage` (owner or admin by default) with the sdk's\n  `requirePermission`: listing, adding and removing endpoints, sending events, and listing and replaying deliveries. A\n  member now gets 403 `FORBIDDEN_PERMISSION` (with `permission: \"outbound-webhooks/webhooks.manage\"`); before, any\n  member of the workspace could. Clients calling these routes as a member: use an owner or admin, or, with\n  rbac-policy installed, a custom role granted the qualified permission.\n\n### Added\n\n- Manifest `permissions`.\n\n### Fixed\n\n- `outboundWebhookMiddleware` keeps a webhook service the app already set on the request (for example one with its own\n  fetcher or host resolver) instead of always replacing it with a default one.",
         "1.0.0": "initial versioned release"
       }
@@ -4246,7 +4265,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "platform-admin",
-        "version": "2.2.0",
+        "version": "2.2.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -4596,6 +4615,7 @@
         "migrations/0001_platform_admin.sql": "-- platform-admin 0001: the opt-in user approval gate (story 2.6).\n-- One row per signed-in user the gate has seen or an operator has decided on. Platform-wide by design: approval is a\n-- decision about a person, not about any one workspace, so the table has no workspace_id.\n-- Prefixed with pa_ so it can never collide with another brick's table.\n\nCREATE TABLE IF NOT EXISTS pa_user_approvals (\n  user_id TEXT PRIMARY KEY CHECK (length(user_id) BETWEEN 1 AND 200),\n  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),\n  decided_by TEXT CHECK (decided_by IS NULL OR length(decided_by) <= 200),\n  decided_at TEXT,\n  reason TEXT CHECK (reason IS NULL OR length(reason) <= 500),\n  created_at TEXT NOT NULL DEFAULT (datetime('now'))\n);\n\nCREATE INDEX IF NOT EXISTS pa_user_approvals_status_idx ON pa_user_approvals(status, user_id);\n"
       },
       "changelog": {
+        "2.2.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "2.2.0": "routes declared one by one (story 6.11)\n\n### Added\n\n- Declares its routes one by one in the manifest (`httpRoutes`): every platform route is operator-only (exempt\n  `operator`, or `tool: false` for the reads) and under the internal `/api/platform` prefix, so none is ever an MCP tool.\n  The credit grant's body schema is generated from `GrantSchema`, now exported from the package. No behaviour change.\n\n### Also in this version (story 3.8)\n\n- Manifest only: each `permissionExempt` entry names its `kind` (`\"operator\"`), so the app's MCP tools exclude routes by type\n  rather than by reading the guard's text. No route or behaviour change.",
         "2.1.0": "permissions (story 3.4: rbac-policy on every mutating route)\n\n- Manifest `permissionExempt`: every `/platform/*` write is a platform-operator route behind this brick's operator\n  middleware (guard `resolveOperator`), never a workspace role, so it checks no workspace permission. No behaviour change.",
         "2.0.0": "conformance kit (story 3.2)\n\n### Breaking\n\n- Every error answer has the shared shape `{ error: { code, message } }`; a grant's refusals keep `auditId` beside\n  `error`, and the approval gate's 403 keeps `status`. Before, `error` was a plain string with `code` beside it. The\n  codes are unchanged; a request with no session is now `UNAUTHORIZED`, a gate failure `INTERNAL_ERROR`, and an API key\n  caller still `API_KEY_FORBIDDEN` (now in the same shape). Clients: read `body.error.code` (and `body.error.message`) instead of a string `body.error` or a top-level `code`.\n\n### Added\n\n- A user decision that changes something answers `changed: true`.\n- Runs the shared brick conformance kit (`test/conformance.workerd.test.ts`), with tests that a non-operator acting as\n  owner of another workspace is refused on every route and changes nothing, and that racing grants, suspensions and\n  approvals have one effect and one audit row. Tenant isolation is skipped with its reason recorded: every route is the\n  cross-workspace operator console, covered by the non-operator test.\n\n### Fixed\n\n- Approving an already approved user (or rejecting a rejected one) rewrote the decision and appended a second audit\n  row. It now answers 200 `{ user, changed: false, auditId: null }` and writes nothing, as a repeated suspension or flag\n  override already did.",
@@ -4609,7 +4629,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "product-analytics",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -4683,6 +4703,7 @@
         "migrations/0001_product_analytics.sql": "-- product-analytics 0001: Clickstream events, identity aliasing, and funnels\n-- Modular: No cross-brick foreign key on workspace_id.\n-- Prefixed with evt_ to avoid schema collision.\n\nCREATE TABLE IF NOT EXISTS evt_analytics_events (\n  id TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 128),\n  workspace_id TEXT NOT NULL CHECK (length(workspace_id) BETWEEN 1 AND 128),\n  user_id TEXT CHECK (user_id IS NULL OR length(user_id) <= 128),\n  anonymous_id TEXT NOT NULL CHECK (length(anonymous_id) <= 128),\n  event_name TEXT NOT NULL CHECK (length(event_name) BETWEEN 1 AND 64),\n  session_id TEXT CHECK (session_id IS NULL OR length(session_id) <= 128),\n  properties_json TEXT CHECK (properties_json IS NULL OR length(properties_json) <= 4096),\n  context_json TEXT CHECK (context_json IS NULL OR length(context_json) <= 2048),\n  timestamp TEXT NOT NULL DEFAULT (datetime('now'))\n);\n\nCREATE INDEX IF NOT EXISTS evt_events_ws_time_idx ON evt_analytics_events(workspace_id, timestamp DESC);\nCREATE INDEX IF NOT EXISTS evt_events_name_idx ON evt_analytics_events(workspace_id, event_name, timestamp DESC);\nCREATE INDEX IF NOT EXISTS evt_events_user_idx ON evt_analytics_events(workspace_id, user_id, timestamp DESC);\nCREATE INDEX IF NOT EXISTS evt_events_anon_idx ON evt_analytics_events(workspace_id, anonymous_id);\n\nCREATE TABLE IF NOT EXISTS evt_funnels (\n  id TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 128),\n  workspace_id TEXT NOT NULL CHECK (length(workspace_id) BETWEEN 1 AND 128),\n  name TEXT NOT NULL CHECK (length(name) <= 100),\n  steps_json TEXT NOT NULL CHECK (length(steps_json) <= 2048),\n  created_at TEXT NOT NULL DEFAULT (datetime('now'))\n);\n\nCREATE INDEX IF NOT EXISTS evt_funnels_ws_idx ON evt_funnels(workspace_id, name);\n"
       },
       "changelog": {
+        "1.0.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "1.0.0": "initial versioned release"
       }
     },
@@ -4691,7 +4712,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "public-api-keys",
-        "version": "3.2.0",
+        "version": "3.2.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -4875,6 +4896,7 @@
         "migrations/0003_key_idempotency.sql": "-- public-api-keys 0003 (story 3.2): a key created with an Idempotency-Key is created once.\n-- idempotency_key: the key the creating request sent; unique within the workspace (another workspace's same key is a\n-- different request). idempotency_request: a SHA-256 of the request's name, scopes, role and expiry, so a retry with\n-- different content is told apart from a true retry. Keys made before this migration, or without the header, have neither.\nALTER TABLE key_api_keys ADD COLUMN idempotency_key TEXT CHECK (idempotency_key IS NULL OR length(idempotency_key) BETWEEN 1 AND 200);\nALTER TABLE key_api_keys ADD COLUMN idempotency_request TEXT CHECK (idempotency_request IS NULL OR length(idempotency_request) = 64);\nCREATE UNIQUE INDEX IF NOT EXISTS key_api_keys_idempotency_idx ON key_api_keys(workspace_id, idempotency_key) WHERE idempotency_key IS NOT NULL;\n"
       },
       "changelog": {
+        "3.2.1": "rate-limited key requests answer in the promised error shape (PR #244)\n\n### Fixed\n\n- A key request refused by the rate limiter now answers 429 with `{ \"error\": { \"code\": \"RATE_LIMITED\", \"message\":\n  \"Too many requests\" } }`, the shape this brick promises since 2.0.0, instead of the shared limiter's flat shape. The\n  `Retry-After` and `RateLimit-*` headers are kept.\n\n### Changed\n\n- NOTICE names the current copyright holders.",
         "3.2.0": "routes declared one by one (story 6.11)\n\n### Added\n\n- Declares its routes one by one in the manifest (`httpRoutes`), with their permissions and the `CreateKeySchema` body\n  (now exported from the package). Key management is never an MCP tool: this brick authenticates MCP callers, and an\n  API key can never manage keys. `worker.mcpAuthenticator.keyRoles: [\"member\", \"admin\"]` names the roles a key can\n  carry, so a route whose permission neither role holds by default is never offered as a tool. No behaviour change.",
         "3.1.0": "the app's MCP endpoint (story 3.8)\n\n### Added\n\n- `apiKeyMcpAuthenticator` (sdk `AppMcpAuthenticator`): authenticates the bearer key of a request to the assembled app's\n  MCP endpoint (`/mcp`) with the same checks as `apiKeyIdentity` (the per-IP key limiter, hash, revocation, expiry, the\n  creator re-check). It answers the key id, its workspace and its scope rule; it sets nothing on the request. Each tool\n  call is sent back into the app with the same `Authorization` header, so `apiKeyIdentity` and the route's own checks\n  decide it.\n- `apiKeyIdentity` does not count a tool call the MCP handler sends back into the app (sdk `isAppMcpSubrequest`, an\n  in-process mark no header can set) against the per-IP key limiter: the MCP request was counted once already, so one\n  tool call costs one.\n- Manifest `worker.mcpAuthenticator` (`export: \"apiKeyMcpAuthenticator\"`, `auditWith: \"audit-logging.auditRecorder\"`).\n  With it and an enabled provider of that export (audit-trail), the assembler mounts `/mcp`; without one it mounts\n  nothing and says why. The brick's own key-management routes are never MCP tools (a key can never manage keys).\n\nNo route, response or stored row changes.",
         "3.0.0": "permissions (story 3.4: rbac-policy on every mutating route)\n\n### Breaking\n\n- A caller who may not manage keys now gets 403 `FORBIDDEN_PERMISSION` (with `permission`, for example\n  `\"public-api-keys/api_keys.create\"`) instead of `FORBIDDEN`. Clients: match `FORBIDDEN_PERMISSION`; the status is still 403.\n\n### Added\n\n- Key management checks `public-api-keys/api_keys.read`, `api_keys.create` and `api_keys.revoke` (owner or admin by\n  default, as before) with the sdk's `requirePermission`. Creating a key still needs the creator to be an owner or admin,\n  whatever a resolver allows: a key never acts above its creator.\n  With rbac-policy installed, a custom role passes only through an exact grant of the qualified permission (resource `<brick>/<resource>`, action `<action>`); wildcard and unqualified grants never count, and an owner-only permission is never delegated.\n- Manifest `permissions` and `permissionHelpers` (`keyManager`).",
@@ -4887,7 +4909,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "queue-jobs",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -4972,6 +4994,7 @@
         "migrations/0002_batch_items.sql": "-- queue-jobs 0002: Batch chunk item records with per-item idempotency and dead-letter isolation (UC7.5)\n-- Modular: No cross-brick foreign key on workspace_id.\n-- Prefixed with job_ to avoid schema collision.\n\nCREATE TABLE IF NOT EXISTS job_batch_items (\n  id TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 128),\n  workspace_id TEXT NOT NULL CHECK (length(workspace_id) BETWEEN 1 AND 128),\n  job_id TEXT NOT NULL CHECK (length(job_id) BETWEEN 1 AND 128),\n  item_index INTEGER NOT NULL CHECK (item_index >= 0),\n  idempotency_key TEXT NOT NULL CHECK (length(idempotency_key) BETWEEN 1 AND 256),\n  status TEXT NOT NULL DEFAULT 'succeeded' CHECK (status IN ('succeeded', 'failed', 'dead_letter')),\n  result_json TEXT CHECK (result_json IS NULL OR length(result_json) <= 16384),\n  error_message TEXT CHECK (error_message IS NULL OR length(error_message) <= 2048),\n  created_at TEXT NOT NULL DEFAULT (datetime('now')),\n  UNIQUE (job_id, item_index)\n);\n\nCREATE INDEX IF NOT EXISTS job_batch_items_ws_job_idx ON job_batch_items(workspace_id, job_id);\nCREATE INDEX IF NOT EXISTS job_batch_items_key_idx ON job_batch_items(idempotency_key);\n"
       },
       "changelog": {
+        "1.0.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "1.0.0": "initial versioned release"
       }
     },
@@ -4980,7 +5003,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "rbac-policy",
-        "version": "3.1.0",
+        "version": "3.1.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -5246,6 +5269,7 @@
         "migrations/0003_assignment_membership.sql": "-- rbac-policy 0003 (story 3.4): which membership an assignment was made in.\n-- member_since copies the member's mw_members.joined_at when the role is assigned. A brick permission granted through\n-- the role counts only while the user is still a member with that same joined_at, so removing a member and inviting them\n-- again drops every assignment they had. Assignments made before this migration have no value; for them the grant\n-- counts only if assigned_at is at or after the current membership's joined_at.\nALTER TABLE rbac_role_assignments ADD COLUMN member_since TEXT;\n"
       },
       "changelog": {
+        "3.1.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "3.1.0": "routes declared one by one (story 6.11)\n\n### Added\n\n- Declares its routes one by one in the manifest (`httpRoutes`), with the permission each checks, its query parameters\n  and its body schema (generated from `CreateRoleSchema` and `AssignRoleSchema`, now exported from the package). On an\n  app with an MCP server, `check_permission` is a tool (the HTTP request, with the same checks); the role routes are\n  not, since their permissions are owner-only and no API key can hold them. No behaviour change over HTTP.",
         "3.0.0": "permissions (story 3.4: rbac-policy on every mutating route)\n\n### Breaking\n\n- `POST /roles`, `/roles/assign` and `/roles/revoke` are the workspace owner's alone: `rbac-policy/roles.write` and\n  `roles.assign` are owner-only and not delegable. A member holding `roles:write` or `roles:assign` (a delegate) is\n  now refused with 403 `FORBIDDEN_PERMISSION` (before, a delegate could create and assign roles within their own\n  grants). `GET /roles` likewise checks `roles.read` (owner only). Clients: match `FORBIDDEN_PERMISSION`, whose\n  detail field is `permission` (the qualified id), not `required`.\n- Role permissions with a namespaced resource (`<brick>/<resource>`) must have a literal action: `*` there, or a\n  malformed namespaced resource, is 400 `INVALID_PERMISSION`.\n- Migration 0003 must be applied before this version runs (an assembled app applies it with the rest).\n\n### Added\n\n- Provides the `permission-resolver` capability: `permissionResolverMiddleware` (manifest `worker.permissionResolver`,\n  mounted by the assembler on every API route) sets the resolver every brick's `requirePermission` asks. It decides\n  with `decideBrickPermission`: the caller's workspace role is one of the declared default roles, or the permission\n  is delegable (not owner-only, not `delegable: false`), the request was not made with an API key, and a custom role\n  assigned to the caller grants exactly `<brick>/<resource>:<action>`. Wildcard and unqualified grants never cover a\n  brick permission (they still work for a builder's own `requirePermission(resource, action)`). Grants are read once\n  per request; a database error refuses (503 `PERMISSION_CHECK_FAILED`), never allows.\n- An assignment counts for brick permissions only while the user is a member, and only if it was made during the\n  current membership: migration 0003 adds `rbac_role_assignments.member_since` (the member's `joined_at` when the role\n  was assigned; assigning again refreshes it). Removing a member and inviting them ag […]",
         "2.0.0": "conformance kit (story 3.2)\n\n### Breaking\n\n- Every error answer has the shared shape `{ error: { code, message } }`, with detail fields beside `error`.\n  `requirePermission` answers 403 `{ error: { code: \"PERMISSION_DENIED\", message: \"Permission denied\" }, required }`;\n  `GRANT_EXCEEDS_CALLER` keeps `missing`, `INVALID_PERMISSION` / `UNKNOWN_PERMISSION` keep `invalid`. New codes:\n  `UNAUTHORIZED`, `MISSING_WORKSPACE_CONTEXT`, `CUSTOM_ROLES_DISABLED`, `INVALID_JSON`, `VALIDATION_ERROR`,\n  `ROLE_NOT_FOUND`, `MEMBERSHIP_UNAVAILABLE`, `INTERNAL_ERROR`. Before, `error` was a plain string and `code` sat\n  beside it. Clients: read `body.error.code` (and `body.error.message`) instead of a string `body.error` or a top-level `code`.\n- `POST /roles/revoke` for a role that does not exist in the caller's workspace answers 404 `ROLE_NOT_FOUND`, as assign\n  does. Before, it answered 200 `{ success: false }` (nothing of the other workspace changed).\n- `RbacService.createRole` writes `rbac_roles.idempotency_key`, so migration 0002 must be applied before this version\n  runs (an assembled app applies it with the rest).\n\n### Added\n\n- `POST /roles` honours an `Idempotency-Key` header (1 to 200 characters): the role is stored once per key in the\n  caller's workspace. A retry with the same role answers 200 with the stored role (`replayed: true`); the same key for a\n  different role answers 409 `IDEMPOTENCY_KEY_REUSED`. Racing retries store one role. New `RbacService.createRoleOnce`.\n- Migration 0002: `rbac_roles.idempotency_key` and a unique index on `(workspace_id, idempotency_key)`. Additive. The\n  key is never returned by `GET /roles`.\n- Runs the shared brick conformance kit (`test/conformance.workerd.test.ts`).\n\n### Fixed\n\n- Two racing assigns of the same role to the same user failed the second with a 500 (check, then insert).\n  `assignRole` now inserts with `INSERT OR IGNORE` on the primary key: both succeed and one row is stored.\n- `createRole` writes the role and its permission […]",
@@ -5451,7 +5475,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "search-faceted",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -5517,6 +5541,7 @@
         "migrations/0001_search_faceted.sql": "-- search-faceted 0001: Inverted full-text indexes and faceted attributes\n-- Modular: No cross-brick foreign key on workspace_id.\n-- Prefixed with search_ to avoid schema collision.\n\nCREATE TABLE IF NOT EXISTS search_documents (\n  id TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 128),\n  workspace_id TEXT NOT NULL CHECK (length(workspace_id) BETWEEN 1 AND 128),\n  entity_type TEXT NOT NULL CHECK (length(entity_type) <= 64),\n  entity_id TEXT NOT NULL CHECK (length(entity_id) <= 128),\n  title TEXT NOT NULL CHECK (length(title) <= 255),\n  body TEXT NOT NULL CHECK (length(body) <= 16384),\n  facets_json TEXT NOT NULL DEFAULT '{}' CHECK (length(facets_json) <= 4096),\n  created_at TEXT NOT NULL DEFAULT (datetime('now')),\n  updated_at TEXT NOT NULL DEFAULT (datetime('now')),\n  UNIQUE(workspace_id, entity_type, entity_id)\n);\n\nCREATE INDEX IF NOT EXISTS search_docs_ws_type_idx ON search_documents(workspace_id, entity_type);\n\nCREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(\n  id UNINDEXED,\n  workspace_id UNINDEXED,\n  title,\n  body,\n  tokenize='porter unicode61'\n);\n"
       },
       "changelog": {
+        "1.0.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "1.0.0": "initial versioned release"
       }
     },
@@ -5525,7 +5550,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "subscription-plans",
-        "version": "4.2.0",
+        "version": "4.2.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -6012,6 +6037,7 @@
         "migrations/0003_plan_orders.sql": "-- subscription-plans 0003 (story 3.7): paid plan changes wait for a verified payment.\n-- One row per checkout a workspace starts for a priced plan. The plan, the amount (the plan's price in the currency's\n-- minor unit when the checkout started, which is what the provider charges) and the currency are stored when the\n-- provider order is created; the verified webhook is checked against this row, never against the request.\n-- status moves once: 'pending' to 'applied' (the UPDATE that claims it writes apply_token, and the subscription change\n-- in the same batch only happens if that token is the row's), or 'pending' to 'mismatch' (the provider's paid order\n-- differs from this row; terminal, audited, nothing changes).\n-- refilled is 1 once the plan's credits for the paid period are granted (or there are none to grant);\n-- refill_retry_after is when the sweep may try a failed grant again.\n-- user_id is nullable: a user's erasure anonymizes it and keeps the money record.\nCREATE TABLE IF NOT EXISTS sub_plan_orders (\n  order_id TEXT PRIMARY KEY CHECK (length(order_id) BETWEEN 1 AND 64),\n  workspace_id TEXT NOT NULL,\n  user_id TEXT,\n  plan_id TEXT NOT NULL,\n  amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),\n  currency TEXT NOT NULL CHECK (length(currency) = 3),\n  provider_ref TEXT,\n  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'applied', 'mismatch')),\n  apply_token TEXT,\n  refilled INTEGER NOT NULL DEFAULT 0 CHECK (refilled IN (0, 1)),\n  refill_retry_after TEXT,\n  created_at TEXT NOT NULL DEFAULT (datetime('now')),\n  applied_at TEXT\n);\n\nCREATE INDEX IF NOT EXISTS sub_plan_orders_workspace_idx ON sub_plan_orders(workspace_id, plan_id, status, created_at);\nCREATE INDEX IF NOT EXISTS sub_plan_orders_refill_idx ON sub_plan_orders(status, refilled, refill_retry_after);\n"
       },
       "changelog": {
+        "4.2.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "4.2.0": "routes declared one by one (story 6.11)\n\n### Added\n\n- Declares its routes one by one in the manifest (`httpRoutes`), with the permission or exemption of each and the body\n  schemas (generated from the route schemas, now exported from the package). On an app with an MCP server,\n  `get_current_subscription`, `change_subscription`, `start_subscription_checkout` and `cancel_subscription` are tools\n  (the same permission checks and the same checkout rate-limit bucket as over HTTP); the operator's `POST /plans`, the\n  payment webhook and the public `GET /plans` are not. No behaviour change over HTTP.",
         "4.1.0": "paid refills are marked paid (story 6.9)\n\n- The credit refill of a verified plan payment (`plan-credits:<plan>:order:<orderId>`) is granted with `{ paid: true }`,\n  so credit-wallet 2.1.0 and later records that the workspace has paid (`walletCharger.hasPaid`). llm-gateway uses that\n  to keep such a workspace out of its shared unpaid share of the daily AI cap. A free plan's period grant is not paid.\n- A verified payment for a plan with no `planCredits` grants nothing and is recorded with the wallet's `markPaid`\n  (`plan-order:<orderId>`, `paidPlanMarkKey`) instead. A mark that fails leaves the order unrefilled, so the sweep or a\n  replayed webhook tries again. A wallet without `markPaid` (older than 2.1.0) records nothing.\n- The structural `PlanCreditCharger.grant` takes the optional trailing `metadata` and `options` arguments. A wallet older\n  than 2.1.0 ignores them, and the grant is unchanged.",
         "4.0.0": "paid plan changes only after a verified payment (story 3.7)\n\n### Breaking\n\n- A priced plan's credits (`planCredits`) are no longer granted on read, on a plan change or by the sweep. They are\n  granted only when a verified payment applies the plan, once per paid order (ledger key\n  `plan-credits:<plan>:order:<orderId>`). A plan priced 0 is granted per credit period as before\n  (`plan-credits:<plan>:<period>`). Before, a workspace that reached a priced plan by any path got its credits each\n  period, paid or not. This includes a switch to a cheaper priced plan through `POST /subscriptions/change`: it still\n  works for a paid workspace and keeps the period end, but grants no credits.\n- The 402 `PAYMENT_REQUIRED` message of `POST /subscriptions/change` now points at `POST /subscriptions/checkout`. The\n  status and code are unchanged.\n- A priced plan whose paid period has ended falls back to the default tier on the next read. That covers a renewal that\n  was not paid and a plan set to cancel at period end. The row is rewritten (active, ten years) and the lapse is audited\n  as `subscription.plan_lapsed`. Before, a priced plan kept its features after its period ended.\n- A default tier priced above 0 is refused: the routes do not build when `planCatalog` prices it, and provisioning\n  refuses such a plan and inserts nothing.\n\n### Added\n\n- `POST /subscriptions/checkout { planId, customerPhone? }` (owner or admin: `subscription-plans/subscriptions.change`)\n  records a pending plan order for the plan's price and creates the provider order. Nothing about the subscription\n  changes. 201 `{ order, order_id, payment_session_id }`; 404 `PLAN_NOT_FOUND`; 400 `PLAN_NOT_PRICED` (a free plan:\n  use `/subscriptions/change`); 409 `CHECKOUT_PENDING` (a checkout for that plan has waited less than 30 minutes); 400\n  `CUSTOMER_DETAILS_REQUIRED` (Cashfree without a phone); 503 `NOT_CONFIGURED` or `NOTIFY_URL_UNAVAILABLE`; 502 for a\n  provider error.\n- `POST /plans/webhook`, the provider's n […]",
@@ -6025,7 +6051,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "tabular-engine",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -6099,6 +6125,7 @@
         "migrations/0001_tabular_engine.sql": "-- tabular-engine 0001: Tabular import jobs, field mappings, and data grid views\n-- Modular: No cross-brick foreign key on workspace_id.\n-- Prefixed with tab_ to avoid schema collision.\n\nCREATE TABLE IF NOT EXISTS tab_import_jobs (\n  id TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 128),\n  workspace_id TEXT NOT NULL CHECK (length(workspace_id) BETWEEN 1 AND 128),\n  target_entity_type TEXT NOT NULL CHECK (length(target_entity_type) BETWEEN 1 AND 64),\n  filename TEXT NOT NULL CHECK (length(filename) <= 255),\n  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'mapping', 'validating', 'processing', 'completed', 'failed')),\n  total_rows INTEGER NOT NULL DEFAULT 0,\n  processed_rows INTEGER NOT NULL DEFAULT 0,\n  error_count INTEGER NOT NULL DEFAULT 0,\n  mapping_config_json TEXT CHECK (mapping_config_json IS NULL OR length(mapping_config_json) <= 4096),\n  error_log_json TEXT CHECK (error_log_json IS NULL OR length(error_log_json) <= 16384),\n  created_at TEXT NOT NULL DEFAULT (datetime('now')),\n  completed_at TEXT\n);\n\nCREATE INDEX IF NOT EXISTS tab_import_jobs_ws_idx ON tab_import_jobs(workspace_id, status);\n\nCREATE TABLE IF NOT EXISTS tab_grid_views (\n  id TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 128),\n  workspace_id TEXT NOT NULL CHECK (length(workspace_id) BETWEEN 1 AND 128),\n  name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 100),\n  entity_type TEXT NOT NULL CHECK (length(entity_type) BETWEEN 1 AND 64),\n  columns_json TEXT NOT NULL CHECK (length(columns_json) <= 4096),\n  filters_json TEXT NOT NULL DEFAULT '[]' CHECK (length(filters_json) <= 4096),\n  sort_json TEXT NOT NULL DEFAULT '[]' CHECK (length(sort_json) <= 1024),\n  created_at TEXT NOT NULL DEFAULT (datetime('now')),\n  updated_at TEXT NOT NULL DEFAULT (datetime('now'))\n);\n\nCREATE INDEX IF NOT EXISTS tab_grid_views_ws_idx ON tab_grid_views(workspace_id, entity_type);\n"
       },
       "changelog": {
+        "1.0.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "1.0.0": "initial versioned release"
       }
     },
@@ -6107,7 +6134,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "threaded-discussions",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -6182,6 +6209,7 @@
         "migrations/0001_threaded_discussions.sql": "-- threaded-discussions 0001: Contextual threads and nested comments\n-- Modular: No cross-brick foreign key on workspace_id or user_id.\n-- Prefixed with cmt_ to avoid schema collision.\n\nCREATE TABLE IF NOT EXISTS cmt_threads (\n  id TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 128),\n  workspace_id TEXT NOT NULL CHECK (length(workspace_id) BETWEEN 1 AND 128),\n  target_type TEXT NOT NULL CHECK (length(target_type) <= 64),\n  target_id TEXT NOT NULL CHECK (length(target_id) <= 128),\n  title TEXT CHECK (title IS NULL OR length(title) <= 255),\n  is_resolved INTEGER NOT NULL DEFAULT 0 CHECK (is_resolved IN (0, 1)),\n  resolved_by TEXT CHECK (resolved_by IS NULL OR length(resolved_by) <= 128),\n  resolved_at TEXT,\n  created_at TEXT NOT NULL DEFAULT (datetime('now')),\n  updated_at TEXT NOT NULL DEFAULT (datetime('now'))\n);\n\nCREATE INDEX IF NOT EXISTS cmt_threads_target_idx ON cmt_threads(workspace_id, target_type, target_id);\n\nCREATE TABLE IF NOT EXISTS cmt_comments (\n  id TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 128),\n  thread_id TEXT NOT NULL REFERENCES cmt_threads(id) ON DELETE CASCADE,\n  workspace_id TEXT NOT NULL CHECK (length(workspace_id) BETWEEN 1 AND 128),\n  parent_comment_id TEXT REFERENCES cmt_comments(id) ON DELETE CASCADE,\n  author_id TEXT NOT NULL CHECK (length(author_id) <= 128),\n  author_name TEXT NOT NULL CHECK (length(author_name) <= 100),\n  body TEXT NOT NULL CHECK (length(body) BETWEEN 1 AND 8192),\n  mentions_json TEXT NOT NULL DEFAULT '[]' CHECK (length(mentions_json) <= 1024),\n  is_edited INTEGER NOT NULL DEFAULT 0 CHECK (is_edited IN (0, 1)),\n  created_at TEXT NOT NULL DEFAULT (datetime('now')),\n  updated_at TEXT NOT NULL DEFAULT (datetime('now'))\n);\n\nCREATE INDEX IF NOT EXISTS cmt_comments_thread_idx ON cmt_comments(thread_id, created_at ASC);\nCREATE INDEX IF NOT EXISTS cmt_comments_parent_idx ON cmt_comments(parent_comment_id);\n"
       },
       "changelog": {
+        "1.0.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "1.0.0": "initial versioned release"
       }
     },
@@ -6190,7 +6218,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "user-onboarding",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -6264,6 +6292,7 @@
         "migrations/0001_user_onboarding.sql": "-- User Onboarding & Activation Tours Migration\n-- Schema prefix: onb_\n\nCREATE TABLE IF NOT EXISTS onb_flows (\n  id TEXT PRIMARY KEY,\n  workspace_id TEXT NOT NULL,\n  key TEXT NOT NULL,\n  title TEXT NOT NULL,\n  description TEXT,\n  steps_json TEXT NOT NULL,\n  is_active INTEGER NOT NULL DEFAULT 1,\n  created_at TEXT NOT NULL,\n  UNIQUE(workspace_id, key)\n);\n\nCREATE INDEX IF NOT EXISTS idx_onb_flows_ws ON onb_flows(workspace_id);\n\nCREATE TABLE IF NOT EXISTS onb_user_progress (\n  id TEXT PRIMARY KEY,\n  flow_id TEXT NOT NULL REFERENCES onb_flows(id) ON DELETE CASCADE,\n  workspace_id TEXT NOT NULL,\n  user_id TEXT NOT NULL,\n  completed_steps_json TEXT NOT NULL DEFAULT '[]',\n  is_completed INTEGER NOT NULL DEFAULT 0,\n  is_dismissed INTEGER NOT NULL DEFAULT 0,\n  started_at TEXT NOT NULL,\n  completed_at TEXT,\n  dismissed_at TEXT,\n  UNIQUE(flow_id, user_id)\n);\n\nCREATE INDEX IF NOT EXISTS idx_onb_prog_user ON onb_user_progress(workspace_id, user_id);\nCREATE INDEX IF NOT EXISTS idx_onb_prog_flow ON onb_user_progress(flow_id);\n"
       },
       "changelog": {
+        "1.0.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "1.0.0": "initial versioned release"
       }
     },
@@ -6272,7 +6301,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "user-profile",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -6327,6 +6356,7 @@
         "migrations/0001_user_profile.sql": "-- user-profile 0001: User Profile, Localization & Preferences\n-- Independent: No cross-brick foreign key on user_id to ensure clean brick modularity.\n-- Prefixed with profile_ to avoid schema collision.\n\nCREATE TABLE IF NOT EXISTS profile_users (\n  user_id TEXT PRIMARY KEY CHECK (length(user_id) BETWEEN 1 AND 128),\n  display_name TEXT CHECK (display_name IS NULL OR length(display_name) BETWEEN 1 AND 100),\n  avatar_url TEXT CHECK (avatar_url IS NULL OR length(avatar_url) <= 512),\n  bio TEXT CHECK (bio IS NULL OR length(bio) <= 500),\n  locale TEXT NOT NULL DEFAULT 'en' CHECK (length(locale) BETWEEN 2 AND 10),\n  timezone TEXT NOT NULL DEFAULT 'UTC' CHECK (length(timezone) BETWEEN 1 AND 64),\n  theme TEXT NOT NULL DEFAULT 'system' CHECK (theme IN ('light', 'dark', 'system')),\n  preferences_json TEXT NOT NULL DEFAULT '{}' CHECK (length(preferences_json) <= 4096),\n  created_at TEXT NOT NULL DEFAULT (datetime('now')),\n  updated_at TEXT NOT NULL DEFAULT (datetime('now'))\n);\n\nCREATE INDEX IF NOT EXISTS profile_users_updated_idx ON profile_users(updated_at);\n"
       },
       "changelog": {
+        "1.0.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "1.0.0": "initial versioned release"
       }
     },
@@ -6335,7 +6365,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "vector-memory",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -6408,6 +6438,7 @@
         "migrations/0001_vector_memory.sql": "-- vector-memory 0001: Vector indexes, chunked documents, and embeddings\n-- Modular: No cross-brick foreign key on workspace_id.\n-- Prefixed with vec_ to avoid schema collision.\n\nCREATE TABLE IF NOT EXISTS vec_indexes (\n  id TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 128),\n  workspace_id TEXT NOT NULL CHECK (length(workspace_id) BETWEEN 1 AND 128),\n  name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 100),\n  dimensions INTEGER NOT NULL CHECK (dimensions > 0),\n  metric TEXT NOT NULL DEFAULT 'cosine' CHECK (metric IN ('cosine', 'euclidean', 'dot')),\n  created_at TEXT NOT NULL DEFAULT (datetime('now'))\n);\n\nCREATE INDEX IF NOT EXISTS vec_indexes_ws_idx ON vec_indexes(workspace_id, name);\n\nCREATE TABLE IF NOT EXISTS vec_documents (\n  id TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 128),\n  index_id TEXT NOT NULL REFERENCES vec_indexes(id) ON DELETE CASCADE,\n  workspace_id TEXT NOT NULL CHECK (length(workspace_id) BETWEEN 1 AND 128),\n  chunk_index INTEGER NOT NULL CHECK (chunk_index >= 0),\n  text_content TEXT NOT NULL CHECK (length(text_content) <= 8192),\n  embedding_json TEXT NOT NULL,\n  metadata_json TEXT CHECK (metadata_json IS NULL OR length(metadata_json) <= 2048),\n  created_at TEXT NOT NULL DEFAULT (datetime('now'))\n);\n\nCREATE INDEX IF NOT EXISTS vec_documents_index_idx ON vec_documents(index_id, workspace_id);\n"
       },
       "changelog": {
+        "1.0.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "1.0.0": "initial versioned release"
       }
     },
@@ -6416,7 +6447,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "webhook-gateway",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -6580,6 +6611,7 @@
         "migrations/0002_webhook_signature_scheme.sql": "-- projectx: phase=contract expands=migrations/0001_webhook_gateway.sql\n-- webhook-gateway 0002: Declarative webhook signature scheme column and dropped verifier enum CHECK constraint (UC4.5)\n\nCREATE TABLE IF NOT EXISTS wh_subscriptions_v2 (\n  id TEXT PRIMARY KEY,\n  workspace_id TEXT NOT NULL DEFAULT 'default',\n  workflow_id TEXT NOT NULL,\n  connection_ref TEXT,\n  app TEXT NOT NULL,\n  trigger_id TEXT NOT NULL,\n  verifier TEXT NOT NULL,\n  signature_header TEXT NOT NULL DEFAULT 'X-Webhook-Signature',\n  event_id_path TEXT,\n  signing_secret TEXT,\n  enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),\n  created_at TEXT NOT NULL DEFAULT (datetime('now')),\n  scheme_json TEXT NOT NULL,\n  disabled_reason TEXT\n);\n\nINSERT INTO wh_subscriptions_v2 (\n  id,\n  workspace_id,\n  workflow_id,\n  connection_ref,\n  app,\n  trigger_id,\n  verifier,\n  signature_header,\n  event_id_path,\n  signing_secret,\n  enabled,\n  created_at,\n  scheme_json,\n  disabled_reason\n)\nSELECT\n  id,\n  workspace_id,\n  workflow_id,\n  connection_ref,\n  app,\n  trigger_id,\n  verifier,\n  signature_header,\n  event_id_path,\n  signing_secret,\n  CASE\n    WHEN verifier = 'none' THEN 0\n    WHEN verifier = 'ed25519' THEN 0\n    ELSE enabled\n  END,\n  created_at,\n  CASE\n    WHEN verifier = 'hmac-sha256' THEN\n      CASE\n        WHEN lower(signature_header) = 'x-hub-signature-256' THEN '{\"preset\":\"github-hmac-sha256\"}'\n        ELSE json_object('preset', 'github-hmac-sha256', 'signatureHeader', signature_header)\n      END\n    WHEN verifier = 'stripe-signature' THEN\n      CASE\n        WHEN lower(signature_header) = 'stripe-signature' THEN '{\"preset\":\"stripe-signature\"}'\n        ELSE json_object('preset', 'stripe-signature', 'signatureHeader', signature_header)\n      END\n    WHEN verifier = 'shared-secret' THEN\n      CASE\n        WHEN lower(signature_header) = 'x-webhook-secret' THEN '{\"preset\":\"shared-secret\"}'\n        ELSE json_object('preset', 'shared-secret', 'signatureHeader', signature_header)\n      END\n    WHEN verifier = 'none' THEN '{\"preset\":\"none\"}'\n    WHEN verifier = 'ed25519' THEN '{\"preset\":\"discord-ed25519\"}'\n    ELSE json_object('preset', verifier)\n  END,\n  CASE\n    WHEN verifier = 'none' THEN 'WEBHOOK_VERIFIER_NONE_FORBIDDEN'\n    WHEN verifier = 'ed25519' THEN 'WEBHOOK_ED25519_PUBLIC_KEY_REQUIRED'\n    ELSE NULL\n  END\nFROM wh_subscriptions;\n\nDROP TABLE wh_subscriptions;\n\nALTER TABLE wh_subscriptions_v2 RENAME TO wh_subscriptions;\n\nCREATE INDEX IF NOT EXISTS wh_subscriptions_workspace_idx ON wh_subscriptions(workspace_id, workflow_id);\n"
       },
       "changelog": {
+        "1.0.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "1.0.0": "initial versioned release"
       }
     },

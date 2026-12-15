@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "kind": "brick",
   "id": "llm-gateway",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "trust": "first-party",
   "provides": [
     "llm-router"

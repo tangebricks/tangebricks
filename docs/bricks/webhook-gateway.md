@@ -2,7 +2,7 @@
 
 # Webhook Ingress & Egress Gateway
 
-`@tangebricks/webhook-gateway` · version 1.0.0 · beta tier · automation
+`@tangebricks/webhook-gateway` · version 1.0.1 · beta tier · automation
 
 > Inbound webhook endpoints, HMAC checks, and rotation.
 

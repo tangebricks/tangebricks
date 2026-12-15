@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.1 — current copyright holders in NOTICE
+
+### Changed
+
+- NOTICE names the current copyright holders; no code change.
+
 ## 2.0.0 — permissions (story 4.10: release review)
 
 ### Breaking

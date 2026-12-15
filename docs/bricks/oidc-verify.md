@@ -2,7 +2,7 @@
 
 # OIDC Verification
 
-`@tangebricks/oidc-verify` · version 2.1.0 · beta tier · identity
+`@tangebricks/oidc-verify` · version 2.1.1 · beta tier · identity
 
 > Generic OpenID Connect and JWKS bearer token verification for external identity providers.
 

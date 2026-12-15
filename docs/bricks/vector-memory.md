@@ -2,7 +2,7 @@
 
 # Vector Memory & Semantic Index
 
-`@tangebricks/vector-memory` · version 1.0.0 · beta tier · data
+`@tangebricks/vector-memory` · version 1.0.1 · beta tier · data
 
 > Document chunking, vector embeddings, and cosine RAG.
 

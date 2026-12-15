@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.1.1 — source comments tidied (story 4.12)
+
+### Changed
+
+- Two option comments in `src/routes.ts` no longer refer to another product's settings; no behaviour change.
+- NOTICE names the current copyright holders.
+
 ## 2.1.0 — paid credits (story 6.9)
 
 - **`walletCharger.hasPaid(db, workspaceId)`**: true once a verified payment has been applied to the workspace (a paid

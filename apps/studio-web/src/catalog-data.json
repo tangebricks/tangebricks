@@ -1,5 +1,5 @@
 {
-  "catalogVersion": "9cd2f64c7f48b473c4c5a20f192134343011e8e81b20633a12b69af1fe1d949f",
+  "catalogVersion": "073383be98e7bc69c5362fa246925ee95bc10243ca4524308fe3672d4e5ade55",
   "bricks": {
     "admin-console": {
       "manifestVersion": 2,
@@ -39,8 +39,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 0
         }
       },
@@ -127,8 +127,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 0
         }
       },
@@ -184,7 +184,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "audit-trail",
-      "version": "1.3.0",
+      "version": "1.3.1",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -224,8 +224,8 @@
         "derivedTier": "production",
         "blockers": [],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 51
         }
       },
@@ -293,7 +293,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "binary-assets",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -346,8 +346,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 32
         }
       },
@@ -408,7 +408,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "checkout-gateway",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -479,8 +479,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 42
         }
       },
@@ -678,8 +678,8 @@
         "derivedTier": "production",
         "blockers": [],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 126
         }
       },
@@ -1166,7 +1166,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "credit-wallet",
-      "version": "2.1.0",
+      "version": "2.1.1",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -1328,8 +1328,8 @@
           "DEFAULT_ADAPTER_FAKE"
         ],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 235
         }
       },
@@ -1542,7 +1542,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "cron-alarms",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -1583,8 +1583,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 135
         }
       },
@@ -1679,8 +1679,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 0
         }
       },
@@ -1719,7 +1719,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "data-privacy-gdpr",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -1752,8 +1752,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 72
         }
       },
@@ -1821,7 +1821,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "document-parsing",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -1854,8 +1854,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 56
         }
       },
@@ -1951,8 +1951,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 0
         }
       },
@@ -2006,7 +2006,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "dynamic-entities",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -2084,8 +2084,8 @@
         "derivedTier": "production",
         "blockers": [],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 119
         }
       },
@@ -2151,7 +2151,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "edge-traffic-armor",
-      "version": "3.1.0",
+      "version": "3.1.1",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -2182,8 +2182,8 @@
         "derivedTier": "production",
         "blockers": [],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 49
         }
       },
@@ -2326,7 +2326,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "feature-flags",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -2364,8 +2364,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 59
         }
       },
@@ -2420,7 +2420,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "identity-federation",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -2456,8 +2456,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 60
         }
       },
@@ -2513,7 +2513,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "in-app-notifications",
-      "version": "3.1.0",
+      "version": "3.1.1",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -2571,8 +2571,8 @@
         "derivedTier": "production",
         "blockers": [],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 51
         }
       },
@@ -2752,7 +2752,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "integration-connections",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -2806,8 +2806,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 74
         }
       },
@@ -2870,7 +2870,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "live-chat",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -2903,8 +2903,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 48
         }
       },
@@ -2961,7 +2961,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "llm-gateway",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -3054,8 +3054,8 @@
           "ROUTE_PERMISSIONS_UNCHECKED"
         ],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 48
         }
       },
@@ -3189,8 +3189,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 0
         }
       },
@@ -3249,7 +3249,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "metered-usage",
-      "version": "2.2.0",
+      "version": "2.2.1",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -3282,8 +3282,8 @@
         "derivedTier": "production",
         "blockers": [],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 76
         }
       },
@@ -3477,7 +3477,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "multi-workspace",
-      "version": "2.0.0",
+      "version": "2.0.1",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -3515,8 +3515,8 @@
         "derivedTier": "production",
         "blockers": [],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 111
         }
       },
@@ -3685,8 +3685,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 0
         }
       },
@@ -3743,7 +3743,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "oidc-verify",
-      "version": "2.1.0",
+      "version": "2.1.1",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -3852,8 +3852,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 87
         }
       },
@@ -3962,8 +3962,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 328
         }
       },
@@ -4115,7 +4115,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "outbound-webhooks",
-      "version": "2.0.0",
+      "version": "2.0.1",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -4148,8 +4148,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 91
         }
       },
@@ -4213,7 +4213,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "platform-admin",
-      "version": "2.2.0",
+      "version": "2.2.1",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -4255,8 +4255,8 @@
         "derivedTier": "production",
         "blockers": [],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 454
         }
       },
@@ -4570,7 +4570,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "product-analytics",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -4603,8 +4603,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 26
         }
       },
@@ -4653,7 +4653,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "public-api-keys",
-      "version": "3.2.0",
+      "version": "3.2.1",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -4695,8 +4695,8 @@
         "derivedTier": "production",
         "blockers": [],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 107
         }
       },
@@ -4842,7 +4842,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "queue-jobs",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -4876,8 +4876,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 51
         }
       },
@@ -4935,7 +4935,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "rbac-policy",
-      "version": "3.1.0",
+      "version": "3.1.1",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -4974,8 +4974,8 @@
         "derivedTier": "production",
         "blockers": [],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 152
         }
       },
@@ -5240,8 +5240,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 0
         }
       },
@@ -5350,8 +5350,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 0
         }
       },
@@ -5403,7 +5403,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "search-faceted",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -5437,8 +5437,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 28
         }
       },
@@ -5478,7 +5478,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "subscription-plans",
-      "version": "4.2.0",
+      "version": "4.2.1",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -5578,8 +5578,8 @@
         "derivedTier": "production",
         "blockers": [],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 76
         }
       },
@@ -5970,7 +5970,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "tabular-engine",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -6004,8 +6004,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 36
         }
       },
@@ -6053,7 +6053,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "threaded-discussions",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -6087,8 +6087,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 34
         }
       },
@@ -6137,7 +6137,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "user-onboarding",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -6170,8 +6170,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 31
         }
       },
@@ -6220,7 +6220,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "user-profile",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -6254,8 +6254,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 39
         }
       },
@@ -6284,7 +6284,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "vector-memory",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -6317,8 +6317,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 33
         }
       },
@@ -6366,7 +6366,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "webhook-gateway",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -6426,8 +6426,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 76
         }
       },
@@ -6573,8 +6573,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-          "runAt": "2026-12-14T21:18:36.552Z",
+          "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+          "runAt": "2026-12-15T04:39:45.188Z",
           "assertionCount": 0
         }
       },
@@ -7247,8 +7247,8 @@
             "LIVE_CANARY_STALE"
           ],
           "evidence": {
-            "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-            "runAt": "2026-12-14T21:18:36.619Z",
+            "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+            "runAt": "2026-12-15T04:39:45.281Z",
             "assertionCount": 167,
             "liveVerifiedAt": null,
             "fidelity": {
@@ -8661,8 +8661,8 @@
             "LIVE_CANARY_STALE"
           ],
           "evidence": {
-            "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-            "runAt": "2026-12-14T21:18:36.619Z",
+            "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+            "runAt": "2026-12-15T04:39:45.281Z",
             "assertionCount": 167,
             "liveVerifiedAt": null,
             "fidelity": {
@@ -10339,8 +10339,8 @@
             "LIVE_CANARY_STALE"
           ],
           "evidence": {
-            "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-            "runAt": "2026-12-14T21:18:36.619Z",
+            "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+            "runAt": "2026-12-15T04:39:45.281Z",
             "assertionCount": 167,
             "liveVerifiedAt": null,
             "fidelity": {
@@ -12018,8 +12018,8 @@
             "LIVE_CANARY_STALE"
           ],
           "evidence": {
-            "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-            "runAt": "2026-12-14T21:18:36.619Z",
+            "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+            "runAt": "2026-12-15T04:39:45.281Z",
             "assertionCount": 167,
             "liveVerifiedAt": null,
             "fidelity": {
@@ -13315,8 +13315,8 @@
             "LIVE_CANARY_STALE"
           ],
           "evidence": {
-            "gitSha": "20c31502c20fa43d17740195681a847b39ea820c",
-            "runAt": "2026-12-14T21:18:36.619Z",
+            "gitSha": "1990e6bd916c9e92d87c221578c61145e158dba1",
+            "runAt": "2026-12-15T04:39:45.281Z",
             "assertionCount": 167,
             "liveVerifiedAt": null,
             "fidelity": {

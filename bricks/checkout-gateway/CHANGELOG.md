@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.1 — current copyright holders in NOTICE
+
+### Changed
+
+- NOTICE names the current copyright holders; no code change.
+
 ## 1.2.0 — webhook retried until the payment shows
 
 ### Story 3.7

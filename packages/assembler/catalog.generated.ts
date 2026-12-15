@@ -2,7 +2,7 @@
 import type { Catalog } from "./src/schemas.ts";
 
 export const catalog: Catalog = {
-  "catalogVersion": "9cd2f64c7f48b473c4c5a20f192134343011e8e81b20633a12b69af1fe1d949f",
+  "catalogVersion": "073383be98e7bc69c5362fa246925ee95bc10243ca4524308fe3672d4e5ade55",
   "bricks": {
     "admin-console": {
       "manifest": {
@@ -178,7 +178,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "audit-trail",
-        "version": "1.3.0",
+        "version": "1.3.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -286,7 +286,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "binary-assets",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -397,7 +397,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "checkout-gateway",
-        "version": "1.2.0",
+        "version": "1.2.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -1151,7 +1151,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "credit-wallet",
-        "version": "2.1.0",
+        "version": "2.1.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -1527,7 +1527,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "cron-alarms",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -1696,7 +1696,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "data-privacy-gdpr",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -1794,7 +1794,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "document-parsing",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -1970,7 +1970,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "dynamic-entities",
-        "version": "1.1.0",
+        "version": "1.1.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -2111,7 +2111,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "edge-traffic-armor",
-        "version": "3.1.0",
+        "version": "3.1.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -2285,7 +2285,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "feature-flags",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -2375,7 +2375,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "identity-federation",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -2465,7 +2465,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "in-app-notifications",
-        "version": "3.1.0",
+        "version": "3.1.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -2703,7 +2703,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "integration-connections",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -2817,7 +2817,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "live-chat",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -2904,7 +2904,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "llm-gateway",
-        "version": "1.2.0",
+        "version": "1.2.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -3185,7 +3185,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "metered-usage",
-        "version": "2.2.0",
+        "version": "2.2.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -3412,7 +3412,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "multi-workspace",
-        "version": "2.0.0",
+        "version": "2.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -3672,7 +3672,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "oidc-verify",
-        "version": "2.1.0",
+        "version": "2.1.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -4036,7 +4036,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "outbound-webhooks",
-        "version": "2.0.0",
+        "version": "2.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -4130,7 +4130,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "platform-admin",
-        "version": "2.2.0",
+        "version": "2.2.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -4485,7 +4485,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "product-analytics",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -4564,7 +4564,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "public-api-keys",
-        "version": "3.2.0",
+        "version": "3.2.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -4753,7 +4753,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "queue-jobs",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -4843,7 +4843,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "rbac-policy",
-        "version": "3.1.0",
+        "version": "3.1.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -5301,7 +5301,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "search-faceted",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -5372,7 +5372,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "subscription-plans",
-        "version": "4.2.0",
+        "version": "4.2.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -5864,7 +5864,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "tabular-engine",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -5943,7 +5943,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "threaded-discussions",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -6023,7 +6023,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "user-onboarding",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -6102,7 +6102,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "user-profile",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -6162,7 +6162,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "vector-memory",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -6240,7 +6240,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "webhook-gateway",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [

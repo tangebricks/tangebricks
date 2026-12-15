@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.1 — current copyright holders in NOTICE
+
+### Changed
+
+- NOTICE names the current copyright holders; no code change.
+
 ## 1.3.0 — a caller reads its own events (story 3.9: the API-key audit CLI)
 
 ### Added

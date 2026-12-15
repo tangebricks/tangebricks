@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.1 — current copyright holders in NOTICE
+
+### Changed
+
+- NOTICE names the current copyright holders; no code change.
+
 ## 2.1.0 — email, explicit issuer, algorithm lists, packable (story 2.8)
 
 - `user.email` is set from the `emailClaim` setting (default `email`) when the claim is a string and the

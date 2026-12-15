@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.1 — current copyright holders in NOTICE
+
+### Changed
+
+- NOTICE names the current copyright holders; no code change.
+
 ## 1.2.0 — the unpaid share of the daily cap (story 6.9)
 
 - New setting **`unpaidDailyCallCap`**: model calls per UTC day shared by every workspace that has never paid. Default

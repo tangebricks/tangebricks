@@ -2,7 +2,7 @@
 
 # User Profile & Preferences
 
-`@tangebricks/user-profile` · version 1.0.0 · beta tier · identity
+`@tangebricks/user-profile` · version 1.0.1 · beta tier · identity
 
 > User profiles, avatars, locale, and theme settings.
 

@@ -2,7 +2,7 @@
 
 # Platform Operator Console
 
-`@tangebricks/platform-admin` · version 2.2.0 · production tier · governance
+`@tangebricks/platform-admin` · version 2.2.1 · production tier · governance
 
 > Audited operator actions across workspaces: credit grants, suspension, flag overrides and user approval.
 

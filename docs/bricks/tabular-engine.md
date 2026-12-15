@@ -2,7 +2,7 @@
 
 # Spreadsheet & Tabular Engine
 
-`@tangebricks/tabular-engine` · version 1.0.0 · beta tier · data
+`@tangebricks/tabular-engine` · version 1.0.1 · beta tier · data
 
 > CSV bulk import, field mapping, and grid views.
 

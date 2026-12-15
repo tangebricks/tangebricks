@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.2.1 — current copyright holders in NOTICE
+
+### Changed
+
+- NOTICE names the current copyright holders; no code change.
+
 ## 4.2.0 — routes declared one by one (story 6.11)
 
 ### Added

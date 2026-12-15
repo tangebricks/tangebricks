@@ -2,7 +2,7 @@
 
 # Edge Traffic Armor
 
-`@tangebricks/edge-traffic-armor` · version 3.1.0 · production tier · governance
+`@tangebricks/edge-traffic-armor` · version 3.1.1 · production tier · governance
 
 > Rate limiting, IP rules, bot checks, and incident logs.
 
