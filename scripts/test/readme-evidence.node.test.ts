@@ -135,7 +135,8 @@ describe("README generated section (readme:check)", () => {
 
   it("names the project Tangebricks, links SECURITY.md, CONTRIBUTING.md and the threat model, and states pre-1.0 status", () => {
     const text = readme();
-    expect(text).toMatch(/^# Tangebricks/m);
+    // The title is either a Markdown heading or the centred <h1> holding the lockup, whose alt text is the name.
+    expect(text).toMatch(/^# Tangebricks|<h1[^>]*>\s*<picture>[\s\S]*?alt="Tangebricks"[\s\S]*?<\/h1>/m);
     expect(text).toContain("](SECURITY.md)");
     expect(text).toContain("](CONTRIBUTING.md)");
     expect(text).toContain("](docs/threat-model.md)");
