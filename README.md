@@ -1,52 +1,172 @@
-<p>
+<h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/brand/lockup-horizontal.svg" />
-    <img src="docs/brand/lockup-horizontal-on-light.svg" alt="tangebricks" width="348" />
+    <img src="docs/brand/lockup-horizontal-on-light.svg" alt="Tangebricks" width="320" />
   </picture>
+</h1>
+
+<p align="center">
+  <strong>Build a multi-tenant SaaS backend from bricks, on your own Cloudflare account, with AI agents built in.</strong>
 </p>
 
-# Tangebricks
+<p align="center">
+  <a href="https://www.npmjs.com/package/@tangebricks/create"><img src="https://img.shields.io/npm/v/@tangebricks/create?label=npm%20create%20%40tangebricks&labelColor=111111&color=9aa1ab" alt="npm version of @tangebricks/create" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-Apache--2.0-9aa1ab?labelColor=111111" alt="Licence: Apache-2.0" /></a>
+  <a href="https://github.com/tangebricks/tangebricks/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/tangebricks/tangebricks/ci.yml?branch=main&label=CI&labelColor=111111" alt="CI status" /></a>
+</p>
 
-> **Status:** pre-1.0 beta. **Not production-ready.** Do not put real customers' data or money on it yet. Payments run in test mode only.
+<p align="center">
+  Pre-1.0 beta. Not production-ready yet, and payments run in test mode only. See <a href="#status-honestly">Status, honestly</a>.
+</p>
 
-Tangebricks is an open-source platform for building multi-tenant SaaS backends on the Cloudflare edge (Workers, D1, Workflows, Durable Objects) from reusable **bricks**: wallet, auth, workspaces, webhooks, audit trail and more. A blueprint names the bricks and entities you want; the assembler turns it into a Worker project, and the deploy tooling publishes it into **your own Cloudflare account**.
+<p align="center">
+  <img src="docs/readme/hero.gif" alt="A blueprint checks off auth, workspaces and wallet while Tuck, the mascot, lays the matching bricks; then Tuck carries the finished app over a hill to a flag that says your account." width="960" />
+</p>
 
-You can start an app from a template with `npm create`, and own its code from then on. Or you can build one in the visual studio, where people and AI agents edit the same blueprint through an MCP endpoint. Every app can also serve its own MCP server, so other agents can use it with an API key.
+<p align="center">
+  <a href="docs/quick-start.md">Quick start</a> ·
+  <a href="docs/bricks/README.md">Bricks</a> ·
+  <a href="docs/mcp-on-your-app.md">Agents</a> ·
+  <a href="https://tangebricks.com">tangebricks.com</a>
+</p>
 
-- **Website:** [tangebricks.com](https://tangebricks.com).
-- **Licence:** [Apache-2.0](LICENSE).
-- **Name:** the project was renamed to Tangebricks. The repository is `tangebricks/tangebricks` and the packages are published as `@tangebricks/*`; the command line tool is still `projectx`, and some code and older docs still say ProjectX.
-- **Where it runs:** your own Cloudflare account. There is no hosted service.
-- **Payments:** test mode only (beta). The wallet has no default payment gateway: until one is configured its payment routes answer 503 `NOT_CONFIGURED`. A Stripe adapter exists in `packages/gateway-adapters`; no live payment has been taken. See [docs/payments-beta.md](docs/payments-beta.md).
+## Why tangebricks
 
-## Start here
+<img src="docs/readme/tuck-wave.svg" alt="Tuck, the tangebricks mascot, waving" width="124" align="right" />
 
-You need Node.js 22.12 or later and a Cloudflare account. No checkout of this repository is needed:
+**Bricks, not boilerplate.** Sign-in, workspaces, a credit wallet, webhooks and an audit trail are each a brick with its
+own routes, D1 migrations and tests. A cross-tenant attack suite checks that one workspace cannot reach another's rows.
+You pick bricks, and the assembler turns them into a Cloudflare Worker project. The same blueprint always gives the same
+files.
+
+**Your account, your code.** The app deploys with `wrangler` to your Cloudflare account and bills there. There is no
+tangebricks server in the middle. The generated project is plain TypeScript (a Hono app) that you can read, change, or
+eject and keep.
+
+**Agents can use it and build it.** An app made from either template serves its own MCP server, so an agent with an
+API key can call its routes under the same checks a person gets. Studio has an MCP endpoint too, so Claude Code or Cursor can edit your
+blueprint. Changes that touch money or delete things, and every deploy, wait for you.
+
+## Start in 60 seconds
+
+You need **Node.js 22.12 or later** and a **Cloudflare account** (to deploy, and for Workers AI calls, which have no local
+version). No checkout of this repository is needed.
 
 ```sh
 npm create @tangebricks@latest my-app
 cd my-app
-npm run dev
+npm run dev          # local D1 + wrangler dev on http://localhost:8787
 ```
 
-Then `npx wrangler login` once, and `npm run deploy`. The [quick start](docs/quick-start.md) explains each step, the two
-templates, and how agents use the app from day one.
+<p align="center">
+  <img src="docs/readme/terminal.gif" alt="A terminal runs npm create @tangebricks@latest my-app, which installs 106 packages and prints the next steps; then npm run dev applies 31 migrations to a local D1 database and wrangler answers GET /readyz with 200." width="960" />
+</p>
 
-## Guides
+When you are ready to put it online:
 
-- [Quick start](docs/quick-start.md): a new app with `npm create @tangebricks`, run locally and deployed.
-- [How changes go live](docs/how-changes-go-live.md): from an edit to the deployed app, for an app made with `npm create`
-  and for one built in Studio.
-- [MCP setup for Claude Code and Cursor](docs/mcp-setup.md): connect an agent to your app's `/mcp`, or to Studio's.
-- [Troubleshooting](docs/troubleshooting.md): what an error means and what to do about it.
-- [Workers Free vs Paid](docs/workers-free-vs-paid.md): what an app uses on Cloudflare, and which limits matter.
-- [Payments (beta)](docs/payments-beta.md): what works without a provider, and test mode.
-- [Eject](docs/eject.md): take an app with you as a plain npm and wrangler project.
-- [Brick reference](docs/bricks/README.md): what each published brick does, how mature it is, and how it fared in
-  conformance and attack testing.
-- [MCP on your app](docs/mcp-on-your-app.md): the app's own MCP server, its tools and rules.
+```sh
+npx wrangler login   # once
+npm run deploy       # creates the D1 database, applies migrations, sets secrets, deploys the Worker
+```
 
-## What works today
+The [quick start](docs/quick-start.md) walks through each step, the two templates, and the app's settings. If something
+goes wrong, see [troubleshooting](docs/troubleshooting.md).
+
+## What you can build
+
+`npm create` starts from one of two templates. Pick one with `-- --preset <name>`.
+
+| Template | What you get |
+| :-- | :-- |
+| `reference-ai-saas` (default) | An AI SaaS on credits: sign-in, workspaces, an LLM gateway billed in credits, plans, usage metering, API keys, an audit trail and a landing page. |
+| `b2b-workspace-app` | A B2B workspace app: sign-in, workspaces, roles, API keys, an audit trail, feature flags, in-app notifications and outbound webhooks. |
+
+From there, add your own tables with `npm run add-entity` and the bricks you need. Some apps the published bricks
+already cover:
+
+| App | Bricks it leans on |
+| :-- | :-- |
+| Expense tracker for a team | an `expenses` table, [binary-assets](docs/bricks/binary-assets.md) for receipt files, [tabular-engine](docs/bricks/tabular-engine.md) for CSV imports, [rbac-policy](docs/bricks/rbac-policy.md) for approvers, [audit-trail](docs/bricks/audit-trail.md) |
+| Parts inventory | a `parts` table, [search-faceted](docs/bricks/search-faceted.md), [tabular-engine](docs/bricks/tabular-engine.md) for CSV imports, [in-app-notifications](docs/bricks/in-app-notifications.md) |
+| Digital-goods store | [checkout-gateway](docs/bricks/checkout-gateway.md) (test mode), [binary-assets](docs/bricks/binary-assets.md) for the files, [outbound-webhooks](docs/bricks/outbound-webhooks.md) |
+| Internal tools | [platform-admin](docs/bricks/platform-admin.md), [feature-flags](docs/bricks/feature-flags.md), [rbac-policy](docs/bricks/rbac-policy.md), [audit-trail](docs/bricks/audit-trail.md) |
+
+These are combinations, not shipped examples. You write the tables and screens. Money moves in test mode only during
+the beta.
+
+## Bricks
+
+34 published bricks on npm as `@tangebricks/<brick>`. **Bold** bricks are in the production tier (11); the rest are beta
+(23). "Production" is a tier inside this beta project, not a promise about your production.
+[Maturity tiers](docs/maturity-tiers.md) explains how a brick earns its tier. Each brick's page lists its routes, tables and attack-test results.
+
+| Group | Bricks |
+| :-- | :-- |
+| Identity and access | **[core-auth](docs/bricks/core-auth.md)** · **[multi-workspace](docs/bricks/multi-workspace.md)** · **[rbac-policy](docs/bricks/rbac-policy.md)** · **[public-api-keys](docs/bricks/public-api-keys.md)** · [identity-federation](docs/bricks/identity-federation.md) · [oidc-verify](docs/bricks/oidc-verify.md) · [user-profile](docs/bricks/user-profile.md) · [user-onboarding](docs/bricks/user-onboarding.md) |
+| Money | **[subscription-plans](docs/bricks/subscription-plans.md)** · **[metered-usage](docs/bricks/metered-usage.md)** · [credit-wallet](docs/bricks/credit-wallet.md) · [checkout-gateway](docs/bricks/checkout-gateway.md) |
+| Data and AI | **[dynamic-entities](docs/bricks/dynamic-entities.md)** · [tabular-engine](docs/bricks/tabular-engine.md) · [search-faceted](docs/bricks/search-faceted.md) · [vector-memory](docs/bricks/vector-memory.md) · [document-parsing](docs/bricks/document-parsing.md) · [binary-assets](docs/bricks/binary-assets.md) · [llm-gateway](docs/bricks/llm-gateway.md) · [product-analytics](docs/bricks/product-analytics.md) |
+| Messaging and integrations | **[in-app-notifications](docs/bricks/in-app-notifications.md)** · [omnichannel-outbound](docs/bricks/omnichannel-outbound.md) · [live-chat](docs/bricks/live-chat.md) · [threaded-discussions](docs/bricks/threaded-discussions.md) · [outbound-webhooks](docs/bricks/outbound-webhooks.md) · [webhook-gateway](docs/bricks/webhook-gateway.md) · [integration-connections](docs/bricks/integration-connections.md) |
+| Operations and security | **[audit-trail](docs/bricks/audit-trail.md)** · **[platform-admin](docs/bricks/platform-admin.md)** · **[edge-traffic-armor](docs/bricks/edge-traffic-armor.md)** · [feature-flags](docs/bricks/feature-flags.md) · [data-privacy-gdpr](docs/bricks/data-privacy-gdpr.md) · [cron-alarms](docs/bricks/cron-alarms.md) · [queue-jobs](docs/bricks/queue-jobs.md) |
+
+Experimental bricks are not published, and the unsafe ones are hidden from the default catalog (listed under
+[Proof, not promises](#proof-not-promises)). To use a brick in a Worker you already have, see
+[using bricks outside the monorepo](docs/using-bricks-outside-the-monorepo.md).
+
+## Agents built in
+
+**Your app is an MCP server.** Both templates include API keys and the audit trail, so the app serves MCP at `/mcp`. An
+agent connects with a workspace API key; each tool is one of the app's own routes, called with that key's workspace and
+scopes, and every call is written to the audit log. See [MCP on your app](docs/mcp-on-your-app.md) and
+[MCP setup for Claude Code and Cursor](docs/mcp-setup.md).
+
+**New tables come with tools.** `npm run add-entity notes title:text! done:boolean` adds the table's declaration,
+migration, routes and privacy rule, bound to the caller's workspace. Its MCP tools appear when the app restarts. See
+[add a table](docs/add-a-table.md).
+
+**Agents can build the app, and you stay in charge.** In this clip from the demo, Claude Code proposes a change
+that touches money. It arrives in Studio's Inbox marked risky, and nothing changes until a person accepts it.
+
+<!-- DEMO-VIDEO: replace the teaser link with the user-attachments URL -->
+<p align="center">
+  <img src="docs/readme/demo-teaser.gif" alt="Real run, sped up: Claude Code works through Studio's MCP tools on the left while Studio's Inbox on the right receives its proposal; the proposal opens, marked risky because it adds a workflow that moves money, with the note that nothing changes until you accept." width="960" />
+</p>
+
+<p align="center">
+  <img src="docs/readme/tuck-cheer.svg" alt="Tuck, the tangebricks mascot, cheering" width="140" /><br />
+  <sub>Accepted, approved, deployed to preview. Each accepted change is a blueprint revision you can revert.</sub>
+</p>
+
+## Studio
+
+Studio is a visual editor for the blueprint. People and agents edit the same blueprint through the same operations and
+the same checks. An agent's change arrives in your Inbox as a suggestion; a risky change always waits for you, and a
+deploy waits for your approval. Every change lands in History, where you can undo it.
+
+<p align="center">
+  <img src="docs/readme/studio.gif" alt="Studio: a person turns on the feature-flags brick; Claude Code suggests adding an invoices table; the suggestion opens in the Inbox with its risk and revision, the person accepts it, and History shows who suggested and who accepted the change." width="900" />
+</p>
+
+There is no hosted Studio yet. It runs from a checkout of this repository.
+[How changes go live](docs/how-changes-go-live.md#an-app-built-in-studio-or-over-mcp) follows an edit in Studio or over
+MCP to your deployed app.
+
+## Own it
+
+- **Your Cloudflare account.** The app is one Worker and one D1 database there.
+  [Workers Free vs Paid](docs/workers-free-vs-paid.md) says which limits matter on each plan.
+- **Your code.** An app made with `npm create` is an ordinary Workers project from day one. `projectx eject` writes any
+  blueprint as a folder that builds with plain `npm` and `wrangler`, and an app already running can take over its own
+  database. See [eject](docs/eject.md).
+- **Open source.** Apache-2.0, no hosted service, no lock-in.
+
+## Proof, not promises
+
+The numbers on this page come from evidence committed in this repository. The project began as a measured proof of
+concept, and each architectural claim is a hypothesis in [`hypotheses.json`](hypotheses.json) with pass and kill thresholds, and
+`pnpm poc:verify` measures them. A cross-tenant attack suite signs in as one workspace and goes after another's rows.
+
+<details>
+<summary><strong>What works today.</strong> Hypotheses, live evidence, brick tiers and attack-suite results, generated from the evidence.</summary>
 
 Everything in this section is generated from the committed evidence by `pnpm readme:generate`, and `pnpm readme:check` (also run by `pnpm proof:check`) fails if it drifts. Do not edit it by hand.
 
@@ -109,121 +229,71 @@ Violations 0, failures 0; known failures matched 0; known-failures registry (`pa
 Test counts are not part of the committed evidence, so none is shown here; run `pnpm test` to see them.
 <!-- generated:what-works:end -->
 
-## What does not work yet
+</details>
 
-- **Quarantined bricks** (listed above) are unsafe or stubs. They are hidden from the default catalog and from the MCP `list_bricks` answer (story 0.11) and must not be used.
-- **Studio deploys** go through the real Cloudflare REST client ([docs/live-deploy.md](docs/live-deploy.md)), but they have been proved only by scripted live runs on a test account. There is no hosted Studio.
+**How the evidence works.** `pnpm proof:check` re-measures the offline hypotheses and compares them with
+`evidence/verdicts.json`, checks [`PROOF.md`](PROOF.md) and the section above, and checks the sha256 of every recorded
+live run in `evidence/deployed/`. Live runs are recorded, not re-run, and are labelled **stale** once a newer release
+ships. No pass or kill threshold has changed since it was committed; for H0–H3 the thresholds and the code arrived in
+the same commit, so they were not set in advance. The full method, including one past hand edit that is recorded rather
+than hidden, is in [CONTRIBUTING.md](CONTRIBUTING.md#evidence-and-proof-commands), with the results in
+[PROOF.md](PROOF.md) and the stamps explained in [evidence provenance](docs/evidence-provenance.md).
+
+## Status, honestly
+
+Tangebricks is **pre-1.0 beta** and **not production-ready**. Do not put real customers' data or money on it yet.
+
+- **Payments are test mode only.** The wallet has no default payment gateway: until one is configured its payment routes
+  answer 503 `NOT_CONFIGURED`. Stripe and Cashfree adapters exist in `packages/gateway-adapters`; no live payment has been
+  taken. See [payments (beta)](docs/payments-beta.md).
+- **Quarantined bricks** (listed in the evidence above) are unsafe or stubs. They are hidden from the default catalog and
+  from the MCP `list_bricks` answer, and must not be used.
+- **Studio deploys** use the real Cloudflare REST client ([live deploy](docs/live-deploy.md)) but have been proved only by
+  scripted live runs on a test account. There is no hosted Studio.
 - **Restore** of a D1 database has only been drilled against a fake Cloudflare.
-- **The MCP endpoint** has been driven by a real model only in the agent benchmark ([docs/benchmark.md](docs/benchmark.md)), on a test account with a few private briefs. The self-correction evaluation still uses scripted sessions, not a language model.
-- **Live evidence** comes from single runs on one day; see the live-evidence table for dates and staleness.
+- **The MCP endpoint** has been driven by a real model only in the [agent benchmark](docs/benchmark.md), on a test account
+  with a few private briefs. The self-correction evaluation still uses scripted sessions.
+- **Live evidence** comes from single runs on one day; the live-evidence table shows dates and staleness.
 
-The full list of known risks, and the stories that fix them, is in the [threat model](docs/threat-model.md).
+The [threat model](docs/threat-model.md) lists known risks and the stories that fix them.
 
-## How the evidence works
-
-The project started as a measured proof of concept. Each architectural claim is a hypothesis in [`hypotheses.json`](hypotheses.json) with pass and kill thresholds; `pnpm poc:verify` measures them and writes `evidence/verdicts.json`, and [`PROOF.md`](PROOF.md) is generated from that file.
-
-- **Thresholds.** No pass or kill threshold in `hypotheses.json` has changed since it was committed. For H0–H3 the thresholds and the code arrived in the same commit, so they were not set in advance. H4 was retired ([docs/retired-hypotheses.md](docs/retired-hypotheses.md)).
-- **Offline re-measurement.** `pnpm proof:check` re-runs the offline hypotheses into a temporary directory and compares them with `evidence/verdicts.json`, checks the hash of the inputs, compares `PROOF.md` with what `pnpm proof:generate` would write, and checks the "What works today" section above.
-- **Live results are recorded, not re-run.** H10, H11, H12, the hosted half of H5 and the deployed half of H9 rest on recorded live runs in `evidence/deployed/`. The verifier only re-reads those files.
-- **Live evidence integrity.** `evidence/deployed/integrity.json` holds the sha256 and run timestamp of every live result file. `pnpm proof:check` fails when a result file changes while its run timestamp does not (an edit without a re-run), or when a result file has no entry. After a genuine live re-run, record it with `pnpm evidence:record-live`, then run `pnpm readme:generate`. One past hand edit is recorded rather than hidden: two H12 result files were edited on 2026-10-28 without a re-run. `integrity.json` keeps both pinned as "hand-edited, unverified" (they now sit in `evidence/deployed/attempts/`), and the table above would carry that label if either became H12's current result again. H12's current result is the re-run of 2026-12-03.
-- **Releases.** `pnpm release:check --ref <commit>` fails when live evidence started before the day of the newest release in that commit's CHANGELOG.md and the README does not label it stale. `pnpm release:prepare` writes a release's notes and evidence snapshot before `pnpm release` cuts it (see "Cutting a release" in [CONTRIBUTING.md](CONTRIBUTING.md)). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
-- **Refreshing evidence.** `pnpm evidence:refresh` regenerates the local evidence, `PROOF.md` and the section above in one pass on a clean tree, then runs the checks. It never touches `evidence/deployed/`. On pull requests from this repository, CI runs it for you and commits the result ([evidence provenance](docs/evidence-provenance.md#refreshed-by-ci-on-pull-requests)).
-
-## Working on this repository
-
-This part is for working on Tangebricks itself, from a checkout. To build an app with it, you need none of this: see
-[Start here](#start-here).
-
-Prerequisites: Node.js 24 or later, pnpm 10.18.
-
-```powershell
-pnpm install --frozen-lockfile
-
-# Run the complete test suite
-pnpm test
-
-# Typecheck every package and client
-pnpm typecheck
-
-# Local gate before a pull request: typecheck plus the tests your change affects
-pnpm check:changed
-```
-
-### Evidence and proof commands
-
-```powershell
-pnpm poc:verify            # measure every hypothesis and write evidence/verdicts.json
-pnpm poc:verdict           # print the register's decision
-pnpm proof:check           # re-measure offline, check PROOF.md, live-evidence integrity and the README section
-pnpm readme:generate       # rewrite the "What works today" section from evidence
-pnpm readme:check          # fail if that section differs from the evidence
-pnpm docs:bricks           # rewrite the brick reference pages (docs/bricks) from manifests and evidence
-pnpm docs:bricks:check     # fail if a brick reference page differs from what they generate
-pnpm evidence:check        # check evidence provenance stamps
-pnpm evidence:record-live  # record a genuine live re-run in evidence/deployed/integrity.json
-pnpm release:check         # fail if live evidence older than the release's day is not labelled stale
-```
-
-### Live deploy and teardown
-
-The live scripts (`pnpm poc:deploy`, `pnpm poc:graphs`, `pnpm poc:h5-hosted`, `pnpm poc:deploy:mcp`) need a Cloudflare API token for your own account in an env file outside the repository. To remove what they created:
-
-```powershell
-# Dry run: lists the resources in the deployment ledger
-node "--env-file=path/to/.env" scripts/poc-teardown.ts --state-dir path/to/poc-state
-
-# Remove every resource listed in the ledger
-node "--env-file=path/to/.env" scripts/poc-teardown.ts --state-dir path/to/poc-state --yes
-```
-
-### Repository layout
-
-```text
-tangebricks/
-├── bricks/          # the bricks: one folder per brick (manifest, src, migrations, tests); e.g. bricks/credit-wallet
-├── packages/
-│   ├── assembler/   # blueprint -> Worker project (deterministic, offline)
-│   ├── blueprint/   # blueprint operations, revisions, revert
-│   ├── runtime/     # graph interpreter (no code generation)
-│   ├── sdk/         # tenant context, route contracts, graph validator
-│   ├── mcp-server/  # MCP endpoint (Streamable HTTP) over the blueprint
-│   ├── deploy/      # Cloudflare REST provisioner, bundler, Workflow runner
-│   ├── integrations/# OpenAPI importer and integration packs
-│   ├── telemetry/   # events and redaction
-│   ├── core-nodes/  # first-party workflow nodes: triggers, logic, transforms, batch, HTTP
-│   ├── gateway-adapters/ # payment gateway adapters (Stripe) for the credit wallet
-│   └── harness/     # hypothesis register, verdict rules, evidence recorder
-├── apps/
-│   ├── studio-api/  # studio backend
-│   └── studio-web/  # studio frontend (React Flow)
-├── scripts/         # verification, evidence, deploy and check scripts
-├── evidence/        # measured evidence; evidence/deployed holds recorded live runs
-├── hypotheses.json  # the hypothesis register
-└── PROOF.md         # generated from evidence/verdicts.json
-```
-
-The credit wallet keeps a **single-entry** ledger: one `credit_ledger` row per change, with the balance after it.
+**Name.** The project was renamed to Tangebricks. Packages are `@tangebricks/*`; the command line tool is still
+`projectx`, and some code and older docs still say ProjectX.
 
 ## Beta terms and support
 
-Tangebricks is pre-1.0 beta software provided **as is**, without warranty of any kind, under the [Apache License 2.0](LICENSE) (see sections 7 and 8 of the licence). There is no hosted service and no SLA. It deploys into your own Cloudflare account, and you own your code and data. **Payments run in test mode only:** don't take real money or store real customers' data with it yet.
+Tangebricks is pre-1.0 beta software provided **as is**, without warranty of any kind, under the
+[Apache License 2.0](LICENSE) (sections 7 and 8). There is no hosted service and no SLA. It deploys into your own
+Cloudflare account, and you own your code and data.
 
 - **Questions and ideas:** [GitHub Discussions](https://github.com/tangebricks/tangebricks/discussions)
 - **Bugs and feature requests:** [GitHub issues](https://github.com/tangebricks/tangebricks/issues/new/choose)
 - **Security problems:** report privately, as [SECURITY.md](SECURITY.md) describes
-- **Private beta:** a small group of builders tries bricks on real features. Ask in [Discussions](https://github.com/tangebricks/tangebricks/discussions) if you'd like to join.
+- **Private beta:** a small group of builders tries bricks on real features. Ask in
+  [Discussions](https://github.com/tangebricks/tangebricks/discussions) if you'd like to join.
 
 ## Security
 
-- Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md). Do not open public issues for them.
-- Known risks and their status: [docs/threat-model.md](docs/threat-model.md).
-- Integration egress and fetcher rules: [docs/security-model.md](docs/security-model.md).
+Report vulnerabilities privately as [SECURITY.md](SECURITY.md) describes, never in a public issue. The
+[security model](docs/security-model.md) covers integration egress and fetcher rules.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Commits need a DCO `Signed-off-by` line, and `pnpm check:changed` must pass.
+Working on Tangebricks itself (setup, tests, evidence commands, releases, repository layout) is in
+[CONTRIBUTING.md](CONTRIBUTING.md). Commits need a DCO `Signed-off-by` line, and `pnpm check:changed` must pass. Small,
+checked first tasks are labelled
+[`good first issue`](https://github.com/tangebricks/tangebricks/labels/good%20first%20issue).
 
 ## Licence
 
 Apache License 2.0. See [LICENSE](LICENSE).
+
+---
+
+<p align="center">
+  <img src="docs/readme/tuck-rest.svg" alt="Tuck, the tangebricks mascot, asleep on a finished brick wall under a sky of check marks" width="560" />
+</p>
+
+<p align="center">
+  <a href="https://tangebricks.com">tangebricks.com</a> · <a href="docs/quick-start.md">Quick start</a> · <a href="https://github.com/tangebricks/tangebricks/discussions">Discussions</a>
+</p>

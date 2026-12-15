@@ -21,12 +21,13 @@ You need Node.js 24 or later (`engines` in `package.json`) and pnpm 10.18.0 (`pa
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm test
-pnpm check:changed
+pnpm test            # the complete test suite
+pnpm typecheck       # every package and client
+pnpm check:changed   # local gate before a pull request: typecheck plus the tests your change affects
 ```
 
-`pnpm install` also installs the git hooks (see [Git hooks](#git-hooks)). `pnpm test` runs the whole suite;
-`pnpm check:changed` typechecks and runs only the tests your change affects, and is what you run before a pull request.
+`pnpm install` also installs the git hooks (see [Git hooks](#git-hooks)). `pnpm check:changed` is what you run before
+a pull request.
 
 ### Where things live
 
@@ -39,6 +40,97 @@ pnpm check:changed
 - `docs/`: the guides. `docs/bricks/` is generated; do not edit it by hand.
 - `evidence/`: measured results that scripts write. Never edit a file there by hand (see
   [Tests and the working tree](#tests-and-the-working-tree)).
+
+The full layout is under [Repository layout](#repository-layout).
+
+## Working on this repository
+
+[Set up](#set-up) has the everyday commands. This section covers the evidence, the live scripts and the layout.
+
+### Evidence and proof commands
+
+The README's "What works today" section, `PROOF.md` and the brick reference pages are generated from `evidence/`. These
+commands measure, generate and check them:
+
+```sh
+pnpm poc:verify            # measure every hypothesis and write evidence/verdicts.json
+pnpm poc:verdict           # print the register's decision
+pnpm proof:check           # re-measure offline, check PROOF.md, live-evidence integrity and the README section
+pnpm readme:generate       # rewrite the "What works today" section from evidence
+pnpm readme:check          # fail if that section differs from the evidence
+pnpm docs:bricks           # rewrite the brick reference pages (docs/bricks) from manifests and evidence
+pnpm docs:bricks:check     # fail if a brick reference page differs from what they generate
+pnpm evidence:check        # check evidence provenance stamps
+pnpm evidence:record-live  # record a genuine live re-run in evidence/deployed/integrity.json
+pnpm evidence:refresh      # regenerate local evidence, PROOF.md and the README section on a clean tree, then check
+pnpm release:check         # fail if live evidence older than the release's day is not labelled stale
+```
+
+How the checks fit together:
+
+- **Thresholds.** No pass or kill threshold in `hypotheses.json` has changed since it was committed. For H0–H3 the
+  thresholds and the code arrived in the same commit, so they were not set in advance. H4 was retired
+  ([docs/retired-hypotheses.md](docs/retired-hypotheses.md)).
+- **Offline re-measurement.** `pnpm proof:check` re-runs the offline hypotheses into a temporary directory and compares
+  them with `evidence/verdicts.json`, checks the hash of the inputs, compares `PROOF.md` with what `pnpm proof:generate`
+  would write, and checks the README's generated section.
+- **Live results are recorded, not re-run.** H10, H11, H12, the hosted half of H5 and the deployed half of H9 rest on
+  recorded live runs in `evidence/deployed/`. The verifier only re-reads those files.
+- **Live evidence integrity.** `evidence/deployed/integrity.json` holds the sha256 and run timestamp of every live result
+  file. `pnpm proof:check` fails when a result file changes while its run timestamp does not (an edit without a re-run),
+  or when a result file has no entry. After a genuine live re-run, record it with `pnpm evidence:record-live`, then run
+  `pnpm readme:generate`. One past hand edit is recorded rather than hidden: two H12 result files were edited on
+  2026-10-28 without a re-run. `integrity.json` keeps both pinned as "hand-edited, unverified" (they now sit in
+  `evidence/deployed/attempts/`), and the README's live-evidence table would carry that label if either became H12's
+  current result again. H12's current result is the re-run of 2026-12-03.
+- **Releases.** `pnpm release:check --ref <commit>` fails when live evidence started before the day of the newest release
+  in that commit's CHANGELOG.md and the README does not label it stale. See [Cutting a release](#cutting-a-release).
+- **Refreshing evidence.** `pnpm evidence:refresh` never touches `evidence/deployed/`. On pull requests from this
+  repository, CI runs it for you and commits the result
+  ([evidence provenance](docs/evidence-provenance.md#refreshed-by-ci-on-pull-requests)).
+
+### Live deploy and teardown
+
+The live scripts (`pnpm poc:deploy`, `pnpm poc:graphs`, `pnpm poc:h5-hosted`, `pnpm poc:deploy:mcp`) need a Cloudflare
+API token for your own account in an env file outside the repository. To remove what they created:
+
+```sh
+# Dry run: lists the resources in the deployment ledger
+node "--env-file=path/to/.env" scripts/poc-teardown.ts --state-dir path/to/poc-state
+
+# Remove every resource listed in the ledger
+node "--env-file=path/to/.env" scripts/poc-teardown.ts --state-dir path/to/poc-state --yes
+```
+
+### Repository layout
+
+```text
+tangebricks/
+├── bricks/          # the bricks: one folder per brick (manifest, src, migrations, tests); e.g. bricks/credit-wallet
+├── packages/
+│   ├── assembler/   # blueprint -> Worker project (deterministic, offline)
+│   ├── blueprint/   # blueprint operations, revisions, revert
+│   ├── runtime/     # graph interpreter (no code generation)
+│   ├── sdk/         # tenant context, route contracts, graph validator
+│   ├── mcp-server/  # MCP endpoint (Streamable HTTP) over the blueprint
+│   ├── deploy/      # Cloudflare REST provisioner, bundler, Workflow runner
+│   ├── create/      # npm create @tangebricks
+│   ├── cli/         # the projectx command line tool (eject and more)
+│   ├── integrations/# OpenAPI importer and integration packs
+│   ├── telemetry/   # events and redaction
+│   ├── core-nodes/  # first-party workflow nodes: triggers, logic, transforms, batch, HTTP
+│   ├── gateway-adapters/ # provider adapters: payments (Stripe, Cashfree), email and WhatsApp delivery
+│   └── harness/     # hypothesis register, verdict rules, evidence recorder
+├── apps/
+│   ├── studio-api/  # studio backend
+│   └── studio-web/  # studio frontend (React Flow)
+├── scripts/         # verification, evidence, deploy and check scripts
+├── evidence/        # measured evidence; evidence/deployed holds recorded live runs
+├── hypotheses.json  # the hypothesis register
+└── PROOF.md         # generated from evidence/verdicts.json
+```
+
+The credit wallet keeps a **single-entry** ledger: one `credit_ledger` row per change, with the balance after it.
 
 ## Before you open a pull request
 
