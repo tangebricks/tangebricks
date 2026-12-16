@@ -22,7 +22,7 @@ export async function activateTestSandbox(studioDb: D1Like, options: { project: 
          deployed_rev, preview_url, status, created_at, expires_at
        ) VALUES (?, ?, ?, 'px-sandboxes', 'test_build', 'test_code', 'test_graph', 1, ?, 'active', ?, ?)`,
     )
-    .bind(sandboxId, options.project, options.orgId, `https://${sandboxId}.sandbox.projectx.dev`, nowIso, expiresIso)
+    .bind(sandboxId, options.project, options.orgId, `https://${sandboxId}.sandbox.tangebricks.com`, nowIso, expiresIso)
     .run();
   const record = await getStudioSandboxPlatform().ensureDatabase(sandboxId);
   return { sandboxId, rawD1: record.rawD1 };

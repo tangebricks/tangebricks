@@ -115,6 +115,7 @@ import { defaultSandboxIdFor } from "./project-purge.ts";
 import { claimSandboxDeploy, guardSandboxUpload, releaseUnstartedSandboxDeployClaim, sandboxDeployStarted } from "./sandbox-deploy-guard.ts";
 import type { SandboxPlatform } from "../../../packages/deploy/src/sandbox-dispatcher.ts";
 import { migrationKey } from "../../../packages/deploy/src/migration-key.ts";
+import { sandboxOrigin } from "../../../packages/deploy/src/sandbox-host.ts";
 import type {
   AcceptProposalInput,
   ApplyBatchOutcome,
@@ -1790,7 +1791,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         try {
           return new URL(c.req.raw.url).origin;
         } catch {
-          return "https://studio.projectx.local";
+          return "https://studio.tangebricks.local";
         }
       })();
       const studioRequest: StudioRequestFn = async (path, init) => {
@@ -6743,7 +6744,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const appSlug = parsedBody.data.app.trim().toLowerCase();
     const suggestedRef = parsedBody.data.suggestedRef ?? `sec_${appSlug.replace(/[^a-z0-9_]/g, "_")}_conn`;
     const requestId = `connreq_${project}_${appSlug}_${Date.now()}`;
-    const connectUrl = `https://studio.projectx.local/projects/${encodeURIComponent(project)}/connections/new?app=${encodeURIComponent(appSlug)}&ref=${encodeURIComponent(suggestedRef)}`;
+    const connectUrl = `https://studio.tangebricks.local/projects/${encodeURIComponent(project)}/connections/new?app=${encodeURIComponent(appSlug)}&ref=${encodeURIComponent(suggestedRef)}`;
     const nowIso = new Date().toISOString();
 
     await db
@@ -13178,7 +13179,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
   });
 
   // Story 8.11: Try your app's sample request. The hosted sandbox runs inside this Worker (SandboxDispatchPlatform), and
-  // its own address (`https://<id>.sandbox.projectx.dev`) does not resolve, so Studio reaches the sandbox app through
+  // its own address (`https://<id>.sandbox.tangebricks.com`) does not resolve, so Studio reaches the sandbox app through
   // these routes. Read access to the project, as for every other sandbox read.
   //
   //   GET .../sandbox/app/data          -> the app's data tables this route can read, in the blueprint's order
@@ -13276,7 +13277,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     let answer: Response;
     try {
       answer = await sandboxPlatform.dispatchRequest(
-        new Request(`https://${active.sandbox_id}.sandbox.projectx.dev/data/${encodeURIComponent(table)}?${query}`, {
+        new Request(`${sandboxOrigin(active.sandbox_id)}/data/${encodeURIComponent(table)}?${query}`, {
           method: "GET",
           headers: { "x-px-sandbox-id": active.sandbox_id },
         }),

@@ -65,7 +65,7 @@ A caller `redirect_uri` (or `redirectUri`) on `GET /api/integrations/:provider/c
 
 Anything else answers `400 REDIRECT_URI_NOT_ALLOWED`, and no OAuth state is stored.
 
-As assembled, the routes get no `publicBaseUrl`, so the default callback URL is `https://app.projectx.local/api/integrations/<provider>/callback`. Until `publicBaseUrl` is wired, list the deployment's real callback URL in `allowedRedirectUris`.
+As assembled, the routes get no `publicBaseUrl`, so the default callback URL is `https://app.tangebricks.local/api/integrations/<provider>/callback`. Until `publicBaseUrl` is wired, list the deployment's real callback URL in `allowedRedirectUris`.
 
 | Setting | Type | Default | Notes |
 |---|---|---|---|

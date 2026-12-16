@@ -97,7 +97,7 @@ function target(project: string, sandboxId: string) {
 }
 
 function sandboxRequest(sandboxId: string, path: string, init?: RequestInit): Request {
-  return new Request(`https://${sandboxId}.sandbox.projectx.dev${path}`, {
+  return new Request(`https://${sandboxId}.sandbox.tangebricks.com${path}`, {
     ...init,
     headers: { ...(init?.headers as Record<string, string>), "x-px-sandbox-id": sandboxId },
   });
@@ -699,7 +699,9 @@ describe("Story 8.15: Studio's sandbox routes reach the sandbox's Durable Object
     // The data route reads at most the limit at the source (real SQLite in the DO).
     const sandboxId = deploy.body.sandboxId as string;
     const direct = await new DurableSandboxPlatform(namespace, project).dispatchRequest(
-      new Request(`https://${sandboxId}.sandbox.projectx.dev/data/ent_orders?workspaceId=workspace_A&limit=21`, { headers: { "x-px-sandbox-id": sandboxId } }),
+      new Request(`https://${sandboxId}.sandbox.tangebricks.com/data/ent_orders?workspaceId=workspace_A&limit=21`, {
+        headers: { "x-px-sandbox-id": sandboxId },
+      }),
     );
     expect(((await direct.json()) as { rows: unknown[] }).rows).toHaveLength(21);
   });

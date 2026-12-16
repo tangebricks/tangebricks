@@ -260,7 +260,7 @@ export function createMcpApp(options: McpOptions): Hono<McpEnv> {
             try {
               baseUrl = new URL(c.req.url).origin;
             } catch {
-              baseUrl = "https://studio.projectx.local";
+              baseUrl = "https://studio.tangebricks.local";
             }
           }
           const result = await tool.run(

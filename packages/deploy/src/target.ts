@@ -6,6 +6,7 @@ import type { Catalog, ProjectLock } from "@tangebricks/assembler";
 import { planLockChanges, planMigrations } from "./provisioner/plan-core.ts";
 import { AppliedMigrationSet, migrationKey } from "./migration-key.ts";
 import { reviewRollbackSchema } from "./rollback-review.ts";
+import { sandboxOrigin } from "./sandbox-host.ts";
 import type { RollbackSchemaReview } from "./rollback-review.ts";
 import type { LockPlan, MigrationPlan } from "./provisioner/plan-core.ts";
 import { APP_WORKSPACE, GRAPH_TABLE, LATENCY_TABLE } from "./worker/graph-run.ts";
@@ -2663,7 +2664,7 @@ export function createHostedSandboxProvisioner(options?: HostedSandboxProvisione
 
       const nextCodeHash = input.codeHash ?? input.bundle.sha256;
       const nextGraphHash = input.graphHash ?? input.bundle.sha256.slice(0, 12);
-      const previewUrl = `https://${target.sandboxId}.sandbox.projectx.dev`;
+      const previewUrl = sandboxOrigin(target.sandboxId);
 
       if (resolvedPlan.action === "noop" && existingRecord) {
         const finishNoop = await beginStep("d1_database", "d1_database", databaseName);

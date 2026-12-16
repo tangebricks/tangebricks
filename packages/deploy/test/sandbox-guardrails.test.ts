@@ -73,12 +73,12 @@ describe("Story 9.2 — Sandbox quotas, 7-day TTL expiry, and abuse/SSRF/live-pa
     // Seed 9,999 requests and run the 10,000th request via dispatcher
     platform.setDailyRequestCount("sbx-quota-10k", SANDBOX_DAILY_REQUEST_LIMIT - 1, clockMs);
 
-    const req10000 = await dispatcher.fetch(new Request("https://sbx-quota-10k.sandbox.projectx.dev/health"));
+    const req10000 = await dispatcher.fetch(new Request("https://sbx-quota-10k.sandbox.tangebricks.com/health"));
     expect(req10000.status).toBe(200);
     expect(platform.getDailyRequestCount("sbx-quota-10k", clockMs)).toBe(SANDBOX_DAILY_REQUEST_LIMIT);
 
     // 10,001st request must fail with 429 SANDBOX_QUOTA_EXCEEDED + upgrade CTA
-    const req10001 = await dispatcher.fetch(new Request("https://sbx-quota-10k.sandbox.projectx.dev/health"));
+    const req10001 = await dispatcher.fetch(new Request("https://sbx-quota-10k.sandbox.tangebricks.com/health"));
     expect(req10001.status).toBe(429);
     const body10001 = (await req10001.json()) as {
       error: {
@@ -94,7 +94,7 @@ describe("Story 9.2 — Sandbox quotas, 7-day TTL expiry, and abuse/SSRF/live-pa
 
     // Advancing clock to next UTC day resets the counter
     clockMs = Date.parse("2026-11-02T00:01:00.000Z");
-    const nextDayRes = await dispatcher.fetch(new Request("https://sbx-quota-10k.sandbox.projectx.dev/health"));
+    const nextDayRes = await dispatcher.fetch(new Request("https://sbx-quota-10k.sandbox.tangebricks.com/health"));
     expect(nextDayRes.status).toBe(200);
   });
 
@@ -153,7 +153,7 @@ describe("Story 9.2 — Sandbox quotas, 7-day TTL expiry, and abuse/SSRF/live-pa
     });
     const dispatcher = createSandboxDispatcher(platform);
     const writeRes = await dispatcher.fetch(
-      new Request("https://sbx-storage-cap.sandbox.projectx.dev/data/sample_items", {
+      new Request("https://sbx-storage-cap.sandbox.tangebricks.com/data/sample_items", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ id: "row_bytes_overflow", name: "TooBig" }),
@@ -168,7 +168,7 @@ describe("Story 9.2 — Sandbox quotas, 7-day TTL expiry, and abuse/SSRF/live-pa
     expect(writeErrBody.error.maxBytes).toBe(25 * 1024 * 1024);
 
     // GET (SELECT) and DELETE via dispatcher still succeed at 25 MB cap
-    const readRes = await dispatcher.fetch(new Request("https://sbx-storage-cap.sandbox.projectx.dev/data/sample_items"));
+    const readRes = await dispatcher.fetch(new Request("https://sbx-storage-cap.sandbox.tangebricks.com/data/sample_items"));
     expect(readRes.status).toBe(200);
   });
 
@@ -192,12 +192,12 @@ describe("Story 9.2 — Sandbox quotas, 7-day TTL expiry, and abuse/SSRF/live-pa
 
     // Before expiry (6 days later): returns 200 OK
     clockMs = startMs + 6 * 24 * 60 * 60 * 1000;
-    const activeRes = await dispatcher.fetch(new Request("https://sbx-ttl-7d.sandbox.projectx.dev/health"));
+    const activeRes = await dispatcher.fetch(new Request("https://sbx-ttl-7d.sandbox.tangebricks.com/health"));
     expect(activeRes.status).toBe(200);
 
     // Past 7-day TTL: returns 410 SANDBOX_EXPIRED
     clockMs = startMs + SANDBOX_TTL_MS + 1000;
-    const expiredRes = await dispatcher.fetch(new Request("https://sbx-ttl-7d.sandbox.projectx.dev/health"));
+    const expiredRes = await dispatcher.fetch(new Request("https://sbx-ttl-7d.sandbox.tangebricks.com/health"));
     expect(expiredRes.status).toBe(410);
     const expiredBody = (await expiredRes.json()) as {
       error: { code: string; message: string };
@@ -342,7 +342,7 @@ describe("Story 9.2 — Sandbox quotas, 7-day TTL expiry, and abuse/SSRF/live-pa
     const dispatcher = createSandboxDispatcher(platform);
     const read = async (query: string) => {
       prepared.mockClear();
-      const res = await dispatcher.fetch(new Request(`https://sbx-data-limit.sandbox.projectx.dev/data/ent_items${query}`));
+      const res = await dispatcher.fetch(new Request(`https://sbx-data-limit.sandbox.tangebricks.com/data/ent_items${query}`));
       expect(res.status).toBe(200);
       const body = (await res.json()) as { rows: Array<{ id: string }> };
       return { ids: body.rows.map((r) => r.id).sort(), sql: prepared.mock.calls.map((call) => call[0]).filter((sql) => sql.startsWith("SELECT * FROM")) };

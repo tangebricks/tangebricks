@@ -21,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `X-Tangebricks-Signature`, and its User-Agent is `tangebricks-webhook-dispatcher/1.0`. The MCP server reports its name
   as `tangebricks`. The old internal name "ProjectX" is gone from docs, comments and messages; storage names that
   deployed apps rely on (`_projectx_*` tables, key derivation strings, Cloudflare resource prefixes) are unchanged.
+- **Placeholder addresses use the product name or example.com.** The hosted sandbox address is
+  `<id>.sandbox.tangebricks.com` (one constant for routing and preview URLs; the hosted sandbox is not launched). The
+  default Studio and app base URLs are `studio.tangebricks.local` and `app.tangebricks.local`
+  (`@tangebricks/integration-connections`' default OAuth callback). `@tangebricks/checkout-gateway`'s gateway-less
+  placeholder checkout URL is `https://checkout.example.com/...`.
 
 ### Deprecated
 

@@ -183,7 +183,7 @@ const hypotheses = [
   {
     id: "H9",
     title: "H9: Agentic MCP Assembly",
-    target: "class:packages/mcp-server/src/mcp.ts#ProjectXMcpServer",
+    target: "function:packages/mcp-server/src/mcp.ts#createMcpApp",
     summary: "AI agents build complete SaaS apps using 4 MCP tools consuming only 14.1% of conversation tokens.",
   },
   {
@@ -404,8 +404,8 @@ const coreSymbols = [
     summary: "Deterministic project synthesizer (H6, H7) compiling full Cloudflare Worker in 770 ms.",
   },
   {
-    id: "class:packages/mcp-server/src/mcp.ts#ProjectXMcpServer",
-    name: "ProjectXMcpServer",
+    id: "function:packages/mcp-server/src/mcp.ts#createMcpApp",
+    name: "createMcpApp",
     file: "packages/mcp-server/src/mcp.ts",
     summary: "Streamable HTTP MCP Server (H9) enabling AI agents to build full-stack apps via 4 tools.",
   },
@@ -595,9 +595,9 @@ addEdge({
   direction: "forward",
   weight: 0.8,
 });
-addEdge({ source: "class:packages/mcp-server/src/mcp.ts#ProjectXMcpServer", target: "endpoint:/mcp/tools", type: "serves", direction: "forward", weight: 1.0 });
+addEdge({ source: "function:packages/mcp-server/src/mcp.ts#createMcpApp", target: "endpoint:/mcp/tools", type: "serves", direction: "forward", weight: 1.0 });
 addEdge({
-  source: "class:packages/mcp-server/src/mcp.ts#ProjectXMcpServer",
+  source: "function:packages/mcp-server/src/mcp.ts#createMcpApp",
   target: "function:packages/assembler/src/assemble.ts#assembleProject",
   type: "calls",
   direction: "forward",
@@ -719,7 +719,7 @@ const tour = [
     order: 6,
     title: "Agent-First Assembly via Model Context Protocol (H9)",
     description: "Learn how AI agents build entire production applications using 4 high-level MCP tools consuming only 14.1% of conversation tokens.",
-    nodeIds: ["concept:hypothesis/H9", "class:packages/mcp-server/src/mcp.ts#ProjectXMcpServer", "endpoint:/mcp/tools"],
+    nodeIds: ["concept:hypothesis/H9", "function:packages/mcp-server/src/mcp.ts#createMcpApp", "endpoint:/mcp/tools"],
     languageLesson:
       "Instead of having an LLM generate thousands of lines of raw boilerplate, the agent calls list_bricks -> enable_brick -> define_entity -> build_project.",
   },

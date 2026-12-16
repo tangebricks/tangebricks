@@ -139,7 +139,7 @@ export class CheckoutService {
       providerRef = created.providerRef;
     }
     // px-stub: without a payment gateway the checkout URL is a synthetic placeholder; no provider is called
-    const checkoutUrl = paymentGateway ? "" : `https://checkout.projectx.dev/${gateway}/${sessionId}`;
+    const checkoutUrl = paymentGateway ? "" : `https://checkout.example.com/${gateway}/${sessionId}`;
 
     try {
       await this.db
