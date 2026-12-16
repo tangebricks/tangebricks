@@ -3,6 +3,7 @@ import { checkControlPlaneSignature, ensureTelemetryTables } from "@tangebricks/
 import type { D1Like, D1Result, D1Statement } from "@tangebricks/sdk";
 import { APP_WORKSPACE, GRAPH_MIGRATIONS, GRAPH_TABLE, TELEMETRY_MIGRATION } from "./worker/graph-run.ts";
 import { migrationKey } from "./migration-key.ts";
+import { SANDBOX_HOST_SUFFIX } from "./sandbox-host.ts";
 
 export const SANDBOX_DAILY_REQUEST_LIMIT = 10_000;
 export const SANDBOX_DAILY_REQUEST_QUOTA = SANDBOX_DAILY_REQUEST_LIMIT;
@@ -1507,7 +1508,7 @@ export class SandboxDispatchPlatform implements SandboxPlatform {
         JSON.stringify({
           error: {
             code: "SANDBOX_NOT_FOUND",
-            message: "Could not resolve sandboxId from hostname (<sandboxId>.sandbox.projectx.dev) or x-px-sandbox-id header.",
+            message: `Could not resolve sandboxId from hostname (<sandboxId>${SANDBOX_HOST_SUFFIX}) or x-px-sandbox-id header.`,
           },
         }),
         { status: 404, headers: { "content-type": "application/json" } },
@@ -1608,7 +1609,7 @@ export function extractSandboxIdFromRequest(request: Request): string | null {
   try {
     const url = new URL(request.url);
     const host = url.hostname.toLowerCase();
-    const suffix = ".sandbox.projectx.dev";
+    const suffix = SANDBOX_HOST_SUFFIX;
     if (host.endsWith(suffix)) {
       const sub = host.slice(0, -suffix.length);
       if (sub && !sub.includes(".")) {

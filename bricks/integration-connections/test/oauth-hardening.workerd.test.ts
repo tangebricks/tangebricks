@@ -172,7 +172,7 @@ describe("story 1.15: integration-connections OAuth hardening (A10, A11, A12)", 
       "https://evil.example/cb",
       "https://studio.example.com/oauth/return/extra",
       "http://studio.example.com/oauth/return",
-      "https://app.projectx.local/api/integrations/other/callback",
+      "https://app.tangebricks.local/api/integrations/other/callback",
     ]) {
       for (const path of ["/api/integrations/google/connect", "/api/connect/google"]) {
         const res = await call(app, `${path}?redirect_uri=${encodeURIComponent(uri)}`, alice);

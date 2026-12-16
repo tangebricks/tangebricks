@@ -172,7 +172,7 @@ function parseAllowedRedirectUris(raw: string | readonly string[] | undefined): 
 
 /** The callback URL the brick itself serves for a provider: `<publicBaseUrl>/api/integrations/<provider>/callback`. */
 function defaultCallbackUrl(providerSlug: string, publicBaseUrl?: string): string {
-  const base = (publicBaseUrl ?? "https://app.projectx.local").replace(/\/+$/, "");
+  const base = (publicBaseUrl ?? "https://app.tangebricks.local").replace(/\/+$/, "");
   return `${base}/api/integrations/${providerSlug}/callback`;
 }
 
@@ -336,7 +336,7 @@ export async function completeWorkspaceOAuthCallback(
   }
 
   const cfg = resolveProviderConfig(providerSlug, params.adapter);
-  const redirectUri = stateRow.redirect_uri ?? `https://app.projectx.local/api/integrations/${providerSlug}/callback`;
+  const redirectUri = stateRow.redirect_uri ?? `https://app.tangebricks.local/api/integrations/${providerSlug}/callback`;
   let requestedScopes: string[] = cfg.defaultScopes;
   try {
     const parsedScopes = JSON.parse(stateRow.scopes);

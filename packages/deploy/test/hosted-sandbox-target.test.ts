@@ -82,7 +82,7 @@ describe("Story 9.1 — HostedSandboxTarget on Workers for Platforms dispatch na
 
     // 2. Apply provisions isolated px_sbx_<sandboxId> D1, applies migrations, uploads worker to px-sandbox-preview, binds keys
     const applied = await sandboxTarget.apply(artifact, parsed);
-    expect(applied.previewUrl).toBe("https://sbx-acme-preview-01.sandbox.projectx.dev");
+    expect(applied.previewUrl).toBe("https://sbx-acme-preview-01.sandbox.tangebricks.com");
     expect(applied.buildHash).toBe(artifact.buildHash);
     expect(applied.databaseName).toBe("px_sbx_sbx-acme-preview-01");
     expect(applied.bindings?.PX_CONN_KEY).toMatch(/^px_conn_key_/);
@@ -129,7 +129,7 @@ describe("Story 9.1 — HostedSandboxTarget on Workers for Platforms dispatch na
     expect(platform.getDatabase("sbx-acme-preview-01")).toBeNull();
   });
 
-  it("AC 2: sandbox-dispatcher routes <sandboxId>.sandbox.projectx.dev to DISPATCH_NAMESPACE.get(sandboxId) and forwards /__px/events to studio-api", async () => {
+  it("AC 2: sandbox-dispatcher routes <sandboxId>.sandbox.tangebricks.com to DISPATCH_NAMESPACE.get(sandboxId) and forwards /__px/events to studio-api", async () => {
     const forwardedEvents: Array<{ sandboxId: string; body: unknown }> = [];
     const platform = new SandboxDispatchPlatform({
       studioEventsSink: async (sandboxId, req) => {
@@ -150,8 +150,8 @@ describe("Story 9.1 — HostedSandboxTarget on Workers for Platforms dispatch na
 
     const dispatcher = createSandboxDispatcher(platform);
 
-    // Route standard request via <sandboxId>.sandbox.projectx.dev hostname
-    const healthRes = await dispatcher.fetch(new Request("https://sbx-dispatch-route.sandbox.projectx.dev/health"));
+    // Route standard request via <sandboxId>.sandbox.tangebricks.com hostname
+    const healthRes = await dispatcher.fetch(new Request("https://sbx-dispatch-route.sandbox.tangebricks.com/health"));
     expect(healthRes.status).toBe(200);
     const healthBody = (await healthRes.json()) as {
       ok: boolean;
@@ -164,13 +164,13 @@ describe("Story 9.1 — HostedSandboxTarget on Workers for Platforms dispatch na
 
     // Story 1.4: a POST to /__px/events appends only when the sandbox signed it with its own key, naming itself.
     const key = platform.getSandbox("sbx-dispatch-route")!.worker!.telemetryHmacKey;
-    const postUrl = new URL("https://sbx-dispatch-route.sandbox.projectx.dev/__px/events?sandboxId=sbx-dispatch-route");
+    const postUrl = new URL("https://sbx-dispatch-route.sandbox.tangebricks.com/__px/events?sandboxId=sbx-dispatch-route");
     const eventBody = JSON.stringify({ runId: "run_sbx_01", workflowId: "wf_1", status: "succeeded" });
     const post = async (url: URL, headers: Record<string, string>, body = eventBody) =>
       dispatcher.fetch(new Request(url.toString(), { method: "POST", headers: { "content-type": "application/json", ...headers }, body }));
     expect((await post(postUrl, {})).status).toBe(401);
     expect((await post(postUrl, await signControlPlaneRequest("some-other-key-0123456789", "POST", postUrl, eventBody))).status).toBe(401);
-    const otherSandboxUrl = new URL("https://sbx-dispatch-route.sandbox.projectx.dev/__px/events?sandboxId=sbx-someone-else");
+    const otherSandboxUrl = new URL("https://sbx-dispatch-route.sandbox.tangebricks.com/__px/events?sandboxId=sbx-someone-else");
     expect((await post(otherSandboxUrl, await signControlPlaneRequest(key, "POST", otherSandboxUrl, eventBody))).status).toBe(400);
     // A signature over another body does not verify.
     expect((await post(postUrl, await signControlPlaneRequest(key, "POST", postUrl, eventBody), eventBody.replace("run_sbx_01", "run_forged"))).status).toBe(
@@ -190,14 +190,14 @@ describe("Story 9.1 — HostedSandboxTarget on Workers for Platforms dispatch na
     expect(forwardedEvents[0]?.sandboxId).toBe("sbx-dispatch-route");
 
     // A read needs the control-plane signature made with this sandbox's own key, over a query naming this sandbox.
-    const readUrl = new URL("https://sbx-dispatch-route.sandbox.projectx.dev/__px/events?sandboxId=sbx-dispatch-route");
+    const readUrl = new URL("https://sbx-dispatch-route.sandbox.tangebricks.com/__px/events?sandboxId=sbx-dispatch-route");
     expect((await dispatcher.fetch(new Request(readUrl.toString()))).status).toBe(401);
     expect(
       (await dispatcher.fetch(new Request(readUrl.toString(), { headers: await signControlPlaneRequest("some-other-key-0123456789", "GET", readUrl) }))).status,
     ).toBe(401);
-    const otherUrl = new URL("https://sbx-dispatch-route.sandbox.projectx.dev/__px/events?sandboxId=sbx-someone-else");
+    const otherUrl = new URL("https://sbx-dispatch-route.sandbox.tangebricks.com/__px/events?sandboxId=sbx-someone-else");
     expect((await dispatcher.fetch(new Request(otherUrl.toString(), { headers: await signControlPlaneRequest(key, "GET", otherUrl) }))).status).toBe(400);
-    const noIdUrl = new URL("https://sbx-dispatch-route.sandbox.projectx.dev/__px/events");
+    const noIdUrl = new URL("https://sbx-dispatch-route.sandbox.tangebricks.com/__px/events");
     expect((await dispatcher.fetch(new Request(noIdUrl.toString(), { headers: await signControlPlaneRequest(key, "GET", noIdUrl) }))).status).toBe(400);
     const signedRead = await dispatcher.fetch(new Request(readUrl.toString(), { headers: await signControlPlaneRequest(key, "GET", readUrl) }));
     expect(signedRead.status).toBe(200);
@@ -301,7 +301,7 @@ describe("Story 9.1 — HostedSandboxTarget on Workers for Platforms dispatch na
             provisioner,
             target,
             bootAndProbe: async () => {
-              const res = await dispatcher.fetch(new Request("https://sbx-conformance-suite-01.sandbox.projectx.dev/health"));
+              const res = await dispatcher.fetch(new Request("https://sbx-conformance-suite-01.sandbox.tangebricks.com/health"));
               const body = (await res.json()) as { buildHash?: string };
               return {
                 status: res.status,

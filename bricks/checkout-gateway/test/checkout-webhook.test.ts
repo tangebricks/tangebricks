@@ -303,7 +303,7 @@ describe("checkout without a payment gateway (behaviour unchanged; only migratio
     const res = await createSession(app, { lineItems: createBody.lineItems });
     expect(res.status).toBe(201);
     const { session } = (await res.json()) as { session: { id: string; checkout_url: string; currency: string } };
-    expect(session.checkout_url).toMatch(/^https:\/\/checkout\.projectx\.dev\/stripe\/cs_/);
+    expect(session.checkout_url).toMatch(/^https:\/\/checkout\.example\.com\/stripe\/cs_/);
     expect(session.currency).toBe("usd");
     // no gateway: nothing new is stored (no line items, no provider fields)
     const stored = await db.prepare("SELECT line_items_json, provider_ref, customer_id FROM pay_checkout_sessions WHERE id = ?").bind(session.id).first();

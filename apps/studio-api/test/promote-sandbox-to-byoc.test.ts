@@ -119,7 +119,7 @@ describe("Story 9.3 — Zero-credential sandbox preview (<= 2 min) & one-click M
       sandbox: StudioSandboxSummary;
     };
     expect(sandboxDeploy.ok).toBe(true);
-    expect(sandboxDeploy.previewUrl).toBe(`https://${sandboxDeploy.sandboxId}.sandbox.projectx.dev`);
+    expect(sandboxDeploy.previewUrl).toBe(`https://${sandboxDeploy.sandboxId}.sandbox.tangebricks.com`);
     expect(sandboxDeploy.remainingDays).toBe(7);
 
     // Verify live sandbox preview responds 200 OK

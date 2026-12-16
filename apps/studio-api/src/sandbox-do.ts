@@ -23,6 +23,7 @@ import type {
   SandboxWorkerRecord,
 } from "../../../packages/deploy/src/sandbox-dispatcher.ts";
 import { applyProjectDataSchema, projectDataSchemaHash } from "./project-data-schema.ts";
+import { SANDBOX_HOST_SUFFIX } from "../../../packages/deploy/src/sandbox-host.ts";
 
 // Story 8.15: the hosted sandbox lives in a Durable Object, one per project sandbox, so every request of every Studio
 // isolate reaches the same sandbox. The DO runs the unchanged SandboxDispatchPlatform (guardrails included: daily quota,
@@ -878,7 +879,7 @@ export class DurableSandboxPlatform implements SandboxPlatform {
         JSON.stringify({
           error: {
             code: "SANDBOX_NOT_FOUND",
-            message: "Could not resolve sandboxId from hostname (<sandboxId>.sandbox.projectx.dev) or x-px-sandbox-id header.",
+            message: `Could not resolve sandboxId from hostname (<sandboxId>${SANDBOX_HOST_SUFFIX}) or x-px-sandbox-id header.`,
           },
         }),
         { status: 404, headers: { "content-type": "application/json" } },

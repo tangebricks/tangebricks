@@ -44,10 +44,10 @@ describe("Story 8.15: the Node SANDBOX_DO stand-in", () => {
       const db = (await b.getDatabase("sbx-node"))!;
       await db.rawD1.prepare("CREATE TABLE node_notes (id TEXT PRIMARY KEY, body TEXT)").run();
       const insert = await a.dispatchRequest(
-        new Request("https://sbx-node.sandbox.projectx.dev/data/node_notes", { method: "POST", body: JSON.stringify({ id: "n1", body: "hi" }) }),
+        new Request("https://sbx-node.sandbox.tangebricks.com/data/node_notes", { method: "POST", body: JSON.stringify({ id: "n1", body: "hi" }) }),
       );
       expect(insert.status).toBe(201);
-      const read = await b.dispatchRequest(new Request("https://sbx-node.sandbox.projectx.dev/data/node_notes"));
+      const read = await b.dispatchRequest(new Request("https://sbx-node.sandbox.tangebricks.com/data/node_notes"));
       expect(((await read.json()) as { rows: unknown[] }).rows).toEqual([{ id: "n1", body: "hi" }]);
       const usage = await a.getSandboxUsage("sbx-node");
       expect(usage).toMatchObject({ hasWorker: true, dailyRequestsUsed: 2 });
@@ -55,7 +55,7 @@ describe("Story 8.15: the Node SANDBOX_DO stand-in", () => {
 
       expect(await b.destroySandbox("px-sandbox-preview", "sbx-node")).toEqual({ removedWorker: true, removedDatabase: true });
       expect(await a.getSandbox("sbx-node")).toBeNull();
-      expect((await a.dispatchRequest(new Request("https://sbx-node.sandbox.projectx.dev/health"))).status).toBe(404);
+      expect((await a.dispatchRequest(new Request("https://sbx-node.sandbox.tangebricks.com/health"))).status).toBe(404);
     } finally {
       closeAll();
     }

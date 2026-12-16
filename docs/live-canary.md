@@ -54,7 +54,7 @@ All written evidence under `evidence/live-canary/<app>.json` is processed throug
 ### 2. GitHub
 - **Secret Environment Variable:** `CANARY_GITHUB_TOKEN`
 - **Setup:**
-  1. Create a dedicated canary organization (e.g. `projectx-canary-org`).
+  1. Create a dedicated canary organization (e.g. `tangebricks-canary-org`).
   2. Create a Fine-grained Personal Access Token scoped solely to the canary organization.
 - **Required Scopes:**
   - `Repositories: Read-only` (`listRepos`, `getRepo`)
@@ -63,7 +63,7 @@ All written evidence under `evidence/live-canary/<app>.json` is processed throug
 ### 3. Slack
 - **Secret Environment Variable:** `CANARY_SLACK_TOKEN`
 - **Setup:**
-  1. Create a free sandbox workspace (e.g. `projectx-canary-workspace.slack.com`).
+  1. Create a free sandbox workspace (e.g. `tangebricks-canary-workspace.slack.com`).
   2. In api.slack.com/apps, create a canary app and install it to the workspace.
   3. Obtain the Bot User OAuth Token (`xoxb-...`).
 - **Required Scopes:**

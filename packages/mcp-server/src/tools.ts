@@ -1512,7 +1512,7 @@ const requestConnection: Tool = {
       return refuse(`RAW_SECRET_FORBIDDEN: invalid secret reference handle "${effectiveRef}" (${handleCheck.reason}); never pass raw credentials over MCP`);
     }
 
-    const origin = (baseUrl ?? "https://studio.projectx.local").replace(/\/$/, "");
+    const origin = (baseUrl ?? "https://studio.tangebricks.local").replace(/\/$/, "");
     const params = new URLSearchParams({
       ref: effectiveRef,
       provider: effectiveProvider,
@@ -2695,7 +2695,7 @@ function noDeployTargetResult(project: string, env: string): ToolResult {
 /** Story 1.19: where the owner provides a missing secret in Studio (Connections/secrets). */
 function studioConnectionsUrl(baseUrl: string | undefined, project: string): string {
   // studio-web routes on ?project= and ?nav= (App.tsx), not on a path
-  return `${(baseUrl ?? "https://studio.projectx.local").replace(/\/$/, "")}/?${new URLSearchParams({ project, nav: "connections" }).toString()}`;
+  return `${(baseUrl ?? "https://studio.tangebricks.local").replace(/\/$/, "")}/?${new URLSearchParams({ project, nav: "connections" }).toString()}`;
 }
 
 /** Story 6.1: the major brick upgrades a deploy acknowledges (`<brick>@<major>`); without one a major is refused. */
