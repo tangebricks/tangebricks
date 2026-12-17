@@ -1,7 +1,8 @@
 // Studio control-plane API Worker configuration.
 {
   "name": "studio-api",
-  "main": "src/index.ts",
+  // Only the app and the Durable Object classes: workerd refuses an entry module with any other export (src/worker.ts).
+  "main": "src/worker.ts",
   "compatibility_date": "2026-10-01",
   // Story 11.22: global_fetch_strictly_public sends Studio's fetches out over the public internet. Without it, the deploy's
   // smoke check (a fetch of the new app's workers.dev address, on the same account) gets Cloudflare's error 1042 (HTTP 404)

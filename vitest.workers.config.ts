@@ -17,7 +17,7 @@ export default defineConfig({
   },
   plugins: [
     cloudflareTest({
-      main: here("./apps/studio-api/src/index.ts"),
+      main: here("./apps/studio-api/src/worker.ts"),
       miniflare: {
         // Pinned so a workerd upgrade cannot silently change runtime behaviour under test.
         compatibilityDate: "2026-10-01",

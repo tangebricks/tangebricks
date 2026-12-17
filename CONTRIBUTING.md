@@ -45,7 +45,21 @@ The full layout is under [Repository layout](#repository-layout).
 
 ## Working on this repository
 
-[Set up](#set-up) has the everyday commands. This section covers the evidence, the live scripts and the layout.
+[Set up](#set-up) has the everyday commands. This section covers running Studio, the evidence, the live scripts and the
+layout.
+
+### Running Studio locally
+
+```sh
+pnpm --filter @tangebricks/studio-api dev   # the Studio API on http://localhost:8787 (wrangler dev)
+pnpm --filter @tangebricks/studio-web dev   # in a second terminal: Studio on http://localhost:5173
+```
+
+The first run creates `apps/studio-api/.dev.vars` (git-ignored) from `.dev.vars.example`, with a random value for each
+of Studio's own secrets, and names them in the terminal. Later runs leave the file alone. The optional provider settings
+(GitHub sign-in, web push, platform operators) stay commented out until you fill them in. Sign up in Studio with any
+email and a password of 8 or more characters. If wrangler says the compatibility date is newer than it supports, an
+older wrangler is installed globally: update it (`npm i -g wrangler@latest`) or remove it so `npx` fetches a current one.
 
 ### Evidence and proof commands
 
