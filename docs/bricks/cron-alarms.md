@@ -37,7 +37,7 @@ No secrets.
 
 ## Conformance
 
-Behaviour test `bricks/cron-alarms/test/cron.test.ts`: executed and passed; 20 tests run, 0 skipped, 135 assertions. The checks are described in the [brick conformance kit](../brick-conformance-kit.md).
+Behaviour test `bricks/cron-alarms/test/cron.test.ts`: executed and passed; 20 tests run, 0 skipped, 139 assertions. The checks are described in the [brick conformance kit](../brick-conformance-kit.md).
 
 Skipped conformance checks: none.
 
