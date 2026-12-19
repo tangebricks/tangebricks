@@ -1,5 +1,5 @@
 import type { D1Like } from "@tangebricks/sdk";
-import { global, scoped } from "@tangebricks/sdk";
+import { constantTimeEqual, global, scoped } from "@tangebricks/sdk";
 import { createHardenedFetch } from "@tangebricks/runtime";
 import { verifyJwt, OidcVerificationError, type OidcUserContext } from "@tangebricks/oidc-verify";
 
@@ -54,6 +54,28 @@ export async function computePkceChallengeS256(verifier: string): Promise<string
   const data = new TextEncoder().encode(verifier);
   const hash = await crypto.subtle.digest("SHA-256", data);
   return base64Url(hash);
+}
+
+const SCIM_HASH_PREFIX = "sha256:";
+const SCIM_HASH_SHAPE = /^sha256:[0-9a-f]{64}$/;
+
+/** What `sso_connections.scim_token` stores for a SCIM bearer token: `sha256:` and the lowercase hex SHA-256 of the trimmed token. */
+export async function hashScimToken(token: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token.trim())));
+  return SCIM_HASH_PREFIX + Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * Whether `presented` matches the stored SCIM token, compared in constant time. A stored value not shaped `sha256:<64 hex>`
+ * is a legacy plain-text token (written before 1.0.2): it is compared as is, and `upgrade` asks the caller to
+ * rewrite it as its hash.
+ */
+async function verifyScimToken(stored: string, presented: string): Promise<{ ok: boolean; upgrade: boolean }> {
+  const token = presented.trim();
+  if (!token) return { ok: false, upgrade: false };
+  if (SCIM_HASH_SHAPE.test(stored)) return { ok: await constantTimeEqual(stored, await hashScimToken(token)), upgrade: false };
+  const ok = await constantTimeEqual(stored, token);
+  return { ok, upgrade: ok };
 }
 
 export function generateStateToken(): string {
@@ -149,6 +171,9 @@ export class IdentityFederationService {
     const tokenEp = input.tokenEndpoint || `${input.issuerUrl}/token`;
     const userinfoEp = input.userinfoEndpoint || `${input.issuerUrl}/userinfo`;
 
+    // Only the SCIM token's hash is stored (issue #152), so it cannot be read back.
+    const scimToken = input.scimToken?.trim() ? await hashScimToken(input.scimToken) : null;
+
     const existing = await scoped(this.db, input.workspaceId).first<RawConnRow>("sso_connections", "domain = ?", [domain]);
     if (existing) {
       await scoped(this.db, input.workspaceId).update(
@@ -162,7 +187,7 @@ export class IdentityFederationService {
           authorization_endpoint: authEp,
           token_endpoint: tokenEp,
           userinfo_endpoint: userinfoEp,
-          scim_token: input.scimToken?.trim() || null,
+          scim_token: scimToken,
           updated_at: now,
         },
         "id = ?",
@@ -180,7 +205,7 @@ export class IdentityFederationService {
         authorization_endpoint: authEp,
         token_endpoint: tokenEp,
         userinfo_endpoint: userinfoEp,
-        scim_token: input.scimToken?.trim() || null,
+        scim_token: scimToken,
         is_active: 1,
         created_at: now,
         updated_at: now,
@@ -198,7 +223,7 @@ export class IdentityFederationService {
       authorization_endpoint: authEp,
       token_endpoint: tokenEp,
       userinfo_endpoint: userinfoEp,
-      scim_token: input.scimToken?.trim() || null,
+      scim_token: scimToken,
       is_active: true,
       created_at: existing ? existing.created_at : now,
       updated_at: now,
@@ -538,8 +563,14 @@ export class IdentityFederationService {
   ): Promise<{ ok: boolean; identity?: FederatedIdentity; error?: string; code?: "WORKSPACE_SUSPENDED" | "WORKSPACE_STATE_UNAVAILABLE" }> {
     const conn = await this.getConnection(connectionId);
     if (!conn) return { ok: false, error: "Connection not found" };
-    if (!conn.scim_token || conn.scim_token !== scimToken) {
-      return { ok: false, error: "Invalid SCIM bearer token" };
+    const stored = conn.scim_token;
+    const check = stored ? await verifyScimToken(stored, scimToken ?? "") : { ok: false, upgrade: false };
+    if (!stored || !check.ok) return { ok: false, error: "Invalid SCIM bearer token" };
+    if (check.upgrade) {
+      // A legacy plain-text token is rewritten as its hash on first use, guarded on the old value so a rotation that
+      // landed in between is not overwritten.
+      const hashed = await hashScimToken(stored);
+      await scoped(this.db, conn.workspace_id).update("sso_connections", { scim_token: hashed }, "id = ? AND scim_token = ?", [conn.id, stored]);
     }
 
     // Story 1.10: SCIM has no workspace guard in front of it, so it checks the connection's workspace itself. A

@@ -1,5 +1,5 @@
 {
-  "catalogVersion": "073383be98e7bc69c5362fa246925ee95bc10243ca4524308fe3672d4e5ade55",
+  "catalogVersion": "beafda2e7b339eb3e5b2c6731347c4905e9293bddb4a9c2a87874877d47b9281",
   "bricks": {
     "admin-console": {
       "manifest": {
@@ -2450,7 +2450,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "identity-federation",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -2535,6 +2535,7 @@
         "migrations/0002_auth_requests.sql": "-- identity-federation 0002: Transient SSO authorization requests for PKCE, nonce, and state tracking\n-- 10-minute TTL\n\nCREATE TABLE IF NOT EXISTS sso_auth_requests (\n  state TEXT PRIMARY KEY CHECK (length(state) BETWEEN 1 AND 256),\n  connection_id TEXT NOT NULL REFERENCES sso_connections(id) ON DELETE CASCADE,\n  workspace_id TEXT NOT NULL CHECK (length(workspace_id) BETWEEN 1 AND 128),\n  redirect_uri TEXT NOT NULL CHECK (length(redirect_uri) <= 1024),\n  nonce TEXT NOT NULL CHECK (length(nonce) BETWEEN 1 AND 256),\n  code_verifier TEXT CHECK (code_verifier IS NULL OR length(code_verifier) <= 256),\n  code_challenge TEXT NOT NULL CHECK (length(code_challenge) <= 256),\n  code_challenge_method TEXT NOT NULL DEFAULT 'S256',\n  expires_at INTEGER NOT NULL,\n  created_at TEXT NOT NULL DEFAULT (datetime('now'))\n);\n\nCREATE INDEX IF NOT EXISTS sso_auth_req_exp_idx ON sso_auth_requests(expires_at);\n"
       },
       "changelog": {
+        "1.0.2": "SCIM tokens stored as hashes\n\n### Security\n\n- A connection's SCIM bearer token is stored as `sha256:<hex>` of the token, never as the token itself, so reading\n  the database no longer yields working SCIM tokens (issue #152).\n- SCIM sync compares the presented token in constant time.\n\n### Changed\n\n- A token saved by 1.0.1 or earlier is still accepted and is rewritten as its hash on its first successful SCIM call.\n  To hash an idle connection's token now, save the connection again with a new token.\n- `createConnection` returns the stored hash in `scim_token`. The routes still show only `has_scim_token`.\n- `scimSyncUser` trims the presented token before checking it, as the SCIM route already did.\n- New export `hashScimToken(token)`.",
         "1.0.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "1.0.0": "initial versioned release"
       }
