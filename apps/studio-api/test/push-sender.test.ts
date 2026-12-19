@@ -421,7 +421,8 @@ describe("Story 12.7: sending", () => {
     const w = await world();
     const service = pushService();
     const limits = { PX_RATE_LIMITS: JSON.stringify({ "push-project-suggestions": { limit: 1, windowSeconds: 3600 } }) };
-    const t0 = Date.now();
+    // Inside one clock hour, so the fixed cap window is the same for all three events.
+    const t0 = Math.floor(Date.now() / 3_600_000) * 3_600_000 + 60_000;
     expect((await sendInboxPush(depsFor(service.fetch, { now: t0, env: limits }), frameFor(w.project)))?.sent).toBe(3);
     const capped = await sendInboxPush(depsFor(service.fetch, { now: t0 + 120_000, env: limits }), frameFor(w.project));
     expect(capped).toMatchObject({ capped: true, sent: 0 });
