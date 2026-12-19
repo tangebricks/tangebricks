@@ -74,6 +74,7 @@ const EXCEPTIONS = {
       "bricks/document-pdf/test/document.test.ts",
       "bricks/edge-traffic-armor/test/armor.test.ts",
       "bricks/identity-federation/test/federation.test.ts",
+      "bricks/identity-federation/test/scim-token-hash.test.ts",
       "bricks/live-chat/test/chat.test.ts",
       "bricks/marketplace-splits/test/splits.test.ts",
       "bricks/metered-usage/test/metering.test.ts",
