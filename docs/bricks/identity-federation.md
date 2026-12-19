@@ -2,7 +2,7 @@
 
 # Identity Federation & Enterprise SSO
 
-`@tangebricks/identity-federation` · version 1.0.1 · beta tier · identity
+`@tangebricks/identity-federation` · version 1.0.2 · beta tier · identity
 
 > Enterprise SSO, SAML/OIDC login, and SCIM directory sync.
 
