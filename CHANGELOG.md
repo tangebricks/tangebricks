@@ -26,6 +26,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   default Studio and app base URLs are `studio.tangebricks.local` and `app.tangebricks.local`
   (`@tangebricks/integration-connections`' default OAuth callback). `@tangebricks/checkout-gateway`'s gateway-less
   placeholder checkout URL is `https://checkout.example.com/...`.
+- **A role refusal names the role it needs.** On a brick's owner/admin or owner-only route, a signed-in caller without
+  the role now gets 403 `{ error: { code: "FORBIDDEN_ROLE", message: "Role admin required" }, requiredRole: "admin" }`
+  (`owner` on owner-only routes), plus `role`, the caller's own, for a member of the workspace. Before:
+  `{ error: "Forbidden" }`. Clients: match `error.code`; the status is still 403 and the signed-out 401 is unchanged.
+  Affects binary-assets, credit-wallet, cron-alarms, data-privacy-gdpr, feature-flags, identity-federation,
+  integration-connections, llm-gateway, oauth-server, omnichannel-outbound and webhook-gateway, through
+  `@tangebricks/sdk`'s `workspaceRoleRefusal`.
 
 ### Deprecated
 
