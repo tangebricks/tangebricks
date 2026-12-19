@@ -12,7 +12,8 @@
  * 2. In a folder outside the repository, with the local registry and a throwaway npm cache in the environment only (no
  *    .npmrc) and no terminal, every `npm create @tangebricks@latest ...` line of docs/quick-start.md, exactly as written
  *    but for the folder (story 4.7: the doc is read here, so the two cannot drift; every other line of its `sh` blocks
- *    must be one create:check accounts for, and the lines together must create and install every offered preset). A line
+ *    must be one create:check accounts for, and the lines together must create and install every offered preset; story
+ *    4.24: every `$ ` command line of docs/start.txt must be one the quick start has and one create:check accounts for). A line
  *    with `--no-install` must write the app (the checks below that need no install) and install nothing. For every other
  *    line the app is written and installed (npm install ran), the
  *    printed steps name `npm run dev` and `npm run deploy`, it is named after its folder, every @tangebricks package is
@@ -58,6 +59,7 @@ import {
   quickStartCommands,
   quickStartFolders,
   quickStartProblems,
+  startTxtProblems,
   stepsProblems,
   templateVersionProblems,
   waitFor200,
@@ -74,6 +76,8 @@ const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 
 /** Story 4.7: the guide whose `npm create` lines are the apps created. */
 const QUICK_START = "docs/quick-start.md";
+/** Story 4.24: the page an agent reads; each of its `$ ` command lines must be one the quick start has and this check runs or accounts for. */
+const START_TXT = "docs/start.txt";
 
 function fail(problems: string[], what: string): void {
   if (problems.length === 0) return;
@@ -285,6 +289,10 @@ export async function main(argv: string[]): Promise<number> {
     fail(
       commands.filter((c) => c.kind === "unknown").map((c) => `${QUICK_START}:${c.line}: \`${c.text}\` is not run or accounted for by create:check`),
       `the commands of ${QUICK_START}`,
+    );
+    fail(
+      startTxtProblems(readFileSync(join(repoRoot, START_TXT), "utf8"), readFileSync(join(repoRoot, QUICK_START), "utf8"), START_TXT, QUICK_START),
+      `the commands of ${START_TXT}`,
     );
     // 1. The publish list, with @tangebricks/create, on a local registry.
     const { registry, packages } = await publishLocally(join(work, "registry-work"), repoRoot);

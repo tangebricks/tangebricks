@@ -8,6 +8,11 @@
  * inside code (fenced blocks and `inline code`) are ignored, and http(s) and mailto links are skipped: nothing is
  * fetched. Exit 1 lists each problem as file:line, the link and why; exit 0 prints how many links were checked.
  *
+ * Story 4.24: docs/start.txt is plain text served from tangebricks.com, so its links are absolute. Each link into this
+ * repository on GitHub (`https://github.com/tangebricks/tangebricks/blob|tree/main/<path>[#anchor]`) must reach a file
+ * or folder here (and the anchor a heading), and every other URL must be on START_TXT_PUBLIC, a short list of known
+ * public addresses; nothing is fetched.
+ *
  * Usage: node scripts/check-docs-links.ts [--root <dir>]   (default: this repository)
  */
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
@@ -213,14 +218,95 @@ export function docsFiles(root: string): string[] {
   return out;
 }
 
+/** The page an agent reads (story 4.24). */
+export const START_TXT = "docs/start.txt";
+
+/** The public addresses start.txt may link to besides this repository's files on GitHub (prefixes). */
+export const START_TXT_PUBLIC = [
+  "https://tangebricks.com/",
+  "https://nodejs.org/",
+  "https://dash.cloudflare.com/",
+  "https://www.npmjs.com/package/@tangebricks/",
+  "http://localhost:8787/",
+] as const;
+
+const REPO_ON_GITHUB = /^https:\/\/github\.com\/tangebricks\/tangebricks\/(?:blob|tree)\/main\/([^#?]+)(?:#(.*))?$/;
+
+/** The URLs of a plain-text file, with their line, trailing sentence punctuation dropped. */
+export function urlsOf(text: string): Array<{ line: number; url: string }> {
+  const out: Array<{ line: number; url: string }> = [];
+  text
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .forEach((line, i) => {
+      for (const m of line.matchAll(/https?:\/\/[^\s<>"'`()]+/g)) out.push({ line: i + 1, url: m[0].replace(/[.,;:!?]+$/, "") });
+    });
+  return out;
+}
+
+/** The problems with the links of docs/start.txt (see the header); a good link is counted in `checked`. */
+export function startTxtLinkProblems(root: string, file = START_TXT): { problems: LinkProblem[]; checked: number } {
+  const path = join(root, file);
+  if (!existsSync(path)) return { problems: [{ file, line: 0, link: "", why: "the file cannot be read" }], checked: 0 };
+  const problems: LinkProblem[] = [];
+  let checked = 0;
+  for (const { line, url } of urlsOf(readFileSync(path, "utf8"))) {
+    const problem = (why: string) => problems.push({ file, line, link: url, why });
+    const inRepo = REPO_ON_GITHUB.exec(url);
+    if (inRepo) {
+      let target: string;
+      let anchor: string | undefined;
+      try {
+        target = decodeURIComponent(inRepo[1]!).replace(/\/$/, "");
+        anchor = inRepo[2] === undefined ? undefined : decodeURIComponent(inRepo[2]);
+      } catch {
+        problem("a malformed %-escape");
+        continue;
+      }
+      const absolute = resolve(root, target);
+      if (relative(root, absolute).startsWith("..")) {
+        problem("it points outside the repository");
+        continue;
+      }
+      if (!existsSync(absolute)) {
+        problem(`${target} does not exist`);
+        continue;
+      }
+      if (anchor) {
+        if (!statSync(absolute).isFile() || !/\.md$/i.test(absolute)) {
+          problem("an anchor on something that is not a Markdown file");
+          continue;
+        }
+        const anchors = anchorsOf(readFileSync(absolute, "utf8"));
+        if (!anchors.has(anchor.toLowerCase()) && !anchors.has(anchor)) {
+          problem(`${target} has no heading #${anchor}`);
+          continue;
+        }
+      }
+      checked++;
+      continue;
+    }
+    if (START_TXT_PUBLIC.some((prefix) => url === prefix.replace(/\/$/, "") || url.startsWith(prefix))) {
+      checked++;
+      continue;
+    }
+    problem("neither a file of this repository on GitHub (blob/main or tree/main) nor a known public address (START_TXT_PUBLIC)");
+  }
+  return { problems, checked };
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const at = process.argv.indexOf("--root");
   const root = at > 0 && process.argv[at + 1] ? resolve(process.argv[at + 1]!) : repoRoot;
   const files = docsFiles(root);
-  const { problems, checked } = checkDocsLinks(root, files);
+  const docs = checkDocsLinks(root, files);
+  // docs/start.txt, when the root has one (story 4.24).
+  const start = existsSync(join(root, START_TXT)) ? startTxtLinkProblems(root) : { problems: [], checked: 0 };
+  const problems = [...docs.problems, ...start.problems];
   if (problems.length > 0) {
     console.error(`docs:links: ${problems.length} broken link(s):`);
     for (const p of problems) console.error(`  ${p.file}:${p.line}: ${p.link}: ${p.why}`);
     process.exitCode = 1;
-  } else console.log(`docs:links: ${checked} relative links in ${files.length} files resolve (http(s) and mailto links are not fetched).`);
+  } else
+    console.log(`docs:links: ${docs.checked} relative links in ${files.length} files and ${start.checked} links in ${START_TXT} resolve (no link is fetched).`);
 }

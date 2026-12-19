@@ -30,6 +30,9 @@
   <a href="https://tangebricks.com">tangebricks.com</a>
 </p>
 
+> **Tell your agent:** "Read https://tangebricks.com/start.txt and build me a SaaS backend with Tangebricks."
+> ([start.txt](docs/start.txt) is one page of steps and rules an AI coding agent follows, from nothing to a deployed app.)
+
 ## Why tangebricks
 
 <img src="docs/readme/tuck-wave.svg" alt="Tuck, the tangebricks mascot, waving" width="124" align="right" />

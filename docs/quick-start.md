@@ -145,7 +145,8 @@ test mode only: see [Payments (beta)](payments-beta.md).
 
 `pnpm create:check` (CI's `create` job) publishes every package to a local registry and, outside the repository with no
 terminal, runs each `npm create` line of this page as written (only the folder differs). It fails on any line in the
-command blocks here that it neither runs nor accounts for. It checks that each app installs from that registry, takes a
+command blocks here that it neither runs nor accounts for, and on any command in [start.txt](start.txt) (the same steps
+for an AI coding agent) that this page does not have. It checks that each app installs from that registry, takes a
 table from `npm run add-entity` (and refuses the same name a second time, changing nothing), type-checks, builds, and
 answers `/readyz` under `npm run dev`; the `--no-install` line must write the app and install
 nothing. `npx wrangler login` and `npm run deploy` need an account and a person, so they are not run there. On that same local app it

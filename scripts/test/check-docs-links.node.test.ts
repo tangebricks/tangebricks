@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, test } from "vitest";
-import { anchorsOf, checkDocsLinks, docsFiles, headingSlug, linksOf } from "../check-docs-links.ts";
+import { anchorsOf, checkDocsLinks, docsFiles, headingSlug, linksOf, startTxtLinkProblems, urlsOf } from "../check-docs-links.ts";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const roots: string[] = [];
@@ -183,5 +183,52 @@ describe("story 4.7: checkDocsLinks", () => {
     // a malformed %-escape is a listed problem, not a crash; a footnote is not a link
     const odd = repo({ "README.md": "[x](a%zz.md)\n\n[^1]: Some text\n", "scripts/.keep": "" });
     expect(checkDocsLinks(odd, ["README.md"]).problems.map((p) => `${p.file}:${p.line}`)).toEqual(["README.md:1"]);
+  });
+});
+
+describe("story 4.24: docs/start.txt's absolute links", () => {
+  const GH = "https://github.com/tangebricks/tangebricks/blob/main";
+
+  test("urlsOf finds each URL with its line, sentence punctuation and closing brackets left out", () => {
+    expect(urlsOf(`See ${GH}/docs/a.md.\n(https://nodejs.org/) and http://localhost:8787/mcp, then "x"`)).toEqual([
+      { line: 1, url: `${GH}/docs/a.md` },
+      { line: 2, url: "https://nodejs.org/" },
+      { line: 2, url: "http://localhost:8787/mcp" },
+    ]);
+  });
+
+  test("repository links must reach a file (and heading); other URLs must be known public addresses", () => {
+    const root = repo({
+      "docs/a.md": "# Title\n\n## Where is it?\n",
+      "docs/bricks/README.md": "",
+      "docs/start.txt": [
+        `${GH}/docs/a.md#where-is-it`,
+        `${GH}/docs/bricks/README.md`,
+        "https://github.com/tangebricks/tangebricks/tree/main/docs/bricks/",
+        "https://tangebricks.com/start.txt and http://localhost:8787",
+        `${GH}/docs/gone.md`,
+        `${GH}/docs/a.md#no-such-heading`,
+        "https://example.com/somewhere",
+        "https://github.com/tangebricks/tangebricks/blob/some-branch/docs/a.md",
+      ].join("\n"),
+    });
+    const { problems, checked } = startTxtLinkProblems(root);
+    expect(checked).toBe(5);
+    expect(problems.map((p) => `${p.line}: ${p.why}`)).toEqual([
+      "5: docs/gone.md does not exist",
+      "6: docs/a.md has no heading #no-such-heading",
+      "7: neither a file of this repository on GitHub (blob/main or tree/main) nor a known public address (START_TXT_PUBLIC)",
+      "8: neither a file of this repository on GitHub (blob/main or tree/main) nor a known public address (START_TXT_PUBLIC)",
+    ]);
+  });
+
+  test("the repository's own docs/start.txt has no broken link, and the CLI fails on a broken one", () => {
+    const { problems, checked } = startTxtLinkProblems(repoRoot);
+    expect(problems).toEqual([]);
+    expect(checked).toBeGreaterThan(5);
+    const broken = repo({ "README.md": "", "docs/start.txt": `${GH}/docs/nothing.md\n` });
+    const cli = spawnSync(process.execPath, [join(repoRoot, "scripts", "check-docs-links.ts"), "--root", broken], { encoding: "utf8" });
+    expect(cli.status).toBe(1);
+    expect(`${cli.stdout}${cli.stderr}`).toContain("docs/start.txt:1");
   });
 });

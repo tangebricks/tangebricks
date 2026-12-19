@@ -1,0 +1,169 @@
+Tangebricks: build and deploy an app (instructions for an AI coding agent)
+=========================================================================
+
+You are an AI coding agent. Your user wants an app built with Tangebricks: a multi-tenant SaaS backend made from
+bricks (sign-in, workspaces, a credit wallet, API keys, an audit trail and more), on Cloudflare Workers with a D1
+database, deployed to the user's own Cloudflare account. Follow these steps in order. Lines that start with "$ " are
+commands: run them exactly as written (you may change the folder name my-app). Do not invent other commands; if a
+step fails, read the troubleshooting guide linked at the end before trying anything else.
+
+Tangebricks is a pre-1.0 beta. Tell the user that once, before you start.
+
+
+RULES (follow all of them, always)
+----------------------------------
+
+1. Ask the user before every `npm run deploy`. It puts the app online on the Cloudflare account wrangler is logged in
+   to, creates a D1 database there and sets secrets. Say which account and app name first, and wait for a yes. Never
+   deploy to an account or app that real users use unless the user says so for that deploy.
+2. Never commit secrets. `.dev.vars` holds the local secrets; `.gitignore` already lists it, keep it that way. Never
+   print a secret, an API key (sk_live_...) or a sign-in code into a file that is committed. Read keys from environment
+   variables.
+3. Test keys only. Any provider key you are given (payments, email, OAuth) must be a test or sandbox key. If the user
+   hands you a live key, stop and ask.
+4. Payments are in beta and test mode only. Do not take real money. Without a payment provider, buying answers
+   503 NOT_CONFIGURED; that is expected.
+5. Do not edit files under node_modules/. Change the app in src/, migrations/ and its JSON files.
+
+
+1. PREREQUISITES
+----------------
+
+- Node.js 22.12 or later (`node --version`). Older Node fails: install a current one from https://nodejs.org/.
+- npm (it comes with Node).
+- A Cloudflare account, to deploy (https://dash.cloudflare.com/sign-up). Running locally needs no account.
+- Later, the user logs in once with `npx wrangler login` (step 5). It opens a browser: the human does it, not you.
+- An app with sign-up belongs on Workers Paid: on the free plan, sign-in runs close to the CPU limit. See
+  https://github.com/tangebricks/tangebricks/blob/main/docs/workers-free-vs-paid.md
+
+
+2. PICK A PRESET AND BRICKS
+---------------------------
+
+There are two presets. Pick the one closest to the user's idea:
+
+- reference-ai-saas (the default): an AI SaaS on credits. Sign-in, workspaces, an LLM gateway billed in credits,
+  plans, usage metering, API keys, an audit trail, and a landing page.
+- b2b-workspace-app: a B2B workspace app. Sign-in, workspaces, roles, API keys, an audit trail, feature flags, in-app
+  notifications, outbound webhooks.
+
+Each brick has a reference page: what it does, its maturity tier, routes, settings, secrets and test results. Read the
+pages of the bricks the idea needs, starting at the brick list:
+https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/README.md
+
+For example: https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/core-auth.md (sign-in),
+https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/multi-workspace.md (workspaces),
+https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/credit-wallet.md (credits),
+https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/public-api-keys.md (API keys),
+https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/audit-trail.md (audit trail).
+
+The user's own data goes in tables you add with `npm run add-entity` (step 4). If the idea needs a brick that neither
+preset has, tell the user which brick and why, and ask before going further: an app with other bricks starts from a
+blueprint, as https://github.com/tangebricks/tangebricks/blob/main/docs/eject.md explains. Do not copy brick code by
+hand.
+
+
+3. CREATE THE APP
+-----------------
+
+For reference-ai-saas:
+
+  $ npm create @tangebricks@latest my-app
+
+For b2b-workspace-app:
+
+  $ npm create @tangebricks@latest my-app -- --preset b2b-workspace-app
+
+The folder must not exist yet, or must be empty. npm create writes the app, runs npm install and prints the next
+steps. Without a terminal it asks nothing and uses the defaults. npm 11 may warn that esbuild and workerd have install
+scripts; that warning is safe to ignore.
+
+  $ cd my-app
+
+The app is an ordinary Cloudflare Workers project: src/ (a Hono app), migrations/ (D1), wrangler.jsonc, package.json,
+and a README.md that covers upgrades and settings. Read that README before you change code.
+
+
+4. RUN IT LOCALLY
+-----------------
+
+  $ npm run dev
+
+This applies the migrations to a local D1 database, then serves the app on http://localhost:8787 (no Cloudflare login
+needed). Keep it running in its own terminal. Check that it answers:
+
+- GET http://localhost:8787/readyz answers 200 with "ok": true once every migration has run.
+
+Locally nothing is emailed: each sign-in code is printed in the terminal running npm run dev
+("Sign-in code for you@example.com: 123456"). Workers AI has no local version, so LLM gateway calls fail under
+npm run dev; that is expected.
+
+To add a table for the user's data (example: a table named notes with a required text field and a boolean):
+
+  $ npm run add-entity notes title:text! done:boolean
+
+It adds the table's declaration, migration, routes (/api/notes) and MCP tools, bound to the caller's workspace.
+Restart npm run dev to apply the migration. If the shell treats ! specially, quote the field ('title:text!'). Field
+types and the manual steps:
+https://github.com/tangebricks/tangebricks/blob/main/docs/add-a-table.md
+
+
+5. DEPLOY IT (ask the user first: rule 1)
+-----------------------------------------
+
+The user logs in to Cloudflare once (it opens a browser):
+
+  $ npx wrangler login
+
+If that login reaches several Cloudflare accounts, set CLOUDFLARE_ACCOUNT_ID to the one to deploy to. Then, after the
+user says yes:
+
+  $ npm run deploy
+
+The first time, it creates the D1 database and writes its id into wrangler.jsonc, applies the migrations, gives the
+app's own secrets new random values on the Worker, deploys, and prints the app's workers.dev address. Running it again
+deploys changes and applies only new migrations. Commit wrangler.jsonc after the first deploy. Any other secret the
+printed next steps name is set by the user with npx wrangler secret put <NAME>.
+
+Check the deployed app answers: GET <the printed workers.dev address>/readyz must answer 200 with "ok": true. If it
+does not, see the troubleshooting guide.
+
+
+6. CONNECT AN AGENT TO THE APP (MCP)
+------------------------------------
+
+Every app from either preset serves its own MCP server at /mcp (Streamable HTTP, POST), locally
+http://localhost:8787/mcp, deployed <workers.dev address>/mcp. It needs an API key:
+
+1. Sign in by emailed code: POST /api/auth/email-otp/send-verification-otp with {"email": "...", "type": "sign-in"},
+   then POST /api/auth/sign-in/email-otp with {"email": "...", "otp": "<the code>"}. Keep the session cookie.
+   Under npm run dev the code is printed in its terminal. A deployed app sends codes only by email, so it needs an
+   email provider first (PX_EMAIL_PROVIDER and its settings, listed in .dev.vars.example): ask the user to set one
+   up, with test credentials, before signing in to a deployed app. Until then, mint keys on the local app.
+   Send the header Origin: <the app's address> (for example Origin: http://localhost:8787) on every POST, PUT, PATCH
+   or DELETE: a write made with the session cookie and no Origin answers 403 CSRF_ORIGIN_MISMATCH.
+2. Create a workspace: POST /api/workspaces with {"name": "..."}. The answer holds workspace.id.
+3. Mint a key: POST /api/api-keys with header x-workspace-id: <workspace id> and body
+   {"name": "my agent", "scopes": ["*"]} (or ["read"] for read-only). The answer's rawKey is the key (sk_live_...),
+   shown this once.
+4. Put the key in an environment variable such as APP_API_KEY, never in a committed file, and point the MCP client at
+   /mcp with the header Authorization: Bearer <key>. Claude Code and Cursor configs:
+   https://github.com/tangebricks/tangebricks/blob/main/docs/mcp-setup.md
+
+Each tool call runs as the key (its workspace and scopes) and is written to the app's audit log. Rules, tools and rate
+limits: https://github.com/tangebricks/tangebricks/blob/main/docs/mcp-on-your-app.md
+
+Studio (optional): Studio is the visual builder, and it has its own MCP server that edits a blueprint. There is no
+hosted Studio; it runs on the user's own Cloudflare account, and a guide to running it is not written yet. Skip it
+unless the user already runs one; then see the Studio section of the MCP setup guide above.
+
+
+WHEN SOMETHING FAILS
+--------------------
+
+- Troubleshooting (errors and what to do): https://github.com/tangebricks/tangebricks/blob/main/docs/troubleshooting.md
+- The quick start, the same steps for people: https://github.com/tangebricks/tangebricks/blob/main/docs/quick-start.md
+- Payments (beta, test mode): https://github.com/tangebricks/tangebricks/blob/main/docs/payments-beta.md
+- How changes go live: https://github.com/tangebricks/tangebricks/blob/main/docs/how-changes-go-live.md
+
+This file: https://tangebricks.com/start.txt (source: https://github.com/tangebricks/tangebricks/blob/main/docs/start.txt)

@@ -4,12 +4,13 @@ on:
   # Full gate only where it matters: pull requests into main or a ui/** integration branch, and main itself after a merge.
   # Story branches get CI through their pull request, not on every push (saves Actions minutes).
   # Prose-only changes (Markdown, docs/, issue templates) skip it, except docs/bricks/**: those pages are generated from
-  # manifests and evidence, and the proof job's proof:check fails when one is edited by hand (story 4.6). GitHub cannot
-  # combine paths and paths-ignore, so the skip list is written as negations, and the last two patterns add back
-  # docs/bricks and the brick READMEs the pages are generated from.
+  # manifests and evidence, and the proof job's proof:check fails when one is edited by hand (story 4.6); and except
+  # docs/quick-start.md and docs/start.txt, whose commands create:check checks (stories 4.7, 4.24). GitHub cannot
+  # combine paths and paths-ignore, so the skip list is written as negations, and the last patterns add back
+  # docs/bricks, the brick READMEs the pages are generated from, the quick start and start.txt.
   push:
     branches: [main]
-    paths: ["**", "!**/*.md", "!docs/**", "!.github/ISSUE_TEMPLATE/**", "docs/bricks/**", "bricks/*/README.md"]
+    paths: ["**", "!**/*.md", "!docs/**", "!.github/ISSUE_TEMPLATE/**", "docs/bricks/**", "bricks/*/README.md", "docs/quick-start.md", "docs/start.txt"]
   pull_request:
     branches: [main, "ui/**"]
     # No paths filter here: cp0 is a required check, and a workflow skipped by a paths filter never reports it, so a
@@ -24,8 +25,8 @@ concurrency:
 
 jobs:
   # Is this pull request prose only? Fails closed: anything but a pull request whose every changed file is on the
-  # prose list (the push filter above: Markdown, docs/ and issue templates, except docs/bricks/** and the brick
-  # READMEs) counts as code, and so does any error working it out.
+  # prose list (the push filter above: Markdown, docs/ and issue templates, except docs/bricks/**, the brick READMEs,
+  # docs/quick-start.md and docs/start.txt) counts as code, and so does any error working it out.
   scope:
     name: Prose-only check
     runs-on: ubuntu-latest
@@ -48,7 +49,7 @@ jobs:
           code=false
           while IFS= read -r f; do
             case "$f" in
-              docs/bricks/*|bricks/*/README.md) code=true ;;
+              docs/bricks/*|bricks/*/README.md|docs/start.txt|docs/quick-start.md) code=true ;;
               docs/*|.github/ISSUE_TEMPLATE/*|*.md) ;;
               *) code=true ;;
             esac
