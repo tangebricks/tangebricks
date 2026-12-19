@@ -271,6 +271,18 @@ describe("Cron Route Handlers (/api/schedules/*)", () => {
     expect((await service.listSchedules(WS_A)).length).toBe(1);
     expect((await service.getSchedule(WS_A, id))?.active).toBeTruthy();
 
+    // Story 4.23: the role refusal names the required role and, for a member, their own; the 401 body is unchanged.
+    const memberRes = await createApp(WS_A, "member").fetch(patchReq(), { DB: db });
+    expect(memberRes.status).toBe(403);
+    expect(await memberRes.json()).toEqual({
+      error: { code: "FORBIDDEN_ROLE", message: "Role admin required" },
+      requiredRole: "admin",
+      role: "member",
+    });
+    const signedOutRes = await createApp(WS_A, null).fetch(deleteReq(), { DB: db });
+    expect(signedOutRes.status).toBe(401);
+    expect(await signedOutRes.json()).toEqual({ error: "Unauthorized" });
+
     const admin = createApp(WS_A, "admin");
     expect((await admin.fetch(patchReq(), { DB: db })).status).toBe(200);
     expect((await admin.fetch(deleteReq(), { DB: db })).status).toBe(200);

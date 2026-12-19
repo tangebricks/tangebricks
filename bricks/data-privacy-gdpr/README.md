@@ -71,4 +71,4 @@ During project assembly, `@tangebricks/assembler` statically inspects every moun
 - `GET /api/privacy/erasure/:id`: Retrieve erasure request audit record.
 
 ### 4. Tenant Workspace Offboarding
-- `DELETE /api/privacy/workspace`: Owner-only workspace erasure. Purges all non-`retain` tables with `workspace_id = ?` in atomic batches and returns the list of retained tables with reasons. Refuses non-owner callers with `403 Forbidden`.
+- `DELETE /api/privacy/workspace`: Owner-only workspace erasure. Purges all non-`retain` tables with `workspace_id = ?` in atomic batches and returns the list of retained tables with reasons. Refuses non-owner callers with 403 `{ error: { code: "FORBIDDEN_ROLE", message: "Role owner required" }, requiredRole: "owner" }` (plus `role`, the caller's own, for a workspace member).

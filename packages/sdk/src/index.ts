@@ -82,7 +82,7 @@ export {
 } from "./request-context.ts";
 export { PLATFORM_OPERATORS_ENV, isPlatformOperator, platformOperatorIds } from "./platform-operator.ts";
 export { WORKSPACE_ADMIN_ROLES, WORKSPACE_OWNER_ROLES, authUserId, platformOperatorRefusal, workspaceRoleRefusal } from "./authorise.ts";
-export type { AuthRefusal } from "./authorise.ts";
+export type { AuthRefusal, RoleRefusal } from "./authorise.ts";
 export {
   BUILT_IN_ROLES,
   DEFAULT_ROLE_SETS,

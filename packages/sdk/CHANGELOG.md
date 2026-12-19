@@ -3,6 +3,22 @@
 `@tangebricks/sdk` stays at 0.0.0: it is consumed from this repository or as a packed tarball, and not yet from the public npm
 registry. Notable changes are listed here.
 
+## Story 4.23 — role refusals name the required role
+
+- `workspaceRoleRefusal`'s 403 body changed. Before: `{ error: "Forbidden" }`. Now:
+  `{ error: { code: "FORBIDDEN_ROLE", message: "Role <role> required" }, requiredRole }`, the shape `requirePermission`'s
+  `FORBIDDEN_PERMISSION` already uses. `requiredRole` is the least-privileged built-in role the route allows (`admin` on
+  owner-and-admin routes, `owner` on owner-only routes). A member of the workspace also gets `role`, their own role; a
+  signed-in caller with no membership in that workspace never does. Clients: `error` is now an object, so match on
+  `error.code` (`FORBIDDEN_ROLE`); the status is still 403.
+- Unchanged: the 401 for a caller who is not signed in (status and body), which callers are refused, and
+  `platformOperatorRefusal`'s body. New exported type `RoleRefusal`; `workspaceRoleRefusal` now returns
+  `AuthRefusal | RoleRefusal | undefined` (was `AuthRefusal | undefined`), so code that typed its result as
+  `AuthRefusal` or read `body.error` as a string must widen it.
+- Bricks whose role-checked routes answer the new body (they take it through the sdk, no brick version change):
+  binary-assets, credit-wallet, cron-alarms, data-privacy-gdpr, feature-flags, identity-federation,
+  integration-connections, llm-gateway, oauth-server, omnichannel-outbound, webhook-gateway.
+
 ## Story 4.18 — add a table with one command
 
 - `entityOpenApi(entity, context)` and `entityPrivacyTable(entity)`: a declared table's OpenAPI paths and schemas and its
