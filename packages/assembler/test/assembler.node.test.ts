@@ -502,11 +502,12 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       // Story 3.11: credit-wallet 2.0.0 (a version bump; the entry passes no gateway) changes them again.
       // Story 6.9: credit-wallet 2.1.0 (its migration 0005, which project.json and the entry list) changes them again.
       // v0.6.0: its bricks' patch bumps (NOTICE names the current copyright holders) change them again.
-      "project.json": "0dc9b3ddeb85ff472d6be3978421271e6c991629b1995f9ae01019cd2fc0b227",
+      // Story 4.29: credit-wallet 2.1.2 and audit-trail 1.3.2 (D1 read retries, version bumps) change them again.
+      "project.json": "83118062c64b14f93ab82280d0154754fa19b9d7e92fe71dc6b0ccd88f42d517",
       "src/identity.stub.ts": "f6f7e26885eca9904d03068a7f72620808ab584ee1a66c8b41af7e04fd3907f3",
       // Story 1.10: only the entry changed (the workspace-data purge, the suspension check and its app.use lines).
       // Story 4.28: the entry registers requestIds() and handleRequestError first; wrangler.jsonc turns Workers Logs on.
-      "src/index.ts": "21fc8cdf12b536801db870364b30da017630df8a84634b902719c86aa8ab9c71",
+      "src/index.ts": "d91e38bd5fd67d3704fc4805c516a69ad1b7b77af7da38f145594b5153a65e72",
       // Story 6.9: credit-wallet's credit_paid_marks table changes the privacy manifest and the entry's purge.
       "src/privacy.generated.ts": "62f7cf77ff5b7798a527f539b8a5225d0284a8853ce1fa93d77e3b80e76d4127",
       "wrangler.jsonc": "51a896113879877ee510ccf716f7ae3f433798098a10c686b0c5b646ec250043",
@@ -537,13 +538,14 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       // Story 3.11: credit-wallet 2.0.0 changes them again, as above.
       // Story 6.9: credit-wallet 2.1.0 changes them again, as above.
       // v0.6.0: its bricks' patch bumps (NOTICE names the current copyright holders) change them again.
-      "project.json": "c3e2b674cad46387856aba3e4ee2889427a6a39b3efc8ca4d9b1432d672a859b",
+      // Story 4.29: credit-wallet 2.1.2 and audit-trail 1.3.2 (D1 read retries) change them again, as above.
+      "project.json": "4695c97c99950c823a9c43377e4c6fd0ea5ae1c3b0673c6e503344ab2c5f44ca",
       "src/entities.json": "5b153446783e693c0ada62b9c2626071e38f3e3e9bb047dd5a3a39c24179ba0a",
       "src/identity.stub.ts": "f6f7e26885eca9904d03068a7f72620808ab584ee1a66c8b41af7e04fd3907f3",
       // Story 1.10: only the entry changed (purge, including the declared entity's table, and the suspension check).
       // Story 4.17: the entity guards are mounted per entity of entities.json at start (a loop, not one line each).
       // Story 4.28: the entry registers requestIds() and handleRequestError first; wrangler.jsonc turns Workers Logs on.
-      "src/index.ts": "7fa70f1c817d378c1442f9eceb9733024d5e8bf4723265e4b6a8978431516795",
+      "src/index.ts": "fa14a44b01fd0bd2aa352f491973c9b59e61d51ecca341ce80be6dab23ae88c3",
       "src/privacy.generated.ts": "8e0b1029afe105f25b50c94533b7fcf13d0a522dc07616a7f03cb3485cacc11c",
       "wrangler.jsonc": "dce4f2410380b3d6191f87b3800b03e590155dbb167d2bd9a8364dce47c410c3",
     });
@@ -575,11 +577,12 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       // /mcp) changes project.json and the entry's BUILD_SHA again. Every other file is as before.
       // Story 3.9: audit-trail 1.3.0 (actor=self and the audit_events.read permission) changes the same two again.
       // v0.6.0: its bricks' patch bumps (NOTICE names the current copyright holders) change the same two again.
-      "project.json": "a72121088687cf1c6f75cae7c8aee57d5a2aac09f0a999a13ae003195977a2a6",
+      // Story 4.29: audit-trail 1.3.2 (D1 read retries, a version bump) changes the same two again.
+      "project.json": "c1bc48515e26034cefce06d16404c194b000c0599b4ff23fc3dbb75f9c17d8af",
       "src/identity.stub.ts": "f6f7e26885eca9904d03068a7f72620808ab584ee1a66c8b41af7e04fd3907f3",
       // Story 6.5: the scheduled handler's env types DB as D1Like (it was unknown), with its type-only import.
       // Story 4.28: the entry registers requestIds() and handleRequestError first; wrangler.jsonc turns Workers Logs on.
-      "src/index.ts": "685ca3d2f494ef2c74a06e162bc234507c82a185fa9b940f635607763c876d9f",
+      "src/index.ts": "ffa818aa0e7c40c61040754ec24435cd1383ff1a9972e0d14742bcc583e90494",
       "src/privacy.generated.ts": "80c5360cbd6da7af4831935dae4f8b03b26b0a8c5484101ef437428a5ebb21cf",
       "wrangler.jsonc": "edfde60865bf4b0ebeb37ec86f0139ab5a7387e404e68579d299348abf065fa5",
     });

@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Temporary D1 errors are retried on three reads, and a D1 limits guide.** `@tangebricks/sdk` exports
+  `withD1Retry`: it retries one D1 call only on an error Cloudflare marks as temporary (`Network connection lost.`, a
+  storage reset and the like), at most 3 attempts and about 300 ms of waiting, and throws every other error at once.
+  credit-wallet 2.1.2 (balance read), audit-trail 1.3.2 (event listing) and core-auth 2.7.2 (session lookup, so a
+  moment's D1 outage no longer answers a signed-in user 401) use it; no brick write is wrapped. New guide:
+  [docs/d1-limits.md](docs/d1-limits.md), with a troubleshooting entry.
 - **Sign-in email through Cloudflare Email Sending, and a loud outbox-only signal.** `@tangebricks/omnichannel-outbound`
   2.1.1 has a built-in `cloudflare` provider: `PX_EMAIL_PROVIDER=cloudflare`, `PX_EMAIL_FROM` and a `send_email`
   binding named `EMAIL` send sign-in mail with no API key. An assembled app's `/readyz` gains an `email` field

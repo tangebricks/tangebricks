@@ -6,7 +6,7 @@ import { bearer } from "better-auth/plugins/bearer";
 import { captcha } from "better-auth/plugins/captcha";
 import { emailOTP } from "better-auth/plugins/email-otp";
 import { magicLink } from "better-auth/plugins/magic-link";
-import { allowedOriginsFromEnv, hardenedBetterAuthOptions, hashedSessionDatabase, sessionCookieSecure } from "@tangebricks/sdk";
+import { allowedOriginsFromEnv, hardenedBetterAuthOptions, hashedSessionDatabase, sessionCookieSecure, withD1Retry } from "@tangebricks/sdk";
 import type { AuthUser, D1Like, TransactionalEmail, TransactionalEmailSender } from "@tangebricks/sdk";
 import { printDevSignInCode } from "./dev-sign-in-code.ts";
 import { hashPassword, verifyPasswordHash } from "./password.ts";
@@ -555,7 +555,9 @@ export async function resolveAuthSession(
   }
 
   const auth = createBetterAuth(env, request.url, sessionDurationSeconds);
-  const resolved = await auth.api.getSession({ headers }).catch(() => null);
+  // Story 4.29: a temporary D1 error is retried before it can become "no session" (a 401); once retries run out, any
+  // error still means no session, as before. A refresh during the lookup writes an absolute expiry, so a replay is safe.
+  const resolved = await withD1Retry(() => auth.api.getSession({ headers })).catch(() => null);
   if (!resolved || !resolved.session || !resolved.user) {
     return { user: null, session: null, presentedCredentials: true };
   }

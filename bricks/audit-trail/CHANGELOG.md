@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.2 — the event listing retries a temporary D1 error (story 4.29)
+
+### Changed
+
+- `AuditTrailService.list` (the audit route and the CSV export read through it) retries a temporary D1 error
+  (`Network connection lost.`, a storage reset and the like) with the sdk's `withD1Retry`: at most 3 attempts, about
+  300 ms of waiting. Any other error is thrown at once, as before. Recording an event is not retried. See
+  docs/d1-limits.md.
+
 ## 1.3.1 — current copyright holders in NOTICE
 
 ### Changed

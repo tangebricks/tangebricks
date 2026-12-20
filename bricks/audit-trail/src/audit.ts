@@ -1,5 +1,5 @@
 import type { D1Like } from "@tangebricks/sdk";
-import { scoped } from "@tangebricks/sdk";
+import { scoped, withD1Retry } from "@tangebricks/sdk";
 
 export type ActorType = "user" | "api_key" | "system" | "support_impersonator";
 
@@ -160,12 +160,15 @@ export class AuditTrailService {
     }
 
     const where = whereClauses.length > 0 ? whereClauses.join(" AND ") : undefined;
-    const rows = await scoped(this.db, workspaceId).select<RawAuditRow>("audit_events", where, params, {
-      // Story 3.9: id breaks ties, so offset paging over rows with the same timestamp neither repeats nor skips one.
-      orderBy: "created_at DESC, id DESC",
-      limit: filter.limit || 50,
-      offset: filter.offset || 0,
-    });
+    // Story 4.29: a read, so a temporary D1 error is retried.
+    const rows = await withD1Retry(() =>
+      scoped(this.db, workspaceId).select<RawAuditRow>("audit_events", where, params, {
+        // Story 3.9: id breaks ties, so offset paging over rows with the same timestamp neither repeats nor skips one.
+        orderBy: "created_at DESC, id DESC",
+        limit: filter.limit || 50,
+        offset: filter.offset || 0,
+      }),
+    );
     return rows.map((r) => this.parseRow(r));
   }
 

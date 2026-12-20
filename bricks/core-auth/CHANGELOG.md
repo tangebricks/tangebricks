@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.7.2 — the session lookup retries a temporary D1 error (story 4.29)
+
+### Changed
+
+- `resolveAuthSession` (the session middleware and `requireAuth`) retries a temporary D1 error during the session
+  lookup with the sdk's `withD1Retry` (at most 3 attempts, about 300 ms of waiting), so a moment's D1 outage no longer
+  answers a signed-in user 401. When the lookup still fails after the retries, or fails with any other error, the result
+  is what it was: no session (401 on a route outside `/api/auth/*`). The lookup may refresh the session's expiry (an
+  absolute value), so a replay of it changes nothing. Better Auth logs each failed lookup, so a lasting outage now logs
+  up to three lines per request instead of one. See docs/d1-limits.md.
+
 ## 2.7.1 — where to set up sign-in email (story 4.27)
 
 ### Changed

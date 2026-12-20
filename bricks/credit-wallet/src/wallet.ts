@@ -7,6 +7,7 @@ import {
   scoped,
   toMilli,
   toMinorUnits,
+  withD1Retry,
 } from "@tangebricks/sdk";
 import type { PaymentMismatchField } from "@tangebricks/sdk";
 import type { D1Like } from "./d1.ts";
@@ -172,7 +173,8 @@ export function createWallet(db: D1Like, gateway: PaymentGateway | undefined, op
   };
 
   async function getBalanceMilli(workspaceId: string): Promise<number | null> {
-    const row = await scoped(db, workspaceId).first<{ balance_milli: number }>("credit_wallets");
+    // A read, so a temporary D1 error is retried (story 4.29); no write in this file is.
+    const row = await withD1Retry(() => scoped(db, workspaceId).first<{ balance_milli: number }>("credit_wallets"));
     return row ? row.balance_milli : null;
   }
 

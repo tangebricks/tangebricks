@@ -91,6 +91,10 @@ migrations.
   ([the migration linter](manifest-review.md#migration-linter--expandcontract-safety-gates-uc84)).
 - Never edit a migration that has shipped; a deployed app refuses an edited one.
 
+A brick's tables share the app's one D1 database, so they share its limits: see
+[D1 limits and temporary errors](d1-limits.md) for the limits, `withD1Retry` for reads that may meet a temporary D1
+error, and why a write is wrapped only when replaying it changes nothing.
+
 ## Tests and the conformance kit
 
 The behaviour test runs the routes against a real D1 in workerd (see `test/audit.test.ts`: it applies the migration,

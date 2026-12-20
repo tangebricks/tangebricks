@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.1.2 — the balance read retries a temporary D1 error (story 4.29)
+
+### Changed
+
+- `getBalanceMilli` (the balance route, the charger and the costs read through it) retries a temporary D1 error
+  (`Network connection lost.`, a storage reset and the like) with the sdk's `withD1Retry`: at most 3 attempts, about
+  300 ms of waiting. Any other error is thrown at once, as before. No write is retried. See docs/d1-limits.md.
+
 ## 2.1.1 — source comments tidied (story 4.12)
 
 ### Changed
