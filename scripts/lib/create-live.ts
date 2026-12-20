@@ -194,12 +194,12 @@ export async function runCreateLive(deps: CreateLiveDeps): Promise<CreateLiveRes
       must(`the second deploy printed a bookmark and its restore command (${appEnv})`, bookmark !== undefined && second.out.includes(restore), {
         out: second.out.slice(-800),
       });
-      // The printed bookmark is one of this database: Cloudflare gives a bookmark of the same form for it now, and its
+      // A sanity check, not proof of ownership: Cloudflare gives a bookmark of the same form for this database now, and
       // bookmarks sort in time order, so the printed one is no later than that.
       const current = await rest.getD1Bookmark(dbEntry!.id!);
       const cloudflareForm = (b: string) => CLOUDFLARE_BOOKMARK.test(b);
       must(
-        `the printed bookmark is one of ${own.database}`,
+        `the printed bookmark has the form of ${own.database}'s bookmarks and is no later than its current one`,
         cloudflareForm(bookmark!) === cloudflareForm(current) && (!cloudflareForm(current) || bookmark! <= current),
         { bookmark, current },
       );

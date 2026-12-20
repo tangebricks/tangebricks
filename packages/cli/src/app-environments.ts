@@ -118,6 +118,48 @@ export function withStagedDeploy(guide: string): string {
   return guide.replace(DEPLOY_LINE, STAGED_DEPLOY_LINE).replace(PUSH_LINE, STAGED_PUSH_LINE);
 }
 
+const README_WORKFLOW_LINE = "a GitHub Actions workflow that deploys on every push to main (below).";
+const README_HANDOVER = "## Take over the database of an app deployed with Tangebricks\n";
+const README_ACTIONS = "## Deploy from GitHub Actions\n";
+const README_AFTER_ACTIONS = "The migrations are applied before the new code is deployed";
+
+/**
+ * The created app's README: eject's GitHub Actions section and its "What is here" line describe the staged workflow, and
+ * the hand-over section says how to reach an env's database (adopt-database reads the top level of wrangler.jsonc).
+ * Throws when the README does not have the parts it rewrites.
+ */
+export function withStagedReadme(readme: string): string {
+  for (const part of [README_WORKFLOW_LINE, README_HANDOVER, README_ACTIONS, README_AFTER_ACTIONS])
+    if (readme.split(part).length !== 2) throw new Error(`README.md: expected one "${part.trim()}"; eject's output changed`);
+  const start = readme.indexOf(README_ACTIONS);
+  const end = readme.indexOf(README_AFTER_ACTIONS);
+  if (end < start) throw new Error("README.md: the GitHub Actions section moved; eject's output changed");
+  const actions = [
+    README_ACTIONS,
+    "`.github/workflows/deploy.yml` deploys staging on every push to main, and production only when you run it by hand",
+    "from the Actions tab (Run workflow, on main) and choose `production`. It installs with `npm ci --ignore-scripts`,",
+    "type-checks, builds and runs the tests (`npm test`) without the Cloudflare secrets, then runs",
+    "`npm run deploy -- --ci --env <env>`: the guard, the hand-over check, a restore point (printed in the log), the",
+    "migrations and the deploy. It never creates a database or edits `wrangler.jsonc`, and stops while the env's",
+    "`database_id` is still `REPLACE_AT_DEPLOY`: deploy each env once from your machine first and commit `wrangler.jsonc`.",
+    "Add two repository secrets: `CLOUDFLARE_API_TOKEN` (a scoped API token that can edit Workers scripts and D1) and",
+    "`CLOUDFLARE_ACCOUNT_ID`. Only the deploy step sees them. The actions are pinned to release commits.",
+    "",
+    "",
+  ].join("\n");
+  const handover = [
+    README_HANDOVER,
+    "In this app `npm run deploy` runs the hand-over check on the env it deploys and stops while one is due.",
+    "`npm run adopt-database` works on the top level of `wrangler.jsonc`: for the hand-over, set the top level's",
+    "`database_name` and `database_id` to that env's database, run the commands below, then put the top level back",
+    "(`database_id` `REPLACE_AT_DEPLOY`, for `npm run dev`).",
+    "",
+  ].join("\n");
+  return `${readme.slice(0, start)}${actions}${readme.slice(end)}`
+    .replace(README_WORKFLOW_LINE, "a GitHub Actions workflow that deploys staging on every push to main, production by hand (below).")
+    .replace(README_HANDOVER, handover);
+}
+
 /** The env a workflow run deploys: the one a manual run chose, else staging. */
 const CHOSEN_ENV = "${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'staging' }}";
 
@@ -158,8 +200,9 @@ export function stagedDeployWorkflow(): string {
     "permissions:",
     "  contents: read",
     "",
+    // One queue per env: GitHub keeps one pending run per group, so a push (staging) never cancels a queued production run.
     "concurrency:",
-    "  group: deploy",
+    `  group: deploy-${CHOSEN_ENV}`,
     "  cancel-in-progress: false",
     "",
     "jobs:",

@@ -183,8 +183,8 @@ export function nextSteps(input: { folder: string; cwd: string; installed: boole
     ...(input.requiredSecrets.length > 0
       ? [
           "",
-          "  Before the app works deployed, set (for each env, with --env staging and --env production):",
-          ...input.requiredSecrets.map((n) => `    npx wrangler secret put ${n} --env staging`),
+          "  Before the app works deployed, set (staging and production each need their own):",
+          ...input.requiredSecrets.flatMap((n) => [`    npx wrangler secret put ${n} --env staging`, `    npx wrangler secret put ${n} --env production`]),
         ]
       : []),
     "",

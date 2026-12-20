@@ -29,6 +29,7 @@ import {
   withEnvironments,
   withMigratingDev,
   withStagedDeploy,
+  withStagedReadme,
 } from "@tangebricks/cli";
 import { APP_NAME_PLACEHOLDER, DEFAULT_PRESET, NAMED_FILES } from "../src/index.ts";
 import type { PresetInfo, TemplateIndex } from "../src/index.ts";
@@ -207,7 +208,7 @@ export function bakeTemplate(
     throw new Error("README.md: the Install ... Deploy sections moved; eject's output changed, update build-templates.ts");
   readme = `${readme.slice(0, start)}${README_RUN(binding)}\n${readme.slice(end)}`;
   readme = readme.split(project).join(APP_NAME_PLACEHOLDER);
-  files["README.md"] = readme;
+  files["README.md"] = withStagedReadme(readme);
 
   // project.json (eject's record of what was assembled; nothing reads it) and the API description carry the app's name too.
   files["project.json"] = replaceOnce("project.json", files["project.json"]!, `"project": "${project}"`, `"project": "${APP_NAME_PLACEHOLDER}"`);

@@ -14,6 +14,9 @@ interface WranglerTop {
   ai?: { binding?: string };
   assets?: { binding?: string };
   send_email?: Array<{ name?: string }>;
+  browser?: { binding?: string };
+  images?: { binding?: string };
+  version_metadata?: { binding?: string };
   vars?: Record<string, unknown>;
   env?: Record<string, { d1_databases?: Array<{ database_name?: string }> }>;
 }
@@ -30,6 +33,9 @@ export function topLevelBindingNames(config: WranglerTop): string[] {
     config.ai?.binding,
     config.assets?.binding,
     ...(config.send_email ?? []).map((e) => e.name),
+    config.browser?.binding,
+    config.images?.binding,
+    config.version_metadata?.binding,
     ...Object.keys(config.vars ?? {}),
   ].filter((name): name is string => typeof name === "string" && name !== "");
 }

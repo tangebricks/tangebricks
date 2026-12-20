@@ -148,7 +148,12 @@ export async function deploy({ cwd, env = "staging", ci = false, wrangler, rando
       migrationsDir: db.migrations_dir ?? "migrations",
       table: db.migrations_table ?? "d1_migrations",
     });
-    if (due) throw new Error(`the database hand-over is not done, so nothing was migrated or deployed:\n${due}`);
+    if (due)
+      throw new Error(
+        `the database hand-over is not done, so nothing was migrated or deployed:\n${due}\n` +
+          "npm run adopt-database works on the top level of wrangler.jsonc: set the top level's database_name and database_id to " +
+          `${db.database_name}'s for the hand-over, then put them back (README.md, "Take over the database")`,
+      );
     const info = await wrangler(["d1", "time-travel", "info", db.database_name, ...flag, "--json"], { echo: false });
     bookmark = info.status === 0 ? bookmarkFrom(stdoutOf(info)) : undefined;
     if (!bookmark)

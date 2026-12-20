@@ -291,6 +291,13 @@ describe("story 4.30: npm run deploy, per env, against a stand-in wrangler", () 
         expect(readFileSync(join(cwd, "wrangler.jsonc"), "utf8")).toBe(before);
       }
     }
+    // A route at the top level is inherited by both envs: staging would serve production's traffic.
+    const routed = readConfig(wranglerText());
+    expect(guardProblems({ ...routed, routes: [{ pattern: "shop.example.com", custom_domain: true }] } as Config)).toEqual([
+      `env.staging serves the routes [{"pattern":"shop.example.com","custom_domain":true}], the same as env.production's (a route at the top level is inherited: give each env its own)`,
+    ]);
+    const own = { ...routed, env: { staging: { ...routed.env!.staging, routes: ["staging.example.com/*"] }, production: routed.env!.production } };
+    expect(guardProblems({ ...own, routes: ["shop.example.com/*"] } as Config)).toEqual([]);
     // Placeholders on both sides are not a shared id.
     expect(guardProblems(readConfig(wranglerText()))).toEqual([]);
     // An env without its own name deploys wrangler's <name>-<env>.

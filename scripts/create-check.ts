@@ -418,7 +418,7 @@ export async function main(argv: string[]): Promise<number> {
         );
         const dev = await devCheck(folder, env, c.preset, ADDED_TABLE);
         passed.push(
-          `${QUICK_START}:${k.line} ${c.dir} (${c.preset}): written and installed by npm create, ${direct.length} @tangebricks packages from the registry, type-checked, built, npm test passed; ${dev}`,
+          `${QUICK_START}:${k.line} ${c.dir} (${c.preset}): written and installed by npm create, ${direct.length} @tangebricks packages from the registry, type-checked, built, staging and production dry-run with every binding, npm test passed; ${dev}`,
         );
       }
 

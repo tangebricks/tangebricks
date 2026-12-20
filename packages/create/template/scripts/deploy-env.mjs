@@ -72,6 +72,10 @@ export function guardProblems(config) {
   if (!prod) return problems;
   const prodDb = prod.d1_databases?.[0] ?? {};
   const prodWorker = workerName(config, PRODUCTION);
+  // Routes and custom domains are inherited: an env without its own would deploy onto production's.
+  const routesOf = (block) => block.routes ?? (block.route === undefined ? undefined : [block.route]);
+  const topRoutes = routesOf(config);
+  const prodRoutes = JSON.stringify(routesOf(prod) ?? topRoutes ?? null);
   for (const env of Object.keys(config.env)) {
     if (env === PRODUCTION) continue;
     const db = config.env[env].d1_databases?.[0] ?? {};
@@ -81,6 +85,11 @@ export function guardProblems(config) {
       problems.push(`env.${env} names the database ${db.database_name}, the same as env.${PRODUCTION}'s database_name ${prodDb.database_name}`);
     const worker = workerName(config, env);
     if (worker === prodWorker) problems.push(`env.${env} deploys the Worker ${worker}, the same as env.${PRODUCTION}'s Worker ${prodWorker}`);
+    const routes = routesOf(config.env[env]) ?? topRoutes;
+    if (routes !== undefined && JSON.stringify(routes) === prodRoutes)
+      problems.push(
+        `env.${env} serves the routes ${JSON.stringify(routes)}, the same as env.${PRODUCTION}'s (a route at the top level is inherited: give each env its own)`,
+      );
   }
   return problems;
 }

@@ -56,8 +56,9 @@ npm run deploy -- --env production   # production
 
 Every run, for the env it deploys:
 
-1. refuses to start when staging shares production's database id, database name or Worker name (and when
-   `wrangler.jsonc` has no env blocks: see [below](#an-app-created-before-staging));
+1. refuses to start when staging shares production's database id, database name, Worker name or routes (a route at
+   the top level is inherited by both envs, so give each env its own), and when
+   `wrangler.jsonc` has no env blocks: see [below](#an-app-created-before-staging);
 2. on the env's first deploy, creates its D1 database (or finds the one named there) and writes its id into that env's
    block of `wrangler.jsonc` only;
 3. before it migrates a database that already existed, takes a restore point: a D1 Time Travel bookmark

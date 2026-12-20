@@ -16,7 +16,8 @@
  * `npm create @tangebricks@<version>` (the post-publish drill, pinned to the version just published: a release candidate
  * is under `next`, and `latest` names it too only while it is the package's first publish), and everything else is the
  * same. Its evidence goes to evidence/deployed/create-live-npm-result.json; the 4.4 drill's create-live-result.json is
- * never replaced by it.
+ * never replaced by it. Since story 4.30 the drill deploys staging and production, so --from-npm needs a version of
+ * @tangebricks/create whose apps have both envs (one released after that story).
  *
  * Usage:
  *   node scripts/create-live.ts --env-file <outside the repo>/.env --state-dir <outside the repo>/create-4.4

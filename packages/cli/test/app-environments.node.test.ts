@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 import { catalog } from "@tangebricks/assembler/catalog";
 import { DEPLOY_WORKFLOW, planEject } from "../src/index.ts";
-import { environmentBlocks, stagedDeployWorkflow, withEnvironments, withStagedDeploy } from "../src/app-environments.ts";
+import { environmentBlocks, stagedDeployWorkflow, withEnvironments, withStagedDeploy, withStagedReadme } from "../src/app-environments.ts";
 import { AGENTS_FILE } from "../src/agents-md.ts";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -67,6 +67,8 @@ describe("story 4.30: the created app's deploy workflow", () => {
     expect(workflow).toContain("        options: [staging, production]\n        default: staging");
     expect(workflow).toContain("DEPLOY_ENV: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'staging' }}");
     expect(workflow).toContain("if: github.ref == 'refs/heads/main'");
+    // One queue per env: a push never cancels a production run waiting in the queue.
+    expect(workflow).toContain("group: deploy-${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'staging' }}");
     expect(workflow.match(/production/g)?.length).toBeGreaterThan(0);
     // The env goes to the deploy script through the environment, never pasted into the shell line.
     expect(workflow).toContain('run: npm run deploy -- --ci --env "$DEPLOY_ENV"');
@@ -102,6 +104,15 @@ describe("story 4.30: AGENTS.md and plain eject", () => {
     expect(guide).toContain("`npm run deploy -- --env production` deploys production: only when the user names production");
     expect(guide).toContain("Pushing to main deploys staging too");
     expect(() => withStagedDeploy("no such lines")).toThrow(/no npm run deploy line/);
+  });
+
+  test("the created app's README describes the staged workflow and how to hand over an env's database", () => {
+    const readme = withStagedReadme(plan.files["README.md"]!);
+    expect(readme).toContain("deploys staging on every push to main, and production only when you run it by hand");
+    expect(readme).toContain("set the top level's\n`database_name` and `database_id` to that env's database");
+    expect(readme).not.toContain("adopt-database -- --remote --check --database");
+    expect(readme).not.toContain("deploys on every push to main (below)");
+    expect(() => withStagedReadme("# x\n")).toThrow(/eject's output changed/);
   });
 
   test("plain eject output has no environments: one wrangler config, eject's own workflow", () => {

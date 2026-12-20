@@ -148,7 +148,8 @@ describe("story 4.4: arguments and names", () => {
     const steps = nextSteps({ folder: "/w/my app", cwd: "/w", installed: false, requiredSecrets: ["SOME_API_KEY"], payments: true });
     expect(steps).toContain('cd "my app"');
     expect(steps).toMatch(/npm install[\s\S]*npm run dev[\s\S]*npx wrangler login[\s\S]*npm run deploy/);
-    expect(steps).toContain("npx wrangler secret put SOME_API_KEY");
+    expect(steps).toContain("npx wrangler secret put SOME_API_KEY --env staging");
+    expect(steps).toContain("npx wrangler secret put SOME_API_KEY --env production");
     expect(steps).toContain("Payments are in beta");
     const plain = nextSteps({ folder: "/w/a", cwd: "/w", installed: true, requiredSecrets: [], payments: false });
     expect(plain).not.toContain("npm install");
