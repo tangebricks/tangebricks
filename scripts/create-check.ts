@@ -20,7 +20,8 @@
  *    a built registry copy (no vendor/, nothing from the repository), no file but package-lock.json names the registry,
  *    `npm run add-entity field_notes ...` adds a table and a second run for the name fails and changes nothing (story
  *    4.18; scripts/lib/create-add-entity.ts), `npm run typecheck` and `npm run build` pass (every bundled @tangebricks file from node_modules/<name>/dist/),
- *    `npm test` passes (story 4.26: the app's example tests in the Workers runtime; a failing one fails this check), and
+ *    `npx wrangler deploy --dry-run --env staging` and `--env production` each list every binding the top level declares
+ *    (story 4.30: wrangler does not inherit bindings into an env), `npm test` passes (story 4.26: the app's example tests in the Workers runtime; a failing one fails this check), and
  *    `npm run dev` (local migrations, then wrangler dev) answers GET /readyz 200 and serves the landing page. All of
  *    step 2 runs with no Cloudflare login (empty home and wrangler config, no CLOUDFLARE_* or WRANGLER_*), as on CI.
  *    Story 1.34: each app is then agent-operable on that local `npm run dev` (a random POC_ACCESS_KEY in .dev.vars opens
@@ -48,6 +49,7 @@ import { auditApiKey } from "./app-audit.ts";
 import { registryInstallProblems, registryLeaks } from "./eject-build-check.ts";
 import { signInByEmailCode } from "./lib/auth-profile-drill.ts";
 import { ADDED_TABLE, addEntityProblems } from "./lib/create-add-entity.ts";
+import { APP_ENVS, envDryRunProblems, readAppWrangler } from "./lib/create-env-check.ts";
 import { createCookieClient } from "./lib/cookie-client.ts";
 import {
   CREATE_PACKAGE,
@@ -387,6 +389,13 @@ export async function main(argv: string[]): Promise<number> {
         );
         run("npm", ["run", "typecheck"], folder, env);
         run("npm", ["run", "build", "--", "--metafile", "dist/meta.json"], folder, env);
+        // Story 4.30: each env dry-runs with every binding the top level declares, still with no Cloudflare login.
+        for (const appEnv of APP_ENVS) {
+          console.log(`$ npx wrangler deploy --dry-run --env ${appEnv}`);
+          const dry = runNpm("npx", ["wrangler", "deploy", "--dry-run", "--env", appEnv], folder, "pipe", env);
+          const output = `${dry.output ?? ""}${dry.error?.message ?? ""}`;
+          fail(envDryRunProblems(appEnv, { status: dry.error ? null : dry.status, output }, readAppWrangler(folder)), `the ${appEnv} env (${c.dir})`);
+        }
         // Story 4.26: the app's own tests (the example: /readyz, then sign-in, a key, a 401 and a create-and-list), with no
         // Cloudflare login, as the deploy workflow runs them after Build.
         console.log("$ npm test");
@@ -409,7 +418,7 @@ export async function main(argv: string[]): Promise<number> {
         );
         const dev = await devCheck(folder, env, c.preset, ADDED_TABLE);
         passed.push(
-          `${QUICK_START}:${k.line} ${c.dir} (${c.preset}): written and installed by npm create, ${direct.length} @tangebricks packages from the registry, type-checked, built, npm test passed; ${dev}`,
+          `${QUICK_START}:${k.line} ${c.dir} (${c.preset}): written and installed by npm create, ${direct.length} @tangebricks packages from the registry, type-checked, built, staging and production dry-run with every binding, npm test passed; ${dev}`,
         );
       }
 

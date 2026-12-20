@@ -1,28 +1,43 @@
 #!/usr/bin/env node
 // `npm run deploy`: deploys this app to the Cloudflare account wrangler is logged in to (`npx wrangler login` once, or
 // CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in the environment). Plain Node, no dependencies beyond this app's own
-// wrangler. Safe to run again:
+// wrangler.
 //
-//   1. The D1 database: when wrangler.jsonc still has the placeholder id, the database named there is reused if the
-//      account has one by that name, or created; its id is written into wrangler.jsonc. Later runs use that id.
-//   2. The migrations are applied with `wrangler d1 migrations apply <binding> --remote` (wrangler skips applied ones).
-//   3. Each secret the app generates for itself (`required; generate one` in .dev.vars.example) that the Worker does not
-//      have yet gets a new random value (never the one in .dev.vars). Secrets already set are kept as they are.
-//   4. `wrangler deploy`.
+//   npm run deploy                          deploys staging (env.staging in wrangler.jsonc: the Worker <app>-staging)
+//   npm run deploy -- --env production      deploys production (env.production: the Worker <app>)
+//   npm run deploy -- --ci --env <env>      what the deploy workflow runs: never creates a database or edits wrangler.jsonc
+//
+// Every wrangler call names the env (--env). Safe to run again:
+//
+//   0. Before anything runs: an unknown env, a wrangler.jsonc with no env blocks, or a staging that shares production's
+//      database id, database name or Worker name is refused (deploy-env.mjs).
+//   1. The env's D1 database: when its database_id is still the placeholder, the database named there is reused if the
+//      account has one by that name, or created; its id is written into that env's block only. Later runs use that id.
+//   2. A database that already existed: the hand-over check (no migration a Tangebricks deploy ran may run again), then a
+//      Time Travel bookmark, printed with the command that restores the database to it. If the bookmark cannot be read,
+//      nothing is migrated or deployed. A database this run created has nothing to restore, and gets no bookmark.
+//   3. The migrations: `wrangler d1 migrations apply <binding> --remote --env <env>` (wrangler skips applied ones).
+//   4. Each secret the app generates for itself (`required; generate one` in .dev.vars.example) that the env's Worker
+//      does not have yet gets a new random value (never the one in .dev.vars, never another env's).
+//   5. `wrangler deploy --env <env>`.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import {
+  DATABASE_ID_PLACEHOLDER,
+  bookmarkFrom,
+  envTarget,
+  guardProblems,
+  parseDeployArgs,
+  readConfig,
+  restoreLines,
+  withEnvDatabaseId,
+} from "./deploy-env.mjs";
 
-/** The database id a new app's wrangler.jsonc carries until its first deploy. */
-export const DATABASE_ID_PLACEHOLDER = "REPLACE_AT_DEPLOY";
-
-/** wrangler.jsonc as JSON (its comments are whole lines). */
-function readConfig(text) {
-  return JSON.parse(text.replace(/^\s*\/\/.*$/gm, ""));
-}
+export { DATABASE_ID_PLACEHOLDER };
 
 /** The secrets .dev.vars.example marks as generated (`# <brick>: required; generate one ...`) and as required. */
 export function secretsOf(example) {
@@ -73,55 +88,93 @@ const notReached = (what, run) =>
   "set CLOUDFLARE_ACCOUNT_ID to the one to deploy to.";
 
 /**
- * The deploy. `wrangler(args, { echo })` runs this app's wrangler and resolves to { status, out, stdout } (`out` is
- * stdout and stderr together, for messages; JSON is read from `stdout` only); `randomHex(bytes)`
- * makes a secret value. Throws on the first step that fails; returns what it did.
+ * The deploy of one env. `wrangler(args, { echo })` runs this app's wrangler and resolves to { status, out, stdout }
+ * (`out` is stdout and stderr together, for messages; JSON is read from `stdout` only); `randomHex(bytes)` makes a secret
+ * value; `handOverCheck({ database, env, migrationsDir, table })` resolves to why a database hand-over is still due, or
+ * undefined. `env` defaults to staging; `ci` forbids creating a database or editing wrangler.jsonc. Throws on the first
+ * step that fails; returns what it did.
  */
-export async function deploy({ cwd, wrangler, randomHex, log }) {
+export async function deploy({ cwd, env = "staging", ci = false, wrangler, randomHex, log, handOverCheck }) {
+  // 0. Nothing runs until the env, wrangler.jsonc and the guard are right.
+  const parsed = parseDeployArgs(["--env", env]);
+  if (parsed.error) throw new Error(parsed.error);
   const configPath = join(cwd, "wrangler.jsonc");
   const original = readFileSync(configPath, "utf8");
   const config = readConfig(original);
-  const db = config.d1_databases?.[0];
-  if (!db?.binding || !db.database_name) throw new Error("wrangler.jsonc declares no D1 database (d1_databases[0] with binding and database_name)");
+  const { worker, db } = envTarget(config, env);
+  const guard = guardProblems(config);
+  if (guard.length > 0) throw new Error(`refused, nothing was run: staging must never reach production's data or Worker.\n  ${guard.join("\n  ")}`);
+  const flag = ["--env", env];
+  log(`env ${env}: the Worker ${worker}, the D1 database ${db.database_name}`);
 
   // 1. The database.
   let databaseId = db.database_id;
   let createdDatabase = false;
-  // The first deploy: wrangler.jsonc has no database id yet, so this script has never deployed the Worker.
+  // The env's first deploy: its block has no database id yet, so this script has never deployed its Worker.
   const firstDeploy = !databaseId || databaseId === DATABASE_ID_PLACEHOLDER;
+  if (firstDeploy && ci)
+    throw new Error(
+      `env.${env} in wrangler.jsonc has no database_id yet, and the workflow never creates a database or edits wrangler.jsonc. ` +
+        `Run \`npm run deploy -- --env ${env}\` once from your machine and commit wrangler.jsonc.`,
+    );
   if (firstDeploy) {
-    const listed = await wrangler(["d1", "list", "--json"], { echo: false });
+    const listed = await wrangler(["d1", "list", "--json", ...flag], { echo: false });
     if (listed.status !== 0) throw new Error(notReached("wrangler d1 list", listed));
     databaseId = databaseIdFrom(stdoutOf(listed), db.database_name);
     if (databaseId) log(`using the existing D1 database ${db.database_name} (${databaseId})`);
     else {
       log(`creating the D1 database ${db.database_name}`);
-      const created = await wrangler(["d1", "create", db.database_name], { echo: true });
+      const created = await wrangler(["d1", "create", db.database_name, ...flag], { echo: true });
       if (created.status !== 0) throw new Error(`wrangler d1 create ${db.database_name} failed:\n${tail(created.out)}`);
       // This script writes the id itself: whatever wrangler may have added to wrangler.jsonc is put back first.
       if (readFileSync(configPath, "utf8") !== original) writeFileSync(configPath, original);
-      const again = await wrangler(["d1", "list", "--json"], { echo: false });
+      const again = await wrangler(["d1", "list", "--json", ...flag], { echo: false });
       databaseId = databaseIdFrom(stdoutOf(again), db.database_name) ?? /"database_id"\s*:\s*"([0-9a-f-]{36})"/.exec(created.out)?.[1];
-      if (!databaseId) throw new Error(`created ${db.database_name}, but could not read its id; put it in wrangler.jsonc (database_id) and run again`);
+      if (!databaseId)
+        throw new Error(`created ${db.database_name}, but could not read its id; put it in wrangler.jsonc (env.${env} database_id) and run again`);
       createdDatabase = true;
     }
-    const placeholder = `"database_id": "${DATABASE_ID_PLACEHOLDER}"`;
-    if (!original.includes(placeholder)) throw new Error(`wrangler.jsonc: cannot find ${placeholder} to replace; set database_id to ${databaseId} yourself`);
-    writeFileSync(configPath, original.replace(placeholder, `"database_id": "${databaseId}"`));
-    log(`wrangler.jsonc: database_id = ${databaseId}`);
+    writeFileSync(configPath, withEnvDatabaseId(original, env, databaseId));
+    log(`wrangler.jsonc: env.${env} database_id = ${databaseId}`);
   } else log(`using the D1 database in wrangler.jsonc (${databaseId})`);
 
-  // 2. The migrations, on the remote database.
-  const migrated = await wrangler(["d1", "migrations", "apply", db.binding, "--remote"], { echo: true });
-  if (migrated.status !== 0) throw new Error(`wrangler d1 migrations apply ${db.binding} --remote failed:\n${tail(migrated.out)}`);
+  // 2. A restore point, before anything changes a database that already held data.
+  let bookmark;
+  if (createdDatabase) log(`no restore point: ${db.database_name} was created by this run, so there is nothing to go back to`);
+  else {
+    const due = await handOverCheck({
+      database: db.database_name,
+      env,
+      migrationsDir: db.migrations_dir ?? "migrations",
+      table: db.migrations_table ?? "d1_migrations",
+    });
+    if (due)
+      throw new Error(
+        `the database hand-over is not done, so nothing was migrated or deployed:\n${due}\n` +
+          "npm run adopt-database works on the top level of wrangler.jsonc: set the top level's database_name and database_id to " +
+          `${db.database_name}'s for the hand-over, then put them back (README.md, "Take over the database")`,
+      );
+    const info = await wrangler(["d1", "time-travel", "info", db.database_name, ...flag, "--json"], { echo: false });
+    bookmark = info.status === 0 ? bookmarkFrom(stdoutOf(info)) : undefined;
+    if (!bookmark)
+      throw new Error(
+        `could not take a restore point of ${db.database_name} (wrangler d1 time-travel info ${info.status === 0 ? "printed no bookmark" : `exited ${info.status}`}), ` +
+          `so nothing was migrated or deployed. Run npm run deploy again.\n${tail(info.out)}`,
+      );
+    for (const line of restoreLines(db.database_name, env, bookmark)) log(line);
+  }
 
-  // 3. The generated secrets the Worker does not have yet. On the first deploy the Worker has none, so a failed list
+  // 3. The migrations, on the env's remote database.
+  const migrated = await wrangler(["d1", "migrations", "apply", db.binding, "--remote", ...flag], { echo: true });
+  if (migrated.status !== 0) throw new Error(`wrangler d1 migrations apply ${db.binding} --remote --env ${env} failed:\n${tail(migrated.out)}`);
+
+  // 4. The generated secrets the env's Worker does not have yet. On its first deploy the Worker has none, so a failed list
   //    means none. On a later deploy it is never guessed (a new session secret would sign everyone out): stop, put nothing.
   const examplePath = join(cwd, ".dev.vars.example");
   const { generated, required } = secretsOf(existsSync(examplePath) ? readFileSync(examplePath, "utf8") : "");
   let existing = [];
   if (generated.length > 0 || required.length > 0) {
-    const listed = await wrangler(["secret", "list", "--format", "json"], { echo: false });
+    const listed = await wrangler(["secret", "list", "--format", "json", ...flag], { echo: false });
     const names = listed.status === 0 ? secretNamesFrom(stdoutOf(listed)) : undefined;
     if (names) existing = names;
     else if (!firstDeploy)
@@ -135,7 +188,7 @@ export async function deploy({ cwd, wrangler, randomHex, log }) {
   if (skipped.length > 0) log(`secrets already set, kept: ${skipped.join(", ")}`);
   const unset = required.filter((name) => !existing.includes(name));
 
-  // 4. The deploy, with the new secrets in a temporary file removed straight after.
+  // 5. The deploy, with the new secrets in a temporary file removed straight after.
   let deployed;
   if (missing.length > 0) {
     log(`setting new random values for: ${missing.join(", ")}`);
@@ -143,15 +196,16 @@ export async function deploy({ cwd, wrangler, randomHex, log }) {
     try {
       const file = join(dir, "secrets.json");
       writeFileSync(file, JSON.stringify(Object.fromEntries(missing.map((name) => [name, randomHex(32)]))), { mode: 0o600 });
-      deployed = await wrangler(["deploy", "--secrets-file", file], { echo: true });
+      deployed = await wrangler(["deploy", ...flag, "--secrets-file", file], { echo: true });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  } else deployed = await wrangler(["deploy"], { echo: true });
-  if (deployed.status !== 0) throw new Error(`wrangler deploy failed:\n${tail(deployed.out)}`);
-  if (unset.length > 0) log(`still to set (the app needs them): ${unset.map((n) => `npx wrangler secret put ${n}`).join("; ")}`);
+  } else deployed = await wrangler(["deploy", ...flag], { echo: true });
+  if (deployed.status !== 0) throw new Error(`wrangler deploy --env ${env} failed:\n${tail(deployed.out)}`);
+  if (unset.length > 0) log(`still to set (the app needs them): ${unset.map((n) => `npx wrangler secret put ${n} --env ${env}`).join("; ")}`);
+  if (bookmark) log(`restore point of ${db.database_name} before this deploy: --bookmark=${bookmark} (above)`);
   const url = /https:\/\/[a-z0-9.-]+\.workers\.dev/.exec(deployed.out)?.[0];
-  return { databaseId, createdDatabase, secretsPut: missing, secretsKept: skipped, unset, url };
+  return { env, worker, databaseId, createdDatabase, bookmark, secretsPut: missing, secretsKept: skipped, unset, url };
 }
 
 /** Runs this app's own wrangler (no shell), echoing its output unless told not to, and collects it. */
@@ -179,14 +233,48 @@ function appWrangler(root) {
     });
 }
 
+/**
+ * The hand-over check on the env's database, with this app's adopt-database library (reads only): why a hand-over is
+ * still due, or undefined.
+ */
+function wranglerHandOverCheck(root, wrangler) {
+  return async ({ database, env, migrationsDir, table }) => {
+    const library = join(root, "scripts", "adopt-database.lib.mjs");
+    if (!existsSync(library)) return "scripts/adopt-database.lib.mjs is missing, so the hand-over cannot be checked";
+    const { adoptDatabase, migrationFiles } = await import(pathToFileURL(library).href);
+    const execute = async (sql) => {
+      const run = await wrangler(["d1", "execute", database, "--remote", "--env", env, "--json", "--command", sql], { echo: false });
+      const rows = run.status === 0 ? jsonArray(stdoutOf(run)) : undefined;
+      if (!rows) throw new Error(notReached(`wrangler d1 execute ${database} --env ${env}`, run));
+      return rows;
+    };
+    const lines = [];
+    const result = await adoptDatabase({ execute, files: migrationFiles(join(root, migrationsDir)), table, check: true, log: (line) => lines.push(line) });
+    return result.ok ? undefined : lines.join("\n");
+  };
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
-  if (!existsSync(join(root, "node_modules", "wrangler"))) {
+  const args = parseDeployArgs(process.argv.slice(2));
+  if (args.error) {
+    console.error(`deploy: ${args.error}`);
+    process.exitCode = 1;
+  } else if (!existsSync(join(root, "node_modules", "wrangler"))) {
     console.error("deploy: wrangler is not installed here; run `npm install` first");
     process.exitCode = 1;
   } else {
-    deploy({ cwd: root, wrangler: appWrangler(root), randomHex: (bytes) => randomBytes(bytes).toString("hex"), log: (line) => console.log(`deploy: ${line}`) })
-      .then((done) => console.log(`deploy: done${done.url ? `: ${done.url}` : ""}`))
+    const wrangler = appWrangler(root);
+    deploy({
+      cwd: root,
+      env: args.env,
+      ci: args.ci,
+      wrangler,
+      randomHex: (bytes) => randomBytes(bytes).toString("hex"),
+      log: (line) => console.log(`deploy: ${line}`),
+      handOverCheck: wranglerHandOverCheck(root, wrangler),
+    })
+      .then((done) => console.log(`deploy: done, env ${done.env}${done.url ? `: ${done.url}` : ""}`))
       .catch((error) => {
         console.error(`deploy: ${error.message}`);
         process.exitCode = 1;

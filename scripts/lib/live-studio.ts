@@ -196,6 +196,9 @@ export function createGuardedFetch(params: {
     const body = method === "GET" || method === "HEAD" ? "" : await request.clone().text();
     const write = isWrite(method, path, body);
     let created: { kind: "worker_script" | "workflow" | "d1_database" | "queue"; name: string } | null = null;
+    // Story 4.30: a created app's deploy reads a Time Travel bookmark before it migrates; only of this run's own databases.
+    const timeTravel = path.match(/^\/d1\/database\/([^/]+)\/time_travel(\/|$)/);
+    if (timeTravel && !knownDbIds.has(decodeURIComponent(timeTravel[1]!))) refuse(`database id ${timeTravel[1]} is not one of this run's databases`);
 
     if (method !== "GET") {
       if (!accountPath) refuse(`${method} ${url.pathname} is outside the account`);

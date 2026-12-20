@@ -2,6 +2,13 @@
 
 `@tangebricks/cli` stays at 0.0.0. Notable changes are listed here.
 
+## Story 4.30 — staging and production for created apps
+
+- New `withEnvironments`, `withStagedDeploy` and `stagedDeployWorkflow` (`src/app-environments.ts`), used by
+  `npm create`'s template build: the env blocks of a created app's `wrangler.jsonc` (a key the module does not know
+  fails the build), the AGENTS.md lines for a staged deploy, and the workflow that deploys staging on push and
+  production by hand. Plain `tangebricks eject` output does not change.
+
 ## Story 4.28 — request IDs
 
 - The ejected app's example test checks that `/readyz` answers with an `x-request-id`.

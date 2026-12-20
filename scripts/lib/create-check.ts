@@ -280,7 +280,8 @@ function quickStartKind(text: string): QuickStartKind {
   if (/^cd \S+$/.test(text)) return "cd";
   if (text === "npm run dev") return "dev";
   if (/^npm run add-entity( \S+)+$/.test(text)) return "add-entity";
-  if (text === "npm run deploy") return "deploy";
+  // Story 4.30: staging, or production named out loud; create:check dry-runs both envs instead.
+  if (text === "npm run deploy" || text === "npm run deploy -- --env production") return "deploy";
   if (text === "npx wrangler login") return "account";
   return "unknown";
 }
