@@ -66,19 +66,25 @@ The bricks use it on three reads: the credit-wallet balance, the audit-trail eve
 core-auth's session lookup. A temporary error during the session lookup used to answer a signed-in user 401; now it is
 retried first. If it still fails after the retries, the answer is 401 as before.
 
-No write in the bricks is wrapped. Use `withD1Retry` on a read, or on a write that does nothing when it is replayed: an
-insert with a unique idempotency key in the same `db.batch` as the change, so a replay of a batch that did commit fails
-as a whole. Do not wrap any other write. A `db.batch` is atomic, but it is not idempotent: a relative update such as
-`balance = balance - ?`, replayed after its response was lost, applies twice.
+No brick write is wrapped on its own. The session lookup may refresh the session's expiry while it reads; that write
+sets absolute values, so running it again changes nothing. Use `withD1Retry` on a read, or on a write that does nothing
+when it is replayed: a plain `INSERT` of a unique idempotency key in the same `db.batch` as the change (not
+`ON CONFLICT DO NOTHING`), so a replay of a batch that did commit fails as a whole. That replay fails with a
+`UNIQUE constraint failed` error, which is not retried: your code must read it as "already done" (look the row up by
+its key), or a write that succeeded is reported as failed. Do not wrap any other write. A `db.batch` is atomic, but it
+is not idempotent: a relative update such as `balance = balance - ?`, replayed after its response was lost, applies
+twice.
 
 ## Patterns that scale
 
 - **Atomic writes: `db.batch`.** The statements in a batch run in order, with no other batch between them, and a failing
   statement rolls the whole batch back. Use one batch for a change that touches several rows, such as a balance and its
   ledger row.
-- **Idempotency keys.** Give a write that a client may retry a key: a unique column, `INSERT ... ON CONFLICT DO NOTHING`,
-  and the same key on every retry, so the second try changes nothing. The credit-wallet brick writes its deductions and
-  refunds this way.
+- **Idempotency keys.** Give a write that a client may retry a key: a unique column and the same key on every retry, so
+  the second try changes nothing. A lone insert can use `INSERT ... ON CONFLICT DO NOTHING`. When the insert sits in a
+  batch with another change, use a plain `INSERT` so a repeated key fails the whole batch, then treat that failure as
+  "already done". The credit-wallet brick writes its deductions and refunds this way: a ledger row with a unique key in
+  the same batch as the balance update.
 - **The sdk retry, and when not to use it.** See [What the bricks do](#what-the-bricks-do): reads, and replay-safe
   writes only.
 - **Durable Objects for strict ordering.** When writes must happen one at a time in a fixed order (a counter, a queue, a

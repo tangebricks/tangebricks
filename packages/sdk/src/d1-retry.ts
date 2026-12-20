@@ -53,9 +53,11 @@ const clamp = (value: number | undefined, max: number, min: number): number =>
  * backoff and jitter, waiting at most about 300 ms in total. Any other error is thrown at once, the same object; after
  * the last attempt the last error is thrown unchanged. It logs nothing, so no SQL, bound value or row reaches a log.
  *
- * Safe for a read, or for a write that is a no-op when replayed: a unique idempotency key written in the same
- * `db.batch`, so a replay of a batch that did commit fails as a whole. A `db.batch` alone is atomic, not idempotent: a
- * relative UPDATE (`balance = balance - ?`) replayed after a lost response applies twice. Do not wrap such writes.
+ * Safe for a read, or for a write that is a no-op when replayed: a plain INSERT of a unique idempotency key in the same
+ * `db.batch` (not ON CONFLICT DO NOTHING), so a replay of a batch that did commit fails as a whole. That replay throws a
+ * UNIQUE constraint error, which is not retried: the caller must read it as "already done". A `db.batch` alone is
+ * atomic, not idempotent: a relative UPDATE (`balance = balance - ?`) replayed after a lost response applies twice. Do
+ * not wrap such writes.
  *
  * D1 already retries read-only queries up to two more times itself; this covers what is left, such as a lookup made
  * through a library that turns any error into "not found".
