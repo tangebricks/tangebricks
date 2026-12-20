@@ -112,11 +112,11 @@ The same input gives the same files; only the date lines change with `--date`.
 
 ## Upgrades
 
-Default mode: the `@tangebricks/*` packages are pinned to exact versions and are released together. To take a newer
-release, raise their versions in `package.json` together, run `npm install` (which updates `package-lock.json`),
-`npm run typecheck` and `npm run build`, and read each package's CHANGELOG. The generated code in `src/` and
-`migrations/` does not change by itself: a release that adds a migration or a route needs it added to the app, and
-ejecting the newer release to another folder shows what it would generate. Commit the lockfile.
+Default mode: the `@tangebricks/*` packages are pinned to exact versions. `npx @tangebricks/cli@latest upgrade` in the
+app's folder lists the newer releases, and `--apply` raises the pins, copies the new migrations and registers them
+([Upgrading an app](upgrading-an-app.md)). It never rewrites the generated wiring in `src/`: a release that needs new
+wiring is held back, and ejecting the newer release to another folder shows what it would generate. Commit the
+lockfile.
 
 `--vendor`: the copies no longer follow releases. To take a newer release, eject it again to another folder and compare
 the two yourself; then hand-edit what you want to keep. To move from the default to owning the code, eject again with

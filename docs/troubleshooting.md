@@ -379,6 +379,36 @@ mode, `/api/*`, `/healthz` and `/mcp` skip the key.
 **Fix.** Deploy again through Studio or the provisioner, which sets the key. An app made with `npm create`, or ejected,
 has no such gate.
 
+## Upgrading
+
+### `could not read the registry; nothing was changed`
+
+**Cause.** `npx @tangebricks/cli@latest upgrade` asks the registry through npm (`npm view`, `npm pack`), and npm could
+not reach it, or the package it names is not on it.
+
+**Fix.** Check the network, and that your `.npmrc` points at a registry that has the `@tangebricks` packages. Run the
+command again; it changed nothing.
+
+### `refused, nothing was changed: commit or stash the changes to ...`
+
+**Cause.** The app is in a git repository and a file the upgrade would write has uncommitted changes.
+
+**Fix.** Commit or stash them, then run `--apply` again: `git diff` then shows exactly what the upgrade changed.
+
+### A brick is `refused` or `held back`
+
+**Cause.** A refused move is a major, a 0.x minor or a prerelease move; a held-back brick needs wiring the command
+does not write, or adds a destructive migration.
+
+**Fix.** For a refused one, read its notes and run again with `--accept-major <brick>`. A held-back one is taken by
+hand: [Upgrading an app](upgrading-an-app.md#a-brick-held-back).
+
+### The upgrade is written but the app no longer type-checks
+
+**Cause.** A newer release changed something the app's code uses (usually after an accepted major).
+
+**Fix.** Fix the errors the command listed, using the release notes it printed, or undo the upgrade with git.
+
 ## Finding a request
 
 ### Find a failing request by its ID

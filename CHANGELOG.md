@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **An upgrade command for created apps.** `npx @tangebricks/cli@latest upgrade` (and `npm run upgrade` in new apps)
+  lists each `@tangebricks/*` package's newer release with its CHANGELOG notes and the migrations it adds, and changes
+  nothing; `--apply` raises the pins, appends the new migrations after the app's own and registers them, installs,
+  applies them locally and type-checks, putting the files back if install or the local apply fails. Majors need
+  `--accept-major <brick>`, and a brick that needs new wiring or adds a destructive migration is held back with the
+  by-hand steps. `pnpm upgrade:check` proves it against fixture releases on a local registry. Guide:
+  [Upgrading an app](docs/upgrading-an-app.md).
 - **Apps made with `npm create` get staging and production, with a restore point.** `npm run deploy` deploys
   `<app>-staging` (its own Worker, D1 database and secrets); `npm run deploy -- --env production` deploys `<app>`. A
   guard refuses a staging bound to production's database or Worker, and before migrating an existing database the deploy

@@ -896,10 +896,10 @@ function readme(
           "  again to another folder and compare the two yourself.",
         ]
       : [
-          `- Upgrades: the \`${FIRST_PARTY_SCOPE}*\` packages are pinned to exact versions. To take a newer release, raise their`,
-          "  versions in `package.json` together (they are released together), run `npm install`, `npm run typecheck` and",
-          "  `npm run build`, and read each package's CHANGELOG for new migrations: the generated code in `src/` and",
-          "  `migrations/` does not change by itself. Ejecting the newer release to another folder shows what it would generate.",
+          `- Upgrades: the \`${FIRST_PARTY_SCOPE}*\` packages are pinned to exact versions. \`npx @tangebricks/cli@latest upgrade\``,
+          "  lists the newer releases with their CHANGELOG notes and new migrations (it changes nothing); add `--apply` to take",
+          "  them (pins, `project.json`, the new migrations), and `--accept-major <brick>` for a major. It never rewrites the",
+          "  generated wiring: a brick that needs new wiring is held back. See docs/upgrading-an-app.md in the Tangebricks repository.",
         ]),
     "",
     "## Licence",

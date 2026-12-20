@@ -110,7 +110,7 @@ export function npmCreate(cwd: string, args: string[], env: NodeJS.ProcessEnv, s
   return { status: result.status, out };
 }
 
-async function freePort(): Promise<number> {
+export async function freePort(): Promise<number> {
   return new Promise((done, reject) => {
     const server = createServer();
     server.once("error", reject);
@@ -123,7 +123,7 @@ async function freePort(): Promise<number> {
 }
 
 /** Stops a process and everything it started (npm -> shell -> wrangler -> workerd). */
-async function stopTree(child: ChildProcess): Promise<void> {
+export async function stopTree(child: ChildProcess): Promise<void> {
   if (child.exitCode !== null || child.pid === undefined) return;
   const exited = new Promise<void>((done) => child.once("exit", () => done()));
   if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });

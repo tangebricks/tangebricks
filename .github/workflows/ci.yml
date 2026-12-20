@@ -112,6 +112,9 @@ jobs:
   #                       after its folder, every @tangebricks package a built registry copy, `npm run typecheck` and
   #                       `npm run build` pass, and `npm run dev` answers /readyz 200 and serves the landing page (a
   #                       `--no-install` line: files written, nothing installed). Nothing deploys.
+  #                       Then `pnpm upgrade:check` (story 4.31): in a created app, `npm run upgrade` lists a fixture
+  #                       major and refuses it without --accept-major, applies a fixture patch with an additive migration
+  #                       (local D1, typecheck, npm test, /readyz), then the accepted major. Nothing deploys.
   # `cp0` aggregates them. Branch protection requires a check named `cp0`; this job fails unless
   # every job above succeeded (cancelled or skipped counts as failure), so the required check
   # keeps blocking merges without a branch-protection change.
@@ -452,6 +455,10 @@ jobs:
       # No npm download cache: every npm child of the check uses a throwaway cache inside the run's own folder.
       - name: npm create @tangebricks from a local registry outside the repo, install, typecheck, build, npm run dev /readyz
         run: pnpm create:check
+
+      # Story 4.31: `npm run upgrade` in a created app, against fixture releases on a local registry.
+      - name: npm run upgrade against a fixture patch and a fixture major on a local registry
+        run: pnpm upgrade:check
 
   # The required check. Fails closed: passes only when every gate job ended in success.
   # A matrix job's result is success only when all of its shards succeeded.

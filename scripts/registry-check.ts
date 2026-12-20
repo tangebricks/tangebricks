@@ -195,7 +195,7 @@ export async function startRegistry(dir: string): Promise<LocalRegistry> {
   return { url, token: body.token, stop, output: () => output };
 }
 
-function npmrcFor(registry: LocalRegistry): string {
+export function npmrcFor(registry: LocalRegistry): string {
   const host = registry.url.replace(/^http:/, "");
   return `registry=${registry.url}\n@tangebricks:registry=${registry.url}\n${host}:_authToken=${registry.token}\n`;
 }

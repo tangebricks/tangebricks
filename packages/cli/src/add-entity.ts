@@ -48,8 +48,30 @@ const DEFAULT_FIELD = "title:text!";
 
 const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
-/** A migration's name without its leading counter, as the readiness check compares them. */
-const migrationKey = (name: string) => name.replace(/^\d+_/, "");
+/** A migration's name without its leading counter, as the readiness check compares them (story 4.31 shares it). */
+export const migrationKey = (name: string) => name.replace(/^\d+_/, "");
+
+/** The counter after the highest one among the migration file names (1 when there is none). */
+export const nextMigrationCounter = (files: readonly string[]) => files.reduce((max, f) => Math.max(max, Number(/^(\d+)_/.exec(f)?.[1] ?? 0)), 0) + 1;
+
+/** A migration file name: the counter in four digits, then the key. */
+export const migrationFileName = (counter: number, key: string) => `${String(counter).padStart(4, "0")}_${key}`;
+
+/** The MIGRATIONS list of src/index.ts as generated; undefined when it has none or (an error pushed) it does not parse. */
+export function registeredMigrations(entryText: string, errors: string[]): Array<{ name: string; sha256: string }> | undefined {
+  const list = MIGRATIONS_LIST.exec(entryText);
+  return list ? (parseJson(`${ENTRY}'s MIGRATIONS`, list[2], errors) as Array<{ name: string; sha256: string }> | undefined) : undefined;
+}
+
+/** Story 4.31: src/index.ts with `added` appended to its MIGRATIONS list, each with the sha256 of its SQL. */
+export function withMigrations(
+  entryText: string,
+  registered: ReadonlyArray<{ name: string; sha256: string }>,
+  added: ReadonlyArray<{ name: string; sql: string }>,
+): string {
+  const list = [...registered, ...added.map((m) => ({ name: m.name, sha256: sha256(m.sql) }))];
+  return entryText.replace(MIGRATIONS_LIST, (_, head: string) => `${head}${JSON.stringify(list, null, 2)};`);
+}
 
 function sortKeys(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(sortKeys);
@@ -150,12 +172,11 @@ function planAddEntity(folder: string, args: readonly string[], config: AddEntit
   const entity = parsed.entities.find((e) => e.name === name)!;
 
   // The migration, next after the last one, and its entry in MIGRATIONS with the sha256 the readiness check compares.
-  const counter = migrationFiles.reduce((max, f) => Math.max(max, Number(/^(\d+)_/.exec(f)?.[1] ?? 0)), 0) + 1;
-  const fileName = `${String(counter).padStart(4, "0")}_${migrationName}`;
+  const fileName = migrationFileName(nextMigrationCounter(migrationFiles), migrationName);
   const ddl = entityDdl(entity);
-  const list = MIGRATIONS_LIST.exec(entryText!);
-  const registered = list ? (parseJson(`${ENTRY}'s MIGRATIONS`, list[2], errors) as Array<{ name: string; sha256: string }> | undefined) : undefined;
-  if (!list) errors.push(`${ENTRY} has no MIGRATIONS list as the app was generated with; add the table by hand (docs/add-a-table.md)`);
+  const registered = registeredMigrations(entryText!, errors);
+  if (!MIGRATIONS_LIST.test(entryText!))
+    errors.push(`${ENTRY} has no MIGRATIONS list as the app was generated with; add the table by hand (docs/add-a-table.md)`);
   else if (registered?.some((m) => migrationKey(m.name) === migrationName)) errors.push(`${ENTRY}'s MIGRATIONS already lists a migration ${migrationName}`);
 
   // The API description: the same paths and schemas the assembler writes for a declared table.
@@ -184,10 +205,7 @@ function planAddEntity(folder: string, args: readonly string[], config: AddEntit
 
   const files: Record<string, string> = {
     [`${MIGRATIONS_DIR}/${fileName}`]: ddl,
-    [ENTRY]: entryText!.replace(
-      MIGRATIONS_LIST,
-      (_, head: string) => `${head}${JSON.stringify([...registered!, { name: fileName, sha256: sha256(ddl) }], null, 2)};`,
-    ),
+    [ENTRY]: withMigrations(entryText!, registered!, [{ name: fileName, sql: ddl }]),
     [ENTITIES]: json([...existing, entity]),
   };
   const securitySchemes: Record<string, unknown> = { ...openapi?.components?.securitySchemes };

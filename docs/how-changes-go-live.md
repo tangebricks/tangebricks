@@ -91,9 +91,10 @@ and D1) and `CLOUDFLARE_ACCOUNT_ID`.
 
 ### Taking a newer Tangebricks release
 
-The `@tangebricks/*` packages are pinned to exact versions. Raise them together in `package.json`, run `npm install`,
-`npm run typecheck` and `npm run build`, and read each package's CHANGELOG for new migrations. The code in `src/` and
-`migrations/` does not change by itself. See [eject.md](eject.md#upgrades).
+The `@tangebricks/*` packages are pinned to exact versions. `npx @tangebricks/cli@latest upgrade` (or
+`npm run upgrade` in a newer app) lists the newer releases with their notes and new migrations, and `--apply` takes
+them: the pins, `project.json`, the new migrations and their entries in `src/index.ts`. Then deploy staging and
+production as above, which applies the migrations remotely. See [Upgrading an app](upgrading-an-app.md).
 
 ### Going back
 
@@ -137,7 +138,8 @@ database the app has today, and staging gets new ones on its first deploy.
 3. Run `npm run deploy` (it creates staging's database), check staging, then `npm run deploy -- --env production`.
    Commit `wrangler.jsonc`.
 
-A command that does this for you is planned ([issue #172](https://github.com/tangebricks/tangebricks/issues/172)).
+The upgrade command ([Upgrading an app](upgrading-an-app.md)) does not add the env blocks: it notices an app without
+them, points here, and still upgrades the bricks.
 
 ## An app built in Studio or over MCP
 

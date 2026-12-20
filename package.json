@@ -75,6 +75,7 @@
     "eject:check": "node scripts/eject-build-check.ts",
     "registry:check": "node scripts/registry-check.ts",
     "create:check": "node scripts/create-check.ts",
+    "upgrade:check": "node scripts/upgrade-check.ts",
     "create:live": "node scripts/create-live.ts",
     "poc:restore": "node scripts/poc-restore.ts",
     "poc:rollback": "node scripts/poc-rollback.ts",

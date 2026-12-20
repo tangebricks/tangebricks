@@ -2,6 +2,12 @@
 
 `@tangebricks/create` stays at 0.0.0 until the first release. Notable changes are listed here.
 
+## Story 4.31 — an upgrade command
+
+- A created app has `npm run upgrade` (`npx --yes @tangebricks/cli@latest upgrade`): a dry run of the newer
+  `@tangebricks/*` releases; `npm run upgrade -- --apply` takes them. AGENTS.md names it, and the README's Upgrades
+  paragraph names the command. Apps created before can run `npx @tangebricks/cli@latest upgrade` themselves.
+
 ## Story 4.30 — staging and production, with a restore point
 
 - A created app has two environments in `wrangler.jsonc`: `env.staging` (Worker and D1 database `<app>-staging`) and

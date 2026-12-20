@@ -2,6 +2,21 @@
 
 `@tangebricks/cli` stays at 0.0.0. Notable changes are listed here.
 
+## Story 4.31 — an upgrade command for created apps
+
+- New `tangebricks upgrade` (`src/app-upgrade.ts`, `src/app-upgrade-plan.ts`), run in an app's folder as
+  `npx @tangebricks/cli@latest upgrade`. A dry run by default: each `@tangebricks/*` dependency with its pinned version,
+  the registry's `latest`, the kind of move, the CHANGELOG sections in between, the migrations a brick adds (destructive
+  ones flagged) and what holds a brick back. `--apply` writes the pins, `project.json`'s versions, the new migrations
+  (after the app's highest number) and their `MIGRATIONS` entries, then runs `npm install`, the local migrations and
+  `npm run typecheck`; a failed install or local apply puts every file back. Majors, 0.x minors and prerelease moves
+  need `--accept-major <brick>`; a brick whose manifest changes wiring, or that adds a destructive migration, is held
+  back. It never writes `wrangler.jsonc`, `.dev.vars*`, `openapi.json`, `mcp-tools.json` or `scripts/`.
+- The registry is asked through npm (`npm view`, `npm pack`; `src/npm-registry.ts`). The tarball reader moved here from
+  the repository's registry checks (`src/tarball.ts`), and add-entity's migration numbering and `MIGRATIONS` writer are
+  exported for the upgrade to share.
+- The registry-mode README's Upgrades paragraph names the command.
+
 ## Story 4.30 — staging and production for created apps
 
 - New `withEnvironments`, `withStagedDeploy` and `stagedDeployWorkflow` (`src/app-environments.ts`), used by

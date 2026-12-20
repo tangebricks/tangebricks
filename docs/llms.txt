@@ -17,6 +17,7 @@ Pre-1.0 beta; payments run in test mode only. An app is made with `npm create @t
 - [MCP setup: Claude Code and Cursor](https://github.com/tangebricks/tangebricks/blob/main/docs/mcp-setup.md): connecting a coding agent to an app's MCP server, or to Studio's
 - [Eject](https://github.com/tangebricks/tangebricks/blob/main/docs/eject.md): an app as a self-contained folder, its packages from npm or copied in with --vendor
 - [How changes go live](https://github.com/tangebricks/tangebricks/blob/main/docs/how-changes-go-live.md): from a change to the deployed app: migrations, deploy, newer releases, going back
+- [Upgrading an app](https://github.com/tangebricks/tangebricks/blob/main/docs/upgrading-an-app.md): npm run upgrade: newer @tangebricks releases, their notes and migrations, majors and held-back bricks
 - [Email](https://github.com/tangebricks/tangebricks/blob/main/docs/email.md): sign-in email that reaches real inboxes: Cloudflare Email Sending or ZeptoMail, sender domain, SPF/DKIM/DMARC, cost
 - [Workers Free vs Paid](https://github.com/tangebricks/tangebricks/blob/main/docs/workers-free-vs-paid.md): what an app uses on Cloudflare and why an app with sign-ups belongs on Paid
 - [D1 limits and temporary errors](https://github.com/tangebricks/tangebricks/blob/main/docs/d1-limits.md): D1's limits, which D1 errors are temporary and retried, and patterns for a growing database

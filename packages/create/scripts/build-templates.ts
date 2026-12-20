@@ -12,6 +12,7 @@
 //   point, migrates, sets generated secrets, deploys);
 // - story 4.30: wrangler.jsonc gets env.staging and env.production, and the deploy workflow deploys staging on a push
 //   and production only by hand (packages/cli/src/app-environments.ts);
+// - story 4.31: `npm run upgrade` runs `npx --yes @tangebricks/cli@latest upgrade` (packages/cli/src/app-upgrade.ts);
 // - the README's run and deploy steps say so, and so does AGENTS.md's `npm run dev`; eject's marker file
 //   (.tangebricks-eject.json) is left out.
 // Paths are stored with every leading "." of a segment spelled "_dot_" (npm never packs a .gitignore, for one), and
@@ -24,12 +25,14 @@ import {
   AGENTS_FILE,
   DEPLOY_WORKFLOW,
   EJECT_MARKER,
+  UPGRADE_SCRIPT,
   planEject,
   stagedDeployWorkflow,
   withEnvironments,
   withMigratingDev,
   withStagedDeploy,
   withStagedReadme,
+  withUpgradeScript,
 } from "@tangebricks/cli";
 import { APP_NAME_PLACEHOLDER, DEFAULT_PRESET, NAMED_FILES } from "../src/index.ts";
 import type { PresetInfo, TemplateIndex } from "../src/index.ts";
@@ -189,11 +192,17 @@ export function bakeTemplate(
   // package.json: the app's name, and dev/deploy that do what a first run needs.
   const pkg = JSON.parse(files["package.json"]!) as { name: string; scripts: Record<string, string>; dependencies: Record<string, string> };
   pkg.name = APP_NAME_PLACEHOLDER;
-  pkg.scripts = { ...pkg.scripts, dev: `wrangler d1 migrations apply ${binding} --local && wrangler dev --local`, deploy: `node ${DEPLOY_SCRIPT}` };
+  pkg.scripts = {
+    ...pkg.scripts,
+    dev: `wrangler d1 migrations apply ${binding} --local && wrangler dev --local`,
+    deploy: `node ${DEPLOY_SCRIPT}`,
+    upgrade: UPGRADE_SCRIPT,
+  };
   files["package.json"] = `${JSON.stringify(pkg, null, 2)}\n`;
   // Story 4.25: the agent's guide says what this dev does (it applies the local migrations first).
   // Story 4.30: and that `npm run deploy` deploys staging; the workflow deploys staging on a push, production by hand.
-  files[AGENTS_FILE] = withStagedDeploy(withMigratingDev(files[AGENTS_FILE] ?? ""));
+  // Story 4.31: and that `npm run upgrade` takes newer releases.
+  files[AGENTS_FILE] = withUpgradeScript(withStagedDeploy(withMigratingDev(files[AGENTS_FILE] ?? "")));
   if (!files[DEPLOY_WORKFLOW]) throw new Error(`${preset.name}: eject wrote no ${DEPLOY_WORKFLOW}`);
   files[DEPLOY_WORKFLOW] = stagedDeployWorkflow();
   const packages = Object.fromEntries(Object.entries(pkg.dependencies).filter(([name]) => name.startsWith("@tangebricks/")));
