@@ -59,6 +59,18 @@ export interface UpgradeDeps {
   log?: (line: string) => void;
 }
 
+/**
+ * The environment npm runs in: registryEnv's (no Cloudflare credentials, the registry and cache in effect), plus the
+ * user's npm configuration and tokens (`npm_config_*`, `NPM_TOKEN` for an .npmrc's `${NPM_TOKEN}`), but not the
+ * variables of the npm script that started the command.
+ */
+export function upgradeEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const out = registryEnv(undefined, env);
+  for (const [key, value] of Object.entries(env))
+    if (/^npm_/i.test(key) && !/^npm_(lifecycle|package|execpath|node_execpath|command|config_local_prefix)/i.test(key)) out[key] = value;
+  return out;
+}
+
 /** Why the folder is not an app this command upgrades, or undefined. */
 function folderProblem(folder: string): string | undefined {
   const notApp = `${folder} is not an app made by npm create or a registry-mode eject`;
@@ -145,7 +157,7 @@ export function upgradeApp(argv: readonly string[], folder: string, env: NodeJS.
     log(`tangebricks upgrade: ${problem}\n  guide: ${GUIDE}`);
     return 1;
   }
-  const npmEnv = registryEnv(undefined, env);
+  const npmEnv = upgradeEnv(env);
   const registry = deps.registry ?? npmRegistry(folder, npmEnv);
   const exec =
     deps.exec ??
@@ -160,7 +172,13 @@ export function upgradeApp(argv: readonly string[], folder: string, env: NodeJS.
       return { status: ran.error ? null : ran.status, output: `${ran.stdout ?? ""}${ran.stderr ?? ""}` };
     });
 
-  const planned = planUpgrade({ folder, registry, accept: args.accept });
+  let planned: ReturnType<typeof planUpgrade>;
+  try {
+    planned = planUpgrade({ folder, registry, accept: args.accept });
+  } catch (error) {
+    log(`tangebricks upgrade: ${(error as Error).message}; nothing was changed (upgrade by hand: ${GUIDE}#a-brick-held-back)`);
+    return 1;
+  }
   if (!planned.ok) {
     log(`tangebricks upgrade: could not read the registry; nothing was changed\n  ${planned.problems.join("\n  ")}`);
     return 1;
@@ -190,9 +208,10 @@ export function upgradeApp(argv: readonly string[], folder: string, env: NodeJS.
     log("tangebricks upgrade: wrangler.jsonc names no D1 binding to apply the migrations to; nothing was changed");
     return 1;
   }
+  // package-lock.json too: npm install rewrites it, and a failed run puts it back.
   const uncommitted = dirty(
     git,
-    paths.filter((p) => existsSync(join(folder, p))),
+    [...paths, LOCKFILE].filter((p) => existsSync(join(folder, p))),
   );
   if (uncommitted.length > 0) {
     log(`tangebricks upgrade: refused, nothing was changed: commit or stash the changes to ${uncommitted.join(", ")} first`);
@@ -222,7 +241,13 @@ export function upgradeApp(argv: readonly string[], folder: string, env: NodeJS.
     const ran = exec(step.command, step.args);
     if (ran.status !== 0) {
       restore();
-      log(`tangebricks upgrade: ${step.what} failed; every file it wrote was put back as it was:\n    ${lastLines(ran.output, 15)}`);
+      // After a good install, node_modules holds the new versions: install again from the restored lock (best effort).
+      const reinstalled = step.command === "npx" ? exec("npm", ["install", "--no-audit", "--no-fund"]).status === 0 : true;
+      log(
+        `tangebricks upgrade: ${step.what} failed; every file it wrote was put back as it was:\n    ${lastLines(ran.output, 15)}` +
+          (reinstalled ? "" : "\n  node_modules may still hold the new versions: run npm install") +
+          (step.command === "npx" ? "\n  the local D1 may keep migrations that ran before the failure; delete .wrangler/state to start it afresh" : ""),
+      );
       return 1;
     }
   }

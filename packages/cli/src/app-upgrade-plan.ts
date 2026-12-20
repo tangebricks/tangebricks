@@ -6,6 +6,7 @@
 // entry in src/index.ts (add-entity's code). Reads the folder and asks the registry; writes nothing.
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import ts from "typescript";
 import { changelogExcerpt, checkBrickConfig, checkSettingsUpgrade, parseChangelog, upgradeAckKey, versionChangeKind } from "@tangebricks/assembler";
 import type { BrickManifestFile, Catalog, ChangelogExcerptEntry, ProjectLock } from "@tangebricks/assembler";
 import { lintMigration } from "@tangebricks/assembler/migration-lint";
@@ -22,6 +23,8 @@ export interface PackageMove {
   name: string;
   /** The brick id, when the package is a brick (its new tarball has a brick manifest). */
   brick: string | undefined;
+  /** The capabilities the new version provides, each at its version (`provides`' `@x.y.z`, else the brick's), as the assembler records them. */
+  capabilities: Record<string, string>;
   from: string;
   to: string;
   kind: MoveKind;
@@ -88,7 +91,9 @@ export function moveKind(from: string, to: string): MoveKind | "same" | "downgra
   if (!a || !b) return null;
   const kind = versionChangeKind(a.release, b.release);
   if (kind === null) return null;
-  if (kind !== "same") return kind === "downgrade" ? "downgrade" : b.pre !== undefined ? "prerelease" : kind;
+  if (kind === "downgrade") return "downgrade";
+  // Out of a prerelease (to a later release) or into one: a prerelease move, whatever the release parts say.
+  if (kind !== "same") return b.pre !== undefined ? "prerelease" : a.pre !== undefined ? "release" : kind;
   if (a.pre === b.pre) return "same";
   if (b.pre === undefined) return "release";
   if (a.pre === undefined) return "downgrade";
@@ -102,11 +107,28 @@ export function needsAcknowledgement(from: string, kind: MoveKind): boolean {
 }
 
 /** The manifest keys whose change needs wiring the command does not write (src/index.ts, wrangler.jsonc, .dev.vars). */
-const WIRING = ["bindings", "secrets", "requires", "provides", "routePrefixes", "triggers", "globalTables", "worker", "privacy", "workspaceData"] as const;
+const WIRING = [
+  "bindings",
+  "secrets",
+  "requires",
+  "provides",
+  "routePrefixes",
+  "triggers",
+  "globalTables",
+  "worker",
+  "privacy",
+  "workspaceData",
+  "permissions",
+  "permissionExempt",
+  "isolation",
+  "nodes",
+  "adapters",
+] as const;
 /** The manifest keys whose change only shows in openapi.json and mcp-tools.json, which the command does not regenerate. */
 const FOLLOW_UP: Record<string, string> = {
   rateLimits: "its rate limits changed",
   httpRoutes: "its routes (and so the app's OpenAPI operations and MCP tools) changed",
+  npmDependencies: "its npm dependencies changed; package.json's own pins of them are not raised",
 };
 
 const normal = (value: unknown) =>
@@ -191,7 +213,10 @@ export function planUpgrade(input: PlanInput): { ok: true; plan: UpgradePlan } |
   const wrangler = existsSync(join(folder, "wrangler.jsonc")) ? readFileSync(join(folder, "wrangler.jsonc"), "utf8") : "";
   let config: { env?: Record<string, unknown>; d1_databases?: Array<{ binding?: string }> } = {};
   try {
-    config = JSON.parse(wrangler.replace(/^\s*\/\/.*$/gm, "")) as typeof config;
+    // TypeScript's own JSONC reader: comments anywhere and trailing commas, as wrangler accepts them.
+    const parsed = ts.parseConfigFileTextToJson("wrangler.jsonc", wrangler);
+    if (parsed.error) throw new Error("unreadable");
+    config = (parsed.config ?? {}) as typeof config;
   } catch {
     // an unreadable wrangler.jsonc has no env blocks and no binding; the apply refuses without a binding
   }
@@ -231,10 +256,19 @@ export function planUpgrade(input: PlanInput): { ok: true; plan: UpgradePlan } |
     const ackKey = upgradeAckKey(short, release);
     const changelog = parseChangelog(next.value.get("CHANGELOG.md")?.toString("utf8") ?? "");
     const fromRelease = splitVersion(pinned)!.release;
-    const notes = fromRelease === release ? [{ version: release, notes: changelog[release] ?? null }] : changelogExcerpt(changelog, fromRelease, release);
+    // Out of a prerelease, the release it was a prerelease of is news too.
+    const fromPre = splitVersion(pinned)!.pre !== undefined;
+    const notes =
+      fromRelease === release
+        ? [{ version: release, notes: changelog[release] ?? null }]
+        : [
+            ...(fromPre && changelog[fromRelease] ? [{ version: fromRelease, notes: changelog[fromRelease]! }] : []),
+            ...changelogExcerpt(changelog, fromRelease, release),
+          ];
     const move: PackageMove = {
       name,
       brick: undefined,
+      capabilities: {},
       from: pinned,
       to: latest.value,
       kind,
@@ -249,6 +283,10 @@ export function planUpgrade(input: PlanInput): { ok: true; plan: UpgradePlan } |
     const after = manifestOf(next.value);
     if (after) {
       move.brick = after.id;
+      for (const item of after.provides ?? []) {
+        const at = item.indexOf("@");
+        move.capabilities[at > -1 ? item.slice(0, at) : item] = at > -1 ? item.slice(at + 1) : after.version;
+      }
       const entry = lock.bricks?.find((b) => b.id === after.id);
       let before: BrickManifestFile | undefined = installedManifest(folder, name, pinned);
       if (!before) {
@@ -334,9 +372,12 @@ function upgradeFiles(input: {
     const move = versions.get(brick.id);
     if (!move) continue;
     brick.version = move.to;
+    // provides does not change (it would hold the brick back), so the capabilities are the same ones, at their new versions.
     for (const cap of Object.keys(brick.capabilities ?? {})) {
-      brick.capabilities![cap] = move.to;
-      if (lock.capabilities && cap in lock.capabilities) lock.capabilities[cap] = move.to;
+      const version = move.capabilities[cap];
+      if (version === undefined) continue;
+      brick.capabilities![cap] = version;
+      if (lock.capabilities && cap in lock.capabilities) lock.capabilities[cap] = version;
     }
     lockChanged = true;
   }

@@ -40,6 +40,7 @@ const GUIDES: ReadonlyArray<{ section: string; docs: ReadonlyArray<[path: string
       ["docs/mcp-setup.md", "MCP setup: Claude Code and Cursor", "connecting a coding agent to an app's MCP server, or to Studio's"],
       ["docs/eject.md", "Eject", "an app as a self-contained folder, its packages from npm or copied in with --vendor"],
       ["docs/how-changes-go-live.md", "How changes go live", "from a change to the deployed app: migrations, deploy, newer releases, going back"],
+      ["docs/upgrading-an-app.md", "Upgrading an app", "npm run upgrade: newer @tangebricks releases, their notes and migrations, majors and held-back bricks"],
       ["docs/email.md", "Email", "sign-in email that reaches real inboxes: Cloudflare Email Sending or ZeptoMail, sender domain, SPF/DKIM/DMARC, cost"],
       ["docs/workers-free-vs-paid.md", "Workers Free vs Paid", "what an app uses on Cloudflare and why an app with sign-ups belongs on Paid"],
       ["docs/d1-limits.md", "D1 limits and temporary errors", "D1's limits, which D1 errors are temporary and retried, and patterns for a growing database"],

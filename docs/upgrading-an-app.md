@@ -58,11 +58,14 @@ Then it runs `npm install`, applies the migrations to the local D1 database (`wr
 --local`, as `npm run dev` does) and `npm run typecheck`.
 
 - If `npm install` or the local migrations fail, every file the command wrote is put back as it was (and
-  `package-lock.json` too), and it exits 1.
+  `package-lock.json` too), and it exits 1. After a failed local apply it runs `npm install` again, so `node_modules`
+  matches the restored pins; migrations that ran before the failure stay in the local D1 (delete `.wrangler/state` to
+  start it afresh).
 - If the typecheck fails, which can happen after a major, the files stay written. The command lists the errors and
   the changed files and exits 1. Fix the code, or undo the upgrade with git.
 
-In a git repository, the command refuses to start if any file it would write has uncommitted changes: commit or
+In a git repository, the command refuses to start if any file it would write (or `package-lock.json`) has uncommitted
+changes: commit or
 stash them first, so `git diff` shows exactly what the upgrade did.
 
 It ends by saying how the migrations reach your Cloudflare databases: `npm run deploy` (staging), then
@@ -88,7 +91,8 @@ The command never rewrites the code the app was generated with: the routes and w
 with the reason, when its new release needs something there:
 
 - new or changed bindings or secrets, required capabilities (`requires`, `provides`), route prefixes, scheduled or
-  queue triggers, global tables, the routes it mounts (`worker`), or its privacy and workspace-data rules;
+  queue triggers, global tables, the routes it mounts (`worker`), its permissions, its adapters or workflow nodes, or
+  its privacy and workspace-data rules;
 - a setting the app has stored that the new release no longer accepts, or a new setting with no valid default;
 - a migration the linter calls destructive;
 - a migration the app has with different SQL.
@@ -105,7 +109,9 @@ Some changes apply, but leave something for you:
 - a brick that adds or changes rate limits, routes or MCP tools: `openapi.json` and `mcp-tools.json` are not
   regenerated, so the API description and the tools list stay as they were until you update them (compare with a
   fresh app as above);
-- a new setting that has a default: the app runs with the default.
+- a new setting that has a default: the app runs with the default;
+- a brick whose own npm dependencies changed: npm installs them for the brick, but the app's own pins of the same
+  packages in `package.json` stay as they are.
 
 ## An app created before staging and production
 

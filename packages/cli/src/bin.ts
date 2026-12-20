@@ -29,7 +29,7 @@ const repoRoot = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
 const releaseDir = fileURLToPath(new URL("./release/", import.meta.url));
 
 const USAGE =
-  "usage: tangebricks eject <blueprint-file-or-preset> --out <dir> [--vendor] [--registry <url>] [--force] [--no-lockfile] [--date YYYY-MM-DD] [--allow-stub-identity]";
+  "usage: tangebricks eject <blueprint-file-or-preset> --out <dir> [--vendor] [--registry <url>] [--force] [--no-lockfile] [--date YYYY-MM-DD] [--allow-stub-identity]\n       tangebricks upgrade [--apply] [--accept-major <brick>]... (in an app's folder)";
 
 export interface EjectArgs {
   input: string;

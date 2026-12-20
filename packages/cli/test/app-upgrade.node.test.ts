@@ -13,7 +13,7 @@ import { ADD_ENTITY_SCRIPT } from "../src/ejected-files.ts";
 import { main as addEntity } from "../src/add-entity.ts";
 import type { AddEntityConfig } from "../src/add-entity.ts";
 import { moveKind, needsAcknowledgement } from "../src/app-upgrade-plan.ts";
-import { parseUpgradeArgs, upgradeApp, UPGRADE_SCRIPT, withUpgradeScript } from "../src/app-upgrade.ts";
+import { parseUpgradeArgs, upgradeApp, upgradeEnv, UPGRADE_SCRIPT, withUpgradeScript } from "../src/app-upgrade.ts";
 import type { Ran, UpgradeDeps } from "../src/app-upgrade.ts";
 import type { UpgradeRegistry } from "../src/npm-registry.ts";
 
@@ -71,8 +71,17 @@ function repoFiles(name: string): Map<string, Buffer> {
   for (const f of ["brick.manifest.json", "CHANGELOG.md"]) if (existsSync(join(dir, f))) out.set(f, readFileSync(join(dir, f)));
   if (existsSync(join(dir, "migrations")))
     for (const f of readdirSync(join(dir, "migrations"))) out.set(`migrations/${f}`, readFileSync(join(dir, "migrations", f)));
+  const hook = currentManifest[name];
+  if (hook && out.has("brick.manifest.json")) {
+    const m = JSON.parse(out.get("brick.manifest.json")!.toString("utf8")) as Record<string, unknown>;
+    hook(m);
+    out.set("brick.manifest.json", Buffer.from(JSON.stringify(m)));
+  }
   return out;
 }
+
+/** A change to the current version's manifest too (both versions then carry it); reset after each use. */
+let currentManifest: Record<string, (m: Record<string, unknown>) => void> = {};
 
 interface Release {
   version: string;
@@ -417,5 +426,120 @@ describe("the created app's script and guide", () => {
     const guide = withUpgradeScript(files["AGENTS.md"]!);
     expect(guide).toContain("- `npm run upgrade`: lists newer @tangebricks releases");
     expect(() => withUpgradeScript("no scripts here")).toThrow(/add-entity/);
+  });
+});
+
+describe("edge cases found in review", () => {
+  test("a move out of a prerelease to a later release needs --accept-major", () => {
+    expect(moveKind("0.6.0-rc.3", "0.6.1")).toBe("release");
+    expect(moveKind("1.0.0-rc.1", "1.0.1")).toBe("release");
+    expect(needsAcknowledgement("1.0.0-rc.1", "release")).toBe(true);
+  });
+
+  test("one run with --accept-major applies a patch and a major, the migration appended and registered with its sha256", () => {
+    const dir = app();
+    const r = run(dir, ["--apply", "--accept-major", "feature-flags"], fakeRegistry({ [PATCH]: patch, [MAJOR]: major }));
+    expect(r.code).toBe(0);
+    const deps = (JSON.parse(read(dir, "package.json")) as typeof pkg).dependencies;
+    expect([deps[PATCH], deps[MAJOR]]).toEqual([patch.version, major.version]);
+    const name = readdirSync(join(dir, "migrations")).find((f) => f.endsWith("_audit-trail__0099_fixture_notes.sql"))!;
+    const entry = read(dir, "src/index.ts");
+    expect(entry).toContain(`"name": "${name}"`);
+    expect(entry).toContain(
+      `"sha256": "${createHash("sha256")
+        .update(read(dir, `migrations/${name}`))
+        .digest("hex")}"`,
+    );
+  });
+
+  test("a capability with its own version in provides keeps that version in project.json", () => {
+    const dir = app();
+    type Lock = { bricks: Array<{ id: string; version: string; capabilities: Record<string, string> }>; capabilities: Record<string, string> };
+    const lock = JSON.parse(read(dir, "project.json")) as Lock;
+    const flags = lock.bricks.find((b) => b.id === "feature-flags")!;
+    const cap = Object.keys(flags.capabilities)[0]!;
+    flags.capabilities[cap] = "1.0.0";
+    lock.capabilities[cap] = "1.0.0";
+    writeFileSync(join(dir, "project.json"), `${JSON.stringify(lock, null, 2)}\n`);
+    const explicit = (m: Record<string, unknown>) => void (m.provides = [`${cap}@1.0.0`]);
+    currentManifest = { [MAJOR]: explicit };
+    try {
+      expect(run(dir, ["--apply"], fakeRegistry({ [MAJOR]: { version: bump(pinned(MAJOR), 2), manifest: explicit } })).code).toBe(0);
+    } finally {
+      currentManifest = {};
+    }
+    const after = JSON.parse(read(dir, "project.json")) as Lock;
+    const moved = after.bricks.find((b) => b.id === "feature-flags")!;
+    expect(moved.version).toBe(bump(pinned(MAJOR), 2));
+    expect(moved.capabilities[cap]).toBe("1.0.0");
+    expect(after.capabilities[cap]).toBe("1.0.0");
+  });
+
+  test("a new permission holds a brick back; a new npm dependency is a follow-up", () => {
+    const perm: Release = {
+      version: bump(pinned(MAJOR), 2),
+      manifest: (m) =>
+        void (m.permissions = [...((m.permissions as unknown[]) ?? []), { id: "flags.fixture", description: "A fixture", defaultRoles: ["owner"] }]),
+    };
+    const deps: Release = {
+      version: bump(pinned(PATCH), 2),
+      manifest: (m) => void (m.npmDependencies = { ...(m.npmDependencies as object), "left-pad": "1.3.0" }),
+    };
+    const r = run(app(), [], fakeRegistry({ [MAJOR]: perm, [PATCH]: deps }));
+    expect(r.out).toContain("held back: its manifest changes permissions");
+    expect(r.out).toContain("follow-up: its npm dependencies changed");
+  });
+
+  test("wrangler.jsonc with an inline comment and a trailing comma still has its env blocks and binding", () => {
+    const dir = app();
+    const text = read(dir, "wrangler.jsonc")
+      .replace('"binding": "DB"', '"binding": "DB", // the database')
+      .replace(/\n}\s*$/, ",\n}\n");
+    writeFileSync(join(dir, "wrangler.jsonc"), text);
+    const r = run(dir, ["--apply"], fakeRegistry({ [PATCH]: patch }));
+    expect(r.code).toBe(0);
+    expect(r.out).not.toContain("no staging and production env blocks");
+    expect(read(dir, "wrangler.jsonc")).toBe(text);
+  });
+
+  test("uncommitted changes to package-lock.json are refused too", () => {
+    const r = run(app(), ["--apply"], fakeRegistry({ [PATCH]: patch }), tools(undefined, { repo: true, dirty: ["package-lock.json"] }));
+    expect(r.code).toBe(1);
+    expect(r.ran.find((l) => l.startsWith("git status"))).toContain("package-lock.json");
+  });
+
+  test("after a failed local apply, npm install runs again from the restored files", () => {
+    const r = run(app(), ["--apply"], fakeRegistry({ [PATCH]: patch }), tools("migrations"));
+    expect(r.code).toBe(1);
+    expect(r.ran.filter((l) => l.startsWith("npm install"))).toHaveLength(2);
+  });
+
+  test("a package.json whose pins cannot be found is reported, not thrown, and nothing changes", () => {
+    const dir = app();
+    writeFileSync(join(dir, "package.json"), JSON.stringify(JSON.parse(read(dir, "package.json"))));
+    const before = snapshot(dir);
+    const r = run(dir, [], fakeRegistry({ [PATCH]: patch }));
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("nothing was changed");
+    expect(snapshot(dir)).toEqual(before);
+  });
+
+  test("npm gets the user's npm configuration and token, not the npm script's variables or Cloudflare's", () => {
+    const env = upgradeEnv({
+      NPM_TOKEN: "t",
+      npm_config_registry: "http://r/",
+      npm_config_https_proxy: "http://p",
+      npm_config_local_prefix: "/app",
+      npm_lifecycle_event: "upgrade",
+      npm_package_name: "app",
+      CLOUDFLARE_API_TOKEN: "x",
+    });
+    expect([env.NPM_TOKEN, env.npm_config_https_proxy, env.npm_config_registry]).toEqual(["t", "http://p", "http://r/"]);
+    expect([env.npm_lifecycle_event, env.npm_package_name, env.npm_config_local_prefix, env.CLOUDFLARE_API_TOKEN]).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
   });
 });
