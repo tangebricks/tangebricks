@@ -1,0 +1,260 @@
+// Story 4.31: `tangebricks upgrade`, run in an app made with `npm create` (or a registry-mode eject) as
+// `npx @tangebricks/cli@latest upgrade` or, in an app created since, `npm run upgrade`.
+//
+// With no flag it is a dry run and changes nothing: every @tangebricks/* dependency with its pinned version, the
+// registry's `latest`, the kind of move, the CHANGELOG sections in between, the migrations a brick adds (destructive
+// ones flagged) and what is held back (app-upgrade-plan.ts). `--apply` writes the pins, project.json's versions, the new
+// migrations and their MIGRATIONS entries, then runs `npm install`, the local migrations (as `npm run dev` does) and
+// `npm run typecheck`. A failed install or local apply puts every file back as it was; a failed typecheck leaves the
+// files and lists the errors. wrangler.jsonc, .dev.vars*, openapi.json, mcp-tools.json and scripts/ are never written.
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { isReadableLock } from "@tangebricks/assembler";
+import { planUpgrade, UPGRADE_FILES } from "./app-upgrade-plan.ts";
+import type { PackageMove, UpgradePlan } from "./app-upgrade-plan.ts";
+import { registeredMigrations } from "./add-entity.ts";
+import { npmRegistry } from "./npm-registry.ts";
+import type { UpgradeRegistry } from "./npm-registry.ts";
+import { registryEnv, runNpm } from "./write.ts";
+
+/** How a created app's `npm run upgrade` runs the command: always the newest cli (the app does not install it). */
+export const UPGRADE_SCRIPT = "npx --yes @tangebricks/cli@latest upgrade";
+const COMMAND = "npx @tangebricks/cli@latest upgrade";
+const GUIDE = "https://github.com/tangebricks/tangebricks/blob/main/docs/upgrading-an-app.md";
+const ENV_GUIDE = "https://github.com/tangebricks/tangebricks/blob/main/docs/how-changes-go-live.md#an-app-created-before-staging";
+const USAGE = `usage: ${COMMAND} [--apply] [--accept-major <brick>]...`;
+const LOCKFILE = "package-lock.json";
+
+export interface UpgradeArgs {
+  apply: boolean;
+  accept: string[];
+}
+
+/** Parses `upgrade` arguments; a string is the problem. */
+export function parseUpgradeArgs(argv: readonly string[]): UpgradeArgs | string {
+  const out: UpgradeArgs = { apply: false, accept: [] };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === "--apply") out.apply = true;
+    else if (arg === "--accept-major") {
+      const value = argv[++i];
+      if (!value || value.startsWith("-")) return "--accept-major needs a brick name (--accept-major <brick>)";
+      out.accept.push(value);
+    } else if (arg.startsWith("--accept-major=")) out.accept.push(arg.slice("--accept-major=".length));
+    else return `unknown argument ${arg}`;
+  }
+  return out;
+}
+
+/** A command's exit status and output. */
+export type Ran = { status: number | null; output: string };
+
+export interface UpgradeDeps {
+  registry?: UpgradeRegistry;
+  /** Runs npm or npx in the app folder (tests pass a stand-in). */
+  exec?: (command: "npm" | "npx", args: string[]) => Ran;
+  /** Runs git in the app folder; status null when git is not installed. */
+  git?: (args: string[]) => Ran;
+  log?: (line: string) => void;
+}
+
+/** Why the folder is not an app this command upgrades, or undefined. */
+function folderProblem(folder: string): string | undefined {
+  const notApp = `${folder} is not an app made by npm create or a registry-mode eject`;
+  for (const path of [UPGRADE_FILES.packageJson, UPGRADE_FILES.lock, UPGRADE_FILES.entry])
+    if (!existsSync(join(folder, path))) return `${notApp} (no ${path}); run the command in the app's folder`;
+  let lock: unknown;
+  let pkg: { dependencies?: Record<string, string> };
+  try {
+    lock = JSON.parse(readFileSync(join(folder, UPGRADE_FILES.lock), "utf8"));
+    pkg = JSON.parse(readFileSync(join(folder, UPGRADE_FILES.packageJson), "utf8")) as typeof pkg;
+  } catch (error) {
+    return `${notApp}: ${(error as Error).message}`;
+  }
+  if (!isReadableLock(lock)) return `${notApp}: project.json is not the lock eject writes`;
+  if (existsSync(join(folder, "vendor")) || Object.values(pkg.dependencies ?? {}).some((v) => v.startsWith("file:")))
+    return "the app vendors its Tangebricks packages (vendor/): eject the newer release to another folder and compare by hand";
+  if (!registeredMigrations(readFileSync(join(folder, UPGRADE_FILES.entry), "utf8"), []))
+    return "src/index.ts has no MIGRATIONS list as the app was generated with; upgrade by hand (see the guide)";
+  return undefined;
+}
+
+const KIND: Record<PackageMove["kind"], string> = {
+  patch: "patch",
+  minor: "minor",
+  major: "MAJOR",
+  prerelease: "PRERELEASE",
+  release: "prerelease to release",
+};
+
+/** The report lines for one move. */
+function moveLines(m: PackageMove): string[] {
+  const kind = m.kind === "minor" && m.needsAck ? "0.x MINOR" : KIND[m.kind];
+  const L = [`${m.name} ${m.from} -> ${m.to} (${kind})${m.status === "apply" ? "" : m.status === "refused" ? ": refused" : ": held back"}`];
+  for (const n of m.notes) {
+    const [title, ...body] = (n.notes ?? "(no CHANGELOG section)").split("\n");
+    L.push(`    ${n.version}: ${title}`.trimEnd(), ...body.map((line) => `      ${line}`.trimEnd()));
+  }
+  for (const mig of m.migrations) L.push(`    new migration ${mig.key}${mig.destructive.length > 0 ? ` (DESTRUCTIVE: ${mig.destructive.join("; ")})` : ""}`);
+  if (m.status === "refused")
+    L.push(`    a ${kind} move can break the app: read the notes above, then run again with --accept-major ${m.name.slice("@tangebricks/".length)}`);
+  for (const h of m.held) L.push(`    held back: ${h}`);
+  if (m.held.length > 0) L.push(`    take it by hand: create or eject the new release in another folder and compare (${GUIDE}#a-brick-held-back)`);
+  for (const f of m.followUps) L.push(`    follow-up: ${f}; openapi.json and mcp-tools.json are not regenerated (${GUIDE}#follow-ups)`);
+  return L;
+}
+
+function report(plan: UpgradePlan, log: (line: string) => void): void {
+  for (const m of plan.moves) for (const line of moveLines(m)) log(`  ${line}`);
+  if (plan.upToDate.length > 0) log(`  up to date: ${plan.upToDate.join(", ")}`);
+  for (const l of plan.leftAlone) log(`  left alone: ${l}`);
+  if (!plan.envBlocks)
+    log(
+      `  note: wrangler.jsonc has no staging and production env blocks (an app created before they came in). Bricks still ` +
+        `upgrade; add the env blocks by hand: ${ENV_GUIDE}`,
+    );
+}
+
+/** Which of `paths` have uncommitted changes, when the folder is in a git work tree (an empty list otherwise). */
+function dirty(git: (args: string[]) => Ran, paths: readonly string[]): string[] {
+  const inside = git(["rev-parse", "--is-inside-work-tree"]);
+  if (inside.status !== 0 || inside.output.trim() !== "true") return [];
+  const status = git(["status", "--porcelain", "--", ...paths]);
+  if (status.status !== 0) return [`git status failed: ${status.output.trim()}`];
+  return status.output
+    .split(/\r?\n/)
+    .filter((l) => l.trim().length > 0)
+    .map((l) => l.slice(3));
+}
+
+function lastLines(text: string, n: number): string {
+  return text.trim().split(/\r?\n/).slice(-n).join("\n    ");
+}
+
+/** The command in `folder`; returns the exit code. */
+export function upgradeApp(argv: readonly string[], folder: string, env: NodeJS.ProcessEnv, deps: UpgradeDeps = {}): number {
+  const log = deps.log ?? ((line: string) => console.log(line));
+  const args = parseUpgradeArgs(argv);
+  if (typeof args === "string") {
+    log(`tangebricks upgrade: ${args}\n${USAGE}`);
+    return 2;
+  }
+  const problem = folderProblem(folder);
+  if (problem) {
+    log(`tangebricks upgrade: ${problem}\n  guide: ${GUIDE}`);
+    return 1;
+  }
+  const npmEnv = registryEnv(undefined, env);
+  const registry = deps.registry ?? npmRegistry(folder, npmEnv);
+  const exec =
+    deps.exec ??
+    ((command, a) => {
+      const ran = runNpm(command, a, folder, "pipe", npmEnv);
+      return { status: ran.error ? null : ran.status, output: `${ran.output ?? ""}${ran.error?.message ?? ""}` };
+    });
+  const git =
+    deps.git ??
+    ((a) => {
+      const ran = spawnSync("git", a, { cwd: folder, encoding: "utf8" });
+      return { status: ran.error ? null : ran.status, output: `${ran.stdout ?? ""}${ran.stderr ?? ""}` };
+    });
+
+  const planned = planUpgrade({ folder, registry, accept: args.accept });
+  if (!planned.ok) {
+    log(`tangebricks upgrade: could not read the registry; nothing was changed\n  ${planned.problems.join("\n  ")}`);
+    return 1;
+  }
+  const { plan } = planned;
+  log(`tangebricks upgrade (${args.apply ? "--apply" : "dry run: nothing is changed"}) in ${folder}`);
+  report(plan, log);
+  const paths = Object.keys(plan.files);
+  const unapplied = plan.moves.filter((m) => m.status !== "apply");
+  if (!args.apply) {
+    log(
+      plan.moves.length === 0
+        ? "Every @tangebricks package is at its latest version."
+        : `Dry run: nothing was changed. To write: ${COMMAND} --apply${unapplied.some((m) => m.status === "refused") ? " --accept-major <brick>" : ""}`,
+    );
+    return 0;
+  }
+  if (paths.length === 0) {
+    if (unapplied.length === 0) {
+      log("Every @tangebricks package is at its latest version; nothing to do.");
+      return 0;
+    }
+    log("Nothing was applied: every available move is refused or held back (above). Nothing was changed.");
+    return 1;
+  }
+  if (!plan.binding) {
+    log("tangebricks upgrade: wrangler.jsonc names no D1 binding to apply the migrations to; nothing was changed");
+    return 1;
+  }
+  const uncommitted = dirty(
+    git,
+    paths.filter((p) => existsSync(join(folder, p))),
+  );
+  if (uncommitted.length > 0) {
+    log(`tangebricks upgrade: refused, nothing was changed: commit or stash the changes to ${uncommitted.join(", ")} first`);
+    return 1;
+  }
+
+  // Write, keeping what was there to put back.
+  const before = new Map<string, Buffer | null>();
+  for (const p of [...paths, LOCKFILE]) before.set(p, existsSync(join(folder, p)) ? readFileSync(join(folder, p)) : null);
+  const restore = () => {
+    for (const [p, data] of before) {
+      if (data === null) rmSync(join(folder, p), { force: true });
+      else writeFileSync(join(folder, p), data);
+    }
+  };
+  for (const [p, text] of Object.entries(plan.files)) {
+    mkdirSync(dirname(join(folder, p)), { recursive: true });
+    writeFileSync(join(folder, p), text);
+  }
+  log(`wrote ${paths.join(", ")}`);
+  const steps: Array<{ what: string; command: "npm" | "npx"; args: string[] }> = [
+    { what: "npm install", command: "npm", args: ["install", "--no-audit", "--no-fund"] },
+    { what: "the local migrations", command: "npx", args: ["wrangler", "d1", "migrations", "apply", plan.binding, "--local"] },
+  ];
+  for (const step of steps) {
+    log(`$ ${step.command} ${step.args.join(" ")}`);
+    const ran = exec(step.command, step.args);
+    if (ran.status !== 0) {
+      restore();
+      log(`tangebricks upgrade: ${step.what} failed; every file it wrote was put back as it was:\n    ${lastLines(ran.output, 15)}`);
+      return 1;
+    }
+  }
+  log("$ npm run typecheck");
+  const typed = exec("npm", ["run", "typecheck"]);
+  const applied = plan.moves.filter((m) => m.status === "apply");
+  if (typed.status !== 0) {
+    const errors = typed.output.split(/\r?\n/).filter((l) => /error TS\d+/.test(l));
+    log(
+      `tangebricks upgrade: the upgrade is written but the app no longer type-checks (expected after some majors: read the notes above).\n` +
+        `  errors:\n    ${(errors.length > 0 ? errors : [lastLines(typed.output, 15)]).join("\n    ")}\n` +
+        `  changed: ${paths.join(", ")}\n  fix the code, or undo with git (git checkout -- <files>, and delete the new migrations).`,
+    );
+    return 1;
+  }
+  log(
+    `Upgraded ${applied.map((m) => `${m.name} ${m.from} -> ${m.to}`).join(", ")}; installed, migrated locally and type-checked.\n` +
+      (unapplied.length > 0 ? `Not applied (above): ${unapplied.map((m) => m.name).join(", ")}.\n` : "") +
+      (plan.envBlocks
+        ? "Next: npm test, npm run dev, then `npm run deploy` (staging) and `npm run deploy -- --env production` apply the migrations remotely."
+        : "Next: npm test, npm run dev, then `npm run deploy` applies the migrations remotely."),
+  );
+  return 0;
+}
+
+const SCRIPT_LINE = "- `npm run add-entity`: adds a table (below).\n";
+
+/** A created app's AGENTS.md names `npm run upgrade` (eject's package.json, which the guide is made from, lacks it). */
+export function withUpgradeScript(guide: string): string {
+  if (guide.split(SCRIPT_LINE).length !== 2) throw new Error("AGENTS.md: no npm run add-entity line to add the upgrade line after");
+  return guide.replace(
+    SCRIPT_LINE,
+    `${SCRIPT_LINE}- \`npm run upgrade\`: lists newer @tangebricks releases (a dry run); \`npm run upgrade -- --apply\` takes them. Ask the user before applying, and never pass \`--accept-major\` without their yes.\n`,
+  );
+}

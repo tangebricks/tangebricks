@@ -317,6 +317,10 @@ describe("story 4.4: the baked templates", () => {
       expect(pkg.name).toBe(APP_NAME_PLACEHOLDER);
       expect(pkg.scripts.dev).toBe("wrangler d1 migrations apply DB --local && wrangler dev --local");
       expect(pkg.scripts.deploy).toBe("node scripts/deploy.mjs");
+      // Story 4.31: `npm run upgrade` runs the newest cli's upgrade command, and the agent's guide names it.
+      expect(pkg.scripts.upgrade).toBe("npx --yes @tangebricks/cli@latest upgrade");
+      expect(files["AGENTS.md"]).toContain("- `npm run upgrade`: lists newer @tangebricks releases");
+      expect(files["README.md"]).toContain("`npx @tangebricks/cli@latest upgrade`");
       for (const p of DEPLOY_FILES) expect(files[p]).toBe(deployScripts[p]);
       for (const [name, version] of Object.entries(info.packages)) {
         expect(listed.has(name), name).toBe(true);

@@ -591,7 +591,7 @@ describe("registry mode (the default)", () => {
     const readme = files["README.md"]!;
     expect(readme).toContain("packages come from npm.");
     expect(readme).toContain("--vendor");
-    expect(readme).toContain("raise their");
+    expect(readme).toContain("npx @tangebricks/cli@latest upgrade");
     expect(readme).not.toContain("file:./vendor/");
   });
 

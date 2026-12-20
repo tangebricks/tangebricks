@@ -181,6 +181,7 @@ restore point), and tears it down.
 
 - [How changes go live](how-changes-go-live.md): edit, run, migrate and redeploy, for an app made here and for one built
   in Studio.
+- [Upgrading an app](upgrading-an-app.md): `npm run upgrade` takes newer Tangebricks releases.
 - [MCP setup for Claude Code and Cursor](mcp-setup.md): point an agent at your app's `/mcp`, or at Studio's.
 - [Troubleshooting](troubleshooting.md): what an error means and what to do about it.
 - [Email](email.md): sign-in mail that reaches real inboxes (Cloudflare Email Sending or ZeptoMail).

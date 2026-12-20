@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 import { catalog } from "@tangebricks/assembler/catalog";
 import { toAssemblerBlueprint } from "@tangebricks/blueprint";
 import type { BlueprintState } from "@tangebricks/blueprint";
+import { upgradeApp } from "./app-upgrade.ts";
 import { planEject } from "./eject.ts";
 import { firstPartySource, presetNames, presetsDir } from "./first-party.ts";
 import { cleanEnv, lockFolder, registryEnv, writeEject } from "./write.ts";
@@ -189,6 +190,7 @@ function runEject(argv: string[], env: NodeJS.ProcessEnv): number {
 export function main(argv: string[], env: NodeJS.ProcessEnv = process.env): number {
   const [command, ...rest] = argv;
   if (command === "eject") return runEject(rest, env);
+  if (command === "upgrade") return upgradeApp(rest, process.cwd(), env);
   if (command === "--help" || command === "-h" || command === "help") {
     console.log(USAGE);
     return 0;
