@@ -113,24 +113,31 @@ before it deploys; `npm run deploy` (below) does not, so run `npm test` first. S
 
 ## Deploy it
 
+The app has two environments, each with its own Worker, D1 database and secrets: staging (`<app>-staging`) and
+production (`<app>`). `npm run deploy` deploys staging; production needs `--env production` written out. So your first
+deploy lands on staging:
+
 ```sh
-npx wrangler login   # once
-npm run deploy
+npx wrangler login                   # once
+npm run deploy                       # staging: <app>-staging
+npm run deploy -- --env production   # production, once staging looks right
 ```
 
 `npm run deploy` deploys to the Cloudflare account wrangler is logged in to (or the one `CLOUDFLARE_API_TOKEN` and
 `CLOUDFLARE_ACCOUNT_ID` name). If your login reaches several Cloudflare accounts, set `CLOUDFLARE_ACCOUNT_ID` to the
-one to deploy to: wrangler cannot ask which one while `npm run deploy` runs. The first time it:
+one to deploy to: wrangler cannot ask which one while `npm run deploy` runs. The first time for an env it:
 
-1. creates the D1 database named in `wrangler.jsonc` (or finds it, if the account already has one by that name) and
-   writes its id into `wrangler.jsonc`;
-2. applies the migrations to it (`wrangler d1 migrations apply DB --remote`);
-3. gives each secret the app makes for itself a new random value on the Worker (never the one in `.dev.vars`);
-4. runs `wrangler deploy` and prints the `workers.dev` address.
+1. creates that env's D1 database named in `wrangler.jsonc` (or finds it, if the account already has one by that name)
+   and writes its id into that env's block of `wrangler.jsonc`;
+2. applies the migrations to it (`wrangler d1 migrations apply DB --remote --env <env>`);
+3. gives each secret the app makes for itself a new random value on that env's Worker (never the one in `.dev.vars`);
+4. runs `wrangler deploy --env <env>` and prints the `workers.dev` address.
 
-Run it again to deploy changes: it reuses the database, applies only new migrations and keeps the secrets. Commit
-`wrangler.jsonc` after the first deploy, since it now names your database. Any other secret is yours to set with
-`npx wrangler secret put <NAME>`; the printed next steps name the ones an app needs.
+Run it again to deploy changes: it reuses the database, takes a restore point first (a D1 Time Travel bookmark, printed
+with the command that restores it), applies only new migrations and keeps the secrets. Commit `wrangler.jsonc` after
+each env's first deploy, since it now names the database. Any other secret is yours to set per env with
+`npx wrangler secret put <NAME> --env <env>`; the printed next steps name the ones an app needs. How a change goes
+from staging to production, and how to go back, is in [How changes go live](how-changes-go-live.md#an-app-made-with-npm-create-or-ejected).
 
 After the first deploy, open `<your workers.dev address>/readyz` and read its `email` field. A new app has no email
 provider, so it says `"provider": "outbox"` with a warning: sign-in codes and links are stored in the app's database
@@ -160,13 +167,15 @@ command blocks here that it neither runs nor accounts for, and on any command in
 for an AI coding agent) that this page does not have. It checks that each app installs from that registry, takes a
 table from `npm run add-entity` (and refuses the same name a second time, changing nothing), type-checks, builds, and
 answers `/readyz` under `npm run dev`; the `--no-install` line must write the app and install
-nothing. `npx wrangler login` and `npm run deploy` need an account and a person, so they are not run there. On that same local app it
+nothing. `npx wrangler login` and `npm run deploy` need an account and a person, so they are not run there; instead each app's
+`npx wrangler deploy --dry-run --env staging` and `--env production` must list every binding the top level declares. On that same local app it
 then checks agent access: a user signs in by emailed code, creates a workspace and mints an API key; the added table
 refuses a request with no credential; an outside agent with only the key creates a row of the added table through
 `/mcp`; the row is listed over REST with the key
 (`GET /api/<entity>`); and the key's own audit (`GET /api/audit/events?actor=self`) has the `mcp.tool_call` row of
 that create. `scripts/create-live.ts`
-runs the same app's `npm run deploy` (twice) on a test account and tears it down.
+runs the same app's `npm run deploy` on a test account, staging then production, each twice (the second prints a
+restore point), and tears it down.
 
 ## Next
 

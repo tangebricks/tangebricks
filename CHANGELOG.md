@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Apps made with `npm create` get staging and production, with a restore point.** `npm run deploy` deploys
+  `<app>-staging` (its own Worker, D1 database and secrets); `npm run deploy -- --env production` deploys `<app>`. A
+  guard refuses a staging bound to production's database or Worker, and before migrating an existing database the deploy
+  prints a D1 Time Travel bookmark and the command that restores it (it stops if it cannot take one). The app's workflow
+  deploys staging on push and production only from a manual run. `pnpm create:check` dry-runs both envs; the
+  `create:live` drill deploys both. Docs: [How changes go live](docs/how-changes-go-live.md) (going back, and upgrade
+  steps for older apps), the quick start, start.txt and [Workers Free vs Paid](docs/workers-free-vs-paid.md). Plain
+  `tangebricks eject`, the assembler and Studio are unchanged.
 - **Temporary D1 errors are retried on three reads, and a D1 limits guide.** `@tangebricks/sdk` exports
   `withD1Retry`: it retries one D1 call only on an error Cloudflare marks as temporary (`Network connection lost.`, a
   storage reset and the like), at most 3 attempts and about 300 ms of waiting, and throws every other error at once.

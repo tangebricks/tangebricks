@@ -8,7 +8,10 @@
 //   createApp fills in from the folder name;
 // - `npm run dev` applies the migrations to the local D1, then runs `wrangler dev --local` (no remote bindings, so no
 //   Cloudflare login: the Workers AI binding only exists remotely and its calls fail there); `npm run deploy` runs
-//   scripts/deploy.mjs (template/scripts/deploy.mjs: creates the database once, migrates, sets generated secrets, deploys);
+//   scripts/deploy.mjs (template/scripts/deploy.mjs and deploy-env.mjs: creates the env's database once, takes a restore
+//   point, migrates, sets generated secrets, deploys);
+// - story 4.30: wrangler.jsonc gets env.staging and env.production, and the deploy workflow deploys staging on a push
+//   and production only by hand (packages/cli/src/app-environments.ts);
 // - the README's run and deploy steps say so, and so does AGENTS.md's `npm run dev`; eject's marker file
 //   (.tangebricks-eject.json) is left out.
 // Paths are stored with every leading "." of a segment spelled "_dot_" (npm never packs a .gitignore, for one), and
@@ -17,7 +20,16 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { catalog } from "@tangebricks/assembler/catalog";
-import { AGENTS_FILE, EJECT_MARKER, planEject, withMigratingDev } from "@tangebricks/cli";
+import {
+  AGENTS_FILE,
+  DEPLOY_WORKFLOW,
+  EJECT_MARKER,
+  planEject,
+  stagedDeployWorkflow,
+  withEnvironments,
+  withMigratingDev,
+  withStagedDeploy,
+} from "@tangebricks/cli";
 import { APP_NAME_PLACEHOLDER, DEFAULT_PRESET, NAMED_FILES } from "../src/index.ts";
 import type { PresetInfo, TemplateIndex } from "../src/index.ts";
 
@@ -58,6 +70,8 @@ export function agentAccessBrickProblems(preset: string, blueprint: unknown): st
 }
 
 const DEPLOY_SCRIPT = "scripts/deploy.mjs";
+/** The deploy script and the library beside it (story 4.30), baked into every template from template/scripts/. */
+export const DEPLOY_FILES = [DEPLOY_SCRIPT, "scripts/deploy-env.mjs"] as const;
 const ESCAPED_DOT = "_dot_";
 
 /** A stored path: each segment's leading "." spelled "_dot_". */
@@ -111,26 +125,35 @@ const README_RUN = (binding: string) =>
     "",
     "## Deploy",
     "",
+    "The app has two environments in `wrangler.jsonc`, each with its own Worker, D1 database and secrets: staging",
+    `(\`${APP_NAME_PLACEHOLDER}-staging\`) and production (\`${APP_NAME_PLACEHOLDER}\`). Deploy to staging, check it, then production:`,
+    "",
     "```sh",
-    "npx wrangler login   # once: the app deploys to the Cloudflare account wrangler is logged in to",
-    "npm run deploy",
+    "npx wrangler login                   # once: the app deploys to the Cloudflare account wrangler is logged in to",
+    "npm run deploy                       # staging",
+    "npm run deploy -- --env production   # production: only when you name it",
     "```",
     "",
     "If your login reaches several Cloudflare accounts, set `CLOUDFLARE_ACCOUNT_ID` to the one to deploy to first.",
     "",
-    `\`npm run deploy\` (\`${DEPLOY_SCRIPT}\`) creates the D1 database the first time (or finds the one named in`,
-    "`wrangler.jsonc`) and writes its id into `wrangler.jsonc`, applies the migrations",
-    `(\`wrangler d1 migrations apply ${binding} --remote\`), gives each secret the app generates for itself a new random`,
-    "value when the Worker does not have it yet (never the one in `.dev.vars`), and runs `wrangler deploy`. Running it",
-    "again reuses the database and keeps the secrets. Set any other secret with `npx wrangler secret put <NAME>`.",
-    "Commit `wrangler.jsonc` after the first deploy: it now names your database.",
+    `\`npm run deploy\` (\`${DEPLOY_SCRIPT}\`) refuses a staging that shares production's database or Worker. On an env's`,
+    "first deploy it creates that env's D1 database (or finds the one named there) and writes its id into that env's",
+    "block of `wrangler.jsonc`. Before it migrates a database that already existed, it takes a D1 Time Travel bookmark",
+    "and prints it with the command that restores the database to it; if it cannot, it stops. Then it applies the",
+    `migrations (\`wrangler d1 migrations apply ${binding} --remote --env <env>\`), gives each secret the app generates for`,
+    "itself a new random value when that env's Worker does not have it yet (never the one in `.dev.vars`), and runs",
+    "`wrangler deploy --env <env>`. Set any other secret with `npx wrangler secret put <NAME> --env <env>`. Commit",
+    "`wrangler.jsonc` after each env's first deploy: it now names the database. Its top level is for `npm run dev` only.",
+    "",
+    "To go back, run the printed restore command with the code reverted in git (a restore overwrites the database in",
+    "place): https://github.com/tangebricks/tangebricks/blob/main/docs/how-changes-go-live.md#going-back",
     "",
   ].join("\n");
 
 /** One template's files (app path -> text) and what presets.json says about it. */
 export function bakeTemplate(
   preset: { name: string; description: string },
-  deployScript: string,
+  deployScripts: Readonly<Record<string, string>>,
   date: string,
 ): { files: Record<string, string>; info: Omit<PresetInfo, "files"> } {
   const blueprint = JSON.parse(readFileSync(join(repoRoot, "presets", `${preset.name}.blueprint.json`), "utf8")) as unknown;
@@ -152,8 +175,11 @@ export function bakeTemplate(
     "wrangler.jsonc",
     wrangler,
     /^\/\/ Set database_id to .*$/m,
-    "// database_id is filled in by `npm run deploy` the first time (it creates the D1 database, or finds it by name).",
+    "// npm run deploy deploys env.staging, npm run deploy -- --env production env.production; the top level is for npm run dev.\n" +
+      "// Each env's database_id is filled in by its first npm run deploy (it creates the D1 database, or finds it by name).",
   );
+  // Story 4.30: staging and production, each with its own database.
+  wrangler = withEnvironments(wrangler, APP_NAME_PLACEHOLDER);
   files["wrangler.jsonc"] = wrangler;
   const config = JSON.parse(wrangler.replace(/^\s*\/\/.*$/gm, "")) as { d1_databases?: Array<{ binding?: string }> };
   const binding = config.d1_databases?.[0]?.binding;
@@ -165,7 +191,10 @@ export function bakeTemplate(
   pkg.scripts = { ...pkg.scripts, dev: `wrangler d1 migrations apply ${binding} --local && wrangler dev --local`, deploy: `node ${DEPLOY_SCRIPT}` };
   files["package.json"] = `${JSON.stringify(pkg, null, 2)}\n`;
   // Story 4.25: the agent's guide says what this dev does (it applies the local migrations first).
-  files[AGENTS_FILE] = withMigratingDev(files[AGENTS_FILE] ?? "");
+  // Story 4.30: and that `npm run deploy` deploys staging; the workflow deploys staging on a push, production by hand.
+  files[AGENTS_FILE] = withStagedDeploy(withMigratingDev(files[AGENTS_FILE] ?? ""));
+  if (!files[DEPLOY_WORKFLOW]) throw new Error(`${preset.name}: eject wrote no ${DEPLOY_WORKFLOW}`);
+  files[DEPLOY_WORKFLOW] = stagedDeployWorkflow();
   const packages = Object.fromEntries(Object.entries(pkg.dependencies).filter(([name]) => name.startsWith("@tangebricks/")));
   for (const [name, version] of Object.entries(packages))
     if (plan.registry[name] !== version) throw new Error(`${preset.name}: ${name} is not at its published version`);
@@ -184,8 +213,12 @@ export function bakeTemplate(
   files["project.json"] = replaceOnce("project.json", files["project.json"]!, `"project": "${project}"`, `"project": "${APP_NAME_PLACEHOLDER}"`);
   files["openapi.json"] = replaceOnce("openapi.json", files["openapi.json"]!, `"title": "${project}"`, `"title": "${APP_NAME_PLACEHOLDER}"`);
 
-  if (files[DEPLOY_SCRIPT]) throw new Error(`${preset.name}: eject already writes ${DEPLOY_SCRIPT}`);
-  files[DEPLOY_SCRIPT] = deployScript;
+  for (const path of DEPLOY_FILES) {
+    if (files[path]) throw new Error(`${preset.name}: eject already writes ${path}`);
+    const script = deployScripts[path];
+    if (!script) throw new Error(`no ${path} to bake`);
+    files[path] = script;
+  }
   for (const named of NAMED_FILES) if (!files[named]?.includes(APP_NAME_PLACEHOLDER)) throw new Error(`${preset.name}: ${named} has no name placeholder`);
 
   const { generated, required } = secretsOf(files[".dev.vars.example"] ?? "");
@@ -198,13 +231,13 @@ export function bakeTemplate(
 
 function main(): void {
   const out = join(packageRoot, "dist", "templates");
-  const deployScript = readFileSync(join(packageRoot, "template", DEPLOY_SCRIPT), "utf8");
+  const deployScripts = Object.fromEntries(DEPLOY_FILES.map((path) => [path, readFileSync(join(packageRoot, "template", path), "utf8")]));
   // The date eject writes in the headers: the build's day, or SOURCE_DATE_EPOCH's for a reproducible build.
   const epoch = Number(process.env.SOURCE_DATE_EPOCH);
   const date = (Number.isFinite(epoch) && epoch > 0 ? new Date(epoch * 1000) : new Date()).toISOString().slice(0, 10);
   const index: TemplateIndex = { presets: [] };
   for (const preset of OFFERED_PRESETS) {
-    const { files, info } = bakeTemplate(preset, deployScript, date);
+    const { files, info } = bakeTemplate(preset, deployScripts, date);
     const stored: Record<string, string> = {};
     for (const [path, text] of Object.entries(files).sort(([a], [b]) => (a < b ? -1 : 1))) {
       const rel = `${preset.name}/${storedPath(path)}`;

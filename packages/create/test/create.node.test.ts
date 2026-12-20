@@ -1,8 +1,9 @@
 // Story 4.4: `npm create @tangebricks`, offline. createApp and the command run on a small hand-made template folder (the
-// I/O matrix rows DEFAULT, PICK_PRESET, NON_EMPTY_DIR, NO_DIR, BAD_NAME, NO_INSTALL, INSTALL_FAILS); the deploy script
-// the templates carry runs against a stand-in wrangler (DEPLOY_RERUN); the real templates are baked from this repository.
-// What this does not prove: that npm installs the app from a registry, that it type-checks, builds and answers /readyz
-// under `npm run dev`, and that a real deploy works; `pnpm create:check` and scripts/create-live.ts settle those.
+// I/O matrix rows DEFAULT, PICK_PRESET, NON_EMPTY_DIR, NO_DIR, BAD_NAME, NO_INSTALL, INSTALL_FAILS); the real templates
+// are baked from this repository. The deploy script the templates carry runs against a stand-in wrangler in
+// deploy.node.test.ts. What this does not prove: that npm installs the app from a registry, that it type-checks, builds
+// and answers /readyz under `npm run dev`, and that a real deploy works; `pnpm create:check` and scripts/create-live.ts
+// settle those.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -12,29 +13,10 @@ import { APP_NAME_PLACEHOLDER, DEFAULT_PRESET, LOCAL_RATE_LIMIT_BUCKETS, USAGE, 
 import type { TemplateIndex } from "../src/index.ts";
 import { main } from "../src/bin.ts";
 import type { Io } from "../src/bin.ts";
-import { OFFERED_PRESETS, agentAccessBrickProblems, bakeTemplate, storedPath } from "../scripts/build-templates.ts";
+import { DEPLOY_FILES, OFFERED_PRESETS, agentAccessBrickProblems, bakeTemplate, storedPath } from "../scripts/build-templates.ts";
 
-/** What a wrangler run resolves to in deploy.mjs: `out` is stdout and stderr together; JSON is read from `stdout`. */
-interface WranglerRun {
-  status: number | null;
-  out: string;
-  stdout?: string;
-}
-// deploy.mjs is plain Node with no types (every created app gets only that file), so it is loaded by URL and typed here.
-const { DATABASE_ID_PLACEHOLDER, databaseIdFrom, deploy, secretNamesFrom, secretsOf } = (await import(
-  new URL("../template/scripts/deploy.mjs", import.meta.url).href
-)) as {
-  DATABASE_ID_PLACEHOLDER: string;
-  secretsOf: (example: string) => { generated: string[]; required: string[] };
-  databaseIdFrom: (out: string, name: string) => string | undefined;
-  secretNamesFrom: (out: string) => string[] | undefined;
-  deploy: (deps: {
-    cwd: string;
-    wrangler: (args: string[], options: { echo: boolean }) => Promise<WranglerRun>;
-    randomHex: (bytes: number) => string;
-    log: (line: string) => void;
-  }) => Promise<{ databaseId: string; createdDatabase: boolean; secretsPut: string[]; secretsKept: string[]; unset: string[]; url?: string }>;
-};
+/** The database id a template carries until an env's first deploy (deploy-env.mjs DATABASE_ID_PLACEHOLDER). */
+const DATABASE_ID_PLACEHOLDER = "REPLACE_AT_DEPLOY";
 
 const repoRoot = resolve(import.meta.dirname, "..", "..", "..");
 const roots: string[] = [];
@@ -136,9 +118,10 @@ describe("story 4.4: arguments and names", () => {
     expect(appName("__Shop__v2.0")).toBe("shop-v2-0");
     expect(appName("---")).toBe("tangebricks-app");
     expect(appName("Ünïcode")).toBe("n-code");
-    const long = appName(`${"a".repeat(62)}-b`);
-    expect(long).toBe("a".repeat(62));
-    expect(appName("x".repeat(80))).toHaveLength(63);
+    const long = appName(`${"a".repeat(54)}-b`);
+    expect(long).toBe("a".repeat(54));
+    // Story 4.30: room for `-staging` within a Worker name's 63 characters.
+    expect(appName("x".repeat(80))).toHaveLength(55);
   });
 
   test(".dev.vars: a random value for each generated secret, the required ones listed empty", () => {
@@ -312,141 +295,6 @@ describe("story 4.4: the command", () => {
   });
 });
 
-describe("story 4.4: npm run deploy (scripts/deploy.mjs) against a stand-in wrangler", () => {
-  /** A stand-in wrangler with one account's databases and one Worker's secrets. */
-  function account(options: { loggedIn?: boolean; databases?: Array<{ name: string; uuid: string }> } = {}) {
-    const databases = [...(options.databases ?? [])];
-    const secrets = new Map<string, string>();
-    const ran: string[][] = [];
-    let deployed = false;
-    const wrangler = async (args: string[]): Promise<WranglerRun> => {
-      ran.push(args);
-      if (options.loggedIn === false) return { status: 1, out: "Not logged in." };
-      const cmd = args.slice(0, 2).join(" ");
-      // Like wrangler: the JSON on stdout, a warning (with brackets) on stderr; `out` has both.
-      const warning = "▲ [WARNING] Processing wrangler.jsonc configuration: [x] something\n";
-      if (cmd === "d1 list") {
-        const stdout = `banner\n${JSON.stringify(databases)}\n`;
-        return { status: 0, out: warning + stdout, stdout };
-      }
-      if (cmd === "d1 create") {
-        const uuid = `0000000${databases.length}-0000-4000-8000-000000000000`;
-        databases.push({ name: args[2]!, uuid });
-        return { status: 0, out: `Created ${args[2]}\n"database_id": "${uuid}"` };
-      }
-      if (cmd === "d1 migrations") return { status: 0, out: "applied" };
-      if (cmd === "secret list") {
-        if (!deployed) return { status: 1, out: "no such Worker" };
-        const stdout = JSON.stringify([...secrets.keys()].map((name) => ({ name, type: "secret_text" })));
-        return { status: 0, out: warning + stdout, stdout };
-      }
-      if (args[0] === "deploy") {
-        const file = args.indexOf("--secrets-file");
-        if (file >= 0) for (const [k, v] of Object.entries(JSON.parse(readFileSync(args[file + 1]!, "utf8")) as Record<string, string>)) secrets.set(k, v);
-        deployed = true;
-        return { status: 0, out: "Uploaded\n  https://shop.example-sub.workers.dev\n" };
-      }
-      return { status: 1, out: `unknown ${args.join(" ")}` };
-    };
-    return { databases, secrets, ran, wrangler };
-  }
-  function app(example = "# core-auth: required; generate one: openssl rand -hex 32\nBETTER_AUTH_SECRET=\n\n# x: optional\nOPT=\n") {
-    const cwd = scratch("create-deploy-");
-    writeFileSync(join(cwd, "wrangler.jsonc"), WRANGLER("shop"));
-    writeFileSync(join(cwd, ".dev.vars.example"), example);
-    return cwd;
-  }
-
-  test("DEPLOY_RERUN: the first run creates the database and writes its id; the second reuses it and keeps the secrets", async () => {
-    const cwd = app();
-    const acct = account();
-    let n = 0;
-    const lines: string[] = [];
-    const first = await deploy({ cwd, wrangler: acct.wrangler, randomHex: () => `secret-${++n}`, log: (l) => lines.push(l) });
-    expect(first).toMatchObject({ createdDatabase: true, secretsPut: ["BETTER_AUTH_SECRET"], url: "https://shop.example-sub.workers.dev" });
-    expect(acct.databases).toHaveLength(1);
-    expect(readFileSync(join(cwd, "wrangler.jsonc"), "utf8")).toContain(`"database_id": "${first.databaseId}"`);
-    expect(acct.secrets.get("BETTER_AUTH_SECRET")).toBe("secret-1");
-    expect(acct.ran.map((a) => a.slice(0, 2).join(" "))).toEqual(["d1 list", "d1 create", "d1 list", "d1 migrations", "secret list", "deploy --secrets-file"]);
-    expect(acct.ran.find((a) => a[1] === "migrations")).toEqual(["d1", "migrations", "apply", "DB", "--remote"]);
-
-    acct.ran.length = 0;
-    const second = await deploy({ cwd, wrangler: acct.wrangler, randomHex: () => `secret-${++n}`, log: (l) => lines.push(l) });
-    expect(second).toMatchObject({ databaseId: first.databaseId, createdDatabase: false, secretsPut: [], secretsKept: ["BETTER_AUTH_SECRET"] });
-    expect(acct.databases).toHaveLength(1);
-    expect(acct.secrets.get("BETTER_AUTH_SECRET")).toBe("secret-1");
-    expect(acct.ran.map((a) => a.slice(0, 2).join(" "))).toEqual(["d1 migrations", "secret list", "deploy"]);
-    expect(acct.ran.at(-1)).toEqual(["deploy"]);
-    expect(lines.join("\n")).toContain("secrets already set, kept: BETTER_AUTH_SECRET");
-  });
-
-  test("a later deploy whose secret list fails stops before putting anything: the set secrets are never replaced", async () => {
-    const cwd = app();
-    const acct = account();
-    await deploy({ cwd, wrangler: acct.wrangler, randomHex: () => "first", log: () => {} });
-    const failures: WranglerRun[] = [
-      { status: 1, out: "Authentication error [code: 10000]" },
-      { status: 0, out: "▲ [WARNING] x [y]\nnot json", stdout: "not json" },
-    ];
-    for (const failure of failures) {
-      acct.ran.length = 0;
-      const wrangler = async (args: string[]) => (args[0] === "secret" ? failure : acct.wrangler(args));
-      await expect(deploy({ cwd, wrangler, randomHex: () => "second", log: () => {} })).rejects.toThrow(
-        /could not read the Worker's secrets[\s\S]*nothing was put/,
-      );
-      expect(acct.ran.some((a) => a[0] === "deploy")).toBe(false);
-      expect(acct.secrets.get("BETTER_AUTH_SECRET")).toBe("first");
-    }
-  });
-
-  test("a database already named so in the account is reused, not created again", async () => {
-    const cwd = app();
-    const acct = account({ databases: [{ name: "shop", uuid: "11111111-1111-4111-8111-111111111111" }] });
-    const done = await deploy({ cwd, wrangler: acct.wrangler, randomHex: hex, log: () => {} });
-    expect(done).toMatchObject({ databaseId: "11111111-1111-4111-8111-111111111111", createdDatabase: false });
-    expect(acct.ran.some((a) => a[1] === "create")).toBe(false);
-  });
-
-  test("wrangler editing wrangler.jsonc during d1 create is undone; the id is written once", async () => {
-    const cwd = app();
-    const acct = account();
-    const wrangler = async (args: string[]) => {
-      if (args[1] === "create") writeFileSync(join(cwd, "wrangler.jsonc"), "// edited by wrangler\n{}\n");
-      return acct.wrangler(args);
-    };
-    const done = await deploy({ cwd, wrangler, randomHex: hex, log: () => {} });
-    const text = readFileSync(join(cwd, "wrangler.jsonc"), "utf8");
-    expect(text).not.toContain("edited by wrangler");
-    expect(text.split(done.databaseId).length - 1).toBe(1);
-  });
-
-  test("not logged in, or several accounts: it stops before anything, with wrangler's words, login and CLOUDFLARE_ACCOUNT_ID", async () => {
-    const cwd = app();
-    const before = readFileSync(join(cwd, "wrangler.jsonc"), "utf8");
-    await expect(deploy({ cwd, wrangler: account({ loggedIn: false }).wrangler, randomHex: hex, log: () => {} })).rejects.toThrow(
-      /wrangler said:\nNot logged in\.[\s\S]*npx wrangler login[\s\S]*CLOUDFLARE_ACCOUNT_ID/,
-    );
-    expect(readFileSync(join(cwd, "wrangler.jsonc"), "utf8")).toBe(before);
-  });
-
-  test("a required secret that is not generated is reported as still to set", async () => {
-    const cwd = app("# x: required\nSOME_API_KEY=\n");
-    const lines: string[] = [];
-    const done = await deploy({ cwd, wrangler: account().wrangler, randomHex: hex, log: (l) => lines.push(l) });
-    expect(done.unset).toEqual(["SOME_API_KEY"]);
-    expect(lines.join("\n")).toContain("npx wrangler secret put SOME_API_KEY");
-  });
-
-  test("the parsers read wrangler's JSON after a banner", () => {
-    expect(databaseIdFrom('x\n[{"name":"a","uuid":"u1"},{"name":"b","uuid":"u2"}]', "b")).toBe("u2");
-    expect(databaseIdFrom("not json", "b")).toBeUndefined();
-    expect(secretNamesFrom('[{"name":"A","type":"secret_text"}]')).toEqual(["A"]);
-    expect(secretNamesFrom("[]")).toEqual([]);
-    expect(secretNamesFrom("not json")).toBeUndefined();
-    expect(secretsOf("# a: required; generate one: x\nA=\n# b: required\nB=\n# c: optional\nC=\n")).toEqual({ generated: ["A"], required: ["B"] });
-  });
-});
-
 describe("story 4.4: the baked templates", () => {
   test("stored paths spell a leading dot as _dot_ (npm never packs .gitignore)", () => {
     expect(storedPath(".github/workflows/deploy.yml")).toBe("_dot_github/workflows/deploy.yml");
@@ -455,11 +303,11 @@ describe("story 4.4: the baked templates", () => {
   });
 
   test("every offered preset bakes from registry-mode eject: published versions, no vendor/, dev and deploy wired, named by placeholder", () => {
-    const deployScript = readFileSync(join(repoRoot, "packages", "create", "template", "scripts", "deploy.mjs"), "utf8");
+    const deployScripts = Object.fromEntries(DEPLOY_FILES.map((p) => [p, readFileSync(join(repoRoot, "packages", "create", "template", p), "utf8")]));
     const listed = new Set(publishList(repoRoot).map((p) => p.name));
     expect(OFFERED_PRESETS[0]!.name).toBe(DEFAULT_PRESET);
     for (const preset of OFFERED_PRESETS) {
-      const { files, info } = bakeTemplate(preset, deployScript, "2026-12-02");
+      const { files, info } = bakeTemplate(preset, deployScripts, "2026-12-02");
       expect(
         Object.keys(files).filter((p) => p.startsWith("vendor/") || p === ".tangebricks-eject.json"),
         preset.name,
@@ -468,7 +316,7 @@ describe("story 4.4: the baked templates", () => {
       expect(pkg.name).toBe(APP_NAME_PLACEHOLDER);
       expect(pkg.scripts.dev).toBe("wrangler d1 migrations apply DB --local && wrangler dev --local");
       expect(pkg.scripts.deploy).toBe("node scripts/deploy.mjs");
-      expect(files["scripts/deploy.mjs"]).toBe(deployScript);
+      for (const p of DEPLOY_FILES) expect(files[p]).toBe(deployScripts[p]);
       for (const [name, version] of Object.entries(info.packages)) {
         expect(listed.has(name), name).toBe(true);
         const manifest = JSON.parse(readFileSync(join(repoRoot, publishList(repoRoot).find((p) => p.name === name)!.dir, "package.json"), "utf8"));
@@ -477,6 +325,26 @@ describe("story 4.4: the baked templates", () => {
       }
       expect(files["wrangler.jsonc"]).toContain(`"name": "${APP_NAME_PLACEHOLDER}"`);
       expect(files["wrangler.jsonc"]).toContain(`"database_id": "${DATABASE_ID_PLACEHOLDER}"`);
+      // Story 4.30: every key an env does not inherit is in both envs, and each env has its own database and Worker.
+      const wrangler = JSON.parse(files["wrangler.jsonc"]!.replace(/^\s*\/\/.*$/gm, "")) as Record<string, unknown> & {
+        env: Record<string, Record<string, unknown> & { d1_databases: Array<{ database_name: string; database_id: string }> }>;
+      };
+      const inherited = new Set(["name", "main", "compatibility_date", "compatibility_flags", "observability", "triggers", "env"]);
+      const bindingKeys = Object.keys(wrangler).filter((k) => !inherited.has(k));
+      expect(bindingKeys, preset.name).toEqual(expect.arrayContaining(["d1_databases"]));
+      for (const env of ["staging", "production"]) {
+        expect(Object.keys(wrangler.env[env]!).sort(), `${preset.name} env.${env}`).toEqual(["name", ...bindingKeys].sort());
+        for (const k of bindingKeys) if (k !== "d1_databases") expect(wrangler.env[env]![k], `${preset.name} env.${env}.${k}`).toEqual(wrangler[k]);
+      }
+      const [staging, production] = [wrangler.env.staging!, wrangler.env.production!];
+      expect([staging.name, production.name]).toEqual([`${APP_NAME_PLACEHOLDER}-staging`, APP_NAME_PLACEHOLDER]);
+      expect([staging.d1_databases[0]!.database_name, production.d1_databases[0]!.database_name]).toEqual([
+        `${APP_NAME_PLACEHOLDER}-staging`,
+        APP_NAME_PLACEHOLDER,
+      ]);
+      expect(files[".github/workflows/deploy.yml"]).toContain('npm run deploy -- --ci --env "$DEPLOY_ENV"');
+      expect(files["AGENTS.md"]).toContain("`npm run deploy -- --env production` deploys production");
+      expect(files["README.md"]).toContain("npm run deploy -- --env production");
       expect(files["README.md"]).toContain("npm run deploy");
       expect(Object.keys(files).filter((p) => files[p]!.includes(preset.name))).toEqual([]);
       expect(JSON.parse(files["project.json"]!).project).toBe(APP_NAME_PLACEHOLDER);

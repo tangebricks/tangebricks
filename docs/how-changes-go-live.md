@@ -35,32 +35,58 @@ Add a new file to `migrations/`, numbered after the last one. Never edit a migra
   deployed code uses the old shape. The migrations are applied before the new code is deployed, so for a moment the
   old code runs on the new schema.
 
-### 3. Deploy
+### 3. Deploy to staging, check it, then deploy production
+
+An app made with `npm create` has two environments in `wrangler.jsonc`, each with its own Worker, D1 database and
+secrets:
+
+| Environment | Worker and D1 database | Deployed by |
+|-------------|------------------------|-------------|
+| staging | `<app>-staging` | `npm run deploy` |
+| production | `<app>` | `npm run deploy -- --env production` |
+
+The top level of `wrangler.jsonc` is for `npm run dev` only. A deploy with no `--env` goes to staging; production only
+when you write `--env production`. So a change goes live like this:
 
 ```sh
-npm run deploy
+npm run deploy                       # staging
+# open https://<app>-staging.<your subdomain>.workers.dev and check the change
+npm run deploy -- --env production   # production
 ```
 
-The first run creates the D1 database, applies the migrations, gives each secret the app makes for itself a random
-value, and deploys. Every later run:
+Every run, for the env it deploys:
 
-- reuses the database named in `wrangler.jsonc`;
-- applies only the new migrations (`wrangler d1 migrations apply DB --remote`);
-- keeps the secrets the Worker already has;
-- runs `wrangler deploy`.
+1. refuses to start when staging shares production's database id, database name or Worker name (and when
+   `wrangler.jsonc` has no env blocks: see [below](#an-app-created-before-staging));
+2. on the env's first deploy, creates its D1 database (or finds the one named there) and writes its id into that env's
+   block of `wrangler.jsonc` only;
+3. before it migrates a database that already existed, takes a restore point: a D1 Time Travel bookmark
+   (`wrangler d1 time-travel info <database> --env <env> --json`), printed with the command that restores the database
+   to it. If the bookmark cannot be read, it stops: nothing is migrated or deployed. A database this run just created
+   has nothing to go back to, and the run says so;
+4. applies only the new migrations (`wrangler d1 migrations apply DB --remote --env <env>`);
+5. gives each secret the app makes for itself a random value when that env's Worker does not have it yet (staging and
+   production never share a session secret), and keeps the ones it has;
+6. runs `wrangler deploy --env <env>`.
 
-Commit `wrangler.jsonc` after the first deploy: it names your database. Set any other secret with
-`npx wrangler secret put <NAME>`.
+Commit `wrangler.jsonc` after each env's first deploy: it names the env's database. Set any other secret per env with
+`npx wrangler secret put <NAME> --env <env>`.
+
+An app made with plain `tangebricks eject` has one environment: `wrangler d1 migrations apply` and `wrangler deploy`, as
+[eject.md](eject.md) describes.
 
 ### Or deploy from GitHub Actions
 
-The app ships `.github/workflows/deploy.yml`. It runs on every push to main, and from the Actions tab (on main only). It
-installs with `npm ci --ignore-scripts`, type-checks, builds, stops if `wrangler.jsonc` has no database id yet, stops
-if a database hand-over is still due, applies the migrations, then deploys.
+The app ships `.github/workflows/deploy.yml`. A push to main deploys staging. Production deploys only when you run the
+workflow by hand from the Actions tab (Run workflow, on main) and choose `production`. It installs with
+`npm ci --ignore-scripts`, type-checks, builds and runs `npm test` without the Cloudflare secrets, then runs
+`npm run deploy -- --ci --env <env>`: the same guard, hand-over check, restore point and migrations as above. The bookmark
+is in the run's log.
 
-Add two repository secrets first: `CLOUDFLARE_API_TOKEN` (a scoped API token that can edit Workers scripts and D1) and
-`CLOUDFLARE_ACCOUNT_ID`. Run `npm run deploy` once by hand first, so the database exists and its id is committed. See
-[eject.md](eject.md#the-deploy-workflow).
+The workflow never creates a database or edits `wrangler.jsonc`: it stops while the chosen env's `database_id` is still
+`REPLACE_AT_DEPLOY`. So run `npm run deploy` (and `npm run deploy -- --env production`) once by hand first, and commit
+`wrangler.jsonc`. Add two repository secrets: `CLOUDFLARE_API_TOKEN` (a scoped API token that can edit Workers scripts
+and D1) and `CLOUDFLARE_ACCOUNT_ID`.
 
 ### Taking a newer Tangebricks release
 
@@ -70,9 +96,47 @@ The `@tangebricks/*` packages are pinned to exact versions. Raise them together 
 
 ### Going back
 
-The app has no rollback script. The code is yours: revert it in git and run `npm run deploy` again. The database keeps
-every migration that ran, so the code you go back to runs on the newer schema: another reason to write migrations that
-only add.
+The code is yours: revert it in git and deploy that env again. The database keeps every migration that ran, so the code
+you go back to runs on the newer schema: another reason to write migrations that only add.
+
+When the data has to go back too, restore the env's database with the command the deploy printed:
+
+```sh
+npx wrangler d1 time-travel restore <database> --env <env> --bookmark=<bookmark>
+```
+
+To go back to another moment, find its bookmark first with
+`npx wrangler d1 time-travel info <database> --env <env> --timestamp=<when>` (a Unix timestamp or an RFC 3339 time).
+
+- A restore is destructive: it overwrites the database in place, and every write after that point is gone. It prints a
+  bookmark of the state it replaced; restoring to that one undoes it.
+- Pair it with a code revert: restored data with the newer code (or the reverse) can fail on a schema the code does not
+  expect. Revert the code, deploy, then restore, or restore and deploy straight after.
+- Time Travel keeps 7 days on Workers Free and 30 days on Workers Paid; a point older than that is gone.
+
+Cloudflare's [Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/) page (read 2026-12-21) has the
+details.
+
+### An app created before staging
+
+An app made with `npm create` before staging and production came in (its `wrangler.jsonc` has no `env` key) has one
+environment, and
+`npm run deploy` refuses it until it has env blocks. The upgrade by hand moves nothing: production keeps the Worker and
+database the app has today, and staging gets new ones on its first deploy.
+
+1. In `wrangler.jsonc`, add an `env` key after the top-level keys, with a `staging` and a `production` block. Each
+   repeats every binding the top level has (`d1_databases`, `ai`, `assets`, `send_email`, `vars`, and any other):
+   wrangler does not pass bindings down to an env.
+   - `production`: `"name"` is the app's Worker name, and its `d1_databases` entry copies the top level's
+     `database_name` and `database_id` (the database the app already uses).
+   - `staging`: `"name"` is `<app>-staging`, and its `d1_databases` entry has `"database_name": "<app>-staging"` and
+     `"database_id": "REPLACE_AT_DEPLOY"`.
+2. Take the new deploy script and workflow from a fresh app (`npm create @tangebricks@latest scratch -- --no-install`):
+   copy `scripts/deploy.mjs`, `scripts/deploy-env.mjs` and `.github/workflows/deploy.yml` over the old ones.
+3. Run `npm run deploy` (it creates staging's database), check staging, then `npm run deploy -- --env production`.
+   Commit `wrangler.jsonc`.
+
+A command that does this for you is planned ([issue #172](https://github.com/tangebricks/tangebricks/issues/172)).
 
 ## An app built in Studio or over MCP
 

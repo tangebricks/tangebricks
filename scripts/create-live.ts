@@ -4,7 +4,8 @@
  *
  * Publishes the publish list to a local Verdaccio (as `pnpm create:check` does), creates the app with
  * `npm create @tangebricks@latest px-tangebricks-test-<suffix>-create` outside the repository, and lets the app deploy
- * itself with its own `npm run deploy`, twice, through the run's wrangler proxy and guard (scripts/lib/create-live.ts):
+ * itself with its own `npm run deploy`, staging then production (story 4.30), each twice, through the run's wrangler proxy
+ * and guard (scripts/lib/create-live.ts):
  * /readyz must answer 200 on workers.dev and the landing page must be served. Everything is torn down in `finally`; the
  * redacted evidence goes to evidence/deployed/create-live-result.json.
  *
@@ -65,14 +66,18 @@ function stateFolder(argv: string[]): string {
   return dir;
 }
 
-/** Runs `npm run deploy` in the app (asynchronously: the proxy it talks to lives in this process), echoing it redacted. */
-function npmRunDeploy(folder: string, env: NodeJS.ProcessEnv, redact: (text: string) => string): Promise<ToolRun> {
-  console.log("$ npm run deploy");
+/**
+ * Runs `npm run deploy` in the app (asynchronously: the proxy it talks to lives in this process), echoing it redacted:
+ * staging with no arguments, production with `-- --env production` (story 4.30).
+ */
+function npmRunDeploy(folder: string, env: NodeJS.ProcessEnv, redact: (text: string) => string, appEnv: "staging" | "production"): Promise<ToolRun> {
+  const args = ["run", "deploy", ...(appEnv === "production" ? ["--", "--env", "production"] : [])];
+  console.log(`$ npm ${args.join(" ")}`);
   return new Promise((done) => {
     const child =
       process.platform === "win32"
-        ? spawn("npm run deploy", { cwd: folder, env, shell: true, stdio: ["ignore", "pipe", "pipe"] })
-        : spawn("npm", ["run", "deploy"], { cwd: folder, env, stdio: ["ignore", "pipe", "pipe"] });
+        ? spawn(`npm ${args.join(" ")}`, { cwd: folder, env, shell: true, stdio: ["ignore", "pipe", "pipe"] })
+        : spawn("npm", args, { cwd: folder, env, stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     const take = (chunk: Buffer) => {
       const text = chunk.toString("utf8");
@@ -96,7 +101,7 @@ export function fromNpmVersion(argv: string[]): string | undefined {
 }
 
 const FROM_NPM_MECHANISM =
-  "npm create @tangebricks@<version> <name> from the real npm registry (story 4.5: nothing published locally), outside the repository, no terminal (writes the reference-ai-saas app, npm install) -> the app's own npm run deploy, twice, with wrangler going through a local proxy into the run's guard (creates the D1 database and writes its id, applies the migrations remotely, sets the generated secret, deploys; the second run reuses the database and keeps the secret) -> /readyz and the landing page on workers.dev -> teardown from the ledger.";
+  "npm create @tangebricks@<version> <name> from the real npm registry (story 4.5: nothing published locally), outside the repository, no terminal (writes the reference-ai-saas app, npm install) -> the app's own npm run deploy for staging, then npm run deploy -- --env production, each twice, with wrangler going through a local proxy into the run's guard (creates the env's D1 database and writes its id into that env's block, applies the migrations remotely, sets the generated secret, deploys; the second run reuses the database, keeps the secret and prints a Time Travel bookmark taken before the migrations) -> two different databases; /readyz on both Workers and the landing page on workers.dev -> teardown from the ledger.";
 
 /** The live result as committed evidence: redacted, checked for every secret, then written and recorded. */
 function writeLiveEvidence(result: CreateLiveResult, packages: Array<{ name: string; version: string }>, fromNpm?: string): string {
@@ -109,10 +114,11 @@ function writeLiveEvidence(result: CreateLiveResult, packages: Array<{ name: str
     ...(fromNpm ? { registry: NPM_REGISTRY } : {}),
     mechanism: fromNpm
       ? FROM_NPM_MECHANISM
-      : "publish list packed (create's prepack bakes its templates from tangebricks eject) -> local Verdaccio -> npm create @tangebricks@latest <name> outside the repository, no terminal (writes the reference-ai-saas app, npm install) -> the app's own npm run deploy, twice, with wrangler going through a local proxy into the run's guard (creates the D1 database and writes its id, applies the migrations remotely, sets the generated secret, deploys; the second run reuses the database and keeps the secret) -> /readyz and the landing page on workers.dev -> teardown from the ledger.",
+      : "publish list packed (create's prepack bakes its templates from tangebricks eject) -> local Verdaccio -> npm create @tangebricks@latest <name> outside the repository, no terminal (writes the reference-ai-saas app, npm install) -> the app's own npm run deploy for staging, then npm run deploy -- --env production, each twice, with wrangler going through a local proxy into the run's guard (creates the env's D1 database and writes its id into that env's block, applies the migrations remotely, sets the generated secret, deploys; the second run reuses the database, keeps the secret and prints a Time Travel bookmark taken before the migrations) -> two different databases; /readyz on both Workers and the landing page on workers.dev -> teardown from the ledger.",
     packages: packages.filter((p) => p.name === "@tangebricks/create").map((p) => ({ name: p.name, version: p.version })),
     names: result.names,
     url: result.url ?? null,
+    stagingUrl: result.stagingUrl ?? null,
     checks: result.checks,
     proxy: { forwarded: result.proxy.forwarded, refusals: result.proxy.refusals },
     calls: result.calls.map((c) => ({ phase: c.phase, method: c.method, path: c.path, status: c.status, write: c.write })),
@@ -198,7 +204,7 @@ export async function main(argv: string[]): Promise<number> {
           const created = npmCreate(apps, [name], { ...base, npm_config_registry: registryUrl, npm_config_yes: "true" }, createSpec);
           return { folder: join(apps, name), ...created };
         },
-        runDeploy: (folder, env) => npmRunDeploy(folder, { ...base, ...env }, hideAccount),
+        runDeploy: (folder, env, appEnv) => npmRunDeploy(folder, { ...base, ...env }, hideAccount, appEnv),
         randomHex: (bytes) => randomBytes(bytes).toString("hex"),
         sleep,
         pollTimeoutMs: 120_000,

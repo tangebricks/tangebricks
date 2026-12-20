@@ -42,9 +42,11 @@ import { readTarball } from "../lib/registry-tracer.ts";
 const { deploy } = (await import(new URL("../../packages/create/template/scripts/deploy.mjs", import.meta.url).href)) as {
   deploy: (deps: {
     cwd: string;
+    env?: string;
     wrangler: (args: string[], options: { echo: boolean }) => Promise<{ status: number | null; out: string; stdout?: string }>;
     randomHex: (bytes: number) => string;
     log: (line: string) => void;
+    handOverCheck: () => Promise<string | undefined>;
   }) => Promise<{ databaseId: string }>;
 };
 
@@ -289,9 +291,12 @@ function world(options: { readyzBroken?: boolean } = {}) {
   const createApp = async (name: string) => {
     const folder = join(work, name);
     mkdirSync(join(folder, "migrations"), { recursive: true });
+    const d1 = (dbName: string) => [{ binding: "DB", database_name: dbName, database_id: "REPLACE_AT_DEPLOY", migrations_dir: "migrations" }];
+    // Story 4.30: the top level for npm run dev, and staging and production.
+    const env = { staging: { name: `${name}-staging`, d1_databases: d1(`${name}-staging`) }, production: { name, d1_databases: d1(name) } };
     writeFileSync(
       join(folder, "wrangler.jsonc"),
-      `// header\n${JSON.stringify({ name, main: "src/index.ts", compatibility_date: "2026-10-01", d1_databases: [{ binding: "DB", database_name: name, database_id: "REPLACE_AT_DEPLOY", migrations_dir: "migrations" }] }, null, 2)}\n`,
+      `// header\n${JSON.stringify({ name, main: "src/index.ts", compatibility_date: "2026-10-01", d1_databases: d1(name), env }, null, 2)}\n`,
     );
     writeFileSync(join(folder, "migrations", "0001_notes.sql"), MIGRATION);
     writeFileSync(join(folder, ".dev.vars.example"), "# core-auth: required; generate one: openssl rand -hex 32\nBETTER_AUTH_SECRET=\n");
@@ -300,7 +305,7 @@ function world(options: { readyzBroken?: boolean } = {}) {
   };
 
   /** Stands in for the app's npm run deploy: the real deploy script, its wrangler a stand-in that talks HTTP to the proxy. */
-  const runDeploy = async (folder: string, env: Record<string, string>): Promise<ToolRun> => {
+  const runDeploy = async (folder: string, env: Record<string, string>, appEnv: "staging" | "production"): Promise<ToolRun> => {
     let out = "";
     const api = async (method: string, path: string, body?: RequestInit["body"], headers: Record<string, string> = {}) => {
       const res = await fetch(`${env.CLOUDFLARE_API_BASE_URL}/accounts/${env.CLOUDFLARE_ACCOUNT_ID}${path}`, {
@@ -311,14 +316,22 @@ function world(options: { readyzBroken?: boolean } = {}) {
       return (await res.json()) as { success: boolean; result: unknown; errors?: Array<{ message: string }> };
     };
     const json = { "content-type": "application/json" };
-    const config = () =>
-      JSON.parse(readFileSync(join(folder, "wrangler.jsonc"), "utf8").replace(/^\s*\/\/.*$/gm, "")) as {
-        name: string;
+    // Like wrangler with --env: the env's block names the Worker and its database.
+    const config = () => {
+      const all = JSON.parse(readFileSync(join(folder, "wrangler.jsonc"), "utf8").replace(/^\s*\/\/.*$/gm, "")) as {
         compatibility_date: string;
-        d1_databases: Array<{ database_id: string }>;
+        env: Record<string, { name: string; d1_databases: Array<{ database_id: string }> }>;
       };
+      return { ...all.env[appEnv]!, compatibility_date: all.compatibility_date };
+    };
     const wrangler = async (args: string[]) => {
       const cmd = args.slice(0, 2).join(" ");
+      if (args[args.indexOf("--env") + 1] !== appEnv) return { status: 1, out: `the stand-in wrangler wants --env ${appEnv}: ${args.join(" ")}` };
+      if (cmd === "d1 time-travel") {
+        const res = await api("GET", `/d1/database/${config().d1_databases[0]!.database_id}/time_travel/bookmark`);
+        const stdout = JSON.stringify(res.result);
+        return { status: res.success ? 0 : 1, out: stdout, stdout };
+      }
       if (cmd === "d1 list") {
         const res = await api("GET", "/d1/database");
         return { status: res.success ? 0 : 1, out: JSON.stringify(res.result) };
@@ -369,6 +382,9 @@ function world(options: { readyzBroken?: boolean } = {}) {
     try {
       const done = await deploy({
         cwd: folder,
+        env: appEnv,
+        // The hand-over check reads the database through wrangler d1 execute; nothing here ever migrated outside wrangler.
+        handOverCheck: async () => undefined,
         wrangler: async (args) => {
           const r = await wrangler(args);
           out += `${r.out}\n`;
@@ -421,23 +437,36 @@ function world(options: { readyzBroken?: boolean } = {}) {
 }
 
 describe("story 4.4: the create live drill against the fake Cloudflare", () => {
-  test("the app's own npm run deploy deploys it; run again it reuses the database and keeps the secret; teardown leaves nothing", async () => {
+  test("staging, then production, each deployed twice by the app's own npm run deploy: own databases, bookmarks, teardown leaves nothing", async () => {
     const w = world();
     const result = await runCreateLive(w.deps);
     expect(result.stoppedBecause).toBeUndefined();
     expect(result.completed).toBe(true);
     expect(result.names.worker).toMatch(/^px-tangebricks-test-[0-9a-f]{8}-create$/);
     expect(result.names.database).toBe(result.names.worker);
+    expect(result.names.staging).toEqual({ worker: `${result.names.worker}-staging`, database: `${result.names.worker}-staging` });
+    const envCheck = {
+      firstDeploy: { databaseCreated: true, databaseIdWritten: true, secretsPut: ["BETTER_AUTH_SECRET"], bookmark: false },
+      secondDeploy: { databaseReused: true, secretsKept: ["BETTER_AUTH_SECRET"], bookmarkPrinted: true, restoreCommand: true },
+    };
     expect(result.checks).toMatchObject({
-      firstDeploy: { databaseCreated: true, databaseIdWritten: true, secretsPut: ["BETTER_AUTH_SECRET"] },
-      secondDeploy: { databaseReused: true, secretsKept: ["BETTER_AUTH_SECRET"] },
-      readyz: { status: 200, ok: true },
+      staging: envCheck,
+      production: envCheck,
+      readyz_staging: { status: 200, ok: true },
+      readyz_production: { status: 200, ok: true },
       landing: { status: 200, html: true },
     });
-    expect(w.deploys).toHaveLength(2);
+    // Staging's two deploys share a database, production's two another.
+    expect(w.deploys).toHaveLength(4);
     expect(w.deploys[0]).toBe(w.deploys[1]);
+    expect(w.deploys[2]).toBe(w.deploys[3]);
+    expect(w.deploys[0]).not.toBe(w.deploys[2]);
+    expect(new URL(result.stagingUrl!).hostname.startsWith(`${result.names.staging.worker}.`)).toBe(true);
     // every create was in the ledger (as "creating") before Cloudflare saw it
     expect(w.atCreate).toEqual([
+      expect.stringContaining("d1_database:creating"),
+      expect.stringContaining("worker_script:creating"),
+      expect.stringContaining("worker_script"),
       expect.stringContaining("d1_database:creating"),
       expect.stringContaining("worker_script:creating"),
       expect.stringContaining("worker_script"),
@@ -445,7 +474,21 @@ describe("story 4.4: the create live drill against the fake Cloudflare", () => {
     expect(w.fake.state().databases).toEqual([]);
     expect(w.fake.state().scripts).toEqual([]);
     expect(result.teardown.leftBehind).toEqual([]);
-    expect(result.teardown.removed.sort()).toEqual([`d1_database ${result.names.database}`, `worker_script ${result.names.worker}`]);
+    expect(result.teardown.removed.sort()).toEqual(
+      [
+        `d1_database ${result.names.database}`,
+        `d1_database ${result.names.staging.database}`,
+        `worker_script ${result.names.worker}`,
+        `worker_script ${result.names.staging.worker}`,
+      ].sort(),
+    );
+    // The Time Travel reads were of this run's own databases.
+    expect(result.calls.filter((c) => c.path.includes("/time_travel/")).map((c) => `${c.method} ${c.status}`)).toEqual([
+      "GET 200",
+      "GET 200",
+      "GET 200",
+      "GET 200",
+    ]);
     expect(result.proxy.refusals).toEqual([]);
     const recorded = JSON.stringify({ lines: w.lines, checks: result.checks, calls: result.calls, teardown: result.teardown, why: result.stoppedBecause });
     for (const value of [TOKEN, ACCOUNT, result.secrets.proxyToken!, result.secrets.devVars_BETTER_AUTH_SECRET!]) expect(recorded).not.toContain(value);
@@ -455,7 +498,7 @@ describe("story 4.4: the create live drill against the fake Cloudflare", () => {
     const w = world({ readyzBroken: true });
     const result = await runCreateLive(w.deps);
     expect(result.completed).toBe(false);
-    expect(result.stoppedBecause).toMatch(/GET \/readyz answers 200 failed/);
+    expect(result.stoppedBecause).toMatch(/GET \/readyz answers 200 \(staging\) failed/);
     expect(w.fake.state().databases).toEqual([]);
     expect(w.fake.state().scripts).toEqual([]);
     expect(result.teardown.leftBehind).toEqual([]);
@@ -470,7 +513,7 @@ describe("story 4.4: the create live drill against the fake Cloudflare", () => {
     };
     const result = await runCreateLive(w.deps);
     expect(result.completed).toBe(false);
-    expect(result.stoppedBecause).toMatch(/npm run deploy failed/);
+    expect(result.stoppedBecause).toMatch(/npm run deploy \(staging\) failed/);
     expect(w.fake.state().databases).toEqual([]);
     expect(result.proxy.refusals.join("\n")).toMatch(/does not carry/);
   });
@@ -527,9 +570,19 @@ describe("story 4.4: the guard lets wrangler deploy set its own Worker's service
           body: JSON.stringify(body),
         }),
       );
-    return { sent, patch };
+    const get = (path: string) => fetch(new Request(`https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}${path}`));
+    return { sent, patch, get };
   };
   const own = "px-tangebricks-test-0123abcd-create";
+
+  test("story 4.30: a Time Travel read of a database this run does not know is refused before anything is sent", async () => {
+    const g = guard();
+    await expect(g.get("/d1/database/11111111-1111-4111-8111-111111111111/time_travel/bookmark")).rejects.toThrow(/is not one of this run's databases/);
+    expect(g.sent).toEqual([]);
+    // Other reads are not this rule's business.
+    await g.get("/d1/database");
+    expect(g.sent).toHaveLength(1);
+  });
 
   test("tags (and wrangler's restated tail consumers, logpush and observability) on the run's own Worker pass", async () => {
     const g = guard();

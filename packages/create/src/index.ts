@@ -92,7 +92,8 @@ export function parseArgs(argv: readonly string[]): CreateArgs | string {
 
 /**
  * A valid Worker (and D1 database) name from a folder name: lowercase letters, digits and dashes, starting and ending
- * with a letter or digit, at most 63 characters.
+ * with a letter or digit, at most 55 characters: story 4.30's staging Worker adds `-staging`, and a Worker name has at
+ * most 63.
  */
 export function appName(folder: string): string {
   const name = folder
@@ -100,7 +101,7 @@ export function appName(folder: string): string {
     .replace(/[^a-z0-9-]+/g, "-")
     .replace(/-+/g, "-")
     .replace(/^-+|-+$/g, "")
-    .slice(0, 63)
+    .slice(0, 55)
     .replace(/-+$/, "");
   return name || FALLBACK_NAME;
 }
@@ -177,9 +178,14 @@ export function nextSteps(input: { folder: string; cwd: string; installed: boole
     "                       # sign-in codes are printed in its terminal (Sign-in code for <email>: <code>)",
     "",
     "  npx wrangler login   # once: npm run deploy deploys to the account wrangler is logged in to",
-    "  npm run deploy       # creates the D1 database, applies the migrations, sets the generated secrets, deploys",
+    "  npm run deploy       # deploys staging (<app>-staging, its own D1 database): migrations, generated secrets, deploy",
+    "  npm run deploy -- --env production   # production, once staging looks right",
     ...(input.requiredSecrets.length > 0
-      ? ["", "  Before the app works deployed, set:", ...input.requiredSecrets.map((n) => `    npx wrangler secret put ${n}`)]
+      ? [
+          "",
+          "  Before the app works deployed, set (for each env, with --env staging and --env production):",
+          ...input.requiredSecrets.map((n) => `    npx wrangler secret put ${n} --env staging`),
+        ]
       : []),
     "",
     "  README.md explains the rest.",

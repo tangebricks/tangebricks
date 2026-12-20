@@ -20,6 +20,20 @@ check them there before you rely on them.
 
 Look at your app's `wrangler.jsonc` for exactly what it binds.
 
+### Staging and production count twice
+
+An app made with `npm create` has two environments (see [How changes go live](how-changes-go-live.md#3-deploy-to-staging-check-it-then-deploy-production)),
+and each is a Worker with its own D1 database once deployed. Against the account's limits (checked 2026-12-21):
+
+- **Workers and D1 databases.** Each app is two Workers (`<app>` and `<app>-staging`) and two databases. Free allows
+  100 Workers and 10 D1 databases per account, so five apps with both environments use every D1 database Free has.
+- **Cron Triggers.** Each env's Worker has the app's cron trigger, so `reference-ai-saas` uses two of the account's
+  Cron Triggers. Free allows 5 per account, Paid 1,000.
+- **Workers AI.** Staging's AI calls are billed to the same account as production's, from the same 10,000 free Neurons a
+  day.
+- **Restore points.** `npm run deploy` takes a D1 Time Travel bookmark before it migrates. Time Travel keeps 7 days on
+  Free and 30 days on Paid: a bookmark older than that cannot be restored.
+
 ## The Free limits that matter
 
 | Limit | Workers Free | Workers Paid |
@@ -99,5 +113,8 @@ Checked 2026-12-03:
 - Observability pricing (checked 2026-12-20, in effect from 2026-12-01):
   <https://developers.cloudflare.com/observability/pricing/>; Workers Logs:
   <https://developers.cloudflare.com/workers/observability/logs/workers-logs/>.
+- Checked 2026-12-21: Workers per account and Cron Triggers per account on the Workers limits page above (updated
+  2026-12-17); D1 Time Travel retention: <https://developers.cloudflare.com/d1/reference/time-travel/> (updated
+  2026-12-08).
 - In this repository: `bricks/core-auth/README.md` (auth profiles, measured CPU, error 1102), the templates'
   `wrangler.jsonc`, and [live-deploy.md](live-deploy.md).

@@ -2,6 +2,21 @@
 
 `@tangebricks/create` stays at 0.0.0 until the first release. Notable changes are listed here.
 
+## Story 4.30 — staging and production, with a restore point
+
+- A created app has two environments in `wrangler.jsonc`: `env.staging` (Worker and D1 database `<app>-staging`) and
+  `env.production` (`<app>`, the Worker and database a single-environment app deployed to). Each repeats every binding,
+  with its own database and its own generated secrets; the top level stays for `npm run dev`.
+- `npm run deploy` deploys staging; production only with `npm run deploy -- --env production`. Every wrangler call names
+  the env. An unknown env, or a `wrangler.jsonc` with no env blocks, is refused before any wrangler call, and so is a
+  staging that shares production's database id, database name or Worker name.
+- Before it migrates a database that already existed, the deploy checks that no hand-over is due, takes a D1 Time Travel
+  bookmark and prints it with the restore command; if the bookmark cannot be read, nothing is migrated or deployed.
+- The deploy workflow deploys staging on a push to main and production only from a manual run that chooses it
+  (`npm run deploy -- --ci --env <env>`: it never creates a database or edits `wrangler.jsonc`).
+- App names are cut to 55 characters, so `<app>-staging` stays a valid Worker name. Apps created before this keep one
+  environment: docs/how-changes-go-live.md has the upgrade steps.
+
 ## Story 4.20 — a clearer sample table
 
 - `reference-ai-saas`'s sample table is now `sample_usage_entries`, so it no longer reads like the

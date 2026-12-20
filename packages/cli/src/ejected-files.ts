@@ -24,7 +24,7 @@ export const WORKFLOW_ACTIONS = {
   setupNode: { uses: "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1", version: "v7.1.0" },
 } as const;
 /** The Node.js major the workflow builds with (this repository's own CI uses the same). */
-const WORKFLOW_NODE = "24";
+export const WORKFLOW_NODE = "24";
 /** The last line of the TypeScript source: it runs `main` only when the module is the command (not when imported). */
 const SOURCE_FOOTER = /\nif \(process\.argv\[1\] && resolve\(process\.argv\[1\]\) === fileURLToPath\(import\.meta\.url\)\)[^\n]*\n?$/;
 

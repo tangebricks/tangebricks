@@ -8,7 +8,8 @@ npm create @tangebricks@latest my-app
 cd my-app
 npm run dev        # local, no login: migrations on a local D1, then wrangler dev --local
 npx wrangler login # once
-npm run deploy     # creates the D1 database, migrates, sets the generated secrets, deploys
+npm run deploy     # staging (<app>-staging): its own D1 database and secrets, a restore point, migrations, deploy
+npm run deploy -- --env production   # production (<app>), only when you name it
 ```
 
 Options (after `--` when run through `npm create`):

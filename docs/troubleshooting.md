@@ -335,7 +335,31 @@ deploy to, then run `npm run deploy` again. It is safe to run again: it reuses t
 
 **Cause.** `npm run deploy` deployed, but the app needs secrets that only you can provide.
 
-**Fix.** Set each one it names with `npx wrangler secret put <NAME>`.
+**Fix.** Set each one it names with the command it prints (`npx wrangler secret put <NAME> --env <env>`): staging and
+production each need their own.
+
+### `wrangler.jsonc has no env blocks`
+
+**Cause.** The app was made with `npm create` before staging and production came in, so `npm run deploy` has no env
+to deploy to. It ran nothing.
+
+**Fix.** Add the two env blocks by hand: [How changes go live](how-changes-go-live.md#an-app-created-before-staging).
+
+### `could not take a restore point`
+
+**Cause.** `npm run deploy` reads a D1 Time Travel bookmark before it migrates a database that already existed, and
+wrangler could not read one (a network error, or a token without D1 access). It stopped before migrating or deploying.
+
+**Fix.** Run `npm run deploy` again. If it keeps failing, run the command it names
+(`npx wrangler d1 time-travel info <database> --env <env> --json`) to see wrangler's own error.
+
+### `refused, nothing was run: staging must never reach production`
+
+**Cause.** In `wrangler.jsonc`, `env.staging` names the same D1 database (id or name) or the same Worker as
+`env.production`, so a staging deploy would migrate or replace production.
+
+**Fix.** Give staging its own: `"name": "<app>-staging"`, and a `d1_databases` entry with
+`"database_name": "<app>-staging"` and `"database_id": "REPLACE_AT_DEPLOY"`. The next `npm run deploy` creates it.
 
 ### Error 1102 on sign-in
 
