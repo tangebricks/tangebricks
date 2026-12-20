@@ -227,9 +227,11 @@ export function agentAccessProblems(steps: AgentAccessSteps, secrets: string[] =
  * Story 4.7: what a command line of docs/quick-start.md is. `create` lines are run by `pnpm create:check` against the
  * local registry, and so is `dev` (`npm run dev`, in each installed app); `cd` is where those run. `deploy`
  * (`npm run deploy`) and `account` (`npx wrangler login`) need a Cloudflare account and a person: `scripts/create-live.ts`
- * proves `npm run deploy` live, and neither runs here. `unknown` is a line nothing checks: create:check fails on it.
+ * proves `npm run deploy` live, and neither runs here. `add-entity` (`npm run add-entity <table> <field>...`) is accounted
+ * for: create:check runs `npm run add-entity` in every installed app (story 4.18), with its own table and fields, not
+ * the documented line's. `unknown` is a line nothing checks: create:check fails on it.
  */
-type QuickStartKind = "create" | "cd" | "dev" | "deploy" | "account" | "unknown";
+type QuickStartKind = "create" | "cd" | "dev" | "add-entity" | "deploy" | "account" | "unknown";
 
 export interface QuickStartCommand {
   /** The line's number in the file (1-based). */
@@ -246,6 +248,7 @@ function quickStartKind(text: string): QuickStartKind {
   if (text === QUICK_START_CREATE || text.startsWith(`${QUICK_START_CREATE} `)) return "create";
   if (/^cd \S+$/.test(text)) return "cd";
   if (text === "npm run dev") return "dev";
+  if (/^npm run add-entity( \S+)+$/.test(text)) return "add-entity";
   if (text === "npm run deploy") return "deploy";
   if (text === "npx wrangler login") return "account";
   return "unknown";
@@ -275,6 +278,54 @@ export function quickStartCommands(markdown: string): QuickStartCommand[] {
       if (text !== "") out.push({ line: i + 1, text, kind: quickStartKind(text) });
     });
   return out;
+}
+
+/**
+ * Story 4.24: the commands of docs/start.txt (the page an agent reads to build and deploy an app). A command is a line
+ * that starts with `$ ` (after any indentation), trailing `# comment` stripped. Each must be one docs/quick-start.md
+ * has, as a line of its `sh` blocks or an inline code span, and one create:check runs or accounts for (its kind is not
+ * `unknown`), so the two pages cannot drift and an agent is never told to run something nothing checks.
+ */
+export function startTxtCommands(text: string): QuickStartCommand[] {
+  const out: QuickStartCommand[] = [];
+  text
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .forEach((raw, i) => {
+      const m = /^\s*\$ (.*)$/.exec(raw);
+      if (!m) return;
+      const command = m[1]!.replace(/\s+#.*$/, "").trim();
+      if (command !== "") out.push({ line: i + 1, text: command, kind: quickStartKind(command) });
+    });
+  return out;
+}
+
+/** Every command docs/quick-start.md has: the lines of its `sh` blocks and its inline code spans, outside fences. */
+function quickStartTexts(markdown: string): Set<string> {
+  const texts = new Set(quickStartCommands(markdown).map((c) => c.text));
+  let fenced = false;
+  for (const line of markdown.replace(/\r\n/g, "\n").split("\n")) {
+    if (/^\s*```/.test(line)) {
+      fenced = !fenced;
+      continue;
+    }
+    if (fenced) continue;
+    for (const m of line.matchAll(/`([^`]+)`/g)) texts.add(m[1]!.trim());
+  }
+  return texts;
+}
+
+/** Problems with docs/start.txt's commands against docs/quick-start.md; each names its line. */
+export function startTxtProblems(startTxt: string, quickStart: string, file = "docs/start.txt", quickStartFile = "docs/quick-start.md"): string[] {
+  const problems: string[] = [];
+  const known = quickStartTexts(quickStart);
+  const commands = startTxtCommands(startTxt);
+  if (commands.length === 0) problems.push(`${file}: no command lines (lines that start with \`$ \`)`);
+  for (const c of commands) {
+    if (!known.has(c.text)) problems.push(`${file}:${c.line}: \`${c.text}\` is not in ${quickStartFile}`);
+    if (c.kind === "unknown") problems.push(`${file}:${c.line}: \`${c.text}\` is not run or accounted for by create:check`);
+  }
+  return problems;
 }
 
 /** One `create` line as create:check runs it: the folder it names, what follows it, the preset and whether it installs. */

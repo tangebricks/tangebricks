@@ -22,6 +22,8 @@ import {
   quickStartCommands,
   quickStartFolders,
   quickStartProblems,
+  startTxtCommands,
+  startTxtProblems,
   stepsProblems,
   templateVersionProblems,
   waitFor200,
@@ -689,5 +691,69 @@ describe("story 4.7: the quick start's commands, as create:check reads them", ()
     ).toEqual([]);
     const covered = new Set(quickStartCases(commands, DEFAULT_PRESET).map((k) => k.preset));
     for (const preset of OFFERED_PRESETS) expect(covered.has(preset.name), preset.name).toBe(true);
+  });
+});
+
+describe("story 4.24: docs/start.txt's commands, checked against the quick start", () => {
+  const quickStart = [
+    "# Quick start",
+    "",
+    "```sh",
+    "npm create @tangebricks@latest my-app",
+    "cd my-app",
+    "npm run dev",
+    "```",
+    "",
+    "`npm run add-entity notes title:text! done:boolean` adds a table; `npx wrangler secret put <NAME>` sets a secret.",
+    "",
+    "```sh",
+    "npx wrangler login   # once",
+    "npm run deploy",
+    "```",
+  ].join("\n");
+  const start = [
+    "Steps for an agent. Lines that start with $ are commands.",
+    "",
+    "  $ npm create @tangebricks@latest my-app",
+    "  $ cd my-app",
+    "  $ npm run dev   # keep it running",
+    "Prose that mentions npm run dev or $HOME is not a command.",
+    "  $ npm run add-entity notes title:text! done:boolean",
+    "  $ npx wrangler login",
+    "  $ npm run deploy",
+  ].join("\n");
+
+  test("command lines are the `$ ` lines, trailing comment stripped, classified as create:check classifies them", () => {
+    expect(startTxtCommands(start)).toEqual([
+      { line: 3, text: "npm create @tangebricks@latest my-app", kind: "create" },
+      { line: 4, text: "cd my-app", kind: "cd" },
+      { line: 5, text: "npm run dev", kind: "dev" },
+      { line: 7, text: "npm run add-entity notes title:text! done:boolean", kind: "add-entity" },
+      { line: 8, text: "npx wrangler login", kind: "account" },
+      { line: 9, text: "npm run deploy", kind: "deploy" },
+    ]);
+    expect(startTxtProblems(start, quickStart)).toEqual([]);
+  });
+
+  test("a planted command the quick start lacks fails, and so does one it has that no check accounts for", () => {
+    const planted = start.replace("  $ npm run deploy", "  $ npm run deploy\n  $ npx wrangler deploy --env production\n  $ npx wrangler secret put <NAME>");
+    expect(startTxtProblems(planted, quickStart)).toEqual([
+      "docs/start.txt:10: `npx wrangler deploy --env production` is not in docs/quick-start.md",
+      "docs/start.txt:10: `npx wrangler deploy --env production` is not run or accounted for by create:check",
+      "docs/start.txt:11: `npx wrangler secret put <NAME>` is not run or accounted for by create:check",
+    ]);
+    // A create line with another folder or flag is another command: the quick start must have it as written.
+    expect(startTxtProblems("$ npm create @tangebricks@latest my-app -- --yes", quickStart)).toEqual([
+      "docs/start.txt:1: `npm create @tangebricks@latest my-app -- --yes` is not in docs/quick-start.md",
+    ]);
+    expect(startTxtProblems("no commands at all", quickStart)).toEqual(["docs/start.txt: no command lines (lines that start with `$ `)"]);
+  });
+
+  test("the real docs/start.txt: every command is in the real docs/quick-start.md and accounted for by create:check", () => {
+    const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+    const commands = startTxtCommands(read("docs/start.txt"));
+    expect(commands.some((c) => c.kind === "create")).toBe(true);
+    expect(commands.some((c) => c.kind === "deploy")).toBe(true);
+    expect(startTxtProblems(read("docs/start.txt"), read("docs/quick-start.md"))).toEqual([]);
   });
 });
