@@ -78,6 +78,12 @@ export function withMigratingDev(guide: string): string {
 /** What each npm script the guide names does, in the order listed; a script the app does not have is left out. */
 const SCRIPTS: ReadonlyArray<[name: string, what: string]> = [
   ["typecheck", "type-checks the app. Run it after every change."],
+  [
+    "test",
+    "runs the app's tests (`test/`) in the Workers runtime, on a local D1 database with the migrations applied. Run it after every change, and add a test for each route you add (" +
+      doc("docs/test-your-app.md") +
+      ").",
+  ],
   ["build", "bundles the Worker into `dist/` without deploying."],
   ["add-entity", "adds a table (below)."],
   ["deploy", "deploys the app to Cloudflare. Ask the user first (rule 1)."],
@@ -138,6 +144,7 @@ export function agentsMd(input: AgentsMdInput): string {
   );
   if (entities) L.push("- `src/entities.json`: the app's own tables.");
   L.push("- `migrations/`: the D1 migrations, run in file-name order.");
+  if (has("vitest.config.ts")) L.push("- `test/`: the app's tests (`test/app.test.ts` is the example to copy); `vitest.config.ts` runs them.");
   if (has("openapi.json")) L.push("- `openapi.json`: the description of the app's HTTP API.");
   if (mcp) L.push("- `mcp-tools.json`: the MCP tools derived from the bricks' routes.");
   L.push(
@@ -148,7 +155,12 @@ export function agentsMd(input: AgentsMdInput): string {
   if (vendor) L.push("- `vendor/`: the `@tangebricks/*` packages the app uses, as TypeScript source.");
   L.push("", "## Commands", "");
   if (Object.hasOwn(scripts, "dev")) L.push(devMigrates ? DEV.migrates : DEV.plain);
-  for (const [name, what] of SCRIPTS) if (Object.hasOwn(scripts, name)) L.push(`- \`npm run ${name}\`: ${what}`);
+  for (const [name, what] of SCRIPTS) {
+    if (!Object.hasOwn(scripts, name)) continue;
+    // Story 4.26: `npm test`, and the deploy workflow runs it before it deploys.
+    const gate = name === "test" && workflowDeploys ? " The deploy workflow runs it first: a failing test stops the deploy." : "";
+    L.push(`- \`${name === "test" ? "npm test" : `npm run ${name}`}\`: ${what}${gate}`);
+  }
 
   L.push(
     "",

@@ -105,6 +105,12 @@ privacy rule. Its routes (`/api/notes`) and its MCP tools come with it, bound to
 other table. Run `npm run dev` again to apply the migration locally, and `npm run deploy` to apply it to your database.
 See [Add a table](add-a-table.md) for the field types and the same steps by hand.
 
+## Test it
+
+`npm test` runs the app's tests in the Workers runtime, on a local D1 database with the migrations applied; no login is
+needed. The app comes with one example test (`test/app.test.ts`) to copy, and the deploy workflow runs the tests before
+it deploys. See [Test your app](test-your-app.md).
+
 ## Deploy it
 
 ```sh

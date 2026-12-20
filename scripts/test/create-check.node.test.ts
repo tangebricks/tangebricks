@@ -15,6 +15,7 @@ import { OFFERED_PRESETS } from "../../packages/create/scripts/build-templates.t
 import { DEFAULT_PRESET } from "../../packages/create/src/index.ts";
 import {
   agentAccessProblems,
+  appTestProblems,
   createTarballProblems,
   createdAppProblems,
   firstPartyPinProblems,
@@ -137,18 +138,20 @@ describe("story 4.4: the app npm create wrote", () => {
       join(folder, "package.json"),
       JSON.stringify({
         name: "my-app",
-        scripts: { dev: "wrangler d1 migrations apply DB --local && wrangler dev --local", deploy: "node scripts/deploy.mjs" },
+        scripts: { dev: "wrangler d1 migrations apply DB --local && wrangler dev --local", deploy: "node scripts/deploy.mjs", test: "vitest run" },
         dependencies: { "@tangebricks/sdk": "0.0.0", hono: "4.13.20" },
       }),
     );
     writeFileSync(join(folder, "scripts", "deploy.mjs"), "// deploy\n");
+    mkdirSync(join(folder, "test"), { recursive: true });
+    for (const path of ["vitest.config.ts", "test/app.test.ts", "test/helpers.ts"]) writeFileSync(join(folder, path), "// test\n");
     writeFileSync(
       join(folder, "wrangler.jsonc"),
       '// x\n{ "name": "my-app", "d1_databases": [{ "database_name": "my-app", "database_id": "REPLACE_AT_DEPLOY" }] }\n',
     );
     writeFileSync(join(folder, ".dev.vars"), `# local\nBETTER_AUTH_SECRET=${"a1".repeat(32)}\n`);
     writeFileSync(join(folder, ".gitignore"), "node_modules/\n.dev.vars\n");
-    writeFileSync(join(folder, "AGENTS.md"), "# Agent guide\n\nAsk before `npm run deploy`; `npm run dev` runs it.\n");
+    writeFileSync(join(folder, "AGENTS.md"), "# Agent guide\n\nAsk before `npm run deploy`; `npm run dev` runs it; `npm test` tests it.\n");
     writeFileSync(join(folder, "CLAUDE.md"), "@AGENTS.md\n\nAGENTS.md is the source.\n");
   };
   const expected = { name: "my-app", published: { "@tangebricks/sdk": "0.0.0" }, generatedSecrets: ["BETTER_AUTH_SECRET"] };
@@ -189,9 +192,55 @@ describe("story 4.4: the app npm create wrote", () => {
     expect(createdAppProblems(folder, expected)).toEqual([
       "AGENTS.md names npm run seed, which package.json does not have",
       "the app has no CLAUDE.md importing AGENTS.md",
+      "AGENTS.md does not name npm test",
     ]);
     rmSync(join(folder, "AGENTS.md"));
     expect(createdAppProblems(folder, expected)).toContain("the app has no AGENTS.md");
+  });
+
+  test("story 4.26: an app without its test script or test files fails", () => {
+    const folder = scratch("create-app-");
+    good(folder);
+    const pkg = JSON.parse(readFileSync(join(folder, "package.json"), "utf8"));
+    delete pkg.scripts.test;
+    writeFileSync(join(folder, "package.json"), JSON.stringify(pkg));
+    rmSync(join(folder, "test", "app.test.ts"));
+    expect(createdAppProblems(folder, expected)).toEqual(['npm test is "undefined", not "vitest run"', "the app has no test/app.test.ts"]);
+  });
+
+  describe("story 4.26: create:check's judge of npm test", () => {
+    // vitest 5.1.1's summaries, as a created app printed them (2026-12-20): the example passing, and the same run with a
+    // planted failing test (test/planted.test.ts: expect(1).toBe(2)), which exited 1.
+    const passing = [" RUN  v5.1.1 /app", "", " Test Files  1 passed (1)", "      Tests  2 passed (2)", "   Duration  27.88s"].join("\n");
+    const planted = [
+      " FAIL  test/planted.test.ts > planted",
+      "AssertionError: expected 1 to be 2 // Object.is equality",
+      " Test Files  1 failed | 1 passed (2)",
+      "      Tests  1 failed | 2 passed (3)",
+    ].join("\n");
+
+    test("a passing run of the example passes", () => {
+      expect(appTestProblems({ status: 0, output: passing }, 2)).toEqual([]);
+      // Colours, as a terminal would get them, change nothing.
+      expect(appTestProblems({ status: 0, output: passing.replace("2 passed (2)", "\u001b[32m2 passed\u001b[39m (2)") }, 2)).toEqual([]);
+    });
+
+    test("a planted failing test fails create:check", () => {
+      const problems = appTestProblems({ status: 1, output: planted }, 2);
+      expect(problems[0]).toMatch(/^npm test exited 1:\n/);
+      expect(problems[0]).toContain("AssertionError: expected 1 to be 2");
+      expect(problems[1]).toBe("npm test reports failed tests (1 failed | 2 passed (3))");
+      // Even were the exit status lost, the summary alone fails it.
+      expect(appTestProblems({ status: 0, output: planted }, 2)).toEqual(["npm test reports failed tests (1 failed | 2 passed (3))"]);
+    });
+
+    test("a run that could not start, or passed fewer tests than the example has, fails", () => {
+      expect(appTestProblems({ status: null, output: "spawn npm ENOENT" }, 2)[0]).toMatch(/^npm test exited without a status/);
+      expect(appTestProblems({ status: 0, output: "      Tests  1 passed (1)" }, 2)).toEqual(["npm test passed 1 test(s), fewer than the example's 2"]);
+      expect(appTestProblems({ status: 0, output: "No test files found" }, 2)).toEqual([
+        "npm test passed 0 test(s), fewer than the example's 2 (no vitest summary)",
+      ]);
+    });
   });
 
   test("story 4.5: the app pins the SDK and every installed package's first-party peer, and none at 0.0.0 once stamped", () => {

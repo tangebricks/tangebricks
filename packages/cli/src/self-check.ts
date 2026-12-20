@@ -149,7 +149,9 @@ export function checkEjectedFiles(files: Record<string, string>, options: SelfCh
       let targetDir: string | undefined;
       if (owner.name === name) targetDir = ownerDir;
       else {
-        const declared = owner.dependencies?.[name] ?? owner.peerDependencies?.[name];
+        // Story 4.26: the tests (test/ and vitest.config.ts at the app's root) run from the devDependencies.
+        const testFile = ownerDir === "" && (file === "vitest.config.ts" || file.startsWith("test/"));
+        const declared = owner.dependencies?.[name] ?? owner.peerDependencies?.[name] ?? (testFile ? owner.devDependencies?.[name] : undefined);
         if (!declared) {
           problems.push(`${file}: imports "${name}", which ${ownerDir ? `${ownerDir}/package.json` : "package.json"} does not declare`);
           continue;

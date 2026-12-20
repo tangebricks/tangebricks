@@ -14,6 +14,7 @@ import { envReads, repositorySource } from "./first-party.ts";
 import type { FirstPartyPackage, FirstPartySource, PackageJson } from "./first-party.ts";
 import { FIRST_PARTY_SCOPE, VENDOR_DIR, checkEjectedFiles, pathSpellings } from "./self-check.ts";
 import { AGENTS_FILE, CLAUDE_FILE, CLAUDE_MD, agentsMd, publishedOrNone } from "./agents-md.ts";
+import { appTestFiles, withTestScript } from "./app-tests.ts";
 import {
   ADD_ENTITY_LIBRARY,
   ADD_ENTITY_SCRIPT,
@@ -532,6 +533,11 @@ export function planEject(options: EjectOptions): EjectPlan {
   }
   const stubIdentity = (lock.identity ?? "stub") === "stub";
   files[DEPLOY_WORKFLOW] = deployWorkflow({ binding: database.binding, lockfile: options.lockfile !== false, stubIdentity });
+  // Story 4.26: the tests (app-tests.ts), and the `test` script with its devDependencies (vitest's types need Node's).
+  const testNodeTypes = nodeTypesVersion ?? lockVersions.get(".")?.get(NODE_TYPES);
+  if (!testNodeTypes) return { ok: false, errors: [`package.json: no locked version of "${NODE_TYPES}" at the root of pnpm-lock.yaml`] };
+  files["package.json"] = withTestScript(files["package.json"]!, { name: NODE_TYPES, version: testNodeTypes });
+  Object.assign(files, appTestFiles({ files, binding: database.binding, header }));
   files["README.md"] = readme(
     assembled.project,
     mode === "vendor" ? vendored : Object.keys(registry),
@@ -751,6 +757,8 @@ function readme(
     "- `project.json`: a record of what was assembled (bricks, versions, settings), marked `ejected`. Nothing reads it.",
     "- `wrangler.jsonc`: the Worker's configuration. `tsconfig.json`: type-checking (`npm run typecheck`).",
     "- `.dev.vars.example`: the secrets and settings the app reads, with no values.",
+    "- `test/` and `vitest.config.ts`: the app's tests, run with `npm test` in the Workers runtime on a local D1",
+    "  (https://github.com/tangebricks/tangebricks/blob/main/docs/test-your-app.md).",
     `- \`${ADOPT_SCRIPT}\` (its code in \`${ADOPT_LIBRARY}\`): hands a database a Tangebricks deploy migrated over to wrangler (below).`,
     ...(shape.addEntity
       ? [
@@ -829,7 +837,7 @@ function readme(
         ]
       : [
           `\`${DEPLOY_WORKFLOW}\` runs on every push to main and from the Actions tab (on main only). It installs with`,
-          `\`${shape.lockfile ? "npm ci --ignore-scripts" : "npm install --ignore-scripts"}\`, type-checks, builds, stops if \`wrangler.jsonc\` still has no database id, stops if a`,
+          `\`${shape.lockfile ? "npm ci --ignore-scripts" : "npm install --ignore-scripts"}\`, type-checks, builds, runs the tests (\`npm test\`), stops if \`wrangler.jsonc\` still has no database id, stops if a`,
           `hand-over is still due (\`npm run adopt-database -- --remote --check --database ${database.binding}\`), applies the migrations`,
           `(\`wrangler d1 migrations apply ${database.binding} --remote\`) and then deploys (\`wrangler deploy\`). Add two repository`,
           "secrets first: `CLOUDFLARE_API_TOKEN` (a scoped API token that can edit Workers scripts and D1) and",

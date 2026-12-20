@@ -381,6 +381,7 @@ describe("the deploy workflow (.github/workflows/deploy.yml), validated offline"
       "npm ci --ignore-scripts",
       "npm run typecheck",
       "npm run build",
+      "npm test",
       expect.stringContaining("grep -q REPLACE_AT_DEPLOY wrangler.jsonc"),
       "npm run adopt-database -- --remote --check --database DB",
       "npx wrangler d1 migrations apply DB --remote",
@@ -388,7 +389,17 @@ describe("the deploy workflow (.github/workflows/deploy.yml), validated offline"
     ]);
     expect(byName("Set up Node.js").with).toEqual({ "node-version": "24", cache: "npm" });
     const pkg = JSON.parse(files["package.json"]!) as { scripts: Record<string, string> };
-    for (const script of ["typecheck", "build", "adopt-database"]) expect(pkg.scripts[script], script).toBeDefined();
+    for (const script of ["typecheck", "build", "adopt-database", "test"]) expect(pkg.scripts[script], script).toBeDefined();
+  });
+
+  test("story 4.26: the tests run after Build and before the first step that sees a Cloudflare secret", () => {
+    const names = steps.map((s) => s.name);
+    const test = names.indexOf("Test");
+    const firstSecret = steps.findIndex((s) => s.env !== undefined || JSON.stringify(s).includes("secrets."));
+    expect(byName("Test").run!.trim()).toBe("npm test");
+    expect(byName("Test").env).toBeUndefined();
+    expect(test).toBe(names.indexOf("Build") + 1);
+    expect(firstSecret).toBeGreaterThan(test);
   });
 
   test("only the wrangler steps get the Cloudflare secrets, from repository secrets; no value is in the file", () => {
