@@ -106,6 +106,8 @@ export interface AppMcpContext {
   req: { raw: Request };
   env: unknown;
   executionCtx?: unknown;
+  /** Story 4.28: the request variables (Hono's c.get), for the request ID the inner calls carry. */
+  get?(key: string): unknown;
 }
 
 export interface AppMcpOptions {
@@ -179,7 +181,7 @@ async function readCapped(body: ReadableStream<Uint8Array> | null, cap: number):
 /** The headers an allowed cross-origin caller gets: its exact origin, never credentials. */
 const CORS_ALLOW_HEADERS = "authorization, content-type, accept, mcp-protocol-version, mcp-method, mcp-name";
 function corsHeaders(origin: string): Record<string, string> {
-  return { "access-control-allow-origin": origin, vary: "Origin" };
+  return { "access-control-allow-origin": origin, "access-control-expose-headers": "x-request-id", vary: "Origin" };
 }
 
 function reply(status: number, body: unknown, headers: Record<string, string> = {}): Response {
@@ -493,6 +495,9 @@ export function createAppMcpHandler(options: AppMcpOptions) {
           const headers = new Headers({ authorization: request.headers.get("authorization")!, accept: "application/json" });
           const ip = request.headers.get("cf-connecting-ip");
           if (ip) headers.set("cf-connecting-ip", ip);
+          // Story 4.28: the inner call carries this request's ID, so a failure line it writes has the ID the caller sees.
+          const requestId = typeof c.get === "function" ? c.get("requestId") : undefined;
+          if (typeof requestId === "string") headers.set("x-request-id", requestId);
           if (built.body !== undefined) headers.set("content-type", "application/json");
           if (built.idempotencyKey !== undefined) headers.set("idempotency-key", built.idempotencyKey);
           let executionCtx: unknown;

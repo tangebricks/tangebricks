@@ -117,6 +117,8 @@ export {
   trustedOriginsFor,
 } from "./http-guards.ts";
 export type { HttpGuardContext, HttpGuardOptions } from "./http-guards.ts";
+export { REQUEST_ID_HEADER, REQUEST_ID_VAR, handleRequestError, requestIds } from "./request-id.ts";
+export type { RequestFailedLine } from "./request-id.ts";
 export {
   hashLegacySessionTokens,
   hashLegacySessionTokensOnce,

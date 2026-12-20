@@ -256,6 +256,14 @@ export function agentsMd(input: AgentsMdInput): string {
       `Rules and tools: ${doc("docs/mcp-on-your-app.md")}`,
     );
 
-  L.push("", "## When something fails", "", `Troubleshooting: ${doc("docs/troubleshooting.md")}`, "");
+  L.push(
+    "",
+    "## When something fails",
+    "",
+    "Every response carries `x-request-id`; look that ID up in Workers Logs. Never log secrets, tokens, codes, emails or bodies.",
+    "",
+    `Troubleshooting: ${doc("docs/troubleshooting.md")}`,
+    "",
+  );
   return L.join("\n");
 }

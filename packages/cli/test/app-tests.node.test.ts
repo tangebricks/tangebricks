@@ -91,6 +91,8 @@ describe("story 4.26: the tests in an ejected app", () => {
     const example = files[EXAMPLE_TEST]!;
     expect(example).toContain('appFetch("/readyz")');
     expect(example).toContain("expect(ready.ok).toBe(true);");
+    // Story 4.28: the app's own test sees the request ID on /readyz.
+    expect(example).toContain('expect(response.headers.get("x-request-id")).toMatch(');
     expect(example).toContain('await signIn("owner@example.test")');
     expect(example).toContain("await createWorkspace(user,");
     expect(example).toContain("await mintApiKey(user, workspaceId)");

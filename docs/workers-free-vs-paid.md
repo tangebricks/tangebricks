@@ -43,6 +43,10 @@ What happens at a limit on Free:
 - **D1.** Past the daily reads or writes, queries fail until 00:00 UTC. Every route of the app that uses the database
   fails with them, sign-in included.
 - **CPU.** A Worker that keeps going over its CPU time is stopped with error 1102.
+- **Workers Logs.** Logs are on by default in every app. Free includes 0.5 GB of logs and traces a day per account, kept
+  7 days; past that Cloudflare stops ingesting logs until 00:00 UTC, and the app keeps serving. Paid includes 50 GB
+  ingested and 10 GB-month stored per billing cycle, then $0.25 per GB and $0.10 per GB-month. To turn logs off or
+  sample fewer requests, see the [observability runbook](runbooks/observability.md).
 
 Paid has a minimum charge of $5 a month per account. Usage over what it includes is billed.
 
@@ -92,5 +96,8 @@ Checked 2026-12-03:
 - Durable Objects limits: <https://developers.cloudflare.com/durable-objects/platform/limits/>.
 - Workers AI pricing: <https://developers.cloudflare.com/workers-ai/platform/pricing/>; Workers AI in local development:
   <https://developers.cloudflare.com/workers-ai/get-started/workers-wrangler/>.
+- Observability pricing (checked 2026-12-20, in effect from 2026-12-01):
+  <https://developers.cloudflare.com/observability/pricing/>; Workers Logs:
+  <https://developers.cloudflare.com/workers/observability/logs/workers-logs/>.
 - In this repository: `bricks/core-auth/README.md` (auth profiles, measured CPU, error 1102), the templates'
   `wrangler.jsonc`, and [live-deploy.md](live-deploy.md).

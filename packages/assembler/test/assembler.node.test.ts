@@ -505,10 +505,11 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       "project.json": "0dc9b3ddeb85ff472d6be3978421271e6c991629b1995f9ae01019cd2fc0b227",
       "src/identity.stub.ts": "f6f7e26885eca9904d03068a7f72620808ab584ee1a66c8b41af7e04fd3907f3",
       // Story 1.10: only the entry changed (the workspace-data purge, the suspension check and its app.use lines).
-      "src/index.ts": "351703122013899f4546124d99ff3ee00d4790d2470b5e6cafeaf68fe86f0d7c",
+      // Story 4.28: the entry registers requestIds() and handleRequestError first; wrangler.jsonc turns Workers Logs on.
+      "src/index.ts": "21fc8cdf12b536801db870364b30da017630df8a84634b902719c86aa8ab9c71",
       // Story 6.9: credit-wallet's credit_paid_marks table changes the privacy manifest and the entry's purge.
       "src/privacy.generated.ts": "62f7cf77ff5b7798a527f539b8a5225d0284a8853ce1fa93d77e3b80e76d4127",
-      "wrangler.jsonc": "f152b12604a300e0b375ac96cb24249770a3e1ca4ba8cd84cef896a59c0568a4",
+      "wrangler.jsonc": "51a896113879877ee510ccf716f7ae3f433798098a10c686b0c5b646ec250043",
     });
 
     const invoiceFlowHashes = await hashFiles(files(INVOICE_FLOW_BLUEPRINT).files);
@@ -541,9 +542,10 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       "src/identity.stub.ts": "f6f7e26885eca9904d03068a7f72620808ab584ee1a66c8b41af7e04fd3907f3",
       // Story 1.10: only the entry changed (purge, including the declared entity's table, and the suspension check).
       // Story 4.17: the entity guards are mounted per entity of entities.json at start (a loop, not one line each).
-      "src/index.ts": "371f26fedc455eb9dc78629e56d96552db3955a14d79f571b686784758c1a8b3",
+      // Story 4.28: the entry registers requestIds() and handleRequestError first; wrangler.jsonc turns Workers Logs on.
+      "src/index.ts": "7fa70f1c817d378c1442f9eceb9733024d5e8bf4723265e4b6a8978431516795",
       "src/privacy.generated.ts": "8e0b1029afe105f25b50c94533b7fcf13d0a522dc07616a7f03cb3485cacc11c",
-      "wrangler.jsonc": "eeea48db4f51d12b62d2129dc27274b2686d605957c4317ee9cd6f15ca289df3",
+      "wrangler.jsonc": "dce4f2410380b3d6191f87b3800b03e590155dbb167d2bd9a8364dce47c410c3",
     });
   });
 
@@ -576,9 +578,10 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       "project.json": "a72121088687cf1c6f75cae7c8aee57d5a2aac09f0a999a13ae003195977a2a6",
       "src/identity.stub.ts": "f6f7e26885eca9904d03068a7f72620808ab584ee1a66c8b41af7e04fd3907f3",
       // Story 6.5: the scheduled handler's env types DB as D1Like (it was unknown), with its type-only import.
-      "src/index.ts": "b69de80f1e0bc042e3fefd49a436480fec10cd612ebc2422f08b7fa3f8a52c70",
+      // Story 4.28: the entry registers requestIds() and handleRequestError first; wrangler.jsonc turns Workers Logs on.
+      "src/index.ts": "685ca3d2f494ef2c74a06e162bc234507c82a185fa9b940f635607763c876d9f",
       "src/privacy.generated.ts": "80c5360cbd6da7af4831935dae4f8b03b26b0a8c5484101ef437428a5ebb21cf",
-      "wrangler.jsonc": "357965185dae73a8e90414828e1d5c7689f677d6a5cd0f598013c47775c194b0",
+      "wrangler.jsonc": "edfde60865bf4b0ebeb37ec86f0139ab5a7387e404e68579d299348abf065fa5",
     });
   });
 
@@ -603,7 +606,7 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
     );
     const out = files({ project: "limited-app", bricks: ["guard-brick", "limited-brick"] }, c);
     const entry = out.files["src/index.ts"]!;
-    expect(entry).toContain('import { createHttpGuard, rateLimit } from "@tangebricks/sdk";');
+    expect(entry).toContain('import { createHttpGuard, handleRequestError, requestIds, rateLimit } from "@tangebricks/sdk";');
     const poke = entry.indexOf(
       'app.on("POST", "/api/things/:thingId/poke", rateLimit({"bucket":"things-poke","limit":7,"windowSeconds":60,"key":"param:thingId"}));',
     );

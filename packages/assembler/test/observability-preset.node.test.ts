@@ -38,7 +38,7 @@ describe("UC9.4 — Observability preset: Workers Logs, Logpush and a Tail Worke
     if (!result.ok) throw new Error(result.errors.join("; "));
 
     const wrangler = JSON.parse(result.files["wrangler.jsonc"]!.replace(/^\/\/.*\n/, ""));
-    expect(wrangler.observability).toEqual({ enabled: true });
+    expect(wrangler.observability).toEqual({ enabled: true, head_sampling_rate: 1 });
     expect(wrangler.logpush).toBe(true);
     expect(wrangler.tail_consumers).toEqual([{ service: "observed-app-tail" }]);
 
@@ -50,18 +50,27 @@ describe("UC9.4 — Observability preset: Workers Logs, Logpush and a Tail Worke
     expect(tailWrangler.main).toBe("src/index.ts");
   });
 
-  test("AC1: Without observability preset, no observability/logpush/tail_consumers are added and no tail files emitted", () => {
+  test("AC1: Without observability preset, Workers Logs are on (story 4.28) and no logpush/tail_consumers or tail files are added", () => {
     const result = assemble(baseBlueprint, catalog);
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error(result.errors.join("; "));
 
     const wrangler = JSON.parse(result.files["wrangler.jsonc"]!.replace(/^\/\/.*\n/, ""));
-    expect(wrangler.observability).toBeUndefined();
+    expect(wrangler.observability).toEqual({ enabled: true, head_sampling_rate: 1 });
     expect(wrangler.logpush).toBeUndefined();
     expect(wrangler.tail_consumers).toBeUndefined();
 
     expect(result.files["tail/src/index.ts"]).toBeUndefined();
     expect(result.files["tail/wrangler.jsonc"]).toBeUndefined();
+  });
+
+  test("Story 4.28: logs false turns Workers Logs off; the entry still gives every response a request ID", () => {
+    const result = assemble({ ...baseBlueprint, observability: { logs: false } }, catalog);
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(result.errors.join("; "));
+    const wrangler = JSON.parse(result.files["wrangler.jsonc"]!.replace(/^\/\/.*\n/, ""));
+    expect(wrangler.observability).toBeUndefined();
+    expect(result.files["src/index.ts"]).toContain('app.use("*", requestIds());');
   });
 
   test("AC2: Tail handler filters alerts, scrubs sk_live_... secret from exception, signs payload, and drops when webhook unset", async () => {

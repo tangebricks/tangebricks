@@ -184,11 +184,11 @@ Everything in this section is generated from the committed evidence by `pnpm rea
 | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- |
 | H0 | Infrastructure: tests run inside workerd | pass | 1/1 checks | — | — | 1 | local re-measure 2026-12-20 |
 | H1 | A graph validator is small and catches eight error classes | pass | 111 lines | ≤ 120 lines | ≥ 201 lines | 2 | local re-measure 2026-12-20 |
-| H2 | The runtime interprets graphs with no code generation and runs branches concurrently | pass | 0.5 ratio | < 1 ratio | — | 3 | local re-measure 2026-12-20 |
+| H2 | The runtime interprets graphs with no code generation and runs branches concurrently | pass | 0.499 ratio | < 1 ratio | — | 3 | local re-measure 2026-12-20 |
 | H3 | Executors cannot read secrets their manifest does not declare | pass | 4/4 checks | — | — | 4 | local re-measure 2026-12-20 |
 | H5 | The extracted wallet stays correct under concurrency | pass | 0 runs of 20 | ≤ 0 runs of 20 | ≥ 1 runs of 20 | 5 | local re-measure 2026-12-20; hosted D1 half: live run, **stale (run 2026-12-03)** |
 | H6 | Bricks compose from a blueprint without hand edits | pass | 5/5 checks | — | — | 5 | local re-measure 2026-12-20 |
-| H7 | Assembly is deterministic, offline and fast | pass | 0.348 seconds | < 5 seconds | > 30 seconds | 2 | local re-measure 2026-12-20 |
+| H7 | Assembly is deterministic, offline and fast | pass | 0.481 seconds | < 5 seconds | > 30 seconds | 2 | local re-measure 2026-12-20 |
 | H8 | An entity declaration yields tenant-safe CRUD | pass | 7/7 checks | — | — | 7 | local re-measure 2026-12-20 |
 | H9 | An MCP session builds the project at a fraction of the source tokens | pass | 5.4 percent | ≤ 15 percent | > 40 percent | 3 | local re-measure 2026-12-20; deployed MCP Worker half: live run, **stale (run 2026-10-21)** |
 | H10 | The project deploys to the owner's Cloudflare account over REST, idempotently | pass | 29.911 seconds | ≤ 120 seconds | > 600 seconds | 7 | live run, **stale (run 2026-12-03)** |
@@ -225,7 +225,7 @@ Quarantined (8): hidden from the default catalog listing and from `list_bricks`;
 ### Cross-tenant attack suite
 
 From `evidence/cross-tenant-fuzz.json`: 1945 cases over 217 mounted routes (64 OpenAPI paths); by attack: HEADER_B 1032, QUERY_B 258, BODY_B 134, ID_GUESS 206, ROLE_ESCALATION 25, UNAUTH 224, NOT_OPERATOR 66.
-Violations 0, failures 0; known failures matched 0; known-failures registry (`packages/assembler/test/attack-suite.known-failures.json`): 0 entries; route/attack pairs not attacked (no fitting row): 289.
+Violations 0, failures 0; known failures matched 0; known-failures registry (`packages/assembler/test/attack-suite.known-failures.json`): 0 entries; route/attack pairs not attacked (no fitting row): 290.
 
 ### Tests
 

@@ -2,6 +2,14 @@
 
 `@tangebricks/assembler` stays at 0.0.0. Notable changes are listed here.
 
+## Story 4.28 — request IDs and structured error logs, Workers Logs on by default
+
+- The generated entry registers `requestIds()` first, before `/mcp` and every brick route, and sets
+  `app.onError(handleRequestError)` (new module `request-logs.ts`; it names no brick).
+- `wrangler.jsonc` turns Workers Logs on unless the blueprint says `observability.logs: false`:
+  `observability: { enabled: true, head_sampling_rate: 1 }`. Before, logs were on only with `logs: true`. Logpush and
+  alerts stay opt-in.
+
 ## Story 4.18 — add a table with one command
 
 - `reservedRouteNames(catalog)` (the route names a table may not take) and `entityApiContextOf(bricks)` (where the entity

@@ -15,6 +15,7 @@ import { sha256Sync } from "./hash.ts";
 import { renderTailWorker, renderTailWrangler } from "./tail-worker.ts";
 import { enabledSchedules, settingConditionHolds } from "./schedules.ts";
 import { readyzFieldLines, readyzFields } from "./readyz-fields.ts";
+import { REQUEST_LOG_IMPORTS, requestLogLines, workersLogsConfig } from "./request-logs.ts";
 
 // A pure function: the same blueprint and catalog always give the same files. It reads no file, no clock, no random
 // source and no network, and it knows no brick by name; what to mount and in which order comes from the manifests.
@@ -1491,7 +1492,7 @@ function renderEntry(
     [
       "// Assembled by @tangebricks/assembler. Do not edit: change the blueprint and assemble again.",
       'import { Hono } from "hono";',
-      `import { ${mcp ? "createAppMcpHandler, " : ""}createHttpGuard${hasRateLimits ? ", rateLimit" : ""}${purgeEntities ? ", tableName" : ""}${mcp?.entityTools ? ", withEntityTools" : ""} } from "@tangebricks/sdk";`,
+      `import { ${mcp ? "createAppMcpHandler, " : ""}createHttpGuard, ${REQUEST_LOG_IMPORTS.join(", ")}${hasRateLimits ? ", rateLimit" : ""}${purgeEntities ? ", tableName" : ""}${mcp?.entityTools ? ", withEntityTools" : ""} } from "@tangebricks/sdk";`,
       ...importLines,
       ...(identityGuard ? [] : ['import { stubIdentity } from "./identity.stub.ts";']),
       ...(needsEntities ? ['import entities from "./entities.json";'] : []),
@@ -1502,6 +1503,7 @@ function renderEntry(
       ...(mcp ? ['import mcpTools from "../mcp-tools.json";'] : []),
       "",
       "const app = new Hono();",
+      ...requestLogLines(),
       "",
       'app.get("/openapi.json", (c) => c.json(openapiSpec, 200, { "Cache-Control": "public, max-age=60", "Content-Type": "application/json; charset=utf-8" }));',
       ...(mcp
@@ -1743,7 +1745,7 @@ function renderWrangler(
             ],
           }
         : {}),
-      ...(observability?.logs ? { observability: { enabled: true } } : {}),
+      ...workersLogsConfig(observability),
       ...(observability?.logpush ? { logpush: true } : {}),
       ...(observability?.alerts ? { tail_consumers: [{ service: `${project}-tail` }] } : {}),
       ...(schedules.length > 0 ? { triggers: { crons: ["* * * * *"] } } : {}),
