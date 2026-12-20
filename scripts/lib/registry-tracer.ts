@@ -108,14 +108,21 @@ const PUBLISHED_LICENSE = "Apache-2.0";
 /** Files every published tarball carries beside package.json. */
 const REQUIRED_FILES = ["README.md", "LICENSE", "NOTICE"];
 
-/** Why a path must not be in a published tarball, or undefined when it may be. */
-export function junkReason(path: string): string | undefined {
+/** The app templates npm create copies out: their test/ folder is the created app's own tests (story 4.26), so it ships. */
+const CREATE_APP_TEMPLATE = /^dist\/templates\/[^/]+\//;
+
+/**
+ * Why a path must not be in a published tarball, or undefined when it may be. In `@tangebricks/create`'s app templates
+ * test folders and test files are allowed (they are the created app's tests); every other rule still applies there.
+ */
+export function junkReason(path: string, packageName?: string): string | undefined {
   const segments = path.split("/");
   const folders = segments.slice(0, -1);
   const base = segments.at(-1) ?? path;
-  if (folders.some((s) => s === "test" || s === "tests" || s === "__tests__")) return "a test folder";
+  const appTemplate = packageName === "@tangebricks/create" && CREATE_APP_TEMPLATE.test(path);
+  if (!appTemplate && folders.some((s) => s === "test" || s === "tests" || s === "__tests__")) return "a test folder";
   if (folders.some((s) => s === "fixtures" || s === "__fixtures__")) return "a fixtures folder";
-  if (/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(base)) return "a test file";
+  if (!appTemplate && /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(base)) return "a test file";
   if (base.endsWith(".map")) return "a source map";
   if (/^\.env(?:\..*)?$/.test(base) || base === ".dev.vars") return "an environment file";
   return undefined;
@@ -203,7 +210,7 @@ export function tarballProblems(name: string, files: Map<string, Buffer>): strin
     const text = bytes.toString("latin1");
     if (path.startsWith("dist/") && path.endsWith(".js") && TS_SPECIFIER_IN_JS.test(text))
       problems.push(`${name}: ${path} imports a .ts file (the build did not rewrite its import specifiers)`);
-    const junk = junkReason(path);
+    const junk = junkReason(path, name);
     if (junk) problems.push(`${name}: ${path} must not be in the tarball (${junk})`);
     for (const kind of secretShapesIn(text)) problems.push(`${name}: ${path} contains a ${kind}-shaped string`);
   }

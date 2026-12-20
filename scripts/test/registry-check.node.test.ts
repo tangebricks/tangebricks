@@ -285,6 +285,18 @@ describe("story 4.2: every subpath, bin, file and field of a tarball", () => {
     expect(junkReason("src/contest/x.ts")).toBeUndefined();
   });
 
+  test("JUNK_IN_TARBALL: create's app templates may ship their test folder; other junk there still fails (story 4.26)", () => {
+    expect(junkReason("dist/templates/reference-ai-saas/test/app.test.ts", "@tangebricks/create")).toBeUndefined();
+    expect(junkReason("dist/templates/reference-ai-saas/test/helpers.ts", "@tangebricks/create")).toBeUndefined();
+    expect(junkReason("dist/templates/reference-ai-saas/.dev.vars", "@tangebricks/create")).toBe("an environment file");
+    expect(junkReason("dist/templates/reference-ai-saas/fixtures/x.json", "@tangebricks/create")).toBe("a fixtures folder");
+    expect(junkReason("dist/templates/reference-ai-saas/dist/index.js.map", "@tangebricks/create")).toBe("a source map");
+    // Only create's templates: create's own test folder, and another package's templates folder, still fail.
+    expect(junkReason("test/a.test.ts", "@tangebricks/create")).toBe("a test folder");
+    expect(junkReason("dist/templates/x/test/a.test.ts", "@tangebricks/sdk")).toBe("a test folder");
+    expect(junkReason("dist/templates/x/test/a.test.ts")).toBe("a test folder");
+  });
+
   test("JUNK_IN_TARBALL: a token-shaped string fails, naming the file and the kind, never the value", () => {
     // Built from parts so this file holds no token-shaped literal itself.
     const npm = ["npm", "_", "a".repeat(36)].join("");
