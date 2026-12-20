@@ -128,8 +128,9 @@ Locally you do not need a provider. An app made by `npm create @tangebricks` has
 (`Sign-in code for you@example.com: 123456`). Every mail, links included, is also in the outbox: read it with the
 `POC_ACCESS_KEY` from `.dev.vars`, as [Where is my sign-in code?](troubleshooting.md#where-is-my-sign-in-code) shows.
 
-Under `npm run dev`, wrangler simulates a `send_email` binding: with `PX_EMAIL_PROVIDER=cloudflare` in `.dev.vars` and
-the binding in `wrangler.jsonc`, mail is written to wrangler's console and local files, not sent. Cloudflare's
+Keep `PX_EMAIL_PROVIDER` out of `.dev.vars` so local mail stays in the outbox. Under `npm run dev`, wrangler only
+simulates a `send_email` binding (Cloudflare's docs say it logs the mail and writes it to local files, not sends it);
+we have not checked how the simulated binding answers the app, so the outbox is the tested local path. Cloudflare's
 `"remote": true` option on the binding sends real mail during local development; leave it off unless you mean to.
 
 ## When users don't get the email

@@ -156,7 +156,8 @@ arrives.
   no `send_email` binding named `EMAIL`; add `"send_email": [{ "name": "EMAIL" }]` to `wrangler.jsonc` and deploy
   again. `PX_EMAIL_FROM_MISSING_OR_INVALID`: set `PX_EMAIL_FROM` to one address. `UNKNOWN_PROVIDER`: check the spelling
   of `PX_EMAIL_PROVIDER` (`cloudflare`, `zeptomail` or `outbox`). `PX_EMAIL_CREDENTIALS_MISSING`: ZeptoMail needs its
-  token.
+  token. Any other `PX_EMAIL_..._INVALID` or `..._REFUSED`: that setting is not valid JSON or has a value the provider
+  refuses (for example a `fromName` with a line break); [Email](email.md) lists what each one takes.
 - **`"delivered": true`, and still no mail.** The provider took it. Look in the spam folder first; mail from a domain
   without SPF, DKIM and DMARC often lands there ([the sender domain](email.md#the-sender-domain-spf-dkim-and-dmarc)).
   Then read the Worker's logs (`npx wrangler tail`) while you ask for a code again: a failed send logs a line with

@@ -146,7 +146,8 @@ http://localhost:8787/mcp, deployed <workers.dev address>/mcp. It needs an API k
    then POST /api/auth/sign-in/email-otp with {"email": "...", "otp": "<the code>"}. Keep the session cookie.
    Under npm run dev the code is printed in its terminal. A deployed app sends codes only by email, so it needs an
    email provider first (PX_EMAIL_PROVIDER and its settings, listed in .dev.vars.example; see the email guide linked
-   in step 5): ask the user to set one up, with test credentials, before signing in to a deployed app. Until then,
+   in step 5): ask the user to set one up (any provider key must be a test key; Cloudflare Email Sending needs none)
+   before signing in to a deployed app. Until then,
    mint keys on the local app.
    Send the header Origin: <the app's address> (for example Origin: http://localhost:8787) on every POST, PUT, PATCH
    or DELETE: a write made with the session cookie and no Origin answers 403 CSRF_ORIGIN_MISMATCH.
