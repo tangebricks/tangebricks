@@ -3,6 +3,20 @@
 `@tangebricks/sdk` stays at 0.0.0: it is consumed from this repository or as a packed tarball, and not yet from the public npm
 registry. Notable changes are listed here.
 
+## Story 4.28 — request IDs and structured error logs
+
+- `requestIds()`: middleware that puts an `x-request-id` on every response (a well-formed inbound one, 8-128 of
+  `[A-Za-z0-9._:-]`, is reused; anything else becomes `crypto.randomUUID()`), stores it as `c.get("requestId")`, and
+  writes one JSON line (`event: "request_failed"`) for each response of 400 or more or thrown error: level, requestId,
+  method, route pattern, status, a code-shaped errorCode, workspaceId and cfRay, never a message, header, query or body.
+  Response bodies are unchanged.
+- `handleRequestError`: an `app.onError` handler that answers what Hono's default does (the same 500
+  `Internal Server Error`) without printing the thrown error, whose message could hold a secret.
+- `applyCorsHeaders` (and so `createHttpGuard`) exposes `x-request-id` to allowed cross-origin callers.
+- `createAppMcpHandler`: a tool call's inner request carries the outer request's ID (from `c.get("requestId")`), and
+  allowed cross-origin callers of `/mcp` can read `x-request-id`.
+- Exports `REQUEST_ID_HEADER`, `REQUEST_ID_VAR` and the `RequestFailedLine` type.
+
 ## Story 4.23 — role refusals name the required role
 
 - `workspaceRoleRefusal`'s 403 body changed. Before: `{ error: "Forbidden" }`. Now:

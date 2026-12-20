@@ -288,7 +288,8 @@ export function uploadMetadata(input: DeployInput, databaseId: string, withWorkf
   return {
     compatibility_date: input.compatibilityDate,
     ...(input.compatibilityFlags && input.compatibilityFlags.length > 0 ? { compatibility_flags: input.compatibilityFlags } : {}),
-    ...(input.observability?.logs ? { observability: { enabled: true } } : {}),
+    // Story 4.28: Workers Logs on unless the blueprint says logs: false (same as the assembled wrangler.jsonc).
+    ...(input.observability?.logs === false ? {} : { observability: { enabled: true, head_sampling_rate: 1 } }),
     ...(input.observability?.logpush ? { logpush: true } : {}),
     ...(input.observability?.alerts ? { tail_consumers: [{ service: `${input.names.script}-tail` }] } : {}),
     bindings,

@@ -86,7 +86,14 @@ describe("mounting the app's MCP server (story 3.8)", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     const entry = result.files["src/index.ts"]!;
-    expect(entry).toContain('import { createAppMcpHandler, createHttpGuard, withEntityTools } from "@tangebricks/sdk";');
+    expect(entry).toContain('import { createAppMcpHandler, createHttpGuard, handleRequestError, requestIds, withEntityTools } from "@tangebricks/sdk";');
+    // Story 4.28: the request-ID middleware is the first thing registered, before /mcp and every brick route.
+    const first = entry.indexOf('app.use("*", requestIds());');
+    expect(first).toBeGreaterThan(entry.indexOf("const app = new Hono();"));
+    expect(first).toBeLessThan(entry.indexOf('app.all("/mcp"'));
+    expect(first).toBeLessThan(entry.indexOf('app.get("/openapi.json"'));
+    expect(entry.match(/^app\.(use|get|all|post|route|onError)\(/gm)?.[0]).toBe("app.use(");
+    expect(entry).toContain("app.onError(handleRequestError);");
     expect(entry).toContain('import { recorder } from "@x/audit-brick";');
     expect(entry).toContain('import { createKeyRoutes, keyIdentity, keyMcpAuth } from "@x/key-brick";');
     expect(entry).toContain('import mcpTools from "../mcp-tools.json";');

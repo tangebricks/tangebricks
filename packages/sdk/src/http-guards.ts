@@ -192,6 +192,7 @@ export function applyCorsHeaders(request: Request, response: Response, allowList
         .filter(Boolean),
     );
     exposed.add("set-auth-token");
+    exposed.add("x-request-id"); // Story 4.28: browser callers can read the request ID.
     headers.set("access-control-expose-headers", [...exposed].join(", "));
     const vary = headers.get("vary") ?? "";
     if (!/(^|,)\s*origin\s*(,|$)/i.test(vary)) headers.set("vary", vary ? `${vary}, Origin` : "Origin");

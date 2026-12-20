@@ -2,6 +2,12 @@
 
 `@tangebricks/cli` stays at 0.0.0. Notable changes are listed here.
 
+## Story 4.28 — request IDs
+
+- The ejected app's example test checks that `/readyz` answers with an `x-request-id`.
+- The generated AGENTS.md says, under "When something fails", that every response carries `x-request-id` to look up in
+  Workers Logs, and that secrets, tokens, codes, emails and bodies are never logged.
+
 ## Story 4.18 — add a table with one command
 
 - A registry-mode eject of an app with entity routes writes `scripts/add-entity.mjs` (its code, `src/add-entity.ts` as
