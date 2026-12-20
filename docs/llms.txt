@@ -1,0 +1,59 @@
+# Tangebricks
+
+> Build a multi-tenant SaaS backend from bricks (sign-in, workspaces, credits, plans, API keys, an audit trail and more) on Cloudflare Workers and D1, deployed to your own Cloudflare account.
+
+Pre-1.0 beta; payments run in test mode only. An app is made with `npm create @tangebricks@latest` and is an ordinary Workers project with its own MCP server.
+
+## Start here
+
+- [start.txt](https://github.com/tangebricks/tangebricks/blob/main/docs/start.txt): one page an AI coding agent follows to create, run and deploy an app, with the rules it must keep
+- [Quick start](https://github.com/tangebricks/tangebricks/blob/main/docs/quick-start.md): the same steps for people: npm create @tangebricks, run locally, deploy to your Cloudflare account
+
+## Guides
+
+- [Add a table](https://github.com/tangebricks/tangebricks/blob/main/docs/add-a-table.md): npm run add-entity, the field types, and the steps by hand
+- [MCP on your app](https://github.com/tangebricks/tangebricks/blob/main/docs/mcp-on-your-app.md): the MCP server every app serves at /mcp: API keys, which routes become tools, limits
+- [MCP setup: Claude Code and Cursor](https://github.com/tangebricks/tangebricks/blob/main/docs/mcp-setup.md): connecting a coding agent to an app's MCP server, or to Studio's
+- [Eject](https://github.com/tangebricks/tangebricks/blob/main/docs/eject.md): an app as a self-contained folder, its packages from npm or copied in with --vendor
+- [How changes go live](https://github.com/tangebricks/tangebricks/blob/main/docs/how-changes-go-live.md): from a change to the deployed app: migrations, deploy, newer releases, going back
+- [Workers Free vs Paid](https://github.com/tangebricks/tangebricks/blob/main/docs/workers-free-vs-paid.md): what an app uses on Cloudflare and why an app with sign-ups belongs on Paid
+- [Payments (beta)](https://github.com/tangebricks/tangebricks/blob/main/docs/payments-beta.md): payments are in beta and test mode only: what works without a provider, and trying payments in test mode
+- [Troubleshooting](https://github.com/tangebricks/tangebricks/blob/main/docs/troubleshooting.md): each error an app or the tools print, its cause and the fix
+
+## Bricks
+
+- [Brick reference](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/README.md): every published brick with its tier and attack-test result
+- [Audit Trail & Compliance Ledger](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/audit-trail.md): Immutable admin audit ledger and SOC2 CSV exports (production tier).
+- [Binary Asset Pipeline](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/binary-assets.md): Workspace asset metadata and R2 upload/download storage (beta tier).
+- [Multi-Gateway Checkout & Taxes](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/checkout-gateway.md): Multi-gateway checkout sessions, tax, and invoicing (beta tier).
+- [Core Authentication](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/core-auth.md): Passwordless sign-in (email codes, links, passkeys, GitHub, Google) on Better Auth; passwords on the paid profile. Outbox stores emails (production tier).
+- [Ledger & Credit Wallet](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/credit-wallet.md): Atomic double-entry credit ledger, balance invariant engine, and idempotency keys (beta tier).
+- [Cron & Distributed Alarms](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/cron-alarms.md): Workspace recurring cron schedules and run logs (beta tier).
+- [Data Privacy & GDPR Toolkit](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/data-privacy-gdpr.md): GDPR erasure cascade, data export, and user consent (beta tier).
+- [Document Parsing & Structured Extraction](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/document-parsing.md): OCR, markdown chunking, and structured JSON extraction (beta tier).
+- [Dynamic Entity CRUD](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/dynamic-entities.md): Dynamic entity CRUD router compiling JSON schemas into row-level tenant-isolated REST endpoints (production tier).
+- [Edge Traffic Armor](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/edge-traffic-armor.md): Rate limiting, IP rules, bot checks, and incident logs (production tier).
+- [Feature Flags & Progressive Rollouts](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/feature-flags.md): Global feature flags, rollouts, and tenant overrides (beta tier).
+- [Identity Federation & Enterprise SSO](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/identity-federation.md): Enterprise SSO, SAML/OIDC login, and SCIM directory sync (beta tier).
+- [In-App Notification Center](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/in-app-notifications.md): In-app notification feed, unread badges, and alerts (production tier).
+- [Workspace Integration Connections](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/integration-connections.md): Per-workspace multi-tenant OAuth2 connections and token refresh (beta tier).
+- [Live Chat & Support Messenger](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/live-chat.md): Visitor chat widget, agent inbox, and canned replies (beta tier).
+- [LLM Gateway & Prompt Router](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/llm-gateway.md): Multi-provider LLM router, prompts, and token usage (beta tier).
+- [Metered Usage & Event Ingestion](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/metered-usage.md): Usage event counters, windows, and overage tracking (production tier).
+- [Multi-Tenant Hierarchy](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/multi-workspace.md): Multi-tenant workspace partitioning, membership roles, and tenant isolation middleware (production tier).
+- [OIDC Verification](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/oidc-verify.md): Generic OpenID Connect and JWKS bearer token verification for external identity providers (beta tier).
+- [Omnichannel Outbound Dispatcher](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/omnichannel-outbound.md): Outbound messaging across email, SMS, chat, and Slack (beta tier).
+- [Outbound Developer Webhooks](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/outbound-webhooks.md): Customer webhook subscriptions, HMAC signing, and replay (beta tier).
+- [Platform Operator Console](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/platform-admin.md): Audited operator actions across workspaces: credit grants, suspension, flag overrides and user approval (production tier).
+- [Product Analytics & Funnel Tracking](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/product-analytics.md): Product telemetry, event ingestion, and funnel queries (beta tier).
+- [Public API Key Infrastructure](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/public-api-keys.md): Workspace SHA-256 API keys with scopes and revocation (production tier).
+- [Background Job Queue & Dead-Letter Handling](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/queue-jobs.md): Background job queues, retries, and dead-letter recovery (beta tier).
+- [RBAC & ABAC Policy Engine](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/rbac-policy.md): Workspace role-based access control and permissions (production tier).
+- [Full-Text & Faceted Search](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/search-faceted.md): SQLite FTS5 full-text search and faceted filtering (beta tier).
+- [Subscription & Plan Entitlements](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/subscription-plans.md): Subscription plan catalog, tier changes, and limits (production tier).
+- [Spreadsheet & Tabular Engine](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/tabular-engine.md): CSV bulk import, field mapping, and grid views (beta tier).
+- [Contextual Threaded Discussions](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/threaded-discussions.md): Nested comment threads, @mentions, and resolution (beta tier).
+- [User Onboarding & Activation Tours](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/user-onboarding.md): Onboarding checklists, steps, and progress tracking (beta tier).
+- [User Profile & Preferences](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/user-profile.md): User profiles, avatars, locale, and theme settings (beta tier).
+- [Vector Memory & Semantic Index](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/vector-memory.md): Document chunking, vector embeddings, and cosine RAG (beta tier).
+- [Webhook Ingress & Egress Gateway](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/webhook-gateway.md): Inbound webhook endpoints, HMAC checks, and rotation (beta tier).

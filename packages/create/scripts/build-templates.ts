@@ -9,14 +9,15 @@
 // - `npm run dev` applies the migrations to the local D1, then runs `wrangler dev --local` (no remote bindings, so no
 //   Cloudflare login: the Workers AI binding only exists remotely and its calls fail there); `npm run deploy` runs
 //   scripts/deploy.mjs (template/scripts/deploy.mjs: creates the database once, migrates, sets generated secrets, deploys);
-// - the README's run and deploy steps say so; eject's marker file (.tangebricks-eject.json) is left out.
+// - the README's run and deploy steps say so, and so does AGENTS.md's `npm run dev`; eject's marker file
+//   (.tangebricks-eject.json) is left out.
 // Paths are stored with every leading "." of a segment spelled "_dot_" (npm never packs a .gitignore, for one), and
 // dist/templates/presets.json maps each app path to its stored file.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { catalog } from "@tangebricks/assembler/catalog";
-import { EJECT_MARKER, planEject } from "@tangebricks/cli";
+import { AGENTS_FILE, EJECT_MARKER, planEject, withMigratingDev } from "@tangebricks/cli";
 import { APP_NAME_PLACEHOLDER, DEFAULT_PRESET, NAMED_FILES } from "../src/index.ts";
 import type { PresetInfo, TemplateIndex } from "../src/index.ts";
 
@@ -163,6 +164,8 @@ export function bakeTemplate(
   pkg.name = APP_NAME_PLACEHOLDER;
   pkg.scripts = { ...pkg.scripts, dev: `wrangler d1 migrations apply ${binding} --local && wrangler dev --local`, deploy: `node ${DEPLOY_SCRIPT}` };
   files["package.json"] = `${JSON.stringify(pkg, null, 2)}\n`;
+  // Story 4.25: the agent's guide says what this dev does (it applies the local migrations first).
+  files[AGENTS_FILE] = withMigratingDev(files[AGENTS_FILE] ?? "");
   const packages = Object.fromEntries(Object.entries(pkg.dependencies).filter(([name]) => name.startsWith("@tangebricks/")));
   for (const [name, version] of Object.entries(packages))
     if (plan.registry[name] !== version) throw new Error(`${preset.name}: ${name} is not at its published version`);

@@ -11,7 +11,8 @@
  * Story 4.24: docs/start.txt is plain text served from tangebricks.com, so its links are absolute. Each link into this
  * repository on GitHub (`https://github.com/tangebricks/tangebricks/blob|tree/main/<path>[#anchor]`) must reach a file
  * or folder here (and the anchor a heading), and every other URL must be on START_TXT_PUBLIC, a short list of known
- * public addresses; nothing is fetched.
+ * public addresses; nothing is fetched. Story 4.25: docs/llms.txt (LLMS_TXT) is served from there too, and its links are
+ * checked the same way.
  *
  * Usage: node scripts/check-docs-links.ts [--root <dir>]   (default: this repository)
  */
@@ -221,6 +222,9 @@ export function docsFiles(root: string): string[] {
 /** The page an agent reads (story 4.24). */
 export const START_TXT = "docs/start.txt";
 
+/** The index of the docs for language models (story 4.25), served from tangebricks.com like start.txt. */
+const LLMS_TXT = "docs/llms.txt";
+
 /** The public addresses start.txt may link to besides this repository's files on GitHub (prefixes). */
 export const START_TXT_PUBLIC = [
   "https://tangebricks.com/",
@@ -302,11 +306,15 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const docs = checkDocsLinks(root, files);
   // docs/start.txt, when the root has one (story 4.24).
   const start = existsSync(join(root, START_TXT)) ? startTxtLinkProblems(root) : { problems: [], checked: 0 };
-  const problems = [...docs.problems, ...start.problems];
+  // docs/llms.txt, the same way (story 4.25).
+  const llms = existsSync(join(root, LLMS_TXT)) ? startTxtLinkProblems(root, LLMS_TXT) : { problems: [], checked: 0 };
+  const problems = [...docs.problems, ...start.problems, ...llms.problems];
   if (problems.length > 0) {
     console.error(`docs:links: ${problems.length} broken link(s):`);
     for (const p of problems) console.error(`  ${p.file}:${p.line}: ${p.link}: ${p.why}`);
     process.exitCode = 1;
   } else
-    console.log(`docs:links: ${docs.checked} relative links in ${files.length} files and ${start.checked} links in ${START_TXT} resolve (no link is fetched).`);
+    console.log(
+      `docs:links: ${docs.checked} relative links in ${files.length} files, ${start.checked} links in ${START_TXT} and ${llms.checked} in ${LLMS_TXT} resolve (no link is fetched).`,
+    );
 }

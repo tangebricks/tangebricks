@@ -45,7 +45,8 @@ export function stepsProblems(output: string): string[] {
 /**
  * Problems with an app `npm create` wrote: named after its folder (the Worker and its D1 database), depending on the
  * published @tangebricks/* versions (no file: or vendor/), `npm run dev` and `npm run deploy` wired, a random value in
- * .dev.vars for each generated secret, and .gitignore covering .dev.vars.
+ * .dev.vars for each generated secret, .gitignore covering .dev.vars, and (story 4.25) an AGENTS.md naming only npm
+ * scripts the app has, with a CLAUDE.md that imports it.
  */
 export function createdAppProblems(folder: string, expected: { name: string; published: Record<string, string>; generatedSecrets: string[] }): string[] {
   const problems: string[] = [];
@@ -73,6 +74,13 @@ export function createdAppProblems(folder: string, expected: { name: string; pub
   for (const name of expected.generatedSecrets)
     if (!new RegExp(`^${name}=[0-9a-f]{64}$`, "m").test(vars)) problems.push(`.dev.vars has no generated value for ${name}`);
   if (!(read(".gitignore") ?? "").split(/\r?\n/).includes(".dev.vars")) problems.push(".gitignore does not list .dev.vars");
+  // Story 4.25: the coding agent's guide, and CLAUDE.md importing it.
+  const guide = read("AGENTS.md");
+  if (!guide) problems.push("the app has no AGENTS.md");
+  else
+    for (const name of new Set([...guide.matchAll(/npm run ([a-z][a-z0-9:-]*)/g)].map((m) => m[1]!)))
+      if (!Object.hasOwn(pkg.scripts ?? {}, name)) problems.push(`AGENTS.md names npm run ${name}, which package.json does not have`);
+  if (!/^@AGENTS\.md\r?\n/.test(read("CLAUDE.md") ?? "")) problems.push("the app has no CLAUDE.md importing AGENTS.md");
   return problems;
 }
 

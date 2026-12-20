@@ -15,13 +15,14 @@ import type { EvidenceProvenance } from "./evidence-stamp.ts";
 /**
  * Steps run after the generators, in this order: the catalog (Studio's badge data reads the new brick-tiers.json, story
  * 3.11), PROOF.md, the README's generated section and the brick reference pages (docs/bricks, story 4.6) must follow the new
- * evidence, and the pass ends with the checks.
+ * evidence, then docs/llms.txt, which lists those pages with their tiers (story 4.25), and the pass ends with the checks.
  */
 export const FINALIZE_STEPS: readonly string[] = [
   "scripts/build-catalog.ts",
   "scripts/generate-proof.ts",
   "scripts/generate-readme.ts",
   "scripts/generate-brick-docs.ts",
+  "scripts/generate-llms-txt.ts",
   "scripts/proof-check.ts",
   "scripts/check-evidence.ts",
 ];

@@ -13,6 +13,7 @@ import type { LockVersions } from "./lockfile.ts";
 import { envReads, repositorySource } from "./first-party.ts";
 import type { FirstPartyPackage, FirstPartySource, PackageJson } from "./first-party.ts";
 import { FIRST_PARTY_SCOPE, VENDOR_DIR, checkEjectedFiles, pathSpellings } from "./self-check.ts";
+import { AGENTS_FILE, CLAUDE_FILE, CLAUDE_MD, agentsMd, publishedOrNone } from "./agents-md.ts";
 import {
   ADD_ENTITY_LIBRARY,
   ADD_ENTITY_SCRIPT,
@@ -181,7 +182,7 @@ export function planEject(options: EjectOptions): EjectPlan {
   const warnings = [...(assembled.warnings ?? [])];
   const lock = JSON.parse(assembled.files["project.json"] ?? "{}") as {
     identity?: string;
-    bricks?: Array<{ id: string }>;
+    bricks?: Array<{ id: string; version?: string; settings?: Record<string, unknown> }>;
     secretRefs?: Array<{ secretName?: string }>;
   };
   if ((lock.identity ?? "stub") === "stub" && !options.allowStubIdentity) {
@@ -545,6 +546,11 @@ export function planEject(options: EjectOptions): EjectPlan {
       addEntity: Boolean(entityApi),
     },
   );
+  // Story 4.25: the coding agent's guide (CLAUDE.md only imports it). Reference pages exist for the published bricks.
+  const listed = mode === "registry" ? published : publishedOrNone(source);
+  const packageOf = (id: string) => catalog.bricks[id]?.manifest.worker.package;
+  files[AGENTS_FILE] = agentsMd({ files, bricks: lock.bricks ?? [], packageOf, mode, published: listed, binding: database.binding });
+  files[CLAUDE_FILE] = CLAUDE_MD;
   // The marker's list of written files and their hashes is added when the folder is written (writeEject).
   files[EJECT_MARKER] = json({ ejectedFrom: "Tangebricks", project: assembled.project, catalogVersion: catalog.catalogVersion ?? null, date: options.date });
 

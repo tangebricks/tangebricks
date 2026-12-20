@@ -87,6 +87,7 @@ describe("finishRefresh: PROOF.md is regenerated and proof:check ends the pass",
       "generate-proof.ts",
       "generate-readme.ts",
       "generate-brick-docs.ts",
+      "generate-llms-txt.ts",
       "proof-check.ts",
       "check-evidence.ts",
     ]);
@@ -110,6 +111,7 @@ describe("finishRefresh: PROOF.md is regenerated and proof:check ends the pass",
       "generate-proof.ts",
       "generate-readme.ts",
       "generate-brick-docs.ts",
+      "generate-llms-txt.ts",
       "proof-check.ts",
     ]);
   });
