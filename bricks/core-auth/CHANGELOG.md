@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.7.1 — where to set up sign-in email (story 4.27)
+
+### Changed
+
+- README only: a deployed app whose mail goes to the outbox cannot sign anyone in by emailed code, its `/readyz` says
+  so, and docs/email.md explains how to set up Cloudflare Email Sending or ZeptoMail. No code change.
+
 ## 2.7.0 — sign-in codes in the terminal, locally (story 4.19)
 
 ### Added

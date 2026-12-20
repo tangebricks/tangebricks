@@ -2,7 +2,7 @@
 
 # Core Authentication
 
-`@tangebricks/core-auth` · version 2.7.0 · production tier · identity
+`@tangebricks/core-auth` · version 2.7.1 · production tier · identity
 
 > Passwordless sign-in (email codes, links, passkeys, GitHub, Google) on Better Auth; passwords on the paid profile. Outbox stores emails.
 

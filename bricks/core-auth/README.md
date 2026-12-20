@@ -63,8 +63,9 @@ magic-link endpoint.
 
 With omnichannel-outbound and no provider configured, the mail goes to its **outbox**: stored in the app's own D1 for 24
 hours and delivered to nobody. Read it with the deployment's access key (or as a platform operator) on
-`GET /api/message-outbox?recipient=<email>` (see omnichannel-outbound's README). To reach real inboxes, configure a real
-provider there.
+`GET /api/message-outbox?recipient=<email>` (see omnichannel-outbound's README). A deployed app in that state cannot
+sign anyone in by emailed code, and its `/readyz` says so in its `email` field. To reach real inboxes, configure a real
+provider: Cloudflare Email Sending (no API key) or ZeptoMail, as [docs/email.md](../../docs/email.md) explains.
 
 ```sh
 # Ask for a reset link: always 200 { status: true, message } for a known and an unknown email alike (no mail for an

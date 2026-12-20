@@ -13,6 +13,8 @@ import type {
 import { isProductionEnvironment, scoped } from "@tangebricks/sdk";
 import { createZeptoMailAdapter } from "@tangebricks/gateway-adapters/zeptomail";
 import { MockDeliveryAdapter } from "./dispatcher.ts";
+import { CLOUDFLARE_PROVIDER, EMAIL_BINDING_MISSING, cloudflareFromName, emailBindingOf, sendWithCloudflare } from "./cloudflare-email.ts";
+import type { SendEmailBinding } from "./cloudflare-email.ts";
 
 /**
  * Story 3.3: the outbox, the email provider that needs no configuration. It is a provider, not a fake: a message sent
@@ -252,9 +254,25 @@ export interface TransactionalEmailStatus {
   problem?: string;
 }
 
+/**
+ * Story 4.27: what the app's `/readyz` shows about email. `warning` only when mail goes to the outbox; `problem` is the
+ * problem's name only. Never a secret, a credential or an address.
+ */
+export interface TransactionalEmailReadiness {
+  provider: string;
+  delivered: boolean;
+  warning?: string;
+  problem?: string;
+}
+
+/** The `/readyz` warning while sign-in mail only goes to the outbox. */
+export const OUTBOX_ONLY_WARNING = "sign-in email is stored in the outbox, not delivered; set PX_EMAIL_PROVIDER";
+
 export interface TransactionalEmailService extends TransactionalEmailSender {
   /** The configuration check `send` runs, without sending: what a health or readiness check reports. */
   status(env: unknown): TransactionalEmailStatus;
+  /** Story 4.27: `status` as the app's `/readyz` shows it. Never throws. */
+  readiness(env: unknown): TransactionalEmailReadiness;
 }
 
 function envString(env: unknown, name: string): string | undefined {
@@ -276,6 +294,7 @@ function parseJsonObject(raw: string | undefined): Record<string, unknown> | nul
 type Resolved =
   | { kind: "outbox"; provider: string }
   | { kind: "provider"; provider: string; adapter: DeliveryAdapter; channel: DeliveryChannel; credentials: ChannelCredentials }
+  | { kind: "cloudflare"; provider: string; binding: SendEmailBinding; from: string; fromName?: string }
   | { kind: "problem"; provider: string; problem: string };
 
 /**
@@ -296,8 +315,13 @@ export function createTransactionalEmail(options: TransactionalEmailOptions = {}
       if (!db || typeof db.prepare !== "function") return { kind: "problem", provider, problem: "OUTBOX_NO_DATABASE" };
       return { kind: "outbox", provider };
     }
-    const adapter = Object.prototype.hasOwnProperty.call(adapters, provider) ? adapters[provider] : undefined;
-    if (!adapter) return { kind: "problem", provider, problem: `UNKNOWN_PROVIDER (${Object.keys(adapters).join(", ") || "none"} or outbox)` };
+    // Story 4.27: the built-in Cloudflare Email Sending provider needs its send_email binding, never credentials.
+    const builtIn = provider === CLOUDFLARE_PROVIDER;
+    const adapter = !builtIn && Object.prototype.hasOwnProperty.call(adapters, provider) ? adapters[provider] : undefined;
+    if (!builtIn && !adapter) {
+      return { kind: "problem", provider, problem: `UNKNOWN_PROVIDER (${[...Object.keys(adapters), CLOUDFLARE_PROVIDER].join(", ")} or outbox)` };
+    }
+    if (builtIn && !emailBindingOf(env)) return { kind: "problem", provider, problem: EMAIL_BINDING_MISSING };
     if (isProductionEnvironment(envString(env, "PX_ENVIRONMENT")) && adapter instanceof MockDeliveryAdapter) {
       return { kind: "problem", provider, problem: "TEST_ADAPTER_IN_PRODUCTION" };
     }
@@ -305,21 +329,41 @@ export function createTransactionalEmail(options: TransactionalEmailOptions = {}
     if (!from || !EMAIL.test(from) || HEADER_BREAK.test(from)) return { kind: "problem", provider, problem: `${EMAIL_FROM_ENV}_MISSING_OR_INVALID` };
     const config = options.config ?? parseJsonObject(envString(env, EMAIL_CONFIG_ENV)) ?? (envString(env, EMAIL_CONFIG_ENV) ? null : {});
     if (config === null) return { kind: "problem", provider, problem: `${EMAIL_CONFIG_ENV}_INVALID` };
+    if (builtIn) {
+      const name = cloudflareFromName(config);
+      if ("error" in name) return { kind: "problem", provider, problem: `${EMAIL_CONFIG_ENV}_REFUSED` };
+      return { kind: "cloudflare", provider, binding: emailBindingOf(env)!, from, ...name };
+    }
     const credentials = options.credentials ?? parseJsonObject(envString(env, EMAIL_CREDENTIALS_ENV)) ?? (envString(env, EMAIL_CREDENTIALS_ENV) ? null : {});
     if (credentials === null || Object.values(credentials).some((v) => typeof v !== "string")) {
       return { kind: "problem", provider, problem: `${EMAIL_CREDENTIALS_ENV}_INVALID` };
     }
     if (Object.keys(credentials).length === 0) return { kind: "problem", provider, problem: `${EMAIL_CREDENTIALS_ENV}_MISSING` };
     const channel: DeliveryChannel = { id: "transactional", workspace_id: "platform", channel_type: "email", provider, sender_address: from, config };
-    if ((adapter.checkConfig?.(channel) ?? null) !== null) return { kind: "problem", provider, problem: `${EMAIL_CONFIG_ENV}_REFUSED` };
-    return { kind: "provider", provider, adapter, channel, credentials: credentials as ChannelCredentials };
+    if ((adapter!.checkConfig?.(channel) ?? null) !== null) return { kind: "problem", provider, problem: `${EMAIL_CONFIG_ENV}_REFUSED` };
+    return { kind: "provider", provider, adapter: adapter!, channel, credentials: credentials as ChannelCredentials };
+  };
+
+  const status = (env: unknown): TransactionalEmailStatus => {
+    const resolved = resolve(env);
+    if (resolved.kind === "problem") return { provider: resolved.provider, ready: false, delivered: false, problem: resolved.problem };
+    return { provider: resolved.provider, ready: true, delivered: resolved.kind !== "outbox" };
   };
 
   return {
-    status(env: unknown): TransactionalEmailStatus {
-      const resolved = resolve(env);
-      if (resolved.kind === "problem") return { provider: resolved.provider, ready: false, delivered: false, problem: resolved.problem };
-      return { provider: resolved.provider, ready: true, delivered: resolved.kind === "provider" };
+    status,
+
+    readiness(env: unknown): TransactionalEmailReadiness {
+      try {
+        const s = status(env);
+        // An unknown provider string is the deployer's own text: shown as "unknown", so nothing typed there is echoed.
+        const known = s.provider === OUTBOX_PROVIDER || s.provider === CLOUDFLARE_PROVIDER || Object.prototype.hasOwnProperty.call(adapters, s.provider);
+        const provider = known ? s.provider : "unknown";
+        if (!s.ready) return { provider, delivered: false, problem: (s.problem ?? "NOT_CONFIGURED").split(" ")[0]! };
+        return s.delivered ? { provider, delivered: true } : { provider, delivered: false, warning: OUTBOX_ONLY_WARNING };
+      } catch {
+        return { provider: "unknown", delivered: false, problem: "EMAIL_STATUS_ERROR" };
+      }
     },
 
     async send(env: unknown, email: TransactionalEmail): Promise<TransactionalEmailResult> {
@@ -343,7 +387,10 @@ export function createTransactionalEmail(options: TransactionalEmailOptions = {}
           const id = await storeTransactional(db, { kind, recipient: to, subject: email.subject, body: email.text, userId }, now());
           return { status: "stored", id, delivered: false };
         }
-        const result = await resolved.adapter.send(resolved.channel, { recipient: to, subject: email.subject, body: email.text }, resolved.credentials);
+        const result =
+          resolved.kind === "cloudflare"
+            ? await sendWithCloudflare(resolved.binding, { from: resolved.from, fromName: resolved.fromName, to, subject: email.subject, text: email.text })
+            : await resolved.adapter.send(resolved.channel, { recipient: to, subject: email.subject, body: email.text }, resolved.credentials);
         if (result.status === "sent" && typeof result.externalId === "string" && result.externalId.trim().length > 0) {
           return { status: "sent", externalId: result.externalId.slice(0, 255), delivered: true };
         }
@@ -365,7 +412,16 @@ export function builtInEmailAdapters(): Record<string, DeliveryAdapter> {
 
 /**
  * The `transactional-email` capability export the assembler hands to other bricks (`transactional-email.transactionalEmail`):
- * the outbox, unless `PX_EMAIL_PROVIDER` selects a built-in real provider (`zeptomail`, with `PX_EMAIL_FROM`,
- * `PX_EMAIL_CONFIG` and the `PX_EMAIL_CREDENTIALS` secret). An unknown or incomplete provider sends nothing, visibly.
+ * the outbox, unless `PX_EMAIL_PROVIDER` selects a built-in real provider: `cloudflare` (story 4.27: `PX_EMAIL_FROM` and
+ * the `send_email` binding EMAIL, no credentials) or `zeptomail` (with `PX_EMAIL_FROM`, `PX_EMAIL_CONFIG` and the
+ * `PX_EMAIL_CREDENTIALS` secret). An unknown or incomplete provider sends nothing, visibly.
  */
 export const transactionalEmail: TransactionalEmailService = createTransactionalEmail({ adapters: builtInEmailAdapters() });
+
+/**
+ * Story 4.27: the manifest's `worker.readyz` hook. The assembled app's `/readyz` shows its answer as the `email` field:
+ * the provider, whether mail is delivered, and a warning while mail only goes to the outbox.
+ */
+export function emailReadiness(env: unknown): TransactionalEmailReadiness {
+  return transactionalEmail.readiness(env);
+}

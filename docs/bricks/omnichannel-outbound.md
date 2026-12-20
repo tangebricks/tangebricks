@@ -2,7 +2,7 @@
 
 # Omnichannel Outbound Dispatcher
 
-`@tangebricks/omnichannel-outbound` · version 2.1.0 · beta tier · communication
+`@tangebricks/omnichannel-outbound` · version 2.1.1 · beta tier · communication
 
 > Outbound messaging across email, SMS, chat, and Slack.
 

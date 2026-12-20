@@ -2,7 +2,7 @@
 import type { Catalog } from "./src/schemas.ts";
 
 export const catalog: Catalog = {
-  "catalogVersion": "beafda2e7b339eb3e5b2c6731347c4905e9293bddb4a9c2a87874877d47b9281",
+  "catalogVersion": "59bef2283c8c440d45924e0d34dc81cd324611e6edd6f16d91fb0ed369dcc0e8",
   "bricks": {
     "admin-console": {
       "manifest": {
@@ -588,7 +588,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "core-auth",
-        "version": "2.7.0",
+        "version": "2.7.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -3793,7 +3793,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "omnichannel-outbound",
-        "version": "2.1.0",
+        "version": "2.1.1",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -4006,6 +4006,10 @@ export const catalog: Catalog = {
             "transactional-email": [
               "transactionalEmail"
             ]
+          },
+          "readyz": {
+            "field": "email",
+            "export": "emailReadiness"
           },
           "routes": [
             {

@@ -15,6 +15,7 @@ import type { FirstPartyPackage, FirstPartySource, PackageJson } from "./first-p
 import { FIRST_PARTY_SCOPE, VENDOR_DIR, checkEjectedFiles, pathSpellings } from "./self-check.ts";
 import { AGENTS_FILE, CLAUDE_FILE, CLAUDE_MD, agentsMd, publishedOrNone } from "./agents-md.ts";
 import { appTestFiles, withTestScript } from "./app-tests.ts";
+import { emailProviderNote } from "./email-settings.ts";
 import {
   ADD_ENTITY_LIBRARY,
   ADD_ENTITY_SCRIPT,
@@ -596,6 +597,7 @@ function devVarsExample(order: string[], catalog: Catalog, secretRefs: Array<{ s
       lines.push("", `# ${id}: ${note}`, `${secret.name}=`);
     }
   }
+  lines.push(...emailProviderNote(seen));
   for (const ref of secretRefs) {
     if (!ref.secretName || seen.has(ref.secretName)) continue;
     seen.add(ref.secretName);

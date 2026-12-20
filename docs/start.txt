@@ -128,6 +128,13 @@ printed next steps name is set by the user with npx wrangler secret put <NAME>.
 Check the deployed app answers: GET <the printed workers.dev address>/readyz must answer 200 with "ok": true. If it
 does not, see the troubleshooting guide.
 
+Then read the "email" field of that same /readyz answer and tell the user what it says. A new app has no email
+provider: "provider": "outbox" with a warning means sign-in codes are stored, not delivered, so nobody can sign in to
+the deployed app by emailed code. Setting up a provider is the user's step (a sender domain on their Cloudflare
+account; Cloudflare Email Sending needs no API key): point them to
+https://github.com/tangebricks/tangebricks/blob/main/docs/email.md and check "email" again after the next deploy. It
+should say "delivered": true.
+
 
 6. CONNECT AN AGENT TO THE APP (MCP)
 ------------------------------------
@@ -138,8 +145,10 @@ http://localhost:8787/mcp, deployed <workers.dev address>/mcp. It needs an API k
 1. Sign in by emailed code: POST /api/auth/email-otp/send-verification-otp with {"email": "...", "type": "sign-in"},
    then POST /api/auth/sign-in/email-otp with {"email": "...", "otp": "<the code>"}. Keep the session cookie.
    Under npm run dev the code is printed in its terminal. A deployed app sends codes only by email, so it needs an
-   email provider first (PX_EMAIL_PROVIDER and its settings, listed in .dev.vars.example): ask the user to set one
-   up, with test credentials, before signing in to a deployed app. Until then, mint keys on the local app.
+   email provider first (PX_EMAIL_PROVIDER and its settings, listed in .dev.vars.example; see the email guide linked
+   in step 5): ask the user to set one up (any provider key must be a test key; Cloudflare Email Sending needs none)
+   before signing in to a deployed app. Until then,
+   mint keys on the local app.
    Send the header Origin: <the app's address> (for example Origin: http://localhost:8787) on every POST, PUT, PATCH
    or DELETE: a write made with the session cookie and no Origin answers 403 CSRF_ORIGIN_MISMATCH.
 2. Create a workspace: POST /api/workspaces with {"name": "..."}. The answer holds workspace.id.
@@ -163,6 +172,7 @@ WHEN SOMETHING FAILS
 
 - Troubleshooting (errors and what to do): https://github.com/tangebricks/tangebricks/blob/main/docs/troubleshooting.md
 - The quick start, the same steps for people: https://github.com/tangebricks/tangebricks/blob/main/docs/quick-start.md
+- Email (sign-in mail that reaches real inboxes): https://github.com/tangebricks/tangebricks/blob/main/docs/email.md
 - Payments (beta, test mode): https://github.com/tangebricks/tangebricks/blob/main/docs/payments-beta.md
 - How changes go live: https://github.com/tangebricks/tangebricks/blob/main/docs/how-changes-go-live.md
 

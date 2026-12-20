@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Sign-in email through Cloudflare Email Sending, and a loud outbox-only signal.** `@tangebricks/omnichannel-outbound`
+  2.1.1 has a built-in `cloudflare` provider: `PX_EMAIL_PROVIDER=cloudflare`, `PX_EMAIL_FROM` and a `send_email`
+  binding named `EMAIL` send sign-in mail with no API key. An assembled app's `/readyz` gains an `email` field
+  (provider, delivered, and a warning while mail only goes to the outbox); its status code does not change.
+  `.dev.vars.example` names the providers. New guide: [docs/email.md](docs/email.md), with a troubleshooting entry,
+  "Users don't get the sign-in email".
 - **Each release tag gets its GitHub Release.** After the release workflow has every package on npm, a separate job
   creates the tag's GitHub Release from its `CHANGELOG.md` section: a candidate as a pre-release, a release as Latest.
   See "The release workflow" in [RELEASING.md](RELEASING.md).

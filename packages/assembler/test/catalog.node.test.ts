@@ -99,6 +99,8 @@ describe("the assembler knows no brick", () => {
     names.add(manifest.id);
     names.add(manifest.worker.package);
     if (manifest.worker.guard) names.add(manifest.worker.guard.export);
+    // Story 4.27: a brick's /readyz hook is named in its manifest only.
+    if (manifest.worker.readyz) names.add(manifest.worker.readyz.export);
     for (const route of manifest.worker.routes) {
       names.add(route.factory);
       for (const value of Object.values(route.options)) if (typeof value === "object" && "$call" in value) names.add(value.$call);
@@ -127,6 +129,7 @@ describe("the assembler knows no brick", () => {
       "openapi-sample.ts",
       "openapi.ts",
       "project-integrations.ts",
+      "readyz-fields.ts",
       "schedules.ts",
       "schemas.ts",
       "semver.ts",
