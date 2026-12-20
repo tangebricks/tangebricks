@@ -42,6 +42,8 @@ function guideProblems(files: Record<string, string>): string[] {
   if (!files[CLAUDE_FILE]?.startsWith("@AGENTS.md\n")) problems.push("CLAUDE.md does not import AGENTS.md on its first line");
   const scripts = (JSON.parse(files["package.json"]!) as { scripts: Record<string, string> }).scripts;
   for (const m of guide.matchAll(/npm run ([a-z][a-z0-9:-]*)/g)) if (!Object.hasOwn(scripts, m[1]!)) problems.push(`npm run ${m[1]} is not a script`);
+  // Story 4.26: `npm test` (npm's own shorthand for `npm run test`) names a script too.
+  if (/`npm test`/.test(guide) && !Object.hasOwn(scripts, "test")) problems.push("npm test is not a script");
   for (const span of inlineCode(guide)) {
     if (!/^\.?[A-Za-z0-9_-]+(?:[./][A-Za-z0-9_.-]+)*\/?$/.test(span) || !/[./]/.test(span)) continue; // not a path
     if (span.startsWith("node_modules/") || MADE_LATER.has(span)) continue;
@@ -104,6 +106,12 @@ describe("story 4.25: AGENTS.md and CLAUDE.md in an ejected app", () => {
       "npm run add-entity",
       "/mcp",
       "docs/start.txt",
+      // Story 4.26: the tests, how they run, and that a failing one stops the deploy.
+      "- `npm test`: runs the app's tests",
+      "Run it after every change, and add a test for each route you add",
+      "docs/test-your-app.md",
+      "a failing test stops the deploy",
+      "`test/app.test.ts`",
     ])
       expect(guide, phrase).toContain(phrase);
     expect(guide).not.toContain(lock.project);

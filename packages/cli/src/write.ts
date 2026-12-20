@@ -178,8 +178,12 @@ export function runNpm(
   env: NodeJS.ProcessEnv = cleanEnv(process.env),
 ): { status: number | null; error?: Error; output?: string } {
   // On Windows npm and npx are .cmd files, which only a shell runs; callers pass fixed words with no spaces or quotes.
+  // A piped run keeps up to 64 MiB of output (Node's 1 MiB default would kill a chatty one, such as a test run).
+  const maxBuffer = 64 * 1024 * 1024;
   const result =
-    process.platform === "win32" ? spawnSync([command, ...args].join(" "), { cwd, env, stdio, shell: true }) : spawnSync(command, args, { cwd, env, stdio });
+    process.platform === "win32"
+      ? spawnSync([command, ...args].join(" "), { cwd, env, stdio, shell: true, maxBuffer })
+      : spawnSync(command, args, { cwd, env, stdio, maxBuffer });
   const output = stdio === "pipe" ? `${result.stdout?.toString() ?? ""}${result.stderr?.toString() ?? ""}` : undefined;
   return { status: result.status, ...(result.error ? { error: result.error } : {}), ...(output !== undefined ? { output } : {}) };
 }

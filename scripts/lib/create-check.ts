@@ -81,6 +81,29 @@ export function createdAppProblems(folder: string, expected: { name: string; pub
     for (const name of new Set([...guide.matchAll(/npm run ([a-z][a-z0-9:-]*)/g)].map((m) => m[1]!)))
       if (!Object.hasOwn(pkg.scripts ?? {}, name)) problems.push(`AGENTS.md names npm run ${name}, which package.json does not have`);
   if (!/^@AGENTS\.md\r?\n/.test(read("CLAUDE.md") ?? "")) problems.push("the app has no CLAUDE.md importing AGENTS.md");
+  // Story 4.26: the tests, their script, and the guide naming `npm test`.
+  if (pkg.scripts?.test !== "vitest run") problems.push(`npm test is "${pkg.scripts?.test}", not "vitest run"`);
+  for (const path of ["vitest.config.ts", "test/apply-migrations.ts", "test/env.d.ts", "test/app.test.ts", "test/helpers.ts"])
+    if (!read(path)) problems.push(`the app has no ${path}`);
+  if (guide && !guide.includes("`npm test`")) problems.push("AGENTS.md does not name npm test");
+  return problems;
+}
+
+/**
+ * Story 4.26: judges one `npm test` run of a created app. It fails on a nonzero exit (a failing test, a planted one
+ * included), on a run that reports a failed test, and on one that passed fewer tests than the example has (`minimum`):
+ * a run that found no tests proves nothing.
+ */
+export function appTestProblems(run: { status: number | null; output: string }, minimum: number): string[] {
+  const problems: string[] = [];
+  const tail = run.output.trim().split(/\r?\n/).slice(-30).join("\n");
+  if (run.status !== 0) problems.push(`npm test exited ${run.status ?? "without a status"}:\n${tail}`);
+  // vitest's summary, colours stripped: "Tests  2 passed (2)" or "Tests  1 failed | 2 passed (3)".
+  const plain = run.output.replace(new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g"), "");
+  const summary = /^\s*Tests\s+(.+)$/m.exec(plain)?.[1] ?? "";
+  const passed = Number(/(\d+) passed/.exec(summary)?.[1] ?? 0);
+  if (/\d+ failed/.test(summary)) problems.push(`npm test reports failed tests (${summary.trim()})`);
+  else if (passed < minimum) problems.push(`npm test passed ${passed} test(s), fewer than the example's ${minimum}${summary ? "" : " (no vitest summary)"}`);
   return problems;
 }
 

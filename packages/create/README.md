@@ -24,6 +24,12 @@ Both presets include API keys and the audit trail, so the app serves its own MCP
 call it makes is an `mcp.tool_call` row in the audit log, actor `apikey:<key id>`. The quick start in the Tangebricks
 repository (`docs/quick-start.md`) says how to turn this off.
 
+Every app comes with tests (`npm test`: an example test in `test/`, run in the Workers runtime on a local D1 with no
+login), and its deploy workflow runs them before it deploys.
+
+Disk: the app's `npm install` writes about 430 MB of `node_modules` (`reference-ai-saas`, measured 2026-12-20). About
+190 MB of that is the test runner (vitest and `@cloudflare/vitest-plugin`, which brings its own copy of `workerd`).
+
 The folder must not exist or must be empty. Its name becomes the Worker's and the database's name (lowercased, with
 anything but letters, digits and dashes turned into dashes).
 

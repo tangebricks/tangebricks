@@ -483,8 +483,11 @@ describe("story 4.4: the baked templates", () => {
       expect(JSON.parse(files["openapi.json"]!).info.title).toBe(APP_NAME_PLACEHOLDER);
       expect(info.generatedSecrets).toContain("BETTER_AUTH_SECRET");
       // Story 4.19: no baked file names the local-only switch (not wrangler.jsonc, deploy.mjs, .dev.vars.example or the
-      // README's settings list), and it is not a generated (deployed) secret.
-      for (const [path, text] of Object.entries(files)) expect(text, `${preset.name}: ${path}`).not.toContain("PX_DEV_PRINT_SIGNIN_CODES");
+      // README's settings list), and it is not a generated (deployed) secret. Story 4.26: the tests' config names it only
+      // to blank it, so a .dev.vars that turns it on cannot reach a test; nothing a deploy reads.
+      for (const [path, text] of Object.entries(files))
+        if (path !== "vitest.config.ts") expect(text, `${preset.name}: ${path}`).not.toContain("PX_DEV_PRINT_SIGNIN_CODES");
+      expect(files["vitest.config.ts"]).toContain('PX_DEV_PRINT_SIGNIN_CODES: "",');
       expect(info.generatedSecrets).not.toContain("PX_DEV_PRINT_SIGNIN_CODES");
       expect(files["wrangler.jsonc"]).not.toContain("PX_RATE_LIMITS");
       expect(files[".gitignore"]!.split("\n")).toContain(".dev.vars");

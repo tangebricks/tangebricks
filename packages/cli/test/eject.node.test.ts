@@ -393,12 +393,15 @@ describe("the ejected app's readiness and settings", () => {
       "node",
     ]);
 
-    // A project whose code imports no node:* module gets only the Workers types.
+    // A project whose app code imports no node:* module gets only the Workers types in tsconfig. Story 4.26: @types/node is
+    // still installed, at the same version, because the tests' config (vitest.config.ts, run by Node) and vitest's own
+    // types need it.
     const plain = plan({ project: "plain-app", bricks: ["multi-workspace", "credit-wallet"] }, DATE, { allowStubIdentity: true });
     expect(plain.ok, plain.ok ? "" : plain.errors.join("\n")).toBe(true);
     if (!plain.ok) return;
-    expect(Object.entries(plain.files).some(([path, text]) => path.endsWith(".ts") && /from\s+["']node:/.test(text))).toBe(false);
-    expect((JSON.parse(plain.files["package.json"]!) as { devDependencies: Record<string, string> }).devDependencies["@types/node"]).toBeUndefined();
+    const appCode = Object.entries(plain.files).filter(([path]) => path.endsWith(".ts") && path !== "vitest.config.ts");
+    expect(appCode.some(([, text]) => /from\s+["']node:/.test(text))).toBe(false);
+    expect((JSON.parse(plain.files["package.json"]!) as { devDependencies: Record<string, string> }).devDependencies["@types/node"]).toBe(lockedAtRoot);
     expect((JSON.parse(plain.files["tsconfig.json"]!) as { compilerOptions: { types: string[] } }).compilerOptions.types).toEqual([
       "@cloudflare/workers-types",
     ]);
