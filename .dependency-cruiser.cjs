@@ -90,6 +90,7 @@ const EXCEPTIONS = {
     ].map((from) => ({ from, to: [STUB_CTX], reason: REASON.stubs })),
     ...[
       "bricks/credit-wallet/client/test/credit-widget.test.tsx",
+      "bricks/credit-wallet/test/d1-retry.test.ts",
       "bricks/credit-wallet/test/H5.deduct-route.test.ts",
       "bricks/credit-wallet/test/H5.payment-routes.test.ts",
       "bricks/credit-wallet/test/milli-credits.test.ts",

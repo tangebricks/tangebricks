@@ -3,6 +3,18 @@
 `@tangebricks/sdk` stays at 0.0.0: it is consumed from this repository or as a packed tarball, and not yet from the public npm
 registry. Notable changes are listed here.
 
+## Story 4.29 — retry temporary D1 errors
+
+- `withD1Retry(call, options?)`: runs one D1 call and retries it only when the error (or an error in its `cause` chain)
+  is one Cloudflare marks as temporary: `Network connection lost`, `storage caused object to be reset`, `reset because
+  its code was updated`, `Cannot resolve D1 DB due to transient issue on remote node`, `Replica disconnected from
+  primary`. At most 3 attempts, exponential backoff with jitter, about 300 ms of waiting in all; `options.attempts` and
+  `options.maxTotalWaitMs` may lower these, never raise them. Every other error, `D1 DB is overloaded` and the
+  storage-timeout reset included, is thrown at once, the same object; after the last attempt the last error is thrown
+  unchanged. It logs nothing. For reads, and for writes a replay leaves unchanged; not for other writes.
+- `isRetryableD1Error(error)`, the test it uses, and type `D1RetryOptions`.
+- Used by credit-wallet 2.1.2 (balance read), audit-trail 1.3.2 (event listing) and core-auth 2.7.2 (session lookup).
+
 ## Story 4.23 — role refusals name the required role
 
 - `workspaceRoleRefusal`'s 403 body changed. Before: `{ error: "Forbidden" }`. Now:

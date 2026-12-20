@@ -19,6 +19,7 @@ Pre-1.0 beta; payments run in test mode only. An app is made with `npm create @t
 - [How changes go live](https://github.com/tangebricks/tangebricks/blob/main/docs/how-changes-go-live.md): from a change to the deployed app: migrations, deploy, newer releases, going back
 - [Email](https://github.com/tangebricks/tangebricks/blob/main/docs/email.md): sign-in email that reaches real inboxes: Cloudflare Email Sending or ZeptoMail, sender domain, SPF/DKIM/DMARC, cost
 - [Workers Free vs Paid](https://github.com/tangebricks/tangebricks/blob/main/docs/workers-free-vs-paid.md): what an app uses on Cloudflare and why an app with sign-ups belongs on Paid
+- [D1 limits and temporary errors](https://github.com/tangebricks/tangebricks/blob/main/docs/d1-limits.md): D1's limits, which D1 errors are temporary and retried, and patterns for a growing database
 - [Payments (beta)](https://github.com/tangebricks/tangebricks/blob/main/docs/payments-beta.md): payments are in beta and test mode only: what works without a provider, and trying payments in test mode
 - [Troubleshooting](https://github.com/tangebricks/tangebricks/blob/main/docs/troubleshooting.md): each error an app or the tools print, its cause and the fix
 

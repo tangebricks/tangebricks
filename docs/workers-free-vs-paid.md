@@ -46,6 +46,9 @@ What happens at a limit on Free:
 
 Paid has a minimum charge of $5 a month per account. Usage over what it includes is billed.
 
+D1's other limits (row and statement size, queries per request, the 10 GB ceiling on Paid) and what to do as a database
+grows toward them are on [D1 limits and temporary errors](d1-limits.md).
+
 ## Why apps with sign-up belong on Paid
 
 Sign-in is the most CPU-hungry thing an app does.

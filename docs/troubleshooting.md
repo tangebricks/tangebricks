@@ -298,6 +298,20 @@ upgrades a brick, or reaches a live production deployment must be a proposal tha
 **Fix.** Accept the proposal, or approve the deploy, in Studio, then let the agent retry. See
 [How changes go live](how-changes-go-live.md#an-app-built-in-studio-or-over-mcp).
 
+## The database
+
+### `D1_ERROR: Network connection lost` and other temporary D1 errors
+
+**Symptom.** A request fails now and then with a D1 error such as `Network connection lost.` or `... storage caused
+object to be reset.`, and works when tried again.
+
+**Cause.** D1 restarted or lost its connection for a moment. Cloudflare marks these errors as safe to retry. The
+wallet balance, the audit listing and the session lookup retry them already; your own queries do not.
+
+**Fix.** Wrap your own reads in `withD1Retry` from `@tangebricks/sdk`. Wrap a write only if replaying it changes
+nothing. `D1 DB is overloaded` is not temporary: make the queries cheaper or spread the load. See
+[D1 limits and temporary errors](d1-limits.md).
+
 ## Deploying
 
 ### Several Cloudflare accounts

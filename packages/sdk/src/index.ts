@@ -14,6 +14,8 @@ export type { GraphEdge, GraphNode, IssueCode, ValidationIssue } from "./validat
 export { GraphWorkflow, toyExecutors, toyRegistry } from "./toy.ts";
 export type { Graph, GraphWorkflowRunResult, GraphWorkflowStepRunner } from "./toy.ts";
 export type { D1Like, D1Result, D1Statement } from "./d1.ts";
+export { isRetryableD1Error, withD1Retry } from "./d1-retry.ts";
+export type { D1RetryOptions } from "./d1-retry.ts";
 export { global, scoped, systemScope } from "./scoped.ts";
 export type { GlobalDbTable, ScopedDb, SelectOptions, SystemScopeDb } from "./scoped.ts";
 export { applyMigration, splitStatements } from "./migrate.ts";

@@ -2,7 +2,7 @@
 
 # Ledger & Credit Wallet
 
-`@tangebricks/credit-wallet` · version 2.1.1 · beta tier · billing
+`@tangebricks/credit-wallet` · version 2.1.2 · beta tier · billing
 
 > Atomic double-entry credit ledger, balance invariant engine, and idempotency keys.
 

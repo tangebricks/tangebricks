@@ -42,6 +42,7 @@ const GUIDES: ReadonlyArray<{ section: string; docs: ReadonlyArray<[path: string
       ["docs/how-changes-go-live.md", "How changes go live", "from a change to the deployed app: migrations, deploy, newer releases, going back"],
       ["docs/email.md", "Email", "sign-in email that reaches real inboxes: Cloudflare Email Sending or ZeptoMail, sender domain, SPF/DKIM/DMARC, cost"],
       ["docs/workers-free-vs-paid.md", "Workers Free vs Paid", "what an app uses on Cloudflare and why an app with sign-ups belongs on Paid"],
+      ["docs/d1-limits.md", "D1 limits and temporary errors", "D1's limits, which D1 errors are temporary and retried, and patterns for a growing database"],
       ["docs/payments-beta.md", "Payments (beta)", "payments are in beta and test mode only: what works without a provider, and trying payments in test mode"],
       ["docs/troubleshooting.md", "Troubleshooting", "each error an app or the tools print, its cause and the fix"],
     ],
