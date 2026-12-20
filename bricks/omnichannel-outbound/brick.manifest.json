@@ -185,6 +185,10 @@
         "transactionalEmail"
       ]
     },
+    "readyz": {
+      "field": "email",
+      "export": "emailReadiness"
+    },
     "routes": [
       {
         "factory": "createMessageRoutes",

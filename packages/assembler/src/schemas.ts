@@ -12,6 +12,8 @@ const CAPABILITY = /^[a-z][a-z0-9-]{0,39}$/;
 const PROVIDES_ITEM = /^[a-z][a-z0-9-]{0,39}(?:@\d+\.\d+\.\d+)?$/;
 const REQUIRES_ITEM = /^[a-z][a-z0-9-]{0,39}(?:@(?:\*|\^?\d+\.\d+\.\d+|~?\d+\.\d+\.\d+|>=?\d+\.\d+\.\d+|<=?\d+\.\d+\.\d+|>|\^|~|>=|<=|<))?$/;
 const PACKAGE_NAME = /^(@[a-z0-9][a-z0-9-]{0,39}\/)?[a-z0-9][a-z0-9-]{0,39}$/;
+/** Story 4.27: a `/readyz` field a brick adds (`worker.readyz.field`). */
+const READYZ_FIELD = /^[a-z][A-Za-z0-9]{0,31}$/;
 /** Story 3.6: a first-party package, or one of its subpath exports, a `$import` option names (`@tangebricks/name` or `@tangebricks/name/sub`). */
 const IMPORT_SPECIFIER = /^@tangebricks\/[a-z0-9][a-z0-9-]{0,39}(\/[a-z0-9][a-z0-9-]{0,39})?$/;
 /**
@@ -1596,6 +1598,11 @@ export const ManifestSchema = z
        * brick's routes, and refuses an app in which more than one enabled brick declares one.
        */
       permissionResolver: z.strictObject({ export: identifier, capability }).optional(),
+      /**
+       * Story 4.27: a function export `(env) => value` whose answer the generated `/readyz` shows under `field`. Shown,
+       * never counted: `ok`, `checks` and the status code do not depend on it. The value must hold no secret.
+       */
+      readyz: z.strictObject({ field: z.string().regex(READYZ_FIELD), export: identifier }).optional(),
       routes: z.array(routeDefinition).default([]),
       privacy: workerPrivacyDefinition.optional(),
     }),
@@ -1717,6 +1724,13 @@ export const ManifestSchema = z
           "worker",
           "mcpAuthenticator",
         ]);
+    }
+    if (m.worker.readyz) {
+      const { field, export: name } = m.worker.readyz;
+      if (m.trust !== "first-party" || m.isolation !== "none") problem("worker.readyz is for a first-party, non-isolated brick only", ["worker", "readyz"]);
+      if (field === "ok" || field === "checks") problem(`worker.readyz field "${field}" is one /readyz already has`, ["worker", "readyz", "field"]);
+      const clash = entryBindingClash(name);
+      if (clash) problem(`worker.readyz "${name}" cannot be imported into the assembled entry: ${clash}`, ["worker", "readyz", "export"]);
     }
     if (m.worker.permissionResolver) {
       const resolverCap = m.worker.permissionResolver.capability;

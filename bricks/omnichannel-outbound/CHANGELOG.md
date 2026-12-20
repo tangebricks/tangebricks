@@ -12,8 +12,9 @@
   (`CLOUDFLARE_E_...`), and no body or error text is logged.
 - **`readiness(env)`** on the transactional-email service: `{ provider, delivered }`, plus `warning` while mail only
   goes to the outbox or `problem` (its name only) while a configured provider cannot send. The assembled app's
-  `/readyz` shows it as its `email` field. An unknown provider string is shown as `unknown`.
-- Exports `sendWithCloudflare`, `emailBindingOf`, `cloudflareFromName`, `CLOUDFLARE_PROVIDER`, `EMAIL_BINDING`,
+  `/readyz` shows it as its `email` field, through the manifest's new `worker.readyz` hook (`emailReadiness`). An
+  unknown provider string is shown as `unknown`.
+- Exports `emailReadiness`, `sendWithCloudflare`, `emailBindingOf`, `cloudflareFromName`, `CLOUDFLARE_PROVIDER`, `EMAIL_BINDING`,
   `EMAIL_BINDING_MISSING` and `OUTBOX_ONLY_WARNING`.
 
 ## 2.1.0 — the message from the step's settings (story 9.13)

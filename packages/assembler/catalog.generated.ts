@@ -2,7 +2,7 @@
 import type { Catalog } from "./src/schemas.ts";
 
 export const catalog: Catalog = {
-  "catalogVersion": "2827af2e7992dab30998fae0b21a0267b781783647ea2282433859257c0b4d1c",
+  "catalogVersion": "59bef2283c8c440d45924e0d34dc81cd324611e6edd6f16d91fb0ed369dcc0e8",
   "bricks": {
     "admin-console": {
       "manifest": {
@@ -4006,6 +4006,10 @@ export const catalog: Catalog = {
             "transactional-email": [
               "transactionalEmail"
             ]
+          },
+          "readyz": {
+            "field": "email",
+            "export": "emailReadiness"
           },
           "routes": [
             {

@@ -1,4 +1,4 @@
-// Story 4.27: the generated /readyz shows how sign-in email goes out. Run against the assembled max-compatible app
+// Story 4.27: the generated /readyz shows how sign-in email goes out (omnichannel-outbound's worker.readyz hook). Run against the assembled max-compatible app
 // (omnichannel-outbound provides transactional-email) in workerd: with no provider the email field says mail is only
 // stored in the outbox, with a ready provider it says delivered, with a broken one it names only the problem; the
 // status code, ok and checks are the same in all three, and no secret or address appears. The two-brick app, which has

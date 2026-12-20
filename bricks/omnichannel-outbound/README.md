@@ -86,7 +86,9 @@ Choosing and setting up a provider, the sender domain, SPF, DKIM and DMARC, and 
   `CLOUDFLARE_E_RECIPIENT_PLAN_RESTRICTED`, ...).
 - `/readyz` (story 4.27): an assembled app with this brick answers `/readyz` with an `email` field, `{ provider,
   delivered }`, plus `warning` while mail only goes to the outbox, or `problem` (its name only) while a configured
-  provider cannot send. It never holds a secret or an address, and it never changes `/readyz`'s status code.
+  provider cannot send. It never holds a secret or an address, and it never changes `/readyz`'s status code. The
+  manifest declares it (`worker.readyz: { field: "email", export: "emailReadiness" }`), so the assembler knows nothing
+  about email.
 
 - A host with another adapter passes it: `createTransactionalEmail({ adapters: { ...builtInEmailAdapters(), mine } })`.
 - With a real provider selected, the outbox is not used: one send attempt, and a failure is reported (`failed`), never

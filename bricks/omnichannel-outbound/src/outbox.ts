@@ -417,3 +417,11 @@ export function builtInEmailAdapters(): Record<string, DeliveryAdapter> {
  * `PX_EMAIL_CREDENTIALS` secret). An unknown or incomplete provider sends nothing, visibly.
  */
 export const transactionalEmail: TransactionalEmailService = createTransactionalEmail({ adapters: builtInEmailAdapters() });
+
+/**
+ * Story 4.27: the manifest's `worker.readyz` hook. The assembled app's `/readyz` shows its answer as the `email` field:
+ * the provider, whether mail is delivered, and a warning while mail only goes to the outbox.
+ */
+export function emailReadiness(env: unknown): TransactionalEmailReadiness {
+  return transactionalEmail.readiness(env);
+}
