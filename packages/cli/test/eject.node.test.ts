@@ -567,7 +567,8 @@ describe("registry mode (the default)", () => {
     const thirdParty = (deps: Record<string, string>) => Object.fromEntries(Object.entries(deps).filter(([d]) => !d.startsWith("@tangebricks/")));
     expect(thirdParty(pkg.dependencies)).toEqual(thirdParty(vendorPkg.dependencies));
     expect(pkg.devDependencies).toEqual(vendorPkg.devDependencies);
-    for (const path of Object.keys(vendorPlan.files).filter((p) => !p.startsWith("vendor/") && !["package.json", "README.md"].includes(p)))
+    // AGENTS.md says where the packages are (node_modules/ or vendor/), as the README does (story 4.25).
+    for (const path of Object.keys(vendorPlan.files).filter((p) => !p.startsWith("vendor/") && !["package.json", "README.md", "AGENTS.md"].includes(p)))
       expect(files[path], path).toBe(vendorPlan.files[path]);
   });
 

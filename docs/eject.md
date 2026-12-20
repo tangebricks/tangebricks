@@ -103,7 +103,9 @@ command line does not carry, so it is refused there: run it from a checkout.
    the workflow and `/readyz`; a `.gitignore`; a `.gitattributes` that keeps `migrations/*.sql` byte for byte; and
    `.dev.vars.example`, with an empty placeholder for every secret the app's bricks declare and a commented line for
    every other setting the code reads (`PX_ALLOWED_ORIGINS`, `PX_APP_BASE_URL`, ...). No secret or `.env` value is
-   copied.
+   copied. `AGENTS.md` is the guide for a coding agent working in the app (its layout, its npm scripts, each brick
+   with its version, settings and docs, how to add a table and a route, its MCP server and the rules), written from
+   what was assembled; `CLAUDE.md` only imports it.
 9. `.tangebricks-eject.json`, the marker: who wrote the folder, and every file it wrote with its sha256.
 
 The same input gives the same files; only the date lines change with `--date`.

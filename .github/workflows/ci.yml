@@ -5,12 +5,24 @@ on:
   # Story branches get CI through their pull request, not on every push (saves Actions minutes).
   # Prose-only changes (Markdown, docs/, issue templates) skip it, except docs/bricks/**: those pages are generated from
   # manifests and evidence, and the proof job's proof:check fails when one is edited by hand (story 4.6); and except
-  # docs/quick-start.md and docs/start.txt, whose commands create:check checks (stories 4.7, 4.24). GitHub cannot
-  # combine paths and paths-ignore, so the skip list is written as negations, and the last patterns add back
-  # docs/bricks, the brick READMEs the pages are generated from, the quick start and start.txt.
+  # docs/quick-start.md and docs/start.txt, whose commands create:check checks (stories 4.7, 4.24), and docs/llms.txt,
+  # which docs:llms:check compares with what its script writes (story 4.25). GitHub cannot combine paths and
+  # paths-ignore, so the skip list is written as negations, and the last patterns add back docs/bricks, the brick
+  # READMEs the pages are generated from, the quick start, start.txt and llms.txt.
   push:
     branches: [main]
-    paths: ["**", "!**/*.md", "!docs/**", "!.github/ISSUE_TEMPLATE/**", "docs/bricks/**", "bricks/*/README.md", "docs/quick-start.md", "docs/start.txt"]
+    paths:
+      [
+        "**",
+        "!**/*.md",
+        "!docs/**",
+        "!.github/ISSUE_TEMPLATE/**",
+        "docs/bricks/**",
+        "bricks/*/README.md",
+        "docs/quick-start.md",
+        "docs/start.txt",
+        "docs/llms.txt",
+      ]
   pull_request:
     branches: [main, "ui/**"]
     # No paths filter here: cp0 is a required check, and a workflow skipped by a paths filter never reports it, so a
@@ -26,7 +38,7 @@ concurrency:
 jobs:
   # Is this pull request prose only? Fails closed: anything but a pull request whose every changed file is on the
   # prose list (the push filter above: Markdown, docs/ and issue templates, except docs/bricks/**, the brick READMEs,
-  # docs/quick-start.md and docs/start.txt) counts as code, and so does any error working it out.
+  # docs/quick-start.md, docs/start.txt and docs/llms.txt) counts as code, and so does any error working it out.
   scope:
     name: Prose-only check
     runs-on: ubuntu-latest
@@ -49,7 +61,7 @@ jobs:
           code=false
           while IFS= read -r f; do
             case "$f" in
-              docs/bricks/*|bricks/*/README.md|docs/start.txt|docs/quick-start.md) code=true ;;
+              docs/bricks/*|bricks/*/README.md|docs/start.txt|docs/quick-start.md|docs/llms.txt) code=true ;;
               docs/*|.github/ISSUE_TEMPLATE/*|*.md) ;;
               *) code=true ;;
             esac
@@ -71,7 +83,7 @@ jobs:
   #                       dependency-cruiser), `pnpm lint:unused` (unused files, exports and dependencies,
   #                       knip), then `pnpm ci:gates`: lints (including `pnpm lint:studio-ui`, the Studio brand lint
   #                       whose apps/studio-web/ui-baseline.json may only shrink), docs links (`pnpm docs:links`),
-  #                       typecheck, catalog, evidence, story and MCP gates.
+  #                       llms.txt (`pnpm docs:llms:check`), typecheck, catalog, evidence, story and MCP gates.
   #                       Then the live-canary fetch (continue-on-error) and `pnpm ci:tiers`
   #                       (catalog:tiers), so evidence:check sees only committed evidence.
   #   proof             - `pnpm ci:proof`: boot, proof, restore drill and the studio/beta/sandbox gates.

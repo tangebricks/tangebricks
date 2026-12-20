@@ -114,6 +114,8 @@ describe("refresh: PROOF.md is regenerated and proof:check ends the pass (findin
     const brickDocs = names.indexOf("generate-brick-docs.ts");
     expect(brickDocs).toBeGreaterThan(gen);
     expect(proof).toBeGreaterThan(brickDocs);
+    // Story 4.25: docs/llms.txt lists the brick pages with their tiers, so it is rewritten after them.
+    expect(names.indexOf("generate-llms-txt.ts")).toBeGreaterThan(brickDocs);
   });
 });
 

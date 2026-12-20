@@ -492,6 +492,13 @@ describe("story 4.4: the baked templates", () => {
       expect(Object.keys(info.packages)).toEqual(expect.arrayContaining(["@tangebricks/public-api-keys", "@tangebricks/audit-trail"]));
       expect(files["mcp-tools.json"], preset.name).toBeDefined();
       expect(files["src/index.ts"], preset.name).toContain('app.all("/mcp"');
+      // Story 4.25: the agent's guide, from eject, naming only the scripts the baked package.json has (dev and deploy are
+      // rewired here, under the same names); CLAUDE.md imports it.
+      expect(files["CLAUDE.md"], preset.name).toMatch(/^@AGENTS\.md\n/);
+      for (const m of files["AGENTS.md"]!.matchAll(/npm run ([a-z][a-z0-9:-]*)/g))
+        expect(Object.keys(pkg.scripts), `${preset.name}: npm run ${m[1]}`).toContain(m[1]);
+      expect(files["AGENTS.md"]).toContain("npm run add-entity");
+      expect(files["AGENTS.md"]).toContain("`npm run dev`: applies the migrations to a local D1 database");
     }
   });
 

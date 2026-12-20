@@ -103,8 +103,9 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898569+github-actions[bot]@users.noreply.github.com"
           # Story 3.11: the catalog too, so Studio's badge data (catalog-data.json) follows the new brick-tiers.json.
-          # Story 4.6: and the brick reference pages, regenerated from the new evidence.
-          git add PROOF.md README.md docs/bricks evidence catalog.json apps/studio-web/src/catalog-data.json packages/assembler/catalog.generated.ts
+          # Story 4.6: and the brick reference pages, regenerated from the new evidence; story 4.25: and docs/llms.txt,
+          # which lists those pages with their tiers.
+          git add PROOF.md README.md docs/bricks docs/llms.txt evidence catalog.json apps/studio-web/src/catalog-data.json packages/assembler/catalog.generated.ts
           if git diff --cached --quiet; then
             echo "pushed=false" >> "$GITHUB_OUTPUT"
             echo "Nothing changed."

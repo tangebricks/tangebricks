@@ -148,6 +148,8 @@ describe("story 4.4: the app npm create wrote", () => {
     );
     writeFileSync(join(folder, ".dev.vars"), `# local\nBETTER_AUTH_SECRET=${"a1".repeat(32)}\n`);
     writeFileSync(join(folder, ".gitignore"), "node_modules/\n.dev.vars\n");
+    writeFileSync(join(folder, "AGENTS.md"), "# Agent guide\n\nAsk before `npm run deploy`; `npm run dev` runs it.\n");
+    writeFileSync(join(folder, "CLAUDE.md"), "@AGENTS.md\n\nAGENTS.md is the source.\n");
   };
   const expected = { name: "my-app", published: { "@tangebricks/sdk": "0.0.0" }, generatedSecrets: ["BETTER_AUTH_SECRET"] };
 
@@ -177,6 +179,19 @@ describe("story 4.4: the app npm create wrote", () => {
       ".dev.vars has no generated value for BETTER_AUTH_SECRET",
       ".gitignore does not list .dev.vars",
     ]);
+  });
+
+  test("story 4.25: an app without AGENTS.md, with CLAUDE.md not importing it, or naming a script it lacks, fails", () => {
+    const folder = scratch("create-app-");
+    good(folder);
+    writeFileSync(join(folder, "AGENTS.md"), "Run `npm run seed`, then `npm run dev`, then `npm run seed` again.\n");
+    writeFileSync(join(folder, "CLAUDE.md"), "See AGENTS.md\n");
+    expect(createdAppProblems(folder, expected)).toEqual([
+      "AGENTS.md names npm run seed, which package.json does not have",
+      "the app has no CLAUDE.md importing AGENTS.md",
+    ]);
+    rmSync(join(folder, "AGENTS.md"));
+    expect(createdAppProblems(folder, expected)).toContain("the app has no AGENTS.md");
   });
 
   test("story 4.5: the app pins the SDK and every installed package's first-party peer, and none at 0.0.0 once stamped", () => {
