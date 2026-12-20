@@ -43,9 +43,17 @@ describe("UC9.4 — Observability provisioner and upload metadata", () => {
 
     const metadata = (uploadMetadata as any)(input, "test-db-id", false);
 
-    expect(metadata.observability).toEqual({ enabled: true });
+    expect(metadata.observability).toEqual({ enabled: true, head_sampling_rate: 1 });
     expect(metadata.logpush).toBe(true);
     expect(metadata.tail_consumers).toEqual([{ service: `${names.script}-tail` }]);
+  });
+
+  test("Story 4.28: Workers Logs are on with no observability setting, and off with logs: false", () => {
+    const { input } = setup();
+    expect(uploadMetadata(input, "test-db-id", false).observability).toEqual({ enabled: true, head_sampling_rate: 1 });
+    const off = uploadMetadata({ ...input, observability: { logs: false } }, "test-db-id", false);
+    expect("observability" in off).toBe(false);
+    expect("logpush" in off).toBe(false);
   });
 
   test("deploy uploads the tail Worker before the main Worker and teardown removes it", async () => {

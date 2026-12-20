@@ -30,7 +30,7 @@ In your project blueprint (`blueprint.json`), add the `observability` configurat
 ```
 
 ### Configuration Options
-- **`logs` (boolean, optional):** Enables native Workers Logs in `wrangler.jsonc` (`observability: { enabled: true }`) and upload metadata.
+- **`logs` (boolean, optional):** Workers Logs are on unless this is `false` (story 4.28). On, `wrangler.jsonc` and the upload metadata carry `observability: { enabled: true, head_sampling_rate: 1 }`; `false` leaves `observability` out. See [Workers Logs: on by default](#workers-logs-on-by-default).
 - **`logpush` (boolean, optional):** Enables Logpush ingestion for the Worker (`logpush: true`) in `wrangler.jsonc` and upload metadata.
 - **`alerts` (object, optional):**
   - **`webhookSecret` (string, optional):** Environment variable or secret name holding the destination webhook URL (defaults to `"PX_ALERT_WEBHOOK_URL"`).
@@ -42,6 +42,31 @@ When `alerts` is specified, the assembler emits:
 - `tail/wrangler.jsonc`: configuration for the `<project>-tail` Worker.
 
 The deploy provisioner automatically uploads the tail Worker script to Cloudflare before uploading the primary Worker. Teardown removes both scripts safely in reverse dependency order.
+
+### Workers Logs: on by default
+
+Every app has Workers Logs on, written out in `wrangler.jsonc` so you can see and change it:
+
+```jsonc
+"observability": { "enabled": true, "head_sampling_rate": 1 }
+```
+
+- **Turn them off:** set `"observability": { "logs": false }` in the blueprint and assemble again, or, in an app
+  made with `npm create` or ejected, delete the `observability` block from `wrangler.jsonc` (or set
+  `"enabled": false`) and deploy.
+- **Sample fewer requests:** lower `head_sampling_rate` in `wrangler.jsonc` (`0.1` keeps one request in ten). A
+  failure line is only kept when its request is sampled.
+- **What it costs** (Cloudflare Observability pricing, checked 2026-12-20, in effect from 2026-12-01): Free includes
+  0.5 GB of logs and traces a day per account, kept 7 days; past that Cloudflare stops ingesting until 00:00 UTC and the
+  app keeps serving. Paid includes 50 GB ingested and 10 GB-month stored per billing cycle, then $0.25 per GB and
+  $0.10 per GB-month. One log line can be at most 256 KB.
+- **What the app writes:** every response carries `x-request-id`, and each response of 400 or more (or thrown error)
+  writes one JSON line with the request ID, the route pattern, the status and the error code, never a message, header,
+  query or body. See [Find a failing request by its ID](../troubleshooting.md#find-a-failing-request-by-its-id).
+  Successful requests add nothing beyond Cloudflare's own invocation log.
+
+Sources: <https://developers.cloudflare.com/observability/pricing/>,
+<https://developers.cloudflare.com/workers/observability/logs/workers-logs/>.
 
 ---
 

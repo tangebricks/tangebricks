@@ -127,6 +127,39 @@ describe("UC9.1 — Tracer: generated /healthz and /readyz in every assembled pr
     expect(bodyStr).not.toContain("stack");
   });
 
+  test("story 4.28: /readyz, /healthz, a 404 and a refused API call carry x-request-id; only the failures write a line", async () => {
+    const lines: string[] = [];
+    let refusal: { status: number; id: string | null; body: string } | undefined;
+    const log = console.log;
+    const error = console.error;
+    console.log = (...args: unknown[]) => void lines.push(args.map(String).join(" "));
+    console.error = (...args: unknown[]) => void lines.push(args.map(String).join(" "));
+    try {
+      const ready = await app!.fetch(new Request("http://localhost/readyz"), { DB: db });
+      expect(ready.status).toBe(503); // no migrations applied in this test
+      expect(ready.headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
+      const missing = await app!.fetch(new Request("http://localhost/no/such/route?token=planted-token"), { DB: db });
+      expect(missing.status).toBe(404);
+      expect(missing.headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
+      const echoed = await app!.fetch(new Request("http://localhost/healthz", { headers: { "x-request-id": "caller-trace-0001" } }), { DB: db });
+      expect(echoed.headers.get("x-request-id")).toBe("caller-trace-0001");
+      // An API call with no credential: refused, the JSON body intact after the middleware read its code.
+      const refused = await app!.fetch(new Request("http://localhost/api/workspaces"), { DB: db });
+      refusal = { status: refused.status, id: refused.headers.get("x-request-id"), body: await refused.text() };
+    } finally {
+      console.log = log;
+      console.error = error;
+    }
+    expect(refusal).toEqual({ status: 401, id: expect.stringMatching(/^[0-9a-f-]{36}$/), body: '{"error":{"code":"UNAUTHORIZED","message":"Unauthorized"}}' });
+    // The 503 and the 404 write one line each; the 200 from /healthz writes none.
+    expect(lines.map((l) => JSON.parse(l) as Record<string, unknown>)).toMatchObject([
+      { level: "error", event: "request_failed", status: 503, route: "/readyz", method: "GET" },
+      { level: "warn", event: "request_failed", status: 404, route: "unknown" },
+      { level: "warn", event: "request_failed", status: 401, route: "/api/workspaces", errorCode: "UNAUTHORIZED", requestId: refusal!.id },
+    ]);
+    expect(lines.join("")).not.toContain("planted");
+  });
+
   test("AC3: A declared entity named 'healthz' or 'readyz' is refused by the assembler", () => {
     const resHealthz = assemble(
       {

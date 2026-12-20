@@ -341,7 +341,36 @@ mode, `/api/*`, `/healthz` and `/mcp` skip the key.
 **Fix.** Deploy again through Studio or the provisioner, which sets the key. An app made with `npm create`, or ejected,
 has no such gate.
 
+## Finding a request
+
+### Find a failing request by its ID
+
+Every response of the app carries an `x-request-id` header, on every status: 404s, refusals, `/readyz` and `/mcp`
+included. A caller may send its own `x-request-id` (8 to 128 letters, digits, `.`, `_`, `:` or `-`) and gets the same
+one back; anything else is replaced with a fresh ID.
+
+1. Read the ID from the response: `curl -i https://<your-app>/api/...` prints it with the other headers, and a browser
+   shows it in the developer tools' Network tab (the app lets allowed cross-origin callers read it too).
+2. Open the Worker in the Cloudflare dashboard (**Workers & Pages**, then the app's Worker), go to its
+   **Observability** tab, and search the logs for the ID. While you reproduce the problem, `npx wrangler tail` shows
+   the same lines live.
+3. A response with status 400 or more, or a thrown error, has one JSON line:
+
+   ```json
+   {"level":"warn","event":"request_failed","requestId":"3f1c...","method":"GET","route":"/api/workspaces/:id","status":401,"errorCode":"UNAUTHORIZED","workspaceId":"ws_...","cfRay":"8f1e...-SIN"}
+   ```
+
+   `level` is `warn` for a 4xx and `error` for a 5xx or a thrown error. `route` is the route's pattern, never the path
+   the caller sent (`unknown` when no route matched). `errorCode` is the `code` of the app's JSON error body, or the
+   name of a thrown error. `workspaceId` is there once the workspace was checked. The line never holds an error
+   message, a header, the query string or a body, so it carries no token, code or email. A successful request writes
+   no extra line; Workers Logs still records its invocation.
+
+Workers Logs are on by default. If your app has none, check `observability` in `wrangler.jsonc`; the
+[observability runbook](runbooks/observability.md) says how logs are turned on and off and what they cost.
+
 ## Still stuck
 
 - Security problems: report them privately as [SECURITY.md](../SECURITY.md) says.
-- Anything else: open an issue, with the command, the full message, and your Node and wrangler versions.
+- Anything else: open an issue, with the command, the full message, the response's `x-request-id`, and your Node and
+  wrangler versions.

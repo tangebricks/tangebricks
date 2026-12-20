@@ -320,7 +320,10 @@ function exampleTest(input: AppTestsInput, signIn: boolean, table: { name: strin
     "",
     'describe("the app", () => {',
     '  test("is ready once its migrations are applied", async () => {',
-    '    const ready = await expectJson<{ ok?: boolean }>(await appFetch("/readyz"), 200, "GET /readyz");',
+    '    const response = await appFetch("/readyz");',
+    "    // Every response carries a request ID: look a failing request up by it in Workers Logs.",
+    '    expect(response.headers.get("x-request-id")).toMatch(/^[A-Za-z0-9._:-]{8,128}$/);',
+    '    const ready = await expectJson<{ ok?: boolean }>(response, 200, "GET /readyz");',
     "    expect(ready.ok).toBe(true);",
     "  });",
   ];

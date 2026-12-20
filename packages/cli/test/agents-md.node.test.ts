@@ -112,6 +112,8 @@ describe("story 4.25: AGENTS.md and CLAUDE.md in an ejected app", () => {
       "docs/test-your-app.md",
       "a failing test stops the deploy",
       "`test/app.test.ts`",
+      // Story 4.28: how a failing request is found, and what never goes in a log.
+      "Every response carries `x-request-id`; look that ID up in Workers Logs. Never log secrets, tokens, codes, emails or bodies.",
     ])
       expect(guide, phrase).toContain(phrase);
     expect(guide).not.toContain(lock.project);

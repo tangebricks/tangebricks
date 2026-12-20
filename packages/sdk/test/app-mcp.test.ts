@@ -15,6 +15,7 @@ import {
   createAppMcpHandler,
   decodeMcpHeaderValue,
   isAppMcpSubrequest,
+  requestIds,
 } from "../src/index.ts";
 import type { AppMcpAuthenticator, AppMcpTool, D1Like } from "../src/index.ts";
 
@@ -109,7 +110,7 @@ const authenticate: AppMcpAuthenticator = async (token) => {
   };
 };
 
-function world(options: { auditFails?: boolean } = {}) {
+function world(options: { auditFails?: boolean; requestIds?: boolean } = {}) {
   const audited: Array<{ workspaceId: string; entry: Record<string, any> }> = [];
   const seen: Array<{ method: string; url: string; headers: Record<string, string>; body: string; marked: boolean }> = [];
   const inner = new Hono();
@@ -150,6 +151,7 @@ function world(options: { auditFails?: boolean } = {}) {
     dispatch: (request, e) => inner.fetch(request, e as never),
   });
   const outer = new Hono();
+  if (options.requestIds) outer.use("*", requestIds());
   outer.all("/mcp", (c) => handler(c));
   const post = async (body: unknown, headers: Record<string, string> = {}, extraEnv: Record<string, unknown> = {}) => {
     const res = await outer.fetch(
@@ -417,6 +419,8 @@ describe("the app MCP handler (story 3.8)", () => {
     expect(call.status).toBe(200);
     expect(call.headers.get("access-control-allow-origin")).toBe("https://agent.example");
     expect(call.headers.get("access-control-allow-credentials")).toBeNull();
+    // Story 4.28: the caller can read the request ID.
+    expect(call.headers.get("access-control-expose-headers")).toBe("x-request-id");
     // Without an Origin (a program), no CORS headers and OPTIONS is not a preflight.
     const plain = await outer.fetch(new Request("https://app.example/mcp", { method: "OPTIONS" }), { DB: db });
     expect(plain.status).toBe(405);
@@ -448,6 +452,16 @@ describe("the app MCP handler (story 3.8)", () => {
     const answer = await post(call("big_answer", {}));
     expect(answer.json!.result.isError).toBe(true);
     expect(answer.json!.result.content[0].text).toContain("more than");
+  });
+
+  test("story 4.28: a tool call's inner request carries the outer request's ID", async () => {
+    const { post, seen } = world({ requestIds: true });
+    const echoed = await post(call("get_things", { id: "t1" }), { "x-request-id": "caller-trace-0001" });
+    expect(echoed.headers.get("x-request-id")).toBe("caller-trace-0001");
+    expect(seen.at(-1)!.headers["x-request-id"]).toBe("caller-trace-0001");
+    const fresh = await post(call("get_things", { id: "t1" }, 2));
+    expect(fresh.headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
+    expect(seen.at(-1)!.headers["x-request-id"]).toBe(fresh.headers.get("x-request-id"));
   });
 
   test("batches, oversized bodies and bad JSON are refused; errors carry no stack", async () => {
