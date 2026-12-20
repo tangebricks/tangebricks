@@ -40,7 +40,16 @@ export interface AppTestsInput {
   header: string;
 }
 
-type Field = { name: string; type: string; required?: boolean; values?: string[]; min?: number; max?: number; currencies?: string[] };
+type Field = {
+  name: string;
+  type: string;
+  required?: boolean;
+  values?: string[];
+  min?: number;
+  max?: number;
+  maxLength?: number;
+  currencies?: string[];
+};
 type Entity = { name: string; fields: Field[] };
 
 /** A valid value of a field, for the example's create request; undefined for a type the example cannot invent (a relation). */
@@ -48,7 +57,8 @@ function sampleValue(field: Field): unknown {
   switch (field.type) {
     case "text":
     case "longtext":
-      return `Example ${field.name}`;
+      // Within the field's length limit (the table's CHECK refuses a longer value).
+      return `Example ${field.name}`.slice(0, Math.max(1, field.maxLength ?? 500));
     case "number":
       return Math.min(Math.max(1, field.min ?? 1), field.max ?? Number.MAX_SAFE_INTEGER);
     case "boolean":
@@ -101,13 +111,16 @@ function hasSignInSteps(files: Readonly<Record<string, string>>): boolean {
   return [SEND_CODE, SIGN_IN].every((path) => index.includes(`"${path}"`)) && [OUTBOX, WORKSPACES, API_KEYS].every((path) => Object.hasOwn(paths, path));
 }
 
-/** The secrets .dev.vars.example marks required (`# <brick>: required...`): the tests give each a fake value. */
+/**
+ * The secrets the tests give a fake value: those .dev.vars.example marks required (`# <brick>: required...`) and those
+ * from the blueprint's secret references (eject.ts devVarsExample writes both).
+ */
 export function requiredSecrets(example: string): string[] {
   const lines = example.split(/\r?\n/);
   const names: string[] = [];
   for (let i = 1; i < lines.length; i++) {
     const m = /^([A-Z][A-Z0-9_]*)=$/.exec(lines[i]!);
-    if (m && /:\s*required\b/.test(lines[i - 1] ?? "")) names.push(m[1]!);
+    if (m && /:\s*required\b|^# from the blueprint's secret references$/.test(lines[i - 1] ?? "")) names.push(m[1]!);
   }
   return names;
 }
@@ -132,11 +145,14 @@ function vitestConfig(input: AppTestsInput, signIn: boolean): string {
     'import { defineConfig } from "vitest/config";',
     "",
     "// The tests never use .dev.vars or a real secret. wrangler reads .dev.vars when there is one, so every setting",
-    "// .dev.vars.example names is blank here, as are the local-only ones npm create puts in .dev.vars; the tests' own",
+    "// .dev.vars.example names is blank here, as are the local-only ones npm create puts in .dev.vars, unless",
+    "// wrangler.jsonc sets it under `vars` (then the tests get that value, as the deployed app does). The tests' own",
     "// values follow, all fake.",
     "const blank = Object.fromEntries(",
     '  [...readFileSync(".dev.vars.example", "utf8").matchAll(/^#?\\s*([A-Z][A-Z0-9_]*)=/gm)].map((m) => [m[1]!, ""]),',
     ");",
+    "// wrangler.jsonc's comments are whole lines.",
+    'const { vars = {} } = JSON.parse(readFileSync("wrangler.jsonc", "utf8").replace(/^\\s*\\/\\/.*$/gm, "")) as { vars?: Record<string, unknown> };',
     "",
     "export default defineConfig(async () => ({",
     "  plugins: [",
@@ -146,6 +162,7 @@ function vitestConfig(input: AppTestsInput, signIn: boolean): string {
     "      miniflare: {",
     "        bindings: {",
     "          ...blank,",
+    "          ...vars,",
     ...Object.entries(local).map(([name, value]) => `          ${name}: ${JSON.stringify(value)},`),
     `          // The migrations, read here (in Node) and applied inside the runtime by ${TEST_SETUP}.`,
     '          TEST_MIGRATIONS: await readD1Migrations("./migrations"),',

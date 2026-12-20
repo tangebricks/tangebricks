@@ -83,7 +83,8 @@ export function createdAppProblems(folder: string, expected: { name: string; pub
   if (!/^@AGENTS\.md\r?\n/.test(read("CLAUDE.md") ?? "")) problems.push("the app has no CLAUDE.md importing AGENTS.md");
   // Story 4.26: the tests, their script, and the guide naming `npm test`.
   if (pkg.scripts?.test !== "vitest run") problems.push(`npm test is "${pkg.scripts?.test}", not "vitest run"`);
-  for (const path of ["vitest.config.ts", "test/app.test.ts", "test/helpers.ts"]) if (!read(path)) problems.push(`the app has no ${path}`);
+  for (const path of ["vitest.config.ts", "test/apply-migrations.ts", "test/env.d.ts", "test/app.test.ts", "test/helpers.ts"])
+    if (!read(path)) problems.push(`the app has no ${path}`);
   if (guide && !guide.includes("`npm test`")) problems.push("AGENTS.md does not name npm test");
   return problems;
 }

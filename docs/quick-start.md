@@ -108,8 +108,8 @@ See [Add a table](add-a-table.md) for the field types and the same steps by hand
 ## Test it
 
 `npm test` runs the app's tests in the Workers runtime, on a local D1 database with the migrations applied; no login is
-needed. The app comes with one example test (`test/app.test.ts`) to copy, and the deploy workflow runs the tests before
-it deploys. See [Test your app](test-your-app.md).
+needed. The app comes with one example test (`test/app.test.ts`) to copy. Its GitHub deploy workflow runs the tests
+before it deploys; `npm run deploy` (below) does not, so run `npm test` first. See [Test your app](test-your-app.md).
 
 ## Deploy it
 

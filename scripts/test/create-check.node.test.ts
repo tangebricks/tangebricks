@@ -144,7 +144,8 @@ describe("story 4.4: the app npm create wrote", () => {
     );
     writeFileSync(join(folder, "scripts", "deploy.mjs"), "// deploy\n");
     mkdirSync(join(folder, "test"), { recursive: true });
-    for (const path of ["vitest.config.ts", "test/app.test.ts", "test/helpers.ts"]) writeFileSync(join(folder, path), "// test\n");
+    for (const path of ["vitest.config.ts", "test/apply-migrations.ts", "test/env.d.ts", "test/app.test.ts", "test/helpers.ts"])
+      writeFileSync(join(folder, path), "// test\n");
     writeFileSync(
       join(folder, "wrangler.jsonc"),
       '// x\n{ "name": "my-app", "d1_databases": [{ "database_name": "my-app", "database_id": "REPLACE_AT_DEPLOY" }] }\n',

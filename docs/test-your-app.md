@@ -1,7 +1,8 @@
 # Test your app
 
 Every app made with `npm create @tangebricks` (or `tangebricks eject`) comes with tests: a test setup, one example
-test to copy, and a `test` script. The deploy workflow runs them before it deploys, so a failing test stops the deploy.
+test to copy, and a `test` script. The deploy workflow (`.github/workflows/deploy.yml`) runs them before it deploys, so
+a failing test stops that deploy. `npm run deploy` from your machine does not run them: run `npm test` first.
 
 ## Run the tests
 
@@ -15,7 +16,8 @@ The tests run inside the Workers runtime (workerd, through [vitest](https://vite
 bindings are off, so no login is needed, and a Workers AI call fails in a test as it does under `npm run dev`.
 
 The tests never use `.dev.vars` or a real secret. `vitest.config.ts` gives every setting `.dev.vars.example` names a
-blank value, and the secrets the app needs a fake, test-only one (wrangler would otherwise read `.dev.vars`).
+blank value, and the secrets the app needs a fake, test-only one (wrangler would otherwise read `.dev.vars`). A setting
+you set under `vars` in `wrangler.jsonc` keeps that value in the tests, as it has in the deployed app.
 
 ## What the example test checks
 
@@ -23,8 +25,9 @@ blank value, and the secrets the app needs a fake, test-only one (wrangler would
 
 1. `GET /readyz` answers 200 with `ok: true` once the migrations are applied.
 2. A user signs in by emailed code, creates a workspace and mints an API key. A request with no credential to one of the
-   app's tables (`GET /api/<table>`, the first table in `src/entities.json`) answers 401. With only the key, a row is
-   created and listed back.
+   app's tables (`GET /api/<table>`: the first table in `src/entities.json` with a route in `openapi.json` whose
+   required fields the example can fill, so not one that needs a row of another table) answers 401. With only the key, a
+   row is created and listed back.
 
 An app without sign-in, workspaces, API keys or a table gets the first test only.
 

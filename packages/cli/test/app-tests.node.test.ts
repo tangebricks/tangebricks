@@ -64,6 +64,10 @@ describe("story 4.26: the tests in an ejected app", () => {
     expect(config).toContain('TEST_MIGRATIONS: await readD1Migrations("./migrations")');
     expect(config).toContain(`setupFiles: ["./${TEST_SETUP}"]`);
     expect(config).toContain("...blank,");
+    // wrangler.jsonc's own vars win over the blanking (the deployed app has them), and the tests' fakes win over both.
+    expect(config.indexOf("...vars,")).toBeGreaterThan(config.indexOf("...blank,"));
+    expect(config).toContain('JSON.parse(readFileSync("wrangler.jsonc", "utf8")');
+    expect(config.indexOf("POC_ACCESS_KEY:")).toBeGreaterThan(config.indexOf("...vars,"));
     // Every setting .dev.vars.example names is blanked, by the config's own pattern, so .dev.vars cannot reach a test.
     const pattern = /^#?\s*([A-Z][A-Z0-9_]*)=/gm;
     expect(config).toContain(`/${pattern.source}/gm`);
@@ -121,6 +125,7 @@ describe("story 4.26: the tests in an ejected app", () => {
         name: "notes",
         fields: [
           { name: "title", type: "text", required: true },
+          { name: "code", type: "text", required: true, maxLength: 4 },
           { name: "size", type: "number", required: true, min: 5 },
           { name: "done", type: "boolean", required: true },
           { name: "state", type: "enum", values: ["open", "shut"], required: true },
@@ -132,7 +137,8 @@ describe("story 4.26: the tests in an ejected app", () => {
     ]);
     expect(exampleTable({ "src/entities.json": entities, "openapi.json": openapi("links", "notes") })).toEqual({
       name: "notes",
-      body: { title: "Example title", size: 5, done: true, state: "open", due: "2026-01-01", price: { amount: 100, currency: "INR" } },
+      // A text field's value stays within its length limit (the table's CHECK would refuse a longer one).
+      body: { title: "Example title", code: "Exam", size: 5, done: true, state: "open", due: "2026-01-01", price: { amount: 100, currency: "INR" } },
     });
     expect(exampleTable({ "src/entities.json": entities, "openapi.json": openapi("links") })).toBeUndefined();
     expect(exampleTable({ "openapi.json": openapi("notes") })).toBeUndefined();
@@ -140,8 +146,18 @@ describe("story 4.26: the tests in an ejected app", () => {
   });
 
   test("required secrets are read from .dev.vars.example's notes; the binding name is checked", () => {
-    const example = ["# a: required; generate one: openssl rand -hex 32", "ONE=", "", "# b: optional", "TWO=", "# c: required", "THREE="].join("\n");
-    expect(requiredSecrets(example)).toEqual(["ONE", "THREE"]);
+    const example = [
+      "# a: required; generate one: openssl rand -hex 32",
+      "ONE=",
+      "",
+      "# b: optional",
+      "TWO=",
+      "# c: required",
+      "THREE=",
+      "# from the blueprint's secret references",
+      "FOUR=",
+    ].join("\n");
+    expect(requiredSecrets(example)).toEqual(["ONE", "THREE", "FOUR"]);
     expect(() => appTestFiles({ files: {}, binding: "DB; drop", header: "// h" })).toThrow("is not a binding name");
   });
 });
