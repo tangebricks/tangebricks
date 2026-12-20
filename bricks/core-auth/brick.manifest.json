@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "kind": "brick",
   "id": "core-auth",
-  "version": "2.7.0",
+  "version": "2.7.1",
   "trust": "first-party",
   "provides": [
     "user-identity",

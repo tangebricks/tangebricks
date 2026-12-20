@@ -14,6 +14,7 @@ import { entityToolsConfig, namesEntity, reservedRouteNames, useOnPath } from ".
 import { sha256Sync } from "./hash.ts";
 import { renderTailWorker, renderTailWrangler } from "./tail-worker.ts";
 import { enabledSchedules, settingConditionHolds } from "./schedules.ts";
+import { EMAIL_EXPORT, emailReadinessPackage, readyzEmailLines } from "./readyz-email.ts";
 
 // A pure function: the same blueprint and catalog always give the same files. It reads no file, no clock, no random
 // source and no network, and it knows no brick by name; what to mount and in which order comes from the manifests.
@@ -1273,6 +1274,10 @@ function renderEntry(
   // Story 1.10: one suspension check per guard capability that has one, keyed by capability.
   const suspensionChecks = new Map<string, { name: string; suspension: string }>();
   if (identityGuard) use(identityGuard.pkg, identityGuard.export);
+  // Story 4.27: /readyz shows the transactional-email provider's readiness, when an in-process brick offers it.
+  const emailPackage = emailReadinessPackage(ordered);
+  if (emailPackage) use(emailPackage, EMAIL_EXPORT);
+  const readyzEmail = readyzEmailLines(emailPackage !== undefined);
   // Story 3.8: the MCP caller's authenticator and the audit recorder every tool call is written through.
   if (mcp) {
     use(mcp.authPkg, mcp.authExport);
@@ -1566,7 +1571,8 @@ function renderEntry(
       "  }",
       '  const isReady = d1Status === "ok" && bindingsStatus === "ok" && migrationsStatus === "ok";',
       "  const checks = { d1: d1Status, bindings: bindingsStatus, migrations: migrationsStatus };",
-      '  return c.json({ ok: isReady, checks }, isReady ? 200 : 503, { "Cache-Control": "no-store" });',
+      ...readyzEmail.compute,
+      `  return c.json({ ok: isReady, checks${readyzEmail.field} }, isReady ? 200 : 503, { "Cache-Control": "no-store" });`,
       "});",
       "// CSRF (Origin check on cookie-authenticated writes) and CORS allow-list (PX_ALLOWED_ORIGINS); signed webhook ingress is exempt.",
       `app.use(${JSON.stringify(API_PREFIX + "/*")}, createHttpGuard({ exemptPaths: ${JSON.stringify([API_PREFIX + "/webhooks/in/", API_PREFIX + "/webhooks/ingress/"])} }));`,

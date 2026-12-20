@@ -132,6 +132,11 @@ Run it again to deploy changes: it reuses the database, applies only new migrati
 `wrangler.jsonc` after the first deploy, since it now names your database. Any other secret is yours to set with
 `npx wrangler secret put <NAME>`; the printed next steps name the ones an app needs.
 
+After the first deploy, open `<your workers.dev address>/readyz` and read its `email` field. A new app has no email
+provider, so it says `"provider": "outbox"` with a warning: sign-in codes and links are stored in the app's database
+and delivered to nobody, and nobody can sign in by emailed code. Set up a provider (Cloudflare Email Sending needs no
+API key) as [Email](email.md) explains, deploy again, and check that `email` says `"delivered": true`.
+
 Real apps with sign-up belong on Workers Paid: password hashing takes more CPU per sign-up and sign-in than the free
 plan's limit allows, and the passwordless sign-in the templates start with runs close to that limit. See
 [Workers Free vs Paid](workers-free-vs-paid.md).
@@ -169,6 +174,7 @@ runs the same app's `npm run deploy` (twice) on a test account and tears it down
   in Studio.
 - [MCP setup for Claude Code and Cursor](mcp-setup.md): point an agent at your app's `/mcp`, or at Studio's.
 - [Troubleshooting](troubleshooting.md): what an error means and what to do about it.
+- [Email](email.md): sign-in mail that reaches real inboxes (Cloudflare Email Sending or ZeptoMail).
 - [Workers Free vs Paid](workers-free-vs-paid.md): what the app uses on Cloudflare and which limits matter.
 - [Payments (beta)](payments-beta.md): what works without a provider, and test mode.
 - [Eject](eject.md) and the [brick reference](bricks/README.md).

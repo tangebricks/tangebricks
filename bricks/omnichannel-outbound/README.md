@@ -9,7 +9,8 @@ contract (re-exported from `@tangebricks/sdk`), `MockDeliveryAdapter` (tests onl
 `executeSendOutboundMessage` (the assembled workflow node: the outbox, else NOT_CONFIGURED) and
 `createSendOutboundMessageExecutor`; story 3.3: the outbox (`OutboxDeliveryAdapter`, `storeInOutbox`, `listOutbox`,
 `storeTransactional`, `listTransactional`) and the `transactional-email` capability (`transactionalEmail`,
-`createTransactionalEmail`, `builtInEmailAdapters`).
+`createTransactionalEmail`, `builtInEmailAdapters`); story 4.27: the built-in `cloudflare` provider
+(`sendWithCloudflare`, `emailBindingOf`, `EMAIL_BINDING`).
 
 ## Using it
 
@@ -61,18 +62,31 @@ configure a real provider** (a channel with another `provider` and its adapter, 
 The brick provides the `transactional-email` capability (export `transactionalEmail`): a sender other bricks take as a
 route option without importing this brick (core-auth's `mailer`). `send(env, { to, subject, text, kind, userId? })`
 never throws and answers `stored` (outbox), `sent` (a real provider took it), `failed` or `not-configured`;
-`status(env)` reports whether the configured provider can send.
+`status(env)` reports whether the configured provider can send, and `readiness(env)` says the same the way the app's
+`/readyz` shows it (story 4.27; see below).
+
+Choosing and setting up a provider, the sender domain, SPF, DKIM and DMARC, and the cost:
+[docs/email.md](../../docs/email.md).
 
 - Default: the transactional outbox (above).
-- A real provider, by configuration alone (no host code): the default export registers the built-in ZeptoMail adapter
-  (story 2.4). Set these on the Worker; the manifest declares them as optional secrets, so Studio shows and binds them:
+- A real provider, by configuration alone (no host code). Set these on the Worker; the manifest declares them as
+  optional secrets, so Studio shows and binds them:
 
-  | Name | Value |
-  |------|-------|
-  | `PX_EMAIL_PROVIDER` | `zeptomail` (unset or `outbox`: the outbox) |
-  | `PX_EMAIL_FROM` | the sender address, e.g. `noreply@example.com` |
-  | `PX_EMAIL_CONFIG` | non-secret JSON, e.g. `{"region":"in"}` |
-  | `PX_EMAIL_CREDENTIALS` | the secret JSON, e.g. `{"apiKey":"<Send Mail token>"}` |
+  | Name | `cloudflare` (story 4.27) | `zeptomail` (story 2.4) |
+  |------|---------------------------|-------------------------|
+  | `PX_EMAIL_PROVIDER` | `cloudflare` | `zeptomail` |
+  | `PX_EMAIL_FROM` | an address on a domain onboarded to Cloudflare Email Sending | the sender address, e.g. `noreply@example.com` |
+  | `PX_EMAIL_CONFIG` | optional, e.g. `{"fromName":"Acme"}` | non-secret JSON, e.g. `{"region":"in"}` |
+  | `PX_EMAIL_CREDENTIALS` | not used | the secret JSON, e.g. `{"apiKey":"<Send Mail token>"}` |
+
+  Unset or `outbox`: the outbox. `cloudflare` sends through Cloudflare Email Sending's Workers binding, so it needs no
+  API key, but the Worker needs the binding, named `EMAIL`, in `wrangler.jsonc`: `"send_email": [{ "name": "EMAIL" }]`.
+  Without it, `status(env)` reports `EMAIL_BINDING_MISSING` and nothing is sent. A binding error is a `failed` send
+  whose error is the binding's code, prefixed (`CLOUDFLARE_E_SENDER_DOMAIN_NOT_AVAILABLE`,
+  `CLOUDFLARE_E_RECIPIENT_PLAN_RESTRICTED`, ...).
+- `/readyz` (story 4.27): an assembled app with this brick answers `/readyz` with an `email` field, `{ provider,
+  delivered }`, plus `warning` while mail only goes to the outbox, or `problem` (its name only) while a configured
+  provider cannot send. It never holds a secret or an address, and it never changes `/readyz`'s status code.
 
 - A host with another adapter passes it: `createTransactionalEmail({ adapters: { ...builtInEmailAdapters(), mine } })`.
 - With a real provider selected, the outbox is not used: one send attempt, and a failure is reported (`failed`), never

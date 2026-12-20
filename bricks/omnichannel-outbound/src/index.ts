@@ -4,6 +4,7 @@ import { CHANNEL_CREDENTIALS_KEY_ENV, MessageDispatcherService } from "./dispatc
 import type { OutboundTemplate } from "./dispatcher.ts";
 export * from "./dispatcher.ts";
 export * from "./outbox.ts";
+export * from "./cloudflare-email.ts";
 export * from "./routes.ts";
 
 /**

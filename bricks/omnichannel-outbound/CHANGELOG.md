@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.1.1 — sign-in email through Cloudflare Email Sending (story 4.27)
+
+### Added
+
+- **Built-in `cloudflare` provider for transactional mail.** `PX_EMAIL_PROVIDER=cloudflare` plus `PX_EMAIL_FROM` (an
+  address on a domain onboarded to Cloudflare Email Sending) sends sign-in and reset mail through the Worker's
+  `send_email` binding named `EMAIL`: no API key and no `PX_EMAIL_CREDENTIALS`. `PX_EMAIL_CONFIG` may carry a
+  `fromName`. Without the binding, `status(env)` reports `EMAIL_BINDING_MISSING` and nothing is sent (never the
+  outbox). One send per mail, never retried; a binding error is a `failed` send named by the binding's code
+  (`CLOUDFLARE_E_...`), and no body or error text is logged.
+- **`readiness(env)`** on the transactional-email service: `{ provider, delivered }`, plus `warning` while mail only
+  goes to the outbox or `problem` (its name only) while a configured provider cannot send. The assembled app's
+  `/readyz` shows it as its `email` field. An unknown provider string is shown as `unknown`.
+- Exports `sendWithCloudflare`, `emailBindingOf`, `cloudflareFromName`, `CLOUDFLARE_PROVIDER`, `EMAIL_BINDING`,
+  `EMAIL_BINDING_MISSING` and `OUTBOX_ONLY_WARNING`.
+
 ## 2.1.0 — the message from the step's settings (story 9.13)
 
 ### Added

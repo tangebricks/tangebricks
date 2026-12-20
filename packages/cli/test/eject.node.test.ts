@@ -368,6 +368,18 @@ describe("the ejected app's readiness and settings", () => {
     expect(vars).not.toMatch(/^# DB=$/m);
   });
 
+  test("story 4.27: .dev.vars.example names the email providers (outbox, cloudflare with its binding, zeptomail)", () => {
+    const vars = files[".dev.vars.example"]!;
+    expect(vars).toMatch(/^PX_EMAIL_PROVIDER=$/m);
+    expect(vars).toContain("# - unset or outbox:");
+    expect(vars).toContain("# - cloudflare: Cloudflare Email Sending.");
+    expect(vars).toContain('"send_email": [{ "name": "EMAIL" }]');
+    expect(vars).toContain("# - zeptomail: ZeptoMail.");
+    expect(vars).toContain("docs/email.md");
+    // The binding is a documented addition, not in wrangler.jsonc by default (story 4.27's open question).
+    expect(files["wrangler.jsonc"]).not.toContain("send_email");
+  });
+
   test("type-checking is set up, the app is not stamped with a licence, and the README says the packages come from vendor/, not npm", () => {
     const pkg = JSON.parse(files["package.json"]!) as { license?: string; scripts: Record<string, string>; devDependencies: Record<string, string> };
     expect(pkg.license).toBeUndefined();

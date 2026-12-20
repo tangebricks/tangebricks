@@ -141,8 +141,28 @@ another way, set a long random one there and restart `npm run dev`):
 curl "http://localhost:8787/api/message-outbox?recipient=you@example.com" -H "x-poc-key: <your POC_ACCESS_KEY>"
 ```
 
-To send real mail, configure a provider (`PX_EMAIL_PROVIDER` and its settings in `.dev.vars.example`; the
-omnichannel-outbound README has the details).
+To send real mail, configure a provider: see [Email](email.md).
+
+### Users don't get the sign-in email
+
+**Symptom.** On a deployed app, asking for a sign-in code (or a reset or sign-in link) answers 200, but no mail
+arrives.
+
+**Cause and fix.** Open the app's `/readyz` and read its `email` field ([Email](email.md#is-mail-being-delivered)):
+
+- **`"provider": "outbox"` with a `warning`.** No provider is set up: the mail is stored in the app's database and
+  delivered to nobody. Set one up as [Email](email.md) explains (`PX_EMAIL_PROVIDER` and its settings).
+- **A `problem`.** A provider is chosen but cannot send, and nothing is sent. `EMAIL_BINDING_MISSING`: the Worker has
+  no `send_email` binding named `EMAIL`; add `"send_email": [{ "name": "EMAIL" }]` to `wrangler.jsonc` and deploy
+  again. `PX_EMAIL_FROM_MISSING_OR_INVALID`: set `PX_EMAIL_FROM` to one address. `UNKNOWN_PROVIDER`: check the spelling
+  of `PX_EMAIL_PROVIDER` (`cloudflare`, `zeptomail` or `outbox`). `PX_EMAIL_CREDENTIALS_MISSING`: ZeptoMail needs its
+  token.
+- **`"delivered": true`, and still no mail.** The provider took it. Look in the spam folder first; mail from a domain
+  without SPF, DKIM and DMARC often lands there ([the sender domain](email.md#the-sender-domain-spf-dkim-and-dmarc)).
+  Then read the Worker's logs (`npx wrangler tail`) while you ask for a code again: a failed send logs a line with
+  the provider's error code. With Cloudflare Email Sending on Workers Free, `CLOUDFLARE_E_RECIPIENT_PLAN_RESTRICTED`
+  means the recipient is not a verified destination address: verify it, or move to Workers Paid
+  ([Cost](email.md#cost)).
 
 ## Signing in
 
