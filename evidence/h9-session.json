@@ -10,12 +10,12 @@
     "toolCalls": 4,
     "conversationTokens": 3437,
     "modelVisibleTokens": 3029,
-    "firstPartySourceTokens": 63876,
-    "generatedFilesOnlyTokens": 12320,
+    "firstPartySourceTokens": 63974,
+    "generatedFilesOnlyTokens": 12418,
     "ratioPercent": 5.4,
-    "ratioAgainstGeneratedFilesOnlyPercent": 27.9,
+    "ratioAgainstGeneratedFilesOnlyPercent": 27.7,
     "modelVisibleRatioPercent": 4.7,
-    "projectHash": "c4412031b06241c3cd9ba0c18d6e186ece8157f48138364e69263c907861b151",
+    "projectHash": "d96c086b692241fe293b60df88166dd4855fb770df2f7d16029f35fc7fa6d784",
     "files": 17,
     "byMessage": [
       {
@@ -232,7 +232,7 @@
       },
       {
         "path": "generated:src/index.ts",
-        "tokens": 3117
+        "tokens": 3192
       },
       {
         "path": "generated:src/privacy.generated.ts",
@@ -240,7 +240,7 @@
       },
       {
         "path": "generated:wrangler.jsonc",
-        "tokens": 109
+        "tokens": 132
       }
     ]
   },
@@ -249,7 +249,7 @@
       "session": "the whole invoices project with filtered list_bricks ({ query: 'workspace' })",
       "toolCalls": 4,
       "conversationTokens": 3327,
-      "firstPartySourceTokens": 63876,
+      "firstPartySourceTokens": 63974,
       "ratioPercent": 5.2
     },
     "tenBricks": {
@@ -263,16 +263,16 @@
     "smallerProject": {
       "session": "workspaces and invoices without the wallet",
       "toolCalls": 4,
-      "conversationTokens": 2916,
-      "firstPartySourceTokens": 24211,
+      "conversationTokens": 2918,
+      "firstPartySourceTokens": 24309,
       "ratioPercent": 12
     },
     "eightTables": {
       "session": "three bricks and eight tables: in four calls with lists, and one item per call",
       "listsToolCalls": 4,
-      "listsConversationTokens": 3741,
+      "listsConversationTokens": 3745,
       "oneItemPerCallToolCalls": 13,
-      "oneItemPerCallConversationTokens": 4594,
+      "oneItemPerCallConversationTokens": 4598,
       "tokensSavedByLists": 853,
       "filesBuilt": 24
     },
@@ -285,8 +285,8 @@
     }
   },
   "provenance": {
-    "generatedAt": "2026-12-20T06:37:22.765Z",
-    "gitSha": "d16d40dff158821961bcbda7a235dc0907adb126",
+    "generatedAt": "2026-12-20T07:31:48.835Z",
+    "gitSha": "bdac540c83f21fcc6fd84f6ad9bca65dd05f09a1",
     "gitDirty": false,
     "generator": "reporters/evidence-reporter.ts",
     "inputKind": "measured"
