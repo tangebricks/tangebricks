@@ -84,6 +84,15 @@ import type { ApprovalBinding, ApprovalStatus } from "./approvals.ts";
 import { phoneAcceptRefusal, phoneApproveRefusal } from "./phone-decisions.ts";
 import { inboxTargetOf } from "./inbox-events.ts";
 import { authorizeOrgTokenCustody } from "./org-token-custody.ts";
+import { getBlueprintStub } from "./blueprint-stub.ts";
+import {
+  projectWorkerSecretBindings,
+  requireProjectSecret,
+  requireTelemetrySecret,
+  signingSecretNotConfigured,
+  studioProjectSecret,
+} from "./project-signing.ts";
+import { idCollisionResponse, projectOwnsWorkspace, refusedWriteAs409, studioTelemetryScope } from "./telemetry-scope.ts";
 import { createConnectedProjectRoutes } from "./routes/connected-projects.ts";
 import { createProjectRoutes } from "./routes/projects.ts";
 import { createProjectSettingsRoutes } from "./routes/project-settings.ts";
@@ -296,6 +305,7 @@ export {
   StudioDeployClientConfigError,
 };
 export type { StudioDeployClientEnv, StudioDeployOptions };
+export { requireTelemetrySecret, studioTelemetryScope };
 import { SANDBOX_SAMPLE_ROW_LIMIT, sandboxSampleRows } from "./sandbox-sample.ts";
 import { handleDataBrowserRequest, isImmutableLedgerTable, workspaceHasBrowsableData } from "../../../packages/deploy/src/worker/data-browser.ts";
 import type {
@@ -328,7 +338,6 @@ import {
   TELEMETRY_SIGNATURE_HEADER,
   TelemetryWebhookPayloadSchema,
   TelemetryWriteRefusedError,
-  deriveProjectSecret,
   ensureTelemetryTables,
   findTelemetryIdCollision,
   findResolvingRetryRunId,
@@ -353,14 +362,12 @@ import {
 } from "@tangebricks/telemetry";
 import type {
   CloudflareAnalyticsSnapshot,
-  ProjectSecretPurpose,
   EnvironmentHealthSummary,
   HealthWindow,
   HttpRequestSampleInput,
   HttpRollupInput,
   LogLevel,
   PruneTelemetryResult,
-  TelemetryScope,
   QueueMetricInput,
   RawStructuredLogInput,
   RunHistorySummary,
@@ -395,53 +402,6 @@ import {
 } from "./integration-import.ts";
 import type { ImportPreview, ImportRequest, SpecFetchDeps } from "./integration-import.ts";
 import { SandboxDeployReporter, loadSandboxLastDeploy } from "./sandbox-deploy-steps.ts";
-
-/** The HMAC key shared with deployed workers' /__px routes. No source fallback: a missing key fails the request. */
-export function requireTelemetrySecret(env: { PX_TELEMETRY_SECRET?: string }): string {
-  const secret = env.PX_TELEMETRY_SECRET;
-  if (!secret || secret.trim().length === 0) {
-    throw new Error("Missing required secret PX_TELEMETRY_SECRET");
-  }
-  return secret;
-}
-
-/**
- * The scope of every telemetry read in Studio (story 1.4): the project the caller is authorised for, and, when the caller
- * names one, a workspace inside it. STUDIO_DB holds every project's telemetry; nothing outside the project is returned.
- */
-export function studioTelemetryScope(project: string, workspaceId?: string | null): TelemetryScope {
-  const ws = typeof workspaceId === "string" ? workspaceId.trim() : "";
-  return { projectId: project, ...(ws && ws !== "all" ? { workspaceId: ws } : {}) };
-}
-
-/**
- * Project `project`'s derived secret for `purpose` (story 1.17), from Studio's root PX_TELEMETRY_SECRET; null when Studio
- * has no root secret (never BETTER_AUTH_SECRET or another fallback). Studio signs and verifies everything for a project
- * with that project's derived secret only: the root secret itself never goes on the wire or into a worker's env.
- */
-async function studioProjectSecret(env: { PX_TELEMETRY_SECRET?: string }, project: string, purpose: ProjectSecretPurpose): Promise<string | null> {
-  const root = env.PX_TELEMETRY_SECRET;
-  if (typeof root !== "string" || root.trim().length === 0) return null;
-  return deriveProjectSecret(root, project, purpose);
-}
-
-/** As studioProjectSecret, but a missing root secret fails the request (the in-process run paths). */
-async function requireProjectSecret(env: { PX_TELEMETRY_SECRET?: string }, project: string, purpose: ProjectSecretPurpose): Promise<string> {
-  return deriveProjectSecret(requireTelemetrySecret(env), project, purpose);
-}
-
-/**
- * The env bindings an in-process Studio run gets for its project (story 1.17), as a deployed worker of that project would:
- * the derived control-plane secret (under the PX_TELEMETRY_SECRET name), the derived webhook secret and the project id.
- * Never the root secret.
- */
-async function projectWorkerSecretBindings(env: { PX_TELEMETRY_SECRET?: string }, project: string): Promise<Record<string, string>> {
-  return {
-    PX_PROJECT_ID: project,
-    PX_TELEMETRY_SECRET: await requireProjectSecret(env, project, "control-plane"),
-    PX_TELEMETRY_WEBHOOK_SECRET: await requireProjectSecret(env, project, "telemetry-webhook"),
-  };
-}
 
 /**
  * The workspace a Studio run, `/run` or Test Step uses (story 1.17). None named: STUDIO_PREVIEW_WORKSPACE. A named one
@@ -530,59 +490,6 @@ async function signedExecutingRequest(path: string, payload: Record<string, unkn
     body,
   });
 }
-
-/**
- * Whether `workspaceId` is one of this project's own workspaces (story 1.4): Studio's preview workspace, or a workspace
- * the project's own telemetry already names (rows Studio stamped with the project after authorising it).
- */
-async function projectOwnsWorkspace(db: D1Like, project: string, workspaceId: string): Promise<boolean> {
-  if (workspaceId === STUDIO_PREVIEW_WORKSPACE) return true;
-  await ensureTelemetryTables(db);
-  const row = await db
-    .prepare("SELECT 1 AS hit FROM px_runs WHERE project_id = ?1 AND workspace_id = ?2 LIMIT 1")
-    .bind(project, workspaceId)
-    .first<{ hit: number }>();
-  return Boolean(row);
-}
-
-/** 409 ID_COLLISION: a payload id is held by another workspace or project, so nothing of the payload was written. */
-const idCollisionResponse = (claim: { table: string; id: string }) =>
-  Response.json(
-    {
-      error: {
-        code: "ID_COLLISION",
-        message: `${claim.table} id "${claim.id}" is held by another workspace or project; nothing was written.`,
-      },
-    },
-    { status: 409 },
-  );
-
-/** Runs a group of telemetry writes, answering 409 for a refused write instead of letting it become a 500. */
-async function refusedWriteAs409(write: () => Promise<void>): Promise<Response | null> {
-  try {
-    await write();
-    return null;
-  } catch (error) {
-    if (error instanceof TelemetryWriteRefusedError) {
-      return Response.json(
-        { error: { code: error.kind === "ID_COLLISION" ? "ID_COLLISION" : "TELEMETRY_WRITE_REFUSED", message: error.message } },
-        { status: error.kind === "ID_COLLISION" ? 409 : 400 },
-      );
-    }
-    throw error;
-  }
-}
-
-const signingSecretNotConfigured = () =>
-  Response.json(
-    {
-      error: {
-        code: "NOT_CONFIGURED",
-        message: "Studio has no PX_TELEMETRY_SECRET, so it cannot sign the request; nothing was read or written.",
-      },
-    },
-    { status: 503 },
-  );
 
 const runtimeRegistry = buildRegistryFromCatalog(shippedCatalog);
 /**
@@ -1311,11 +1218,6 @@ export function resetStudioDeployTestState(options?: { createSandboxD1?: (sandbo
   resetStudioFakeControlPlanes();
   studioProjectAssembleCounts.clear();
   studioMemorySandboxPlatform = new SandboxDispatchPlatform(options?.createSandboxD1 ? { createD1: options.createSandboxD1 } : undefined);
-}
-
-function getBlueprintStub(env: StudioApiEnv, project: string): DurableObjectStub {
-  const id = env.BLUEPRINT_DO.idFromName(project);
-  return env.BLUEPRINT_DO.get(id);
 }
 
 /**
