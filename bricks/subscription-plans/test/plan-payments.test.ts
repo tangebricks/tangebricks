@@ -836,13 +836,27 @@ describe("a paid period ends (story 3.7 review)", () => {
     const app = paidApp(gateway);
     await paidPro(app, gateway);
     const end = (await subscription(WS))!.current_period_end;
-    // The lapse write is conditional on the period end it read: a renewal that moved it in between is kept.
-    const lapse = (service as unknown as { lapseToDefault(ws: string, sub: object): Promise<void> }).lapseToDefault.bind(service);
-    const read = { plan_id: "pro", status: "active", cancel_at_period_end: 0, provider_subscription_id: null, grace_ends_at: null };
-    await lapse(WS, { ...read, current_period_end: "2000-01-01T00:00:00.000Z" });
+    // The lapse write is conditional on the row it read: a renewal applied between its read and its write is kept.
+    await endPeriod();
+    let renewed = false;
+    const racing = new Proxy(db, {
+      get(target, key) {
+        const value = Reflect.get(target, key) as unknown;
+        if (key !== "prepare") return typeof value === "function" ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+        return (sql: string) => {
+          const statement = target.prepare(sql);
+          if (renewed || !sql.startsWith("INSERT INTO sub_subscriptions")) return statement;
+          renewed = true;
+          const renew = () => target.prepare("UPDATE sub_subscriptions SET current_period_end = ? WHERE workspace_id = ?").bind(end, WS).run();
+          return { bind: (...binds: unknown[]) => ({ run: async () => (await renew(), statement.bind(...(binds as never[])).run()) }) };
+        };
+      },
+    });
+    expect((await new PlanService(racing, "free").getSubscription(WS)).plan_id).toBe("pro");
+    expect(renewed).toBe(true);
     expect(await subscription(WS)).toMatchObject({ plan_id: "pro", current_period_end: end });
-    await lapse(WS, { ...read, current_period_end: end }); // the same call with what is stored does lapse it
-    expect(await subscription(WS)).toMatchObject({ plan_id: "free" });
+    await endPeriod(); // without a renewal the same read does lapse it
+    expect((await service.getSubscription(WS)).plan_id).toBe("free");
   });
 });
 

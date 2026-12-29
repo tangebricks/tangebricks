@@ -23,10 +23,12 @@ export async function keepPendingEvent(db: D1Like, event: SubscriptionEvent, now
 }
 
 export async function dropExpiredPendingEvents(db: D1Like, nowMs: number): Promise<void> {
-  await db
+  const dropped = await db
     .prepare("DELETE FROM sub_pending_provider_events WHERE received_at < ?")
     .bind(new Date(nowMs - PENDING_EVENT_DAYS * 86_400_000).toISOString())
     .run();
+  // Perhaps a payment for a subscription that nobody linked: never dropped in silence.
+  if (dropped.meta.changes > 0) console.warn(JSON.stringify({ brick: "subscription-plans", event: "provider_events_expired", count: dropped.meta.changes }));
 }
 
 export async function pendingEventsOf(db: D1Like, subscriptionId: string): Promise<SubscriptionEvent[]> {

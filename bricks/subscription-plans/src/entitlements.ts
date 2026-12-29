@@ -1,7 +1,8 @@
 import type { Context, MiddlewareHandler } from "hono";
 import type { D1Like } from "@tangebricks/sdk";
 import type { PlanEnv } from "./middleware.ts";
-import { planInForce } from "./past-due.ts";
+import { isUnpaid, planInForce } from "./plan-state.ts";
+import type { ProviderLinkRow } from "./plan-state.ts";
 import { PlanService } from "./plans.ts";
 import { unappliedPayment } from "./subscription-webhook.ts";
 
@@ -69,13 +70,14 @@ const keyOf = (question: EntitlementQuestion) => ("feature" in question ? questi
 /** Whether the workspace is off its plan because of a payment, rather than by choice. */
 async function billingReason(db: D1Like, workspaceId: string): Promise<"payment_not_applied" | "payment_overdue" | null> {
   if (await unappliedPayment(db, workspaceId)) return "payment_not_applied";
-  const lapsed = await db
+  // The linked plan that ended last says why there is none now.
+  const last = await db
     .prepare(
-      "SELECT 1 AS lapsed FROM sub_provider_links WHERE workspace_id = ? AND lapsed_period IS NOT NULL AND lapsed_period = paid_through AND canceled_at IS NULL LIMIT 1",
+      "SELECT * FROM sub_provider_links WHERE workspace_id = ? AND access_ends_at IS NOT NULL ORDER BY access_ends_at DESC, provider_subscription_id LIMIT 1",
     )
     .bind(workspaceId)
-    .first();
-  return lapsed ? "payment_overdue" : null;
+    .first<ProviderLinkRow>();
+  return last && isUnpaid(last) ? "payment_overdue" : null;
 }
 
 const MESSAGES: Record<EntitlementReason, string> = {

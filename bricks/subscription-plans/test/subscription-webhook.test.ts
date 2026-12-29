@@ -7,22 +7,30 @@ import {
   PlanService,
   applySubscriptionEvent,
   checkEntitlement,
+  linkProviderSubscription,
+  listUnappliedPayments,
+  planLookup,
   requireEntitlement,
   requireLimit,
   runPlanCreditSweep,
 } from "../src/index.ts";
 import type { PlanCreditCharger, PlanEnv } from "../src/index.ts";
 import { keepPendingEvent } from "../src/pending-events.ts";
-import { appWith, at, count, db, deliver, failed, link, paid, planOf, reset } from "./support/billing.ts";
+import { TERMS, appWith, at, count, db, deliver, failed, link, paid, planOf, reset } from "./support/billing.ts";
 
 const app = appWith();
+const OPTIONS = { graceDays: 3, credits: {} };
 const current = async (ws = "ws_a") =>
   (await (await app.request("/api/subscriptions/current", { headers: { "x-ws": ws } }, env)).json()) as {
     subscription: Record<string, unknown>;
     unapplied_payment?: { reason: string };
+    paid_not_in_force?: unknown[];
   };
 /** Moves the end of access of ws_a into the past. */
-const expire = () => db.prepare("UPDATE sub_subscriptions SET current_period_end = ?, grace_ends_at = ?").bind(at(-0.01), at(-0.001)).run();
+const expire = async () => {
+  await db.prepare("UPDATE sub_provider_links SET access_ends_at = ? WHERE failed_period IS NOT NULL").bind(at(-0.001)).run();
+  await db.prepare("UPDATE sub_subscriptions SET current_period_end = ?, grace_ends_at = ?").bind(at(-0.01), at(-0.001)).run();
+};
 
 beforeEach(reset);
 
@@ -162,13 +170,16 @@ describe("a payment that does not match", () => {
 });
 
 describe("a paid plan beside a linked one", () => {
-  it("lets the linked plan take over when a one-off plan ends", async () => {
-    await link();
-    await new PlanService(db).subscribe("ws_a", "basic");
-    expect((await paid(app, -1, 29)).body.status).toBe("recorded");
-    expect(await planOf()).toBe("basic/active");
-    await expire();
+  it("keeps the higher price in force, shows the other, and lets it take over when the first one ends", async () => {
+    await linkProviderSubscription(db, "ws_a", { ...TERMS, planId: "basic", amountMinor: 900, subscriptionId: "sub_a", customerId: "cus_a" }, OPTIONS);
+    await new PlanService(db).subscribe("ws_a", "pro");
+    expect((await paid(app, -1, 29, { event: { amountMinor: 900 } })).body.status).toBe("recorded");
     expect(await planOf()).toBe("pro/active");
+    expect((await current()).paid_not_in_force).toEqual([{ plan_id: "basic", paid_through: at(29), provider_subscription_id: "sub_a" }]);
+    expect((await listUnappliedPayments(db)).paid_not_in_force).toMatchObject([{ workspace_id: "ws_a", plan_id: "basic" }]);
+    await expire();
+    expect(await planLookup.currentPlanId(db, "ws_a")).toBe("basic");
+    expect(await planOf()).toBe("basic/active");
     expect((await current()).subscription).toMatchObject({ provider_subscription_id: "sub_a", grace_ends_at: at(32) });
   });
 

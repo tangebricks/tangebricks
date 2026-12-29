@@ -3,12 +3,20 @@
 -- provider_subscription_id: the linked provider subscription that manages this row; NULL for a free or one-off plan.
 -- grace_ends_at: when access ends if nothing more is paid (paid through plus the grace period); NULL: at the period end.
 -- past_due_since: the provider's time of the first failed charge for the unpaid period.
+-- base_*: a plan paid once that is still running underneath the linked one, which the row goes back to; NULL when there is none.
 ALTER TABLE sub_subscriptions ADD COLUMN provider_subscription_id TEXT;
 ALTER TABLE sub_subscriptions ADD COLUMN grace_ends_at TEXT;
 ALTER TABLE sub_subscriptions ADD COLUMN past_due_since TEXT;
+ALTER TABLE sub_subscriptions ADD COLUMN base_plan_id TEXT;
+ALTER TABLE sub_subscriptions ADD COLUMN base_period_end TEXT;
+ALTER TABLE sub_subscriptions ADD COLUMN base_cancel_at_period_end INTEGER;
 
--- What a provider said about one subscription. paid_through only moves forward; canceled_at is set once.
+-- What is known about one provider subscription. The workspace's plan row is worked out from these facts, of all its links.
+-- paid_through only moves forward; canceled_at is the earliest time the provider gave.
+-- plan_id, amount_minor and currency are the terms the next payment must match; paid_plan_id is what paid_through was paid for.
 -- access_ends_at: when a plan paid through that period ends (with the grace period, or without once canceled).
+-- failed_period: the end of the latest unpaid period a charge failed for; failed_since: the first failure after paid_through.
+-- stopped_period: the paid_through at which a member canceled here (stopped_now = 1: at once); a later payment outdates it.
 -- revision guards each change: a writer that read an older revision changes nothing and reads again.
 CREATE TABLE IF NOT EXISTS sub_provider_links (
   provider_subscription_id TEXT PRIMARY KEY CHECK (length(provider_subscription_id) BETWEEN 1 AND 128),
@@ -17,12 +25,14 @@ CREATE TABLE IF NOT EXISTS sub_provider_links (
   plan_id TEXT NOT NULL,
   amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),
   currency TEXT NOT NULL CHECK (length(currency) = 3),
+  paid_plan_id TEXT,
   paid_through TEXT,
   access_ends_at TEXT,
   canceled_at TEXT,
-  last_failed_at TEXT,
-  failed_attempts INTEGER NOT NULL DEFAULT 0 CHECK (failed_attempts >= 0),
-  lapsed_period TEXT,
+  failed_period TEXT,
+  failed_since TEXT,
+  stopped_period TEXT,
+  stopped_now INTEGER NOT NULL DEFAULT 0 CHECK (stopped_now IN (0, 1)),
   dunning_next_at TEXT,
   revision INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
@@ -32,7 +42,8 @@ CREATE INDEX IF NOT EXISTS sub_provider_links_customer_idx ON sub_provider_links
 CREATE INDEX IF NOT EXISTS sub_provider_links_dunning_idx ON sub_provider_links(dunning_next_at);
 
 -- Every provider event acted on, once by its id. outcome 'refused:<field>' is a payment that was received and not applied,
--- because that field is not the linked one; amount_minor and currency are what the provider said was paid.
+-- because that field is not the linked one, and 'settled:<field>' one the app's owner has dealt with; amount_minor and
+-- currency are what the provider said was paid. period_end: the end of the period the event is about.
 CREATE TABLE IF NOT EXISTS sub_provider_events (
   event_id TEXT PRIMARY KEY CHECK (length(event_id) BETWEEN 1 AND 255),
   workspace_id TEXT NOT NULL,
@@ -40,13 +51,14 @@ CREATE TABLE IF NOT EXISTS sub_provider_events (
   type TEXT NOT NULL CHECK (type IN ('paid', 'payment_failed', 'canceled')),
   outcome TEXT NOT NULL,
   occurred_at TEXT NOT NULL,
+  period_end TEXT,
   amount_minor INTEGER,
   currency TEXT,
   apply_token TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sub_provider_events_workspace_idx ON sub_provider_events(workspace_id, created_at);
-
+CREATE INDEX IF NOT EXISTS sub_provider_events_subscription_idx ON sub_provider_events(provider_subscription_id, type, period_end);
 CREATE INDEX IF NOT EXISTS sub_provider_events_refused_idx ON sub_provider_events(occurred_at) WHERE outcome LIKE 'refused:%';
 
 -- Signed events for a subscription that is not linked yet: applied when it is, dropped after seven days, and never more

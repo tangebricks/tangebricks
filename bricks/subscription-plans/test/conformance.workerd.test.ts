@@ -55,6 +55,13 @@ runBrickConformance({
       .prepare("INSERT OR IGNORE INTO sub_subscriptions (workspace_id, plan_id, status, current_period_end) VALUES (?, 'free', 'active', ?)")
       .bind(workspaceB, FAR)
       .run();
+    await db
+      .prepare(
+        "INSERT OR IGNORE INTO sub_provider_links (provider_subscription_id, workspace_id, customer_id, plan_id, amount_minor, currency, created_at) " +
+          "VALUES ('sub_conf_alpha', ?, 'cus_conf_alpha', 'pro', 4900, 'INR', '2026-01-01T00:00:00.000Z')",
+      )
+      .bind(workspaceA)
+      .run();
     // Story 14.11: a payment of A's that was not applied. A's own answer says so; B's never does.
     await db
       .prepare(

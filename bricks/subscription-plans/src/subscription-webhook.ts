@@ -41,12 +41,17 @@ export async function receiveSubscriptionEvent(
   }
 }
 
-/** A refused payment that no later payment of the same subscription has settled. */
-const OPEN_REFUSAL =
-  "e.outcome LIKE 'refused:%' AND NOT EXISTS (SELECT 1 FROM sub_provider_events p WHERE p.workspace_id = e.workspace_id " +
-  "AND p.provider_subscription_id = e.provider_subscription_id AND p.type = 'paid' AND p.outcome NOT LIKE 'refused:%' AND p.occurred_at > e.occurred_at)";
+/**
+ * A refused payment `e` that concerns the unpaid period of its own subscription `l`: it was for a period after the one that
+ * is paid. One whose period is not known counts from the moment that period ended. What concerns a subscription that has
+ * ended at the provider matters only while the period it was for runs (the third value is now).
+ */
+const CONCERNS_UNPAID_PERIOD =
+  "e.outcome LIKE 'refused:%' AND (l.paid_through IS NULL OR e.period_end > l.paid_through OR (e.period_end IS NULL AND e.occurred_at >= l.paid_through)) " +
+  "AND (l.canceled_at IS NULL OR e.period_end > ?)";
 
 interface RefusedRow {
+  event_id: string;
   workspace_id: string;
   provider_subscription_id: string;
   outcome: string;
@@ -61,29 +66,69 @@ export interface UnappliedPayment {
   occurred_at: string;
 }
 
-/** The workspace's latest payment that was received and not applied, or null. */
-export async function unappliedPayment(db: D1Like, workspaceId: string): Promise<UnappliedPayment | null> {
+/** The workspace's latest payment that was received and not applied and still matters to it, or null; of one subscription when it is named. */
+export async function unappliedPayment(db: D1Like, workspaceId: string, nowMs: number = Date.now(), subscriptionId?: string): Promise<UnappliedPayment | null> {
   const row = await db
-    .prepare(`SELECT e.outcome, e.occurred_at FROM sub_provider_events e WHERE e.workspace_id = ? AND ${OPEN_REFUSAL} ORDER BY e.occurred_at DESC LIMIT 1`)
-    .bind(workspaceId)
+    .prepare(
+      "SELECT e.outcome, e.occurred_at FROM sub_provider_events e JOIN sub_provider_links l ON l.provider_subscription_id = e.provider_subscription_id AND l.workspace_id = e.workspace_id " +
+        `WHERE e.workspace_id = ? AND e.provider_subscription_id = COALESCE(?, e.provider_subscription_id) AND ${CONCERNS_UNPAID_PERIOD} ORDER BY e.occurred_at DESC LIMIT 1`,
+    )
+    .bind(workspaceId, subscriptionId ?? null, new Date(nowMs).toISOString())
     .first<RefusedRow>();
   return row ? { reason: row.outcome.slice("refused:".length), occurred_at: row.occurred_at } : null;
 }
 
-/** For platform operators: up to 100 such payments, newest first, and how many events wait for a subscription to be linked. */
-export async function listUnappliedPayments(db: D1Like) {
+export interface PaidBeside {
+  plan_id: string;
+  paid_through: string;
+  /** Null for a plan that was paid once. */
+  provider_subscription_id: string | null;
+}
+
+/** What is paid for now and not the plan in force: `l` a link and `s` its workspace's row, or a plan kept underneath a linked one. */
+const PAID_LINKS =
+  "SELECT l.workspace_id, l.paid_plan_id AS plan_id, l.paid_through, l.provider_subscription_id FROM sub_provider_links l LEFT JOIN sub_subscriptions s ON s.workspace_id = l.workspace_id " +
+  "WHERE l.paid_through > ? AND s.provider_subscription_id IS NOT l.provider_subscription_id";
+const PAID_ONCE =
+  "SELECT s.workspace_id, s.base_plan_id AS plan_id, s.base_period_end AS paid_through, NULL AS provider_subscription_id FROM sub_subscriptions s WHERE s.base_period_end > ?";
+
+/** The plans a workspace has paid for that are not in force, because another plan is, or because a member canceled. */
+export async function paidNotInForce(db: D1Like, workspaceId: string, nowMs: number = Date.now()): Promise<PaidBeside[]> {
+  const now = new Date(nowMs).toISOString();
+  const rows = (
+    await db
+      .prepare(`${PAID_LINKS} AND l.workspace_id = ? UNION ALL ${PAID_ONCE} AND s.workspace_id = ?`)
+      .bind(now, workspaceId, now, workspaceId)
+      .all<PaidBeside & { workspace_id: string }>()
+  ).results;
+  return rows.map(({ plan_id, paid_through, provider_subscription_id }) => ({ plan_id, paid_through, provider_subscription_id }));
+}
+
+/**
+ * For platform operators: up to 100 payments that were refused and are neither settled nor applied, newest first; up to 100
+ * plans that are paid for and not in force; and how many events wait for a subscription to be linked.
+ */
+export async function listUnappliedPayments(db: D1Like, nowMs: number = Date.now()) {
   const rows = (
     await systemScope(db, "a platform operator lists the payments that were not applied, in every workspace")
       .raw(
         // tenant-lint: allow a platform operator lists the payments that were not applied, in every workspace
-        `SELECT e.workspace_id, e.provider_subscription_id, e.outcome, e.occurred_at, e.amount_minor, e.currency FROM sub_provider_events e WHERE ${OPEN_REFUSAL} ORDER BY e.occurred_at DESC LIMIT 100`,
+        `SELECT e.event_id, e.workspace_id, e.provider_subscription_id, e.outcome, e.occurred_at, e.amount_minor, e.currency FROM sub_provider_events e WHERE e.outcome LIKE 'refused:%' ORDER BY e.occurred_at DESC LIMIT 100`,
         [],
       )
       .all<RefusedRow>()
   ).results;
+  const now = new Date(nowMs).toISOString();
+  const beside = (
+    await systemScope(db, "a platform operator lists the plans that are paid for and not in force, in every workspace")
+      // tenant-lint: allow a platform operator lists the plans that are paid for and not in force, in every workspace
+      .raw(`${PAID_LINKS} UNION ALL ${PAID_ONCE} ORDER BY 3 DESC LIMIT 100`, [now, now])
+      .all<PaidBeside & { workspace_id: string }>()
+  ).results;
   const waiting = await db.prepare("SELECT COUNT(*) AS n FROM sub_pending_provider_events").first<{ n: number }>();
   return {
     payments: rows.map(({ outcome, ...row }) => ({ ...row, reason: outcome.slice("refused:".length) })),
+    paid_not_in_force: beside,
     unlinked_events: waiting?.n ?? 0,
   };
 }

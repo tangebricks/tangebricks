@@ -1,9 +1,8 @@
 import type { D1Like } from "@tangebricks/sdk";
 import { scoped } from "@tangebricks/sdk";
-import { auditPlanEvent, grantPlanCredits } from "./credits.ts";
+import { grantPlanCredits } from "./credits.ts";
 import type { PlanCreditsConfig } from "./credits.ts";
-import { accessEndsAt, planInForce } from "./past-due.ts";
-import type { ProviderLinkRow } from "./past-due.ts";
+import { accessEndsAt, planInForce, readBillingFacts, settlePlanRow } from "./plan-state.ts";
 
 export interface PlanFeatures {
   [key: string]: boolean | number | string;
@@ -204,10 +203,10 @@ export class PlanService {
 
     if (sub) {
       const plan = await this.getPlan(sub.plan_id);
-      if (plan && plan.price_cents > 0 && !(accessEndsAt(sub) > this.clock()) && depth < 3) {
-        await this.lapseToDefault(workspaceId, sub);
-        return this.getSubscription(workspaceId, depth + 1);
-      }
+      const linked = sub.provider_subscription_id !== null;
+      // Past the paid period of a linked plan, another plan that is paid for goes before its grace period.
+      const due = linked ? !(Date.parse(sub.current_period_end) > this.clock()) : plan !== null && plan.price_cents > 0 && !(accessEndsAt(sub) > this.clock());
+      if (due && depth < 3 && (await this.settle(workspaceId))) return this.getSubscription(workspaceId, depth + 1);
       await this.grantCurrentPeriod({ ...sub, plan });
       return {
         workspace_id: sub.workspace_id,
@@ -241,76 +240,25 @@ export class PlanService {
   }
 
   /**
-   * Story 3.7: moves a priced subscription whose access has ended to the default tier. Conditional on the row still
-   * being that plan with that period end, so a renewal applied meanwhile is never undone.
-   *
-   * Story 14.11: a linked provider subscription that is paid for now takes over instead (a one-off plan ran while it was
-   * paid). A plan that ended unpaid is marked on its link in the same batch, so the "plan ended" email is due.
+   * Story 3.7: moves a priced subscription whose access has ended to the default tier, unless it was renewed meanwhile.
+   * Story 14.11: another plan the workspace has paid for takes over instead (plan-state.ts). True when the row changed.
    */
-  private async lapseToDefault(
-    workspaceId: string,
-    sub: {
-      plan_id: string;
-      status: string;
-      current_period_end: string;
-      cancel_at_period_end: number;
-      provider_subscription_id: string | null;
-      grace_ends_at: string | null;
-    },
-  ): Promise<void> {
-    const defaultPlan = await this.defaultPlanId();
-    const nowMs = this.clock();
-    const now = new Date(nowMs).toISOString();
-    const paid = await this.db
+  private settle(workspaceId: string): Promise<boolean> {
+    return settlePlanRow(this.db, workspaceId, { nowMs: this.clock(), defaultPlanId: () => this.defaultPlanId(), credits: this.credits });
+  }
+
+  /**
+   * Story 14.11: records on the workspace's links that a member ended them here: one that is named, else all. It holds until
+   * a later period is paid.
+   */
+  private async stopLinks(workspaceId: string, immediately: boolean, subscriptionId: string | null = null): Promise<void> {
+    await this.db
       .prepare(
-        "SELECT l.* FROM sub_provider_links l JOIN sub_plans p ON p.id = l.plan_id WHERE l.workspace_id = ? AND l.paid_through > ? AND l.provider_subscription_id IS NOT ? ORDER BY l.paid_through DESC LIMIT 1",
+        "UPDATE sub_provider_links SET stopped_now = CASE WHEN stopped_period IS paid_through AND stopped_now = 1 THEN 1 ELSE ? END, stopped_period = paid_through, " +
+          "dunning_next_at = NULL, revision = revision + 1 WHERE workspace_id = ? AND paid_through IS NOT NULL AND provider_subscription_id = COALESCE(?, provider_subscription_id)",
       )
-      .bind(workspaceId, now, sub.provider_subscription_id)
-      .first<ProviderLinkRow>();
-    const same = "plan_id = ? AND status = ? AND current_period_end = ? AND cancel_at_period_end = ? AND provider_subscription_id IS ? AND grace_ends_at IS ?";
-    const sameBinds = [workspaceId, sub.plan_id, sub.status, sub.current_period_end, sub.cancel_at_period_end, sub.provider_subscription_id, sub.grace_ends_at];
-    const statements = [];
-    if (!paid && sub.status === "past_due" && sub.provider_subscription_id && sub.cancel_at_period_end !== 1) {
-      statements.push(
-        this.db
-          .prepare(
-            "UPDATE sub_provider_links SET lapsed_period = paid_through, dunning_next_at = ?, revision = revision + 1 " +
-              `WHERE provider_subscription_id = ? AND workspace_id = ? AND EXISTS (SELECT 1 FROM sub_subscriptions WHERE workspace_id = ? AND ${same})`,
-          )
-          .bind(now, sub.provider_subscription_id, workspaceId, ...sameBinds),
-      );
-    }
-    const planId = paid?.plan_id ?? defaultPlan;
-    statements.push(
-      this.db
-        .prepare(
-          "UPDATE sub_subscriptions SET plan_id = ?, status = 'active', current_period_end = ?, cancel_at_period_end = 0, provider_subscription_id = ?, grace_ends_at = ?, " +
-            `past_due_since = NULL, ${"credits_granted_period" in this.resetCreditsMarker() ? "credits_granted_period = NULL, " : ""}updated_at = ? WHERE workspace_id = ? AND ${same}` +
-            // The link must still say what was read: a cancellation or payment applied meanwhile is read again.
-            (paid ? " AND EXISTS (SELECT 1 FROM sub_provider_links WHERE provider_subscription_id = ? AND workspace_id = ? AND revision = ?)" : ""),
-        )
-        .bind(
-          planId,
-          paid?.paid_through ?? new Date(nowMs + 3650 * 86400 * 1000).toISOString(),
-          paid?.provider_subscription_id ?? null,
-          paid?.access_ends_at ?? null,
-          now,
-          ...sameBinds,
-          ...(paid ? [paid.provider_subscription_id, workspaceId, paid.revision] : []),
-        ),
-    );
-    const results = await this.db.batch(statements);
-    if ((results[results.length - 1]?.meta.changes ?? 0) > 0) {
-      await auditPlanEvent(
-        this.db,
-        this.credits,
-        workspaceId,
-        "subscription.plan_lapsed",
-        sub.plan_id,
-        { planId: sub.plan_id, periodEnd: sub.current_period_end, canceled: sub.cancel_at_period_end === 1, now: planId },
-        `plan-lapse:${sub.plan_id}:${sub.current_period_end}`,
-      );
-    }
+      .bind(immediately ? 1 : 0, workspaceId, subscriptionId)
+      .run();
   }
 
   /**
@@ -451,7 +399,8 @@ export class PlanService {
   }
 
   /**
-   * Assigns or upgrades a workspace to a plan.
+   * Assigns or upgrades a workspace to a plan. It replaces whatever the workspace has, a linked plan included (story
+   * 14.11), until a later payment of that link.
    */
   async subscribe(workspaceId: string, planIdRaw: string, durationDays = 30): Promise<SubscriptionRecord> {
     const planId = planIdRaw.toLowerCase().trim();
@@ -461,6 +410,7 @@ export class PlanService {
       plan = await this.createPlan(planId, planId.toUpperCase(), 0, "month", {});
     }
 
+    await this.stopLinks(workspaceId, true);
     const periodEnd = new Date(Date.now() + durationDays * 86400 * 1000).toISOString();
     const now = new Date().toISOString();
 
@@ -473,6 +423,9 @@ export class PlanService {
         provider_subscription_id: null,
         grace_ends_at: null,
         past_due_since: null,
+        base_plan_id: null,
+        base_period_end: null,
+        base_cancel_at_period_end: null,
         // Story 1.20: the (possibly new) plan's credits for this period are not marked granted yet.
         ...this.resetCreditsMarker(),
         updated_at: now,
@@ -515,9 +468,15 @@ export class PlanService {
   }
 
   /**
-   * Cancels a workspace's subscription (at period end or immediately).
+   * Cancels a workspace's subscription (at period end or immediately). Another plan it has paid for takes over then.
    */
   async cancelSubscription(workspaceId: string, immediately = false): Promise<boolean> {
+    const linkedTo = (await scoped(this.db, workspaceId).first<{ provider_subscription_id: string | null }>("sub_subscriptions"))?.provider_subscription_id;
+    if (linkedTo) {
+      await this.stopLinks(workspaceId, immediately, linkedTo);
+      await this.settle(workspaceId);
+      return true;
+    }
     const now = new Date().toISOString();
     const result = immediately
       ? await scoped(this.db, workspaceId).update("sub_subscriptions", {
@@ -529,6 +488,7 @@ export class PlanService {
           updated_at: now,
         });
 
+    if (immediately && (await readBillingFacts(this.db, workspaceId)).links.length > 0) await this.settle(workspaceId);
     return result.meta.changes > 0;
   }
 

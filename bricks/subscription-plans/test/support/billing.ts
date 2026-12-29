@@ -11,8 +11,8 @@ import m0001 from "../../migrations/0001_subscription_plans.sql?raw";
 import m0002 from "../../migrations/0002_plan_credits.sql?raw";
 import m0003 from "../../migrations/0003_plan_orders.sql?raw";
 import m0004 from "../../migrations/0004_past_due.sql?raw";
-import { PlanService, createPlanRoutes, linkProviderSubscription } from "../../src/index.ts";
-import type { PlanEnv, PlanRouteOptions } from "../../src/index.ts";
+import { PlanService, createPlanRoutes, linkProviderSubscription, runDunningSweep } from "../../src/index.ts";
+import type { ApplyOptions, DunningOptions, PlanEnv, PlanRouteOptions } from "../../src/index.ts";
 
 export const db = env.DB as unknown as D1Like;
 const DAY = 86_400_000;
@@ -40,8 +40,8 @@ export async function reset(): Promise<void> {
   await plans.createPlan("pro", "Pro", 4900, "month", { deep_ai: true, max_projects: 10 });
 }
 
-const TERMS = { planId: "pro", amountMinor: 4900, currency: "INR" };
-export const link = (ws = "ws_a", id = "a", options?: Parameters<typeof linkProviderSubscription>[3]) =>
+export const TERMS = { planId: "pro", amountMinor: 4900, currency: "INR" };
+export const link = (ws = "ws_a", id = "a", options: ApplyOptions = { graceDays: 3, credits: {} }) =>
   linkProviderSubscription(db, ws, { ...TERMS, subscriptionId: `sub_${id}`, customerId: `cus_${id}` }, options);
 
 async function sign(secret: string, text: string): Promise<string> {
@@ -123,3 +123,7 @@ export const planOf = async (ws = "ws_a") => {
   const sub = await new PlanService(db).getSubscription(ws);
   return `${sub.plan_id}/${sub.status}`;
 };
+
+/** The schedule at `days` from now, with `mailer` as the sender. */
+export const sweepAt = (days: number, options: DunningOptions, dbUsed: D1Like = db) =>
+  runDunningSweep({ controller: { scheduledTime: Date.parse(at(days)) + 60_000 }, env: { DB: dbUsed }, options });

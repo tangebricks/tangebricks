@@ -14,6 +14,9 @@ const DAY = 86_400_000;
 const BASE = Date.now(); // one clock, so the same period always has the same end
 const at = (days: number) => new Date(BASE + days * DAY).toISOString();
 const service = new PlanService(db);
+const OPTIONS = { graceDays: 7, credits: {} };
+/** Moves the end of access of a link that is past due into the past. */
+const graceOver = () => db.prepare("UPDATE sub_provider_links SET access_ends_at = ?").bind(at(-0.001)).run();
 let n = 0;
 
 const send = (event: Partial<SubscriptionEvent>, graceDays = 7) =>
@@ -47,9 +50,8 @@ beforeEach(async () => {
   for (const sql of [m0001, m0002, m0003, m0004]) await applyMigration(db, sql);
   await service.createPlan("free", "Free", 0, "month");
   await service.createPlan("pro", "Pro", 4900, "month", { deep_ai: true });
-  expect(await linkProviderSubscription(db, "ws_a", { subscriptionId: "sub_a", customerId: "cus_a", planId: "pro", amountMinor: 4900, currency: "INR" })).toBe(
-    true,
-  );
+  const terms = { subscriptionId: "sub_a", customerId: "cus_a", planId: "pro", amountMinor: 4900, currency: "INR" };
+  expect(await linkProviderSubscription(db, "ws_a", terms, OPTIONS)).toBe(true);
 });
 
 describe("past-due plans", () => {
@@ -68,6 +70,7 @@ describe("past-due plans", () => {
   it("lapses to the default tier when the grace period ends, and a failure cannot reopen it", async () => {
     await paid(-31, -1);
     await failed(-1, 29);
+    await graceOver();
     await db.prepare("UPDATE sub_subscriptions SET grace_ends_at = ?").bind(at(-0.001)).run();
     expect(await state()).toEqual(FREE);
     await failed(-1, 29);
@@ -80,8 +83,7 @@ describe("past-due plans", () => {
     await send({ type: "paid", period: { start: at(-30), end: at(0.5) } }, 0);
     await failed(0.5, 30, {}, 0);
     expect((await service.getSubscription("ws_a")).status).toBe("past_due");
-    await db.prepare("UPDATE sub_subscriptions SET current_period_end = ?, grace_ends_at = ?").bind(at(-0.001), at(-0.001)).run();
-    expect(await state()).toEqual(FREE);
+    expect((await new PlanService(db, "free", {}, () => Date.parse(at(0.5))).getSubscription("ws_a")).plan_id).toBe("free");
   });
 
   it("ignores a failure that arrives after its period was paid, a replayed old payment, and a duplicate", async () => {
@@ -113,21 +115,24 @@ describe("past-due plans", () => {
     await service.cancelSubscription("ws_a", true);
     expect((await failed(1, 31)).status).toBe("recorded");
     expect((await state()).feature).toBe(false);
+    await paid(1, 31);
+    expect(await state()).toEqual(PRO);
     await service.cancelSubscription("ws_a");
-    await db.prepare("UPDATE sub_subscriptions SET status = 'active', current_period_end = ?").bind(at(-0.001)).run();
-    expect(await state()).toEqual(FREE);
+    await failed(31, 61);
+    expect(await state()).toEqual(PRO);
+    expect((await new PlanService(db, "free", {}, () => Date.parse(at(31))).getSubscription("ws_a")).plan_id).toBe("free");
   });
 
   it("refuses another workspace's customer, another amount or currency, and an endless period", async () => {
-    await linkProviderSubscription(db, "ws_b", { subscriptionId: "sub_b", customerId: "cus_b", planId: "pro", amountMinor: 4900, currency: "INR" });
+    await linkProviderSubscription(db, "ws_b", { subscriptionId: "sub_b", customerId: "cus_b", planId: "pro", amountMinor: 4900, currency: "INR" }, OPTIONS);
     expect(await paid(-1, 29, { customerId: "cus_b" })).toEqual({ status: "verification_mismatch", field: "customer" });
     expect(await paid(-1, 29, { amountMinor: 0 })).toEqual({ status: "verification_mismatch", field: "amount" });
     expect(await paid(-1, 29, { currency: "USD" })).toEqual({ status: "verification_mismatch", field: "currency" });
     expect(await paid(-1, 4000)).toEqual({ status: "verification_mismatch", field: "period" });
     expect(await paid(-1, 29, { subscriptionId: "sub_x" })).toEqual({ status: "kept" });
     const steal = { subscriptionId: "sub_c", customerId: "cus_a", planId: "pro", amountMinor: 4900, currency: "INR" };
-    expect(await linkProviderSubscription(db, "ws_b", steal)).toBe(false);
-    expect(await linkProviderSubscription(db, "ws_b", { ...steal, subscriptionId: "sub_a" })).toBe(false);
+    expect(await linkProviderSubscription(db, "ws_b", steal, OPTIONS)).toBe(false);
+    expect(await linkProviderSubscription(db, "ws_b", { ...steal, subscriptionId: "sub_a" }, OPTIONS)).toBe(false);
     expect([await state(), await state("ws_b")]).toEqual([FREE, FREE]);
   });
 });

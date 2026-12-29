@@ -10,8 +10,8 @@ import type { CreditPeriod, PlanAuditRecorder, PlanCreditCharger, PlanCreditsCon
 import { parsePlanCatalog, planCatalogEnsurer } from "./catalog.ts";
 import { PLAN_ORDER_ID, confirmPlanOrder, createPlanOrder, hasPendingCheckout } from "./payments.ts";
 import { PLAN_PERMISSIONS } from "./permissions.ts";
-import { graceDaysOf } from "./past-due.ts";
-import { listUnappliedPayments, receiveSubscriptionEvent, unappliedPayment } from "./subscription-webhook.ts";
+import { graceDaysOf, linkCovers } from "./past-due.ts";
+import { listUnappliedPayments, paidNotInForce, receiveSubscriptionEvent, unappliedPayment } from "./subscription-webhook.ts";
 
 /**
  * Story 3.7: what this brick hands a configured gateway resolver for one request. Written out here (structurally the
@@ -218,7 +218,10 @@ export function createPlanRoutes(options: PlanRouteOptions = {}): Hono<PlanEnv> 
     if (!paymentsConfigured) return notConfigured(c);
     // Bounded before any HMAC: a declared or actual body over 64 KiB is refused.
     const rawBody = await readBoundedText(c.req.raw);
-    if (rawBody === null) return fail(c, 413, "BODY_TOO_LARGE", "Webhook body too large");
+    if (rawBody === null) {
+      console.error(JSON.stringify({ brick: "subscription-plans", event: "webhook_too_large" }));
+      return fail(c, 413, "BODY_TOO_LARGE", "Webhook body too large");
+    }
     let verified: WebhookVerification;
     let gateway: PaymentGateway | undefined;
     try {
@@ -288,7 +291,12 @@ export function createPlanRoutes(options: PlanRouteOptions = {}): Hono<PlanEnv> 
     const sub = await service.getSubscription(workspace.id);
     // Story 14.11: a payment that was received and not applied is said here, never left for the customer to find out.
     const unapplied = await unappliedPayment(c.env.DB, workspace.id);
-    return c.json({ subscription: sub, ...(unapplied ? { unapplied_payment: unapplied } : {}) }, 200);
+    // And a plan that is paid for while another one is in force.
+    const beside = await paidNotInForce(c.env.DB, workspace.id);
+    return c.json(
+      { subscription: sub, ...(unapplied ? { unapplied_payment: unapplied } : {}), ...(beside.length > 0 ? { paid_not_in_force: beside } : {}) },
+      200,
+    );
   });
 
   // Upgrade or switch plan. Owner/admin by default (audit risk 14; story 3.4: `subscriptions.change`); a priced plan
@@ -346,6 +354,14 @@ export function createPlanRoutes(options: PlanRouteOptions = {}): Hono<PlanEnv> 
     if (!plan) return fail(c, 404, "PLAN_NOT_FOUND", `There is no plan "${parsed.data.planId.trim().toLowerCase()}".`);
     if (plan.price_cents <= 0) {
       return fail(c, 400, "PLAN_NOT_PRICED", `Plan "${plan.id}" has no price; switch to it with POST /subscriptions/change.`);
+    }
+    if (await linkCovers(c.env.DB, ctx.workspaceId, plan.price_cents)) {
+      return fail(
+        c,
+        409,
+        "PLAN_MANAGED_BY_PROVIDER",
+        "A recurring subscription at the payment provider already pays for this plan or a higher one, so nothing was charged.",
+      );
     }
     // A renewal of the plan the workspace holds is allowed (it extends the period); a second checkout while one for the
     // same plan is pending and recent is not.

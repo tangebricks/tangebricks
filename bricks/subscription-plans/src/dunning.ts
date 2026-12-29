@@ -2,8 +2,9 @@ import { isDelegable, listWorkspaceContacts, systemScope } from "@tangebricks/sd
 import type { D1Like, PermissionResolver, TransactionalEmailSender, WorkspaceContact } from "@tangebricks/sdk";
 import type { PlanAuditRecorder, PlanCreditsConfig } from "./credits.ts";
 import { dropExpiredPendingEvents } from "./pending-events.ts";
-import type { ProviderLinkRow } from "./past-due.ts";
 import { PLAN_PERMISSIONS } from "./permissions.ts";
+import { isUnpaid } from "./plan-state.ts";
+import type { ProviderLinkRow } from "./plan-state.ts";
 import { PlanService } from "./plans.ts";
 import { sendOutcome } from "./send-outcome.ts";
 import { unappliedPayment } from "./subscription-webhook.ts";
@@ -21,6 +22,8 @@ const LINKS_PER_RUN = 10;
 const RECIPIENTS = 20;
 const SENDS_PER_RUN = 30;
 const MAX_ATTEMPTS = 5;
+/** A run starts no further workspace, and asks about no further member, past this many statements: D1 allows a Worker 1,000 per run. */
+const STATEMENTS_PER_RUN = 350;
 const RETRY_MS = 15 * 60_000;
 /** A "plan ended" email this late (the schedule was off) is not sent any more. */
 const ENDED_NOTICE_MS = 3 * DAY_MS;
@@ -66,7 +69,8 @@ export async function runDunningSweep(context: DunningContext): Promise<DunningR
   const result: DunningResult = { scanned: 0, sent: 0, failed: 0, unknown: 0 };
   const settings = context.options ?? {};
   if (settings.dunningEmails === false) return result;
-  const db = context.env.DB;
+  const { db, statements } = counted(context.env.DB);
+  context = { ...context, env: { ...context.env, DB: db } };
   const nowMs = context.controller?.scheduledTime ?? Date.now();
   await dropExpiredPendingEvents(db, nowMs);
   const due = (
@@ -79,9 +83,10 @@ export async function runDunningSweep(context: DunningContext): Promise<DunningR
       .all<Pick<ProviderLinkRow, "provider_subscription_id" | "workspace_id">>()
   ).results;
   for (const row of due) {
+    if (statements() >= STATEMENTS_PER_RUN) break; // still due: the next run takes it
     result.scanned += 1;
     try {
-      await handleLink(context, row.workspace_id, row.provider_subscription_id, nowMs, result);
+      await handleLink(context, row.workspace_id, row.provider_subscription_id, nowMs, result, statements);
     } catch (error) {
       // Left due, but behind the others, so one broken row cannot hold up the rest.
       console.error(JSON.stringify({ brick: "subscription-plans", event: "dunning_error", message: error instanceof Error ? error.message : String(error) }));
@@ -94,29 +99,63 @@ export async function runDunningSweep(context: DunningContext): Promise<DunningR
   return result;
 }
 
-async function handleLink(context: DunningContext, workspaceId: string, subscriptionId: string, nowMs: number, result: DunningResult): Promise<void> {
+/** The database, and how many statements were prepared on it. */
+function counted(db: D1Like): { db: D1Like; statements: () => number } {
+  let n = 0;
+  const proxy = new Proxy(db, {
+    get(target, key) {
+      const value = Reflect.get(target, key) as unknown;
+      if (typeof value !== "function") return value;
+      return (...args: unknown[]) => {
+        if (key === "prepare") n += 1;
+        return Reflect.apply(value, target, args) as unknown;
+      };
+    },
+  });
+  return { db: proxy, statements: () => n };
+}
+
+async function handleLink(
+  context: DunningContext,
+  workspaceId: string,
+  subscriptionId: string,
+  nowMs: number,
+  result: DunningResult,
+  statements: () => number,
+): Promise<void> {
   const db = context.env.DB;
   const options = context.options ?? {};
   const config: PlanCreditsConfig = options.auditRecorder ? { auditRecorder: options.auditRecorder } : {};
-  // This read ends the plan when its access is over, and marks the link for the "plan ended" email.
+  // This read ends the plan when its access is over.
   const sub = await new PlanService(db, options.defaultTier, config, () => nowMs).getSubscription(workspaceId);
   const link = await db
     .prepare("SELECT * FROM sub_provider_links WHERE provider_subscription_id = ? AND workspace_id = ?")
     .bind(subscriptionId, workspaceId)
     .first<ProviderLinkRow>();
-  if (!link || link.dunning_next_at === null || link.paid_through === null) return;
+  if (!link || link.dunning_next_at === null || link.paid_through === null || link.access_ends_at === null) return;
 
   let step: DunningStep | null = null;
   let nextAt: number | null = null;
-  if (link.lapsed_period === link.paid_through) {
-    if ((sub.plan?.price_cents ?? 0) <= 0 && nowMs - Date.parse(link.dunning_next_at) <= ENDED_NOTICE_MS) step = "plan_ended";
-  } else if (sub.status === "past_due" && sub.provider_subscription_id === subscriptionId && !sub.cancel_at_period_end && sub.grace_ends_at) {
-    ({ step, nextAt } = dueStep(link.paid_through, sub.grace_ends_at, nowMs));
+  const accessEnds = Date.parse(link.access_ends_at);
+  const covered = await paidUntil(db, workspaceId, nowMs);
+  if (!isUnpaid(link)) {
+    // Paid, canceled or stopped here meanwhile: nothing to say.
+  } else if (covered !== null) {
+    // Nobody is asked for money while a subscription of the workspace is paid for. Look again when that ends.
+    if (covered < accessEnds) nextAt = covered;
+  } else if (accessEnds <= nowMs) {
+    if ((sub.plan?.price_cents ?? 0) <= 0 && nowMs - accessEnds <= ENDED_NOTICE_MS && (await endedLast(db, link))) step = "plan_ended";
+  } else if (sub.provider_subscription_id === subscriptionId && sub.status === "past_due") {
+    ({ step, nextAt } = dueStep(link.paid_through, link.access_ends_at, nowMs));
+  } else {
+    // Another plan is in force: a plan paid once, or a linked one inside its own grace period.
+    const other = Math.max(Date.parse(sub.current_period_end), Date.parse(sub.grace_ends_at ?? sub.current_period_end));
+    nextAt = other < accessEnds ? other : accessEnds;
   }
 
   // Someone whose payment was taken and could not be applied is never told to pay again.
-  if (step && !(await unappliedPayment(db, workspaceId))) {
-    const outcome = await sendStep(context, link, step, sub.plan?.name ?? link.plan_id, sub.grace_ends_at ?? null, nowMs, result);
+  if (step && !(await unappliedPayment(db, workspaceId, nowMs, subscriptionId))) {
+    const outcome = await sendStep(context, link, step, sub.plan?.name ?? link.plan_id, link.access_ends_at, nowMs, result, statements);
     if (outcome === "again") nextAt = Math.min(nextAt ?? Number.POSITIVE_INFINITY, nowMs + RETRY_MS);
     if (outcome === "stopped") return; // still due: the next run goes on where this one stopped
   }
@@ -124,6 +163,26 @@ async function handleLink(context: DunningContext, workspaceId: string, subscrip
     .prepare("UPDATE sub_provider_links SET dunning_next_at = ? WHERE provider_subscription_id = ? AND workspace_id = ? AND revision = ?")
     .bind(nextAt === null ? null : new Date(nextAt).toISOString(), subscriptionId, workspaceId, link.revision)
     .run();
+}
+
+/** The latest end of a period that some subscription of the workspace is paid for now, or null. */
+async function paidUntil(db: D1Like, workspaceId: string, nowMs: number): Promise<number | null> {
+  const row = await db
+    .prepare("SELECT MAX(paid_through) AS until FROM sub_provider_links WHERE workspace_id = ? AND paid_through > ?")
+    .bind(workspaceId, new Date(nowMs).toISOString())
+    .first<{ until: string | null }>();
+  return row?.until ? Date.parse(row.until) : null;
+}
+
+/** Of several linked plans that ended, only the last one is written about: the workspace lost its plan once. */
+async function endedLast(db: D1Like, link: ProviderLinkRow): Promise<boolean> {
+  const last = await db
+    .prepare(
+      "SELECT provider_subscription_id FROM sub_provider_links WHERE workspace_id = ? AND access_ends_at IS NOT NULL ORDER BY access_ends_at DESC, provider_subscription_id LIMIT 1",
+    )
+    .bind(link.workspace_id)
+    .first<{ provider_subscription_id: string }>();
+  return last?.provider_subscription_id === link.provider_subscription_id;
 }
 
 /** Sends one step to everyone who may manage billing. "again": a send was refused and may be retried; "stopped": this run sent enough. */
@@ -135,6 +194,7 @@ async function sendStep(
   graceEndsAt: string | null,
   nowMs: number,
   result: DunningResult,
+  statements: () => number,
 ): Promise<"done" | "again" | "stopped"> {
   const db = context.env.DB;
   const mailer = context.options?.mailer;
@@ -143,7 +203,7 @@ async function sendStep(
     log("dunning_email_not_configured");
     return "done";
   }
-  const recipients = await billingContacts(db, link.workspace_id, context.options?.permissions);
+  const recipients = await billingContacts(db, link.workspace_id, context.options?.permissions, statements);
   if (recipients.length === 0) log("dunning_no_recipients");
   let again = false;
   for (const person of recipients) {
@@ -176,11 +236,20 @@ async function claim(db: D1Like, link: ProviderLinkRow, step: DunningStep, userI
   const key = [link.workspace_id, link.provider_subscription_id, link.paid_through, step, userId];
   const now = new Date(nowMs).toISOString();
   const still =
-    step === "plan_ended"
-      ? "EXISTS (SELECT 1 FROM sub_provider_links WHERE provider_subscription_id = ? AND workspace_id = ? AND paid_through = ? AND lapsed_period = paid_through)"
-      : "EXISTS (SELECT 1 FROM sub_provider_links l JOIN sub_subscriptions s ON s.workspace_id = l.workspace_id AND s.provider_subscription_id = l.provider_subscription_id " +
-        "WHERE l.provider_subscription_id = ? AND l.workspace_id = ? AND l.paid_through = ? AND s.status = 'past_due' AND s.cancel_at_period_end = 0)";
-  const stillBinds = [link.provider_subscription_id, link.workspace_id, link.paid_through];
+    "EXISTS (SELECT 1 FROM sub_provider_links WHERE provider_subscription_id = ? AND workspace_id = ? AND revision = ?) " +
+    "AND NOT EXISTS (SELECT 1 FROM sub_provider_links WHERE workspace_id = ? AND paid_through > ?) AND " +
+    (step === "plan_ended"
+      ? "NOT EXISTS (SELECT 1 FROM sub_subscriptions s JOIN sub_plans p ON p.id = s.plan_id WHERE s.workspace_id = ? AND ? IS NOT NULL AND p.price_cents > 0)"
+      : "EXISTS (SELECT 1 FROM sub_subscriptions WHERE workspace_id = ? AND provider_subscription_id = ? AND status = 'past_due')");
+  const stillBinds = [
+    link.provider_subscription_id,
+    link.workspace_id,
+    link.revision,
+    link.workspace_id,
+    now,
+    link.workspace_id,
+    link.provider_subscription_id,
+  ];
   const first = await db
     .prepare(
       "INSERT INTO sub_dunning_emails (workspace_id, provider_subscription_id, unpaid_from, step, user_id, status, attempts, claimed_at) " +
@@ -200,11 +269,21 @@ async function claim(db: D1Like, link: ProviderLinkRow, step: DunningStep, userI
 }
 
 /** The members who may change the subscription, by role or through a custom role. */
-async function billingContacts(db: D1Like, workspaceId: string, permissions: DunningOptions["permissions"]): Promise<WorkspaceContact[]> {
+async function billingContacts(
+  db: D1Like,
+  workspaceId: string,
+  permissions: DunningOptions["permissions"],
+  statements: () => number,
+): Promise<WorkspaceContact[]> {
   const defaultRoles: readonly string[] = PLAN_PERMISSIONS.permissions["subscriptions.change"].defaultRoles;
   const resolver = permissions?.(db);
   const chosen: WorkspaceContact[] = [];
+  const before = statements();
   for (const person of await listWorkspaceContacts(db, workspaceId)) {
+    if (resolver && statements() - before >= STATEMENTS_PER_RUN) {
+      console.warn(JSON.stringify({ brick: "subscription-plans", event: "dunning_recipients_cut", workspaceId }));
+      break;
+    }
     const holds = resolver
       ? await resolver({
           ctx: { userId: person.userId, workspaceId, role: person.role },
