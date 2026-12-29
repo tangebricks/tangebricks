@@ -84,6 +84,10 @@ const IN = "\u0000";
 interface Settled {
   items: string[];
   pairs: Array<[item: number, theirs: number]>;
+  /** The user's lines have the change already; else they stand for the release's old ones. */
+  made?: boolean;
+  /** All the lines stand for all of the release's, over other line ends. */
+  whole?: boolean;
 }
 
 /**
@@ -125,7 +129,7 @@ function alreadyMade(base: readonly string[], theirs: readonly string[], ours: r
       .join(" ")
       .replace(/\s+/g, "")
       .replace(/,(?=[)\]}])/g, "");
-  if (theirs.length > 0 && code(theirs) === code(ours)) return { items: [...ours], pairs: theirs.map((_, i) => [0, i]) };
+  if (theirs.length > 0 && code(theirs) === code(ours)) return { items: [...ours], pairs: [[0, 0]], made: true, whole: true };
   const matched = matches(base, theirs);
   if (!matched) return undefined;
   const removed = base.filter((_, i) => matched[i] === -1);
@@ -144,7 +148,7 @@ function alreadyMade(base: readonly string[], theirs: readonly string[], ours: r
     at = found + 1;
   }
   const rest = [...left].map((i) => own[i]!).filter((line) => pairs.length === 0 || !line.startsWith("//"));
-  return rest.some((line) => resembles(line, removed)) ? undefined : { items: [...ours], pairs };
+  return rest.some((line) => resembles(line, removed)) ? undefined : { items: [...ours], pairs, made: true };
 }
 
 const NAMED_IMPORT = /^import (type )?\{ ([^}]*) \} from "([^"]+)";$/;
@@ -202,8 +206,8 @@ interface Merged {
   conflicts: WiringChange[];
   /** Which item stands for which of the release's own, where it is not the same text. */
   pairs: Array<[item: number, theirs: number]>;
-  /** The user's own lines a settled hunk took in. */
-  taken: Set<number>;
+  /** Lines of the user's, and of the result, that count as the generated ones they stand for. */
+  stand: Array<{ ours: number[]; items: number[]; was: string[]; is: number[] }>;
   /** The items a change stands between, in `theirs`. */
   beside: Array<{ from: number; to: number; was: string[] }>;
 }
@@ -220,7 +224,7 @@ function merge(
 ): Merged {
   const inTheirs = matches(base, theirs);
   const inOurs = matches(base, ours);
-  const out: Merged = { items: [], changes: [], conflicts: [], pairs: [], taken: new Set(), beside: [] };
+  const out: Merged = { items: [], changes: [], conflicts: [], pairs: [], stand: [], beside: [] };
   if (!inTheirs || !inOurs) return { ...out, items: [...ours], conflicts: [changeOf(base, theirs)] };
   let [b, t, o] = [0, 0, 0];
   for (let i = 0; i <= base.length; i++) {
@@ -233,7 +237,13 @@ function merge(
     else {
       const settled = same(cb, co) ? { items: ct, pairs: [] } : refine(cb, ct, co);
       if (settled) {
-        if (settled.pairs.length > 0) for (let k = o; k < oEnd; k++) out.taken.add(k);
+        const all = (from: number, length: number) => Array.from({ length }, (_, k) => from + k);
+        for (const [item, their] of settled.pairs) {
+          const [mine, now, is] = settled.whole
+            ? [all(o, co.length), all(out.items.length, co.length), all(t, ct.length)]
+            : [[o + item], [out.items.length + item], [t + their]];
+          out.stand.push({ ours: mine, items: now, was: settled.made ? [] : cb, is });
+        }
         for (const [item, their] of settled.pairs) out.pairs.push([out.items.length + item, t + their]);
         if (!same(settled.items, co)) {
           out.changes.push(changeOf(co, settled.items));
@@ -351,14 +361,30 @@ const broken = (text: string) => (ts.transpileModule(text, { reportDiagnostics: 
 function doubts(base: readonly string[], theirs: readonly string[], ours: readonly string[], merged: Merged): WiringChange[] {
   const [b, t, o, r] = [base, theirs, ours, merged.items].map(readCode) as [Code, Code, Code, Code];
   const text = (key: string) => key.slice(key.indexOf(IN) + 1);
-  const settled = new Set(merged.pairs.map(([, their]) => t.live[their]).filter((key) => key !== undefined));
-  const own = new Set([...[...merged.taken].map((i) => o.live[i]), ...merged.pairs.map(([item]) => r.live[item])]);
   const [nb, nt, no, nr] = [b, t, o, r].map((code) => count(code.live.filter((key) => key !== undefined))) as [
     Map<string, number>,
     Map<string, number>,
     Map<string, number>,
     Map<string, number>,
   ];
+  // A line of the user's that stands for a generated one counts as that one, before and after.
+  const swap = (map: Map<string, number>, out: Array<string | undefined>, into: Array<string | undefined>) => {
+    for (const key of out) if (key !== undefined) map.set(key, (map.get(key) ?? 0) - 1);
+    for (const key of into) if (key !== undefined) map.set(key, (map.get(key) ?? 0) + 1);
+  };
+  for (const { ours: mine, items, was, is } of merged.stand) {
+    const now = is.map((i) => t.live[i]);
+    swap(
+      no,
+      mine.map((i) => o.live[i]),
+      was.length > 0 ? was.map((line) => b.live[base.indexOf(line)]) : now,
+    );
+    swap(
+      nr,
+      items.map((i) => r.live[i]),
+      now,
+    );
+  }
   const n = (map: Map<string, number>, key: string) => map.get(key) ?? 0;
   const added = [...nt.keys()].filter((key) => n(nt, key) > n(nb, key));
   const removed = [...nb.keys()].filter((key) => n(nb, key) > n(nt, key));
@@ -369,7 +395,6 @@ function doubts(base: readonly string[], theirs: readonly string[], ours: readon
   // Every line that runs is there as often as both changes together make it, where it belongs: what the release adds came
   // once, what it takes out is gone, what it moves is not back or there twice, and what the user has is still there.
   for (const key of new Set([...nb.keys(), ...nt.keys(), ...no.keys(), ...nr.keys()])) {
-    if (settled.has(key) || own.has(key)) continue;
     const [was, their, our, now] = [n(nb, key), n(nt, key), n(no, key), n(nr, key)];
     const due = their === was ? our : their > was ? (our < was ? -1 : Math.max(our, their)) : our > was ? -1 : Math.min(our, their);
     if (now !== due) (now > due && due >= 0 ? remove : add)(key);
@@ -378,9 +403,9 @@ function doubts(base: readonly string[], theirs: readonly string[], ours: readon
   for (const [item, their] of merged.pairs) if (r.inside[item] !== t.inside[their]) bad.push({ remove: [], add: [theirs[their]!] });
   // A line it moves and changes does not come back where the user took it out, and one it takes out is not left behind
   // where the user changed and moved it.
-  const mine = [...no.keys()].filter((key) => n(no, key) > n(nb, key) && n(nt, key) === 0 && !own.has(key));
+  const mine = [...no.keys()].filter((key) => n(no, key) > n(nb, key) && n(nt, key) === 0);
   for (const key of removed.filter((k) => n(no, k) < n(nb, k))) {
-    const written = added.filter((k) => !settled.has(k) && n(no, k) < n(nt, k));
+    const written = added.filter((k) => n(no, k) < n(nt, k));
     if (written.some((k) => resembles(text(k), [text(key)]))) remove(key);
     if (mine.some((k) => subjects(text(k)) === subjects(text(key)) && resembles(text(k), [text(key)]))) remove(key);
   }
@@ -395,8 +420,8 @@ function doubts(base: readonly string[], theirs: readonly string[], ours: readon
       bad.push({ remove: [], add: [`import { ${name.split(" ")[1]} } from "${name.split(" ")[0]}";`] });
   const repeated = (code: Code) => code.top.filter((name, k) => code.top.indexOf(name) !== k);
   for (const name of repeated(r)) if (!repeated(o).includes(name)) bad.push({ remove: [], add: [`${name}, a name your code has already`] });
-  for (const name of new Set([...t.locals, ...o.locals]))
-    if (r.uses.has(name) && !r.declared.has(name) && !r.locals.includes(name)) bad.push({ remove: [], add: [`an import of ${name}, which is used`] });
+  for (const name of new Set([...t.top, ...o.top]))
+    if (r.uses.has(name) && !r.declared.has(name) && !r.locals.includes(name)) bad.push({ remove: [], add: [`${name}, which is used, imported or declared`] });
   if (r.repeatedKeys > o.repeatedKeys || (broken(merged.items.join("\n")) && !broken(ours.join("\n")))) bad.push(...merged.changes);
   return bad;
 }

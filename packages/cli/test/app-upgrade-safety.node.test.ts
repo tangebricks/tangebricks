@@ -167,6 +167,8 @@ describe("a merge that lines up is checked as code", () => {
     held(file(a, b, c, d), file(b, c, a, d), file(a, b, "/*", c, d, "*/"));
     held(file(a, b, c, d), file(b, c, a, d), file(a, b, "if (OFF) {", c, d, "}"));
     held(file(a, b, c), file(b, a, c), file(b, c, a));
+    held(file(a, b, c, d, B), file(b, a, c, B, d), file(b, c, B, a, d));
+    held(file(a, b, c), file(b, a, c), file(a, b, a));
     const row = (table: string, keep: boolean) => ["  {", `    "table": "${table}",`, `    "export": ${keep}`, "  },"];
     const rows = (...all: string[][]) => file("const ROWS = [", ...all.flat(), "];");
     held(rows(row("a", true), row("b", true)), rows(row("b", true), row("a", true)), rows(row("a", true), row("b", false)));
@@ -185,6 +187,8 @@ describe("a merge that lines up is checked as code", () => {
     const imp = 'import { rateLimit } from "sdk";';
     const [b, t] = [file(imp, B, "rateLimit(1);"), file(imp, B, "rateLimit(2);", "rateLimit(1);")];
     held(file(imp, B), file(imp, "rateLimit(2);", B), file(B));
+    const g = (name: string, ...more: string[]) => file(`const ${name} = 1;`, `u(1, ${name});`, "p();", ...more, "q();");
+    held(g("g"), g("g", "u(2, g);"), g("h"));
     held(b, t, file('import { rateLimit as limit } from "sdk";', B, "limit(1);"));
     held(file(B), file('import { extra } from "x";', B, "use(extra);"), file("mine();", B, "const extra = {};"));
   });
