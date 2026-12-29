@@ -69,7 +69,16 @@ export {
   paymentNotifyUrl,
   toMinorUnits,
 } from "./payment-gateway.ts";
-export type { ExpectedPayment, GatewayOrder, PaymentCheck, PaymentGateway, PaymentMismatchField, WebhookVerification } from "./payment-gateway.ts";
+export type {
+  ExpectedPayment,
+  GatewayOrder,
+  PaymentCheck,
+  PaymentGateway,
+  PaymentMismatchField,
+  SubscriptionEvent,
+  SubscriptionWebhookVerification,
+  WebhookVerification,
+} from "./payment-gateway.ts";
 export type { NotConfiguredCode } from "./not-configured.ts";
 export type { RequestContext, SecondFactorState } from "./request-context.ts";
 export {
@@ -138,13 +147,14 @@ export {
   OPERATOR_SUSPENSION_REASON,
   WORKSPACE_REGISTRY_TABLE,
   findWorkspaceMembership,
+  listWorkspaceContacts,
   findWorkspaceRecord,
   findWorkspaceState,
   hasWorkspaceRegistry,
   listWorkspaces,
   setWorkspaceSuspended,
 } from "./workspace-membership.ts";
-export type { SetWorkspaceSuspendedResult, WorkspaceMembership, WorkspaceRecord, WorkspaceState } from "./workspace-membership.ts";
+export type { SetWorkspaceSuspendedResult, WorkspaceContact, WorkspaceMembership, WorkspaceRecord, WorkspaceState } from "./workspace-membership.ts";
 export { hardenedBetterAuthOptions, hashedSessionDatabase } from "./better-auth-hardening.ts";
 export type { BetterAuthHardeningInput } from "./better-auth-hardening.ts";
 export {

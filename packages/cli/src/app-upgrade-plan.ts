@@ -18,6 +18,7 @@ import type { AppPackage, InstallableSet, Wait } from "./app-peers.ts";
 import { WIRED_FILES, planWiring } from "./app-wiring.ts";
 import type { BrickRelease, WiringResult } from "./app-wiring.ts";
 import type { WiringChange } from "./generated-merge.ts";
+import { triggerChanges } from "./app-triggers.ts";
 import type { HonoPackageJson, HonoPlan, HonoUser } from "./app-hono.ts";
 import { migrationFileName, migrationKey, nextMigrationCounter, registeredMigrations, windowsLines, withMigrations } from "./add-entity.ts";
 import type { UpgradeRegistry } from "./npm-registry.ts";
@@ -154,7 +155,7 @@ export function needsAcknowledgement(from: string, kind: MoveKind): boolean {
 }
 
 /** The manifest keys whose change needs something the command does not write (wrangler.jsonc, .dev.vars, who may do what). */
-const HELD_KEYS = ["bindings", "secrets", "requires", "routePrefixes", "triggers", "isolation", "nodes", "adapters"] as const;
+const HELD_KEYS = ["bindings", "secrets", "requires", "routePrefixes", "isolation", "nodes", "adapters"] as const;
 /** The keys whose change shows only in the generated sources, which app-wiring.ts brings to the new release. */
 const WIRED_KEYS = ["provides", "globalTables", "worker", "privacy", "workspaceData", "rateLimits"] as const;
 /** What a changed route leaves for the user: the command regenerates neither description of the app. */
@@ -176,6 +177,9 @@ function manifestChanges(
   const followUps: string[] = [];
   const why = (key: string) => `its manifest changes ${key}, which the app's generated wiring has to match`;
   for (const key of HELD_KEYS) if (normal(before[key]) !== normal(after[key])) held.push(why(key));
+  const triggers = triggerChanges(before, after, lockEntry.settings ?? {});
+  if (triggers.held) held.push(why("triggers"));
+  for (const { id, setting } of triggers.off) followUps.push(`it adds the schedule ${id}, which stays off until the setting ${setting} turns it on`);
   for (const key of WIRED_KEYS) if (normal(before[key]) !== normal(after[key])) wiring.push(why(key));
   // A route that needs no permission: new ones come with the release's notes; for one the app has, it is the user's to decide.
   const routeOf = (r: { method: string; path: string }) => `${r.method} ${r.path}`;

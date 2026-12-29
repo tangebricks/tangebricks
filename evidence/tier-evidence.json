@@ -394,9 +394,9 @@
       "behaviourTest": "bricks/subscription-plans/test/plans.test.ts",
       "executed": true,
       "passed": true,
-      "testsRun": 16,
+      "testsRun": 17,
       "testsSkipped": 0,
-      "assertionCount": 76,
+      "assertionCount": 78,
       "skipped": []
     },
     {
@@ -521,8 +521,8 @@
     }
   ],
   "provenance": {
-    "generatedAt": "2026-12-29T22:41:17.757Z",
-    "gitSha": "b9f8f2ef04500d031968705609c3e3ee55dc2075",
+    "generatedAt": "2026-12-29T23:16:48.594Z",
+    "gitSha": "6c8b06f81c75530b15e7ddea1cde82aee548ad4d",
     "gitDirty": false,
     "generator": "reporters/evidence-reporter.ts",
     "inputKind": "measured"

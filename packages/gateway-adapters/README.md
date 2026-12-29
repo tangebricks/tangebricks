@@ -21,6 +21,11 @@ for a missing, forged or stale signature (the route answers 401), `{ kind: "igno
 that is not about an order (200, so the provider stops retrying), or `{ kind: "order", orderId, providerRef? }`. The
 bricks refuse webhook bodies over 64 KiB with 413 before any signature check.
 
+The optional `verifySubscriptionWebhook` (story 14.11, beta; Stripe only) makes the same signature check and answers a
+recurring subscription's event as `{ kind: "subscription", event }`: `paid`, `payment_failed` or `canceled`, in neutral
+terms. subscription-plans uses it for [past-due plans](../../docs/billing-past-due.md). No adapter starts or cancels a
+subscription.
+
 | Import | Provider |
 |--------|----------|
 | `@tangebricks/gateway-adapters/cashfree` | Cashfree Payment Gateway (PG API): `createCashfreePaymentGateway` |

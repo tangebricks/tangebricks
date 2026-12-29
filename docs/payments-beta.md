@@ -54,6 +54,26 @@ that lacks a secret or a setting answers 503 `NOT_CONFIGURED` and names only wha
 - Each order is applied once, however often the provider delivers its webhook.
 - A forged, unsigned or stale webhook is refused (401). A mismatch is refused (409), and nothing is credited.
 
+## Recurring plans: what happens when a renewal is not paid
+
+This part is newer than the rest, and is not complete. subscription-plans 4.4.0 reads Stripe's signed events for a
+recurring subscription and keeps the workspace's plan in step:
+
+- a paid renewal extends the plan;
+- a failed charge makes it `past_due`. The customer keeps everything for `pastDueGraceDays` (3 days by default), and with
+  `dunningEmails` on, the people who manage billing get an email at each step;
+- if nothing is paid by then, the workspace goes to the default plan. A later payment for a running period brings the plan
+  back.
+
+**What is not there yet:** the app does not start a recurring subscription, so only your own code can link one, and it has no
+customer portal link. **It also does not cancel one at Stripe.** Canceling in the app, or switching to a free plan, changes
+the plan in the app while Stripe goes on charging: cancel at Stripe too. A payment with a coupon, tax or proration is not
+applied to the plan; platform operators see it at `GET /plans/unapplied-payments` until your code settles it. Cashfree subscriptions are not supported.
+
+How to turn it on, and what your customer sees at each step:
+[subscription-plans README](../bricks/subscription-plans/README.md#past-due-plans-dunning-emails-and-plan-gates-beta-story-1411).
+Every rule: [the design note](billing-past-due.md).
+
 ## Read before you configure
 
 - [credit-wallet README](../bricks/credit-wallet/README.md): "Taking real payments by configuration" has every setting,

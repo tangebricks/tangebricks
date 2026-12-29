@@ -76,6 +76,32 @@ export const AI_SPEND_CAPS_BLUEPRINT = {
 } as const;
 
 /**
+ * Story 14.11: a plan a Stripe subscription pays for, with its dunning emails on (kept in the outbox: no sender is
+ * configured) and rbac-policy deciding who gets them, for packages/assembler/test/past-due.attack.test.ts. The webhook
+ * secret is a fixture of that test; no provider is called.
+ */
+export const PAST_DUE_BLUEPRINT = {
+  project: "past-due-plans",
+  bricks: [
+    "multi-workspace",
+    "core-auth",
+    "rbac-policy",
+    "audit-trail",
+    "omnichannel-outbound",
+    {
+      id: "subscription-plans",
+      config: {
+        planCatalog: "free:0:month,pro:4900:month",
+        paymentProvider: "stripe",
+        paymentEnvironment: "sandbox",
+        paymentCurrency: "INR",
+        dunningEmails: true,
+      },
+    },
+  ],
+} as const;
+
+/**
  * Issue #154: marketplace-splits in a real app. It is quarantined, so max-compatible and its attack suite leave it out;
  * packages/assembler/test/marketplace-splits.attack.test.ts attacks this app instead.
  */

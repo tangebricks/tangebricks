@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.2.0 — the permission resolver outside a request (story 14.11)
+
+### Added
+
+- `permissionResolverFor`, offered to other bricks as `permission-resolver.permissionResolverFor`: the decision the routes
+  use, for a schedule. subscription-plans 4.4.0 uses it to find who may manage billing.
+
 ## 3.1.2 — hono 4.13.26
 
 ### Security
