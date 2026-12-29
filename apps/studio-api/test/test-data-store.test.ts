@@ -30,10 +30,6 @@ import studioAuthOrgsSql from "../migrations/0001_studio_auth_orgs.sql?raw";
 import studioSecretVaultSql from "../migrations/0002_studio_secret_vault.sql?raw";
 import cp5DeployTokensSql from "../migrations/0003_cp5_deploy_tokens.sql?raw";
 import approvalsSql from "../migrations/0006_approval_requests.sql?raw";
-import indexSource from "../src/index.ts?raw";
-import authSource from "../src/auth.ts?raw";
-import blueprintDoSource from "../src/blueprint-do.ts?raw";
-import projectPurgeSource from "../src/project-purge.ts?raw";
 import { createStudioApiApp, ensureStudioD1Schema, getStudioSandboxPlatform, resetStudioDeployTestState } from "../src/index.ts";
 import type { StudioApiEnv } from "../src/index.ts";
 import { SCHEMA_APPLIED_TABLE, applyProjectDataSchema } from "../src/project-data-schema.ts";
@@ -42,6 +38,7 @@ import { DurableSandboxPlatform, TEST_STORE_SANDBOX_ID, sandboxDurableObjectName
 import type { SandboxDoNamespace } from "../src/sandbox-do.ts";
 import { placeholderExecutors } from "./placeholder-executors.ts";
 
+const studioSources = import.meta.glob("../src/**/*.ts", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 const rawEnv = env as unknown as StudioApiEnv;
 const studioDb = rawEnv.STUDIO_DB as D1Like;
 /** The suite's DB binding: a shared database. Studio must never write a project's rows there. */
@@ -580,7 +577,9 @@ describe("Story 11.25: test runs write to the project's own test store", () => {
   });
 
   it("no studio-api source reads env.DB", () => {
-    for (const [name, source] of Object.entries({ index: indexSource, auth: authSource, blueprintDo: blueprintDoSource, projectPurge: projectPurgeSource })) {
+    // every source file: a route that moves out of index.ts is still read
+    expect(Object.keys(studioSources)).toEqual(expect.arrayContaining(["../src/index.ts", "../src/routes/logs.ts"]));
+    for (const [name, source] of Object.entries(studioSources)) {
       const code = source
         .split("\n")
         .filter((line) => !/^\s*(\*|\/\/|\/\*)/.test(line))
