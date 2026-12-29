@@ -108,6 +108,7 @@ import {
 } from "./auth.ts";
 import type { StudioAuditLogInput, StudioAuthSession, StudioAuthUser, StudioCaller, StudioMcpScope, StudioOrgRole, StudioOrgRoleInput } from "./auth.ts";
 import { BlueprintDO, STUDIO_API_MIGRATION_SQL, ensureStudioD1Schema, generateBatchSummary } from "./blueprint-do.ts";
+import { oneSchemaCheckPerRequest } from "./studio-schema-check.ts";
 import { DurableSandboxPlatform, SandboxDO, TEST_STORE_SANDBOX_ID, selectSandboxPlatform } from "./sandbox-do.ts";
 import type { ProjectDataStoreKind, SandboxDoNamespace, TestStoreStatus } from "./sandbox-do.ts";
 import { ProjectDataSchemaError, ProjectDataStoreError, applyCreateOnlySchema } from "./project-data-schema.ts";
@@ -1647,6 +1648,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     return c.text("Internal Server Error", 500);
   });
 
+  app.use("*", oneSchemaCheckPerRequest);
+
   // Story 0.14: CSRF (Origin check on cookie-authenticated writes) and the CORS allow-list (PX_ALLOWED_ORIGINS) for
   // every route. Signed webhook ingress keeps its own signature check and is not Origin-checked.
   app.use("*", createHttpGuard({ exemptPaths: STUDIO_SIGNED_INGRESS_PATHS }));
@@ -2247,20 +2250,11 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         const db = c.env.STUDIO_DB;
         await ensureStudioD1Schema(db);
         const boundRefs = new Set<string>();
-        const vaultRows = await db
-          .prepare("SELECT ref FROM studio_secret_vault WHERE project_id = ? AND status = 'valid'")
-          .bind(project)
-          .all<{ ref: string }>();
-        for (const r of vaultRows.results ?? []) {
-          boundRefs.add(r.ref);
-        }
-        const connRows = await db
-          .prepare("SELECT ref FROM studio_connections_metadata WHERE project_id = ? AND status = 'connected'")
-          .bind(project)
-          .all<{ ref: string }>();
-        for (const r of connRows.results ?? []) {
-          boundRefs.add(r.ref);
-        }
+        const refRows = await db.batch([
+          db.prepare("SELECT ref FROM studio_secret_vault WHERE project_id = ? AND status = 'valid'").bind(project),
+          db.prepare("SELECT ref FROM studio_connections_metadata WHERE project_id = ? AND status = 'connected'").bind(project),
+        ]);
+        for (const row of refRows.flatMap((r) => (r.results ?? []) as Array<{ ref: string }>)) boundRefs.add(row.ref);
 
         if (boundRefs.size > 0) {
           const stateObj = body.state as ProjectStatePayload["state"] | undefined;

@@ -10,6 +10,7 @@ import { hardenedBetterAuthOptions, hashedSessionDatabase, isPlatformOperator, r
 import type { D1Like, RateLimitRule } from "@tangebricks/sdk";
 import { ensureStudioD1Schema } from "./blueprint-do.ts";
 import type { AuthorAttribution, StudioApiEnv } from "./blueprint-do.ts";
+import { firstRowOnCurrentSchema } from "./studio-schema-check.ts";
 import { recordStudioOnboardingEvent } from "./security/token-vault.ts";
 import { instantiateStarterTemplateForProject } from "./templates.ts";
 import { emitAgentConnected } from "./agent-events.ts";
@@ -305,31 +306,33 @@ export async function resolveStudioCaller(
   request: Request,
 ): Promise<{ ok: true; caller: StudioCaller } | { ok: false; status: 401; error: { code: string; message: string } }> {
   const db = env.STUDIO_DB;
-  await ensureStudioD1Schema(db);
-
   const { bearerToken, presentedCredentials } = normalizeStudioAuthHeaders(request.headers);
 
   // 1. Check scoped MCP token if a Bearer token was presented
   if (bearerToken) {
     const tokenHash = await sha256Hex(bearerToken);
-    const mcpTokenRow = await db
+    const lookup = db
       .prepare(
-        `SELECT id, org_id, project_id, user_id, client_name, scopes, revoked_at, last_used_at
-         FROM studio_mcp_tokens
-         WHERE token_hash = ?
+        // The owner's current role comes with the token, in one read; no row in studio_org_members leaves it null.
+        `SELECT t.id, t.org_id, t.project_id, t.user_id, t.client_name, t.scopes, t.revoked_at, t.last_used_at, m.role AS owner_role
+         FROM studio_mcp_tokens t
+         LEFT JOIN studio_org_members m ON m.org_id = t.org_id AND m.user_id = t.user_id
+         WHERE t.token_hash = ?
          LIMIT 1`,
       )
-      .bind(tokenHash)
-      .first<{
-        id: string;
-        org_id: string;
-        project_id: string | null;
-        user_id: string;
-        client_name: string;
-        scopes: string;
-        revoked_at: string | null;
-        last_used_at: string | null;
-      }>();
+      .bind(tokenHash);
+    // The request's first read carries the schema comparison with it.
+    const mcpTokenRow = await firstRowOnCurrentSchema<{
+      id: string;
+      org_id: string;
+      project_id: string | null;
+      user_id: string;
+      client_name: string;
+      scopes: string;
+      revoked_at: string | null;
+      last_used_at: string | null;
+      owner_role: StudioOrgRole | null;
+    }>(db, ensureStudioD1Schema, lookup);
 
     if (mcpTokenRow) {
       if (mcpTokenRow.revoked_at !== null) {
@@ -356,12 +359,7 @@ export async function resolveStudioCaller(
         };
       }
 
-      const memberRow = await db
-        .prepare(`SELECT role FROM studio_org_members WHERE org_id = ? AND user_id = ? LIMIT 1`)
-        .bind(mcpTokenRow.org_id, mcpTokenRow.user_id)
-        .first<{ role: StudioOrgRole }>();
-
-      if (!memberRow) {
+      if (!mcpTokenRow.owner_role) {
         return {
           ok: false,
           status: 401,
@@ -386,7 +384,7 @@ export async function resolveStudioCaller(
           kind: "mcp_token",
           userId: mcpTokenRow.user_id,
           orgId: mcpTokenRow.org_id,
-          orgRole: memberRow.role,
+          orgRole: mcpTokenRow.owner_role,
           tokenId: mcpTokenRow.id,
           clientName: mcpTokenRow.client_name,
           projectId: mcpTokenRow.project_id,
@@ -696,8 +694,18 @@ export async function authorizeProjectAccess(
 > {
   await ensureStudioD1Schema(db);
 
+  // The project's org and the caller's current role in it, in one read (null: not a member).
   const readRow = () =>
-    db.prepare("SELECT project_id, org_id FROM projects WHERE project_id = ? LIMIT 1").bind(project).first<{ project_id: string; org_id: string }>();
+    db
+      .prepare(
+        `SELECT p.project_id, p.org_id, m.role AS caller_role
+         FROM projects p
+         LEFT JOIN studio_org_members m ON m.org_id = p.org_id AND m.user_id = ?
+         WHERE p.project_id = ?
+         LIMIT 1`,
+      )
+      .bind(caller.userId, project)
+      .first<{ project_id: string; org_id: string; caller_role: StudioOrgRole | null }>();
   let projectRow = await readRow();
 
   // An MCP token is bound to one project; any other project, in its org or not, is refused.
@@ -756,11 +764,15 @@ export async function authorizeProjectAccess(
   if (caller.kind === "mcp_token") {
     role = caller.orgRole;
   } else {
-    const memberRow = await db
-      .prepare("SELECT role FROM studio_org_members WHERE org_id = ? AND user_id = ? LIMIT 1")
-      .bind(targetOrgId, caller.userId)
-      .first<{ role: StudioOrgRole }>();
-    if (!memberRow) {
+    role = projectRow
+      ? projectRow.caller_role
+      : ((
+          await db
+            .prepare("SELECT role FROM studio_org_members WHERE org_id = ? AND user_id = ? LIMIT 1")
+            .bind(targetOrgId, caller.userId)
+            .first<{ role: StudioOrgRole }>()
+        )?.role ?? null);
+    if (!role) {
       return {
         ok: false,
         status: 403,
@@ -772,7 +784,6 @@ export async function authorizeProjectAccess(
         },
       };
     }
-    role = memberRow.role;
   }
 
   const scopes = caller.kind === "mcp_token" ? caller.scopes : undefined;
@@ -1744,16 +1755,22 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
         },
       });
     }
-    await ensurePersonalDefaultOrg(c.env.STUDIO_DB, resolved.caller.userId, resolved.caller.displayName ?? resolved.caller.email);
-    const orgsResult = await c.env.STUDIO_DB.prepare(
-      `SELECT o.id, o.slug, o.name, m.role, o.created_at
-       FROM studio_orgs o
-       JOIN studio_org_members m ON m.org_id = o.id
-       WHERE m.user_id = ?
-       ORDER BY o.created_at ASC`,
-    )
-      .bind(resolved.caller.userId)
-      .all<{ id: string; slug: string; name: string; role: StudioOrgRole; created_at: string }>();
+    const { userId, displayName, email } = resolved.caller;
+    const listOrgs = () =>
+      c.env.STUDIO_DB.prepare(
+        `SELECT o.id, o.slug, o.name, m.role, o.created_at
+         FROM studio_orgs o
+         JOIN studio_org_members m ON m.org_id = o.id
+         WHERE m.user_id = ?
+         ORDER BY o.created_at ASC`,
+      )
+        .bind(userId)
+        .all<{ id: string; slug: string; name: string; role: StudioOrgRole; created_at: string }>();
+    let orgsResult = await listOrgs();
+    if ((orgsResult.results ?? []).length === 0) {
+      await ensurePersonalDefaultOrg(c.env.STUDIO_DB, userId, displayName ?? email);
+      orgsResult = await listOrgs();
+    }
 
     return c.json({
       user: {

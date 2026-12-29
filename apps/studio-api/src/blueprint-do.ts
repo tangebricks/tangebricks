@@ -1,5 +1,7 @@
 import type { DurableObject as CfDurableObject } from "cloudflare:workers";
 import { STUDIO_PREVIEW_WORKSPACE } from "./preview-workspace.ts";
+import { addMissingColumns, isStudioSchemaCurrent, rememberStudioSchema } from "./studio-schema-check.ts";
+import type { AddedColumn } from "./studio-schema-check.ts";
 import { approvalInboxTitle, deliverInboxFrame, emitInboxEvent, inboxFrameOf } from "./inbox-events.ts";
 import { agentConnectedFrameOf, deliverAgentFrame } from "./agent-events.ts";
 import type { InboxFrame, InboxSocketTarget } from "./inbox-events.ts";
@@ -328,27 +330,37 @@ const PROJECT_PURGE_BACKFILL_SOURCES: ReadonlyArray<{ table: string; column: str
 ];
 const projectPurgeMarkersBackfilled = new WeakSet<object>();
 
-async function backfillProjectPurgeMarkersOnce(db: D1Like): Promise<void> {
-  if (projectPurgeMarkersBackfilled.has(db)) return;
+/** Returns whether every source has been read (now or earlier in this isolate). */
+async function backfillProjectPurgeMarkersOnce(db: D1Like): Promise<boolean> {
+  if (projectPurgeMarkersBackfilled.has(db)) return true;
   const nowIso = new Date().toISOString();
+  const markFrom = ({ table, column }: { table: string; column: string }) =>
+    db
+      .prepare(
+        `INSERT OR IGNORE INTO studio_project_purges (project_id, org_id, requested_at)
+         SELECT DISTINCT ${column}, 'unknown', ? FROM ${table} WHERE ${column} NOT IN (SELECT project_id FROM projects)`,
+      )
+      .bind(nowIso);
+  try {
+    await db.batch(PROJECT_PURGE_BACKFILL_SOURCES.map(markFrom));
+    projectPurgeMarkersBackfilled.add(db);
+    return true;
+  } catch {
+    // One source failed and the batch rolled back: read them one by one, so the others are still marked.
+  }
   let done = true;
-  for (const { table, column } of PROJECT_PURGE_BACKFILL_SOURCES) {
+  for (const source of PROJECT_PURGE_BACKFILL_SOURCES) {
     try {
-      await db
-        .prepare(
-          `INSERT OR IGNORE INTO studio_project_purges (project_id, org_id, requested_at)
-           SELECT DISTINCT ${column}, 'unknown', ? FROM ${table} WHERE ${column} NOT IN (SELECT project_id FROM projects)`,
-        )
-        .bind(nowIso)
-        .run();
+      await markFrom(source).run();
     } catch (error) {
       if (!isMissingTableError(error)) {
         done = false;
-        console.error(`purge marker backfill from ${table} failed:`, error instanceof Error ? error.message : error);
+        console.error(`purge marker backfill from ${source.table} failed:`, error instanceof Error ? error.message : error);
       }
     }
   }
   if (done) projectPurgeMarkersBackfilled.add(db);
+  return done;
 }
 
 function isMissingTableError(error: unknown): boolean {
@@ -846,23 +858,30 @@ ${STUDIO_CONNECTED_PROJECTS_DDL.map((sql) => `${sql};`).join("\n")}
 `;
 
 /** AD-V8: approval requests for destructive actions an MCP agent asks for (see approvals.ts and migration 0006). */
-export const STUDIO_APPROVAL_REQUESTS_DDL: readonly string[] = [
+const STUDIO_APPROVAL_REQUESTS_DDL: readonly string[] = [
   "CREATE TABLE IF NOT EXISTS studio_approval_requests (id TEXT PRIMARY KEY, org_id TEXT NOT NULL, project_id TEXT NOT NULL, action TEXT NOT NULL, env TEXT NOT NULL DEFAULT '', target TEXT NOT NULL DEFAULT '', blueprint_rev INTEGER NOT NULL, plan_fingerprint TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected', 'consumed')), requested_by_token TEXT NOT NULL, decided_by_user TEXT, summary_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, decided_at TEXT, consumed_at TEXT, expires_at TEXT NOT NULL)",
   "CREATE INDEX IF NOT EXISTS studio_approval_requests_project_idx ON studio_approval_requests(org_id, project_id, status, created_at)",
 ];
 
 /**
  * Story 8.10: the step times, added to deployment_steps tables created before they existed (nullable, so old rows read as
- * null). Tables created now already have them. A database is marked done (per isolate) only when every ALTER either
- * added its column or found it there already (a duplicate-column error); any other error leaves it unmarked, so the next
- * request tries again.
+ * null). Tables created now already have them. A database is marked done (per isolate) only when every column was added or
+ * found there already; any other error leaves it unmarked, so the next request tries again.
  */
-const SANDBOX_DEPLOY_TIMING_COLUMNS: readonly string[] = [
-  "ALTER TABLE deployment_steps ADD COLUMN started_at TEXT",
-  "ALTER TABLE deployment_steps ADD COLUMN finished_at TEXT",
-  "ALTER TABLE deployment_steps ADD COLUMN duration_ms INTEGER",
+const SANDBOX_DEPLOY_TIMING_COLUMNS: readonly AddedColumn[] = [
+  { table: "deployment_steps", column: "started_at", type: "TEXT" },
+  { table: "deployment_steps", column: "finished_at", type: "TEXT" },
+  { table: "deployment_steps", column: "duration_ms", type: "INTEGER" },
 ];
 const sandboxDeployTimingColumnsAdded = new WeakSet<object>();
+
+/** Returns whether the columns are there. Exported for its test only. */
+export async function addSandboxDeployTimingColumnsOnce(db: D1Like): Promise<boolean> {
+  if (sandboxDeployTimingColumnsAdded.has(db)) return true;
+  if (!(await addMissingColumns(db, SANDBOX_DEPLOY_TIMING_COLUMNS))) return false;
+  sandboxDeployTimingColumnsAdded.add(db);
+  return true;
+}
 
 /** Story 8.2 (AD-9): the plain summary and risk stored on each proposal, added to proposals tables created before them. */
 const PROPOSAL_DESCRIPTION_COLUMNS: readonly string[] = [
@@ -891,23 +910,6 @@ function isDuplicateColumnError(error: unknown): boolean {
   return /duplicate column/i.test(message);
 }
 
-/** Exported for its test only. */
-export async function addSandboxDeployTimingColumnsOnce(db: D1Like): Promise<void> {
-  if (sandboxDeployTimingColumnsAdded.has(db)) return;
-  let allPresent = true;
-  for (const sql of SANDBOX_DEPLOY_TIMING_COLUMNS) {
-    try {
-      await db.prepare(sql).run();
-    } catch (error) {
-      if (!isDuplicateColumnError(error)) {
-        allPresent = false;
-        console.error("deployment_steps timing column not added yet:", error instanceof Error ? error.message : error);
-      }
-    }
-  }
-  if (allPresent) sandboxDeployTimingColumnsAdded.add(db);
-}
-
 /** Story 11.15: a user id as studio-api writes it (Better Auth ids and seeded test ids); the socket tag is built from it. */
 const SOCKET_USER_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
@@ -918,7 +920,32 @@ function socketUserTag(userId: string): string {
   return `user:${userId}`;
 }
 
+/**
+ * Columns added after their table first shipped, for databases made before them (their migrations are no-ops, see 0011).
+ * Null in an old row means: `studio_mcp_tokens.project_id` an org-wide token, refused since story 0.15; `issued_at` falls
+ * back to `created_at` (11.16); `display_name` none, the slug is shown (11.17).
+ * `last_used_at` is 11.12, `last_check_json` a deploy token's last Re-check (11.3), `authorized_at` the last provider
+ * sign-in (11.10), `pending_at` a token saved while it lacks a permission (11.11).
+ */
+const STUDIO_ADDED_COLUMNS: readonly AddedColumn[] = [
+  { table: "projects", column: "org_id", type: "TEXT NOT NULL DEFAULT 'org_default'" },
+  { table: "deployments", column: "rollback_from_deploy_id", type: "TEXT" },
+  { table: "studio_mcp_tokens", column: "project_id", type: "TEXT" },
+  { table: "studio_mcp_tokens", column: "last_used_at", type: "TEXT" },
+  { table: "deploy_tokens", column: "last_check_json", type: "TEXT" },
+  { table: "studio_connections_metadata", column: "authorized_at", type: "TEXT" },
+  { table: "studio_org_invites", column: "issued_at", type: "TEXT" },
+  { table: "deploy_tokens", column: "pending_at", type: "TEXT" },
+  { table: "projects", column: "display_name", type: "TEXT" },
+];
+
+/**
+ * Creates or completes Studio's tables. Safe to call from every route: when the database still has the schema it had after
+ * this isolate's last complete step, that is one small read, once per request (story 16.2, studio-schema-check.ts). A new
+ * database, or one with a part missing, gets the whole step.
+ */
 export async function ensureStudioD1Schema(db: D1Like): Promise<void> {
+  if (await isStudioSchemaCurrent(db)) return;
   await db.batch([
     db.prepare(
       'CREATE TABLE IF NOT EXISTS "user" ("id" text NOT NULL PRIMARY KEY, "name" text NOT NULL, "email" text NOT NULL UNIQUE, "emailVerified" integer NOT NULL DEFAULT 0, "image" text, "createdAt" date NOT NULL, "updatedAt" date NOT NULL)',
@@ -1060,51 +1087,7 @@ export async function ensureStudioD1Schema(db: D1Like): Promise<void> {
     db.prepare(STUDIO_PROJECT_PURGES_DDL),
     db.prepare("CREATE INDEX IF NOT EXISTS studio_audit_log_project_idx ON studio_audit_log(project_id, org_id)"),
   ]);
-  await db
-    .prepare("ALTER TABLE projects ADD COLUMN org_id TEXT NOT NULL DEFAULT 'org_default'")
-    .run()
-    .catch(() => {});
-  await db
-    .prepare("ALTER TABLE deployments ADD COLUMN rollback_from_deploy_id TEXT")
-    .run()
-    .catch(() => {});
-  await addSandboxDeployTimingColumnsOnce(db);
-  // Story 0.15: every MCP token is bound to one project. Older databases get the column here; rows
-  // without a project are refused by resolveStudioCaller.
-  await db
-    .prepare("ALTER TABLE studio_mcp_tokens ADD COLUMN project_id TEXT")
-    .run()
-    .catch(() => {});
-  // Story 11.12: when each token was last used. Added here only (migration 0011 is a no-op, see its comment). Only the
-  // duplicate-column answer means the column is there; anything else is logged, since every token call reads it.
-  await db
-    .prepare("ALTER TABLE studio_mcp_tokens ADD COLUMN last_used_at TEXT")
-    .run()
-    .catch((error: unknown) => {
-      if (!/duplicate column name/i.test(error instanceof Error ? `${error.message} ${String((error as { cause?: unknown }).cause ?? "")}` : String(error))) {
-        console.error("studio_mcp_tokens.last_used_at column not added:", error instanceof Error ? error.message : error);
-      }
-    });
-  // Story 11.3: each deploy token's last Re-check result (passed or not). Added here only, as last_used_at is (migration
-  // 0012 is a no-op for the same reason as 0011).
-  await db
-    .prepare("ALTER TABLE deploy_tokens ADD COLUMN last_check_json TEXT")
-    .run()
-    .catch((error: unknown) => {
-      if (!/duplicate column name/i.test(error instanceof Error ? `${error.message} ${String((error as { cause?: unknown }).cause ?? "")}` : String(error))) {
-        console.error("deploy_tokens.last_check_json column not added:", error instanceof Error ? error.message : error);
-      }
-    });
-  // Story 11.10: when a provider sign-in last completed for a connection (set only by the OAuth callback). Added here
-  // only, as last_used_at is (migration 0013 is a no-op for the same reason as 0011).
-  await db
-    .prepare("ALTER TABLE studio_connections_metadata ADD COLUMN authorized_at TEXT")
-    .run()
-    .catch((error: unknown) => {
-      if (!/duplicate column name/i.test(error instanceof Error ? `${error.message} ${String((error as { cause?: unknown }).cause ?? "")}` : String(error))) {
-        console.error("studio_connections_metadata.authorized_at column not added:", error instanceof Error ? error.message : error);
-      }
-    });
+  let complete = true;
   // Story 11.16: in-app invites to an organization (migration 0014 is a no-op; the table is made here). An invite is
   // pending until the invited person accepts or declines it, an owner or admin cancels it, or it expires. At most one
   // pending invite per org and email.
@@ -1114,41 +1097,8 @@ export async function ensureStudioD1Schema(db: D1Like): Promise<void> {
     ),
     db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS studio_org_invites_pending_idx ON studio_org_invites(org_id, email) WHERE status = 'pending'"),
     db.prepare("CREATE INDEX IF NOT EXISTS studio_org_invites_email_idx ON studio_org_invites(email, status)"),
-  ]);
-  // Story 11.16 review: when the invite was first issued (a refresh never moves it; created_at and expires_at do). The
-  // account-age check for an owner or admin accept compares against it. Earlier builds of this story made the table
-  // without the column, so it is added here too; a row without it falls back to created_at.
-  await db
-    .prepare("ALTER TABLE studio_org_invites ADD COLUMN issued_at TEXT")
-    .run()
-    .catch((error: unknown) => {
-      if (!/duplicate column name/i.test(error instanceof Error ? `${error.message} ${String((error as { cause?: unknown }).cause ?? "")}` : String(error))) {
-        console.error("studio_org_invites.issued_at column not added:", error instanceof Error ? error.message : error);
-      }
-    });
-  // Story 11.11: a token saved while it still lacks a permission (the connect sheet's Re-check finishes it). Added here
-  // only, as last_used_at is (migration 0015 is a no-op for the same reason as 0011).
-  await db
-    .prepare("ALTER TABLE deploy_tokens ADD COLUMN pending_at TEXT")
-    .run()
-    .catch((error: unknown) => {
-      if (!/duplicate column name/i.test(error instanceof Error ? `${error.message} ${String((error as { cause?: unknown }).cause ?? "")}` : String(error))) {
-        console.error("deploy_tokens.pending_at column not added:", error instanceof Error ? error.message : error);
-      }
-    });
-  // Story 11.17: a project's display name (migration 0016 is a no-op; the column is added here). Null means none: the
-  // slug is shown. The Blueprint DO's own projects table is not touched; the name lives on STUDIO_DB only.
-  await db
-    .prepare("ALTER TABLE projects ADD COLUMN display_name TEXT")
-    .run()
-    .catch((error: unknown) => {
-      if (!/duplicate column name/i.test(error instanceof Error ? `${error.message} ${String((error as { cause?: unknown }).cause ?? "")}` : String(error))) {
-        console.error("projects.display_name column not added:", error instanceof Error ? error.message : error);
-      }
-    });
-  // Story 12.2: web push subscriptions, one row per device and org (migration 0017 is a no-op; the table is made here).
-  // Keyed by the org and the endpoint's sha256 (endpoint_hash); the sender (12.7) reads it.
-  await db.batch([
+    // Story 12.2: web push subscriptions, one row per device and org (migration 0017 is a no-op; the table is made here).
+    // Keyed by the org and the endpoint's sha256 (endpoint_hash); the sender (12.7) reads it.
     db.prepare(
       "CREATE TABLE IF NOT EXISTS studio_push_subscriptions (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, org_id TEXT NOT NULL, endpoint TEXT NOT NULL, endpoint_hash TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL, device_label TEXT, vapid_key_id TEXT NOT NULL, created_at TEXT NOT NULL, last_seen_at TEXT NOT NULL, last_success_at TEXT, failure_count INTEGER NOT NULL DEFAULT 0, expires_at TEXT, UNIQUE (org_id, endpoint_hash))",
     ),
@@ -1159,9 +1109,13 @@ export async function ensureStudioD1Schema(db: D1Like): Promise<void> {
     ),
     db.prepare("CREATE INDEX IF NOT EXISTS studio_push_sends_project_idx ON studio_push_sends(project_id, sent_at)"),
   ]);
+  // Columns that older databases lack (studio-schema-check.ts); a failure is logged and tried again on the next request.
+  if (!(await addMissingColumns(db, STUDIO_ADDED_COLUMNS))) complete = false;
+  if (!(await addSandboxDeployTimingColumnsOnce(db))) complete = false;
   // Story 0.21: the shared rate limiter's counters for the custom login and signup (hashed keys only, no workspace).
   // A failure is logged, not thrown: the limiter then fails closed with 503 RATE_LIMIT_UNAVAILABLE on auth routes.
   await applyMigration(db, PX_RATE_LIMITS_DDL).catch((error: unknown) => {
+    complete = false;
     console.error("px_rate_limits schema step failed:", error instanceof Error ? error.message : error);
   });
   // Story 0.14: session tokens are stored as sha256 digests. Rows written before that still hold the raw token; this
@@ -1170,7 +1124,9 @@ export async function ensureStudioD1Schema(db: D1Like): Promise<void> {
   await hashLegacySessionTokensOnce(db);
   await db.prepare("CREATE INDEX IF NOT EXISTS studio_mcp_tokens_org_project_idx ON studio_mcp_tokens(org_id, project_id)").run();
   await ensureTelemetryTables(db);
-  await backfillProjectPurgeMarkersOnce(db);
+  if (!(await backfillProjectPurgeMarkersOnce(db))) complete = false;
+  // Story 16.2: remembered for this isolate only when nothing above was left undone.
+  if (complete) await rememberStudioSchema(db);
 }
 
 function summarizeOp(op: Op): string {
