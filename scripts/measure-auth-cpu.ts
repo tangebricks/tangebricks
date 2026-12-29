@@ -109,7 +109,9 @@ const MIGRATION = readFileSync(new URL("../bricks/core-auth/migrations/0001_core
 const PASSKEY_MIGRATION = readFileSync(new URL("../bricks/core-auth/migrations/0002_passkeys.sql", import.meta.url), "utf8");
 
 // Story 14.8: two-factor sign-in.
-const TWO_FACTOR_MIGRATION = readFileSync(new URL("../bricks/core-auth/migrations/0003_two_factor.sql", import.meta.url), "utf8");
+const LATER_MIGRATIONS = ["0003_two_factor.sql", "0004_one_account_per_provider_identity.sql"]
+  .map((name) => readFileSync(new URL(`../bricks/core-auth/migrations/${name}`, import.meta.url), "utf8"))
+  .join("\n");
 
 const ENTRY = `
 import { Hono } from "hono";
@@ -140,7 +142,7 @@ app.get("/__noop", (c) => c.text("ok"));
 app.post("/__setup", async (c) => {
   await applyMigration(c.env.DB, c.env.MIGRATION_SQL);
   await applyMigration(c.env.DB, c.env.PASSKEY_MIGRATION_SQL);
-  await applyMigration(c.env.DB, c.env.TWO_FACTOR_MIGRATION_SQL);
+  await applyMigration(c.env.DB, c.env.LATER_MIGRATIONS_SQL);
   await applyMigration(c.env.DB, PX_RATE_LIMITS_DDL);
   await passkeyFixture();
   return c.text("ok");
@@ -232,7 +234,7 @@ const mf = new Miniflare(
     bindings: {
       MIGRATION_SQL: MIGRATION,
       PASSKEY_MIGRATION_SQL: PASSKEY_MIGRATION,
-      TWO_FACTOR_MIGRATION_SQL: TWO_FACTOR_MIGRATION,
+      LATER_MIGRATIONS_SQL: LATER_MIGRATIONS,
       BETTER_AUTH_SECRET: "test-only-bench-secret-0123456789abcdef0123",
       PX_ALLOWED_ORIGINS: ORIGIN,
       GITHUB_CLIENT_ID: "bench-github-client-id",

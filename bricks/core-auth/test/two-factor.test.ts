@@ -14,6 +14,7 @@ import workspaces3 from "../../multi-workspace/migrations/0003_two_factor_rule.s
 import auth1 from "../migrations/0001_core_auth.sql?raw";
 import auth2 from "../migrations/0002_passkeys.sql?raw";
 import auth3 from "../migrations/0003_two_factor.sql?raw";
+import auth4 from "../migrations/0004_one_account_per_provider_identity.sql?raw";
 import manifest from "../brick.manifest.json";
 import { STEP_UP_SECONDS, createAuthRoutes, createBetterAuth, secondFactorRecent, sessionMiddleware, twoFactorOn } from "../src/index.ts";
 import type { AuthEnv } from "../src/index.ts";
@@ -1057,7 +1058,7 @@ describe("it stays with the account", () => {
     expect((await browser.call("GET", "/api/auth/two-factor")).json).toEqual({ enabled: false, enabledAt: null, recoveryCodesLeft: 0 });
     const setup = await browser.call("POST", "/api/auth/two-factor/setup");
     expect([setup.status, setup.json.error.code]).toEqual([503, "MIGRATION_REQUIRED"]);
-    for (const sql of [auth3, workspaces3]) await applyMigration(db, sql);
+    for (const sql of [auth3, auth4, workspaces3]) await applyMigration(db, sql);
     expect(await browser.signedIn()).toBe(true);
     expect(await sessions(id)).toBe(1);
     expect((await browser.call("GET", "/api/things", undefined, { headers: { "x-workspace-id": ws } })).status).toBe(200);

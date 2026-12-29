@@ -2,7 +2,7 @@
 
 # Core Authentication
 
-`@tangebricks/core-auth` · version 2.9.0 · production tier · identity
+`@tangebricks/core-auth` · version 3.0.0 · production tier · identity
 
 > Passwordless sign-in (email codes, links, passkeys, GitHub, Google, Microsoft, Apple), optional two-factor; passwords on the paid profile.
 
@@ -71,6 +71,7 @@ More in the brick's [README](../../bricks/core-auth/README.md).
 - `0001_core_auth.sql`
 - `0002_passkeys.sql`
 - `0003_two_factor.sql`
+- `0004_one_account_per_provider_identity.sql`
 
 ## Conformance
 

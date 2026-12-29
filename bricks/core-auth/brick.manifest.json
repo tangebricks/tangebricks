@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "kind": "brick",
   "id": "core-auth",
-  "version": "2.9.0",
+  "version": "3.0.0",
   "trust": "first-party",
   "provides": [
     "user-identity",
@@ -12,7 +12,8 @@
   "migrations": [
     "migrations/0001_core_auth.sql",
     "migrations/0002_passkeys.sql",
-    "migrations/0003_two_factor.sql"
+    "migrations/0003_two_factor.sql",
+    "migrations/0004_one_account_per_provider_identity.sql"
   ],
   "routePrefixes": [
     "auth"

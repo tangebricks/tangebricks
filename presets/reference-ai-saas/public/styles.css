@@ -19,6 +19,10 @@ form {
   border: 1px solid #8884;
   border-radius: 0.5rem;
 }
+/* `display` above would show a form the page has hidden. */
+[hidden] {
+  display: none !important;
+}
 label {
   display: grid;
   gap: 0.25rem;

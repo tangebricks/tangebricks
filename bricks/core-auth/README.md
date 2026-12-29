@@ -347,6 +347,58 @@ Good to know:
   suggest a passkey or a second provider before they unlink Apple.
 - No Apple token is kept, so deleting an account here does not tell Apple. The user can remove the app in their Apple Account settings.
 
+### Calling a provider's API
+
+A sign-in needs nothing from GitHub or Google afterwards, so by default none of their tokens is stored. If your app calls
+their API for its users (reads their repositories or calendar, say), name the provider and the scopes where `src/index.ts`
+creates the auth routes:
+
+```ts
+export const providerTokens = {
+  github: { scopes: ["repo"] },
+  google: { scopes: ["https://www.googleapis.com/auth/calendar.readonly"], offline: true },
+};
+createAuthRoutes({ /* what is there already */ providerTokens });
+```
+
+A provider you leave out stores nothing. `offline` (Google only) also asks for a refresh token, because Google's access
+tokens last an hour; Google then asks the user for consent at each sign-in. The access and refresh token are stored
+encrypted with `BETTER_AUTH_SECRET`; an ID token never is. Read one in your own server code:
+
+```ts
+import { providerAccessToken } from "@tangebricks/core-auth";
+const token = await providerAccessToken(env, providerTokens, userId, "github"); // { accessToken } or null
+```
+
+`null` means there is no working token now. Usually the user has to sign in with that provider (again): they never did, the
+token has run out and cannot be refreshed, or `BETTER_AUTH_SECRET` was replaced. It is also `null` when the provider could
+not be reached for a refresh, so try again later before you ask the user. The user may not have granted every scope: expect the API to
+refuse a call. A token that a client posts with an ID token (`idToken.accessToken`) is not stored. Never send the token to a browser; Better Auth's endpoints that would
+(`/auth/get-access-token`, `/auth/refresh-token`) answer 404. Scopes a client sends with a sign-in are ignored.
+
+If you turn this off again, stored tokens go when each user next signs in with that provider. To clear them all at once:
+
+```sql
+UPDATE "account" SET "accessToken" = NULL, "refreshToken" = NULL, "idToken" = NULL,
+  "accessTokenExpiresAt" = NULL, "refreshTokenExpiresAt" = NULL;
+```
+
+### One provider account, two users
+
+Since 3.0.0 a provider account is linked at most once. An older database can hold one that is linked to two different
+users. The upgrade does not choose between them: it keeps both links, and a sign-in with that provider account goes to
+neither (`error=internal_server_error`), as before. Both users still get in another way, such as an emailed code. This
+finds them:
+
+```sql
+SELECT a."providerId", a."accountId", u."id", u."email" FROM "account" a JOIN "user" u ON u."id" = a."userId"
+WHERE a."providerId" <> 'credential' AND EXISTS (SELECT 1 FROM "account" b
+  WHERE b."providerId" = a."providerId" AND b."accountId" = a."accountId" AND b."userId" <> a."userId");
+```
+
+Ask the people concerned whose it is. The other one unlinks it (`GET /auth/list-accounts`, then
+`POST /auth/unlink-account` with its `id`), and it signs in the one who is left.
+
 ### If a Microsoft or Apple button is missing or fails
 
 - **No button.** A setting is missing or has the wrong form. The Worker's log says which one, for example `core-auth: apple
@@ -384,8 +436,14 @@ Good to know:
   tells them apart. An email the provider does not vouch for (`xms_edov` for Microsoft, `email_verified` for Apple) neither joins an account nor starts
   one. A user who is already linked is found by the provider's own ID, whatever the email says later. Posting an ID token
   to `/auth/sign-in/social`, as a native app would, is not offered for these two.
-  Microsoft's signing key must also be one it publishes for the token's own organisation. No access, refresh or ID token of these
-  two is stored, and a client cannot ask them for more permissions.
+  Microsoft's signing key must also be one it publishes for the token's own organisation.
+- **Provider tokens.** No access, refresh or ID token of any provider is stored, unless the app
+  [asks for GitHub's or Google's](#calling-a-providers-api), and a client cannot ask a provider for more permissions.
+- **A Google ID token posted by a client** (`idToken` on `/auth/sign-in/social`, for Google One Tap or a mobile app) signs in without a
+  nonce. Google's libraries leave the nonce optional, and requiring one here would add nothing: it can be read in the token
+  itself, and this server did not issue it. When your app sets one, send it as `idToken.nonce` and it must match. The token's
+  signature, issuer and audience (your `GOOGLE_CLIENT_ID`) are checked, and it works for at most an hour after Google made it.
+  Treat it as a password: never log it, store it or send it anywhere else.
 - **Linking a provider to an existing account** sends that user an email. With two-factor on, a first sign-in with a provider that is
   not linked yet is refused (`link_while_signed_in`): sign in another way, then link it with `POST /auth/link-social`.
   `POST /auth/unlink-account` removes one. The last way in can go only when emailed codes will work instead: the app's sender delivers

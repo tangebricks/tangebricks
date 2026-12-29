@@ -3,6 +3,7 @@ import type { OAuthProvider } from "better-auth/oauth2";
 import { apple, microsoft } from "better-auth/social-providers";
 import { getOAuthState } from "better-auth/api";
 import type { D1Like } from "@tangebricks/sdk";
+import { withOwnScopes } from "./provider-tokens.ts";
 import { twoFactorOn } from "./two-factor.ts";
 
 // Sign-in with GitHub, Google, Microsoft and Apple: which are configured, and (story 14.9) what Microsoft and Apple need
@@ -299,7 +300,7 @@ function appleProvider(registration: AppleSettings, db: D1Like): OAuthProvider<C
   };
 }
 
-/** Adds the configured ones of Microsoft and Apple to a Better Auth instance. */
+/** Adds the configured ones of Microsoft and Apple to a Better Auth instance; GitHub and Google get the app's own scopes. */
 export function checkedProvidersPlugin(configured: ConfiguredProviders, db: D1Like) {
   const providers = [
     ...(configured.microsoft ? [microsoftProvider(configured.microsoft, db)] : []),
@@ -308,7 +309,7 @@ export function checkedProvidersPlugin(configured: ConfiguredProviders, db: D1Li
   return {
     id: "core-auth-checked-providers",
     init: (ctx: { socialProviders: OAuthProvider[] }) => ({
-      context: { socialProviders: [...ctx.socialProviders, ...(providers as unknown as OAuthProvider[])] },
+      context: { socialProviders: [...ctx.socialProviders.map(withOwnScopes), ...(providers as unknown as OAuthProvider[])] },
     }),
   };
 }
@@ -327,12 +328,6 @@ export function refuseUnverifiedEmail(data: { user: { emailVerified?: boolean | 
 }
 
 const isChecked = (providerId: unknown): boolean => providerId === "microsoft" || providerId === "apple";
-
-/** An account row of Microsoft or Apple without the provider's tokens: a sign-in is all they were for. */
-export const withoutTokens = (account: { providerId?: unknown }) =>
-  isChecked(account.providerId)
-    ? { data: { accessToken: null, refreshToken: null, idToken: null, accessTokenExpiresAt: null, refreshTokenExpiresAt: null } }
-    : undefined;
 
 /** What a user with two-factor on is told who signs in with a provider that is not linked yet. */
 const LINK_WHILE_SIGNED_IN = "link_while_signed_in";

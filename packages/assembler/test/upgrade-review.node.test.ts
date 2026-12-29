@@ -5,6 +5,7 @@ import { buildCatalog, renderChangelogsSource } from "../../../scripts/build-cat
 import { brickChangelogs } from "../changelogs.generated.ts";
 import { assemble, buildUpgradeReview, changelogExcerpt, lockOfFiles, parseChangelog, upgradeAckKey } from "../src/index.ts";
 import type { Catalog, ProjectLock } from "../src/index.ts";
+import { lintMigration } from "../src/migration-lint.ts";
 import { catalog } from "../catalog.generated.ts";
 
 // Story 6.3: the upgrade review: per brick whose version moves, the version change and its acknowledgement, the
@@ -286,4 +287,11 @@ describe("buildUpgradeReview", () => {
     const unknown = buildUpgradeReview({ baseline: lockA, next: new Map([[BRICK, "9.9.9"]]), catalog, appliedMigrations: ledger });
     expect(unknown.bricks[0]!.migrations).toBeNull();
   });
+});
+
+// Story 14.21: it removes only a user's second copy of a link, so the upgrade command does not hold the brick back for it.
+test("core-auth's migration 0004 is a rewrite, not a destructive one", () => {
+  const sql = (name: string) => readFileSync(new URL(`../../../bricks/core-auth/migrations/${name}`, import.meta.url), "utf8");
+  const result = lintMigration("0004", sql("0004_one_account_per_provider_identity.sql"), [{ sql: sql("0001_core_auth.sql") }]);
+  expect([result.class, result.findings]).toEqual(["rewrite", []]);
 });
