@@ -7,7 +7,7 @@ import { bearer } from "better-auth/plugins/bearer";
 import { captcha } from "better-auth/plugins/captcha";
 import { emailOTP } from "better-auth/plugins/email-otp";
 import { magicLink } from "better-auth/plugins/magic-link";
-import { allowedOriginsFromEnv, hardenedBetterAuthOptions, hashedSessionDatabase, sessionCookieSecure, withD1Retry } from "@tangebricks/sdk";
+import { allowedOriginsFromEnv, hardenedBetterAuthOptions, hashedSessionDatabase, readSessionCookie, sessionCookieSecure, withD1Retry } from "@tangebricks/sdk";
 import type { AuthUser, D1Like, TransactionalEmail, TransactionalEmailSender } from "@tangebricks/sdk";
 import { printDevSignInCode } from "./dev-sign-in-code.ts";
 import { hashPassword, verifyPasswordHash } from "./password.ts";
@@ -654,28 +654,10 @@ export function createBetterAuth(
   });
 }
 
-const SESSION_COOKIE = "better-auth.session_token";
-const SECURE_SESSION_COOKIE = `__Secure-${SESSION_COOKIE}`;
-
-/**
- * The headers Better Auth is given, and whether they carry credentials. Cookie names are read as Better Auth reads them,
- * trimmed: "name =value" is a session to it, so it has to be one to every guard in front of it.
- */
+/** The headers Better Auth is given, and whether they carry credentials (session cookies as the sdk's CSRF guard reads them). */
 export function normalizeAuthHeaders(rawHeaders: Headers): { headers: Headers; presentedCredentials: boolean } {
-  const headers = new Headers(rawHeaders);
-  const cookies = (headers.get("cookie") ?? "").split(";").map((pair) => {
-    const at = pair.indexOf("=");
-    return at < 0 ? { name: null, text: pair.trim() } : { name: pair.slice(0, at).trim(), text: `${pair.slice(0, at).trim()}=${pair.slice(at + 1).trim()}` };
-  });
-  const has = (name: string) => cookies.some((cookie) => cookie.name === name);
-  if (has(SECURE_SESSION_COOKIE) && !has(SESSION_COOKIE)) {
-    const renamed = cookies.map(({ name, text }) => (name === SECURE_SESSION_COOKIE ? text.slice("__Secure-".length) : text));
-    headers.set("cookie", renamed.filter(Boolean).join("; "));
-  }
-  return {
-    headers,
-    presentedCredentials: Boolean(headers.get("authorization")?.trim()) || has(SESSION_COOKIE) || has(SECURE_SESSION_COOKIE),
-  };
+  const { headers, hasSessionCookie } = readSessionCookie(rawHeaders);
+  return { headers, presentedCredentials: Boolean(headers.get("authorization")?.trim()) || hasSessionCookie };
 }
 
 const isoOf = (value: Date | string): string => (value instanceof Date ? value.toISOString() : String(value));

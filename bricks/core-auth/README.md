@@ -359,6 +359,9 @@ curl -X POST "$APP/api/auth/email-change/confirm" -b cookies.txt -H "Origin: $AP
   -d '{"newEmail":"new@example.com","code":"123456"}'                                           # { ok, email, otherSessionsRevoked }
 # Delete your account. Needs a step-up.
 curl -X POST "$APP/api/auth/account/delete" -b cookies.txt -H "Origin: $APP"
+# With two-factor sign-in on, the confirmation and the deletion also need a code from the authenticator app, or a recovery code.
+curl -X POST "$APP/api/auth/account/delete" -b cookies.txt -H "Origin: $APP" -H "Content-Type: application/json" \
+  -d '{"twoFactorCode":"654321"}'
 ```
 
 - **Session ids are not credentials.** The list names a session by its row id and never holds a token or its digest.
@@ -375,7 +378,8 @@ curl -X POST "$APP/api/auth/account/delete" -b cookies.txt -H "Origin: $APP"
   step-up: they only take access away, and someone whose session was stolen must be able to do it fast. Your own routes
   can use the rule: `requireAuth`, then `requireStepUp("exporting data")`. The conditions are one list, `STEP_UP_CHECKS`,
   that all of these share. For a user with [two-factor sign-in](#two-factor-sign-in-story-148) on, the second factor must
-  have been passed within the same 10 minutes.
+  have been passed within the same 10 minutes, and changing the email, deleting the account or adding a passkey also needs
+  a code in the request.
 - **Email change** needs an account whose email is proven (403 `EMAIL_NOT_VERIFIED`) and an email sender (404 without one).
   Asking for an address that already has an account gets the same answer, and no mail. The code works for 5 minutes, for
   the user who asked, with 3 wrong guesses (400 `INVALID_CODE`). Afterwards the other sessions are signed out, a password
@@ -426,6 +430,12 @@ curl -X POST "$APP/api/auth/two-factor/disable" -b cookies.txt -H "Origin: $APP"
   `POST /auth/passkey/verify-registration` takes `twoFactorCode` next to `response` (403 `TWO_FACTOR_CODE_REQUIRED` without
   it) and does not offer `createSession`. Better Auth's client cannot add the field: post the registration yourself, as the
   reference app's page does.
+- **Changing the email and deleting the account need a code too.** For these users `POST /auth/email-change/confirm` and
+  `POST /auth/account/delete` take `twoFactorCode`, an app code or a recovery code (403 `TWO_FACTOR_CODE_REQUIRED` without
+  it, 400 `INVALID_CODE` for a wrong or used one), so a stolen session can do neither, however fresh. Ask `GET
+  /auth/two-factor` whether to show the field. A wrong two-factor code does not use up the emailed code, and a deletion
+  refused with `LAST_OWNER` does not use up the two-factor code. Asking for an email change needs no code: it only mails one
+  to the new address.
 - **Every session has passed it.** Turning it on ends the user's other sessions, and none can be made without it.
 - **A code works once.** The 30-second step of the last accepted code is stored, and only a later step is accepted (one
   step of clock drift either way). A recovery code is removed by the statement that checks it. Of several requests at
@@ -440,16 +450,16 @@ curl -X POST "$APP/api/auth/two-factor/disable" -b cookies.txt -H "Origin: $APP"
   codes (80 random bits) are stored as SHA-256 digests. No route shows either again, and nothing logs them.
 - **Turning it on** needs an account whose email is proven, a step-up and a correct code. **Turning it off, or making new
   recovery codes,** needs a step-up and a code in the request itself, so a stolen session can do neither, however fresh.
-  (An email change and account deletion need the step-up only.)
   The user is told by email about each of these, and about every recovery code used.
 - **Turning it on from a stolen session** that signed in within the last 10 minutes would lock the owner out, as an email
-  change from it would. The owner is told by email at once, and needs the app's operator (below).
+  change from it would when two-factor is off. The owner is told by email at once, and needs the app's operator (below).
 - **It stays.** A password reset or an email change does not remove it. Account deletion does. A per-workspace erasure
   (`data-privacy-gdpr`) reports the table as kept, because the account lives on outside that workspace; an export leaves
   it out, because it holds only secrets.
-- **Lost phone:** sign in with a recovery code, turn it off with another one, and set it up again. A user with neither the
-  app, a recovery code, a passkey nor a session needs the app's operator, who deletes their row in `two_factor` after
-  checking who they are.
+- **Lost phone:** sign in with a recovery code, turn it off with another one, and set it up again. A recovery code also works
+  for the email change and the deletion. A user with neither the app, a recovery code, a passkey nor a session needs the
+  app's operator, who deletes their row in `two_factor` after checking who they are. So does one who can still sign in
+  with a passkey but has no code for these changes.
 - **Replacing `BETTER_AUTH_SECRET`** makes stored secrets unreadable: app codes stop working (the log says
   `UNSEAL_FAILED`), recovery codes keep working.
 - **Passkeys made before turning it on keep working.** Show the user their passkeys at that moment, so they can remove one

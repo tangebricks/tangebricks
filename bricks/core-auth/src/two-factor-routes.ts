@@ -2,8 +2,8 @@ import type { Context, Hono } from "hono";
 import { z } from "zod";
 import { allowedOriginsFromEnv, isOriginAllowed } from "@tangebricks/sdk";
 import type { TransactionalEmail, TransactionalEmailSender } from "@tangebricks/sdk";
-import { endAccessStatements } from "./account-routes.ts";
 import { createBetterAuth, sendAuthEmail } from "./auth.ts";
+import { endAccessStatements } from "./end-access.ts";
 import { requireAuth, type AuthAppEnv } from "./middleware.ts";
 import { copyAuthHeaders, crossSiteRefusal } from "./sign-in-http.ts";
 import { STEP_UP_CHECKS, emailProven, requireStepUp } from "./step-up.ts";
@@ -113,17 +113,35 @@ async function sendNotice(c: Context<AuthAppEnv>, options: NoticeOptions, userId
 }
 
 /** Uses up one code of a signed-in user with two-factor on; the refusal to answer with, or null. */
-export async function useCodeOrRefuse(
-  c: Context<AuthAppEnv>,
-  options: NoticeOptions,
-  user: { id: string; email: string },
-  text: string,
-): Promise<Response | null> {
+async function useCodeOrRefuse(c: Context<AuthAppEnv>, options: NoticeOptions, user: { id: string; email: string }, text: string): Promise<Response | null> {
   const check = await useCode(c.env, user.id, text).catch(() => null);
   if (!check) return cannotCount(c);
   if (!check.ok) return refusedCode(c, check);
   if (check.kind === "recovery") await sendNotice(c, options, user.id, user.email, "recoveryUsed");
   return null;
+}
+
+/**
+ * For a change that a stolen session must not make alone, however fresh: with two-factor on, `twoFactorCode` in the body
+ * has to be a code from the app or a recovery code, and is used up. The refusal to answer with, or null (also for a user
+ * without two-factor). `action` completes the sentence "<action> needs ...".
+ */
+export async function secondFactorCodeRefusal(
+  c: Context<AuthAppEnv>,
+  options: NoticeOptions,
+  user: { id: string; email: string },
+  body: unknown,
+  action: string,
+): Promise<Response | null> {
+  if (!(await twoFactorOn(c.env.DB, user.id))) return null;
+  const code = (body as { twoFactorCode?: unknown } | null)?.twoFactorCode;
+  if (typeof code !== "string" || code.length > 40) {
+    return c.json(
+      { error: { code: "TWO_FACTOR_CODE_REQUIRED", message: `${action} needs twoFactorCode: a code from your authenticator app, or a recovery code` } },
+      403,
+    );
+  }
+  return useCodeOrRefuse(c, options, user, code);
 }
 
 export function registerTwoFactorRoutes(router: Hono<AuthAppEnv>, options: TwoFactorRoutesOptions): void {

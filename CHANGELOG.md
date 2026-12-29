@@ -34,7 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Two-factor sign-in with an authenticator app.** In core-auth 2.9.0 a user can require a code from an authenticator app,
-  or a single-use recovery code, after every sign-in method but a passkey, which is two factors by itself.
+  or a single-use recovery code, after every sign-in method but a passkey, which is two factors by itself. With it on,
+  changing the email, deleting the account and adding a passkey need a code as well.
   multi-workspace 2.2.0 lets an owner require it of admins or of everyone. Off until a user or an owner turns it on. An
   app with its own sign-in page has to handle the second step first. Guide: [core-auth](docs/bricks/core-auth.md).
 - **A privacy export can leave out the app owner's own data, and says so.** A brick's manifest names the columns with a
