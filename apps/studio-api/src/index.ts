@@ -83,6 +83,7 @@ import {
 import type { ApprovalBinding, ApprovalStatus } from "./approvals.ts";
 import { phoneAcceptRefusal, phoneApproveRefusal } from "./phone-decisions.ts";
 import { inboxTargetOf } from "./inbox-events.ts";
+import { authorizeOrgTokenCustody, tokenNotActiveMessage } from "./org-token-custody.ts";
 import { createProjectRoutes } from "./routes/projects.ts";
 import { createPushRoutes } from "./routes/push.ts";
 import type { InboxDoTarget } from "./inbox-events.ts";
@@ -90,7 +91,6 @@ import type { BlueprintAuthor, BlueprintClient, StudioRequestFn } from "@tangebr
 import {
   authorizeProjectAccess,
   chooseSessionCreateOrg,
-  refuseMcpTokenOnOrgRoute,
   refuseNonPlatformOperator,
   canManageOrg,
   canMutateProject,
@@ -1573,11 +1573,6 @@ export class StudioDeployRefusal extends Error {
   getResponse(): Response {
     return Response.json({ error: { code: this.code, message: this.message, ...this.detail } }, { status: this.status });
   }
-}
-
-/** Story 11.11: why a stored token cannot be used (TOKEN_NOT_ACTIVE's message). */
-function tokenNotActiveMessage(meta: { pending?: true }): string {
-  return meta.pending ? "That Cloudflare token has not passed its permission check yet" : "That Cloudflare token is revoked or expired";
 }
 
 /**
@@ -8553,93 +8548,6 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     apiToken: z.string().min(8).max(512).optional(),
     scopes: z.array(z.string().min(1)).optional(),
   });
-
-  async function authorizeOrgTokenCustody(
-    db: StudioApiEnv["STUDIO_DB"],
-    caller: StudioCaller,
-    orgId: string,
-    mode: "read" | "connect",
-    options: { allowMcpToken?: boolean } = {},
-  ): Promise<{ ok: true; role: StudioOrgRole } | { ok: false; status: 403; error: { code: string; message: string } }> {
-    // Story 16: org-level routes (cloudflare-tokens, onboarding, environments overview) are for signed-in people; an MCP
-    // token is bound to one project.
-    if (caller.kind === "mcp_token" && !options.allowMcpToken) {
-      return { ok: false, status: 403, error: refuseMcpTokenOnOrgRoute(caller)! };
-    }
-    if (caller.kind === "mcp_token" && caller.orgId !== orgId) {
-      return {
-        ok: false,
-        status: 403,
-        error: {
-          code: "FORBIDDEN_ORG",
-          message: "Access denied: MCP token is scoped to another organization",
-        },
-      };
-    }
-
-    const memberRow = await db
-      .prepare("SELECT role FROM studio_org_members WHERE org_id = ? AND user_id = ? LIMIT 1")
-      .bind(orgId, caller.userId)
-      .first<{ role: StudioOrgRole }>();
-
-    const role = memberRow?.role ?? (caller.kind === "mcp_token" ? caller.orgRole : null);
-
-    if (!role) {
-      return {
-        ok: false,
-        status: 403,
-        error: {
-          code: "FORBIDDEN_ORG",
-          message: "Caller is not a member of this organization",
-        },
-      };
-    }
-
-    if (mode === "read") {
-      if (caller.kind === "mcp_token") {
-        const hasReadOrConnect = caller.scopes.includes("read") || caller.scopes.includes("connect");
-        if (!hasReadOrConnect) {
-          return {
-            ok: false,
-            status: 403,
-            error: {
-              code: "INSUFFICIENT_SCOPE",
-              message: "MCP token requires 'read' or 'connect' scope",
-            },
-          };
-        }
-      }
-      return { ok: true, role };
-    }
-
-    const isEditorOrHigher = role === "owner" || role === "admin" || role === "builder";
-    if (!isEditorOrHigher) {
-      return {
-        ok: false,
-        status: 403,
-        error: {
-          code: "FORBIDDEN_ROLE",
-          message: "Requires role >= editor (owner, admin, or builder) to manage Cloudflare tokens",
-        },
-      };
-    }
-
-    if (caller.kind === "mcp_token") {
-      const hasConnectScope = caller.scopes.includes("connect");
-      if (!hasConnectScope) {
-        return {
-          ok: false,
-          status: 403,
-          error: {
-            code: "INSUFFICIENT_SCOPE",
-            message: "MCP token requires 'connect' scope to manage Cloudflare tokens",
-          },
-        };
-      }
-    }
-
-    return { ok: true, role };
-  }
 
   app.post("/api/orgs/:orgId/cloudflare-tokens", async (c) => {
     const resolved = await resolveStudioCaller(c.env, c.req.raw);
