@@ -2,6 +2,7 @@ packages:
   - apps/*
   - packages/*
   - bricks/*
+  - tools/typescript-7
 
 # pnpm 10 skips dependency install scripts unless allowed; workerd and esbuild
 # ship their native binary through one.

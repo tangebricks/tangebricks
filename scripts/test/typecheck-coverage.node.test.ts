@@ -1,6 +1,8 @@
 // Every brick's code is typechecked. The root tsconfig.json must include each bricks/<name>/src and bricks/<name>/test,
 // and each bricks/<name>/client (which has its own tsconfig) must be a project the `typecheck` script runs. A brick
 // directory that neither covers is named in the failure, so a new brick cannot slip out of `pnpm typecheck`.
+// It also holds the two TypeScript versions apart: `tsc7` type-checks, `tsc` (5.9) builds the published packages.
+import { execSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -120,6 +122,17 @@ describe("typecheck coverage: every brick is typechecked", () => {
       noImplicitOverride: true,
       noFallthroughCasesInSwitch: true,
     });
+  });
+
+  it("VERSIONS: `pnpm typecheck` runs TypeScript 7, and `tsc`, which builds the published packages, stays the 5.9 code imports", () => {
+    const bin = (name: string) => execSync(`"${join(repoRoot, "node_modules", ".bin", name)}" --version`, { encoding: "utf8" }).trim();
+    expect(
+      typecheckScript()
+        .split("&&")
+        .map((command) => command.trim().split(" ")[0]),
+    ).toEqual(Array(5).fill("tsc7"));
+    expect(bin("tsc7")).toMatch(/^Version 7\./);
+    expect(bin("tsc")).toMatch(/^Version 5\.9\./);
   });
 
   it("MISSING_NAMED: a brick directory left out of the include or the typecheck script is named", () => {
