@@ -25,7 +25,7 @@ A provider subscription is linked to exactly one workspace (`sub_provider_links`
 - **last failure**: which unpaid period a charge failed for, and when (the provider's event time).
 
 The state follows from those facts, never from the order in which events arrive. Access always ends at *paid through*
-plus `pastDueGraceDays`, or at *paid through* itself when the plan is canceled or set to cancel. A failure event changes
+plus `pastDueGraceDays` (default 3), or at *paid through* itself when the plan is canceled or set to cancel. A failure event changes
 the label and starts the emails. It cannot move the end of access, so a late, repeated or replayed one gains nothing.
 
 | State | What the app does |
@@ -47,8 +47,31 @@ the label and starts the emails. It cannot move the end of access, so a late, re
 | default tier | `active` | A paid event whose period is still running, such as one that arrived late. |
 | `canceled` | `active` | Only a paid event for a later period. A failure never reopens it. |
 
-What never changes a plan: a wrong or missing signature (401), an event id seen before, an event for a subscription that
-is not linked, and one whose customer, amount or currency is not the linked one.
+What never changes a plan: a wrong, missing or stale signature (401), an event id seen before, and an event whose
+customer, amount, currency or period is not what was linked. The signature and its five-minute limit are the proof: the
+invoice is not fetched again.
+
+**Grace period.** `pastDueGraceDays` is 3 unless you set it (0 to 60), and only counts for a plan a provider subscription
+is linked to. Every other plan ends exactly when it did before. With 0, a customer who pays can lose the plan from the end
+of the period until the renewal's event arrives.
+
+**An event that arrives before its subscription is linked** is kept and applied when `linkProviderSubscription` links it.
+Events that nobody links are dropped after seven days, and at most 5,000 are kept: past that the webhook answers 503, so
+the provider sends the event again.
+
+**A payment that is not applied.** The amount must be exactly the linked one, so a coupon, tax or a prorated invoice is
+refused for now. The payment is never ignored in silence: it is recorded, logged as `provider_payment_not_applied` and
+audited; `GET /subscriptions/current` answers `unapplied_payment` with the reason; the plan gates answer
+`payment_not_applied`; no dunning email is sent; and a platform operator sees them all at `GET /plans/unapplied-payments`.
+It counts as settled once a later payment of that subscription is applied.
+
+**Plan credits** (`planCredits`) are granted once for each period that was paid, through the same path as a one-off
+payment, and tried again by the plan credit schedule if the wallet could not take them.
+
+**Switching plans.** While a provider subscription pays for a plan, a switch to another priced plan is refused with 409
+`PLAN_MANAGED_BY_PROVIDER`: the provider would go on charging for the linked plan. A switch to a free plan, or
+`POST /subscriptions/cancel`, changes the plan here only. It does not stop the provider's subscription, and a later
+payment of it puts the plan back.
 
 A one-off paid period (`POST /subscriptions/checkout`) has no link and no grace period, and ends as it always did. While
 one is running, a provider payment is recorded but does not replace it; when it ends, a linked subscription that is paid
@@ -56,14 +79,33 @@ for that day takes over.
 
 ## Dunning emails
 
-One email per step and per person: `payment_failed` at once, `reminder` halfway through the grace period, `final_notice`
+The setting `dunningEmails` (off by default) adds the schedule that sends them. One email per step and per person: `payment_failed` at once, `reminder` halfway through the grace period, `final_notice`
 one day before it ends (only when the grace period is at least three days), and `plan_ended` when the plan lapsed unpaid.
 If the schedule was down, only the latest step that is due is sent.
 
 Each send is claimed in the database first, then sent, then recorded. **A crash between the claim and the record means
 that email is not sent again.** Two copies of "your payment failed" alarm a customer and cannot be taken back, while a
-missed one is followed by the next step, and the state in the app shows it all along. A send the provider clearly
-refused is retried; one whose outcome is unknown is not.
+missed one is followed by the next step, and the state in the app shows it all along. A send the provider clearly refused is retried, five times at most; one whose outcome is unknown is not.
 
-Recipients are the workspace's members who hold `subscription-plans/subscriptions.change`. With no email sender, the
+Recipients are the workspace's members who hold `subscription-plans/subscriptions.change`, by role or through a custom role of rbac-policy, at most 20. A suspended workspace gets none. With no email sender, the
 state works the same and the brick logs `dunning_email_not_configured`.
+
+## Plan gates
+
+Mount them after the workspace guard. `requireFeature` still answers 403 as before.
+
+```ts
+app.post("/api/reports", requireEntitlement("deep_ai"), handler);
+app.post("/api/projects", requireLimit("max_projects", (c) => countProjects(c)), handler);
+```
+
+A refusal is 402 `ENTITLEMENT_REQUIRED` with a `reason`: `feature_not_in_plan`, `limit_not_in_plan`, `limit_reached`,
+`payment_overdue`, `payment_not_applied`, `subscription_canceled` or `plan_unknown`. A plan that cannot be read is 503
+`ENTITLEMENT_UNAVAILABLE`, never allowed. If your default tier is not `free`, pass `{ defaultTier }`. `requireLimit`
+checks before the work and reserves nothing: two requests at the same moment can both take the last unit.
+
+## Linking a subscription from your own code
+
+Call `linkProviderSubscription(db, workspaceId, terms, { graceDays, credits })` as soon as the provider gives you the
+subscription's id, with the grace period and credit settings your routes have. It answers false, and writes nothing, when
+the subscription or the customer belongs to another workspace.

@@ -1,5 +1,19 @@
 # Changelog
 
+## 4.4.0 — past-due plans, dunning emails and plan gates, beta (story 14.11)
+
+For test mode only: nothing starts a recurring subscription yet. An app that links none behaves as before.
+
+### Added
+
+- Signed subscription events on `POST /plans/webhook` (Stripe): a linked plan renews, turns `past_due` when a charge
+  fails, keeps working for `pastDueGraceDays` (default 3), and then ends. Late, repeated and early events are handled.
+- A payment that does not match what was linked is refused in sight: `unapplied_payment` on `GET /subscriptions/current`,
+  and `GET /plans/unapplied-payments` for platform operators.
+- Dunning emails, once per step and person, with the setting `dunningEmails` (off by default).
+- `requireEntitlement`, `requireLimit` and `checkEntitlement`: 402 with the reason.
+- `linkProviderSubscription`, for host code. Migration 0004 only adds columns and tables.
+
 ## 4.3.0 — other bricks can read a workspace's plan (story 14.6)
 
 ### Added
