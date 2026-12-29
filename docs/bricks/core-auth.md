@@ -153,6 +153,7 @@ Not attacked:
 | GET | `/api/auth/me` | UNAUTH | core-auth sign-up/sign-in/session endpoints (Better Auth) are public by design |
 | GET | `/api/auth/two-factor` | UNAUTH | core-auth sign-up/sign-in/session endpoints (Better Auth) are public by design |
 | ALL | `/api/auth/*` | * | middleware (anonymous), not an endpoint |
+| ALL | `/api/auth/callback/:provider` | * | middleware (anonymous), not an endpoint |
 | ALL | `/api/auth/magic-link/verify` | * | middleware (anonymous), not an endpoint |
 | ALL | `/api/auth/passkey/*` | * | middleware (anonymous), not an endpoint |
 | ALL | `/api/auth/change-password` | * | middleware (anonymous), not an endpoint |
