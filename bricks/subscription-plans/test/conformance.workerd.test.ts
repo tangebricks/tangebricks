@@ -7,6 +7,7 @@ import { conformanceContext } from "../../multi-workspace/test/support/conforman
 import m0001 from "../migrations/0001_subscription_plans.sql?raw";
 import m0002 from "../migrations/0002_plan_credits.sql?raw";
 import m0003 from "../migrations/0003_plan_orders.sql?raw";
+import m0004 from "../migrations/0004_past_due.sql?raw";
 import { createPlanRoutes, PlanService } from "../src/index.ts";
 
 // The routes read the workspace from the verified context only; conformanceContext stands in for the identity and
@@ -54,6 +55,21 @@ runBrickConformance({
       .prepare("INSERT OR IGNORE INTO sub_subscriptions (workspace_id, plan_id, status, current_period_end) VALUES (?, 'free', 'active', ?)")
       .bind(workspaceB, FAR)
       .run();
+    await db
+      .prepare(
+        "INSERT OR IGNORE INTO sub_provider_links (provider_subscription_id, workspace_id, customer_id, plan_id, amount_minor, currency, created_at) " +
+          "VALUES ('sub_conf_alpha', ?, 'cus_conf_alpha', 'pro', 4900, 'INR', '2026-01-01T00:00:00.000Z')",
+      )
+      .bind(workspaceA)
+      .run();
+    // Story 14.11: a payment of A's that was not applied. A's own answer says so; B's never does.
+    await db
+      .prepare(
+        "INSERT OR IGNORE INTO sub_provider_events (event_id, workspace_id, provider_subscription_id, type, outcome, occurred_at, apply_token, created_at) " +
+          "VALUES ('evt_conf_alpha', ?, 'sub_conf_alpha', 'paid', 'refused:amount', '2026-01-01T00:00:00.000Z', 't', '2026-01-01T00:00:00.000Z')",
+      )
+      .bind(workspaceA)
+      .run();
   },
   testRequests: [
     { method: "GET", path: "/subscriptions/current?workspaceId=ws_conf_alpha" },
@@ -89,6 +105,9 @@ runBrickConformance({
     // Story 3.7: no identity; and the provider webhook with no payment configured (503 NOT_CONFIGURED).
     { method: "POST", path: "/subscriptions/checkout", body: { planId: "pro" } },
     { method: "POST", path: "/plans/webhook", body: { order_id: "plan_000000000000000000000000" } },
+    // Story 14.11: the payments of every workspace are for platform operators; no caller, and a workspace's owner.
+    { method: "GET", path: "/plans/unapplied-payments" },
+    { method: "GET", path: "/plans/unapplied-payments", headers: { "x-workspace-id": "ws_conf_err" } },
     // A workspace owner who is not a platform operator cannot write the global catalog.
     {
       method: "POST",
@@ -110,6 +129,7 @@ describe("subscription-plans: racing writes and replays", () => {
     await applyMigration(db, m0001);
     await applyMigration(db, m0002);
     await applyMigration(db, m0003);
+    await applyMigration(db, m0004);
   });
 
   const call = async (path: string, body?: unknown, headers: Record<string, string> = {}) =>

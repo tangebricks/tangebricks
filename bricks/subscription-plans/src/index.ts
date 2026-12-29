@@ -5,3 +5,8 @@ export * from "./credits.ts";
 export * from "./catalog.ts";
 export * from "./payments.ts";
 export * from "./plan-lookup.ts";
+export * from "./past-due.ts";
+export { accessEndsAt, planInForce } from "./plan-state.ts";
+export * from "./entitlements.ts";
+export * from "./dunning.ts";
+export * from "./subscription-webhook.ts";

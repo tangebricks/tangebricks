@@ -1,5 +1,6 @@
 import { NotConfiguredError } from "@tangebricks/sdk";
-import type { GatewayOrder, PaymentGateway, WebhookVerification } from "@tangebricks/sdk";
+import type { GatewayOrder, PaymentGateway, SubscriptionWebhookVerification, WebhookVerification } from "@tangebricks/sdk";
+import { readStripeSubscriptionEvent } from "./stripe-subscription-events.ts";
 import { WEBHOOK_TOLERANCE_MS, constantTimeEqual, hmacSha256, toHex } from "./webhook-signature.ts";
 
 /**
@@ -44,6 +45,31 @@ const nonEmpty = (v: unknown): string | null => (typeof v === "string" && v.trim
 export function createStripeGatewayCore(options: StripeCoreOptions): PaymentGateway {
   const { call, webhookSecret, providerError } = options;
   const now = options.now ?? (() => Date.now());
+
+  /** The Stripe-Signature check over the exact raw body, shared by both webhook readers. */
+  const signatureHolds = async (rawBody: string, incoming: Headers): Promise<boolean> => {
+    if (typeof webhookSecret !== "string" || webhookSecret.length === 0) {
+      throw new NotConfiguredError("the Stripe adapter has no webhookSecret; webhooks cannot be verified");
+    }
+    const signatureHeader = incoming.get("stripe-signature");
+    if (!signatureHeader) return false;
+    let timestamp: string | undefined;
+    const candidates: string[] = [];
+    for (const part of signatureHeader.split(",")) {
+      const eq = part.indexOf("=");
+      if (eq < 0) continue;
+      const key = part.slice(0, eq).trim();
+      const value = part.slice(eq + 1).trim();
+      if (key === "t") timestamp = value;
+      else if (key === "v1") candidates.push(value);
+    }
+    if (!timestamp || !/^\d{1,12}$/.test(timestamp) || candidates.length === 0) return false;
+    if (Math.abs(now() - Number(timestamp) * 1000) > WEBHOOK_TOLERANCE_MS) return false;
+    const expected = toHex(await hmacSha256(webhookSecret, `${timestamp}.${rawBody}`));
+    let matched = false;
+    for (const candidate of candidates) matched = constantTimeEqual(candidate, expected) || matched;
+    return matched;
+  };
 
   return {
     async createOrder(input) {
@@ -105,27 +131,7 @@ export function createStripeGatewayCore(options: StripeCoreOptions): PaymentGate
     // endpoint secret, and t within five minutes of now. A payment_intent.* event names its intent's order_id; any
     // other correctly signed event is "ignored" (acknowledged, not retried).
     async verifyWebhook(rawBody, incoming): Promise<WebhookVerification> {
-      if (typeof webhookSecret !== "string" || webhookSecret.length === 0) {
-        throw new NotConfiguredError("the Stripe adapter has no webhookSecret; webhooks cannot be verified");
-      }
-      const signatureHeader = incoming.get("stripe-signature");
-      if (!signatureHeader) return { kind: "invalid" };
-      let timestamp: string | undefined;
-      const candidates: string[] = [];
-      for (const part of signatureHeader.split(",")) {
-        const eq = part.indexOf("=");
-        if (eq < 0) continue;
-        const key = part.slice(0, eq).trim();
-        const value = part.slice(eq + 1).trim();
-        if (key === "t") timestamp = value;
-        else if (key === "v1") candidates.push(value);
-      }
-      if (!timestamp || !/^\d{1,12}$/.test(timestamp) || candidates.length === 0) return { kind: "invalid" };
-      if (Math.abs(now() - Number(timestamp) * 1000) > WEBHOOK_TOLERANCE_MS) return { kind: "invalid" };
-      const expected = toHex(await hmacSha256(webhookSecret, `${timestamp}.${rawBody}`));
-      let matched = false;
-      for (const candidate of candidates) matched = constantTimeEqual(candidate, expected) || matched;
-      if (!matched) return { kind: "invalid" };
+      if (!(await signatureHolds(rawBody, incoming))) return { kind: "invalid" };
       try {
         const event = JSON.parse(rawBody) as { type?: unknown; data?: { object?: { id?: unknown; metadata?: { order_id?: unknown } } } };
         if (typeof event.type !== "string" || !event.type.startsWith("payment_intent.")) return { kind: "ignored" };
@@ -136,6 +142,12 @@ export function createStripeGatewayCore(options: StripeCoreOptions): PaymentGate
       } catch {
         return { kind: "ignored" };
       }
+    },
+
+    async verifySubscriptionWebhook(rawBody, incoming): Promise<SubscriptionWebhookVerification> {
+      if (!(await signatureHolds(rawBody, incoming))) return { kind: "invalid" };
+      const event = readStripeSubscriptionEvent(rawBody);
+      return event ? { kind: "subscription", event } : { kind: "ignored" };
     },
   };
 }

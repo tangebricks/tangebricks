@@ -84,15 +84,16 @@ describe("each manifest tells the truth about its package", () => {
     for (const file of manifest.migrations) expect(files[file]).toBe(read("bricks", dir, file).replace(/\r\n/g, "\n"));
   });
 
-  test("a manifest's settings are all used by a route option, and every route option setting is defined", () => {
+  test("a manifest's settings are all used by a route or schedule option, and every setting such an option names is defined", () => {
     for (const { manifest } of Object.values(catalog.bricks)) {
       if (manifest.worker.routes.length === 0) {
         expect(manifest.worker.guard, `${manifest.id} has no routes so must define a worker.guard`).toBeDefined();
         continue;
       }
       const referenced = new Set<string>();
-      for (const route of manifest.worker.routes)
-        for (const value of Object.values(route.options)) if (typeof value === "object" && "$setting" in value) referenced.add(value.$setting);
+      // Story 14.11: a setting may be for a schedule alone (dunningEmails), so its options count, and are checked, as well.
+      for (const { options } of [...manifest.worker.routes, ...(manifest.triggers?.schedules ?? [])])
+        for (const value of Object.values(options ?? {})) if (typeof value === "object" && "$setting" in value) referenced.add(value.$setting);
       expect([...referenced].sort(), manifest.id).toEqual(Object.keys(manifest.settings).sort());
     }
   });

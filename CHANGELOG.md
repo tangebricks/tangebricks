@@ -65,6 +65,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Past-due plans, dunning emails and plan gates, in beta and for test mode only** (part of #173). subscription-plans
+  4.4.0 follows a recurring Stripe subscription through its signed events: a failed renewal makes the plan `past_due`, the
+  customer keeps it for `pastDueGraceDays` (3 by default), and then the workspace goes to the default plan. `dunningEmails`
+  (off by default) writes to the people who manage billing at each step. `requireEntitlement` and `requireLimit` gate a
+  route and say why they refuse. The app does not start or cancel a Stripe subscription yet: your own code has to link
+  one, and canceling in the app does not stop Stripe from charging. Apps that link none behave as before. See
+  [Payments (beta)](docs/payments-beta.md) and [the design note](docs/billing-past-due.md).
 - **An app can send its unhandled errors to Sentry or a similar service** (#175). Set one function with
   `requestIds({ reportError })` in `src/index.ts`. It gets the request ID, route pattern, status and error name after the
   response has gone, never a message, stack, URL, header or body, and it can't change or delay a response. Off by default.

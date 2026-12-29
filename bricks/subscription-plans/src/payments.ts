@@ -2,6 +2,8 @@ import { checkGatewayOrder, scoped } from "@tangebricks/sdk";
 import type { D1Like, GatewayOrder, PaymentGateway, PaymentMismatchField } from "@tangebricks/sdk";
 import { auditPlanEvent, grantPaidPlanCredits } from "./credits.ts";
 import type { PaidPlanCreditOutcome, PlanCreditsConfig } from "./credits.ts";
+import { baseOf, factsUnchanged, isStopped, planRowFrom, readBillingFacts, storeRow, unlinkedRow } from "./plan-state.ts";
+import type { BillingFacts, ManagedSubscriptionRow, ProviderLinkRow } from "./plan-state.ts";
 
 /**
  * Story 3.7: a paid plan change waits for a verified payment.
@@ -148,32 +150,15 @@ export async function confirmPlanOrder(
 
   // The order is applied at its stored price (what the provider charged), whatever the plan costs now. A plan that no
   // longer exists cannot be applied.
-  const plan = await db.prepare("SELECT billing_interval FROM sub_plans WHERE id = ?").bind(order.plan_id).first<{ billing_interval: string }>();
+  const plan = await db
+    .prepare("SELECT billing_interval, price_cents FROM sub_plans WHERE id = ?")
+    .bind(order.plan_id)
+    .first<{ billing_interval: string; price_cents: number }>();
   if (!plan) return markMismatch(db, options.credits, order, "plan");
 
-  // A renewal of the plan the workspace holds, inside its period, extends that period; anything else starts now.
-  const current = await scoped(db, order.workspace_id).first<{ plan_id: string; current_period_end: string }>("sub_subscriptions");
-  const currentEnd = current ? Date.parse(current.current_period_end) : Number.NaN;
-  const from = current?.plan_id === order.plan_id && Number.isFinite(currentEnd) && currentEnd > nowMs ? currentEnd : nowMs;
-
-  const now = new Date(nowMs).toISOString();
-  const token = crypto.randomUUID();
-  const results = await db.batch([
-    // The claim: only one call ever moves this order from pending to applied, and only that call's token is stored.
-    db
-      .prepare("UPDATE sub_plan_orders SET status = 'applied', apply_token = ?, applied_at = ? WHERE order_id = ? AND workspace_id = ? AND status = 'pending'")
-      .bind(token, now, order.order_id, order.workspace_id),
-    // The switch, only if the claim above is this call's. A workspace with no subscription row yet gets one.
-    db
-      .prepare(
-        "INSERT INTO sub_subscriptions (workspace_id, plan_id, status, current_period_end, cancel_at_period_end, created_at, updated_at) " +
-          "SELECT ?, ?, 'active', ?, 0, ?, ? WHERE EXISTS (SELECT 1 FROM sub_plan_orders WHERE order_id = ? AND workspace_id = ? AND apply_token = ?) " +
-          "ON CONFLICT (workspace_id) DO UPDATE SET plan_id = excluded.plan_id, status = 'active', current_period_end = excluded.current_period_end, " +
-          "cancel_at_period_end = 0, credits_granted_period = NULL, credits_retry_after = NULL, updated_at = excluded.updated_at",
-      )
-      .bind(order.workspace_id, order.plan_id, paidPeriodEnd(from, plan.billing_interval), now, now, order.order_id, order.workspace_id, token),
-  ]);
-  if ((results[0]?.meta.changes ?? 0) === 0) return { status: "already_processed" }; // a concurrent delivery won
+  const claimed = await applyPaidPeriod(db, order, plan, nowMs);
+  if (claimed === "busy") return { status: "gateway_error" }; // answered 502, so the provider sends it again
+  if (claimed === "already_processed") return { status: "already_processed" }; // a concurrent delivery won
 
   await auditPlanEvent(
     db,
@@ -181,10 +166,85 @@ export async function confirmPlanOrder(
     order.workspace_id,
     "subscription.plan_upgraded",
     order.plan_id,
-    { planId: order.plan_id, amountMinor: order.amount_minor, currency: order.currency, verifiedPayment: true, renewal: from !== nowMs },
+    { planId: order.plan_id, amountMinor: order.amount_minor, currency: order.currency, verifiedPayment: true, renewal: claimed.renewal },
     `plan-order:${order.order_id}`,
   );
   return { status: "applied", workspaceId: order.workspace_id, planId: order.plan_id, refill: await refillSafely(db, options.credits, order, nowMs) };
+}
+
+/** A linked plan that will not be renewed: the provider or a member ended it, and what was paid for may still run. */
+const willEnd = (link: ProviderLinkRow): boolean => link.canceled_at !== null || isStopped(link);
+const endedAtOnce = (link: ProviderLinkRow): boolean => isStopped(link) && link.stopped_now === 1;
+
+/** The period that paying once for a plan at `nowMs` buys, and when it starts. */
+function periodBought(facts: BillingFacts, plan: { id: string; billing_interval: string }, nowMs: number): { from: number; bought: ManagedSubscriptionRow } {
+  const held = baseOf(facts.row);
+  const ends = held?.plan_id === plan.id ? [Date.parse(held.current_period_end)] : [];
+  // A linked plan that was canceled and still runs is paid for already: the bought period follows it.
+  for (const link of facts.links)
+    if (link.paid_plan_id === plan.id && link.paid_through !== null && willEnd(link) && !endedAtOnce(link)) ends.push(Date.parse(link.paid_through));
+  const from = Math.max(nowMs, ...ends.filter(Number.isFinite));
+  return { from, bought: unlinkedRow(plan.id, paidPeriodEnd(from, plan.billing_interval)) };
+}
+
+/**
+ * True when paying once for this plan would buy nothing: a linked subscription is paid for now, for a plan that costs more,
+ * or as much and it will be renewed or runs longer than the period that would be bought. (The same plan is never the
+ * latter: once it will not be renewed, the bought period follows it.)
+ */
+export async function linkCovers(
+  db: D1Like,
+  workspaceId: string,
+  plan: { id: string; price_cents: number; billing_interval: string },
+  nowMs: number = Date.now(),
+): Promise<boolean> {
+  const facts = await readBillingFacts(db, workspaceId);
+  const boughtUntil = Date.parse(periodBought(facts, plan, nowMs).bought.current_period_end);
+  return facts.links.some((link) => {
+    const paidThrough = Date.parse(link.paid_through ?? "");
+    if (!(paidThrough > nowMs) || endedAtOnce(link)) return false;
+    return link.price > plan.price_cents || (link.price === plan.price_cents && (!willEnd(link) || paidThrough > boughtUntil));
+  });
+}
+
+/**
+ * Moves the order from pending to applied, once, and stores the plan row it leads to, in one batch. A renewal of a plan
+ * paid once, inside its period, extends that period; anything else starts now. Story 14.11: a linked subscription that is
+ * paid for and costs more stays in force, and this period runs underneath it (plan-state.ts).
+ */
+async function applyPaidPeriod(
+  db: D1Like,
+  order: PlanOrderRow,
+  plan: { billing_interval: string; price_cents: number },
+  nowMs: number,
+): Promise<{ renewal: boolean } | "already_processed" | "busy"> {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const facts = await readBillingFacts(db, order.workspace_id);
+    const { from, bought } = periodBought(facts, { id: order.plan_id, ...plan }, nowMs);
+    const row = planRowFrom({ ...facts, row: bought, basePrice: plan.price_cents }, nowMs) ?? bought;
+    const token = crypto.randomUUID();
+    const unchanged = factsUnchanged(order.workspace_id, facts);
+    const results = await db.batch([
+      // The claim: only one call ever moves this order from pending to applied, and only that call's token is stored.
+      db
+        .prepare(
+          `UPDATE sub_plan_orders SET status = 'applied', apply_token = ?, applied_at = ? WHERE order_id = ? AND workspace_id = ? AND status = 'pending' AND ${unchanged.sql}`,
+        )
+        .bind(token, new Date(nowMs).toISOString(), order.order_id, order.workspace_id, ...unchanged.binds),
+      // The switch, only if the claim above is this call's. A workspace with no subscription row yet gets one.
+      storeRow(db, order.workspace_id, row, nowMs, {
+        sql: "EXISTS (SELECT 1 FROM sub_plan_orders WHERE order_id = ? AND workspace_id = ? AND apply_token = ?)",
+        binds: [order.order_id, order.workspace_id, token],
+      }),
+    ]);
+    if ((results[0]?.meta.changes ?? 0) > 0) return { renewal: from !== nowMs };
+    const now = await db
+      .prepare("SELECT status FROM sub_plan_orders WHERE order_id = ? AND workspace_id = ?")
+      .bind(order.order_id, order.workspace_id)
+      .first<{ status: string }>();
+    if (now?.status !== "pending") return "already_processed";
+  }
+  return "busy";
 }
 
 /** Marks a pending order `mismatch` once (terminal) and audits it; the log and the audit row name the field only. */
