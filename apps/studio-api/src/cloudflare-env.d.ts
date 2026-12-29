@@ -21,6 +21,7 @@ interface DurableObjectStorage {
   getAlarm(): Promise<number | null>;
   setAlarm(scheduledTime: number | Date): Promise<void>;
   deleteAlarm(): Promise<void>;
+  sync(): Promise<void>;
 }
 
 interface DurableObjectId {

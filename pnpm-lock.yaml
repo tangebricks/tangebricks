@@ -298,6 +298,19 @@ importers:
         specifier: 8.23.0
         version: 8.23.0
 
+  apps/trial-api:
+    dependencies:
+      '@tangebricks/assembler':
+        specifier: workspace:*
+        version: link:../../packages/assembler
+      '@tangebricks/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+    devDependencies:
+      '@tangebricks/cli':
+        specifier: workspace:*
+        version: link:../../packages/cli
+
   bricks/admin-console:
     dependencies:
       hono:

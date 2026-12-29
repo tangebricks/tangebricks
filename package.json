@@ -17,7 +17,7 @@
     "stress:dom": "node scripts/stress-dom-tests.ts",
     "typecheck": "tsc7 --noEmit && tsc7 --noEmit -p bricks/credit-wallet/client && tsc7 --noEmit -p bricks/integration-connections/client && tsc7 --noEmit -p packages/deploy/client && tsc7 --noEmit -p apps/studio-web",
     "lint": "oxlint --deny-warnings",
-    "lint:types": "oxlint -c .oxlintrc.types.json --type-aware --deny-warnings bricks/credit-wallet/src bricks/credit-wallet/test bricks/metered-usage/src bricks/metered-usage/test bricks/checkout-gateway/src bricks/checkout-gateway/test bricks/subscription-plans/src bricks/subscription-plans/test bricks/core-auth/src bricks/core-auth/test bricks/llm-gateway/src bricks/llm-gateway/test packages/deploy/src packages/deploy/test packages/gateway-adapters/src packages/gateway-adapters/test apps/studio-api/src apps/studio-api/test",
+    "lint:types": "oxlint -c .oxlintrc.types.json --type-aware --deny-warnings bricks/credit-wallet/src bricks/credit-wallet/test bricks/metered-usage/src bricks/metered-usage/test bricks/checkout-gateway/src bricks/checkout-gateway/test bricks/subscription-plans/src bricks/subscription-plans/test bricks/core-auth/src bricks/core-auth/test bricks/llm-gateway/src bricks/llm-gateway/test packages/deploy/src packages/deploy/test packages/gateway-adapters/src packages/gateway-adapters/test apps/studio-api/src apps/studio-api/test apps/trial-api/src apps/trial-api/test",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint:deps": "depcruise bricks packages apps --config .dependency-cruiser.cjs --output-type err",
