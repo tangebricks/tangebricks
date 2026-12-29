@@ -44,6 +44,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The repository's GitHub Actions workflows are locked down.** Every action is pinned to a commit SHA, each job gets
+  only the token permissions it needs (`id-token: write` only in the job that publishes to npm, which no longer uses a
+  shared cache), and the evidence workflow no longer pastes a branch name into a script. CI fails on a high-severity
+  zizmor finding. Nothing in the packages changes.
 - **Outbound webhook headers carry the product name.** `@tangebricks/outbound-webhooks` sends `X-Tangebricks-Event` and
   `X-Tangebricks-Signature`, and its User-Agent is `tangebricks-webhook-dispatcher/1.0`. The MCP server reports its name
   as `tangebricks`. The old internal name "ProjectX" is gone from docs, comments and messages; storage names that
