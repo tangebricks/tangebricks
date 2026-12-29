@@ -7,10 +7,12 @@
 - The moves are one set npm can install (`src/app-peers.ts`): each package's peers, and its `@tangebricks` dependencies,
   are checked against the versions the app will have. A move that does not fit `waits`, with the reason. Other packages
   in the lockfile that name a `@tangebricks` package as a peer count too.
-- A brick whose manifest changes `worker`, `provides`, `privacy`, `globalTables`, `workspaceData` or `permissionExempt`
-  is no longer always held back (`src/app-wiring.ts`). The app is assembled with the old and the new manifests, and the
+- A brick whose manifest changes `worker`, `provides`, `privacy`, `globalTables` or `workspaceData` is no longer always held back (`src/app-wiring.ts`). The app is assembled with the old and the new manifests, and the
   difference is merged three ways into `src/index.ts` and `src/privacy.generated.ts`. It is held back when the merge
-  meets the user's own change, or when the difference reaches any other generated file. Changed rate limits are merged too.
+  meets the user's own change, or when the difference reaches any other generated file. Changed rate limits are merged too, and a
+  table of the app itself that the wiring needs is added as a migration.
+- Still held back: an existing route whose permission exemption changes, and MCP tools a release takes back while
+  `mcp-tools.json` lists them. Routes a release adds without a permission are a follow-up.
 - The dry run ends with the command that takes the set, with every `--accept-major` it needs, or with what is in the way.
 - `Next: npm test` is only said to an app that has the script.
 

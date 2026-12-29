@@ -3,9 +3,12 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import semver from "semver";
+import { assemble } from "@tangebricks/assembler";
+import type { ProjectLock } from "@tangebricks/assembler";
+import { catalog } from "@tangebricks/assembler/catalog";
 import { afterEach, describe, expect, test } from "vitest";
 import { installableSet, takesVersion } from "../src/app-peers.ts";
-import { mergeGenerated } from "../src/app-wiring.ts";
+import { mergeGenerated, planWiring } from "../src/app-wiring.ts";
 import { app, bump, current, fakeRegistry, files, pinned, pkg, read, run, snapshot, tools } from "./upgrade-fixture.ts";
 import type { Release } from "./upgrade-fixture.ts";
 
@@ -54,7 +57,11 @@ describe("the largest set that fits", () => {
     expect(installableSet(packages, new Map(), all(packages)).moving).toEqual(all(packages));
     const without = installableSet(packages, new Map(), new Set(["@tangebricks/a", "@tangebricks/sdk"]));
     expect([...without.moving]).toEqual([]);
-    expect(without.waits.get("@tangebricks/sdk")).toEqual({ on: "@tangebricks/b", why: "@tangebricks/b stays at 1.0.0 and needs @tangebricks/sdk ^0.6.0" });
+    expect(without.waits.get("@tangebricks/sdk")).toEqual({
+      on: "@tangebricks/b",
+      kind: "neededBy",
+      why: "@tangebricks/b stays at 1.0.0 and needs @tangebricks/sdk ^0.6.0",
+    });
     expect(without.waits.get("@tangebricks/a")!.on).toBe("@tangebricks/sdk");
   });
 
@@ -83,8 +90,8 @@ describe("the largest set that fits", () => {
 });
 
 describe("merging the generated wiring", () => {
-  const base = "import { a } from 'x';\n\nlimit(1);\nroute(make({ one: 1, mailer: mail }));\n// end\n";
-  const theirs = "import { a, guard } from 'x';\n\nlimit(1);\nlimit(2);\nroute(make({ one: 1, mailer: mail, guard: guard }));\n// end\n";
+  const base = 'import { a } from "x";\n\nlimit(1);\nroute(make({ one: 1, mailer: mail }));\n// end\n';
+  const theirs = 'import { a, guard } from "x";\n\nlimit(1);\nlimit(2);\nroute(make({ one: 1, mailer: mail, guard: guard }));\n// end\n';
 
   test("an untouched file becomes the new one; one that has it already stays", () => {
     expect(mergeGenerated(base, theirs, base)).toMatchObject({ text: theirs, conflicts: [] });
@@ -94,10 +101,14 @@ describe("merging the generated wiring", () => {
   test("the user's lines stay, around the change and on the same line", () => {
     const ours = `// mine\n${base.replace("one: 1", "one: 99").replace("{ a }", "{ a, b }").replace("// end", "extra();\n// end")}`;
     const merged = mergeGenerated(base, theirs, ours);
-    // `b` and `guard` were both added at the same place in the import: that one is for the user.
-    expect(merged.conflicts).toEqual([{ remove: ["import { a } from 'x';"], add: ["import { a, guard } from 'x';"] }]);
+    expect(merged.conflicts).toEqual([]);
+    // What is shown is what is written, the user's part included.
+    expect(merged.changes).toContainEqual({
+      remove: ["route(make({ one: 99, mailer: mail }));"],
+      add: ["limit(2);", "route(make({ one: 99, mailer: mail, guard: guard }));"],
+    });
     expect(merged.text).toBe(
-      "// mine\nimport { a, b } from 'x';\n\nlimit(1);\nlimit(2);\nroute(make({ one: 99, mailer: mail, guard: guard }));\nextra();\n// end\n",
+      '// mine\nimport { a, b, guard } from "x";\n\nlimit(1);\nlimit(2);\nroute(make({ one: 99, mailer: mail, guard: guard }));\nextra();\n// end\n',
     );
   });
 
@@ -111,8 +122,73 @@ describe("merging the generated wiring", () => {
     expect(mergeGenerated(base, theirs, settled).text).toContain("log();\n");
   });
 
+  test("an import the user laid out their own way gets the name, once", () => {
+    const wrapped = base.replace('import { a } from "x";', 'import {\n  a,\n  b,\n} from "x";');
+    const text = mergeGenerated(base, theirs, wrapped).text;
+    expect(text).toContain('import {\n  a,\n  b,\n  guard,\n} from "x";');
+    expect(mergeGenerated(base, theirs, text)).toEqual({ text, changes: [], conflicts: [] });
+  });
+
+  test("an option is not put into a function of the user's own, and is seen beside theirs, however indented", () => {
+    const own = base.replace("make({", "custom({");
+    expect(mergeGenerated(base, theirs, own)).toMatchObject({ conflicts: [{ remove: [expect.stringContaining("make(")] }] });
+    const beside = theirs.replace("guard: guard }", "guard: guard, extra: 1 }").replace("route(", "  route(");
+    expect(mergeGenerated(base, theirs, beside)).toEqual({ text: beside, changes: [], conflicts: [] });
+  });
+
   test("Windows line ends stay", () => {
     expect(mergeGenerated(base, theirs, base.replaceAll("\n", "\r\n")).text).toBe(theirs.replaceAll("\n", "\r\n"));
+  });
+});
+
+const LIMIT = { method: "GET", path: "/flags", bucket: "flags-fixture", limit: 5, windowSeconds: 60, key: "workspace" };
+
+describe("what the wiring needs besides its lines", () => {
+  const ids = ["multi-workspace", "feature-flags"];
+  const installed = Object.fromEntries(ids.map((id) => [id, catalog.bricks[id]!]));
+  const small = assemble({ project: "small", identity: "stub", bricks: ids }, catalog);
+  if (!small.ok) throw new Error(small.errors.join("\n"));
+  const lock = JSON.parse(small.files["project.json"]!) as ProjectLock;
+  const plan = (manifest: object, own: Record<string, string>, migrations: string[] = []) =>
+    planWiring({
+      lock,
+      entities: undefined,
+      files: own,
+      migrations: new Set(migrations),
+      installed,
+      moving: { "feature-flags": { ...installed["feature-flags"]!, manifest: { ...installed["feature-flags"]!.manifest, ...manifest } } },
+    });
+
+  test("the app's first rate limit brings the limiter's table, unless the app has it", () => {
+    const limits = { rateLimits: [LIMIT] };
+    expect(Object.keys(small.files).some((f) => f.includes("px_rate_limits"))).toBe(false);
+    expect(plan(limits, small.files)).toMatchObject({
+      ok: true,
+      migrations: [{ key: "shell__px_rate_limits.sql", sql: expect.stringContaining("CREATE TABLE") }],
+    });
+    expect(plan(limits, small.files, ["shell__px_rate_limits.sql"])).toMatchObject({ ok: true, migrations: [] });
+  });
+
+  test("a generated file that is gone and would change is a problem, not skipped", () => {
+    const { "src/privacy.generated.ts": _gone, ...rest } = small.files;
+    const wired = {
+      workspaceData: { tables: [...(installed["feature-flags"]!.manifest.workspaceData?.tables ?? []), { table: "flag_fixture" }] },
+      privacy: { tables: { ...installed["feature-flags"]!.manifest.privacy?.tables, flag_fixture: { subject: "workspace", erase: "delete", export: false } } },
+      migrations: [...installed["feature-flags"]!.manifest.migrations, "migrations/0098_f.sql"],
+    };
+    const files = {
+      ...installed["feature-flags"]!.files,
+      "migrations/0098_f.sql": "CREATE TABLE flag_fixture (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL);",
+    };
+    const input = {
+      lock,
+      entities: undefined,
+      migrations: new Set<string>(),
+      installed,
+      moving: { "feature-flags": { manifest: { ...installed["feature-flags"]!.manifest, ...wired }, files } },
+    };
+    expect(planWiring({ ...input, files: small.files })).toMatchObject({ ok: true });
+    expect(planWiring({ ...input, files: rest })).toMatchObject({ ok: false, problems: [expect.stringContaining("src/privacy.generated.ts is missing")] });
   });
 });
 
@@ -144,7 +220,6 @@ function minor(change: Record<string, Partial<Release>> = {}): Record<string, Re
     ]),
   );
 }
-const LIMIT = { method: "GET", path: "/flags", bucket: "flags-fixture", limit: 5, windowSeconds: 60, key: "workspace" };
 /** New wiring: a /readyz field, a table in the workspace purge with its migration, and a rate limit. */
 const wired: Partial<Release> = {
   migrations: { "0098_fixture_flags.sql": "CREATE TABLE IF NOT EXISTS flag_fixture (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL);\n" },
@@ -277,6 +352,52 @@ describe("an upgrade across a platform minor", () => {
     expect(read(dir, "src/index.ts")).toBe(entry.replace(mount, `mine();\n${mount}`));
   });
 
+  test("a newest release still built for the old minor is named as in the way, and moves on its own", () => {
+    const dir = app();
+    const releases = minor({ [FLAGS]: { peers: { [SDK]: oldRange } } });
+    const r = run(dir, ["--apply", ...ACCEPT], fakeRegistry(releases));
+    expect(r.code).toBe(0);
+    expect(deps(dir)).toEqual({ ...first, [FLAGS]: releases[FLAGS]!.version });
+    expect(r.out).toContain(`the newest ${FLAGS}, ${releases[FLAGS]!.version}, needs ${SDK} ${oldRange}`);
+    const dry = run(app(), ACCEPT, fakeRegistry(releases));
+    expect(dry.out).toContain("In the way:");
+    expect(dry.out).toContain(`no release of ${FLAGS} fits yet`);
+  });
+
+  test("MCP tools a release takes back hold it until they are off the app's list", () => {
+    const KEYS = "@tangebricks/public-api-keys";
+    const dir = app();
+    type Tools = { tools: Array<{ name: string }> };
+    const release: Release = {
+      version: bump(pinned(KEYS), 2),
+      manifest: (m) => {
+        const worker = m.worker as { mcpAuthenticator: object };
+        m.worker = { ...worker, mcpAuthenticator: { ...worker.mcpAuthenticator, keyRoles: ["member"] } };
+      },
+    };
+    const r = run(dir, ["--apply"], fakeRegistry({ [KEYS]: release }));
+    expect(r.code).toBe(1);
+    const gone = /no longer offers these MCP tools: ([^.]+)\./.exec(r.out)![1]!.split(", ");
+    const list = JSON.parse(read(dir, "mcp-tools.json")) as Tools;
+    writeFileSync(join(dir, "mcp-tools.json"), JSON.stringify({ ...list, tools: list.tools.filter((t) => !gone.includes(t.name)) }));
+    const again = run(dir, ["--apply"], fakeRegistry({ [KEYS]: release }));
+    expect(again.code).toBe(0);
+    expect(again.out).toContain("which the upgrade does not regenerate");
+  });
+
+  test("an exemption from permission checks for a route the app has holds a brick back; one for a new route is reported", () => {
+    const AUTH = "@tangebricks/core-auth";
+    type Exempt = { method: string; path: string; reason: string };
+    const change = (edit: (list: Exempt[]) => Exempt[]): Release => ({
+      version: bump(pinned(AUTH), 2),
+      manifest: (m) => void (m.permissionExempt = edit(m.permissionExempt as Exempt[])),
+    });
+    const held = run(app(), [], fakeRegistry({ [AUTH]: change((list) => list.map((e, i) => (i === 0 ? { ...e, reason: `${e.reason}, changed` } : e))) }));
+    expect(held.out).toContain("held back: its manifest changes permissionExempt");
+    const added = run(app(), [], fakeRegistry({ [AUTH]: change((list) => [...list, { ...list[0]!, path: "/auth/fixture" }]) }));
+    expect(added.out).toContain("it adds routes that need no workspace permission");
+  });
+
   test("only one of two breaking moves accepted: nothing crosses, and the other flag is named", () => {
     const dir = app();
     const releases = minor();
@@ -286,7 +407,7 @@ describe("an upgrade across a platform minor", () => {
     expect(deps(dir)).toEqual(first);
   });
 
-  test("a release that does not need the new minor still goes in on its own", () => {
+  test("without the flags, a release that does not need the new minor still goes in", () => {
     const dir = app();
     const releases = minor({ [FLAGS]: { peers: { [SDK]: oldRange } } });
     const r = run(dir, ["--apply"], fakeRegistry(releases));
@@ -303,6 +424,7 @@ describe("an upgrade across a platform minor", () => {
     const r = run(dir, ["--apply", ...ACCEPT], fakeRegistry(minor()));
     expect(r.code).toBe(1);
     expect(r.out).toContain(`my-plugin stays at 2.0.0 and needs ${SDK} ${oldRange}`);
+    expect(r.out).toContain("npm uninstall my-plugin");
     expect(r.ran).toEqual([]);
   });
 

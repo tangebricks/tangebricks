@@ -1,7 +1,7 @@
 // Story 14.18: which moves of an upgrade npm can install together. A package names the packages it must share with the
 // app as peers with a range, and npm refuses an install (ERESOLVE) in which one of them does not fit. So a platform minor
 // (sdk 0.6 -> 0.7) is one set: a brick built for ^0.7.0 cannot move without the sdk, and the sdk cannot move while a
-// brick that needs ^0.6.0 stays. This works out the largest set of the wanted moves that fits, and why each other one waits.
+// brick that needs ^0.6.0 stays. This works out which of the wanted moves fit together, and why each other one waits.
 const SCOPE = "@tangebricks/";
 
 type Parts = [number, number, number];
@@ -122,6 +122,8 @@ export interface AppPackage {
 export interface Wait {
   /** The package that keeps this one back. */
   on: string;
+  /** This one needs a version of `on` the app will not have, or `on` needs the version this one has now. */
+  kind: "needs" | "neededBy";
   why: string;
 }
 
@@ -134,7 +136,7 @@ export interface InstallableSet {
 }
 
 /**
- * The largest part of `wanted` whose packages, with everything that stays, fit each other. `pins` are the app's own
+ * The part of `wanted` whose packages, with everything that stays, fit each other. `pins` are the app's own
  * exact versions of packages that are not in `packages`. A range that cannot be read holds nothing back.
  */
 export function installableSet(packages: readonly AppPackage[], pins: ReadonlyMap<string, string>, wanted: ReadonlySet<string>): InstallableSet {
@@ -159,15 +161,20 @@ export function installableSet(packages: readonly AppPackage[], pins: ReadonlyMa
         const was = versionOf(need.name, false)!;
         const misfitBefore = p.needs.some((n) => n.name === need.name && takesVersion(n.range, was) === false);
         const needsIt = `${p.name} ${version} needs ${need.name} ${need.range}`;
-        if (moves && targetMoves) both ??= [p.name, { on: need.name, why: `it needs ${need.name} ${need.range}, and the newest is ${target}` }];
-        else if (moves && !(misfitBefore && !need.name.startsWith(SCOPE))) {
+        if (moves && targetMoves) {
+          // A release still built for the target's old version keeps the target back when the one before it would too.
+          const stuck = takesVersion(need.range, was) === true && p.needs.some((n) => n.name === need.name && takesVersion(n.range, target) === false);
+          both ??= stuck
+            ? [need.name, { on: p.name, kind: "neededBy", why: `the newest ${p.name}, ${version}, needs ${need.name} ${need.range}` }]
+            : [p.name, { on: need.name, kind: "needs", why: `it needs ${need.name} ${need.range}, and the newest is ${target}` }];
+        } else if (moves && !(misfitBefore && !need.name.startsWith(SCOPE))) {
           moving.delete(p.name);
-          waits.set(p.name, { on: need.name, why: `it needs ${need.name} ${need.range}, which stays at ${target}` });
+          waits.set(p.name, { on: need.name, kind: "needs", why: `it needs ${need.name} ${need.range}, which stays at ${target}` });
           dropped = true;
           break;
         } else if (targetMoves && !misfitBefore) {
           moving.delete(need.name);
-          waits.set(need.name, { on: p.name, why: `${p.name} stays at ${version} and needs ${need.name} ${need.range}` });
+          waits.set(need.name, { on: p.name, kind: "neededBy", why: `${p.name} stays at ${version} and needs ${need.name} ${need.range}` });
           dropped = true;
         } else misfits.push(`${needsIt}, and the app has ${target}`);
       }
@@ -178,4 +185,23 @@ export function installableSet(packages: readonly AppPackage[], pins: ReadonlyMa
     moving.delete(both[0]);
     waits.set(...both);
   }
+}
+
+/** The waits that are not explained by another move that waits or is held back: what is really in the way. */
+export function rootWaits(waits: ReadonlyMap<string, Wait>, held: ReadonlySet<string>): string[] {
+  const roots = new Set<string>();
+  for (const start of waits.keys()) {
+    const seen = new Set<string>();
+    let at = start;
+    while (!seen.has(at)) {
+      seen.add(at);
+      const on = waits.get(at)!.on;
+      if (held.has(on)) break;
+      // The end of the chain, or a circle: then where it closes.
+      if (!waits.has(on) || seen.has(on)) roots.add(at);
+      if (!waits.has(on)) break;
+      at = on;
+    }
+  }
+  return [...roots];
 }

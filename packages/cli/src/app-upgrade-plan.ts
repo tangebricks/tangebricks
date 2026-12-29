@@ -13,7 +13,7 @@ import { changelogExcerpt, checkBrickConfig, checkSettingsUpgrade, parseChangelo
 import type { BrickManifestFile, Catalog, ChangelogExcerptEntry, ProjectLock } from "@tangebricks/assembler";
 import { lintMigration } from "@tangebricks/assembler/migration-lint";
 import { planHono, withHono } from "./app-hono.ts";
-import { installableSet, needsOf } from "./app-peers.ts";
+import { installableSet, needsOf, rootWaits } from "./app-peers.ts";
 import type { AppPackage, InstallableSet, Wait } from "./app-peers.ts";
 import { WIRED_FILES, planWiring } from "./app-wiring.ts";
 import type { BrickRelease, WiringChange, WiringResult } from "./app-wiring.ts";
@@ -54,13 +54,20 @@ export interface PackageMove {
   status: "apply" | "refused" | "held" | "waiting";
 }
 
+/** A package in the way of the set, why, and what clears it. */
+export interface Blocker {
+  name: string;
+  why: string[];
+  fix: "wiring" | "by hand" | { wait: Wait };
+}
+
 /** What the upgrade could take if every breaking move were accepted. */
-export interface FullUpgrade {
+interface FullUpgrade {
   /** The `--accept-major` values it needs. */
   accept: string[];
   applies: string[];
   /** The packages in the way, each with the reasons; empty when everything moves. */
-  blocked: Array<{ name: string; why: string[] }>;
+  blocked: Blocker[];
   waiting: string[];
 }
 
@@ -75,6 +82,13 @@ export interface UpgradePlan {
   wiring: Record<string, WiringChange[]>;
   /** Packages in the app that already do not fit each other, whatever moves. */
   misfits: string[];
+  /** The app's own tables the wiring needs, as migrations it adds. */
+  tables: string[];
+  /** Files that describe the app and are left behind (openapi.json, mcp-tools.json). */
+  stale: string[];
+  /** What is in the way of the moves this run leaves, and what waits for it. */
+  blocked: Blocker[];
+  waiting: string[];
   /** With every refused move accepted; undefined when none is refused. */
   full: FullUpgrade | undefined;
   /** package.json has a `test` script (an app made before it came in has none). */
@@ -141,8 +155,10 @@ export function needsAcknowledgement(from: string, kind: MoveKind): boolean {
 /** The manifest keys whose change needs something the command does not write (wrangler.jsonc, .dev.vars, who may do what). */
 const HELD_KEYS = ["bindings", "secrets", "requires", "routePrefixes", "triggers", "permissions", "isolation", "nodes", "adapters"] as const;
 /** The keys whose change shows only in the generated sources, which app-wiring.ts brings to the new release. */
-const WIRED_KEYS = ["provides", "globalTables", "worker", "privacy", "workspaceData", "permissionExempt"] as const;
+const WIRED_KEYS = ["provides", "globalTables", "worker", "privacy", "workspaceData"] as const;
 const RATE_LIMITS = "its rate limits changed";
+export const LIMITS_BY_HAND =
+  "its rate limits changed where src/index.ts was changed too, so they are not in force: add them by hand (a fresh app has the lines)";
 /** The manifest keys whose change only shows in openapi.json and mcp-tools.json, which the command does not regenerate. */
 const FOLLOW_UP: Record<string, string> = {
   rateLimits: RATE_LIMITS,
@@ -166,6 +182,15 @@ function manifestChanges(
   const why = (key: string) => `its manifest changes ${key}, which the app's generated wiring has to match`;
   for (const key of HELD_KEYS) if (normal(before[key]) !== normal(after[key])) held.push(why(key));
   for (const key of WIRED_KEYS) if (normal(before[key]) !== normal(after[key])) wiring.push(why(key));
+  // A route that needs no permission: new ones come with the release's notes; for one the app has, it is the user's to decide.
+  const routeOf = (r: { method: string; path: string }) => `${r.method} ${r.path}`;
+  const known = new Set([...(before.httpRoutes ?? []), ...(before.permissionExempt ?? [])].map(routeOf));
+  const exempt = (list: BrickManifestFile["permissionExempt"]) => new Map((list ?? []).map((e) => [routeOf(e), normal(e)]));
+  const [was, is] = [exempt(before.permissionExempt), exempt(after.permissionExempt)];
+  const altered = [...new Set([...was.keys(), ...is.keys()])].filter((route) => known.has(route) && was.get(route) !== is.get(route));
+  if (altered.length > 0) held.push(`its manifest changes permissionExempt, which routes need no permission, for ${altered.join(", ")}`);
+  const open = [...is.keys()].filter((route) => !known.has(route));
+  if (open.length > 0) followUps.push(`it adds routes that need no workspace permission (${open.join(", ")})`);
   // Another brick, or the user's own code, can use a capability: one that goes away is not only wiring.
   const capabilities = (provides: readonly string[] | undefined) => (provides ?? []).map((item) => item.split("@")[0]!);
   const gone = capabilities(before.provides).filter((name) => !capabilities(after.provides).includes(name));
@@ -464,10 +489,20 @@ export function planUpgrade(input: PlanInput): { ok: true; plan: UpgradePlan } |
     })),
     ...lockedPeers(folder, new Set(moves.map((m) => m.name))),
   ];
-  const wire = wiringPlanner({ folder, lock, entryText, moves, nextFiles, packageAt: (name, version) => brickAt(folder, name, version, oldFiles), pkg });
+  const wire = wiringPlanner({
+    migrations: new Set(migrations.map((m) => migrationKey(m.file))),
+    folder,
+    lock,
+    entryText,
+    moves,
+    nextFiles,
+    packageAt: (name, version) => brickAt(folder, name, version, oldFiles),
+    pkg,
+  });
   const choose = (consent: (m: PackageMove) => boolean) =>
-    chooseMoves({ moves, packages, pins: new Map(Object.entries(pkg.dependencies ?? {})), consent, wire });
+    chooseMoves({ moves, packages, pins: new Map(Object.entries({ ...pkg.devDependencies, ...pkg.dependencies })), consent, wire });
   const chosen = choose(accepted);
+  const inTheWay = blockers(moves.filter(accepted), chosen);
   const refused = moves.filter((m) => !accepted(m));
   const full =
     refused.length > 0
@@ -481,7 +516,8 @@ export function planUpgrade(input: PlanInput): { ok: true; plan: UpgradePlan } |
     m.waits = chosen.set.waits.get(m.name);
     m.status = !accepted(m) ? "refused" : m.held.length > 0 ? "held" : m.waits ? "waiting" : "apply";
     if (m.status !== "apply") staying.push({ name: m.name, version: m.from });
-    else if (m.brick !== undefined && chosen.wired.has(m.brick) && !chosen.limitsLeft.has(m.name)) m.followUps = m.followUps.filter((f) => f !== RATE_LIMITS);
+    else if (m.brick !== undefined && chosen.limitsLeft.has(m.name)) m.followUps = m.followUps.map((f) => (f === RATE_LIMITS ? LIMITS_BY_HAND : f));
+    else if (m.brick !== undefined && chosen.wired.has(m.brick)) m.followUps = m.followUps.filter((f) => f !== RATE_LIMITS);
   }
 
   const order = Object.keys(pkg.dependencies ?? {});
@@ -502,6 +538,9 @@ export function planUpgrade(input: PlanInput): { ok: true; plan: UpgradePlan } |
       leftAlone,
       hono,
       wiring: chosen.wiring.changes,
+      tables: chosen.wiring.migrations.map((m) => m.key),
+      stale: chosen.wiring.stale,
+      ...inTheWay,
       misfits: chosen.set.misfits,
       full,
       testScript: pkg.scripts?.test !== undefined,
@@ -542,6 +581,7 @@ function wiringPlanner(input: {
   entryText: string;
   moves: readonly PackageMove[];
   nextFiles: ReadonlyMap<string, Map<string, Buffer>>;
+  migrations: ReadonlySet<string>;
   packageAt: (name: string, version: string) => BrickRelease | undefined;
   pkg: HonoPackageJson;
 }): Wire {
@@ -559,12 +599,12 @@ function wiringPlanner(input: {
     return out;
   };
   return (bricks, limitsLeft) => {
-    if (bricks.length === 0) return { ok: true, files: {}, changes: {}, lock };
+    if (bricks.length === 0) return { ok: true, files: {}, changes: {}, migrations: [], stale: [], lock };
     installed ??= readInstalled();
     if (typeof installed.missing === "string")
       return { ok: false, assembled: false, problems: [`the wiring cannot be worked out: ${installed.missing} could not be read`] };
     const files: Record<string, string> = { [UPGRADE_FILES.entry]: input.entryText };
-    for (const path of WIRED_FILES) if (existsSync(join(folder, path))) files[path] = readFileSync(join(folder, path), "utf8");
+    for (const path of [...WIRED_FILES, "mcp-tools.json"]) if (existsSync(join(folder, path))) files[path] = readFileSync(join(folder, path), "utf8");
     const old = installed as Record<string, BrickRelease>;
     const moving = Object.fromEntries(
       bricks.map((m) => {
@@ -574,7 +614,7 @@ function wiringPlanner(input: {
         return [m.brick!, { manifest, files: migrationsOf(manifest, (path) => next.get(path)?.toString("utf8")) }];
       }),
     );
-    return planWiring({ lock, entities: readJson(join(folder, "src", "entities.json")), files, installed: old, moving });
+    return planWiring({ lock, entities: readJson(join(folder, "src", "entities.json")), files, migrations: input.migrations, installed: old, moving });
   };
 }
 
@@ -607,33 +647,50 @@ function chooseMoves(input: {
     const moved = changed.length > 0 ? bricks : [];
     const wiring = input.wire(moved, limitsLeft);
     if (wiring.ok) return { set, wiring, wired: new Set(moved.map((m) => m.brick!)), unwired, limitsLeft };
-    // Which brick's change does not merge: each on its own, or else all of them together. One that only assembles with
-    // the others is not to blame for that.
+    // Which brick's change does not merge: one that does not on its own (unless it only assembles with the others), else
+    // the ones without which the rest does, else all of them.
     const alone = changed.flatMap((m) => {
       const result = input.wire([m], limitsLeft);
       return result.ok || (wiring.assembled && !result.assembled) ? [] : [{ move: m, problems: result.problems }];
     });
-    for (const { move, problems } of alone.length > 0 ? alone : changed.map((move) => ({ move, problems: wiring.problems }))) {
+    const without =
+      alone.length > 0
+        ? []
+        : changed.filter(
+            (m) =>
+              input.wire(
+                moved.filter((o) => o !== m),
+                limitsLeft,
+              ).ok,
+          );
+    const together = (without.length > 0 ? without : changed).map((move) => ({ move, problems: wiring.problems }));
+    for (const { move, problems } of alone.length > 0 ? alone : together) {
       if (move.wiring.length > 0) unwired.set(move.name, [...move.wiring, ...problems]);
       else limitsLeft.add(move.name);
     }
   }
 }
 
+/** What is in the way of `moves` (held back, or waiting for something that is not a move), and what waits for it. */
+function blockers(moves: readonly PackageMove[], chosen: Chosen): { blocked: Blocker[]; waiting: string[] } {
+  const held = moves.filter((m) => m.held.length > 0 || chosen.unwired.has(m.name));
+  const roots = rootWaits(chosen.set.waits, new Set(held.map((m) => m.name)));
+  return {
+    blocked: [
+      ...held.map((m): Blocker => ({ name: m.name, why: [...m.held, ...(chosen.unwired.get(m.name) ?? [])], fix: m.held.length > 0 ? "by hand" : "wiring" })),
+      ...roots.map((name): Blocker => ({ name, why: [chosen.set.waits.get(name)!.why], fix: { wait: chosen.set.waits.get(name)! } })),
+    ],
+    waiting: [...chosen.set.waits.keys()].filter((name) => !roots.includes(name)),
+  };
+}
+
 /** What moves when every breaking move is accepted, and what is in the way of the rest. */
 function fullUpgrade(moves: readonly PackageMove[], chosen: Chosen): FullUpgrade {
   const applies = moves.filter((m) => chosen.set.moving.has(m.name));
-  const heldNow = moves.filter((m) => m.held.length > 0 || chosen.unwired.has(m.name));
-  const known = new Set([...heldNow.map((m) => m.name), ...chosen.set.waits.keys()]);
-  const outside = [...chosen.set.waits].filter(([, wait]) => !known.has(wait.on));
   return {
     accept: applies.filter((m) => m.needsAck).map((m) => m.name.slice(SCOPE.length)),
     applies: applies.map((m) => m.name),
-    blocked: [
-      ...heldNow.map((m) => ({ name: m.name, why: [...m.held, ...(chosen.unwired.get(m.name) ?? [])] })),
-      ...outside.map(([name, wait]) => ({ name, why: [wait.why] })),
-    ],
-    waiting: [...chosen.set.waits].filter(([, wait]) => known.has(wait.on)).map(([name]) => name),
+    ...blockers(moves, chosen),
   };
 }
 
@@ -697,6 +754,11 @@ function upgradeFiles(input: {
       added.push({ name, sql: m.sql });
       files[`${UPGRADE_FILES.migrations}/${name}`] = m.sql;
     }
+  for (const m of input.wiring.migrations) {
+    const name = migrationFileName(counter++, m.key);
+    added.push({ name, sql: m.sql });
+    files[`${UPGRADE_FILES.migrations}/${name}`] = m.sql;
+  }
   if (added.length > 0) {
     const errors: string[] = [];
     const registered = registeredMigrations(input.entryText, errors);

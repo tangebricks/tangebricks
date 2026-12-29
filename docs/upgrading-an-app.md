@@ -121,24 +121,26 @@ apply when one is refused. If nothing else could be applied, the command exits 1
 
 Every brick names the `@tangebricks/sdk` it is built for as a peer, and npm refuses an app in which one of them does not
 fit. So a new minor of the platform packages (0.6 to 0.7) moves as one set: the sdk, the other platform packages and
-every brick, or none of them. The command works out the largest set that npm can install:
+every brick, or none of them. The command works out which moves npm can install together:
 
 - a brick that needs a newer sdk waits until the sdk moves, and the sdk waits while any package in the app, one of your
   own included, needs the older one. The dry run says `waits` with the package and range;
 - the dry run ends with the whole command, with an `--accept-major` for each breaking move in the set. Read their notes
   first, then run it;
-- if the set cannot be completed even then, it says so, names what is in the way, and `--apply` changes nothing across
-  that minor. Moves that do not depend on it still apply.
+- if the set cannot be completed even then, it says so, names what is in the way and what clears each one, and `--apply`
+  changes nothing across that minor. Moves that do not depend on it still apply.
 
 ## New wiring in your code
 
 `src/index.ts` was generated from the bricks' manifests, and a new release can need a change there: a new option on a
 route, a rate limit, a table in the workspace purge. The command generates the file for the versions you have and for the
-new ones, and merges the difference into yours, as git merges a branch. The dry run prints the lines. Your own changes
-stay.
+new ones, and merges the difference into yours, as git merges a branch. The dry run prints the lines as they will be
+written. Your own changes stay. If the wiring needs a table of the app itself (the first rate limit needs the limiter's
+counters), its migration is added too.
 
 If you changed the same place, it writes nothing there: the brick is held back, with the lines it needs. Write them into
-the file by hand, commit, and run the upgrade again; it sees that they are there.
+the file by hand, commit, and run the upgrade again; it sees that they are there. If your code does the same in another
+way, it cannot see that: take the release by hand, as below.
 
 ## A brick held back
 
@@ -147,7 +149,9 @@ does not decide who may do what. So it holds a brick back, with the reason, when
 
 - new or changed bindings or secrets, required capabilities (`requires`), route prefixes, scheduled or queue triggers,
   permissions, isolation, adapters or workflow nodes, or a capability it no longer provides;
-- wiring that does not merge into your code (above);
+- wiring that does not merge into your code (above), or a generated source file you deleted that has to change;
+- another answer to which of the app's existing routes need no permission. Routes it adds are listed as a follow-up;
+- MCP tools it no longer offers that `mcp-tools.json` still lists: take them out of the file, then run it again;
 - a setting the app has stored that the new release no longer accepts, or a new setting with no valid default;
 - a migration the linter calls destructive;
 - a migration the app has with different SQL.
@@ -168,7 +172,8 @@ Some changes apply, but leave something for you:
 - a brick that adds or changes routes or MCP tools: `openapi.json` and `mcp-tools.json` are not
   regenerated, so the API description and the tools list stay as they were until you update them (compare with a
   fresh app as above);
-- a brick whose rate limits changed at a place you changed too: its old limits stay in `src/index.ts`;
+- a brick whose rate limits changed at a place you changed too: the new
+  limits are not in force until you add them to `src/index.ts` (the next upgrade does not remind you);
 - a new setting that has a default: the app runs with the default;
 - a brick whose own npm dependencies changed, other than `hono`: npm installs them for the brick, but the app's own pins
   of the same packages in `package.json` stay as they are. The command names the packages.

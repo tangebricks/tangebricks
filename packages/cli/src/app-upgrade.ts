@@ -11,8 +11,8 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isReadableLock } from "@tangebricks/assembler";
-import { planUpgrade, UPGRADE_FILES } from "./app-upgrade-plan.ts";
-import type { PackageMove, UpgradePlan } from "./app-upgrade-plan.ts";
+import { LIMITS_BY_HAND, planUpgrade, UPGRADE_FILES } from "./app-upgrade-plan.ts";
+import type { Blocker, PackageMove, UpgradePlan } from "./app-upgrade-plan.ts";
 import { registeredMigrations } from "./add-entity.ts";
 import { npmRegistry } from "./npm-registry.ts";
 import type { UpgradeRegistry } from "./npm-registry.ts";
@@ -121,7 +121,8 @@ function moveLines(m: PackageMove, reachable: boolean): string[] {
   for (const h of m.held) L.push(`    held back: ${h.replaceAll("\n", "\n      ")}`);
   if (m.held.length > 0) L.push(`    take it by hand: create or eject the new release in another folder and compare (${BY_HAND})`);
   if (m.status === "waiting") L.push(`    waits: ${m.waits!.why}`);
-  for (const f of m.followUps) L.push(`    follow-up: ${f}; openapi.json and mcp-tools.json are not regenerated (${GUIDE}#follow-ups)`);
+  for (const f of m.followUps)
+    L.push(f === LIMITS_BY_HAND ? `    follow-up: ${f}` : `    follow-up: ${f}; openapi.json and mcp-tools.json are not regenerated (${GUIDE}#follow-ups)`);
   return L;
 }
 
@@ -132,6 +133,9 @@ function report(plan: UpgradePlan, log: (line: string) => void): void {
     for (const c of changes) for (const line of [...c.remove.map((l) => `- ${l.trim()}`), ...c.add.map((l) => `+ ${l.trim()}`)]) log(`    ${line}`);
   }
   for (const line of plan.hono.lines) log(`  ${line}`);
+  for (const key of plan.tables) log(`  new migration ${key} (a table of the app itself, for the wiring above)`);
+  if (plan.stale.length > 0)
+    log(`  follow-up: the new releases change ${plan.stale.join(" and ")}, which the upgrade does not regenerate (${GUIDE}#follow-ups)`);
   if (plan.upToDate.length > 0) log(`  up to date: ${plan.upToDate.join(", ")}`);
   for (const l of plan.leftAlone) log(`  left alone: ${l}`);
   for (const m of plan.misfits) log(`  note: npm may refuse to install this app as it is: ${m}`);
@@ -142,21 +146,31 @@ function report(plan: UpgradePlan, log: (line: string) => void): void {
     );
 }
 
+/** What clears one blocker, as something that works when it is followed. */
+function wayForward(b: Blocker): string {
+  if (b.fix === "wiring")
+    return (
+      "make this change in the file yourself, commit, and run the upgrade again. If your code does the same another way, take the release by hand " +
+      `instead: wiring, migrations and its pin in package.json, without npm install (${BY_HAND}), then run the upgrade again`
+    );
+  if (b.fix === "by hand") return `take this release by hand, its pin in package.json included, without npm install (${BY_HAND}), then run the upgrade again`;
+  const { on, kind } = b.fix.wait;
+  if (kind === "needs") return `move ${on} in package.json yourself, then run the upgrade again`;
+  return on.startsWith("@tangebricks/")
+    ? `no release of ${on} fits yet: wait for one, or take that brick out of the app`
+    : `npm uninstall ${on}, run the upgrade, then install a version of ${on} that fits`;
+}
+
 /** What is in the way of the moves that are left, and what to do about it; nothing when accepting them is enough. */
 function blockedLines(plan: UpgradePlan): string[] {
-  const held = plan.moves.filter((m) => m.status === "held");
-  const waiting = plan.moves.filter((m) => m.status === "waiting");
-  const roots = waiting.filter((m) => !plan.moves.some((o) => o.name === m.waits!.on && o.status !== "apply"));
-  const blocked = plan.full?.blocked ?? [...held.map((m) => ({ name: m.name, why: m.held })), ...roots.map((m) => ({ name: m.name, why: [m.waits!.why] }))];
-  const waits = plan.full?.waiting ?? waiting.filter((m) => !roots.includes(m)).map((m) => m.name);
+  const { blocked, waiting } = plan.full ?? plan;
   // A brick held back on its own is explained above; this is for what cannot move because of it.
-  if (blocked.length === 0 || (waits.length === 0 && blocked.every((b) => held.some((m) => m.name === b.name)))) return [];
+  const explained = (b: Blocker) => plan.moves.some((m) => m.name === b.name && m.status === "held");
+  if (blocked.length === 0 || (waiting.length === 0 && blocked.every(explained))) return [];
   return [
     `Not everything can move${plan.full ? ", even with every --accept-major" : ""}. In the way:`,
-    ...blocked.flatMap((b) => [`  ${b.name}`, ...b.why.map((why) => `    ${why.replaceAll("\n", "\n      ")}`)]),
-    ...(waits.length > 0 ? [`  npm installs these only together with them, so they wait: ${waits.join(", ")}`] : []),
-    "What to do: make the change each one names and run the upgrade again. For a brick whose wiring has to change in your code, write the lines",
-    `above into the file. For any other, take that release by hand first, its pin included, without npm install: ${BY_HAND}`,
+    ...blocked.flatMap((b) => [`  ${b.name}`, ...b.why.map((why) => `    ${why.replaceAll("\n", "\n      ")}`), `    what to do: ${wayForward(b)}`]),
+    ...(waiting.length > 0 ? [`  npm installs these only together with them, so they wait: ${waiting.join(", ")}`] : []),
   ];
 }
 

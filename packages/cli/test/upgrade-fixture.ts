@@ -101,7 +101,7 @@ export interface Release {
 }
 
 /** The newer release of `name`: its repository files with the version, a CHANGELOG section, migrations and manifest changes. */
-export function release(name: string, r: Release): Map<string, Buffer> {
+function release(name: string, r: Release): Map<string, Buffer> {
   const out = new Map(repoFiles(name));
   const manifest = out.get("brick.manifest.json");
   if (manifest) {
