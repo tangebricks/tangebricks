@@ -1,0 +1,2 @@
+# Kept in git empty; `pnpm run template` writes the template here. Without it every trial fails before an account is made.
+.assetsignore

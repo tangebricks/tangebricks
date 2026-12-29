@@ -28,3 +28,6 @@ apps/studio-web/dist/
 # Story 4.1: the JS and .d.ts that `pnpm pack` builds (prepack) for the published tarballs; the repo itself reads src/.
 packages/*/dist/
 bricks/*/dist/
+
+apps/trial-api/template-assets/*
+!apps/trial-api/template-assets/.assetsignore
