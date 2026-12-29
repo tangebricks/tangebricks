@@ -19,7 +19,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 concurrency:
   group: release
@@ -30,23 +29,27 @@ jobs:
     runs-on: ubuntu-latest
     environment: npm-publish
     timeout-minutes: 90
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing and provenance; only this job gets it
     steps:
       - name: Checkout the tagged commit
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # no GITHUB_TOKEN left in .git/config while install and prepack code runs beside the publish credentials
           persist-credentials: false
 
       - name: Setup pnpm 10.18.0
-        uses: pnpm/action-setup@v6
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10.18.0
 
       - name: Setup Node.js >= 24
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
-          cache: "pnpm"
+          # No shared cache: nothing another workflow run saved reaches the job that publishes.
+          package-manager-cache: false
 
       - name: npm 11 (trusted publishing needs npm >= 11.5.1)
         run: |
@@ -79,7 +82,7 @@ jobs:
       contents: write
     steps:
       - name: Checkout the tagged commit
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 

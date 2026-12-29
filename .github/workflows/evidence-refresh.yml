@@ -22,9 +22,7 @@ on:
     branches: [main, "ui/**"]
     types: [opened, synchronize, reopened]
 
-permissions:
-  contents: write # push the evidence commit to the pull request branch
-  actions: write # without EVIDENCE_PUSH_TOKEN: start the CI and Security workflows on that branch
+permissions: {}
 
 # A newer push to the same pull request cancels a refresh still running; the new push gets its own run.
 concurrency:
@@ -35,12 +33,18 @@ jobs:
   refresh:
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # push the evidence commit to the pull request branch
+      actions: write # without EVIDENCE_PUSH_TOKEN: start the CI and Security workflows on that branch
     env:
       CI: "true"
+      # The branch name is the author's text: the scripts read it from here, never pasted into the shell source.
+      HEAD_REF: ${{ github.event.pull_request.head.ref }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       HAS_PUSH_TOKEN: ${{ secrets.EVIDENCE_PUSH_TOKEN != '' }}
     steps:
       - name: Checkout the pull request branch
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.ref }}
           fetch-depth: 0
@@ -53,18 +57,18 @@ jobs:
           skip=false
           if [ "$(git log -1 --format=%an)" = "github-actions[bot]" ]; then skip=true; fi
           # The checked-out head must be the commit this event is about; a newer push gets its own run.
-          if [ "$(git rev-parse HEAD)" != "${{ github.event.pull_request.head.sha }}" ]; then skip=true; fi
+          if [ "$(git rev-parse HEAD)" != "$HEAD_SHA" ]; then skip=true; fi
           echo "skip=$skip" >> "$GITHUB_OUTPUT"
 
       - name: Setup pnpm 10.18.0
         if: steps.guard.outputs.skip != 'true'
-        uses: pnpm/action-setup@v6
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10.18.0
 
       - name: Setup Node.js >= 24
         if: steps.guard.outputs.skip != 'true'
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           cache: "pnpm"
@@ -80,7 +84,7 @@ jobs:
 
       - name: Cache real-spec corpus
         if: steps.stale.outputs.stale == 'true'
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: corpus/real-specs/.cache
           key: corpus-real-specs-${{ hashFiles('corpus/real-specs/manifest.json') }}
@@ -112,7 +116,7 @@ jobs:
             exit 0
           fi
           git commit -s -m "Evidence refresh"
-          git push origin "HEAD:${{ github.event.pull_request.head.ref }}"
+          git push origin "HEAD:$HEAD_REF"
           echo "pushed=true" >> "$GITHUB_OUTPUT"
 
       - name: Start CI and Security on the refreshed commit (only without EVIDENCE_PUSH_TOKEN)
@@ -120,6 +124,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh workflow run ci.yml --ref "${{ github.event.pull_request.head.ref }}"
-          gh workflow run security.yml --ref "${{ github.event.pull_request.head.ref }}"
+          gh workflow run ci.yml --ref "$HEAD_REF"
+          gh workflow run security.yml --ref "$HEAD_REF"
           echo "::warning::EVIDENCE_PUSH_TOKEN is not set: approve the held pull request runs in the merge box, or add the secret."

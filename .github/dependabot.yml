@@ -15,3 +15,10 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # Actions are pinned to commit SHAs with the version in a comment; Dependabot updates both. Minor and patch
+    # updates come in one pull request, as for npm.
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
