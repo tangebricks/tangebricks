@@ -33,6 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A page for trying tangebricks without an account** (`apps/trial-web`, not live yet). A visitor accepts Cloudflare's
+  terms, watches the eight real setup steps, opens the app, reads its sign-in codes and can keep it. After a claim it shows how
+  to replace the app's two secrets. See [its README](apps/trial-web/README.md).
 - **A privacy export can leave out the app owner's own data, and says so.** A brick's manifest names the columns with a
   reason (`exportOmit`); the export lists both under `$omitted_columns`, never the value, and an unknown column is refused.
   llm-gateway uses it for the owner's estimated cost of an AI call. Exports of apps without such a column are unchanged.
