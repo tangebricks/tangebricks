@@ -140,8 +140,9 @@ test("H7 report", async ({ task }) => {
   // not evidence that the assembler makes different files (a kill).
   const stoppedByTrap = runs.some((run) => run.failure !== null);
   // 12 files since story 2.3 (credit-wallet's order currency migration); 13 since story 2.5 (its milli-credit migration);
-  // 14 since story 2.8 (multi-workspace's invite email and expiry migration); 15 since story 6.9 (credit-wallet's 0005).
-  const sameFiles = JSON.stringify(second.report.hashes) === JSON.stringify(first.report.hashes) && first.report.files === 15 && second.report.files === 15;
+  // 14 since story 2.8 (multi-workspace's invite email and expiry migration); 15 since story 6.9 (credit-wallet's 0005);
+  // 16 since story 14.8 (multi-workspace's 0003).
+  const sameFiles = JSON.stringify(second.report.hashes) === JSON.stringify(first.report.hashes) && first.report.files === 16 && second.report.files === 16;
   const clockShifted = (second.report.clockMs - first.report.clockMs) / 86_400_000 > 399;
   const slowest = Math.max(first.wallSeconds, second.wallSeconds);
   record(task, {
