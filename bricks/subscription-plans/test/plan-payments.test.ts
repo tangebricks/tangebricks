@@ -838,8 +838,11 @@ describe("a paid period ends (story 3.7 review)", () => {
     const end = (await subscription(WS))!.current_period_end;
     // The lapse write is conditional on the period end it read: a renewal that moved it in between is kept.
     const lapse = (service as unknown as { lapseToDefault(ws: string, sub: object): Promise<void> }).lapseToDefault.bind(service);
-    await lapse(WS, { plan_id: "pro", current_period_end: "2000-01-01T00:00:00.000Z", cancel_at_period_end: 0 });
+    const read = { plan_id: "pro", status: "active", cancel_at_period_end: 0, provider_subscription_id: null, grace_ends_at: null };
+    await lapse(WS, { ...read, current_period_end: "2000-01-01T00:00:00.000Z" });
     expect(await subscription(WS)).toMatchObject({ plan_id: "pro", current_period_end: end });
+    await lapse(WS, { ...read, current_period_end: end }); // the same call with what is stored does lapse it
+    expect(await subscription(WS)).toMatchObject({ plan_id: "free" });
   });
 });
 

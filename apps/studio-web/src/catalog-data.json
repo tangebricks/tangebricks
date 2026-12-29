@@ -1,5 +1,5 @@
 {
-  "catalogVersion": "5b92769d9eec1d432fc60f915016ad9a55285baa351e3bf38d1d6e3380068c96",
+  "catalogVersion": "b2e385e641b9c93675bc53ce3b6a2d4a72d6b4afa0679295f8a9cd0af7c4f0fa",
   "bricks": {
     "agent-sandbox": {
       "manifestVersion": 2,
@@ -5298,7 +5298,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "rbac-policy",
-      "version": "3.1.2",
+      "version": "3.2.0",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -5538,6 +5538,11 @@
       ],
       "worker": {
         "package": "@tangebricks/rbac-policy",
+        "capabilityExports": {
+          "permission-resolver": [
+            "permissionResolverFor"
+          ]
+        },
         "permissionResolver": {
           "export": "permissionResolverMiddleware",
           "capability": "permission-resolver"
@@ -5867,7 +5872,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "subscription-plans",
-      "version": "4.3.0",
+      "version": "4.4.0",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -5949,6 +5954,16 @@
           "example": "https://app.example.com",
           "maxLength": 200,
           "default": ""
+        },
+        "pastDueGraceDays": {
+          "type": "integer",
+          "min": 0,
+          "max": 60,
+          "default": 3
+        },
+        "dunningEmails": {
+          "type": "boolean",
+          "default": false
         }
       },
       "nodes": [],
@@ -6002,6 +6017,35 @@
               "setting": "planCredits",
               "notEquals": ""
             }
+          },
+          {
+            "id": "dunning-emails",
+            "cron": "* * * * *",
+            "handler": "runDunningSweep",
+            "options": {
+              "defaultTier": {
+                "$setting": "defaultTier"
+              },
+              "publicOrigin": {
+                "$setting": "publicOrigin"
+              },
+              "mailer": {
+                "$capability": "transactional-email.transactionalEmail",
+                "requiredWhen": "provided"
+              },
+              "permissions": {
+                "$capability": "permission-resolver.permissionResolverFor",
+                "requiredWhen": "provided"
+              },
+              "auditRecorder": {
+                "$capability": "audit-logging.auditRecorder",
+                "requiredWhen": "provided"
+              }
+            },
+            "enabledWhen": {
+              "setting": "dunningEmails",
+              "equals": true
+            }
           }
         ]
       },
@@ -6033,6 +6077,10 @@
         {
           "table": "sub_plans",
           "reason": "Global subscription plan catalog referenced by workspace subscriptions"
+        },
+        {
+          "table": "sub_pending_provider_events",
+          "reason": "Signed provider events for a subscription no workspace is linked to yet; dropped after seven days"
         }
       ],
       "rateLimits": [
@@ -6147,6 +6195,12 @@
           "path": "/plans",
           "operationId": "list_plans",
           "summary": "List the plans"
+        },
+        {
+          "method": "GET",
+          "path": "/plans/unapplied-payments",
+          "operationId": "list_unapplied_plan_payments",
+          "summary": "List subscription payments that were received and not applied (platform operators)"
         },
         {
           "method": "POST",
@@ -6374,6 +6428,13 @@
                 "requiredWhen": {
                   "setting": "paymentProvider",
                   "notEquals": ""
+                }
+              },
+              "pastDueGraceDays": {
+                "$setting": "pastDueGraceDays",
+                "requiredWhen": {
+                  "setting": "pastDueGraceDays",
+                  "notEquals": 3
                 }
               }
             },

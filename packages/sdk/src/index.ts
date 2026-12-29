@@ -146,13 +146,14 @@ export {
   OPERATOR_SUSPENSION_REASON,
   WORKSPACE_REGISTRY_TABLE,
   findWorkspaceMembership,
+  listWorkspaceContacts,
   findWorkspaceRecord,
   findWorkspaceState,
   hasWorkspaceRegistry,
   listWorkspaces,
   setWorkspaceSuspended,
 } from "./workspace-membership.ts";
-export type { SetWorkspaceSuspendedResult, WorkspaceMembership, WorkspaceRecord, WorkspaceState } from "./workspace-membership.ts";
+export type { SetWorkspaceSuspendedResult, WorkspaceContact, WorkspaceMembership, WorkspaceRecord, WorkspaceState } from "./workspace-membership.ts";
 export { hardenedBetterAuthOptions, hashedSessionDatabase } from "./better-auth-hardening.ts";
 export type { BetterAuthHardeningInput } from "./better-auth-hardening.ts";
 export {

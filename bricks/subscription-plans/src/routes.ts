@@ -10,6 +10,8 @@ import type { CreditPeriod, PlanAuditRecorder, PlanCreditCharger, PlanCreditsCon
 import { parsePlanCatalog, planCatalogEnsurer } from "./catalog.ts";
 import { PLAN_ORDER_ID, confirmPlanOrder, createPlanOrder, hasPendingCheckout } from "./payments.ts";
 import { PLAN_PERMISSIONS } from "./permissions.ts";
+import { graceDaysOf } from "./past-due.ts";
+import { listUnappliedPayments, receiveSubscriptionEvent, unappliedPayment } from "./subscription-webhook.ts";
 
 /**
  * Story 3.7: what this brick hands a configured gateway resolver for one request. Written out here (structurally the
@@ -63,6 +65,11 @@ export interface PlanRouteOptions {
   paymentEnvironment?: string;
   /** Story 3.7: the ISO 4217 currency plan prices are charged in (the `paymentCurrency` setting). Required for payments. */
   currency?: string;
+  /**
+   * Story 14.11 (beta): the `pastDueGraceDays` setting, 0 to 60, default 3: how long a plan a provider subscription pays
+   * for goes on after its paid period, waiting for the renewal. No other plan has a grace period.
+   */
+  pastDueGraceDays?: number;
   /** Story 3.7: the app's public origin the provider is told to notify. Empty: the request's host, always over https. */
   publicOrigin?: string;
 }
@@ -110,6 +117,7 @@ export function createPlanRoutes(options: PlanRouteOptions = {}): Hono<PlanEnv> 
     ...(options.auditRecorder ? { auditRecorder: options.auditRecorder } : {}),
   };
   const planService = (db: PlanEnv["Bindings"]["DB"]) => new PlanService(db, options.defaultTier, credits);
+  const graceDays = graceDaysOf(options.pastDueGraceDays);
   // Checked once, here: a malformed catalog fails when the routes are built.
   const catalog = parsePlanCatalog(options.planCatalog);
   const configuredPlanIds = new Set(catalog.map((plan) => plan.id));
@@ -162,6 +170,14 @@ export function createPlanRoutes(options: PlanRouteOptions = {}): Hono<PlanEnv> 
     const service = planService(c.env.DB);
     const plans = await service.listPlans();
     return c.json({ plans }, 200);
+  });
+
+  // Story 14.11 (beta): subscription payments the provider took and this brick did not apply, across every workspace, so
+  // the app's owner can settle them. Platform operators only.
+  app.get("/plans/unapplied-payments", async (c) => {
+    const denied = await platformOperatorRefusal(c.env, c.get("user"), c.get("ctx"));
+    if (denied) return refused(c, denied);
+    return c.json(await listUnappliedPayments(c.env.DB), 200);
   });
 
   // Create or update a plan definition. Plans and their prices are global (every tenant buys from them), so only a
@@ -219,6 +235,10 @@ export function createPlanRoutes(options: PlanRouteOptions = {}): Hono<PlanEnv> 
       console.warn("subscription-plans: payment webhook refused: missing, forged or stale signature");
       return fail(c, 401, "INVALID_SIGNATURE", "Invalid webhook signature");
     }
+    if (verified.kind === "ignored" && gateway.verifySubscriptionWebhook) {
+      const answer = await receiveSubscriptionEvent(c.env.DB, gateway, rawBody, c.req.raw.headers, { graceDays, credits });
+      return answer.status === 200 ? c.json(answer.body, 200) : fail(c, answer.status, answer.code, answer.message);
+    }
     // Correctly signed but not about an order, or another brick's order on the same provider account: acknowledged.
     if (verified.kind === "ignored" || !PLAN_ORDER_ID.test(verified.orderId)) return c.json({ received: true, status: "ignored" }, 200);
     try {
@@ -266,7 +286,9 @@ export function createPlanRoutes(options: PlanRouteOptions = {}): Hono<PlanEnv> 
 
     const service = planService(c.env.DB);
     const sub = await service.getSubscription(workspace.id);
-    return c.json({ subscription: sub }, 200);
+    // Story 14.11: a payment that was received and not applied is said here, never left for the customer to find out.
+    const unapplied = await unappliedPayment(c.env.DB, workspace.id);
+    return c.json({ subscription: sub, ...(unapplied ? { unapplied_payment: unapplied } : {}) }, 200);
   });
 
   // Upgrade or switch plan. Owner/admin by default (audit risk 14; story 3.4: `subscriptions.change`); a priced plan

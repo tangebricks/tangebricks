@@ -74,18 +74,21 @@ describe("Stripe subscription events", () => {
     expect(await core.verifySubscriptionWebhook!(JSON.stringify(body), new Headers())).toEqual({ kind: "invalid" });
   });
 
-  it("ignores one-off, prorated, mixed-period, unpaid and unrelated events", async () => {
+  it("reports a payment whose period it cannot read, with no period, so it is refused in sight", async () => {
     for (const more of [
       { billing_reason: "manual" },
       { billing_reason: "subscription_update" },
       { lines: { data: [{ ...line, proration: true }] } },
       { lines: { data: [line, { ...line, period: { start: T0, end: T1 + 86_400 } }] } },
       { lines: { data: [] } },
-      { status: "open" },
-      { subscription: null },
-      { customer: null },
     ])
+      expect(await read(event("invoice.paid", invoice(more))), JSON.stringify(more)).toEqual({ ...PAID, event: { ...PAID.event, period: undefined } });
+  });
+
+  it("ignores unpaid, free and unrelated events, and a failed charge whose period it cannot read", async () => {
+    for (const more of [{ billing_reason: "subscription_update", amount_paid: 0 }, { status: "open" }, { subscription: null }, { customer: null }])
       expect(await read(event("invoice.paid", invoice(more))), JSON.stringify(more)).toEqual({ kind: "ignored" });
     expect(await read(event("invoice.payment_succeeded", invoice()))).toEqual({ kind: "ignored" });
+    expect(await read(event("invoice.payment_failed", invoice({ billing_reason: "manual" })))).toEqual({ kind: "ignored" });
   });
 });

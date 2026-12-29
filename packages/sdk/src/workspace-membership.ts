@@ -24,6 +24,34 @@ export async function findWorkspaceMembership(db: D1Like, workspaceId: string, u
   return { role: row.role, suspended: Boolean(row.suspended) };
 }
 
+/** A member of a workspace and the address their account has. */
+export interface WorkspaceContact {
+  userId: string;
+  role: string;
+  email: string;
+}
+
+/**
+ * Story 14.11: a workspace's members with their account's email address, for a brick that has to write to the ones who
+ * hold a permission (it decides who; this only lists them). At most `limit`, owners first. Empty for a suspended or
+ * unknown workspace, and for a host without multi-workspace's or core-auth's tables.
+ */
+export async function listWorkspaceContacts(db: D1Like, workspaceId: string, limit = 100): Promise<WorkspaceContact[]> {
+  const tables = await db
+    .prepare("SELECT COUNT(DISTINCT name) AS n FROM sqlite_master WHERE type IN ('table', 'view') AND name IN ('mw_members', 'mw_workspaces', 'user')")
+    .first<{ n: number }>();
+  if (tables?.n !== 3) return [];
+  return (
+    await systemScope(db, "the members a workspace's billing emails go to")
+      .raw(
+        'SELECT m.user_id AS userId, m.role AS role, u.email AS email FROM mw_members m JOIN mw_workspaces w ON w.id = m.workspace_id JOIN "user" u ON u.id = m.user_id ' +
+          "WHERE m.workspace_id = ? AND w.suspended = 0 ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, m.user_id LIMIT ?",
+        [workspaceId, limit],
+      )
+      .all<WorkspaceContact>()
+  ).results;
+}
+
 /** A workspace's own state, as the multi-workspace brick stores it. */
 export interface WorkspaceState {
   suspended: boolean;

@@ -45,7 +45,7 @@ export interface SubscriptionEvent {
   occurredAt: string;
   subscriptionId: string;
   customerId: string;
-  /** The period the charge is for (`paid`, `payment_failed`): its start and end. */
+  /** The period the charge is for (`paid`, `payment_failed`). A `paid` event without one was paid, but not for a period the adapter could read. */
   period?: { start: string; end: string };
   /** What was paid (`paid`), a whole number in the currency's minor unit. */
   amountMinor?: number;

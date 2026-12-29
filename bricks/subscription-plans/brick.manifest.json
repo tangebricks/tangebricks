@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "kind": "brick",
   "id": "subscription-plans",
-  "version": "4.3.0",
+  "version": "4.4.0",
   "trust": "first-party",
   "provides": [
     "plan-entitlements"
@@ -119,6 +119,16 @@
       "example": "https://app.example.com",
       "maxLength": 200,
       "default": ""
+    },
+    "pastDueGraceDays": {
+      "type": "integer",
+      "min": 0,
+      "max": 60,
+      "default": 3
+    },
+    "dunningEmails": {
+      "type": "boolean",
+      "default": false
     }
   },
   "ui": {
@@ -164,6 +174,35 @@
             "requiredWhen": "provided"
           }
         }
+      },
+      {
+        "id": "dunning-emails",
+        "cron": "* * * * *",
+        "handler": "runDunningSweep",
+        "enabledWhen": {
+          "setting": "dunningEmails",
+          "equals": true
+        },
+        "options": {
+          "defaultTier": {
+            "$setting": "defaultTier"
+          },
+          "publicOrigin": {
+            "$setting": "publicOrigin"
+          },
+          "mailer": {
+            "$capability": "transactional-email.transactionalEmail",
+            "requiredWhen": "provided"
+          },
+          "permissions": {
+            "$capability": "permission-resolver.permissionResolverFor",
+            "requiredWhen": "provided"
+          },
+          "auditRecorder": {
+            "$capability": "audit-logging.auditRecorder",
+            "requiredWhen": "provided"
+          }
+        }
       }
     ]
   },
@@ -177,6 +216,10 @@
     {
       "table": "sub_plans",
       "reason": "Global subscription plan catalog referenced by workspace subscriptions"
+    },
+    {
+      "table": "sub_pending_provider_events",
+      "reason": "Signed provider events for a subscription no workspace is linked to yet; dropped after seven days"
     }
   ],
   "workspaceData": {
@@ -239,6 +282,12 @@
       "path": "/plans",
       "operationId": "list_plans",
       "summary": "List the plans"
+    },
+    {
+      "method": "GET",
+      "path": "/plans/unapplied-payments",
+      "operationId": "list_unapplied_plan_payments",
+      "summary": "List subscription payments that were received and not applied (platform operators)"
     },
     {
       "method": "POST",
@@ -471,6 +520,13 @@
             "requiredWhen": {
               "setting": "paymentProvider",
               "notEquals": ""
+            }
+          },
+          "pastDueGraceDays": {
+            "$setting": "pastDueGraceDays",
+            "requiredWhen": {
+              "setting": "pastDueGraceDays",
+              "notEquals": 3
             }
           }
         }

@@ -6,3 +6,6 @@ export * from "./catalog.ts";
 export * from "./payments.ts";
 export * from "./plan-lookup.ts";
 export * from "./past-due.ts";
+export * from "./entitlements.ts";
+export * from "./dunning.ts";
+export * from "./subscription-webhook.ts";

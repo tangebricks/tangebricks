@@ -34,7 +34,15 @@ const LATE = { ...PRO, status: "past_due" };
 const FREE = { plan: "free", status: "active", feature: false, lookup: "free" };
 
 beforeEach(async () => {
-  for (const t of ["sub_dunning_emails", "sub_provider_events", "sub_provider_links", "sub_plan_orders", "sub_subscriptions", "sub_plans"])
+  for (const t of [
+    "sub_dunning_emails",
+    "sub_pending_provider_events",
+    "sub_provider_events",
+    "sub_provider_links",
+    "sub_plan_orders",
+    "sub_subscriptions",
+    "sub_plans",
+  ])
     await db.prepare(`DROP TABLE IF EXISTS ${t}`).run();
   for (const sql of [m0001, m0002, m0003, m0004]) await applyMigration(db, sql);
   await service.createPlan("free", "Free", 0, "month");
@@ -116,7 +124,7 @@ describe("past-due plans", () => {
     expect(await paid(-1, 29, { amountMinor: 0 })).toEqual({ status: "verification_mismatch", field: "amount" });
     expect(await paid(-1, 29, { currency: "USD" })).toEqual({ status: "verification_mismatch", field: "currency" });
     expect(await paid(-1, 4000)).toEqual({ status: "verification_mismatch", field: "period" });
-    expect(await paid(-1, 29, { subscriptionId: "sub_x" })).toEqual({ status: "not_linked" });
+    expect(await paid(-1, 29, { subscriptionId: "sub_x" })).toEqual({ status: "kept" });
     const steal = { subscriptionId: "sub_c", customerId: "cus_a", planId: "pro", amountMinor: 4900, currency: "INR" };
     expect(await linkProviderSubscription(db, "ws_b", steal)).toBe(false);
     expect(await linkProviderSubscription(db, "ws_b", { ...steal, subscriptionId: "sub_a" })).toBe(false);

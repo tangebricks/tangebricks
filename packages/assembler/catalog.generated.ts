@@ -2,7 +2,7 @@
 import type { Catalog } from "./src/schemas.ts";
 
 export const catalog: Catalog = {
-  "catalogVersion": "5b92769d9eec1d432fc60f915016ad9a55285baa351e3bf38d1d6e3380068c96",
+  "catalogVersion": "b2e385e641b9c93675bc53ce3b6a2d4a72d6b4afa0679295f8a9cd0af7c4f0fa",
   "bricks": {
     "agent-sandbox": {
       "manifest": {
@@ -5216,7 +5216,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "rbac-policy",
-        "version": "3.1.2",
+        "version": "3.2.0",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -5449,6 +5449,11 @@ export const catalog: Catalog = {
         ],
         "worker": {
           "package": "@tangebricks/rbac-policy",
+          "capabilityExports": {
+            "permission-resolver": [
+              "permissionResolverFor"
+            ]
+          },
           "permissionResolver": {
             "export": "permissionResolverMiddleware",
             "capability": "permission-resolver"
@@ -5771,7 +5776,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "subscription-plans",
-        "version": "4.3.0",
+        "version": "4.4.0",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -5853,6 +5858,16 @@ export const catalog: Catalog = {
             "example": "https://app.example.com",
             "maxLength": 200,
             "default": ""
+          },
+          "pastDueGraceDays": {
+            "type": "integer",
+            "min": 0,
+            "max": 60,
+            "default": 3
+          },
+          "dunningEmails": {
+            "type": "boolean",
+            "default": false
           }
         },
         "nodes": [],
@@ -5899,6 +5914,35 @@ export const catalog: Catalog = {
                 "setting": "planCredits",
                 "notEquals": ""
               }
+            },
+            {
+              "id": "dunning-emails",
+              "cron": "* * * * *",
+              "handler": "runDunningSweep",
+              "options": {
+                "defaultTier": {
+                  "$setting": "defaultTier"
+                },
+                "publicOrigin": {
+                  "$setting": "publicOrigin"
+                },
+                "mailer": {
+                  "$capability": "transactional-email.transactionalEmail",
+                  "requiredWhen": "provided"
+                },
+                "permissions": {
+                  "$capability": "permission-resolver.permissionResolverFor",
+                  "requiredWhen": "provided"
+                },
+                "auditRecorder": {
+                  "$capability": "audit-logging.auditRecorder",
+                  "requiredWhen": "provided"
+                }
+              },
+              "enabledWhen": {
+                "setting": "dunningEmails",
+                "equals": true
+              }
             }
           ]
         },
@@ -5930,6 +5974,10 @@ export const catalog: Catalog = {
           {
             "table": "sub_plans",
             "reason": "Global subscription plan catalog referenced by workspace subscriptions"
+          },
+          {
+            "table": "sub_pending_provider_events",
+            "reason": "Signed provider events for a subscription no workspace is linked to yet; dropped after seven days"
           }
         ],
         "rateLimits": [
@@ -6044,6 +6092,12 @@ export const catalog: Catalog = {
             "path": "/plans",
             "operationId": "list_plans",
             "summary": "List the plans"
+          },
+          {
+            "method": "GET",
+            "path": "/plans/unapplied-payments",
+            "operationId": "list_unapplied_plan_payments",
+            "summary": "List subscription payments that were received and not applied (platform operators)"
           },
           {
             "method": "POST",
@@ -6272,6 +6326,13 @@ export const catalog: Catalog = {
                     "setting": "paymentProvider",
                     "notEquals": ""
                   }
+                },
+                "pastDueGraceDays": {
+                  "$setting": "pastDueGraceDays",
+                  "requiredWhen": {
+                    "setting": "pastDueGraceDays",
+                    "notEquals": 3
+                  }
                 }
               },
               "guardPaths": [
@@ -6287,7 +6348,7 @@ export const catalog: Catalog = {
         "migrations/0001_subscription_plans.sql": "-- subscription-plans 0001: Plans, features, and workspace subscriptions.\n-- Hardened: features_json length bounded, workspace_id keyed cleanly without external FK.\n-- Prefixed with sub_ to prevent collisions.\n\nCREATE TABLE IF NOT EXISTS sub_plans (\n  id TEXT PRIMARY KEY,\n  name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 64),\n  price_cents INTEGER NOT NULL DEFAULT 0 CHECK (price_cents >= 0),\n  billing_interval TEXT NOT NULL CHECK (billing_interval IN ('month', 'year', 'one_time')),\n  features_json TEXT NOT NULL DEFAULT '{}' CHECK (length(features_json) <= 8192),\n  created_at TEXT NOT NULL DEFAULT (datetime('now'))\n);\n\nCREATE TABLE IF NOT EXISTS sub_subscriptions (\n  workspace_id TEXT PRIMARY KEY,\n  plan_id TEXT NOT NULL,\n  status TEXT NOT NULL CHECK (status IN ('active', 'past_due', 'canceled', 'trialing')),\n  current_period_end TEXT NOT NULL,\n  cancel_at_period_end INTEGER NOT NULL DEFAULT 0 CHECK (cancel_at_period_end IN (0, 1)),\n  created_at TEXT NOT NULL DEFAULT (datetime('now')),\n  updated_at TEXT NOT NULL DEFAULT (datetime('now')),\n  FOREIGN KEY (plan_id) REFERENCES sub_plans(id)\n);\n\nCREATE INDEX IF NOT EXISTS sub_subscriptions_plan_idx ON sub_subscriptions(plan_id);\n",
         "migrations/0002_plan_credits.sql": "-- subscription-plans 0002 (story 1.20): plan credits.\n-- credits_granted_period is the last credit period (0, 1, 2, ... whole months or years since the subscription's\n-- created_at) whose plan credits were granted. It only spares the per-minute sweep from rescanning a workspace; the\n-- credit ledger's per-workspace idempotency key (plan-credits:<plan_id>:<period>) is what makes a grant happen once.\nALTER TABLE sub_subscriptions ADD COLUMN credits_granted_period INTEGER CHECK (credits_granted_period IS NULL OR credits_granted_period >= 0);\n-- credits_retry_after: when the sweep may try again after a failed grant (ISO 8601 UTC); NULL when nothing failed.\nALTER TABLE sub_subscriptions ADD COLUMN credits_retry_after TEXT;\n\nCREATE INDEX IF NOT EXISTS sub_subscriptions_credits_idx ON sub_subscriptions(status, credits_granted_period);\n",
         "migrations/0003_plan_orders.sql": "-- subscription-plans 0003 (story 3.7): paid plan changes wait for a verified payment.\n-- One row per checkout a workspace starts for a priced plan. The plan, the amount (the plan's price in the currency's\n-- minor unit when the checkout started, which is what the provider charges) and the currency are stored when the\n-- provider order is created; the verified webhook is checked against this row, never against the request.\n-- status moves once: 'pending' to 'applied' (the UPDATE that claims it writes apply_token, and the subscription change\n-- in the same batch only happens if that token is the row's), or 'pending' to 'mismatch' (the provider's paid order\n-- differs from this row; terminal, audited, nothing changes).\n-- refilled is 1 once the plan's credits for the paid period are granted (or there are none to grant);\n-- refill_retry_after is when the sweep may try a failed grant again.\n-- user_id is nullable: a user's erasure anonymizes it and keeps the money record.\nCREATE TABLE IF NOT EXISTS sub_plan_orders (\n  order_id TEXT PRIMARY KEY CHECK (length(order_id) BETWEEN 1 AND 64),\n  workspace_id TEXT NOT NULL,\n  user_id TEXT,\n  plan_id TEXT NOT NULL,\n  amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),\n  currency TEXT NOT NULL CHECK (length(currency) = 3),\n  provider_ref TEXT,\n  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'applied', 'mismatch')),\n  apply_token TEXT,\n  refilled INTEGER NOT NULL DEFAULT 0 CHECK (refilled IN (0, 1)),\n  refill_retry_after TEXT,\n  created_at TEXT NOT NULL DEFAULT (datetime('now')),\n  applied_at TEXT\n);\n\nCREATE INDEX IF NOT EXISTS sub_plan_orders_workspace_idx ON sub_plan_orders(workspace_id, plan_id, status, created_at);\nCREATE INDEX IF NOT EXISTS sub_plan_orders_refill_idx ON sub_plan_orders(status, refilled, refill_retry_after);\n",
-        "migrations/0004_past_due.sql": "-- subscription-plans 0004 (story 14.11): past-due plans and dunning emails. Adds only; an existing row keeps NULLs and\n-- behaves as before.\n-- provider_subscription_id: the linked provider subscription that manages this row; NULL for a free or one-off plan.\n-- grace_ends_at: when access ends if nothing more is paid (paid through plus the grace period); NULL: at the period end.\n-- past_due_since: the provider's time of the first failed charge for the unpaid period.\nALTER TABLE sub_subscriptions ADD COLUMN provider_subscription_id TEXT;\nALTER TABLE sub_subscriptions ADD COLUMN grace_ends_at TEXT;\nALTER TABLE sub_subscriptions ADD COLUMN past_due_since TEXT;\n\n-- What a provider said about one subscription. paid_through only moves forward; canceled_at is set once.\n-- revision guards each change: a writer that read an older revision changes nothing and reads again.\nCREATE TABLE IF NOT EXISTS sub_provider_links (\n  provider_subscription_id TEXT PRIMARY KEY CHECK (length(provider_subscription_id) BETWEEN 1 AND 128),\n  workspace_id TEXT NOT NULL,\n  customer_id TEXT NOT NULL CHECK (length(customer_id) BETWEEN 1 AND 128),\n  plan_id TEXT NOT NULL,\n  amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),\n  currency TEXT NOT NULL CHECK (length(currency) = 3),\n  paid_through TEXT,\n  canceled_at TEXT,\n  last_failed_at TEXT,\n  failed_attempts INTEGER NOT NULL DEFAULT 0 CHECK (failed_attempts >= 0),\n  lapsed_period TEXT,\n  dunning_next_at TEXT,\n  revision INTEGER NOT NULL DEFAULT 0,\n  created_at TEXT NOT NULL\n);\nCREATE INDEX IF NOT EXISTS sub_provider_links_workspace_idx ON sub_provider_links(workspace_id, paid_through);\nCREATE INDEX IF NOT EXISTS sub_provider_links_customer_idx ON sub_provider_links(customer_id);\nCREATE INDEX IF NOT EXISTS sub_provider_links_dunning_idx ON sub_provider_links(dunning_next_at);\n\n-- Every provider event acted on, once by its id.\nCREATE TABLE IF NOT EXISTS sub_provider_events (\n  event_id TEXT PRIMARY KEY CHECK (length(event_id) BETWEEN 1 AND 255),\n  workspace_id TEXT NOT NULL,\n  provider_subscription_id TEXT NOT NULL,\n  type TEXT NOT NULL CHECK (type IN ('paid', 'payment_failed', 'canceled')),\n  outcome TEXT NOT NULL,\n  occurred_at TEXT NOT NULL,\n  apply_token TEXT NOT NULL,\n  created_at TEXT NOT NULL\n);\nCREATE INDEX IF NOT EXISTS sub_provider_events_workspace_idx ON sub_provider_events(workspace_id, created_at);\n\n-- One row per dunning step and recipient, written before the send. No address is stored.\nCREATE TABLE IF NOT EXISTS sub_dunning_emails (\n  workspace_id TEXT NOT NULL,\n  provider_subscription_id TEXT NOT NULL,\n  unpaid_from TEXT NOT NULL,\n  step TEXT NOT NULL CHECK (step IN ('payment_failed', 'reminder', 'final_notice', 'plan_ended')),\n  user_id TEXT NOT NULL,\n  status TEXT NOT NULL CHECK (status IN ('claimed', 'sent', 'failed', 'unknown')),\n  attempts INTEGER NOT NULL DEFAULT 1,\n  claimed_at TEXT NOT NULL,\n  PRIMARY KEY (workspace_id, provider_subscription_id, unpaid_from, step, user_id)\n);\n"
+        "migrations/0004_past_due.sql": "-- subscription-plans 0004 (story 14.11): past-due plans and dunning emails. Adds only; an existing row keeps NULLs and\n-- behaves as before.\n-- provider_subscription_id: the linked provider subscription that manages this row; NULL for a free or one-off plan.\n-- grace_ends_at: when access ends if nothing more is paid (paid through plus the grace period); NULL: at the period end.\n-- past_due_since: the provider's time of the first failed charge for the unpaid period.\nALTER TABLE sub_subscriptions ADD COLUMN provider_subscription_id TEXT;\nALTER TABLE sub_subscriptions ADD COLUMN grace_ends_at TEXT;\nALTER TABLE sub_subscriptions ADD COLUMN past_due_since TEXT;\n\n-- What a provider said about one subscription. paid_through only moves forward; canceled_at is set once.\n-- access_ends_at: when a plan paid through that period ends (with the grace period, or without once canceled).\n-- revision guards each change: a writer that read an older revision changes nothing and reads again.\nCREATE TABLE IF NOT EXISTS sub_provider_links (\n  provider_subscription_id TEXT PRIMARY KEY CHECK (length(provider_subscription_id) BETWEEN 1 AND 128),\n  workspace_id TEXT NOT NULL,\n  customer_id TEXT NOT NULL CHECK (length(customer_id) BETWEEN 1 AND 128),\n  plan_id TEXT NOT NULL,\n  amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),\n  currency TEXT NOT NULL CHECK (length(currency) = 3),\n  paid_through TEXT,\n  access_ends_at TEXT,\n  canceled_at TEXT,\n  last_failed_at TEXT,\n  failed_attempts INTEGER NOT NULL DEFAULT 0 CHECK (failed_attempts >= 0),\n  lapsed_period TEXT,\n  dunning_next_at TEXT,\n  revision INTEGER NOT NULL DEFAULT 0,\n  created_at TEXT NOT NULL\n);\nCREATE INDEX IF NOT EXISTS sub_provider_links_workspace_idx ON sub_provider_links(workspace_id, paid_through);\nCREATE INDEX IF NOT EXISTS sub_provider_links_customer_idx ON sub_provider_links(customer_id);\nCREATE INDEX IF NOT EXISTS sub_provider_links_dunning_idx ON sub_provider_links(dunning_next_at);\n\n-- Every provider event acted on, once by its id. outcome 'refused:<field>' is a payment that was received and not applied,\n-- because that field is not the linked one; amount_minor and currency are what the provider said was paid.\nCREATE TABLE IF NOT EXISTS sub_provider_events (\n  event_id TEXT PRIMARY KEY CHECK (length(event_id) BETWEEN 1 AND 255),\n  workspace_id TEXT NOT NULL,\n  provider_subscription_id TEXT NOT NULL,\n  type TEXT NOT NULL CHECK (type IN ('paid', 'payment_failed', 'canceled')),\n  outcome TEXT NOT NULL,\n  occurred_at TEXT NOT NULL,\n  amount_minor INTEGER,\n  currency TEXT,\n  apply_token TEXT NOT NULL,\n  created_at TEXT NOT NULL\n);\nCREATE INDEX IF NOT EXISTS sub_provider_events_workspace_idx ON sub_provider_events(workspace_id, created_at);\n\nCREATE INDEX IF NOT EXISTS sub_provider_events_refused_idx ON sub_provider_events(occurred_at) WHERE outcome LIKE 'refused:%';\n\n-- Signed events for a subscription that is not linked yet: applied when it is, dropped after seven days, and never more\n-- than a fixed number of rows (src/pending-events.ts). No workspace is known for them.\nCREATE TABLE IF NOT EXISTS sub_pending_provider_events (\n  event_id TEXT PRIMARY KEY CHECK (length(event_id) BETWEEN 1 AND 255),\n  provider_subscription_id TEXT NOT NULL,\n  event_json TEXT NOT NULL CHECK (length(event_json) <= 2000),\n  received_at TEXT NOT NULL\n);\nCREATE INDEX IF NOT EXISTS sub_pending_provider_events_subscription_idx ON sub_pending_provider_events(provider_subscription_id);\nCREATE INDEX IF NOT EXISTS sub_pending_provider_events_received_idx ON sub_pending_provider_events(received_at);\n\n-- One row per dunning step and recipient, written before the send. No address is stored.\nCREATE TABLE IF NOT EXISTS sub_dunning_emails (\n  workspace_id TEXT NOT NULL,\n  provider_subscription_id TEXT NOT NULL,\n  unpaid_from TEXT NOT NULL,\n  step TEXT NOT NULL CHECK (step IN ('payment_failed', 'reminder', 'final_notice', 'plan_ended')),\n  user_id TEXT NOT NULL,\n  status TEXT NOT NULL CHECK (status IN ('claimed', 'sent', 'failed', 'unknown')),\n  attempts INTEGER NOT NULL DEFAULT 1,\n  claimed_at TEXT NOT NULL,\n  PRIMARY KEY (workspace_id, provider_subscription_id, unpaid_from, step, user_id)\n);\n"
       }
     },
     "tabular-engine": {

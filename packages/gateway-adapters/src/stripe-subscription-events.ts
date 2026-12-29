@@ -2,9 +2,10 @@ import type { SubscriptionEvent } from "@tangebricks/sdk";
 
 /**
  * Story 14.11 (beta): Stripe's recurring subscription events in the sdk's neutral shape. Call it only after the
- * signature held. Null for anything else, and for an invoice this cannot read with certainty: a one-off or prorated
- * invoice, or one whose subscription lines cover different periods. `invoice.payment_succeeded` repeats `invoice.paid`
- * and is left out.
+ * signature held. Null for anything else. A paid invoice whose period cannot be read with certainty (a prorated one, one
+ * outside the renewal cycle, or one whose subscription lines cover different periods) is a `paid` event with no period:
+ * the brick does not apply it, and shows it as a payment that was received and not applied. `invoice.payment_succeeded`
+ * repeats `invoice.paid` and is left out.
  *
  * The subscription's id is read from where current API versions put it (`parent.subscription_details.subscription`) and
  * from where older ones did (`subscription`). The period is the invoice line's: the invoice's own `period_start` and
@@ -61,11 +62,13 @@ export function readStripeSubscriptionEvent(rawBody: string): SubscriptionEvent 
     return subscriptionId ? { eventId, type: "canceled", occurredAt, subscriptionId, customerId } : null;
   }
   if (event.type !== "invoice.paid" && event.type !== "invoice.payment_failed") return null;
-  if (typeof subject.billing_reason !== "string" || !RENEWAL_REASONS.has(subject.billing_reason)) return null;
   const subscriptionId = idOf(object(object(subject.parent).subscription_details).subscription) ?? idOf(subject.subscription);
-  const period = linePeriod(subject);
-  if (!subscriptionId || !period) return null;
-  if (event.type === "invoice.payment_failed") return { eventId, type: "payment_failed", occurredAt, subscriptionId, customerId, period };
+  if (!subscriptionId) return null;
+  const period = typeof subject.billing_reason === "string" && RENEWAL_REASONS.has(subject.billing_reason) ? linePeriod(subject) : null;
+  if (event.type === "invoice.payment_failed") return period ? { eventId, type: "payment_failed", occurredAt, subscriptionId, customerId, period } : null;
   if (subject.status !== "paid" || typeof subject.amount_paid !== "number" || typeof subject.currency !== "string") return null;
-  return { eventId, type: "paid", occurredAt, subscriptionId, customerId, period, amountMinor: subject.amount_paid, currency: subject.currency.toUpperCase() };
+  // Nothing was paid for a change that costs nothing.
+  if (!period && subject.amount_paid === 0) return null;
+  const paid = { amountMinor: subject.amount_paid, currency: subject.currency.toUpperCase() };
+  return { eventId, type: "paid", occurredAt, subscriptionId, customerId, ...(period ? { period } : {}), ...paid };
 }
