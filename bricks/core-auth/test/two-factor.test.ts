@@ -236,6 +236,15 @@ async function byProvider(browser: Browser, provider: "github" | "google", email
   return res;
 }
 
+/** A provider the user linked while signed in. */
+async function linkProvider(userId: string, provider: "github" | "google") {
+  const now = new Date().toISOString();
+  await db
+    .prepare('INSERT INTO "account" ("id", "accountId", "providerId", "userId", "createdAt", "updatedAt") VALUES (?, ?, ?, ?, ?, ?)')
+    .bind("linked", provider === "github" ? "4242" : "g-1", provider, userId, now, now)
+    .run();
+}
+
 async function byGoogleIdToken(browser: Browser, email: string) {
   const token = await fakeProviders(email, null);
   const res = await browser.call("POST", "/api/auth/sign-in/social", { provider: "google", idToken: { token } });
@@ -320,7 +329,10 @@ describe("every sign-in method stops at the second factor (story 14.8)", () => {
 
   for (const provider of ["github", "google"] as const) {
     test(`${provider}: the callback redirects to the app with a challenge in the fragment and no session`, async () => {
+      // Not linked before two-factor was on: a first sign-in with it links nothing.
       const user = await enrolled();
+      expect((await byProvider(new Browser(), provider, ALICE)).headers.get("location")).toContain("error=link_while_signed_in");
+      await linkProvider(user.id, provider);
       await user.browser.call("POST", "/api/auth/logout");
       const browser = new Browser();
       const res = await byProvider(browser, provider, ALICE, `${SPA}/home?tab=1`);
@@ -421,6 +433,7 @@ describe("every sign-in method stops at the second factor (story 14.8)", () => {
 
   test("Google's ID-token sign-in stops too", async () => {
     const user = await enrolled();
+    await linkProvider(user.id, "google");
     const browser = new Browser();
     const res = await byGoogleIdToken(browser, ALICE);
     expect([res.status, res.json.code], res.text).toEqual([403, "TWO_FACTOR_REQUIRED"]);

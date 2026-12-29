@@ -1,5 +1,5 @@
 {
-  "catalogVersion": "531d3d4347f4ed262f1d2b7677a9d94fec67fe24d95c8bda8a8612257bbab3cd",
+  "catalogVersion": "5c438dbdb80c46b7ad08f405858d0576459194f0c628cc505e379126cda16f0e",
   "bricks": {
     "agent-sandbox": {
       "manifest": {
@@ -582,7 +582,7 @@
         "ui": {
           "displayName": "Core Authentication",
           "category": "identity",
-          "summary": "Passwordless sign-in (email codes, links, passkeys, GitHub, Google) on Better Auth, with optional two-factor; passwords on the paid profile.",
+          "summary": "Passwordless sign-in (email codes, links, passkeys, GitHub, Google, Microsoft, Apple), optional two-factor; passwords on the paid profile.",
           "maturity": "production",
           "behaviourTest": "test/better-auth.test.ts",
           "keywords": [
@@ -619,6 +619,34 @@
           },
           {
             "name": "GOOGLE_CLIENT_SECRET",
+            "optional": true
+          },
+          {
+            "name": "MICROSOFT_CLIENT_ID",
+            "optional": true
+          },
+          {
+            "name": "MICROSOFT_CLIENT_SECRET",
+            "optional": true
+          },
+          {
+            "name": "MICROSOFT_TENANT_ID",
+            "optional": true
+          },
+          {
+            "name": "APPLE_CLIENT_ID",
+            "optional": true
+          },
+          {
+            "name": "APPLE_TEAM_ID",
+            "optional": true
+          },
+          {
+            "name": "APPLE_KEY_ID",
+            "optional": true
+          },
+          {
+            "name": "APPLE_PRIVATE_KEY",
             "optional": true
           },
           {
@@ -1382,7 +1410,7 @@
         "migrations/0003_two_factor.sql": "-- core-auth 0003 (story 14.8): two-factor sign-in with an authenticator app. Only adds: users without it are unaffected.\n--\n-- One row per user who set it up. Global like the other identity tables, and gone with its user.\n--   * secret: the authenticator secret, encrypted (AES-GCM under BETTER_AUTH_SECRET, bound to the user id).\n--   * enabledAt: null until a correct code confirmed the set-up; only then does sign-in ask for a code.\n--   * lastUsedStep: the 30-second step of the last accepted code. Only a later step is accepted, so no code works twice.\n--   * recoveryCodes: SHA-256 digests of the unused recovery codes, separated by spaces. A used one is removed.\n\nCREATE TABLE IF NOT EXISTS \"two_factor\" (\n  \"userId\" text NOT NULL PRIMARY KEY REFERENCES \"user\" (\"id\") ON DELETE CASCADE,\n  \"secret\" text NOT NULL,\n  \"enabledAt\" date,\n  \"lastUsedStep\" integer NOT NULL DEFAULT 0,\n  \"recoveryCodes\" text NOT NULL DEFAULT '',\n  \"createdAt\" date NOT NULL\n);\n\n-- When this session passed the second factor; null for a user without one.\nALTER TABLE \"session\" ADD COLUMN \"secondFactorAt\" date;\n\n-- The rule itself, in the database: no code path, present or future, can open a session for a user with two-factor on\n-- unless it says the second factor was passed.\nCREATE TRIGGER IF NOT EXISTS \"session_needs_second_factor\" BEFORE INSERT ON \"session\"\nWHEN NEW.\"secondFactorAt\" IS NULL\n  AND EXISTS (SELECT 1 FROM \"two_factor\" WHERE \"userId\" = NEW.\"userId\" AND \"enabledAt\" IS NOT NULL)\nBEGIN\n  SELECT RAISE(ABORT, 'TWO_FACTOR_REQUIRED');\nEND;\n"
       },
       "changelog": {
-        "2.9.0": "two-factor sign-in (story 14.8)\n\n### Added\n\n- Users can turn on two-factor sign-in with an authenticator app: `GET /auth/two-factor`, `POST /auth/two-factor/setup`,\n  `/enable`, `/disable` and `/recovery-codes`. Emailed codes, links, passwords, GitHub and Google then answer 403\n  `TWO_FACTOR_REQUIRED` with a challenge (a redirecting sign-in carries it in the URL fragment), and `POST\n  /auth/two-factor/verify` finishes the sign-in with an app code or a single-use recovery code. A passkey still signs in\n  on its own: user verification makes it two factors.\n- The step-up list (`STEP_UP_CHECKS`) has `secondFactorRecent`: with two-factor on, passkey changes, the email change and\n  account deletion need the second factor from the last 10 minutes. Turning it off and new recovery codes also need a code.\n- With two-factor on, `POST /auth/email-change/confirm` and `POST /auth/account/delete` need `twoFactorCode` in the body, an\n  app code or a recovery code, as adding a passkey does: 403 `TWO_FACTOR_CODE_REQUIRED` without it, 400\n  `INVALID_TWO_FACTOR_CODE` for a wrong or used one. Nothing changes for users without two-factor (story 14.19).\n- Migration `0003_two_factor.sql`: the global `two_factor` table, a nullable `session.secondFactorAt`, and a trigger that\n  refuses a session without it for a user with two-factor on. It only adds; nothing changes for users without it.\n- Sets the sdk's `secondFactor` request variable, which multi-workspace 2.2.0 reads for a workspace's two-factor rule.\n\nAn app with its own sign-in page must handle `TWO_FACTOR_REQUIRED` and `#two-factor=` before its users turn this on; the\nreference app's page does. An app that offers the email change or account deletion must also ask these users for a code.\n\n### Fixed\n\n- `/auth/login`, `/auth/register`, `/auth/logout` and `/auth/magic-link/confirm` copy each session cookie as its own\n  `Set-Cookie` line. When Better Auth set two (a sign-in with `rememberMe: false`), they were joined and a browser lost […]",
+        "2.9.0": "two-factor sign-in (story 14.8), Microsoft and Apple sign-in (story 14.9)\n\n### Added\n\n- Sign-in with Microsoft and with Apple, each on once its secrets are set: `MICROSOFT_CLIENT_ID` and\n  `MICROSOFT_CLIENT_SECRET` (`MICROSOFT_TENANT_ID` limits who may sign in), or `APPLE_CLIENT_ID`, `APPLE_TEAM_ID`,\n  `APPLE_KEY_ID` and `APPLE_PRIVATE_KEY`. The README has every step in both portals. Not run against the real Microsoft or\n  Apple yet: only against made-up answers and keys. Users with a personal Microsoft account may be refused.\n- For these two the ID token's signature, issuer, audience, age and nonce are checked, and an email the provider does not\n  vouch for never starts or joins an account. A refusal does not say whether the address has one.\n- Apple's client secret is signed for each use from the `.p8` key, so none expires. The name Apple sends goes on in a\n  short-lived cookie, not in an address that request logs keep.\n- `MICROSOFT_TENANT_ID` is `organizations` when left out: Microsoft's documentation does not settle whether the verified-email\n  claim comes with `common`. No token of these two providers is stored.\n- A callback for a provider that is not set up answers 404.\n- A user is told by email when a sign-in provider is added to their account. With two-factor on, a provider is added only\n  from a signed-in session (`link_while_signed_in` otherwise). The last way in can be unlinked only when emailed codes will work instead.\n- A confirmed email change unlinks every sign-in provider (passwords and passkeys stay), so an account of the old address,\n  a former employer's for one, no longer signs in. The user can link providers again. A link or sign-in under way during the change\n  does not outlive it. `email-change/confirm` also answers `providersUnlinked`.\n- Return addresses are checked more strictly: one whose path starts with `//` answers 400.\n- Users can turn on two-factor sign-in with an authenticator app: `GET /auth/two-factor`, `POST /auth/two-factor/set […]",
         "2.8.0": "sessions, email change and account deletion (story 14.7)\n\n### Added\n\n- `GET /auth/sessions` lists the caller's own live sessions (device, last use, which is current), `DELETE\n  /auth/sessions/:id` signs one out and `POST /auth/sessions/revoke-others` all but the current. A revoked session is\n  refused on its next request. No token is in any answer; another user's session id is 404.\n- `POST /auth/email-change/request` and `/confirm`: change your email with a code sent to the new address. The other\n  sessions and any pending password-reset link stop working, and the old address is told.\n- `POST /auth/account/delete`: delete your own account. With multi-workspace 2.1.0 wired in, memberships go too and the\n  last owner of a workspace is refused (option `accountDeletionGuard`, capability `account-deletion-guard`).\n- The email change and the deletion need a sign-in from the last 10 minutes, the rule passkey changes already had. It is\n  now `src/step-up.ts`: `requireStepUp`, `stepUpRefusal`, `signedInRecently`, `emailProven`, `STEP_UP_CHECKS` and `STEP_UP_SECONDS`.\n\n### Changed\n\n- The session lookup records when a session was last used (its `updatedAt`), at most once per 5 minutes: one small D1\n  write. No migration.",
         "2.7.2": "the session lookup retries a temporary D1 error (story 4.29)\n\n### Changed\n\n- `resolveAuthSession` (the session middleware and `requireAuth`) retries a temporary D1 error during the session\n  lookup with the sdk's `withD1Retry` (at most 3 attempts, about 300 ms of waiting), so a moment's D1 outage no longer\n  answers a signed-in user 401. When the lookup still fails after the retries, or fails with any other error, the result\n  is what it was: no session (401 on a route outside `/api/auth/*`). The lookup may refresh the session's expiry (an\n  absolute value), so a replay of it changes nothing. Better Auth logs each failed lookup, so a lasting outage now logs\n  up to three lines per request instead of one. See docs/d1-limits.md.\n\n### Security\n\n- hono 4.13.26 (from 4.13.20), which fixes GHSA-fchq-xxfc-3c5m. The flaw is in Hono's AWS Lambda adapters, which this\n  brick does not use; no code change. In an existing app, `npx @tangebricks/cli@latest upgrade --apply` raises\n  the app's own `hono` in `package.json` with it.",
         "2.7.1": "where to set up sign-in email (story 4.27)\n\n### Changed\n\n- README only: a deployed app whose mail goes to the outbox cannot sign anyone in by emailed code, its `/readyz` says\n  so, and docs/email.md explains how to set up Cloudflare Email Sending or ZeptoMail. No code change.",

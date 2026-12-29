@@ -6,6 +6,7 @@ import { accountDeletedEmail, createBetterAuth, emailChangedEmail, normalizeAuth
 import { requireAuth, type AuthAppEnv } from "./middleware.ts";
 import { deviceLabel } from "./device-label.ts";
 import { endAccessStatements } from "./end-access.ts";
+import { unlinkStatements } from "./provider-links.ts";
 import { STEP_UP_CHECKS, emailProven, requireStepUp } from "./step-up.ts";
 import { secondFactorCodeRefusal } from "./two-factor-routes.ts";
 
@@ -138,8 +139,9 @@ export function registerAccountRoutes(router: Hono<AuthAppEnv>, options: Account
   });
 
   // Completes the change with the code. With two-factor on it needs a code of that kind too (`twoFactorCode`). The caller's
-  // session stays; every other session, and any password-reset link still in the old mailbox, stops working; the old
-  // address is told.
+  // session stays; every other session, any password-reset link still in the old mailbox and every linked provider stops
+  // working (story 14.9: a provider account of the old address, a former employer's for one, would still sign in); the old
+  // address is told. Passkeys stay.
   router.post("/auth/email-change/confirm", requireAuth, emailChangeStepUp, async (c) => {
     if (!options.mailer) return c.notFound();
     const current = currentSession(c);
@@ -168,13 +170,14 @@ export function registerAccountRoutes(router: Hono<AuthAppEnv>, options: Account
       }
     }
     const db = c.env.DB;
-    const othersRevoked = await withD1Retry(() => db.batch(endAccessStatements(db, current.userId, current.id))).then(
+    // One batch, so both happened or neither did.
+    const cleaned = await withD1Retry(() => db.batch([...endAccessStatements(db, current.userId, current.id), ...unlinkStatements(db, current.userId)])).then(
       () => true,
       () => false,
     );
-    if (!othersRevoked) console.error("core-auth: email changed, but the other sessions were not revoked: REVOKE_FAILED");
-    await notify(c, emailChangedEmail(current.email, current.userId));
-    return c.json({ ok: true, email: parsed.data.newEmail.toLowerCase(), otherSessionsRevoked: othersRevoked });
+    if (!cleaned) console.error("core-auth: email changed, but the other sessions and linked providers were not removed: REVOKE_FAILED");
+    await notify(c, emailChangedEmail(current.email, current.userId, cleaned));
+    return c.json({ ok: true, email: parsed.data.newEmail.toLowerCase(), otherSessionsRevoked: cleaned, providersUnlinked: cleaned });
   });
 
   // Deletes the caller's account: the user, every session, linked sign-in and passkey, and (through the workspace brick's

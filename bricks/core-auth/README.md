@@ -1,7 +1,7 @@
 # @tangebricks/core-auth
 
 Sign-up and sign-in on Better Auth, with sessions in D1. The default auth profile, `free`, is passwordless (an emailed
-code, a sign-in link, a passkey, GitHub or Google); the `paid` profile adds email and password (see [Auth profiles](#auth-profiles-story-617)). A session is
+code, a sign-in link, a passkey, GitHub, Google, Microsoft or Apple); the `paid` profile adds email and password (see [Auth profiles](#auth-profiles-story-617)). A session is
 an `HttpOnly` cookie for browsers or a bearer token for other clients; session tokens are stored only as SHA-256
 digests. `sessionMiddleware` (the manifest's `worker.guard`) sets `user` on every `/api` request that carries a valid
 session, and answers 401 to a forged or expired one.
@@ -10,7 +10,8 @@ Exports: `createAuthRoutes`, `sessionMiddleware`, `requireAuth`, `createBetterAu
 `passkeyRelyingParty`, `PASSKEY_USER_VERIFICATION` and the types.
 Tables: `user`, `session`, `account`, `verification`, `passkey`, `two_factor`, all global (identity exists before and across workspaces).
 Secrets: `BETTER_AUTH_SECRET` (Studio generates it); optional: `GITHUB_CLIENT_ID` with `GITHUB_CLIENT_SECRET`,
-`GOOGLE_CLIENT_ID` with `GOOGLE_CLIENT_SECRET`, and `TURNSTILE_SECRET_KEY`. Settings: `authProfile` (`free` | `paid`,
+`GOOGLE_CLIENT_ID` with `GOOGLE_CLIENT_SECRET`, `MICROSOFT_CLIENT_ID` with `MICROSOFT_CLIENT_SECRET` (and
+`MICROSOFT_TENANT_ID`), `APPLE_CLIENT_ID` with `APPLE_TEAM_ID`, `APPLE_KEY_ID` and `APPLE_PRIVATE_KEY`, and `TURNSTILE_SECRET_KEY`. Settings: `authProfile` (`free` | `paid`,
 default `free`), `passwords` (default false), `turnstileSiteKey` (default empty), `sessionDuration`. The brick's own routes answer errors as `{ error: { code, message } }`; Better Auth's endpoints keep Better
 Auth's `{ code, message }` for its client.
 
@@ -18,7 +19,7 @@ Auth's `{ code, message }` for its client.
 
 The Reference AI SaaS template (`presets/reference-ai-saas`) uses core-auth as its identity, mounted at `/api`, on the
 `free` profile. Its landing page (`public/app.js`) asks `GET /api/auth/methods` what is on, and offers the emailed code
-(plus GitHub/Google when configured, and the password forms only on `paid`):
+(plus GitHub, Google, Microsoft and Apple when configured, and the password forms only on `paid`):
 
 ```sh
 # Sign up or sign in by emailed code (every profile, when an email sender is wired). Same answer for any email.
@@ -134,7 +135,7 @@ exceeding it is stopped with error 1102). So core-auth has two profiles, chosen 
 | --- | --- | --- |
 | Emailed code (sign-up and sign-in) | on: an email sender is **required** | on, with an email sender |
 | Sign-in link (existing accounts) | on, with an email sender | on, with an email sender |
-| GitHub / Google | when their secrets are set | when their secrets are set |
+| GitHub, Google, Microsoft, Apple | when their secrets are set | when their secrets are set |
 | Passkeys (story 6.18) | on, when the app's origin is known | on, when the app's origin is known |
 | Email and password (sign-up, sign-in, reset, change) | **off**: 403 `PASSWORDS_DISABLED` | on (story 6.10's hashes) |
 | Workers plan | Free or Paid | **Paid** (its default 30 s of CPU per request covers a ~155 ms hash; Free's 10 ms does not) |
@@ -149,7 +150,7 @@ exceeding it is stopped with error 1102). So core-auth has two profiles, chosen 
   too if built by hand.
 - **`free` needs an email sender.** `authProfile: "free"` in an app with no `transactional-email` provider is refused at
   assembly (the manifest's `settingRules` on a capability): enable omnichannel-outbound (its outbox works with no
-  configuration), or set `authProfile: "paid"`. GitHub/Google secrets are only known at deploy time, so a social-only
+  configuration), or set `authProfile: "paid"`. The sign-in providers' secrets are only known at deploy time, so a social-only
   `free` app still needs the email sender enabled.
 - **No CPU limit is set.** Workers Paid already allows 30 s of CPU per request by default, so the `paid` profile sets no
   `limits.cpu_ms` (setting one would only lower it). Workers Paid includes 30M CPU-ms a month; at ~155 ms per password
@@ -176,6 +177,8 @@ calls and fetches, each at its locally calibrated cost (it leans high: a write c
 | Email code: verify + sign-in (existing user) | 16.4 | 10 | 0 | 3.6 |
 | GitHub OAuth callback (mocked GitHub) | 22.9 | 12 | 3 | 5.1 |
 | Google OAuth callback (mocked, ID token decoded) | 21.0 | 12 | 1 | 5.2 |
+| Microsoft OAuth callback (mocked, ID token verified) | 19.7 | 12 | 2 | 5.1 |
+| Apple OAuth callback (mocked, client secret signed, ID token verified) | 20.2 | 12 | 2 | 5.3 |
 | Google ID-token sign-in (RS256 signature verified) | 14.8 | 7 | 1 | 4.0 |
 | Passkey assertion signature check only (ES256) | 2.2 | 0 | 0 | 0.0 |
 | Passkey: register (verify attestation, store) | 22.2 | 13 | 0 | 6.4 |
@@ -185,7 +188,9 @@ calls and fetches, each at its locally calibrated cost (it leans high: a write c
 | Two-factor: second step, recovery code | 16.9 | 12 | 0 | 2.0 |
 | Password sign-in, `paid` (story 6.10 scrypt) | 194.5 | 5 | 0 | 186.7 |
 
-The table is the run of 2026-12-29 (story 14.8, which adds one D1 read to every sign-in). The passkey rows go through `@better-auth/passkey` with a
+The table is the run of 2026-12-29 (story 14.8, which adds one D1 read to every sign-in), except the Microsoft and Apple rows, which are the
+middle of five runs on 2026-12-30: Microsoft 4.3 to 5.2 ms, and Apple 5.2 to 6.0 ms in four of them and 11.3 ms in one, on a machine
+that was also doing other work. GitHub took 4.7 to 5.8 ms and Google 4.7 to 5.6 ms in the same runs. The passkey rows go through `@better-auth/passkey` with a
 software authenticator (an ES256 key in the bench); the signature-only row is the bare ECDSA check, for comparison. The
 library's CBOR and ASN.1 parsing and its D1 reads, not the signature, are most of a passkey request's cost.
 
@@ -220,14 +225,146 @@ platform.
 - **Google.** In Google Cloud console, APIs and Services, Credentials, create an OAuth client ID of type Web
   application. Authorized redirect URI: `<app address>/api/auth/callback/google`. Store `GOOGLE_CLIENT_ID` and
   `GOOGLE_CLIENT_SECRET` as Worker secrets. Each provider is on only when both of its secrets are set.
+- **Microsoft and Apple** take more steps: see [Microsoft sign-in](#microsoft-sign-in-story-149) and
+  [Apple sign-in](#apple-sign-in-story-149).
 - **The callback address** is the request's own origin (Better Auth's base URL), `/api/auth/callback/<provider>`:
   register the address people actually use. `PX_APP_BASE_URL` shapes email links only.
 - **Passkeys** need no secret and no setting: see [Passkeys](#passkeys-story-618).
 
+### Microsoft sign-in (story 14.9)
+
+> **Not tried against the real Microsoft.** This was built from Microsoft's documentation and tested with made-up answers
+> and keys. Sign in with your own accounts before you offer it to users.
+
+You need an Azure account with an active subscription (a free one will do). Everything happens in the
+[Microsoft Entra admin center](https://entra.microsoft.com), Microsoft's site for managing sign-ins.
+
+1. **Register the app.** Go to Entra ID, App registrations, New registration. Type a name; your users will see it.
+2. **Choose who may sign in**, under Supported account types. Your choice decides the value of `MICROSOFT_TENANT_ID`:
+
+   | Supported account types | `MICROSOFT_TENANT_ID` | Who can sign in |
+   | --- | --- | --- |
+   | Multiple Entra ID tenants (**start with this one**) | leave it out, or `organizations` | Work and school accounts of any organisation |
+   | Single tenant only | your Directory (tenant) ID, from the Overview page | Your own organisation |
+   | Any Entra ID Tenant + Personal Microsoft accounts | `common` | See [the warning below](#personal-microsoft-accounts-may-be-refused) |
+   | Personal accounts only | `consumers` | See the warning below |
+
+   Use the ID of a tenant, not a name such as `contoso.onmicrosoft.com`: with any other value Microsoft sign-in stays off.
+3. **Copy the ID.** Select Register. On the Overview page, copy the Application (client) ID: this is `MICROSOFT_CLIENT_ID`.
+4. **Add the callback address.** Go to Manage, Authentication, Add Redirect URI, and choose **Web**. Enter exactly
+   `https://<your app's address>/api/auth/callback/microsoft`, with no slash at the end. To try it on your own computer, add
+   a second one, such as `http://localhost:8787/api/auth/callback/microsoft`, with the port your app runs on.
+5. **Make a client secret.** Go to Certificates & secrets, Client secrets, New client secret. Copy the **Value**, not the
+   Secret ID: this is `MICROSOFT_CLIENT_SECRET`. Microsoft shows it once. It expires after at most 24 months, and
+   Microsoft sign-in stops working that day, so put a reminder in your calendar to make a new one.
+6. **Ask for the verified-email claim.** Without this step nobody can sign up. Go to Manage, Token configuration, Add
+   optional claim, choose **ID**, tick `email`, `xms_edov` and `acct`, and select Add. If `xms_edov` is not in the list, go to
+   Manage, Manifest, set `optionalClaims` as below (keep any entries that are already there) and select Save:
+
+   ```json
+   "optionalClaims": {
+     "idToken": [
+       { "name": "email", "essential": false },
+       { "name": "xms_edov", "essential": false },
+       { "name": "acct", "essential": false }
+     ]
+   }
+   ```
+
+   `acct` says whether the user is a guest of your organisation. A guest's email is from outside it, so it is not taken as
+   proof. This matters if you let in a single organisation that has guests: without `acct`, core-auth cannot tell.
+
+7. **Leave `acceptMappedClaims` alone.** It is in the same manifest. Never set it to `true`: another organisation's
+   administrator could then put any email address in a token for your app, `xms_edov` included, and sign in as its owner.
+8. **Save the values** as Worker secrets: in Studio, on the Core Authentication brick, or with
+   `npx wrangler secret put MICROSOFT_CLIENT_ID` and so on. The Microsoft button appears once the ID and the secret are set.
+
+#### Why `xms_edov`
+
+The `email` in a Microsoft token is whatever the user's organisation typed in, so it proves nothing by itself. `xms_edov`
+("email domain owner verified") is Microsoft's statement that the address belongs to a domain the organisation has proved is
+its own. core-auth starts or joins an account only when it is true and `acct` does not say that the user is a guest. It reads no other claim for this.
+
+#### Personal Microsoft accounts may be refused
+
+Microsoft's documentation does not settle whether personal accounts (outlook.com, hotmail.com and others) get `xms_edov`:
+
+- The [optional claims reference](https://learn.microsoft.com/en-us/entra/identity-platform/optional-claims-reference) says
+  that personal accounts support optional claims, and counts an email from a Microsoft account as verified. It lists the
+  kinds of account for some claims, but leaves that empty for `xms_edov`.
+- The [manifest reference](https://learn.microsoft.com/en-us/entra/identity-platform/reference-microsoft-graph-app-manifest)
+  says that "Apps that support both personal accounts and Microsoft Entra ID can't use optional claims". If that holds,
+  an app registered for both kinds gets no `xms_edov` for anyone, and **work accounts are refused too**.
+
+We have not tested which is right. So the default is `organizations`, which goes with Multiple Entra ID tenants: there, the documentation agrees that a work account
+gets the claim. If you want personal accounts,
+try the wider setting with one personal and one work account first.
+
+A user without the claim comes back to your app signed out. The reference app tells them: "That sign-in did not work here. The
+provider may not have confirmed your email address. Sign in another way, for example with an emailed code." An emailed code
+to the same address works, and gives them an account. Nothing was created by the refused try.
+
+### Apple sign-in (story 14.9)
+
+> **Not tried against the real Apple.** This was built from Apple's documentation and tested with made-up answers and keys.
+> Sign in with your own Apple Account before you offer it to users.
+
+You need two things first:
+
+- **A paid Apple Developer Program membership.** Your role in it must be Account Holder or Admin to make the key.
+- **Your app on an https address with a domain name.** Apple refuses `localhost` and IP addresses, so you cannot try this on
+  your own computer. Deploy the app and test it there.
+
+Everything happens in [Certificates, Identifiers & Profiles](https://developer.apple.com/account/resources).
+
+1. **Make an App ID.** Apple ties web sign-in to an app, even if you have no iPhone app. Go to Identifiers, the add button
+   (+), App IDs, App. Enter a description and an explicit bundle ID such as `com.example.app`, tick Sign in with Apple, then
+   Continue and Register.
+2. **Make a Services ID.** Go to Identifiers, the add button, Services IDs. Enter a description and another identifier, such as
+   `com.example.web`, and register it. This identifier is `APPLE_CLIENT_ID`. The App ID will not work in its place.
+3. **Connect it to your app's address.** Open the Services ID, tick Sign in with Apple, select Configure, and choose the App ID
+   from step 1. Under Website URLs enter your domain, such as `app.example.com`, and the return URL, exactly
+   `https://app.example.com/api/auth/callback/apple`. Select Done, Continue and Save.
+4. **Make a key.** Go to Keys, the add button. Enter a name, tick Sign in with Apple, select Configure, choose the App ID from
+   step 1, then Continue and confirm. Download the `.p8` file and keep it safe: **Apple lets you download it only once**. The key's page
+   shows its 10-character Key ID: this is `APPLE_KEY_ID`.
+5. **Find your Team ID**, 10 characters, in the membership details of your developer account: this is `APPLE_TEAM_ID`.
+6. **Save the key as a secret.** Open the `.p8` file in a text editor (Notepad or TextEdit), select everything, including
+   the first line (begin) and the last line (end), and paste it as the value of `APPLE_PRIVATE_KEY`
+   in Studio. It does not matter if the line breaks are lost. From a terminal: `npx wrangler secret put APPLE_PRIVATE_KEY < AuthKey_XXXXXXXXXX.p8`.
+   Never commit the file or send it to anyone.
+7. **Save the other three** the same way. The Apple button appears once all four are set.
+8. **Let your emails through.** A user can hide their address: your app then gets one ending in `@privaterelay.appleid.com`,
+   and Apple drops mail to it from senders it does not know. Go to Services, Sign in with Apple for Email Communication,
+   Configure, and add the domain or address your app sends from. Its mail must pass SPF or DKIM.
+
+Good to know:
+
+- Apple's client secret is a token that expires. core-auth signs a new one for each use, so you have none to renew.
+- Apple sends the user's name only the first time. If that sign-in fails, the account has no name.
+- A user who hides their address gets an account under the relay address, not the one they may already have with you. Emailed
+  codes reach that account only while the relay delivers your mail (step 8) and the user has not turned forwarding off, so
+  suggest a passkey or a second provider before they unlink Apple.
+- No Apple token is kept, so deleting an account here does not tell Apple. The user can remove the app in their Apple Account settings.
+
+### If a Microsoft or Apple button is missing or fails
+
+- **No button.** A setting is missing or has the wrong form. The Worker's log says which one, for example `core-auth: apple
+  sign-in is off: APPLE_KEY_ID not set`. It never shows a value.
+- **An error on Microsoft's or Apple's own page** about a redirect address: the callback address there is not the one your
+  users open. It must match letter for letter, `https` and any `www` included.
+- **Your app says the sign-in did not work.** `error=` in the address says why, until the page removes it. `email_not_verified`
+  or `email_not_found`: the provider did not confirm an email address (for Microsoft, check step 6). `invalid_code`: the client
+  secret or the key is wrong or has expired. `unable_to_get_user_info`: the ID token did not pass its checks, for example an
+  account from outside `MICROSOFT_TENANT_ID`.
+- **In your own page,** pass `errorCallbackURL` with `callbackURL` to `/auth/sign-in/social`, or a refused user ends on Better
+  Auth's plain error page. Show one message for every code, except `link_while_signed_in`: tell that user to sign in another way first, then
+  link the provider from their account.
+
 ### Security trade-offs
 
 - **No passwords on Free** removes password guessing and credential stuffing, and the 1102 errors a 155 ms hash causes.
-  The account is then only as safe as its mailbox (or its GitHub/Google account).
+  The account is then only as safe as its mailbox (or its GitHub, Google, Microsoft or Apple account).
 - **Emailed codes** can be phished (a person can be talked into reading one out). A 6-digit code with 3 guesses gives an
   attacker at most 3 in a million per code; the per-email limit (5 codes an hour) and the per-IP limits bound how many
   codes one address can be sent, and at most 30 code sign-in attempts per address a day are accepted. Codes are stored
@@ -238,10 +375,31 @@ platform.
   below). Email verification by code is not offered (it would add a second kind of code to guess), so on `paid` a user
   who signs up with a password and later signs in by code sets a new password with a reset. A password reset marks the
   email verified and keeps the password through later code sign-ins.
-- **Account linking.** A GitHub or Google sign-in joins an existing account with the same email only when the provider
+- **Account linking.** A sign-in with a provider joins an existing account with the same email only when the provider
   says that email is verified **and** the account's own email is verified (no provider is trusted blindly). Otherwise
   the sign-in is refused (`error=` on the callback), so nobody can take over an account by registering its address at a
   provider that does not check it, or by pre-registering a password account with someone else's address.
+- **Microsoft and Apple are checked more strictly** (story 14.9). Every ID token's signature, issuer, audience, age and nonce are
+  checked first: an organisation can have tokens signed with a key of its own that say anything, and only this check
+  tells them apart. An email the provider does not vouch for (`xms_edov` for Microsoft, `email_verified` for Apple) neither joins an account nor starts
+  one. A user who is already linked is found by the provider's own ID, whatever the email says later. Posting an ID token
+  to `/auth/sign-in/social`, as a native app would, is not offered for these two.
+  Microsoft's signing key must also be one it publishes for the token's own organisation. No access, refresh or ID token of these
+  two is stored, and a client cannot ask them for more permissions.
+- **Linking a provider to an existing account** sends that user an email. With two-factor on, a first sign-in with a provider that is
+  not linked yet is refused (`link_while_signed_in`): sign in another way, then link it with `POST /auth/link-social`.
+  `POST /auth/unlink-account` removes one. The last way in can go only when emailed codes will work instead: the app's sender delivers
+  mail (the outbox does not), and the user's email is proven or they have a passkey. Otherwise the answer is 400
+  `FAILED_TO_UNLINK_LAST_ACCOUNT`. A provider this app no longer offers does not count as a way in. A link that was started
+  before an email change is refused after it (`email_does_not_match`).
+- **Return addresses** (`callbackURL`, `errorCallbackURL`, `newUserCallbackURL`, `redirectTo`): one whose path starts with `//`, once `.` and
+  `..` are worked out, is refused with 400 `VALIDATION_ERROR`.
+- **A refusal does not say whether an account exists.** For Microsoft and Apple, an unconfirmed address gets
+  `email_not_verified` whether or not someone here has it, since an organisation's administrator can try any address.
+- **What request logs hold.** core-auth and the app's own failure lines never log a callback's address. Cloudflare's
+  invocation logs (Workers Logs, on by default) do, with values that look like tokens hidden. A callback's address has the
+  provider's one-time `code` and `state`, which are no use without the client secret and the browser that started the
+  sign-in. The name Apple sends is not in it: it goes in an `HttpOnly` cookie for at most two minutes, and those logs hide cookies.
 - **Pre-registered accounts.** The first code (or link) sign-in to an account whose email was never verified removes its
   password and other sign-in methods and ends its sessions, then marks the email verified (Better Auth's defence).
 - **Passkeys** (story 6.18) are phishing-resistant: the browser signs the page's origin and the app's host into every
@@ -268,9 +426,9 @@ curl -X POST "$APP/api/auth/passkey/delete-passkey" -b cookies.txt -H "Origin: $
 
 - **Who can add one.** Only a signed-in user whose email is verified (403 `EMAIL_NOT_VERIFIED` otherwise: on `paid` a
   password sign-up leaves the email unproven until a code or reset proves it). There is no passkey-first sign-up: an
-  account starts with an emailed code or GitHub/Google, so it always has a verified email.
+  account starts with an emailed code or a sign-in provider, so it always has a verified email.
 - **Step-up.** Adding, renaming or removing a passkey needs a session signed in within the last 10 minutes
-  (`PASSKEY_STEP_UP_SECONDS`), else 403 `SIGN_IN_AGAIN`: sign in again with an emailed code (or GitHub/Google) and retry.
+  (`PASSKEY_STEP_UP_SECONDS`), else 403 `SIGN_IN_AGAIN`: sign in again with an emailed code (or a sign-in provider) and retry.
   Better Auth's own fresh-session rule uses the session lifetime (a day), so on its own it would let any stolen session
   add a backdoor passkey or remove the owner's. Listing your passkeys and signing in with one need no step-up.
 - **The owner is told.** Adding a passkey mails the account's address ("A passkey was added to your account") through
@@ -356,7 +514,7 @@ curl -X POST "$APP/api/auth/sessions/revoke-others" -b cookies.txt -H "Origin: $
 curl -X POST "$APP/api/auth/email-change/request" -b cookies.txt -H "Origin: $APP" -H "Content-Type: application/json" \
   -d '{"newEmail":"new@example.com"}'
 curl -X POST "$APP/api/auth/email-change/confirm" -b cookies.txt -H "Origin: $APP" -H "Content-Type: application/json" \
-  -d '{"newEmail":"new@example.com","code":"123456"}'                                           # { ok, email, otherSessionsRevoked }
+  -d '{"newEmail":"new@example.com","code":"123456"}'                                           # { ok, email, otherSessionsRevoked, providersUnlinked }
 # Delete your account. Needs a step-up.
 curl -X POST "$APP/api/auth/account/delete" -b cookies.txt -H "Origin: $APP"
 # With two-factor sign-in on, the confirmation and the deletion also need a code from the authenticator app, or a recovery code.
@@ -383,9 +541,13 @@ curl -X POST "$APP/api/auth/account/delete" -b cookies.txt -H "Origin: $APP" -H 
 - **Email change** needs an account whose email is proven (403 `EMAIL_NOT_VERIFIED`) and an email sender (404 without one).
   Asking for an address that already has an account gets the same answer, and no mail. The code works for 5 minutes, for
   the user who asked, with 3 wrong guesses (400 `INVALID_CODE`). Afterwards the other sessions are signed out, a password
-  reset link still in the old mailbox stops working, and the old address is told. Passkeys and linked GitHub or Google
-  sign-ins stay. If the answer says `otherSessionsRevoked: false`, the email did change but that clean-up failed: call
-  revoke-others, which does the same (it ends pending reset links too).
+  reset link still in the old mailbox stops working, and the old address is told. Passkeys stay.
+  Linked GitHub, Google, Microsoft and Apple sign-ins are removed: one with the old address, such as a former employer's
+  account, would otherwise still open the account. The user can link them again when the address matches. Signing in with the old one starts
+  a new, separate account under the old address. If the answer says `otherSessionsRevoked: false` and `providersUnlinked: false`, the email did change but
+  that clean-up failed: call
+  revoke-others, which ends the sessions and pending reset links, and remove each provider with `POST /auth/unlink-account`
+  (`GET /auth/list-accounts` lists them).
 - **Account deletion** removes the user, their sessions, linked sign-ins and passkeys in one batch. With `multi-workspace`
   their memberships go too, and the last owner of a workspace is refused (409 `LAST_OWNER`) until they delete it or it has
   another owner; neither is possible while the workspace is suspended, so that takes the app's operator. Rows other bricks
@@ -422,7 +584,7 @@ curl -X POST "$APP/api/auth/two-factor/disable" -b cookies.txt -H "Origin: $APP"
 | Sign-in | With two-factor on |
 | --- | --- |
 | Emailed code, password (`/auth/login` and `/auth/sign-in/email`), sign-in link | 403 `TWO_FACTOR_REQUIRED` with a challenge |
-| GitHub, Google (and a sign-in link opened with a `callbackURL`) | The browser goes on to the `callbackURL` with `#two-factor=<challenge>`; the page asks for the code and posts both |
+| GitHub, Google, Microsoft, Apple (and a sign-in link opened with a `callbackURL`) | The browser goes on to the `callbackURL` with `#two-factor=<challenge>`; the page asks for the code and posts both |
 | Passkey | Signs in. The server refuses a passkey answer without user verification (fingerprint, face or PIN), so a passkey is two factors: the device and the person |
 | Anything else that makes a session, now or later | Refused: the check is where Better Auth creates sessions, not on a list of endpoints, and a trigger in the database refuses the row itself |
 
@@ -466,7 +628,7 @@ curl -X POST "$APP/api/auth/two-factor/disable" -b cookies.txt -H "Origin: $APP"
 - **Passkeys made before turning it on keep working.** Show the user their passkeys at that moment, so they can remove one
   they do not know.
 - **Why not Better Auth's `twoFactor` plugin?** In 1.7.27 it asks for the second factor only after a password (or a
-  username or phone) sign-in, so emailed codes, links, GitHub and Google would skip it. It also accepts the same app code
+  username or phone) sign-in, so emailed codes, links and the sign-in providers would skip it. It also accepts the same app code
   again while it is valid, keeps recovery codes readable, and lets a signed-in user without a password read the secret
   again or turn it off without a code. Its lockout does not count guesses made from a session.
 
