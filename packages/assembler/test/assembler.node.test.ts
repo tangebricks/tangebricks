@@ -167,6 +167,11 @@ describe("a blueprint that cannot be assembled is refused with a reason that nam
       { project: "p", bricks: ["multi-workspace", "no-such-brick"] },
       new RegExp(`unknown brick "no-such-brick" \\(available: ${Object.keys(catalog.bricks).sort().join(", ")}\\)`),
     ],
+    [
+      "a retired brick (story 14.5)",
+      { project: "p", bricks: ["multi-workspace", "admin-console"] },
+      /^brick "admin-console" was retired and is no longer in the catalog: use "platform-admin" instead, and remove "admin-console" from a project that lists it$/m,
+    ],
     ["a brick listed twice", { project: "p", bricks: ["multi-workspace", "multi-workspace"] }, /"multi-workspace" is listed more than once/],
     [
       "the wallet without the workspace brick",

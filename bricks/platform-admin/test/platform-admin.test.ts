@@ -872,10 +872,9 @@ describe("no impersonation", () => {
     }
   });
 
-  test("the manifest declares no identity step and no admin-console dependency", () => {
-    const manifest = manifestJson as unknown as { requires: string[]; worker: { identityAlternative?: unknown; guard?: unknown } };
+  test("the manifest declares no identity step", () => {
+    const manifest = manifestJson as unknown as { worker: { identityAlternative?: unknown; guard?: unknown } };
     expect(manifest.worker.identityAlternative).toBeUndefined();
     expect(manifest.worker.guard).toBeUndefined();
-    expect(manifest.requires).not.toContain("admin-console");
   });
 });

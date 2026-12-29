@@ -53,16 +53,7 @@ afterAll(() => {
 });
 
 /** Unsafe or stub bricks quarantined in story 0.11: experimental with a QUARANTINED: reason. */
-const QUARANTINED = [
-  "admin-console",
-  "agent-sandbox",
-  "custom-domains",
-  "document-pdf",
-  "marketplace-splits",
-  "oauth-server",
-  "realtime-presence",
-  "workflow-dag",
-];
+const QUARANTINED = ["agent-sandbox", "custom-domains", "document-pdf", "marketplace-splits", "oauth-server", "realtime-presence", "workflow-dag"];
 
 describe("compact, paged discovery and get_brick (AC 1, AC 2, AC 3)", () => {
   test("every page of list_bricks across all non-experimental bricks is <= 400 tokens (gpt-tokenizer) and shows real maturity tiers (no unrated)", async () => {
@@ -165,7 +156,7 @@ describe("compact, paged discovery and get_brick (AC 1, AC 2, AC 3)", () => {
 
     expect(defaultIds).not.toContain("scripting-sandbox");
     for (const id of QUARANTINED) expect(defaultIds, `${id} is quarantined`).not.toContain(id);
-    expect(defaultIds).toHaveLength(34); // 43 bricks minus scripting-sandbox and the 8 quarantined (story 0.11)
+    expect(defaultIds).toHaveLength(34); // 42 bricks minus scripting-sandbox and the 7 quarantined (story 0.11)
 
     // LIST_EXPERIMENTAL: asked for explicitly, the quarantined bricks are listed (paged, max 10 per page), and each one's
     // QUARANTINED reason is in get_brick (list pages stay compact to keep the 400-token page budget).
@@ -217,7 +208,7 @@ describe("compact, paged discovery and get_brick (AC 1, AC 2, AC 3)", () => {
     expect(firstPage.nextCursor).toBeTruthy();
 
     const changedCatalog: Catalog = structuredClone(catalog);
-    changedCatalog.bricks["admin-console"]!.manifest.version = "9.9.9";
+    changedCatalog.bricks["agent-sandbox"]!.manifest.version = "9.9.9";
     const changedApp = createMcpApp({ catalog: changedCatalog, verifyToken: testTokenVerifier });
 
     const staleReply = await callMcpTool("list_bricks", { cursor: firstPage.nextCursor }, changedApp);
@@ -266,6 +257,14 @@ describe("compact, paged discovery and get_brick (AC 1, AC 2, AC 3)", () => {
     const missing = await callMcpTool("get_brick", { id: "does-not-exist" });
     expect(missing.isError).toBe(true);
     expect(missing.text).toMatch(/unknown brick "does-not-exist"/);
+  });
+
+  test("the retired admin-console: get_brick is refused naming platform-admin, and no list shows it (story 14.5)", async () => {
+    const reply = await callMcpTool("get_brick", { id: "admin-console" });
+    expect(reply.isError).toBe(true);
+    expect(reply.text).toContain('"admin-console" was retired and is no longer in the catalog: use "platform-admin" instead');
+    const listed = (await callMcpTool("list_bricks", { maturity: "experimental", limit: 100 })).json() as { items: Array<{ id: string }> };
+    expect(listed.items.map((i) => i.id)).not.toContain("admin-console");
   });
 });
 

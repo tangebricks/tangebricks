@@ -28,6 +28,8 @@ import { Switch } from "../../ui/switch.tsx";
 import { Tag } from "../../ui/tag.tsx";
 import type { Status } from "../../ui/tag.tsx";
 import type { BrickPanel } from "../../navigation.ts";
+import { retiredBrick } from "../../retired-brick.ts";
+import { RetiredBrickNotice } from "../_shared/retired-brick.tsx";
 import { brickCategory, brickState } from "./brick-face.ts";
 import {
   asText,
@@ -858,9 +860,13 @@ export function useBrickInspector({ onTurnOn, onTurnOff }: { onTurnOn: (brickId:
     inspector = (
       <Inspector type={BRICK_INSPECTOR_COPY.type(brickCategoryName("other"))} name={brickId} onClose={close} returnFocusRef={brickCardRef(brickId)}>
         <div data-testid="inspector-brick-detail" data-brick={brickId}>
-          <Callout variant="warn" title={BRICKS_COPY.partialTitle(1)}>
-            {BRICKS_COPY.partialBody}
-          </Callout>
+          {retiredBrick(brickId) ? (
+            <RetiredBrickNotice brickId={brickId} {...(readOnlyReason ? {} : { onTurnOff })} />
+          ) : (
+            <Callout variant="warn" title={BRICKS_COPY.partialTitle(1)}>
+              {BRICKS_COPY.partialBody}
+            </Callout>
+          )}
         </div>
       </Inspector>
     );

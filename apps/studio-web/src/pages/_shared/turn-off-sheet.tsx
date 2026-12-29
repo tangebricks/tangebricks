@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { TURN_OFF_COPY } from "../../copy/bricks.ts";
+import { RETIRED_BRICK_COPY, TURN_OFF_COPY } from "../../copy/bricks.ts";
 import { useCan } from "../../data/permissions.ts";
 import { useStudioStore } from "../../store.ts";
+import { retiredBrick } from "../../retired-brick.ts";
 import { computeBrickDisableImpact } from "../../types.ts";
 import { Button } from "../../ui/button.tsx";
 import { Callout } from "../../ui/callout.tsx";
@@ -58,6 +59,8 @@ export function TurnOffSheet({ brickId, onClose }: TurnOffSheetProps) {
   if (!impact) return null;
 
   const name = impact.manifest.ui?.displayName ?? impact.brickId;
+  // Story 14.5: a retired brick has no catalog entry to list what it added, and it cannot be turned on again.
+  const retired = !catalog[impact.brickId] && Boolean(retiredBrick(impact.brickId));
   const nameOf = (id: string) => catalog[id]?.ui?.displayName ?? id;
   // The batch resets sign-in to the test sign-in when the sign-in brick is one of the bricks it turns off.
   const identity = projectState?.identity ?? "stub";
@@ -112,7 +115,7 @@ export function TurnOffSheet({ brickId, onClose }: TurnOffSheetProps) {
               tone: "danger",
               objectName: name,
               title: TURN_OFF_COPY.confirmTitle(name),
-              consequence: TURN_OFF_COPY.confirmConsequence(name, dependents.length, workflows.length, resetsSignIn),
+              consequence: TURN_OFF_COPY.confirmConsequence(name, dependents.length, workflows.length, resetsSignIn, retired),
               confirmLabel: label,
               cancelLabel: TURN_OFF_COPY.keepOn,
               onConfirm: () => void confirm(),
@@ -196,7 +199,7 @@ export function TurnOffSheet({ brickId, onClose }: TurnOffSheetProps) {
 
         <SheetSection title={TURN_OFF_COPY.removesTitle}>
           <div data-testid="brick-disable-removes" className="flex flex-col gap-3">
-            {removesNothing ? <p className="type-body text-text-secondary">{TURN_OFF_COPY.removesNothing}</p> : null}
+            {removesNothing ? <p className="type-body text-text-secondary">{retired ? RETIRED_BRICK_COPY.removes : TURN_OFF_COPY.removesNothing}</p> : null}
             {impact.removes.routes.length > 0 ? <ChipList label={TURN_OFF_COPY.removesRoutes} items={impact.removes.routes} mono /> : null}
             {steps.length > 0 ? <ChipList label={TURN_OFF_COPY.removesSteps} items={steps} /> : null}
             {impact.removes.tables.length > 0 ? <ChipList label={TURN_OFF_COPY.removesTables} items={impact.removes.tables} mono /> : null}

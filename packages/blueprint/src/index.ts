@@ -52,6 +52,8 @@ export type {
   WorkflowTrigger,
 } from "./schema.ts";
 
+export { replayCatalog, revertOpsPastRetired } from "./replay.ts";
+
 export {
   AddEntityOpSchema,
   AddNodeOpSchema,

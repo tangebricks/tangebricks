@@ -63,16 +63,7 @@ describe("check:brick-claims (story 1.21)", () => {
   });
 
   test("every quarantined brick marks the quarantined code path", () => {
-    const quarantined = [
-      "admin-console",
-      "agent-sandbox",
-      "custom-domains",
-      "document-pdf",
-      "marketplace-splits",
-      "oauth-server",
-      "realtime-presence",
-      "workflow-dag",
-    ];
+    const quarantined = ["agent-sandbox", "custom-domains", "document-pdf", "marketplace-splits", "oauth-server", "realtime-presence", "workflow-dag"];
     for (const id of quarantined) {
       expect(findStubMarkers(join(repoRoot, "bricks", id)).length, id).toBeGreaterThan(0);
     }

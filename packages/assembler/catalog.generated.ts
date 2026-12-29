@@ -2,91 +2,8 @@
 import type { Catalog } from "./src/schemas.ts";
 
 export const catalog: Catalog = {
-  "catalogVersion": "af21b8eb7164e4e424caf0206bceddb2917956597d0e1fa0ebd088c661a09233",
+  "catalogVersion": "531d3d4347f4ed262f1d2b7677a9d94fec67fe24d95c8bda8a8612257bbab3cd",
   "bricks": {
-    "admin-console": {
-      "manifest": {
-        "manifestVersion": 2,
-        "kind": "brick",
-        "id": "admin-console",
-        "version": "1.0.0",
-        "trust": "first-party",
-        "isolation": "none",
-        "provides": [
-          "admin-console"
-        ],
-        "requires": [
-          "workspace-context"
-        ],
-        "migrations": [
-          "migrations/0001_admin_console.sql"
-        ],
-        "routePrefixes": [
-          "admin"
-        ],
-        "npmDependencies": {
-          "hono": "4.13.26",
-          "zod": "4.6.7"
-        },
-        "settings": {},
-        "nodes": [],
-        "ui": {
-          "displayName": "Admin Console & User Impersonation",
-          "category": "governance",
-          "summary": "Super-admin roles, tenant overrides, and impersonation.",
-          "maturity": "experimental",
-          "maturityReason": "QUARANTINED: impersonation verify/end routes have no workspace-role check, so any member reaches them (attack suite ROLE_ESCALATION); super-admin powers sit inside a tenant app (risk 4)",
-          "behaviourTest": "test/admin.test.ts"
-        },
-        "globalTables": [
-          {
-            "table": "adm_super_admins",
-            "reason": "Platform-wide super-admin registry across all workspaces"
-          },
-          {
-            "table": "adm_tenant_overrides",
-            "reason": "All-tenant by design: platform super-admin overrides; workspace_id names the target tenant, not the caller's workspace, and only super-admin routes read or write it (AD-V2 review, story 0.7)"
-          },
-          {
-            "table": "adm_impersonation_sessions",
-            "reason": "All-tenant by design: support impersonation sessions are created by platform super-admins and verified by opaque session token before any workspace context exists (AD-V2 review, story 0.7)"
-          }
-        ],
-        "privacy": {
-          "tables": {
-            "adm_tenant_overrides": {
-              "subject": "workspace",
-              "erase": "delete",
-              "export": true
-            },
-            "adm_impersonation_sessions": {
-              "subject": "user",
-              "userColumn": "admin_user_id",
-              "erase": "delete",
-              "export": true
-            }
-          }
-        },
-        "worker": {
-          "package": "@tangebricks/admin-console",
-          "routes": [
-            {
-              "factory": "createAdminRoutes",
-              "mountAt": "/api",
-              "options": {},
-              "guardPaths": [
-                "/api/admin",
-                "/api/admin/*"
-              ],
-              "guardWith": "workspace-context"
-            }
-          ]
-        }
-      },
-      "files": {
-        "migrations/0001_admin_console.sql": "-- Admin Console & User Impersonation Migration\n-- Schema prefix: adm_\n\nCREATE TABLE IF NOT EXISTS adm_super_admins (\n  user_id TEXT PRIMARY KEY,\n  email TEXT NOT NULL UNIQUE,\n  role TEXT NOT NULL CHECK(role IN ('super_admin', 'support_agent', 'auditor')) DEFAULT 'support_agent',\n  is_active INTEGER NOT NULL DEFAULT 1,\n  created_at TEXT NOT NULL\n);\n\nCREATE TABLE IF NOT EXISTS adm_tenant_overrides (\n  workspace_id TEXT PRIMARY KEY,\n  status TEXT NOT NULL CHECK(status IN ('active', 'suspended', 'read_only')) DEFAULT 'active',\n  reason TEXT,\n  custom_limits_json TEXT NOT NULL DEFAULT '{}',\n  updated_by TEXT NOT NULL,\n  updated_at TEXT NOT NULL\n);\n\nCREATE TABLE IF NOT EXISTS adm_impersonation_sessions (\n  id TEXT PRIMARY KEY,\n  admin_user_id TEXT NOT NULL REFERENCES adm_super_admins(user_id),\n  impersonated_user_id TEXT NOT NULL,\n  workspace_id TEXT NOT NULL,\n  session_token TEXT UNIQUE NOT NULL,\n  reason TEXT NOT NULL,\n  expires_at INTEGER NOT NULL,\n  ended_at INTEGER,\n  created_at TEXT NOT NULL\n);\n\nCREATE INDEX IF NOT EXISTS idx_adm_imp_token ON adm_impersonation_sessions(session_token);\nCREATE INDEX IF NOT EXISTS idx_adm_imp_admin ON adm_impersonation_sessions(admin_user_id, impersonated_user_id);\nCREATE INDEX IF NOT EXISTS idx_adm_imp_ws ON adm_impersonation_sessions(workspace_id);\n"
-      }
-    },
     "agent-sandbox": {
       "manifest": {
         "manifestVersion": 2,
@@ -15481,6 +15398,11 @@ export const catalog: Catalog = {
           "availability": "available"
         }
       ]
+    }
+  },
+  "retired": {
+    "admin-console": {
+      "replacement": "platform-admin"
     }
   }
 };

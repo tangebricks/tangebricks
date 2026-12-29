@@ -94,7 +94,7 @@
     "POST /api/webhooks/subscriptions"
   ],
   "adminClassNotMounted": [
-    "* ^\\/api\\/admin(\\/|$) (admin console)",
+    "* ^\\/api\\/admin(\\/|$) (any /api/admin route: no brick mounts one since admin-console was retired (14.5); kept so that a new one is attacked)",
     "POST ^\\/api\\/plans$ (plan prices (risk 14))",
     "POST ^\\/api\\/subscriptions\\/change$ (plan switch (risk 14))",
     "POST ^\\/api\\/sso\\/connections$ (SSO connection create (risk 9))",
@@ -3701,8 +3701,8 @@
     }
   ],
   "provenance": {
-    "generatedAt": "2026-12-29T19:32:54.624Z",
-    "gitSha": "3b8a0e1dc69799ac68300d79c481fda052e72411",
+    "generatedAt": "2026-12-29T19:18:37.458Z",
+    "gitSha": "b96938f087ff91e4110420e138a535a520339685",
     "gitDirty": false,
     "generator": "reporters/evidence-reporter.ts",
     "inputKind": "measured"

@@ -351,25 +351,6 @@ importers:
         specifier: 8.3.8
         version: 8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
-  bricks/admin-console:
-    dependencies:
-      hono:
-        specifier: 4.13.26
-        version: 4.13.26
-      zod:
-        specifier: 4.6.7
-        version: 4.6.7
-    devDependencies:
-      '@tangebricks/multi-workspace':
-        specifier: workspace:*
-        version: link:../multi-workspace
-      '@tangebricks/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
-      vitest:
-        specifier: 5.1.1
-        version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
-
   bricks/agent-sandbox:
     dependencies:
       hono:

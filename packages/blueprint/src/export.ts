@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { catalog as defaultCatalog } from "@tangebricks/assembler/catalog";
+import { missingBrickMessage, retiredBrick } from "@tangebricks/assembler";
 import type { Catalog } from "@tangebricks/assembler";
 import { applyOps } from "./apply.ts";
 import type { BlueprintValidationError } from "./apply.ts";
@@ -540,7 +541,11 @@ export function parseBlueprintBundle(
   if (!applied.ok) {
     return {
       ok: false,
-      errors: applied.errors,
+      // The project does not exist yet, so a retired brick is taken out of the file, not turned off (story 14.5).
+      errors: applied.errors.map((error) => {
+        const retired = candidateState.bricks.find((b) => retiredBrick(b.id, catalog) && error.message === missingBrickMessage(b.id, catalog));
+        return retired ? { ...error, suggestedFix: `Delete "${retired.id}" from "bricks" in the file, then import it again` } : error;
+      }),
     };
   }
 

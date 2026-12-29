@@ -21,7 +21,7 @@ Phase 0 (trust fixes) closes with release `v0.3.0`. This page records the exit c
 - **Rule 1:** "More than 3 critical findings open after 4 weeks: cut v1 to 8 bricks." The threat model lists 9 critical findings: audit 1–6, R-A, R-E and B1. Each is closed by a merged story or a quarantine:
   - audit 1: 0.4 (proved by 0.5);
   - audit 2, 3 and B1: 0.6;
-  - audit 4: 0.6, plus admin-console quarantined in 0.11;
+  - audit 4: 0.6, plus admin-console quarantined in 0.11 (retired since, #153);
   - audit 5: 0.7;
   - audit 6: marketplace-splits quarantined in 0.11;
   - R-A: 0.8;

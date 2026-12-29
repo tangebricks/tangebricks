@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { beforeEach, describe, expect, it } from "vitest";
 import { assemble, hashFiles } from "@tangebricks/assembler";
 import { catalog } from "@tangebricks/assembler/catalog";
+import { createEmptyBlueprint } from "@tangebricks/blueprint";
 import { applyMigration } from "@tangebricks/sdk";
 import type { D1Like } from "@tangebricks/sdk";
 import migration from "../migrations/0001_mcp_server.sql?raw";
@@ -611,6 +612,46 @@ describe("enable_brick", () => {
     );
     const row = (await stored("three"))!;
     expect((row.blueprint.bricks as Array<{ id: string }>).map((b) => b.id)).toEqual(["binary-assets", "dynamic-entities", "multi-workspace"]);
+  });
+});
+
+describe("a saved project that still lists the retired admin-console (story 14.5)", () => {
+  const RETIRED = '"admin-console" was retired and is no longer in the catalog: use "platform-admin" instead';
+
+  it("validate_blueprint and build_project name platform-admin, and an agent can remove the brick", async () => {
+    const seeded = await scopedDoNamespace.get(scopedDoNamespace.idFromName("old-app")).fetch("http://blueprint-do/seed?project=old-app", {
+      method: "POST",
+      body: JSON.stringify({
+        project: "old-app",
+        state: { ...createEmptyBlueprint("old-app"), bricks: ["admin-console", "multi-workspace"].map((id) => ({ id, config: {} })) },
+      }),
+    });
+    expect(seeded.status).toBe(200);
+
+    const checked = toolJson(await callTool("validate_blueprint", { project: "old-app" }));
+    expect(checked.ready).toBe(false);
+    expect(JSON.stringify(checked)).toContain(JSON.stringify(RETIRED).slice(1, -1));
+    const built = await callTool("build_project", { project: "old-app" });
+    expect(built.body.result.isError).toBe(true);
+    expect(toolText(built)).toContain("platform-admin");
+
+    const proposed = toolJson(await callTool("apply_ops", { project: "old-app", ops: [{ opId: "drop", type: "remove_brick", brickId: "admin-console" }] }));
+    if (proposed.status === "pending") {
+      const accepted = await doClient.acceptProposal!({
+        project: "old-app",
+        proposalId: proposed.proposalId,
+        reviewer: { type: "human", id: "test:studio-reviewer" },
+      });
+      expect(accepted.ok).toBe(true);
+    }
+    expect((await stored("old-app"))!.blueprint.bricks.map((b) => b.id)).toEqual(["multi-workspace"]);
+  });
+
+  it("enable_brick refuses it, naming platform-admin, and changes nothing", async () => {
+    const reply = await callTool("enable_brick", { project: "new-app", bricks: ["multi-workspace", "admin-console"] });
+    expect(reply.body.result.isError).toBe(true);
+    expect(toolText(reply)).toContain(RETIRED);
+    expect(await stored("new-app")).toBeNull();
   });
 });
 
