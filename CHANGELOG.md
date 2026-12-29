@@ -31,6 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or a single-use recovery code, after every sign-in method but a passkey, which is two factors by itself.
   multi-workspace 2.2.0 lets an owner require it of admins or of everyone. Off until a user or an owner turns it on. An
   app with its own sign-in page has to handle the second step first. Guide: [core-auth](docs/bricks/core-auth.md).
+- **A backend for trying tangebricks without an account** (`apps/trial-api`, switched off). It makes a temporary
+  Cloudflare account for a visitor, deploys the `reference-ai-saas` template into it, and gives only that visitor the
+  address, the sign-in codes and the link to keep the app. See [its README](apps/trial-api/README.md).
 - **AI spend caps in money** (#178). llm-gateway 1.3.0 can cap what AI calls cost per UTC day, for the app, for each
   workspace and for each subscription-plans plan, from a price table you set. The most a call can cost is reserved before it
   runs, so parallel calls cannot pass a cap, and a model without a price is refused while a cap is set. Off by default. See

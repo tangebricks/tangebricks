@@ -1,0 +1,20 @@
+{
+  "name": "@tangebricks/trial-api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/worker.ts"
+  },
+  "scripts": {
+    "template": "node scripts/build-template.ts",
+    "deploy": "pnpm run template && npx wrangler deploy"
+  },
+  "dependencies": {
+    "@tangebricks/assembler": "workspace:*",
+    "@tangebricks/sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "@tangebricks/cli": "workspace:*"
+  }
+}

@@ -1,0 +1,32 @@
+// The trial backend: makes a temporary Cloudflare account for a visitor and deploys a fixed template into it. See README.md.
+{
+  "name": "tangebricks-trial-api",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-10-01",
+  // Same reason as studio-api: a fetch of a workers.dev address must go out over the public internet.
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  // The proof of work is about 2 s of CPU at today's difficulty and up to about 35 s at the documented ceiling. This needs
+  // Workers Paid: the Free plan refuses the setting and allows 10 ms a request.
+  "limits": { "cpu_ms": 300000 },
+  // Our own log lines only. Invocation logs would keep each request's headers, and the session key is one of them.
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false }, "traces": { "enabled": false } },
+  // The template (`pnpm run template` writes it). Read through the binding only: every request runs the Worker first.
+  "assets": { "directory": "./template-assets", "binding": "TEMPLATES", "run_worker_first": true },
+  "vars": {
+    // The switch. Only the exact text "true" turns trials on; anything else refuses every new trial.
+    "TRIALS_ENABLED": "false",
+    "TRIALS_PER_HOUR": "10",
+    "TRIALS_PER_ADDRESS_PER_HOUR": "2",
+    // The Try page's origins, separated by commas. Empty refuses every browser.
+    "ALLOWED_ORIGINS": "",
+    "TURNSTILE_SITE_KEY": ""
+    // Secrets, set with `wrangler secret put`: TRIAL_SEAL_KEY (32 or more random characters) and TURNSTILE_SECRET_KEY.
+  },
+  "durable_objects": {
+    "bindings": [
+      { "name": "TRIALS", "class_name": "TrialDO" },
+      { "name": "GATE", "class_name": "TrialGateDO" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TrialDO", "TrialGateDO"] }]
+}
