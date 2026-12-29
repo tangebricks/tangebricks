@@ -48,7 +48,7 @@ No secrets.
 
 ## Conformance
 
-Behaviour test `bricks/platform-admin/test/platform-admin.test.ts`: executed and passed; 30 tests run, 0 skipped, 454 assertions. The checks are described in the [brick conformance kit](../brick-conformance-kit.md).
+Behaviour test `bricks/platform-admin/test/platform-admin.test.ts`: executed and passed; 30 tests run, 0 skipped, 453 assertions. The checks are described in the [brick conformance kit](../brick-conformance-kit.md).
 
 Skipped conformance checks:
 
