@@ -2,6 +2,7 @@ import { NotConfiguredError, systemScope } from "@tangebricks/sdk";
 import type { D1Like, PaymentGateway, SubscriptionWebhookVerification } from "@tangebricks/sdk";
 import { applyPendingEvents, applySubscriptionEvent } from "./past-due.ts";
 import type { ApplyOptions } from "./past-due.ts";
+import { readBillingFacts } from "./plan-state.ts";
 
 /** Story 14.11 (beta): the recurring subscription half of `POST /plans/webhook`, and the payments it could not apply. */
 export type SubscriptionWebhookAnswer = { status: 200; body: { received: true; status: string } } | { status: 401 | 500 | 503; code: string; message: string };
@@ -85,23 +86,16 @@ export interface PaidBeside {
   provider_subscription_id: string | null;
 }
 
-/** What is paid for now and not the plan in force: `l` a link and `s` its workspace's row, or a plan kept underneath a linked one. */
-const PAID_LINKS =
-  "SELECT l.workspace_id, l.paid_plan_id AS plan_id, l.paid_through, l.provider_subscription_id FROM sub_provider_links l LEFT JOIN sub_subscriptions s ON s.workspace_id = l.workspace_id " +
-  "WHERE l.paid_through > ? AND s.provider_subscription_id IS NOT l.provider_subscription_id";
-const PAID_ONCE =
-  "SELECT s.workspace_id, s.base_plan_id AS plan_id, s.base_period_end AS paid_through, NULL AS provider_subscription_id FROM sub_subscriptions s WHERE s.base_period_end > ?";
-
 /** The plans a workspace has paid for that are not in force, because another plan is, or because a member canceled. */
 export async function paidNotInForce(db: D1Like, workspaceId: string, nowMs: number = Date.now()): Promise<PaidBeside[]> {
-  const now = new Date(nowMs).toISOString();
-  const rows = (
-    await db
-      .prepare(`${PAID_LINKS} AND l.workspace_id = ? UNION ALL ${PAID_ONCE} AND s.workspace_id = ?`)
-      .bind(now, workspaceId, now, workspaceId)
-      .all<PaidBeside & { workspace_id: string }>()
-  ).results;
-  return rows.map(({ plan_id, paid_through, provider_subscription_id }) => ({ plan_id, paid_through, provider_subscription_id }));
+  const { links, row } = await readBillingFacts(db, workspaceId);
+  const beside: PaidBeside[] = [];
+  for (const link of links)
+    if (link.paid_through !== null && Date.parse(link.paid_through) > nowMs && link.provider_subscription_id !== row?.provider_subscription_id)
+      beside.push({ plan_id: link.paid_plan_id ?? link.plan_id, paid_through: link.paid_through, provider_subscription_id: link.provider_subscription_id });
+  if (row?.base_plan_id && row.base_period_end && Date.parse(row.base_period_end) > nowMs)
+    beside.push({ plan_id: row.base_plan_id, paid_through: row.base_period_end, provider_subscription_id: null });
+  return beside;
 }
 
 /**
@@ -121,8 +115,11 @@ export async function listUnappliedPayments(db: D1Like, nowMs: number = Date.now
   const now = new Date(nowMs).toISOString();
   const beside = (
     await systemScope(db, "a platform operator lists the plans that are paid for and not in force, in every workspace")
-      // tenant-lint: allow a platform operator lists the plans that are paid for and not in force, in every workspace
-      .raw(`${PAID_LINKS} UNION ALL ${PAID_ONCE} ORDER BY 3 DESC LIMIT 100`, [now, now])
+      .raw(
+        // tenant-lint: allow a platform operator lists the plans that are paid for and not in force, in every workspace
+        "SELECT l.workspace_id, l.paid_plan_id AS plan_id, l.paid_through, l.provider_subscription_id FROM sub_provider_links l LEFT JOIN sub_subscriptions s ON s.workspace_id = l.workspace_id WHERE l.paid_through > ? AND s.provider_subscription_id IS NOT l.provider_subscription_id UNION ALL SELECT workspace_id, base_plan_id, base_period_end, NULL FROM sub_subscriptions WHERE base_period_end > ? ORDER BY 3 DESC LIMIT 100",
+        [now, now],
+      )
       .all<PaidBeside & { workspace_id: string }>()
   ).results;
   const waiting = await db.prepare("SELECT COUNT(*) AS n FROM sub_pending_provider_events").first<{ n: number }>();

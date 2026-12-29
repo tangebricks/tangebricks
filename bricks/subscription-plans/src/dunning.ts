@@ -102,17 +102,15 @@ export async function runDunningSweep(context: DunningContext): Promise<DunningR
 /** The database, and how many statements were prepared on it. */
 function counted(db: D1Like): { db: D1Like; statements: () => number } {
   let n = 0;
-  const proxy = new Proxy(db, {
-    get(target, key) {
-      const value = Reflect.get(target, key) as unknown;
-      if (typeof value !== "function") return value;
-      return (...args: unknown[]) => {
-        if (key === "prepare") n += 1;
-        return Reflect.apply(value, target, args) as unknown;
-      };
+  const counting: D1Like = {
+    prepare: (sql) => {
+      n += 1;
+      return db.prepare(sql);
     },
-  });
-  return { db: proxy, statements: () => n };
+    batch: (list) => db.batch(list),
+    exec: (sql) => db.exec(sql),
+  };
+  return { db: counting, statements: () => n };
 }
 
 async function handleLink(

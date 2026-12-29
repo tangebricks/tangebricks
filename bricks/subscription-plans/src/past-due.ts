@@ -175,9 +175,6 @@ export type SubscriptionEventResult =
   /** Other writers kept winning; the provider should send it again. */
   | { status: "busy" };
 
-const EVENT_COLUMNS =
-  "event_id, workspace_id, provider_subscription_id, type, outcome, occurred_at, period_end, amount_minor, currency, apply_token, created_at";
-
 /** Applies one verified provider event, at most once, whatever the order or the number of deliveries. */
 export async function applySubscriptionEvent(db: D1Like, event: SubscriptionEvent, options: ApplyOptions): Promise<SubscriptionEventResult> {
   const nowMs = options.nowMs ?? Date.now();
@@ -234,7 +231,7 @@ export async function applySubscriptionEvent(db: D1Like, event: SubscriptionEven
     const statements = [
       db
         .prepare(
-          `INSERT INTO sub_provider_events (${EVENT_COLUMNS}) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${unchanged.sql} ` +
+          `INSERT INTO sub_provider_events (event_id, workspace_id, provider_subscription_id, type, outcome, occurred_at, period_end, amount_minor, currency, apply_token, created_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${unchanged.sql} ` +
             "ON CONFLICT (event_id) DO UPDATE SET outcome = excluded.outcome, period_end = excluded.period_end, apply_token = excluded.apply_token " +
             "WHERE outcome LIKE 'refused:%' AND workspace_id = excluded.workspace_id",
         )
@@ -348,7 +345,9 @@ async function recordRefusedPayment(
 ): Promise<void> {
   const amount = Number.isSafeInteger(event.amountMinor) ? event.amountMinor! : null;
   const written = await db
-    .prepare(`INSERT INTO sub_provider_events (${EVENT_COLUMNS}) VALUES (?, ?, ?, 'paid', ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (event_id) DO NOTHING`)
+    .prepare(
+      `INSERT INTO sub_provider_events (event_id, workspace_id, provider_subscription_id, type, outcome, occurred_at, period_end, amount_minor, currency, apply_token, created_at) VALUES (?, ?, ?, 'paid', ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (event_id) DO NOTHING`,
+    )
     .bind(
       event.eventId,
       link.workspace_id,
