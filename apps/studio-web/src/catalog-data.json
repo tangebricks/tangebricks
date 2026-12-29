@@ -1,5 +1,5 @@
 {
-  "catalogVersion": "531d3d4347f4ed262f1d2b7677a9d94fec67fe24d95c8bda8a8612257bbab3cd",
+  "catalogVersion": "5c438dbdb80c46b7ad08f405858d0576459194f0c628cc505e379126cda16f0e",
   "bricks": {
     "agent-sandbox": {
       "manifestVersion": 2,
@@ -571,7 +571,7 @@
       "ui": {
         "displayName": "Core Authentication",
         "category": "identity",
-        "summary": "Passwordless sign-in (email codes, links, passkeys, GitHub, Google) on Better Auth, with optional two-factor; passwords on the paid profile.",
+        "summary": "Passwordless sign-in (email codes, links, passkeys, GitHub, Google, Microsoft, Apple), optional two-factor; passwords on the paid profile.",
         "maturity": "production",
         "behaviourTest": "test/better-auth.test.ts",
         "keywords": [
@@ -615,6 +615,34 @@
         },
         {
           "name": "GOOGLE_CLIENT_SECRET",
+          "optional": true
+        },
+        {
+          "name": "MICROSOFT_CLIENT_ID",
+          "optional": true
+        },
+        {
+          "name": "MICROSOFT_CLIENT_SECRET",
+          "optional": true
+        },
+        {
+          "name": "MICROSOFT_TENANT_ID",
+          "optional": true
+        },
+        {
+          "name": "APPLE_CLIENT_ID",
+          "optional": true
+        },
+        {
+          "name": "APPLE_TEAM_ID",
+          "optional": true
+        },
+        {
+          "name": "APPLE_KEY_ID",
+          "optional": true
+        },
+        {
+          "name": "APPLE_PRIVATE_KEY",
           "optional": true
         },
         {

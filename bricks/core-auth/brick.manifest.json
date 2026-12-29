@@ -482,7 +482,7 @@
   "ui": {
     "displayName": "Core Authentication",
     "category": "identity",
-    "summary": "Passwordless sign-in (email codes, links, passkeys, GitHub, Google, Microsoft, Apple) on Better Auth, with optional two-factor; passwords on the paid profile.",
+    "summary": "Passwordless sign-in (email codes, links, passkeys, GitHub, Google, Microsoft, Apple), optional two-factor; passwords on the paid profile.",
     "keywords": [
       "login",
       "signup",
@@ -494,8 +494,6 @@
       "email-otp",
       "passwordless",
       "google",
-      "microsoft",
-      "apple",
       "passkeys",
       "two-factor"
     ],
