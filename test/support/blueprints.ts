@@ -30,7 +30,10 @@ export const WORKFLOW_SHELL_BLUEPRINT = {
   bricks: ["multi-workspace", { id: "core-auth", config: { authProfile: "paid" } }, "user-profile", "workflow-dag"],
 } as const;
 
-/** realtime-presence is quarantined (story 0.11) and so not in max-compatible; GDPR erasure of its tables is tested here. */
+/**
+ * realtime-presence is quarantined (story 0.11) and so not in max-compatible. GDPR erasure of its tables is tested here, and
+ * packages/assembler/test/realtime-presence.attack.test.ts attacks its routes in this app (issue #155).
+ */
 export const PRIVACY_PRESENCE_BLUEPRINT = {
   project: "privacy-presence",
   bricks: ["multi-workspace", { id: "core-auth", config: { authProfile: "paid" } }, "data-privacy-gdpr", "realtime-presence"],

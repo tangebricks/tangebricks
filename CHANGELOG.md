@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   route that changes something, and answers 404 for an unknown vendor. Breaking for apps that already use it: see
   [its changelog](bricks/marketplace-splits/CHANGELOG.md). It stays quarantined, because no payment provider sends the
   payouts it records.
+- **realtime-presence members act only as themselves** (#155). In version 2.0.0 of the brick, joining or leaving a room
+  as another member needs `realtime-presence/rooms.manage`, and unknown users and rooms are 404. Breaking for apps that
+  already use it: see [its changelog](bricks/realtime-presence/CHANGELOG.md). It stays quarantined, because it still
+  polls over HTTP.
 
 ### Added
 
