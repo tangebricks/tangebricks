@@ -124,19 +124,19 @@ const base64url = (bytes: Uint8Array): string =>
     .replace(/=+$/, "");
 
 /** Apple's client secret: a short-lived ES256 token signed with the app's own key. Never stored, never logged. */
-export async function appleClientSecret(settings: AppleSettings, now = Date.now()): Promise<string> {
-  const pkcs8 = pkcs8Of(settings.privateKey);
+export async function appleClientSecret(registration: AppleSettings, now = Date.now()): Promise<string> {
+  const pkcs8 = pkcs8Of(registration.privateKey);
   // The caught error is dropped: only this text reaches a log.
   const key = pkcs8 && (await crypto.subtle.importKey("pkcs8", pkcs8, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]).catch(() => null));
   if (!key) throw new Error("APPLE_PRIVATE_KEY is not a P-256 private key");
   const iat = Math.floor(now / 1000);
   const encode = (value: unknown) => base64url(new TextEncoder().encode(JSON.stringify(value)));
-  const signed = `${encode({ alg: "ES256", kid: settings.keyId })}.${encode({
-    iss: settings.teamId,
+  const signed = `${encode({ alg: "ES256", kid: registration.keyId })}.${encode({
+    iss: registration.teamId,
     iat,
     exp: iat + APPLE_SECRET_SECONDS,
     aud: APPLE,
-    sub: settings.clientId,
+    sub: registration.clientId,
   })}`;
   const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, new TextEncoder().encode(signed));
   return `${signed}.${base64url(new Uint8Array(signature))}`;
@@ -254,10 +254,10 @@ async function linkedEmail(db: D1Like, providerId: string, accountId: string): P
   return row?.email;
 }
 
-function microsoftProvider(settings: MicrosoftSettings, db: D1Like): OAuthProvider<Claims> {
+function microsoftProvider(registration: MicrosoftSettings, db: D1Like): OAuthProvider<Claims> {
   // Only what a sign-in needs: no Graph permission, no refresh token, no photo.
   const base = microsoft({
-    ...settings,
+    ...registration,
     disableDefaultScope: true,
     scope: ["openid", "profile", "email"],
     disableProfilePhoto: true,
@@ -265,7 +265,7 @@ function microsoftProvider(settings: MicrosoftSettings, db: D1Like): OAuthProvid
   });
   const idToken = {
     ...base.idToken,
-    jwks: (header: { kid?: string }, token: { payload: unknown }) => microsoftKey(settings.tenantId, header, token),
+    jwks: (header: { kid?: string }, token: { payload: unknown }) => microsoftKey(registration.tenantId, header, token),
   };
   return checkedProvider({ ...base, idToken } as unknown as OAuthProvider, db, (claims) => {
     const tid = text(claims.tid).toLowerCase();
@@ -275,9 +275,9 @@ function microsoftProvider(settings: MicrosoftSettings, db: D1Like): OAuthProvid
   });
 }
 
-function appleProvider(settings: AppleSettings, db: D1Like): OAuthProvider<Claims> {
-  const withSecret = (clientSecret: string) => apple({ clientId: settings.clientId, clientSecret });
-  const signed = async () => withSecret(await appleClientSecret(settings));
+function appleProvider(registration: AppleSettings, db: D1Like): OAuthProvider<Claims> {
+  const withSecret = (clientSecret: string) => apple({ clientId: registration.clientId, clientSecret });
+  const signed = async () => withSecret(await appleClientSecret(registration));
   // This one builds the address and holds the key rules; it wants a secret to be there but sends none.
   const base = checkedProvider(withSecret("signed-for-each-use"), db, (claims, name) => {
     const sub = text(claims.sub);
@@ -311,7 +311,7 @@ export function checkedProvidersPlugin(configured: ConfiguredProviders, db: D1Li
 }
 
 /** What a refused sign-up or link says (`error=` on the page the sign-in returns to). */
-export const EMAIL_NOT_VERIFIED = "email_not_verified";
+const EMAIL_NOT_VERIFIED = "email_not_verified";
 
 /**
  * Better Auth's `validateUserInfo`: Microsoft and Apple may start an account, or join one, only with an email they
@@ -332,7 +332,7 @@ export const withoutTokens = (account: { providerId?: unknown }) =>
     : undefined;
 
 /** What a user with two-factor on is told who signs in with a provider that is not linked yet. */
-export const LINK_WHILE_SIGNED_IN = "link_while_signed_in";
+const LINK_WHILE_SIGNED_IN = "link_while_signed_in";
 
 /**
  * Whether a provider may be added to an existing user. With two-factor on, only by a session of theirs, which has passed
