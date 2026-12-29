@@ -1,6 +1,9 @@
-// Drift detection for a deployed environment, kept out of target.ts (refactor-sweep line budget, story 1.3).
-import { DeployTargetSchema, MockCloudflareControlPlane, deriveEnvironmentResourceNames } from "./target.ts";
-import type { CloudflareApiClient, DeployTarget, TokenResolver } from "./target.ts";
+// Drift detection for a deployed environment, kept apart from the target/ modules (story 1.3).
+import { DeployTargetSchema } from "./target/deploy-target.ts";
+import { MockCloudflareControlPlane } from "./target/mock-control-plane.ts";
+import { deriveEnvironmentResourceNames } from "./target/resource-names.ts";
+import type { CloudflareApiClient } from "./target/control-plane.ts";
+import type { DeployTarget, TokenResolver } from "./target/deploy-target.ts";
 import { migrationKey } from "./migration-key.ts";
 
 export interface OutOfBandDriftItem {

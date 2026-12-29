@@ -1,31 +1,29 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const TARGET_TS_PATH = join(ROOT, "packages", "deploy", "src", "target.ts");
+const TARGET_DIR = join(ROOT, "packages", "deploy", "src", "target");
 const CONTRACTS_TS_PATH = join(ROOT, "bricks", "contracts.ts");
 
 describe("UC8.9 — Refactor sweep (UC8)", () => {
-  it("AC2 & Task 2: target.ts line count is lower than at UC8.1 start (< 5447 lines)", () => {
-    const content = readFileSync(TARGET_TS_PATH, "utf8");
-    const lines = content.split(/\r?\n/);
-    const lineCount = lines.length;
+  it("AC2 & Task 2: target.ts only re-exports; the code is in target/ (#219)", () => {
+    const withoutComments = readFileSync(TARGET_TS_PATH, "utf8").replace(/^\s*\/\/.*$/gm, "");
+    const rest = withoutComments.replace(/export (?:type )?\{[^}]*\} from "[^"]+";/g, "").trim();
 
-    // Line count at UC8.1 start (commit b6c534d) was 5,447 lines; context cites 5,791 at earlier baseline.
-    expect(lineCount, `target.ts line count must be lower than at UC8.1 start (5447 lines), but got ${lineCount}`).toBeLessThan(5447);
+    expect(rest, "target.ts must hold nothing but re-exports: put the code in a module under packages/deploy/src/target/").toBe("");
   });
 
-  it("Task 2: target.ts does not import unused symbols from migration-lint.ts", () => {
-    const content = readFileSync(TARGET_TS_PATH, "utf8");
-    const migrationLintImportMatch = content.match(/import\s*\{([^}]+)\}\s*from\s*["']\.\/migration-lint(?:\.ts)?["']/);
-    expect(migrationLintImportMatch, "import from ./migration-lint.ts must exist").toBeTruthy();
-
-    const importedSymbols = migrationLintImportMatch![1]!
-      .split(",")
+  it("Task 2: the target/ modules do not import unused symbols from migration-lint.ts", () => {
+    const importedSymbols = readdirSync(TARGET_DIR)
+      .map((file) => readFileSync(join(TARGET_DIR, file), "utf8"))
+      .flatMap((content) => [...content.matchAll(/import\s*\{([^}]+)\}\s*from\s*["']\.\.\/migration-lint(?:\.ts)?["']/g)])
+      .flatMap((match) => match[1]!.split(","))
       .map((s) => s.trim())
       .filter(Boolean);
+    expect(importedSymbols, "a module in target/ must import from ../migration-lint.ts").not.toEqual([]);
 
     // cleanSqlIdentifier, isNarrowerSqlType, parseSqlColumnType are superseded by lintMigration
     expect(importedSymbols).not.toContain("cleanSqlIdentifier");

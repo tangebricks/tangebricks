@@ -1,5 +1,6 @@
-import { REQUIRED_CLOUDFLARE_PERMISSIONS } from "./target.ts";
-import type { CloudflareAccountSummary, CloudflarePermissionScope, RegisteredMockToken } from "./target.ts";
+import { REQUIRED_CLOUDFLARE_PERMISSIONS } from "./target/token-template.ts";
+import type { RegisteredMockToken } from "./target/mock-control-plane.ts";
+import type { CloudflareAccountSummary, CloudflarePermissionScope } from "./target/token-template.ts";
 
 // The fake Cloudflare control plane's spelling-based token classifier, kept out of target.ts: it belongs to the fake only.
 // verifyCloudflareToken reaches it solely for a MockCloudflareControlPlane with no registered token (story R53).

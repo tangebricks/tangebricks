@@ -172,8 +172,9 @@ only guard: spend your time there.
 ## 8. Everything else
 
 - Imports respect the boundaries in [import boundaries](docs/import-boundaries.md). `pnpm lint:deps`.
-- `apps/studio-api/src/index.ts` and `packages/deploy/src/target.ts` do not grow: new logic goes in its own module.
-  **Not checked.**
+- `apps/studio-api/src/index.ts` does not grow: new logic goes in its own module. **Not checked.**
+- `packages/deploy/src/target.ts` only re-exports: deploy code goes in a module under `packages/deploy/src/target/`.
+  `scripts/test/refactor-sweep-uc8.node.test.ts`.
 - A changed route, setting, table or tool follows the [versioning policy](docs/versioning.md): a break is a major
   version with a "Breaking" note. **Not checked.**
 - Every commit is signed off. The `DCO` workflow (`scripts/check-dco.ts`).
