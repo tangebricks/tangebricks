@@ -15,6 +15,9 @@
 //                   is no identity outside the workspace-guarded paths, or 403 API_KEY_FORBIDDEN). Nothing changes: no
 //                   tenant row, no workspace's suspended state, no approval record.
 //
+// Story 14.7 adds the user-to-user rows for core-auth's account routes ("account routes" below): those rows are global, not
+// a workspace's, so the classes above cannot see them. Mallory, with a real session, tries Bob's.
+//
 // Violations that exist today and are not fixed yet live in attack-suite.known-failures.json, each tied to the story
 // that fixes it. The suite fails on any violation not in that registry (NEW_FAILURE) and on any registry entry that no
 // longer fails (STALE_ENTRY), so a fixing story must prune its entries. See docs/brick-audit.md.
@@ -358,7 +361,11 @@ function adminClassOf(route: RouteInfo): string | undefined {
  */
 const PUBLIC_ROUTES: Array<{ pattern: RegExp; reason: string }> = [
   { pattern: /^\/(healthz|readyz|openapi\.json)$/, reason: "health and OpenAPI endpoints, no tenant data" },
-  { pattern: /^\/api\/auth(\/|$)/, reason: "core-auth sign-up/sign-in/session endpoints (Better Auth) are public by design" },
+  // Story 14.7: a user's own sessions, email change and account deletion are not public, so UNAUTH attacks them.
+  {
+    pattern: /^\/api\/auth(?!\/(sessions|email-change|account)(\/|$))(\/|$)/,
+    reason: "core-auth sign-up/sign-in/session endpoints (Better Auth) are public by design",
+  },
   { pattern: /^\/api\/webhooks\/(in|ingress)\//, reason: "webhook ingress is called by third parties and authenticated by signature" },
   {
     pattern: /^\/api\/(payments|checkout)\/webhook$/,
@@ -985,6 +992,55 @@ describe("cross-tenant fuzz over every assembled route", () => {
       expect(seen.has(where), `${where} is listed twice`).toBe(false);
       seen.add(where);
     }
+  });
+
+  test("account routes: one user's session cannot list, revoke or delete another's, and an old session cannot step up", async () => {
+    await resetAndMigrate(db, sql);
+    /** A signed-in user of core-auth: the rows Better Auth writes, with the token stored as its digest. */
+    const signedIn = async (user: string, signedInMinutesAgo: number): Promise<string> => {
+      const token = `${user}SessionToken0123456789abcdefghij`;
+      const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)))]
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("");
+      const now = new Date().toISOString();
+      await db
+        .prepare('INSERT INTO "user" ("id","name","email","emailVerified","createdAt","updatedAt") VALUES (?,?,?,1,?,?)')
+        .bind(user, user, `${user}@attack.test`, now, now)
+        .run();
+      await db
+        .prepare('INSERT INTO "session" ("id","expiresAt","token","createdAt","updatedAt","userId") VALUES (?,?,?,?,?,?)')
+        .bind(
+          `${user}-session`,
+          new Date(Date.now() + 3_600_000).toISOString(),
+          digest,
+          new Date(Date.now() - signedInMinutesAgo * 60_000).toISOString(),
+          now,
+          user,
+        )
+        .run();
+      return token;
+    };
+    const mallory = { authorization: `Bearer ${await signedIn("mallory", 60)}` };
+    const bob = { authorization: `Bearer ${await signedIn("bob", 60)}` };
+    const users = async () => JSON.stringify((await db.prepare('SELECT "id", "email" FROM "user" ORDER BY "id"').all()).results);
+    const before = await users();
+
+    const own = await call(app!, "GET", "/api/auth/sessions", { headers: mallory });
+    expect(own.status, own.text).toBe(200);
+    expect(own.text).toContain("mallory-session");
+    expect(own.text).not.toContain("bob");
+    expect((await call(app!, "DELETE", "/api/auth/sessions/bob-session", { headers: mallory })).status).toBe(404);
+    expect((await call(app!, "POST", "/api/auth/sessions/revoke-others", { headers: mallory, body: { userId: "bob" } })).status).toBe(200);
+    for (const [path, body] of [
+      ["/api/auth/account/delete", { userId: "bob" }],
+      ["/api/auth/email-change/request", { newEmail: "mallory2@attack.test" }],
+      ["/api/auth/email-change/confirm", { newEmail: "mallory2@attack.test", code: "123456" }],
+    ] as const) {
+      const res = await call(app!, "POST", path, { headers: mallory, body });
+      expect([res.status, res.text.includes("SIGN_IN_AGAIN")], path).toEqual([403, true]);
+    }
+    expect((await call(app!, "GET", "/api/auth/sessions", { headers: bob })).text).toContain("bob-session");
+    expect(await users()).toBe(before);
   });
 
   test("AC1 & AC3 — fuzz covers 100% of paths in generateOpenApiSpec", async ({ task }) => {

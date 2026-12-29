@@ -84,7 +84,7 @@ const NOT_WORKSPACE_SCOPED: ReadonlyArray<{ method: string; path: RegExp; reason
   { method: "GET", path: /^\/(healthz|readyz|openapi\.json)$/, reason: "platform probes and the API description; no workspace" },
   {
     method: "*",
-    path: /^\/api\/auth\/[a-z-]+(\/([a-z-]+|:token))?$/,
+    path: /^\/api\/auth\/[a-z-]+(\/([a-z-]+|:token|:id))?$/,
     reason: "sign-up, sign-in, session and password (reset link, story 3.3) routes act for a user, not a workspace",
   },
   {

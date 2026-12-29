@@ -5,6 +5,7 @@ export {
   PASSKEY_STEP_UP_SECONDS,
   PASSKEY_USER_VERIFICATION,
   RESET_PASSWORD_TOKEN_TTL_SECONDS,
+  SESSION_TOUCH_SECONDS,
   TURNSTILE_ACTION,
   TURNSTILE_ENDPOINTS,
   configuredSocialProviders,
@@ -23,3 +24,6 @@ export { PASSWORD_PATHS, blockedAuthPath, passwordsDisabledBody, resolveAuthProf
 export type { AuthProfile } from "./profile.ts";
 export { VERIFICATION_SWEEP_LIMIT, createAuthRoutes, sweepExpiredVerifications } from "./routes.ts";
 export type { AuthRoutesOptions } from "./routes.ts";
+export { SESSION_LIST_LIMIT } from "./account-routes.ts";
+export { STEP_UP_CHECKS, STEP_UP_SECONDS, emailProven, requireStepUp, signedInRecently, stepUpRefusal } from "./step-up.ts";
+export type { StepUpCheck, StepUpRefusal, StepUpSubject } from "./step-up.ts";
