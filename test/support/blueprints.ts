@@ -59,6 +59,23 @@ export const PLAN_CREDITS_BLUEPRINT = {
 } as const;
 
 /**
+ * Story 14.6: llm-gateway with a daily spend cap per plan, beside subscription-plans (left out of max-compatible) and
+ * audit-trail, for packages/assembler/test/ai-spend-caps.attack.test.ts. Prices are 1 micro-unit per token.
+ */
+export const AI_SPEND_CAPS_BLUEPRINT = {
+  project: "ai-spend-caps",
+  bricks: [
+    "multi-workspace",
+    "audit-trail",
+    "subscription-plans",
+    {
+      id: "llm-gateway",
+      config: { billingMode: "none", modelPrices: "@cf/ibm-granite/granite-4.0-h-micro:1000000:1000000", planDailySpendCaps: "free:200,pro:500" },
+    },
+  ],
+} as const;
+
+/**
  * Issue #154: marketplace-splits in a real app. It is quarantined, so max-compatible and its attack suite leave it out;
  * packages/assembler/test/marketplace-splits.attack.test.ts attacks this app instead.
  */

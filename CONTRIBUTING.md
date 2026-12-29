@@ -26,6 +26,10 @@ pnpm typecheck       # every package and client
 pnpm check:changed   # local gate before a pull request: typecheck plus the tests your change affects
 ```
 
+Two TypeScript versions are installed. `pnpm typecheck` uses TypeScript 7 (the command `tsc7`, from
+`tools/typescript-7`). `tsc` and `import ts from "typescript"` are 5.9: TypeScript 7 no longer has the compiler API that
+the command line and some gates import, and the published packages are built with 5.9.
+
 `pnpm install` also installs the git hooks (see [Git hooks](#git-hooks)). `pnpm check:changed` is what you run before
 a pull request.
 
@@ -151,7 +155,10 @@ The credit wallet keeps a **single-entry** ledger: one `credit_ledger` row per c
 1. Install dependencies: `pnpm install --frozen-lockfile` (Node 24, pnpm 10.18.0).
 2. Run the local gate: `pnpm check:changed`. It typechecks the workspace and runs the tests affected by your change. It must exit 0.
 3. Sign off every commit (`git commit -s`; see [Sign your commits (DCO)](#sign-your-commits-dco)).
-4. Open the pull request against `main` and fill in the template. CI and the `Security` workflow run on every pull
+4. Read your own diff against [REVIEW.md](REVIEW.md), the rules every review checks, most important first.
+5. If you changed a brick, raise its version and add its notes as the [versioning policy](docs/versioning.md) says. For
+   a package under `packages/`, add notes only: the release sets its version.
+6. Open the pull request against `main` and fill in the template. CI and the `Security` workflow run on every pull
    request into `main`.
 
 ## Tests and the working tree
