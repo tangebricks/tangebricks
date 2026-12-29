@@ -102,14 +102,14 @@ describe("a blueprint that declares entities", () => {
     expect(
       Object.keys(both.files)
         .filter((f) => f.startsWith("migrations/"))
-        .slice(7),
+        .slice(8), // story 14.8: multi-workspace's 0003 comes before them
     ).toEqual(["migrations/0009_entity__invoices.sql", "migrations/0010_entity__widgets.sql", "migrations/0011_shell__px_rate_limits.sql"]);
     // Story 4.17: the entry mounts the guards over entities.json, which lists both in name order.
     expect((JSON.parse(both.files["src/entities.json"]!) as Array<{ name: string }>).map((e) => e.name)).toEqual(["invoices", "widgets"]);
     expect(both.files["src/index.ts"]).toContain(
       'for (const entity of entities) app.use("/api/{entity}".replaceAll("{entity}", entity.name), workspaceMiddleware);',
     );
-    expect(both.files["migrations/0009_entity__widgets.sql"]).toContain('"done" INTEGER CHECK ("done" IN (0, 1))');
+    expect(both.files["migrations/0010_entity__widgets.sql"]).toContain('"done" INTEGER CHECK ("done" IN (0, 1))');
   });
 });
 

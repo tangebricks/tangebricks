@@ -85,6 +85,15 @@ const LoginBody = z.object({
 
 const ConfirmBody = z.object({ token: z.string().min(1).max(256) });
 
+/** The caller's session as Better Auth reads it: null without one, "failed" when it could not be read (never "no session"). */
+async function readSession(auth: ReturnType<typeof createBetterAuth>, c: Context<AuthAppEnv>) {
+  const { headers } = normalizeAuthHeaders(c.req.raw.headers);
+  const current = await withD1Retry(() => auth.api.getSession({ headers })).catch(() => "failed" as const);
+  return current === "failed" || (current?.session && current.user) ? current : null;
+}
+
+const sessionUnavailable = (c: Context<AuthAppEnv>) => c.json({ error: { code: "SESSION_UNAVAILABLE", message: "try again later" } }, 503);
+
 /** Story 6.18: whether a passkey ceremony can work for a request: the relying party is known and is this request's host. */
 function passkeysWorkHere(env: AuthEnv, requestUrl: string): boolean {
   const url = new URL(requestUrl);
@@ -316,15 +325,15 @@ export function createAuthRoutes(options: AuthRoutesOptions = {}): Hono<AuthAppE
   // Story 6.18 (security review): changing a user's passkeys (adding, renaming, removing) needs a verified email and a
   // session signed in within STEP_UP_SECONDS: a stolen older session cannot add a backdoor passkey or remove the
   // owner's, and an account whose email was never proven (a password sign-up on paid, a provider that did not verify it)
-  // cannot add one that would outlive the mailbox owner's first code sign-in. No session: Better Auth answers 401.
+  // cannot add one that would outlive the mailbox owner's first code sign-in. Without a session that this guard itself has
+  // read, nothing goes on to Better Auth, which could see one where the guard saw none.
   router.use("/auth/passkey/*", async (c, next) => {
     const sub = authSubpath(c.req.path);
     if (!sub || !PASSKEY_MANAGE_PATHS.has(sub)) return next();
-    const { headers, presentedCredentials } = normalizeAuthHeaders(c.req.raw.headers);
-    if (!presentedCredentials) return next();
     const auth = createBetterAuth(c.env, c.req.url, sessionDuration);
-    const current = await auth.api.getSession({ headers }).catch(() => null);
-    if (!current?.session || !current.user) return next();
+    const current = await readSession(auth, c);
+    if (current === "failed") return sessionUnavailable(c);
+    if (!current) return c.json({ error: { code: "UNAUTHENTICATED", message: "unauthenticated" } }, 401);
     const refusal = await stepUpRefusal(
       c,
       {
@@ -365,14 +374,22 @@ export function createAuthRoutes(options: AuthRoutesOptions = {}): Hono<AuthAppE
       .clone()
       .json()
       .catch(() => null)) as Record<string, unknown> | null;
-    const { headers, presentedCredentials } = normalizeAuthHeaders(c.req.raw.headers);
-    if (!body?.revokeOtherSessions || !presentedCredentials) return next();
+    if (!body?.revokeOtherSessions) return next();
     const auth = createBetterAuth(c.env, c.req.url, sessionDuration, c.req.raw.headers, { passwords });
-    const current = await auth.api.getSession({ headers }).catch(() => null);
-    if (!current?.session || !(await twoFactorOn(c.env.DB, current.user.id))) return next();
+    const current = await readSession(auth, c);
+    if (current === "failed") return sessionUnavailable(c);
+    if (!current || !(await twoFactorOn(c.env.DB, current.user.id))) return next();
+    const { headers } = normalizeAuthHeaders(c.req.raw.headers);
     headers.delete("content-length");
     const res = await auth.handler(new Request(c.req.url, { method: "POST", headers, body: JSON.stringify({ ...body, revokeOtherSessions: false }) }));
-    if (res.ok) await withD1Retry(() => c.env.DB.batch(endAccessStatements(c.env.DB, current.user.id, current.session.id)));
+    if (!res.ok) return res;
+    try {
+      await withD1Retry(() => c.env.DB.batch(endAccessStatements(c.env.DB, current.user.id, current.session.id)));
+    } catch {
+      // The password did change, so this is not an error; the caller has to sign the others out again.
+      console.error("core-auth: password changed, but the other sessions were not revoked: REVOKE_FAILED");
+      return c.json({ ...((await res.json()) as Record<string, unknown>), otherSessionsRevoked: false });
+    }
     return res;
   });
 

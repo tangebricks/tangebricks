@@ -140,8 +140,7 @@ export function evaluateSandboxVerification(verificationMap: Record<string, stri
   // AC 4: Check if any mapped test was renamed or not found
   for (const [, testName] of Object.entries(verificationMap)) {
     if (!testStatusMap.has(testName) && !testStatusMap.has(testName.trim())) {
-      console.error(`SANDBOX_VERIFICATION_TEST_NOT_FOUND: ${testName}`);
-      process.exit(1);
+      throw new Error(`SANDBOX_VERIFICATION_TEST_NOT_FOUND: ${testName}`);
     }
   }
 
@@ -293,7 +292,7 @@ export function runSandboxVerification(options: { testResultsFile?: string } = {
 
   if (!isSuccess) {
     console.error("[cp9-sandbox-verification] FAIL: Sandbox verification checks failed.");
-    process.exit(1);
+    process.exitCode = 1;
   }
 }
 
@@ -303,7 +302,9 @@ if (isMain) {
   try {
     runSandboxVerification();
   } catch (err: any) {
+    // Not process.exit(1): on Windows under load Node sometimes crashes in it (libuv "UV_HANDLE_CLOSING" assertion) and the
+    // exit code is then 3221226505 instead of 1.
     console.error(err.message ?? err);
-    process.exit(1);
+    process.exitCode = 1;
   }
 }

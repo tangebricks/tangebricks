@@ -431,8 +431,8 @@ curl -X POST "$APP/api/auth/two-factor/disable" -b cookies.txt -H "Origin: $APP"
   settings together, counted before the code is checked (429 `RATE_LIMITED`). An address may post 20 per 10 minutes to
   `verify`, and 20 to the settings routes. All of it fails closed (503) and can be changed with `PX_RATE_LIMITS` (buckets
   `auth-two-factor-account`, `auth-two-factor-account-day`, `auth-two-factor-verify-ip`, `auth-two-factor-settings-ip` and
-  `-user`). Someone who already controls the first factor can use up the tries of the account; the owner can then still
-  use a passkey or a session that is signed in.
+  `-user`). Someone who already controls the first factor, or a session that signed in within the last 10 minutes, can use
+  up the tries of the account; the owner can then still use a passkey or a session that is signed in.
 - **What is stored.** The secret is encrypted (AES-GCM, a key from `BETTER_AUTH_SECRET`, bound to the user id). Recovery
   codes (80 random bits) are stored as SHA-256 digests. No route shows either again, and nothing logs them.
 - **Turning it on** needs an account whose email is proven, a step-up and a correct code. **Turning it off, or making new

@@ -490,10 +490,12 @@ export function createBetterAuth(
             // A completed reset proves control of the mailbox: the email is marked verified, so a later sign-in link
             // does not treat the account as unproven and strip the password just set.
             onPasswordReset: async ({ user }: { user: { id: string } }) => {
-              // Story 14.8: a sign-in that waits for its second step was started with the old password: it ends too.
+              // Story 14.8: a sign-in that waits for its second step was started with the old password: it ends too. The
+              // sessions once more after it: Better Auth ended them before this, and one could have been finished since.
               await env.DB.batch([
                 env.DB.prepare('UPDATE "user" SET "emailVerified" = 1 WHERE id = ?').bind(user.id),
                 env.DB.prepare(`DELETE FROM "verification" WHERE "value" = ? AND "identifier" LIKE 'two-factor:%'`).bind(user.id),
+                env.DB.prepare('DELETE FROM "session" WHERE "userId" = ?').bind(user.id),
               ]);
             },
           }
@@ -652,20 +654,27 @@ export function createBetterAuth(
   });
 }
 
+const SESSION_COOKIE = "better-auth.session_token";
+const SECURE_SESSION_COOKIE = `__Secure-${SESSION_COOKIE}`;
+
+/**
+ * The headers Better Auth is given, and whether they carry credentials. Cookie names are read as Better Auth reads them,
+ * trimmed: "name =value" is a session to it, so it has to be one to every guard in front of it.
+ */
 export function normalizeAuthHeaders(rawHeaders: Headers): { headers: Headers; presentedCredentials: boolean } {
   const headers = new Headers(rawHeaders);
-  const authHeader = headers.get("authorization")?.trim() ?? "";
-  const cookieHeader = headers.get("cookie") ?? "";
-  const hasBearer = authHeader.length > 0;
-  const hasSessionCookie = cookieHeader.includes("better-auth.session_token=") || cookieHeader.includes("__Secure-better-auth.session_token=");
-
-  if (cookieHeader.includes("__Secure-better-auth.session_token=") && !cookieHeader.includes("; better-auth.session_token=")) {
-    headers.set("cookie", cookieHeader.replaceAll("__Secure-better-auth.session_token=", "better-auth.session_token="));
+  const cookies = (headers.get("cookie") ?? "").split(";").map((pair) => {
+    const at = pair.indexOf("=");
+    return at < 0 ? { name: null, text: pair.trim() } : { name: pair.slice(0, at).trim(), text: `${pair.slice(0, at).trim()}=${pair.slice(at + 1).trim()}` };
+  });
+  const has = (name: string) => cookies.some((cookie) => cookie.name === name);
+  if (has(SECURE_SESSION_COOKIE) && !has(SESSION_COOKIE)) {
+    const renamed = cookies.map(({ name, text }) => (name === SECURE_SESSION_COOKIE ? text.slice("__Secure-".length) : text));
+    headers.set("cookie", renamed.filter(Boolean).join("; "));
   }
-
   return {
     headers,
-    presentedCredentials: hasBearer || hasSessionCookie,
+    presentedCredentials: Boolean(headers.get("authorization")?.trim()) || has(SESSION_COOKIE) || has(SECURE_SESSION_COOKIE),
   };
 }
 

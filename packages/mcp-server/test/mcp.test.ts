@@ -1028,8 +1028,8 @@ describe("build_project", () => {
     await callTool("build_project", { project: "grow" });
     expect(await count("mcp_files", "grow")).toBe(18); // story 2.8 (multi-workspace 0002); story 2.3 (credit-wallet 0003); story 0.21: credit-wallet's rate limits add the px_rate_limits migration; story 6.9 (credit-wallet 0005)
     await callTool("define_entity", { project: "grow", entities: [{ name: "tasks", fields: [{ name: "title", type: "text" }] }] });
-    expect(toolJson(await callTool("build_project", { project: "grow" })).files).toBe(18);
-    expect(await count("mcp_files", "grow")).toBe(18);
+    expect(toolJson(await callTool("build_project", { project: "grow" })).files).toBe(19); // story 14.8: multi-workspace 0003
+    expect(await count("mcp_files", "grow")).toBe(19); // story 14.8: multi-workspace 0003
   });
 
   it("a project that cannot be built says why, builds nothing, and leaves an earlier build in place", async () => {

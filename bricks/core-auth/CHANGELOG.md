@@ -20,8 +20,12 @@ reference app's page does.
 
 ### Fixed
 
-- `/auth/login`, `/auth/register`, `/auth/magic-link/confirm` and the new `verify` copy each session cookie as its own
+- `/auth/login`, `/auth/register`, `/auth/logout` and `/auth/magic-link/confirm` copy each session cookie as its own
   `Set-Cookie` line. When Better Auth set two (a sign-in with `rememberMe: false`), they were joined and a browser lost the second.
+- The step-up in front of passkey changes could be skipped with a stolen session: a session cookie written in an unusual
+  form, or a database error at that moment, was read as "no session" and the request went on to Better Auth. Cookie names
+  are now read the way Better Auth reads them, and that guard lets nothing through without a session it has read itself
+  (401 `UNAUTHENTICATED`, or 503 `SESSION_UNAVAILABLE` when it cannot be read). In every release since passkeys were added.
 
 ## 2.8.0 — sessions, email change and account deletion (story 14.7)
 

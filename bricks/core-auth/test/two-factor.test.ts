@@ -244,6 +244,19 @@ async function byPasskey(browser: Browser, authenticator: SoftwareAuthenticator)
   return browser.call("POST", "/api/auth/passkey/verify-authentication", { response: await authenticator.get(options.json, ORIGIN) });
 }
 
+/** The database, with its first `count` reads of a session failing. */
+function failingSessionReads(count: number): D1Like {
+  let left = count;
+  return {
+    batch: (s: never[]) => db.batch(s),
+    exec: () => Promise.reject(new Error("not used")),
+    prepare: (text: string) => {
+      if (/^select/i.test(text) && /from "session"/i.test(text) && left-- > 0) throw new Error("D1_ERROR: internal error");
+      return db.prepare(text);
+    },
+  } as unknown as D1Like;
+}
+
 describe("codes (RFC 6238)", () => {
   test("the RFC's own SHA-1 test values, and base32 both ways", async () => {
     const secret = base32Encode(new TextEncoder().encode("12345678901234567890"));
@@ -350,6 +363,51 @@ describe("every sign-in method stops at the second factor (story 14.8)", () => {
     expect((await add({ twoFactorCode: await freshCode(user) })).status).toBe(200);
     expect(await passkeys()).toBe(1);
     expect(await mails(ALICE, "passkey-added")).toHaveLength(1);
+  });
+
+  // Better Auth trims cookie names, so a space before the "=" is still a session: the guard has to see the same one.
+  test("a session cookie written in any form Better Auth reads meets the passkey guard", async () => {
+    const user = await enrolled();
+    const authenticator = new SoftwareAuthenticator();
+    const token = user.browser.jar.get("better-auth.session_token")!;
+    const forms = (name: string) => [`${name} =${token}`, `${name}\t=${token}`, `x=1;  ${name} = ${token}`];
+    const options = await user.browser.call("GET", "/api/auth/passkey/generate-register-options");
+    const challenge = [...user.browser.jar].filter(([k]) => k !== "better-auth.session_token").map(([k, v]) => `${k}=${v}`);
+    const response = await authenticator.create(options.json, ORIGIN);
+    for (const cookie of [...forms("better-auth.session_token"), ...forms("__Secure-better-auth.session_token")]) {
+      const headers = { cookie: [cookie, ...challenge].join("; ") };
+      const res = await new Browser().call("POST", "/api/auth/passkey/verify-registration", { response }, { headers });
+      expect([res.status, res.json.error?.code], cookie).toEqual([403, "TWO_FACTOR_CODE_REQUIRED"]);
+    }
+    await db
+      .prepare('UPDATE "session" SET "createdAt" = ?')
+      .bind(new Date(Date.now() - 3_600_000).toISOString())
+      .run();
+    for (const cookie of forms("better-auth.session_token")) {
+      const res = await new Browser().call("GET", "/api/auth/passkey/generate-register-options", undefined, { headers: { cookie } });
+      expect([res.status, res.json.error?.code], cookie).toEqual([403, "SIGN_IN_AGAIN"]);
+    }
+    expect((await db.prepare('SELECT COUNT(*) AS n FROM "passkey"').first<{ n: number }>())!.n).toBe(0);
+  });
+
+  test("a failed session read in the passkey guard refuses, whichever read of the request it is", async () => {
+    const user = await enrolled();
+    const authenticator = new SoftwareAuthenticator();
+    const options = await user.browser.call("GET", "/api/auth/passkey/generate-register-options");
+    const response = await authenticator.create(options.json, ORIGIN);
+    const codes = new Set<string>();
+    for (let failing = 1; failing <= 8; failing++) {
+      const res = await user.browser.call(
+        "POST",
+        "/api/auth/passkey/verify-registration",
+        { response },
+        { env: { ...TEST_ENV, DB: failingSessionReads(failing) } },
+      );
+      expect(res.status, `${failing}: ${res.text}`).toBeGreaterThanOrEqual(400);
+      codes.add(res.json.error?.code);
+      expect((await db.prepare('SELECT COUNT(*) AS n FROM "passkey"').first<{ n: number }>())!.n, String(failing)).toBe(0);
+    }
+    expect(codes).toContain("SESSION_UNAVAILABLE");
   });
 
   test("Google's ID-token sign-in stops too", async () => {
@@ -515,6 +573,36 @@ describe("the second step", () => {
     expect(results.filter((r) => r.status === 429)).toHaveLength(11);
   });
 
+  test("the day's limit holds after the short window has passed, and codes tried when adding a passkey count", async () => {
+    const user = await enrolled(); // one try
+    const wrong = await wrongCode(user);
+    const forgetShortWindow = () => db.prepare("DELETE FROM px_rate_limits WHERE key NOT LIKE '%auth-two-factor-account-day%'").run();
+    const options = await user.browser.call("GET", "/api/auth/passkey/generate-register-options");
+    const response = await new SoftwareAuthenticator().create(options.json, ORIGIN);
+    for (let i = 0; i < 29; i++) {
+      if (i % 8 === 7) await forgetShortWindow();
+      const res =
+        i < 4
+          ? await user.browser.call("POST", "/api/auth/passkey/verify-registration", { response, twoFactorCode: wrong })
+          : await user.browser.call("POST", "/api/auth/two-factor/disable", { code: wrong });
+      expect(res.status, `${i}: ${res.text}`).toBe(400);
+    }
+    await forgetShortWindow();
+    const res = await user.browser.call("POST", "/api/auth/two-factor/disable", { code: await freshCode(user) });
+    expect([res.status, res.json.error.code]).toEqual([429, "RATE_LIMITED"]);
+    expect(Number(res.headers.get("retry-after"))).toBeGreaterThan(600);
+  });
+
+  test("the owner is told about a used recovery code even when the sign-in then fails", async () => {
+    const user = await enrolled();
+    const challenge = await challengeFor(user);
+    const codes = user.recoveryCodes.slice(0, 3);
+    const results = await Promise.all(codes.map((code) => verify(new Browser(), challenge, code)));
+    expect(results.map((r) => r.status).sort()).toEqual([200, 401, 401]);
+    const left = (await row(user.id))!.recoveryCodes.split(" ").length;
+    expect(await mails(ALICE, "recovery-code-used")).toHaveLength(10 - left);
+  });
+
   test("when tries cannot be counted nothing is checked", async () => {
     const user = await enrolled();
     const challenge = await challengeFor(user);
@@ -584,6 +672,38 @@ describe("turning it on and off", () => {
     expect(results.map((r) => r.status).sort()).toEqual([200, 409, 409]);
     const user = { browser, id, email: ALICE, secret, recoveryCodes: results.find((r) => r.status === 200)!.json.recoveryCodes };
     expect((await verify(new Browser(), await challengeFor(user), user.recoveryCodes[0]!)).status).toBe(200);
+  });
+
+  test("two devices enable at once: the one that did it stays signed in", async () => {
+    for (let round = 0; round < 3; round++) {
+      const email = `both${round}@example.test`;
+      const [one, two] = [await signUp(email), await signUp(email)];
+      const { secret } = (await one.browser.call("POST", "/api/auth/two-factor/setup")).json;
+      const code = await totpCode(secret, totpStep(Date.now()));
+      const results = await Promise.all([one, two].map(({ browser }) => browser.call("POST", "/api/auth/two-factor/enable", { code })));
+      expect(results.filter((r) => r.status === 200)).toHaveLength(1);
+      const winner = results[0]!.status === 200 ? one : two;
+      expect(await winner.browser.signedIn()).toBe(true);
+      expect(await sessions(one.id)).toBe(1);
+    }
+  });
+
+  test("an old stolen session can neither set it up nor turn it on", async () => {
+    const { browser, id } = await signUp();
+    const { secret } = (await browser.call("POST", "/api/auth/two-factor/setup")).json;
+    await db
+      .prepare('UPDATE "session" SET "createdAt" = ?')
+      .bind(new Date(Date.now() - (STEP_UP_SECONDS + 60) * 1000).toISOString())
+      .run();
+    const before = (await row(id))!.secret;
+    for (const [path, body] of [
+      ["setup", {}],
+      ["enable", { code: await totpCode(secret, totpStep(Date.now())) }],
+    ] as const) {
+      const res = await browser.call("POST", `/api/auth/two-factor/${path}`, body);
+      expect([res.status, res.json.error.code], path).toEqual([403, "SIGN_IN_AGAIN"]);
+    }
+    expect(await row(id)).toMatchObject({ secret: before, enabledAt: null });
   });
 
   test("an account whose email is not proven cannot turn it on", async () => {
@@ -686,6 +806,32 @@ describe("it stays with the account", () => {
     const challenge = await challengeFor(user);
     await setPassword(user);
     expect((await verify(new Browser(), challenge, await freshCode(user))).status).toBe(401);
+  });
+
+  test("a password reset ends a session made between its own clean-up and the end of the waiting sign-ins", async () => {
+    const user = await enrolled();
+    await db.exec(
+      `CREATE TRIGGER late_session AFTER UPDATE OF "emailVerified" ON "user" BEGIN INSERT INTO "session" ("id", "expiresAt", "token", "createdAt", "updatedAt", "userId", "secondFactorAt") VALUES ('late', '2099-01-01', 'late', '2026-01-01', '2026-01-01', NEW."id", '2026-01-01'); END`,
+    );
+    await setPassword(user); // the trigger goes with its table before the next test
+    expect(await sessions(user.id)).toBe(0);
+  });
+
+  test("a password change is not started when the session cannot be read, and says so when the other sessions stay", async () => {
+    const user = await enrolled();
+    await setPassword(user);
+    const browser = new Browser();
+    await verify(browser, await challengeFor(user, browser), await freshCode(user));
+    const change = (currentPassword: string, newPassword: string, DB: D1Like) =>
+      browser.call("POST", "/api/auth/change-password", { currentPassword, newPassword, revokeOtherSessions: true }, { env: { ...TEST_ENV, DB } });
+    for (let failing = 1; failing <= 3; failing++) {
+      const res = await change(PASSWORD, PASSWORD, failingSessionReads(failing));
+      expect([200, 401, 503], `${failing}: ${res.text}`).toContain(res.status);
+      expect(await browser.signedIn(), String(failing)).toBe(true);
+    }
+    const noBatch = { ...failingSessionReads(0), batch: () => Promise.reject(new Error("D1_ERROR: internal error")) } as unknown as D1Like;
+    const res = await change(PASSWORD, "another good password", noBatch);
+    expect([res.status, res.json.otherSessionsRevoked], res.text).toEqual([200, false]);
   });
 
   test("changing the password and signing out the other sessions works, and keeps this session", async () => {

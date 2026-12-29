@@ -192,16 +192,19 @@ export function registerTwoFactorRoutes(router: Hono<AuthAppEnv>, options: TwoFa
     if (step === null) return invalidCode(c);
     const recovery = await newRecoveryCodes(userId);
     const now = new Date().toISOString();
+    // Of two devices doing this at once, the one that is late must not end the session of the other.
+    const byThisRequest = {
+      sql: 'EXISTS (SELECT 1 FROM "two_factor" WHERE "userId" = ? AND "enabledAt" IS NOT NULL AND "recoveryCodes" = ?)',
+      values: [userId, recovery.stored],
+    };
     const [enabled] = await db.batch([
       db
         .prepare('UPDATE "two_factor" SET "enabledAt" = ?, "lastUsedStep" = ?, "recoveryCodes" = ? WHERE "userId" = ? AND "enabledAt" IS NULL AND "secret" = ?')
         .bind(now, step, recovery.stored, userId, row.secret),
       db
-        .prepare(
-          'UPDATE "session" SET "secondFactorAt" = ? WHERE "id" = ? AND "userId" = ? AND EXISTS (SELECT 1 FROM "two_factor" WHERE "userId" = ? AND "enabledAt" IS NOT NULL)',
-        )
-        .bind(now, current.id, userId, userId),
-      ...endAccessStatements(db, userId, current.id),
+        .prepare(`UPDATE "session" SET "secondFactorAt" = ? WHERE "id" = ? AND "userId" = ? AND ${byThisRequest.sql}`)
+        .bind(now, current.id, userId, ...byThisRequest.values),
+      ...endAccessStatements(db, userId, current.id, byThisRequest),
     ]);
     if (Number(enabled?.meta?.changes ?? 0) !== 1) return c.json({ error: { code: "CONFLICT", message: "the set-up changed meanwhile: start again" } }, 409);
     await notify(c, userId, current.email, "on");
@@ -261,6 +264,11 @@ export function registerTwoFactorRoutes(router: Hono<AuthAppEnv>, options: TwoFa
     const check = await useCode(c.env, challenge.userId, body.data.code).catch(() => null);
     if (!check) return cannotCount(c);
     if (!check.ok) return refusedCode(c, check);
+    // Told before the sign-in goes on: the code is gone even if the rest fails.
+    if (check.kind === "recovery") {
+      const owner = await db.prepare('SELECT "email" FROM "user" WHERE "id" = ?').bind(challenge.userId).first<{ email: string }>();
+      if (owner) await notify(c, challenge.userId, owner.email, "recoveryUsed");
+    }
     if (!(await consumeChallenge(db, body.data.challenge))) return expired();
 
     const auth = createBetterAuth(c.env, c.req.url, options.sessionDuration, undefined, {
@@ -272,7 +280,6 @@ export function registerTwoFactorRoutes(router: Hono<AuthAppEnv>, options: TwoFa
     if (!res.ok) return expired();
     copyAuthHeaders(res.headers, c);
     const data = (await res.json()) as { token: string; expiresAt: string; user: { id: string; email: string; name: string } };
-    if (check.kind === "recovery") await notify(c, data.user.id, data.user.email, "recoveryUsed");
     c.header("cache-control", "no-store");
     return c.json({
       token: data.token,
