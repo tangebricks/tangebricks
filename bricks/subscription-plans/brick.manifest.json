@@ -184,6 +184,9 @@
           "equals": true
         },
         "options": {
+          "dunningEmails": {
+            "$setting": "dunningEmails"
+          },
           "defaultTier": {
             "$setting": "defaultTier"
           },

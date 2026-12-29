@@ -78,8 +78,10 @@ export function createPermissionResolver(db: D1Like, options: { apiKey?: boolean
     });
 }
 
-/** Story 14.11: `createPermissionResolver` as the `permission-resolver` capability's export, for code that runs outside a request. */
-export const permissionResolverFor = createPermissionResolver;
+/** Story 14.11: the `permission-resolver` capability's export, for code that runs outside a request (a schedule). */
+export function permissionResolverFor(db: D1Like): PermissionResolver {
+  return createPermissionResolver(db);
+}
 
 /**
  * Story 3.4: sets the request's permission resolver (sdk `PERMISSION_RESOLVER_VAR`). The assembler mounts it on every API

@@ -1,5 +1,5 @@
 {
-  "catalogVersion": "b2e385e641b9c93675bc53ce3b6a2d4a72d6b4afa0679295f8a9cd0af7c4f0fa",
+  "catalogVersion": "df2c7bb5b41d7f591eb4afbccea6c7a81b184b6d375ad54f0ac1f4c024db9b35",
   "bricks": {
     "agent-sandbox": {
       "manifest": {
@@ -6131,6 +6131,9 @@
               "cron": "* * * * *",
               "handler": "runDunningSweep",
               "options": {
+                "dunningEmails": {
+                  "$setting": "dunningEmails"
+                },
                 "defaultTier": {
                   "$setting": "defaultTier"
                 },

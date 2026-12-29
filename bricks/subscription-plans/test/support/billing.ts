@@ -15,10 +15,10 @@ import { PlanService, createPlanRoutes, linkProviderSubscription } from "../../s
 import type { PlanEnv, PlanRouteOptions } from "../../src/index.ts";
 
 export const db = env.DB as unknown as D1Like;
-export const DAY = 86_400_000;
-export const SECRET = "whsec_local_fixture";
+const DAY = 86_400_000;
+const SECRET = "whsec_local_fixture";
 /** Whole seconds, as the provider sends times. */
-export const BASE = Math.floor(Date.now() / 1000) * 1000;
+const BASE = Math.floor(Date.now() / 1000) * 1000;
 export const at = (days: number) => new Date(BASE + days * DAY).toISOString();
 
 export async function reset(): Promise<void> {
@@ -40,7 +40,7 @@ export async function reset(): Promise<void> {
   await plans.createPlan("pro", "Pro", 4900, "month", { deep_ai: true, max_projects: 10 });
 }
 
-export const TERMS = { planId: "pro", amountMinor: 4900, currency: "INR" };
+const TERMS = { planId: "pro", amountMinor: 4900, currency: "INR" };
 export const link = (ws = "ws_a", id = "a", options?: Parameters<typeof linkProviderSubscription>[3]) =>
   linkProviderSubscription(db, ws, { ...TERMS, subscriptionId: `sub_${id}`, customerId: `cus_${id}` }, options);
 

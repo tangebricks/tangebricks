@@ -6,8 +6,8 @@ import type { D1Like, SubscriptionEvent } from "@tangebricks/sdk";
  * them for good, so they are dropped after PENDING_EVENT_DAYS and never fill more than MAX_PENDING_EVENTS rows; past that
  * the provider is asked to send the event again. Nothing about a plan is read from here.
  */
-export const PENDING_EVENT_DAYS = 7;
-export const MAX_PENDING_EVENTS = 5000;
+const PENDING_EVENT_DAYS = 7;
+const MAX_PENDING_EVENTS = 5000;
 
 /** Keeps the event, once by its id. False when there is no room for it. */
 export async function keepPendingEvent(db: D1Like, event: SubscriptionEvent, nowMs: number, max: number = MAX_PENDING_EVENTS): Promise<boolean> {

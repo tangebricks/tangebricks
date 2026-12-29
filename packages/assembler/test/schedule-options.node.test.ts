@@ -129,7 +129,7 @@ describe("subscription-plans past-due wiring (story 14.11)", () => {
     const files = app({ dunningEmails: true, publicOrigin: "https://app.example.com" }, "core-auth", "rbac-policy", "audit-trail", "omnichannel-outbound");
     const entry = files["src/index.ts"]!;
     expect(entry).toContain(
-      'await runDunningSweep({ controller, env, ctx, dueRows: dueRows.filter((r) => r.brick_id === "subscription-plans"), options: { defaultTier: "free", publicOrigin: "https://app.example.com", mailer: transactionalEmail, permissions: permissionResolverFor, auditRecorder: auditRecorder } });',
+      'await runDunningSweep({ controller, env, ctx, dueRows: dueRows.filter((r) => r.brick_id === "subscription-plans"), options: { dunningEmails: true, defaultTier: "free", publicOrigin: "https://app.example.com", mailer: transactionalEmail, permissions: permissionResolverFor, auditRecorder: auditRecorder } });',
     );
     expect(entry).toMatch(/import \{[^}]*\btransactionalEmail\b[^}]*\} from "@tangebricks\/omnichannel-outbound";/);
     expect(entry).toMatch(/import \{[^}]*\bpermissionResolverFor\b[^}]*\} from "@tangebricks\/rbac-policy";/);
@@ -138,7 +138,7 @@ describe("subscription-plans past-due wiring (story 14.11)", () => {
 
   test("dunningEmails without a mail brick still assembles: the schedule runs without a mailer, and says so in the log", () => {
     const entry = app({ dunningEmails: true })["src/index.ts"]!;
-    expect(entry).toMatch(/runDunningSweep\(\{.*options: \{ defaultTier: "free", publicOrigin: "" \} \}\);/);
+    expect(entry).toMatch(/runDunningSweep\(\{.*options: \{ dunningEmails: true, defaultTier: "free", publicOrigin: "" \} \}\);/);
     for (const name of ["transactionalEmail", "permissionResolverFor"]) expect(entry).not.toContain(name);
   });
 });

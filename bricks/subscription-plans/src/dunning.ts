@@ -25,6 +25,8 @@ const RETRY_MS = 15 * 60_000;
 const ENDED_NOTICE_MS = 3 * DAY_MS;
 
 export interface DunningOptions {
+  /** The setting of that name. False: the sweep does nothing. */
+  dunningEmails?: boolean;
   mailer?: TransactionalEmailSender;
   /** rbac-policy's resolver factory: who holds the billing permission through a custom role. Without it, the default roles do. */
   permissions?: (db: D1Like) => PermissionResolver;
@@ -61,6 +63,8 @@ export function dueStep(paidThrough: string, graceEndsAt: string, nowMs: number)
 
 export async function runDunningSweep(context: DunningContext): Promise<DunningResult> {
   const result: DunningResult = { scanned: 0, sent: 0, failed: 0, unknown: 0 };
+  const settings = context.options ?? {};
+  if (settings.dunningEmails === false) return result;
   const db = context.env.DB;
   const nowMs = context.controller?.scheduledTime ?? Date.now();
   await dropExpiredPendingEvents(db, nowMs);

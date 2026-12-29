@@ -54,6 +54,15 @@ describe("dunning emails", () => {
     expect(box[0]!.text).toContain("Pro");
   });
 
+  it("sends nothing while the setting is off, and ends no plan", async () => {
+    await failed(app, 0, 30);
+    for (const day of [0, 2, 4]) await sweep(day, { dunningEmails: false });
+    expect(box).toEqual([]);
+    expect(await count("sub_subscriptions", "workspace_id = 'ws_a' AND status = 'past_due'")).toBe(1);
+    await sweep(0, { dunningEmails: true });
+    expect(box).toHaveLength(1);
+  });
+
   it("works out the step from the grace period alone, at its exact edges", () => {
     const step = (grace: number, days: number, ms = 0) => dueStep(at(0), at(grace), Date.parse(at(days)) + ms).step;
     expect([step(4, 2, -1), step(4, 2), step(4, 3, -1), step(4, 3)]).toEqual(["payment_failed", "reminder", "reminder", "final_notice"]);
