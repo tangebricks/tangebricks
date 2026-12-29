@@ -2,7 +2,7 @@
 import type { Catalog } from "./src/schemas.ts";
 
 export const catalog: Catalog = {
-  "catalogVersion": "20b8734b94df9ef7300fdb96d703c9518fedf39c2cbebf935f615208c693b728",
+  "catalogVersion": "af21b8eb7164e4e424caf0206bceddb2917956597d0e1fa0ebd088c661a09233",
   "bricks": {
     "admin-console": {
       "manifest": {
@@ -3347,7 +3347,13 @@ export const catalog: Catalog = {
               "subject": "user",
               "userColumn": "user_id",
               "erase": "delete",
-              "export": true
+              "export": true,
+              "exportOmit": [
+                {
+                  "column": "cost_micro",
+                  "reason": "The app owner's estimated cost of the AI call, which is business data of the owner and not about you or your workspace"
+                }
+              ]
             },
             "ai_request_keys": {
               "subject": "user",

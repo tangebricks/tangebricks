@@ -125,6 +125,7 @@ describe("the assembler knows no brick", () => {
       "index.ts",
       "integration-fidelity-codes.ts",
       "mcp-tools.ts",
+      "migration-columns.ts",
       "migration-lint.ts",
       "openapi-sample.ts",
       "openapi.ts",

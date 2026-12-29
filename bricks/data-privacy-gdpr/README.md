@@ -48,6 +48,7 @@ Every brick shipping tenant database tables (`workspace_id`) must declare its pr
   - `"anonymize"`: Specified columns in `anonymize: string[]` are cleared / nullified.
   - `"retain"`: Rows are preserved during erasure, requiring a documented `retainReason`.
 - **`export`**: `boolean`. Whether rows from this table are included in GDPR Article 20 data export archives.
+- **`exportOmit`** (optional): `[{ column, reason }]`. Columns an export leaves out because they are the app owner's data, not the person's or the workspace's (such as what a call cost the owner). The export lists each one with its reason under `$omitted_columns`, never the value. Refused: a column the brick's migrations do not create, `workspace_id`, the `userColumn`, an `anonymize` column, and a reason shorter than 20 characters. Never use it for personal data. Erasure is unchanged: the whole row goes.
 
 ## Generated Privacy Operations (`src/privacy.generated.ts`)
 

@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import ts from "typescript";
+import { unknownOmittedColumns } from "../packages/assembler/src/migration-columns.ts";
 import { lintMigration } from "../packages/assembler/src/migration-lint.ts";
 import { extractCreatedTables } from "./lib/tenant-tables.ts";
 import { lintTenantQueries } from "./lint-tenant-queries.ts";
@@ -562,6 +563,14 @@ export function checkBrickConformance(brickDir: string, brickName = brickDir.spl
       });
     }
   }
+
+  // Story 14.17: a column left out of the privacy export must be one the brick's migrations create.
+  const migrationSql = manifest.migrations.map((mig) => join(brickDir, mig)).filter((path) => existsSync(path));
+  for (const detail of unknownOmittedColumns(
+    manifest.privacy?.tables,
+    migrationSql.map((path) => readFileSync(path, "utf8")),
+  ))
+    violations.push({ brick: brickName, field: "privacy", detail });
 
   // 4b. Workspace data (story 1.10): every tenant table is purged when its workspace is deleted, or exempt with a reason;
   // every declared table exists and has workspace_id.

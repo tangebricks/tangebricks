@@ -119,7 +119,8 @@ jobs:
   #                       `--no-install` line: files written, nothing installed). Nothing deploys.
   #                       Then `pnpm upgrade:check` (story 4.31): in a created app, `npm run upgrade` lists a fixture
   #                       major and refuses it without --accept-major, applies a fixture patch with an additive migration
-  #                       (local D1, typecheck, npm test, /readyz), then the accepted major. Nothing deploys.
+  #                       and a newer hono (the app's own hono moves with it and stays the only copy; local D1, typecheck,
+  #                       npm test, /readyz), then the accepted major. Nothing deploys.
   # `cp0` aggregates them. Branch protection requires a check named `cp0`; this job fails unless
   # every job above succeeded (cancelled or skipped counts as failure), so the required check
   # keeps blocking merges without a branch-protection change.

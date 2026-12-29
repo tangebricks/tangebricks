@@ -364,6 +364,15 @@ export const privacyTableDefinition = z.strictObject({
   retainReason: z.string().min(1).max(500).optional(),
   export: z.boolean(),
   /**
+   * Story 14.17: columns an export leaves out, each with the reason its reader is given (the export lists both, never the
+   * value). For what belongs to the app's owner, not to the person or workspace: `userColumn`, `workspace_id` and
+   * `anonymize` columns are refused, and so is a column the brick's migrations do not create. An erasure is unchanged.
+   */
+  exportOmit: z
+    .array(z.strictObject({ column: identifier, reason: z.string().min(20).max(200).regex(SAFE_TEXT) }))
+    .min(1)
+    .optional(),
+  /**
    * Story 2.6: the table has no workspace_id (a platform-wide record about a user, such as an approval decision). Only
    * `subject: "user"` with a `userColumn` and `erase: "retain"` is accepted: a user's export includes their rows, and
    * an erasure reports the table as retained.
@@ -1622,6 +1631,23 @@ export const ManifestSchema = z
         }
         if (rule.erase === "retain" && (!rule.retainReason || rule.retainReason.trim().length === 0)) {
           problem(`privacy table "${table}" erase "retain" requires retainReason`, ["privacy", "tables", table, "retainReason"]);
+        }
+        if (rule.exportOmit && !rule.export) {
+          problem(`privacy table "${table}" has exportOmit but is not exported`, ["privacy", "tables", table, "exportOmit"]);
+        }
+        const omitted = new Set<string>();
+        for (const { column } of rule.exportOmit ?? []) {
+          const name = column.toLowerCase();
+          if (omitted.has(name)) problem(`privacy table "${table}" lists "${column}" twice in exportOmit`, ["privacy", "tables", table, "exportOmit"]);
+          omitted.add(name);
+          if (["workspace_id", rule.userColumn, ...(rule.anonymize ?? [])].some((c) => c?.toLowerCase() === name)) {
+            problem(`privacy table "${table}" cannot leave "${column}" out of the export: it says whose data the row is, or is personal data`, [
+              "privacy",
+              "tables",
+              table,
+              "exportOmit",
+            ]);
+          }
         }
       }
     }

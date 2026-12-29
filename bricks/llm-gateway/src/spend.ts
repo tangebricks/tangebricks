@@ -117,7 +117,6 @@ export interface SpendAuditRecorder {
     db: D1Like,
     workspaceId: string,
     entry: { actorId: string; actorType?: "user" | "system"; action: string; targetType: string; targetId: string; metadata?: Record<string, unknown> },
-    options?: { dedupeKey?: string },
   ): Promise<unknown>;
 }
 
@@ -388,11 +387,15 @@ export class CallSpend {
     const details = { scope, day, spentMicro, capMicro, resetAt: spendResetAt(day) };
     console.warn(JSON.stringify({ brick: "llm-gateway", event, ...(scope === "app" ? {} : { workspaceId: this.workspaceId }), ...details }));
     if (scope === "app" || !this.limits.auditRecorder) return;
-    await this.limits.auditRecorder.record(
-      this.db,
-      this.workspaceId,
-      { actorId: "system", actorType: "system", action: `llm-gateway.${event}`, targetType: "ai_spend_cap", targetId: scope, metadata: details },
-      { dedupeKey: `llm-gateway:${event}:${day}:${capMicro}` },
-    );
+    // The workspace's members read this row and its export carries it, so it has no amounts: those are the owner's, and only
+    // in the log line. The update that claimed this alert already lets one call report it, so there is no dedupe key.
+    await this.limits.auditRecorder.record(this.db, this.workspaceId, {
+      actorId: "system",
+      actorType: "system",
+      action: `llm-gateway.${event}`,
+      targetType: "ai_spend_cap",
+      targetId: scope,
+      metadata: { scope, day, resetAt: details.resetAt },
+    });
   }
 }

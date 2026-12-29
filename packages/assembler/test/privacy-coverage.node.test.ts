@@ -1,7 +1,8 @@
 import { describe, expect, test } from "vitest";
-import { assemble } from "../src/index.ts";
+import { assemble, ManifestSchema } from "../src/index.ts";
 import type { Catalog } from "../src/index.ts";
 import { catalog } from "../catalog.generated.ts";
+import { columnsOf } from "../src/migration-columns.ts";
 
 describe("Privacy & GDPR coverage enforcement in assembler (UC9.2)", () => {
   test("a catalog brick with a workspace_id table and no privacy entry fails assemble() with specific error", () => {
@@ -55,5 +56,60 @@ describe("Privacy & GDPR coverage enforcement in assembler (UC9.2)", () => {
     const source = result.files["src/privacy.generated.ts"]!;
     expect(source).toContain("export async function exportTenant");
     expect(source).toContain("export async function eraseTenant");
+  });
+});
+
+describe("exportOmit: columns a privacy export leaves out (story 14.17)", () => {
+  const REASON = "What the call cost the app's owner, not data about you";
+  const rule = { subject: "user", userColumn: "user_id", erase: "delete", export: true };
+  const emit = (exportOmit: unknown) => {
+    const copy = structuredClone(catalog) as Catalog;
+    Object.assign(copy.bricks["llm-gateway"]!.manifest.privacy!.tables.ai_generation_logs!, { exportOmit });
+    return assemble({ project: "omit", bricks: ["multi-workspace", "credit-wallet", "llm-gateway"] }, copy);
+  };
+  const parse = (table: Record<string, unknown>) =>
+    ManifestSchema.safeParse({ ...catalog.bricks["llm-gateway"]!.manifest, privacy: { tables: { ai_generation_logs: { ...rule, ...table } } } });
+
+  test("a column the brick's migrations do not create is refused, also in another case", () => {
+    for (const column of ["cost_micros", "COST_MICRO"]) {
+      const result = emit([{ column, reason: REASON }]);
+      expect(result.ok).toBe(false);
+      if (!result.ok)
+        expect(result.errors).toEqual([
+          `llm-gateway: privacy table "ai_generation_logs" leaves column "${column}" out of the export, but its migrations create no such column`,
+        ]);
+    }
+  });
+
+  test("the reason is required and has to say something", () => {
+    expect(parse({ exportOmit: [{ column: "cost_micro", reason: REASON }] }).success).toBe(true);
+    for (const entry of [{ column: "cost_micro" }, { column: "cost_micro", reason: "" }, { column: "cost_micro", reason: "internal" }])
+      expect(parse({ exportOmit: [entry] }).success).toBe(false);
+  });
+
+  test("whose row it is, a column the erasure clears, a repeated column and an unexported table are refused", () => {
+    const omit = (...columns: string[]) => ({ exportOmit: columns.map((column) => ({ column, reason: REASON })) });
+    for (const column of ["workspace_id", "user_id", "USER_ID"]) expect(parse(omit(column)).success).toBe(false);
+    expect(parse({ ...omit("model"), erase: "anonymize", anonymize: ["model"] }).success).toBe(false);
+    expect(parse(omit("cost_micro", "cost_micro")).success).toBe(false);
+    expect(parse({ ...omit("cost_micro"), export: false }).success).toBe(false);
+    expect(parse(omit()).success).toBe(false);
+  });
+
+  test("an app without such a column gets the export it had", () => {
+    const with_ = emit([{ column: "cost_micro", reason: REASON }]);
+    const without = emit(undefined);
+    if (!with_.ok || !without.ok) throw new Error("expected both to assemble");
+    expect(with_.files["src/privacy.generated.ts"]).toContain("$omitted_columns");
+    expect(without.files["src/privacy.generated.ts"]).not.toMatch(/omitted/i);
+  });
+
+  test("columnsOf follows added, renamed and dropped columns and rebuilt tables", () => {
+    const columns = columnsOf([
+      "-- a comment; with a semicolon\nCREATE TABLE a (id TEXT PRIMARY KEY, kind TEXT CHECK (kind IN ('x', 'y')), old TEXT, UNIQUE (id, kind));",
+      "ALTER TABLE a ADD COLUMN cost INTEGER; ALTER TABLE a RENAME COLUMN old TO fresh; ALTER TABLE a DROP COLUMN kind;",
+      'CREATE TABLE b_new ("id" TEXT, extra TEXT); DROP TABLE IF EXISTS b; ALTER TABLE b_new RENAME TO b;',
+    ]);
+    expect(Object.fromEntries([...columns].map(([table, set]) => [table, [...set]]))).toEqual({ a: ["id", "cost", "fresh"], b: ["id", "extra"] });
   });
 });

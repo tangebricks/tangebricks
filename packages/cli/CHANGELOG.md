@@ -2,6 +2,19 @@
 
 `@tangebricks/cli` stays at 0.0.0. Notable changes are listed here.
 
+## Story 14.16 — the upgrade keeps the app's hono in step
+
+- `tangebricks upgrade` (`src/app-hono.ts`) raises an older `hono` in the app's `package.json` to the version the
+  `@tangebricks` packages will be built with, keeping `^` or `~`. When a package stays on another version of the same
+  major it adds `"overrides": { "hono": "$hono" }`, and it runs `npm update hono` when the app's range already takes the
+  version but its lockfile holds an older one. Each change is in the preview; the rest of `package.json` keeps its text.
+- An older major is raised only with `--accept-major hono`. A newer version, a tag, a `>=` or complex range (which can take
+  the next major), and the user's own `hono` override stay as they are. The override is not added when another package in
+  the lockfile does not take the app's hono; the preview then names it.
+- The follow-up about a brick's changed npm dependencies names them.
+- A brick the app only installs because another package names it as a peer (credit-wallet in `b2b-workspace-app`) is
+  raised like a library. It was always held back with "project.json has no brick credit-wallet".
+
 ## Story 4.31 — an upgrade command for created apps
 
 - New `tangebricks upgrade` (`src/app-upgrade.ts`, `src/app-upgrade-plan.ts`), run in an app's folder as
