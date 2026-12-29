@@ -33,6 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A page for trying tangebricks without an account** (`apps/trial-web`, not live yet). A visitor accepts Cloudflare's
+  terms, watches the eight real setup steps, opens the app, reads its sign-in codes and can keep it. After a claim it shows how
+  to replace the app's two secrets. See [its README](apps/trial-web/README.md).
 - **Two-factor sign-in with an authenticator app.** In core-auth 2.9.0 a user can require a code from an authenticator app,
   or a single-use recovery code, after every sign-in method but a passkey, which is two factors by itself.
   multi-workspace 2.2.0 lets an owner require it of admins or of everyone. Off until a user or an owner turns it on. An
