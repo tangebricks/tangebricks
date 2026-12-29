@@ -3,10 +3,11 @@ import { z } from "zod";
 import { withD1Retry } from "@tangebricks/sdk";
 import type { AccountDeletionGuard, TransactionalEmailSender } from "@tangebricks/sdk";
 import { accountDeletedEmail, createBetterAuth, emailChangedEmail, normalizeAuthHeaders, sendAuthEmail } from "./auth.ts";
-import type { AuthEnv } from "./auth.ts";
 import { requireAuth, type AuthAppEnv } from "./middleware.ts";
 import { deviceLabel } from "./device-label.ts";
+import { endAccessStatements } from "./end-access.ts";
 import { STEP_UP_CHECKS, emailProven, requireStepUp } from "./step-up.ts";
+import { secondFactorCodeRefusal } from "./two-factor-routes.ts";
 
 // Story 14.7: a signed-in user's own sessions, email change and account deletion. Every statement names the caller's own
 // user id, taken from the session and never from the request.
@@ -40,19 +41,6 @@ function currentSession(c: Context<AuthAppEnv>): CurrentSession | null {
 }
 
 const noSession = (c: Context<AuthAppEnv>) => c.json({ error: { code: "UNAUTHENTICATED", message: "unauthenticated" } }, 401);
-
-/**
- * Statements that end a user's sessions (all but `exceptSessionId`), every password-reset link still in the mail and every
- * sign-in that waits for its second factor. With `onlyIf` (an SQL condition and its values), only when that holds.
- */
-export function endAccessStatements(db: AuthEnv["DB"], userId: string, exceptSessionId: string, onlyIf = { sql: "1", values: [] as unknown[] }) {
-  return [
-    db.prepare(`DELETE FROM "session" WHERE "userId" = ? AND "id" <> ? AND ${onlyIf.sql}`).bind(userId, exceptSessionId, ...onlyIf.values),
-    db
-      .prepare(`DELETE FROM "verification" WHERE "value" = ? AND ("identifier" LIKE 'reset-password:%' OR "identifier" LIKE 'two-factor:%') AND ${onlyIf.sql}`)
-      .bind(userId, ...onlyIf.values),
-  ];
-}
 
 export function registerAccountRoutes(router: Hono<AuthAppEnv>, options: AccountRoutesOptions): void {
   /** Better Auth's sign-out: removes the session row if it is still there and answers the headers that clear the cookie. */
@@ -149,17 +137,22 @@ export function registerAccountRoutes(router: Hono<AuthAppEnv>, options: Account
     return c.json({ ok: true });
   });
 
-  // Completes the change with the code. The caller's session stays; every other session, and any password-reset link still
-  // in the old mailbox, stops working; the old address is told.
+  // Completes the change with the code. With two-factor on it needs a code of that kind too (`twoFactorCode`). The caller's
+  // session stays; every other session, and any password-reset link still in the old mailbox, stops working; the old
+  // address is told.
   router.post("/auth/email-change/confirm", requireAuth, emailChangeStepUp, async (c) => {
     if (!options.mailer) return c.notFound();
     const current = currentSession(c);
     if (!current) return noSession(c);
-    const parsed = EmailChangeConfirmBody.safeParse(await c.req.json().catch(() => null));
+    const body: unknown = await c.req.json().catch(() => null);
+    const parsed = EmailChangeConfirmBody.safeParse(body);
     if (!parsed.success) return c.json({ error: { code: "VALIDATION_ERROR", message: "newEmail and the 6-digit code are required" } }, 400);
     if (parsed.data.newEmail.toLowerCase() === current.email.toLowerCase()) {
       return c.json({ error: { code: "EMAIL_UNCHANGED", message: "that is already your email" } }, 400);
     }
+    // Before the emailed code is looked at, so a wrong app code does not use that one up.
+    const refused = await secondFactorCodeRefusal(c, options, { id: current.userId, email: current.email }, body, "changing your email");
+    if (refused) return refused;
     const res = await callEmailChange(c, current.userId, "change-email", { newEmail: parsed.data.newEmail, otp: parsed.data.code });
     if (!res.ok) {
       if (res.status === 429) return c.json({ error: { code: "RATE_LIMITED", message: "too many requests: try again later" } }, 429);
@@ -185,7 +178,8 @@ export function registerAccountRoutes(router: Hono<AuthAppEnv>, options: Account
   });
 
   // Deletes the caller's account: the user, every session, linked sign-in and passkey, and (through the workspace brick's
-  // guard) their memberships, in one batch. The last owner of a workspace is refused.
+  // guard) their memberships, in one batch. The last owner of a workspace is refused. With two-factor on it needs a code
+  // (`twoFactorCode`).
   router.post("/auth/account/delete", requireAuth, requireStepUp("deleting your account"), async (c) => {
     const current = currentSession(c);
     if (!current) return noSession(c);
@@ -193,6 +187,9 @@ export function registerAccountRoutes(router: Hono<AuthAppEnv>, options: Account
     const guard = options.accountDeletionGuard;
     const refusal = guard ? await guard.refusal(db, current.userId) : null;
     if (refusal) return c.json({ error: refusal }, 409);
+    const body: unknown = await c.req.json().catch(() => null);
+    const refused = await secondFactorCodeRefusal(c, options, { id: current.userId, email: current.email }, body, "deleting your account");
+    if (refused) return refused;
     try {
       await db.batch([
         ...(guard ? guard.statements(db, current.userId) : []),

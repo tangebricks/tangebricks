@@ -3,6 +3,12 @@
 `@tangebricks/sdk` stays at 0.0.0: it is consumed from this repository or as a packed tarball, and not yet from the public npm
 registry. Notable changes are listed here.
 
+## Story 14.19 — one reader for the session cookie
+
+- `readSessionCookie(headers)`: whether a request carries Better Auth's session cookie, reading names as Better Auth does
+  (trimmed), and the headers to give Better Auth. core-auth 2.9.0 and Studio use it. It shares its cookie parsing with
+  `createHttpGuard`, which accepts and refuses what it did before.
+
 ## Story 14.8 — the second factor of a request
 
 - `SECOND_FACTOR_VAR`, `secondFactorOf(c, userId)` and type `SecondFactorState`: whether the signed-in user has two-factor sign-in

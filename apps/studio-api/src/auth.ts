@@ -6,7 +6,7 @@ import { z } from "zod";
 import { sha256Hex } from "@tangebricks/assembler";
 import { boundProjectRefusal } from "@tangebricks/mcp-server";
 import { PROJECT_SLUG_PATTERN, createEmptyBlueprint, semanticHash } from "@tangebricks/blueprint";
-import { hardenedBetterAuthOptions, hashedSessionDatabase, isPlatformOperator, rateLimit } from "@tangebricks/sdk";
+import { hardenedBetterAuthOptions, hashedSessionDatabase, isPlatformOperator, rateLimit, readSessionCookie } from "@tangebricks/sdk";
 import type { D1Like, RateLimitRule } from "@tangebricks/sdk";
 import { ensureStudioD1Schema } from "./blueprint-do.ts";
 import type { AuthorAttribution, StudioApiEnv } from "./blueprint-do.ts";
@@ -192,17 +192,10 @@ export function normalizeStudioAuthHeaders(rawHeaders: Headers): {
   presentedCredentials: boolean;
   bearerToken: string | null;
 } {
-  const headers = new Headers(rawHeaders);
+  const { headers, hasSessionCookie } = readSessionCookie(rawHeaders);
   const authHeader = headers.get("authorization")?.trim() ?? "";
   const bearerMatch = /^Bearer\s+(.+)$/i.exec(authHeader);
   const bearerToken = bearerMatch?.[1]?.trim() ?? null;
-  const cookieHeader = headers.get("cookie") ?? "";
-  const hasSessionCookie = cookieHeader.includes("better-auth.session_token=") || cookieHeader.includes("__Secure-better-auth.session_token=");
-
-  if (cookieHeader.includes("__Secure-better-auth.session_token=") && !cookieHeader.includes("; better-auth.session_token=")) {
-    headers.set("cookie", cookieHeader.replaceAll("__Secure-better-auth.session_token=", "better-auth.session_token="));
-  }
-
   return {
     headers,
     presentedCredentials: Boolean(bearerToken) || hasSessionCookie,

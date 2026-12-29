@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { PX_RATE_LIMITS_DDL, applyMigration, unsealJson } from "@tangebricks/sdk";
+import { PX_RATE_LIMITS_DDL, applyMigration, secondFactorOf, unsealJson } from "@tangebricks/sdk";
 import type { D1Like } from "@tangebricks/sdk";
 import { accountDeletionGuard, createWorkspaceRoutes, workspaceMiddleware } from "@tangebricks/multi-workspace";
 import { createMessageRoutes, transactionalEmail } from "@tangebricks/omnichannel-outbound";
@@ -15,9 +15,10 @@ import auth1 from "../migrations/0001_core_auth.sql?raw";
 import auth2 from "../migrations/0002_passkeys.sql?raw";
 import auth3 from "../migrations/0003_two_factor.sql?raw";
 import manifest from "../brick.manifest.json";
-import { STEP_UP_SECONDS, createAuthRoutes, createBetterAuth, sessionMiddleware, twoFactorOn } from "../src/index.ts";
+import { STEP_UP_SECONDS, createAuthRoutes, createBetterAuth, secondFactorRecent, sessionMiddleware, twoFactorOn } from "../src/index.ts";
 import type { AuthEnv } from "../src/index.ts";
 import { base32Decode, base32Encode, totpCode, totpStep } from "../src/totp.ts";
+import { secondFactorTime } from "../src/two-factor.ts";
 import { SoftwareAuthenticator } from "./support/software-authenticator.ts";
 
 // Story 14.8: two-factor sign-in. Every sign-in method stops at the second factor, codes work once, guesses are limited,
@@ -170,6 +171,14 @@ async function setPassword(user: { email: string }) {
   const res = await new Browser().call("POST", "/api/auth/reset-password", { token: decodeURIComponent(token), newPassword: PASSWORD });
   expect(res.status, res.text).toBe(200);
 }
+
+/** Asks for an email change; the code that was mailed to the new address. */
+async function emailChangeCode(browser: Browser, newEmail: string): Promise<string> {
+  const res = await browser.call("POST", "/api/auth/email-change/request", { newEmail });
+  expect(res.status, res.text).toBe(200);
+  return /\b(\d{6})\b/.exec((await mails(newEmail, "email-change"))[0]!)![1]!;
+}
+const emailOf = async (userId: string) => (await db.prepare('SELECT "email" FROM "user" WHERE "id" = ?').bind(userId).first<{ email: string }>())?.email;
 
 const magicToken = async (browser: Browser, email: string, callbackURL?: string) => {
   await browser.call("POST", "/api/auth/sign-in/magic-link", { email, ...(callbackURL ? { callbackURL } : {}) });
@@ -792,6 +801,151 @@ describe("turning it on and off", () => {
   });
 });
 
+describe("the email change and the deletion need a code in the request (story 14.19)", () => {
+  const newEmail = "new@example.test";
+  const confirm = (browser: Browser, body: Record<string, unknown>) => browser.call("POST", "/api/auth/email-change/confirm", { newEmail, ...body });
+  const remove = (browser: Browser, body?: Record<string, unknown>) => browser.call("POST", "/api/auth/account/delete", body);
+
+  test("a fresh stolen session cannot change the email: the emailed code is not enough, and a refusal does not use it up", async () => {
+    const user = await enrolled();
+    const code = await emailChangeCode(user.browser, newEmail);
+    for (const twoFactorCode of [undefined, "", null, 123456, ["123456"], "1".repeat(41)]) {
+      const res = await confirm(user.browser, { code, ...(twoFactorCode === undefined ? {} : { twoFactorCode }) });
+      const expected = twoFactorCode === "" ? [400, "INVALID_TWO_FACTOR_CODE"] : [403, "TWO_FACTOR_CODE_REQUIRED"];
+      expect([res.status, res.json.error.code], JSON.stringify(twoFactorCode)).toEqual(expected);
+    }
+    // More wrong tries than the emailed code allows.
+    for (let i = 0; i < 4; i++) {
+      const res = await confirm(user.browser, { code, twoFactorCode: await wrongCode(user) });
+      expect([res.status, res.json.error.code]).toEqual([400, "INVALID_TWO_FACTOR_CODE"]);
+    }
+    expect(await emailOf(user.id)).toBe(ALICE);
+    const res = await confirm(user.browser, { code, twoFactorCode: await freshCode(user) });
+    expect([res.status, res.json.email], res.text).toEqual([200, newEmail]);
+    expect(await emailOf(user.id)).toBe(newEmail);
+  });
+
+  test("a wrong emailed code answers apart from a wrong two-factor code, and the two-factor code is spent", async () => {
+    const user = await enrolled();
+    const code = await emailChangeCode(user.browser, newEmail);
+    const wrong = code === "000000" ? "111111" : "000000";
+    const answers = [];
+    for (const [emailed, twoFactorCode] of [
+      [wrong, user.recoveryCodes[0]],
+      [code, user.recoveryCodes[0]],
+      [code, user.recoveryCodes[1]],
+    ]) {
+      const res = await confirm(user.browser, { code: emailed, twoFactorCode });
+      answers.push(res.json.error?.code ?? res.status);
+    }
+    expect(answers).toEqual(["INVALID_CODE", "INVALID_TWO_FACTOR_CODE", 200]);
+  });
+
+  test("a fresh stolen session cannot delete the account, by cookie or as a bearer token; a code can, once", async () => {
+    const user = await enrolled();
+    const used = await freshCode(user);
+    expect((await user.browser.call("POST", "/api/auth/two-factor/recovery-codes", { code: used })).status).toBe(200);
+    for (const body of [undefined, {}, { code: await wrongCode(user) }, { twoFactorCode: 1 }]) {
+      const res = await remove(user.browser, body);
+      expect([res.status, res.json.error.code], JSON.stringify(body)).toEqual([403, "TWO_FACTOR_CODE_REQUIRED"]);
+    }
+    for (const twoFactorCode of [await wrongCode(user), used]) expect((await remove(user.browser, { twoFactorCode })).status).toBe(400);
+    const signed = decodeURIComponent(user.browser.jar.get("better-auth.session_token")!);
+    const bearer = await new Browser().call("POST", "/api/auth/account/delete", {}, { headers: { authorization: `Bearer ${signed}` } });
+    expect([bearer.status, bearer.json.error.code]).toEqual([403, "TWO_FACTOR_CODE_REQUIRED"]);
+    expect(await emailOf(user.id)).toBe(ALICE);
+    expect((await remove(user.browser, { twoFactorCode: await freshCode(user) })).status).toBe(200);
+    expect(await emailOf(user.id)).toBeUndefined();
+  });
+
+  test("a user who lost the phone does both with recovery codes, and the old address is told about them", async () => {
+    const user = await enrolled();
+    const browser = new Browser();
+    expect((await verify(browser, await challengeFor(user, browser), user.recoveryCodes[0]!)).status).toBe(200);
+    const code = await emailChangeCode(browser, newEmail);
+    expect((await confirm(browser, { code, twoFactorCode: user.recoveryCodes[0] })).status).toBe(400);
+    expect((await confirm(browser, { code, twoFactorCode: user.recoveryCodes[1]!.toLowerCase() })).status).toBe(200);
+    expect(await mails(ALICE, "recovery-code-used")).toHaveLength(2);
+    expect((await row(user.id))!.recoveryCodes.split(" ")).toHaveLength(8);
+    expect((await remove(browser, { twoFactorCode: user.recoveryCodes[2] })).status).toBe(200);
+    expect(await emailOf(user.id)).toBeUndefined();
+  });
+
+  test("tries here count against the account's limit, and when they cannot be counted nothing changes", async () => {
+    const user = await enrolled();
+    const code = await emailChangeCode(user.browser, newEmail);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const noCounter = {
+      ...failingSessionReads(0),
+      prepare: (text: string) => {
+        if (/px_rate_limits/.test(text)) throw new Error("D1_ERROR: internal error");
+        return db.prepare(text);
+      },
+    } as unknown as D1Like;
+    const twoFactorCode = await freshCode(user);
+    const failing = { env: { ...TEST_ENV, DB: noCounter } };
+    const uncounted = await user.browser.call("POST", "/api/auth/account/delete", { twoFactorCode }, failing);
+    expect([uncounted.status, uncounted.json.error.code]).toEqual([503, "RATE_LIMIT_UNAVAILABLE"]);
+    // Turning it on was the first try of ten.
+    for (let i = 0; i < 9; i++) expect((await remove(user.browser, { twoFactorCode: await wrongCode(user) })).status, String(i)).toBe(400);
+    for (const res of [await remove(user.browser, { twoFactorCode }), await confirm(user.browser, { code, twoFactorCode })]) {
+      expect([res.status, res.json.error.code]).toEqual([429, "RATE_LIMITED"]);
+    }
+    expect(await emailOf(user.id)).toBe(ALICE);
+  });
+
+  test("a refused deletion (last owner of a workspace) does not use up the code", async () => {
+    const user = await enrolled();
+    expect((await user.browser.call("POST", "/api/workspaces", { name: "Acme" })).status).toBe(201);
+    const res = await remove(user.browser, { twoFactorCode: user.recoveryCodes[0] });
+    expect([res.status, res.json.error.code]).toEqual([409, "LAST_OWNER"]);
+    expect((await row(user.id))!.recoveryCodes.split(" ")).toHaveLength(10);
+  });
+});
+
+describe("ending the user's access ends their waiting sign-ins (story 14.19)", () => {
+  test("revoke-others", async () => {
+    const [user, other] = [await enrolled(), await enrolled("bob@example.test")];
+    const [challenge, bobs] = [await challengeFor(user), await challengeFor(other)];
+    expect((await user.browser.call("POST", "/api/auth/sessions/revoke-others")).status).toBe(200);
+    const late = await verify(new Browser(), challenge, await freshCode(user));
+    expect([late.status, late.json.error.code]).toEqual([401, "CHALLENGE_EXPIRED"]);
+    expect((await verify(new Browser(), bobs, await freshCode(other))).status).toBe(200);
+  });
+
+  test("an email change", async () => {
+    const user = await enrolled();
+    const challenge = await challengeFor(user);
+    const code = await emailChangeCode(user.browser, "new@example.test");
+    const body = { newEmail: "new@example.test", code, twoFactorCode: await freshCode(user) };
+    expect((await user.browser.call("POST", "/api/auth/email-change/confirm", body)).status).toBe(200);
+    const late = await verify(new Browser(), challenge, await freshCode(user));
+    expect([late.status, late.json.error.code]).toEqual([401, "CHALLENGE_EXPIRED"]);
+  });
+});
+
+test("second-factor state is the session's own user's: asked for another user id it is refused", async () => {
+  const [alice, bob] = [await enrolled(), await enrolled("bob@example.test")];
+  const asked = new Hono<{ Bindings: AuthEnv }>();
+  asked.use("*", sessionMiddleware);
+  asked.get("/state/:id", async (c) => {
+    const state = secondFactorOf(c, c.req.param("id"));
+    return c.json(state ? { enabled: await state.enabled(), recent: await state.provenRecently() } : { none: true });
+  });
+  const cookie = `better-auth.session_token=${alice.browser.jar.get("better-auth.session_token")}`;
+  const stateOf = async (id: string) => (await asked.fetch(new Request(`${ORIGIN}/state/${id}`, { headers: { cookie } }), TEST_ENV)).json();
+  expect(await stateOf(alice.id)).toEqual({ enabled: true, recent: true });
+  expect(await stateOf(bob.id)).toEqual({ none: true });
+
+  // Nor does one user's session prove another's second factor, in the read the step-up rests on.
+  const session = (await db.prepare('SELECT "id" FROM "session" WHERE "userId" = ?').bind(bob.id).first<{ id: string }>())!.id;
+  expect(typeof (await secondFactorTime(db, bob.id, session))).toBe("number");
+  expect(await secondFactorTime(db, alice.id, session)).toBeNull();
+  const subject = { userId: alice.id, sessionId: session, emailVerified: true, signedInAt: new Date() };
+  const refusal = await secondFactorRecent(subject, "this", { env: TEST_ENV } as never);
+  expect(refusal?.code).toBe("SIGN_IN_AGAIN");
+});
+
 describe("it stays with the account", () => {
   test("a password reset does not remove it", async () => {
     const user = await enrolled();
@@ -853,9 +1007,9 @@ describe("it stays with the account", () => {
   test("an email change does not remove it", async () => {
     const user = await enrolled();
     const newEmail = "alice2@example.test";
-    expect((await user.browser.call("POST", "/api/auth/email-change/request", { newEmail })).status).toBe(200);
-    const code = /\b(\d{6})\b/.exec((await mails(newEmail, "email-change"))[0]!)![1];
-    expect((await user.browser.call("POST", "/api/auth/email-change/confirm", { newEmail, code })).status).toBe(200);
+    const code = await emailChangeCode(user.browser, newEmail);
+    const twoFactorCode = await freshCode(user);
+    expect((await user.browser.call("POST", "/api/auth/email-change/confirm", { newEmail, code, twoFactorCode })).status).toBe(200);
     const browser = new Browser();
     const challenge = await challengeFor({ ...user, email: newEmail }, browser);
     expect((await verify(browser, challenge, await freshCode(user))).status).toBe(200);
@@ -864,7 +1018,7 @@ describe("it stays with the account", () => {
   test("deleting the account removes its data and its waiting sign-ins", async () => {
     const user = await enrolled();
     const challenge = await challengeFor(user);
-    expect((await user.browser.call("POST", "/api/auth/account/delete")).status).toBe(200);
+    expect((await user.browser.call("POST", "/api/auth/account/delete", { twoFactorCode: await freshCode(user) })).status).toBe(200);
     expect(await row(user.id)).toBeNull();
     expect((await verify(new Browser(), challenge, user.recoveryCodes[0]!)).status).toBe(401);
   });
