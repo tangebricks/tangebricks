@@ -218,7 +218,7 @@ describe("deploy plan validation refuses unsigned webhooks in production (UC1.7)
     expect(blocker?.code).toBe("DEPLOY_UNSIGNED_WEBHOOKS_IN_PRODUCTION");
     expect(() => validateDeployPlan(blockedPlan)).toThrowError(/DEPLOY_UNSIGNED_WEBHOOKS_IN_PRODUCTION/);
 
-    // Preview target allows PX_WEBHOOK_ALLOW_UNSIGNED=dev
+    // Story 14.2: a preview with a real identity is public, so it is refused too, under its own code.
     const previewTarget = {
       type: "byoc" as const,
       accountId: "0123456789abcdef0123456789abcdef",
@@ -233,6 +233,6 @@ describe("deploy plan validation refuses unsigned webhooks in production (UC1.7)
         PX_WEBHOOK_ALLOW_UNSIGNED: "dev",
       },
     });
-    expect(previewPlan.blockers.some((b) => b.code === "DEPLOY_UNSIGNED_WEBHOOKS_IN_PRODUCTION")).toBe(false);
+    expect(previewPlan.blockers.map((b) => b.code)).toEqual(["DEPLOY_UNSIGNED_WEBHOOKS_ON_PUBLIC_DEPLOY"]);
   });
 });

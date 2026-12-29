@@ -15,11 +15,20 @@ Unsigned webhooks (`verifier: "none"`) are **forbidden by default** across all e
 - Attempting to register an endpoint or subscription with `verifier: "none"` returns HTTP `400 WEBHOOK_VERIFIER_NONE_FORBIDDEN`.
 - Inbound requests for any stored subscription with `verifier = 'none'` return HTTP `401 WEBHOOK_VERIFIER_NONE_FORBIDDEN` and never invoke workflows.
 
-To enable unsigned webhooks for local development or preview testing:
+To enable unsigned webhooks for local development (`wrangler dev`) or on a deployment behind the access key:
 1. Set the environment variable / binding: `PX_WEBHOOK_ALLOW_UNSIGNED="dev"`, or pass option `allowUnsignedForDev: true` to `createWebhookRoutes` / `WebhookService`.
 2. When enabled, unsigned webhooks are accepted and emit a `webhook.unsigned_accepted` telemetry warning event.
 3. For endpoint ingress, accepted unsigned delivery rows record `signature_verified = 0`.
 
-### Production Gate
+### Refused on public deployments
 
-Production deploy plans (`envName: "production"`) strictly refuse `PX_WEBHOOK_ALLOW_UNSIGNED="dev"` with blocker code `DEPLOY_UNSIGNED_WEBHOOKS_IN_PRODUCTION`. Unsigned webhooks can never be deployed to production environments.
+A deployment is public when its identity is a real guard (`core-auth`, `oidc-verify`): its `/api` routes answer without the access key, whatever the environment is called. With the flag, anyone could post an unsigned webhook to it, so:
+
+- A deploy plan for `production` refuses the flag with `DEPLOY_UNSIGNED_WEBHOOKS_IN_PRODUCTION`.
+- A plan for any other public deployment (preview, staging) refuses it with `DEPLOY_UNSIGNED_WEBHOOKS_ON_PUBLIC_DEPLOY`.
+- A Studio or MCP deploy, promotion or rollback checks again just before the upload, and writes nothing when it refuses.
+- `npm run deploy` in an app made with `npm create` refuses it for staging and production.
+
+The value `"dev"` is refused wherever it is set. A secret named `PX_WEBHOOK_ALLOW_UNSIGNED` is refused by its name, because a plan cannot read its value. Local development, and a deployment behind the access key (the stub identity, not in production), keep the flag.
+
+No check covers a plain `wrangler deploy` of an ejected app, a value set directly in the Cloudflare dashboard, or the `allowUnsignedForDev: true` option in your own code. Do not use them on a public Worker.

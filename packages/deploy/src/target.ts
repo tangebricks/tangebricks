@@ -6,6 +6,7 @@ import type { Catalog, ProjectLock } from "@tangebricks/assembler";
 import { planLockChanges, planMigrations } from "./provisioner/plan-core.ts";
 import { AppliedMigrationSet, migrationKey } from "./migration-key.ts";
 import { reviewRollbackSchema } from "./rollback-review.ts";
+import { assertNoPublicUnsignedWebhooks, unsignedWebhooksBlocker } from "./unsigned-webhooks.ts";
 import { sandboxOrigin } from "./sandbox-host.ts";
 import type { RollbackSchemaReview } from "./rollback-review.ts";
 import type { LockPlan, MigrationPlan } from "./provisioner/plan-core.ts";
@@ -1953,6 +1954,7 @@ export function createByocProvisioner(options: { apiClient: CloudflareApiClient;
       },
     ): Promise<ProvisionerApplyResult> {
       const input = normalizeApplyCallArguments(inputOrTargetOrArtifact, planOrArtifactOrTarget, artifactArg, optionsArg);
+      assertNoPublicUnsignedWebhooks((input.target as { envName?: string }).envName, input);
 
       const actionName = (input as ProvisionerApplyInput & { _actionOverride?: string })._actionOverride ?? "apply";
       const { target, token } = await resolveTargetToken(input.target, {
@@ -2590,6 +2592,7 @@ export function createHostedSandboxProvisioner(options?: HostedSandboxProvisione
       for (const [secName, secVal] of Object.entries(input.secrets ?? {})) {
         assertNoLivePaymentCredential(secName, secVal);
       }
+      assertNoPublicUnsignedWebhooks(target.envName, input); // a sandbox has no access key in front of it
 
       const existingRecord = await platform.getWorker(target.dispatchNamespace, target.sandboxId);
       const existingDb = await platform.getDatabase(target.sandboxId);
@@ -3864,21 +3867,8 @@ function computeDeployPlanFromResolvedState(params: {
     });
   }
 
-  const allowUnsigned =
-    input.vars?.PX_WEBHOOK_ALLOW_UNSIGNED ??
-    input.envVars?.PX_WEBHOOK_ALLOW_UNSIGNED ??
-    (input as { bindings?: Record<string, string> }).bindings?.PX_WEBHOOK_ALLOW_UNSIGNED ??
-    (input as { env?: Record<string, string> }).env?.PX_WEBHOOK_ALLOW_UNSIGNED ??
-    (input as { PX_WEBHOOK_ALLOW_UNSIGNED?: string }).PX_WEBHOOK_ALLOW_UNSIGNED;
-
-  if (target.envName === "production" && allowUnsigned === "dev") {
-    blockers.push({
-      code: "DEPLOY_UNSIGNED_WEBHOOKS_IN_PRODUCTION",
-      message:
-        'Production deployments cannot allow unsigned webhooks (PX_WEBHOOK_ALLOW_UNSIGNED="dev"). Unsigned ingress is only permitted in development environments.',
-      remediation: "Remove PX_WEBHOOK_ALLOW_UNSIGNED or unset dev mode before deploying to production.",
-    });
-  }
+  const unsignedWebhooks = unsignedWebhooksBlocker(target.envName, input, configuredSet);
+  if (unsignedWebhooks) blockers.push(unsignedWebhooks);
 
   const readinessIssues = (input.readinessIssues ?? []).filter((issue) => issue.code !== "UNBOUND_BRICK_SECRET");
   if (readinessIssues.length > 0) {
@@ -4064,10 +4054,10 @@ export function validateDeployPlan(plan: DeployPlan): {
   valid: boolean;
   blockers: DeployPlanBlocker[];
 } {
-  const unsignedBlocker = plan.blockers?.find((b) => b.code === "DEPLOY_UNSIGNED_WEBHOOKS_IN_PRODUCTION");
+  const unsignedBlocker = plan.blockers?.find((b) => b.code.startsWith("DEPLOY_UNSIGNED_WEBHOOKS_"));
   if (unsignedBlocker) {
-    const error = new Error(`Deployment plan blocked [DEPLOY_UNSIGNED_WEBHOOKS_IN_PRODUCTION]: ${unsignedBlocker.message}`);
-    (error as any).code = "DEPLOY_UNSIGNED_WEBHOOKS_IN_PRODUCTION";
+    const error = new Error(`Deployment plan blocked [${unsignedBlocker.code}]: ${unsignedBlocker.message}`);
+    (error as any).code = unsignedBlocker.code;
     throw error;
   }
   if (plan.blockers && plan.blockers.length > 0) {

@@ -10,6 +10,7 @@ import type { CallRecord, Client, WorkerUploadModule } from "./cloudflare.ts";
 import type { Ledger } from "./ledger.ts";
 import type { ResourceNames } from "./names.ts";
 import { KEY_HEADER } from "../worker/gate.ts";
+import { assertNoPublicUnsignedWebhooks } from "../unsigned-webhooks.ts";
 import { ASSETS_BINDING_METADATA, assetsHashOf, assetsMetadata, checkAssets, uploadAssets } from "./assets.ts";
 import type { AssetFile } from "./assets.ts";
 
@@ -373,6 +374,11 @@ export async function deploy(input: DeployInput): Promise<DeployResult> {
   if (input.environment === "production" && input.lock?.identity === "stub") {
     throw new DeployError('identity "stub" is for tests only; choose core-auth or oidc-verify');
   }
+  // Story 14.2: nothing here binds the unsigned-webhook flag to the Worker itself; an isolated brick Worker's own bindings could.
+  assertNoPublicUnsignedWebhooks(input.environment, {
+    ...(input.lock?.identity ? { identity: input.lock.identity } : {}),
+    workerBindings: (input.brickWorkers ?? []).flatMap((b) => b.bindings ?? []),
+  });
   // Story 3.1: assets are checked (paths, sizes, count) before anything is written. Fail closed: they are served without the
   // access key, so they ship only when the lock names a real identity (a missing lock or identity is refused like the stub).
   if (input.assets && input.assets.length > 0) {

@@ -61,6 +61,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   integration-connections, llm-gateway, oauth-server, omnichannel-outbound and webhook-gateway, through
   `@tangebricks/sdk`'s `workspaceRoleRefusal`.
 
+### Security
+
+- **Unsigned webhooks are refused on every public deploy (#151).** `PX_WEBHOOK_ALLOW_UNSIGNED="dev"` was refused only for
+  `production`. A deploy with a real identity serves `/api` without the access key, so a preview or staging deploy with
+  the flag accepted unsigned webhooks from anyone. The plan now adds `DEPLOY_UNSIGNED_WEBHOOKS_ON_PUBLIC_DEPLOY`, a secret
+  with that name is refused too, and a deploy, promotion or rollback checks again before it uploads. `npm run deploy` in an
+  app made with `npm create` refuses the flag for staging and production; an app created earlier keeps its old script.
+  Local dev and deploys behind the access key are unchanged.
+
 ### Deprecated
 
 - `X-ProjectX-Event` and `X-ProjectX-Signature` on outbound webhooks. They are still sent with the same values as the

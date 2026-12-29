@@ -123,6 +123,71 @@ describe("rollback and secrets on the real client", () => {
     }
   });
 
+  test(
+    "story 14.2: a keyed preview with PX_WEBHOOK_ALLOW_UNSIGNED cannot be rolled back to a public build: refused, nothing uploaded",
+    { timeout: 120_000 },
+    async () => {
+      const fake = createFakeCloudflare({ token: TOKEN, accountId: ACCOUNT, tokenGroups: GROUPS });
+      let n = 0;
+      const { studio, call, session, orgId } = await studioWith(
+        {
+          fetch: fake.fetch,
+          workerFetch: fake.fetch,
+          sleep: async () => {},
+          bundle: async () => ({ code: `export class GraphRunner {}\nexport default {}; // build ${++n}` }),
+        },
+        "unsigned-rollback-root-0123456789abcdef",
+      );
+      try {
+        const project = "unsigned-rollback";
+        await call("POST", `/api/orgs/${orgId}/projects`, { project }, session);
+        await call("POST", `/api/orgs/${orgId}/cloudflare-tokens/verify-and-save`, { token: TOKEN, accountId: ACCOUNT, projectId: project }, session);
+        const post = (path: string, body: unknown) => call("POST", `/api/projects/${project}/${path}`, body, session, orgId);
+        const secret = async (secretName: string, value: string) => {
+          const bindTarget = { targetKind: "brick", targetId: "core-auth", secretName };
+          const res = await post("secrets", {
+            ref: `sec_${secretName.toLowerCase()}`,
+            kind: "brick_secret",
+            label: secretName,
+            appOrBrick: "core-auth",
+            value,
+            bindTarget,
+          });
+          expect(res.status, res.text).toBe(200);
+        };
+        const ops = await post("ops", {
+          summary: "public",
+          ops: [
+            { opId: "op_ws", type: "enable_brick", brickId: "multi-workspace", config: {} },
+            { opId: "op_auth", type: "enable_brick", brickId: "core-auth", config: { authProfile: "paid" } },
+            { opId: "op_id", type: "set_identity", identity: "core-auth" },
+          ],
+        });
+        expect(ops.status, ops.text).toBe(200);
+        for (const name of ["BETTER_AUTH_SECRET", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET"]) await secret(name, `value-of-${name}-0123456789abcdef`);
+        const publicBuild = await post("environments/preview/deploy", {});
+        expect(publicBuild.status, publicBuild.text).toBe(200);
+
+        // Behind the access key the flag is allowed, and the Worker gets it.
+        const keyed = await post("ops", { summary: "keyed", ops: [{ opId: "op_stub", type: "set_identity", identity: "stub" }] });
+        expect(keyed.status, keyed.text).toBe(200);
+        await secret("PX_WEBHOOK_ALLOW_UNSIGNED", "dev");
+        const keyedBuild = await post("environments/preview/deploy", {});
+        expect(keyedBuild.status, keyedBuild.text).toBe(200);
+        const script = `px-${project}-preview`;
+        expect(fake.secretOf(script, "PX_WEBHOOK_ALLOW_UNSIGNED")).toBe("dev");
+
+        const versions = fake.state().scripts.find((s) => s.name === script)!.versionIds.length;
+        const rollback = await post("environments/preview/rollback", { targetDeploymentId: publicBuild.body.deployId, confirmDestructive: true });
+        expect(rollback.status, rollback.text).toBe(422);
+        expect((rollback.body.error as { code: string }).code).toBe("DEPLOY_UNSIGNED_WEBHOOKS_ON_PUBLIC_DEPLOY");
+        expect(fake.state().scripts.find((s) => s.name === script)!.versionIds).toHaveLength(versions);
+      } finally {
+        studio.close();
+      }
+    },
+  );
+
   test("a retry after a first deploy failed at the smoke check checks the real workers.dev address, and succeeds", { timeout: 120_000 }, async () => {
     const fake = createFakeCloudflare({ token: TOKEN, accountId: ACCOUNT, tokenGroups: GROUPS });
     const smokeUrls: string[] = [];
