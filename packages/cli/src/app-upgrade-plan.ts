@@ -212,10 +212,16 @@ const packageJsonOf = (files: Map<string, Buffer>): PackageHono | undefined => {
   }
 };
 
-/** The hono the app has now: its lockfile's, or the one in node_modules. */
-function installedHono(folder: string): string | undefined {
-  const lock = readJson<{ packages?: Record<string, { version?: string }> }>(join(folder, "package-lock.json"));
-  return lock?.packages?.["node_modules/hono"]?.version ?? readJson<{ version?: string }>(join(folder, "node_modules", "hono", "package.json"))?.version;
+/** The hono the app has now (its lockfile's, or the one in node_modules), and what every package of another scope asks of it. */
+function lockedHono(folder: string): { installed: string | undefined; others: Array<{ label: string; range: string }> } {
+  const packages = readJson<{ packages?: Record<string, PackageHono & { version?: string }> }>(join(folder, "package-lock.json"))?.packages ?? {};
+  const others = Object.entries(packages).flatMap(([path, p]) => {
+    const name = path.split("node_modules/").pop()!;
+    const range = p.dependencies?.hono ?? p.peerDependencies?.hono;
+    return path === "" || name.startsWith(SCOPE) || range === undefined ? [] : [{ label: `${name} ${p.version ?? ""}`.trim(), range }];
+  });
+  const installed = packages["node_modules/hono"]?.version ?? readJson<{ version?: string }>(join(folder, "node_modules", "hono", "package.json"))?.version;
+  return { installed, others };
 }
 
 /** Whether any code file under src/ names the package. */
@@ -402,7 +408,7 @@ export function planUpgrade(input: PlanInput): { ok: true; plan: UpgradePlan } |
       const old = here?.version === version ? undefined : registry.files(name, version);
       users.push(honoUser(name, version, old?.ok ? packageJsonOf(old.value) : old ? undefined : here));
     }
-  const hono = planHono({ pkg, users, installed: installedHono(folder), moving: applied.length > 0, accept: input.accept });
+  const hono = planHono({ pkg, users, ...lockedHono(folder), moving: applied.length > 0, accept: input.accept });
   if (hono.leftAlone) leftAlone.push(hono.leftAlone);
 
   return {

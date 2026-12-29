@@ -79,12 +79,13 @@ Your app mounts the bricks' [Hono](https://hono.dev) apps inside its own, so all
 `hono`. With two copies in `node_modules` the type check fails. The upgrade therefore looks at the `hono` each
 `@tangebricks/*` package will be built with after it, takes the highest, and:
 
-- raises the app's `hono` in `package.json` if it is older, keeping a `^`, `~` or `>=` in front of it;
+- raises the app's `hono` in `package.json` if it is older, keeping a `^` or `~` in front of it;
 - leaves a version or range that is already new enough. If the range takes the version but `package-lock.json` holds an
   older one, it runs `npm update hono`;
-- adds `"overrides": { "hono": "$hono" }` when some package is built with another version, for example a brick that was
-  held back. This tells npm to give every package the app's copy. You can remove it once every brick is built with the
-  version your app has.
+- adds `"overrides": { "hono": "$hono" }` when a package is built with another version (for example a brick that was held
+  back), or when your `hono` is a range, which can move past the bricks' exact version later. This tells npm to give
+  every package in the app your copy, not only the bricks. It is not added when some other package in
+  `package-lock.json` does not take that version; the command then names it.
 
 If your packages are up to date and only `hono` is behind, it is raised on its own.
 
@@ -92,9 +93,13 @@ It never lowers `hono`. It reports these and leaves them for you:
 
 - `hono` on an older major: a new major can break your own routes. Read hono's migration guide, then add
   `--accept-major hono`;
+- a `>=` range, because it also takes the next major. Write it as `^` with the version the command names;
 - `hono` on a newer major than the bricks are built with;
 - a tag, a URL or a range with several parts (`latest`, `^4 || ^5`);
 - your own `overrides` entry for `hono`, when the app's `hono` is too old: set both yourself.
+
+In an npm workspace, npm reads `overrides` only from the root `package.json` and keeps the lockfile there, so put the
+override there yourself. The command is made for an app in its own folder.
 
 ## Majors
 

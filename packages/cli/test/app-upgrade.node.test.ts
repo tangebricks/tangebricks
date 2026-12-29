@@ -638,7 +638,7 @@ describe("the app's own hono (story 14.16)", () => {
     const dir = app();
     const r = run(dir, ["--apply"], fakeRegistry(releases(NEWER, [PATCH])));
     expect(r.code).toBe(0);
-    expect(r.out).toContain(`so ${PATCH} ${pinned(PATCH)}, ${UNMOUNTED} ${pinned(UNMOUNTED)} use the app's copy`);
+    expect(r.out).toContain(`every package uses the app's copy, not a second one (${PATCH} ${pinned(PATCH)}, ${UNMOUNTED} ${pinned(UNMOUNTED)})`);
     expect(json(dir).dependencies.hono).toBe(NEWER);
     expect(json(dir).overrides).toEqual({ hono: "$hono" });
     // The next run keeps the override and does not list it again.
@@ -724,6 +724,56 @@ describe("the app's own hono (story 14.16)", () => {
       if (said) expect(r.out).toContain(said);
       else expect(r.out).not.toMatch(/hono(:| \d)/);
     }
+  });
+
+  /** Adds packages to the app's lockfile. */
+  const locked = (dir: string, packages: Record<string, object>) => {
+    const lock = JSON.parse(read(dir, "package-lock.json")) as { packages: object };
+    writeFileSync(join(dir, "package-lock.json"), JSON.stringify({ ...lock, packages: { ...lock.packages, ...packages } }));
+  };
+
+  test("a >= range, which also takes the next major, is reported and never updated or overridden", () => {
+    const dir = appWith(">=4.12.0");
+    const r = run(dir, ["--apply"], fakeRegistry(releases(NEWER)));
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(`">=4.12.0" also takes the next major`);
+    expect(r.out).toContain(`set it to "^${NEWER}"`);
+    expect(r.ran.some((l) => l.startsWith("npm update"))).toBe(false);
+    expect(json(dir)).toMatchObject({ dependencies: { hono: ">=4.12.0" } });
+    expect(json(dir).overrides).toBeUndefined();
+  });
+
+  test("no override when another package in the app does not take its hono; one that does changes nothing", () => {
+    const dir = appWith(START);
+    locked(dir, { "node_modules/old-lib": { version: "1.0.0", dependencies: { hono: "^3.0.0" } } });
+    const r = run(dir, ["--apply"], fakeRegistry(releases(NEWER, [PATCH])));
+    expect(r.out).toContain('No npm override is added, because old-lib 1.0.0 takes hono "^3.0.0"');
+    expect(json(dir).dependencies.hono).toBe(NEWER);
+    expect(json(dir).overrides).toBeUndefined();
+    const fine = appWith(START);
+    locked(fine, { "node_modules/new-lib": { version: "1.0.0", peerDependencies: { hono: "^4" } } });
+    expect(run(fine, ["--apply"], fakeRegistry(releases(NEWER, [PATCH]))).code).toBe(0);
+    expect(json(fine).overrides).toEqual({ hono: "$hono" });
+  });
+
+  test("an accepted major with a brick held on the old one is raised, and the second copy is named", () => {
+    const dir = appWith(START);
+    const next = bump(START, 0);
+    const r = run(dir, ["--apply", "--accept-major", `hono@${next.split(".")[0]}`], fakeRegistry(releases(next, [PATCH])));
+    expect(json(dir).dependencies.hono).toBe(next);
+    expect(json(dir).overrides).toBeUndefined();
+    expect(r.out).toContain("can keep a second copy");
+    expect(r.out).toContain(`built with another major than ${next}`);
+  });
+
+  test("only the lockfile is behind: npm update hono runs, no file is written", () => {
+    const dir = appWith("^4.0.0", (p) => (p.overrides = { hono: "$hono" }), "4.0.1");
+    const before = snapshot(dir);
+    expect(run(dir, [], fakeRegistry({})).out).toContain("Dry run: nothing was changed. To write:");
+    const r = run(dir, ["--apply"], fakeRegistry({}));
+    expect(r.code).toBe(0);
+    expect(r.ran).toContain("npm update hono --no-audit --no-fund");
+    expect(snapshot(dir)).toEqual(before);
   });
 
   test("the user's other overrides stay beside the new one", () => {

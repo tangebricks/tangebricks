@@ -189,15 +189,17 @@ export function upgradeApp(argv: readonly string[], folder: string, env: NodeJS.
   report(plan, log);
   const paths = Object.keys(plan.files);
   const unapplied = plan.moves.filter((m) => m.status !== "apply");
+  // An app whose range already takes the newer hono has only its lockfile to update.
+  const nothing = paths.length === 0 && !plan.hono.update;
   if (!args.apply) {
     log(
-      plan.moves.length === 0 && paths.length === 0
+      plan.moves.length === 0 && nothing
         ? "Every @tangebricks package is at its latest version."
         : `Dry run: nothing was changed. To write: ${COMMAND} --apply${unapplied.some((m) => m.status === "refused") ? " --accept-major <brick>" : ""}`,
     );
     return 0;
   }
-  if (paths.length === 0) {
+  if (nothing) {
     if (unapplied.length === 0) {
       log("Every @tangebricks package is at its latest version; nothing to do.");
       return 0;
@@ -232,7 +234,7 @@ export function upgradeApp(argv: readonly string[], folder: string, env: NodeJS.
     mkdirSync(dirname(join(folder, p)), { recursive: true });
     writeFileSync(join(folder, p), text);
   }
-  log(`wrote ${paths.join(", ")}`);
+  if (paths.length > 0) log(`wrote ${paths.join(", ")}`);
   const steps: Array<{ what: string; command: "npm" | "npx"; args: string[] }> = [
     { what: "npm install", command: "npm", args: ["install", "--no-audit", "--no-fund"] },
     ...(plan.hono.update ? [{ what: "npm update hono", command: "npm" as const, args: ["update", "hono", "--no-audit", "--no-fund"] }] : []),

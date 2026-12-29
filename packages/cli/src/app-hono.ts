@@ -78,6 +78,8 @@ export function planHono(input: {
   pkg: HonoPackageJson;
   users: readonly HonoUser[];
   installed: string | undefined;
+  /** Every other package in the lockfile that names hono, and the range it takes: the override would apply to it too. */
+  others?: ReadonlyArray<{ label: string; range: string }>;
   moving: boolean;
   accept: readonly string[];
 }): HonoPlan {
@@ -93,9 +95,19 @@ export function planHono(input: {
 
   const app = readSpec(spec);
   if (!app) return { ...none, leftAlone: `hono: "${spec}" is not an exact version or a simple range; check that it gives ${builtWith}` };
+  // ">=4.13.20" also takes hono 5: `npm update` or the override would carry the app and every brick over a major.
+  if (app.operator === ">=") {
+    if (known.every((u) => u.dependency === undefined || u.dependency === input.installed)) return none;
+    return {
+      ...none,
+      leftAlone:
+        `hono: "${spec}" also takes the next major, so the upgrade does not move it. The type check can fail while the app has another hono ` +
+        `than ${builtWith}: set it to "^${needed}" and run again`,
+    };
+  }
   const fits = satisfiesSemver(needed, app.range);
   const older = !fits && compareSemver(app.lowest, needed) < 0;
-  if (older && major(app.lowest) < major(needed) && !input.accept.includes(HONO))
+  if (older && major(app.lowest) < major(needed) && !input.accept.some((a) => a === HONO || a === `${HONO}@${major(needed)}`))
     return {
       ...none,
       leftAlone:
@@ -116,11 +128,24 @@ export function planHono(input: {
   // A package pinned to another version than the app ends up with gets a copy of its own, unless the override is there.
   const apart = known.filter((u) => u.dependency !== undefined && (!exact || u.dependency !== final));
   const sameMajor = apart.every((u) => major(readSpec(u.dependency!)?.lowest ?? needed) === major(final));
-  const override = !overridden && apart.length > 0 && sameMajor && (input.moving || pin !== undefined || update);
+  const changing = input.moving || pin !== undefined || update;
+  // npm applies the override to the whole tree, so a package that does not take the app's hono rules it out.
+  const refusing = (input.others ?? []).filter((o) => {
+    const range = readSpec(o.range)?.range;
+    return range === undefined || !satisfiesSemver(final, range);
+  });
+  const wanted = !overridden && apart.length > 0 && changing;
+  const override = wanted && sameMajor && refusing.length === 0;
   const lines: string[] = [];
   if (pin) lines.push(`hono ${pin.from} -> ${pin.to} (the app's own pin, to match ${named(wanting)})`);
   if (update) lines.push(`hono: "${pin?.to ?? spec}" stays in package.json; the lockfile's ${input.installed} is updated within it (npm update hono)`);
-  if (override) lines.push(`hono: adds "overrides": { "hono": "$hono" } to package.json, so ${named(apart)} use the app's copy, not a second one`);
+  if (override)
+    lines.push(`hono: adds "overrides": { "hono": "$hono" } to package.json, so every package uses the app's copy, not a second one (${named(apart)})`);
+  if (wanted && !override)
+    lines.push(
+      `hono: ${named(apart)} can keep a second copy, and the type check can then fail. No npm override is added, because ` +
+        (sameMajor ? refusing.map((o) => `${o.label} takes hono "${o.range}"`).join(", ") : `they are built with another major than ${final}`),
+    );
   return { pin, override, update, lines, leftAlone: undefined };
 }
 
