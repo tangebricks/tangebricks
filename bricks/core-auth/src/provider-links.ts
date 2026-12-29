@@ -46,6 +46,18 @@ export async function dropSessionOfRemovedLink(db: D1Like, session: { id: string
   return Number(dropped.meta?.changes ?? 0) > 0 ? { code: "unable_to_link_account", message: "this provider was just removed from the account" } : null;
 }
 
+/**
+ * Where the browser goes after a link was refused by an error thrown while it was written (Better Auth answers those with
+ * JSON); null for anything else. `state` is the OAuth flow's.
+ */
+export function refusedLinkLocation(returned: unknown, state: Record<string, unknown> | null): string | null {
+  const error = returned as { statusCode?: unknown; body?: { code?: unknown } } | null | undefined;
+  if (error?.statusCode !== 409 || typeof error.body?.code !== "string" || !state?.link) return null;
+  const page = typeof state.errorURL === "string" ? state.errorURL : "/";
+  const [address = "/", fragment] = page.split(/#(.*)/s);
+  return `${address}${address.includes("?") ? "&" : "?"}error=${encodeURIComponent(error.body.code)}${fragment ? `#${fragment}` : ""}`;
+}
+
 /** After an email change: removes every provider account and every link that still waits for the provider's answer. */
 export const unlinkStatements = (db: D1Like, userId: string) => [
   db.prepare(`DELETE FROM "account" WHERE "userId" = ? AND "providerId" <> 'credential'`).bind(userId),
@@ -71,10 +83,39 @@ export async function mayUnlink(
   const rows =
     (await env.DB.prepare('SELECT "id", "providerId" FROM "account" WHERE "userId" = ?').bind(user.id).all<{ id: string; providerId: string }>()).results ?? [];
   if (!rows.some((row) => row.id === accountId)) return true;
-  const on = configuredSocialProviders(env);
-  if (rows.some((row) => row.id !== accountId && (row.providerId === "credential" ? options.passwords : Object.hasOwn(on, row.providerId)))) return true;
+  const on = signInProviders(env, options.passwords);
+  if (rows.some((row) => row.id !== accountId && on.includes(row.providerId))) return true;
   if (!mailArrives(options.mailer, env)) return false;
   return Boolean(user.emailVerified) || Boolean(await env.DB.prepare('SELECT 1 AS "one" FROM "passkey" WHERE "userId" = ? LIMIT 1').bind(user.id).first());
+}
+
+/** The kinds of account that sign in on this app. */
+const signInProviders = (env: SocialEnv, passwords: boolean): string[] => [
+  ...Object.keys(configuredSocialProviders(env)),
+  ...(passwords ? ["credential"] : []),
+];
+
+/**
+ * Removes an account that `mayUnlink` allowed, in one statement with the check that another one is left. Where mail is the
+ * way in, that does not depend on the other accounts and is not asked again.
+ */
+export async function dropAccountWithAnother(
+  env: SocialEnv & { DB: D1Like },
+  account: { id: string; userId: string },
+  options: { mailer?: TransactionalEmailSender | undefined; passwords: boolean },
+): Promise<LinkRefusal | null> {
+  const on = signInProviders(env, options.passwords);
+  const dropped = await env.DB.prepare(
+    `DELETE FROM "account" WHERE "id" = ?1 AND EXISTS (SELECT 1 FROM "account" WHERE "userId" = ?2 AND "id" <> ?1 AND "providerId" IN (SELECT value FROM json_each(?3)))`,
+  )
+    .bind(account.id, account.userId, JSON.stringify(on))
+    .run();
+  if (Number(dropped.meta?.changes ?? 0) > 0) return null;
+  const user = await env.DB.prepare('SELECT "id", "emailVerified" FROM "user" WHERE "id" = ?')
+    .bind(account.userId)
+    .first<{ id: string; emailVerified: number }>();
+  if (user && (await mayUnlink(env, { id: user.id, emailVerified: Boolean(user.emailVerified) }, account.id, options))) return null;
+  return { code: "FAILED_TO_UNLINK_LAST_ACCOUNT", message: "You can't unlink your last account" };
 }
 
 const RETURN_ADDRESSES = ["callbackURL", "errorCallbackURL", "newUserCallbackURL", "redirectTo"];

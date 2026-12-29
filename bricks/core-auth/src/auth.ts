@@ -11,9 +11,12 @@ import { allowedOriginsFromEnv, hardenedBetterAuthOptions, hashedSessionDatabase
 import type { AuthUser, D1Like, TransactionalEmail, TransactionalEmailSender } from "@tangebricks/sdk";
 import { printDevSignInCode } from "./dev-sign-in-code.ts";
 import { hashPassword, verifyPasswordHash } from "./password.ts";
-import { checkedProvidersPlugin, configuredSocialProviders, linkRefusal, refuseUnverifiedEmail, withoutTokens } from "./social-sign-in.ts";
+import { checkedProvidersPlugin, configuredSocialProviders, linkRefusal, refuseUnverifiedEmail } from "./social-sign-in.ts";
 import type { SocialEnv } from "./social-sign-in.ts";
-import { dropLinkOfOtherEmail, dropSessionOfRemovedLink, otherEmailRefusal } from "./provider-links.ts";
+import { linkedOnce } from "./one-link.ts";
+import { dropAccountWithAnother, dropLinkOfOtherEmail, dropSessionOfRemovedLink, otherEmailRefusal, refusedLinkLocation } from "./provider-links.ts";
+import { PROVIDER_TOKEN_PATHS, askedOf, withoutTokens } from "./provider-tokens.ts";
+import type { ProviderTokenOptions } from "./provider-tokens.ts";
 import { STEP_UP_SECONDS } from "./step-up.ts";
 import { TWO_FACTOR_REQUIRED, twoFactorOn } from "./two-factor.ts";
 import type { PendingSecondFactor } from "./two-factor.ts";
@@ -93,9 +96,11 @@ export interface AuthEmailOptions {
   onSecondFactorRequired?: (pending: PendingSecondFactor) => void;
   /**
    * Story 14.8: the user who just passed the second factor in this request. Only core-auth's verify route sets it; it
-   * mounts the server-only `completeSecondFactor` call and lets that user's session be made.
+   * mounts the server-only `completeSecondFactor` call and lets that user's session be made, while `email` is still theirs.
    */
-  secondFactorPassedBy?: string;
+  secondFactorPassedBy?: { id: string; email: string };
+  /** Story 14.21: the providers whose tokens are stored, encrypted. None by default. */
+  providerTokens?: ProviderTokenOptions | undefined;
 }
 
 /**
@@ -131,7 +136,7 @@ async function signInDestination(ctx: SigningInContext | null | undefined): Prom
 }
 
 /** Makes the session of the user who passed the second factor. Server-only: it has no HTTP route. */
-function completeSecondFactorPlugin(userId: string) {
+function completeSecondFactorPlugin(db: D1Like, { id: userId, email: provenEmail }: { id: string; email: string }) {
   return {
     id: "core-auth-two-factor",
     endpoints: {
@@ -140,6 +145,13 @@ function completeSecondFactorPlugin(userId: string) {
         const user = await ctx.context.internalAdapter.findUserById(userId);
         const session = user ? await ctx.context.internalAdapter.createSession(user.id, !remember) : null;
         if (!user || !session) throw new APIError("UNAUTHORIZED", { code: "SIGN_IN_FAILED", message: "sign in again" });
+        // An email change ends the user's sessions in a batch after it wrote the email: this one goes with that batch, or
+        // sees the new email here (story 14.21).
+        const ended = await db
+          .prepare('DELETE FROM "session" WHERE "id" = ? AND NOT EXISTS (SELECT 1 FROM "user" WHERE "id" = ? AND "email" = ?)')
+          .bind(session.id, userId, provenEmail)
+          .run();
+        if (Number(ended.meta?.changes ?? 0) > 0) throw new APIError("UNAUTHORIZED", { code: "SIGN_IN_FAILED", message: "sign in again" });
         await setSessionCookie(ctx, { session, user }, !remember);
         return ctx.json({ token: session.token, expiresAt: session.expiresAt, user: { id: user.id, email: user.email, name: user.name } });
       }),
@@ -431,6 +443,7 @@ export function createBetterAuth(
   // No fallback: a missing signing secret must fail loudly, never sign sessions with a value written in source.
   const secret = requireSecret("BETTER_AUTH_SECRET", env.BETTER_AUTH_SECRET);
   const passwords = email.passwords === true;
+  const tokens = email.providerTokens ?? {};
   const { github, google, ...checked } = configuredSocialProviders(env);
   const turnstileSecret = env.TURNSTILE_SECRET_KEY?.trim();
   const relyingParty = passkeyRelyingParty(env, requestOrigin);
@@ -466,12 +479,13 @@ export function createBetterAuth(
   };
 
   return betterAuth({
-    database: hashedSessionDatabase(getAdapter, env.DB) as unknown as Record<string, unknown>,
+    database: linkedOnce(hashedSessionDatabase(getAdapter, env.DB)) as unknown as Record<string, unknown>,
     // Always the request's origin: PX_APP_BASE_URL only shapes email links, so OAuth redirect URIs never move.
     baseURL: requestOrigin,
     basePath: "/api/auth",
     secret,
     trustedOrigins: hardening.trustedOrigins,
+    disabledPaths: PROVIDER_TOKEN_PATHS,
     advanced: hardening.advanced,
     // Story 14.8: when the session passed the second factor. Never taken from a request, and left out of what Better
     // Auth answers about a session (its answer to a passkey sign-in shows the new row, this time included).
@@ -526,10 +540,11 @@ export function createBetterAuth(
     // predates the proof, so it is removed with the links and sessions Better Auth removes. (Passkeys can only be added to
     // a verified account since story 6.18's review, so this cleans up what an older release allowed.)
     databaseHooks: {
-      // Story 14.9: no token of Microsoft or Apple is stored, and a user is told of a provider added to their account.
+      // Story 14.21: only the tokens the app asked to keep are stored. Story 14.9: a user is told of a provider added to
+      // their account.
       account: {
         create: {
-          before: async (account: { providerId?: unknown }) => withoutTokens(account),
+          before: async (account: { providerId?: unknown }) => withoutTokens(account, tokens),
           after: async (account: { id: string; providerId: string; userId: string }, ctx: unknown) => {
             // An ID token posted to /link-social links without `validateUserInfo`: Better Auth compared its email with the session's.
             const request = ctx as SigningInContext | null | undefined;
@@ -542,7 +557,15 @@ export function createBetterAuth(
             if (mailer) await deliver(signInMethodAddedEmail(email, account.userId, account.providerId));
           },
         },
-        update: { before: async (account: { providerId?: unknown }) => withoutTokens(account) },
+        update: { before: async (account: { providerId?: unknown }) => withoutTokens(account, tokens) },
+        delete: {
+          before: async (account: { id: string; userId: string }, ctx: unknown) => {
+            // Story 14.21: `mayUnlink` said yes before this; of two requests at the same moment only one may still be right.
+            if ((ctx as SigningInContext | null)?.path !== "/unlink-account") return;
+            const refused = await dropAccountWithAnother(env, account, { mailer, passwords });
+            if (refused) throw new APIError("BAD_REQUEST", { ...refused });
+          },
+        },
       },
       // Story 14.8: every Better Auth endpoint makes its session here, so this is where a user with two-factor on is
       // stopped, whatever the sign-in method. (Migration 0003's trigger holds the same rule for any other code.)
@@ -551,7 +574,7 @@ export function createBetterAuth(
           before: async (session: { userId: string }, ctx: unknown) => {
             if (!(await twoFactorOn(env.DB, session.userId))) return;
             const signingIn = ctx as SigningInContext | null | undefined;
-            if (email.secondFactorPassedBy === session.userId || signingIn?.path === TWO_FACTOR_SIGN_IN) return { data: { secondFactorAt: new Date() } };
+            if (email.secondFactorPassedBy?.id === session.userId || signingIn?.path === TWO_FACTOR_SIGN_IN) return { data: { secondFactorAt: new Date() } };
             const returnTo = await signInDestination(signingIn);
             const provider = signInProvider(signingIn);
             email.onSecondFactorRequired?.({
@@ -586,6 +609,9 @@ export function createBetterAuth(
     },
     hooks: {
       after: createAuthMiddleware(async (ctx) => {
+        // Story 14.21: a link refused as it was written goes back to the app's page, as every other refusal does.
+        const back = ctx.path.startsWith("/callback/") ? refusedLinkLocation(ctx.context.returned, await getOAuthState()) : null;
+        if (back) throw ctx.redirect(back);
         // Story 6.18: a passkey was added: tell the account's owner by email (the outbox without a provider).
         if (ctx.path === "/passkey/verify-registration" && mailer) {
           const returned = ctx.context.returned as { userId?: unknown; credentialID?: unknown } | undefined;
@@ -606,7 +632,11 @@ export function createBetterAuth(
     },
     // GitHub and Google sign-in, each configured only when both its credentials are set (Worker secrets); Microsoft and
     // Apple (story 14.9) are a plugin below. The callback is the request's origin + /api/auth/callback/<provider>.
-    socialProviders: { ...(github ? { github } : {}), ...(google ? { google } : {}) },
+    // The scopes a client adds are ignored (story 14.21): the plugin sees to that too.
+    socialProviders: {
+      ...(github ? { github: { ...github, ...askedOf(tokens, "github") } } : {}),
+      ...(google ? { google: { ...google, ...askedOf(tokens, "google") } } : {}),
+    },
     // Story 14.9: Microsoft and Apple may start or join an account only with an email they verified.
     user: {
       validateUserInfo: async (data: Parameters<typeof refuseUnverifiedEmail>[0] & { user: { id?: string; email?: string } }, ctx: unknown) => {
@@ -624,6 +654,7 @@ export function createBetterAuth(
     // is verified AND the account's own email is verified (no provider is trusted blindly), so nobody can take over an
     // account by registering its address with a provider that does not check it. Otherwise the sign-in is refused.
     account: {
+      encryptOAuthTokens: true,
       accountLinking: {
         enabled: true,
         trustedProviders: [],
@@ -635,8 +666,8 @@ export function createBetterAuth(
     },
     plugins: [
       bearer(),
-      ...(checked.microsoft || checked.apple ? [checkedProvidersPlugin(checked, env.DB)] : []),
-      ...(email.secondFactorPassedBy ? [completeSecondFactorPlugin(email.secondFactorPassedBy)] : []),
+      checkedProvidersPlugin(checked, env.DB),
+      ...(email.secondFactorPassedBy ? [completeSecondFactorPlugin(env.DB, email.secondFactorPassedBy)] : []),
       // Story 6.17: Turnstile in front of every endpoint that sends a sign-in email, only when its secret is configured.
       // The token must be for this app's host (PX_APP_BASE_URL's, or the request's) and for the action TURNSTILE_ACTION.
       ...(turnstileSecret
@@ -716,6 +747,35 @@ export function createBetterAuth(
           ]),
     ],
   });
+}
+
+/**
+ * Story 14.21: a working access token of a user, for server code that calls GitHub's or Google's API. It is refreshed first
+ * when it has run out and there is a refresh token. Null when there is none that works: the user signs in with that provider
+ * again. `providerTokens` is what `createAuthRoutes` was given. The answer is a credential: never send it to a browser.
+ */
+export async function providerAccessToken(
+  env: AuthEnv,
+  providerTokens: ProviderTokenOptions,
+  userId: string,
+  provider: "github" | "google",
+): Promise<{ accessToken: string; scopes: string[] } | null> {
+  if (!providerTokens[provider]) return null;
+  const row = await env.DB.prepare(
+    'SELECT "id" FROM "account" WHERE "userId" = ? AND "providerId" = ? AND "accessToken" IS NOT NULL ORDER BY "updatedAt" DESC LIMIT 1',
+  )
+    .bind(userId, provider)
+    .first<{ id: string }>();
+  if (!row) return null;
+  const auth = createBetterAuth(env, undefined, undefined, undefined, { providerTokens });
+  const api = auth.api as unknown as {
+    getAccessToken: (input: {
+      body: { accountId: string; userId: string };
+    }) => Promise<{ accessToken?: string; accessTokenExpiresAt?: Date; scopes: string[] }>;
+  };
+  const found = await api.getAccessToken({ body: { accountId: row.id, userId } }).catch(() => null);
+  const over = found?.accessTokenExpiresAt && new Date(found.accessTokenExpiresAt).getTime() <= Date.now();
+  return found?.accessToken && !over ? { accessToken: found.accessToken, scopes: found.scopes } : null;
 }
 
 /** The headers Better Auth is given, and whether they carry credentials (cookie names read as in the sdk's CSRF guard). */

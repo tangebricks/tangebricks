@@ -1,3 +1,5 @@
+import { PROVIDER_TOKEN_PATHS } from "./provider-tokens.ts";
+
 /**
  * Story 6.17: auth profiles. No password hash that meets OWASP's minimum fits the Workers Free plan's 10 ms of CPU per
  * request (story 6.10's scrypt takes about 155 ms), so the default profile, "free", has no passwords: people sign up and
@@ -41,6 +43,8 @@ const NOT_OFFERED_PATHS: ReadonlySet<string> = new Set([
   "/email-otp/change-email",
   // Story 6.17 review: email verification by code is not offered (no code of that kind is ever mailed).
   "/email-otp/verify-email",
+  // Story 14.21: no provider token reaches a browser.
+  ...PROVIDER_TOKEN_PATHS,
 ]);
 
 /**
