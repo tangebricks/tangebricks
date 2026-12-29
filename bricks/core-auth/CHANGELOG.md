@@ -9,7 +9,8 @@
   `/auth/get-access-token`, `/auth/refresh-token` and `/auth/account-info` now answer 404.
   - **Your app does not call GitHub's or Google's API for its users:** nothing to change. A token GitHub gave out earlier stays valid
     at GitHub; to end those too, use "Revoke all user tokens" in the settings of your OAuth app there. Copies also stay in
-    older database backups.
+    older database backups. The migration runs before the new code is live, so a sign-in in between can still store one until
+    that user's next sign-in: run the `UPDATE` in the README's "Calling a provider's API" once after the deploy.
   - **It does:** pass `providerTokens` to `createAuthRoutes` in `src/index.ts`, naming the provider and the scopes, and
     read a token on the server with `providerAccessToken`. Each is stored encrypted. The old ones are cleared all the same, so each user
     signs in with that provider once more before you have one again. See "Calling a provider's API" in the README.

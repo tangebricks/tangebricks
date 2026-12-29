@@ -28,12 +28,17 @@ export const askedOf = (tokens: ProviderTokenOptions, provider: "github" | "goog
 });
 
 /**
- * An account row before it is written, without the tokens the app does not keep. An update that does not name its provider
- * is the refresh of a kept token, or a password change.
+ * An account row before it is written, without the tokens the app does not keep. Kept are only those the provider itself gave
+ * this app, at the callback: one that a client posts next to an ID token is not checked by anyone, so it is left out and a
+ * stored one stays. An update that names no provider is the refresh of a kept token, or a password change.
  */
-export function withoutTokens(account: { providerId?: unknown }, tokens: ProviderTokenOptions) {
-  const keeps = account.providerId === undefined ? Boolean(tokens.github ?? tokens.google) : kept(tokens, account.providerId);
-  return { data: { idToken: null, ...(keeps ? {} : { accessToken: null, refreshToken: null, accessTokenExpiresAt: null, refreshTokenExpiresAt: null }) } };
+export function withoutTokens(account: { providerId?: unknown }, tokens: ProviderTokenOptions, path: string | undefined) {
+  if (account.providerId === undefined) return { data: { idToken: null } };
+  if (!kept(tokens, account.providerId)) {
+    return { data: { idToken: null, accessToken: null, refreshToken: null, accessTokenExpiresAt: null, refreshTokenExpiresAt: null } };
+  }
+  if (path?.startsWith("/callback/")) return { data: { idToken: null } };
+  return { data: { idToken: null, accessToken: undefined, refreshToken: undefined, accessTokenExpiresAt: undefined, refreshTokenExpiresAt: undefined } };
 }
 
 /** What a client may add to the address of a sign-in: how the provider's page looks, never what it asks for. */
@@ -41,13 +46,17 @@ const PAGE_PARAMS = new Set(["prompt", "hd", "hl", "login", "allow_signup"]);
 
 /** A provider that asks for the app's own scopes, whatever the client that starts the sign-in adds. */
 export function withOwnScopes(provider: OAuthProvider): OAuthProvider {
+  // Google gives a refresh token only after the consent page.
+  const ownPrompt = (provider.options as { accessType?: string } | undefined)?.accessType === "offline";
   return {
     ...provider,
     createAuthorizationURL: (data) =>
       provider.createAuthorizationURL({
         ...data,
         scopes: undefined,
-        additionalParams: Object.fromEntries(Object.entries(data.additionalParams ?? {}).filter(([name]) => PAGE_PARAMS.has(name))),
+        additionalParams: Object.fromEntries(
+          Object.entries(data.additionalParams ?? {}).filter(([name]) => PAGE_PARAMS.has(name) && !(ownPrompt && name === "prompt")),
+        ),
       }),
   };
 }

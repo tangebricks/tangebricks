@@ -231,6 +231,14 @@ describe("provider tokens", () => {
     // A key that no longer opens it: no token, and no error.
     expect(await providerAccessToken({ ...ENV, BETTER_AUTH_SECRET: "another-secret-key-0123456789abcdefghij" }, BOTH_KEPT, userId, "google")).toBeNull();
 
+    // Google fails once: asked again.
+    await db.prepare(`UPDATE "account" SET "accessTokenExpiresAt" = '2020-01-01T00:00:00.000Z'`).run();
+    const answers = globalThis.fetch;
+    let failed = 0;
+    vi.stubGlobal("fetch", async (...args: Parameters<typeof fetch>) => (failed++ === 0 ? new Response("busy", { status: 503 }) : answers(...args)));
+    expect((await providerAccessToken(ENV, BOTH_KEPT, userId, "google"))?.accessToken).toBe("ya29.second");
+    vi.stubGlobal("fetch", answers);
+
     // Run out: refreshed, and stored encrypted again, still without the ID token that came with it.
     await db.prepare(`UPDATE "account" SET "accessTokenExpiresAt" = '2020-01-01T00:00:00.000Z'`).run();
     expect((await providerAccessToken(ENV, BOTH_KEPT, userId, "google"))?.accessToken).toBe("ya29.second");
@@ -240,6 +248,25 @@ describe("provider tokens", () => {
     // Run out with nothing to refresh it.
     await db.prepare(`UPDATE "account" SET "accessTokenExpiresAt" = '2020-01-01T00:00:00.000Z', "refreshToken" = NULL`).run();
     expect(await providerAccessToken(ENV, BOTH_KEPT, userId, "google")).toBeNull();
+  });
+
+  test("a token that a client posts is not taken for the provider's, and does not replace one", async () => {
+    const browser = new Browser();
+    const idToken = { token: await googleToken(), accessToken: "posted", refreshToken: "posted" };
+    const post = async (path: string) => expect((await browser.send("POST", path, { provider: "google", idToken }, keeping)).status).toBe(200);
+    await post("/api/auth/sign-in/social");
+    await post("/api/auth/link-social");
+    expect(await accounts()).toMatchObject([{ accessToken: null, refreshToken: null, idToken: null }]);
+    await signIn(browser, "google", keeping);
+    await post("/api/auth/sign-in/social");
+    await post("/api/auth/link-social");
+    expect((await providerAccessToken(ENV, BOTH_KEPT, (await browser.userId())!, "google"))?.accessToken).toBe("ya29.clear");
+    expect((await accounts())[0]!.idToken).toBeNull();
+  });
+
+  test("with offline access the consent page is not a client's to skip", async () => {
+    const url = await start(new Browser(), "google", { additionalParams: { prompt: "none" } }, keeping);
+    expect(url.searchParams.get("prompt")).toBe("consent");
   });
 
   test("keeping one provider's tokens does not keep the other's", async () => {
@@ -317,6 +344,20 @@ describe("one provider account, one user", () => {
       expect((await accounts()).filter((row) => row.providerId === "github").map((row) => row.userId)).toEqual(["u-other"]);
       expect(await who.userId()).toBe(who === browser ? me : null);
     }
+  });
+
+  test("a link shared with another user does not count as a way in", async () => {
+    const noMail = new Hono<{ Bindings: AuthEnv }>();
+    noMail.route("/api", createAuthRoutes() as never);
+    const browser = new Browser();
+    await signIn(browser, "google");
+    await db.prepare('DROP TRIGGER "account_identity_once"').run();
+    await addUser("u-other", "other@example.com");
+    await addAccount("mine", (await browser.userId())!);
+    await addAccount("theirs", "u-other");
+    const google = (await accounts()).find((row) => row.providerId === "google")!;
+    const res = await browser.send("POST", "/api/auth/unlink-account", { accountId: google.id }, noMail as never);
+    expect([res.status, res.json.code]).toEqual([400, "FAILED_TO_UNLINK_LAST_ACCOUNT"]);
   });
 
   test("of two unlinks at the same moment one is refused when nothing else signs the user in", async () => {

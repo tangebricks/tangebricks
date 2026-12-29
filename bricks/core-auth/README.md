@@ -367,11 +367,13 @@ encrypted with `BETTER_AUTH_SECRET`; an ID token never is. Read one in your own 
 
 ```ts
 import { providerAccessToken } from "@tangebricks/core-auth";
-const token = await providerAccessToken(env, providerTokens, userId, "github"); // { accessToken, scopes } or null
+const token = await providerAccessToken(env, providerTokens, userId, "github"); // { accessToken } or null
 ```
 
-`null` means the user has to sign in with that provider (again): they never did, the token has run out and cannot be
-refreshed, or `BETTER_AUTH_SECRET` was replaced. Never send the token to a browser; Better Auth's endpoints that would
+`null` means there is no working token now. Usually the user has to sign in with that provider (again): they never did, the
+token has run out and cannot be refreshed, or `BETTER_AUTH_SECRET` was replaced. It is also `null` when the provider could
+not be reached for a refresh, so try again later before you ask the user. The user may not have granted every scope: expect the API to
+refuse a call. A token that a client posts with an ID token (`idToken.accessToken`) is not stored. Never send the token to a browser; Better Auth's endpoints that would
 (`/auth/get-access-token`, `/auth/refresh-token`) answer 404. Scopes a client sends with a sign-in are ignored.
 
 If you turn this off again, stored tokens go when each user next signs in with that provider. To clear them all at once:

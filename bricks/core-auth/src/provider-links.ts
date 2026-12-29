@@ -81,13 +81,20 @@ export async function mayUnlink(
   options: { mailer?: TransactionalEmailSender | undefined; passwords: boolean },
 ): Promise<boolean> {
   const rows =
-    (await env.DB.prepare('SELECT "id", "providerId" FROM "account" WHERE "userId" = ?').bind(user.id).all<{ id: string; providerId: string }>()).results ?? [];
+    (
+      await env.DB.prepare(`SELECT "id", "providerId", ${SHARED} AS "shared" FROM "account" a WHERE "userId" = ?`)
+        .bind(user.id)
+        .all<{ id: string; providerId: string; shared: number }>()
+    ).results ?? [];
   if (!rows.some((row) => row.id === accountId)) return true;
   const on = signInProviders(env, options.passwords);
-  if (rows.some((row) => row.id !== accountId && on.includes(row.providerId))) return true;
+  if (rows.some((row) => row.id !== accountId && !row.shared && on.includes(row.providerId))) return true;
   if (!mailArrives(options.mailer, env)) return false;
   return Boolean(user.emailVerified) || Boolean(await env.DB.prepare('SELECT 1 AS "one" FROM "passkey" WHERE "userId" = ? LIMIT 1').bind(user.id).first());
 }
+
+/** Whether account `a` is another user's too (migration 0004 leaves those): it signs in to neither. */
+const SHARED = `EXISTS (SELECT 1 FROM "account" b WHERE b."providerId" = a."providerId" AND b."accountId" = a."accountId" AND b."userId" <> a."userId")`;
 
 /** The kinds of account that sign in on this app. */
 const signInProviders = (env: SocialEnv, passwords: boolean): string[] => [
@@ -106,7 +113,7 @@ export async function dropAccountWithAnother(
 ): Promise<LinkRefusal | null> {
   const on = signInProviders(env, options.passwords);
   const dropped = await env.DB.prepare(
-    `DELETE FROM "account" WHERE "id" = ?1 AND EXISTS (SELECT 1 FROM "account" WHERE "userId" = ?2 AND "id" <> ?1 AND "providerId" IN (SELECT value FROM json_each(?3)))`,
+    `DELETE FROM "account" WHERE "id" = ?1 AND EXISTS (SELECT 1 FROM "account" a WHERE "userId" = ?2 AND "id" <> ?1 AND NOT ${SHARED} AND "providerId" IN (SELECT value FROM json_each(?3)))`,
   )
     .bind(account.id, account.userId, JSON.stringify(on))
     .run();

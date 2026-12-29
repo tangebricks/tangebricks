@@ -544,7 +544,7 @@ export function createBetterAuth(
       // their account.
       account: {
         create: {
-          before: async (account: { providerId?: unknown }) => withoutTokens(account, tokens),
+          before: async (account: { providerId?: unknown }, ctx: unknown) => withoutTokens(account, tokens, (ctx as SigningInContext | null)?.path),
           after: async (account: { id: string; providerId: string; userId: string }, ctx: unknown) => {
             // An ID token posted to /link-social links without `validateUserInfo`: Better Auth compared its email with the session's.
             const request = ctx as SigningInContext | null | undefined;
@@ -557,7 +557,7 @@ export function createBetterAuth(
             if (mailer) await deliver(signInMethodAddedEmail(email, account.userId, account.providerId));
           },
         },
-        update: { before: async (account: { providerId?: unknown }) => withoutTokens(account, tokens) },
+        update: { before: async (account: { providerId?: unknown }, ctx: unknown) => withoutTokens(account, tokens, (ctx as SigningInContext | null)?.path) },
         delete: {
           before: async (account: { id: string; userId: string }, ctx: unknown) => {
             // Story 14.21: `mayUnlink` said yes before this; of two requests at the same moment only one may still be right.
@@ -751,15 +751,15 @@ export function createBetterAuth(
 
 /**
  * Story 14.21: a working access token of a user, for server code that calls GitHub's or Google's API. It is refreshed first
- * when it has run out and there is a refresh token. Null when there is none that works: the user signs in with that provider
- * again. `providerTokens` is what `createAuthRoutes` was given. The answer is a credential: never send it to a browser.
+ * when it has run out and there is a refresh token. Null when there is none that works now: the provider could not be reached,
+ * or the user has to sign in with it again. `providerTokens` is what `createAuthRoutes` was given. The answer is a credential: never send it to a browser.
  */
 export async function providerAccessToken(
   env: AuthEnv,
   providerTokens: ProviderTokenOptions,
   userId: string,
   provider: "github" | "google",
-): Promise<{ accessToken: string; scopes: string[] } | null> {
+): Promise<{ accessToken: string } | null> {
   if (!providerTokens[provider]) return null;
   const row = await env.DB.prepare(
     'SELECT "id" FROM "account" WHERE "userId" = ? AND "providerId" = ? AND "accessToken" IS NOT NULL ORDER BY "updatedAt" DESC LIMIT 1',
@@ -769,13 +769,15 @@ export async function providerAccessToken(
   if (!row) return null;
   const auth = createBetterAuth(env, undefined, undefined, undefined, { providerTokens });
   const api = auth.api as unknown as {
-    getAccessToken: (input: {
-      body: { accountId: string; userId: string };
-    }) => Promise<{ accessToken?: string; accessTokenExpiresAt?: Date; scopes: string[] }>;
+    getAccessToken: (input: { body: { accountId: string; userId: string } }) => Promise<{ accessToken?: string; accessTokenExpiresAt?: Date }>;
   };
-  const found = await api.getAccessToken({ body: { accountId: row.id, userId } }).catch(() => null);
+  const get = () => api.getAccessToken({ body: { accountId: row.id, userId } });
+  // Once more: another request may have refreshed it at the same moment, and used up the refresh token this one had.
+  const found = await get()
+    .catch(get)
+    .catch(() => null);
   const over = found?.accessTokenExpiresAt && new Date(found.accessTokenExpiresAt).getTime() <= Date.now();
-  return found?.accessToken && !over ? { accessToken: found.accessToken, scopes: found.scopes } : null;
+  return found?.accessToken && !over ? { accessToken: found.accessToken } : null;
 }
 
 /** The headers Better Auth is given, and whether they carry credentials (cookie names read as in the sdk's CSRF guard). */
