@@ -1,6 +1,6 @@
 // Story 13.4: every page reads its statuses from the one table, so History, Deploys, Overview, Monitor, Connections,
 // the Inbox and the phone agree on each state, and a state Studio doesn't know reads "Unknown", never success or live.
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DEPLOY_AUDIT_STATUSES } from "../../studio-api/src/rollback-target.ts";
@@ -99,9 +99,12 @@ describe("every status studio-api records for a deploy has a row (story 13.4)", 
     expect(deployTitle(deploy(status))).not.toMatch(/unknown state/);
   });
 
-  it("the list is every status index.ts and rollback-target.ts write for those actions", () => {
+  it("the list is every status studio-api writes for those actions", () => {
     const written = new Set<string>();
-    for (const file of ["index.ts", "rollback-target.ts"]) {
+    // every source file: a route that moves out of index.ts is still read
+    const files = readdirSync(STUDIO_API_SRC, { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".ts"));
+    expect(files).toContain("index.ts");
+    for (const file of files) {
       const source = readFileSync(join(STUDIO_API_SRC, file), "utf8");
       // each audit write, from its call to the end of its object
       for (const call of source.split(/recordStudioAuditLog\(|await record\(/).slice(1)) {
