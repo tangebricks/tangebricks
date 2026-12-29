@@ -68,7 +68,7 @@ Skipped conformance checks:
 
 ## Attack tests
 
-Cross-tenant attack suite: 120 cases over 21 routes, 0 failures. What it attacks: [threat model](../threat-model.md).
+Cross-tenant attack suite: 163 cases over 27 routes, 0 failures. What it attacks: [threat model](../threat-model.md).
 
 | Method | Route | Cases | Failures |
 | :-- | :-- | --: | :-- |
@@ -90,9 +90,15 @@ Cross-tenant attack suite: 120 cases over 21 routes, 0 failures. What it attacks
 | POST | `/api/auth/passkey/verify-authentication` | 6 | 0 |
 | GET | `/api/auth/passkey/generate-register-options` | 5 | 0 |
 | POST | `/api/auth/passkey/verify-registration` | 6 | 0 |
+| POST | `/api/auth/email-change/request` | 7 | 0 |
+| POST | `/api/auth/email-change/confirm` | 7 | 0 |
 | GET | `/api/auth/methods` | 5 | 0 |
 | POST | `/api/auth/logout` | 6 | 0 |
 | GET | `/api/auth/me` | 5 | 0 |
+| GET | `/api/auth/sessions` | 6 | 0 |
+| POST | `/api/auth/sessions/revoke-others` | 7 | 0 |
+| POST | `/api/auth/account/delete` | 7 | 0 |
+| DELETE | `/api/auth/sessions/:id` | 9 | 0 |
 
 Not attacked:
 
