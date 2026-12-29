@@ -12,11 +12,12 @@ ALTER TABLE sub_subscriptions ADD COLUMN base_period_end TEXT;
 ALTER TABLE sub_subscriptions ADD COLUMN base_cancel_at_period_end INTEGER;
 
 -- What is known about one provider subscription. The workspace's plan row is worked out from these facts, of all its links.
--- paid_through only moves forward; canceled_at is the earliest time the provider gave.
+-- paid_through moves back only with the first payment on changed terms; canceled_at is the earliest time the provider gave.
 -- plan_id, amount_minor and currency are the terms the next payment must match; paid_plan_id is what paid_through was paid for.
 -- access_ends_at: when a plan paid through that period ends (with the grace period, or without once canceled).
 -- failed_period: the end of the latest unpaid period a charge failed for; failed_since: the first failure after paid_through.
--- stopped_period: the paid_through at which a member canceled here (stopped_now = 1: at once); a later payment outdates it.
+-- stopped_period: the paid_through a member canceled here, at stopped_at (stopped_now = 1: at once). A new payment clears all
+-- three; one that was made before stopped_at and arrives after it is covered by the cancel.
 -- revision guards each change: a writer that read an older revision changes nothing and reads again.
 CREATE TABLE IF NOT EXISTS sub_provider_links (
   provider_subscription_id TEXT PRIMARY KEY CHECK (length(provider_subscription_id) BETWEEN 1 AND 128),
@@ -32,6 +33,7 @@ CREATE TABLE IF NOT EXISTS sub_provider_links (
   failed_period TEXT,
   failed_since TEXT,
   stopped_period TEXT,
+  stopped_at TEXT,
   stopped_now INTEGER NOT NULL DEFAULT 0 CHECK (stopped_now IN (0, 1)),
   dunning_next_at TEXT,
   revision INTEGER NOT NULL DEFAULT 0,
@@ -43,7 +45,7 @@ CREATE INDEX IF NOT EXISTS sub_provider_links_dunning_idx ON sub_provider_links(
 
 -- Every provider event acted on, once by its id. outcome 'refused:<field>' is a payment that was received and not applied,
 -- because that field is not the linked one, and 'settled:<field>' one the app's owner has dealt with; amount_minor and
--- currency are what the provider said was paid. period_end: the end of the period the event is about.
+-- currency are what the provider said was paid. period_start and period_end: the period the event is about.
 CREATE TABLE IF NOT EXISTS sub_provider_events (
   event_id TEXT PRIMARY KEY CHECK (length(event_id) BETWEEN 1 AND 255),
   workspace_id TEXT NOT NULL,
@@ -51,6 +53,7 @@ CREATE TABLE IF NOT EXISTS sub_provider_events (
   type TEXT NOT NULL CHECK (type IN ('paid', 'payment_failed', 'canceled')),
   outcome TEXT NOT NULL,
   occurred_at TEXT NOT NULL,
+  period_start TEXT,
   period_end TEXT,
   amount_minor INTEGER,
   currency TEXT,

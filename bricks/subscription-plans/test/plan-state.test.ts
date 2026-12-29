@@ -282,7 +282,8 @@ describe("linking and canceling", () => {
     await link();
     await paid(app, -1, 29);
     await cancel();
-    expect([await linkCovers(db, "ws_a", 900), await linkCovers(db, "ws_a", 4900)]).toEqual([true, false]);
+    const covers = (id: string, price_cents: number) => linkCovers(db, "ws_a", { id, price_cents, billing_interval: "month" });
+    expect([await covers("basic", 900), await covers("pro", 4900)]).toEqual([true, false]);
   });
 
   it("goes back to a linked plan that is paid for when a plan the app granted ends", async () => {

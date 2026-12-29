@@ -8,9 +8,9 @@ import { createPlanEntitlementMiddleware } from "./middleware.ts";
 import type { PlanEnv } from "./middleware.ts";
 import type { CreditPeriod, PlanAuditRecorder, PlanCreditCharger, PlanCreditsConfig } from "./credits.ts";
 import { parsePlanCatalog, planCatalogEnsurer } from "./catalog.ts";
-import { PLAN_ORDER_ID, confirmPlanOrder, createPlanOrder, hasPendingCheckout } from "./payments.ts";
+import { PLAN_ORDER_ID, confirmPlanOrder, createPlanOrder, hasPendingCheckout, linkCovers } from "./payments.ts";
 import { PLAN_PERMISSIONS } from "./permissions.ts";
-import { graceDaysOf, linkCovers } from "./past-due.ts";
+import { graceDaysOf } from "./past-due.ts";
 import { listUnappliedPayments, paidNotInForce, receiveSubscriptionEvent, unappliedPayment } from "./subscription-webhook.ts";
 
 /**
@@ -355,7 +355,7 @@ export function createPlanRoutes(options: PlanRouteOptions = {}): Hono<PlanEnv> 
     if (plan.price_cents <= 0) {
       return fail(c, 400, "PLAN_NOT_PRICED", `Plan "${plan.id}" has no price; switch to it with POST /subscriptions/change.`);
     }
-    if (await linkCovers(c.env.DB, ctx.workspaceId, plan.price_cents)) {
+    if (await linkCovers(c.env.DB, ctx.workspaceId, plan)) {
       return fail(
         c,
         409,

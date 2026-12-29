@@ -3,8 +3,8 @@ import type { D1Like, SubscriptionEvent } from "@tangebricks/sdk";
 import { auditPlanEvent, grantPaidPlanCredits } from "./credits.ts";
 import type { PlanCreditsConfig } from "./credits.ts";
 import { dropPendingEvent, keepPendingEvent, pendingEventsOf } from "./pending-events.ts";
-import { accessEndsAt, factsAfter, factsUnchanged, isStopped, planInForce, planRowFrom, readBillingFacts, sameRow, storeRow } from "./plan-state.ts";
-import type { FailedPeriod, ProviderLinkRow } from "./plan-state.ts";
+import { accessEndsAt, factsAfter, factsUnchanged, planInForce, planRowFrom, readBillingFacts, sameRow, storeRow } from "./plan-state.ts";
+import type { Charge, ChargeHistory, ProviderLinkRow } from "./plan-state.ts";
 
 /**
  * Story 14.11 (beta): what a provider's subscription events do to a workspace's plan (docs/billing-past-due.md).
@@ -162,6 +162,20 @@ async function findLink(db: D1Like, subscriptionId: string): Promise<ProviderLin
   );
 }
 
+/** The charges recorded for a subscription. A payment that was refused, or settled after that, paid for nothing. */
+async function chargesOf(db: D1Like, link: ProviderLinkRow): Promise<ChargeHistory> {
+  const rows = (
+    await db
+      .prepare(
+        "SELECT type, period_start AS start, period_end AS end, occurred_at AS at FROM sub_provider_events " +
+          "WHERE provider_subscription_id = ? AND workspace_id = ? AND type IN ('paid', 'payment_failed') AND outcome IN ('applied', 'recorded')",
+      )
+      .bind(link.provider_subscription_id, link.workspace_id)
+      .all<Charge & { type: string }>()
+  ).results;
+  return { paid: rows.filter((r) => r.type === "paid"), failed: rows.filter((r) => r.type === "payment_failed") };
+}
+
 export type SubscriptionEventResult =
   | { status: "applied"; workspaceId: string; state: string }
   /** Recorded, but the plan in force does not change: an older period, a canceled plan, or another plan that is paid for. */
@@ -205,18 +219,7 @@ export async function applySubscriptionEvent(db: D1Like, event: SubscriptionEven
     const facts = await readBillingFacts(db, link.workspace_id);
     const before = facts.links.find((l) => l.provider_subscription_id === link.provider_subscription_id);
     if (!before || mismatchOf(before, event)) continue; // changed since it was looked up: read again
-    // From the earlier of the two: a payment on changed terms may end before what was paid.
-    const paidEnd = before.paid_through ?? "";
-    const failuresAfter = event.type === "paid" && event.period!.end < paidEnd ? event.period!.end : paidEnd;
-    const failures = (
-      await db
-        .prepare(
-          "SELECT period_end, MIN(occurred_at) AS since FROM sub_provider_events WHERE provider_subscription_id = ? AND workspace_id = ? AND type = 'payment_failed' AND period_end > ? GROUP BY period_end",
-        )
-        .bind(link.provider_subscription_id, link.workspace_id, failuresAfter)
-        .all<FailedPeriod>()
-    ).results;
-    const after = factsAfter(before, event, failures, options.graceDays, nowMs);
+    const after = factsAfter(before, event, await chargesOf(db, link), options.graceDays, nowMs);
     const row = planRowFrom({ ...facts, links: facts.links.map((l) => (l === before ? after : l)) }, nowMs);
     const managed = row !== null && row.provider_subscription_id === link.provider_subscription_id;
     // Whether this event says something new about the plan the workspace has now.
@@ -234,8 +237,8 @@ export async function applySubscriptionEvent(db: D1Like, event: SubscriptionEven
     const statements = [
       db
         .prepare(
-          `INSERT INTO sub_provider_events (event_id, workspace_id, provider_subscription_id, type, outcome, occurred_at, period_end, amount_minor, currency, apply_token, created_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${unchanged.sql} ` +
-            "ON CONFLICT (event_id) DO UPDATE SET outcome = excluded.outcome, period_end = excluded.period_end, apply_token = excluded.apply_token " +
+          `INSERT INTO sub_provider_events (event_id, workspace_id, provider_subscription_id, type, outcome, occurred_at, period_start, period_end, amount_minor, currency, apply_token, created_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${unchanged.sql} ` +
+            "ON CONFLICT (event_id) DO UPDATE SET outcome = excluded.outcome, period_start = excluded.period_start, period_end = excluded.period_end, apply_token = excluded.apply_token " +
             "WHERE outcome LIKE 'refused:%' AND workspace_id = excluded.workspace_id",
         )
         .bind(
@@ -245,6 +248,7 @@ export async function applySubscriptionEvent(db: D1Like, event: SubscriptionEven
           event.type,
           news ? "applied" : "recorded",
           event.occurredAt,
+          event.period?.start ?? null,
           event.period?.end ?? null,
           event.amountMinor ?? null,
           event.currency ?? null,
@@ -254,7 +258,7 @@ export async function applySubscriptionEvent(db: D1Like, event: SubscriptionEven
         ),
       db
         .prepare(
-          "UPDATE sub_provider_links SET paid_plan_id = ?, paid_through = ?, access_ends_at = ?, canceled_at = ?, failed_period = ?, failed_since = ?, dunning_next_at = ?, revision = revision + 1 " +
+          "UPDATE sub_provider_links SET paid_plan_id = ?, paid_through = ?, access_ends_at = ?, canceled_at = ?, failed_period = ?, failed_since = ?, stopped_period = ?, stopped_at = ?, stopped_now = ?, dunning_next_at = ?, revision = revision + 1 " +
             `WHERE provider_subscription_id = ? AND workspace_id = ? AND ${claimed}`,
         )
         .bind(
@@ -264,6 +268,9 @@ export async function applySubscriptionEvent(db: D1Like, event: SubscriptionEven
           after.canceled_at,
           after.failed_period,
           after.failed_since,
+          after.stopped_period,
+          after.stopped_at,
+          after.stopped_now,
           after.dunning_next_at,
           link.provider_subscription_id,
           link.workspace_id,
@@ -272,11 +279,15 @@ export async function applySubscriptionEvent(db: D1Like, event: SubscriptionEven
         ),
     ];
     if (row && !sameRow(row, facts.row)) statements.push(storeRow(db, link.workspace_id, row, nowMs, { sql: claimed, binds: [event.eventId, token] }));
-    // Every paid period is recorded as a paid plan order, once per period, so its plan credits are granted, and retried,
+    // Every paid period is recorded as a paid plan order, once per period and plan, so its plan credits are granted, and retried,
     // exactly as a one-off payment's are (credits.ts). A payment that arrived late was still paid.
     const order =
       event.type === "paid"
-        ? { order_id: await periodOrderId(link.provider_subscription_id, event.period!.end), workspace_id: link.workspace_id, plan_id: link.plan_id }
+        ? {
+            order_id: await periodOrderId(link.provider_subscription_id, event.period!.end, link.plan_id),
+            workspace_id: link.workspace_id,
+            plan_id: link.plan_id,
+          }
         : null;
     if (order) {
       statements.push(
@@ -319,9 +330,9 @@ export async function applySubscriptionEvent(db: D1Like, event: SubscriptionEven
   return { status: "busy" };
 }
 
-/** The plan order id of one paid period of a provider subscription. Not the form a one-off order has, so no webhook can name it. */
-async function periodOrderId(subscriptionId: string, periodEnd: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([subscriptionId, periodEnd])));
+/** The plan order id of one period of a provider subscription, paid for one plan. Not the form a one-off order has, so no webhook can name it. */
+async function periodOrderId(subscriptionId: string, periodEnd: string, planId: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([subscriptionId, periodEnd, planId])));
   return `plansub_${[...new Uint8Array(digest)]
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("")
@@ -387,16 +398,4 @@ function mismatchOf(link: ProviderLinkRow, event: SubscriptionEvent): "customer"
   if (event.type === "payment_failed") return null;
   if (event.amountMinor !== link.amount_minor) return "amount";
   return event.currency === link.currency ? null : "currency";
-}
-
-/**
- * True when paying once for a plan at this price would buy nothing: a linked subscription is paid for now, for a plan that
- * costs more, or as much and it will be renewed. (One that will not be renewed is extended by the purchase: payments.ts.)
- */
-export async function linkCovers(db: D1Like, workspaceId: string, priceMinor: number, nowMs: number = Date.now()): Promise<boolean> {
-  const { links } = await readBillingFacts(db, workspaceId);
-  return links.some((link) => {
-    if (!(Date.parse(link.paid_through ?? "") > nowMs) || (isStopped(link) && link.stopped_now === 1)) return false;
-    return link.price > priceMinor || (link.price === priceMinor && link.canceled_at === null && !isStopped(link));
-  });
 }

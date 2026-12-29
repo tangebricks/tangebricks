@@ -2,8 +2,19 @@ import type { D1Like } from "@tangebricks/sdk";
 import { scoped } from "@tangebricks/sdk";
 import { grantPlanCredits } from "./credits.ts";
 import type { PlanCreditsConfig } from "./credits.ts";
-import { accessEndsAt, factsUnchanged, planInForce, planRowFrom, readBillingFacts, settlePlanRow, storeRow, unlinkedRow } from "./plan-state.ts";
-import type { SqlCondition } from "./plan-state.ts";
+import {
+  accessEndsAt,
+  baseCanceled,
+  factsUnchanged,
+  planInForce,
+  planRowFrom,
+  readBillingFacts,
+  settlePlanRow,
+  stoppedLink,
+  storeRow,
+  unlinkedRow,
+} from "./plan-state.ts";
+import type { ManagedSubscriptionRow, SqlCondition } from "./plan-state.ts";
 
 /** How often a write is tried again when another one was first. */
 const WRITE_ATTEMPTS = 20;
@@ -189,18 +200,12 @@ export class PlanService {
    * default tier everywhere. Until the period ends, a plan set to cancel keeps its features.
    */
   async getSubscription(workspaceId: string, depth = 0): Promise<SubscriptionRecord> {
-    interface SubRow {
+    interface SubRow extends ManagedSubscriptionRow {
       workspace_id: string;
-      plan_id: string;
       status: "active" | "past_due" | "canceled" | "trialing";
-      current_period_end: string;
-      cancel_at_period_end: number;
       created_at: string;
       updated_at: string;
       credits_granted_period?: number | null;
-      provider_subscription_id: string | null;
-      grace_ends_at: string | null;
-      past_due_since: string | null;
     }
 
     const sub = await scoped(this.db, workspaceId).first<SubRow>("sub_subscriptions");
@@ -210,7 +215,8 @@ export class PlanService {
       const linked = sub.provider_subscription_id !== null;
       // Past the paid period of a linked plan, another plan that is paid for goes before its grace period.
       const due = linked ? !(Date.parse(sub.current_period_end) > this.clock()) : plan !== null && plan.price_cents > 0 && !(accessEndsAt(sub) > this.clock());
-      if (due && depth < 3 && (await this.settle(workspaceId))) return this.getSubscription(workspaceId, depth + 1);
+      // Read again whoever moved it: another read of the same moment may have been first, or a renewal.
+      if (due && depth < WRITE_ATTEMPTS && (await this.settle(workspaceId, sub))) return this.getSubscription(workspaceId, depth + 1);
       await this.grantCurrentPeriod({ ...sub, plan });
       return {
         workspace_id: sub.workspace_id,
@@ -245,23 +251,23 @@ export class PlanService {
 
   /**
    * Story 3.7: moves a priced subscription whose access has ended to the default tier, unless it was renewed meanwhile.
-   * Story 14.11: another plan the workspace has paid for takes over instead (plan-state.ts). True when the row changed.
+   * Story 14.11: another plan the workspace has paid for takes over instead (plan-state.ts). True when the row may no longer be `seen`.
    */
-  private settle(workspaceId: string): Promise<boolean> {
-    return settlePlanRow(this.db, workspaceId, { nowMs: this.clock(), defaultPlanId: () => this.defaultPlanId(), credits: this.credits });
+  private settle(workspaceId: string, seen: ManagedSubscriptionRow): Promise<boolean> {
+    return settlePlanRow(this.db, workspaceId, seen, { nowMs: this.clock(), defaultPlanId: () => this.defaultPlanId(), credits: this.credits });
   }
 
   /**
    * Story 14.11: records on the workspace's links that a member ended them here: one that is named, else all. It holds until
-   * a later period is paid. There is no renewal to wait for, so access ends with the paid period.
+   * something new is paid for (plan-state.ts). There is no renewal to wait for, so access ends with the paid period.
    */
   private stopLinks(workspaceId: string, immediately: boolean, only: string | null, condition: SqlCondition = { sql: "1 = 1", binds: [] }) {
     return this.db
       .prepare(
-        "UPDATE sub_provider_links SET stopped_now = CASE WHEN stopped_period IS paid_through AND stopped_now = 1 THEN 1 ELSE ? END, stopped_period = paid_through, access_ends_at = paid_through, " +
+        "UPDATE sub_provider_links SET stopped_now = CASE WHEN stopped_period IS paid_through AND stopped_now = 1 THEN 1 ELSE ? END, stopped_period = paid_through, stopped_at = ?, access_ends_at = paid_through, " +
           `dunning_next_at = NULL, revision = revision + 1 WHERE workspace_id = ? AND paid_through IS NOT NULL AND provider_subscription_id = COALESCE(?, provider_subscription_id) AND ${condition.sql}`,
       )
-      .bind(immediately ? 1 : 0, workspaceId, only, ...condition.binds);
+      .bind(immediately ? 1 : 0, new Date(this.clock()).toISOString(), workspaceId, only, ...condition.binds);
   }
 
   /**
@@ -458,28 +464,31 @@ export class PlanService {
   }
 
   /**
-   * Cancels a workspace's subscription (at period end or immediately). Another plan it has paid for takes over then.
+   * Cancels a workspace's subscription (at period end or immediately). Another plan it has paid for takes over then. False
+   * when there is none. Stored only while the plan and the links are still what was read, else read again; what is canceled
+   * stays the plan that was in force when it was asked, also when a payment for another one lands meanwhile. Throws when it
+   * could not be stored.
    */
   async cancelSubscription(workspaceId: string, immediately = false): Promise<boolean> {
-    const linkedTo = (await scoped(this.db, workspaceId).first<{ provider_subscription_id: string | null }>("sub_subscriptions"))?.provider_subscription_id;
-    if (linkedTo) {
-      await this.stopLinks(workspaceId, immediately, linkedTo).run();
-      await this.settle(workspaceId);
+    let target: string | null | undefined;
+    for (let attempt = 1; attempt <= WRITE_ATTEMPTS; attempt += 1) {
+      const nowMs = this.clock();
+      const facts = await readBillingFacts(this.db, workspaceId);
+      if (!facts.row) return false;
+      if (target === undefined) target = facts.row.provider_subscription_id;
+      const canceled = target === null ? baseCanceled(facts.row, immediately) : facts.row;
+      const links = facts.links.map((link) => (link.provider_subscription_id === target ? stoppedLink(link, immediately, nowMs) : link));
+      const row = planRowFrom({ ...facts, links, row: canceled }, nowMs) ?? canceled;
+      const moved = row.provider_subscription_id !== facts.row.provider_subscription_id;
+      const statements = [storeRow(this.db, workspaceId, row, nowMs, factsUnchanged(workspaceId, facts), this.creditsOn && moved)];
+      // Holds only if the statement before it stored the row and no link changed since they were read.
+      if (target !== null) statements.push(this.stopLinks(workspaceId, immediately, target, factsUnchanged(workspaceId, { ...facts, row })));
+      if (((await this.db.batch(statements))[0]?.meta.changes ?? 0) === 0) continue;
+      // Only the default tier is left to move to, when what was canceled had ended already; the next read would do the same.
+      if (facts.links.length > 0) await this.settle(workspaceId, row);
       return true;
     }
-    const now = new Date().toISOString();
-    const result = immediately
-      ? await scoped(this.db, workspaceId).update("sub_subscriptions", {
-          status: "canceled",
-          updated_at: now,
-        })
-      : await scoped(this.db, workspaceId).update("sub_subscriptions", {
-          cancel_at_period_end: 1,
-          updated_at: now,
-        });
-
-    if (immediately && (await readBillingFacts(this.db, workspaceId)).links.length > 0) await this.settle(workspaceId);
-    return result.meta.changes > 0;
+    throw new Error("the plan kept changing; try again");
   }
 
   /**

@@ -3,6 +3,7 @@ import type { D1Like, GatewayOrder, PaymentGateway, PaymentMismatchField } from 
 import { auditPlanEvent, grantPaidPlanCredits } from "./credits.ts";
 import type { PaidPlanCreditOutcome, PlanCreditsConfig } from "./credits.ts";
 import { baseOf, factsUnchanged, isStopped, planRowFrom, readBillingFacts, storeRow, unlinkedRow } from "./plan-state.ts";
+import type { BillingFacts, ManagedSubscriptionRow, ProviderLinkRow } from "./plan-state.ts";
 
 /**
  * Story 3.7: a paid plan change waits for a verified payment.
@@ -171,6 +172,41 @@ export async function confirmPlanOrder(
   return { status: "applied", workspaceId: order.workspace_id, planId: order.plan_id, refill: await refillSafely(db, options.credits, order, nowMs) };
 }
 
+/** A linked plan that will not be renewed: the provider or a member ended it, and what was paid for may still run. */
+const willEnd = (link: ProviderLinkRow): boolean => link.canceled_at !== null || isStopped(link);
+const endedAtOnce = (link: ProviderLinkRow): boolean => isStopped(link) && link.stopped_now === 1;
+
+/** The period that paying once for a plan at `nowMs` buys, and when it starts. */
+function periodBought(facts: BillingFacts, plan: { id: string; billing_interval: string }, nowMs: number): { from: number; bought: ManagedSubscriptionRow } {
+  const held = baseOf(facts.row);
+  const ends = held?.plan_id === plan.id ? [Date.parse(held.current_period_end)] : [];
+  // A linked plan that was canceled and still runs is paid for already: the bought period follows it.
+  for (const link of facts.links)
+    if (link.paid_plan_id === plan.id && link.paid_through !== null && willEnd(link) && !endedAtOnce(link)) ends.push(Date.parse(link.paid_through));
+  const from = Math.max(nowMs, ...ends.filter(Number.isFinite));
+  return { from, bought: unlinkedRow(plan.id, paidPeriodEnd(from, plan.billing_interval)) };
+}
+
+/**
+ * True when paying once for this plan would buy nothing: a linked subscription is paid for now, for a plan that costs more,
+ * or as much and it will be renewed or runs longer than the period that would be bought. (The same plan is never the
+ * latter: once it will not be renewed, the bought period follows it.)
+ */
+export async function linkCovers(
+  db: D1Like,
+  workspaceId: string,
+  plan: { id: string; price_cents: number; billing_interval: string },
+  nowMs: number = Date.now(),
+): Promise<boolean> {
+  const facts = await readBillingFacts(db, workspaceId);
+  const boughtUntil = Date.parse(periodBought(facts, plan, nowMs).bought.current_period_end);
+  return facts.links.some((link) => {
+    const paidThrough = Date.parse(link.paid_through ?? "");
+    if (!(paidThrough > nowMs) || endedAtOnce(link)) return false;
+    return link.price > plan.price_cents || (link.price === plan.price_cents && (!willEnd(link) || paidThrough > boughtUntil));
+  });
+}
+
 /**
  * Moves the order from pending to applied, once, and stores the plan row it leads to, in one batch. A renewal of a plan
  * paid once, inside its period, extends that period; anything else starts now. Story 14.11: a linked subscription that is
@@ -184,14 +220,7 @@ async function applyPaidPeriod(
 ): Promise<{ renewal: boolean } | "already_processed" | "busy"> {
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const facts = await readBillingFacts(db, order.workspace_id);
-    const held = baseOf(facts.row);
-    const ends = held?.plan_id === order.plan_id ? [Date.parse(held.current_period_end)] : [];
-    // A linked plan that was canceled and still runs is paid for already: the bought period follows it.
-    for (const link of facts.links)
-      if (link.paid_plan_id === order.plan_id && link.paid_through !== null && (isStopped(link) ? link.stopped_now === 0 : link.canceled_at !== null))
-        ends.push(Date.parse(link.paid_through));
-    const from = Math.max(nowMs, ...ends.filter(Number.isFinite));
-    const bought = unlinkedRow(order.plan_id, paidPeriodEnd(from, plan.billing_interval));
+    const { from, bought } = periodBought(facts, { id: order.plan_id, ...plan }, nowMs);
     const row = planRowFrom({ ...facts, row: bought, basePrice: plan.price_cents }, nowMs) ?? bought;
     const token = crypto.randomUUID();
     const unchanged = factsUnchanged(order.workspace_id, facts);

@@ -9,6 +9,8 @@ import type { PlanCreditsConfig } from "./credits.ts";
  */
 const DAY_MS = 86_400_000;
 const ATTEMPTS = 5;
+/** The provider's times are whole seconds of another clock: a payment counts as made before a cancel only when it is older than this. */
+const CLOCK_MARGIN_MS = 5 * 60_000;
 
 export interface ProviderLinkRow {
   provider_subscription_id: string;
@@ -24,6 +26,7 @@ export interface ProviderLinkRow {
   failed_period: string | null;
   failed_since: string | null;
   stopped_period: string | null;
+  stopped_at: string | null;
   stopped_now: number;
   dunning_next_at: string | null;
   revision: number;
@@ -112,8 +115,23 @@ export function baseOf(row: ManagedSubscriptionRow | null): ManagedSubscriptionR
   return row.base_plan_id && row.base_period_end ? unlinkedRow(row.base_plan_id, row.base_period_end, row.base_cancel_at_period_end ?? 0) : null;
 }
 
-/** A member canceled this subscription here, and nothing was paid since. */
+/** A member canceled this subscription here, and nothing new was paid since. */
 export const isStopped = (link: ProviderLinkRow): boolean => link.stopped_period !== null && link.stopped_period === link.paid_through;
+/** The facts of a link that a member cancels now; `PlanService.stopLinks` writes the same. */
+export const stoppedLink = <T extends ProviderLinkRow>(link: T, immediately: boolean, nowMs: number): T => ({
+  ...link,
+  stopped_now: immediately || (isStopped(link) && link.stopped_now === 1) ? 1 : 0,
+  stopped_period: link.paid_through,
+  stopped_at: new Date(nowMs).toISOString(),
+  access_ends_at: link.paid_through,
+  dunning_next_at: null,
+});
+/** The row once a member canceled the plan it holds without a link, which may be the one underneath a linked plan. */
+export function baseCanceled(row: ManagedSubscriptionRow, immediately: boolean): ManagedSubscriptionRow {
+  if (row.provider_subscription_id === null) return immediately ? { ...row, status: "canceled" } : { ...row, cancel_at_period_end: 1 };
+  if (row.base_plan_id === null) return row;
+  return immediately ? { ...row, base_plan_id: null, base_period_end: null, base_cancel_at_period_end: null } : { ...row, base_cancel_at_period_end: 1 };
+}
 /** The renewal is unpaid, and somebody is expected to pay it. */
 export const isUnpaid = (link: ProviderLinkRow): boolean =>
   link.paid_through !== null && link.failed_period !== null && link.canceled_at === null && !isStopped(link);
@@ -224,21 +242,23 @@ export function storeRow(db: D1Like, workspaceId: string, row: ManagedSubscripti
 
 /**
  * Brings the plan row up to date with the facts and the time: another paid plan takes over, or a priced plan that ended
- * becomes the default tier. True when the row changed.
+ * becomes the default tier. True when the row may no longer be `seen`, the one the caller read, whoever changed it: the
+ * caller has to read again. False only when `seen` is still the row and is up to date.
  */
 export async function settlePlanRow(
   db: D1Like,
   workspaceId: string,
+  seen: ManagedSubscriptionRow,
   options: { nowMs: number; defaultPlanId: () => Promise<string>; credits: PlanCreditsConfig },
 ): Promise<boolean> {
   const { nowMs } = options;
   for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
     const facts = await readBillingFacts(db, workspaceId);
     let next = planRowFrom(facts, nowMs);
-    if (!facts.row || !next) return false;
+    if (!facts.row || !next) return true; // there is no row any more
     const priced = next.provider_subscription_id !== null || facts.basePrice > 0;
     if (priced && !(accessEndsAt(next) > nowMs)) next = unlinkedRow(await options.defaultPlanId(), new Date(nowMs + 3650 * DAY_MS).toISOString());
-    if (sameRow(facts.row, next)) return false;
+    if (sameRow(facts.row, next)) return !sameRow(facts.row, seen);
     // With plan credits off nothing reads the marker.
     const stored = await storeRow(
       db,
@@ -263,36 +283,58 @@ export async function settlePlanRow(
     }
     return true;
   }
-  return false;
+  return true; // other writers kept winning, so the row is not the one that was read
 }
 
-/** The charges that failed for one unpaid period. */
-export interface FailedPeriod {
-  period_end: string;
-  since: string;
+/** One charge the provider reported: the period it was for, and when it was paid or failed. */
+export interface Charge {
+  start: string | null;
+  end: string;
+  at: string;
 }
 
-/** The facts one matching event leads to, given the failures stored for the subscription. Pure. */
-export function factsAfter(link: PricedLink, event: SubscriptionEvent, failures: FailedPeriod[], graceDays: number, nowMs: number): PricedLink {
-  const next = { ...link };
+/** Every payment that was accepted and every failure of one subscription. */
+export interface ChargeHistory {
+  paid: Charge[];
+  failed: Charge[];
+}
+
+/**
+ * Whether a payment settles a failure for good, whatever terms come after it: it was for the same period; or it was made
+ * later and reaches the end of the period that failed, or starts no earlier than it (changed terms, billed anew). Only the
+ * provider's own times are compared, so the order of arrival does not matter.
+ */
+const settles = (paid: Charge, failed: Charge): boolean =>
+  (paid.start === failed.start && paid.end === failed.end) ||
+  (paid.at > failed.at && (paid.end >= failed.end || (paid.start !== null && failed.start !== null && paid.start >= failed.start)));
+
+/** The facts one matching event leads to, given the charges stored for the subscription before it. Pure. */
+export function factsAfter(link: PricedLink, event: SubscriptionEvent, history: ChargeHistory, graceDays: number, nowMs: number): PricedLink {
+  let next = { ...link };
   if (event.type === "canceled" && (next.canceled_at === null || event.occurredAt < next.canceled_at)) next.canceled_at = event.occurredAt;
   if (event.type === "paid") {
     const end = event.period!.end;
     // The first payment on changed terms replaces what was paid on the old ones, even when it ends sooner (a yearly plan
     // changed to a dearer monthly one): one subscription has one plan at the provider.
     const otherPlan = next.paid_plan_id !== link.plan_id && Date.parse(end) > nowMs;
-    if (next.paid_through === null || end > next.paid_through || otherPlan)
-      Object.assign(next, { paid_through: end, paid_plan_id: link.plan_id, price: link.terms_price });
+    if (next.paid_through === null || end > next.paid_through || otherPlan) {
+      next = { ...next, paid_through: end, paid_plan_id: link.plan_id, price: link.terms_price };
+      // It buys something new, so a cancel made before it is over. One made after it covers it too, however late it arrives.
+      const canceledAfter = link.stopped_at !== null && Date.parse(event.occurredAt) + CLOCK_MARGIN_MS < Date.parse(link.stopped_at);
+      if (isStopped(link)) next = canceledAfter ? { ...next, stopped_period: end } : { ...next, stopped_period: null, stopped_at: null, stopped_now: 0 };
+    }
   }
   if (next.paid_through !== null) {
-    if (next.canceled_at) next.access_ends_at = next.paid_through;
-    else if (next.paid_through !== link.paid_through) next.access_ends_at = new Date(Date.parse(next.paid_through) + graceDays * DAY_MS).toISOString();
+    if (next.canceled_at || isStopped(next)) next.access_ends_at = next.paid_through;
+    else if (next.paid_through !== link.paid_through || isStopped(link))
+      next.access_ends_at = new Date(Date.parse(next.paid_through) + graceDays * DAY_MS).toISOString();
   }
-  const all = event.type === "payment_failed" ? [...failures, { period_end: event.period!.end, since: event.occurredAt }] : failures;
-  // Only a payment that reaches the period a charge failed for clears that failure.
-  const open = all.filter((failure) => next.paid_through === null || failure.period_end > next.paid_through);
-  next.failed_period = open.reduce<string | null>((last, f) => (last === null || f.period_end > last ? f.period_end : last), null);
-  next.failed_since = open.reduce<string | null>((first, f) => (first === null || f.since < first ? f.since : first), null);
+  const charge = event.period && { start: event.period.start, end: event.period.end, at: event.occurredAt };
+  const paid = charge && event.type === "paid" ? [...history.paid, charge] : history.paid;
+  const failed = charge && event.type === "payment_failed" ? [...history.failed, charge] : history.failed;
+  const open = failed.filter((f) => (next.paid_through === null || f.end > next.paid_through) && !paid.some((p) => settles(p, f)));
+  next.failed_period = open.reduce<string | null>((last, f) => (last === null || f.end > last ? f.end : last), null);
+  next.failed_since = open.reduce<string | null>((first, f) => (first === null || f.at < first ? f.at : first), null);
   next.dunning_next_at = isUnpaid(next) ? (link.dunning_next_at ?? new Date(nowMs).toISOString()) : null;
   return next;
 }

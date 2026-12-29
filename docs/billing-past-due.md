@@ -21,16 +21,21 @@ customer portal link, are the second half and are not built yet: until then only
 A provider subscription is linked to exactly one workspace (`sub_provider_links`); a workspace may have several. These facts
 are kept for each:
 
-- **paid through**: the latest end of a period the provider says was paid, and the plan it was paid for. It only moves
-  forward.
+- **paid through**: the latest end of a period the provider says was paid, and the plan it was paid for. It moves back only
+  with the first payment on changed terms (see `changeLinkedTerms` below).
 - **canceled**: the provider ended the subscription. It never becomes uncanceled; a new subscription has a new id.
-- **failed period**: the latest unpaid period a charge failed for, and the first failure since the last paid period. Only a
-  payment that reaches that period clears it, so a late payment for an older one does not.
-- **stopped**: a member canceled it in the app, or switched to a free plan. It holds for the period that was paid then: a
-  payment for a later one puts the plan back, in full.
+- **failed period**: the latest unpaid period a charge failed for, and the first failure for what is unpaid. Only a payment
+  that reaches that period clears it, so a late payment for an older one does not. A failure that was cleared stays cleared
+  when the terms change and *paid through* moves back, and the first payment on changed terms clears a failure on the old
+  ones. This compares the provider's own times and periods, not the order of arrival.
+- **stopped**: a member canceled it in the app, or switched to a free plan. A payment that buys something new, a later period
+  or another plan, puts the plan back, in full. The same payment delivered again does not. Nor does a payment that was made
+  more than five minutes before the cancel and arrives after it: the cancel covers that one too. (The margin is there because the
+  provider's clock is another one.)
 
 After each event the workspace's plan is worked out from the facts of all its subscriptions and the plan it paid for once,
-if any (`plan-state.ts`). The order in which events arrive cannot matter:
+if any (`plan-state.ts`). The order in which events arrive cannot matter, and a cancel in the app counts from the moment it
+was made:
 
 1. Of the plans that are paid for now, the one with the higher price is in force (then the one that ends later). A
    subscription whose renewal has neither been paid nor failed yet counts until its grace period ends.
@@ -39,7 +44,10 @@ if any (`plan-state.ts`). The order in which events arrive cannot matter:
 
 When the plan in force ends, the next one takes over. A plan that is paid for and not in force is never hidden:
 `GET /subscriptions/current` lists it in `paid_not_in_force`, and so does `GET /plans/unapplied-payments` for a platform
-operator. Prices are compared as the plans have them, whatever their interval.
+operator.
+
+**Prices are compared as the plans have them, whatever their interval.** A plan of 9000 a year, bought once, goes before a
+linked plan of 4900 a month, although the monthly one costs more over the year. Keep this in mind if you offer both.
 
 Access always ends at *paid through* plus `pastDueGraceDays` (default 3), or at *paid through* itself when the plan is
 canceled or set to cancel. A failure event changes the label and starts the emails. It cannot move the end of access, so a
@@ -63,7 +71,7 @@ late, repeated or replayed one gains nothing.
 | `active`, `past_due` | default tier | The end of access has passed and nothing else is paid for. |
 | `past_due` | default tier | The provider ended the subscription, or a member canceled: there is nothing left to wait for. |
 | default tier | `active` | A paid event whose period is still running, such as one that arrived late. |
-| `canceled` | `active` | Only a paid event for a later period. A failure never reopens it. |
+| `canceled` | `active` | Only a paid event that buys something new: a later period, or another plan. A failure never reopens it. |
 
 What never changes a plan: a wrong, missing or stale signature (401), an event id already applied, recorded or settled, and an event whose
 customer, amount, currency or period is not what was linked. The signature and its five-minute limit are the proof: the
@@ -95,18 +103,22 @@ therefore not supported yet, and a renewal paid in full from a balance or a coup
 
 **Refunds and disputes** change nothing in the app yet. End the plan yourself if you refund it.
 
-**Plan credits** (`planCredits`) are granted once for each period that was paid, through the same path as a one-off
-payment, and tried again by the plan credit schedule if the wallet could not take them.
+**Plan credits** (`planCredits`) are granted once for each plan and period that was paid, through the same path as a one-off
+payment, and tried again by the plan credit schedule if the wallet could not take them. When the terms change and the same
+period is paid again for another plan, both payments were taken, so each plan's credits are granted, and retried, on their own.
 
 **Switching plans.** While a provider subscription pays for a plan, a switch to another priced plan is refused with 409
 `PLAN_MANAGED_BY_PROVIDER`: the provider would go on charging for the linked plan. A switch to a free plan, or
-`POST /subscriptions/cancel`, changes the plan here only. It does not stop the provider's subscription, and a later
-payment of it puts the plan back.
+`POST /subscriptions/cancel`, changes the plan here only. It does not stop the provider's subscription, and a new
+payment of it puts the plan back. A cancel applies to the plan that is in force when it is asked: if a payment for another
+plan lands at that moment, that other plan is not canceled. It answers success only once it is stored.
 
 A one-off paid period (`POST /subscriptions/checkout`) has no link and no grace period, and ends as it always did. Beside a
 linked subscription the same rule holds: the dearer one is in force, and the other runs underneath it. A checkout for a plan
 that a linked subscription already pays for, or for a cheaper one, is refused with 409 `PLAN_MANAGED_BY_PROVIDER`. When the
 linked one was canceled and its paid period still runs, the same plan can be bought, and the new period starts after it.
+Another plan at the same price can be bought only if its period would end later than the one that runs: otherwise it would
+never come into force, and the checkout is refused in the same way.
 
 A plan your own code assigns with `PlanService.subscribe` follows the same rule: a free one stops the linked plans here, a
 priced one runs beside them.
