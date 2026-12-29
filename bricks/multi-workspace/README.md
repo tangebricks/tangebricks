@@ -21,6 +21,8 @@ named in the path gets 404, so a workspace's existence never leaks. Writes on a 
 | `GET /workspaces/:id` | member | One workspace. |
 | `PATCH /workspaces/:id` `{ name }` | admin, owner | Renames it. |
 | `DELETE /workspaces/:id` | owner | Deletes it, with the other bricks' data (see `workspaceDataPurge`). |
+| `GET /workspaces/:id/two-factor` | member | `{ rule }`: `off`, `admins` or `everyone`. |
+| `PUT /workspaces/:id/two-factor` `{ rule }` | owner | Requires two-factor sign-in of the members (below). |
 | `GET /workspaces/:id/members` | member | `{ members: [{ userId, role, joinedAt }] }`. |
 | `PATCH /workspaces/:id/members/:userId` `{ role }` | see below | Sets a member's role. |
 | `DELETE /workspaces/:id/members/:userId` | strictly higher rank, or self | Removes a member; never the last owner (409 `LAST_OWNER`). |
@@ -39,6 +41,20 @@ named in the path gets 404, so a workspace's existence never leaks. Writes on a 
 - **Roles.** `PATCH /workspaces/:id/members/:userId` needs a caller ranking strictly above both the member's current
   role and the new one. So an owner moves members and admins between `member` and `admin`, and an admin cannot promote
   anyone. Nobody makes or unmakes an owner here, so the last owner is always kept, and nobody changes their own role.
+
+## Requiring two-factor sign-in (story 14.8)
+
+An owner can require [two-factor sign-in](../core-auth/README.md#two-factor-sign-in-story-148): of owners and admins
+(`admins`) or of every member (`everyone`). A member the rule covers who has not turned it on gets 403
+`TWO_FACTOR_SETUP_REQUIRED` on every route behind the workspace middleware and on the routes above, until they turn it on.
+They can still see the workspace and the rule, and leave.
+
+- Setting the rule, to any value, needs an owner who has two-factor on themselves and signed in within the last 10 minutes.
+- It asks core-auth 2.9.0, through the sdk's `secondFactorOf`. A caller from an identity brick that cannot say counts as not
+  having it, so do not set a rule in an app that also signs people in another way.
+- **API keys** are not covered: a key acts without a person signing in. Revoke the keys of members who should lose access.
+- An app that keeps its own workspace tables behind views has nowhere to store the rule: setting it answers 409
+  `NOT_SUPPORTED`.
 
 ## Account deletion (story 14.7)
 
@@ -63,6 +79,7 @@ action `<action>`), and only for a delegable permission: never for an owner-only
 | --- | --- | --- | --- |
 | `multi-workspace/workspace.delete` | Delete the workspace and all its data | owner | no |
 | `multi-workspace/workspace.rename` | Rename the workspace | owner, admin | yes |
+| `multi-workspace/workspace.set_two_factor` | Require two-factor sign-in of the members | owner | no |
 | `multi-workspace/invites.create` | Invite someone to the workspace | owner, admin | yes |
 | `multi-workspace/invites.revoke` | Revoke a pending invite | owner, admin | yes |
 | `multi-workspace/members.remove` | Remove another member from the workspace | owner, admin | yes |

@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.2.0 — a workspace can require two-factor sign-in (story 14.8)
+
+### Added
+
+- `PUT /workspaces/:id/two-factor` `{ rule }` (`off`, `admins` or `everyone`; the owner only, permission
+  `workspace.set_two_factor`) and `GET /workspaces/:id/two-factor`. A member the rule covers who has no second factor gets
+  403 `TWO_FACTOR_SETUP_REQUIRED` from the workspace middleware and from the routes under `/workspaces/:id`. Needs
+  core-auth 2.9.0.
+- Migration `0003_two_factor_rule.sql`: the column `mw_workspaces.two_factor_rule`, `off` by default, so existing
+  workspaces behave as before.
+
 ## 2.1.0 — a guard for account deletion (story 14.7)
 
 ### Added

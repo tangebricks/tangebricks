@@ -24,15 +24,16 @@ describe("the two-brick blueprint", () => {
       "migrations/0001_multi-workspace__0001_multi_workspace.sql",
       // Story 2.8: multi-workspace's invite email and expiry columns.
       "migrations/0002_multi-workspace__0002_invite_email_expiry.sql",
-      "migrations/0003_credit-wallet__0001_credit_wallet.sql",
-      "migrations/0004_credit-wallet__0002_workspace_scoped_idempotency.sql",
+      "migrations/0003_multi-workspace__0003_two_factor_rule.sql", // story 14.8: the two-factor rule
+      "migrations/0004_credit-wallet__0001_credit_wallet.sql",
+      "migrations/0005_credit-wallet__0002_workspace_scoped_idempotency.sql",
       // Story 2.3: credit-wallet's order currency column.
-      "migrations/0005_credit-wallet__0003_order_currency.sql",
+      "migrations/0006_credit-wallet__0003_order_currency.sql",
       // Story 2.5: credit-wallet's milli-credit migration.
-      "migrations/0006_credit-wallet__0004_milli_credits.sql",
-      "migrations/0007_credit-wallet__0005_paid_credits.sql", // story 6.9: credit-wallet's paid marker
+      "migrations/0007_credit-wallet__0004_milli_credits.sql",
+      "migrations/0008_credit-wallet__0005_paid_credits.sql", // story 6.9: credit-wallet's paid marker
       // Story 0.21: credit-wallet declares rate-limited routes, so the shared limiter's table comes with it.
-      "migrations/0008_shell__px_rate_limits.sql",
+      "migrations/0009_shell__px_rate_limits.sql",
       "openapi.json",
       "package.json",
       "project.json",
@@ -475,21 +476,22 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       // Story 2.8: multi-workspace's 0002 (new) moves every later migration up by one; project.json and the entry name
       // the migrations, so their hashes changed too. Every other file is as before.
       "migrations/0002_multi-workspace__0002_invite_email_expiry.sql": "be985aaf4823c0f7740b127cd87b318f37e56cb20cbd904bd98f37858748ff55",
-      "migrations/0003_credit-wallet__0001_credit_wallet.sql": "29c4056af349d76717f8a1777b58e5bfc09838af60e676f96051a811e3571bfc",
-      "migrations/0004_credit-wallet__0002_workspace_scoped_idempotency.sql": "6274abf0fb0de6ab68cf97d00ccf245cbb67fa0f7a319b5012e60cbec682bead",
+      "migrations/0003_multi-workspace__0003_two_factor_rule.sql": "61e378b2182579b0662c4b661665d3fb5aa1b42e6f0da6dbb401d90305a264a3", // story 14.8: the two-factor rule
+      "migrations/0004_credit-wallet__0001_credit_wallet.sql": "29c4056af349d76717f8a1777b58e5bfc09838af60e676f96051a811e3571bfc",
+      "migrations/0005_credit-wallet__0002_workspace_scoped_idempotency.sql": "6274abf0fb0de6ab68cf97d00ccf245cbb67fa0f7a319b5012e60cbec682bead",
       // Story 0.21: credit-wallet declares rate limits, so three hashes changed: the limiter's table (new), project.json
       // (which lists it) and the entry (the app.on(..., rateLimit(...)) lines). Every other file is as before.
       // Story 2.3: credit-wallet's migration 0003 (new, so the limiter's table moves to 0005), project.json (which lists
       // it and the paymentCurrency setting) and the entry (the currency option and the webhook's rate limit) changed.
-      "migrations/0005_credit-wallet__0003_order_currency.sql": "93a348efbe24eeccf8e252308153a3499c6ac1265a4677707af13f3b7a5f91e0",
+      "migrations/0006_credit-wallet__0003_order_currency.sql": "93a348efbe24eeccf8e252308153a3499c6ac1265a4677707af13f3b7a5f91e0",
       // Story 2.5: credit-wallet's migration 0004 (new, so the limiter's table moves to 0006), project.json (which lists
       // it and the defaultActionCosts setting), the entry (the new option and the charge and transfer rate limits) and the
       // privacy manifest (credit_action_costs, and credit_ledger now retained on user erasure) changed. Every other file
       // is as before.
-      "migrations/0006_credit-wallet__0004_milli_credits.sql": "64881c99f808c5139e20c16415f289f51a746e4bca84e7c5150116d0e02ad57e",
+      "migrations/0007_credit-wallet__0004_milli_credits.sql": "64881c99f808c5139e20c16415f289f51a746e4bca84e7c5150116d0e02ad57e",
       // Story 6.9: credit-wallet's paid marker (0005) moves the later migrations up by one again.
-      "migrations/0007_credit-wallet__0005_paid_credits.sql": "dd51da4991adad01138a667695e176e46b951cdc9b54aa11a72f8deda4c7036e",
-      "migrations/0008_shell__px_rate_limits.sql": "6828c5012c0036c30563305d8200214fbdccf995ed59506bcaf9464195d63e3a",
+      "migrations/0008_credit-wallet__0005_paid_credits.sql": "dd51da4991adad01138a667695e176e46b951cdc9b54aa11a72f8deda4c7036e",
+      "migrations/0009_shell__px_rate_limits.sql": "6828c5012c0036c30563305d8200214fbdccf995ed59506bcaf9464195d63e3a",
       "openapi.json": "c77c2e7c33606f6a369cf1b1a90809da38adaa3a5145d15159f30fb704c49487",
       // Story 6.15: the packages were renamed from @poc/* to @tangebricks/*, so the files that name them (package.json, the entry,
       // the privacy manifest and wrangler.jsonc, by their imports, dependencies and "Assembled by" headers) changed.
@@ -520,16 +522,17 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       "migrations/0001_multi-workspace__0001_multi_workspace.sql": "44330d96d93fc7c48c859437e2f78c3ec8daea0381cfab30c94fa80cb0bcaaef",
       // Story 2.8: multi-workspace's 0002 moves every later migration up by one.
       "migrations/0002_multi-workspace__0002_invite_email_expiry.sql": "be985aaf4823c0f7740b127cd87b318f37e56cb20cbd904bd98f37858748ff55",
-      "migrations/0003_credit-wallet__0001_credit_wallet.sql": "29c4056af349d76717f8a1777b58e5bfc09838af60e676f96051a811e3571bfc",
-      "migrations/0004_credit-wallet__0002_workspace_scoped_idempotency.sql": "6274abf0fb0de6ab68cf97d00ccf245cbb67fa0f7a319b5012e60cbec682bead",
+      "migrations/0003_multi-workspace__0003_two_factor_rule.sql": "61e378b2182579b0662c4b661665d3fb5aa1b42e6f0da6dbb401d90305a264a3", // story 14.8: the two-factor rule
+      "migrations/0004_credit-wallet__0001_credit_wallet.sql": "29c4056af349d76717f8a1777b58e5bfc09838af60e676f96051a811e3571bfc",
+      "migrations/0005_credit-wallet__0002_workspace_scoped_idempotency.sql": "6274abf0fb0de6ab68cf97d00ccf245cbb67fa0f7a319b5012e60cbec682bead",
       // Story 2.3: as in the two-brick blueprint, credit-wallet's 0003 moves the later migrations up by one.
-      "migrations/0005_credit-wallet__0003_order_currency.sql": "93a348efbe24eeccf8e252308153a3499c6ac1265a4677707af13f3b7a5f91e0",
+      "migrations/0006_credit-wallet__0003_order_currency.sql": "93a348efbe24eeccf8e252308153a3499c6ac1265a4677707af13f3b7a5f91e0",
       // Story 2.5: credit-wallet's 0004 moves the later migrations up by one again.
-      "migrations/0006_credit-wallet__0004_milli_credits.sql": "64881c99f808c5139e20c16415f289f51a746e4bca84e7c5150116d0e02ad57e",
+      "migrations/0007_credit-wallet__0004_milli_credits.sql": "64881c99f808c5139e20c16415f289f51a746e4bca84e7c5150116d0e02ad57e",
       // Story 6.9: credit-wallet's paid marker (0005) moves the later migrations up by one again.
-      "migrations/0007_credit-wallet__0005_paid_credits.sql": "dd51da4991adad01138a667695e176e46b951cdc9b54aa11a72f8deda4c7036e",
-      "migrations/0008_entity__invoices.sql": "43c67676212cbfd376e0479b1fe3e955c054eb127b09e84ad0922012e1a445ff",
-      "migrations/0009_shell__px_rate_limits.sql": "6828c5012c0036c30563305d8200214fbdccf995ed59506bcaf9464195d63e3a",
+      "migrations/0008_credit-wallet__0005_paid_credits.sql": "dd51da4991adad01138a667695e176e46b951cdc9b54aa11a72f8deda4c7036e",
+      "migrations/0009_entity__invoices.sql": "43c67676212cbfd376e0479b1fe3e955c054eb127b09e84ad0922012e1a445ff",
+      "migrations/0010_shell__px_rate_limits.sql": "6828c5012c0036c30563305d8200214fbdccf995ed59506bcaf9464195d63e3a",
       "openapi.json": "fc78a27cbc505836cef15723d4c63e5feed04a53f4071a2ef1f7868d8a7fe902",
       // Story 6.15: the package rename changed package.json, the entry, the privacy manifest and wrangler.jsonc, as above.
       "package.json": "845157bdb349ab51fbb01ecc7428aaf5d1741500697ef0839c62b1b33c57f41e",
@@ -565,11 +568,12 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
     expect(await hashFiles(noRules.files)).toEqual({
       "migrations/0001_multi-workspace__0001_multi_workspace.sql": "44330d96d93fc7c48c859437e2f78c3ec8daea0381cfab30c94fa80cb0bcaaef",
       "migrations/0002_multi-workspace__0002_invite_email_expiry.sql": "be985aaf4823c0f7740b127cd87b318f37e56cb20cbd904bd98f37858748ff55",
-      "migrations/0003_audit-trail__0001_audit_trail.sql": "d1d8192cea9a17cc12dde86feb5288e361625590e2c0db652a74edfba10a73a2",
-      "migrations/0004_audit-trail__0002_capability_rows.sql": "b1eb19ad77def858554ce31dc5850dc4f0a9a36fb2aa8897e1ad2b12bf7af782",
-      "migrations/0005_cron-alarms__0001_cron_alarms.sql": "95631dcb80615aee290bfe058373b28e21881d6409b339709670e034ae062926",
-      "migrations/0006_cron-alarms__0002_catch_up.sql": "4d7aa86c89511f06dbf65e841ce31bb7f84d825da41d3317bb84a21921f52011",
-      "migrations/0007_shell__px_schedules.sql": "5876bb9226cf588bb29d757b10c46b24ed970f60e1d0964964b734285e11e752",
+      "migrations/0003_multi-workspace__0003_two_factor_rule.sql": "61e378b2182579b0662c4b661665d3fb5aa1b42e6f0da6dbb401d90305a264a3", // story 14.8: the two-factor rule
+      "migrations/0004_audit-trail__0001_audit_trail.sql": "d1d8192cea9a17cc12dde86feb5288e361625590e2c0db652a74edfba10a73a2",
+      "migrations/0005_audit-trail__0002_capability_rows.sql": "b1eb19ad77def858554ce31dc5850dc4f0a9a36fb2aa8897e1ad2b12bf7af782",
+      "migrations/0006_cron-alarms__0001_cron_alarms.sql": "95631dcb80615aee290bfe058373b28e21881d6409b339709670e034ae062926",
+      "migrations/0007_cron-alarms__0002_catch_up.sql": "4d7aa86c89511f06dbf65e841ce31bb7f84d825da41d3317bb84a21921f52011",
+      "migrations/0008_shell__px_schedules.sql": "5876bb9226cf588bb29d757b10c46b24ed970f60e1d0964964b734285e11e752",
       "openapi.json": "c3964d819bb933d81d0c6e576db76ab8e01a0c3ff8ce7ebc94b36d87b7f8956c",
       // Story 6.15: the @poc/* to @tangebricks/* package rename changed package.json, the entry, the privacy manifest and
       // wrangler.jsonc (their imports, dependencies and "Assembled by" headers).

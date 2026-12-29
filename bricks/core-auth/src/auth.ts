@@ -1,6 +1,7 @@
 import type { passkey as PasskeyPluginFactory } from "@better-auth/passkey";
 import { betterAuth } from "better-auth";
-import { createAuthMiddleware } from "better-auth/api";
+import { APIError, createAuthEndpoint, createAuthMiddleware, getOAuthState } from "better-auth/api";
+import { setSessionCookie } from "better-auth/cookies";
 import { getAdapter } from "better-auth/db/adapter";
 import { bearer } from "better-auth/plugins/bearer";
 import { captcha } from "better-auth/plugins/captcha";
@@ -11,6 +12,8 @@ import type { AuthUser, D1Like, TransactionalEmail, TransactionalEmailSender } f
 import { printDevSignInCode } from "./dev-sign-in-code.ts";
 import { hashPassword, verifyPasswordHash } from "./password.ts";
 import { STEP_UP_SECONDS } from "./step-up.ts";
+import { TWO_FACTOR_REQUIRED, twoFactorOn } from "./two-factor.ts";
+import type { PendingSecondFactor } from "./two-factor.ts";
 
 export type { AuthUser };
 
@@ -85,6 +88,57 @@ export interface AuthEmailOptions {
    * it, after the step-up; without it Better Auth's email-change endpoints are disabled.
    */
   emailChangeFor?: string;
+  /**
+   * Story 14.8: told when a sign-in passed its first step but the user has two-factor on. No session was made; the caller
+   * answers with a challenge. Without it Better Auth's own 403 TWO_FACTOR_REQUIRED stands.
+   */
+  onSecondFactorRequired?: (pending: PendingSecondFactor) => void;
+  /**
+   * Story 14.8: the user who just passed the second factor in this request. Only core-auth's verify route sets it; it
+   * mounts the server-only `completeSecondFactor` call and lets that user's session be made.
+   */
+  secondFactorPassedBy?: string;
+}
+
+/**
+ * Story 14.8: the one sign-in that is two factors by itself. The plugin refuses a passkey answer without user
+ * verification (PASSKEY_USER_VERIFICATION), so it proves the device and the person.
+ */
+const TWO_FACTOR_SIGN_IN = "/passkey/verify-authentication";
+
+/** What the hook below reads of the endpoint that is making a session. */
+interface SigningInContext {
+  path?: string;
+  body?: { rememberMe?: unknown };
+  query?: { callbackURL?: unknown };
+}
+
+/** Where a sign-in that ends in a redirect was going: the OAuth flow's callbackURL, or a sign-in link's own. */
+async function signInDestination(ctx: SigningInContext | null | undefined): Promise<string | undefined> {
+  if (ctx?.path?.startsWith("/callback/")) {
+    const state = await Promise.resolve()
+      .then(() => getOAuthState())
+      .catch(() => null);
+    return typeof state?.callbackURL === "string" ? state.callbackURL : "/";
+  }
+  return ctx?.path === "/magic-link/verify" && typeof ctx.query?.callbackURL === "string" ? ctx.query.callbackURL : undefined;
+}
+
+/** Makes the session of the user who passed the second factor. Server-only: it has no HTTP route. */
+function completeSecondFactorPlugin(userId: string) {
+  return {
+    id: "core-auth-two-factor",
+    endpoints: {
+      completeSecondFactor: createAuthEndpoint.serverOnly({ method: "POST" }, async (ctx) => {
+        const remember = (ctx.body as { remember?: unknown } | undefined)?.remember !== false;
+        const user = await ctx.context.internalAdapter.findUserById(userId);
+        const session = user ? await ctx.context.internalAdapter.createSession(user.id, !remember) : null;
+        if (!user || !session) throw new APIError("UNAUTHORIZED", { code: "SIGN_IN_FAILED", message: "sign in again" });
+        await setSessionCookie(ctx, { session, user }, !remember);
+        return ctx.json({ token: session.token, expiresAt: session.expiresAt, user: { id: user.id, email: user.email, name: user.name } });
+      }),
+    },
+  };
 }
 
 /**
@@ -401,7 +455,9 @@ export function createBetterAuth(
     secret,
     trustedOrigins: hardening.trustedOrigins,
     advanced: hardening.advanced,
-    session: hardening.session,
+    // Story 14.8: when the session passed the second factor. Never taken from a request, and left out of what Better
+    // Auth answers about a session (its answer to a passkey sign-in shows the new row, this time included).
+    session: { ...hardening.session, additionalFields: { secondFactorAt: { type: "date", required: false, input: false, returned: false } } },
     rateLimit: hardening.rateLimit,
     // Story 6.17: off on the "free" auth profile (no OWASP password hash fits the Workers Free CPU limit); the routes
     // answer 403 PASSWORDS_DISABLED before Better Auth is reached, and this keeps Better Auth's own endpoints shut too.
@@ -434,7 +490,11 @@ export function createBetterAuth(
             // A completed reset proves control of the mailbox: the email is marked verified, so a later sign-in link
             // does not treat the account as unproven and strip the password just set.
             onPasswordReset: async ({ user }: { user: { id: string } }) => {
-              await env.DB.prepare('UPDATE "user" SET "emailVerified" = 1 WHERE id = ?').bind(user.id).run();
+              // Story 14.8: a sign-in that waits for its second step was started with the old password: it ends too.
+              await env.DB.batch([
+                env.DB.prepare('UPDATE "user" SET "emailVerified" = 1 WHERE id = ?').bind(user.id),
+                env.DB.prepare(`DELETE FROM "verification" WHERE "value" = ? AND "identifier" LIKE 'two-factor:%'`).bind(user.id),
+              ]);
             },
           }
         : {}),
@@ -446,6 +506,24 @@ export function createBetterAuth(
     // predates the proof, so it is removed with the links and sessions Better Auth removes. (Passkeys can only be added to
     // a verified account since story 6.18's review, so this cleans up what an older release allowed.)
     databaseHooks: {
+      // Story 14.8: every Better Auth endpoint makes its session here, so this is where a user with two-factor on is
+      // stopped, whatever the sign-in method. (Migration 0003's trigger holds the same rule for any other code.)
+      session: {
+        create: {
+          before: async (session: { userId: string }, ctx: unknown) => {
+            if (!(await twoFactorOn(env.DB, session.userId))) return;
+            const signingIn = ctx as SigningInContext | null | undefined;
+            if (email.secondFactorPassedBy === session.userId || signingIn?.path === TWO_FACTOR_SIGN_IN) return { data: { secondFactorAt: new Date() } };
+            const returnTo = await signInDestination(signingIn);
+            email.onSecondFactorRequired?.({
+              userId: session.userId,
+              remember: signingIn?.body?.rememberMe !== false,
+              ...(returnTo !== undefined ? { returnTo } : {}),
+            });
+            throw new APIError("FORBIDDEN", { code: TWO_FACTOR_REQUIRED, message: "this account needs a second factor to sign in" });
+          },
+        },
+      },
       user: {
         update: {
           before: async (data: Record<string, unknown>) => {
@@ -492,6 +570,7 @@ export function createBetterAuth(
     },
     plugins: [
       bearer(),
+      ...(email.secondFactorPassedBy ? [completeSecondFactorPlugin(email.secondFactorPassedBy)] : []),
       // Story 6.17: Turnstile in front of every endpoint that sends a sign-in email, only when its secret is configured.
       // The token must be for this app's host (PX_APP_BASE_URL's, or the request's) and for the action TURNSTILE_ACTION.
       ...(turnstileSecret

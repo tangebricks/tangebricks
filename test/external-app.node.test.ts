@@ -358,6 +358,7 @@ describe("story 2.2: the packed packages install outside the monorepo", () => {
     expect(migrated).toEqual([
       "@tangebricks/multi-workspace/migrations/0001_multi_workspace.sql",
       "@tangebricks/multi-workspace/migrations/0002_invite_email_expiry.sql",
+      "@tangebricks/multi-workspace/migrations/0003_two_factor_rule.sql",
       "@tangebricks/credit-wallet/migrations/0001_credit_wallet.sql",
       "@tangebricks/credit-wallet/migrations/0002_workspace_scoped_idempotency.sql",
       "@tangebricks/credit-wallet/migrations/0003_order_currency.sql",

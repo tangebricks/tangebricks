@@ -8,7 +8,15 @@
 import { env } from "cloudflare:workers";
 import { Hono } from "hono";
 import { beforeEach, describe, expect, it } from "vitest";
-import { API_KEY_AUTHENTICATION, AUTHENTICATED_BY_VAR, PERMISSION_RESOLVER_VAR, applyMigration, entityDdl, parseEntities } from "@tangebricks/sdk";
+import {
+  API_KEY_AUTHENTICATION,
+  AUTHENTICATED_BY_VAR,
+  PERMISSION_RESOLVER_VAR,
+  SECOND_FACTOR_VAR,
+  applyMigration,
+  entityDdl,
+  parseEntities,
+} from "@tangebricks/sdk";
 import type { D1Like, PermissionTable } from "@tangebricks/sdk";
 import { checkBrick } from "../scripts/lib/route-permissions-core.ts";
 import type { BrickInput, MutatingRoute } from "../scripts/lib/route-permissions-core.ts";
@@ -105,6 +113,7 @@ function appOf(mount: (app: Hono) => void): Hono {
       const uid = c.req.header("x-test-user") ?? USER.member;
       const role = c.req.header("x-test-role") ?? "member";
       c.set("user" as never, { id: uid, uid, email: `${uid}@pin.test` } as never);
+      c.set(SECOND_FACTOR_VAR as never, { userId: uid, enabled: async () => true, provenRecently: async () => true } as never);
       if (c.req.header("x-no-ctx") !== "1") {
         c.set("workspace" as never, { id: WS, role, suspended: false } as never);
         c.set("ctx" as never, Object.freeze({ userId: uid, workspaceId: WS, role }) as never);
@@ -292,6 +301,17 @@ const PINS: Record<string, Pin | "exempt"> = {
     noCtx: 403,
     app: workspaces,
   },
+  // Story 14.8. The owner here has two-factor on (appOf); without it the rule cannot be set (core-auth's two-factor.test.ts).
+  "multi-workspace PUT /workspaces/:id/two-factor": {
+    path: `/workspaces/${WS}/two-factor`,
+    body: { rule: "admins" },
+    permission: "workspace.set_two_factor",
+    allowed: ["owner"],
+    apiKey: "API_KEY_FORBIDDEN",
+    noSession: 401,
+    noCtx: 403,
+    app: workspaces,
+  },
   "multi-workspace POST /workspaces/:id/invites": {
     path: `/workspaces/${WS}/invites`,
     body: { role: "member" },
@@ -369,6 +389,11 @@ const PINS: Record<string, Pin | "exempt"> = {
   "core-auth POST /auth/email-change/request": "exempt",
   "core-auth POST /auth/email-change/confirm": "exempt",
   "core-auth POST /auth/account/delete": "exempt",
+  "core-auth POST /auth/two-factor/setup": "exempt",
+  "core-auth POST /auth/two-factor/enable": "exempt",
+  "core-auth POST /auth/two-factor/disable": "exempt",
+  "core-auth POST /auth/two-factor/recovery-codes": "exempt",
+  "core-auth POST /auth/two-factor/verify": "exempt",
   "core-auth ALL /auth/*": "exempt",
   ...Object.fromEntries(
     [

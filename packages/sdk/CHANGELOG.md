@@ -3,6 +3,11 @@
 `@tangebricks/sdk` stays at 0.0.0: it is consumed from this repository or as a packed tarball, and not yet from the public npm
 registry. Notable changes are listed here.
 
+## Story 14.8 — the second factor of a request
+
+- `SECOND_FACTOR_VAR`, `secondFactorOf(c, userId)` and type `SecondFactorState`: whether the signed-in user has two-factor sign-in
+  on, and whether this session passed it recently. core-auth 2.9.0 sets it; multi-workspace 2.2.0 reads it.
+
 ## Story 14.7 — account deletion guard
 
 - Type `AccountDeletionGuard`: what a brick that ties rows to users answers when one deletes their account (a refusal, and

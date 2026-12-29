@@ -2,9 +2,9 @@
 
 # Core Authentication
 
-`@tangebricks/core-auth` · version 2.8.0 · production tier · identity
+`@tangebricks/core-auth` · version 2.9.0 · production tier · identity
 
-> Passwordless sign-in (email codes, links, passkeys, GitHub, Google) on Better Auth; passwords on the paid profile. Outbox stores emails.
+> Passwordless sign-in (email codes, links, passkeys, GitHub, Google) on Better Auth, with optional two-factor; passwords on the paid profile.
 
 Sign-up and sign-in on Better Auth, with sessions in D1. The default auth profile, `free`, is passwordless (an emailed code, a sign-in link, a passkey, GitHub or Google); the `paid` profile adds email and password (see [Auth profiles](../../bricks/core-auth/README.md#auth-profiles-story-617)). A session is an `HttpOnly` cookie for browsers or a bearer token for other clients; session tokens are stored only as SHA-256 digests. `sessionMiddleware` (the manifest's `worker.guard`) sets `user` on every `/api` request that carries a valid session, and answers 401 to a forged or expired one.
 
@@ -31,6 +31,12 @@ More in the brick's [README](../../bricks/core-auth/README.md).
 | POST | `/api/auth/email-change/request` | Email a code to the caller's new address |
 | POST | `/api/auth/email-change/confirm` | Change the caller's email with the code |
 | POST | `/api/auth/account/delete` | Delete the caller's account |
+| GET | `/api/auth/two-factor` | Whether the caller has two-factor sign-in on |
+| POST | `/api/auth/two-factor/setup` | Get a new authenticator secret to scan |
+| POST | `/api/auth/two-factor/enable` | Turn on two-factor sign-in with a first code |
+| POST | `/api/auth/two-factor/disable` | Turn off two-factor sign-in with a code |
+| POST | `/api/auth/two-factor/recovery-codes` | Replace the caller's recovery codes |
+| POST | `/api/auth/two-factor/verify` | Finish a sign-in with a second-factor code |
 | ALL | `/api/auth/*` | The auth library's own endpoints |
 
 ## Settings
@@ -57,6 +63,7 @@ More in the brick's [README](../../bricks/core-auth/README.md).
 
 - `0001_core_auth.sql`
 - `0002_passkeys.sql`
+- `0003_two_factor.sql`
 
 ## Conformance
 

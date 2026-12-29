@@ -2,7 +2,7 @@
 import type { Catalog } from "./src/schemas.ts";
 
 export const catalog: Catalog = {
-  "catalogVersion": "7de16fe3fd0aef317d3ae8816a828a66cb518236d0aadddac5f1ff96fe2eb1d1",
+  "catalogVersion": "975c50403e20ab7154f48c762f01c3411bced4a33bee4a0e66a36ec594029093",
   "bricks": {
     "admin-console": {
       "manifest": {
@@ -588,7 +588,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "core-auth",
-        "version": "2.8.0",
+        "version": "2.9.0",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -598,7 +598,8 @@ export const catalog: Catalog = {
         "requires": [],
         "migrations": [
           "migrations/0001_core_auth.sql",
-          "migrations/0002_passkeys.sql"
+          "migrations/0002_passkeys.sql",
+          "migrations/0003_two_factor.sql"
         ],
         "routePrefixes": [
           "auth"
@@ -644,7 +645,7 @@ export const catalog: Catalog = {
         "ui": {
           "displayName": "Core Authentication",
           "category": "identity",
-          "summary": "Passwordless sign-in (email codes, links, passkeys, GitHub, Google) on Better Auth; passwords on the paid profile. Outbox stores emails.",
+          "summary": "Passwordless sign-in (email codes, links, passkeys, GitHub, Google) on Better Auth, with optional two-factor; passwords on the paid profile.",
           "maturity": "production",
           "behaviourTest": "test/better-auth.test.ts",
           "keywords": [
@@ -654,12 +655,12 @@ export const catalog: Catalog = {
             "sessions",
             "oauth",
             "github",
-            "password-reset",
             "magic-link",
             "email-otp",
             "passwordless",
             "google",
-            "passkeys"
+            "passkeys",
+            "two-factor"
           ]
         },
         "secrets": [
@@ -708,6 +709,10 @@ export const catalog: Catalog = {
           {
             "table": "passkey",
             "reason": "Global Better Auth passkeys (WebAuthn public keys) of global user records, used to sign in before any workspace is chosen."
+          },
+          {
+            "table": "two_factor",
+            "reason": "Second factor (encrypted authenticator secret, hashed recovery codes) of global user records, checked at sign-in before any workspace is chosen."
           }
         ],
         "rateLimits": [
@@ -1016,10 +1021,100 @@ export const catalog: Catalog = {
             "windowSeconds": 600,
             "key": "user",
             "failClosed": true
+          },
+          {
+            "method": "POST",
+            "path": "/auth/two-factor/verify",
+            "bucket": "auth-two-factor-verify-ip",
+            "limit": 20,
+            "windowSeconds": 600,
+            "key": "ip",
+            "failClosed": true
+          },
+          {
+            "method": "POST",
+            "path": "/auth/two-factor/setup",
+            "bucket": "auth-two-factor-settings-ip",
+            "limit": 20,
+            "windowSeconds": 600,
+            "key": "ip",
+            "failClosed": true
+          },
+          {
+            "method": "POST",
+            "path": "/auth/two-factor/setup",
+            "bucket": "auth-two-factor-settings-user",
+            "limit": 20,
+            "windowSeconds": 600,
+            "key": "user",
+            "failClosed": true
+          },
+          {
+            "method": "POST",
+            "path": "/auth/two-factor/enable",
+            "bucket": "auth-two-factor-settings-ip",
+            "limit": 20,
+            "windowSeconds": 600,
+            "key": "ip",
+            "failClosed": true
+          },
+          {
+            "method": "POST",
+            "path": "/auth/two-factor/enable",
+            "bucket": "auth-two-factor-settings-user",
+            "limit": 20,
+            "windowSeconds": 600,
+            "key": "user",
+            "failClosed": true
+          },
+          {
+            "method": "POST",
+            "path": "/auth/two-factor/disable",
+            "bucket": "auth-two-factor-settings-ip",
+            "limit": 20,
+            "windowSeconds": 600,
+            "key": "ip",
+            "failClosed": true
+          },
+          {
+            "method": "POST",
+            "path": "/auth/two-factor/disable",
+            "bucket": "auth-two-factor-settings-user",
+            "limit": 20,
+            "windowSeconds": 600,
+            "key": "user",
+            "failClosed": true
+          },
+          {
+            "method": "POST",
+            "path": "/auth/two-factor/recovery-codes",
+            "bucket": "auth-two-factor-settings-ip",
+            "limit": 20,
+            "windowSeconds": 600,
+            "key": "ip",
+            "failClosed": true
+          },
+          {
+            "method": "POST",
+            "path": "/auth/two-factor/recovery-codes",
+            "bucket": "auth-two-factor-settings-user",
+            "limit": 20,
+            "windowSeconds": 600,
+            "key": "user",
+            "failClosed": true
           }
         ],
         "privacy": {
-          "tables": {}
+          "tables": {
+            "two_factor": {
+              "subject": "user",
+              "userColumn": "userId",
+              "erase": "retain",
+              "retainReason": "Protects the sign-in of an account that exists outside this workspace: an erasure in one workspace must not switch it off. Deleted when the user turns it off or deletes the account",
+              "export": false,
+              "platformWide": true
+            }
+          }
         },
         "permissionExempt": [
           {
@@ -1083,6 +1178,41 @@ export const catalog: Catalog = {
             "path": "/auth/account/delete",
             "reason": "auth endpoint: deletes the caller's own account after a step-up, outside any workspace",
             "guard": "requireAuth",
+            "kind": "auth"
+          },
+          {
+            "method": "POST",
+            "path": "/auth/two-factor/setup",
+            "reason": "auth endpoint: makes the caller's own authenticator secret after a step-up, outside any workspace",
+            "guard": "requireAuth",
+            "kind": "auth"
+          },
+          {
+            "method": "POST",
+            "path": "/auth/two-factor/enable",
+            "reason": "auth endpoint: turns on the caller's own two-factor sign-in with a code, outside any workspace",
+            "guard": "requireAuth",
+            "kind": "auth"
+          },
+          {
+            "method": "POST",
+            "path": "/auth/two-factor/disable",
+            "reason": "auth endpoint: turns off the caller's own two-factor sign-in with a code, outside any workspace",
+            "guard": "requireAuth",
+            "kind": "auth"
+          },
+          {
+            "method": "POST",
+            "path": "/auth/two-factor/recovery-codes",
+            "reason": "auth endpoint: replaces the caller's own recovery codes with a code, outside any workspace",
+            "guard": "requireAuth",
+            "kind": "auth"
+          },
+          {
+            "method": "POST",
+            "path": "/auth/two-factor/verify",
+            "reason": "auth endpoint: second step of a sign-in, authorised by its single-use challenge and a code",
+            "guard": "findChallenge",
             "kind": "auth"
           },
           {
@@ -1179,6 +1309,48 @@ export const catalog: Catalog = {
             "exempt": "auth"
           },
           {
+            "method": "GET",
+            "path": "/auth/two-factor",
+            "operationId": "get_two_factor",
+            "summary": "Whether the caller has two-factor sign-in on",
+            "tool": false
+          },
+          {
+            "method": "POST",
+            "path": "/auth/two-factor/setup",
+            "operationId": "start_two_factor",
+            "summary": "Get a new authenticator secret to scan",
+            "exempt": "auth"
+          },
+          {
+            "method": "POST",
+            "path": "/auth/two-factor/enable",
+            "operationId": "enable_two_factor",
+            "summary": "Turn on two-factor sign-in with a first code",
+            "exempt": "auth"
+          },
+          {
+            "method": "POST",
+            "path": "/auth/two-factor/disable",
+            "operationId": "disable_two_factor",
+            "summary": "Turn off two-factor sign-in with a code",
+            "exempt": "auth"
+          },
+          {
+            "method": "POST",
+            "path": "/auth/two-factor/recovery-codes",
+            "operationId": "renew_recovery_codes",
+            "summary": "Replace the caller's recovery codes",
+            "exempt": "auth"
+          },
+          {
+            "method": "POST",
+            "path": "/auth/two-factor/verify",
+            "operationId": "verify_two_factor",
+            "summary": "Finish a sign-in with a second-factor code",
+            "exempt": "auth"
+          },
+          {
             "method": "ALL",
             "path": "/auth/*",
             "operationId": "auth_handler",
@@ -1269,7 +1441,8 @@ export const catalog: Catalog = {
       },
       "files": {
         "migrations/0001_core_auth.sql": "-- Better Auth core schema for Cloudflare D1 (SQLite)\n-- Generated and verified via `better-auth/db/migration` (`getMigrations().compileMigrations()`)\n\nCREATE TABLE IF NOT EXISTS \"user\" (\n  \"id\" text NOT NULL PRIMARY KEY,\n  \"name\" text NOT NULL,\n  \"email\" text NOT NULL UNIQUE,\n  \"emailVerified\" integer NOT NULL DEFAULT 0,\n  \"image\" text,\n  \"createdAt\" date NOT NULL,\n  \"updatedAt\" date NOT NULL\n);\n\nCREATE TABLE IF NOT EXISTS \"session\" (\n  \"id\" text NOT NULL PRIMARY KEY,\n  \"expiresAt\" date NOT NULL,\n  \"token\" text NOT NULL UNIQUE,\n  \"createdAt\" date NOT NULL,\n  \"updatedAt\" date NOT NULL,\n  \"ipAddress\" text,\n  \"userAgent\" text,\n  \"userId\" text NOT NULL REFERENCES \"user\" (\"id\") ON DELETE CASCADE\n);\n\nCREATE TABLE IF NOT EXISTS \"account\" (\n  \"id\" text NOT NULL PRIMARY KEY,\n  \"accountId\" text NOT NULL,\n  \"providerId\" text NOT NULL,\n  \"userId\" text NOT NULL REFERENCES \"user\" (\"id\") ON DELETE CASCADE,\n  \"accessToken\" text,\n  \"refreshToken\" text,\n  \"idToken\" text,\n  \"accessTokenExpiresAt\" date,\n  \"refreshTokenExpiresAt\" date,\n  \"scope\" text,\n  \"password\" text,\n  \"createdAt\" date NOT NULL,\n  \"updatedAt\" date NOT NULL\n);\n\nCREATE TABLE IF NOT EXISTS \"verification\" (\n  \"id\" text NOT NULL PRIMARY KEY,\n  \"identifier\" text NOT NULL,\n  \"value\" text NOT NULL,\n  \"expiresAt\" date NOT NULL,\n  \"createdAt\" date NOT NULL,\n  \"updatedAt\" date NOT NULL\n);\n\nCREATE INDEX IF NOT EXISTS \"session_userId_idx\" ON \"session\" (\"userId\");\nCREATE INDEX IF NOT EXISTS \"account_userId_idx\" ON \"account\" (\"userId\");\nCREATE INDEX IF NOT EXISTS \"verification_identifier_idx\" ON \"verification\" (\"identifier\");\n",
-        "migrations/0002_passkeys.sql": "-- core-auth 0002 (story 6.18): passkeys, the table of @better-auth/passkey (Better Auth's passkey plugin), for D1.\n--\n-- One row per registered passkey (a WebAuthn credential): its public key (no secret is stored), the signature counter\n-- and backup state as Better Auth records them. Global like the other identity tables. A passkey belongs to exactly one\n-- user (credentialID is UNIQUE, which Better Auth's own schema leaves to an index), and goes with its user.\n\nCREATE TABLE IF NOT EXISTS \"passkey\" (\n  \"id\" text NOT NULL PRIMARY KEY,\n  \"name\" text,\n  \"publicKey\" text NOT NULL,\n  \"userId\" text NOT NULL REFERENCES \"user\" (\"id\") ON DELETE CASCADE,\n  \"credentialID\" text NOT NULL UNIQUE,\n  \"counter\" integer NOT NULL,\n  \"deviceType\" text NOT NULL,\n  \"backedUp\" integer NOT NULL,\n  \"transports\" text,\n  \"createdAt\" date,\n  \"aaguid\" text\n);\n\nCREATE INDEX IF NOT EXISTS \"passkey_userId_idx\" ON \"passkey\" (\"userId\");\n"
+        "migrations/0002_passkeys.sql": "-- core-auth 0002 (story 6.18): passkeys, the table of @better-auth/passkey (Better Auth's passkey plugin), for D1.\n--\n-- One row per registered passkey (a WebAuthn credential): its public key (no secret is stored), the signature counter\n-- and backup state as Better Auth records them. Global like the other identity tables. A passkey belongs to exactly one\n-- user (credentialID is UNIQUE, which Better Auth's own schema leaves to an index), and goes with its user.\n\nCREATE TABLE IF NOT EXISTS \"passkey\" (\n  \"id\" text NOT NULL PRIMARY KEY,\n  \"name\" text,\n  \"publicKey\" text NOT NULL,\n  \"userId\" text NOT NULL REFERENCES \"user\" (\"id\") ON DELETE CASCADE,\n  \"credentialID\" text NOT NULL UNIQUE,\n  \"counter\" integer NOT NULL,\n  \"deviceType\" text NOT NULL,\n  \"backedUp\" integer NOT NULL,\n  \"transports\" text,\n  \"createdAt\" date,\n  \"aaguid\" text\n);\n\nCREATE INDEX IF NOT EXISTS \"passkey_userId_idx\" ON \"passkey\" (\"userId\");\n",
+        "migrations/0003_two_factor.sql": "-- core-auth 0003 (story 14.8): two-factor sign-in with an authenticator app. Only adds: users without it are unaffected.\n--\n-- One row per user who set it up. Global like the other identity tables, and gone with its user.\n--   * secret: the authenticator secret, encrypted (AES-GCM under BETTER_AUTH_SECRET, bound to the user id).\n--   * enabledAt: null until a correct code confirmed the set-up; only then does sign-in ask for a code.\n--   * lastUsedStep: the 30-second step of the last accepted code. Only a later step is accepted, so no code works twice.\n--   * recoveryCodes: SHA-256 digests of the unused recovery codes, separated by spaces. A used one is removed.\n\nCREATE TABLE IF NOT EXISTS \"two_factor\" (\n  \"userId\" text NOT NULL PRIMARY KEY REFERENCES \"user\" (\"id\") ON DELETE CASCADE,\n  \"secret\" text NOT NULL,\n  \"enabledAt\" date,\n  \"lastUsedStep\" integer NOT NULL DEFAULT 0,\n  \"recoveryCodes\" text NOT NULL DEFAULT '',\n  \"createdAt\" date NOT NULL\n);\n\n-- When this session passed the second factor; null for a user without one.\nALTER TABLE \"session\" ADD COLUMN \"secondFactorAt\" date;\n\n-- The rule itself, in the database: no code path, present or future, can open a session for a user with two-factor on\n-- unless it says the second factor was passed.\nCREATE TRIGGER IF NOT EXISTS \"session_needs_second_factor\" BEFORE INSERT ON \"session\"\nWHEN NEW.\"secondFactorAt\" IS NULL\n  AND EXISTS (SELECT 1 FROM \"two_factor\" WHERE \"userId\" = NEW.\"userId\" AND \"enabledAt\" IS NOT NULL)\nBEGIN\n  SELECT RAISE(ABORT, 'TWO_FACTOR_REQUIRED');\nEND;\n"
       }
     },
     "credit-wallet": {
@@ -3584,7 +3757,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "multi-workspace",
-        "version": "2.1.0",
+        "version": "2.2.0",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -3594,7 +3767,8 @@ export const catalog: Catalog = {
         "requires": [],
         "migrations": [
           "migrations/0001_multi_workspace.sql",
-          "migrations/0002_invite_email_expiry.sql"
+          "migrations/0002_invite_email_expiry.sql",
+          "migrations/0003_two_factor_rule.sql"
         ],
         "routePrefixes": [
           "workspaces"
@@ -3669,6 +3843,13 @@ export const catalog: Catalog = {
             "defaultRoles": [
               "owner",
               "admin"
+            ]
+          },
+          {
+            "id": "workspace.set_two_factor",
+            "description": "Require two-factor sign-in of the members",
+            "defaultRoles": [
+              "owner"
             ]
           },
           {
@@ -3755,7 +3936,8 @@ export const catalog: Catalog = {
       },
       "files": {
         "migrations/0001_multi_workspace.sql": "-- multi-workspace 0001: workspaces and who belongs to them.\n-- Reference: cephlow apps/api-worker/schema.sql (workspaces, workspace_members).\n--\n-- Differences from cephlow, each on purpose:\n--   * No balance, transfer code or per-action cost here. Those belong to the credit-wallet brick; this brick owns\n--     only identity and membership, so either can be enabled without the other.\n--   * Tables carry the brick's prefix (mw_), so two bricks can never collide.\n--   * Membership is a primary key on (workspace_id, user_id), so a user cannot hold two roles in one workspace.\n\nCREATE TABLE IF NOT EXISTS mw_workspaces (\n  id TEXT PRIMARY KEY,\n  name TEXT NOT NULL,\n  owner_id TEXT NOT NULL,\n  suspended INTEGER NOT NULL DEFAULT 0 CHECK (suspended IN (0, 1)),\n  suspended_reason TEXT,\n  created_at TEXT NOT NULL DEFAULT (datetime('now'))\n);\n\nCREATE INDEX IF NOT EXISTS mw_workspaces_owner_idx ON mw_workspaces(owner_id);\n\nCREATE TABLE IF NOT EXISTS mw_members (\n  workspace_id TEXT NOT NULL,\n  user_id TEXT NOT NULL,\n  role TEXT NOT NULL CHECK (role IN ('owner', 'admin', 'member')),\n  joined_at TEXT NOT NULL DEFAULT (datetime('now')),\n  PRIMARY KEY (workspace_id, user_id)\n);\n\nCREATE INDEX IF NOT EXISTS mw_members_user_idx ON mw_members(user_id);\n\nCREATE TABLE IF NOT EXISTS mw_invites (\n  token TEXT PRIMARY KEY,\n  workspace_id TEXT NOT NULL,\n  role TEXT NOT NULL CHECK (role IN ('owner', 'admin', 'member')),\n  created_by TEXT NOT NULL,\n  used INTEGER NOT NULL DEFAULT 0 CHECK (used IN (0, 1)),\n  used_by TEXT,\n  created_at TEXT NOT NULL DEFAULT (datetime('now'))\n);\n\nCREATE INDEX IF NOT EXISTS mw_invites_workspace_idx ON mw_invites(workspace_id);\n",
-        "migrations/0002_invite_email_expiry.sql": "-- multi-workspace 0002: invites addressed to an email and invites that expire (version 1.1.0).\n--\n-- Both columns are nullable and added, never back-filled: an invite made before this migration (or without the new\n-- fields) is an open invite that never expires, exactly as before.\n--   * email: stored lower-cased. Only a caller whose verified email matches (ignoring case) can accept the invite, and\n--     it is listed in that caller's pending invites.\n--   * expires_at: ISO-8601 in UTC (for example 2026-12-04T09:30:00.000Z). An invite past it is refused on accept.\n\nALTER TABLE mw_invites ADD COLUMN email TEXT CHECK (email IS NULL OR length(email) BETWEEN 3 AND 254);\nALTER TABLE mw_invites ADD COLUMN expires_at TEXT;\n\nCREATE INDEX IF NOT EXISTS mw_invites_email_idx ON mw_invites(email);\n"
+        "migrations/0002_invite_email_expiry.sql": "-- multi-workspace 0002: invites addressed to an email and invites that expire (version 1.1.0).\n--\n-- Both columns are nullable and added, never back-filled: an invite made before this migration (or without the new\n-- fields) is an open invite that never expires, exactly as before.\n--   * email: stored lower-cased. Only a caller whose verified email matches (ignoring case) can accept the invite, and\n--     it is listed in that caller's pending invites.\n--   * expires_at: ISO-8601 in UTC (for example 2026-12-04T09:30:00.000Z). An invite past it is refused on accept.\n\nALTER TABLE mw_invites ADD COLUMN email TEXT CHECK (email IS NULL OR length(email) BETWEEN 3 AND 254);\nALTER TABLE mw_invites ADD COLUMN expires_at TEXT;\n\nCREATE INDEX IF NOT EXISTS mw_invites_email_idx ON mw_invites(email);\n",
+        "migrations/0003_two_factor_rule.sql": "-- multi-workspace 0003 (story 14.8): a workspace may require two-factor sign-in of its members. Only adds.\n--\n-- 'admins': owners and admins must have it on to use the workspace; 'everyone': every member; 'off' (the default): nobody.\n\nALTER TABLE mw_workspaces ADD COLUMN two_factor_rule TEXT NOT NULL DEFAULT 'off' CHECK (two_factor_rule IN ('off', 'admins', 'everyone'));\n"
       }
     },
     "oauth-server": {

@@ -2,7 +2,7 @@
 
 # Multi-Tenant Hierarchy
 
-`@tangebricks/multi-workspace` · version 2.1.0 · production tier · identity
+`@tangebricks/multi-workspace` · version 2.2.0 · production tier · identity
 
 > Multi-tenant workspace partitioning, membership roles, and tenant isolation middleware.
 
@@ -31,6 +31,7 @@ No secrets.
 
 - `0001_multi_workspace.sql`
 - `0002_invite_email_expiry.sql`
+- `0003_two_factor_rule.sql`
 
 ## Conformance
 

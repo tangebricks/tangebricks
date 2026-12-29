@@ -1,14 +1,18 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { z } from "zod";
-import { allowedOriginsFromEnv, createHttpGuard, isOriginAllowed } from "@tangebricks/sdk";
+import { allowedOriginsFromEnv, createHttpGuard, isOriginAllowed, withD1Retry } from "@tangebricks/sdk";
 import type { AccountDeletionGuard, TransactionalEmailSender } from "@tangebricks/sdk";
 import { PASSKEY_MANAGE_PATHS, configuredSocialProviders, createBetterAuth, normalizeAuthHeaders, passkeyRelyingParty } from "./auth.ts";
 import type { AuthEnv } from "./auth.ts";
 import { passkey as passkeyPlugin } from "@better-auth/passkey";
 import { authSubpath, blockedAuthPath, passwordsDisabledBody, resolveAuthProfile } from "./profile.ts";
 import { requireAuth, type AuthAppEnv } from "./middleware.ts";
-import { registerAccountRoutes } from "./account-routes.ts";
+import { copyAuthHeaders, crossSiteRefusal } from "./sign-in-http.ts";
+import { endAccessStatements, registerAccountRoutes } from "./account-routes.ts";
+import { registerTwoFactorRoutes, twoFactorAnswer, useCodeOrRefuse } from "./two-factor-routes.ts";
+import { twoFactorOn } from "./two-factor.ts";
+import type { PendingSecondFactor } from "./two-factor.ts";
 import { STEP_UP_CHECKS, emailProven, stepUpRefusal } from "./step-up.ts";
 
 export interface AuthRoutesOptions {
@@ -80,24 +84,6 @@ const LoginBody = z.object({
 });
 
 const ConfirmBody = z.object({ token: z.string().min(1).max(256) });
-
-/**
- * Story 3.3, login CSRF on sign-in links. The rule: a request the browser marks `Sec-Fetch-Site: cross-site` or
- * `same-site` is refused (403 CROSS_SITE_REFUSED); `same-origin`, `none` (the user opened the address themselves) and no
- * header at all (a client that is not a browser) pass.
- */
-function crossSiteRefusal(c: Context<AuthAppEnv>): Response | null {
-  const site = c.req.header("sec-fetch-site")?.trim().toLowerCase();
-  if (site !== "cross-site" && site !== "same-site") return null;
-  return c.json({ error: { code: "CROSS_SITE_REFUSED", message: "sign-in links are completed from the app's own page only" } }, 403);
-}
-
-function copyAuthHeaders(from: Headers, to: (name: string, value: string) => void): void {
-  const setCookie = from.get("set-cookie");
-  if (setCookie) to("set-cookie", setCookie);
-  const setAuthToken = from.get("set-auth-token");
-  if (setAuthToken) to("set-auth-token", setAuthToken);
-}
 
 /** Story 6.18: whether a passkey ceremony can work for a request: the relying party is known and is this request's host. */
 function passkeysWorkHere(env: AuthEnv, requestUrl: string): boolean {
@@ -216,7 +202,12 @@ export function createAuthRoutes(options: AuthRoutesOptions = {}): Hono<AuthAppE
 
     // Story 6.10: a rehash of a legacy password hash runs after the answer (waitUntil) where the Worker has one.
     const background = waitUntilOf(c);
-    const auth = createBetterAuth(c.env, c.req.url, sessionDuration, undefined, { passwords, ...(background ? { background } : {}) });
+    let pending: PendingSecondFactor | undefined;
+    const auth = createBetterAuth(c.env, c.req.url, sessionDuration, undefined, {
+      passwords,
+      ...(background ? { background } : {}),
+      onSecondFactorRequired: (p) => (pending = p),
+    });
     const res = await auth.api.signInEmail({
       body: {
         email: parsed.data.email,
@@ -226,6 +217,7 @@ export function createAuthRoutes(options: AuthRoutesOptions = {}): Hono<AuthAppE
       asResponse: true,
     });
 
+    if (pending) return twoFactorAnswer(c, pending);
     if (!res.ok) {
       return c.json({ error: { code: "INVALID_CREDENTIALS", message: "invalid email or password" } }, 401);
     }
@@ -300,13 +292,19 @@ export function createAuthRoutes(options: AuthRoutesOptions = {}): Hono<AuthAppE
     }
     const parsed = ConfirmBody.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: { code: "VALIDATION_ERROR", message: "token is required" } }, 400);
-    const auth = createBetterAuth(c.env, c.req.url, sessionDuration, c.req.raw.headers, { mailer: options.mailer, passwords });
+    let pending: PendingSecondFactor | undefined;
+    const auth = createBetterAuth(c.env, c.req.url, sessionDuration, c.req.raw.headers, {
+      mailer: options.mailer,
+      passwords,
+      onSecondFactorRequired: (p) => (pending = p),
+    });
     const verify = new URL("/api/auth/magic-link/verify", c.req.url);
     verify.searchParams.set("token", parsed.data.token);
     const { headers } = normalizeAuthHeaders(c.req.raw.headers);
     headers.delete("content-type");
     headers.delete("content-length");
     const res = await auth.handler(new Request(verify, { method: "GET", headers }));
+    if (pending) return twoFactorAnswer(c, pending);
     if (res.status !== 200) {
       return c.json({ error: { code: "INVALID_TOKEN", message: "the sign-in link is invalid, expired or already used" } }, 400);
     }
@@ -339,7 +337,43 @@ export function createAuthRoutes(options: AuthRoutesOptions = {}): Hono<AuthAppE
       [emailProven, ...STEP_UP_CHECKS],
     );
     if (refusal) return c.json({ error: refusal }, 403);
+    // Story 14.8: a passkey signs in without the second step, so with two-factor on, adding one needs a code in the request
+    // itself. Better Auth's `createSession` is refused: it stores the passkey first, then fails for want of a second factor.
+    if (sub === "/passkey/verify-registration" && (await twoFactorOn(c.env.DB, current.user.id))) {
+      const body = (await c.req.raw
+        .clone()
+        .json()
+        .catch(() => null)) as { twoFactorCode?: unknown; createSession?: unknown } | null;
+      if (body?.createSession) return c.json({ error: { code: "VALIDATION_ERROR", message: "createSession is not offered with two-factor sign-in on" } }, 400);
+      if (typeof body?.twoFactorCode !== "string" || body.twoFactorCode.length > 40) {
+        return c.json(
+          { error: { code: "TWO_FACTOR_CODE_REQUIRED", message: "adding a passkey needs twoFactorCode: a code from your authenticator app" } },
+          403,
+        );
+      }
+      const refused = await useCodeOrRefuse(c, { mailer: options.mailer, backgroundOf: waitUntilOf }, current.user, body.twoFactorCode);
+      if (refused) return refused;
+    }
     return next();
+  });
+
+  // Story 14.8: Better Auth's password change with `revokeOtherSessions` ends every session and makes a new one, which a user
+  // with two-factor on may not get that way. For them the password changes and every session but this one ends.
+  router.use("/auth/change-password", async (c, next) => {
+    if (c.req.method !== "POST") return next();
+    const body = (await c.req.raw
+      .clone()
+      .json()
+      .catch(() => null)) as Record<string, unknown> | null;
+    const { headers, presentedCredentials } = normalizeAuthHeaders(c.req.raw.headers);
+    if (!body?.revokeOtherSessions || !presentedCredentials) return next();
+    const auth = createBetterAuth(c.env, c.req.url, sessionDuration, c.req.raw.headers, { passwords });
+    const current = await auth.api.getSession({ headers }).catch(() => null);
+    if (!current?.session || !(await twoFactorOn(c.env.DB, current.user.id))) return next();
+    headers.delete("content-length");
+    const res = await auth.handler(new Request(c.req.url, { method: "POST", headers, body: JSON.stringify({ ...body, revokeOtherSessions: false }) }));
+    if (res.ok) await withD1Retry(() => c.env.DB.batch(endAccessStatements(c.env.DB, current.user.id, current.session.id)));
+    return res;
   });
 
   // Story 14.7: the caller's own sessions, email change and account deletion.
@@ -351,6 +385,9 @@ export function createAuthRoutes(options: AuthRoutesOptions = {}): Hono<AuthAppE
     ...(options.accountDeletionGuard ? { accountDeletionGuard: options.accountDeletionGuard } : {}),
   });
 
+  // Story 14.8: the second step of a sign-in, and a user's own two-factor settings.
+  registerTwoFactorRoutes(router, { sessionDuration, passwords, backgroundOf: waitUntilOf, ...(options.mailer ? { mailer: options.mailer } : {}) });
+
   // Better Auth's own endpoints (sign-in/up, OAuth, password reset, session management). Their answers, errors included,
   // keep Better Auth's shape (`{ code, message }`), which its client library reads; the routes above are this brick's.
   router.all("/auth/*", async (c) => {
@@ -359,8 +396,10 @@ export function createAuthRoutes(options: AuthRoutesOptions = {}): Hono<AuthAppE
     // Story 6.18: the passkey plugin only for the passkey endpoints (and only where a ceremony can work).
     const sub = authSubpath(c.req.path);
     const passkey = sub?.startsWith("/passkey/") && passkeysWorkHere(c.env, c.req.url) ? passkeyPlugin : undefined;
+    let pending: PendingSecondFactor | undefined;
     const auth = createBetterAuth(c.env, c.req.url, sessionDuration, c.req.raw.headers, {
       passwords,
+      onSecondFactorRequired: (p) => (pending = p),
       ...(options.mailer ? { mailer: options.mailer } : {}),
       ...(background ? { background } : {}),
       ...(passkey ? { passkey } : {}),
@@ -376,7 +415,9 @@ export function createAuthRoutes(options: AuthRoutesOptions = {}): Hono<AuthAppE
       headers,
       body: c.req.method === "GET" || c.req.method === "HEAD" ? undefined : c.req.raw.body,
     });
-    return auth.handler(req);
+    const res = await auth.handler(req);
+    // Story 14.8: the first step succeeded for a user with two-factor on: no session was made, whatever the endpoint.
+    return pending ? twoFactorAnswer(c, pending) : res;
   });
 
   return router;

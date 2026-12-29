@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Two-factor sign-in with an authenticator app.** In core-auth 2.9.0 a user can require a code from an authenticator app,
+  or a single-use recovery code, after every sign-in method but a passkey, which is two factors by itself.
+  multi-workspace 2.2.0 lets an owner require it of admins or of everyone. Off until a user or an owner turns it on. An
+  app with its own sign-in page has to handle the second step first. Guide: [core-auth](docs/bricks/core-auth.md).
 - **Users manage their own sessions, email and account.** core-auth 2.8.0 lists a user's sessions and signs out one or
   all others at once, changes an email with a code sent to the new address, and deletes an account. The email change and
   the deletion need a sign-in from the last 10 minutes, as passkey changes already did. multi-workspace 2.1.0 refuses the

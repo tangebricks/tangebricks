@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.9.0 — two-factor sign-in (story 14.8)
+
+### Added
+
+- Users can turn on two-factor sign-in with an authenticator app: `GET /auth/two-factor`, `POST /auth/two-factor/setup`,
+  `/enable`, `/disable` and `/recovery-codes`. Emailed codes, links, passwords, GitHub and Google then answer 403
+  `TWO_FACTOR_REQUIRED` with a challenge (a redirecting sign-in carries it in the URL fragment), and `POST
+  /auth/two-factor/verify` finishes the sign-in with an app code or a single-use recovery code. A passkey still signs in
+  on its own: user verification makes it two factors.
+- The step-up list (`STEP_UP_CHECKS`) has `secondFactorRecent`: with two-factor on, passkey changes, the email change and
+  account deletion need the second factor from the last 10 minutes. Turning it off and new recovery codes also need a code.
+- Migration `0003_two_factor.sql`: the global `two_factor` table, a nullable `session.secondFactorAt`, and a trigger that
+  refuses a session without it for a user with two-factor on. It only adds; nothing changes for users without it.
+- Sets the sdk's `secondFactor` request variable, which multi-workspace 2.2.0 reads for a workspace's two-factor rule.
+
+An app with its own sign-in page must handle `TWO_FACTOR_REQUIRED` and `#two-factor=` before its users turn this on; the
+reference app's page does.
+
 ## 2.8.0 — sessions, email change and account deletion (story 14.7)
 
 ### Added
