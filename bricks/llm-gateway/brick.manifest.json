@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "kind": "brick",
   "id": "llm-gateway",
-  "version": "1.2.2",
+  "version": "1.3.0",
   "trust": "first-party",
   "provides": [
     "llm-router"
@@ -13,7 +13,8 @@
   "migrations": [
     "migrations/0001_llm_gateway.sql",
     "migrations/0002_billing_status.sql",
-    "migrations/0003_daily_call_caps.sql"
+    "migrations/0003_daily_call_caps.sql",
+    "migrations/0004_daily_spend_caps.sql"
   ],
   "routePrefixes": [
     "ai"
@@ -82,6 +83,36 @@
       "max": 5000,
       "default": -1,
       "since": "1.2.0"
+    },
+    "modelPrices": {
+      "type": "string",
+      "maxLength": 512,
+      "pattern": "^( *[A-Za-z0-9@][A-Za-z0-9@._/:-]{0,63}:[0-9]{1,9}:[0-9]{1,9} *(, *[A-Za-z0-9@][A-Za-z0-9@._/:-]{0,63}:[0-9]{1,9}:[0-9]{1,9} *)*)?$",
+      "example": "@cf/ibm-granite/granite-4.0-h-micro:17000:112000",
+      "default": "",
+      "since": "1.3.0"
+    },
+    "dailySpendCapMicro": {
+      "type": "integer",
+      "min": -1,
+      "max": 1000000000000,
+      "default": -1,
+      "since": "1.3.0"
+    },
+    "workspaceDailySpendCapMicro": {
+      "type": "integer",
+      "min": -1,
+      "max": 1000000000000,
+      "default": -1,
+      "since": "1.3.0"
+    },
+    "planDailySpendCaps": {
+      "type": "string",
+      "maxLength": 512,
+      "pattern": "^([a-z0-9][a-z0-9_.-]{0,63}:[0-9]{1,12}(,[a-z0-9][a-z0-9_.-]{0,63}:[0-9]{1,12}){0,19})?$",
+      "example": "free:50000,pro:2000000",
+      "default": "",
+      "since": "1.3.0"
     }
   },
   "ui": {
@@ -96,6 +127,10 @@
     {
       "table": "ai_daily_call_counters",
       "reason": "Daily model call counters (counts only) for the app-wide and per-workspace cost caps"
+    },
+    {
+      "table": "ai_daily_spend_counters",
+      "reason": "Daily spend counters (amounts only) for the app-wide and per-workspace money caps"
     }
   ],
   "workspaceData": {
@@ -108,6 +143,9 @@
       },
       {
         "table": "ai_request_keys"
+      },
+      {
+        "table": "ai_spend_reservations"
       }
     ]
   },
@@ -153,6 +191,48 @@
           },
           "unpaidDailyCallCap": {
             "$setting": "unpaidDailyCallCap"
+          },
+          "modelPrices": {
+            "$setting": "modelPrices",
+            "requiredWhen": {
+              "setting": "modelPrices",
+              "notEquals": ""
+            }
+          },
+          "dailySpendCapMicro": {
+            "$setting": "dailySpendCapMicro",
+            "requiredWhen": {
+              "setting": "dailySpendCapMicro",
+              "notEquals": -1
+            }
+          },
+          "workspaceDailySpendCapMicro": {
+            "$setting": "workspaceDailySpendCapMicro",
+            "requiredWhen": {
+              "setting": "workspaceDailySpendCapMicro",
+              "notEquals": -1
+            }
+          },
+          "planDailySpendCaps": {
+            "$setting": "planDailySpendCaps",
+            "requiredWhen": {
+              "setting": "planDailySpendCaps",
+              "notEquals": ""
+            }
+          },
+          "planLookup": {
+            "$capability": "plan-entitlements.planLookup",
+            "requiredWhen": {
+              "setting": "planDailySpendCaps",
+              "notEquals": ""
+            }
+          },
+          "defaultPlan": {
+            "$capabilitySetting": "plan-entitlements.defaultTier"
+          },
+          "auditRecorder": {
+            "$capability": "audit-logging.auditRecorder",
+            "requiredWhen": "provided"
           }
         }
       }
@@ -174,6 +254,11 @@
       "ai_request_keys": {
         "subject": "user",
         "userColumn": "user_id",
+        "erase": "delete",
+        "export": false
+      },
+      "ai_spend_reservations": {
+        "subject": "workspace",
         "erase": "delete",
         "export": false
       }

@@ -82,11 +82,12 @@ describe("Workers AI binding on the deploy path (story 3.5)", () => {
       return result.ok ? [] : result.errors;
     };
     expect(errorsWith({})).toEqual([]);
-    // An isolated brick cannot take the wallet capability; without it, the ai binding is what is refused.
+    // An isolated brick cannot take another brick's capability or setting; without those options, the ai binding is what is refused.
+    const fromAnotherBrick = (v: unknown) => typeof v === "object" && v !== null && ("$capability" in v || "$capabilitySetting" in v);
     const worker = catalog.bricks["llm-gateway"]!.manifest.worker;
     const noCharger = {
       ...worker,
-      routes: worker.routes.map((r) => ({ ...r, options: Object.fromEntries(Object.entries(r.options).filter(([k]) => k !== "charger")) })),
+      routes: worker.routes.map((r) => ({ ...r, options: Object.fromEntries(Object.entries(r.options).filter(([, v]) => !fromAnotherBrick(v))) })),
     };
     expect(errorsWith({ trust: "untrusted", isolation: "dispatch", worker: noCharger }).join("\n")).toMatch(/only a first-party brick with isolation "none"/);
     expect(errorsWith({ isolation: "dispatch", worker: noCharger }).join("\n")).toMatch(/only a first-party brick with isolation "none"/);

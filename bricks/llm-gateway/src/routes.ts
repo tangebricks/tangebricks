@@ -14,6 +14,8 @@ import {
 } from "./gateway.ts";
 import type { BillingMode, CreditCharger, LlmProviderAdapter, ModelRate, PaidStatusLookup } from "./gateway.ts";
 import { DEFAULT_DAILY_CALL_CAP, DEFAULT_WORKSPACE_DAILY_CALL_CAP, checkCap, checkUnpaidCap } from "./caps.ts";
+import { SpendLimits } from "./spend.ts";
+import type { SpendOptions } from "./spend.ts";
 import { WORKERS_AI_PROVIDER, WorkersAiAdapter, isAiBinding } from "./workers-ai.ts";
 import type { AiBindingLike } from "./workers-ai.ts";
 
@@ -32,7 +34,8 @@ export interface AiEnv {
   };
 }
 
-export interface AiRouteOptions {
+/** Story 14.6: the money options (modelPrices, the daily spend caps, planLookup and so on) are SpendOptions, in spend.ts. */
+export interface AiRouteOptions extends SpendOptions {
   provider?: string;
   /** Story 1.13 / 3.5: the hard maxTokens ceiling (default 256): more is clamped to it; a request with none gets it. */
   maxTokens?: number;
@@ -92,6 +95,17 @@ export function createAiRoutes(options: AiRouteOptions = {}): Hono<AiEnv> {
   const dailyCallCap = checkCap(options.dailyCallCap ?? DEFAULT_DAILY_CALL_CAP, "dailyCallCap");
   const workspaceDailyCallCap = checkCap(options.workspaceDailyCallCap ?? DEFAULT_WORKSPACE_DAILY_CALL_CAP, "workspaceDailyCallCap");
   const unpaidDailyCallCap = checkUnpaidCap(options.unpaidDailyCallCap, dailyCallCap);
+  // Story 14.6: a malformed price table or money cap stops the app here too, rather than leaving calls uncapped.
+  const spend: SpendOptions = {
+    ...(options.modelPrices !== undefined ? { modelPrices: options.modelPrices } : {}),
+    ...(options.dailySpendCapMicro !== undefined ? { dailySpendCapMicro: options.dailySpendCapMicro } : {}),
+    ...(options.workspaceDailySpendCapMicro !== undefined ? { workspaceDailySpendCapMicro: options.workspaceDailySpendCapMicro } : {}),
+    ...(options.planDailySpendCaps !== undefined ? { planDailySpendCaps: options.planDailySpendCaps } : {}),
+    ...(options.planLookup ? { planLookup: options.planLookup } : {}),
+    ...(options.defaultPlan !== undefined ? { defaultPlan: options.defaultPlan } : {}),
+    ...(options.auditRecorder ? { auditRecorder: options.auditRecorder } : {}),
+  };
+  new SpendLimits(spend);
   // Story 3.5 (R11): any app whose Worker has the AI binding gets the Workers AI adapter; an adapter passed in under the
   // same name wins. Every call it makes still goes through the gateway's allowlist, ceiling, caps and wallet.
   const adaptersFor = (env: AiEnv["Bindings"] | undefined): LlmProviderAdapter[] => {
@@ -112,6 +126,7 @@ export function createAiRoutes(options: AiRouteOptions = {}): Hono<AiEnv> {
       workspaceDailyCallCap,
       unpaidDailyCallCap,
       fallbackProviders,
+      spend,
     });
 
   const GenerateSchema = z.object({
@@ -163,6 +178,8 @@ export function createAiRoutes(options: AiRouteOptions = {}): Hono<AiEnv> {
           ...(result.correlationId ? { correlationId: result.correlationId } : {}),
           ...(result.logId ? { logId: result.logId } : {}),
           ...(result.chargedCredits ? { chargedCredits: result.chargedCredits } : {}),
+          ...(result.scope ? { scope: result.scope } : {}),
+          ...(result.resetAt ? { resetAt: result.resetAt } : {}),
         },
         result.code as 400 | 402 | 404 | 409 | 429 | 500 | 502 | 503 | 504,
       );

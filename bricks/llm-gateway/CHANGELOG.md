@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.3.0 — daily spend caps in money (story 14.6)
+
+### Added
+
+- Daily caps in money, off by default: `dailySpendCapMicro` for the app, `workspaceDailySpendCapMicro` for each workspace
+  and `planDailySpendCaps` per subscription-plans plan, with costs worked out from tokens and the new `modelPrices` table.
+  Amounts are whole micro-units (migration 0004). The call caps are unchanged.
+- The most a call can cost is reserved before the provider is called and settled after, so parallel calls cannot pass a
+  cap. A call that failed, timed out or reported no usage keeps its reservation.
+- New answers: `429 SPEND_CAP_REACHED` with `scope` and `resetAt`, `503 SPEND_CAP_UNAVAILABLE`, and `503
+  MODEL_PRICE_UNKNOWN` for a model without a price while a cap is set.
+- Alerts `spend_cap_near` (80%) and `spend_cap_reached`, once per counter and day, as log lines and, with audit-trail, in
+  the workspace's audit log.
+- `ai_generation_logs.cost_micro`: the estimated cost of a call whose model has a price.
+
 ## 1.2.2 — hono 4.13.26
 
 ### Security

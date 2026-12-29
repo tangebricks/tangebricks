@@ -59,6 +59,68 @@ is: with `none`, nothing is charged to wallets, but every Workers AI call is sti
 The worst daily cost for the account is about `dailyCallCap` calls at the model's price for a 65536-character prompt
 plus `maxTokens` output tokens. With the defaults (Granite 4.0 H Micro, 200 calls, 256 tokens) that is a few cents.
 
+## Spend caps in money (story 14.6)
+
+The call caps bound how many calls run, not what they cost. These settings bound the money. They are off by default: with
+none set, nothing changes.
+
+| Setting | Meaning | Values | Default |
+| --- | --- | --- | --- |
+| `modelPrices` | What each model costs you: `id:promptMicroPerMillion:completionMicroPerMillion`, comma-separated | whole numbers, up to 999999999 | (none) |
+| `dailySpendCapMicro` | Spend per UTC day for the whole app (per environment) | -1 to 1000000000000 | -1 (no cap) |
+| `workspaceDailySpendCapMicro` | Spend per UTC day for one workspace | -1 to 1000000000000 | -1 (no cap) |
+| `planDailySpendCaps` | Spend per UTC day for a workspace on each plan: `plan:capMicro`, comma-separated, at most 20 | 0 to 999999999999 each | (none) |
+
+**Units.** Every amount is a whole number of micro-units: 1000000 is one unit of the currency your provider's prices are
+in. A price is per million tokens, as providers list them. Workers AI listed Granite 4.0 H Micro at $0.017 and $0.112 per
+million tokens in December 2026, which is `17000` and `112000`. Check the
+[current prices](https://developers.cloudflare.com/workers-ai/platform/pricing/): the brick knows no price of its own.
+
+```json
+{
+  "id": "llm-gateway",
+  "config": {
+    "modelPrices": "@cf/ibm-granite/granite-4.0-h-micro:17000:112000",
+    "dailySpendCapMicro": 5000000,
+    "planDailySpendCaps": "free:50000,pro:2000000"
+  }
+}
+```
+
+This allows $5 a day for the app, $0.05 for each workspace on `free` and $2 for each on `pro`.
+
+- **Reserve.** Before each provider attempt, the most it can cost (the prompt's upper token estimate plus `maxTokens`, at
+  the model's price, rounded up) is added to the workspace's and the app's counters in one database batch, only if both
+  have room for all of it. Calls that start together cannot pass a cap together. A call is therefore refused when its
+  maximum does not fit in what is left, even if it would have cost less.
+- **Settle.** When the text arrives, the reservation is replaced by the cost of the reported tokens. If a provider reports
+  more than was reserved, all of it is counted: the money is spent.
+- **Kept in full.** A call that failed, timed out, was cut off, or reported no usable token count keeps its whole
+  reservation, because the account may have paid for it. So does a call whose Worker was stopped, and one whose settlement
+  could not be written. A call that never reached a provider (for example `402`) gives it back.
+- **Refused.** `429 { code: "SPEND_CAP_REACHED", scope, resetAt }`: `scope` is `app`, `workspace` or `plan`, and `resetAt`
+  is the next 00:00 UTC. The model is not called and nothing is charged. A cap of `0`, or one below what a
+  single call can cost, refuses every call.
+- **No price, no call.** While any cap is set, a model that is not in `modelPrices` answers `503 MODEL_PRICE_UNKNOWN`. A
+  price of `0` is a price. If the counters cannot be written, the call answers `503 SPEND_CAP_UNAVAILABLE`.
+- **Plans** need subscription-plans in the app (assembly is refused without it). The plan cap and
+  `workspaceDailySpendCapMicro` both apply, so the lower one decides. A workspace with no plan in force counts as on
+  subscription-plans' `defaultTier`. A plan that is not listed, or one that cannot be read, gets the lowest cap listed. A
+  plan change counts at once, against what the workspace has already spent that day.
+- **Alerts.** `spend_cap_near` fires when a call's reservation brings a counter to 80% of its cap, and `spend_cap_reached`
+  at the first refusal. Reservations of running calls count, so a burst of calls can fire the first one early, and with a
+  cap of only a few calls the second can come first. Each fires at most once per counter and UTC day, and again only if
+  the cap was raised (a plan upgrade). A cap of `0` fires none. Both are JSON log lines (`console.warn`) with `scope`, `spentMicro`,
+  `capMicro` and `resetAt`. With audit-trail in the app, a workspace's or plan's alert is also in that workspace's audit
+  log. Nothing is emailed: point a log alert at `spend_cap_near`.
+- **What is stored.** `ai_daily_spend_counters` holds the day's totals and `ai_spend_reservations` the calls that are
+  running. `ai_generation_logs.cost_micro` is a call's estimated cost, for every model with a price, capped or not. It is part of a workspace's data export.
+  With billing `none` a call that got no text has no log row, so the rows can add up to less than the counters.
+- A price belongs to a model id, not a provider. If a fallback provider charges more for the same model, list the higher price.
+- Counting starts when a cap is first set: spend earlier that day is not in the counters.
+- This is an estimate from tokens and your price table, not your provider's bill. It ignores free allowances, discounts
+  and taxes. The wallet's credits are separate and unchanged.
+
 ## The unpaid share of the daily cap (story 6.9)
 
 Free workspaces could otherwise use up the whole `dailyCallCap` and leave paying workspaces without AI for the rest of
@@ -126,7 +188,7 @@ What a call does, in order:
    `503 NOT_CONFIGURED`.
 3a. Story 3.5: an `Idempotency-Key` is claimed (`409` on a repeat), then one slot of today's app and workspace call caps
    is taken (`429 DAILY_CAP_REACHED`; see "Cost caps"). Story 6.9: a workspace that never paid also takes a slot of the
-   unpaid pool.
+   unpaid pool. Story 14.6: with a money cap set, the attempt's maximum cost is reserved too (`429 SPEND_CAP_REACHED`).
 4. **Reserve.** The most the call can cost is worked out from an upper estimate of the prompt's tokens (its UTF-8
    length in bytes plus 16 for the provider's framing; a byte-level BPE token covers at least one byte) plus
    `maxTokens`, at the model's rates. That amount is debited from the wallet in one atomic step, with the idempotency
@@ -227,6 +289,8 @@ prompt passes that limit, so a template with many placeholders and a large varia
   provider did not answer in time", correlationId }`. Refunded like a provider failure.
 - **Daily cap reached:** `429 { code: "DAILY_CAP_REACHED" }`; counter unavailable: `503 { code: "DAILY_CAP_UNAVAILABLE",
   correlationId }`.
+- **Spend cap reached:** `429 { code: "SPEND_CAP_REACHED", scope, resetAt }`; spend counters unavailable: `503 { code:
+  "SPEND_CAP_UNAVAILABLE", correlationId }`; no price for the model while a cap is set: `503 { code: "MODEL_PRICE_UNKNOWN" }`.
 - **Provider failure** (every provider in the chain failed): `502 { code: "PROVIDER_ERROR", error: "The AI provider
   could not complete the request", correlationId }`. The provider's own message is written only to `console.error`,
   with the same correlation id. It never reaches the caller.

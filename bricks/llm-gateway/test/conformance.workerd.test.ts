@@ -27,7 +27,18 @@ app.use("*", async (c, next) => {
   }
   await next();
 });
-app.route("/", createAiRoutes({ provider: "workers-ai", adapters: [new WorkersAiAdapter(fakeAi)], billing: "none" }));
+app.route(
+  "/",
+  createAiRoutes({
+    provider: "workers-ai",
+    adapters: [new WorkersAiAdapter(fakeAi)],
+    billing: "none",
+    // Story 14.6: with money caps on, so the spend tables are written and checked too.
+    modelPrices: "@cf/ibm-granite/granite-4.0-h-micro:17000:112000",
+    dailySpendCapMicro: 1_000_000,
+    workspaceDailySpendCapMicro: 1_000_000,
+  }),
+);
 
 runBrickConformance({
   brickDir: "bricks/llm-gateway",
