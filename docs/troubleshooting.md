@@ -436,6 +436,8 @@ one back; anything else is replaced with a fresh ID.
 
 Workers Logs are on by default. If your app has none, check `observability` in `wrangler.jsonc`; the
 [observability runbook](runbooks/observability.md) says how logs are turned on and off and what they cost.
+To send unhandled errors to Sentry or a similar service as well, see
+[Send errors to Sentry or another service](runbooks/observability.md#send-errors-to-sentry-or-another-service).
 
 ## Still stuck
 

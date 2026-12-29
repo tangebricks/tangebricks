@@ -47,6 +47,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **An app can send its unhandled errors to Sentry or a similar service** (#175). Set one function with
+  `requestIds({ reportError })` in `src/index.ts`. It gets the request ID, route pattern, status and error name after the
+  response has gone, never a message, stack, URL, header or body, and it can't change or delay a response. Off by default.
+  Guide, with a Sentry example: [Send errors to Sentry or another service](docs/runbooks/observability.md#send-errors-to-sentry-or-another-service).
 - **A page for trying tangebricks without an account** (`apps/trial-web`, not live yet). A visitor accepts Cloudflare's
   terms, watches the eight real setup steps, opens the app, reads its sign-in codes and can keep it. After a claim it shows how
   to replace the app's two secrets. See [its README](apps/trial-web/README.md).
