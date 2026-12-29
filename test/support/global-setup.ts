@@ -12,6 +12,7 @@ import { assemble } from "../../packages/assembler/src/index.ts";
 import { catalog } from "../../packages/assembler/catalog.generated.ts";
 import { computeMaxCompatible } from "../../scripts/max-compatible.ts";
 import {
+  AI_SPEND_CAPS_BLUEPRINT,
   APPROVAL_GATE_BLUEPRINT,
   ENTITY_GRAPH_BLUEPRINT,
   INVOICE_FLOW_BLUEPRINT,
@@ -96,6 +97,7 @@ export default async function setup(): Promise<() => Promise<void>> {
     APPROVAL_GATE_BLUEPRINT,
     MARKETPLACE_SPLITS_BLUEPRINT,
     PLAN_CREDITS_BLUEPRINT,
+    AI_SPEND_CAPS_BLUEPRINT,
     ENTITY_GRAPH_BLUEPRINT,
     ROUTE_PERMISSIONS_BLUEPRINT,
   ]) {

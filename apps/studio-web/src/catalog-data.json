@@ -1,5 +1,5 @@
 {
-  "catalogVersion": "d907363466eba0bc49848130b2ce8b6688a94cc8556f37bfe015e5b06e65724c",
+  "catalogVersion": "36b7002ccefaa4e12f57af968622c34084064c6632f5bd14ad8318cc0a931d27",
   "bricks": {
     "admin-console": {
       "manifestVersion": 2,
@@ -2961,7 +2961,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "llm-gateway",
-      "version": "1.2.2",
+      "version": "1.3.0",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -2973,7 +2973,8 @@
       "migrations": [
         "migrations/0001_llm_gateway.sql",
         "migrations/0002_billing_status.sql",
-        "migrations/0003_daily_call_caps.sql"
+        "migrations/0003_daily_call_caps.sql",
+        "migrations/0004_daily_spend_caps.sql"
       ],
       "routePrefixes": [
         "ai"
@@ -3039,6 +3040,36 @@
           "max": 5000,
           "default": -1,
           "since": "1.2.0"
+        },
+        "modelPrices": {
+          "type": "string",
+          "pattern": "^( *[A-Za-z0-9@][A-Za-z0-9@._/:-]{0,63}:[0-9]{1,9}:[0-9]{1,9} *(, *[A-Za-z0-9@][A-Za-z0-9@._/:-]{0,63}:[0-9]{1,9}:[0-9]{1,9} *)*)?$",
+          "example": "@cf/ibm-granite/granite-4.0-h-micro:17000:112000",
+          "maxLength": 512,
+          "default": "",
+          "since": "1.3.0"
+        },
+        "dailySpendCapMicro": {
+          "type": "integer",
+          "min": -1,
+          "max": 1000000000000,
+          "default": -1,
+          "since": "1.3.0"
+        },
+        "workspaceDailySpendCapMicro": {
+          "type": "integer",
+          "min": -1,
+          "max": 1000000000000,
+          "default": -1,
+          "since": "1.3.0"
+        },
+        "planDailySpendCaps": {
+          "type": "string",
+          "pattern": "^([a-z0-9][a-z0-9_.-]{0,63}:[0-9]{1,12}(,[a-z0-9][a-z0-9_.-]{0,63}:[0-9]{1,12}){0,19})?$",
+          "example": "free:50000,pro:2000000",
+          "maxLength": 512,
+          "default": "",
+          "since": "1.3.0"
         }
       },
       "nodes": [],
@@ -3066,6 +3097,10 @@
         {
           "table": "ai_daily_call_counters",
           "reason": "Daily model call counters (counts only) for the app-wide and per-workspace cost caps"
+        },
+        {
+          "table": "ai_daily_spend_counters",
+          "reason": "Daily spend counters (amounts only) for the app-wide and per-workspace money caps"
         }
       ],
       "privacy": {
@@ -3086,6 +3121,11 @@
             "userColumn": "user_id",
             "erase": "delete",
             "export": false
+          },
+          "ai_spend_reservations": {
+            "subject": "workspace",
+            "erase": "delete",
+            "export": false
           }
         }
       },
@@ -3099,6 +3139,9 @@
           },
           {
             "table": "ai_request_keys"
+          },
+          {
+            "table": "ai_spend_reservations"
           }
         ]
       },
@@ -3139,6 +3182,48 @@
               },
               "unpaidDailyCallCap": {
                 "$setting": "unpaidDailyCallCap"
+              },
+              "modelPrices": {
+                "$setting": "modelPrices",
+                "requiredWhen": {
+                  "setting": "modelPrices",
+                  "notEquals": ""
+                }
+              },
+              "dailySpendCapMicro": {
+                "$setting": "dailySpendCapMicro",
+                "requiredWhen": {
+                  "setting": "dailySpendCapMicro",
+                  "notEquals": -1
+                }
+              },
+              "workspaceDailySpendCapMicro": {
+                "$setting": "workspaceDailySpendCapMicro",
+                "requiredWhen": {
+                  "setting": "workspaceDailySpendCapMicro",
+                  "notEquals": -1
+                }
+              },
+              "planDailySpendCaps": {
+                "$setting": "planDailySpendCaps",
+                "requiredWhen": {
+                  "setting": "planDailySpendCaps",
+                  "notEquals": ""
+                }
+              },
+              "planLookup": {
+                "$capability": "plan-entitlements.planLookup",
+                "requiredWhen": {
+                  "setting": "planDailySpendCaps",
+                  "notEquals": ""
+                }
+              },
+              "defaultPlan": {
+                "$capabilitySetting": "plan-entitlements.defaultTier"
+              },
+              "auditRecorder": {
+                "$capability": "audit-logging.auditRecorder",
+                "requiredWhen": "provided"
               }
             },
             "guardPaths": [
@@ -5552,7 +5637,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "subscription-plans",
-      "version": "4.2.2",
+      "version": "4.3.0",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -5954,6 +6039,11 @@
       ],
       "worker": {
         "package": "@tangebricks/subscription-plans",
+        "capabilityExports": {
+          "plan-entitlements": [
+            "planLookup"
+          ]
+        },
         "routes": [
           {
             "factory": "createPlanRoutes",

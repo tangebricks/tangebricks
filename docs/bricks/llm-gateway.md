@@ -2,7 +2,7 @@
 
 # LLM Gateway & Prompt Router
 
-`@tangebricks/llm-gateway` · version 1.2.2 · beta tier · ai
+`@tangebricks/llm-gateway` · version 1.3.0 · beta tier · ai
 
 > Multi-provider LLM router, prompts, and token usage.
 
@@ -32,6 +32,10 @@ The manifest declares no routes one by one; the brick serves everything under `/
 | `dailyCallCap` | integer | `200` | 0 to 5000 |
 | `workspaceDailyCallCap` | integer | `50` | 0 to 5000 |
 | `unpaidDailyCallCap` | integer | `-1` | -1 to 5000 |
+| `modelPrices` | string | `""` | max length 512; pattern `^( *[A-Za-z0-9@][A-Za-z0-9@._/:-]{0,63}:[0-9]{1,9}:[0-9]{1,9} *(, *[A-Za-z0-9@][A-Za-z0-9@._/:-]{0,63}:[0-9]{1,9}:[0-9]{1,9} *)*)?$` |
+| `dailySpendCapMicro` | integer | `-1` | -1 to 1000000000000 |
+| `workspaceDailySpendCapMicro` | integer | `-1` | -1 to 1000000000000 |
+| `planDailySpendCaps` | string | `""` | max length 512; pattern `^([a-z0-9][a-z0-9_.-]{0,63}:[0-9]{1,12}(,[a-z0-9][a-z0-9_.-]{0,63}:[0-9]{1,12}){0,19})?$` |
 
 ## Secrets
 
@@ -42,6 +46,7 @@ No secrets.
 - `0001_llm_gateway.sql`
 - `0002_billing_status.sql`
 - `0003_daily_call_caps.sql`
+- `0004_daily_spend_caps.sql`
 
 ## Conformance
 

@@ -2,6 +2,8 @@ import type { D1Like } from "@tangebricks/sdk";
 import { MILLI_PER_CREDIT, isProductionEnvironment, scoped } from "@tangebricks/sdk";
 import { DEFAULT_DAILY_CALL_CAP, DEFAULT_WORKSPACE_DAILY_CALL_CAP, checkCap, checkUnpaidCap, giveBackCallSlot, takeCallSlot } from "./caps.ts";
 import type { CallCaps, CallSlot, SlotOutcome } from "./caps.ts";
+import { SpendLimits } from "./spend.ts";
+import type { CallSpend, SpendOptions, SpendRefusal, SpendScope } from "./spend.ts";
 import { ProviderEmptyAnswerError, ProviderTimeoutError } from "./workers-ai.ts";
 
 export interface TemplateRecord {
@@ -26,6 +28,8 @@ export interface GenerationLogRecord {
   latency_ms: number;
   /** Story 1.13 (migration 0002); see BillingStatus. */
   billing_status: BillingStatus;
+  /** Story 14.6 (migration 0004): the estimated cost to the app's owner in micro-units; absent or null when unpriced. */
+  cost_micro?: number | null;
   created_at: string;
 }
 
@@ -225,6 +229,9 @@ export type CompleteErrorCode =
   | "PROVIDER_TIMEOUT"
   | "DAILY_CAP_REACHED"
   | "DAILY_CAP_UNAVAILABLE"
+  | "SPEND_CAP_REACHED"
+  | "SPEND_CAP_UNAVAILABLE"
+  | "MODEL_PRICE_UNKNOWN"
   | "IDEMPOTENCY_KEY_REUSED"
   | "INVALID_IDEMPOTENCY_KEY"
   | "BILLING_NOT_CONFIGURED"
@@ -237,11 +244,22 @@ export type CompleteErrorCode =
 
 /**
  * What complete() answers. Story 3.5: a refused replay carries the original call's `logId`; a failed call that was
- * still charged (its attempt may have been paid for by the account) says how much in `chargedCredits`.
+ * still charged (its attempt may have been paid for by the account) says how much in `chargedCredits`. Story 14.6: a call
+ * refused by a money cap says whose cap it is (`scope`) and when the day's spend starts again (`resetAt`).
  */
 export type CompleteOutcome =
   | { ok: true; result: LlmResult }
-  | { ok: false; error: string; code: number; errorCode?: CompleteErrorCode; correlationId?: string; logId?: string; chargedCredits?: number };
+  | {
+      ok: false;
+      error: string;
+      code: number;
+      errorCode?: CompleteErrorCode;
+      correlationId?: string;
+      logId?: string;
+      chargedCredits?: number;
+      scope?: SpendScope;
+      resetAt?: string;
+    };
 
 /** Story 3.5: the largest maxTokens ceiling an app may set. */
 export const MAX_MAX_TOKENS_CAP = 4096;
@@ -276,6 +294,8 @@ export interface LlmGatewayOptions {
   paidLookup?: PaidStatusLookup;
   /** Providers tried, in order, after the primary one fails (see parseFallbackProviders). */
   fallbackProviders?: string | readonly string[];
+  /** Story 14.6: model prices and daily caps in money (see spend.ts). Default: no prices and no money cap. */
+  spend?: SpendOptions;
 }
 
 /**
@@ -335,6 +355,7 @@ export class LlmGatewayService {
   private readonly fallbackProviders: string[];
   private readonly caps: { global: number; workspace: number; unpaid: number };
   private readonly paidLookup: PaidStatusLookup | undefined;
+  private readonly spend: SpendLimits;
 
   constructor(db: D1Like, customProviders?: LlmProviderAdapter[], defaultProvider?: string, options: LlmGatewayOptions = {}) {
     this.db = db;
@@ -352,6 +373,7 @@ export class LlmGatewayService {
       unpaid: checkUnpaidCap(options.unpaidDailyCallCap, global),
     };
     this.paidLookup = options.paidLookup ?? options.charger;
+    this.spend = new SpendLimits(options.spend);
     this.fallbackProviders = parseFallbackProviders(options.fallbackProviders, defaultProvider);
     // Story 0.9 (A5): no adapter is registered unless one is passed in. With none, generation answers
     // 503 NOT_CONFIGURED; it never falls back to mock text. In production the test-only mock is refused.
@@ -473,6 +495,9 @@ export class LlmGatewayService {
    *   3a. story 3.5: an Idempotency-Key is claimed for the workspace (a repeat gets 409 IDEMPOTENCY_KEY_REUSED), then one
    *      slot of today's global and workspace call caps is taken atomically (429 DAILY_CAP_REACHED; a storage error
    *      refuses the call, 503 DAILY_CAP_UNAVAILABLE). A call refused before the model gives its slot back;
+   *   3b. story 14.6: with a money cap set, the most the attempt can cost the account is reserved from the app's and the
+   *      workspace's daily spend (429 SPEND_CAP_REACHED; a storage error is 503 SPEND_CAP_UNAVAILABLE), and settled at
+   *      the reported usage afterwards (see spend.ts). A model with no price is refused first (503 MODEL_PRICE_UNKNOWN);
    *   4. RESERVE: the call's maximum (maxPromptTokens + maxTokens at the model's rates) is debited atomically under
    *      `ai:<logId>` before anything is generated; a refusal answers 402 INSUFFICIENT_CREDITS. The debit is the balance
    *      check, so parallel calls cannot all pass on one balance. A debit that throws is retried once with the same
@@ -566,6 +591,17 @@ export class LlmGatewayService {
       };
     }
 
+    // Story 14.6: without a price the call's cost cannot be held to a money cap, so it is refused (fail closed).
+    if (this.spend.refusesModel(model)) {
+      console.error(`llm-gateway: model "${model}" has no entry in the modelPrices setting, and a daily spend cap is set, so its calls are refused`);
+      return {
+        ok: false,
+        error: `Model "${model}" has no price, so it cannot be used while a daily spend limit is set`,
+        code: 503,
+        errorCode: "MODEL_PRICE_UNKNOWN",
+      };
+    }
+
     const charger = this.billing === "wallet" ? this.charger : undefined;
     if (this.billing === "wallet" && !charger) {
       return {
@@ -619,6 +655,12 @@ export class LlmGatewayService {
       const caps = await this.capsFor(workspaceId);
       const slotTaken = await takeCallSlot(this.db, workspaceId, caps);
       if (!slotTaken.ok) return slotRefusal(slotTaken);
+      const spend = this.spend.forCall(this.db, { workspaceId, logId, model, maxPromptTokens: promptCap, maxTokens });
+      const overSpend = await spend.reserve();
+      if (overSpend) {
+        await giveBackCallSlot(this.db, slotTaken.slot);
+        return spendRefusal(overSpend);
+      }
       const outcome = await this.generateAndBill(workspaceId, userId, {
         logId,
         prompt: finalPrompt,
@@ -632,6 +674,7 @@ export class LlmGatewayService {
         charger,
         slot: slotTaken.slot,
         caps,
+        spend,
       });
       delivered = outcome.ok;
       if (delivered && idempotencyKey !== undefined) await this.completeRequestKey(workspaceId, idempotencyKey, logId);
@@ -694,9 +737,10 @@ export class LlmGatewayService {
       charger: CreditCharger | undefined;
       slot: CallSlot;
       caps: CallCaps;
+      spend: CallSpend;
     },
   ): Promise<CompleteOutcome> {
-    const { logId, prompt: finalPrompt, model, rate, temperature, maxTokens, promptCap, reserved, providerChain, charger } = call;
+    const { logId, prompt: finalPrompt, model, rate, temperature, maxTokens, promptCap, reserved, providerChain, charger, spend } = call;
     let reachedModel = false;
     try {
       const money: Money | undefined = charger ? { charger, workspaceId, userId, reserveKey: `ai:${logId}`, refundKey: `ai:${logId}:refund` } : undefined;
@@ -730,7 +774,12 @@ export class LlmGatewayService {
           return { ok: false, error: "The generation could not be billed", code: 500, errorCode: "INTERNAL_ERROR", correlationId };
         }
         // 5. A record of the held credits exists before generation, so a cancelled call can be reconciled.
-        rowWritten = await this.insertLog(newCorrelationId(), workspaceId, { ...baseRow, cost_credits: reserved, billing_status: "reserved" });
+        rowWritten = await this.insertLog(newCorrelationId(), workspaceId, {
+          ...baseRow,
+          ...spend.logCost,
+          cost_credits: reserved,
+          billing_status: "reserved",
+        });
       }
 
       let lastError: unknown = null;
@@ -751,6 +800,14 @@ export class LlmGatewayService {
             stoppedByCap = true;
             break;
           }
+          // Story 14.6: the failed attempt keeps its reservation; this one needs room for its own.
+          const overSpend = await spend.reserve();
+          if (overSpend) {
+            if (overSpend.reason === "error") console.error("llm-gateway: the daily spend could not be reserved for a fallback", errorText(overSpend.error));
+            await giveBackCallSlot(this.db, extra.slot);
+            stoppedByCap = true;
+            break;
+          }
         }
         attempts += 1;
         reachedModel = true;
@@ -768,9 +825,10 @@ export class LlmGatewayService {
 
       if (!successfulProvider || !completionOutput) {
         const correlationId = newCorrelationId();
+        await spend.keep();
         // The provider's message can carry request details or a key; it goes to the log only, never to the caller.
         console.error(
-          `llm-gateway: all providers failed [${correlationId}]${stoppedByCap ? " (no daily slot left for a fallback)" : ""}`,
+          `llm-gateway: all providers failed [${correlationId}]${stoppedByCap ? " (no daily call or spend left for a fallback)" : ""}`,
           errorText(lastError),
         );
         let chargedCredits = 0;
@@ -780,6 +838,7 @@ export class LlmGatewayService {
             chargedCredits = reserved;
             await this.finishLog(correlationId, workspaceId, rowWritten, {
               ...baseRow,
+              ...spend.logCost,
               latency_ms: Date.now() - startTime,
               cost_credits: reserved,
               billing_status: "charged",
@@ -788,6 +847,7 @@ export class LlmGatewayService {
             const released = (await this.release(money, reserved, correlationId)) === "refunded";
             await this.finishLog(correlationId, workspaceId, rowWritten, {
               ...baseRow,
+              ...spend.logCost,
               latency_ms: Date.now() - startTime,
               cost_credits: released ? 0 : reserved,
               billing_status: released ? "refunded" : "billing_failed",
@@ -802,6 +862,7 @@ export class LlmGatewayService {
       }
 
       const latencyMs = Date.now() - startTime;
+      await spend.settle(completionOutput.promptTokens, completionOutput.completionTokens);
       // Story 3.5: the provider's reported usage sets the cost. Without it, or when an earlier attempt may have been paid
       // for by the account, the call is billed at its reservation.
       const usageReported = isTokenCount(completionOutput.promptTokens) && isTokenCount(completionOutput.completionTokens);
@@ -826,6 +887,7 @@ export class LlmGatewayService {
       // A failed log write is logged but does not withhold the text the caller has paid for.
       await this.finishLog(correlationId, workspaceId, rowWritten, {
         ...baseRow,
+        ...spend.logCost,
         provider: successfulProvider.name.slice(0, 64),
         model: String(completionOutput.modelUsed).slice(0, 64),
         prompt_tokens: promptTokens,
@@ -848,7 +910,10 @@ export class LlmGatewayService {
 
       return { ok: true, result };
     } finally {
-      if (!reachedModel) await giveBackCallSlot(this.db, call.slot);
+      if (!reachedModel) {
+        await giveBackCallSlot(this.db, call.slot);
+        await spend.release();
+      }
     }
   }
 
@@ -1086,6 +1151,35 @@ function slotRefusal(outcome: Exclude<SlotOutcome, { ok: true }>): CompleteOutco
     error: "The daily limit on AI calls could not be checked, so the call was refused",
     code: 503,
     errorCode: "DAILY_CAP_UNAVAILABLE",
+    correlationId,
+  };
+}
+
+const SPEND_CAP_MESSAGES = {
+  app: "The app's daily spending limit on AI cannot cover this call; try again after 00:00 UTC",
+  workspace: "This workspace's daily spending limit on AI cannot cover this call; try again after 00:00 UTC",
+  plan: "The daily spending limit on AI of this workspace's plan cannot cover this call; try again after 00:00 UTC",
+} as const;
+
+/** Story 14.6: the answer for a call with no room under a money cap, or whose spend could not be reserved. */
+function spendRefusal(refusal: SpendRefusal): CompleteOutcome {
+  if (refusal.reason === "cap_reached") {
+    return {
+      ok: false,
+      error: SPEND_CAP_MESSAGES[refusal.scope],
+      code: 429,
+      errorCode: "SPEND_CAP_REACHED",
+      scope: refusal.scope,
+      resetAt: refusal.resetAt,
+    };
+  }
+  const correlationId = newCorrelationId();
+  console.error(`llm-gateway: the daily spend could not be reserved [${correlationId}]`, errorText(refusal.error));
+  return {
+    ok: false,
+    error: "The daily spending limit on AI could not be checked, so the call was refused",
+    code: 503,
+    errorCode: "SPEND_CAP_UNAVAILABLE",
     correlationId,
   };
 }
