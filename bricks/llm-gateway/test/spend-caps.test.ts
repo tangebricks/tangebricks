@@ -540,7 +540,13 @@ describe("alerts", () => {
       },
     ]);
     expect(record).toHaveBeenCalledTimes(1);
-    expect(record.mock.calls[0]).toMatchObject([expect.anything(), WS_A, { action: "llm-gateway.spend_cap_near", targetId: "workspace" }, {}]);
+    expect(record.mock.calls[0]).toMatchObject([expect.anything(), WS_A, { action: "llm-gateway.spend_cap_near", targetId: "workspace" }]);
+    // The workspace reads this row: the owner's amounts are only in the log line above.
+    expect((record.mock.calls[0] as unknown as [unknown, unknown, { metadata: unknown }])[2].metadata).toEqual({
+      scope: "workspace",
+      day: utcDay(),
+      resetAt: spendResetAt(utcDay()),
+    });
   });
 
   it("parallel calls passing the threshold together report it once; the first refusal is reported once too", async () => {

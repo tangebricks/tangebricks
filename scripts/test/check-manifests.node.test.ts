@@ -306,6 +306,26 @@ export function createItemRoutes(options: { maxItems?: number } = {}) {
     expect(lines).toEqual(['missing-privacy: privacy: table "fake_items" has workspace_id but no privacy rule in manifest.privacy.tables']);
   });
 
+  test("story 14.17: a column left out of the privacy export must be one the migrations create", () => {
+    const omitting = (column: string) =>
+      checkAllBricks(
+        createFakeBricksWorkspace({
+          id: "omits",
+          manifest: {
+            privacy: {
+              tables: {
+                fake_items: { subject: "workspace", erase: "delete", export: true, exportOmit: [{ column, reason: "The owner's figure, not about you" }] },
+              },
+            },
+          },
+        }),
+      ).map(formatViolationLine);
+    expect(omitting("id")).toEqual([]);
+    expect(omitting("nope")).toEqual([
+      'omits: privacy: privacy table "fake_items" leaves column "nope" out of the export, but its migrations create no such column',
+    ]);
+  });
+
   test("story 1.10: a tenant table not in workspaceData fails; one exempt with a reason passes; a declared table must exist and have workspace_id", () => {
     const twoTables = `CREATE TABLE IF NOT EXISTS fake_items (
   id TEXT PRIMARY KEY,

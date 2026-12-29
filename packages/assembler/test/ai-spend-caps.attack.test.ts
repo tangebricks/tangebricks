@@ -90,5 +90,11 @@ describe("AI spend caps per plan in an assembled app", () => {
       { workspace_id: wsA, action: "llm-gateway.spend_cap_near" },
       { workspace_id: wsA, action: "llm-gateway.spend_cap_reached" },
     ]);
+    // Story 14.17: the workspace reads and exports these rows, so nothing in them says what the calls cost the owner.
+    const whole = await db.prepare("SELECT metadata_json, dedupe_key FROM audit_events WHERE action LIKE 'llm-gateway.%'").all<Record<string, string | null>>();
+    for (const row of whole.results) {
+      expect(row.dedupe_key).toBeNull();
+      expect(Object.keys(JSON.parse(row.metadata_json!) as object).sort()).toEqual(["day", "resetAt", "scope"]);
+    }
   });
 });
