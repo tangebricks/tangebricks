@@ -3,15 +3,17 @@ import type { Context } from "hono";
 import { z } from "zod";
 import { allowedOriginsFromEnv, createHttpGuard, isOriginAllowed, withD1Retry } from "@tangebricks/sdk";
 import type { AccountDeletionGuard, TransactionalEmailSender } from "@tangebricks/sdk";
-import { PASSKEY_MANAGE_PATHS, configuredSocialProviders, createBetterAuth, normalizeAuthHeaders, passkeyRelyingParty } from "./auth.ts";
+import { PASSKEY_MANAGE_PATHS, createBetterAuth, normalizeAuthHeaders, passkeyRelyingParty } from "./auth.ts";
 import type { AuthEnv } from "./auth.ts";
 import { passkey as passkeyPlugin } from "@better-auth/passkey";
 import { authSubpath, blockedAuthPath, passwordsDisabledBody, resolveAuthProfile } from "./profile.ts";
 import { requireAuth, type AuthAppEnv } from "./middleware.ts";
 import { copyAuthHeaders, crossSiteRefusal } from "./sign-in-http.ts";
+import { appleFormToVisit, appleNameCookie, configuredSocialProviders, reportSocialSetup, sameRefusal, withAppleName } from "./social-sign-in.ts";
 import { registerAccountRoutes } from "./account-routes.ts";
 import { endAccessStatements } from "./end-access.ts";
 import { registerTwoFactorRoutes, secondFactorCodeRefusal, twoFactorAnswer } from "./two-factor-routes.ts";
+import { mayUnlink, returnAddressRefusal } from "./provider-links.ts";
 import { twoFactorOn } from "./two-factor.ts";
 import type { PendingSecondFactor } from "./two-factor.ts";
 import { STEP_UP_CHECKS, emailProven, stepUpRefusal } from "./step-up.ts";
@@ -134,9 +136,30 @@ export function createAuthRoutes(options: AuthRoutesOptions = {}): Hono<AuthAppE
     await next();
   });
 
+  // Story 14.9: a return address has one reading, and the last way in stays (Better Auth's own answer for that). A
+  // callback names none: its address was checked when the sign-in started.
+  router.use("/auth/*", async (c, next) => {
+    const sub = authSubpath(c.req.path);
+    if (sub?.startsWith("/callback/")) return next();
+    const refused = await returnAddressRefusal(c.req.raw);
+    if (refused) return c.json({ error: { code: "VALIDATION_ERROR", message: refused.message } }, refused.status);
+    if (sub !== "/unlink-account" || c.req.method !== "POST") return next();
+    const current = await readSession(createBetterAuth(c.env, c.req.url, sessionDuration), c);
+    if (current === "failed") return sessionUnavailable(c);
+    const body = (await c.req.raw
+      .clone()
+      .json()
+      .catch(() => null)) as { accountId?: unknown } | null;
+    if (current && !(await mayUnlink(c.env, current.user, body?.accountId, { mailer: options.mailer, passwords }))) {
+      return c.json({ code: "FAILED_TO_UNLINK_LAST_ACCOUNT", message: "You can't unlink your last account" }, 400);
+    }
+    return next();
+  });
+
   // Story 6.17: what this app offers for signing in, for its page (no secret in it: the Turnstile site key is public).
-  router.get("/auth/methods", (c) =>
-    c.json({
+  router.get("/auth/methods", (c) => {
+    reportSocialSetup(c.env);
+    return c.json({
       profile,
       passwords,
       emailOtp: Boolean(options.mailer),
@@ -146,8 +169,21 @@ export function createAuthRoutes(options: AuthRoutesOptions = {}): Hono<AuthAppE
       passkeys: passkeysWorkHere(c.env, c.req.url),
       social: Object.keys(configuredSocialProviders(c.env)).sort(),
       turnstileSiteKey: options.turnstileSiteKey && options.turnstileSiteKey.length > 0 ? options.turnstileSiteKey : null,
-    }),
-  );
+    });
+  });
+
+  // Story 14.9: a provider that is not configured has no callback, and Apple's form post becomes a visit (see there).
+  router.use("/auth/callback/:provider", async (c, next) => {
+    const provider = c.req.param("provider") as string;
+    if (!Object.hasOwn(configuredSocialProviders(c.env), provider)) return c.json({ error: { code: "NOT_FOUND", message: "this sign-in is not set up" } }, 404);
+    if (provider === "apple" && c.req.method === "POST") return appleFormToVisit(c.req.raw);
+    if (provider !== "apple" && provider !== "microsoft") return next();
+    if (provider === "apple") c.req.raw = withAppleName(c.req.raw);
+    await next();
+    if (provider === "apple") c.header("set-cookie", appleNameCookie(c.req.path, ""), { append: true });
+    const location = c.res.headers.get("location");
+    if (location) c.header("location", sameRefusal(location, c.req.url));
+  });
 
   router.post("/auth/signup", async (c) => {
     const parsed = SignupBody.safeParse(await c.req.json().catch(() => null));

@@ -204,6 +204,16 @@ export const BRICK_INSPECTOR_COPY = {
   fix: "Fix",
   optional: (label: string) => `${label} (optional)`,
   secretHelper: "Pick a saved secret, or add the value; Studio stores it encrypted.",
+  // Story 14.9: where to find the values of the sign-in providers whose portals need more than an ID and a secret.
+  secretHints: {
+    MICROSOFT_CLIENT_ID: "In the Microsoft Entra admin center, your app registration's Application (client) ID. The core-auth README has every step.",
+    MICROSOFT_CLIENT_SECRET: "The client secret's Value, not its Secret ID. Microsoft shows it once, and it expires.",
+    MICROSOFT_TENANT_ID: "Who may sign in: your own Directory (tenant) ID for your organisation only. Left out, any work or school account.",
+    APPLE_CLIENT_ID: "Your Services ID, such as com.example.web. Needs a paid Apple developer account and an https domain.",
+    APPLE_TEAM_ID: "The 10-character Team ID in your Apple developer account's membership details.",
+    APPLE_KEY_ID: "The 10-character Key ID of your Sign in with Apple key.",
+    APPLE_PRIVATE_KEY: "Open the .p8 file in a text editor and paste all of it, the BEGIN and END lines too.",
+  } as Readonly<Record<string, string>>,
   secretGenerated: "Studio makes this one when you deploy to preview. Set it only to use your own.",
   secretBound: "Uses ",
   needsBricks: "Bricks",

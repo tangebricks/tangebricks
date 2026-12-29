@@ -2,7 +2,7 @@
 import type { Catalog } from "./src/schemas.ts";
 
 export const catalog: Catalog = {
-  "catalogVersion": "9cffb778caa19506d5e6756d9219c221ffc8e83493e7b940e5d4749848ebb25f",
+  "catalogVersion": "dd77d011355225f0f6a857bbc6b2086489a821287e835a487dccd2c6cfe4d058",
   "bricks": {
     "agent-sandbox": {
       "manifest": {
@@ -562,7 +562,7 @@ export const catalog: Catalog = {
         "ui": {
           "displayName": "Core Authentication",
           "category": "identity",
-          "summary": "Passwordless sign-in (email codes, links, passkeys, GitHub, Google) on Better Auth, with optional two-factor; passwords on the paid profile.",
+          "summary": "Passwordless sign-in (email codes, links, passkeys, GitHub, Google, Microsoft, Apple), optional two-factor; passwords on the paid profile.",
           "maturity": "production",
           "behaviourTest": "test/better-auth.test.ts",
           "keywords": [
@@ -599,6 +599,34 @@ export const catalog: Catalog = {
           },
           {
             "name": "GOOGLE_CLIENT_SECRET",
+            "optional": true
+          },
+          {
+            "name": "MICROSOFT_CLIENT_ID",
+            "optional": true
+          },
+          {
+            "name": "MICROSOFT_CLIENT_SECRET",
+            "optional": true
+          },
+          {
+            "name": "MICROSOFT_TENANT_ID",
+            "optional": true
+          },
+          {
+            "name": "APPLE_CLIENT_ID",
+            "optional": true
+          },
+          {
+            "name": "APPLE_TEAM_ID",
+            "optional": true
+          },
+          {
+            "name": "APPLE_KEY_ID",
+            "optional": true
+          },
+          {
+            "name": "APPLE_PRIVATE_KEY",
             "optional": true
           },
           {

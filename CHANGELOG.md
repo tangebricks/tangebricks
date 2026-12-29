@@ -68,6 +68,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A page for trying tangebricks without an account** (`apps/trial-web`, not live yet). A visitor accepts Cloudflare's
   terms, watches the eight real setup steps, opens the app, reads its sign-in codes and can keep it. After a claim it shows how
   to replace the app's two secrets. See [its README](apps/trial-web/README.md).
+- **Sign-in with Microsoft and Apple.** core-auth 2.9.0 offers both next to GitHub and Google, each once its secrets are
+  set, and the reference app shows the buttons and a plain message when a sign-in is refused. Apple needs a paid developer
+  account and an https domain. An account starts or is joined only with an email the provider vouches for, so users with a
+  personal Microsoft account may be refused; an emailed code works for them. Tested only against made-up answers and keys, not
+  yet against the real Microsoft or Apple. Set-up steps: [core-auth](bricks/core-auth/README.md#microsoft-sign-in-story-149).
 - **Two-factor sign-in with an authenticator app.** In core-auth 2.9.0 a user can require a code from an authenticator app,
   or a single-use recovery code, after every sign-in method but a passkey, which is two factors by itself. With it on,
   changing the email, deleting the account and adding a passkey need a code as well.

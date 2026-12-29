@@ -1344,6 +1344,13 @@ describe("scripts/agent-bench.ts, offline with a fake CLI and a fake Cloudflare"
           "GITHUB_CLIENT_SECRET",
           "GOOGLE_CLIENT_ID",
           "GOOGLE_CLIENT_SECRET",
+          "MICROSOFT_CLIENT_ID",
+          "MICROSOFT_CLIENT_SECRET",
+          "MICROSOFT_TENANT_ID",
+          "APPLE_CLIENT_ID",
+          "APPLE_TEAM_ID",
+          "APPLE_KEY_ID",
+          "APPLE_PRIVATE_KEY",
           "TURNSTILE_SECRET_KEY",
         ]);
         deployed = await deployPreview(agent);

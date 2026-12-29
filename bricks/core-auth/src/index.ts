@@ -8,7 +8,6 @@ export {
   SESSION_TOUCH_SECONDS,
   TURNSTILE_ACTION,
   TURNSTILE_ENDPOINTS,
-  configuredSocialProviders,
   turnstileEndpoints,
   emailLinkOrigin,
   createBetterAuth,
@@ -16,8 +15,10 @@ export {
   passkeyRelyingParty,
   resolveAuthSession,
 } from "./auth.ts";
-export type { AuthEmailOptions, AuthEnv, AuthSession, AuthUser, CoreBetterAuth, PasskeyPlugin, PasskeyRelyingParty, SocialProviderName } from "./auth.ts";
+export type { AuthEmailOptions, AuthEnv, AuthSession, AuthUser, CoreBetterAuth, PasskeyPlugin, PasskeyRelyingParty } from "./auth.ts";
 export { DEV_PRINT_SIGNIN_CODES_ENV, devPrintsSignInCodes } from "./dev-sign-in-code.ts";
+export { configuredSocialProviders } from "./social-sign-in.ts";
+export type { SocialEnv, SocialProviderName } from "./social-sign-in.ts";
 export { requireAuth, sessionMiddleware } from "./middleware.ts";
 export type { AuthAppEnv } from "./middleware.ts";
 export { PASSWORD_PATHS, blockedAuthPath, passwordsDisabledBody, resolveAuthProfile } from "./profile.ts";

@@ -482,7 +482,7 @@
   "ui": {
     "displayName": "Core Authentication",
     "category": "identity",
-    "summary": "Passwordless sign-in (email codes, links, passkeys, GitHub, Google) on Better Auth, with optional two-factor; passwords on the paid profile.",
+    "summary": "Passwordless sign-in (email codes, links, passkeys, GitHub, Google, Microsoft, Apple), optional two-factor; passwords on the paid profile.",
     "keywords": [
       "login",
       "signup",
@@ -519,6 +519,34 @@
     },
     {
       "name": "GOOGLE_CLIENT_SECRET",
+      "optional": true
+    },
+    {
+      "name": "MICROSOFT_CLIENT_ID",
+      "optional": true
+    },
+    {
+      "name": "MICROSOFT_CLIENT_SECRET",
+      "optional": true
+    },
+    {
+      "name": "MICROSOFT_TENANT_ID",
+      "optional": true
+    },
+    {
+      "name": "APPLE_CLIENT_ID",
+      "optional": true
+    },
+    {
+      "name": "APPLE_TEAM_ID",
+      "optional": true
+    },
+    {
+      "name": "APPLE_KEY_ID",
+      "optional": true
+    },
+    {
+      "name": "APPLE_PRIVATE_KEY",
       "optional": true
     },
     {

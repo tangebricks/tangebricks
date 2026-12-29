@@ -11,20 +11,18 @@ import { allowedOriginsFromEnv, hardenedBetterAuthOptions, hashedSessionDatabase
 import type { AuthUser, D1Like, TransactionalEmail, TransactionalEmailSender } from "@tangebricks/sdk";
 import { printDevSignInCode } from "./dev-sign-in-code.ts";
 import { hashPassword, verifyPasswordHash } from "./password.ts";
+import { checkedProvidersPlugin, configuredSocialProviders, linkRefusal, refuseUnverifiedEmail, withoutTokens } from "./social-sign-in.ts";
+import type { SocialEnv } from "./social-sign-in.ts";
+import { dropLinkOfOtherEmail, dropSessionOfRemovedLink, otherEmailRefusal } from "./provider-links.ts";
 import { STEP_UP_SECONDS } from "./step-up.ts";
 import { TWO_FACTOR_REQUIRED, twoFactorOn } from "./two-factor.ts";
 import type { PendingSecondFactor } from "./two-factor.ts";
 
 export type { AuthUser };
 
-export interface AuthEnv {
+export interface AuthEnv extends SocialEnv {
   DB: D1Like;
   BETTER_AUTH_SECRET?: string;
-  GITHUB_CLIENT_ID?: string;
-  GITHUB_CLIENT_SECRET?: string;
-  /** Story 6.17: Google sign-in, configured only when both are set (Worker secrets). */
-  GOOGLE_CLIENT_ID?: string;
-  GOOGLE_CLIENT_SECRET?: string;
   /**
    * Story 6.17: Cloudflare Turnstile's secret key. Set, every request that sends a sign-in email (an email code or a
    * sign-in link) needs a valid Turnstile token in the `x-captcha-response` header (fails closed: no token, a bad one, or
@@ -109,8 +107,16 @@ const TWO_FACTOR_SIGN_IN = "/passkey/verify-authentication";
 /** What the hook below reads of the endpoint that is making a session. */
 interface SigningInContext {
   path?: string;
-  body?: { rememberMe?: unknown };
+  body?: { rememberMe?: unknown; provider?: unknown };
   query?: { callbackURL?: unknown };
+  params?: { id?: unknown };
+  context?: { session?: { user?: { id: string; email: string } } | null };
+}
+
+/** The provider this request signs in with: at its callback, or with an ID token the client posted. */
+function signInProvider(ctx: SigningInContext | null | undefined): string | null {
+  const id = ctx?.path?.startsWith("/callback/") ? ctx.params?.id : ctx?.path === "/sign-in/social" ? ctx.body?.provider : null;
+  return typeof id === "string" ? id : null;
 }
 
 /** Where a sign-in that ends in a redirect was going: the OAuth flow's callbackURL, or a sign-in link's own. */
@@ -279,14 +285,21 @@ function emailChangeCodeEmail(to: string, userId: string, otp: string): Transact
 }
 
 /** To the OLD address. The new one is not named: the old mailbox may no longer be the user's. */
-export function emailChangedEmail(to: string, userId: string): TransactionalEmail {
+/**
+ * `cleaned`: whether the other sessions were ended and the sign-in providers removed with the change. When not, the user
+ * learns it from the answer: this mailbox may be someone else's by now, who should not be told what still works.
+ */
+export function emailChangedEmail(to: string, userId: string, cleaned: boolean): TransactionalEmail {
   return {
     to,
     userId,
     kind: "email-changed",
     subject: "Your account's email was changed",
     text:
-      "The email of your account was just changed, and this address no longer signs in to it. Every other session was signed out.\n\n" +
+      "The email of your account was just changed, and its sign-in codes no longer come to this address.\n\n" +
+      (cleaned
+        ? "Every other session was signed out. Sign-in with GitHub, Google, Microsoft or Apple was unlinked from it too. Signing in that way with this address now starts a new, separate account.\n\n"
+        : "") +
       "If this was not you, contact the app's support now.\n",
   };
 }
@@ -298,6 +311,21 @@ export function accountDeletedEmail(to: string): TransactionalEmail {
     kind: "account-deleted",
     subject: "Your account was deleted",
     text: "Your account was just deleted, and every session was signed out.\n\nIf this was not you, contact the app's support now.\n",
+  };
+}
+
+const PROVIDER_NAMES: Record<string, string> = { github: "GitHub", google: "Google", microsoft: "Microsoft", apple: "Apple" };
+
+function signInMethodAddedEmail(to: string, userId: string, providerId: string): TransactionalEmail {
+  const name = PROVIDER_NAMES[providerId] ?? providerId;
+  return {
+    to,
+    userId,
+    kind: "sign-in-method-added",
+    subject: `${name} sign-in was added to your account`,
+    text:
+      `Sign-in with ${name} was just added to your account; it can now sign in to it.\n\nIf this was not you, sign in with an emailed code, ` +
+      "unlink it on your account page, and sign out your other sessions.\n",
   };
 }
 
@@ -357,18 +385,6 @@ async function rehashCredential(db: D1Like, userId: string, storedHash: string, 
 /** Story 6.10: the sign-in endpoints after which a verified legacy or older hash is rehashed (never delete-user etc.). */
 const REHASH_ON_PATHS = new Set(["/sign-in/email"]);
 
-/** Story 6.17: the social sign-in providers whose client id and secret are both set (Worker secrets), by name. */
-export type SocialProviderName = "github" | "google";
-
-export function configuredSocialProviders(env: AuthEnv): Partial<Record<SocialProviderName, { clientId: string; clientSecret: string }>> {
-  const providers: Partial<Record<SocialProviderName, { clientId: string; clientSecret: string }>> = {};
-  const github = { clientId: env.GITHUB_CLIENT_ID?.trim(), clientSecret: env.GITHUB_CLIENT_SECRET?.trim() };
-  if (github.clientId && github.clientSecret) providers.github = { clientId: github.clientId, clientSecret: github.clientSecret };
-  const google = { clientId: env.GOOGLE_CLIENT_ID?.trim(), clientSecret: env.GOOGLE_CLIENT_SECRET?.trim() };
-  if (google.clientId && google.clientSecret) providers.google = { clientId: google.clientId, clientSecret: google.clientSecret };
-  return providers;
-}
-
 /** Story 6.17: the host a Turnstile token must be for: PX_APP_BASE_URL's when it is a valid origin, else the request's. */
 function turnstileHostname(env: AuthEnv, requestOrigin: string): string {
   const decided = emailLinkOrigin(env, requestOrigin);
@@ -415,7 +431,7 @@ export function createBetterAuth(
   // No fallback: a missing signing secret must fail loudly, never sign sessions with a value written in source.
   const secret = requireSecret("BETTER_AUTH_SECRET", env.BETTER_AUTH_SECRET);
   const passwords = email.passwords === true;
-  const socialProviders = configuredSocialProviders(env);
+  const { github, google, ...checked } = configuredSocialProviders(env);
   const turnstileSecret = env.TURNSTILE_SECRET_KEY?.trim();
   const relyingParty = passkeyRelyingParty(env, requestOrigin);
   const hardening = hardenedBetterAuthOptions({
@@ -433,6 +449,8 @@ export function createBetterAuth(
   // Story 6.18: set by the user-update hook when this request marks an email verified (Better Auth's promotion of an
   // unproven account); the after hook then removes that user's passkeys.
   let promotingToVerified = false;
+  // Story 14.9: the existing user a provider is being linked to in this request, and the email it was allowed for.
+  let linking: { userId: string; email: string } | null = null;
   // Story 3.3: a send after the answer when the Worker can (waitUntil), else before it.
   const deliver = async (message: TransactionalEmail): Promise<void> => {
     const task = sendAuthEmail(mailer!, env, message);
@@ -508,6 +526,24 @@ export function createBetterAuth(
     // predates the proof, so it is removed with the links and sessions Better Auth removes. (Passkeys can only be added to
     // a verified account since story 6.18's review, so this cleans up what an older release allowed.)
     databaseHooks: {
+      // Story 14.9: no token of Microsoft or Apple is stored, and a user is told of a provider added to their account.
+      account: {
+        create: {
+          before: async (account: { providerId?: unknown }) => withoutTokens(account),
+          after: async (account: { id: string; providerId: string; userId: string }, ctx: unknown) => {
+            // An ID token posted to /link-social links without `validateUserInfo`: Better Auth compared its email with the session's.
+            const request = ctx as SigningInContext | null | undefined;
+            const poster = request?.path === "/link-social" ? request.context?.session?.user : undefined;
+            const email = linking?.userId === account.userId ? linking.email : poster?.id === account.userId ? poster.email : null;
+            linking = null;
+            if (email === null) return;
+            const refused = await dropLinkOfOtherEmail(env.DB, account, email);
+            if (refused) throw new APIError("CONFLICT", { ...refused });
+            if (mailer) await deliver(signInMethodAddedEmail(email, account.userId, account.providerId));
+          },
+        },
+        update: { before: async (account: { providerId?: unknown }) => withoutTokens(account) },
+      },
       // Story 14.8: every Better Auth endpoint makes its session here, so this is where a user with two-factor on is
       // stopped, whatever the sign-in method. (Migration 0003's trigger holds the same rule for any other code.)
       session: {
@@ -517,12 +553,19 @@ export function createBetterAuth(
             const signingIn = ctx as SigningInContext | null | undefined;
             if (email.secondFactorPassedBy === session.userId || signingIn?.path === TWO_FACTOR_SIGN_IN) return { data: { secondFactorAt: new Date() } };
             const returnTo = await signInDestination(signingIn);
+            const provider = signInProvider(signingIn);
             email.onSecondFactorRequired?.({
               userId: session.userId,
               remember: signingIn?.body?.rememberMe !== false,
               ...(returnTo !== undefined ? { returnTo } : {}),
+              ...(provider ? { provider } : {}),
             });
             throw new APIError("FORBIDDEN", { code: TWO_FACTOR_REQUIRED, message: "this account needs a second factor to sign in" });
+          },
+          after: async (session: { id: string; userId: string }, ctx: unknown) => {
+            const provider = signInProvider(ctx as SigningInContext | null | undefined);
+            const refused = provider && (await dropSessionOfRemovedLink(env.DB, session, provider));
+            if (refused) throw new APIError("CONFLICT", { ...refused });
           },
         },
       },
@@ -561,17 +604,38 @@ export function createBetterAuth(
         else await task;
       }),
     },
-    // GitHub and Google sign-in, each configured only when both its credentials are set (Worker secrets). The callback is
-    // the request's origin + /api/auth/callback/<provider>.
-    socialProviders,
+    // GitHub and Google sign-in, each configured only when both its credentials are set (Worker secrets); Microsoft and
+    // Apple (story 14.9) are a plugin below. The callback is the request's origin + /api/auth/callback/<provider>.
+    socialProviders: { ...(github ? { github } : {}), ...(google ? { google } : {}) },
+    // Story 14.9: Microsoft and Apple may start or join an account only with an email they verified.
+    user: {
+      validateUserInfo: async (data: Parameters<typeof refuseUnverifiedEmail>[0] & { user: { id?: string; email?: string } }, ctx: unknown) => {
+        const refused = refuseUnverifiedEmail(data);
+        if (refused || data.source.action !== "link-account" || !data.user.id) return refused;
+        const { id: userId, email: theirs = "" } = data.user;
+        const other = await otherEmailRefusal(env.DB, userId, theirs);
+        if (other) return { error: other.code, errorDescription: other.message };
+        const notNow = await linkRefusal(env.DB, userId, (ctx as SigningInContext | null)?.path);
+        if (!notNow) linking = { userId, email: theirs };
+        return notNow;
+      },
+    },
     // Story 6.17: a provider sign-in joins an existing account with the same email only when the provider says that email
     // is verified AND the account's own email is verified (no provider is trusted blindly), so nobody can take over an
     // account by registering its address with a provider that does not check it. Otherwise the sign-in is refused.
     account: {
-      accountLinking: { enabled: true, trustedProviders: [], requireLocalEmailVerified: true, allowDifferentEmails: false },
+      accountLinking: {
+        enabled: true,
+        trustedProviders: [],
+        requireLocalEmailVerified: true,
+        allowDifferentEmails: false,
+        // The routes decide when the last one can go (`mayUnlink`), before Better Auth is reached.
+        allowUnlinkingAll: true,
+      },
     },
     plugins: [
       bearer(),
+      ...(checked.microsoft || checked.apple ? [checkedProvidersPlugin(checked, env.DB)] : []),
       ...(email.secondFactorPassedBy ? [completeSecondFactorPlugin(email.secondFactorPassedBy)] : []),
       // Story 6.17: Turnstile in front of every endpoint that sends a sign-in email, only when its secret is configured.
       // The token must be for this app's host (PX_APP_BASE_URL's, or the request's) and for the action TURNSTILE_ACTION.
