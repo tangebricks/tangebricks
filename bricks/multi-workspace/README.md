@@ -50,7 +50,7 @@ An owner can require [two-factor sign-in](../core-auth/README.md#two-factor-sign
 They can still see the workspace and the rule, and leave.
 
 - Setting the rule, to any value, needs an owner who has two-factor on themselves and signed in within the last 10 minutes.
-- It asks core-auth 2.9.0, through the sdk's `secondFactorOf`. A caller from an identity brick that cannot say counts as not
+- It asks core-auth 3.0.0, through the sdk's `secondFactorOf`. A caller from an identity brick that cannot say counts as not
   having it, so do not set a rule in an app that also signs people in another way.
 - **API keys** are not covered: a key acts without a person signing in. Revoke the keys of members who should lose access.
 - An app that keeps its own workspace tables behind views has nowhere to store the rule: setting it answers 409

@@ -188,12 +188,14 @@ export async function createChallenge(db: D1Like, pending: PendingSecondFactor):
 }
 
 /** The user a live challenge is for, or null. */
-export async function findChallenge(db: D1Like, token: string): Promise<{ userId: string; remember: boolean } | null> {
+export async function findChallenge(db: D1Like, token: string): Promise<{ userId: string; email: string; remember: boolean } | null> {
   const row = await db
-    .prepare('SELECT "value" FROM "verification" WHERE "identifier" = ? AND "expiresAt" > ?')
+    .prepare(
+      'SELECT v."value" AS "value", u."email" AS "email" FROM "verification" v JOIN "user" u ON u."id" = v."value" WHERE v."identifier" = ? AND v."expiresAt" > ?',
+    )
     .bind(await challengeId(token), new Date().toISOString())
-    .first<{ value: string }>();
-  return row ? { userId: row.value, remember: !token.endsWith(".session") } : null;
+    .first<{ value: string; email: string }>();
+  return row ? { userId: row.value, email: row.email, remember: !token.endsWith(".session") } : null;
 }
 
 /** Ends a challenge; false when another request already did. */

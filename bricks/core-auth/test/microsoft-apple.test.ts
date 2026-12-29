@@ -8,6 +8,7 @@ import { requireApprovedUser } from "@tangebricks/platform-admin";
 import migration1 from "../migrations/0001_core_auth.sql?raw";
 import migration2 from "../migrations/0002_passkeys.sql?raw";
 import migration3 from "../migrations/0003_two_factor.sql?raw";
+import migration4 from "../migrations/0004_one_account_per_provider_identity.sql?raw";
 import workspaces1 from "../../multi-workspace/migrations/0001_multi_workspace.sql?raw";
 import workspaces2 from "../../multi-workspace/migrations/0002_invite_email_expiry.sql?raw";
 import workspaces3 from "../../multi-workspace/migrations/0003_two_factor_rule.sql?raw";
@@ -55,7 +56,7 @@ for (const path of ["/api/in-workspace", "/api/approved-only"]) app.get(path, (c
 
 beforeEach(async () => {
   for (const table of ["two_factor", "passkey", "verification", "account", "session", "user"]) await db.prepare(`DROP TABLE IF EXISTS "${table}"`).run();
-  for (const sql of [migration1, migration2, migration3]) await applyMigration(db, sql);
+  for (const sql of [migration1, migration2, migration3, migration4]) await applyMigration(db, sql);
 });
 afterEach(() => {
   keyIssuer = "https://login.microsoftonline.com/{tenantid}/v2.0";
@@ -545,7 +546,7 @@ describe("linked providers and the account's email", () => {
         const query = new URLSearchParams({ code: "a", state: waiting.searchParams.get("state")! });
         const headers = { cookie: [...browser.jar].map(([k, v]) => `${k}=${v}`).join("; ") };
         const res = await withMail.fetch(new Request(`${ORIGIN}/api/auth/callback/microsoft?${query}`, { headers, redirect: "manual" }), held);
-        expect(res.headers.get("location")).not.toBe("/home");
+        expect([res.status, res.headers.get("location")]).toEqual([302, "/?error=email_does_not_match"]);
       }
       expect(await count("account"), String(posted)).toBe(0);
       expect(sent.map((m) => m.kind)).not.toContain("sign-in-method-added");

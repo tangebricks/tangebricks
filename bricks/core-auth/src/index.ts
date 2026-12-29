@@ -13,10 +13,12 @@ export {
   createBetterAuth,
   normalizeAuthHeaders,
   passkeyRelyingParty,
+  providerAccessToken,
   resolveAuthSession,
 } from "./auth.ts";
 export type { AuthEmailOptions, AuthEnv, AuthSession, AuthUser, CoreBetterAuth, PasskeyPlugin, PasskeyRelyingParty } from "./auth.ts";
 export { DEV_PRINT_SIGNIN_CODES_ENV, devPrintsSignInCodes } from "./dev-sign-in-code.ts";
+export type { ProviderTokenOptions } from "./provider-tokens.ts";
 export { configuredSocialProviders } from "./social-sign-in.ts";
 export type { SocialEnv, SocialProviderName } from "./social-sign-in.ts";
 export { requireAuth, sessionMiddleware } from "./middleware.ts";

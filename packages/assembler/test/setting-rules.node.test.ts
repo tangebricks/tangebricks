@@ -124,7 +124,7 @@ describe("setting rules (story 6.17)", () => {
 
 describe("upgradeDefault (story 6.17 review): an upgrade keeps passwords; new apps are passwordless", () => {
   test("a 2.3 lock (core-auth without authProfile) upgraded to 2.4 gets authProfile paid, without an email sender", () => {
-    const built = assemble(withAuth({}, false), catalog, { previousLock: lock23 });
+    const built = assemble(withAuth({}, false), catalog, { previousLock: lock23, acknowledgeUpgrades: ["core-auth@3"] });
     expect(built.ok, JSON.stringify(!built.ok && built.errors)).toBe(true);
     if (!built.ok) return;
     expect(entryOf(built.files)).toContain('authProfile: "paid"');
@@ -146,9 +146,9 @@ describe("upgradeDefault (story 6.17 review): an upgrade keeps passwords; new ap
   test("a new app (no lock, or a lock without the brick) gets the default, free; a value the blueprint sets always wins", () => {
     const fresh = assemble(withAuth({}, true), catalog);
     expect(fresh.ok && entryOf(fresh.files)).toContain('authProfile: "free"');
-    const added = assemble(withAuth({}, true), catalog, { previousLock: { bricks: [lock23.bricks![0]!] } });
+    const added = assemble(withAuth({}, true), catalog, { previousLock: { bricks: [lock23.bricks![0]!] }, acknowledgeUpgrades: ["core-auth@3"] });
     expect(added.ok && entryOf(added.files)).toContain('authProfile: "free"');
-    const chosen = assemble(withAuth({ authProfile: "free" }, true), catalog, { previousLock: lock23 });
+    const chosen = assemble(withAuth({ authProfile: "free" }, true), catalog, { previousLock: lock23, acknowledgeUpgrades: ["core-auth@3"] });
     expect(chosen.ok && entryOf(chosen.files)).toContain('authProfile: "free"');
     // a lock that recorded free (a new app's) keeps free
     if (fresh.ok) {
@@ -165,7 +165,7 @@ describe("upgradeDefault (story 6.17 review): an upgrade keeps passwords; new ap
     const derived = buildUpgradeReview({ baseline: lock23, next, catalog, blueprintConfig: { "core-auth": {} } });
     const fromCatalog = derived.bricks.find((b) => b.id === "core-auth")!.settings.find((s) => s.setting === "authProfile");
     expect(fromCatalog).toMatchObject({ change: "added", to: "paid", newAppsDefault: "free" });
-    const built = assemble(withAuth({}, false), catalog, { previousLock: lock23 });
+    const built = assemble(withAuth({}, false), catalog, { previousLock: lock23, acknowledgeUpgrades: ["core-auth@3"] });
     if (!built.ok) throw new Error("did not assemble");
     const nextSettings = new Map((lockOf(built.files).bricks ?? []).map((b) => [b.id, b.settings as Record<string, string | number | boolean>]));
     const fromBuild = buildUpgradeReview({ baseline: lock23, next, catalog, nextSettings }).bricks.find((b) => b.id === "core-auth")!.settings;

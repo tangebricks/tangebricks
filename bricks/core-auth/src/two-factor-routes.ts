@@ -294,7 +294,7 @@ export function registerTwoFactorRoutes(router: Hono<AuthAppEnv>, options: TwoFa
 
     const auth = createBetterAuth(c.env, c.req.url, options.sessionDuration, undefined, {
       passwords: options.passwords,
-      secondFactorPassedBy: challenge.userId,
+      secondFactorPassedBy: { id: challenge.userId, email: challenge.email },
     });
     const complete = (auth.api as unknown as { completeSecondFactor: (input: unknown) => Promise<Response> }).completeSecondFactor;
     const res = await complete({ body: { remember: challenge.remember }, headers: c.req.raw.headers, asResponse: true });

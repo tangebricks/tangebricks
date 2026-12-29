@@ -14,6 +14,7 @@ import { registerAccountRoutes } from "./account-routes.ts";
 import { endAccessStatements } from "./end-access.ts";
 import { registerTwoFactorRoutes, secondFactorCodeRefusal, twoFactorAnswer } from "./two-factor-routes.ts";
 import { mayUnlink, returnAddressRefusal } from "./provider-links.ts";
+import type { ProviderTokenOptions } from "./provider-tokens.ts";
 import { twoFactorOn } from "./two-factor.ts";
 import type { PendingSecondFactor } from "./two-factor.ts";
 import { STEP_UP_CHECKS, emailProven, stepUpRefusal } from "./step-up.ts";
@@ -43,6 +44,11 @@ export interface AuthRoutesOptions {
    * that is the last owner of a workspace, and removes the user's memberships with the account.
    */
   accountDeletionGuard?: AccountDeletionGuard;
+  /**
+   * Story 14.21: only for an app that calls GitHub's or Google's API for its users: which of the two, with which scopes. Its
+   * tokens are then stored, encrypted; read one on the server with `providerAccessToken`. Left out, no token is stored.
+   */
+  providerTokens?: ProviderTokenOptions;
 }
 
 /** Story 6.18: how many expired verification rows one sign-in-options request removes (a bounded sweep). */
@@ -451,6 +457,7 @@ export function createAuthRoutes(options: AuthRoutesOptions = {}): Hono<AuthAppE
       ...(options.mailer ? { mailer: options.mailer } : {}),
       ...(background ? { background } : {}),
       ...(passkey ? { passkey } : {}),
+      providerTokens: options.providerTokens,
     });
     if (sub === "/passkey/generate-authenticate-options" && c.req.method === "GET") {
       const sweep = sweepExpiredVerifications(c.env.DB);
@@ -465,7 +472,10 @@ export function createAuthRoutes(options: AuthRoutesOptions = {}): Hono<AuthAppE
     });
     const res = await auth.handler(req);
     // Story 14.8: the first step succeeded for a user with two-factor on: no session was made, whatever the endpoint.
-    return pending ? twoFactorAnswer(c, pending) : res;
+    if (pending) return twoFactorAnswer(c, pending);
+    // Story 14.21: Better Auth keeps the status of the error that became a redirect to the app's page.
+    if (res.status === 409 && res.headers.has("location")) return new Response(null, { status: 302, headers: res.headers });
+    return res;
   });
 
   return router;
