@@ -89,8 +89,8 @@ export interface LinkInput {
 export async function linkProviderSubscription(db: D1Like, workspaceId: string, input: LinkInput): Promise<boolean> {
   if (!Number.isSafeInteger(input.amountMinor) || input.amountMinor <= 0) throw new RangeError("a linked subscription needs a positive whole price");
   await db
-    // tenant-lint: allow a customer that another workspace already holds is refused, so the check has to look across workspaces
     .prepare(
+      // tenant-lint: allow a customer that another workspace already holds is refused, so the check has to look across workspaces
       "INSERT INTO sub_provider_links (provider_subscription_id, workspace_id, customer_id, plan_id, amount_minor, currency, created_at) " +
         "SELECT ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM sub_provider_links WHERE customer_id = ? AND workspace_id <> ?) " +
         "ON CONFLICT (provider_subscription_id) DO NOTHING",
