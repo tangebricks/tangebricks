@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "kind": "brick",
   "id": "data-privacy-gdpr",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "trust": "first-party",
   "provides": [
     "data-privacy"
@@ -17,7 +17,7 @@
     "privacy"
   ],
   "npmDependencies": {
-    "hono": "4.13.20",
+    "hono": "4.13.26",
     "zod": "4.6.7"
   },
   "settings": {},

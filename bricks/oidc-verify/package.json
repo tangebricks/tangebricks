@@ -1,6 +1,6 @@
 {
   "name": "@tangebricks/oidc-verify",
-  "version": "2.1.1",
+  "version": "2.1.2",
   "private": true,
   "license": "Apache-2.0",
   "repository": {
@@ -36,7 +36,7 @@
     "prepack": "pnpm run build"
   },
   "dependencies": {
-    "hono": "4.13.20"
+    "hono": "4.13.26"
   },
   "peerDependencies": {
     "@tangebricks/sdk": "workspace:^"

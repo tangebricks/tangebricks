@@ -11,6 +11,12 @@
   absolute value), so a replay of it changes nothing. Better Auth logs each failed lookup, so a lasting outage now logs
   up to three lines per request instead of one. See docs/d1-limits.md.
 
+### Security
+
+- hono 4.13.26 (from 4.13.20), which fixes GHSA-fchq-xxfc-3c5m. The flaw is in Hono's AWS Lambda adapters, which this
+  brick does not use; no code change. In an existing app, also set the app's own `hono` in `package.json` to 4.13.26:
+  the upgrade command does not raise it.
+
 ## 2.7.1 — where to set up sign-in email (story 4.27)
 
 ### Changed

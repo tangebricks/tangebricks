@@ -2,7 +2,7 @@
 import type { Catalog } from "./src/schemas.ts";
 
 export const catalog: Catalog = {
-  "catalogVersion": "b1e73793d2ea185d94368a640978abdf2222bcd5d2bfd20bae156e4aed558412",
+  "catalogVersion": "ce2ea473c334dc42bb3cf7d65e3c78b1e1eab8c622cfe9416b2441897e9bb552",
   "bricks": {
     "admin-console": {
       "manifest": {
@@ -25,7 +25,7 @@ export const catalog: Catalog = {
           "admin"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -108,7 +108,7 @@ export const catalog: Catalog = {
           "mcp"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -195,7 +195,7 @@ export const catalog: Catalog = {
           "audit"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -286,7 +286,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "binary-assets",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -302,7 +302,7 @@ export const catalog: Catalog = {
           "assets"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {
@@ -397,7 +397,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "checkout-gateway",
-        "version": "1.2.1",
+        "version": "1.2.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -414,7 +414,7 @@ export const catalog: Catalog = {
           "checkout"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {
@@ -606,7 +606,7 @@ export const catalog: Catalog = {
         "npmDependencies": {
           "@better-auth/passkey": "1.7.27",
           "better-auth": "1.7.27",
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {
@@ -1172,7 +1172,7 @@ export const catalog: Catalog = {
           "payments"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {
@@ -1527,7 +1527,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "cron-alarms",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -1544,7 +1544,7 @@ export const catalog: Catalog = {
           "schedules"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {
@@ -1643,7 +1643,7 @@ export const catalog: Catalog = {
           "domains"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -1696,7 +1696,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "data-privacy-gdpr",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -1712,7 +1712,7 @@ export const catalog: Catalog = {
           "privacy"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -1794,7 +1794,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "document-parsing",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -1810,7 +1810,7 @@ export const catalog: Catalog = {
           "docs"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -1902,7 +1902,7 @@ export const catalog: Catalog = {
           "documents"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -1970,7 +1970,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "dynamic-entities",
-        "version": "1.1.1",
+        "version": "1.1.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -1982,7 +1982,7 @@ export const catalog: Catalog = {
         "migrations": [],
         "routePrefixes": [],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -2111,7 +2111,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "edge-traffic-armor",
-        "version": "3.1.1",
+        "version": "3.1.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -2128,7 +2128,7 @@ export const catalog: Catalog = {
           "armor"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -2285,7 +2285,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "feature-flags",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -2301,7 +2301,7 @@ export const catalog: Catalog = {
           "flags"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {
@@ -2394,7 +2394,7 @@ export const catalog: Catalog = {
           "sso"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -2465,7 +2465,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "in-app-notifications",
-        "version": "3.1.1",
+        "version": "3.1.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -2483,7 +2483,7 @@ export const catalog: Catalog = {
           "notifications"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -2703,7 +2703,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "integration-connections",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -2720,7 +2720,7 @@ export const catalog: Catalog = {
           "connect"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {
@@ -2817,7 +2817,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "live-chat",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -2833,7 +2833,7 @@ export const catalog: Catalog = {
           "chat"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -2904,7 +2904,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "llm-gateway",
-        "version": "1.2.1",
+        "version": "1.2.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -2922,7 +2922,7 @@ export const catalog: Catalog = {
           "ai"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {
@@ -3112,7 +3112,7 @@ export const catalog: Catalog = {
           "marketplace"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -3185,7 +3185,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "metered-usage",
-        "version": "2.2.1",
+        "version": "2.2.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -3204,7 +3204,7 @@ export const catalog: Catalog = {
           "usage"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -3412,7 +3412,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "multi-workspace",
-        "version": "2.0.1",
+        "version": "2.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -3427,7 +3427,7 @@ export const catalog: Catalog = {
           "workspaces"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -3601,7 +3601,7 @@ export const catalog: Catalog = {
           "oauth"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -3672,7 +3672,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "oidc-verify",
-        "version": "2.1.1",
+        "version": "2.1.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -3685,7 +3685,7 @@ export const catalog: Catalog = {
         "migrations": [],
         "routePrefixes": [],
         "npmDependencies": {
-          "hono": "4.13.20"
+          "hono": "4.13.26"
         },
         "settings": {
           "issuer": {
@@ -3814,7 +3814,7 @@ export const catalog: Catalog = {
           "message-outbox"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {
@@ -4040,7 +4040,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "outbound-webhooks",
-        "version": "2.0.1",
+        "version": "2.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -4056,7 +4056,7 @@ export const catalog: Catalog = {
           "subscriptions"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -4134,7 +4134,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "platform-admin",
-        "version": "2.2.1",
+        "version": "2.2.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -4151,7 +4151,7 @@ export const catalog: Catalog = {
           "platform"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {
@@ -4489,7 +4489,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "product-analytics",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -4505,7 +4505,7 @@ export const catalog: Catalog = {
           "analytics"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -4568,7 +4568,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "public-api-keys",
-        "version": "3.2.1",
+        "version": "3.2.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -4586,7 +4586,7 @@ export const catalog: Catalog = {
           "api-keys"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -4757,7 +4757,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "queue-jobs",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -4774,7 +4774,7 @@ export const catalog: Catalog = {
           "jobs"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -4847,7 +4847,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "rbac-policy",
-        "version": "3.1.1",
+        "version": "3.1.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -4867,7 +4867,7 @@ export const catalog: Catalog = {
           "policies"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {
@@ -5134,7 +5134,7 @@ export const catalog: Catalog = {
           "presence"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -5213,7 +5213,7 @@ export const catalog: Catalog = {
           "scripts"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -5305,7 +5305,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "search-faceted",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -5322,7 +5322,7 @@ export const catalog: Catalog = {
           "search"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -5376,7 +5376,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "subscription-plans",
-        "version": "4.2.1",
+        "version": "4.2.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -5395,7 +5395,7 @@ export const catalog: Catalog = {
           "subscriptions"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {
@@ -5868,7 +5868,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "tabular-engine",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -5885,7 +5885,7 @@ export const catalog: Catalog = {
           "tabular"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -5947,7 +5947,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "threaded-discussions",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -5964,7 +5964,7 @@ export const catalog: Catalog = {
           "threads"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -6027,7 +6027,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "user-onboarding",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -6043,7 +6043,7 @@ export const catalog: Catalog = {
           "onboarding"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -6106,7 +6106,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "user-profile",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -6123,7 +6123,7 @@ export const catalog: Catalog = {
           "users"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -6166,7 +6166,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "vector-memory",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -6182,7 +6182,7 @@ export const catalog: Catalog = {
           "vectors"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -6244,7 +6244,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "webhook-gateway",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -6261,7 +6261,7 @@ export const catalog: Catalog = {
           "webhooks"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {
@@ -6430,7 +6430,7 @@ export const catalog: Catalog = {
           "runs"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
