@@ -164,7 +164,12 @@ describe("Realtime Presence HTTP API", () => {
   });
 
   it("rooms.manage acts for another member, but not for someone outside the workspace", async () => {
-    expect((await send("POST", "heartbeat", admin, { roomName: "q4", userId: "usr_sarah" })).status).toBe(200);
+    await send("POST", "heartbeat", sarah, { roomName: "q4", userName: "Sarah" });
+    // Without a userName the stored name stays, and never becomes the manager's.
+    expect(await send("POST", "heartbeat", admin, { roomName: "q4", userId: "usr_sarah", status: "away" })).toMatchObject({
+      status: 200,
+      json: { participant: { user_id: "usr_sarah", user_name: "Sarah", status: "away" } },
+    });
     expect(await activeIds("q4")).toEqual(["usr_sarah"]);
     expect(await send("POST", "rooms/q4/leave", admin, { userId: "usr_sarah" })).toEqual({ status: 200, json: { ok: true } });
     expect(await activeIds("q4")).toEqual([]);
@@ -173,6 +178,20 @@ describe("Realtime Presence HTTP API", () => {
     for (const userId of ["nobody", "usr_beta"]) {
       expect(await send("POST", "heartbeat", admin, { roomName: "q4", userId })).toMatchObject(unknown);
       expect(await send("POST", "rooms/q4/leave", admin, { userId })).toMatchObject(unknown);
+    }
+    expect(await activeIds("q4")).toEqual([]);
+  });
+
+  it("rooms.manage removes a former member or an API key still in the room; a member-role key cannot act for others", async () => {
+    const key = { user: "apikey:k1" };
+    await send("POST", "heartbeat", key, { roomName: "q4" });
+    await send("POST", "heartbeat", bob, { roomName: "q4" });
+    await db.prepare("DELETE FROM mw_members WHERE user_id = 'usr_bob'").run();
+    expect(await activeIds("q4")).toEqual(["apikey:k1", "usr_bob"]);
+
+    expect((await send("POST", "rooms/q4/leave", key, { userId: "usr_bob" })).status).toBe(403);
+    for (const userId of ["apikey:k1", "usr_bob"]) {
+      expect(await send("POST", "rooms/q4/leave", admin, { userId })).toEqual({ status: 200, json: { ok: true } });
     }
     expect(await activeIds("q4")).toEqual([]);
   });
@@ -203,5 +222,7 @@ describe("Realtime Presence HTTP API", () => {
   it("fails closed when membership cannot be read", async () => {
     await db.prepare("DROP TABLE mw_members").run();
     expect(await send("GET", "users/usr_sarah", sarah)).toMatchObject({ status: 500, json: { error: { code: "MEMBERSHIP_UNAVAILABLE" } } });
+    expect((await send("POST", "heartbeat", admin, { roomName: "q4", userId: "usr_sarah" })).status).toBe(500);
+    expect(await activeIds("q4")).toEqual([]);
   });
 });

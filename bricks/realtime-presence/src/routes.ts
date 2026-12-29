@@ -47,10 +47,9 @@ async function refuseNonMember(c: Ctx, ctx: RequestContext, userId: string): Pro
   return fail(c, 404, "USER_NOT_IN_WORKSPACE", "User is not a member of this workspace");
 }
 
-/** Callers act as themselves. Naming another user needs `rooms.manage`, and that user must be a member. */
+/** Callers act as themselves: the refusal to send when they name another user without `rooms.manage`. */
 async function refuseActingAs(c: Ctx, ctx: RequestContext, userId: string): Promise<Response | undefined> {
-  if (userId === ctx.userId) return undefined;
-  return (await requirePermission(c, PRESENCE_PERMISSIONS, "rooms.manage")) ?? (await refuseNonMember(c, ctx, userId));
+  return userId === ctx.userId ? undefined : requirePermission(c, PRESENCE_PERMISSIONS, "rooms.manage");
 }
 
 export function createPresenceRoutes(): Hono<PresenceEnv> {
@@ -76,10 +75,11 @@ export function createPresenceRoutes(): Hono<PresenceEnv> {
     const workspaceId = ctx.workspaceId;
 
     const userId = parsed.data.userId ?? ctx.userId;
-    const refused = await refuseActingAs(c, ctx, userId);
+    const other = userId !== ctx.userId;
+    const refused = (await refuseActingAs(c, ctx, userId)) ?? (other ? await refuseNonMember(c, ctx, userId) : undefined);
     if (refused) return refused;
     // The caller's own name is only a default for the caller's own presence.
-    const userName = parsed.data.userName || (userId === ctx.userId && user?.name) || "Anonymous";
+    const userName = parsed.data.userName ?? (other ? undefined : user?.name);
 
     const service = c.get("presenceService") || new RealtimePresenceService(c.env.DB);
     const participant = await service.heartbeat(
@@ -135,6 +135,11 @@ export function createPresenceRoutes(): Hono<PresenceEnv> {
     const service = c.get("presenceService") || new RealtimePresenceService(c.env.DB);
     const ok = await service.leaveRoom(ctx.workspaceId, c.req.param("name"), userId);
     if (ok === null) return roomNotFound(c);
+    // Checked only when nothing was there to remove, so a manager can still clear a former member or an API key.
+    if (!ok && userId !== ctx.userId) {
+      const unknown = await refuseNonMember(c, ctx, userId);
+      if (unknown) return unknown;
+    }
 
     return c.json({ ok }, 200);
   });

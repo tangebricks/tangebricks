@@ -72,12 +72,12 @@ export class RealtimePresenceService {
   }
 
   /**
-   * Updates user heartbeat, status, and live cursor position in a room.
+   * Updates user heartbeat, status, and live cursor position in a room. Without a `userName` the stored one is kept.
    */
   async heartbeat(
     workspaceId: string,
     roomName: string,
-    user: { userId: string; userName: string },
+    user: { userId: string; userName?: string | undefined },
     options: {
       cursor?: CursorPosition;
       status?: PresenceStatus;
@@ -94,15 +94,17 @@ export class RealtimePresenceService {
 
     const existing = await scoped(this.db, workspaceId).first<{
       id: string;
+      user_name: string;
       cursor_json: string | null;
       metadata_json: string | null;
     }>("pres_sessions", "room_id = ? AND user_id = ?", [roomId, user.userId.trim()]);
+    const userName = user.userName?.trim() || existing?.user_name || "Anonymous";
 
     if (existing) {
       await scoped(this.db, workspaceId).update(
         "pres_sessions",
         {
-          user_name: user.userName.trim(),
+          user_name: userName,
           status,
           cursor_json: cursorJson ?? existing.cursor_json,
           metadata_json: metaJson ?? existing.metadata_json,
@@ -116,7 +118,7 @@ export class RealtimePresenceService {
         id,
         room_id: roomId,
         user_id: user.userId.trim(),
-        user_name: user.userName.trim(),
+        user_name: userName,
         status,
         cursor_json: cursorJson,
         metadata_json: metaJson,
@@ -127,7 +129,7 @@ export class RealtimePresenceService {
 
     return {
       user_id: user.userId.trim(),
-      user_name: user.userName.trim(),
+      user_name: userName,
       status,
       cursor: options.cursor || null,
       metadata: options.metadata || {},
