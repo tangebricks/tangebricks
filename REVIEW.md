@@ -61,7 +61,8 @@ only guard: spend your time there.
 - A Studio API route keeps its checks and its place: a diff of `apps/studio-api/route-inventory.txt` is a change to who may
   call what, so read it line by line. `apps/studio-api/test/route-inventory.node.test.ts` fails when the list is out of
   date (`pnpm studio:routes` writes it). It lists checks of who is calling, not whether they are enough,
-  and its limits are at the top of `scripts/lib/studio-route-inventory.ts`; `control-plane-attack.test.ts` sends the requests. `pnpm lint:route-permissions` reads bricks only.
+  and its limits are at the top of `scripts/lib/studio-route-inventory.ts`;
+  `apps/studio-api/test/control-plane-attack.test.ts` sends the requests. `pnpm lint:route-permissions` reads bricks only.
 - A changed default role is deliberate. `test/route-permission-defaults.test.ts` pins the roles of every mutating route
   of the production bricks.
 - A `GET` that returns admin-only data checks a role or permission. **Not checked:** the lint
