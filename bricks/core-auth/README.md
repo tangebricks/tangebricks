@@ -177,8 +177,8 @@ calls and fetches, each at its locally calibrated cost (it leans high: a write c
 | Email code: verify + sign-in (existing user) | 16.4 | 10 | 0 | 3.6 |
 | GitHub OAuth callback (mocked GitHub) | 22.9 | 12 | 3 | 5.1 |
 | Google OAuth callback (mocked, ID token decoded) | 21.0 | 12 | 1 | 5.2 |
-| Microsoft OAuth callback (mocked, ID token verified) | 20.3 | 12 | 2 | 5.7 |
-| Apple OAuth callback (mocked, client secret signed, ID token verified) | 21.0 | 12 | 2 | 6.5 |
+| Microsoft OAuth callback (mocked, ID token verified) | 19.7 | 12 | 2 | 5.1 |
+| Apple OAuth callback (mocked, client secret signed, ID token verified) | 20.2 | 12 | 2 | 5.3 |
 | Google ID-token sign-in (RS256 signature verified) | 14.8 | 7 | 1 | 4.0 |
 | Passkey assertion signature check only (ES256) | 2.2 | 0 | 0 | 0.0 |
 | Passkey: register (verify attestation, store) | 22.2 | 13 | 0 | 6.4 |
@@ -188,7 +188,9 @@ calls and fetches, each at its locally calibrated cost (it leans high: a write c
 | Two-factor: second step, recovery code | 16.9 | 12 | 0 | 2.0 |
 | Password sign-in, `paid` (story 6.10 scrypt) | 194.5 | 5 | 0 | 186.7 |
 
-The table is the run of 2026-12-29 (story 14.8, which adds one D1 read to every sign-in), except the Microsoft and Apple rows, from 2026-12-30: that day's two runs put them at 2.2 and 5.7 ms, and at 2.4 and 6.5 ms, close to GitHub (3.0 and 5.7) and Google (3.5 and 5.9). The passkey rows go through `@better-auth/passkey` with a
+The table is the run of 2026-12-29 (story 14.8, which adds one D1 read to every sign-in), except the Microsoft and Apple rows, which are the
+middle of five runs on 2026-12-30: Microsoft 4.3 to 5.2 ms, and Apple 5.2 to 6.0 ms in four of them and 11.3 ms in one, on a machine
+that was also doing other work. GitHub took 4.7 to 5.8 ms and Google 4.7 to 5.6 ms in the same runs. The passkey rows go through `@better-auth/passkey` with a
 software authenticator (an ES256 key in the bench); the signature-only row is the bare ECDSA check, for comparison. The
 library's CBOR and ASN.1 parsing and its D1 reads, not the signature, are most of a passkey request's cost.
 
