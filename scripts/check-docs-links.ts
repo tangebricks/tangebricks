@@ -2,7 +2,7 @@
 /**
  * scripts/check-docs-links.ts (`pnpm docs:links`, story 4.7; part of `pnpm ci:gates`)
  *
- * Every relative link in README.md, CONTRIBUTING.md, docs/**\/*.md and the README of each brick and package (the
+ * Every relative link in README.md, CONTRIBUTING.md, REVIEW.md, SECURITY.md, docs/**\/*.md and the README of each brick and package (the
  * ones npm shows for each published package) must reach a file or folder that exists, and every
  * `#anchor` (on its own, or after a Markdown file) must name a heading of that file, slugged as GitHub slugs it. Links
  * inside code (fenced blocks and `inline code`) are ignored, and http(s) and mailto links are skipped: nothing is
@@ -192,12 +192,12 @@ export function checkDocsLinks(
 }
 
 /**
- * The files checked, relative to `root`: README.md, CONTRIBUTING.md, every .md under docs/, then
+ * The files checked, relative to `root`: README.md, CONTRIBUTING.md, REVIEW.md, SECURITY.md, every .md under docs/, then
  * bricks/<id>/README.md and packages/<name>/README.md for each one that exists, each folder's READMEs sorted.
  * Nothing under node_modules or dist is read, because only those exact paths are looked up.
  */
 export function docsFiles(root: string): string[] {
-  const out = ["README.md", "CONTRIBUTING.md"].filter((f) => existsSync(join(root, f)));
+  const out = ["README.md", "CONTRIBUTING.md", "REVIEW.md", "SECURITY.md"].filter((f) => existsSync(join(root, f)));
   const walk = (dir: string) => {
     for (const entry of readdirSync(join(root, dir), { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
       const path = `${dir}/${entry.name}`;

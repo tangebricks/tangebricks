@@ -1,5 +1,5 @@
-// Story 4.7: `pnpm docs:links` (scripts/check-docs-links.ts). Relative links and #anchors in README.md, CONTRIBUTING.md
-// and docs/**/*.md must resolve; links in code are ignored and http(s)/mailto links are never fetched.
+// Story 4.7: `pnpm docs:links` (scripts/check-docs-links.ts). Relative links and #anchors in README.md, CONTRIBUTING.md,
+// REVIEW.md, SECURITY.md and docs/**/*.md must resolve; links in code are ignored and http(s)/mailto links are never fetched.
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -143,9 +143,18 @@ describe("story 4.7: checkDocsLinks", () => {
     ]);
   });
 
-  test("the files checked: README.md, CONTRIBUTING.md and every .md under docs/", () => {
-    const root = repo({ "README.md": "", "CONTRIBUTING.md": "", "docs/a.md": "", "docs/sub/b.md": "", "docs/c.txt": "", "other.md": "" });
-    expect(docsFiles(root)).toEqual(["README.md", "CONTRIBUTING.md", "docs/a.md", "docs/sub/b.md"]);
+  test("the files checked: README.md, CONTRIBUTING.md, REVIEW.md, SECURITY.md and every .md under docs/", () => {
+    const root = repo({
+      "README.md": "",
+      "CONTRIBUTING.md": "",
+      "REVIEW.md": "",
+      "SECURITY.md": "",
+      "docs/a.md": "",
+      "docs/sub/b.md": "",
+      "docs/c.txt": "",
+      "other.md": "",
+    });
+    expect(docsFiles(root)).toEqual(["README.md", "CONTRIBUTING.md", "REVIEW.md", "SECURITY.md", "docs/a.md", "docs/sub/b.md"]);
   });
 
   test("the READMEs of bricks/*/ and packages/*/ are checked too, never anything under node_modules or dist", () => {
