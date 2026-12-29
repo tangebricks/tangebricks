@@ -48,7 +48,10 @@ export function Claimed(props: { appUrl?: string | undefined; aiOff?: boolean | 
               </li>
               <li>
                 <h3>Replace the sign-in secret</h3>
-                <p>Paste the second value. This signs everyone out, you too.</p>
+                <p>
+                  Paste the second value. This signs everyone out, you too. If you turned on two-factor sign-in in the app, turn it off before this step and on
+                  again after it: the new secret makes your authenticator's codes stop working.
+                </p>
                 <Line text={`npx wrangler secret put BETTER_AUTH_SECRET --name ${WORKER}`} what="the command that replaces the sign-in secret" />
               </li>
               <li>

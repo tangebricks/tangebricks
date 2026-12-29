@@ -25,5 +25,7 @@ export type { AuthProfile } from "./profile.ts";
 export { VERIFICATION_SWEEP_LIMIT, createAuthRoutes, sweepExpiredVerifications } from "./routes.ts";
 export type { AuthRoutesOptions } from "./routes.ts";
 export { SESSION_LIST_LIMIT } from "./account-routes.ts";
-export { STEP_UP_CHECKS, STEP_UP_SECONDS, emailProven, requireStepUp, signedInRecently, stepUpRefusal } from "./step-up.ts";
+export { STEP_UP_CHECKS, STEP_UP_SECONDS, emailProven, requireStepUp, secondFactorRecent, signedInRecently, stepUpRefusal } from "./step-up.ts";
+export { RECOVERY_CODE_COUNT, TWO_FACTOR_ACCOUNT_LIMITS, TWO_FACTOR_CHALLENGE_SECONDS, twoFactorOn } from "./two-factor.ts";
+export type { PendingSecondFactor } from "./two-factor.ts";
 export type { StepUpCheck, StepUpRefusal, StepUpSubject } from "./step-up.ts";

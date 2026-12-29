@@ -1,6 +1,6 @@
 {
-  "routeCount": 70,
-  "honoRouteCount": 223,
+  "routeCount": 76,
+  "honoRouteCount": 231,
   "specOnlyRoutes": [
     "GET /api/ai",
     "POST /api/ai",
@@ -44,14 +44,14 @@
     "GET /api/webhooks",
     "POST /api/webhooks"
   ],
-  "cases": 1988,
+  "cases": 2042,
   "casesByAttack": {
-    "HEADER_B": 1056,
-    "QUERY_B": 264,
-    "BODY_B": 138,
-    "ID_GUESS": 209,
+    "HEADER_B": 1088,
+    "QUERY_B": 272,
+    "BODY_B": 144,
+    "ID_GUESS": 215,
     "ROLE_ESCALATION": 25,
-    "UNAUTH": 230,
+    "UNAUTH": 232,
     "NOT_OPERATOR": 66
   },
   "attacks": [
@@ -203,6 +203,26 @@
       "reason": "core-auth sign-up/sign-in/session endpoints (Better Auth) are public by design"
     },
     {
+      "route": "POST /api/auth/two-factor/verify",
+      "reason": "core-auth sign-up/sign-in/session endpoints (Better Auth) are public by design"
+    },
+    {
+      "route": "POST /api/auth/two-factor/setup",
+      "reason": "core-auth sign-up/sign-in/session endpoints (Better Auth) are public by design"
+    },
+    {
+      "route": "POST /api/auth/two-factor/enable",
+      "reason": "core-auth sign-up/sign-in/session endpoints (Better Auth) are public by design"
+    },
+    {
+      "route": "POST /api/auth/two-factor/disable",
+      "reason": "core-auth sign-up/sign-in/session endpoints (Better Auth) are public by design"
+    },
+    {
+      "route": "POST /api/auth/two-factor/recovery-codes",
+      "reason": "core-auth sign-up/sign-in/session endpoints (Better Auth) are public by design"
+    },
+    {
       "route": "GET /api/auth/methods",
       "reason": "core-auth sign-up/sign-in/session endpoints (Better Auth) are public by design"
     },
@@ -212,6 +232,10 @@
     },
     {
       "route": "GET /api/auth/me",
+      "reason": "core-auth sign-up/sign-in/session endpoints (Better Auth) are public by design"
+    },
+    {
+      "route": "GET /api/auth/two-factor",
       "reason": "core-auth sign-up/sign-in/session endpoints (Better Auth) are public by design"
     },
     {
@@ -517,6 +541,36 @@
       "reason": "core-auth sign-up/sign-in/session endpoints (Better Auth) are public by design"
     },
     {
+      "method": "POST",
+      "route": "/api/auth/two-factor/verify",
+      "attack": "UNAUTH",
+      "reason": "core-auth sign-up/sign-in/session endpoints (Better Auth) are public by design"
+    },
+    {
+      "method": "POST",
+      "route": "/api/auth/two-factor/setup",
+      "attack": "UNAUTH",
+      "reason": "core-auth sign-up/sign-in/session endpoints (Better Auth) are public by design"
+    },
+    {
+      "method": "POST",
+      "route": "/api/auth/two-factor/enable",
+      "attack": "UNAUTH",
+      "reason": "core-auth sign-up/sign-in/session endpoints (Better Auth) are public by design"
+    },
+    {
+      "method": "POST",
+      "route": "/api/auth/two-factor/disable",
+      "attack": "UNAUTH",
+      "reason": "core-auth sign-up/sign-in/session endpoints (Better Auth) are public by design"
+    },
+    {
+      "method": "POST",
+      "route": "/api/auth/two-factor/recovery-codes",
+      "attack": "UNAUTH",
+      "reason": "core-auth sign-up/sign-in/session endpoints (Better Auth) are public by design"
+    },
+    {
       "method": "GET",
       "route": "/api/auth/methods",
       "attack": "UNAUTH",
@@ -531,6 +585,12 @@
     {
       "method": "GET",
       "route": "/api/auth/me",
+      "attack": "UNAUTH",
+      "reason": "core-auth sign-up/sign-in/session endpoints (Better Auth) are public by design"
+    },
+    {
+      "method": "GET",
+      "route": "/api/auth/two-factor",
       "attack": "UNAUTH",
       "reason": "core-auth sign-up/sign-in/session endpoints (Better Auth) are public by design"
     },
@@ -1046,6 +1106,12 @@
     },
     {
       "method": "ALL",
+      "route": "/api/auth/change-password",
+      "attack": "*",
+      "reason": "middleware (anonymous), not an endpoint"
+    },
+    {
+      "method": "ALL",
       "route": "/api/auth/*",
       "attack": "*",
       "reason": "catch-all handler, public auth (core-auth Better Auth; sign-up/sign-in are public by design)"
@@ -1061,6 +1127,12 @@
       "route": "/api/workspaces/*",
       "attack": "*",
       "reason": "middleware (refuseApiKey), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/workspaces/*",
+      "attack": "*",
+      "reason": "middleware (twoFactorGate), not an endpoint"
     },
     {
       "method": "ALL",
@@ -2134,6 +2206,36 @@
       "failures": []
     },
     {
+      "route": "/api/auth/two-factor/verify",
+      "method": "POST",
+      "cases": 6,
+      "failures": []
+    },
+    {
+      "route": "/api/auth/two-factor/setup",
+      "method": "POST",
+      "cases": 6,
+      "failures": []
+    },
+    {
+      "route": "/api/auth/two-factor/enable",
+      "method": "POST",
+      "cases": 6,
+      "failures": []
+    },
+    {
+      "route": "/api/auth/two-factor/disable",
+      "method": "POST",
+      "cases": 6,
+      "failures": []
+    },
+    {
+      "route": "/api/auth/two-factor/recovery-codes",
+      "method": "POST",
+      "cases": 6,
+      "failures": []
+    },
+    {
       "route": "/api/auth/methods",
       "method": "GET",
       "cases": 5,
@@ -2167,6 +2269,12 @@
       "route": "/api/auth/account/delete",
       "method": "POST",
       "cases": 7,
+      "failures": []
+    },
+    {
+      "route": "/api/auth/two-factor",
+      "method": "GET",
+      "cases": 5,
       "failures": []
     },
     {
@@ -2214,6 +2322,18 @@
     {
       "route": "/api/workspaces/:id",
       "method": "PATCH",
+      "cases": 10,
+      "failures": []
+    },
+    {
+      "route": "/api/workspaces/:id/two-factor",
+      "method": "GET",
+      "cases": 9,
+      "failures": []
+    },
+    {
+      "route": "/api/workspaces/:id/two-factor",
+      "method": "PUT",
       "cases": 10,
       "failures": []
     },
@@ -3581,8 +3701,8 @@
     }
   ],
   "provenance": {
-    "generatedAt": "2026-12-29T16:26:22.808Z",
-    "gitSha": "20fd256f282f8d3d5215e85f7d5481a4cf020405",
+    "generatedAt": "2026-12-29T17:17:11.705Z",
+    "gitSha": "b6c741a521a6f3cac5900865acce89845001b56f",
     "gitDirty": false,
     "generator": "reporters/evidence-reporter.ts",
     "inputKind": "measured"

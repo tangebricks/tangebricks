@@ -1,5 +1,6 @@
 import type { Context, MiddlewareHandler } from "hono";
 import type { AuthAppEnv } from "./middleware.ts";
+import { secondFactorTime } from "./two-factor.ts";
 
 /**
  * Step-up (story 6.18 for passkeys; story 14.7 for the email change and account deletion): a sensitive change needs a
@@ -39,15 +40,28 @@ export const signedInRecently: StepUpCheck = (subject, action) => {
   };
 };
 
+/**
+ * Story 14.8: when the user has two-factor on, this session passed it within STEP_UP_SECONDS. Every session of such a user
+ * has passed it once (no other can exist), so in practice this follows from the recent sign-in; it is checked on its own
+ * so that the step-up does not rest on that alone.
+ */
+export const secondFactorRecent: StepUpCheck = async (subject, action, c) => {
+  const at = await secondFactorTime(c.env.DB, subject.userId, subject.sessionId);
+  if (at === "off" || (at !== null && Date.now() - at <= STEP_UP_SECONDS * 1000)) return null;
+  return {
+    code: "SIGN_IN_AGAIN",
+    message: `${action} needs a sign-in with your second factor from the last ${STEP_UP_SECONDS / 60} minutes: sign in again, then retry`,
+  };
+};
+
 /** The account's email is proven, so the change cannot outlive the mailbox owner's first code sign-in. */
 export const emailProven: StepUpCheck = (subject, action) =>
   subject.emailVerified ? null : { code: "EMAIL_NOT_VERIFIED", message: `${action} needs an account with a proven email: sign in with an emailed code first` };
 
 /**
- * The conditions of every sensitive change core-auth offers (passkeys, email, account deletion). A further factor, such as
- * an authenticator app, is added here once and then holds for all of them.
+ * The conditions of every sensitive change core-auth offers (passkeys, email, account deletion, two-factor settings).
  */
-export const STEP_UP_CHECKS: readonly StepUpCheck[] = [signedInRecently];
+export const STEP_UP_CHECKS: readonly StepUpCheck[] = [signedInRecently, secondFactorRecent];
 
 /** The first refusal among `checks`, in order, or null when the subject passes them all. */
 export async function stepUpRefusal(

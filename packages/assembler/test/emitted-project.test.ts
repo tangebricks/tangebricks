@@ -42,12 +42,13 @@ describe("the project the setup step wrote", () => {
     expect(Object.keys(emittedFiles).sort()).toEqual([
       "migrations/0001_multi-workspace__0001_multi_workspace.sql",
       "migrations/0002_multi-workspace__0002_invite_email_expiry.sql", // story 2.8: invite email and expiry
-      "migrations/0003_credit-wallet__0001_credit_wallet.sql",
-      "migrations/0004_credit-wallet__0002_workspace_scoped_idempotency.sql",
-      "migrations/0005_credit-wallet__0003_order_currency.sql", // story 2.3: credit-wallet's order currency
-      "migrations/0006_credit-wallet__0004_milli_credits.sql", // story 2.5: credit-wallet's milli-credits
-      "migrations/0007_credit-wallet__0005_paid_credits.sql", // story 6.9: credit-wallet's paid marker
-      "migrations/0008_shell__px_rate_limits.sql", // story 0.21: credit-wallet declares rate limits
+      "migrations/0003_multi-workspace__0003_two_factor_rule.sql", // story 14.8: the two-factor rule
+      "migrations/0004_credit-wallet__0001_credit_wallet.sql",
+      "migrations/0005_credit-wallet__0002_workspace_scoped_idempotency.sql",
+      "migrations/0006_credit-wallet__0003_order_currency.sql", // story 2.3: credit-wallet's order currency
+      "migrations/0007_credit-wallet__0004_milli_credits.sql", // story 2.5: credit-wallet's milli-credits
+      "migrations/0008_credit-wallet__0005_paid_credits.sql", // story 6.9: credit-wallet's paid marker
+      "migrations/0009_shell__px_rate_limits.sql", // story 0.21: credit-wallet declares rate limits
       "openapi.json",
       "package.json",
       "project.json",
