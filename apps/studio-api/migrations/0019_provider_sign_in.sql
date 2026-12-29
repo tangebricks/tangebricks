@@ -1,0 +1,11 @@
+-- Story 14.23: Studio keeps no GitHub token, and a GitHub account is linked at most once.
+--
+-- This migration is intentionally a no-op, as 0011 to 0018 are. Studio's runtime schema step (ensureStudioD1Schema in
+-- apps/studio-api/src/blueprint-do.ts, statements in src/provider-link-schema.ts) does the work on the first request the
+-- new Worker answers, so it also reaches a database that `wrangler d1 migrations apply` is never run on, and an older
+-- Worker cannot store a token between this file and the deploy. The file keeps the number so the sequence stays intact.
+--
+-- In one batch, once per database: the token columns of "account" are cleared, a user's copies of one provider link are
+-- merged into the first, and the trigger account_identity_once refuses a second link to the same provider account from
+-- then on. Rows of two different users with one provider account stay as they are. Its index is account_identity_idx on
+-- (providerId, accountId). To see whether it ran: SELECT 1 FROM sqlite_master WHERE name = 'account_identity_once'.
