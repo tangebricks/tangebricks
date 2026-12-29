@@ -68,7 +68,7 @@ recurring subscription and keeps the workspace's plan in step:
 **What is not there yet:** the app does not start a recurring subscription, so only your own code can link one, and it has no
 customer portal link. **It also does not cancel one at Stripe.** Canceling in the app, or switching to a free plan, changes
 the plan in the app while Stripe goes on charging: cancel at Stripe too. A payment with a coupon, tax or proration is not
-applied to the plan; platform operators see it at `GET /plans/unapplied-payments`. Cashfree subscriptions are not supported.
+applied to the plan; platform operators see it at `GET /plans/unapplied-payments` until your code settles it. Cashfree subscriptions are not supported.
 
 How to turn it on, and what your customer sees at each step:
 [subscription-plans README](../bricks/subscription-plans/README.md#past-due-plans-dunning-emails-and-plan-gates-beta-story-1411).

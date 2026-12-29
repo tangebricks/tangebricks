@@ -18,15 +18,32 @@ customer portal link, are the second half and are not built yet: until then only
 
 ## The facts, and the state worked out from them
 
-A provider subscription is linked to exactly one workspace (`sub_provider_links`). Three facts are kept for it:
+A provider subscription is linked to exactly one workspace (`sub_provider_links`); a workspace may have several. These facts
+are kept for each:
 
-- **paid through**: the latest end of a period the provider says was paid. It only moves forward.
+- **paid through**: the latest end of a period the provider says was paid, and the plan it was paid for. It only moves
+  forward.
 - **canceled**: the provider ended the subscription. It never becomes uncanceled; a new subscription has a new id.
-- **last failure**: which unpaid period a charge failed for, and when (the provider's event time).
+- **failed period**: the latest unpaid period a charge failed for, and the first failure since the last paid period. Only a
+  payment that reaches that period clears it, so a late payment for an older one does not.
+- **stopped**: a member canceled it in the app, or switched to another plan. It holds for the period that was paid then: a
+  payment for a later one puts the plan back, in full.
 
-The state follows from those facts, never from the order in which events arrive. Access always ends at *paid through*
-plus `pastDueGraceDays` (default 3), or at *paid through* itself when the plan is canceled or set to cancel. A failure event changes
-the label and starts the emails. It cannot move the end of access, so a late, repeated or replayed one gains nothing.
+After each event the workspace's plan is worked out from the facts of all its subscriptions and the plan it paid for once,
+if any (`plan-state.ts`). The order in which events arrive cannot matter:
+
+1. Of the plans that are paid for now, the one with the higher price is in force (then the one that ends later). A
+   subscription whose renewal has neither been paid nor failed yet counts until its grace period ends.
+2. If none is paid for, a past-due one inside its grace period.
+3. Otherwise the default tier.
+
+When the plan in force ends, the next one takes over. A plan that is paid for and not in force is never hidden:
+`GET /subscriptions/current` lists it in `paid_not_in_force`, and so does `GET /plans/unapplied-payments` for a platform
+operator. Prices are compared as the plans have them, whatever their interval.
+
+Access always ends at *paid through* plus `pastDueGraceDays` (default 3), or at *paid through* itself when the plan is
+canceled or set to cancel. A failure event changes the label and starts the emails. It cannot move the end of access, so a
+late, repeated or replayed one gains nothing.
 
 | State | What the app does |
 | --- | --- |
@@ -38,16 +55,17 @@ the label and starts the emails. It cannot move the end of access, so a late, re
 
 | From | To | Trigger |
 | --- | --- | --- |
-| any plan | `active` | A paid event with a later period end than any before, for the linked amount, currency and customer. |
-| `active` | `past_due` | A failed charge for a period that starts at or after *paid through*, when the plan is not set to cancel. |
-| `past_due` | `past_due` | A provider retry that failed. It is counted; the grace period does not move. |
+| any plan | `active` | A paid event with a later period end than any before, for the linked amount, currency and customer, unless a dearer plan is paid for. |
+| `active` | `past_due` | A failed charge for a period that ends after *paid through*, when the plan is not set to cancel. |
+| `past_due` | `past_due` | A provider retry that failed. It is recorded; the grace period does not move. |
 | `past_due` | `active` | The paid event for that period. |
-| `active`, `past_due` | default tier | The end of access has passed. |
+| `active`, `past_due` | another plan that is paid for | The end of access has passed; for `past_due`, the end of the paid period. |
+| `active`, `past_due` | default tier | The end of access has passed and nothing else is paid for. |
 | `past_due` | default tier | The provider ended the subscription, or a member canceled: there is nothing left to wait for. |
 | default tier | `active` | A paid event whose period is still running, such as one that arrived late. |
 | `canceled` | `active` | Only a paid event for a later period. A failure never reopens it. |
 
-What never changes a plan: a wrong, missing or stale signature (401), an event id seen before, and an event whose
+What never changes a plan: a wrong, missing or stale signature (401), an event id already applied, recorded or settled, and an event whose
 customer, amount, currency or period is not what was linked. The signature and its five-minute limit are the proof: the
 invoice is not fetched again.
 
@@ -56,14 +74,20 @@ is linked to. Every other plan ends exactly when it did before. With 0, a custom
 of the period until the renewal's event arrives.
 
 **An event that arrives before its subscription is linked** is kept and applied when `linkProviderSubscription` links it.
-Events that nobody links are dropped after seven days, and at most 5,000 are kept: past that the webhook answers 503, so
+Events that nobody links are dropped after seven days, with a count in the log (`provider_events_expired`), and at most 5,000 are kept: past that the webhook answers 503, so
 the provider sends the event again.
 
 **A payment that is not applied.** The amount must be exactly the linked one, so a coupon, tax or a prorated invoice is
 refused for now. The payment is never ignored in silence: it is recorded, logged as `provider_payment_not_applied` and
 audited; `GET /subscriptions/current` answers `unapplied_payment` with the reason; the plan gates answer
-`payment_not_applied`; no dunning email is sent; and a platform operator sees them all at `GET /plans/unapplied-payments`.
-It counts as settled once a later payment of that subscription is applied.
+`payment_not_applied`; no dunning email about that subscription is sent; and a platform operator sees them all at `GET /plans/unapplied-payments`.
+
+The customer's notice, the gates and the emails look only at the subscription the payment was for, and only while the
+period it was for is unpaid. The operator's list keeps it until one of these:
+
+- **It is applied.** Put the linked terms right with `changeLinkedTerms`, then send the same event again from the
+  provider's dashboard. It replaces its own refusal.
+- **It is settled**, for example by a refund: `settleUnappliedPayment` marks it, and that event is never applied after.
 
 **An invoice of 0** (a free trial, a coupon for the full price, or one paid from a customer balance at the provider) is not a
 payment that was received. It is ignored: no refusal is shown, and it does not start or extend the plan. Free trials are
@@ -79,15 +103,16 @@ payment, and tried again by the plan credit schedule if the wallet could not tak
 `POST /subscriptions/cancel`, changes the plan here only. It does not stop the provider's subscription, and a later
 payment of it puts the plan back.
 
-A one-off paid period (`POST /subscriptions/checkout`) has no link and no grace period, and ends as it always did. While
-one is running, a provider payment is recorded but does not replace it; when it ends, a linked subscription that is paid
-for that day takes over.
+A one-off paid period (`POST /subscriptions/checkout`) has no link and no grace period, and ends as it always did. Beside a
+linked subscription the same rule holds: the dearer one is in force, and the other runs underneath it. A checkout for a plan
+that a linked subscription already pays for, or for a cheaper one, is refused with 409 `PLAN_MANAGED_BY_PROVIDER`.
 
 ## Dunning emails
 
-The setting `dunningEmails` (off by default) adds the schedule that sends them. One email per step and per person: `payment_failed` at once, `reminder` halfway through the grace period, `final_notice`
+The setting `dunningEmails` (off by default) adds the schedule that sends them. One email per step, person and unpaid period: `payment_failed` at once, `reminder` halfway through the grace period, `final_notice`
 one day before it ends (only when the grace period is at least three days), and `plan_ended` when the plan lapsed unpaid.
 If the schedule was down, only the latest step that is due is sent.
+Nothing is sent while any subscription of the workspace is paid for, and of several that ended only the last is written about.
 
 Each send is claimed in the database first, then sent, then recorded. **A crash between the claim and the record means
 that email is not sent again.** Two copies of "your payment failed" alarm a customer and cannot be taken back, while a
@@ -114,6 +139,18 @@ checks before the work and reserves nothing: two requests at the same moment can
 
 ## Linking a subscription from your own code
 
-Call `linkProviderSubscription(db, workspaceId, terms, { graceDays, credits })` as soon as the provider gives you the
-subscription's id, with the grace period and credit settings your routes have. It answers false, and writes nothing, when
+These are library calls for host code, not routes: check who is asking before you make one. Each acts only on the workspace
+it is given.
+
+- `linkProviderSubscription(db, workspaceId, terms, { graceDays, credits })`: call it as soon as the provider gives you the
+  subscription's id. The settings are required and must be the ones your routes have: a payment that arrived first is
+  applied here, and gets its plan credits with them.
+- `changeLinkedTerms(db, workspaceId, subscriptionId, { planId, amountMinor, currency }, { credits })`: what the next
+  payments must match, after a change at the provider. The plan in force does not change until one is paid. Audited as
+  `subscription.provider_terms_changed`.
+- `settleUnappliedPayment(db, workspaceId, eventId, { credits })`: marks a refused payment as dealt with. The operator's list
+  has the `event_id`. Audited as `subscription.provider_payment_settled`.
+
+`credits` carries the audit recorder; without one the log line is the trail. The last two answer false, and write nothing,
+when the workspace has no such link or refusal. `linkProviderSubscription` answers false, and writes nothing, when
 the subscription or the customer belongs to another workspace.

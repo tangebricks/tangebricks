@@ -12,7 +12,10 @@ For test mode only: nothing starts a recurring subscription yet. An app that lin
   and `GET /plans/unapplied-payments` for platform operators.
 - Dunning emails, once per step and person, with the setting `dunningEmails` (off by default).
 - `requireEntitlement`, `requireLimit` and `checkEntitlement`: 402 with the reason.
-- `linkProviderSubscription`, for host code. Migration 0004 only adds columns and tables.
+- Several linked subscriptions and a plan paid once, side by side: the dearer one that is paid for is in force, whatever the
+  order of the events, and the other takes over when it ends. `GET /subscriptions/current` lists it as `paid_not_in_force`.
+- `linkProviderSubscription`, `changeLinkedTerms` and `settleUnappliedPayment`, for host code. Migration 0004 only adds
+  columns and tables.
 
 ### Fixed
 

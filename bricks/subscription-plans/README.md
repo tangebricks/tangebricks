@@ -6,7 +6,8 @@ credits granted through credit-wallet once per period.
 
 Exports: `createPlanRoutes`, `createPlanEntitlementMiddleware`, `planEntitlementMiddleware`, `requireFeature`,
 `PlanService`, `runPlanCreditSweep`, `confirmPlanOrder`, `parsePlanCatalog` and the types; in beta (story 14.11)
-`requireEntitlement`, `requireLimit`, `checkEntitlement`, `linkProviderSubscription` and `runDunningSweep`. Tables:
+`requireEntitlement`, `requireLimit`, `checkEntitlement`, `linkProviderSubscription`, `changeLinkedTerms`,
+`settleUnappliedPayment` and `runDunningSweep`. Tables:
 `sub_plans` (global), `sub_subscriptions`, `sub_plan_orders`, `sub_provider_links`, `sub_provider_events`,
 `sub_dunning_emails` and `sub_pending_provider_events` (global: events no workspace is linked to yet). Every error answer is
 `{ error: { code, message } }`.
@@ -93,6 +94,7 @@ curl -X POST "$APP/api/subscriptions/checkout" -b cookies.txt -H "Origin: $APP" 
   | --- | --- |
   | 404 `PLAN_NOT_FOUND` | the plan does not exist |
   | 400 `PLAN_NOT_PRICED` | a free plan: use `/subscriptions/change` |
+  | 409 `PLAN_MANAGED_BY_PROVIDER` | a linked recurring subscription (beta, below) already pays for this plan or a dearer one. |
   | 409 `CHECKOUT_PENDING` | a checkout for the same plan has waited less than 30 minutes for its payment. An older one no longer blocks, and is still applied if its payment arrives. |
   | 400 `CUSTOMER_DETAILS_REQUIRED` | Cashfree without a phone number |
   | 503 `NOT_CONFIGURED` or `NOTIFY_URL_UNAVAILABLE` | no payment configuration, or no public address (set `publicOrigin`) |
@@ -193,7 +195,7 @@ change the plan in the app only. Cancel the subscription at Stripe as well, or t
 4. For the emails, enable omnichannel-outbound and set up a sender ([email guide](../../docs/email.md)). Without a sender
    they stay in the app's outbox. Without the brick, nothing is sent and the log says `dunning_email_not_configured`.
 5. When your code creates a subscription at Stripe, link it to the workspace. Pass the same grace period and credit
-   settings as the app has:
+   settings as the app has, or the credits of a payment that arrived first are not granted:
 
    ```ts
    import { linkProviderSubscription } from "@tangebricks/subscription-plans";
@@ -227,8 +229,26 @@ rather than sent twice.
 
 A payment is applied only when the customer, amount and currency are exactly the linked ones. A coupon, tax or a
 prorated invoice is therefore refused for now. Such a payment is recorded, not lost: `GET /subscriptions/current` answers
-`unapplied_payment` with the reason, and no dunning email is sent to that workspace. Platform operators see the list at
-`GET /plans/unapplied-payments`. Look at it regularly: settling one, by a refund or a correction at Stripe, is up to you.
+`unapplied_payment` with the reason, and no dunning email about that subscription is sent. Platform operators see the list
+at `GET /plans/unapplied-payments`, and a payment stays on it until your code does one of two things:
+
+```ts
+import { changeLinkedTerms, settleUnappliedPayment } from "@tangebricks/subscription-plans";
+
+// The price was changed at Stripe: accept it from now on, then resend the event from Stripe's dashboard.
+await changeLinkedTerms(env.DB, workspaceId, subscriptionId, { planId: "pro", amountMinor: 5900, currency: "INR" }, { credits });
+// Or you refunded it: take it off the list. That event is never applied after this.
+await settleUnappliedPayment(env.DB, workspaceId, eventId, { credits });
+```
+
+Both are audited and act only on the workspace you name. They are not routes: check who is asking first.
+
+### Two plans at once
+
+A workspace can have several linked subscriptions, and a plan it paid for once. The plan with the higher price is in force
+while it is paid for; when it ends, the other takes over. `GET /subscriptions/current` lists what is paid for and not in
+force as `paid_not_in_force`, and the operator's list does too. No dunning email is sent while any of the subscriptions is
+paid for.
 
 An invoice of 0 (a free trial, a full coupon, a customer balance) is ignored: it neither shows a notice nor starts or extends
 the plan. Free trials are not supported yet. Refunds and disputes at Stripe change nothing in the app yet.
