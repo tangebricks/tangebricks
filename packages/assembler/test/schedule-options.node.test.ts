@@ -105,6 +105,44 @@ describe("subscription-plans plan credits wiring (story 1.20)", () => {
   });
 });
 
+describe("subscription-plans past-due wiring (story 14.11)", () => {
+  const routeOf = (files: Record<string, string>) => files["src/index.ts"]!.match(/createPlanRoutes\((.*)\)\);/)![1]!;
+  const app = (config: Record<string, unknown>, ...others: string[]) => filesOf({ project: "pd", bricks: ["multi-workspace", ...others, plans(config)] });
+
+  test("by default nothing new is wired, whatever else is enabled: no schedule, no mailer, no grace option", () => {
+    const files = app({}, "core-auth", "omnichannel-outbound");
+    expect(routeOf(files)).toBe('{ defaultTier: "free" }');
+    expect(files["src/index.ts"]).not.toContain("runDunningSweep");
+    expect(app({ dunningEmails: false, pastDueGraceDays: 3 }, "core-auth", "omnichannel-outbound")).toEqual(files);
+  });
+
+  test("the grace period reaches the routes when it is not 3, and 0 is passed too", () => {
+    expect(routeOf(app({ pastDueGraceDays: 3 }))).not.toContain("pastDueGraceDays");
+    for (const days of [0, 1, 60]) expect(routeOf(app({ pastDueGraceDays: days }))).toContain(`pastDueGraceDays: ${days} `);
+    for (const days of [-1, 61, 1.5, "3"])
+      expect(assemble({ project: "pd", bricks: ["multi-workspace", plans({ pastDueGraceDays: days })] }, catalog).ok, String(days)).toBe(false);
+    // The grace period alone sends nothing.
+    expect(app({ pastDueGraceDays: 7 })["src/index.ts"]).not.toContain("runDunningSweep");
+  });
+
+  test("dunningEmails wires the schedule, with the mailer, the permission resolver and the audit recorder of the enabled bricks", () => {
+    const files = app({ dunningEmails: true, publicOrigin: "https://app.example.com" }, "core-auth", "rbac-policy", "audit-trail", "omnichannel-outbound");
+    const entry = files["src/index.ts"]!;
+    expect(entry).toContain(
+      'await runDunningSweep({ controller, env, ctx, dueRows: dueRows.filter((r) => r.brick_id === "subscription-plans"), options: { defaultTier: "free", publicOrigin: "https://app.example.com", mailer: transactionalEmail, permissions: permissionResolverFor, auditRecorder: auditRecorder } });',
+    );
+    expect(entry).toMatch(/import \{[^}]*\btransactionalEmail\b[^}]*\} from "@tangebricks\/omnichannel-outbound";/);
+    expect(entry).toMatch(/import \{[^}]*\bpermissionResolverFor\b[^}]*\} from "@tangebricks\/rbac-policy";/);
+    expect(files["wrangler.jsonc"]).toContain('"crons"');
+  });
+
+  test("dunningEmails without a mail brick still assembles: the schedule runs without a mailer, and says so in the log", () => {
+    const entry = app({ dunningEmails: true })["src/index.ts"]!;
+    expect(entry).toMatch(/runDunningSweep\(\{.*options: \{ defaultTier: "free", publicOrigin: "" \} \}\);/);
+    for (const name of ["transactionalEmail", "permissionResolverFor"]) expect(entry).not.toContain(name);
+  });
+});
+
 describe("schedule options and enabledWhen (story 1.20)", () => {
   /** The catalog with cron-alarms' manifest changed by `patch`. */
   const withCron = (patch: (m: Catalog["bricks"][string]["manifest"]) => void): Catalog => {

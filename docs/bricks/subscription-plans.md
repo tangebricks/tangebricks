@@ -2,7 +2,7 @@
 
 # Subscription & Plan Entitlements
 
-`@tangebricks/subscription-plans` · version 4.3.0 · production tier · billing
+`@tangebricks/subscription-plans` · version 4.4.0 · production tier · billing
 
 > Subscription plan catalog, tier changes, and limits.
 
@@ -20,6 +20,7 @@ More in the brick's [README](../../bricks/subscription-plans/README.md).
 | Method | Path | Summary |
 | :-- | :-- | :-- |
 | GET | `/api/plans` | List the plans |
+| GET | `/api/plans/unapplied-payments` | List subscription payments that were received and not applied (platform operators) |
 | POST | `/api/plans` | Create or update a plan (platform operators) |
 | POST | `/api/plans/webhook` | The payment provider's signed notification |
 | GET | `/api/subscriptions/current` | The workspace's subscription |
@@ -39,6 +40,8 @@ More in the brick's [README](../../bricks/subscription-plans/README.md).
 | `paymentProvider` | string | `""` | max length 8; pattern `^(\|cashfree\|stripe)$` |
 | `paymentEnvironment` | string | `""` | max length 10; pattern `^(\|sandbox\|production)$` |
 | `publicOrigin` | string | `""` | max length 200; pattern `^(\|https://[a-z0-9.-]+(:[0-9]{1,5})?)$` |
+| `pastDueGraceDays` | integer | `3` | 0 to 60 |
+| `dunningEmails` | boolean | `false` | — |
 
 ## Secrets
 
@@ -54,6 +57,7 @@ More in the brick's [README](../../bricks/subscription-plans/README.md).
 - `0001_subscription_plans.sql`
 - `0002_plan_credits.sql`
 - `0003_plan_orders.sql`
+- `0004_past_due.sql`
 
 ## Conformance
 

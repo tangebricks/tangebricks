@@ -2,6 +2,12 @@
 
 `@tangebricks/cli` stays at 0.0.0. Notable changes are listed here.
 
+## Story 14.11 — a schedule that stays off holds nothing back
+
+- `tangebricks upgrade` no longer holds a brick back because its new release adds a schedule that is off under the app's
+  recorded settings (`src/app-triggers.ts`). The schedule is listed as a follow-up, with the setting that turns it on. A
+  schedule that runs, or whose setting is not known, still holds the brick back, as do queue triggers.
+
 ## Story 14.18 — an upgrade across a platform minor
 
 - The moves are one set npm can install (`src/app-peers.ts`): each package's peers, and its `@tangebricks` dependencies,

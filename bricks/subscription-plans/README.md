@@ -5,9 +5,11 @@ workspace (provisioned on the default tier the first time it is read), feature a
 credits granted through credit-wallet once per period.
 
 Exports: `createPlanRoutes`, `createPlanEntitlementMiddleware`, `planEntitlementMiddleware`, `requireFeature`,
-`PlanService`, `runPlanCreditSweep`, `confirmPlanOrder`, `parsePlanCatalog` and the types. Tables: `sub_plans` (global),
-`sub_subscriptions`, `sub_plan_orders`. Every error answer
-is `{ error: { code, message } }`.
+`PlanService`, `runPlanCreditSweep`, `confirmPlanOrder`, `parsePlanCatalog` and the types; in beta (story 14.11)
+`requireEntitlement`, `requireLimit`, `checkEntitlement`, `linkProviderSubscription` and `runDunningSweep`. Tables:
+`sub_plans` (global), `sub_subscriptions`, `sub_plan_orders`, `sub_provider_links`, `sub_provider_events`,
+`sub_dunning_emails` and `sub_pending_provider_events` (global: events no workspace is linked to yet). Every error answer is
+`{ error: { code, message } }`.
 
 ## Using it
 
@@ -132,7 +134,8 @@ curl -X POST "$APP/api/subscriptions/checkout" -b cookies.txt -H "Origin: $APP" 
   `plan_refill_key_reused`). The order then stays unrefilled. It is retried by a replayed webhook, and by the
   per-minute sweep after an hour (`refill_retry_after`). Stuck orders, such as a workspace that is gone, wait out their
   delay and cannot block newer ones. A plan with no credits grants nothing.
-- **When a paid period ends.** A priced plan whose period has ended falls back to the default tier on the next read of
+- **When a paid period ends.** (A plan linked to a recurring subscription also has a grace period: see below.) A priced
+  plan whose period has ended falls back to the default tier on the next read of
   the subscription. This covers a renewal that was not paid and a plan set to cancel at period end; a plan set to cancel
   keeps its features until then.
   - The row is rewritten to the default tier: `active`, ten years, not set to cancel.
@@ -165,10 +168,88 @@ curl -X POST "$APP/api/subscriptions/checkout" -b cookies.txt -H "Origin: $APP" 
 - **MCP.** The app's MCP tools are its workspace-guarded API routes called with an API key, under the same checks: a
   key can start a checkout but cannot apply one. The webhook is not a tool.
 
+## Past-due plans, dunning emails and plan gates (beta, story 14.11)
+
+**Beta, and test mode only.** This is for a plan paid by a recurring Stripe subscription. The brick does not start such a
+subscription yet, and does not cancel one at Stripe: both come with the next story. Until then only your own code can link
+one. Without a link, plans work as described above.
+
+**Canceling in the app does not stop Stripe from charging.** `POST /subscriptions/cancel` and a switch to a free plan
+change the plan in the app only. Cancel the subscription at Stripe as well, or the next payment puts the plan back.
+
+### Turning it on
+
+1. Configure payments for Stripe in test mode (the table above: `paymentProvider` `stripe`, `paymentEnvironment`
+   `sandbox`, a `paymentCurrency`, and the secrets).
+2. At Stripe, add these events to the endpoint for `https://<app>/api/plans/webhook`: `invoice.paid`,
+   `invoice.payment_failed` and `customer.subscription.deleted`. Cashfree subscriptions are not supported.
+3. Choose the two settings:
+
+   | Setting | What it does | Default |
+   | --- | --- | --- |
+   | `pastDueGraceDays` | Days a customer keeps the plan after the paid period ends without a payment (0 to 60). With 0, a paying customer can lose the plan for the moment between the period's end and the renewal's event. | `3` |
+   | `dunningEmails` | Sends the emails below, from a schedule that runs every minute. | `false` |
+
+4. For the emails, enable omnichannel-outbound and set up a sender ([email guide](../../docs/email.md)). Without a sender
+   they stay in the app's outbox. Without the brick, nothing is sent and the log says `dunning_email_not_configured`.
+5. When your code creates a subscription at Stripe, link it to the workspace. Pass the same grace period and credit
+   settings as the app has:
+
+   ```ts
+   import { linkProviderSubscription } from "@tangebricks/subscription-plans";
+
+   const linked = await linkProviderSubscription(
+     env.DB,
+     workspaceId, // the verified workspace, never one the caller named
+     { subscriptionId, customerId, planId: "pro", amountMinor: 4900, currency: "INR" },
+     { graceDays: 3, credits: {} },
+   );
+   // false: the subscription or the customer belongs to another workspace, or it is linked with other terms.
+   ```
+
+### What your customer sees
+
+| When | The plan | The email, with `dunningEmails` on |
+| --- | --- | --- |
+| The renewal is paid | Goes on for the new period | None |
+| The charge fails | `past_due`: everything still works. `GET /subscriptions/current` has `grace_ends_at` for a banner. | "Payment for your Pro plan failed", at once |
+| Halfway through the grace period | The same | "Your Pro plan is still unpaid" |
+| One day before it ends (a grace period of 3 days or more) | The same | "Your Pro plan ends soon" |
+| Stripe's retry goes through | `active` again | No more |
+| The grace period ends unpaid | The default tier. The gates answer 402 `payment_overdue`. | "Your paid plan has ended" |
+| A late payment arrives for a period that still runs | `active` again | None |
+
+The emails go to the members who may change the subscription (`subscription-plans/subscriptions.change`, by role or custom
+role), 20 at most. Each person gets each email once; if the app stops in the middle of a send, that email is skipped
+rather than sent twice.
+
+### A payment that was not applied
+
+A payment is applied only when the customer, amount and currency are exactly the linked ones. Coupons, tax, trials and
+prorated invoices are therefore refused for now. Such a payment is recorded, not lost: `GET /subscriptions/current` answers
+`unapplied_payment` with the reason, and no dunning email is sent to that workspace. Platform operators see the list at
+`GET /plans/unapplied-payments`. Look at it regularly: settling one, by a refund or a correction at Stripe, is up to you.
+
+### Gating your routes
+
+```ts
+import { requireEntitlement, requireLimit } from "@tangebricks/subscription-plans";
+
+app.post("/api/reports", requireEntitlement("deep_ai"), handler);
+app.post("/api/projects", requireLimit("max_projects", (c) => countProjects(c)), handler);
+```
+
+Mount them after the workspace guard. A refusal is 402 `ENTITLEMENT_REQUIRED` with a `reason`, so your app can tell
+"upgrade" from "your payment failed". A plan that cannot be read is 503, never allowed. `requireLimit` checks before the
+work and reserves nothing, so two requests at the same moment can both take the last unit. `requireFeature` is unchanged.
+
+Every state, reason and rule is in [the design note](../../docs/billing-past-due.md).
+
 ## Plan lookup for other bricks (story 14.6)
 
 `planLookup.currentPlanId(db, workspaceId)` answers the id of the plan in force, or null when there is none: no
-subscription yet, one that is not active or trialing, or a priced plan whose paid period has ended. It changes nothing.
+subscription yet, one that is canceled, or a priced plan whose paid period, and its grace period if it has one, has ended.
+It changes nothing.
 Another brick takes it with the route option `{ "$capability": "plan-entitlements.planLookup" }`; llm-gateway does, for
 its `planDailySpendCaps` setting.
 
