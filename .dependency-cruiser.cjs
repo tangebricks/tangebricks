@@ -103,9 +103,16 @@ const EXCEPTIONS = {
     },
     // Story 3.2: the segment bricks' conformance tests share multi-workspace's conformance stub (identity, workspace
     // context and, optionally, membership in mw_members).
-    ...["edge-traffic-armor", "in-app-notifications", "metered-usage", "platform-admin", "public-api-keys", "rbac-policy", "subscription-plans"].map(
-      (brick) => ({ from: `bricks/${brick}/test/conformance.workerd.test.ts`, to: [CONF_CTX], reason: REASON.conformanceStub }),
-    ),
+    ...[
+      "edge-traffic-armor",
+      "in-app-notifications",
+      "marketplace-splits",
+      "metered-usage",
+      "platform-admin",
+      "public-api-keys",
+      "rbac-policy",
+      "subscription-plans",
+    ].map((brick) => ({ from: `bricks/${brick}/test/conformance.workerd.test.ts`, to: [CONF_CTX], reason: REASON.conformanceStub })),
     { from: "bricks/scripting-sandbox/test/escape.node.test.ts", to: [SQLITE_D1], reason: REASON.sqliteD1 },
     { from: "bricks/scripting-sandbox/test/noninterference.node.test.ts", to: [SQLITE_D1], reason: REASON.sqliteD1 },
   ],

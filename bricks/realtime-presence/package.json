@@ -1,13 +1,13 @@
 {
   "name": "@tangebricks/realtime-presence",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "hono": "4.13.20",
+    "hono": "4.13.26",
     "zod": "4.6.7"
   },
   "peerDependencies": {

@@ -1,5 +1,5 @@
 {
-  "catalogVersion": "b1e73793d2ea185d94368a640978abdf2222bcd5d2bfd20bae156e4aed558412",
+  "catalogVersion": "d907363466eba0bc49848130b2ce8b6688a94cc8556f37bfe015e5b06e65724c",
   "bricks": {
     "admin-console": {
       "manifestVersion": 2,
@@ -21,7 +21,7 @@
         "admin"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -39,8 +39,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 0
         }
       },
@@ -109,7 +109,7 @@
         "mcp"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -127,8 +127,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 0
         }
       },
@@ -201,7 +201,7 @@
         "audit"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -224,8 +224,8 @@
         "derivedTier": "production",
         "blockers": [],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 51
         }
       },
@@ -293,7 +293,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "binary-assets",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -309,7 +309,7 @@
         "assets"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {
@@ -346,8 +346,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 32
         }
       },
@@ -408,7 +408,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "checkout-gateway",
-      "version": "1.2.1",
+      "version": "1.2.2",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -425,7 +425,7 @@
         "checkout"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {
@@ -479,8 +479,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 42
         }
       },
@@ -620,7 +620,7 @@
       "npmDependencies": {
         "@better-auth/passkey": "1.7.27",
         "better-auth": "1.7.27",
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {
@@ -678,8 +678,8 @@
         "derivedTier": "production",
         "blockers": [],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 126
         }
       },
@@ -1187,7 +1187,7 @@
         "payments"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {
@@ -1328,8 +1328,8 @@
           "DEFAULT_ADAPTER_FAKE"
         ],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 235
         }
       },
@@ -1542,7 +1542,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "cron-alarms",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -1559,7 +1559,7 @@
         "schedules"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {
@@ -1583,8 +1583,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 139
         }
       },
@@ -1661,7 +1661,7 @@
         "domains"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -1679,8 +1679,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 0
         }
       },
@@ -1719,7 +1719,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "data-privacy-gdpr",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -1735,7 +1735,7 @@
         "privacy"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -1752,8 +1752,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 72
         }
       },
@@ -1821,7 +1821,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "document-parsing",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -1837,7 +1837,7 @@
         "docs"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -1854,8 +1854,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 56
         }
       },
@@ -1933,7 +1933,7 @@
         "documents"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -1951,8 +1951,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 0
         }
       },
@@ -2006,7 +2006,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "dynamic-entities",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -2018,7 +2018,7 @@
       "migrations": [],
       "routePrefixes": [],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -2084,8 +2084,8 @@
         "derivedTier": "production",
         "blockers": [],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 119
         }
       },
@@ -2151,7 +2151,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "edge-traffic-armor",
-      "version": "3.1.1",
+      "version": "3.1.2",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -2168,7 +2168,7 @@
         "armor"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -2182,8 +2182,8 @@
         "derivedTier": "production",
         "blockers": [],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 49
         }
       },
@@ -2326,7 +2326,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "feature-flags",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -2342,7 +2342,7 @@
         "flags"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {
@@ -2364,8 +2364,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 59
         }
       },
@@ -2439,7 +2439,7 @@
         "sso"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -2456,8 +2456,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 60
         }
       },
@@ -2513,7 +2513,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "in-app-notifications",
-      "version": "3.1.1",
+      "version": "3.1.2",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -2531,7 +2531,7 @@
         "notifications"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -2571,8 +2571,8 @@
         "derivedTier": "production",
         "blockers": [],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 51
         }
       },
@@ -2752,7 +2752,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "integration-connections",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -2769,7 +2769,7 @@
         "connect"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {
@@ -2806,8 +2806,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 74
         }
       },
@@ -2870,7 +2870,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "live-chat",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -2886,7 +2886,7 @@
         "chat"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -2903,8 +2903,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 48
         }
       },
@@ -2961,7 +2961,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "llm-gateway",
-      "version": "1.2.1",
+      "version": "1.2.2",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -2979,7 +2979,7 @@
         "ai"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {
@@ -3054,8 +3054,8 @@
           "ROUTE_PERMISSIONS_UNCHECKED"
         ],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 48
         }
       },
@@ -3154,7 +3154,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "marketplace-splits",
-      "version": "1.0.0",
+      "version": "2.0.0",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -3165,13 +3165,14 @@
         "credit-wallet"
       ],
       "migrations": [
-        "migrations/0001_marketplace_splits.sql"
+        "migrations/0001_marketplace_splits.sql",
+        "migrations/0002_payout_ledger.sql"
       ],
       "routePrefixes": [
         "marketplace"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -3181,16 +3182,15 @@
         "category": "billing",
         "summary": "Platform fee splits, creator shares, and payouts.",
         "maturity": "experimental",
-        "maturityReason": "QUARANTINED: payouts can double-spend (threat-model risk 6) and contracts/balances answer 200 for any vendor id from another workspace (attack suite ID_GUESS)",
+        "maturityReason": "QUARANTINED: payouts are recorded as paid but the provider call is a stub: no payment provider sends the money, so each payout must be sent by hand",
         "behaviourTest": "test/splits.test.ts",
         "derivedTier": "experimental",
         "blockers": [
-          "BEHAVIOUR_TEST_NOT_EXECUTED",
-          "CONFORMANCE_KIT_MISSING"
+          "BEHAVIOUR_TEST_NOT_EXECUTED"
         ],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 0
         }
       },
@@ -3210,6 +3210,16 @@
             "subject": "workspace",
             "erase": "delete",
             "export": true
+          },
+          "split_balances": {
+            "subject": "workspace",
+            "erase": "delete",
+            "export": true
+          },
+          "split_ledger": {
+            "subject": "workspace",
+            "erase": "delete",
+            "export": true
           }
         }
       },
@@ -3226,9 +3236,43 @@
           {
             "table": "split_payouts",
             "tombstone": true
+          },
+          {
+            "table": "split_balances",
+            "tombstone": true
+          },
+          {
+            "table": "split_ledger",
+            "tombstone": true
           }
         ]
       },
+      "permissions": [
+        {
+          "id": "contracts.manage",
+          "description": "Set a vendor's fee, escrow and payout terms",
+          "defaultRoles": [
+            "owner",
+            "admin"
+          ]
+        },
+        {
+          "id": "splits.record",
+          "description": "Record a payment split for a vendor",
+          "defaultRoles": [
+            "owner",
+            "admin"
+          ]
+        },
+        {
+          "id": "payouts.request",
+          "description": "Pay out a vendor's available balance",
+          "defaultRoles": [
+            "owner",
+            "admin"
+          ]
+        }
+      ],
       "worker": {
         "package": "@tangebricks/marketplace-splits",
         "routes": [
@@ -3249,7 +3293,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "metered-usage",
-      "version": "2.2.1",
+      "version": "2.2.2",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -3268,7 +3312,7 @@
         "usage"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -3282,8 +3326,8 @@
         "derivedTier": "production",
         "blockers": [],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 76
         }
       },
@@ -3477,7 +3521,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "multi-workspace",
-      "version": "2.0.1",
+      "version": "2.0.2",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -3492,7 +3536,7 @@
         "workspaces"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -3515,8 +3559,8 @@
         "derivedTier": "production",
         "blockers": [],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 111
         }
       },
@@ -3667,7 +3711,7 @@
         "oauth"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -3685,8 +3729,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 0
         }
       },
@@ -3743,7 +3787,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "oidc-verify",
-      "version": "2.1.1",
+      "version": "2.1.2",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -3756,7 +3800,7 @@
       "migrations": [],
       "routePrefixes": [],
       "npmDependencies": {
-        "hono": "4.13.20"
+        "hono": "4.13.26"
       },
       "settings": {
         "issuer": {
@@ -3852,8 +3896,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 87
         }
       },
@@ -3891,7 +3935,7 @@
         "message-outbox"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {
@@ -3962,8 +4006,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 328
         }
       },
@@ -4119,7 +4163,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "outbound-webhooks",
-      "version": "2.0.1",
+      "version": "2.0.2",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -4135,7 +4179,7 @@
         "subscriptions"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -4152,8 +4196,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 94
         }
       },
@@ -4217,7 +4261,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "platform-admin",
-      "version": "2.2.1",
+      "version": "2.2.2",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -4234,7 +4278,7 @@
         "platform"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {
@@ -4259,8 +4303,8 @@
         "derivedTier": "production",
         "blockers": [],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 454
         }
       },
@@ -4574,7 +4618,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "product-analytics",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -4590,7 +4634,7 @@
         "analytics"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -4607,8 +4651,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 26
         }
       },
@@ -4657,7 +4701,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "public-api-keys",
-      "version": "3.2.1",
+      "version": "3.2.2",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -4675,7 +4719,7 @@
         "api-keys"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -4699,8 +4743,8 @@
         "derivedTier": "production",
         "blockers": [],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 107
         }
       },
@@ -4846,7 +4890,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "queue-jobs",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -4863,7 +4907,7 @@
         "jobs"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -4880,8 +4924,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 51
         }
       },
@@ -4939,7 +4983,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "rbac-policy",
-      "version": "3.1.1",
+      "version": "3.1.2",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -4959,7 +5003,7 @@
         "policies"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {
@@ -4978,8 +5022,8 @@
         "derivedTier": "production",
         "blockers": [],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 152
         }
       },
@@ -5210,7 +5254,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "realtime-presence",
-      "version": "1.0.0",
+      "version": "2.0.0",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -5226,7 +5270,7 @@
         "presence"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -5236,7 +5280,7 @@
         "category": "communication",
         "summary": "Real-time room presence, live cursors, and heartbeats.",
         "maturity": "experimental",
-        "maturityReason": "QUARANTINED: room and user lookups answer 200 for a room name or user id from another workspace (attack suite ID_GUESS); HTTP polling in D1, no WebSocket push",
+        "maturityReason": "QUARANTINED: HTTP polling in D1, no WebSocket push",
         "behaviourTest": "test/presence.test.ts",
         "derivedTier": "experimental",
         "blockers": [
@@ -5244,8 +5288,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 0
         }
       },
@@ -5274,6 +5318,32 @@
           }
         ]
       },
+      "permissions": [
+        {
+          "id": "rooms.manage",
+          "description": "Send presence for, or remove, another member in a room",
+          "defaultRoles": [
+            "owner",
+            "admin"
+          ]
+        }
+      ],
+      "permissionExempt": [
+        {
+          "method": "POST",
+          "path": "/presence/heartbeat",
+          "reason": "self-scoped: the caller's own presence; naming another user needs realtime-presence/rooms.manage",
+          "guard": "refuseActingAs(c, ctx, userId)",
+          "kind": "self"
+        },
+        {
+          "method": "POST",
+          "path": "/presence/rooms/:name/leave",
+          "reason": "self-scoped: the caller leaves; naming another user needs realtime-presence/rooms.manage",
+          "guard": "refuseActingAs(c, ctx, userId)",
+          "kind": "self"
+        }
+      ],
       "worker": {
         "package": "@tangebricks/realtime-presence",
         "routes": [
@@ -5310,7 +5380,7 @@
         "scripts"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -5354,8 +5424,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 0
         }
       },
@@ -5407,7 +5477,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "search-faceted",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -5424,7 +5494,7 @@
         "search"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -5441,8 +5511,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 28
         }
       },
@@ -5482,7 +5552,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "subscription-plans",
-      "version": "4.2.1",
+      "version": "4.2.2",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -5501,7 +5571,7 @@
         "subscriptions"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {
@@ -5582,8 +5652,8 @@
         "derivedTier": "production",
         "blockers": [],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 76
         }
       },
@@ -5974,7 +6044,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "tabular-engine",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -5991,7 +6061,7 @@
         "tabular"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -6008,8 +6078,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 36
         }
       },
@@ -6057,7 +6127,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "threaded-discussions",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -6074,7 +6144,7 @@
         "threads"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -6091,8 +6161,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 34
         }
       },
@@ -6141,7 +6211,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "user-onboarding",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -6157,7 +6227,7 @@
         "onboarding"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -6174,8 +6244,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 31
         }
       },
@@ -6224,7 +6294,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "user-profile",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -6241,7 +6311,7 @@
         "users"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -6258,8 +6328,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 39
         }
       },
@@ -6288,7 +6358,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "vector-memory",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -6304,7 +6374,7 @@
         "vectors"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -6321,8 +6391,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 33
         }
       },
@@ -6370,7 +6440,7 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "webhook-gateway",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
@@ -6387,7 +6457,7 @@
         "webhooks"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {
@@ -6430,8 +6500,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 76
         }
       },
@@ -6559,7 +6629,7 @@
         "runs"
       ],
       "npmDependencies": {
-        "hono": "4.13.20",
+        "hono": "4.13.26",
         "zod": "4.6.7"
       },
       "settings": {},
@@ -6577,8 +6647,8 @@
           "CONFORMANCE_KIT_MISSING"
         ],
         "evidence": {
-          "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-          "runAt": "2026-12-20T21:47:26.753Z",
+          "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+          "runAt": "2026-12-29T09:37:10.577Z",
           "assertionCount": 0
         }
       },
@@ -7251,8 +7321,8 @@
             "LIVE_CANARY_STALE"
           ],
           "evidence": {
-            "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-            "runAt": "2026-12-20T21:47:26.820Z",
+            "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+            "runAt": "2026-12-29T09:37:10.704Z",
             "assertionCount": 167,
             "liveVerifiedAt": null,
             "fidelity": {
@@ -8665,8 +8735,8 @@
             "LIVE_CANARY_STALE"
           ],
           "evidence": {
-            "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-            "runAt": "2026-12-20T21:47:26.820Z",
+            "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+            "runAt": "2026-12-29T09:37:10.704Z",
             "assertionCount": 167,
             "liveVerifiedAt": null,
             "fidelity": {
@@ -10343,8 +10413,8 @@
             "LIVE_CANARY_STALE"
           ],
           "evidence": {
-            "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-            "runAt": "2026-12-20T21:47:26.820Z",
+            "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+            "runAt": "2026-12-29T09:37:10.704Z",
             "assertionCount": 167,
             "liveVerifiedAt": null,
             "fidelity": {
@@ -12022,8 +12092,8 @@
             "LIVE_CANARY_STALE"
           ],
           "evidence": {
-            "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-            "runAt": "2026-12-20T21:47:26.820Z",
+            "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+            "runAt": "2026-12-29T09:37:10.704Z",
             "assertionCount": 167,
             "liveVerifiedAt": null,
             "fidelity": {
@@ -13319,8 +13389,8 @@
             "LIVE_CANARY_STALE"
           ],
           "evidence": {
-            "gitSha": "10ce41c4de919162e41fafa1cfbd3e1f88abff6e",
-            "runAt": "2026-12-20T21:47:26.820Z",
+            "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
+            "runAt": "2026-12-29T09:37:10.704Z",
             "assertionCount": 167,
             "liveVerifiedAt": null,
             "fidelity": {

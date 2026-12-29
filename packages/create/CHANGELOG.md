@@ -2,6 +2,12 @@
 
 `@tangebricks/create` stays at 0.0.0 until the first release. Notable changes are listed here.
 
+## Story 14.2 — no unsigned webhooks on staging or production
+
+- `npm run deploy` refuses an env whose `vars` set `PX_WEBHOOK_ALLOW_UNSIGNED` to `dev`, before any wrangler call. In an app
+  that reads that setting it also refuses a Worker with a secret of that name, before the migrations. `npm run dev` keeps
+  the flag (`.dev.vars`). Apps already created keep their script.
+
 ## Story 4.31 — an upgrade command
 
 - A created app has `npm run upgrade` (`npx --yes @tangebricks/cli@latest upgrade`): a dry run of the newer

@@ -183,7 +183,7 @@ describe("the self-check catches a folder that is not self-contained", () => {
     ["a relative import that climbs out", "src/index.ts", (t: string) => `import "../../packages/sdk/src/index.ts";\n${t}`, "climbs out"],
     ["a first-party import that is not vendored", "src/index.ts", (t: string) => `import "@tangebricks/runtime";\n${t}`, "does not declare"],
     ["an undeclared third-party import", "src/index.ts", (t: string) => `import "left-pad";\n${t}`, "does not declare"],
-    ["a range instead of an exact version", "package.json", (t: string) => t.replace('"hono": "4.13.20"', '"hono": "^4.13.20"'), "not one exact version"],
+    ["a range instead of an exact version", "package.json", (t: string) => t.replace('"hono": "4.13.26"', '"hono": "^4.13.26"'), "not one exact version"],
     ["a generated header left behind", "src/index.ts", (t: string) => `// Assembled by @tangebricks/assembler. Do not edit.\n${t}`, "Do not edit"],
   ])("%s", (_label, path, edit, message) => {
     const problems = withChange(path, edit);
@@ -366,6 +366,14 @@ describe("the ejected app's readiness and settings", () => {
     }
     expect(vars).not.toContain("# BETTER_AUTH_SECRET=");
     expect(vars).not.toMatch(/^# DB=$/m);
+  });
+
+  test("story 14.2: .dev.vars.example lists the unsigned-webhook flag as local only, not among the settings to put in production", () => {
+    const bricks = [...(reference.bricks as unknown[]), "webhook-gateway"];
+    const vars = okPlan({ ...reference, bricks }).files[".dev.vars.example"]!;
+    expect(vars).toMatch(/^# Local development only: .*\n# PX_WEBHOOK_ALLOW_UNSIGNED=$/m);
+    expect(vars.split("PX_WEBHOOK_ALLOW_UNSIGNED")).toHaveLength(2);
+    expect(files[".dev.vars.example"]).not.toContain("PX_WEBHOOK_ALLOW_UNSIGNED");
   });
 
   test("story 4.27: .dev.vars.example names the email providers (outbox, cloudflare with its binding, zeptomail)", () => {

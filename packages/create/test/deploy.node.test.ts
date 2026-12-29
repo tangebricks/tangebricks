@@ -304,6 +304,47 @@ describe("story 4.30: npm run deploy, per env, against a stand-in wrangler", () 
     expect(guardProblems({ name: "shop", env: { staging: {}, production: {} } })).toEqual([]);
   });
 
+  test("story 14.2: PX_WEBHOOK_ALLOW_UNSIGNED=dev in an env's vars is refused before any wrangler call; the top level (npm run dev) keeps it", async () => {
+    const vars = { PX_WEBHOOK_ALLOW_UNSIGNED: "dev" };
+    for (const env of ["staging", "production"]) {
+      const acct = account();
+      const run = deploy({
+        cwd: app({ text: wranglerText({ [env]: { vars } }) }),
+        env,
+        wrangler: acct.wrangler,
+        randomHex: hex,
+        log: () => {},
+        handOverCheck: noHandOver,
+      });
+      await expect(run).rejects.toThrow(new RegExp(`nothing was migrated or deployed: remove PX_WEBHOOK_ALLOW_UNSIGNED from env\\.${env}'s vars`));
+      expect(acct.ran).toEqual([]);
+    }
+    // Set for the other env, set to something else, or set at the top level only: this env's Worker does not get the flag.
+    const topLevel = `${wranglerText().replace('"workers_dev": true', '"workers_dev": true,\n  "vars": { "PX_WEBHOOK_ALLOW_UNSIGNED": "dev" }')}`;
+    expect(topLevel).toContain('"PX_WEBHOOK_ALLOW_UNSIGNED": "dev"');
+    for (const text of [wranglerText({ production: { vars } }), wranglerText({ staging: { vars: { PX_WEBHOOK_ALLOW_UNSIGNED: "" } } }), topLevel])
+      await deploy({ cwd: app({ text }), wrangler: account().wrangler, randomHex: hex, log: () => {}, handOverCheck: noHandOver });
+  });
+
+  test("story 14.2: a Worker with a secret of that name is refused before the migrations; an unreadable list stops a later deploy", async () => {
+    const cwd = app({ example: `${SECRETS}\n# PX_WEBHOOK_ALLOW_UNSIGNED=\n` });
+    const acct = account();
+    const run = (wrangler: typeof acct.wrangler) => deploy({ cwd, wrangler, randomHex: hex, log: () => {}, handOverCheck: noHandOver });
+    // The first deploy has no Worker to list, and goes through; so does a later one without the secret.
+    await run(acct.wrangler);
+    await run(acct.wrangler);
+    acct.secrets.get("staging")!.set("PX_WEBHOOK_ALLOW_UNSIGNED", "dev");
+    acct.ran.length = 0;
+    await expect(run(acct.wrangler)).rejects.toThrow(
+      /nothing was migrated or deployed: run `npx wrangler secret delete PX_WEBHOOK_ALLOW_UNSIGNED --env staging`/,
+    );
+    expect(acct.ran.map(step)).toEqual(["secret list"]);
+    acct.ran.length = 0;
+    const failing = async (args: string[]) => (args[0] === "secret" ? { status: 1, out: "Authentication error" } : acct.wrangler(args));
+    await expect(run(failing)).rejects.toThrow(/could not check the Worker's secrets[\s\S]*Authentication error/);
+    expect(mutated(acct.ran)).toBe(false);
+  });
+
   test("--ci (the workflow): a placeholder id is refused; no database is created and wrangler.jsonc is untouched", async () => {
     const acct = account();
     const cwd = app();

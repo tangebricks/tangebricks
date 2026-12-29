@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "kind": "brick",
   "id": "platform-admin",
-  "version": "2.2.1",
+  "version": "2.2.2",
   "trust": "first-party",
   "provides": [
     "platform-admin"
@@ -76,7 +76,7 @@
     }
   ],
   "npmDependencies": {
-    "hono": "4.13.20",
+    "hono": "4.13.26",
     "zod": "4.6.7"
   },
   "settings": {

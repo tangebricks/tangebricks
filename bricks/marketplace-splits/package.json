@@ -1,19 +1,20 @@
 {
   "name": "@tangebricks/marketplace-splits",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "hono": "4.13.20",
+    "hono": "4.13.26",
     "zod": "4.6.7"
   },
   "peerDependencies": {
     "@tangebricks/sdk": "workspace:^"
   },
   "devDependencies": {
+    "@tangebricks/harness": "workspace:*",
     "@tangebricks/sdk": "workspace:*",
     "vitest": "5.1.1"
   }

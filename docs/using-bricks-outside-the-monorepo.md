@@ -51,7 +51,7 @@ In your project:
     "@tangebricks/audit-trail": "file:./vendor/poc-audit-trail-1.0.0.tgz",
     "@tangebricks/edge-traffic-armor": "file:./vendor/poc-edge-traffic-armor-1.1.0.tgz",
     "@tangebricks/oidc-verify": "file:./vendor/poc-oidc-verify-2.1.0.tgz",
-    "hono": "4.13.20"
+    "hono": "4.13.26"
   },
   "pnpm": { "overrides": { "@tangebricks/sdk": "file:./vendor/poc-sdk-0.0.0.tgz" } }
 }

@@ -2,7 +2,7 @@
 import type { Catalog } from "./src/schemas.ts";
 
 export const catalog: Catalog = {
-  "catalogVersion": "b1e73793d2ea185d94368a640978abdf2222bcd5d2bfd20bae156e4aed558412",
+  "catalogVersion": "d907363466eba0bc49848130b2ce8b6688a94cc8556f37bfe015e5b06e65724c",
   "bricks": {
     "admin-console": {
       "manifest": {
@@ -25,7 +25,7 @@ export const catalog: Catalog = {
           "admin"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -108,7 +108,7 @@ export const catalog: Catalog = {
           "mcp"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -195,7 +195,7 @@ export const catalog: Catalog = {
           "audit"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -286,7 +286,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "binary-assets",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -302,7 +302,7 @@ export const catalog: Catalog = {
           "assets"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {
@@ -397,7 +397,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "checkout-gateway",
-        "version": "1.2.1",
+        "version": "1.2.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -414,7 +414,7 @@ export const catalog: Catalog = {
           "checkout"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {
@@ -606,7 +606,7 @@ export const catalog: Catalog = {
         "npmDependencies": {
           "@better-auth/passkey": "1.7.27",
           "better-auth": "1.7.27",
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {
@@ -1172,7 +1172,7 @@ export const catalog: Catalog = {
           "payments"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {
@@ -1527,7 +1527,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "cron-alarms",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -1544,7 +1544,7 @@ export const catalog: Catalog = {
           "schedules"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {
@@ -1643,7 +1643,7 @@ export const catalog: Catalog = {
           "domains"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -1696,7 +1696,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "data-privacy-gdpr",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -1712,7 +1712,7 @@ export const catalog: Catalog = {
           "privacy"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -1794,7 +1794,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "document-parsing",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -1810,7 +1810,7 @@ export const catalog: Catalog = {
           "docs"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -1902,7 +1902,7 @@ export const catalog: Catalog = {
           "documents"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -1970,7 +1970,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "dynamic-entities",
-        "version": "1.1.1",
+        "version": "1.1.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -1982,7 +1982,7 @@ export const catalog: Catalog = {
         "migrations": [],
         "routePrefixes": [],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -2111,7 +2111,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "edge-traffic-armor",
-        "version": "3.1.1",
+        "version": "3.1.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -2128,7 +2128,7 @@ export const catalog: Catalog = {
           "armor"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -2285,7 +2285,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "feature-flags",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -2301,7 +2301,7 @@ export const catalog: Catalog = {
           "flags"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {
@@ -2394,7 +2394,7 @@ export const catalog: Catalog = {
           "sso"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -2465,7 +2465,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "in-app-notifications",
-        "version": "3.1.1",
+        "version": "3.1.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -2483,7 +2483,7 @@ export const catalog: Catalog = {
           "notifications"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -2703,7 +2703,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "integration-connections",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -2720,7 +2720,7 @@ export const catalog: Catalog = {
           "connect"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {
@@ -2817,7 +2817,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "live-chat",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -2833,7 +2833,7 @@ export const catalog: Catalog = {
           "chat"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -2904,7 +2904,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "llm-gateway",
-        "version": "1.2.1",
+        "version": "1.2.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -2922,7 +2922,7 @@ export const catalog: Catalog = {
           "ai"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {
@@ -3095,7 +3095,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "marketplace-splits",
-        "version": "1.0.0",
+        "version": "2.0.0",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -3106,13 +3106,14 @@ export const catalog: Catalog = {
           "credit-wallet"
         ],
         "migrations": [
-          "migrations/0001_marketplace_splits.sql"
+          "migrations/0001_marketplace_splits.sql",
+          "migrations/0002_payout_ledger.sql"
         ],
         "routePrefixes": [
           "marketplace"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -3122,7 +3123,7 @@ export const catalog: Catalog = {
           "category": "billing",
           "summary": "Platform fee splits, creator shares, and payouts.",
           "maturity": "experimental",
-          "maturityReason": "QUARANTINED: payouts can double-spend (threat-model risk 6) and contracts/balances answer 200 for any vendor id from another workspace (attack suite ID_GUESS)",
+          "maturityReason": "QUARANTINED: payouts are recorded as paid but the provider call is a stub: no payment provider sends the money, so each payout must be sent by hand",
           "behaviourTest": "test/splits.test.ts"
         },
         "privacy": {
@@ -3138,6 +3139,16 @@ export const catalog: Catalog = {
               "export": true
             },
             "split_payouts": {
+              "subject": "workspace",
+              "erase": "delete",
+              "export": true
+            },
+            "split_balances": {
+              "subject": "workspace",
+              "erase": "delete",
+              "export": true
+            },
+            "split_ledger": {
               "subject": "workspace",
               "erase": "delete",
               "export": true
@@ -3157,9 +3168,43 @@ export const catalog: Catalog = {
             {
               "table": "split_payouts",
               "tombstone": true
+            },
+            {
+              "table": "split_balances",
+              "tombstone": true
+            },
+            {
+              "table": "split_ledger",
+              "tombstone": true
             }
           ]
         },
+        "permissions": [
+          {
+            "id": "contracts.manage",
+            "description": "Set a vendor's fee, escrow and payout terms",
+            "defaultRoles": [
+              "owner",
+              "admin"
+            ]
+          },
+          {
+            "id": "splits.record",
+            "description": "Record a payment split for a vendor",
+            "defaultRoles": [
+              "owner",
+              "admin"
+            ]
+          },
+          {
+            "id": "payouts.request",
+            "description": "Pay out a vendor's available balance",
+            "defaultRoles": [
+              "owner",
+              "admin"
+            ]
+          }
+        ],
         "worker": {
           "package": "@tangebricks/marketplace-splits",
           "routes": [
@@ -3177,7 +3222,8 @@ export const catalog: Catalog = {
         }
       },
       "files": {
-        "migrations/0001_marketplace_splits.sql": "-- marketplace-splits 0001: Revenue splits, escrow holds, and merchant payouts\n-- Modular: No cross-brick foreign key on workspace_id or vendor_id.\n-- Prefixed with split_ to avoid schema collision.\n\nCREATE TABLE IF NOT EXISTS split_contracts (\n  id TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 128),\n  workspace_id TEXT NOT NULL CHECK (length(workspace_id) BETWEEN 1 AND 128),\n  vendor_id TEXT NOT NULL CHECK (length(vendor_id) <= 128),\n  platform_fee_percent REAL NOT NULL DEFAULT 10.0 CHECK (platform_fee_percent BETWEEN 0.0 AND 100.0),\n  escrow_days INTEGER NOT NULL DEFAULT 7 CHECK (escrow_days >= 0),\n  payout_method TEXT NOT NULL DEFAULT 'stripe_connect' CHECK (payout_method IN ('stripe_connect', 'wise', 'manual')),\n  payout_destination TEXT CHECK (payout_destination IS NULL OR length(payout_destination) <= 255),\n  created_at TEXT NOT NULL DEFAULT (datetime('now')),\n  UNIQUE(workspace_id, vendor_id)\n);\n\nCREATE TABLE IF NOT EXISTS split_transactions (\n  id TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 128),\n  workspace_id TEXT NOT NULL CHECK (length(workspace_id) BETWEEN 1 AND 128),\n  vendor_id TEXT NOT NULL CHECK (length(vendor_id) <= 128),\n  order_id TEXT NOT NULL CHECK (length(order_id) <= 128),\n  gross_amount_cents INTEGER NOT NULL CHECK (gross_amount_cents >= 0),\n  platform_fee_cents INTEGER NOT NULL CHECK (platform_fee_cents >= 0),\n  vendor_amount_cents INTEGER NOT NULL CHECK (vendor_amount_cents >= 0),\n  currency TEXT NOT NULL DEFAULT 'usd' CHECK (length(currency) = 3),\n  status TEXT NOT NULL DEFAULT 'in_escrow' CHECK (status IN ('in_escrow', 'available', 'paid_out', 'refunded')),\n  available_at TEXT NOT NULL,\n  created_at TEXT NOT NULL DEFAULT (datetime('now'))\n);\n\nCREATE INDEX IF NOT EXISTS split_tx_vendor_status_idx ON split_transactions(workspace_id, vendor_id, status);\n\nCREATE TABLE IF NOT EXISTS split_payouts (\n  id TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 128),\n  workspace_id TEXT NOT NULL CHECK (length(workspace_id) BETWEEN 1 AND 128),\n  vendor_id TEXT NOT NULL CHECK (length(vendor_id) <= 128),\n  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),\n  currency TEXT NOT NULL DEFAULT 'usd' CHECK (length(currency) = 3),\n  payout_method TEXT NOT NULL,\n  status TEXT NOT NULL DEFAULT 'processing' CHECK (status IN ('processing', 'paid', 'failed')),\n  created_at TEXT NOT NULL DEFAULT (datetime('now')),\n  completed_at TEXT\n);\n\nCREATE INDEX IF NOT EXISTS split_payouts_ws_vendor_idx ON split_payouts(workspace_id, vendor_id, created_at DESC);\n"
+        "migrations/0001_marketplace_splits.sql": "-- marketplace-splits 0001: Revenue splits, escrow holds, and merchant payouts\n-- Modular: No cross-brick foreign key on workspace_id or vendor_id.\n-- Prefixed with split_ to avoid schema collision.\n\nCREATE TABLE IF NOT EXISTS split_contracts (\n  id TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 128),\n  workspace_id TEXT NOT NULL CHECK (length(workspace_id) BETWEEN 1 AND 128),\n  vendor_id TEXT NOT NULL CHECK (length(vendor_id) <= 128),\n  platform_fee_percent REAL NOT NULL DEFAULT 10.0 CHECK (platform_fee_percent BETWEEN 0.0 AND 100.0),\n  escrow_days INTEGER NOT NULL DEFAULT 7 CHECK (escrow_days >= 0),\n  payout_method TEXT NOT NULL DEFAULT 'stripe_connect' CHECK (payout_method IN ('stripe_connect', 'wise', 'manual')),\n  payout_destination TEXT CHECK (payout_destination IS NULL OR length(payout_destination) <= 255),\n  created_at TEXT NOT NULL DEFAULT (datetime('now')),\n  UNIQUE(workspace_id, vendor_id)\n);\n\nCREATE TABLE IF NOT EXISTS split_transactions (\n  id TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 128),\n  workspace_id TEXT NOT NULL CHECK (length(workspace_id) BETWEEN 1 AND 128),\n  vendor_id TEXT NOT NULL CHECK (length(vendor_id) <= 128),\n  order_id TEXT NOT NULL CHECK (length(order_id) <= 128),\n  gross_amount_cents INTEGER NOT NULL CHECK (gross_amount_cents >= 0),\n  platform_fee_cents INTEGER NOT NULL CHECK (platform_fee_cents >= 0),\n  vendor_amount_cents INTEGER NOT NULL CHECK (vendor_amount_cents >= 0),\n  currency TEXT NOT NULL DEFAULT 'usd' CHECK (length(currency) = 3),\n  status TEXT NOT NULL DEFAULT 'in_escrow' CHECK (status IN ('in_escrow', 'available', 'paid_out', 'refunded')),\n  available_at TEXT NOT NULL,\n  created_at TEXT NOT NULL DEFAULT (datetime('now'))\n);\n\nCREATE INDEX IF NOT EXISTS split_tx_vendor_status_idx ON split_transactions(workspace_id, vendor_id, status);\n\nCREATE TABLE IF NOT EXISTS split_payouts (\n  id TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 128),\n  workspace_id TEXT NOT NULL CHECK (length(workspace_id) BETWEEN 1 AND 128),\n  vendor_id TEXT NOT NULL CHECK (length(vendor_id) <= 128),\n  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),\n  currency TEXT NOT NULL DEFAULT 'usd' CHECK (length(currency) = 3),\n  payout_method TEXT NOT NULL,\n  status TEXT NOT NULL DEFAULT 'processing' CHECK (status IN ('processing', 'paid', 'failed')),\n  created_at TEXT NOT NULL DEFAULT (datetime('now')),\n  completed_at TEXT\n);\n\nCREATE INDEX IF NOT EXISTS split_payouts_ws_vendor_idx ON split_payouts(workspace_id, vendor_id, created_at DESC);\n",
+        "migrations/0002_payout_ledger.sql": "-- marketplace-splits 0002 (issue #154): vendor balances, a ledger, and idempotency keys.\n--\n-- Before this migration a vendor's balance was the sum of its 'available' transactions, and a payout marked whole\n-- transactions 'paid_out' in separate statements. Parallel payouts could spend one balance twice, and a payout smaller\n-- than a transaction used the whole transaction up. Now:\n--   * split_balances holds what a vendor can be paid, per currency. CHECK (available_cents >= 0) is the guard: a payout\n--     that would overdraw raises, and D1 rolls its whole batch back.\n--   * split_ledger has one row per change to a balance. UNIQUE (workspace_id, idempotency_key) makes each change happen\n--     once: `release:<transaction id>` for escrow, `payout:<caller's key>` for a payout, `opening:...` for this migration.\n--   * split_transactions.idempotency_key makes recording a split safe to retry. Older rows keep NULL.\n\nCREATE TABLE IF NOT EXISTS split_balances (\n  workspace_id TEXT NOT NULL,\n  vendor_id TEXT NOT NULL,\n  currency TEXT NOT NULL,\n  available_cents INTEGER NOT NULL DEFAULT 0 CHECK (available_cents >= 0),\n  PRIMARY KEY (workspace_id, vendor_id, currency)\n);\n\nCREATE TABLE IF NOT EXISTS split_ledger (\n  id TEXT PRIMARY KEY,\n  workspace_id TEXT NOT NULL,\n  vendor_id TEXT NOT NULL,\n  currency TEXT NOT NULL,\n  type TEXT NOT NULL CHECK (type IN ('opening', 'release', 'payout')),\n  amount_cents INTEGER NOT NULL CHECK ((type = 'payout') = (amount_cents < 0)),\n  balance_after_cents INTEGER NOT NULL CHECK (balance_after_cents >= 0),\n  transaction_id TEXT,\n  payout_id TEXT,\n  idempotency_key TEXT NOT NULL,\n  created_at TEXT NOT NULL DEFAULT (datetime('now')),\n  UNIQUE (workspace_id, idempotency_key)\n);\n\nCREATE INDEX IF NOT EXISTS split_ledger_vendor_idx ON split_ledger(workspace_id, vendor_id, currency, created_at);\n\nALTER TABLE split_transactions ADD COLUMN idempotency_key TEXT;\n\nCREATE UNIQUE INDEX IF NOT EXISTS split_tx_idempotency_idx ON split_transactions(workspace_id, idempotency_key);\n\n-- Two columns are renamed so that a Worker still running the old code fails with \"no such column\" instead of paying from\n-- transactions the ledger does not know about. `status` is in every old statement on split_transactions. `payout_method` is\n-- in the old payout insert, its last statement: a payout that was half done when this migration ran must not be recorded\n-- after the opening balance was counted. The values are kept. 'paid_out' is no longer written: a released\n-- transaction stays 'available', and what was paid is in split_payouts.\nALTER TABLE split_transactions RENAME COLUMN status TO escrow_state;\nALTER TABLE split_payouts RENAME COLUMN payout_method TO method;\n\n-- Opening balances: everything ever released to the vendor ('available' and 'paid_out' transactions) less everything\n-- paid out. That gives back the part of a transaction a smaller payout used up, and takes off what parallel payouts paid\n-- twice. A vendor paid more than was ever released opens at 0; the excess is the difference between its split_payouts and\n-- its released transactions, and is not collected from later splits.\nINSERT INTO split_balances (workspace_id, vendor_id, currency, available_cents)\nSELECT workspace_id, vendor_id, currency, MAX(0, SUM(cents))\nFROM (\n  SELECT workspace_id, vendor_id, currency, vendor_amount_cents AS cents\n  FROM split_transactions WHERE escrow_state IN ('available', 'paid_out')\n  UNION ALL\n  SELECT workspace_id, vendor_id, currency, -amount_cents AS cents\n  FROM split_payouts WHERE status <> 'failed'\n)\nGROUP BY workspace_id, vendor_id, currency;\n\nINSERT INTO split_ledger (id, workspace_id, vendor_id, currency, type, amount_cents, balance_after_cents, idempotency_key)\nSELECT 'sled_' || lower(hex(randomblob(16))), workspace_id, vendor_id, currency, 'opening', available_cents, available_cents,\n  'opening:' || currency || ':' || vendor_id\nFROM split_balances;\n"
       }
     },
     "metered-usage": {
@@ -3185,7 +3231,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "metered-usage",
-        "version": "2.2.1",
+        "version": "2.2.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -3204,7 +3250,7 @@ export const catalog: Catalog = {
           "usage"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -3412,7 +3458,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "multi-workspace",
-        "version": "2.0.1",
+        "version": "2.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -3427,7 +3473,7 @@ export const catalog: Catalog = {
           "workspaces"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -3601,7 +3647,7 @@ export const catalog: Catalog = {
           "oauth"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -3672,7 +3718,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "oidc-verify",
-        "version": "2.1.1",
+        "version": "2.1.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -3685,7 +3731,7 @@ export const catalog: Catalog = {
         "migrations": [],
         "routePrefixes": [],
         "npmDependencies": {
-          "hono": "4.13.20"
+          "hono": "4.13.26"
         },
         "settings": {
           "issuer": {
@@ -3814,7 +3860,7 @@ export const catalog: Catalog = {
           "message-outbox"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {
@@ -4040,7 +4086,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "outbound-webhooks",
-        "version": "2.0.1",
+        "version": "2.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -4056,7 +4102,7 @@ export const catalog: Catalog = {
           "subscriptions"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -4134,7 +4180,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "platform-admin",
-        "version": "2.2.1",
+        "version": "2.2.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -4151,7 +4197,7 @@ export const catalog: Catalog = {
           "platform"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {
@@ -4489,7 +4535,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "product-analytics",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -4505,7 +4551,7 @@ export const catalog: Catalog = {
           "analytics"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -4568,7 +4614,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "public-api-keys",
-        "version": "3.2.1",
+        "version": "3.2.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -4586,7 +4632,7 @@ export const catalog: Catalog = {
           "api-keys"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -4757,7 +4803,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "queue-jobs",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -4774,7 +4820,7 @@ export const catalog: Catalog = {
           "jobs"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -4847,7 +4893,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "rbac-policy",
-        "version": "3.1.1",
+        "version": "3.1.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -4867,7 +4913,7 @@ export const catalog: Catalog = {
           "policies"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {
@@ -5118,7 +5164,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "realtime-presence",
-        "version": "1.0.0",
+        "version": "2.0.0",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -5134,7 +5180,7 @@ export const catalog: Catalog = {
           "presence"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -5144,7 +5190,7 @@ export const catalog: Catalog = {
           "category": "communication",
           "summary": "Real-time room presence, live cursors, and heartbeats.",
           "maturity": "experimental",
-          "maturityReason": "QUARANTINED: room and user lookups answer 200 for a room name or user id from another workspace (attack suite ID_GUESS); HTTP polling in D1, no WebSocket push",
+          "maturityReason": "QUARANTINED: HTTP polling in D1, no WebSocket push",
           "behaviourTest": "test/presence.test.ts"
         },
         "privacy": {
@@ -5172,6 +5218,32 @@ export const catalog: Catalog = {
             }
           ]
         },
+        "permissions": [
+          {
+            "id": "rooms.manage",
+            "description": "Send presence for, or remove, another member in a room",
+            "defaultRoles": [
+              "owner",
+              "admin"
+            ]
+          }
+        ],
+        "permissionExempt": [
+          {
+            "method": "POST",
+            "path": "/presence/heartbeat",
+            "reason": "self-scoped: the caller's own presence; naming another user needs realtime-presence/rooms.manage",
+            "guard": "refuseActingAs(c, ctx, userId)",
+            "kind": "self"
+          },
+          {
+            "method": "POST",
+            "path": "/presence/rooms/:name/leave",
+            "reason": "self-scoped: the caller leaves; naming another user needs realtime-presence/rooms.manage",
+            "guard": "refuseActingAs(c, ctx, userId)",
+            "kind": "self"
+          }
+        ],
         "worker": {
           "package": "@tangebricks/realtime-presence",
           "routes": [
@@ -5213,7 +5285,7 @@ export const catalog: Catalog = {
           "scripts"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -5305,7 +5377,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "search-faceted",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -5322,7 +5394,7 @@ export const catalog: Catalog = {
           "search"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -5376,7 +5448,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "subscription-plans",
-        "version": "4.2.1",
+        "version": "4.2.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -5395,7 +5467,7 @@ export const catalog: Catalog = {
           "subscriptions"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {
@@ -5868,7 +5940,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "tabular-engine",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -5885,7 +5957,7 @@ export const catalog: Catalog = {
           "tabular"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -5947,7 +6019,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "threaded-discussions",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -5964,7 +6036,7 @@ export const catalog: Catalog = {
           "threads"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -6027,7 +6099,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "user-onboarding",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -6043,7 +6115,7 @@ export const catalog: Catalog = {
           "onboarding"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -6106,7 +6178,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "user-profile",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -6123,7 +6195,7 @@ export const catalog: Catalog = {
           "users"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -6166,7 +6238,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "vector-memory",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -6182,7 +6254,7 @@ export const catalog: Catalog = {
           "vectors"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},
@@ -6244,7 +6316,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "webhook-gateway",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -6261,7 +6333,7 @@ export const catalog: Catalog = {
           "webhooks"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {
@@ -6430,7 +6502,7 @@ export const catalog: Catalog = {
           "runs"
         ],
         "npmDependencies": {
-          "hono": "4.13.20",
+          "hono": "4.13.26",
           "zod": "4.6.7"
         },
         "settings": {},

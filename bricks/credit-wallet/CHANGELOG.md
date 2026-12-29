@@ -8,6 +8,12 @@
   (`Network connection lost.`, a storage reset and the like) with the sdk's `withD1Retry`: at most 3 attempts, about
   300 ms of waiting. Any other error is thrown at once, as before. No write is retried. See docs/d1-limits.md.
 
+### Security
+
+- hono 4.13.26 (from 4.13.20), which fixes GHSA-fchq-xxfc-3c5m. The flaw is in Hono's AWS Lambda adapters, which this
+  brick does not use; no code change. In an existing app, also set the app's own `hono` in `package.json` to 4.13.26:
+  the upgrade command does not raise it.
+
 ## 2.1.1 — source comments tidied (story 4.12)
 
 ### Changed
