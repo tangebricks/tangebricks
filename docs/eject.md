@@ -216,7 +216,7 @@ has run must not change. To change the schema, add a new migration file, and add
 | Upgrades from new Tangebricks releases. | Default: raise the `@tangebricks/*` versions in `package.json` (above). `--vendor`: none; the vendored packages no longer follow releases. Eject the newer release to another folder and compare. |
 
 Workers AI calls made by an ejected app are billed to the owner's account like any other. The llm-gateway caps the
-blueprint set (daily call caps, max tokens) are baked into `src/index.ts` and keep working.
+blueprint set (daily call and spend caps, max tokens) are baked into `src/index.ts` and keep working.
 
 Real apps with sign-up belong on Workers Paid: password hashing (scrypt) takes more CPU per sign-up and sign-in than the
 free plan's limit allows under load.

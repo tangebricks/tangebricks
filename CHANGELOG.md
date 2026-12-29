@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Reauthorizing a connection in Studio keeps its scope.** Signing in again through OAuth used to save the connection
+  as shared by every workspace of the project, in the preview environment. It now keeps its own workspace and
+  environment. If you reauthorized a connection limited to one workspace, check its scope and connect it again if needed.
 - **marketplace-splits payouts can no longer be paid twice** (#154). Version 2.0.0 of the brick moves money in one
   database batch with an idempotency key, keeps the rest of a split after a smaller payout, needs a permission on every
   route that changes something, and answers 404 for an unknown vendor. Breaking for apps that already use it: see
@@ -21,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **AI spend caps in money** (#178). llm-gateway 1.3.0 can cap what AI calls cost per UTC day, for the app, for each
+  workspace and for each subscription-plans plan, from a price table you set. The most a call can cost is reserved before it
+  runs, so parallel calls cannot pass a cap, and a model without a price is refused while a cap is set. Off by default. See
+  [its README](bricks/llm-gateway/README.md#spend-caps-in-money-story-146).
 - **Users manage their own sessions, email and account.** core-auth 2.8.0 lists a user's sessions and signs out one or
   all others at once, changes an email with a code sent to the new address, and deletes an account. The email change and
   the deletion need a sign-in from the last 10 minutes, as passkey changes already did. multi-workspace 2.1.0 refuses the

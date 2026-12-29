@@ -2,12 +2,14 @@
 
 ## Supported versions
 
-Tangebricks is pre-1.0. Only the `main` branch is supported; fixes land there and nowhere else.
+Tangebricks is pre-1.0. Fixes land on `main` and reach npm in the next release. Older versions are not patched: upgrade
+to the newest one ([versioning policy](docs/versioning.md), [upgrading an app](docs/upgrading-an-app.md)).
 
 | Version | Supported |
 |---------|-----------|
 | `main`  | Yes       |
-| anything else | No  |
+| the newest release of each `@tangebricks/*` package on npm | Yes |
+| anything older | No |
 
 ## Reporting a vulnerability
 
@@ -22,7 +24,7 @@ Please include what you found, how to reproduce it, and the impact you expect.
 ## What to expect
 
 - We aim to acknowledge your report within 5 business days.
-- We will keep you updated as we investigate, and tell you when a fix lands on `main`.
+- We will keep you updated as we investigate, and tell you when a fix lands on `main` and when it is released.
 - We will credit you in the advisory unless you ask us not to.
 
 ## Scope

@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.3.0 — other bricks can read a workspace's plan (story 14.6)
+
+### Added
+
+- `planLookup.currentPlanId(db, workspaceId)`, offered to other bricks as `plan-entitlements.planLookup`: the plan in
+  force, or null (no subscription yet, not active or trialing, or a paid period that has ended). Read only. llm-gateway
+  1.3.0 uses it for its daily spend caps per plan.
+
 ## 4.2.2 — hono 4.13.26
 
 ### Security

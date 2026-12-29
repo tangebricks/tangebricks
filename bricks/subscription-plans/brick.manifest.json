@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "kind": "brick",
   "id": "subscription-plans",
-  "version": "4.2.2",
+  "version": "4.3.0",
   "trust": "first-party",
   "provides": [
     "plan-entitlements"
@@ -377,6 +377,11 @@
   ],
   "worker": {
     "package": "@tangebricks/subscription-plans",
+    "capabilityExports": {
+      "plan-entitlements": [
+        "planLookup"
+      ]
+    },
     "routes": [
       {
         "factory": "createPlanRoutes",

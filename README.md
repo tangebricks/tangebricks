@@ -184,11 +184,11 @@ Everything in this section is generated from the committed evidence by `pnpm rea
 | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- |
 | H0 | Infrastructure: tests run inside workerd | pass | 1/1 checks | — | — | 1 | local re-measure 2026-12-29 |
 | H1 | A graph validator is small and catches eight error classes | pass | 111 lines | ≤ 120 lines | ≥ 201 lines | 2 | local re-measure 2026-12-29 |
-| H2 | The runtime interprets graphs with no code generation and runs branches concurrently | pass | 0.501 ratio | < 1 ratio | — | 3 | local re-measure 2026-12-29 |
+| H2 | The runtime interprets graphs with no code generation and runs branches concurrently | pass | 0.498 ratio | < 1 ratio | — | 3 | local re-measure 2026-12-29 |
 | H3 | Executors cannot read secrets their manifest does not declare | pass | 4/4 checks | — | — | 4 | local re-measure 2026-12-29 |
 | H5 | The extracted wallet stays correct under concurrency | pass | 0 runs of 20 | ≤ 0 runs of 20 | ≥ 1 runs of 20 | 5 | local re-measure 2026-12-29; hosted D1 half: live run, **stale (run 2026-12-03)** |
 | H6 | Bricks compose from a blueprint without hand edits | pass | 5/5 checks | — | — | 5 | local re-measure 2026-12-29 |
-| H7 | Assembly is deterministic, offline and fast | pass | 0.363 seconds | < 5 seconds | > 30 seconds | 2 | local re-measure 2026-12-29 |
+| H7 | Assembly is deterministic, offline and fast | pass | 0.367 seconds | < 5 seconds | > 30 seconds | 2 | local re-measure 2026-12-29 |
 | H8 | An entity declaration yields tenant-safe CRUD | pass | 7/7 checks | — | — | 7 | local re-measure 2026-12-29 |
 | H9 | An MCP session builds the project at a fraction of the source tokens | pass | 5.3 percent | ≤ 15 percent | > 40 percent | 3 | local re-measure 2026-12-29; deployed MCP Worker half: live run, **stale (run 2026-10-21)** |
 | H10 | The project deploys to the owner's Cloudflare account over REST, idempotently | pass | 29.911 seconds | ≤ 120 seconds | > 600 seconds | 7 | live run, **stale (run 2026-12-03)** |
@@ -254,8 +254,9 @@ Tangebricks is **pre-1.0 beta** and **not production-ready**. Do not put real cu
 - **Studio deploys** use the real Cloudflare REST client ([live deploy](docs/live-deploy.md)) but have been proved only by
   scripted live runs on a test account. There is no hosted Studio.
 - **Restore** of a D1 database has only been drilled against a fake Cloudflare.
-- **The MCP endpoint** has been driven by a real model only in the [agent benchmark](docs/benchmark.md), on a test account
-  with a few private briefs. The self-correction evaluation still uses scripted sessions.
+- **The MCP endpoint:** the committed MCP evidence (`evidence/mcp-self-correction-eval.json`,
+  `evidence/mcp-token-budget.json`) comes from scripted sessions. A real model has driven it only in the
+  [agent benchmark](docs/benchmark.md), on a test account with a few private briefs; its results are not published here.
 - **Live evidence** comes from single runs on one day; the live-evidence table shows dates and staleness.
 
 The [threat model](docs/threat-model.md) lists known risks and the stories that fix them.
@@ -286,7 +287,9 @@ Report vulnerabilities privately as [SECURITY.md](SECURITY.md) describes, never 
 Working on Tangebricks itself (setup, tests, evidence commands, releases, repository layout) is in
 [CONTRIBUTING.md](CONTRIBUTING.md). Commits need a DCO `Signed-off-by` line, and `pnpm check:changed` must pass. Small,
 checked first tasks are labelled
-[`good first issue`](https://github.com/tangebricks/tangebricks/labels/good%20first%20issue).
+[`good first issue`](https://github.com/tangebricks/tangebricks/labels/good%20first%20issue). Reviewers follow
+[REVIEW.md](REVIEW.md), and everyone the [code of conduct](CODE_OF_CONDUCT.md). What a version number promises, and how
+long a deprecated feature stays, is in the [versioning policy](docs/versioning.md).
 
 ## Licence
 

@@ -145,7 +145,8 @@ curl -X POST "$APP/api/subscriptions/checkout" -b cookies.txt -H "Origin: $APP" 
   at most once even under concurrent reads and repeated sweeps.
 - **Free credits and the AI cap.** Free-plan credits are real credits. With llm-gateway's caps, the free users together
   can use up the app's global daily AI call cap (`dailyCallCap`), leaving none for paying workspaces that day. The
-  per-workspace cap bounds each one. Separate caps per plan are not built yet (story 3.11).
+  per-workspace cap bounds each one. Its `planDailySpendCaps` setting caps
+  what each plan's workspaces may spend a day in money (story 14.6); call caps per plan are not built.
 - **Priced plans reached another way.** A paid workspace may still switch to a cheaper priced plan with
   `POST /subscriptions/change` (the period end is kept), but that plan's credits are not granted: a priced plan's
   credits come only with its own verified payment. A subscription that host code or an operator puts on a priced plan
@@ -163,6 +164,13 @@ curl -X POST "$APP/api/subscriptions/checkout" -b cookies.txt -H "Origin: $APP" 
 - **Downgrades and cancellations** do what they did before: no refund, no credit taken back (refunds are epic 5).
 - **MCP.** The app's MCP tools are its workspace-guarded API routes called with an API key, under the same checks: a
   key can start a checkout but cannot apply one. The webhook is not a tool.
+
+## Plan lookup for other bricks (story 14.6)
+
+`planLookup.currentPlanId(db, workspaceId)` answers the id of the plan in force, or null when there is none: no
+subscription yet, one that is not active or trialing, or a priced plan whose paid period has ended. It changes nothing.
+Another brick takes it with the route option `{ "$capability": "plan-entitlements.planLookup" }`; llm-gateway does, for
+its `planDailySpendCaps` setting.
 
 ## Conformance
 
