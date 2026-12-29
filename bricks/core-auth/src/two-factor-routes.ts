@@ -141,7 +141,10 @@ export async function secondFactorCodeRefusal(
       403,
     );
   }
-  return useCodeOrRefuse(c, options, user, code);
+  const refused = await useCodeOrRefuse(c, options, user, code);
+  // A code of its own: the email change also takes an emailed code, whose refusal is INVALID_CODE.
+  if (refused?.status !== 400) return refused;
+  return c.json({ error: { code: "INVALID_TWO_FACTOR_CODE", message: "the two-factor code is wrong or was already used" } }, 400);
 }
 
 export function registerTwoFactorRoutes(router: Hono<AuthAppEnv>, options: TwoFactorRoutesOptions): void {

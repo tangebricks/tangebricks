@@ -654,7 +654,7 @@ export function createBetterAuth(
   });
 }
 
-/** The headers Better Auth is given, and whether they carry credentials (session cookies as the sdk's CSRF guard reads them). */
+/** The headers Better Auth is given, and whether they carry credentials (cookie names read as in the sdk's CSRF guard). */
 export function normalizeAuthHeaders(rawHeaders: Headers): { headers: Headers; presentedCredentials: boolean } {
   const { headers, hasSessionCookie } = readSessionCookie(rawHeaders);
   return { headers, presentedCredentials: Boolean(headers.get("authorization")?.trim()) || hasSessionCookie };

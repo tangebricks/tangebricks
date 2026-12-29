@@ -432,9 +432,10 @@ curl -X POST "$APP/api/auth/two-factor/disable" -b cookies.txt -H "Origin: $APP"
   reference app's page does.
 - **Changing the email and deleting the account need a code too.** For these users `POST /auth/email-change/confirm` and
   `POST /auth/account/delete` take `twoFactorCode`, an app code or a recovery code (403 `TWO_FACTOR_CODE_REQUIRED` without
-  it, 400 `INVALID_CODE` for a wrong or used one), so a stolen session can do neither, however fresh. Ask `GET
-  /auth/two-factor` whether to show the field. A wrong two-factor code does not use up the emailed code, and a deletion
-  refused with `LAST_OWNER` does not use up the two-factor code. Asking for an email change needs no code: it only mails one
+  it, 400 `INVALID_TWO_FACTOR_CODE` for a wrong or used one), so a stolen session can do neither, however fresh. Ask `GET
+  /auth/two-factor` whether to show the field. The two-factor code is checked first, so a wrong one does not use up the emailed
+  code. A right one is then spent even if the emailed code is wrong (400 `INVALID_CODE`) or the change or deletion fails: ask
+  for a new two-factor code before the next try. The last owner of a workspace is refused before the code is looked at. Asking for an email change needs no code: it only mails one
   to the new address.
 - **Every session has passed it.** Turning it on ends the user's other sessions, and none can be made without it.
 - **A code works once.** The 30-second step of the last accepted code is stored, and only a later step is accepted (one

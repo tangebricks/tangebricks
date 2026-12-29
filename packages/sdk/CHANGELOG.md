@@ -6,8 +6,8 @@ registry. Notable changes are listed here.
 ## Story 14.19 — one reader for the session cookie
 
 - `readSessionCookie(headers)`: whether a request carries Better Auth's session cookie, reading names as Better Auth does
-  (trimmed), and the headers to give Better Auth. `createHttpGuard`, core-auth 2.9.0 and Studio now share it; what the guard
-  accepts and refuses is unchanged.
+  (trimmed), and the headers to give Better Auth. core-auth 2.9.0 and Studio use it. It shares its cookie parsing with
+  `createHttpGuard`, which accepts and refuses what it did before.
 
 ## Story 14.8 — the second factor of a request
 

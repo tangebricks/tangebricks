@@ -811,18 +811,34 @@ describe("the email change and the deletion need a code in the request (story 14
     const code = await emailChangeCode(user.browser, newEmail);
     for (const twoFactorCode of [undefined, "", null, 123456, ["123456"], "1".repeat(41)]) {
       const res = await confirm(user.browser, { code, ...(twoFactorCode === undefined ? {} : { twoFactorCode }) });
-      const expected = twoFactorCode === "" ? [400, "INVALID_CODE"] : [403, "TWO_FACTOR_CODE_REQUIRED"];
+      const expected = twoFactorCode === "" ? [400, "INVALID_TWO_FACTOR_CODE"] : [403, "TWO_FACTOR_CODE_REQUIRED"];
       expect([res.status, res.json.error.code], JSON.stringify(twoFactorCode)).toEqual(expected);
     }
     // More wrong tries than the emailed code allows.
     for (let i = 0; i < 4; i++) {
       const res = await confirm(user.browser, { code, twoFactorCode: await wrongCode(user) });
-      expect([res.status, res.json.error.code]).toEqual([400, "INVALID_CODE"]);
+      expect([res.status, res.json.error.code]).toEqual([400, "INVALID_TWO_FACTOR_CODE"]);
     }
     expect(await emailOf(user.id)).toBe(ALICE);
     const res = await confirm(user.browser, { code, twoFactorCode: await freshCode(user) });
     expect([res.status, res.json.email], res.text).toEqual([200, newEmail]);
     expect(await emailOf(user.id)).toBe(newEmail);
+  });
+
+  test("a wrong emailed code answers apart from a wrong two-factor code, and the two-factor code is spent", async () => {
+    const user = await enrolled();
+    const code = await emailChangeCode(user.browser, newEmail);
+    const wrong = code === "000000" ? "111111" : "000000";
+    const answers = [];
+    for (const [emailed, twoFactorCode] of [
+      [wrong, user.recoveryCodes[0]],
+      [code, user.recoveryCodes[0]],
+      [code, user.recoveryCodes[1]],
+    ]) {
+      const res = await confirm(user.browser, { code: emailed, twoFactorCode });
+      answers.push(res.json.error?.code ?? res.status);
+    }
+    expect(answers).toEqual(["INVALID_CODE", "INVALID_TWO_FACTOR_CODE", 200]);
   });
 
   test("a fresh stolen session cannot delete the account, by cookie or as a bearer token; a code can, once", async () => {
