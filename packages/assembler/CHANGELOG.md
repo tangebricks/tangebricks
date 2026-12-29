@@ -2,6 +2,11 @@
 
 `@tangebricks/assembler` stays at 0.0.0. Notable changes are listed here.
 
+## Story 14.5 — retired bricks
+
+- `Catalog.retired` lists bricks taken out for good, from `bricks/retired-bricks.json`, each with its replacement. It is
+  not part of `catalogVersion`. `retiredBrick` looks one up and `missingBrickMessage` words the `UNKNOWN_BRICK` error.
+
 ## Story 14.17 — columns a privacy export leaves out
 
 - A manifest's `privacy.tables.<table>.exportOmit` is a list of `{ column, reason }`. The generated `exportTenant` drops

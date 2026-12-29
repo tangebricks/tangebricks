@@ -5,6 +5,8 @@
 //
 // test/copy-coverage.node.test.ts reads the codes from the producers and fails when one has no entry here.
 
+import { retiredBrick } from "../retired-brick.ts";
+
 interface ReadinessCopy {
   /** What needs attention, in plain words. */
   sentence: string;
@@ -48,11 +50,14 @@ const BUDGET: Entry = (s) => ({
 
 const READINESS_COPY: Readonly<Record<string, Entry>> = {
   NO_BRICKS_ENABLED: () => ({ sentence: "No brick is turned on yet.", fix: "Turn on at least one brick, or start from a template.", action: "Open Bricks" }),
-  UNKNOWN_BRICK: (s) => ({
-    sentence: `${brickName(s)} isn't in the catalog any more.`,
-    fix: "Turn it off, or replace it with a brick from the catalog.",
-    action: "Open the brick",
-  }),
+  UNKNOWN_BRICK: (s) => {
+    const retired = s.brick ? retiredBrick(s.brick) : undefined;
+    return {
+      sentence: retired ? `${brickName(s)} was retired. ${retired.replacement} replaces it.` : `${brickName(s)} isn't in the catalog any more.`,
+      fix: retired ? `Turn it off, then turn on ${retired.replacement} if you need what it did.` : "Turn it off, or replace it with a brick from the catalog.",
+      action: "Open the brick",
+    };
+  },
   unknown_brick: (s) => ({
     sentence: `${stepName(s)} comes from a brick that isn't turned on.`,
     fix: "Turn the brick on, or remove the step.",

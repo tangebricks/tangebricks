@@ -4,9 +4,11 @@ A console for platform operators: the people who run an app made of many workspa
 unsuspends workspaces, sets per-workspace feature-flag overrides and, if you turn it on, approves new users. Every change
 is written to the audit trail, and nothing in it can act as another user.
 
-It replaces the safe functions of `admin-console`, which stays quarantined (story 0.11): admin-console let anyone make
-themselves a super-admin, had impersonation routes with no role check, and its "suspend" wrote a status column the
-assembled app never reads.
+It replaces `admin-console`, a brick that was quarantined and has been retired: admin-console let anyone make themselves a
+super-admin, had impersonation routes with no role check, and its "suspend" wrote a status column the assembled app never
+reads. platform-admin has no impersonation, no support or auditor roles, no read-only workspace status and no free-form
+per-workspace limits. If a project of yours still lists admin-console, remove it and enable this brick; its tables
+(`adm_super_admins`, `adm_tenant_overrides`, `adm_impersonation_sessions`) stay in your database, and nothing reads them.
 
 Exports: `createPlatformAdminRoutes`, `requireApprovedUser` (the approval gate) and `createApprovalGate` (the same gate
 with your own operator check), `PLATFORM_AUDIT_SCOPE`, the approval helpers (`findApproval`, `listApprovals`,

@@ -1,16 +1,6 @@
 {
   "data": [
     {
-      "id": "admin-console",
-      "kind": "brick",
-      "behaviourTest": "bricks/admin-console/test/admin.test.ts",
-      "executed": false,
-      "passed": false,
-      "testsRun": 0,
-      "testsSkipped": 0,
-      "assertionCount": 0
-    },
-    {
       "id": "agent-sandbox",
       "kind": "brick",
       "behaviourTest": "bricks/agent-sandbox/test/agent.test.ts",
@@ -318,7 +308,7 @@
       "passed": true,
       "testsRun": 30,
       "testsSkipped": 0,
-      "assertionCount": 454,
+      "assertionCount": 453,
       "skipped": [
         {
           "check": "CONF_TENANT_ISOLATION",
@@ -531,8 +521,8 @@
     }
   ],
   "provenance": {
-    "generatedAt": "2026-12-29T18:14:03.404Z",
-    "gitSha": "6e4ce5eb6c4c219615d8cf5352b20b83dd5c0ae7",
+    "generatedAt": "2026-12-29T19:18:37.458Z",
+    "gitSha": "b96938f087ff91e4110420e138a535a520339685",
     "gitDirty": false,
     "generator": "reporters/evidence-reporter.ts",
     "inputKind": "measured"

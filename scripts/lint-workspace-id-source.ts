@@ -66,7 +66,6 @@ export const EXEMPTIONS: readonly Exemption[] = [
   { file: "bricks/credit-wallet/src/brick.ts", rule: "zod-schema", reason: WORKFLOW_INPUT },
   { file: "bricks/credit-wallet/src/brick.ts", rule: "body-read", reason: WORKFLOW_INPUT },
   { file: "bricks/credit-wallet/src/index.ts", rule: "body-read", reason: WORKFLOW_INPUT },
-  { file: "bricks/admin-console/src/admin.ts", rule: "body-read", reason: SERVICE_INPUT },
   { file: "bricks/audit-trail/src/audit.ts", rule: "body-read", reason: SERVICE_INPUT },
   { file: "bricks/checkout-gateway/src/checkout.ts", rule: "body-read", reason: SERVICE_INPUT },
   { file: "bricks/custom-domains/src/domains.ts", rule: "body-read", reason: SERVICE_INPUT },

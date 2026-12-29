@@ -371,13 +371,13 @@ describe("publishPackages (a fake registry and a fake npm)", () => {
 
   test("BRICK_TO_BRICK_RANGE_ONLY: a brick peer's range that accepts the local brick's version in this run is skipped", async () => {
     const reg = fakeRegistry();
-    reg.put(pkg("@tangebricks/admin-console", "1.0.0", {}, { peerDependencies: { "@tangebricks/multi-workspace": "^1.2.0" } }), { attestation: true });
+    reg.put(pkg("@tangebricks/audit-trail", "1.0.0", {}, { peerDependencies: { "@tangebricks/multi-workspace": "^1.2.0" } }), { attestation: true });
     const workspace = pkg("@tangebricks/multi-workspace", "1.3.0");
-    const local = pkg("@tangebricks/admin-console", "1.0.0", {}, { peerDependencies: { "@tangebricks/multi-workspace": "^1.3.0" } });
+    const local = pkg("@tangebricks/audit-trail", "1.0.0", {}, { peerDependencies: { "@tangebricks/multi-workspace": "^1.3.0" } });
     const out = await publishPackages(options(reg, [workspace, local]));
     expect(out.map((o) => [o.name, o.action])).toEqual([
       ["@tangebricks/multi-workspace", "published"],
-      ["@tangebricks/admin-console", "skipped"],
+      ["@tangebricks/audit-trail", "skipped"],
     ]);
   });
 

@@ -1879,6 +1879,8 @@ export interface Catalog {
    * catalog was built for that project (withProjectIntegrations).
    */
   integrations?: Record<string, { manifest: IntegrationManifestFile; nodes: ManifestNodeDefinition[]; scope?: "project" }>;
+  /** Bricks taken out of the catalog for good, each with the brick that replaces it (bricks/retired-bricks.json). */
+  retired?: Record<string, { replacement: string }>;
 }
 
 const brickEntry = z.union([

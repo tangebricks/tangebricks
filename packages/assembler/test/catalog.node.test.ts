@@ -2,7 +2,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, test } from "vitest";
-import { buildCatalog, renderCatalogSource } from "../../../scripts/build-catalog.ts";
+import { buildCatalog, renderCatalogJson, renderCatalogSource } from "../../../scripts/build-catalog.ts";
 import { BRICK_CATEGORIES } from "../src/index.ts";
 import { catalog } from "../catalog.generated.ts";
 
@@ -24,7 +24,18 @@ describe("the committed catalog", () => {
 
   test("holds every brick that has a manifest, and nothing else", () => {
     expect(Object.keys(catalog.bricks).sort()).toEqual(brickDirs.sort());
-    expect(brickDirs.length).toBe(43);
+    expect(brickDirs.length).toBe(42);
+  });
+
+  test("a retired brick is out of the catalog and the brick that replaces it is in it; the list is not part of catalogVersion", () => {
+    expect(catalog.retired).toEqual(JSON.parse(read("bricks", "retired-bricks.json")));
+    expect(Object.keys(catalog.retired!)).toContain("admin-console");
+    for (const [id, { replacement }] of Object.entries(catalog.retired!)) {
+      expect(catalog.bricks[id], id).toBeUndefined();
+      expect(catalog.bricks[replacement], id).toBeDefined();
+    }
+    const without = JSON.parse(renderCatalogJson({ ...catalog, retired: {} })) as { catalogVersion: string };
+    expect(without.catalogVersion).toBe(catalog.catalogVersion);
   });
 
   test("every brick entry has a non-empty ui.summary, ui.category, and ui.displayName, and standardize-bricks.ts is removed", () => {
@@ -132,6 +143,7 @@ describe("the assembler knows no brick", () => {
       "project-integrations.ts",
       "readyz-fields.ts",
       "request-logs.ts",
+      "retired-bricks.ts",
       "schedules.ts",
       "schemas.ts",
       "semver.ts",

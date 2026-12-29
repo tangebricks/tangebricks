@@ -1,92 +1,6 @@
 {
-  "catalogVersion": "af21b8eb7164e4e424caf0206bceddb2917956597d0e1fa0ebd088c661a09233",
+  "catalogVersion": "531d3d4347f4ed262f1d2b7677a9d94fec67fe24d95c8bda8a8612257bbab3cd",
   "bricks": {
-    "admin-console": {
-      "manifest": {
-        "manifestVersion": 2,
-        "kind": "brick",
-        "id": "admin-console",
-        "version": "1.0.0",
-        "trust": "first-party",
-        "isolation": "none",
-        "provides": [
-          "admin-console"
-        ],
-        "requires": [
-          "workspace-context"
-        ],
-        "migrations": [
-          "migrations/0001_admin_console.sql"
-        ],
-        "routePrefixes": [
-          "admin"
-        ],
-        "npmDependencies": {
-          "hono": "4.13.26",
-          "zod": "4.6.7"
-        },
-        "settings": {},
-        "nodes": [],
-        "ui": {
-          "displayName": "Admin Console & User Impersonation",
-          "category": "governance",
-          "summary": "Super-admin roles, tenant overrides, and impersonation.",
-          "maturity": "experimental",
-          "maturityReason": "QUARANTINED: impersonation verify/end routes have no workspace-role check, so any member reaches them (attack suite ROLE_ESCALATION); super-admin powers sit inside a tenant app (risk 4)",
-          "behaviourTest": "test/admin.test.ts"
-        },
-        "globalTables": [
-          {
-            "table": "adm_super_admins",
-            "reason": "Platform-wide super-admin registry across all workspaces"
-          },
-          {
-            "table": "adm_tenant_overrides",
-            "reason": "All-tenant by design: platform super-admin overrides; workspace_id names the target tenant, not the caller's workspace, and only super-admin routes read or write it (AD-V2 review, story 0.7)"
-          },
-          {
-            "table": "adm_impersonation_sessions",
-            "reason": "All-tenant by design: support impersonation sessions are created by platform super-admins and verified by opaque session token before any workspace context exists (AD-V2 review, story 0.7)"
-          }
-        ],
-        "privacy": {
-          "tables": {
-            "adm_tenant_overrides": {
-              "subject": "workspace",
-              "erase": "delete",
-              "export": true
-            },
-            "adm_impersonation_sessions": {
-              "subject": "user",
-              "userColumn": "admin_user_id",
-              "erase": "delete",
-              "export": true
-            }
-          }
-        },
-        "worker": {
-          "package": "@tangebricks/admin-console",
-          "routes": [
-            {
-              "factory": "createAdminRoutes",
-              "mountAt": "/api",
-              "options": {},
-              "guardPaths": [
-                "/api/admin",
-                "/api/admin/*"
-              ],
-              "guardWith": "workspace-context"
-            }
-          ]
-        }
-      },
-      "files": {
-        "migrations/0001_admin_console.sql": "-- Admin Console & User Impersonation Migration\n-- Schema prefix: adm_\n\nCREATE TABLE IF NOT EXISTS adm_super_admins (\n  user_id TEXT PRIMARY KEY,\n  email TEXT NOT NULL UNIQUE,\n  role TEXT NOT NULL CHECK(role IN ('super_admin', 'support_agent', 'auditor')) DEFAULT 'support_agent',\n  is_active INTEGER NOT NULL DEFAULT 1,\n  created_at TEXT NOT NULL\n);\n\nCREATE TABLE IF NOT EXISTS adm_tenant_overrides (\n  workspace_id TEXT PRIMARY KEY,\n  status TEXT NOT NULL CHECK(status IN ('active', 'suspended', 'read_only')) DEFAULT 'active',\n  reason TEXT,\n  custom_limits_json TEXT NOT NULL DEFAULT '{}',\n  updated_by TEXT NOT NULL,\n  updated_at TEXT NOT NULL\n);\n\nCREATE TABLE IF NOT EXISTS adm_impersonation_sessions (\n  id TEXT PRIMARY KEY,\n  admin_user_id TEXT NOT NULL REFERENCES adm_super_admins(user_id),\n  impersonated_user_id TEXT NOT NULL,\n  workspace_id TEXT NOT NULL,\n  session_token TEXT UNIQUE NOT NULL,\n  reason TEXT NOT NULL,\n  expires_at INTEGER NOT NULL,\n  ended_at INTEGER,\n  created_at TEXT NOT NULL\n);\n\nCREATE INDEX IF NOT EXISTS idx_adm_imp_token ON adm_impersonation_sessions(session_token);\nCREATE INDEX IF NOT EXISTS idx_adm_imp_admin ON adm_impersonation_sessions(admin_user_id, impersonated_user_id);\nCREATE INDEX IF NOT EXISTS idx_adm_imp_ws ON adm_impersonation_sessions(workspace_id);\n"
-      },
-      "changelog": {
-        "1.0.0": "initial versioned release"
-      }
-    },
     "agent-sandbox": {
       "manifest": {
         "manifestVersion": 2,
@@ -5099,7 +5013,7 @@
         "migrations/0001_platform_admin.sql": "-- platform-admin 0001: the opt-in user approval gate (story 2.6).\n-- One row per signed-in user the gate has seen or an operator has decided on. Platform-wide by design: approval is a\n-- decision about a person, not about any one workspace, so the table has no workspace_id.\n-- Prefixed with pa_ so it can never collide with another brick's table.\n\nCREATE TABLE IF NOT EXISTS pa_user_approvals (\n  user_id TEXT PRIMARY KEY CHECK (length(user_id) BETWEEN 1 AND 200),\n  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),\n  decided_by TEXT CHECK (decided_by IS NULL OR length(decided_by) <= 200),\n  decided_at TEXT,\n  reason TEXT CHECK (reason IS NULL OR length(reason) <= 500),\n  created_at TEXT NOT NULL DEFAULT (datetime('now'))\n);\n\nCREATE INDEX IF NOT EXISTS pa_user_approvals_status_idx ON pa_user_approvals(status, user_id);\n"
       },
       "changelog": {
-        "2.2.2": "hono 4.13.26\n\n### Security\n\n- hono 4.13.26 (from 4.13.20), which fixes GHSA-fchq-xxfc-3c5m. The flaw is in Hono's AWS Lambda adapters, which this\n  brick does not use; no code change. In an existing app, `npx @tangebricks/cli@latest upgrade --apply` raises\n  the app's own `hono` in `package.json` with it.",
+        "2.2.2": "hono 4.13.26\n\n### Security\n\n- hono 4.13.26 (from 4.13.20), which fixes GHSA-fchq-xxfc-3c5m. The flaw is in Hono's AWS Lambda adapters, which this\n  brick does not use; no code change. In an existing app, `npx @tangebricks/cli@latest upgrade --apply` raises\n  the app's own `hono` in `package.json` with it.\n\n### Changed\n\n- The README says what became of `admin-console`, which this brick replaces: it is retired. No code change.",
         "2.2.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "2.2.0": "routes declared one by one (story 6.11)\n\n### Added\n\n- Declares its routes one by one in the manifest (`httpRoutes`): every platform route is operator-only (exempt\n  `operator`, or `tool: false` for the reads) and under the internal `/api/platform` prefix, so none is ever an MCP tool.\n  The credit grant's body schema is generated from `GrantSchema`, now exported from the package. No behaviour change.\n\n### Also in this version (story 3.8)\n\n- Manifest only: each `permissionExempt` entry names its `kind` (`\"operator\"`), so the app's MCP tools exclude routes by type\n  rather than by reading the guard's text. No route or behaviour change.",
         "2.1.0": "permissions (story 3.4: rbac-policy on every mutating route)\n\n- Manifest `permissionExempt`: every `/platform/*` write is a platform-operator route behind this brick's operator\n  middleware (guard `resolveOperator`), never a workspace role, so it checks no workspace permission. No behaviour change.",
@@ -15738,6 +15652,11 @@
           "availability": "available"
         }
       ]
+    }
+  },
+  "retired": {
+    "admin-console": {
+      "replacement": "platform-admin"
     }
   }
 }

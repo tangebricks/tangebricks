@@ -108,15 +108,15 @@ describe("brick reference pages (story 4.6)", () => {
   it("MISSING_EXTRA: a missing page and a page for an unpublished brick fail; generate writes one and deletes the other", () => {
     const root = tempRoot();
     rmSync(join(root, "docs/bricks/rbac-policy.md"));
-    writeFileSync(join(root, "docs/bricks/admin-console.md"), "# admin console\n", "utf8");
+    writeFileSync(join(root, "docs/bricks/oauth-server.md"), "# oauth server\n", "utf8");
     const res = runCheck(root);
     expect(res.status).toBe(1);
     expect(res.out).toContain("docs/bricks/rbac-policy.md is missing");
-    expect(res.out).toContain("docs/bricks/admin-console.md is not a published brick's page");
+    expect(res.out).toContain("docs/bricks/oauth-server.md is not a published brick's page");
     const changed = writeBrickDocs(root, repoRoot);
-    expect(changed.sort()).toEqual(["admin-console.md", "rbac-policy.md"]);
+    expect(changed.sort()).toEqual(["oauth-server.md", "rbac-policy.md"]);
     expect(existsSync(join(root, "docs/bricks/rbac-policy.md"))).toBe(true);
-    expect(existsSync(join(root, "docs/bricks/admin-console.md"))).toBe(false);
+    expect(existsSync(join(root, "docs/bricks/oauth-server.md"))).toBe(false);
     expect(runCheck(root).status).toBe(0);
   });
 

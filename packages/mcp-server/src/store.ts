@@ -9,6 +9,7 @@ import {
   createEmptyBlueprint,
   describeProposal,
   evaluateProposalSelection,
+  revertOpsPastRetired,
   semanticHash,
   summarizeProposalOps,
 } from "@tangebricks/blueprint";
@@ -824,7 +825,7 @@ export function createInMemoryBlueprintClient(catalog: Catalog, maxProjects = MA
         baseRevision: currentRevision,
         author: input.author,
         summary: `Revert to revision ${input.targetRevision}`,
-        ops: revertOps,
+        ops: revertOpsPastRetired(revertOps, currentState, catalog),
       });
     },
 

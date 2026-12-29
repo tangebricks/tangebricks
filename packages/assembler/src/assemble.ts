@@ -16,6 +16,7 @@ import { sha256Sync } from "./hash.ts";
 import { renderTailWorker, renderTailWrangler } from "./tail-worker.ts";
 import { enabledSchedules, settingConditionHolds } from "./schedules.ts";
 import { readyzFieldLines, readyzFields } from "./readyz-fields.ts";
+import { missingBrickMessage } from "./retired-bricks.ts";
 import { REQUEST_LOG_IMPORTS, requestLogLines, workersLogsConfig } from "./request-logs.ts";
 
 // A pure function: the same blueprint and catalog always give the same files. It reads no file, no clock, no random
@@ -163,7 +164,7 @@ export function assemble(input: unknown, catalog: Catalog, opts?: AssembleOption
     seen.add(id);
     const entry = catalog.bricks[id];
     if (!entry) {
-      errors.push(`unknown brick "${id}" (available: ${available.join(", ") || "none"})`);
+      errors.push(missingBrickMessage(id, catalog));
       continue;
     }
     // Story 6.17: what the deployed app's lock recorded for this brick, so an upgrade can keep a setting's old behaviour.
@@ -925,7 +926,7 @@ function canonicalizeJson<T>(value: T): T {
  */
 export function checkBrickConfig(id: string, config: Record<string, SettingValue>, catalog: Catalog): string[] {
   const entry = catalog.bricks[id];
-  if (!entry) return [`unknown brick "${id}" (available: ${Object.keys(catalog.bricks).sort().join(", ") || "none"})`];
+  if (!entry) return [missingBrickMessage(id, catalog)];
   const errors: string[] = [];
   resolveSettings(id, entry.manifest.settings, config, errors, entry.manifest.settingRules);
   return errors;

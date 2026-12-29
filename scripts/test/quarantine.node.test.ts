@@ -11,21 +11,12 @@ import { computeMaxCompatible, isQuarantined } from "../max-compatible.ts";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
-const QUARANTINED = [
-  "admin-console",
-  "agent-sandbox",
-  "custom-domains",
-  "document-pdf",
-  "marketplace-splits",
-  "oauth-server",
-  "realtime-presence",
-  "workflow-dag",
-];
+const QUARANTINED = ["agent-sandbox", "custom-domains", "document-pdf", "marketplace-splits", "oauth-server", "realtime-presence", "workflow-dag"];
 
 const brickIds = (bricks: unknown[]): string[] => bricks.map((b) => (typeof b === "string" ? b : String((b as { id: unknown }).id)));
 
 describe("quarantined bricks (story 0.11)", () => {
-  test("exactly the eight unsafe or stub bricks are quarantined, each experimental with a QUARANTINED: reason", () => {
+  test("exactly the seven unsafe or stub bricks are quarantined, each experimental with a QUARANTINED: reason", () => {
     const quarantined = Object.keys(catalog.bricks)
       .filter((id) => isQuarantined(catalog.bricks[id]))
       .sort();

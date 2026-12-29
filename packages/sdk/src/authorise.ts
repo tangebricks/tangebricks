@@ -63,8 +63,8 @@ export function workspaceRoleRefusal(user: unknown, ctx: RequestContext | undefi
 
 /**
  * Checks that the caller is a platform operator (see `isPlatformOperator`). For writes to all-tenant tables, which no
- * workspace role may make. `extraOperator` lets a brick add its own source of operators (admin-console's super-admin
- * table); it is only consulted for a signed-in caller.
+ * workspace role may make. `extraOperator` lets a brick add its own source of operators, such as a
+ * table; it is only consulted for a signed-in caller.
  */
 export async function platformOperatorRefusal(
   env: unknown,

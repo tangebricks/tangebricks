@@ -33,6 +33,8 @@ export interface BuildCatalogOptions {
 
 export function buildCatalog(repoRoot = root, options: BuildCatalogOptions = {}): Catalog {
   const catalog: Catalog = { bricks: {}, nodePacks: {}, integrations: {} };
+  const retiredPath = join(repoRoot, "bricks", "retired-bricks.json");
+  const retired = existsSync(retiredPath) ? (JSON.parse(readFileSync(retiredPath, "utf8")) as NonNullable<Catalog["retired"]>) : {};
   const sourceDirs = [join(repoRoot, "bricks"), join(repoRoot, "packages")];
   for (const base of sourceDirs) {
     if (!existsSync(base)) continue;
@@ -138,6 +140,8 @@ export function buildCatalog(repoRoot = root, options: BuildCatalogOptions = {})
     bricks: sortedBricks,
     nodePacks: sortedNodePacks,
     integrations: sortedIntegrations,
+    // Not part of catalogVersion: nothing that runs comes from a retired brick.
+    ...(Object.keys(retired).length > 0 ? { retired } : {}),
   };
 }
 
@@ -215,6 +219,7 @@ export function renderStudioWebCatalogJson(catalog: Catalog): string {
       bricks,
       nodePacks: normalized.nodePacks ?? {},
       integrations,
+      retired: normalized.retired ?? {},
     },
     null,
     2,
@@ -268,6 +273,7 @@ function buildSortedCatalog(catalog: Catalog): Catalog {
     bricks: sortedBricks,
     nodePacks: sortedNodePacks,
     integrations: sortedIntegrations,
+    ...(catalog.retired ? { retired: catalog.retired } : {}),
   };
 }
 

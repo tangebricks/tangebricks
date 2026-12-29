@@ -67,10 +67,12 @@ import type {
   SyncStatus,
   WorkflowDefinition,
 } from "./types.ts";
+import { RETIRED_BRICK_COPY } from "./copy/bricks.ts";
 import { readinessCopy, subjectOfIssue } from "./copy/readiness.ts";
 import { COMPARE_COPY, PIN_ANNOUNCEMENTS, REPLAY_COPY } from "./copy/workflows.ts";
 import { activeRoleOf, can } from "./data/permissions.ts";
 import { isDryOutput } from "./dry-output.ts";
+import { retiredBrick } from "./retired-brick.ts";
 import {
   DEFAULT_LOGS_FILTERS,
   DEFAULT_VIEW,
@@ -1951,6 +1953,14 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
       if (!entry || entry.inverseOps.length === 0) {
         return { ok: false, error: "Nothing to undo." };
+      }
+      // Story 14.5: turning a retired brick off can't be undone. Say so and step past it, so the edits before it still can.
+      const gone = entry.inverseOps.find((op) => op.type === "enable_brick" && typeof op.brickId === "string" && retiredBrick(op.brickId));
+      if (gone) {
+        const brick = gone.brickId as string;
+        const error = RETIRED_BRICK_COPY.undoRefused(brick, retiredBrick(brick)!.replacement);
+        set({ mutationError: error, undoStack: remainingUndo });
+        return { ok: false, error };
       }
 
       const stamp = Date.now();

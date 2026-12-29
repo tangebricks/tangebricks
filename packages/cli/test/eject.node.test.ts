@@ -153,6 +153,12 @@ describe("refusals", () => {
     if (!result.ok) expect(result.errors.join("\n")).toContain("no-such-brick");
   });
 
+  test("a blueprint that still lists the retired admin-console is refused, naming platform-admin (story 14.5)", () => {
+    const result = plan({ ...reference, bricks: [...(reference.bricks as unknown[]), "admin-console"] });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.errors.join("\n")).toContain('"admin-console" was retired and is no longer in the catalog: use "platform-admin" instead');
+  });
+
   test("the header-trusting stub identity is refused unless asked for", () => {
     const stub = { project: "stub-app", bricks: ["multi-workspace", "credit-wallet"] };
     const refused = plan(stub);
@@ -636,7 +642,7 @@ describe("registry mode (the default)", () => {
     // An experimental brick, against the repository's own publish list, through the command.
     const tiers = JSON.parse(readFileSync(join(repoRoot, "evidence", "brick-tiers.json"), "utf8")) as { bricks: Array<{ id: string; tier: string }> };
     const experimental =
-      tiers.bricks.find((b) => b.tier === "experimental" && b.id === "admin-console")?.id ?? tiers.bricks.find((b) => b.tier === "experimental")!.id;
+      tiers.bricks.find((b) => b.tier === "experimental" && b.id === "oauth-server")?.id ?? tiers.bricks.find((b) => b.tier === "experimental")!.id;
     const dir = scratch();
     const file = join(dir, "experimental.blueprint.json");
     writeFileSync(file, JSON.stringify({ ...blueprint, bricks: [...base, experimental] }));

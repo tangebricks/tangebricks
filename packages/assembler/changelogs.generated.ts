@@ -2,9 +2,6 @@
 // Each brick's release notes by version (markdown, shown as text), for Studio's upgrade review (story 6.3).
 
 export const brickChangelogs: Record<string, Record<string, string>> = {
-  "admin-console": {
-    "1.0.0": "initial versioned release"
-  },
   "agent-sandbox": {
     "1.0.0": "initial versioned release"
   },
@@ -169,7 +166,7 @@ export const brickChangelogs: Record<string, Record<string, string>> = {
     "1.0.0": "initial versioned release"
   },
   "platform-admin": {
-    "2.2.2": "hono 4.13.26\n\n### Security\n\n- hono 4.13.26 (from 4.13.20), which fixes GHSA-fchq-xxfc-3c5m. The flaw is in Hono's AWS Lambda adapters, which this\n  brick does not use; no code change. In an existing app, `npx @tangebricks/cli@latest upgrade --apply` raises\n  the app's own `hono` in `package.json` with it.",
+    "2.2.2": "hono 4.13.26\n\n### Security\n\n- hono 4.13.26 (from 4.13.20), which fixes GHSA-fchq-xxfc-3c5m. The flaw is in Hono's AWS Lambda adapters, which this\n  brick does not use; no code change. In an existing app, `npx @tangebricks/cli@latest upgrade --apply` raises\n  the app's own `hono` in `package.json` with it.\n\n### Changed\n\n- The README says what became of `admin-console`, which this brick replaces: it is retired. No code change.",
     "2.2.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
     "2.2.0": "routes declared one by one (story 6.11)\n\n### Added\n\n- Declares its routes one by one in the manifest (`httpRoutes`): every platform route is operator-only (exempt\n  `operator`, or `tool: false` for the reads) and under the internal `/api/platform` prefix, so none is ever an MCP tool.\n  The credit grant's body schema is generated from `GrantSchema`, now exported from the package. No behaviour change.\n\n### Also in this version (story 3.8)\n\n- Manifest only: each `permissionExempt` entry names its `kind` (`\"operator\"`), so the app's MCP tools exclude routes by type\n  rather than by reading the guard's text. No route or behaviour change.",
     "2.1.0": "permissions (story 3.4: rbac-policy on every mutating route)\n\n- Manifest `permissionExempt`: every `/platform/*` write is a platform-operator route behind this brick's operator\n  middleware (guard `resolveOperator`), never a workspace role, so it checks no workspace permission. No behaviour change.",

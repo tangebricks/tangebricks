@@ -52,12 +52,16 @@ import {
   exportBlueprintBundle,
   inverseFingerprint,
   parseBlueprintBundle,
+  replayCatalog,
+  revertOpsPastRetired,
   semanticHash,
   triggerKindOf,
   withProposalDescription,
 } from "@tangebricks/blueprint";
 
 const catalogNodeRegistry = buildCatalogNodeRegistry(catalog);
+/** Stored revisions are replayed with this: a brick retired since a revision was made does not make it unreadable. */
+const historyCatalog = replayCatalog(catalog);
 import type {
   BlueprintBundle,
   BlueprintState,
@@ -1650,7 +1654,7 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
 
       for (const step of stepRows) {
         const ops = JSON.parse(step.ops_json) as unknown[];
-        const res = applyOps(state, ops, catalog);
+        const res = applyOps(state, ops, historyCatalog);
         if (!res.ok) {
           throw new Error(`Failed to replay revision ${step.revision} for project "${project}": ${JSON.stringify(res.errors)}`);
         }
@@ -1907,7 +1911,7 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
       baseRevision: currentRevision,
       author: input.author,
       summary: `Revert to revision ${input.targetRevision}`,
-      ops: revertOps,
+      ops: revertOpsPastRetired(revertOps, currentState, catalog),
     });
   }
 
