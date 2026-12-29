@@ -1,6 +1,7 @@
 import { BlueprintSchema, IMPORTABLE_MODULES, capabilityReference, entryBindingClash, formatIssues, normalizeImportSpecifier, secretNames } from "./schemas.ts";
 import type { ObservabilityConfig } from "./schemas.ts";
 import { lintMigration } from "./migration-lint.ts";
+import { unknownOmittedColumns } from "./migration-columns.ts";
 import { ASSETS_BINDING, ASSETS_CONFIG, MAX_ASSET_COUNT, MAX_ASSET_FILE_BYTES, MAX_ASSETS_TOTAL_BYTES, assetPathProblem } from "./assets.ts";
 import { PX_RATE_LIMITS_DDL, entityDdl, entityPrivacyTable, parseEntities, tableName } from "@tangebricks/sdk";
 import type { Entity, EntityToolsConfig } from "@tangebricks/sdk";
@@ -534,6 +535,9 @@ export function assemble(input: unknown, catalog: Catalog, opts?: AssembleOption
         }
       }
     }
+    // Story 14.17: a misspelt column would leave the real one in every export, so an unknown one is refused.
+    const sqlFiles = brick.manifest.migrations.map((path) => brick.files[path] ?? "");
+    for (const problem of unknownOmittedColumns(brick.manifest.privacy?.tables, sqlFiles)) errors.push(`${brick.id}: ${problem}`);
   }
   if (errors.length > 0) return { ok: false, errors };
 
@@ -1947,12 +1951,15 @@ function renderPrivacyGenerated(ordered: Chosen[], entities: Entity[]): string {
   // Story 2.6: platform-wide user tables (no workspace_id). Their code is emitted only when there is one, so the file is
   // unchanged for every app without them.
   const platformTables: Array<{ table: string; userColumn: string; retainReason?: string; export: boolean }> = [];
+  // Story 14.17: columns left out of every export, with their reasons. Emitted only when there is one, like the above.
+  const omitted: Array<{ table: string; column: string; reason: string }> = [];
 
   for (const brick of [...ordered].reverse()) {
     const p = brick.manifest.privacy;
     if (p?.tables) {
       const entries = Object.entries(p.tables).reverse();
       for (const [table, rule] of entries) {
+        for (const { column, reason } of rule.exportOmit ?? []) omitted.push({ table, column, reason });
         if (rule.platformWide) {
           // Story 2.6: no workspace_id, so it is read by user only and never erased (retained, with its reason).
           platformTables.push({ table, userColumn: rule.userColumn!, retainReason: rule.retainReason, export: rule.export });
@@ -2011,6 +2018,12 @@ function renderPrivacyGenerated(ordered: Chosen[], entities: Entity[]): string {
             `const PRIVACY_PLATFORM_TABLES: Array<{ table: string; userColumn: string; retainReason?: string; export: boolean }> = ${JSON.stringify(platformTables, null, 2)};`,
           ]
         : []),
+      ...(omitted.length > 0
+        ? [
+            "// Columns an export leaves out, each with the reason its reader is given.",
+            `const PRIVACY_EXPORT_OMITTED: Array<{ table: string; column: string; reason: string }> = ${JSON.stringify(omitted, null, 2)};`,
+          ]
+        : []),
       "",
       "export async function exportTenant(db: D1Like, subject: PrivacySubject): Promise<Record<string, unknown>> {",
       "  const sDb = scoped(db, subject.workspaceId);",
@@ -2054,6 +2067,14 @@ function renderPrivacyGenerated(ordered: Chosen[], entities: Entity[]): string {
           `    console.error("exportTenant hook error in ${h.brickId}:", err);`,
           `  }`,
         ]),
+      ...(omitted.length > 0
+        ? [
+            "  // Last, so no table read above and no hook brings one of these columns back. The export names what it left out.",
+            "  const omitted = PRIVACY_EXPORT_OMITTED.filter((o) => Array.isArray(result[o.table]));",
+            "  for (const { table, column } of omitted) for (const row of result[table] as Array<Record<string, unknown>>) delete row[column];",
+            '  if (omitted.length > 0) result["$omitted_columns"] = omitted;',
+          ]
+        : []),
       "",
       "  return result;",
       "}",
