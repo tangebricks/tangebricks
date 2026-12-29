@@ -3,6 +3,7 @@ import type { D1Like, GatewayOrder, PaymentGateway, PaymentMismatchField } from 
 import { auditPlanEvent, grantPaidPlanCredits } from "./credits.ts";
 import type { PaidPlanCreditOutcome, PlanCreditsConfig } from "./credits.ts";
 import { baseOf, factsUnchanged, isStopped, planRowFrom, readBillingFacts, storeRow, unlinkedRow } from "./plan-state.ts";
+import { comparablePrice } from "./plan-price.ts";
 import type { BillingFacts, ManagedSubscriptionRow, ProviderLinkRow } from "./plan-state.ts";
 
 /**
@@ -188,8 +189,8 @@ function periodBought(facts: BillingFacts, plan: { id: string; billing_interval:
 }
 
 /**
- * True when paying once for this plan would buy nothing: a linked subscription is paid for now, for a plan that costs more,
- * or as much and it will be renewed or runs longer than the period that would be bought. (The same plan is never the
+ * True when paying once for this plan would buy nothing: a linked subscription is paid for now, for a plan that costs more
+ * over the same time, or as much and it will be renewed or runs longer than the period that would be bought. (The same plan is never the
  * latter: once it will not be renewed, the bought period follows it.)
  */
 export async function linkCovers(
@@ -199,11 +200,12 @@ export async function linkCovers(
   nowMs: number = Date.now(),
 ): Promise<boolean> {
   const facts = await readBillingFacts(db, workspaceId);
+  const price = comparablePrice(plan);
   const boughtUntil = Date.parse(periodBought(facts, plan, nowMs).bought.current_period_end);
   return facts.links.some((link) => {
     const paidThrough = Date.parse(link.paid_through ?? "");
     if (!(paidThrough > nowMs) || endedAtOnce(link)) return false;
-    return link.price > plan.price_cents || (link.price === plan.price_cents && (!willEnd(link) || paidThrough > boughtUntil));
+    return link.price > price || (link.price === price && (!willEnd(link) || paidThrough > boughtUntil));
   });
 }
 
@@ -221,7 +223,7 @@ async function applyPaidPeriod(
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const facts = await readBillingFacts(db, order.workspace_id);
     const { from, bought } = periodBought(facts, { id: order.plan_id, ...plan }, nowMs);
-    const row = planRowFrom({ ...facts, row: bought, basePrice: plan.price_cents }, nowMs) ?? bought;
+    const row = planRowFrom({ ...facts, row: bought, basePrice: comparablePrice(plan) }, nowMs) ?? bought;
     const token = crypto.randomUUID();
     const unchanged = factsUnchanged(order.workspace_id, facts);
     const results = await db.batch([

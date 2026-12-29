@@ -245,7 +245,8 @@ Both are audited and act only on the workspace you name. They are not routes: ch
 
 ### Two plans at once
 
-A workspace can have several linked subscriptions, and a plan it paid for once. The plan with the higher price is in force
+A workspace can have several linked subscriptions, and a plan it paid for once. The one that costs more per month (a
+year is twelve months, a plan paid once ten years) is in force
 while it is paid for; when it ends, the other takes over. `GET /subscriptions/current` lists what is paid for and not in
 force as `paid_not_in_force`, and the operator's list does too. No dunning email is sent while any of the subscriptions is
 paid for.

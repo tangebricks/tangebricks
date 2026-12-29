@@ -16,6 +16,7 @@ import {
   unlinkedRow,
 } from "./plan-state.ts";
 import type { ManagedSubscriptionRow, SqlCondition } from "./plan-state.ts";
+import { comparablePrice } from "./plan-price.ts";
 
 /** How often a write is tried again when another one was first. */
 const WRITE_ATTEMPTS = 20;
@@ -409,7 +410,7 @@ export class PlanService {
     }
     // Story 14.11: a linked plan that is paid for and costs more than the new choice takes over.
     const chosen = { ...facts.row, plan_id: target.id };
-    const row = planRowFrom({ ...facts, row: chosen, basePrice: target.price_cents }, Date.now()) ?? chosen;
+    const row = planRowFrom({ ...facts, row: chosen, basePrice: comparablePrice(target) }, Date.now()) ?? chosen;
     // Story 1.20: the new plan's credits for this period are not granted yet (the ledger key still stops a repeat).
     const stored = await storeRow(this.db, workspaceId, row, Date.now(), factsUnchanged(workspaceId, facts), this.creditsOn).run();
     if (stored.meta.changes === 0) {
@@ -438,7 +439,7 @@ export class PlanService {
     let row = assigned;
     for (let attempt = 1; ; attempt += 1) {
       const facts = await readBillingFacts(this.db, workspaceId);
-      if (plan.price_cents > 0) row = planRowFrom({ ...facts, row: assigned, basePrice: plan.price_cents }, Date.now()) ?? assigned;
+      if (plan.price_cents > 0) row = planRowFrom({ ...facts, row: assigned, basePrice: comparablePrice(plan) }, Date.now()) ?? assigned;
       const statements = [storeRow(this.db, workspaceId, row, Date.now(), factsUnchanged(workspaceId, facts), this.creditsOn)];
       // Holds only if the statement before it stored the row and no link changed since they were read.
       if (plan.price_cents <= 0 && facts.links.length > 0)

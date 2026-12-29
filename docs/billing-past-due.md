@@ -38,7 +38,7 @@ After each event the workspace's plan is worked out from the facts of all its su
 if any (`plan-state.ts`). The order in which events arrive cannot matter, and a cancel in the app counts from the moment it
 was made:
 
-1. Of the plans that are paid for now, the one with the higher price is in force (then the one that ends later). A
+1. Of the plans that are paid for now, the one that costs more over the same time is in force (then the one that ends later). A
    subscription whose renewal has neither been paid nor failed yet counts until its grace period ends.
 2. If none is paid for, a past-due one inside its grace period.
 3. Otherwise the default tier.
@@ -47,8 +47,11 @@ When the plan in force ends, the next one takes over. A plan that is paid for an
 `GET /subscriptions/current` lists it in `paid_not_in_force`, and so does `GET /plans/unapplied-payments` for a platform
 operator.
 
-**Prices are compared as the plans have them, whatever their interval.** A plan of 9000 a year, bought once, goes before a
-linked plan of 4900 a month, although the monthly one costs more over the year. Keep this in mind if you offer both.
+**Prices are compared over the same time.** A yearly price counts as twelve months, and a plan that is paid once counts as
+the ten years it buys. So a linked plan of 4900 a month goes before a plan of 9000 a year (750 a month), and the customer who
+is charged monthly has the plan they pay for. A checkout for a plan that would not come into force is refused with 409
+`PLAN_MANAGED_BY_PROVIDER` before anything is charged. This applies only where a linked subscription is involved. Without one there is nothing to compare: the plan
+bought last is in force, and `POST /subscriptions/change` still compares the prices as the plans have them.
 
 Access always ends at *paid through* plus `pastDueGraceDays` (default 3), or at *paid through* itself when the plan is
 canceled or set to cancel. A failure event changes the label and starts the emails. It cannot move the end of access, so a
@@ -119,7 +122,7 @@ A one-off paid period (`POST /subscriptions/checkout`) has no link and no grace 
 linked subscription the same rule holds: the dearer one is in force, and the other runs underneath it. A checkout for a plan
 that a linked subscription already pays for, or for a cheaper one, is refused with 409 `PLAN_MANAGED_BY_PROVIDER`. When the
 linked one was canceled and its paid period still runs, the same plan can be bought, and the new period starts after it.
-Another plan at the same price can be bought only if its period would end later than the one that runs: otherwise it would
+Another plan at the same price per month can be bought only if its period would end later than the one that runs: otherwise it would
 never come into force, and the checkout is refused in the same way.
 
 A plan your own code assigns with `PlanService.subscribe` follows the same rule: a free one stops the linked plans here, a

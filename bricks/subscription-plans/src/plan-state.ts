@@ -1,6 +1,7 @@
 import type { D1Like, SubscriptionEvent } from "@tangebricks/sdk";
 import { auditPlanEvent } from "./credits.ts";
 import type { PlanCreditsConfig } from "./credits.ts";
+import { comparablePriceSql } from "./plan-price.ts";
 
 /**
  * Story 14.11 (beta): a workspace's plan row, worked out from stored facts (docs/billing-past-due.md): what is known about
@@ -68,13 +69,13 @@ export function planInForce(sub: AccessFields, priceMinor: number, nowMs: number
   return (priceMinor <= 0 && !sub.provider_subscription_id) || accessEndsAt(sub) > nowMs;
 }
 
-/** A link with the price of the plan it paid for, and of the plan its terms name now (-1 when there is no such plan). */
+/** A link with the comparable price (plan-price.ts) of the plan it paid for, and of the plan its terms name now (-1 when there is no such plan). */
 type PricedLink = ProviderLinkRow & { price: number; terms_price: number };
 
 export interface BillingFacts {
   links: PricedLink[];
   row: ManagedSubscriptionRow | null;
-  /** The price of the plan held without a link: the row's own plan, or the one kept underneath a linked one. */
+  /** The comparable price of the plan held without a link: the row's own plan, or the one kept underneath a linked one. */
   basePrice: number;
 }
 
@@ -155,7 +156,7 @@ function linkRow(link: ProviderLinkRow, paidThrough: string): ManagedSubscriptio
 /**
  * The plan row the facts lead to at `nowMs`. Pure.
  *
- * 1. Of the plans that are paid for now, the one with the higher price (then the later end). A linked plan whose renewal is
+ * 1. Of the plans that are paid for now, the one that costs more over the same time (then the later end). A linked plan whose renewal is
  *    neither paid nor failed yet still counts until its grace period ends.
  * 2. Else, of the linked plans whose renewal failed, the same choice among those inside their grace period.
  * 3. Else the plan the row is about, brought up to date: it has ended, or it is a free or canceled one.
@@ -187,7 +188,7 @@ export async function readBillingFacts(db: D1Like, workspaceId: string): Promise
   const links = (
     await db
       .prepare(
-        "SELECT l.*, COALESCE(p.price_cents, -1) AS price, COALESCE(t.price_cents, -1) AS terms_price FROM sub_provider_links l " +
+        `SELECT l.*, COALESCE(${comparablePriceSql("p")}, -1) AS price, COALESCE(${comparablePriceSql("t")}, -1) AS terms_price FROM sub_provider_links l ` +
           "LEFT JOIN sub_plans p ON p.id = l.paid_plan_id LEFT JOIN sub_plans t ON t.id = l.plan_id WHERE l.workspace_id = ?",
       )
       .bind(workspaceId)
@@ -195,7 +196,7 @@ export async function readBillingFacts(db: D1Like, workspaceId: string): Promise
   ).results;
   const stored = await db
     .prepare(
-      `SELECT ${ROW_COLUMNS.map((column) => `s.${column}`).join(", ")}, p.price_cents AS base_price FROM sub_subscriptions s ` +
+      `SELECT ${ROW_COLUMNS.map((column) => `s.${column}`).join(", ")}, ${comparablePriceSql("p")} AS base_price FROM sub_subscriptions s ` +
         "LEFT JOIN sub_plans p ON p.id = CASE WHEN s.provider_subscription_id IS NULL THEN s.plan_id ELSE s.base_plan_id END WHERE s.workspace_id = ?",
     )
     .bind(workspaceId)

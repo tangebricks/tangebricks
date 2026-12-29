@@ -223,20 +223,23 @@ describe("a plan bought once beside a canceled subscription that is still paid f
   };
   const REFUSED = [409, "PLAN_MANAGED_BY_PROVIDER"];
 
-  it("is refused at the same price when it would end first, and sold when it would not", async () => {
-    await linkAs("proyear", 4900);
-    await paid(app, 0, 365);
+  it("is refused at the same price per month when it would end first, and sold when it would not", async () => {
+    await service.createPlan("proyear", "Pro, a year", 12 * 4900, "year", { deep_ai: true }); // as much a month as pro
+    await linkAs("proyear", 12 * 4900);
+    await paid(app, 0, 365, amount(12 * 4900));
     await service.cancelSubscription("ws_a");
     expect(await buy("pro")).toEqual(REFUSED);
     expect(await buy("basic")).toEqual(REFUSED);
     expect(await count("sub_plan_orders", "status = 'pending'")).toBe(0);
     expect((await buy("proyear"))[0]).toBe(201); // the same plan: the period is added after the one that runs
-    expect((await buy("year"))[0]).toBe(201); // dearer: in force at once
+    await service.createPlan("top", "Top", 9900, "month");
+    expect((await buy("top"))[0]).toBe(201); // dearer: in force at once
   });
 
-  it("is sold at the same price when it outlasts what is paid for", async () => {
-    await linkAs("proyear", 4900);
-    await paid(app, -355, 10);
+  it("is sold at the same price per month when it outlasts what is paid for", async () => {
+    await service.createPlan("proyear", "Pro, a year", 12 * 4900, "year", { deep_ai: true }); // as much a month as pro
+    await linkAs("proyear", 12 * 4900);
+    await paid(app, -355, 10, amount(12 * 4900));
     await service.cancelSubscription("ws_a");
     expect((await buy("pro"))[0]).toBe(201);
     await buyOnce("pro", 4900);
