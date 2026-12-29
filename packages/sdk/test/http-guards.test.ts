@@ -1,11 +1,13 @@
 // Story 0.14: the shared CSRF / CORS / WebSocket-Origin rules, checked without any app around them.
 import { describe, expect, test } from "vitest";
 import {
+  DEFAULT_SESSION_COOKIE_NAMES,
   checkCsrf,
   checkWebSocketOrigin,
   handlePreflight,
   isOriginAllowed,
   parseAllowedOrigins,
+  readSessionCookie,
   sessionCookieSecure,
   trustedOriginsFor,
 } from "../src/index.ts";
@@ -42,6 +44,35 @@ describe("http guards (story 0.14)", () => {
     expect(trustedOriginsFor("http://[::1]:8787/api", [])).toEqual(["http://[::1]:8787"]);
     expect(trustedOriginsFor("https://app.example/api", [])).toEqual(["https://app.example"]);
     expect(trustedOriginsFor("http://localhost/api", [])).toContain("http://localhost:*");
+  });
+
+  test("a session cookie in any form Better Auth reads is one to the CSRF check and to readSessionCookie", () => {
+    const url = "https://app.example/api/x";
+    for (const name of DEFAULT_SESSION_COOKIE_NAMES) {
+      for (const cookie of [`${name}=tok`, `${name} =tok`, `${name}\t=tok`, `x=1;  ${name} = tok`, `x=1;${name}=tok; y`]) {
+        expect(checkCsrf(req("POST", url, { cookie, origin: "https://evil.example" }), [])?.status, cookie).toBe(403);
+        const read = readSessionCookie(new Headers({ cookie }));
+        expect(read.hasSessionCookie, cookie).toBe(true);
+        // Better Auth is given the plain name, whatever was sent.
+        expect(read.headers.get("cookie"), cookie).toMatch(/(^|;)\s*better-auth\.session_token\s*=\s*tok(;|$)/);
+      }
+    }
+    // Not a session to Better Auth, so not one here.
+    for (const cookie of [
+      "",
+      "x=1",
+      "xbetter-auth.session_token=tok",
+      "x=better-auth.session_token=tok",
+      "better-auth.session_token",
+      "BETTER-AUTH.session_token=tok",
+    ]) {
+      const read = readSessionCookie(new Headers({ cookie }));
+      expect(read.hasSessionCookie, cookie).toBe(false);
+      expect(read.headers.get("cookie"), cookie).toBe(new Headers({ cookie }).get("cookie"));
+    }
+    // With both, the plain one counts, as Better Auth is configured.
+    const both = readSessionCookie(new Headers({ cookie: "__Secure-better-auth.session_token=b; better-auth.session_token=a" }));
+    expect(both.headers.get("cookie")).toBe("__Secure-better-auth.session_token=b; better-auth.session_token=a");
   });
 
   test("CSRF applies to cookie-authenticated writes only", () => {

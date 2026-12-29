@@ -115,6 +115,7 @@ export {
   isOriginAllowed,
   originOf,
   parseAllowedOrigins,
+  readSessionCookie,
   sessionCookieSecure,
   trustedOriginsFor,
 } from "./http-guards.ts";

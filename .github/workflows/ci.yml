@@ -82,6 +82,8 @@ jobs:
   #                       (issue #266); each shard starts its own local Studio in global setup and runs one worker.
   #   e2e-report        - merges the shards' blob reports into test-results/playwright-report.json, then runs
   #                       studio:scorecard once on the merged report.
+  #   trial-web         - `pnpm trial-web:e2e`: the Try page (apps/trial-web) in Chromium, two widths, against the trial
+  #                       backend in workerd.
   #   gates             - zizmor on .github/workflows (fails on a high-severity finding), then:
   #                       `pnpm lint` (oxlint correctness), `pnpm lint:types` (type-aware oxlint on the money, auth
   #                       and deploy paths), `pnpm format:check` (Prettier), `pnpm lint:deps` (import boundaries,
@@ -214,6 +216,48 @@ jobs:
           path: blob-report
           retention-days: 3
           if-no-files-found: error
+
+  # The Try page (apps/trial-web, story 16.4): the built page in Chromium at 1440 and 390 px against the trial backend in
+  # workerd and its fake of Cloudflare. No secret, nothing outside the runner is called.
+  trial-web:
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
+    name: Try page (browser tests)
+    # Pinned: on the ubuntu-latest (26.04) runner image from 2026-12-07, Playwright's --with-deps install fails
+    # (fonts-freefont-ttf and other font packages have no install candidate).
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Setup pnpm 10.18.0
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10.18.0
+
+      - name: Setup Node.js >= 24
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: "pnpm"
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      # The download sometimes hangs without an error, and the job then waited for hours. Each try gets four minutes.
+      - name: Install Playwright Chromium
+        timeout-minutes: 13
+        run: |
+          for try in 1 2 3; do
+            if timeout --kill-after=10 240 pnpm exec playwright install --with-deps chromium; then exit 0; fi
+            echo "::warning::Playwright install failed or hung (try $try of 3)"
+          done
+          exit 1
+
+      - name: Run the Try page tests
+        run: pnpm trial-web:e2e
 
   # The second half of `pnpm ci:e2e`: the parity scorecard needs every shard's results in one JSON report.
   e2e-report:
@@ -486,7 +530,7 @@ jobs:
   # The required check. Fails closed: passes only when every gate job ended in success.
   # A matrix job's result is success only when all of its shards succeeded.
   cp0:
-    needs: [scope, vitest, e2e, e2e-report, gates, proof, coverage, eject, registry, create]
+    needs: [scope, vitest, e2e, e2e-report, trial-web, gates, proof, coverage, eject, registry, create]
     if: always()
     runs-on: ubuntu-latest
     permissions: {}
@@ -495,7 +539,7 @@ jobs:
         run: |
           [ "${{ needs.scope.result }}" = "success" ] || { echo "the prose-only check ended: ${{ needs.scope.result }}"; exit 1; }
           if [ "${{ needs.scope.outputs.code }}" = "false" ]; then echo "prose-only pull request: the gate jobs were skipped"; exit 0; fi
-          for r in "${{ needs.vitest.result }}" "${{ needs.e2e.result }}" "${{ needs.e2e-report.result }}" "${{ needs.gates.result }}" "${{ needs.proof.result }}" "${{ needs.coverage.result }}" "${{ needs.eject.result }}" "${{ needs.registry.result }}" "${{ needs.create.result }}"; do
+          for r in "${{ needs.vitest.result }}" "${{ needs.e2e.result }}" "${{ needs.e2e-report.result }}" "${{ needs.trial-web.result }}" "${{ needs.gates.result }}" "${{ needs.proof.result }}" "${{ needs.coverage.result }}" "${{ needs.eject.result }}" "${{ needs.registry.result }}" "${{ needs.create.result }}"; do
             [ "$r" = "success" ] || { echo "a required job ended: $r"; exit 1; }
           done
           echo "all parallel jobs succeeded"

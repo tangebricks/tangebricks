@@ -130,7 +130,7 @@ describe("typecheck coverage: every brick is typechecked", () => {
       typecheckScript()
         .split("&&")
         .map((command) => command.trim().split(" ")[0]),
-    ).toEqual(Array(5).fill("tsc7"));
+    ).toEqual(Array(6).fill("tsc7"));
     expect(bin("tsc7")).toMatch(/^Version 7\./);
     expect(bin("tsc")).toMatch(/^Version 5\.9\./);
   });

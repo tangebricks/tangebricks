@@ -11,12 +11,15 @@
   on its own: user verification makes it two factors.
 - The step-up list (`STEP_UP_CHECKS`) has `secondFactorRecent`: with two-factor on, passkey changes, the email change and
   account deletion need the second factor from the last 10 minutes. Turning it off and new recovery codes also need a code.
+- With two-factor on, `POST /auth/email-change/confirm` and `POST /auth/account/delete` need `twoFactorCode` in the body, an
+  app code or a recovery code, as adding a passkey does: 403 `TWO_FACTOR_CODE_REQUIRED` without it, 400
+  `INVALID_TWO_FACTOR_CODE` for a wrong or used one. Nothing changes for users without two-factor (story 14.19).
 - Migration `0003_two_factor.sql`: the global `two_factor` table, a nullable `session.secondFactorAt`, and a trigger that
   refuses a session without it for a user with two-factor on. It only adds; nothing changes for users without it.
 - Sets the sdk's `secondFactor` request variable, which multi-workspace 2.2.0 reads for a workspace's two-factor rule.
 
 An app with its own sign-in page must handle `TWO_FACTOR_REQUIRED` and `#two-factor=` before its users turn this on; the
-reference app's page does.
+reference app's page does. An app that offers the email change or account deletion must also ask these users for a code.
 
 ### Fixed
 

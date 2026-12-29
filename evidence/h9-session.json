@@ -273,7 +273,7 @@
       "session": "ten bricks and the invoices table in four calls",
       "toolCalls": 4,
       "conversationTokens": 3772,
-      "firstPartySourceTokens": 145604,
+      "firstPartySourceTokens": 145834,
       "filesBuilt": 0,
       "ratioPercent": 2.6
     },
@@ -302,8 +302,8 @@
     }
   },
   "provenance": {
-    "generatedAt": "2026-12-29T17:59:11.099Z",
-    "gitSha": "d573c923d0a8de662ecf0e0c0b09dc93e62fba64",
+    "generatedAt": "2026-12-29T18:14:03.404Z",
+    "gitSha": "6e4ce5eb6c4c219615d8cf5352b20b83dd5c0ae7",
     "gitDirty": false,
     "generator": "reporters/evidence-reporter.ts",
     "inputKind": "measured"

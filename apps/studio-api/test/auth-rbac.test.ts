@@ -272,6 +272,30 @@ describe("Story 2.1 — Studio Better Auth login, organizations, roles, and audi
     ]);
   });
 
+  // Story 14.19: Better Auth trims cookie names. Studio's own reading has to agree with it on what a session is.
+  test("a session cookie in any form Better Auth reads is a session to Studio, and to its cross-site check", async () => {
+    const account = { email: "forms@studio.test", password: "forms-strong-password-123" };
+    expect((await callStudio("/api/auth/sign-up/email", { body: { ...account, name: "Forms" } })).status).toBe(200);
+    const signedIn = await callStudio("/api/auth/sign-in/email", { body: account });
+    const token = signedIn.headers.get("set-cookie")!.split(";")[0]!.slice("better-auth.session_token=".length);
+    const forms = (name: string) => [`${name}=${token}`, `${name} =${token}`, `${name}\t=${token}`, `x=1;  ${name} = ${token}`];
+    for (const cookie of [...forms("better-auth.session_token"), ...forms("__Secure-better-auth.session_token")]) {
+      const session = (await (await callStudio("/api/auth/get-session", { cookie })).json()) as { user?: { email: string } } | null;
+      expect(session?.user?.email, cookie).toBe(account.email);
+      expect((await callStudio("/api/auth/me", { cookie })).status, cookie).toBe(200);
+      expect((await callStudio("/api/orgs", { cookie })).status, cookie).toBe(200);
+      for (const path of ["/api/orgs", "/api/auth/sign-out", "/api/auth/update-user"]) {
+        const res = await callStudio(path, { cookie, headers: { origin: "https://evil.example" }, body: { name: "Taken over" } });
+        expect([res.status, ((await res.json()) as { error: { code: string } }).error.code], `${path} ${cookie}`).toEqual([403, "CSRF_ORIGIN_MISMATCH"]);
+      }
+    }
+    // Names that only contain it are not sessions, to Better Auth or to Studio.
+    for (const cookie of [`xbetter-auth.session_token=${token}`, `x__Secure-better-auth.session_token=${token}`, `x=better-auth.session_token=${token}`]) {
+      expect(await (await callStudio("/api/auth/get-session", { cookie })).json(), cookie).toBeNull();
+      for (const path of ["/api/auth/me", "/api/orgs"]) expect((await callStudio(path, { cookie })).status, cookie).toBe(401);
+    }
+  });
+
   test("2. unauthenticated requests, forged/expired session cookies, and revoked MCP tokens return 401 Unauthorized (AC 2, AC 3, AC 5)", async () => {
     // Unauthenticated requests to /api/projects and /api/orgs return 401
     expect((await callStudio("/api/projects")).status).toBe(401);

@@ -9,8 +9,9 @@ import { passkey as passkeyPlugin } from "@better-auth/passkey";
 import { authSubpath, blockedAuthPath, passwordsDisabledBody, resolveAuthProfile } from "./profile.ts";
 import { requireAuth, type AuthAppEnv } from "./middleware.ts";
 import { copyAuthHeaders, crossSiteRefusal } from "./sign-in-http.ts";
-import { endAccessStatements, registerAccountRoutes } from "./account-routes.ts";
-import { registerTwoFactorRoutes, twoFactorAnswer, useCodeOrRefuse } from "./two-factor-routes.ts";
+import { registerAccountRoutes } from "./account-routes.ts";
+import { endAccessStatements } from "./end-access.ts";
+import { registerTwoFactorRoutes, secondFactorCodeRefusal, twoFactorAnswer } from "./two-factor-routes.ts";
 import { twoFactorOn } from "./two-factor.ts";
 import type { PendingSecondFactor } from "./two-factor.ts";
 import { STEP_UP_CHECKS, emailProven, stepUpRefusal } from "./step-up.ts";
@@ -352,15 +353,9 @@ export function createAuthRoutes(options: AuthRoutesOptions = {}): Hono<AuthAppE
       const body = (await c.req.raw
         .clone()
         .json()
-        .catch(() => null)) as { twoFactorCode?: unknown; createSession?: unknown } | null;
+        .catch(() => null)) as { createSession?: unknown } | null;
       if (body?.createSession) return c.json({ error: { code: "VALIDATION_ERROR", message: "createSession is not offered with two-factor sign-in on" } }, 400);
-      if (typeof body?.twoFactorCode !== "string" || body.twoFactorCode.length > 40) {
-        return c.json(
-          { error: { code: "TWO_FACTOR_CODE_REQUIRED", message: "adding a passkey needs twoFactorCode: a code from your authenticator app" } },
-          403,
-        );
-      }
-      const refused = await useCodeOrRefuse(c, { mailer: options.mailer, backgroundOf: waitUntilOf }, current.user, body.twoFactorCode);
+      const refused = await secondFactorCodeRefusal(c, { mailer: options.mailer, backgroundOf: waitUntilOf }, current.user, body, "adding a passkey");
       if (refused) return refused;
     }
     return next();

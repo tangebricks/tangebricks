@@ -15,8 +15,10 @@ export const ALLOWED_ORIGINS_ENV = "PX_ALLOWED_ORIGINS";
 /** The refusal code for a cookie-authenticated write from an origin that is not allowed. */
 export const CSRF_ORIGIN_MISMATCH = "CSRF_ORIGIN_MISMATCH";
 
+const SESSION_COOKIE = "better-auth.session_token";
+const SECURE_SESSION_COOKIE = `__Secure-${SESSION_COOKIE}`;
 /** The session cookie names Better Auth uses (plain, and with the `__Secure-` prefix). */
-export const DEFAULT_SESSION_COOKIE_NAMES: readonly string[] = ["better-auth.session_token", "__Secure-better-auth.session_token"];
+export const DEFAULT_SESSION_COOKIE_NAMES: readonly string[] = [SESSION_COOKIE, SECURE_SESSION_COOKIE];
 
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 // Only these two: the session cookie may drop Secure, and loopback origins are trusted, on exactly these hosts.
@@ -99,13 +101,32 @@ function hasBearer(request: Request): boolean {
   return /^bearer\s+\S/i.test(request.headers.get("authorization")?.trim() ?? "");
 }
 
-function hasSessionCookie(request: Request, names: readonly string[]): boolean {
-  const cookie = request.headers.get("cookie");
-  if (!cookie) return false;
-  return cookie.split(";").some((pair) => {
-    const name = pair.split("=")[0]?.trim() ?? "";
-    return names.includes(name);
+/**
+ * The cookies of a request. Names are read as Better Auth reads them, trimmed: "name =value" is a session to it, so it has
+ * to be one to every guard in front of it.
+ */
+function readCookies(headers: Headers): Array<{ name: string; value: string | null }> {
+  return (headers.get("cookie") ?? "").split(";").map((pair) => {
+    const at = pair.indexOf("=");
+    return at < 0 ? { name: pair.trim(), value: null } : { name: pair.slice(0, at).trim(), value: pair.slice(at + 1).trim() };
   });
+}
+
+/**
+ * Whether a request carries Better Auth's session cookie, and the headers to give Better Auth: it is configured without the
+ * `__Secure-` name prefix, so a cookie sent with the prefix (and no plain one beside it) is renamed.
+ */
+export function readSessionCookie(rawHeaders: Headers): { headers: Headers; hasSessionCookie: boolean } {
+  const headers = new Headers(rawHeaders);
+  const cookies = readCookies(headers);
+  const has = (name: string) => cookies.some((cookie) => cookie.name === name && cookie.value !== null);
+  const secure = has(SECURE_SESSION_COOKIE);
+  const plain = has(SESSION_COOKIE);
+  if (secure && !plain) {
+    const pairs = cookies.map(({ name, value }) => (value === null ? name : `${name === SECURE_SESSION_COOKIE ? SESSION_COOKIE : name}=${value}`));
+    headers.set("cookie", pairs.filter(Boolean).join("; "));
+  }
+  return { headers, hasSessionCookie: secure || plain };
 }
 
 export interface HttpGuardOptions {
@@ -139,7 +160,8 @@ export function checkCsrf(request: Request, allowList: readonly string[], option
   const pathname = new URL(request.url).pathname;
   if (isExempt(pathname, options.exemptPaths ?? [])) return null;
   if (hasBearer(request)) return null;
-  if (!hasSessionCookie(request, options.sessionCookieNames ?? DEFAULT_SESSION_COOKIE_NAMES)) return null;
+  const names = options.sessionCookieNames ?? DEFAULT_SESSION_COOKIE_NAMES;
+  if (!readCookies(request.headers).some((cookie) => names.includes(cookie.name))) return null;
 
   if (request.headers.get("sec-fetch-site")?.toLowerCase() === "same-origin") return null;
   // Referer is consulted only when Origin is absent. An opaque `Origin: null` (sandboxed frame, data: URL, some
