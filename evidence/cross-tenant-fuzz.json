@@ -3581,8 +3581,8 @@
     }
   ],
   "provenance": {
-    "generatedAt": "2026-12-29T13:02:35.824Z",
-    "gitSha": "d111270f92c02c2f15d21c1ddf7183f04458630c",
+    "generatedAt": "2026-12-29T13:34:29.834Z",
+    "gitSha": "2b74443ff08f13663039df8ea157184fde115e43",
     "gitDirty": false,
     "generator": "reporters/evidence-reporter.ts",
     "inputKind": "measured"
