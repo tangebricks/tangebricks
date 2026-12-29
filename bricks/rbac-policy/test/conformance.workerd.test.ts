@@ -6,6 +6,7 @@ import { runBrickConformance } from "@tangebricks/harness/conformance";
 import { conformanceContext } from "../../multi-workspace/test/support/conformance-context.ts";
 import mwMigration from "../../multi-workspace/migrations/0001_multi_workspace.sql?raw";
 import mw0002 from "../../multi-workspace/migrations/0002_invite_email_expiry.sql?raw";
+import mw0003 from "../../multi-workspace/migrations/0003_two_factor_rule.sql?raw";
 import m0001 from "../migrations/0001_rbac_policy.sql?raw";
 import m0002 from "../migrations/0002_role_idempotency.sql?raw";
 import m0003 from "../migrations/0003_assignment_membership.sql?raw";
@@ -40,6 +41,7 @@ runBrickConformance({
     "migrations/0003_assignment_membership.sql": m0003,
     "zz-multi-workspace/0001_multi_workspace.sql": mwMigration,
     "zz-multi-workspace/0002_invite_email_expiry.sql": mw0002,
+    "zz-multi-workspace/0003_two_factor_rule.sql": mw0003,
   },
   // rbac_permissions is rbac-policy's declared global table; mw_workspaces is multi-workspace's registry (a workspace
   // row is keyed by its own id, which is the workspace).

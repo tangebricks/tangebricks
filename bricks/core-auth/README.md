@@ -8,7 +8,7 @@ session, and answers 401 to a forged or expired one.
 
 Exports: `createAuthRoutes`, `sessionMiddleware`, `requireAuth`, `createBetterAuth`, `resolveAuthSession`, `emailLinkOrigin`,
 `passkeyRelyingParty`, `PASSKEY_USER_VERIFICATION` and the types.
-Tables: `user`, `session`, `account`, `verification`, `passkey`, all global (identity exists before and across workspaces).
+Tables: `user`, `session`, `account`, `verification`, `passkey`, `two_factor`, all global (identity exists before and across workspaces).
 Secrets: `BETTER_AUTH_SECRET` (Studio generates it); optional: `GITHUB_CLIENT_ID` with `GITHUB_CLIENT_SECRET`,
 `GOOGLE_CLIENT_ID` with `GOOGLE_CLIENT_SECRET`, and `TURNSTILE_SECRET_KEY`. Settings: `authProfile` (`free` | `paid`,
 default `free`), `passwords` (default false), `turnstileSiteKey` (default empty), `sessionDuration`. The brick's own routes answer errors as `{ error: { code, message } }`; Better Auth's endpoints keep Better
@@ -170,24 +170,27 @@ calls and fetches, each at its locally calibrated cost (it leans high: a write c
 
 | Path | Median (ms) | D1 calls | Fetches | Est. CPU (ms) |
 | --- | ---: | ---: | ---: | ---: |
-| No-op request (floor) | 2.3 | 0 | 0 | 0 |
-| Email code: send | 10.6 | 4 | 0 | 4.2 |
-| Email code: verify + sign-up (new user) | 16.6 | 10 | 0 | 4.5 |
-| Email code: verify + sign-in (existing user) | 14.8 | 9 | 0 | 3.6 |
-| GitHub OAuth callback (mocked GitHub) | 19.6 | 11 | 3 | 3.2 |
-| Google OAuth callback (mocked, ID token decoded) | 18.5 | 11 | 1 | 4.3 |
-| Google ID-token sign-in (RS256 signature verified) | 13.4 | 6 | 1 | 4.0 |
-| Passkey assertion signature check only (ES256) | 1.7 | 0 | 0 | 0.0 |
-| Passkey: register (verify attestation, store) | 15.3 | 9 | 0 | 4.1 |
-| Passkey: sign-in (verify assertion, new session) | 13.9 | 8 | 0 | 3.7 |
-| Password sign-in, `paid` (story 6.10 scrypt) | 170.6 | 4 | 0 | 164.2 |
+| No-op request (floor) | 2.0 | 0 | 0 | 0 |
+| Email code: send | 11.3 | 4 | 0 | 4.5 |
+| Email code: verify + sign-up (new user) | 19.8 | 11 | 0 | 6.0 |
+| Email code: verify + sign-in (existing user) | 16.4 | 10 | 0 | 3.6 |
+| GitHub OAuth callback (mocked GitHub) | 22.9 | 12 | 3 | 5.1 |
+| Google OAuth callback (mocked, ID token decoded) | 21.0 | 12 | 1 | 5.2 |
+| Google ID-token sign-in (RS256 signature verified) | 14.8 | 7 | 1 | 4.0 |
+| Passkey assertion signature check only (ES256) | 2.2 | 0 | 0 | 0.0 |
+| Passkey: register (verify attestation, store) | 22.2 | 13 | 0 | 6.4 |
+| Passkey: sign-in (verify assertion, new session) | 15.8 | 9 | 0 | 4.0 |
+| Two-factor: emailed code, first step (challenge) | 15.5 | 10 | 0 | 2.7 |
+| Two-factor: second step, app code | 16.0 | 12 | 0 | 1.2 |
+| Two-factor: second step, recovery code | 16.9 | 12 | 0 | 2.0 |
+| Password sign-in, `paid` (story 6.10 scrypt) | 194.5 | 5 | 0 | 186.7 |
 
-The passkey rows (story 6.18, run of 2026-12-01; the table above is that run) go through `@better-auth/passkey` with a
+The table is the run of 2026-12-29 (story 14.8, which adds one D1 read to every sign-in). The passkey rows go through `@better-auth/passkey` with a
 software authenticator (an ES256 key in the bench); the signature-only row is the bare ECDSA check, for comparison. The
 library's CBOR and ASN.1 parsing and its D1 reads, not the signature, are most of a passkey request's cost.
 
-Plainly: every passwordless path estimates at 3 to 5 ms of CPU, under the Free plan's 10 ms but not far under it; the
-OAuth callbacks are the heaviest (a second run measured the GitHub callback at up to 7.3 ms). Raw wall time is 9 to 20
+Plainly: every passwordless path, the second step included, estimates at about 1 to 6.5 ms of CPU, under the Free plan's 10 ms but not far under it; the
+OAuth callbacks are the heaviest (a second run measured the GitHub callback at up to 7.3 ms). Raw wall time is 11 to 23
 ms, most of it D1. These are local estimates; the live drill's tail (`--auth-profile-check`) is the check on the
 platform.
 
@@ -371,7 +374,8 @@ curl -X POST "$APP/api/auth/account/delete" -b cookies.txt -H "Origin: $APP"
   a passkey signs in again with an emailed code and retries with the new session. Listing and revoking sessions need no
   step-up: they only take access away, and someone whose session was stolen must be able to do it fast. Your own routes
   can use the rule: `requireAuth`, then `requireStepUp("exporting data")`. The conditions are one list, `STEP_UP_CHECKS`,
-  that all of these share, so a further factor is one more `StepUpCheck` in it.
+  that all of these share. For a user with [two-factor sign-in](#two-factor-sign-in-story-148) on, the second factor must
+  have been passed within the same 10 minutes.
 - **Email change** needs an account whose email is proven (403 `EMAIL_NOT_VERIFIED`) and an email sender (404 without one).
   Asking for an address that already has an account gets the same answer, and no mail. The code works for 5 minutes, for
   the user who asked, with 3 wrong guesses (400 `INVALID_CODE`). Afterwards the other sessions are signed out, a password
@@ -386,6 +390,74 @@ curl -X POST "$APP/api/auth/account/delete" -b cookies.txt -H "Origin: $APP"
 - **Rate limits** (failing closed, `PX_RATE_LIMITS` overrides): email-change requests 10 an hour per IP, 5 per user and 3
   per new address; confirmations 20 per 10 minutes per IP and 10 per user. Better Auth's email-code limit applies as
   well: 3 calls a minute per IP to each of the two (429 `RATE_LIMITED`).
+
+## Two-factor sign-in (story 14.8)
+
+A user can protect their account with an authenticator app (6-digit codes, RFC 6238). It is each user's own choice, on
+both profiles, and nothing changes for users who do not turn it on. A workspace can
+[require it](../multi-workspace/README.md#requiring-two-factor-sign-in-story-148) of its members.
+
+```sh
+# 1. A new secret, shown in this answer only: show otpauthUrl as a QR code, and secret as text. Sign-in is still as before.
+curl -X POST "$APP/api/auth/two-factor/setup" -b cookies.txt -H "Origin: $APP"                  # { secret, otpauthUrl }
+# 2. Turn it on with a code from the app. The 10 recovery codes are shown in this answer only.
+curl -X POST "$APP/api/auth/two-factor/enable" -b cookies.txt -H "Origin: $APP" -H "Content-Type: application/json" \
+  -d '{"code":"123456"}'                                                                         # { ok, recoveryCodes }
+# From now on every sign-in but a passkey answers 403 with a challenge instead of a session:
+# { "code": "TWO_FACTOR_REQUIRED", "twoFactor": { "challenge": "...", "expiresAt": "..." } }
+# 3. Finish it within 10 minutes with a code from the app or a recovery code: { token, user, session } and the cookie.
+curl -c cookies.txt -X POST "$APP/api/auth/two-factor/verify" -H "Origin: $APP" -H "Content-Type: application/json" \
+  -d '{"challenge":"<challenge>","code":"123456"}'
+# Is it on, and how many recovery codes are left?
+curl "$APP/api/auth/two-factor" -b cookies.txt                                                   # { enabled, enabledAt, recoveryCodesLeft }
+# New recovery codes (the old ones stop working), or turn it off. Both need a step-up and a code in the request.
+curl -X POST "$APP/api/auth/two-factor/recovery-codes" -b cookies.txt -H "Origin: $APP" -H "Content-Type: application/json" -d '{"code":"123456"}'
+curl -X POST "$APP/api/auth/two-factor/disable" -b cookies.txt -H "Origin: $APP" -H "Content-Type: application/json" -d '{"code":"123456"}'
+```
+
+| Sign-in | With two-factor on |
+| --- | --- |
+| Emailed code, password (`/auth/login` and `/auth/sign-in/email`), sign-in link | 403 `TWO_FACTOR_REQUIRED` with a challenge |
+| GitHub, Google (and a sign-in link opened with a `callbackURL`) | The browser goes on to the `callbackURL` with `#two-factor=<challenge>`; the page asks for the code and posts both |
+| Passkey | Signs in. The server refuses a passkey answer without user verification (fingerprint, face or PIN), so a passkey is two factors: the device and the person |
+| Anything else that makes a session, now or later | Refused: the check is where Better Auth creates sessions, not on a list of endpoints, and a trigger in the database refuses the row itself |
+
+- **Adding a passkey needs a code too.** A passkey signs in without the second step, so for these users
+  `POST /auth/passkey/verify-registration` takes `twoFactorCode` next to `response` (403 `TWO_FACTOR_CODE_REQUIRED` without
+  it) and does not offer `createSession`. Better Auth's client cannot add the field: post the registration yourself, as the
+  reference app's page does.
+- **Every session has passed it.** Turning it on ends the user's other sessions, and none can be made without it.
+- **A code works once.** The 30-second step of the last accepted code is stored, and only a later step is accepted (one
+  step of clock drift either way). A recovery code is removed by the statement that checks it. Of several requests at
+  once with one code, one succeeds.
+- **Guesses are limited.** An account may try 10 codes per 10-minute window and 30 per day window, right or wrong, at sign-in and in the
+  settings together, counted before the code is checked (429 `RATE_LIMITED`). An address may post 20 per 10 minutes to
+  `verify`, and 20 to the settings routes. All of it fails closed (503) and can be changed with `PX_RATE_LIMITS` (buckets
+  `auth-two-factor-account`, `auth-two-factor-account-day`, `auth-two-factor-verify-ip`, `auth-two-factor-settings-ip` and
+  `-user`). Someone who already controls the first factor, or a session that signed in within the last 10 minutes, can use
+  up the tries of the account; the owner can then still use a passkey or a session that is signed in.
+- **What is stored.** The secret is encrypted (AES-GCM, a key from `BETTER_AUTH_SECRET`, bound to the user id). Recovery
+  codes (80 random bits) are stored as SHA-256 digests. No route shows either again, and nothing logs them.
+- **Turning it on** needs an account whose email is proven, a step-up and a correct code. **Turning it off, or making new
+  recovery codes,** needs a step-up and a code in the request itself, so a stolen session can do neither, however fresh.
+  (An email change and account deletion need the step-up only.)
+  The user is told by email about each of these, and about every recovery code used.
+- **Turning it on from a stolen session** that signed in within the last 10 minutes would lock the owner out, as an email
+  change from it would. The owner is told by email at once, and needs the app's operator (below).
+- **It stays.** A password reset or an email change does not remove it. Account deletion does. A per-workspace erasure
+  (`data-privacy-gdpr`) reports the table as kept, because the account lives on outside that workspace; an export leaves
+  it out, because it holds only secrets.
+- **Lost phone:** sign in with a recovery code, turn it off with another one, and set it up again. A user with neither the
+  app, a recovery code, a passkey nor a session needs the app's operator, who deletes their row in `two_factor` after
+  checking who they are.
+- **Replacing `BETTER_AUTH_SECRET`** makes stored secrets unreadable: app codes stop working (the log says
+  `UNSEAL_FAILED`), recovery codes keep working.
+- **Passkeys made before turning it on keep working.** Show the user their passkeys at that moment, so they can remove one
+  they do not know.
+- **Why not Better Auth's `twoFactor` plugin?** In 1.7.27 it asks for the second factor only after a password (or a
+  username or phone) sign-in, so emailed codes, links, GitHub and Google would skip it. It also accepts the same app code
+  again while it is valid, keeps recovery codes readable, and lets a signed-in user without a password read the secret
+  again or turn it off without a code. Its lockout does not count guesses made from a session.
 
 ## Password hashes (story 6.10)
 

@@ -30,7 +30,7 @@ Pre-1.0 beta; payments run in test mode only. An app is made with `npm create @t
 - [Audit Trail & Compliance Ledger](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/audit-trail.md): Immutable admin audit ledger and SOC2 CSV exports (production tier).
 - [Binary Asset Pipeline](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/binary-assets.md): Workspace asset metadata and R2 upload/download storage (beta tier).
 - [Multi-Gateway Checkout & Taxes](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/checkout-gateway.md): Multi-gateway checkout sessions, tax, and invoicing (beta tier).
-- [Core Authentication](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/core-auth.md): Passwordless sign-in (email codes, links, passkeys, GitHub, Google) on Better Auth; passwords on the paid profile. Outbox stores emails (production tier).
+- [Core Authentication](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/core-auth.md): Passwordless sign-in (email codes, links, passkeys, GitHub, Google) on Better Auth, with optional two-factor; passwords on the paid profile (production tier).
 - [Ledger & Credit Wallet](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/credit-wallet.md): Atomic double-entry credit ledger, balance invariant engine, and idempotency keys (beta tier).
 - [Cron & Distributed Alarms](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/cron-alarms.md): Workspace recurring cron schedules and run logs (beta tier).
 - [Data Privacy & GDPR Toolkit](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/data-privacy-gdpr.md): GDPR erasure cascade, data export, and user consent (beta tier).

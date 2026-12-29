@@ -1,5 +1,32 @@
 # Changelog
 
+## 2.9.0 — two-factor sign-in (story 14.8)
+
+### Added
+
+- Users can turn on two-factor sign-in with an authenticator app: `GET /auth/two-factor`, `POST /auth/two-factor/setup`,
+  `/enable`, `/disable` and `/recovery-codes`. Emailed codes, links, passwords, GitHub and Google then answer 403
+  `TWO_FACTOR_REQUIRED` with a challenge (a redirecting sign-in carries it in the URL fragment), and `POST
+  /auth/two-factor/verify` finishes the sign-in with an app code or a single-use recovery code. A passkey still signs in
+  on its own: user verification makes it two factors.
+- The step-up list (`STEP_UP_CHECKS`) has `secondFactorRecent`: with two-factor on, passkey changes, the email change and
+  account deletion need the second factor from the last 10 minutes. Turning it off and new recovery codes also need a code.
+- Migration `0003_two_factor.sql`: the global `two_factor` table, a nullable `session.secondFactorAt`, and a trigger that
+  refuses a session without it for a user with two-factor on. It only adds; nothing changes for users without it.
+- Sets the sdk's `secondFactor` request variable, which multi-workspace 2.2.0 reads for a workspace's two-factor rule.
+
+An app with its own sign-in page must handle `TWO_FACTOR_REQUIRED` and `#two-factor=` before its users turn this on; the
+reference app's page does.
+
+### Fixed
+
+- `/auth/login`, `/auth/register`, `/auth/logout` and `/auth/magic-link/confirm` copy each session cookie as its own
+  `Set-Cookie` line. When Better Auth set two (a sign-in with `rememberMe: false`), they were joined and a browser lost the second.
+- The step-up in front of passkey changes could be skipped with a stolen session: a session cookie written in an unusual
+  form, or a database error at that moment, was read as "no session" and the request went on to Better Auth. Cookie names
+  are now read the way Better Auth reads them, and that guard lets nothing through without a session it has read itself
+  (401 `UNAUTHENTICATED`, or 503 `SESSION_UNAVAILABLE` when it cannot be read). In every release since passkeys were added.
+
 ## 2.8.0 — sessions, email change and account deletion (story 14.7)
 
 ### Added

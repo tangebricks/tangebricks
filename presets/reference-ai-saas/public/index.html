@@ -68,6 +68,15 @@
         <button id="magic-confirm-button" type="button">Sign in</button>
         <button id="magic-cancel-button" type="button">Cancel</button>
       </section>
+      <section id="two-factor" hidden>
+        <form id="two-factor-form" autocomplete="off">
+          <h2>One more step</h2>
+          <p>Enter the code from your authenticator app, or one of your recovery codes.</p>
+          <label>Code <input name="code" required minlength="6" maxlength="40" autocomplete="one-time-code" /></label>
+          <button type="submit">Sign in</button>
+          <button id="two-factor-cancel" type="button">Cancel</button>
+        </form>
+      </section>
       <section id="reset-password" hidden>
         <form id="new-password">
           <h2>Choose a new password</h2>

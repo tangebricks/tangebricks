@@ -24,6 +24,7 @@ async function api(method, path, body) {
   }
   // Never keep the bearer token core-auth puts in the body: the HttpOnly cookie carries the session.
   if (data && typeof data === "object") delete data.token;
+  if (data && data.code === "TWO_FACTOR_REQUIRED" && data.twoFactor) challenge = data.twoFactor.challenge;
   return { ok: res.ok, status: res.status, data };
 }
 
@@ -35,7 +36,10 @@ const fields = (form) => Object.fromEntries(new FormData(form).entries());
 const landing = new URLSearchParams(window.location.hash.slice(1));
 let resetToken = landing.get("reset-token");
 let magicToken = landing.get("magic-token");
-if (resetToken || magicToken) window.history.replaceState(null, "", window.location.pathname);
+// Story 14.8: the waiting second step of a sign-in, for a user with two-factor on: from a sign-in's answer, or from the
+// fragment (/#two-factor=...) after GitHub or Google.
+let challenge = landing.get("two-factor");
+if (resetToken || magicToken || challenge) window.history.replaceState(null, "", window.location.pathname);
 const reason = (res) => (res.data && (res.data.message || (res.data.error && (res.data.error.message || res.data.error)))) || `HTTP ${res.status}`;
 
 async function showWorkspaces() {
@@ -84,7 +88,8 @@ async function loadMethods() {
 async function refresh() {
   $("reset-password").hidden = !resetToken;
   $("magic-confirm").hidden = Boolean(resetToken) || !magicToken;
-  if (resetToken || magicToken) {
+  $("two-factor").hidden = Boolean(resetToken || magicToken) || !challenge;
+  if (resetToken || magicToken || challenge) {
     $("signed-out").hidden = true;
     $("signed-in").hidden = true;
     return;
@@ -98,6 +103,18 @@ async function refresh() {
     await showWorkspaces();
     await showPasskeys();
   }
+}
+
+/** Story 14.8: when a sign-in asks for a second step, shows it. */
+async function secondStep() {
+  if (!challenge) return false;
+  codeEmail = null;
+  $("email-code-verify").reset();
+  $("email-code-verify").hidden = true;
+  $("email-code").hidden = false;
+  status("One more step: enter your code.");
+  await refresh();
+  return true;
 }
 
 // Story 6.17: sign-up and sign-in by emailed code. The answer is the same for a new and a known email.
@@ -121,6 +138,7 @@ $("email-code-verify").addEventListener("submit", async (event) => {
   const { otp, name } = fields(event.target);
   const res = await api("POST", "/api/auth/sign-in/email-otp", { email: codeEmail, otp, ...(name ? { name } : {}) });
   // Story 6.18: after a code sign-in the page offers a passkey (the signed-in panel's "Add a passkey").
+  if (await secondStep()) return;
   status(res.ok ? (passkeysOn() ? "Signed in. Add a passkey below to sign in faster next time." : "Signed in.") : `That code did not work: ${reason(res)}`);
   if (res.ok) {
     event.target.reset();
@@ -148,6 +166,7 @@ $("sign-up").addEventListener("submit", async (event) => {
 $("sign-in").addEventListener("submit", async (event) => {
   event.preventDefault();
   const res = await api("POST", "/api/auth/sign-in/email", fields(event.target));
+  if (await secondStep()) return;
   status(res.ok ? "Signed in." : `Sign-in failed: ${reason(res)}`);
   if (res.ok) await refresh();
 });
@@ -178,12 +197,29 @@ $("new-password").addEventListener("submit", async (event) => {
 $("magic-confirm-button").addEventListener("click", async () => {
   const res = await api("POST", "/api/auth/magic-link/confirm", { token: magicToken });
   magicToken = null;
+  if (await secondStep()) return;
   status(res.ok ? "Signed in." : "That sign-in link has expired or was already used. Ask for a new one.");
   await refresh();
 });
 
 $("magic-cancel-button").addEventListener("click", async () => {
   magicToken = null;
+  status("");
+  await refresh();
+});
+
+// Story 14.8: the second step, whichever way the sign-in started. A wrong code can be retried until the step expires.
+$("two-factor-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const res = await api("POST", "/api/auth/two-factor/verify", { ...fields(event.target), challenge });
+  event.target.reset();
+  if (res.ok || res.status === 401) challenge = null;
+  status(res.ok ? "Signed in." : `That code did not work: ${reason(res)}`);
+  if (!challenge) await refresh();
+});
+
+$("two-factor-cancel").addEventListener("click", async () => {
+  challenge = null;
   status("");
   await refresh();
 });
@@ -222,6 +258,13 @@ async function showPasskeys() {
 }
 
 $("add-passkey").addEventListener("click", async () => {
+  // Story 14.8: with two-factor on, adding a passkey needs a code, since a passkey signs in without one.
+  const twoFactor = await api("GET", "/api/auth/two-factor");
+  let twoFactorCode;
+  if (twoFactor.ok && twoFactor.data.enabled) {
+    twoFactorCode = (window.prompt("Enter a code from your authenticator app to add a passkey.") || "").trim();
+    if (!twoFactorCode) return;
+  }
   const options = await api("GET", "/api/auth/passkey/generate-register-options");
   if (!options.ok || !options.data) {
     status(`Could not start adding a passkey: ${reason(options)}`);
@@ -255,6 +298,7 @@ $("add-passkey").addEventListener("click", async () => {
       clientExtensionResults: credential.getClientExtensionResults(),
       authenticatorAttachment: credential.authenticatorAttachment || undefined,
     },
+    twoFactorCode,
   });
   status(res.ok ? "Passkey added. Next time, sign in with it." : `Could not add the passkey: ${reason(res)}`);
   await showPasskeys();

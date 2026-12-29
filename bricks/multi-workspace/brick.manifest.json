@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "kind": "brick",
   "id": "multi-workspace",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "trust": "first-party",
   "provides": [
     "workspace-context",
@@ -11,7 +11,8 @@
   "requires": [],
   "migrations": [
     "migrations/0001_multi_workspace.sql",
-    "migrations/0002_invite_email_expiry.sql"
+    "migrations/0002_invite_email_expiry.sql",
+    "migrations/0003_two_factor_rule.sql"
   ],
   "routePrefixes": [
     "workspaces"
@@ -70,6 +71,13 @@
       "defaultRoles": [
         "owner",
         "admin"
+      ]
+    },
+    {
+      "id": "workspace.set_two_factor",
+      "description": "Require two-factor sign-in of the members",
+      "defaultRoles": [
+        "owner"
       ]
     },
     {

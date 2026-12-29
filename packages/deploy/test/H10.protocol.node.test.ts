@@ -203,6 +203,7 @@ describe("a complete run", () => {
       "migration_applied",
       "migration_applied",
       "migration_applied",
+      "migration_applied", // story 14.8: multi-workspace 0003
       "migration_applied",
       "script_uploaded",
       "workflow_registered",

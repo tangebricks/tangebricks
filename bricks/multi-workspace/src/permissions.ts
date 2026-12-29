@@ -11,6 +11,7 @@ export const WORKSPACE_PERMISSIONS = {
   permissions: {
     "workspace.delete": { description: "Delete the workspace and all its data", defaultRoles: ["owner"] },
     "workspace.rename": { description: "Rename the workspace", defaultRoles: ["owner", "admin"] },
+    "workspace.set_two_factor": { description: "Require two-factor sign-in of the members", defaultRoles: ["owner"] },
     "invites.create": { description: "Invite someone to the workspace", defaultRoles: ["owner", "admin"] },
     "invites.revoke": { description: "Revoke a pending invite", defaultRoles: ["owner", "admin"] },
     "members.remove": { description: "Remove another member from the workspace", defaultRoles: ["owner", "admin"] },

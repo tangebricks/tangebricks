@@ -966,7 +966,7 @@ describe("build_project", () => {
     const summary = toolJson(reply);
     expect(summary).toMatchObject({
       project: "invoice-flow",
-      files: 17, // story 6.9: credit-wallet's 0005
+      files: 18, // story 6.9: credit-wallet's 0005; story 14.8: multi-workspace's 0003
       bricks: ["multi-workspace", "credit-wallet", "dynamic-entities"],
       entities: ["invoices"],
     });
@@ -1000,7 +1000,7 @@ describe("build_project", () => {
     const build = await db
       .prepare("SELECT project_hash, file_count, byte_count FROM mcp_builds WHERE project = 'invoice-flow'")
       .first<{ project_hash: string; file_count: number; byte_count: number }>();
-    expect(build).toEqual({ project_hash: summary.hash, file_count: 17, byte_count: summary.bytes }); // story 0.21: credit-wallet's rate limits add the px_rate_limits migration; story 2.3 its 0003; story 2.5 its 0004; story 2.8 multi-workspace's 0002; story 6.9 credit-wallet's 0005
+    expect(build).toEqual({ project_hash: summary.hash, file_count: 18, byte_count: summary.bytes }); // story 0.21: credit-wallet's rate limits add the px_rate_limits migration; story 2.3 its 0003; story 2.5 its 0004; story 2.8 multi-workspace's 0002; story 6.9 credit-wallet's 0005
   });
 
   it("the order the tools were called in does not change the project", async () => {
@@ -1020,16 +1020,16 @@ describe("build_project", () => {
     const first = toolJson(await callTool("build_project", { project: "again" }));
     const second = toolJson(await callTool("build_project", { project: "again" }));
     expect(second.hash).toBe(first.hash);
-    expect(await count("mcp_files", "again")).toBe(17);
+    expect(await count("mcp_files", "again")).toBe(18);
   });
 
   it("a rebuild after a change replaces the old files entirely: nothing from the earlier build is left", async () => {
     await readyProject("grow");
     await callTool("build_project", { project: "grow" });
-    expect(await count("mcp_files", "grow")).toBe(17); // story 2.8 (multi-workspace 0002); story 2.3 (credit-wallet 0003); story 0.21: credit-wallet's rate limits add the px_rate_limits migration; story 6.9 (credit-wallet 0005)
+    expect(await count("mcp_files", "grow")).toBe(18); // story 2.8 (multi-workspace 0002); story 2.3 (credit-wallet 0003); story 0.21: credit-wallet's rate limits add the px_rate_limits migration; story 6.9 (credit-wallet 0005)
     await callTool("define_entity", { project: "grow", entities: [{ name: "tasks", fields: [{ name: "title", type: "text" }] }] });
-    expect(toolJson(await callTool("build_project", { project: "grow" })).files).toBe(18);
-    expect(await count("mcp_files", "grow")).toBe(18);
+    expect(toolJson(await callTool("build_project", { project: "grow" })).files).toBe(19); // story 14.8: multi-workspace 0003
+    expect(await count("mcp_files", "grow")).toBe(19); // story 14.8: multi-workspace 0003
   });
 
   it("a project that cannot be built says why, builds nothing, and leaves an earlier build in place", async () => {
@@ -1067,7 +1067,7 @@ describe("build_project", () => {
     expect(hashes.size).toBe(1);
     const stored = (await db.prepare("SELECT path, content FROM mcp_files WHERE project = 'race' ORDER BY path").all<{ path: string; content: string }>())
       .results;
-    expect(stored).toHaveLength(17);
+    expect(stored).toHaveLength(18);
     expect(await projectHash(Object.fromEntries(stored.map((r) => [r.path, r.content])))).toBe([...hashes][0]);
   });
 

@@ -181,10 +181,11 @@ describe("compose", () => {
     // the entry's BUILD_SHA again, so both hashes move.
     // Story 14.1: hono 4.13.26 changes package.json and the bricks' patch bumps the same two files, so both hashes move.
     // Story 14.7: multi-workspace 2.1.0 (a version bump) changes the same two files, so both hashes move.
-    expect(await computeBuildHash(files)).toBe("eb2c4683bd3635d311cde8b47a9b7fb4536125b283adc600774024f86ff5f9d8");
+    // Story 14.8: multi-workspace 2.2.0 (its migration 0003, which moves the later ones up by one) moves both again.
+    expect(await computeBuildHash(files)).toBe("75add993d7208def7cf6ede1ce3d6d2b5366a5a6216b4db1215ffcaa0f4c3a4e");
     const two = assemble(TWO_BRICK_BLUEPRINT, catalog);
     if (!two.ok) throw new Error(two.errors.join("; "));
-    expect(await computeBuildHash(two.files)).toBe("f71c10194c18b24b672a9095bb37b372623ae1302201037513eb357537edb9cc");
+    expect(await computeBuildHash(two.files)).toBe("1bfab74af141a01e43a58036a5b45c1cfe95e4bc5f3723db1a8564135b91cff7");
   });
 
   test.each([

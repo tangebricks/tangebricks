@@ -1,7 +1,10 @@
-import type { MiddlewareHandler } from "hono";
-import type { AuthUser } from "@tangebricks/sdk";
+import type { Context, MiddlewareHandler } from "hono";
+import { SECOND_FACTOR_VAR } from "@tangebricks/sdk";
+import type { AuthUser, SecondFactorState } from "@tangebricks/sdk";
 import { resolveAuthSession } from "./auth.ts";
-import type { AuthEnv } from "./auth.ts";
+import type { AuthEnv, AuthSession } from "./auth.ts";
+import { STEP_UP_SECONDS } from "./step-up.ts";
+import { secondFactorTime, twoFactorOn } from "./two-factor.ts";
 
 declare module "hono" {
   interface ContextVariableMap {
@@ -21,6 +24,34 @@ declare module "hono" {
 /** What the core-auth middleware and routes read and write on the request context. */
 export type AuthAppEnv = { Bindings: AuthEnv; Variables: { user?: AuthUser } };
 
+/** Sets the signed-in user, their session and (story 14.8) how to ask about their second factor. */
+function setIdentity(c: Context<AuthAppEnv>, user: AuthUser, session: AuthSession): void {
+  c.set("user", {
+    uid: user.id,
+    email: user.email,
+    displayName: user.displayName ?? undefined,
+  });
+  c.set("authSession", {
+    id: session.id,
+    userId: session.userId,
+    email: session.email,
+    displayName: session.displayName,
+    expiresAt: session.expiresAt,
+    signedInAt: session.signedInAt,
+    emailVerified: user.emailVerified === true,
+  });
+  const db = c.env.DB;
+  const secondFactor: SecondFactorState = {
+    userId: session.userId,
+    enabled: () => twoFactorOn(db, session.userId),
+    provenRecently: async () => {
+      const at = await secondFactorTime(db, session.userId, session.id);
+      return typeof at === "number" && Date.now() - at <= STEP_UP_SECONDS * 1000;
+    },
+  };
+  c.set(SECOND_FACTOR_VAR as never, secondFactor as never);
+}
+
 /** core-auth's own endpoints, as the assembled app mounts them (`/api/auth/...`). */
 const AUTH_ENDPOINT = /^\/api\/auth\//;
 
@@ -33,20 +64,7 @@ const AUTH_ENDPOINT = /^\/api\/auth\//;
 export const sessionMiddleware: MiddlewareHandler<AuthAppEnv> = async (c, next) => {
   const { user, session, presentedCredentials } = await resolveAuthSession(c.env, c.req.raw);
   if (user && session) {
-    c.set("user", {
-      uid: user.id,
-      email: user.email,
-      displayName: user.displayName ?? undefined,
-    });
-    c.set("authSession", {
-      id: session.id,
-      userId: session.userId,
-      email: session.email,
-      displayName: session.displayName,
-      expiresAt: session.expiresAt,
-      signedInAt: session.signedInAt,
-      emailVerified: user.emailVerified === true,
-    });
+    setIdentity(c, user, session);
     await next();
     return;
   }
@@ -67,20 +85,7 @@ export const sessionMiddleware: MiddlewareHandler<AuthAppEnv> = async (c, next) 
 export const requireAuth: MiddlewareHandler<AuthAppEnv> = async (c, next) => {
   const { user, session, presentedCredentials } = await resolveAuthSession(c.env, c.req.raw);
   if (user && session) {
-    c.set("user", {
-      uid: user.id,
-      email: user.email,
-      displayName: user.displayName ?? undefined,
-    });
-    c.set("authSession", {
-      id: session.id,
-      userId: session.userId,
-      email: session.email,
-      displayName: session.displayName,
-      expiresAt: session.expiresAt,
-      signedInAt: session.signedInAt,
-      emailVerified: user.emailVerified === true,
-    });
+    setIdentity(c, user, session);
     await next();
     return;
   }
