@@ -853,7 +853,7 @@ POST /api/orgs/:orgId/cloudflare-tokens/verify-and-save
     calls recordStudioAuditLog
     guard authorizeOrgTokenCustody(db, resolved.caller, orgId, "connect") -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
-    guard verifyDeployTokenForRoute(c.env, plaintextToken, parsed.data.accountId) -> exits if !verified.ok with its own answer
+    guard verifyDeployTokenForRoute(c.env, plaintextToken, parsed.data.accountId, appOptions.deploy) -> exits if !verified.ok with its own answer
     calls completeTokenConnection
 POST /api/orgs/:orgId/cloudflare-tokens/:tokenRef/recheck
     runs m1 m2 m3
@@ -863,7 +863,7 @@ POST /api/orgs/:orgId/cloudflare-tokens/:tokenRef/recheck
     guard authorizeOrgTokenCustody(db, resolved.caller, orgId, "connect") -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
     guard simulationHookRefusal(c.env, body) -> exits if hookRefused with 400
-    guard verifyDeployTokenForRoute(c.env, tokenToVerify, existingMeta.accountId) -> exits if !recheckVerified.ok with its own answer
+    guard verifyDeployTokenForRoute(c.env, tokenToVerify, existingMeta.accountId, appOptions.deploy) -> exits if !recheckVerified.ok with its own answer
     calls completeTokenConnection
 POST /api/orgs/:orgId/connected-projects
     runs m1 m2 m3
@@ -1015,7 +1015,7 @@ POST /api/projects/:project/sandbox/promote-to-byoc
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", bodyData?.orgId ?? c.req.query("orgId") ?? c.req.header("x-org-id"), "deploy") -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
-    guard verifyDeployTokenForRoute(c.env, inlineToken, bodyData?.accountId) -> exits if !inlineVerified.ok with its own answer [when inlineToken]
+    guard verifyDeployTokenForRoute(c.env, inlineToken, bodyData?.accountId, appOptions.deploy) -> exits if !inlineVerified.ok with its own answer [when inlineToken]
     guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "promote_to_byoc", env: bodyData?.deployProduction ? "production" : "preview", target: byocDestination.accountId, blueprintRev: await currentBlueprintRevision(c.env, project), planFingerprint: await sha256Hex(JSON.stringify({ accountId: byocDestination.accountId, token: byocDestination.token, buildHash: sandboxSummary.buildHash, deployProduction: bodyData?.deployProduction === true, confirmDestructive: bodyData?.confirmDestructive === true, confirmedMigrationNames: [...(bodyData?.confirmedMigrationNames ?? [])].sort()})), summary: { accountId: byocDestination.accountId, accountName: inlineVerification?.accountName ?? existingByocToken?.accountName ?? null, token: byocDestination.token.startsWith("ref:") ? byocDestination.token : "inline token (sha256 bound)", buildHash: sandboxSummary.buildHash, deployProduction: bodyData?.deployProduction === true}}, bodyData?.approvalId) -> exits if byocGate with its own answer
     refuses ctx.status if !ctx.ok
     calls executeEnvironmentDeployment
@@ -1611,7 +1611,7 @@ studioMcpToolList
 upsertPushSubscription
     calls prunePushSubscriptions
 verifyDeployTokenForRoute
-    body eedc77d8
+    body 6c4453ee
     guard verifyCloudflareToken(token, account || undefined, { client }) -> returned
     refuses its own answer if error instanceof RequestGuardError
 writeMcpTokenScopes
