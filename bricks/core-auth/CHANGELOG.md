@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.8.0 — sessions, email change and account deletion (story 14.7)
+
+### Added
+
+- `GET /auth/sessions` lists the caller's own live sessions (device, last use, which is current), `DELETE
+  /auth/sessions/:id` signs one out and `POST /auth/sessions/revoke-others` all but the current. A revoked session is
+  refused on its next request. No token is in any answer; another user's session id is 404.
+- `POST /auth/email-change/request` and `/confirm`: change your email with a code sent to the new address. The other
+  sessions and any pending password-reset link stop working, and the old address is told.
+- `POST /auth/account/delete`: delete your own account. With multi-workspace 2.1.0 wired in, memberships go too and the
+  last owner of a workspace is refused (option `accountDeletionGuard`, capability `account-deletion-guard`).
+- The email change and the deletion need a sign-in from the last 10 minutes, the rule passkey changes already had. It is
+  now `src/step-up.ts`: `requireStepUp`, `stepUpRefusal`, `signedInRecently`, `emailProven`, `STEP_UP_CHECKS` and `STEP_UP_SECONDS`.
+
+### Changed
+
+- The session lookup records when a session was last used (its `updatedAt`), at most once per 5 minutes: one small D1
+  write. No migration.
+
 ## 2.7.2 — the session lookup retries a temporary D1 error (story 4.29)
 
 ### Changed

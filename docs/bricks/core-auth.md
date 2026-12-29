@@ -2,7 +2,7 @@
 
 # Core Authentication
 
-`@tangebricks/core-auth` · version 2.7.2 · production tier · identity
+`@tangebricks/core-auth` · version 2.8.0 · production tier · identity
 
 > Passwordless sign-in (email codes, links, passkeys, GitHub, Google) on Better Auth; passwords on the paid profile. Outbox stores emails.
 
@@ -25,6 +25,12 @@ More in the brick's [README](../../bricks/core-auth/README.md).
 | POST | `/api/auth/logout` | End the caller's session |
 | GET | `/api/auth/me` | The signed-in user and session |
 | POST | `/api/auth/magic-link/confirm` | Complete an emailed sign-in link |
+| GET | `/api/auth/sessions` | The caller's own signed-in sessions |
+| POST | `/api/auth/sessions/revoke-others` | Sign out every other session of the caller |
+| DELETE | `/api/auth/sessions/:id` | Sign out one of the caller's sessions |
+| POST | `/api/auth/email-change/request` | Email a code to the caller's new address |
+| POST | `/api/auth/email-change/confirm` | Change the caller's email with the code |
+| POST | `/api/auth/account/delete` | Delete the caller's account |
 | ALL | `/api/auth/*` | The auth library's own endpoints |
 
 ## Settings
@@ -62,7 +68,7 @@ Skipped conformance checks:
 
 ## Attack tests
 
-Cross-tenant attack suite: 120 cases over 21 routes, 0 failures. What it attacks: [threat model](../threat-model.md).
+Cross-tenant attack suite: 163 cases over 27 routes, 0 failures. What it attacks: [threat model](../threat-model.md).
 
 | Method | Route | Cases | Failures |
 | :-- | :-- | --: | :-- |
@@ -84,9 +90,15 @@ Cross-tenant attack suite: 120 cases over 21 routes, 0 failures. What it attacks
 | POST | `/api/auth/passkey/verify-authentication` | 6 | 0 |
 | GET | `/api/auth/passkey/generate-register-options` | 5 | 0 |
 | POST | `/api/auth/passkey/verify-registration` | 6 | 0 |
+| POST | `/api/auth/email-change/request` | 7 | 0 |
+| POST | `/api/auth/email-change/confirm` | 7 | 0 |
 | GET | `/api/auth/methods` | 5 | 0 |
 | POST | `/api/auth/logout` | 6 | 0 |
 | GET | `/api/auth/me` | 5 | 0 |
+| GET | `/api/auth/sessions` | 6 | 0 |
+| POST | `/api/auth/sessions/revoke-others` | 7 | 0 |
+| POST | `/api/auth/account/delete` | 7 | 0 |
+| DELETE | `/api/auth/sessions/:id` | 9 | 0 |
 
 Not attacked:
 
