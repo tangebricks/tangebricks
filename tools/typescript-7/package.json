@@ -1,0 +1,14 @@
+{
+  "name": "@tangebricks/typescript-7",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "TypeScript 7 for this repository's own type check, as the command tsc7.",
+  "type": "module",
+  "bin": {
+    "tsc7": "./tsc7.mjs"
+  },
+  "dependencies": {
+    "typescript-7": "npm:typescript@7.1.2"
+  }
+}

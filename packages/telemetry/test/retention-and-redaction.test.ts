@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { runGraph } from "@tangebricks/runtime";
-import type { BrickManifest, D1Like, Executors, Registry } from "@tangebricks/sdk";
+import type { BrickManifest, D1Like, Executor, Executors, Registry } from "@tangebricks/sdk";
 import { z } from "zod";
 import {
   REDACTED_PLACEHOLDER,
@@ -177,7 +177,7 @@ describe("Story 8.2 — Configurable Retention, Step I/O Toggle & Redaction Audi
       ],
     ]);
 
-    const executors: Executors = new Map([
+    const executors: Executors = new Map<string, Executor>([
       ["test.trigger", async (ctx) => ({ out: ctx.payload })],
       [
         "test.worker",
