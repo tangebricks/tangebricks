@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Studio makes far fewer database round trips.** Studio's pages made 33 to 107 one-by-one database calls per
+  request, most of them checking tables that were already there. `/api/auth/me` and a project load now make 5. Sessions,
+  roles, memberships and tokens are still read by every request, so a sign-out or a role change holds on the next one.
 - **Reauthorizing a connection in Studio keeps its scope.** Signing in again through OAuth used to save the connection
   as shared by every workspace of the project, in the preview environment. It now keeps its own workspace and
   environment. If you reauthorized a connection limited to one workspace, check its scope and connect it again if needed.
