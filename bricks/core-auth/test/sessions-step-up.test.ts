@@ -391,7 +391,7 @@ describe("email change (story 14.7)", () => {
     expect((await call(app, "POST", "/api/auth/email-change/confirm", { token: bob.token, body: { newEmail: "new@example.test", code } })).status).toBe(400);
 
     const done = await call(app, "POST", "/api/auth/email-change/confirm", { token: alice.token, body: { newEmail: "new@example.test", code } });
-    expect(done.json).toEqual({ ok: true, email: "new@example.test", otherSessionsRevoked: true });
+    expect(done.json).toEqual({ ok: true, email: "new@example.test", otherSessionsRevoked: true, providersUnlinked: true });
     expect(await emailOf(alice.userId)).toBe("new@example.test");
     expect([await alive(app, alice.token), await alive(app, other.token), await alive(app, bob.token)]).toEqual([true, false, true]);
     expect(await count("passkey")).toBe(1);
@@ -455,7 +455,7 @@ describe("email change (story 14.7)", () => {
       env: { ...TEST_ENV, DB },
     });
     expect(lost).toBeGreaterThan(0);
-    expect(res.json).toEqual({ ok: true, email: "new@example.test", otherSessionsRevoked: true });
+    expect(res.json).toEqual({ ok: true, email: "new@example.test", otherSessionsRevoked: true, providersUnlinked: true });
     expect([await alive(app, alice.token), await alive(app, other.token)]).toEqual([true, false]);
     expect((await mails(app, "alice@example.test")).some((m) => m.kind === "email-changed")).toBe(true);
   });

@@ -45,13 +45,20 @@ describe("manifest secret declarations (story 1.19)", () => {
     expect(ManifestSchema.safeParse({ ...baseBrick, secrets: [declaration] }).success).toBe(false);
   });
 
-  test("core-auth: BETTER_AUTH_SECRET is generated, the GitHub, Google and Turnstile credentials are optional", () => {
+  test("core-auth: BETTER_AUTH_SECRET is generated, the sign-in providers' and Turnstile's credentials are optional", () => {
     expect(secretDeclarations(catalog.bricks["core-auth"]!.manifest)).toEqual([
       { name: "BETTER_AUTH_SECRET", optional: false, generate: "random-32-bytes" },
       { name: "GITHUB_CLIENT_ID", optional: true },
       { name: "GITHUB_CLIENT_SECRET", optional: true },
       { name: "GOOGLE_CLIENT_ID", optional: true },
       { name: "GOOGLE_CLIENT_SECRET", optional: true },
+      { name: "MICROSOFT_CLIENT_ID", optional: true },
+      { name: "MICROSOFT_CLIENT_SECRET", optional: true },
+      { name: "MICROSOFT_TENANT_ID", optional: true },
+      { name: "APPLE_CLIENT_ID", optional: true },
+      { name: "APPLE_TEAM_ID", optional: true },
+      { name: "APPLE_KEY_ID", optional: true },
+      { name: "APPLE_PRIVATE_KEY", optional: true },
       { name: "TURNSTILE_SECRET_KEY", optional: true },
     ]);
   });

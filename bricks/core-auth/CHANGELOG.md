@@ -1,11 +1,28 @@
 # Changelog
 
-## 2.9.0 — two-factor sign-in (story 14.8)
+## 2.9.0 — two-factor sign-in (story 14.8), Microsoft and Apple sign-in (story 14.9)
 
 ### Added
 
+- Sign-in with Microsoft and with Apple, each on once its secrets are set: `MICROSOFT_CLIENT_ID` and
+  `MICROSOFT_CLIENT_SECRET` (`MICROSOFT_TENANT_ID` limits who may sign in), or `APPLE_CLIENT_ID`, `APPLE_TEAM_ID`,
+  `APPLE_KEY_ID` and `APPLE_PRIVATE_KEY`. The README has every step in both portals. Not run against the real Microsoft or
+  Apple yet: only against made-up answers and keys. Users with a personal Microsoft account may be refused.
+- For these two the ID token's signature, issuer, audience, age and nonce are checked, and an email the provider does not
+  vouch for never starts or joins an account. A refusal does not say whether the address has one.
+- Apple's client secret is signed for each use from the `.p8` key, so none expires. The name Apple sends goes on in a
+  short-lived cookie, not in an address that request logs keep.
+- `MICROSOFT_TENANT_ID` is `organizations` when left out: Microsoft's documentation does not settle whether the verified-email
+  claim comes with `common`. No token of these two providers is stored.
+- A callback for a provider that is not set up answers 404.
+- A user is told by email when a sign-in provider is added to their account. With two-factor on, a provider is added only
+  from a signed-in session (`link_while_signed_in` otherwise). The last way in can be unlinked only when emailed codes will work instead.
+- A confirmed email change unlinks every sign-in provider (passwords and passkeys stay), so an account of the old address,
+  a former employer's for one, no longer signs in. The user can link providers again. A link or sign-in under way during the change
+  does not outlive it. `email-change/confirm` also answers `providersUnlinked`.
+- Return addresses are checked more strictly: one whose path starts with `//` answers 400.
 - Users can turn on two-factor sign-in with an authenticator app: `GET /auth/two-factor`, `POST /auth/two-factor/setup`,
-  `/enable`, `/disable` and `/recovery-codes`. Emailed codes, links, passwords, GitHub and Google then answer 403
+  `/enable`, `/disable` and `/recovery-codes`. Emailed codes, links, passwords and every sign-in provider then answer 403
   `TWO_FACTOR_REQUIRED` with a challenge (a redirecting sign-in carries it in the URL fragment), and `POST
   /auth/two-factor/verify` finishes the sign-in with an app code or a single-use recovery code. A passkey still signs in
   on its own: user verification makes it two factors.

@@ -448,6 +448,9 @@ importers:
       '@tangebricks/omnichannel-outbound':
         specifier: workspace:*
         version: link:../omnichannel-outbound
+      '@tangebricks/platform-admin':
+        specifier: workspace:*
+        version: link:../platform-admin
       '@tangebricks/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
