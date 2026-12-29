@@ -1,4 +1,4 @@
-import type { MiddlewareHandler } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 import type { AuthAppEnv } from "./middleware.ts";
 
 /**
@@ -24,10 +24,10 @@ export interface StepUpRefusal {
 }
 
 /**
- * One condition of the step-up. `action` completes the sentence "<action> needs ...". A new factor (an authenticator app,
- * for example) is one more check in the lists the routes pass; the routes themselves do not change.
+ * One condition of the step-up. `action` completes the sentence "<action> needs ...". `c` is the request: a check that
+ * needs more than the subject reads the database (`c.env.DB`) or a header from it.
  */
-export type StepUpCheck = (subject: StepUpSubject, action: string) => StepUpRefusal | null | Promise<StepUpRefusal | null>;
+export type StepUpCheck = (subject: StepUpSubject, action: string, c: Context<AuthAppEnv>) => StepUpRefusal | null | Promise<StepUpRefusal | null>;
 
 /** The session signed in within STEP_UP_SECONDS. A missing or unreadable time is refused. */
 export const signedInRecently: StepUpCheck = (subject, action) => {
@@ -43,21 +43,33 @@ export const signedInRecently: StepUpCheck = (subject, action) => {
 export const emailProven: StepUpCheck = (subject, action) =>
   subject.emailVerified ? null : { code: "EMAIL_NOT_VERIFIED", message: `${action} needs an account with a proven email: sign in with an emailed code first` };
 
+/**
+ * The conditions of every sensitive change core-auth offers (passkeys, email, account deletion). A further factor, such as
+ * an authenticator app, is added here once and then holds for all of them.
+ */
+export const STEP_UP_CHECKS: readonly StepUpCheck[] = [signedInRecently];
+
 /** The first refusal among `checks`, in order, or null when the subject passes them all. */
-export async function stepUpRefusal(subject: StepUpSubject, action: string, checks: readonly StepUpCheck[]): Promise<StepUpRefusal | null> {
+export async function stepUpRefusal(
+  c: Context<AuthAppEnv>,
+  subject: StepUpSubject,
+  action: string,
+  checks: readonly StepUpCheck[],
+): Promise<StepUpRefusal | null> {
   for (const check of checks) {
-    const refusal = await check(subject, action);
+    const refusal = await check(subject, action, c);
     if (refusal) return refusal;
   }
   return null;
 }
 
 /** Route guard, after `requireAuth`: 403 with the refusal's code unless the caller's session passes every check. */
-export function requireStepUp(action: string, checks: readonly StepUpCheck[]): MiddlewareHandler<AuthAppEnv> {
+export function requireStepUp(action: string, checks: readonly StepUpCheck[] = STEP_UP_CHECKS): MiddlewareHandler<AuthAppEnv> {
   return async (c, next) => {
     const session = c.get("authSession");
     if (!session) return c.json({ error: { code: "UNAUTHENTICATED", message: "unauthenticated" } }, 401);
     const refusal = await stepUpRefusal(
+      c,
       { userId: session.userId, sessionId: session.id, emailVerified: session.emailVerified === true, signedInAt: session.signedInAt },
       action,
       checks,

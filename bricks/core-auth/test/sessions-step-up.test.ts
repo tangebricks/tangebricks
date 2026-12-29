@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { Hono } from "hono";
 import { beforeEach, describe, expect, test } from "vitest";
 import { PX_RATE_LIMITS_DDL, applyMigration } from "@tangebricks/sdk";
-import type { D1Like } from "@tangebricks/sdk";
+import type { AccountDeletionGuard, D1Like } from "@tangebricks/sdk";
 import { accountDeletionGuard, createWorkspaceRoutes } from "@tangebricks/multi-workspace";
 import { createMessageRoutes, transactionalEmail } from "@tangebricks/omnichannel-outbound";
 import outbox1 from "../../omnichannel-outbound/migrations/0001_omnichannel_outbound.sql?raw";
@@ -14,7 +14,7 @@ import authMigrationSql from "../migrations/0001_core_auth.sql?raw";
 import passkeyMigrationSql from "../migrations/0002_passkeys.sql?raw";
 import manifest from "../brick.manifest.json";
 import { deviceLabel } from "../src/device-label.ts";
-import { SESSION_TOUCH_SECONDS, STEP_UP_SECONDS, createAuthRoutes, requireStepUp, sessionMiddleware, signedInRecently, stepUpRefusal } from "../src/index.ts";
+import { SESSION_TOUCH_SECONDS, STEP_UP_CHECKS, STEP_UP_SECONDS, createAuthRoutes, requireStepUp, sessionMiddleware, signedInRecently } from "../src/index.ts";
 import type { AuthEnv, StepUpCheck } from "../src/index.ts";
 
 // Story 14.7: a user's own sessions, and the step-up in front of the email change and account deletion.
@@ -54,25 +54,38 @@ beforeEach(async () => {
     await applyMigration(db, sql);
 });
 
-function buildApp(options: { mailer?: boolean } = {}) {
+function buildApp(options: { mailer?: boolean; guard?: AccountDeletionGuard } = {}) {
   const app = new Hono<{ Bindings: AuthEnv }>();
   app.use("/api/*", sessionMiddleware);
-  app.route("/api", createAuthRoutes({ authProfile: "paid", accountDeletionGuard, ...(options.mailer === false ? {} : { mailer: transactionalEmail }) }));
+  app.route(
+    "/api",
+    createAuthRoutes({
+      authProfile: "paid",
+      accountDeletionGuard: options.guard ?? accountDeletionGuard,
+      ...(options.mailer === false ? {} : { mailer: transactionalEmail }),
+    }),
+  );
   app.route("/api", createMessageRoutes());
   app.route("/api", createWorkspaceRoutes());
   return app;
 }
 type App = ReturnType<typeof buildApp>;
 
-async function call(app: App, method: string, path: string, init: { token?: string; cookie?: string; body?: unknown; agent?: string; origin?: string } = {}) {
+async function call(
+  app: App,
+  method: string,
+  path: string,
+  init: { token?: string; cookie?: string; body?: unknown; agent?: string; origin?: string; ip?: string; env?: AuthEnv } = {},
+) {
   const headers = new Headers({ origin: init.origin ?? ORIGIN });
   if (init.token) headers.set("authorization", `Bearer ${init.token}`);
   if (init.cookie) headers.set("cookie", init.cookie);
+  if (init.ip) headers.set("cf-connecting-ip", init.ip);
   if (init.agent) headers.set("user-agent", init.agent);
   if (init.body !== undefined) headers.set("content-type", "application/json");
   const res = await app.fetch(
     new Request(`${ORIGIN}${path}`, { method, headers, ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}) }),
-    TEST_ENV,
+    init.env ?? TEST_ENV,
   );
   const text = await res.text();
   let json: any = {};
@@ -117,6 +130,24 @@ const age = async (app: App, token: string, seconds: number) => {
 const count = async (table: string, where = "1=1") =>
   Number((await db.prepare(`SELECT COUNT(*) AS n FROM "${table}" WHERE ${where}`).first<{ n: number }>())!.n);
 const emailOf = async (userId: string) => (await db.prepare('SELECT "email" FROM "user" WHERE "id" = ?').bind(userId).first<{ email: string }>())?.email;
+
+/** The database with statements that match `pattern` handed to `run` instead. */
+function intercept(pattern: RegExp, run: (execute: () => Promise<any>) => Promise<unknown>): D1Like {
+  return {
+    batch: (statements: never[]) => db.batch(statements),
+    exec: () => Promise.reject(new Error("not used")), // Better Auth knows a D1 database by batch, exec and prepare.
+    prepare: (sqlText: string) => {
+      const statement = db.prepare(sqlText);
+      if (!pattern.test(sqlText)) return statement;
+      return {
+        bind: (...values: unknown[]) => {
+          const hooked = () => run(() => statement.bind(...values).run());
+          return { run: hooked, all: hooked, first: hooked, raw: hooked };
+        },
+      };
+    },
+  } as unknown as D1Like;
+}
 
 describe("list and revoke your own sessions (story 14.7)", () => {
   test("lists only the caller's live sessions, with device, last use and which is current, and no token in any form", async () => {
@@ -214,6 +245,15 @@ describe("list and revoke your own sessions (story 14.7)", () => {
     const after = (await row())!;
     expect(Date.now() - Date.parse(after.updatedAt)).toBeLessThan(30_000);
     expect(after.createdAt).toBe(before.createdAt);
+    // Several requests at once: only one of them writes.
+    await set(SESSION_TOUCH_SECONDS + 1);
+    let writes = 0;
+    const DB = intercept(/^UPDATE "session" SET "updatedAt"/, async (execute) => {
+      const result = await execute();
+      writes += Number(result.meta?.changes ?? 0);
+    });
+    await Promise.all(Array.from({ length: 5 }, () => call(app, "GET", "/api/workspaces", { token: alice.token, env: { ...TEST_ENV, DB } })));
+    expect(writes).toBe(1);
   });
 
   test("no session, a forged one, and a user another identity set are all refused on every route", async () => {
@@ -277,14 +317,14 @@ describe("step-up (story 14.7)", () => {
   test("Better Auth's own email-change and delete endpoints stay off, so they are no way around it", async () => {
     const app = buildApp();
     const alice = await signIn(app, "alice@example.test");
-    for (const [path, body] of [
-      ["/api/auth/change-email", { newEmail: "new@example.test" }],
-      ["/api/auth/email-otp/request-email-change", { newEmail: "new@example.test" }],
-      ["/api/auth/email-otp//change-email", { newEmail: "new@example.test", otp: "123456" }],
-      ["/api/auth/update-user", { email: "new@example.test" }],
-      ["/api/auth/delete-user", {}],
+    for (const [path, body, status] of [
+      ["/api/auth/change-email", { newEmail: "new@example.test" }, 400],
+      ["/api/auth/email-otp/request-email-change", { newEmail: "new@example.test" }, 404],
+      ["/api/auth/email-otp//change-email", { newEmail: "new@example.test", otp: "123456" }, 404],
+      ["/api/auth/update-user", { email: "new@example.test" }, 400],
+      ["/api/auth/delete-user", {}, 404],
     ] as const) {
-      expect((await call(app, "POST", path, { token: alice.token, body })).status, path).toBeGreaterThanOrEqual(400);
+      expect((await call(app, "POST", path, { token: alice.token, body })).status, path).toBe(status);
     }
     expect(await emailOf(alice.userId)).toBe("alice@example.test");
   });
@@ -298,17 +338,28 @@ describe("step-up (story 14.7)", () => {
   });
 
   test("checks are a list: one more factor plugs in, runs after the others and refuses with its own code", async () => {
-    const secondFactor: StepUpCheck = async (subject) => (subject.userId === "with-totp" ? null : { code: "TOTP_REQUIRED", message: "x" });
-    const subject = { userId: "u", sessionId: "s", emailVerified: true, signedInAt: new Date() };
-    const checks = [signedInRecently, secondFactor];
-    expect((await stepUpRefusal(subject, "this", checks))?.code).toBe("TOTP_REQUIRED");
-    expect(await stepUpRefusal({ ...subject, userId: "with-totp" }, "this", checks)).toBeNull();
-    for (const signedInAt of [undefined, "not a date", new Date(Date.now() - old * 1000)]) {
-      expect((await stepUpRefusal({ ...subject, signedInAt }, "this", checks))?.code).toBe("SIGN_IN_AGAIN");
-    }
+    // A factor that needs the database, as an enrolled authenticator app will.
+    const secondFactor: StepUpCheck = async (subject, _action, c) => {
+      const row = await c.env.DB.prepare('SELECT "image" FROM "user" WHERE "id" = ?').bind(subject.userId).first<{ image: string | null }>();
+      return row?.image === "factor-passed" ? null : { code: "TOTP_REQUIRED", message: "x" };
+    };
+    const base = buildApp();
+    const alice = await signIn(base, "alice@example.test");
     const app = new Hono<{ Bindings: AuthEnv }>();
-    app.get("/x", requireStepUp("this", checks), (c) => c.text("ok"));
-    expect((await app.request("/x")).status).toBe(401);
+    app.use("*", sessionMiddleware);
+    app.get("/x", requireStepUp("this", [...STEP_UP_CHECKS, secondFactor]), (c) => c.text("ok"));
+    const x = (token?: string) => call(app as unknown as App, "GET", "/x", token ? { token } : {});
+    expect((await x()).status).toBe(401);
+    expect((await x(alice.token)).json.error.code).toBe("TOTP_REQUIRED");
+    await db.prepare('UPDATE "user" SET "image" = ? WHERE "id" = ?').bind("factor-passed", alice.userId).run();
+    expect((await x(alice.token)).text).toBe("ok");
+    await age(base, alice.token, old);
+    expect((await x(alice.token)).json.error.code).toBe("SIGN_IN_AGAIN");
+    for (const signedInAt of [undefined, "not a date"]) {
+      expect(await signedInRecently({ userId: "u", sessionId: "s", emailVerified: true, signedInAt }, "this", {} as never)).toMatchObject({
+        code: "SIGN_IN_AGAIN",
+      });
+    }
   });
 });
 
@@ -348,9 +399,12 @@ describe("email change (story 14.7)", () => {
     const told = (await mails(app, "alice@example.test")).find((m) => m.kind === "email-changed");
     expect(told).toBeDefined();
     expect(told!.body).not.toContain("new@example.test");
-    expect(
-      (await call(app, "POST", "/api/auth/email-change/confirm", { token: alice.token, body: { newEmail: "new@example.test", code } })).status,
-    ).toBeGreaterThanOrEqual(400);
+    // The code worked once: sent again it changes nothing, and with the email moved back it does not work either.
+    const replay = () => call(app, "POST", "/api/auth/email-change/confirm", { token: alice.token, body: { newEmail: "new@example.test", code } });
+    expect((await replay()).json.error.code).toBe("EMAIL_UNCHANGED");
+    await db.prepare('UPDATE "user" SET "email" = ? WHERE "id" = ?').bind("alice@example.test", alice.userId).run();
+    expect((await replay()).json.error.code).toBe("INVALID_CODE");
+    await db.prepare('UPDATE "user" SET "email" = ? WHERE "id" = ?').bind("new@example.test", alice.userId).run();
     expect((await signIn(app, "new@example.test")).userId).toBe(alice.userId);
   });
 
@@ -381,6 +435,39 @@ describe("email change (story 14.7)", () => {
     for (let i = 0; i < 3; i += 1) expect((await confirm("guess@example.test", right === "000000" ? "111111" : "000000")).status).toBe(400);
     expect((await confirm("guess@example.test", right)).json.error.code).toBe("INVALID_CODE");
     expect(await emailOf(alice.userId)).toBe("alice@example.test");
+  });
+
+  test("an error after the email was written still ends the other sessions and tells the old address", async () => {
+    const app = buildApp();
+    const alice = await signIn(app, "alice@example.test");
+    const other = await signIn(app, "alice@example.test");
+    await call(app, "POST", "/api/auth/email-change/request", { token: alice.token, body: { newEmail: "new@example.test" } });
+    const code = codeIn((await mails(app, "new@example.test"))[0]?.body);
+    let lost = 0;
+    const DB = intercept(/^update "user"/i, async (execute) => {
+      await execute();
+      lost += 1;
+      throw new Error("Network connection lost.");
+    });
+    const res = await call(app, "POST", "/api/auth/email-change/confirm", {
+      token: alice.token,
+      body: { newEmail: "new@example.test", code },
+      env: { ...TEST_ENV, DB },
+    });
+    expect(lost).toBeGreaterThan(0);
+    expect(res.json).toEqual({ ok: true, email: "new@example.test", otherSessionsRevoked: true });
+    expect([await alive(app, alice.token), await alive(app, other.token)]).toEqual([true, false]);
+    expect((await mails(app, "alice@example.test")).some((m) => m.kind === "email-changed")).toBe(true);
+  });
+
+  test("with a client address, Better Auth's own limit of 3 a minute answers 429 in this brick's shape", async () => {
+    const app = buildApp();
+    const alice = await signIn(app, "alice@example.test");
+    const confirm = () =>
+      call(app, "POST", "/api/auth/email-change/confirm", { token: alice.token, ip: "203.0.113.77", body: { newEmail: "new@example.test", code: "000000" } });
+    for (let i = 0; i < 3; i += 1) expect((await confirm()).status).toBe(400);
+    const limited = await confirm();
+    expect([limited.status, limited.json.error.code]).toEqual([429, "RATE_LIMITED"]);
   });
 
   test("without an email sender the change is not offered", async () => {
@@ -430,10 +517,15 @@ describe("account deletion (story 14.7)", () => {
     expect([refused.status, refused.json.error.code]).toEqual([409, "LAST_OWNER"]);
     expect(await alive(app, alice.token)).toBe(true);
 
-    // The guard's own statements undo the batch if she became the last owner after the check.
-    await expect(
-      db.batch([...accountDeletionGuard.statements(db, alice.userId), db.prepare('DELETE FROM "user" WHERE "id" = ?').bind(alice.userId)]),
-    ).rejects.toThrow();
+    // Became the last owner after the check: the guard's statements undo the batch, and the route says why.
+    let asked = 0;
+    const late: AccountDeletionGuard = {
+      ...accountDeletionGuard,
+      refusal: async (d, userId) => ((asked += 1) === 1 ? null : accountDeletionGuard.refusal(d, userId)),
+    };
+    const raced = await call(buildApp({ guard: late }), "POST", "/api/auth/account/delete", { token: alice.token });
+    expect([raced.status, raced.json.error.code, asked]).toEqual([409, "LAST_OWNER", 2]);
+    expect(await alive(app, alice.token)).toBe(true);
     expect(await count("user")).toBe(2);
     expect(await count("mw_members")).toBe(1);
 

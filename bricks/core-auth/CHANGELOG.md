@@ -12,7 +12,7 @@
 - `POST /auth/account/delete`: delete your own account. With multi-workspace 2.1.0 wired in, memberships go too and the
   last owner of a workspace is refused (option `accountDeletionGuard`, capability `account-deletion-guard`).
 - The email change and the deletion need a sign-in from the last 10 minutes, the rule passkey changes already had. It is
-  now `src/step-up.ts`: `requireStepUp`, `stepUpRefusal`, `signedInRecently`, `emailProven` and `STEP_UP_SECONDS`.
+  now `src/step-up.ts`: `requireStepUp`, `stepUpRefusal`, `signedInRecently`, `emailProven`, `STEP_UP_CHECKS` and `STEP_UP_SECONDS`.
 
 ### Changed
 

@@ -598,7 +598,11 @@ async function touchSession(db: D1Like, sessionId: string, updatedAt: Date | str
   const now = Date.now();
   if (Number.isFinite(last) && now - last < SESSION_TOUCH_SECONDS * 1000) return;
   try {
-    await db.prepare('UPDATE "session" SET "updatedAt" = ? WHERE "id" = ?').bind(new Date(now).toISOString(), sessionId).run();
+    // The cutoff again, in the statement: of several requests at once, only the first writes.
+    await db
+      .prepare('UPDATE "session" SET "updatedAt" = ? WHERE "id" = ? AND "updatedAt" <= ?')
+      .bind(new Date(now).toISOString(), sessionId, new Date(now - SESSION_TOUCH_SECONDS * 1000).toISOString())
+      .run();
   } catch {
     console.error("core-auth: session last-used time not recorded: TOUCH_FAILED");
   }

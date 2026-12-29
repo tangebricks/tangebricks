@@ -370,20 +370,22 @@ curl -X POST "$APP/api/auth/account/delete" -b cookies.txt -H "Origin: $APP"
   signed in within the last 10 minutes (`STEP_UP_SECONDS`), else 403 `SIGN_IN_AGAIN`. Any sign-in counts, so a user without
   a passkey signs in again with an emailed code and retries with the new session. Listing and revoking sessions need no
   step-up: they only take access away, and someone whose session was stolen must be able to do it fast. Your own routes
-  can use the rule: `requireAuth`, then `requireStepUp("exporting data", [signedInRecently])`. The conditions are a list
-  of `StepUpCheck` functions, so another factor is one more entry.
+  can use the rule: `requireAuth`, then `requireStepUp("exporting data")`. The conditions are one list, `STEP_UP_CHECKS`,
+  that all of these share, so a further factor is one more `StepUpCheck` in it.
 - **Email change** needs an account whose email is proven (403 `EMAIL_NOT_VERIFIED`) and an email sender (404 without one).
   Asking for an address that already has an account gets the same answer, and no mail. The code works for 5 minutes, for
   the user who asked, with 3 wrong guesses (400 `INVALID_CODE`). Afterwards the other sessions are signed out, a password
   reset link still in the old mailbox stops working, and the old address is told. Passkeys and linked GitHub or Google
-  sign-ins stay.
+  sign-ins stay. If the answer says `otherSessionsRevoked: false`, the email did change but that clean-up failed: call
+  revoke-others, which does the same (it ends pending reset links too).
 - **Account deletion** removes the user, their sessions, linked sign-ins and passkeys in one batch. With `multi-workspace`
   their memberships go too, and the last owner of a workspace is refused (409 `LAST_OWNER`) until they delete it or it has
-  another owner. What the user made inside a workspace stays with that workspace; erasing it is `data-privacy-gdpr`'s
-  per-workspace erasure, to be run first. Without `multi-workspace`, rows in other tables that name the user are yours to
-  remove.
+  another owner; neither is possible while the workspace is suspended, so that takes the app's operator. Rows other bricks
+  or your own tables keep under the user's id stay: erase workspace data first with `data-privacy-gdpr`'s per-workspace
+  erasure, and revoke `oauth-server` grants, which do not check that the user still exists.
 - **Rate limits** (failing closed, `PX_RATE_LIMITS` overrides): email-change requests 10 an hour per IP, 5 per user and 3
-  per new address; confirmations 20 per 10 minutes per IP and 10 per user.
+  per new address; confirmations 20 per 10 minutes per IP and 10 per user. Better Auth's email-code limit applies as
+  well: 3 calls a minute per IP to each of the two (429 `RATE_LIMITED`).
 
 ## Password hashes (story 6.10)
 

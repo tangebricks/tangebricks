@@ -9,7 +9,7 @@ import { passkey as passkeyPlugin } from "@better-auth/passkey";
 import { authSubpath, blockedAuthPath, passwordsDisabledBody, resolveAuthProfile } from "./profile.ts";
 import { requireAuth, type AuthAppEnv } from "./middleware.ts";
 import { registerAccountRoutes } from "./account-routes.ts";
-import { emailProven, signedInRecently, stepUpRefusal } from "./step-up.ts";
+import { STEP_UP_CHECKS, emailProven, stepUpRefusal } from "./step-up.ts";
 
 export interface AuthRoutesOptions {
   sessionDuration?: number;
@@ -328,6 +328,7 @@ export function createAuthRoutes(options: AuthRoutesOptions = {}): Hono<AuthAppE
     const current = await auth.api.getSession({ headers }).catch(() => null);
     if (!current?.session || !current.user) return next();
     const refusal = await stepUpRefusal(
+      c,
       {
         userId: current.user.id,
         sessionId: current.session.id,
@@ -335,7 +336,7 @@ export function createAuthRoutes(options: AuthRoutesOptions = {}): Hono<AuthAppE
         signedInAt: current.session.createdAt,
       },
       "changing passkeys",
-      [emailProven, signedInRecently],
+      [emailProven, ...STEP_UP_CHECKS],
     );
     if (refusal) return c.json({ error: refusal }, 403);
     return next();

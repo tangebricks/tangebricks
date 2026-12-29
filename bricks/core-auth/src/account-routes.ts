@@ -6,7 +6,7 @@ import { accountDeletedEmail, createBetterAuth, emailChangedEmail, normalizeAuth
 import type { AuthEnv } from "./auth.ts";
 import { requireAuth, type AuthAppEnv } from "./middleware.ts";
 import { deviceLabel } from "./device-label.ts";
-import { emailProven, requireStepUp, signedInRecently } from "./step-up.ts";
+import { STEP_UP_CHECKS, emailProven, requireStepUp } from "./step-up.ts";
 
 // Story 14.7: a signed-in user's own sessions, email change and account deletion. Every statement names the caller's own
 // user id, taken from the session and never from the request.
@@ -91,12 +91,13 @@ export function registerAccountRoutes(router: Hono<AuthAppEnv>, options: Account
     });
   });
 
-  // Signs out every other session of the caller; the one making the request stays.
+  // Signs out every other session of the caller (the one making the request stays) and ends any password-reset link still
+  // in the mail, which could open a new one.
   router.post("/auth/sessions/revoke-others", requireAuth, async (c) => {
     const current = currentSession(c);
     if (!current) return noSession(c);
-    const res = await c.env.DB.prepare('DELETE FROM "session" WHERE "userId" = ? AND "id" <> ?').bind(current.userId, current.id).run();
-    return c.json({ ok: true, revoked: Number(res.meta?.changes ?? 0) });
+    const [sessions] = await c.env.DB.batch(endAccessStatements(c.env.DB, current.userId, current.id));
+    return c.json({ ok: true, revoked: Number(sessions?.meta?.changes ?? 0) });
   });
 
   // Another user's session id answers like one that does not exist.
@@ -125,7 +126,7 @@ export function registerAccountRoutes(router: Hono<AuthAppEnv>, options: Account
     return auth.handler(new Request(new URL(`/api/auth/email-otp/${endpoint}`, c.req.url), { method: "POST", headers, body: JSON.stringify(body) }));
   };
 
-  const emailChangeStepUp = requireStepUp("changing your email", [emailProven, signedInRecently]);
+  const emailChangeStepUp = requireStepUp("changing your email", [emailProven, ...STEP_UP_CHECKS]);
 
   // Sends a code to the new address. The answer is the same when that address already has an account (no mail goes then).
   router.post("/auth/email-change/request", requireAuth, emailChangeStepUp, async (c) => {
@@ -151,6 +152,9 @@ export function registerAccountRoutes(router: Hono<AuthAppEnv>, options: Account
     if (!current) return noSession(c);
     const parsed = EmailChangeConfirmBody.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: { code: "VALIDATION_ERROR", message: "newEmail and the 6-digit code are required" } }, 400);
+    if (parsed.data.newEmail.toLowerCase() === current.email.toLowerCase()) {
+      return c.json({ error: { code: "EMAIL_UNCHANGED", message: "that is already your email" } }, 400);
+    }
     const res = await callEmailChange(c, current.userId, "change-email", { newEmail: parsed.data.newEmail, otp: parsed.data.code });
     if (!res.ok) {
       if (res.status === 429) return c.json({ error: { code: "RATE_LIMITED", message: "too many requests: try again later" } }, 429);
@@ -158,7 +162,12 @@ export function registerAccountRoutes(router: Hono<AuthAppEnv>, options: Account
       if (refused.code && BAD_CODE.has(refused.code)) {
         return c.json({ error: { code: "INVALID_CODE", message: "the code is wrong, expired or already used: ask for a new one" } }, 400);
       }
-      return c.json({ error: { code: "EMAIL_CHANGE_FAILED", message: "the email was not changed: that address may already have an account" } }, 409);
+      // An error after the write (a lost connection, say) must not skip what follows a change: ask the database.
+      const row = await c.env.DB.prepare('SELECT "email" FROM "user" WHERE "id" = ?').bind(current.userId).first<{ email: string }>();
+      if (row?.email !== parsed.data.newEmail.toLowerCase()) {
+        if (res.status >= 500) return c.json({ error: { code: "EMAIL_CHANGE_FAILED", message: "the email was not changed: try again" } }, 500);
+        return c.json({ error: { code: "EMAIL_CHANGE_FAILED", message: "the email was not changed: that address may already have an account" } }, 409);
+      }
     }
     const db = c.env.DB;
     const othersRevoked = await withD1Retry(() => db.batch(endAccessStatements(db, current.userId, current.id))).then(
@@ -172,7 +181,7 @@ export function registerAccountRoutes(router: Hono<AuthAppEnv>, options: Account
 
   // Deletes the caller's account: the user, every session, linked sign-in and passkey, and (through the workspace brick's
   // guard) their memberships, in one batch. The last owner of a workspace is refused.
-  router.post("/auth/account/delete", requireAuth, requireStepUp("deleting your account", [signedInRecently]), async (c) => {
+  router.post("/auth/account/delete", requireAuth, requireStepUp("deleting your account"), async (c) => {
     const current = currentSession(c);
     if (!current) return noSession(c);
     const db = c.env.DB;
