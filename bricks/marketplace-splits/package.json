@@ -1,6 +1,6 @@
 {
   "name": "@tangebricks/marketplace-splits",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -14,6 +14,7 @@
     "@tangebricks/sdk": "workspace:^"
   },
   "devDependencies": {
+    "@tangebricks/harness": "workspace:*",
     "@tangebricks/sdk": "workspace:*",
     "vitest": "5.1.1"
   }

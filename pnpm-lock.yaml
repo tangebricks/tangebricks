@@ -711,6 +711,9 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@tangebricks/harness':
+        specifier: workspace:*
+        version: link:../../packages/harness
       '@tangebricks/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk

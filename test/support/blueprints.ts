@@ -56,6 +56,15 @@ export const PLAN_CREDITS_BLUEPRINT = {
 } as const;
 
 /**
+ * Issue #154: marketplace-splits in a real app. It is quarantined, so max-compatible and its attack suite leave it out;
+ * packages/assembler/test/marketplace-splits.attack.test.ts attacks this app instead.
+ */
+export const MARKETPLACE_SPLITS_BLUEPRINT = {
+  project: "marketplace-splits",
+  bricks: ["multi-workspace", "credit-wallet", "marketplace-splits"],
+} as const;
+
+/**
  * Story 3.4: the segment bricks whose mutating routes check permissions, with rbac-policy (so its permission resolver is
  * mounted) and subscription-plans (left out of max-compatible), for the route-permission attack suite
  * (packages/assembler/test/route-permissions.attack.test.ts). Story 6.11: subscription-plans has a Cashfree sandbox

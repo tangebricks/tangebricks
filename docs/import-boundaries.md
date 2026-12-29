@@ -89,7 +89,7 @@ Each exception is one source file and the exact files it may import. They are li
 fails if an exception names an import that no longer exists, so the list only shrinks. All are test or demo code; no
 brick `src` and no package `src` other than `packages/deploy/src/h5-hosted.ts` is excepted.
 
-### `brick-no-path-into-other-brick` (37 files)
+### `brick-no-path-into-other-brick` (38 files)
 
 - **multi-workspace test stubs.** `bricks/multi-workspace/test/support/stub-workspace-context.ts` is imported by the tests of
   admin-console, agent-sandbox, audit-trail (3 files), checkout-gateway (2), document-pdf, edge-traffic-armor,
@@ -100,7 +100,7 @@ brick `src` and no package `src` other than `packages/deploy/src/h5-hosted.ts` i
   Why: they are test code, so they are not in `@tangebricks/multi-workspace`'s exports or tarball, and the credit-wallet and
   dynamic-entities copies feed the proof inputsHash.
 - **multi-workspace's conformance stub (story 3.2).** `bricks/multi-workspace/test/support/conformance-context.ts` is
-  imported by the `test/conformance.workerd.test.ts` of edge-traffic-armor, in-app-notifications, metered-usage,
+  imported by the `test/conformance.workerd.test.ts` of edge-traffic-armor, in-app-notifications, marketplace-splits, metered-usage,
   platform-admin, public-api-keys, rbac-policy and subscription-plans (one file each). It stands in for the identity and
   workspace middleware when those bricks run the shared conformance kit: the same user acts in every workspace, so a
   route that binds only the user is caught. It trusts the `x-workspace-id` header and writes nothing; memberships come
