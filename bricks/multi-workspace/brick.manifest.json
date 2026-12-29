@@ -2,10 +2,11 @@
   "manifestVersion": 2,
   "kind": "brick",
   "id": "multi-workspace",
-  "version": "2.0.2",
+  "version": "2.1.0",
   "trust": "first-party",
   "provides": [
-    "workspace-context"
+    "workspace-context",
+    "account-deletion-guard"
   ],
   "requires": [],
   "migrations": [
@@ -144,6 +145,11 @@
       "export": "workspaceMiddleware",
       "capability": "workspace-context",
       "suspension": "requireNotSuspended"
+    },
+    "capabilityExports": {
+      "account-deletion-guard": [
+        "accountDeletionGuard"
+      ]
     }
   },
   "privacy": {

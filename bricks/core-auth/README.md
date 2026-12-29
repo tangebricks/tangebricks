@@ -338,6 +338,53 @@ With `PX_DEV_PRINT_SIGNIN_CODES` set to `true` (or `1`), each emailed sign-in co
 and nowhere else, and the brick ignores it when `PX_ENVIRONMENT` is `production`. Never set it on a deployed Worker.
 Without it, no code is ever logged.
 
+## Sessions, email change and account deletion (story 14.7)
+
+A signed-in user manages their own account on both profiles. Every route acts on the caller's own user id, taken from the
+session; none takes one.
+
+```sh
+# Your live sessions: { sessions: [{ id, current, device, userAgent, ipAddress, signedInAt, lastUsedAt, expiresAt }] }.
+curl "$APP/api/auth/sessions" -b cookies.txt
+# Sign one out (another user's id and an unknown id are both 404), or every one but this.
+curl -X DELETE "$APP/api/auth/sessions/<id>" -b cookies.txt -H "Origin: $APP"
+curl -X POST "$APP/api/auth/sessions/revoke-others" -b cookies.txt -H "Origin: $APP"           # { ok, revoked }
+# Change your email: a code goes to the NEW address, and the change needs it. Both calls need a step-up.
+curl -X POST "$APP/api/auth/email-change/request" -b cookies.txt -H "Origin: $APP" -H "Content-Type: application/json" \
+  -d '{"newEmail":"new@example.com"}'
+curl -X POST "$APP/api/auth/email-change/confirm" -b cookies.txt -H "Origin: $APP" -H "Content-Type: application/json" \
+  -d '{"newEmail":"new@example.com","code":"123456"}'                                           # { ok, email, otherSessionsRevoked }
+# Delete your account. Needs a step-up.
+curl -X POST "$APP/api/auth/account/delete" -b cookies.txt -H "Origin: $APP"
+```
+
+- **Session ids are not credentials.** The list names a session by its row id and never holds a token or its digest.
+  (Better Auth's own `/auth/get-session` and `/auth/list-sessions` keep Better Auth's shape for its client, which gives
+  the caller the token of the caller's own session. Build a session page on `/auth/sessions`.)
+- **Revoking works at once.** It deletes the session's row, and every request reads that row: Better Auth's session
+  cookie cache is off. A connection that was already open, such as a WebSocket, is not cut.
+- **Last used** is kept to within 5 minutes (`SESSION_TOUCH_SECONDS`): the session lookup writes it at most that often, so
+  a session in constant use costs at most 12 small D1 writes an hour. `device` is a guess from the User-Agent.
+- The list holds at most 100 sessions (`SESSION_LIST_LIMIT`), the current one first; revoke-others ends them all.
+- **Step-up.** The email change, the deletion and passkey changes share one rule (`src/step-up.ts`): the session must have
+  signed in within the last 10 minutes (`STEP_UP_SECONDS`), else 403 `SIGN_IN_AGAIN`. Any sign-in counts, so a user without
+  a passkey signs in again with an emailed code and retries with the new session. Listing and revoking sessions need no
+  step-up: they only take access away, and someone whose session was stolen must be able to do it fast. Your own routes
+  can use the rule: `requireAuth`, then `requireStepUp("exporting data", [signedInRecently])`. The conditions are a list
+  of `StepUpCheck` functions, so another factor is one more entry.
+- **Email change** needs an account whose email is proven (403 `EMAIL_NOT_VERIFIED`) and an email sender (404 without one).
+  Asking for an address that already has an account gets the same answer, and no mail. The code works for 5 minutes, for
+  the user who asked, with 3 wrong guesses (400 `INVALID_CODE`). Afterwards the other sessions are signed out, a password
+  reset link still in the old mailbox stops working, and the old address is told. Passkeys and linked GitHub or Google
+  sign-ins stay.
+- **Account deletion** removes the user, their sessions, linked sign-ins and passkeys in one batch. With `multi-workspace`
+  their memberships go too, and the last owner of a workspace is refused (409 `LAST_OWNER`) until they delete it or it has
+  another owner. What the user made inside a workspace stays with that workspace; erasing it is `data-privacy-gdpr`'s
+  per-workspace erasure, to be run first. Without `multi-workspace`, rows in other tables that name the user are yours to
+  remove.
+- **Rate limits** (failing closed, `PX_RATE_LIMITS` overrides): email-change requests 10 an hour per IP, 5 per user and 3
+  per new address; confirmations 20 per 10 minutes per IP and 10 per user.
+
 ## Password hashes (story 6.10)
 
 Each stored password hash says how it was made, so the parameters can change without locking anyone out:
@@ -409,4 +456,9 @@ These writes check no workspace permission, each for its reason (manifest `permi
 | `POST /auth/login` | auth endpoint: signs in with a password before any session or workspace exists | `auth.api.signInEmail` |
 | `POST /auth/logout` | auth endpoint: ends the caller's own session (requireAuth), outside any workspace | `requireAuth` |
 | `POST /auth/magic-link/confirm` | auth endpoint: completes a sign-in link, authorised by its single-use token from the app's own origin | `crossSiteRefusal` |
+| `POST /auth/sessions/revoke-others` | auth endpoint: ends the caller's own other sessions, outside any workspace | `requireAuth` |
+| `DELETE /auth/sessions/:id` | auth endpoint: ends one of the caller's own sessions, outside any workspace | `requireAuth` |
+| `POST /auth/email-change/request` | auth endpoint: starts the caller's own email change after a step-up, outside any workspace | `requireAuth` |
+| `POST /auth/email-change/confirm` | auth endpoint: completes the caller's own email change after a step-up, outside any workspace | `requireAuth` |
+| `POST /auth/account/delete` | auth endpoint: deletes the caller's own account after a step-up, outside any workspace | `requireAuth` |
 | `ALL /auth/*` | auth endpoints: Better Auth's own handler (sign-in, password reset, sessions), outside any workspace | `auth.handler` |

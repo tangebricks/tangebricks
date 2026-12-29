@@ -2,7 +2,7 @@
 import type { Catalog } from "./src/schemas.ts";
 
 export const catalog: Catalog = {
-  "catalogVersion": "ce2ea473c334dc42bb3cf7d65e3c78b1e1eab8c622cfe9416b2441897e9bb552",
+  "catalogVersion": "d2262ccaaa726021f2a112d38e22f098b0898379c59f638262676b110b21f12e",
   "bricks": {
     "admin-console": {
       "manifest": {
@@ -588,7 +588,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "core-auth",
-        "version": "2.7.2",
+        "version": "2.8.0",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -971,6 +971,51 @@ export const catalog: Catalog = {
             "windowSeconds": 3600,
             "key": "ip",
             "failClosed": true
+          },
+          {
+            "method": "POST",
+            "path": "/auth/email-change/request",
+            "bucket": "auth-email-change-ip",
+            "limit": 10,
+            "windowSeconds": 3600,
+            "key": "ip",
+            "failClosed": true
+          },
+          {
+            "method": "POST",
+            "path": "/auth/email-change/request",
+            "bucket": "auth-email-change-user",
+            "limit": 5,
+            "windowSeconds": 3600,
+            "key": "user",
+            "failClosed": true
+          },
+          {
+            "method": "POST",
+            "path": "/auth/email-change/request",
+            "bucket": "auth-email-change-address",
+            "limit": 3,
+            "windowSeconds": 3600,
+            "key": "field:newEmail",
+            "failClosed": true
+          },
+          {
+            "method": "POST",
+            "path": "/auth/email-change/confirm",
+            "bucket": "auth-email-change-confirm-ip",
+            "limit": 20,
+            "windowSeconds": 600,
+            "key": "ip",
+            "failClosed": true
+          },
+          {
+            "method": "POST",
+            "path": "/auth/email-change/confirm",
+            "bucket": "auth-email-change-confirm-user",
+            "limit": 10,
+            "windowSeconds": 600,
+            "key": "user",
+            "failClosed": true
           }
         ],
         "privacy": {
@@ -1003,6 +1048,41 @@ export const catalog: Catalog = {
             "path": "/auth/magic-link/confirm",
             "reason": "auth endpoint: completes a sign-in link, authorised by its single-use token from the app's own origin",
             "guard": "crossSiteRefusal",
+            "kind": "auth"
+          },
+          {
+            "method": "POST",
+            "path": "/auth/sessions/revoke-others",
+            "reason": "auth endpoint: ends the caller's own other sessions, outside any workspace",
+            "guard": "requireAuth",
+            "kind": "auth"
+          },
+          {
+            "method": "DELETE",
+            "path": "/auth/sessions/:id",
+            "reason": "auth endpoint: ends one of the caller's own sessions, outside any workspace",
+            "guard": "requireAuth",
+            "kind": "auth"
+          },
+          {
+            "method": "POST",
+            "path": "/auth/email-change/request",
+            "reason": "auth endpoint: starts the caller's own email change after a step-up, outside any workspace",
+            "guard": "requireAuth",
+            "kind": "auth"
+          },
+          {
+            "method": "POST",
+            "path": "/auth/email-change/confirm",
+            "reason": "auth endpoint: completes the caller's own email change after a step-up, outside any workspace",
+            "guard": "requireAuth",
+            "kind": "auth"
+          },
+          {
+            "method": "POST",
+            "path": "/auth/account/delete",
+            "reason": "auth endpoint: deletes the caller's own account after a step-up, outside any workspace",
+            "guard": "requireAuth",
             "kind": "auth"
           },
           {
@@ -1054,6 +1134,48 @@ export const catalog: Catalog = {
             "path": "/auth/magic-link/confirm",
             "operationId": "confirm_magic_link",
             "summary": "Complete an emailed sign-in link",
+            "exempt": "auth"
+          },
+          {
+            "method": "GET",
+            "path": "/auth/sessions",
+            "operationId": "list_own_sessions",
+            "summary": "The caller's own signed-in sessions",
+            "tool": false
+          },
+          {
+            "method": "POST",
+            "path": "/auth/sessions/revoke-others",
+            "operationId": "revoke_other_sessions",
+            "summary": "Sign out every other session of the caller",
+            "exempt": "auth"
+          },
+          {
+            "method": "DELETE",
+            "path": "/auth/sessions/:id",
+            "operationId": "revoke_own_session",
+            "summary": "Sign out one of the caller's sessions",
+            "exempt": "auth"
+          },
+          {
+            "method": "POST",
+            "path": "/auth/email-change/request",
+            "operationId": "request_email_change",
+            "summary": "Email a code to the caller's new address",
+            "exempt": "auth"
+          },
+          {
+            "method": "POST",
+            "path": "/auth/email-change/confirm",
+            "operationId": "confirm_email_change",
+            "summary": "Change the caller's email with the code",
+            "exempt": "auth"
+          },
+          {
+            "method": "POST",
+            "path": "/auth/account/delete",
+            "operationId": "delete_own_account",
+            "summary": "Delete the caller's account",
             "exempt": "auth"
           },
           {
@@ -1133,6 +1255,10 @@ export const catalog: Catalog = {
                 },
                 "mailer": {
                   "$capability": "transactional-email.transactionalEmail",
+                  "requiredWhen": "provided"
+                },
+                "accountDeletionGuard": {
+                  "$capability": "account-deletion-guard.accountDeletionGuard",
                   "requiredWhen": "provided"
                 }
               },
@@ -3412,11 +3538,12 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "multi-workspace",
-        "version": "2.0.2",
+        "version": "2.1.0",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
-          "workspace-context"
+          "workspace-context",
+          "account-deletion-guard"
         ],
         "requires": [],
         "migrations": [
@@ -3560,6 +3687,11 @@ export const catalog: Catalog = {
             "export": "workspaceMiddleware",
             "capability": "workspace-context",
             "suspension": "requireNotSuspended"
+          },
+          "capabilityExports": {
+            "account-deletion-guard": [
+              "accountDeletionGuard"
+            ]
           },
           "routes": [
             {

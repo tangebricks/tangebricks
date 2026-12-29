@@ -10,6 +10,7 @@ import { allowedOriginsFromEnv, hardenedBetterAuthOptions, hashedSessionDatabase
 import type { AuthUser, D1Like, TransactionalEmail, TransactionalEmailSender } from "@tangebricks/sdk";
 import { printDevSignInCode } from "./dev-sign-in-code.ts";
 import { hashPassword, verifyPasswordHash } from "./password.ts";
+import { STEP_UP_SECONDS } from "./step-up.ts";
 
 export type { AuthUser };
 
@@ -79,6 +80,11 @@ export interface AuthEmailOptions {
    * closed): with it off Better Auth's email-and-password endpoints are disabled and no password email is sent.
    */
   passwords?: boolean;
+  /**
+   * Story 14.7: the signed-in user (its id) whose email this request changes. Only core-auth's own email-change routes set
+   * it, after the step-up; without it Better Auth's email-change endpoints are disabled.
+   */
+  emailChangeFor?: string;
 }
 
 /**
@@ -121,12 +127,14 @@ export function emailLinkOrigin(env: Pick<AuthEnv, "PX_APP_BASE_URL" | "PX_ALLOW
  */
 export const PASSKEY_USER_VERIFICATION = "required";
 
+/** Story 6.18: adding, renaming or removing a passkey needs a session signed in within this many seconds (src/step-up.ts). */
+export const PASSKEY_STEP_UP_SECONDS = STEP_UP_SECONDS;
+
 /**
- * Story 6.18 (security review): adding, renaming or removing a passkey needs a session signed in within this many seconds
- * (a step-up: Better Auth's own fresh-session rule uses the whole session lifetime, so it would protect nothing). An older
- * session signs in again with an emailed code (or GitHub/Google) first.
+ * Story 14.7: a session's `updatedAt` is its last use, moved by the session lookup at most this often (so a busy session
+ * costs at most one small write per five minutes, not one per request).
  */
-export const PASSKEY_STEP_UP_SECONDS = 10 * 60;
+export const SESSION_TOUCH_SECONDS = 5 * 60;
 
 /** Story 6.18: the passkey endpoints that change a user's passkeys (step-up and a verified email required). */
 export const PASSKEY_MANAGE_PATHS: ReadonlySet<string> = new Set([
@@ -175,7 +183,7 @@ async function userIdByEmail(db: D1Like, email: string): Promise<string | null> 
 }
 
 /** Sends one mail and never throws; the outcome is logged by kind and status only (never the link). */
-async function sendAuthEmail(mailer: TransactionalEmailSender, env: AuthEnv, email: TransactionalEmail): Promise<void> {
+export async function sendAuthEmail(mailer: TransactionalEmailSender, env: AuthEnv, email: TransactionalEmail): Promise<void> {
   try {
     const result = await mailer.send(env, email);
     if (result.status === "failed" || result.status === "not-configured") console.error(`core-auth: ${email.kind} email not sent: ${result.error}`);
@@ -203,6 +211,39 @@ function otpEmail(to: string, userId: string | null, otp: string): Transactional
     kind: "email-otp",
     subject: "Your sign-in code",
     text: `Your sign-in code is ${otp}\n\nIt works once, for ${EMAIL_OTP_TTL_SECONDS / 60} minutes. If you did not ask for it, ignore this email.\n`,
+  };
+}
+
+function emailChangeCodeEmail(to: string, userId: string, otp: string): TransactionalEmail {
+  return {
+    to,
+    userId,
+    kind: "email-change",
+    subject: "Confirm your new email",
+    text: `Your code to use this address for your account is ${otp}\n\nIt works once, for ${EMAIL_OTP_TTL_SECONDS / 60} minutes. If you did not ask for it, ignore this email.\n`,
+  };
+}
+
+/** To the OLD address. The new one is not named: the old mailbox may no longer be the user's. */
+export function emailChangedEmail(to: string, userId: string): TransactionalEmail {
+  return {
+    to,
+    userId,
+    kind: "email-changed",
+    subject: "Your account's email was changed",
+    text:
+      "The email of your account was just changed, and this address no longer signs in to it. Every other session was signed out.\n\n" +
+      "If this was not you, contact the app's support now.\n",
+  };
+}
+
+/** No `userId`: the user no longer exists. */
+export function accountDeletedEmail(to: string): TransactionalEmail {
+  return {
+    to,
+    kind: "account-deleted",
+    subject: "Your account was deleted",
+    text: "Your account was just deleted, and every session was signed out.\n\nIf this was not you, contact the app's support now.\n",
   };
 }
 
@@ -287,6 +328,8 @@ export interface AuthSession {
   displayName: string | null;
   token: string;
   expiresAt: string;
+  /** Story 14.7: when the session signed in, for the step-up. */
+  signedInAt: string;
 }
 
 function requireSecret(name: string, value: string | undefined): string {
@@ -406,7 +449,9 @@ export function createBetterAuth(
       user: {
         update: {
           before: async (data: Record<string, unknown>) => {
-            if (data.emailVerified === true) promotingToVerified = true;
+            // An email change (story 14.7) also writes emailVerified, but its account was proven already (the step-up
+            // requires it), so its passkeys stay.
+            if (data.emailVerified === true && !email.emailChangeFor) promotingToVerified = true;
           },
           after: async (user: { id: string; emailVerified?: boolean }) => {
             if (!promotingToVerified) return;
@@ -471,8 +516,13 @@ export function createBetterAuth(
               storeOTP: "encrypted",
               expiresIn: EMAIL_OTP_TTL_SECONDS,
               allowedAttempts: EMAIL_OTP_ATTEMPTS,
+              ...(email.emailChangeFor ? { changeEmail: { enabled: true } } : {}),
               sendVerificationOTP: async ({ email: to, otp, type }) => {
-                // Only sign-in codes are mailed; the routes refuse the other kinds before this.
+                if (type === "change-email" && email.emailChangeFor) {
+                  await deliver(emailChangeCodeEmail(to, email.emailChangeFor, otp));
+                  return;
+                }
+                // Else only sign-in codes are mailed; the routes refuse the other kinds before this.
                 if (type !== "sign-in") return;
                 printDevSignInCode(env, to, otp); // Story 4.19: local `npm run dev` only (PX_DEV_PRINT_SIGNIN_CODES).
                 await deliver(otpEmail(to, await userIdByEmail(env.DB, to), otp));
@@ -540,6 +590,20 @@ export function normalizeAuthHeaders(rawHeaders: Headers): { headers: Headers; p
   };
 }
 
+const isoOf = (value: Date | string): string => (value instanceof Date ? value.toISOString() : String(value));
+
+/** Story 14.7: records that a session was used now, at most once per SESSION_TOUCH_SECONDS. Best effort: never throws. */
+async function touchSession(db: D1Like, sessionId: string, updatedAt: Date | string): Promise<void> {
+  const last = new Date(updatedAt).getTime();
+  const now = Date.now();
+  if (Number.isFinite(last) && now - last < SESSION_TOUCH_SECONDS * 1000) return;
+  try {
+    await db.prepare('UPDATE "session" SET "updatedAt" = ? WHERE "id" = ?').bind(new Date(now).toISOString(), sessionId).run();
+  } catch {
+    console.error("core-auth: session last-used time not recorded: TOUCH_FAILED");
+  }
+}
+
 export async function resolveAuthSession(
   env: AuthEnv,
   request: Request,
@@ -568,6 +632,8 @@ export async function resolveAuthSession(
     return { user: null, session: null, presentedCredentials: true };
   }
 
+  await touchSession(env.DB, resolved.session.id, resolved.session.updatedAt);
+
   const createdAtIso = resolved.user.createdAt instanceof Date ? resolved.user.createdAt.toISOString() : String(resolved.user.createdAt);
 
   return {
@@ -586,6 +652,7 @@ export async function resolveAuthSession(
       displayName: resolved.user.name ?? null,
       token: resolved.session.token,
       expiresAt: expiresAtIso,
+      signedInAt: isoOf(resolved.session.createdAt),
     },
     presentedCredentials: true,
   };

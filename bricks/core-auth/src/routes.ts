@@ -2,19 +2,14 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { z } from "zod";
 import { allowedOriginsFromEnv, createHttpGuard, isOriginAllowed } from "@tangebricks/sdk";
-import type { TransactionalEmailSender } from "@tangebricks/sdk";
-import {
-  PASSKEY_MANAGE_PATHS,
-  PASSKEY_STEP_UP_SECONDS,
-  configuredSocialProviders,
-  createBetterAuth,
-  normalizeAuthHeaders,
-  passkeyRelyingParty,
-} from "./auth.ts";
+import type { AccountDeletionGuard, TransactionalEmailSender } from "@tangebricks/sdk";
+import { PASSKEY_MANAGE_PATHS, configuredSocialProviders, createBetterAuth, normalizeAuthHeaders, passkeyRelyingParty } from "./auth.ts";
 import type { AuthEnv } from "./auth.ts";
 import { passkey as passkeyPlugin } from "@better-auth/passkey";
 import { authSubpath, blockedAuthPath, passwordsDisabledBody, resolveAuthProfile } from "./profile.ts";
 import { requireAuth, type AuthAppEnv } from "./middleware.ts";
+import { registerAccountRoutes } from "./account-routes.ts";
+import { emailProven, signedInRecently, stepUpRefusal } from "./step-up.ts";
 
 export interface AuthRoutesOptions {
   sessionDuration?: number;
@@ -36,6 +31,11 @@ export interface AuthRoutesOptions {
    * contradiction, refused when the routes are built (the assembler refuses it earlier, from the manifest's settingRules).
    */
   passwords?: boolean;
+  /**
+   * Story 14.7: the `account-deletion-guard` capability (multi-workspace provides it): refuses the deletion of an account
+   * that is the last owner of a workspace, and removes the user's memberships with the account.
+   */
+  accountDeletionGuard?: AccountDeletionGuard;
 }
 
 /** Story 6.18: how many expired verification rows one sign-in-options request removes (a bounded sweep). */
@@ -316,7 +316,7 @@ export function createAuthRoutes(options: AuthRoutesOptions = {}): Hono<AuthAppE
   });
 
   // Story 6.18 (security review): changing a user's passkeys (adding, renaming, removing) needs a verified email and a
-  // session signed in within PASSKEY_STEP_UP_SECONDS: a stolen older session cannot add a backdoor passkey or remove the
+  // session signed in within STEP_UP_SECONDS: a stolen older session cannot add a backdoor passkey or remove the
   // owner's, and an account whose email was never proven (a password sign-up on paid, a provider that did not verify it)
   // cannot add one that would outlive the mailbox owner's first code sign-in. No session: Better Auth answers 401.
   router.use("/auth/passkey/*", async (c, next) => {
@@ -327,25 +327,27 @@ export function createAuthRoutes(options: AuthRoutesOptions = {}): Hono<AuthAppE
     const auth = createBetterAuth(c.env, c.req.url, sessionDuration);
     const current = await auth.api.getSession({ headers }).catch(() => null);
     if (!current?.session || !current.user) return next();
-    if (!current.user.emailVerified) {
-      return c.json(
-        { error: { code: "EMAIL_NOT_VERIFIED", message: "sign in with an emailed code first: only an account with a proven email can add a passkey" } },
-        403,
-      );
-    }
-    const signedInAt = new Date(current.session.createdAt).getTime();
-    if (!Number.isFinite(signedInAt) || Date.now() - signedInAt > PASSKEY_STEP_UP_SECONDS * 1000) {
-      return c.json(
-        {
-          error: {
-            code: "SIGN_IN_AGAIN",
-            message: `changing passkeys needs a sign-in from the last ${PASSKEY_STEP_UP_SECONDS / 60} minutes: sign in again with an emailed code, then retry`,
-          },
-        },
-        403,
-      );
-    }
+    const refusal = await stepUpRefusal(
+      {
+        userId: current.user.id,
+        sessionId: current.session.id,
+        emailVerified: Boolean(current.user.emailVerified),
+        signedInAt: current.session.createdAt,
+      },
+      "changing passkeys",
+      [emailProven, signedInRecently],
+    );
+    if (refusal) return c.json({ error: refusal }, 403);
     return next();
+  });
+
+  // Story 14.7: the caller's own sessions, email change and account deletion.
+  registerAccountRoutes(router, {
+    sessionDuration,
+    passwords,
+    backgroundOf: waitUntilOf,
+    ...(options.mailer ? { mailer: options.mailer } : {}),
+    ...(options.accountDeletionGuard ? { accountDeletionGuard: options.accountDeletionGuard } : {}),
   });
 
   // Better Auth's own endpoints (sign-in/up, OAuth, password reset, session management). Their answers, errors included,

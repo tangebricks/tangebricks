@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Users manage their own sessions, email and account.** core-auth 2.8.0 lists a user's sessions and signs out one or
+  all others at once, changes an email with a code sent to the new address, and deletes an account. The email change and
+  the deletion need a sign-in from the last 10 minutes, as passkey changes already did. multi-workspace 2.1.0 refuses the
+  deletion of a workspace's last owner. Guide: [core-auth](docs/bricks/core-auth.md).
 - **An upgrade command for created apps.** `npx @tangebricks/cli@latest upgrade` (and `npm run upgrade` in new apps)
   lists each `@tangebricks/*` package's newer release with its CHANGELOG notes and the migrations it adds, and changes
   nothing; `--apply` raises the pins, appends the new migrations after the app's own and registers them, installs,
