@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "kind": "brick",
   "id": "feature-flags",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "trust": "first-party",
   "provides": [
     "feature-flags"
@@ -17,7 +17,7 @@
     "flags"
   ],
   "npmDependencies": {
-    "hono": "4.13.20",
+    "hono": "4.13.26",
     "zod": "4.6.7"
   },
   "settings": {

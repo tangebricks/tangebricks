@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "kind": "brick",
   "id": "edge-traffic-armor",
-  "version": "3.1.1",
+  "version": "3.1.2",
   "trust": "first-party",
   "provides": [
     "waf-protection"
@@ -18,7 +18,7 @@
     "armor"
   ],
   "npmDependencies": {
-    "hono": "4.13.20",
+    "hono": "4.13.26",
     "zod": "4.6.7"
   },
   "settings": {},

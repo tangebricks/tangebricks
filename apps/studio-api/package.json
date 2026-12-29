@@ -20,7 +20,7 @@
     "@tangebricks/sdk": "workspace:*",
     "@tangebricks/telemetry": "workspace:*",
     "better-auth": "1.7.27",
-    "hono": "4.13.20",
+    "hono": "4.13.26",
     "zod": "4.6.7"
   }
 }

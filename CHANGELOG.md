@@ -66,6 +66,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `X-ProjectX-Event` and `X-ProjectX-Signature` on outbound webhooks. They are still sent with the same values as the
   new headers, so existing receivers keep verifying; they will be removed in a future major version.
 
+### Security
+
+- **hono 4.13.26 and parse5 8.1.1.** Every brick, app and package that pins hono moves from 4.13.20 to 4.13.26
+  (GHSA-fchq-xxfc-3c5m, a path confusion in Hono's AWS Lambda adapters, which nothing here uses). Published bricks get a
+  patch version. New apps start on 4.13.26; in an existing app, set the app's own `hono` in `package.json` to 4.13.26
+  when you upgrade its bricks, because the upgrade command does not raise it. parse5, a development dependency through
+  jsdom, is held at 8.1.1 or later (GHSA-wp8c-jm64-5g84, a crash on malformed input).
+
 ## [0.6.0] - 2026-12-15
 
 ### Added
