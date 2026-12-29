@@ -62,8 +62,10 @@ export interface Timing {
   pollMs: number;
   /** Give up on the address after this long. */
   readyWithinMs: number;
+  /** The whole run ends as failed after this long: less than the 15 minutes Cloudflare lets an alarm take. */
+  runWithinMs: number;
 }
-export const TIMING: Timing = { settleMs: 30_000, retryMs: 1_000, quietMs: 10_000, pollMs: 300, readyWithinMs: 120_000 };
+export const TIMING: Timing = { settleMs: 30_000, retryMs: 1_000, quietMs: 10_000, pollMs: 300, readyWithinMs: 120_000, runWithinMs: 600_000 };
 
 export interface DeployedTrial {
   appUrl: string;
@@ -78,6 +80,7 @@ interface Call {
   json?: unknown;
   form?: FormData;
   bearer?: string;
+  deadline: number;
   /** Asking twice has the effect of asking once, so a lost answer or a 5xx is asked again. */
   repeatable?: boolean;
 }
@@ -98,7 +101,7 @@ async function send(method: string, path: string, call: Call): Promise<{ ok: boo
       method,
       headers,
       redirect: "manual",
-      signal: AbortSignal.timeout(60_000),
+      signal: AbortSignal.timeout(Math.max(1, Math.min(60_000, call.deadline - Date.now()))),
       ...(body === undefined ? {} : { body }),
     });
     const answer = await readJson(response);
@@ -114,10 +117,11 @@ const text = (value: unknown, shape: RegExp): string => {
   return value;
 };
 
-async function createAccount(solution: { challengeToken: string; checkpoints: string }) {
+async function createAccount(solution: { challengeToken: string; checkpoints: string }, deadline: number) {
   // Asked exactly once. An unclear answer (none, or a 5xx) may have made an account, so it ends the trial.
   const answer = await send("POST", "/provisioning/previews", {
     json: { ...CLOUDFLARE_TERMS, acceptTermsOfService: "yes", challengeToken: solution.challengeToken, solution: { checkpoints: solution.checkpoints } },
+    deadline,
   });
   if (!answer?.ok)
     throw new TrialFailure(answer && answer.status >= 400 && answer.status < 500 ? "busy" : "deploy_failed", refusal(answer?.status ?? 0, answer?.body));
@@ -135,14 +139,14 @@ async function createAccount(solution: { challengeToken: string; checkpoints: st
 }
 
 /** Calls inside the new account. */
-function accountApi(account: { id: string; token: string; createdAt: number }, timing: Timing) {
-  return async (method: string, path: string, call: Call = {}): Promise<Record<string, unknown>> => {
+function accountApi(account: { id: string; token: string; createdAt: number }, timing: Timing, deadline: number) {
+  return async (method: string, path: string, call: Omit<Call, "deadline"> = {}): Promise<Record<string, unknown>> => {
     for (let lost = 0; ;) {
-      const answer = await send(method, `/accounts/${account.id}${path}`, { bearer: account.token, ...call });
+      const answer = await send(method, `/accounts/${account.id}${path}`, { bearer: account.token, deadline, ...call });
       if (answer?.ok) return resultOf(answer.body);
       const settling = answer?.status === 401 && Date.now() - account.createdAt < timing.settleMs;
       const again = call.repeatable && (!answer || answer.status >= 500) && lost++ < 2;
-      if (!settling && !again) throw new TrialFailure("deploy_failed", refusal(answer?.status ?? 0, answer?.body));
+      if ((!settling && !again) || Date.now() >= deadline) throw new TrialFailure("deploy_failed", refusal(answer?.status ?? 0, answer?.body));
       await sleep(timing.retryMs);
     }
   };
@@ -155,9 +159,9 @@ const migrationSql = (migrations: Template["migrations"]): string =>
   ].join("\n");
 
 /** Waits until the address has answered without one miss for `quietMs`. A new address alternates with 404s at first. */
-async function waitUntilSteady(url: string, timing: Timing): Promise<void> {
-  const start = Date.now();
-  for (let since: number | null = null; Date.now() - start < timing.readyWithinMs; await sleep(timing.pollMs)) {
+async function waitUntilSteady(url: string, timing: Timing, deadline: number): Promise<void> {
+  const until = Math.min(Date.now() + timing.readyWithinMs, deadline);
+  for (let since: number | null = null; Date.now() < until; await sleep(timing.pollMs)) {
     let good = false;
     try {
       const response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(8_000) });
@@ -182,21 +186,22 @@ export async function deployTemplate(options: {
   mayCreate(): boolean;
 }): Promise<DeployedTrial> {
   const { template, timing, step } = options;
+  const deadline = Date.now() + timing.runWithinMs;
 
   const solution = await step("solve_challenge", async () => {
-    const answer = await send("POST", "/provisioning/previews/challenge", { json: {} });
+    const answer = await send("POST", "/provisioning/previews/challenge", { json: {}, deadline });
     if (!answer?.ok) throw new TrialFailure("busy", refusal(answer?.status ?? 0, answer?.body));
     const challenge = resultOf(answer.body) as unknown as Challenge;
     const checkpoints = await solve(challenge);
-    if (checkpoints === null) throw new TrialFailure("busy");
+    if (checkpoints === null || typeof challenge.challengeToken !== "string") throw new TrialFailure("busy");
     return { challengeToken: challenge.challengeToken, checkpoints };
   });
 
   const account = await step("create_account", async () => {
     if (!options.mayCreate()) throw new TrialFailure("trials_off");
-    return createAccount(solution);
+    return createAccount(solution, deadline);
   });
-  const api = accountApi(account, timing);
+  const api = accountApi(account, timing, deadline);
 
   const database = await step("create_database", async () => {
     const created = await api("POST", "/d1/database", { json: { name: APP } });
@@ -262,6 +267,6 @@ export async function deployTemplate(options: {
     await api("POST", `/workers/scripts/${APP}/subdomain`, { json: { enabled: true, previews_enabled: false }, repeatable: true });
     return `https://${APP}.${text(subdomain, /^[a-z0-9-]{1,63}$/)}.workers.dev`;
   });
-  await step("check_address", () => waitUntilSteady(`${appUrl}/readyz`, timing));
+  await step("check_address", () => waitUntilSteady(`${appUrl}/readyz`, timing, deadline));
   return { appUrl, claimUrl: account.claimUrl, outboxKey, expiresAt: account.expiresAt, ai };
 }

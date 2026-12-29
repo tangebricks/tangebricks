@@ -3,7 +3,14 @@ import worker, { TrialDO as RealTrialDO, TrialGateDO as RealGateDO } from "../..
 import { solve } from "../../src/pow.ts";
 
 export class TrialDO extends RealTrialDO {
-  protected override timing = { settleMs: 5_000, retryMs: 20, quietMs: 400, pollMs: 20, readyWithinMs: 4_000 };
+  protected override timing = {
+    settleMs: 5_000,
+    retryMs: 20,
+    quietMs: 400,
+    pollMs: 20,
+    readyWithinMs: 4_000,
+    runWithinMs: Number((this.env as { TEST_RUN_MS?: string }).TEST_RUN_MS ?? 60_000),
+  };
   async peek() {
     return { stored: await this.ctx.storage.get("trial"), alarm: await this.ctx.storage.getAlarm() };
   }
@@ -28,6 +35,9 @@ export class TrialGateDO extends RealGateDO {
       acceptances: sql.exec("SELECT * FROM acceptances").toArray(),
       alarm: await this.ctx.storage.getAlarm(),
     };
+  }
+  async alarmNow() {
+    await this.alarm();
   }
   async age(ms: number) {
     this.ctx.storage.sql.exec("UPDATE slots SET at = at - ?", ms);

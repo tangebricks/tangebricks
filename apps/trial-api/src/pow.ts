@@ -5,6 +5,8 @@
 
 /** Cloudflare's documented ceiling for k * g. A challenge above it is refused, not solved. */
 const MAX_HASHES = 64_000_000;
+/** Each checkpoint is 32 bytes of memory (today k is 1,000), so k has a ceiling of its own. */
+const MAX_CHECKPOINTS = 100_000;
 /** How many hashes run before other requests to the same Durable Object get a turn (about a quarter of a second). */
 const SLICE = 250_000;
 
@@ -74,7 +76,7 @@ function iterate(m: Int32Array, times: number): void {
 /** The solution's `checkpoints`, or null when the challenge is not one to solve (malformed, or above the ceiling). */
 export async function solve(challenge: Pick<Challenge, "seed" | "k" | "g">): Promise<string | null> {
   const { k, g } = challenge;
-  if (!Number.isSafeInteger(k) || !Number.isSafeInteger(g) || k < 1 || g < 1 || k * g > MAX_HASHES) return null;
+  if (!Number.isSafeInteger(k) || !Number.isSafeInteger(g) || k < 1 || g < 1 || k > MAX_CHECKPOINTS || k * g > MAX_HASHES) return null;
   let seed: string;
   try {
     seed = atob(challenge.seed.replace(/-/g, "+").replace(/_/g, "/"));

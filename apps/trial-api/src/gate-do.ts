@@ -29,7 +29,7 @@ export class TrialGateDO extends DurableObject<TrialEnv> {
     );
   }
 
-  async reserve(input: Reservation): Promise<"ok" | "address_limit" | "hourly_limit"> {
+  async reserve(input: Reservation): Promise<"ok" | "address_limit" | "hourly_limit" | "key_used"> {
     const perHour = limitOf(this.env.TRIALS_PER_HOUR);
     const perAddress = limitOf(this.env.TRIALS_PER_ADDRESS_PER_HOUR);
     if (perHour === null || perAddress === null || !input.address) return "hourly_limit";
@@ -38,6 +38,8 @@ export class TrialGateDO extends DurableObject<TrialEnv> {
     const answer = this.ctx.storage.transactionSync(() => {
       this.#sweep(now);
       const count = (where: string, ...values: unknown[]) => sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM slots ${where}`, ...values).one().n;
+      // A trial that already had its slot never gets a second one, even when nothing else is left of it.
+      if (sql.exec("SELECT 1 FROM acceptances WHERE trial = ?", input.trial).toArray().length > 0) return "key_used" as const;
       if (count("WHERE address = ?", input.address) >= perAddress) return "address_limit" as const;
       if (count("") >= perHour) return "hourly_limit" as const;
       sql.exec("INSERT INTO slots (at, address) VALUES (?, ?)", now, input.address);
@@ -50,11 +52,12 @@ export class TrialGateDO extends DurableObject<TrialEnv> {
       );
       return "ok" as const;
     });
-    if (answer === "ok" && (await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(now + HOUR_MS);
+    // The alarm may be waiting for an acceptance to age, months away: this slot's hash must go in an hour.
+    if (answer === "ok" && ((await this.ctx.storage.getAlarm()) ?? Infinity) > now + HOUR_MS) await this.ctx.storage.setAlarm(now + HOUR_MS);
     return answer;
   }
 
-  override async alarm(): Promise<void> {
+  async alarm(): Promise<void> {
     const now = Date.now();
     this.#sweep(now);
     const next = this.ctx.storage.sql

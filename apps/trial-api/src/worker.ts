@@ -18,6 +18,7 @@ type Refusal =
   | "bot_check_failed"
   | "address_limit"
   | "hourly_limit"
+  | "key_used"
   | "unavailable"
   | "not_found"
   | "not_ready"
@@ -30,6 +31,7 @@ const REFUSALS: Record<Refusal, [status: number, message: string]> = {
   bot_check_failed: [403, "The bot check did not pass. Please try it again."],
   address_limit: [429, "You have started as many trials as one address may in an hour. Please try again later."],
   hourly_limit: [429, "Too many trials were started in the last hour. Please try again later."],
+  key_used: [409, "That trial is over. Start again with a new session key."],
   unavailable: [503, "Trials are not available right now. Please try again later."],
   not_found: [404, "There is no such trial."],
   not_ready: [409, "The trial is not ready for this."],

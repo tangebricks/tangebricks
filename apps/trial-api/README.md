@@ -31,7 +31,8 @@ The trial:
   "state": "ready", // working, ready, failed, expired or claimed
   "template": "reference-ai-saas",
   "createdAt": "2026-12-29T10:00:00.000Z",
-  // Always these eight, in this order. A step is `running` or `done` only when that work really began or ended.
+  // Always these eight, in this order. `waiting`, `running`, `done` or `failed`:
+  // a step changes only when that work really began or ended.
   "steps": [{ "id": "solve_challenge", "status": "done", "startedAt": "...", "finishedAt": "..." }],
   // create_account, create_database, add_tables, upload_files, upload_app, publish_address, check_address
   "expiresAt": "2026-12-29T11:00:00.000Z", // ready only, as are the three below
@@ -44,11 +45,14 @@ The trial:
 
 `error.code` is `trials_off`, `busy`, `deploy_failed`, `address_not_ready` or `interrupted`. A refused request answers
 `{ error: { code, message } }`: `bad_request` and `terms_not_accepted` (400), `origin_not_allowed` and `bot_check_failed`
-(403), `not_found` (404, also for a wrong key), `not_ready` (409), `address_limit` and `hourly_limit` (429),
+(403), `not_found` (404, also for a wrong key), `not_ready` and `key_used` (409: that trial is over, make a new key), `address_limit` and `hourly_limit` (429),
 `app_unreachable` (502), `trials_off` and `unavailable` (503).
 
 The page must link both of Cloudflare's documents from `/v1/config` and send `acceptCloudflareTerms: true` only after the
 visitor accepts them. The Turnstile widget must use the given `action`.
+
+Cloudflare does not tell us when an app is claimed. The page must call `/v1/trial/forget` when the visitor says they have
+claimed it; otherwise our copies stay, sealed, until the hour is over.
 
 **Anyone with the claim link can take the app.** The page must show it only to the visitor and never send it to analytics.
 
@@ -60,7 +64,7 @@ visitor accepts them. The Turnstile widget must use the given `action`.
 - **The claim link and outbox key** are written once, when the app is ready, together with the alarm that deletes them. They
   are sealed with `TRIAL_SEAL_KEY` and the visitor's session key together, and only that key's hash is kept, so a stolen
   copy of the storage does not open them. They are deleted at expiry, at `forget`, and after a failure nothing was written.
-- **Limits.** One Durable Object counts trials for the last hour, in all and per address (an IPv6 /64 counts as one), in one
+- **Limits.** One Durable Object counts trials for the last hour, in all and per address (an IPv6 /48 counts as one), in one
   synchronous transaction. It stores a keyed hash of the address, for an hour. If it cannot answer, the trial is refused.
 - **Acceptance.** The same transaction records when the visitor accepted Cloudflare's terms, for which trial, and the two
   addresses. It is kept for 90 days.
@@ -74,6 +78,7 @@ Cloudflare's ceiling; the Free plan allows 10 ms. `limits.cpu_ms` is set to 3000
 
 Set `ALLOWED_ORIGINS` and `TURNSTILE_SITE_KEY` in `wrangler.jsonc`, then run `pnpm run deploy`, which builds the template from this
 commit first. Set `TRIAL_SEAL_KEY` (32 or more random characters) and `TURNSTILE_SECRET_KEY` with `wrangler secret put`. Turn on
-`TRIALS_ENABLED` last. Set up your own rate limiting rule in front of it for reads.
+`TRIALS_ENABLED` last. Before that,
+add a Cloudflare rate limiting rule in front of it: nothing in the code limits reads with made-up keys.
 
 `test/` runs it in workerd against a fake of Cloudflare's API. It has not been run against the real one from a Worker.

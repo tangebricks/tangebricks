@@ -11,7 +11,7 @@ import { readJson } from "./http.ts";
 export const TEMPLATES = ["reference-ai-saas"] as const;
 export type TemplateId = (typeof TEMPLATES)[number];
 
-/** A run that has not ended by now is dead. Longer than every wait in a run together, shorter than an account's life. */
+/** When the alarm looks at a run again. A run ends itself well before this (`runWithinMs`), so one still going is dead. */
 const RUN_LIMIT_MS = 15 * 60_000;
 /** How long "expired", "failed" or "claimed" is still answered before the last trace of a trial goes. */
 const ENDED_KEPT_MS = 60 * 60_000;
@@ -49,7 +49,7 @@ export interface TrialView {
 }
 
 export type StartResult =
-  { ok: true; view: TrialView } | { ok: false; reason: "trials_off" | "bot_check_failed" | "address_limit" | "hourly_limit" | "unavailable" };
+  { ok: true; view: TrialView } | { ok: false; reason: "trials_off" | "bot_check_failed" | "address_limit" | "hourly_limit" | "key_used" | "unavailable" };
 export type CodesResult =
   { ok: true; codes: Array<{ email: string; code: string; sentAt: string | null }> } | { ok: false; reason: "not_found" | "not_ready" | "app_unreachable" };
 
@@ -73,6 +73,8 @@ export class TrialDO extends DurableObject<TrialEnv> {
   #starting: Promise<StartResult> | undefined;
   /** The visitor's session key, in memory only, from the start until the secrets are sealed with it. */
   #sessionKey: string | undefined;
+  /** Whether this very object is running the deploy. Lost with the object, which is how a dead run is recognised. */
+  #live = false;
 
   /** Starts the trial once. Asked again, with the same session key, it answers the trial that is there. */
   async start(input: { sessionKey: string; template: TemplateId; turnstileToken: string; ip: string; address: string }): Promise<StartResult> {
@@ -85,7 +87,7 @@ export class TrialDO extends DurableObject<TrialEnv> {
   async #start(input: Parameters<TrialDO["start"]>[0]): Promise<StartResult> {
     if (!trialsOn(this.env)) return { ok: false, reason: "trials_off" };
     if (!(await passedBotCheck(this.env, input.turnstileToken, input.ip))) return { ok: false, reason: "bot_check_failed" };
-    let slot: "ok" | "address_limit" | "hourly_limit";
+    let slot: "ok" | "address_limit" | "hourly_limit" | "key_used";
     try {
       slot = await this.env.GATE.get(this.env.GATE.idFromName("gate")).reserve({ address: input.address, trial: this.ctx.id.toString(), ...CLOUDFLARE_TERMS });
     } catch {
@@ -161,7 +163,7 @@ export class TrialDO extends DurableObject<TrialEnv> {
     return { ok: true, view: (await this.view(sessionKey))! };
   }
 
-  override async alarm(): Promise<void> {
+  async alarm(): Promise<void> {
     const trial = await this.ctx.storage.get<Stored>("trial");
     if (!trial) return;
     if (trial.phase === "queued") await this.#run(trial);
@@ -173,8 +175,12 @@ export class TrialDO extends DurableObject<TrialEnv> {
   async #run(trial: Stored): Promise<void> {
     const sessionKey = this.#sessionKey;
     this.#sessionKey = undefined;
-    if (!sessionKey) return this.#end(trial, "failed", "interrupted");
+    if (!sessionKey) {
+      await this.#end(trial, "failed", "interrupted");
+      return;
+    }
     trial.phase = "running";
+    this.#live = true;
     // On disk before the first request leaves: whatever happens next, a second run never starts, and an alarm is set.
     await Promise.all([this.ctx.storage.put("trial", trial), this.ctx.storage.setAlarm(Date.now() + RUN_LIMIT_MS)]);
     await this.ctx.storage.sync();
@@ -208,6 +214,7 @@ export class TrialDO extends DurableObject<TrialEnv> {
         this.ctx.storage.put("trial", { ...trial, phase: "ready", expiresAt, sealed } satisfies Stored),
         this.ctx.storage.setAlarm(expiresAt),
       ]);
+      this.#live = false;
       log("ready", { trial: this.#label() });
     } catch (error) {
       await this.#end(trial, "failed", error instanceof TrialFailure ? error.code : "deploy_failed");
@@ -220,16 +227,20 @@ export class TrialDO extends DurableObject<TrialEnv> {
     return (await response.json()) as Template;
   }
 
-  /** The stored trial, ended first when its time is over (an alarm can be late). */
+  /** The stored trial, ended first when its time is over or its run has died (an alarm can be late). */
   async #current(): Promise<Stored | undefined> {
     const trial = await this.ctx.storage.get<Stored>("trial");
+    if (trial?.phase === "running" && !this.#live) return this.#end(trial, "failed", "interrupted");
     if (trial?.phase !== "ready" || Date.now() < trial.expiresAt!) return trial;
     return this.#end(trial, "expired");
   }
 
   /** Ends a trial: what stays is that it ended and why. The address, claim link and key are overwritten. */
   async #end(trial: Stored, phase: "failed" | "expired" | "claimed", error?: FailureCode): Promise<Stored> {
-    const ended: Stored = { phase, template: trial.template, createdAt: trial.createdAt, steps: trial.steps, ...(error ? { error } : {}) };
+    this.#live = false;
+    // A run that died left its step "running".
+    const steps = trial.steps.map((step) => (step.status === "running" ? { ...step, status: "failed" as const, finishedAt: Date.now() } : step));
+    const ended: Stored = { phase, template: trial.template, createdAt: trial.createdAt, steps, ...(error ? { error } : {}) };
     await Promise.all([this.ctx.storage.put("trial", ended), this.ctx.storage.setAlarm(Date.now() + ENDED_KEPT_MS)]);
     log("ended", { trial: this.#label(), reason: error ?? phase });
     return ended;

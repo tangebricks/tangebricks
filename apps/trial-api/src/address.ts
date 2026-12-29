@@ -2,7 +2,8 @@
 
 export const hex = (bytes: ArrayBuffer): string => [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
 
-/** The visitor's address as the limit counts it: an IPv4 address, or the /64 network of an IPv6 one. Null when unknown. */
+/** The visitor's address as the limit counts it: an IPv4 address, or the /48 network of an IPv6 one (one
+ * customer can hold a whole /48, and with it 65,536 networks of the usual /64 size). Null when unknown. */
 export function addressGroup(ip: string | null): string | null {
   if (!ip) return null;
   if (/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) return ip;
@@ -16,7 +17,7 @@ export function addressGroup(ip: string | null): string | null {
   const left = head ? head.split(":") : [];
   const right = tail ? tail.split(":") : [];
   const groups = tail === undefined ? left : [...left, ...Array<string>(8 - left.length - right.length).fill("0"), ...right];
-  return groups.slice(0, 4).join(":");
+  return groups.slice(0, 3).join(":");
 }
 
 /** A keyed hash, so what is stored for the limit does not tell the address. */

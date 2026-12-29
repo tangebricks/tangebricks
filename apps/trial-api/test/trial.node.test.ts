@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
 import { addressGroup } from "../src/address.ts";
+import { TIMING } from "../src/deploy-template.ts";
 import { ORIGIN, nameOf, newKey, startBackend } from "./support/harness.ts";
 import { SECRET } from "./support/fake-cloudflare.ts";
 
@@ -107,17 +109,18 @@ describe("secrets", () => {
     expect(secrets.length).toBeGreaterThanOrEqual(7);
 
     expect(found(JSON.stringify(theirs), secrets)).toEqual([]);
+    const strangers: Array<Record<string, string>> = [
+      {},
+      { authorization: `Bearer ${newKey()}` },
+      { authorization: `Bearer ${nameOf(key).slice(0, 43)}` },
+      { authorization: `Bearer ${key}x` },
+    ];
     for (const [method, path] of [
       ["GET", "/v1/trial"],
       ["GET", "/v1/trial/codes"],
       ["POST", "/v1/trial/forget"],
     ] as const) {
-      for (const headers of [
-        {},
-        { authorization: `Bearer ${newKey()}` },
-        { authorization: `Bearer ${nameOf(key).slice(0, 43)}` },
-        { authorization: `Bearer ${key}x` },
-      ]) {
+      for (const headers of strangers) {
         const answer = await b.call(method, path, { headers });
         expect([answer.status, answer.json.error.code]).toEqual([404, "not_found"]);
       }
@@ -153,6 +156,9 @@ describe("secrets", () => {
     // And later the rest goes too.
     await b.inside("TRIALS", "alarmNow", nameOf(key));
     await expect.poll(async () => (await b.call("GET", "/v1/trial", { key })).status).toBe(404);
+    // Its key had its one trial: it never starts a second.
+    expect((await b.start(key)).json.error.code).toBe("key_used");
+    expect(b.cloudflare.seen.creates).toBe(1);
   });
 
   it("are gone after a failed deploy", async () => {
@@ -178,10 +184,15 @@ describe("limits, the switch and the bot check", () => {
 
   it("lets no more than the address limit through, counting an IPv6 network as one address", async () => {
     const b = await boot();
-    const answers = await Promise.all(Array.from({ length: 8 }, (_, i) => b.start(newKey(), { ip: `2001:db8:1:2::${i + 1}` })));
+    const answers = await Promise.all(Array.from({ length: 8 }, (_, i) => b.start(newKey(), { ip: `2001:db8:1:${i}::1` })));
     expect(answers.filter((a) => a.status === 202)).toHaveLength(2);
     expect(answers.find((a) => a.status === 429)!.json.error.code).toBe("address_limit");
-    expect((await b.start(newKey(), { ip: "2001:db8:1:3::1" })).status).toBe(202);
+    expect((await b.start(newKey(), { ip: "2001:db8:2:3::1" })).status).toBe(202);
+    // Once only acceptances are left the alarm is months away; the next slot still goes in an hour.
+    await b.inside("GATE", "age", "gate", 3_600_001);
+    expect((await b.inside("GATE", "rows", "gate")).alarm).toBeGreaterThan(Date.now() + 86_400_000);
+    expect((await b.start(newKey(), { ip: "192.0.2.1" })).status).toBe(202);
+    expect((await b.inside("GATE", "rows", "gate")).alarm).toBeLessThanOrEqual(Date.now() + 3_600_000);
     // An hour later the slots are free again, and the address hashes are deleted.
     await b.inside("GATE", "age", "gate", 3_600_001);
     expect((await b.inside("GATE", "rows", "gate")).slots).toEqual([]);
@@ -190,9 +201,9 @@ describe("limits, the switch and the bot check", () => {
 
   it("groups addresses", () => {
     expect(addressGroup("203.0.113.7")).toBe("203.0.113.7");
-    expect(addressGroup("2001:DB8::1")).toBe("2001:db8:0:0");
-    expect(addressGroup("2001:db8:0:0:9:9:9:9")).toBe("2001:db8:0:0");
-    expect(addressGroup("::1")).toBe("0:0:0:0");
+    expect(addressGroup("2001:DB8::1")).toBe("2001:db8:0");
+    expect(addressGroup("2001:db8:0:0:9:9:9:9")).toBe("2001:db8:0");
+    expect(addressGroup("::1")).toBe("0:0:0");
     expect(addressGroup("not an address")).toBeNull();
     expect(addressGroup(null)).toBeNull();
   });
@@ -312,11 +323,11 @@ describe("crashes and retries", () => {
     b.cloudflare.options.onCreate = async () => void (await b.inside("TRIALS", "crash", nameOf(key)));
     await b.start(key);
     await expect.poll(() => b.cloudflare.seen.creates).toBe(1);
-    // The alarm set before the first request is still there, so the trial ends whether or not the runtime runs it again.
-    const peek = await b.peek(key);
-    expect(peek.alarm !== null || peek.stored.phase === "failed").toBe(true);
-    await b.inside("TRIALS", "alarmNow", nameOf(key));
-    expect(await b.ended(key)).toMatchObject({ state: "failed", error: { code: "interrupted" } });
+    // The next read finds the run dead; no alarm is needed for that. The step it died in does not stay "running".
+    const failed = (await b.call("GET", "/v1/trial", { key })).json;
+    expect(failed).toMatchObject({ state: "failed", error: { code: "interrupted" } });
+    expect(failed.steps.map((s: { status: string }) => s.status)).toEqual(["done", "failed", ...Array(6).fill("waiting")]);
+    expect((await b.peek(key)).alarm).toBeGreaterThan(Date.now());
     expect((await b.start(key)).json.state).toBe("failed");
     expect(b.cloudflare.seen.creates).toBe(1);
     expect(found(JSON.stringify(await b.peek(key)), [...secretsOf(b), key])).toEqual([]);
@@ -335,6 +346,15 @@ describe("crashes and retries", () => {
     expect(b.cloudflare.seen.creates).toBe(1);
   });
 
+  it("ends a run that takes too long", async () => {
+    const b = await boot({ TEST_RUN_MS: "600" });
+    b.cloudflare.options.holdDatabase = new Promise(() => {});
+    const key = newKey();
+    await b.start(key);
+    expect(await b.ended(key)).toMatchObject({ state: "failed", error: { code: "deploy_failed" } });
+    expect(Object.keys((await b.peek(key)).stored)).not.toContain("sealed");
+  });
+
   it("makes no account when the template is missing or the challenge is above the ceiling", async () => {
     const missing = await boot({}, { template: false });
     const key = newKey();
@@ -348,6 +368,17 @@ describe("crashes and retries", () => {
     await b.start(key);
     expect((await b.ended(key)).error.code).toBe("busy");
     expect(b.cloudflare.seen.creates).toBe(0);
+  });
+});
+
+describe("what ships", () => {
+  it("is switched off, logs no requests, and waits 10 seconds without a miss", () => {
+    const config = readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8");
+    expect(config).toMatch(/^\s*"TRIALS_ENABLED": "false",$/m);
+    expect(config).toContain('"invocation_logs": false');
+    expect(config).toMatch(/"cpu_ms": 300000\b/);
+    expect(TIMING.quietMs).toBeGreaterThanOrEqual(10_000);
+    expect(TIMING.runWithinMs).toBeLessThan(15 * 60_000);
   });
 });
 
@@ -369,6 +400,7 @@ describe("the proof of work", () => {
       { k: 1.5, g: 1 },
       { k: 1, g: -1 },
       { k: 64_001, g: 1_000 },
+      { k: 100_001, g: 1 },
       { k: 1, g: 1, seed: "c2hvcnQ" },
       { k: 1, g: 1, seed: "***" },
     ]) {
