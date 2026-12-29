@@ -164,6 +164,10 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
     sentence: "A webhook in production has no signing secret.",
     fix: "Add its signing secret before deploying to production.",
   },
+  DEPLOY_UNSIGNED_WEBHOOKS_ON_PUBLIC_DEPLOY: {
+    sentence: "This deploy is public and would accept unsigned webhooks.",
+    fix: "Remove PX_WEBHOOK_ALLOW_UNSIGNED from this app's secrets, then deploy again.",
+  },
   DESTRUCTIVE_MIGRATION_CONFIRMATION_REQUIRED: { sentence: "This deploy deletes data.", fix: "Read what will be lost and confirm it in the deploy plan." },
   MIGRATION_DESTRUCTIVE_BLOCKED: {
     sentence: "This deploy would delete data.",

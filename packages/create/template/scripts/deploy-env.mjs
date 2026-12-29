@@ -94,6 +94,20 @@ export function guardProblems(config) {
   return problems;
 }
 
+/** The webhook gateway's local-only flag: with it set to "dev", unsigned webhooks are accepted. */
+export const UNSIGNED_WEBHOOKS_FLAG = "PX_WEBHOOK_ALLOW_UNSIGNED";
+
+/**
+ * Why an env may not be deployed because of that flag, or undefined. Staging is as public as production: both answer
+ * /api to anyone. `secretNames` are the secrets the env's Worker has; their values cannot be read, so the name is enough.
+ */
+export function unsignedWebhooksProblem(config, env, secretNames = []) {
+  const why = `with it, env.${env}'s Worker would accept unsigned webhooks from anyone. Keep it in .dev.vars, for npm run dev only`;
+  if (config.env?.[env]?.vars?.[UNSIGNED_WEBHOOKS_FLAG] === "dev") return `remove ${UNSIGNED_WEBHOOKS_FLAG} from env.${env}'s vars in wrangler.jsonc: ${why}`;
+  if (secretNames.includes(UNSIGNED_WEBHOOKS_FLAG)) return `run \`npx wrangler secret delete ${UNSIGNED_WEBHOOKS_FLAG} --env ${env}\`: ${why}`;
+  return undefined;
+}
+
 /** The offset just past the JSON value that starts at `i` (strings and nesting respected). */
 function valueEnd(text, i) {
   if (!/["{[]/.test(text[i])) {
