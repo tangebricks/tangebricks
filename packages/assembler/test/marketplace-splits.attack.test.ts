@@ -115,16 +115,23 @@ describe("marketplace-splits under attack in an assembled app (issue #154)", () 
     expect(await rowsOf(wsB)).toBe(before);
   });
 
-  test("ID_GUESS: B's idempotency key and order id are not B's in workspace A", async () => {
+  test("ID_GUESS: B's idempotency keys and order id mean nothing in workspace A", async () => {
+    for (const [path, body] of [
+      ["splits", { vendorId: B_VENDOR, orderId: "bobs-order", grossAmountCents: 50, idempotencyKey: "bobs-key" }],
+      ["payouts", { vendorId: B_VENDOR, amountCents: 50, idempotencyKey: "bobs-key" }],
+    ] as const) {
+      expect((await call(app!, "POST", `/api/marketplace/${path}`, { user: "bob", ws: wsB, body })).status).toBe(201);
+    }
     const before = await rowsOf(wsB);
-    // "seed" is also A's own key, so a different payout under it is a conflict within A and never B's payout.
-    const reused = await call(app!, "POST", "/api/marketplace/payouts", {
-      user: "alice",
-      ws: wsA,
-      body: { vendorId: "alices-vendor", amountCents: 5, idempotencyKey: "seed" },
-    });
-    expect(reused.status).toBe(409);
-    expect(reused.text).not.toContain(B_VENDOR);
+    // Other values under B's keys: 409 here would tell Alice that the key is in use somewhere.
+    for (const [path, body] of [
+      ["splits", { vendorId: "alices-vendor", orderId: "bobs-order", grossAmountCents: 70, idempotencyKey: "bobs-key" }],
+      ["payouts", { vendorId: "alices-vendor", amountCents: 7, idempotencyKey: "bobs-key" }],
+    ] as const) {
+      const reply = await call(app!, "POST", `/api/marketplace/${path}`, { user: "alice", ws: wsA, body });
+      expect(reply.status, path).toBe(201);
+      expect(reply.text).not.toContain(B_VENDOR);
+    }
     expect(await rowsOf(wsB)).toBe(before);
   });
 

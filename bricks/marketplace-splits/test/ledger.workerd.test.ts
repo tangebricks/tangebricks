@@ -301,9 +301,19 @@ describe("migration 0002 on a database written by 1.0.0", () => {
     expect(await payout(1, "more", "partial")).toMatchObject({ ok: false, code: "INSUFFICIENT_BALANCE" });
   });
 
-  it("the 1.0.0 payout statements fail loudly on the new schema", async () => {
-    await contract();
-    await split(100, "o1");
-    await expect(db.prepare("UPDATE split_transactions SET status = 'paid_out' WHERE workspace_id = ?").bind(WS).run()).rejects.toThrow(/no such column/);
+  it("a 1.0.0 payout caught half way by the migration is refused, and its money stays available", async () => {
+    await drop();
+    await applyMigration(db, m0001);
+    await tx("t1", "caught", 1000, "available");
+    const mark = () => db.prepare("UPDATE split_transactions SET status = 'paid_out' WHERE workspace_id = ? AND id = 't1'").bind(WS).run();
+    await mark();
+    await applyMigration(db, m0002);
+
+    // What the old Worker sends next: more marks, or the payout row, its last statement.
+    await expect(mark()).rejects.toThrow(/no such column/);
+    await expect(paid("y1", "caught", 1000)).rejects.toThrow(/no column named payout_method/);
+    expect(await service.getVendorBalance(WS, "caught")).toMatchObject({ available_cents: 1000, paid_out_cents: 0 });
+    expect(await payout(1000, "retry", "caught")).toMatchObject({ ok: true, payout: { payout_method: "stripe_connect" } });
+    expect(await service.listPayouts(WS, "caught")).toMatchObject([{ amount_cents: 1000, payout_method: "stripe_connect" }]);
   });
 });

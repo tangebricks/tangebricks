@@ -38,10 +38,13 @@ ALTER TABLE split_transactions ADD COLUMN idempotency_key TEXT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS split_tx_idempotency_idx ON split_transactions(workspace_id, idempotency_key);
 
--- `status` becomes `escrow_state`, so a Worker still running the old code fails with "no such column" instead of paying
--- from transactions the ledger does not know about. The values are kept. 'paid_out' is no longer written: a released
+-- Two columns are renamed so that a Worker still running the old code fails with "no such column" instead of paying from
+-- transactions the ledger does not know about. `status` is in every old statement on split_transactions. `payout_method` is
+-- in the old payout insert, its last statement: a payout that was half done when this migration ran must not be recorded
+-- after the opening balance was counted. The values are kept. 'paid_out' is no longer written: a released
 -- transaction stays 'available', and what was paid is in split_payouts.
 ALTER TABLE split_transactions RENAME COLUMN status TO escrow_state;
+ALTER TABLE split_payouts RENAME COLUMN payout_method TO method;
 
 -- Opening balances: everything ever released to the vendor ('available' and 'paid_out' transactions) less everything
 -- paid out. That gives back the part of a transaction a smaller payout used up, and takes off what parallel payouts paid

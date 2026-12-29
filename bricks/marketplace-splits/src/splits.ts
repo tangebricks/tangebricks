@@ -105,6 +105,9 @@ const KEY_REUSED = { ok: false, code: "IDEMPOTENCY_KEY_REUSED", error: "This ide
 const TRANSACTION_COLUMNS =
   "id, workspace_id, vendor_id, order_id, gross_amount_cents, platform_fee_cents, vendor_amount_cents, currency, escrow_state AS status, available_at, created_at";
 
+/** A split_payouts row with its `method` column under the API's name, `payout_method`. */
+const PAYOUT_COLUMNS = "id, workspace_id, vendor_id, amount_cents, currency, method AS payout_method, status, created_at, completed_at";
+
 export class MarketplaceSplitsService {
   private readonly db: D1Like;
 
@@ -275,12 +278,18 @@ export class MarketplaceSplitsService {
     return { vendor_id: id, escrow_cents: row!.escrow_cents, available_cents: row!.available_cents, paid_out_cents: row!.paid_out_cents, currency: curr };
   }
 
+  private payoutById(workspaceId: string, id: string): Promise<PayoutRecord | null> {
+    return scoped(this.db, workspaceId)
+      .raw(`SELECT ${PAYOUT_COLUMNS} FROM split_payouts WHERE workspace_id = ? AND id = ?`, [workspaceId, id])
+      .first<PayoutRecord>();
+  }
+
   /** The payout already made under `key`, a refusal when the key was used for a different one, or null when it is free. */
   private async earlierPayout(workspaceId: string, vendorId: string, amountCents: number, currency: string, key: string): Promise<PayoutResult | null> {
     const db = scoped(this.db, workspaceId);
     const entry = await db.first<{ payout_id: string }>("split_ledger", "idempotency_key = ?", [`payout:${key}`]);
     if (!entry) return null;
-    const payout = await db.first<PayoutRecord>("split_payouts", "id = ?", [entry.payout_id]);
+    const payout = await this.payoutById(workspaceId, entry.payout_id);
     if (!payout || payout.vendor_id !== vendorId || payout.amount_cents !== amountCents || payout.currency !== currency) return KEY_REUSED;
     return { ok: true, payout, duplicate: true };
   }
@@ -316,7 +325,7 @@ export class MarketplaceSplitsService {
         // Both inserts read the balance row, so a vendor without one gets no payout and no ledger row.
         this.db
           .prepare(
-            `INSERT INTO split_payouts (id, workspace_id, vendor_id, amount_cents, currency, payout_method, status, created_at, completed_at)
+            `INSERT INTO split_payouts (id, workspace_id, vendor_id, amount_cents, currency, method, status, created_at, completed_at)
              SELECT ?, workspace_id, vendor_id, ?, currency, ?, 'paid', ?, ? ${balanceRow}`,
           )
           .bind(payoutId, amountCents, contract.payout_method, nowIso, nowIso, ...scope),
@@ -337,7 +346,7 @@ export class MarketplaceSplitsService {
       return this.insufficient(workspaceId, vendorId, amountCents, currency);
     }
 
-    const payout = await scoped(this.db, workspaceId).first<PayoutRecord>("split_payouts", "id = ?", [payoutId]);
+    const payout = await this.payoutById(workspaceId, payoutId);
     return { ok: true, payout: payout!, duplicate: false };
   }
 
@@ -354,9 +363,13 @@ export class MarketplaceSplitsService {
    * Lists past payout records.
    */
   async listPayouts(workspaceId: string, vendorId?: string): Promise<PayoutRecord[]> {
-    return scoped(this.db, workspaceId).select<PayoutRecord>("split_payouts", vendorId ? "vendor_id = ?" : undefined, vendorId ? [vendorId.trim()] : [], {
-      orderBy: "created_at DESC",
-      limit: 50,
-    });
+    const vendor = vendorId?.trim();
+    const { results } = await scoped(this.db, workspaceId)
+      .raw(
+        `SELECT ${PAYOUT_COLUMNS} FROM split_payouts WHERE workspace_id = ? AND ${vendor ? "vendor_id = ?" : "1 = 1"} ORDER BY created_at DESC LIMIT 50`,
+        vendor ? [workspaceId, vendor] : [workspaceId],
+      )
+      .all<PayoutRecord>();
+    return results;
   }
 }

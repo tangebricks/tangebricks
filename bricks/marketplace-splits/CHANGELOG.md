@@ -13,7 +13,8 @@
   routes. Before, contract and balance lookups answered 200 with defaults.
 - Every error has the shape `{ error: { code, message } }`. Before, `error` was a plain string.
 - `processSplit` and `requestPayout` take one input object with an `idempotencyKey`, and `processSplit` returns a result.
-- The column `split_transactions.status` is now `escrow_state`. The API still calls it `status`.
+- The columns `split_transactions.status` and `split_payouts.payout_method` are now `escrow_state` and `method`. The API
+  keeps the old names.
 
 ### Fixed
 
@@ -32,5 +33,9 @@ gives back what smaller payouts used up and takes off what parallel payouts paid
   these vendors, compare the sum of `split_payouts` with the sum of their `available` and `paid_out` transactions.
 - Which transaction an old payout came from was never stored, so the ledger starts with one `opening` row per vendor and
   currency instead of the full history.
+
+Upgrade at a quiet time. Between the migration and the new Worker going live, 1.0.0 answers 500 when it records a split,
+reads a balance or starts a payout; send those requests again afterwards. 1.0.0 cannot run on the new tables, so going
+back means restoring the database, not only the code.
 
 ## 1.0.0 — initial versioned release
