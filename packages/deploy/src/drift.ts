@@ -1,4 +1,4 @@
-// Drift detection for a deployed environment, kept out of target.ts (refactor-sweep line budget, story 1.3).
+// Drift detection for a deployed environment, kept apart from the target/ modules (story 1.3).
 import { DeployTargetSchema } from "./target/deploy-target.ts";
 import { MockCloudflareControlPlane } from "./target/mock-control-plane.ts";
 import { deriveEnvironmentResourceNames } from "./target/resource-names.ts";

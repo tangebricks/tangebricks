@@ -1,11 +1,11 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const TARGET_TS_PATH = join(ROOT, "packages", "deploy", "src", "target.ts");
-const PLAN_TS_PATH = join(ROOT, "packages", "deploy", "src", "target", "plan.ts");
+const TARGET_DIR = join(ROOT, "packages", "deploy", "src", "target");
 const CONTRACTS_TS_PATH = join(ROOT, "bricks", "contracts.ts");
 
 describe("UC8.9 — Refactor sweep (UC8)", () => {
@@ -16,15 +16,14 @@ describe("UC8.9 — Refactor sweep (UC8)", () => {
     expect(rest, "target.ts must hold nothing but re-exports: put the code in a module under packages/deploy/src/target/").toBe("");
   });
 
-  it("Task 2: the deploy plan does not import unused symbols from migration-lint.ts", () => {
-    const content = readFileSync(PLAN_TS_PATH, "utf8");
-    const migrationLintImportMatch = content.match(/import\s*\{([^}]+)\}\s*from\s*["']\.\.\/migration-lint(?:\.ts)?["']/);
-    expect(migrationLintImportMatch, "import from ./migration-lint.ts must exist").toBeTruthy();
-
-    const importedSymbols = migrationLintImportMatch![1]!
-      .split(",")
+  it("Task 2: the target/ modules do not import unused symbols from migration-lint.ts", () => {
+    const importedSymbols = readdirSync(TARGET_DIR)
+      .map((file) => readFileSync(join(TARGET_DIR, file), "utf8"))
+      .flatMap((content) => [...content.matchAll(/import\s*\{([^}]+)\}\s*from\s*["']\.\.\/migration-lint(?:\.ts)?["']/g)])
+      .flatMap((match) => match[1]!.split(","))
       .map((s) => s.trim())
       .filter(Boolean);
+    expect(importedSymbols, "a module in target/ must import from ../migration-lint.ts").not.toEqual([]);
 
     // cleanSqlIdentifier, isNarrowerSqlType, parseSqlColumnType are superseded by lintMigration
     expect(importedSymbols).not.toContain("cleanSqlIdentifier");
