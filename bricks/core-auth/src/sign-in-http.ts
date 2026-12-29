@@ -12,9 +12,9 @@ export function crossSiteRefusal(c: Context<AuthAppEnv>): Response | null {
   return c.json({ error: { code: "CROSS_SITE_REFUSED", message: "a sign-in is completed from the app's own page only" } }, 403);
 }
 
-export function copyAuthHeaders(from: Headers, to: (name: string, value: string) => void): void {
-  const setCookie = from.get("set-cookie");
-  if (setCookie) to("set-cookie", setCookie);
+/** Copies the session's cookies, each as its own Set-Cookie line (joined into one, a browser keeps only the first). */
+export function copyAuthHeaders(from: Headers, c: Context<AuthAppEnv>): void {
+  for (const cookie of from.getSetCookie()) c.header("set-cookie", cookie, { append: true });
   const setAuthToken = from.get("set-auth-token");
-  if (setAuthToken) to("set-auth-token", setAuthToken);
+  if (setAuthToken) c.header("set-auth-token", setAuthToken);
 }

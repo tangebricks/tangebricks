@@ -270,7 +270,7 @@ export function registerTwoFactorRoutes(router: Hono<AuthAppEnv>, options: TwoFa
     const complete = (auth.api as unknown as { completeSecondFactor: (input: unknown) => Promise<Response> }).completeSecondFactor;
     const res = await complete({ body: { remember: challenge.remember }, headers: c.req.raw.headers, asResponse: true });
     if (!res.ok) return expired();
-    copyAuthHeaders(res.headers, (k, v) => c.header(k, v));
+    copyAuthHeaders(res.headers, c);
     const data = (await res.json()) as { token: string; expiresAt: string; user: { id: string; email: string; name: string } };
     if (check.kind === "recovery") await notify(c, data.user.id, data.user.email, "recoveryUsed");
     c.header("cache-control", "no-store");

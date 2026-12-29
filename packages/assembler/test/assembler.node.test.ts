@@ -76,8 +76,8 @@ describe("the two-brick blueprint", () => {
     const result = files(twoBricks);
     expect(result.files["migrations/0001_multi-workspace__0001_multi_workspace.sql"]).toContain("CREATE TABLE IF NOT EXISTS mw_workspaces");
     expect(result.files["migrations/0002_multi-workspace__0002_invite_email_expiry.sql"]).toContain("ALTER TABLE mw_invites ADD COLUMN email");
-    expect(result.files["migrations/0003_credit-wallet__0001_credit_wallet.sql"]).toContain("CREATE TABLE IF NOT EXISTS credit_wallets");
-    expect(result.files["migrations/0003_credit-wallet__0001_credit_wallet.sql"]).toBe(
+    expect(result.files["migrations/0004_credit-wallet__0001_credit_wallet.sql"]).toContain("CREATE TABLE IF NOT EXISTS credit_wallets");
+    expect(result.files["migrations/0004_credit-wallet__0001_credit_wallet.sql"]).toBe(
       catalog.bricks["credit-wallet"]!.files["migrations/0001_credit_wallet.sql"],
     );
   });
@@ -111,7 +111,7 @@ describe("the two-brick blueprint", () => {
       name: "invoice-flow",
       dependencies: { "@tangebricks/credit-wallet": "workspace:*", "@tangebricks/multi-workspace": "workspace:*", hono: "4.13.26", zod: "4.6.7" },
     });
-    expect(JSON.parse(result.files["project.json"]!).migrations).toHaveLength(8);
+    expect(JSON.parse(result.files["project.json"]!).migrations).toHaveLength(9);
   });
 
   test("the identity stub is in the project and says it is a stub", () => {
@@ -121,7 +121,7 @@ describe("the two-brick blueprint", () => {
 
   test("one brick on its own assembles when it needs nothing", () => {
     const result = files({ project: "p", bricks: ["multi-workspace"] });
-    expect(Object.keys(result.files).filter((f) => f.startsWith("migrations/"))).toHaveLength(2);
+    expect(Object.keys(result.files).filter((f) => f.startsWith("migrations/"))).toHaveLength(3); // story 14.8: the two-factor rule
     expect(result.files["src/index.ts"]).not.toContain("createWalletRoutes");
   });
 });
@@ -507,11 +507,12 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       // Story 4.29: credit-wallet 2.1.2 and audit-trail 1.3.2 (D1 read retries, version bumps) change them again.
       // Story 14.1: hono 4.13.26 changes package.json, and the bricks' patch bumps change these two again.
       // Story 14.7: multi-workspace 2.1.0 (a version bump) changes these two again.
-      "project.json": "16e49f760e645995b93e99373434834188ef1d52358cd24cf1195a3494d38036",
+      // Story 14.8: multi-workspace 2.2.0 (its migration 0003, which moves the later ones up by one) changes this and the entry.
+      "project.json": "9f43cebc509c7d96ca45085a6ba11c19e7d4ca754cca97fa354f713e0bc2f01b",
       "src/identity.stub.ts": "f6f7e26885eca9904d03068a7f72620808ab584ee1a66c8b41af7e04fd3907f3",
       // Story 1.10: only the entry changed (the workspace-data purge, the suspension check and its app.use lines).
       // Story 4.28: the entry registers requestIds() and handleRequestError first; wrangler.jsonc turns Workers Logs on.
-      "src/index.ts": "170511f2587194306b908724c539c345dc29c5d6fc5e4bbeb4b6b8de6edd7984",
+      "src/index.ts": "090a6ff30af39dbe45f13f8bf08751bc7ddc7624a090de91c64559e542499b20",
       // Story 6.9: credit-wallet's credit_paid_marks table changes the privacy manifest and the entry's purge.
       "src/privacy.generated.ts": "62f7cf77ff5b7798a527f539b8a5225d0284a8853ce1fa93d77e3b80e76d4127",
       "wrangler.jsonc": "51a896113879877ee510ccf716f7ae3f433798098a10c686b0c5b646ec250043",
@@ -544,13 +545,14 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       // Story 6.9: credit-wallet 2.1.0 changes them again, as above.
       // v0.6.0: its bricks' patch bumps (NOTICE names the current copyright holders) change them again.
       // Story 4.29: credit-wallet 2.1.2 and audit-trail 1.3.2 (D1 read retries) change them again, as above.
-      "project.json": "2304683200a1b89dce9d8f5a1a67fed29b92d63c0288268f6ec4c62fa4a23aa2",
+      // Story 14.8: multi-workspace 2.2.0 (its migration 0003, which moves the later ones up by one) changes this and the entry.
+      "project.json": "bcf2e79dca61a2967bf3d7039566fe917d369ebdead611ab6510bc0e98d50977",
       "src/entities.json": "5b153446783e693c0ada62b9c2626071e38f3e3e9bb047dd5a3a39c24179ba0a",
       "src/identity.stub.ts": "f6f7e26885eca9904d03068a7f72620808ab584ee1a66c8b41af7e04fd3907f3",
       // Story 1.10: only the entry changed (purge, including the declared entity's table, and the suspension check).
       // Story 4.17: the entity guards are mounted per entity of entities.json at start (a loop, not one line each).
       // Story 4.28: the entry registers requestIds() and handleRequestError first; wrangler.jsonc turns Workers Logs on.
-      "src/index.ts": "74aced3383a5c5b092e3b39dec287709d922c30c6ecfdc4dc93aac0dece07092",
+      "src/index.ts": "7c6b809273eda817d54d1b25ba9c4f3d6b07ef83539c4072e876e80acadf22cd",
       "src/privacy.generated.ts": "8e0b1029afe105f25b50c94533b7fcf13d0a522dc07616a7f03cb3485cacc11c",
       "wrangler.jsonc": "dce4f2410380b3d6191f87b3800b03e590155dbb167d2bd9a8364dce47c410c3",
     });
@@ -584,11 +586,12 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       // Story 3.9: audit-trail 1.3.0 (actor=self and the audit_events.read permission) changes the same two again.
       // v0.6.0: its bricks' patch bumps (NOTICE names the current copyright holders) change the same two again.
       // Story 4.29: audit-trail 1.3.2 (D1 read retries, a version bump) changes the same two again.
-      "project.json": "1ffcfbafc93c5f5fa08694dc0e93ff6dee2a56876f1c4bca63d37f77edc0b050",
+      // Story 14.8: multi-workspace 2.2.0 (its migration 0003, which moves the later ones up by one) changes this and the entry.
+      "project.json": "b6223bdd594d1945d4747ea7163f1607bb44abf917f57ae0321d5395e4f7cfb2",
       "src/identity.stub.ts": "f6f7e26885eca9904d03068a7f72620808ab584ee1a66c8b41af7e04fd3907f3",
       // Story 6.5: the scheduled handler's env types DB as D1Like (it was unknown), with its type-only import.
       // Story 4.28: the entry registers requestIds() and handleRequestError first; wrangler.jsonc turns Workers Logs on.
-      "src/index.ts": "30879779c5c26edee2f17e1ffddd11e576b4a2ea6244274f94c9b9ef30c9d355",
+      "src/index.ts": "df53482fe39069809e271e97b3a5e1719986c8b5cf0bb4a7c7419f6f8bfda231",
       "src/privacy.generated.ts": "80c5360cbd6da7af4831935dae4f8b03b26b0a8c5484101ef437428a5ebb21cf",
       "wrangler.jsonc": "edfde60865bf4b0ebeb37ec86f0139ab5a7387e404e68579d299348abf065fa5",
     });
@@ -1133,7 +1136,7 @@ describe("story 1.10: workspace delete cascade and suspension enforcement", () =
     const entry = files(INVOICE_FLOW_BLUEPRINT).files["src/index.ts"]!;
     // Only guard lines and the readiness manifest's migration names may name an entity (as test/support/scan.ts checks).
     const named = entry.split("\n").filter((line) => line.includes("invoices"));
-    expect(named.every((line) => line.startsWith('app.use("/api/invoices') || line.includes('"name": "0008_entity__invoices.sql"'))).toBe(true);
+    expect(named.every((line) => line.startsWith('app.use("/api/invoices') || line.includes('"name": "0009_entity__invoices.sql"'))).toBe(true);
     expect(entry).not.toContain("ent_invoices");
     expect(entry).toContain("tableName(entity)");
     expect(entry).toContain('import entities from "./entities.json";');

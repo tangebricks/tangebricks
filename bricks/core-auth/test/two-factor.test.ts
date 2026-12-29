@@ -188,7 +188,7 @@ async function fakeProviders(email: string, nonce: string | null): Promise<strin
     { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
     true,
     ["sign", "verify"],
-  )) as { privateKey: CryptoKey; publicKey: CryptoKey };
+  )) as Record<"privateKey" | "publicKey", Parameters<typeof crypto.subtle.sign>[1]>;
   const now = Math.floor(Date.now() / 1000);
   const claims = {
     iss: "https://accounts.google.com",
@@ -542,6 +542,8 @@ describe("the second step", () => {
       const done = await verify(browser, first.json.twoFactor.challenge, await freshCode(user));
       const cookie = done.headers.getSetCookie().find((c) => c.startsWith("better-auth.session_token="))!;
       expect(/max-age=/i.test(cookie)).toBe(rememberMe);
+      // Its own Set-Cookie line, or the browser never stores it and the first refresh makes the cookie a lasting one.
+      expect(browser.jar.has("better-auth.dont_remember")).toBe(!rememberMe);
     }
   });
 });

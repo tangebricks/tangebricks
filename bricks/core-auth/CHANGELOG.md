@@ -18,6 +18,11 @@
 An app with its own sign-in page must handle `TWO_FACTOR_REQUIRED` and `#two-factor=` before its users turn this on; the
 reference app's page does.
 
+### Fixed
+
+- `/auth/login`, `/auth/register`, `/auth/magic-link/confirm` and the new `verify` copy each session cookie as its own
+  `Set-Cookie` line. When Better Auth set two (a sign-in with `rememberMe: false`), they were joined and a browser lost the second.
+
 ## 2.8.0 — sessions, email change and account deletion (story 14.7)
 
 ### Added

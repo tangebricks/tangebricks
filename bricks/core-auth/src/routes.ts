@@ -171,7 +171,7 @@ export function createAuthRoutes(options: AuthRoutesOptions = {}): Hono<AuthAppE
       );
     }
 
-    copyAuthHeaders(res.headers, (k, v) => c.header(k, v));
+    copyAuthHeaders(res.headers, c);
     const data = (await res.json()) as {
       token: string;
       user: { id: string; email: string; name: string; emailVerified?: boolean; createdAt?: string };
@@ -222,7 +222,7 @@ export function createAuthRoutes(options: AuthRoutesOptions = {}): Hono<AuthAppE
       return c.json({ error: { code: "INVALID_CREDENTIALS", message: "invalid email or password" } }, 401);
     }
 
-    copyAuthHeaders(res.headers, (k, v) => c.header(k, v));
+    copyAuthHeaders(res.headers, c);
     const data = (await res.json()) as {
       token: string;
       user: { id: string; email: string; name: string };
@@ -248,7 +248,7 @@ export function createAuthRoutes(options: AuthRoutesOptions = {}): Hono<AuthAppE
       const auth = createBetterAuth(c.env, c.req.url, sessionDuration);
       const res = await auth.api.signOut({ headers, asResponse: true }).catch(() => null);
       if (res) {
-        copyAuthHeaders(res.headers, (k, v) => c.header(k, v));
+        copyAuthHeaders(res.headers, c);
       }
     }
     return c.json({ ok: true });
@@ -308,7 +308,7 @@ export function createAuthRoutes(options: AuthRoutesOptions = {}): Hono<AuthAppE
     if (res.status !== 200) {
       return c.json({ error: { code: "INVALID_TOKEN", message: "the sign-in link is invalid, expired or already used" } }, 400);
     }
-    copyAuthHeaders(res.headers, (k, v) => c.header(k, v));
+    copyAuthHeaders(res.headers, c);
     const data = (await res.json()) as { user: { id: string; email: string; name?: string | null } };
     return c.json({ ok: true, user: { id: data.user.id, email: data.user.email, displayName: data.user.name ?? null } });
   });
