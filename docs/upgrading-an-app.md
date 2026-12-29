@@ -143,8 +143,10 @@ counters), its migration is added too.
 It is careful with your lines. A value you changed on a line the release changes too is kept, and the new option goes in
 beside it. Anything less clear holds the brick back, with the lines it needs, and nothing is written: a line you commented
 out, put behind a condition, wrapped, moved or repeated; new lines next to one you changed; a place inside a comment or a
-block of your own. Write the lines into the file by hand, commit, and run the upgrade again; it sees that they are there.
-If your code does the same in another way, or you want that line off, it cannot see that: take the release by hand, as
+block of your own. It compares line by line, so keep `src/index.ts` and `src/privacy.generated.ts` out of a formatter
+such as Prettier: in a reformatted file most new wiring has to be done by hand. Write the lines into the file by hand, commit, and run the upgrade again; it sees that they are there.
+If your code does the same in another way, with your own value for an option the release adds, or you want
+that line off, it cannot see that: take the release by hand, as
 below.
 
 ## A brick held back

@@ -64,7 +64,21 @@ const subjects = (line: string) => (line.match(/\w+(?=\()|["'][^"'\s]*\/[^"'\s]*
 const countOf = (line: string, what: RegExp) => line.match(what)?.length ?? 0;
 const words = (line: string) => line.match(/\s*(?:\w+|[^\w\s])|\s+$/g) ?? [];
 /** A line without its indentation and without a comment after it: what runs. */
-const bare = (line: string) => line.trim().replace(/\s+\/\/[^"'`]*$/, "");
+function bare(line: string): string {
+  const text = line.trim();
+  let quote = "";
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    if (quote !== "") {
+      if (c === "\\") i++;
+      else if (c === quote) quote = "";
+    } else if (c === '"' || c === "'" || c === "`") quote = c;
+    else if (i > 0 && c === "/" && text[i + 1] === "/") return text.slice(0, i).trim();
+  }
+  return text;
+}
+/** Between what a line stands inside of and the line, where no code can have it. */
+const IN = "\u0000";
 
 /** How a hunk both sides changed is settled: the text for it, and which of its lines stands for which of the release's. */
 interface Settled {
@@ -83,9 +97,11 @@ function mergeLine(base: string, theirs: string, ours: string): string | undefin
   if (b.length < 3 || ends(b) !== ends(o) || ends(b) !== ends(t) || subjects(base) !== subjects(ours)) return undefined;
   if ([/\/[/*]/g, /\.\.\./g].some((what) => countOf(base, what) !== countOf(ours, what))) return undefined;
   // A word taken out in one place and put in at another is a part that moved: what the release changes may have moved too.
-  const own = changeOf(b, o);
-  const out = new Set(own.remove.map((word) => word.trim()).filter((word) => /\w/.test(word)));
-  if (own.add.some((word) => out.has(word.trim()))) return undefined;
+  const moves = ({ remove, add }: WiringChange) => {
+    const out = new Set(remove.map((word) => word.trim()).filter((word) => /\w/.test(word)));
+    return add.some((word) => out.has(word.trim()));
+  };
+  if (moves(changeOf(b, o)) || moves(changeOf(b, t))) return undefined;
   // An option already there, beside one of the user's and not inside it, stays as it is.
   const merged = merge(b, t, o, (bw, tw, ow) => {
     const { remove, add } = changeOf(bw, tw);
@@ -237,13 +253,16 @@ function merge(
 
 /** A text read as code. */
 interface Code {
-  /** For each line what runs there, after what it stands inside of; undefined for a comment, an import or a blank line. */
+  /** For each line what runs there, after what it stands inside of; undefined for a comment, an import or no word at all. */
   live: Array<string | undefined>;
   /** What each line stands inside of. */
   inside: string[];
-  /** Every imported name as `module name`, and the names the file has them under, with repeats. */
+  /** Every imported name as `module name`, and the names those have in the file. */
   imports: string[];
   locals: string[];
+  /** Every name the file has at its top level, imported or its own, with repeats; and every name declared anywhere. */
+  top: string[];
+  declared: Set<string>;
   /** The names its code uses, imports aside. */
   uses: Set<string>;
   /** How many keys are in an object literal twice: the later one silently wins. */
@@ -253,7 +272,7 @@ interface Code {
 function readCode(lines: readonly string[]): Code {
   const text = lines.join("\n");
   const source = ts.createSourceFile("index.ts", text, ts.ScriptTarget.Latest, true);
-  const out: Code = { live: [], inside: [], imports: [], locals: [], uses: new Set(), repeatedKeys: 0 };
+  const out: Code = { live: [], inside: [], imports: [], locals: [], top: [], declared: new Set(), uses: new Set(), repeatedKeys: 0 };
   const importLines = new Set<number>();
   const lineAt = (at: number) => source.getLineAndCharacterOfPosition(at).line;
   for (const statement of source.statements) {
@@ -269,7 +288,15 @@ function readCode(lines: readonly string[]): Code {
   }
   const visit = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node)) return;
-    if (ts.isIdentifier(node)) out.uses.add(node.text);
+    if (ts.isIdentifier(node)) {
+      const { parent } = node;
+      const label = (ts.isPropertyAssignment(parent) || ts.isPropertyAccessExpression(parent)) && parent.name === node;
+      if ((parent as ts.NamedDeclaration).name === node && !label && !ts.isShorthandPropertyAssignment(parent)) {
+        out.declared.add(node.text);
+        const statement = ts.isVariableDeclaration(parent) ? parent.parent.parent : parent;
+        if (statement.parent === source) out.top.push(node.text);
+      } else if (!label) out.uses.add(node.text);
+    }
     if (ts.isObjectLiteralExpression(node)) {
       const keys = node.properties.flatMap((p) => (p.name ? [p.name.getText(source).replace(/^["']|["']$/g, "")] : []));
       out.repeatedKeys += keys.length - new Set(keys).size;
@@ -277,8 +304,9 @@ function readCode(lines: readonly string[]): Code {
     ts.forEachChild(node, visit);
   };
   visit(source);
+  out.top.push(...out.locals);
 
-  const firstLine = (node: ts.Node) => node.getText(source).split("\n", 1)[0]!.trim();
+  const firstLine = (node: ts.Node) => bare(node.getText(source).split("\n", 1)[0]!);
   // What tells one node from its like: a row by its first field, a block by whether its end is reached, the rest by how
   // it begins (a condition, a function's name).
   const label = (node: ts.Node, at: number): string => {
@@ -308,7 +336,7 @@ function readCode(lines: readonly string[]): Code {
     const comments = [...(ts.getLeadingCommentRanges(text, from) ?? []), ...(ts.getTrailingCommentRanges(text, from) ?? [])];
     const off = comments.some((c) => c.pos <= at && at < c.end) && at < token.getStart(source);
     out.inside.push(off ? "a comment" : around.join(" > "));
-    out.live.push(line.trim() === "" || off || importLines.has(i) ? undefined : `${around.join(" > ")} | ${bare(line)}`);
+    out.live.push(!/\w/.test(line) || off || importLines.has(i) ? undefined : `${around.join(" > ")}${IN}${bare(line)}`);
   }
   return out;
 }
@@ -322,9 +350,9 @@ const broken = (text: string) => (ts.transpileModule(text, { reportDiagnostics: 
  */
 function doubts(base: readonly string[], theirs: readonly string[], ours: readonly string[], merged: Merged): WiringChange[] {
   const [b, t, o, r] = [base, theirs, ours, merged.items].map(readCode) as [Code, Code, Code, Code];
-  const text = (key: string) => key.slice(key.indexOf(" | ") + 3);
+  const text = (key: string) => key.slice(key.indexOf(IN) + 1);
   const settled = new Set(merged.pairs.map(([, their]) => t.live[their]).filter((key) => key !== undefined));
-  const own = new Set([...merged.taken].map((i) => o.live[i]));
+  const own = new Set([...[...merged.taken].map((i) => o.live[i]), ...merged.pairs.map(([item]) => r.live[item])]);
   const [nb, nt, no, nr] = [b, t, o, r].map((code) => count(code.live.filter((key) => key !== undefined))) as [
     Map<string, number>,
     Map<string, number>,
@@ -338,36 +366,37 @@ function doubts(base: readonly string[], theirs: readonly string[], ours: readon
   const add = (key: string) => bad.push({ remove: [], add: [text(key)] });
   const remove = (key: string) => bad.push({ remove: [text(key)], add: [] });
 
-  // Every line it adds runs, where it belongs; every line it takes out is gone.
-  for (const key of added) if (!settled.has(key) && n(nr, key) < n(nt, key)) add(key);
-  for (const key of removed) if (n(nr, key) > n(nt, key)) remove(key);
+  // Every line that runs is there as often as both changes together make it, where it belongs: what the release adds came
+  // once, what it takes out is gone, what it moves is not back or there twice, and what the user has is still there.
+  for (const key of new Set([...nb.keys(), ...nt.keys(), ...no.keys(), ...nr.keys()])) {
+    if (settled.has(key) || own.has(key)) continue;
+    const [was, their, our, now] = [n(nb, key), n(nt, key), n(no, key), n(nr, key)];
+    const due = their === was ? our : their > was ? (our < was ? -1 : Math.max(our, their)) : our > was ? -1 : Math.min(our, their);
+    if (now !== due) (now > due && due >= 0 ? remove : add)(key);
+  }
   // A line of the user's that stands for one of the release's stands where that one does.
   for (const [item, their] of merged.pairs) if (r.inside[item] !== t.inside[their]) bad.push({ remove: [], add: [theirs[their]!] });
-  // A line it only moves is moved when it is there as it was: not put back where the user took it out.
-  const order = changeOf(b.live.filter((key) => key !== undefined), t.live.filter((key) => key !== undefined)); // prettier-ignore
-  const again = new Set(order.add);
-  for (const key of new Set(order.remove)) if (again.has(key) && n(no, key) !== n(nb, key)) add(key);
-  // The same for one it moves and changes, and for one it takes out that the user changed and moved.
+  // A line it moves and changes does not come back where the user took it out, and one it takes out is not left behind
+  // where the user changed and moved it.
   const mine = [...no.keys()].filter((key) => n(no, key) > n(nb, key) && n(nt, key) === 0 && !own.has(key));
   for (const key of removed.filter((k) => n(no, k) < n(nb, k))) {
     const written = added.filter((k) => !settled.has(k) && n(no, k) < n(nt, k));
     if (written.some((k) => resembles(text(k), [text(key)]))) remove(key);
-    if (mine.some((k) => subjects(text(k)) !== "" && subjects(text(k)) === subjects(text(key)) && resembles(text(k), [text(key)]))) remove(key);
+    if (mine.some((k) => subjects(text(k)) === subjects(text(key)) && resembles(text(k), [text(key)]))) remove(key);
   }
   // Between two lines of which the user has a second copy, a change could belong at either.
   const [cb, ct, co] = [base, theirs, ours].map((lines) => count(lines)) as [Map<string, number>, Map<string, number>, Map<string, number>];
   const twice = (line: string | undefined) => line !== undefined && tokens(line).size > 2 && n(co, line) > Math.max(n(cb, line), n(ct, line));
   for (const { from, to, was } of merged.beside)
     if (twice(theirs[from - 1]) || twice(theirs[to]) || was.some(twice)) bad.push({ remove: was, add: theirs.slice(from, to) });
-  // Imports by name: the new ones are there, none is there twice, and none that went is still used.
+  // Imports by name: the new ones are there, no name is there twice, and none that is used is missing.
   for (const name of t.imports)
     if (!b.imports.includes(name) && !r.imports.includes(name))
       bad.push({ remove: [], add: [`import { ${name.split(" ")[1]} } from "${name.split(" ")[0]}";`] });
-  if (new Set(r.locals).size < r.locals.length && new Set(o.locals).size === o.locals.length) {
-    const double = r.locals.filter((name, i) => r.locals.indexOf(name) !== i);
-    bad.push({ remove: [], add: theirs.filter((line) => line.startsWith("import ") && double.some((name) => tokens(line).has(name))) });
-  }
-  for (const name of o.locals) if (!r.locals.includes(name) && r.uses.has(name)) bad.push({ remove: [`import of ${name}, which your code uses`], add: [] });
+  const repeated = (code: Code) => code.top.filter((name, k) => code.top.indexOf(name) !== k);
+  for (const name of repeated(r)) if (!repeated(o).includes(name)) bad.push({ remove: [], add: [`${name}, a name your code has already`] });
+  for (const name of new Set([...t.locals, ...o.locals]))
+    if (r.uses.has(name) && !r.declared.has(name) && !r.locals.includes(name)) bad.push({ remove: [], add: [`an import of ${name}, which is used`] });
   if (r.repeatedKeys > o.repeatedKeys || (broken(merged.items.join("\n")) && !broken(ours.join("\n")))) bad.push(...merged.changes);
   return bad;
 }

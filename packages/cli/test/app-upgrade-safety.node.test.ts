@@ -162,6 +162,44 @@ describe("a merge that lines up is checked as code", () => {
     held(file(ag, b), file(a, b), file(ag, b, "g();"));
   });
 
+  test("a release that moves a line leaves the user's where it runs, once, with their own values", () => {
+    const [a, b, c, d] = ["a1(1);", "b1(1);", "c1(1);", "d1(1);"];
+    held(file(a, b, c, d), file(b, c, a, d), file(a, b, "/*", c, d, "*/"));
+    held(file(a, b, c, d), file(b, c, a, d), file(a, b, "if (OFF) {", c, d, "}"));
+    held(file(a, b, c), file(b, a, c), file(b, c, a));
+    const row = (table: string, keep: boolean) => ["  {", `    "table": "${table}",`, `    "export": ${keep}`, "  },"];
+    const rows = (...all: string[][]) => file("const ROWS = [", ...all.flat(), "];");
+    held(rows(row("a", true), row("b", true)), rows(row("b", true), row("a", true)), rows(row("a", true), row("b", false)));
+    const options = (text: string) => file(`mount(make({ ${text} }));`);
+    held(options("a: 1, b: 2, c: 3"), options("b: 2, c: 3, a: 1"), options("b: 2, c: 3"));
+    held(options("days: 1, mail: 1, x: 2"), options("mail: 1, days: 1, x: 2"), options("days: 1, mail: 60, x: 2"));
+    // A row the user took out is no matter to one that is new, and one they wrote already is not written again.
+    const all = ["a", "b", "c", "d"].map((t) => row(t, true));
+    const more = [all[0]!, all[1]!, row("n", true), all[2]!, all[3]!];
+    clean(rows(...all), rows(...more), rows(...all.slice(1)), rows(...more.slice(1)));
+    const own = mergeGenerated(rows(...all), rows(...more), rows(...more.slice(1)));
+    expect(own.text).toBe(rows(...more.slice(1)));
+  });
+
+  test("a new line's names are the ones the release means", () => {
+    const imp = 'import { rateLimit } from "sdk";';
+    const [b, t] = [file(imp, B, "rateLimit(1);"), file(imp, B, "rateLimit(2);", "rateLimit(1);")];
+    held(file(imp, B), file(imp, "rateLimit(2);", B), file(B));
+    held(b, t, file('import { rateLimit as limit } from "sdk";', B, "limit(1);"));
+    held(file(B), file('import { extra } from "x";', B, "use(extra);"), file("mine();", B, "const extra = {};"));
+  });
+
+  test("a comment on the line that opens a list, with a quote in it too, changes nothing", () => {
+    const open = (note: string, ...rows: string[]) => file(`const PURGE = [${note}`, ...rows, "];");
+    clean(
+      open("", PURGE, '  "x",'),
+      open("", PURGE, PURGE_NEW, '  "x",'),
+      open(" // don't touch", PURGE, '  "x",'),
+      open(" // don't touch", PURGE, PURGE_NEW, '  "x",'),
+    );
+    expect(mergeGenerated(base, file(AUTH_NEW), file(`${AUTH_NEW} // don't touch`)).conflicts).toEqual([]);
+  });
+
   test("the needed line counts with a comment after it, and laid out over several lines", () => {
     for (const own of [
       [`${AUTH_NEW} // ours`],
