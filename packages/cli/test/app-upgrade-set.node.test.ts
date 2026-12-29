@@ -144,6 +144,7 @@ function minor(change: Record<string, Partial<Release>> = {}): Record<string, Re
     ]),
   );
 }
+const LIMIT = { method: "GET", path: "/flags", bucket: "flags-fixture", limit: 5, windowSeconds: 60, key: "workspace" };
 /** New wiring: a /readyz field, a table in the workspace purge with its migration, and a rate limit. */
 const wired: Partial<Release> = {
   migrations: { "0098_fixture_flags.sql": "CREATE TABLE IF NOT EXISTS flag_fixture (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL);\n" },
@@ -152,7 +153,7 @@ const wired: Partial<Release> = {
     m.workspaceData = { tables: [...((m.workspaceData as { tables: unknown[] } | undefined)?.tables ?? []), { table: "flag_fixture" }] };
     const privacy = m.privacy as { tables?: object } | undefined;
     m.privacy = { ...privacy, tables: { ...privacy?.tables, flag_fixture: { subject: "workspace", erase: "delete", export: false } } };
-    m.rateLimits = [{ method: "GET", path: "/flags", bucket: "flags-fixture", limit: 5, windowSeconds: 60, key: "workspace" }];
+    m.rateLimits = [LIMIT];
   },
 };
 const secret: Partial<Release> = { manifest: (m) => void (m.secrets = [{ name: "FIXTURE_SECRET", required: true }]) };
@@ -237,6 +238,43 @@ describe("an upgrade across a platform minor", () => {
     expect(snapshot(dir)).toEqual(before);
     writeFileSync(join(dir, "src", "index.ts"), original);
     expect(run(dir, ["--apply", ...ACCEPT], fakeRegistry(releases)).code).toBe(0);
+  });
+
+  test("a brick with new wiring moves on its own, built with another hono than the bricks beside it", () => {
+    const dir = app();
+    const releases = { [FLAGS]: { ...wired, version: bump(pinned(FLAGS), 1), hono: bump(pinned("hono"), 2) } };
+    const r = run(dir, ["--apply"], fakeRegistry(releases));
+    expect(r.code).toBe(0);
+    expect(read(dir, "src/index.ts")).toContain("flagReadiness(envObj)");
+    const lock = JSON.parse(read(dir, "project.json")) as { bricks: Array<{ id: string; version: string }> };
+    expect(lock.bricks.find((b) => b.id === "feature-flags")!.version).toBe(releases[FLAGS]!.version);
+  });
+
+  test("a capability a brick adds is recorded; one it drops holds it back", () => {
+    type Lock = { bricks: Array<{ id: string; capabilities: Record<string, string> }>; capabilities: Record<string, string> };
+    const version = bump(pinned(FLAGS), 1);
+    const more = app();
+    const adds: Release = { version, manifest: (m) => void (m.provides = [...(m.provides as string[]), "flag-fixture"]) };
+    expect(run(more, ["--apply"], fakeRegistry({ [FLAGS]: adds })).code).toBe(0);
+    const lock = JSON.parse(read(more, "project.json")) as Lock;
+    expect(lock.capabilities["flag-fixture"]).toBe(version);
+    expect(lock.bricks.find((b) => b.id === "feature-flags")!.capabilities["flag-fixture"]).toBe(version);
+    const less = app();
+    const drops: Release = { version, manifest: (m) => void (m.provides = []) };
+    expect(run(less, ["--apply"], fakeRegistry({ [FLAGS]: drops })).out).toContain("held back: it no longer provides");
+  });
+
+  test("rate limits that meet the user's own change stay a follow-up; the brick still moves", () => {
+    const dir = app();
+    const entry = read(dir, "src/index.ts");
+    const mount = entry.split("\n").find((l) => l.startsWith('app.route("/api", createFlagRoutes('))!;
+    expect(mount).toBeDefined();
+    writeFileSync(join(dir, "src", "index.ts"), entry.replace(mount, `mine();\n${mount}`));
+    const release: Release = { version: bump(pinned(FLAGS), 2), manifest: (m) => void (m.rateLimits = [{ ...LIMIT }]) };
+    const r = run(dir, ["--apply"], fakeRegistry({ [FLAGS]: release }));
+    expect([r.code, deps(dir)[FLAGS]]).toEqual([0, release.version]);
+    expect(r.out).toContain("follow-up: its rate limits changed");
+    expect(read(dir, "src/index.ts")).toBe(entry.replace(mount, `mine();\n${mount}`));
   });
 
   test("only one of two breaking moves accepted: nothing crosses, and the other flag is named", () => {

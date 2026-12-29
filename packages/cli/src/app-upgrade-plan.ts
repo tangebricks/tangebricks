@@ -481,7 +481,7 @@ export function planUpgrade(input: PlanInput): { ok: true; plan: UpgradePlan } |
     m.waits = chosen.set.waits.get(m.name);
     m.status = !accepted(m) ? "refused" : m.held.length > 0 ? "held" : m.waits ? "waiting" : "apply";
     if (m.status !== "apply") staying.push({ name: m.name, version: m.from });
-    else if (m.brick !== undefined && chosen.wired.has(m.brick)) m.followUps = m.followUps.filter((f) => f !== RATE_LIMITS);
+    else if (m.brick !== undefined && chosen.wired.has(m.brick) && !chosen.limitsLeft.has(m.name)) m.followUps = m.followUps.filter((f) => f !== RATE_LIMITS);
   }
 
   const order = Object.keys(pkg.dependencies ?? {});
@@ -531,6 +531,8 @@ function brickAt(
   return manifest && { manifest, files: migrationsOf(manifest, (path) => old!.get(path)?.toString("utf8")) };
 }
 
+/** The wiring of these moving bricks; those in `limitsLeft` keep the rate limits they have. */
+type Wire = (bricks: readonly PackageMove[], limitsLeft: ReadonlySet<string>) => WiringResult;
 type Wired = Extract<WiringResult, { ok: true }>;
 
 /** The wiring of a set of moving bricks (app-wiring.ts), with what it reads of the app read once. */
@@ -542,7 +544,7 @@ function wiringPlanner(input: {
   nextFiles: ReadonlyMap<string, Map<string, Buffer>>;
   packageAt: (name: string, version: string) => BrickRelease | undefined;
   pkg: HonoPackageJson;
-}): (bricks: readonly PackageMove[]) => WiringResult {
+}): Wire {
   const { folder, lock, moves } = input;
   let installed: Record<string, BrickRelease> | { missing: string } | undefined;
   const readInstalled = (): Record<string, BrickRelease> | { missing: string } => {
@@ -556,21 +558,23 @@ function wiringPlanner(input: {
     }
     return out;
   };
-  return (bricks) => {
+  return (bricks, limitsLeft) => {
     if (bricks.length === 0) return { ok: true, files: {}, changes: {}, lock };
     installed ??= readInstalled();
-    if ("missing" in installed && typeof installed.missing === "string")
-      return { ok: false, problems: [`the wiring cannot be worked out: ${installed.missing} could not be read`] };
+    if (typeof installed.missing === "string")
+      return { ok: false, assembled: false, problems: [`the wiring cannot be worked out: ${installed.missing} could not be read`] };
     const files: Record<string, string> = { [UPGRADE_FILES.entry]: input.entryText };
     for (const path of WIRED_FILES) if (existsSync(join(folder, path))) files[path] = readFileSync(join(folder, path), "utf8");
+    const old = installed as Record<string, BrickRelease>;
     const moving = Object.fromEntries(
       bricks.map((m) => {
         const next = input.nextFiles.get(m.name)!;
         const manifest = manifestOf(next)!;
+        if (limitsLeft.has(m.name)) manifest.rateLimits = (old[m.brick!]?.manifest as BrickManifestFile | undefined)?.rateLimits ?? [];
         return [m.brick!, { manifest, files: migrationsOf(manifest, (path) => next.get(path)?.toString("utf8")) }];
       }),
     );
-    return planWiring({ lock, entities: readJson(join(folder, "src", "entities.json")), files, installed: installed as Record<string, BrickRelease>, moving });
+    return planWiring({ lock, entities: readJson(join(folder, "src", "entities.json")), files, installed: old, moving });
   };
 }
 
@@ -579,6 +583,8 @@ interface Chosen {
   wiring: Wired;
   /** The bricks whose wiring the app's code gets. */
   wired: Set<string>;
+  /** Bricks whose changed rate limits do not merge: they move, and the limits stay a follow-up. */
+  limitsLeft: Set<string>;
   /** Bricks held back because their wiring does not merge, by package, with the reasons. */
   unwired: Map<string, string[]>;
 }
@@ -589,25 +595,25 @@ function chooseMoves(input: {
   packages: readonly AppPackage[];
   pins: ReadonlyMap<string, string>;
   consent: (m: PackageMove) => boolean;
-  wire: (bricks: readonly PackageMove[]) => WiringResult;
+  wire: Wire;
 }): Chosen {
   const unwired = new Map<string, string[]>();
-  /** Bricks whose changed rate limits do not merge: they move, and the limits stay a follow-up. */
   const limitsLeft = new Set<string>();
   for (;;) {
     const wanted = input.moves.filter((m) => input.consent(m) && m.held.length === 0 && !unwired.has(m.name));
     const set = installableSet(input.packages, input.pins, new Set(wanted.map((m) => m.name)));
-    const bricks = wanted.filter(
-      (m) => set.moving.has(m.name) && m.brick !== undefined && (m.wiring.length > 0 || (m.followUps.includes(RATE_LIMITS) && !limitsLeft.has(m.name))),
-    );
-    const wiring = input.wire(bricks);
-    if (wiring.ok) return { set, wiring, wired: new Set(bricks.map((m) => m.brick!)), unwired };
-    // Which brick's change does not merge: each on its own, or else all of them together.
-    const alone = bricks.flatMap((m) => {
-      const result = input.wire([m]);
-      return result.ok ? [] : [{ move: m, problems: result.problems }];
+    const bricks = wanted.filter((m) => set.moving.has(m.name) && m.brick !== undefined);
+    const changed = bricks.filter((m) => m.wiring.length > 0 || (m.followUps.includes(RATE_LIMITS) && !limitsLeft.has(m.name)));
+    const moved = changed.length > 0 ? bricks : [];
+    const wiring = input.wire(moved, limitsLeft);
+    if (wiring.ok) return { set, wiring, wired: new Set(moved.map((m) => m.brick!)), unwired, limitsLeft };
+    // Which brick's change does not merge: each on its own, or else all of them together. One that only assembles with
+    // the others is not to blame for that.
+    const alone = changed.flatMap((m) => {
+      const result = input.wire([m], limitsLeft);
+      return result.ok || (wiring.assembled && !result.assembled) ? [] : [{ move: m, problems: result.problems }];
     });
-    for (const { move, problems } of alone.length > 0 ? alone : bricks.map((move) => ({ move, problems: wiring.problems }))) {
+    for (const { move, problems } of alone.length > 0 ? alone : changed.map((move) => ({ move, problems: wiring.problems }))) {
       if (move.wiring.length > 0) unwired.set(move.name, [...move.wiring, ...problems]);
       else limitsLeft.add(move.name);
     }

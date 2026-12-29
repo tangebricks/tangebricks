@@ -151,7 +151,8 @@ export type WiringResult =
       /** project.json as the new release assembles it: a moved brick's capabilities and settings. */
       lock: ProjectLock;
     }
-  | { ok: false; problems: string[] };
+  /** `assembled` is false when the app does not assemble with the new releases at all. */
+  | { ok: false; assembled: boolean; problems: string[] };
 
 /** The MIGRATIONS list and the build hash follow from the versions alone; the upgrade keeps the app's own. */
 const VERSIONED = [/^const MIGRATIONS\b[^\n]*(?:\[\];|\[\n[\s\S]*?\n\];)$/m, /^const BUILD_SHA = "[^"\n]*";$/m];
@@ -166,7 +167,9 @@ function assembled(
   for (const [id, release] of Object.entries(bricks)) {
     const manifest = ManifestSchema.safeParse(release.manifest);
     if (!manifest.success) return { problems: formatIssues(manifest.error, `${id}: `) };
-    catalog.bricks[id] = { manifest: manifest.data, files: release.files };
+    // Third-party versions reach only package.json, which the upgrade writes its own way; bricks of two releases can name
+    // two versions of hono, which the assembler refuses in a new app.
+    catalog.bricks[id] = { manifest: { ...manifest.data, npmDependencies: {} }, files: release.files };
   }
   const blueprint = {
     project: lock.project,
@@ -187,9 +190,9 @@ function assembled(
 export function planWiring(input: WiringInput): WiringResult {
   if (Object.keys(input.moving).length === 0) return { ok: true, files: {}, changes: {}, lock: input.lock };
   const before = assembled(input, input.installed);
-  if ("problems" in before) return { ok: false, problems: before.problems.map((p) => `the app cannot be assembled from project.json: ${p}`) };
+  if ("problems" in before) return { ok: false, assembled: false, problems: before.problems.map((p) => `the app cannot be assembled from project.json: ${p}`) };
   const after = assembled(input, { ...input.installed, ...input.moving }, input.lock);
-  if ("problems" in after) return { ok: false, problems: after.problems.map((p) => `the app does not assemble with it: ${p}`) };
+  if ("problems" in after) return { ok: false, assembled: false, problems: after.problems.map((p) => `the app does not assemble with it: ${p}`) };
 
   const problems: string[] = [];
   const wired: ReadonlySet<string> = new Set(WIRED_FILES);
@@ -220,6 +223,6 @@ export function planWiring(input: WiringInput): WiringResult {
     files[path] = merged.text;
     changes[path] = merged.changes;
   }
-  if (problems.length > 0) return { ok: false, problems };
+  if (problems.length > 0) return { ok: false, assembled: true, problems };
   return { ok: true, files, changes, lock: JSON.parse(after.files["project.json"]!) as ProjectLock };
 }
