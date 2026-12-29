@@ -3,7 +3,8 @@ import { Hono } from "hono";
 import { beforeEach, describe, expect, it } from "vitest";
 import { applyMigration } from "@tangebricks/sdk";
 import type { D1Like } from "@tangebricks/sdk";
-import migration from "../migrations/0001_marketplace_splits.sql?raw";
+import m0001 from "../migrations/0001_marketplace_splits.sql?raw";
+import m0002 from "../migrations/0002_payout_ledger.sql?raw";
 import { MarketplaceSplitsService, createMarketplaceSplitsRoutes } from "../src/index.ts";
 import type { SplitsEnv } from "../src/middleware.ts";
 import { stubWorkspaceContext } from "../../multi-workspace/test/support/stub-workspace-context.ts";
@@ -13,10 +14,13 @@ const WS_ALPHA = "ws_split_alpha";
 const WS_BETA = "ws_split_beta";
 
 async function resetDb(): Promise<void> {
+  await db.prepare("DROP TABLE IF EXISTS split_ledger").run();
+  await db.prepare("DROP TABLE IF EXISTS split_balances").run();
   await db.prepare("DROP TABLE IF EXISTS split_payouts").run();
   await db.prepare("DROP TABLE IF EXISTS split_transactions").run();
   await db.prepare("DROP TABLE IF EXISTS split_contracts").run();
-  await applyMigration(db, migration);
+  await applyMigration(db, m0001);
+  await applyMigration(db, m0002);
 }
 
 beforeEach(async () => {
@@ -37,7 +41,15 @@ describe("Marketplace Splits & Escrow Core Logic", () => {
       payoutDestination: "acct_stripe_123",
     });
 
-    const tx = await service.processSplit(WS_ALPHA, "vendor_1", "order_101", 10000); // $100
+    const split = await service.processSplit({
+      workspaceId: WS_ALPHA,
+      vendorId: "vendor_1",
+      orderId: "order_101",
+      grossAmountCents: 10000, // $100
+      idempotencyKey: "order_101",
+    });
+    if (!split.ok) throw new Error(split.error);
+    const tx = split.transaction;
 
     expect(tx.id).toMatch(/^stx_[a-f0-9]{32}$/);
     expect(tx.gross_amount_cents).toBe(10000);
@@ -62,7 +74,13 @@ describe("Marketplace Splits & Escrow Core Logic", () => {
       escrowDays: 0,
     });
 
-    await service.processSplit(WS_ALPHA, "vendor_instant", "order_202", 5000); // $50
+    await service.processSplit({
+      workspaceId: WS_ALPHA,
+      vendorId: "vendor_instant",
+      orderId: "order_202",
+      grossAmountCents: 5000, // $50
+      idempotencyKey: "order_202",
+    });
 
     // Immediate balance availability
     const balance = await service.getVendorBalance(WS_ALPHA, "vendor_instant");
@@ -70,15 +88,12 @@ describe("Marketplace Splits & Escrow Core Logic", () => {
     expect(balance.escrow_cents).toBe(0);
 
     // Request payout exceeding available balance -> fails
-    const overPayout = await service.requestPayout(WS_ALPHA, "vendor_instant", 5000);
-    expect(overPayout.ok).toBe(false);
-    expect(overPayout.error).toContain("Insufficient available balance");
+    const overPayout = await service.requestPayout({ workspaceId: WS_ALPHA, vendorId: "vendor_instant", amountCents: 5000, idempotencyKey: "over" });
+    expect(overPayout).toMatchObject({ ok: false, code: "INSUFFICIENT_BALANCE", error: expect.stringContaining("Insufficient available balance") });
 
     // Request valid payout -> succeeds
-    const okPayout = await service.requestPayout(WS_ALPHA, "vendor_instant", 4500);
-    expect(okPayout.ok).toBe(true);
-    expect(okPayout.payout?.amount_cents).toBe(4500);
-    expect(okPayout.payout?.status).toBe("paid");
+    const okPayout = await service.requestPayout({ workspaceId: WS_ALPHA, vendorId: "vendor_instant", amountCents: 4500, idempotencyKey: "all" });
+    expect(okPayout).toMatchObject({ ok: true, duplicate: false, payout: { amount_cents: 4500, status: "paid" } });
 
     // Post-payout balance
     const postBalance = await service.getVendorBalance(WS_ALPHA, "vendor_instant");
@@ -137,6 +152,7 @@ describe("Marketplace Splits HTTP API", () => {
         body: JSON.stringify({
           vendorId: "creator_bob",
           orderId: "ord_999",
+          idempotencyKey: "ord_999",
           grossAmountCents: 20000,
         }),
       },
@@ -161,6 +177,7 @@ describe("Marketplace Splits HTTP API", () => {
         body: JSON.stringify({
           vendorId: "creator_bob",
           amountCents: 16000,
+          idempotencyKey: "payout_1",
         }),
       },
       { DB: db },

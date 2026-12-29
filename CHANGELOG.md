@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **marketplace-splits payouts can no longer be paid twice** (#154). Version 2.0.0 of the brick moves money in one
+  database batch with an idempotency key, keeps the rest of a split after a smaller payout, needs a permission on every
+  route that changes something, and answers 404 for an unknown vendor. Breaking for apps that already use it: see
+  [its changelog](bricks/marketplace-splits/CHANGELOG.md). It stays quarantined, because no payment provider sends the
+  payouts it records.
+
 ### Added
 
 - **An upgrade command for created apps.** `npx @tangebricks/cli@latest upgrade` (and `npm run upgrade` in new apps)
