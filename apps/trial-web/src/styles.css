@@ -1,0 +1,573 @@
+@import "tailwindcss" source(none);
+/* Studio's design tokens: the only colours, sizes and surfaces this page uses. */
+@import "../../studio-web/src/design/tokens.css";
+
+@layer base {
+  html {
+    color-scheme: dark;
+    background: var(--color-surface-0);
+    color: var(--color-text-primary);
+    @apply type-lead;
+    /* Without tabular figures, which also widen the hyphen in running text. */
+    font-feature-settings: "cv11", "ss01";
+  }
+  ::selection {
+    background: var(--color-platinum);
+    color: var(--color-on-platinum);
+  }
+  h1 {
+    @apply type-display;
+  }
+  h2 {
+    @apply type-h2;
+    font-size: 17px;
+    line-height: 24px;
+  }
+  h3 {
+    @apply type-h2;
+  }
+  code {
+    @apply type-mono;
+    font-size: 13px;
+  }
+  small {
+    @apply type-caption;
+  }
+  p,
+  dd,
+  li {
+    text-wrap: pretty;
+  }
+  p,
+  dd,
+  .plain {
+    color: var(--color-text-secondary);
+  }
+  a {
+    color: var(--color-text-primary);
+    text-decoration: underline;
+    text-decoration-color: var(--color-border-4);
+    text-underline-offset: 3px;
+  }
+  a:hover {
+    text-decoration-color: currentcolor;
+  }
+  :focus-visible {
+    @apply focus-ring;
+    border-radius: var(--radius-xs);
+  }
+  /* Moved to by the page, not by the person: the heading itself is the sign. */
+  [tabindex="-1"]:focus-visible {
+    outline: none;
+  }
+}
+
+@layer components {
+  .top,
+  main {
+    max-width: calc(var(--spacing-page-max) + 2 * var(--spacing-10));
+    margin-inline: auto;
+    padding-inline: var(--spacing-10);
+  }
+  .top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 72px;
+  }
+  .top a:last-child {
+    color: var(--color-text-secondary);
+    text-decoration: none;
+    @apply type-label;
+  }
+  .top a:last-child:hover {
+    color: var(--color-text-primary);
+  }
+  main {
+    padding-block: 56px 96px;
+  }
+  .heading {
+    max-width: 660px;
+    margin-bottom: var(--spacing-10);
+  }
+  h1 {
+    font-size: 40px;
+    line-height: 46px;
+  }
+  .lead {
+    margin-top: var(--spacing-4);
+    font-size: 17px;
+    line-height: 27px;
+  }
+
+  .columns {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 380px;
+    gap: 64px;
+    align-items: start;
+  }
+  .main:not(.panel),
+  aside {
+    display: grid;
+    gap: var(--spacing-10);
+    min-width: 0;
+  }
+  .panel {
+    @apply elev-1;
+    border-radius: var(--radius-md);
+    padding: var(--spacing-6);
+  }
+  .panel > * + *,
+  .aside-section > * + *,
+  .privacy > * + * {
+    margin-top: var(--spacing-3);
+  }
+  .panel > .well,
+  .panel > .line,
+  .panel > .steps,
+  .panel > .actions {
+    margin-top: var(--spacing-5);
+  }
+  .narrow {
+    max-width: 660px;
+  }
+  .gap-above {
+    margin-top: var(--spacing-10);
+  }
+  .row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--spacing-4);
+  }
+  .count,
+  .note {
+    color: var(--color-text-muted);
+    @apply type-body;
+  }
+  .plain {
+    display: grid;
+    gap: var(--spacing-2);
+    padding-left: 18px;
+    list-style: disc;
+  }
+  .plain li::marker {
+    color: var(--color-text-muted);
+  }
+
+  .well {
+    @apply elev-sunk;
+    border-radius: var(--radius);
+    padding: var(--spacing-4);
+  }
+  .form {
+    display: grid;
+    gap: var(--spacing-4);
+  }
+  .accept {
+    display: grid;
+    grid-template-columns: 20px 1fr;
+    gap: var(--spacing-3);
+    cursor: pointer;
+  }
+  .accept input {
+    appearance: none;
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    margin-top: 2px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    background: var(--color-surface-2);
+    box-shadow: 0 0 0 1px var(--color-text-muted);
+  }
+  .accept input[aria-invalid="true"] {
+    box-shadow: 0 0 0 1px var(--color-status-warn);
+  }
+  .accept input:checked {
+    @apply platinum;
+    box-shadow: none;
+  }
+  .accept input:checked::after {
+    content: "";
+    width: 6px;
+    height: 11px;
+    margin-top: -3px;
+    border: solid var(--color-on-platinum);
+    border-width: 0 2px 2px 0;
+    rotate: 45deg;
+  }
+  .bot-check {
+    min-height: 65px;
+  }
+  .bot-check.note {
+    display: flex;
+    align-items: center;
+  }
+  .bot-check-failed {
+    display: grid;
+    gap: var(--spacing-3);
+    justify-items: start;
+  }
+
+  .button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: var(--spacing-touch-target);
+    padding-inline: var(--spacing-5);
+    border-radius: var(--radius);
+    white-space: nowrap;
+    text-decoration: none;
+    cursor: pointer;
+    color: var(--color-text-primary);
+    @apply raised type-label;
+    font-size: 15px;
+    box-shadow: 0 0 0 1px var(--color-border-3);
+    transition: box-shadow var(--duration-fast);
+  }
+  .button:hover {
+    box-shadow: 0 0 0 1px var(--color-border-4);
+  }
+  .button:active {
+    @apply press;
+  }
+  .button.primary {
+    @apply platinum;
+    color: var(--color-on-platinum);
+    font-weight: 600;
+    box-shadow: inset 0 1px 0 var(--color-platinum-high);
+  }
+  .button.primary:hover {
+    background: var(--color-platinum-high);
+  }
+  .button[aria-disabled="true"] {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .button.small {
+    min-height: var(--spacing-control-height);
+    padding-inline: var(--spacing-3);
+    font-size: 13px;
+  }
+  .button:focus-visible {
+    border-radius: var(--radius);
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--spacing-3) var(--spacing-4);
+  }
+  .actions.above {
+    margin-bottom: var(--spacing-10);
+  }
+  .why-not:empty {
+    position: absolute;
+  }
+  .why-not {
+    color: var(--color-status-warn);
+    @apply type-body;
+  }
+
+  .privacy dl {
+    margin-top: var(--spacing-5);
+  }
+  .privacy dl > div {
+    display: grid;
+    grid-template-columns: 168px 1fr;
+    gap: var(--spacing-1) var(--spacing-6);
+    padding-block: var(--spacing-3);
+    border-top: 1px solid var(--color-border-1);
+  }
+  .privacy dl > div:last-child {
+    border-bottom: 1px solid var(--color-border-1);
+  }
+  dt {
+    font-weight: 500;
+  }
+  .privacy dd {
+    @apply type-body;
+    line-height: 22px;
+  }
+
+  .steps {
+    display: grid;
+  }
+  .steps li {
+    position: relative;
+    display: grid;
+    grid-template-columns: 24px 1fr auto;
+    gap: var(--spacing-3);
+    padding-block: var(--spacing-2);
+    @apply type-body;
+    line-height: 24px;
+    color: var(--color-text-secondary);
+  }
+  /* The line joins each step to the next. */
+  .steps li:not(:last-child)::before {
+    content: "";
+    position: absolute;
+    left: 11.5px;
+    top: 36px;
+    bottom: -4px;
+    width: 1px;
+    background: var(--color-border-3);
+  }
+  .mark {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border-radius: var(--radius-full);
+    @apply elev-sunk;
+    box-shadow: 0 0 0 1px var(--color-border-3);
+    font-family: var(--font-code);
+    font-size: 12px;
+    color: var(--color-text-secondary);
+  }
+  .steps [data-status="running"] {
+    color: var(--color-text-primary);
+    font-weight: 500;
+  }
+  .steps [data-status="done"] .mark {
+    color: var(--color-status-ok);
+  }
+  .steps [data-status="failed"] .mark,
+  .steps [data-status="failed"] .step-state {
+    color: var(--color-status-danger);
+  }
+  .steps [data-status="failed"] {
+    color: var(--color-text-primary);
+  }
+  .step-state {
+    font-family: var(--font-code);
+    font-size: 12.5px;
+    font-weight: 400;
+    color: var(--color-text-muted);
+  }
+  .spinner {
+    width: 12px;
+    height: 12px;
+    border-radius: var(--radius-full);
+    border: 1.75px solid var(--color-border-4);
+    border-top-color: var(--color-text-primary);
+    animation: spin 0.9s linear infinite;
+  }
+
+  .line {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: var(--spacing-3);
+    padding: var(--spacing-2) var(--spacing-2) var(--spacing-2) var(--spacing-3);
+    @apply elev-sunk;
+    border-radius: var(--radius);
+  }
+  .line code {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--color-text-primary);
+  }
+
+  .notice {
+    max-width: calc(100% - 380px - 64px);
+    margin-bottom: var(--spacing-8);
+    padding: var(--spacing-4) var(--spacing-5);
+    border-radius: var(--radius-md);
+    @apply elev-2;
+    outline: none;
+  }
+  .notice h2 {
+    color: var(--color-status-warn);
+  }
+  .notice p {
+    margin-top: var(--spacing-1);
+  }
+  .notice.danger {
+    max-width: none;
+    margin-block: var(--spacing-4);
+  }
+  .notice.danger h2 {
+    color: var(--color-status-danger);
+  }
+  .warning {
+    margin-bottom: var(--spacing-5);
+    color: var(--color-status-warn);
+    @apply type-body;
+  }
+
+  .time {
+    display: flex;
+    align-items: baseline;
+    gap: var(--spacing-3);
+    @apply type-body;
+  }
+  .clock {
+    @apply type-mono-stat;
+    font-size: 36px;
+    line-height: 44px;
+    color: var(--color-text-primary);
+  }
+  .time[data-low="true"] .clock {
+    color: var(--color-status-warn);
+  }
+  .keep .button {
+    width: 100%;
+  }
+  .keep .actions {
+    display: grid;
+  }
+
+  .codes ul {
+    display: grid;
+    gap: var(--spacing-3);
+  }
+  .codes li {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    align-items: center;
+    gap: var(--spacing-4);
+    min-height: var(--spacing-control-height);
+  }
+  .codes li code {
+    font-size: 16px;
+    color: var(--color-text-secondary);
+  }
+  .codes li[data-newest="true"] code {
+    font-size: 26px;
+    line-height: 32px;
+    letter-spacing: 0.08em;
+    color: var(--color-text-primary);
+  }
+  .who {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--color-text-secondary);
+    @apply type-body;
+  }
+  .who small {
+    display: block;
+    color: var(--color-text-muted);
+  }
+
+  .guide {
+    counter-reset: guide;
+    display: grid;
+    gap: var(--spacing-8);
+    padding-top: var(--spacing-4);
+  }
+  .guide li {
+    counter-increment: guide;
+    position: relative;
+    display: grid;
+    gap: var(--spacing-2);
+    padding-left: var(--spacing-10);
+  }
+  .guide li::before {
+    content: counter(guide);
+    position: absolute;
+    left: 0;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border-radius: var(--radius-full);
+    box-shadow: 0 0 0 1px var(--color-border-3);
+    font-family: var(--font-code);
+    font-size: 12px;
+    color: var(--color-text-secondary);
+  }
+  details summary {
+    cursor: pointer;
+    color: var(--color-text-secondary);
+    @apply type-body;
+  }
+  details[open] summary {
+    margin-bottom: var(--spacing-3);
+  }
+
+  .sr-only {
+    @apply sr-only;
+  }
+
+  @media (max-width: 900px) {
+    .top,
+    main {
+      padding-inline: var(--spacing-4);
+    }
+    main {
+      padding-block: var(--spacing-6) 64px;
+    }
+    .columns {
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--spacing-10);
+    }
+    /* One column: the time left and what a trial cannot do come before the reading. Only parts with nothing to tab to move. */
+    .main:not(.panel),
+    .main:not(.panel) + aside {
+      display: contents;
+    }
+    .ready-screen aside > :not(.keep) {
+      order: 2;
+    }
+    .ready-screen .cannot {
+      order: 1;
+    }
+    .notice {
+      max-width: none;
+    }
+    .privacy {
+      order: 1;
+    }
+    .heading {
+      margin-bottom: var(--spacing-8);
+    }
+    h1 {
+      font-size: 30px;
+      line-height: 36px;
+    }
+    .lead {
+      font-size: 16px;
+      line-height: 25px;
+    }
+    .panel {
+      padding: var(--spacing-5) var(--spacing-4);
+    }
+  }
+  @media (max-width: 560px) {
+    .button:not(.small) {
+      width: 100%;
+    }
+    .privacy dl > div {
+      grid-template-columns: 1fr;
+    }
+    .codes li {
+      grid-template-columns: 1fr auto;
+      gap: var(--spacing-2) var(--spacing-3);
+    }
+    .codes .who {
+      grid-row: 2;
+      grid-column: 1 / -1;
+    }
+    .codes li[data-newest="true"] code {
+      font-size: 22px;
+    }
+    .guide li {
+      padding-left: 0;
+    }
+    .guide li h3 {
+      padding-left: var(--spacing-9);
+      min-height: 24px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .spinner {
+      animation: none;
+    }
+    .button {
+      transition: none;
+    }
+  }
+}

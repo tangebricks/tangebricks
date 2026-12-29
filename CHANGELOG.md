@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A page for trying tangebricks without an account** (`apps/trial-web`, not live yet). A visitor accepts Cloudflare's
+  terms, watches the eight real setup steps, opens the app, reads its sign-in codes and can keep it. After a claim it shows how
+  to replace the app's two secrets. See [its README](apps/trial-web/README.md).
 - **A backend for trying tangebricks without an account** (`apps/trial-api`, switched off). It makes a temporary
   Cloudflare account for a visitor, deploys the `reference-ai-saas` template into it, and gives only that visitor the
   address, the sign-in codes and the link to keep the app. See [its README](apps/trial-api/README.md).

@@ -1,0 +1,16 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"]
+  },
+  "include": [
+    "./src/**/*.ts",
+    "./src/**/*.tsx",
+    "./test/**/*.ts",
+    "./e2e/**/*.ts",
+    "./*.ts",
+    "../studio-api/src/cloudflare-env.d.ts",
+    "../../test/vite-env.d.ts"
+  ]
+}
