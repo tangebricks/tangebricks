@@ -26,6 +26,10 @@ pnpm typecheck       # every package and client
 pnpm check:changed   # local gate before a pull request: typecheck plus the tests your change affects
 ```
 
+Two TypeScript versions are installed. `pnpm typecheck` uses TypeScript 7 (the command `tsc7`, from
+`tools/typescript-7`). `tsc` and `import ts from "typescript"` are 5.9: TypeScript 7 no longer has the compiler API that
+the command line and some gates import, and the published packages are built with 5.9.
+
 `pnpm install` also installs the git hooks (see [Git hooks](#git-hooks)). `pnpm check:changed` is what you run before
 a pull request.
 
