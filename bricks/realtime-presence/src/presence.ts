@@ -137,14 +137,16 @@ export class RealtimePresenceService {
   }
 
   /**
-   * Retrieves active presence participants in a room, filtering out expired sessions.
+   * Retrieves active presence participants in a room, filtering out expired sessions. Null when the workspace has no
+   * such room: a room exists from its first heartbeat, and reading never creates one.
    */
-  async getRoomPresence(workspaceId: string, roomNameRaw: string, ttlSeconds = this.defaultTtlSeconds): Promise<RoomPresence> {
+  async getRoomPresence(workspaceId: string, roomNameRaw: string, ttlSeconds = this.defaultTtlSeconds): Promise<RoomPresence | null> {
     const roomName = roomNameRaw.trim().toLowerCase();
-    const roomId = await this.getOrCreateRoom(workspaceId, roomName);
+    const room = await scoped(this.db, workspaceId).first<{ id: string }>("pres_rooms", "name = ?", [roomName]);
+    if (!room) return null;
     const thresholdMs = Date.now() - ttlSeconds * 1000;
 
-    const rows = await scoped(this.db, workspaceId).select<RawSessionRow>("pres_sessions", "room_id = ? AND status != 'offline'", [roomId], {
+    const rows = await scoped(this.db, workspaceId).select<RawSessionRow>("pres_sessions", "room_id = ? AND status != 'offline'", [room.id], {
       orderBy: "last_heartbeat_at DESC",
     });
 
@@ -191,12 +193,12 @@ export class RealtimePresenceService {
   }
 
   /**
-   * Explicitly marks a user as offline or removes them from room presence.
+   * Marks a user as offline in a room. False when they were never in it, null when the workspace has no such room.
    */
-  async leaveRoom(workspaceId: string, roomNameRaw: string, userId: string): Promise<boolean> {
+  async leaveRoom(workspaceId: string, roomNameRaw: string, userId: string): Promise<boolean | null> {
     const roomName = roomNameRaw.trim().toLowerCase();
     const room = await scoped(this.db, workspaceId).first<{ id: string }>("pres_rooms", "name = ?", [roomName]);
-    if (!room) return false;
+    if (!room) return null;
 
     const res = await scoped(this.db, workspaceId).update("pres_sessions", { status: "offline" }, "user_id = ? AND room_id = ?", [userId.trim(), room.id]);
 

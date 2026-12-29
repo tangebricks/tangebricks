@@ -2,7 +2,7 @@
 import type { Catalog } from "./src/schemas.ts";
 
 export const catalog: Catalog = {
-  "catalogVersion": "b1e73793d2ea185d94368a640978abdf2222bcd5d2bfd20bae156e4aed558412",
+  "catalogVersion": "abf7cd0513d0df58cb506a70299edb4acad6ba605af3f428d15ad760f80382b4",
   "bricks": {
     "admin-console": {
       "manifest": {
@@ -5118,7 +5118,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "realtime-presence",
-        "version": "1.0.0",
+        "version": "2.0.0",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -5144,7 +5144,7 @@ export const catalog: Catalog = {
           "category": "communication",
           "summary": "Real-time room presence, live cursors, and heartbeats.",
           "maturity": "experimental",
-          "maturityReason": "QUARANTINED: room and user lookups answer 200 for a room name or user id from another workspace (attack suite ID_GUESS); HTTP polling in D1, no WebSocket push",
+          "maturityReason": "QUARANTINED: HTTP polling in D1, no WebSocket push",
           "behaviourTest": "test/presence.test.ts"
         },
         "privacy": {
@@ -5172,6 +5172,32 @@ export const catalog: Catalog = {
             }
           ]
         },
+        "permissions": [
+          {
+            "id": "rooms.manage",
+            "description": "Send presence for, or remove, another member in a room",
+            "defaultRoles": [
+              "owner",
+              "admin"
+            ]
+          }
+        ],
+        "permissionExempt": [
+          {
+            "method": "POST",
+            "path": "/presence/heartbeat",
+            "reason": "self-scoped: the caller's own presence; naming another user needs realtime-presence/rooms.manage",
+            "guard": "refuseActingAs(c, ctx, userId)",
+            "kind": "self"
+          },
+          {
+            "method": "POST",
+            "path": "/presence/rooms/:name/leave",
+            "reason": "self-scoped: the caller leaves; naming another user needs realtime-presence/rooms.manage",
+            "guard": "refuseActingAs(c, ctx, userId)",
+            "kind": "self"
+          }
+        ],
         "worker": {
           "package": "@tangebricks/realtime-presence",
           "routes": [

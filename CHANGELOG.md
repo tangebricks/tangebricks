@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **realtime-presence members act only as themselves** (#155). In version 2.0.0 of the brick, joining or leaving a room
+  as another member needs `realtime-presence/rooms.manage`, and unknown users and rooms are 404. Breaking for apps that
+  already use it: see [its changelog](bricks/realtime-presence/CHANGELOG.md). It stays quarantined, because it still
+  polls over HTTP.
+
 ### Added
 
 - **An upgrade command for created apps.** `npx @tangebricks/cli@latest upgrade` (and `npm run upgrade` in new apps)

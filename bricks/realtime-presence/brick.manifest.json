@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "kind": "brick",
   "id": "realtime-presence",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "trust": "first-party",
   "provides": [
     "presence-sync"
@@ -26,7 +26,7 @@
     "category": "communication",
     "summary": "Real-time room presence, live cursors, and heartbeats.",
     "maturity": "experimental",
-    "maturityReason": "QUARANTINED: room and user lookups answer 200 for a room name or user id from another workspace (attack suite ID_GUESS); HTTP polling in D1, no WebSocket push",
+    "maturityReason": "QUARANTINED: HTTP polling in D1, no WebSocket push",
     "behaviourTest": "test/presence.test.ts"
   },
   "workspaceData": {
@@ -39,6 +39,32 @@
       }
     ]
   },
+  "permissions": [
+    {
+      "id": "rooms.manage",
+      "description": "Send presence for, or remove, another member in a room",
+      "defaultRoles": [
+        "owner",
+        "admin"
+      ]
+    }
+  ],
+  "permissionExempt": [
+    {
+      "method": "POST",
+      "path": "/presence/heartbeat",
+      "reason": "self-scoped: the caller's own presence; naming another user needs realtime-presence/rooms.manage",
+      "guard": "refuseActingAs(c, ctx, userId)",
+      "kind": "self"
+    },
+    {
+      "method": "POST",
+      "path": "/presence/rooms/:name/leave",
+      "reason": "self-scoped: the caller leaves; naming another user needs realtime-presence/rooms.manage",
+      "guard": "refuseActingAs(c, ctx, userId)",
+      "kind": "self"
+    }
+  ],
   "worker": {
     "package": "@tangebricks/realtime-presence",
     "routes": [

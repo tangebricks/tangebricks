@@ -1,11 +1,16 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
+import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { z } from "zod";
+import { findWorkspaceMembership, requirePermission, type RequestContext } from "@tangebricks/sdk";
 import { RealtimePresenceService, type PresenceStatus } from "./presence.ts";
 import { presenceMiddleware, type PresenceEnv } from "./middleware.ts";
+import { PRESENCE_PERMISSIONS } from "./permissions.ts";
+
+const UserIdSchema = z.string().trim().min(1).max(128);
 
 const HeartbeatSchema = z.object({
   roomName: z.string().min(1).max(100),
-  userId: z.string().min(1).max(128).optional(),
+  userId: UserIdSchema.optional(),
   userName: z.string().min(1).max(100).optional(),
   status: z.enum(["online", "idle", "away", "offline"]).optional(),
   cursor: z
@@ -19,6 +24,35 @@ const HeartbeatSchema = z.object({
   metadata: z.record(z.string(), z.unknown()).optional(),
 });
 
+const LeaveSchema = z.object({ userId: UserIdSchema.optional() });
+
+type Ctx = Context<PresenceEnv>;
+
+/** Every error answer has the shared shape `{ error: { code, message } }`. */
+const fail = (c: Ctx, status: ContentfulStatusCode, code: string, message: string) => c.json({ error: { code, message } }, status);
+const noWorkspace = (c: Ctx) => fail(c, 400, "MISSING_WORKSPACE_CONTEXT", "Missing workspace context");
+const invalidJson = (c: Ctx) => fail(c, 400, "INVALID_JSON", "Invalid JSON body");
+const invalidBody = (c: Ctx, error: z.ZodError) => fail(c, 400, "VALIDATION_ERROR", error.issues.map((i) => i.message).join(", "));
+const roomNotFound = (c: Ctx) => fail(c, 404, "ROOM_NOT_FOUND", "No such room in this workspace");
+
+/** The refusal to send unless `userId` is a member of the caller's workspace. */
+async function refuseNonMember(c: Ctx, ctx: RequestContext, userId: string): Promise<Response | undefined> {
+  try {
+    if (await findWorkspaceMembership(c.env.DB, ctx.workspaceId, userId)) return undefined;
+  } catch (error) {
+    // Fail closed: without the membership tables nobody can say who belongs to the workspace.
+    console.error("realtime-presence: workspace membership lookup failed", error);
+    return fail(c, 500, "MEMBERSHIP_UNAVAILABLE", "Workspace membership unavailable");
+  }
+  return fail(c, 404, "USER_NOT_IN_WORKSPACE", "User is not a member of this workspace");
+}
+
+/** Callers act as themselves. Naming another user needs `rooms.manage`, and that user must be a member. */
+async function refuseActingAs(c: Ctx, ctx: RequestContext, userId: string): Promise<Response | undefined> {
+  if (userId === ctx.userId) return undefined;
+  return (await requirePermission(c, PRESENCE_PERMISSIONS, "rooms.manage")) ?? (await refuseNonMember(c, ctx, userId));
+}
+
 export function createPresenceRoutes(): Hono<PresenceEnv> {
   const app = new Hono<PresenceEnv>();
 
@@ -28,27 +62,24 @@ export function createPresenceRoutes(): Hono<PresenceEnv> {
   app.post("/presence/heartbeat", async (c) => {
     const user = c.get("user");
     const ctx = c.get("ctx");
-    if (!ctx) return c.json({ error: "Missing workspace context" }, 400);
+    if (!ctx) return noWorkspace(c);
     let body: unknown;
     try {
       body = await c.req.json();
     } catch {
-      return c.json({ error: "Invalid JSON body" }, 400);
+      return invalidJson(c);
     }
 
     const parsed = HeartbeatSchema.safeParse(body);
-    if (!parsed.success) {
-      return c.json({ error: parsed.error.issues.map((i) => i.message).join(", ") }, 400);
-    }
+    if (!parsed.success) return invalidBody(c, parsed.error);
 
     const workspaceId = ctx.workspaceId;
 
-    const userId = parsed.data.userId || user?.uid;
-    const userName = parsed.data.userName || user?.name || "Anonymous";
-
-    if (!userId) {
-      return c.json({ error: "userId must be provided in body or auth context" }, 400);
-    }
+    const userId = parsed.data.userId ?? ctx.userId;
+    const refused = await refuseActingAs(c, ctx, userId);
+    if (refused) return refused;
+    // The caller's own name is only a default for the caller's own presence.
+    const userName = parsed.data.userName || (userId === ctx.userId && user?.name) || "Anonymous";
 
     const service = c.get("presenceService") || new RealtimePresenceService(c.env.DB);
     const participant = await service.heartbeat(
@@ -65,44 +96,45 @@ export function createPresenceRoutes(): Hono<PresenceEnv> {
     return c.json({ participant }, 200);
   });
 
-  // px-stub: quarantined: room and user lookups answer 200 for names or ids from another workspace; HTTP polling, no WebSocket push
+  // px-stub: quarantined: HTTP polling, no WebSocket push
   // GET /presence/rooms/:name
   app.get("/presence/rooms/:name", async (c) => {
     const ctx = c.get("ctx");
-    if (!ctx) return c.json({ error: "Missing workspace context" }, 400);
+    if (!ctx) return noWorkspace(c);
     const workspaceId = ctx.workspaceId;
     const roomName = c.req.param("name");
     const ttl = c.req.query("ttl") ? parseInt(c.req.query("ttl")!, 10) : undefined;
 
     const service = c.get("presenceService") || new RealtimePresenceService(c.env.DB);
     const presence = await service.getRoomPresence(workspaceId, roomName, ttl);
+    if (!presence) return roomNotFound(c);
 
     return c.json({ presence }, 200);
   });
 
   // POST /presence/rooms/:name/leave
   app.post("/presence/rooms/:name/leave", async (c) => {
-    const user = c.get("user");
     const ctx = c.get("ctx");
-    if (!ctx) return c.json({ error: "Missing workspace context" }, 400);
-    const roomName = c.req.param("name");
+    if (!ctx) return noWorkspace(c);
 
-    let body: { userId?: string } = {};
+    // The body is optional: without one the caller leaves.
+    let body: unknown = {};
     try {
-      body = (await c.req.json()) as { userId?: string };
+      const text = await c.req.text();
+      if (text.trim()) body = JSON.parse(text);
     } catch {
-      body = {};
+      return invalidJson(c);
     }
+    const parsed = LeaveSchema.safeParse(body);
+    if (!parsed.success) return invalidBody(c, parsed.error);
 
-    const workspaceId = ctx.workspaceId;
-    const userId = body.userId || user?.uid;
-
-    if (!userId) {
-      return c.json({ error: "userId is required" }, 400);
-    }
+    const userId = parsed.data.userId ?? ctx.userId;
+    const refused = await refuseActingAs(c, ctx, userId);
+    if (refused) return refused;
 
     const service = c.get("presenceService") || new RealtimePresenceService(c.env.DB);
-    const ok = await service.leaveRoom(workspaceId, roomName, userId);
+    const ok = await service.leaveRoom(ctx.workspaceId, c.req.param("name"), userId);
+    if (ok === null) return roomNotFound(c);
 
     return c.json({ ok }, 200);
   });
@@ -110,9 +142,11 @@ export function createPresenceRoutes(): Hono<PresenceEnv> {
   // GET /presence/users/:userId
   app.get("/presence/users/:userId", async (c) => {
     const ctx = c.get("ctx");
-    if (!ctx) return c.json({ error: "Missing workspace context" }, 400);
+    if (!ctx) return noWorkspace(c);
     const workspaceId = ctx.workspaceId;
-    const userId = c.req.param("userId");
+    const userId = c.req.param("userId").trim();
+    const refused = await refuseNonMember(c, ctx, userId);
+    if (refused) return refused;
 
     const service = c.get("presenceService") || new RealtimePresenceService(c.env.DB);
     const status = await service.getUserStatus(workspaceId, userId);
