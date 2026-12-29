@@ -64,7 +64,7 @@ describe("signed subscription events", () => {
     await paid(app, -1, 29, { sub: "b" });
     expect(await planOf()).toBe("free/active");
     expect(await planOf("ws_b")).toBe("pro/active");
-    await deliver(app, "customer.subscription.deleted", 0, 0, { sub: "a" });
+    await deliver(app, "canceled", 0, 0, { sub: "a" });
     await failed(app, 29, 59, { sub: "a" });
     expect(await planOf("ws_b")).toBe("pro/active");
   });
@@ -136,14 +136,14 @@ describe("events that arrive before the subscription is linked", () => {
 
 describe("a payment that does not match", () => {
   it.each([
-    ["amount", { amount_paid: 3900 }],
-    ["amount", { amount_paid: 5782 }],
-    ["currency", { currency: "usd" }],
-    ["period", { billing_reason: "subscription_update" }],
-  ])("is refused for its %s, and shown to the workspace, the gate and the operator", async (reason, invoice) => {
+    ["amount", { amountMinor: 3900 }],
+    ["amount", { amountMinor: 5782 }],
+    ["currency", { currency: "USD" }],
+    ["period", { period: undefined }],
+  ])("is refused for its %s, and shown to the workspace, the gate and the operator", async (reason, event) => {
     await link();
-    expect((await paid(app, -1, 29, { invoice, id: "evt_odd" })).body.status).toBe("verification_mismatch");
-    await paid(app, -1, 29, { invoice, id: "evt_odd" });
+    expect((await paid(app, -1, 29, { event, id: "evt_odd" })).body.status).toBe("verification_mismatch");
+    await paid(app, -1, 29, { event, id: "evt_odd" });
     expect(await planOf()).toBe("free/active");
     expect((await current()).unapplied_payment).toMatchObject({ reason });
     expect(await current("ws_b")).not.toHaveProperty("unapplied_payment");

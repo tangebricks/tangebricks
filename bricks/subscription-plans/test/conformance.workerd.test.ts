@@ -55,6 +55,14 @@ runBrickConformance({
       .prepare("INSERT OR IGNORE INTO sub_subscriptions (workspace_id, plan_id, status, current_period_end) VALUES (?, 'free', 'active', ?)")
       .bind(workspaceB, FAR)
       .run();
+    // Story 14.11: a payment of A's that was not applied. A's own answer says so; B's never does.
+    await db
+      .prepare(
+        "INSERT OR IGNORE INTO sub_provider_events (event_id, workspace_id, provider_subscription_id, type, outcome, occurred_at, apply_token, created_at) " +
+          "VALUES ('evt_conf_alpha', ?, 'sub_conf_alpha', 'paid', 'refused:amount', '2026-01-01T00:00:00.000Z', 't', '2026-01-01T00:00:00.000Z')",
+      )
+      .bind(workspaceA)
+      .run();
   },
   testRequests: [
     { method: "GET", path: "/subscriptions/current?workspaceId=ws_conf_alpha" },
@@ -90,6 +98,9 @@ runBrickConformance({
     // Story 3.7: no identity; and the provider webhook with no payment configured (503 NOT_CONFIGURED).
     { method: "POST", path: "/subscriptions/checkout", body: { planId: "pro" } },
     { method: "POST", path: "/plans/webhook", body: { order_id: "plan_000000000000000000000000" } },
+    // Story 14.11: the payments of every workspace are for platform operators; no caller, and a workspace's owner.
+    { method: "GET", path: "/plans/unapplied-payments" },
+    { method: "GET", path: "/plans/unapplied-payments", headers: { "x-workspace-id": "ws_conf_err" } },
     // A workspace owner who is not a platform operator cannot write the global catalog.
     {
       method: "POST",

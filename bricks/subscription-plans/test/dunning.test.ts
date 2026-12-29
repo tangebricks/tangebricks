@@ -72,15 +72,15 @@ describe("dunning emails", () => {
     await paid(app, 0, 30);
     await sweep(1);
     await failed(app, 30, 60);
-    await deliver(app, "customer.subscription.deleted", 0, 0);
-    await paid(app, 30, 60, { invoice: { amount_paid: 100 } });
+    await deliver(app, "canceled", 0, 0);
+    await paid(app, 30, 60, { event: { amountMinor: 100 } });
     await sweep(30.5);
     expect(box).toEqual([]);
   });
 
   it("does not ask for money again when a payment arrived with another amount", async () => {
     await failed(app, 0, 30);
-    await paid(app, 0, 30, { invoice: { amount_paid: 3900 } });
+    await paid(app, 0, 30, { event: { amountMinor: 3900 } });
     await sweep(0);
     await sweep(3.1);
     expect(box).toEqual([]);

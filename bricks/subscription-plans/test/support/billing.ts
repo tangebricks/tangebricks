@@ -1,11 +1,10 @@
-// Story 14.11: what the past-due tests share: the tables, a linked workspace, and Stripe-shaped webhooks signed locally.
-// No provider is called and no key is real.
+// Story 14.11: what the past-due tests share: the tables, a linked workspace, and a stand-in gateway whose webhooks are
+// signed locally (HMAC over the time and the body, five minutes). Stripe's own payloads and signature are tested in
+// packages/gateway-adapters, and through an assembled app in packages/assembler/test/past-due.attack.test.ts.
 import { env } from "cloudflare:workers";
 import { Hono } from "hono";
 import { applyMigration } from "@tangebricks/sdk";
-import type { D1Like } from "@tangebricks/sdk";
-import { createStripeGatewayCore } from "../../../../packages/gateway-adapters/src/stripe-core.ts";
-import { hmacSha256, toHex } from "../../../../packages/gateway-adapters/src/webhook-signature.ts";
+import type { D1Like, PaymentGateway, SubscriptionEvent } from "@tangebricks/sdk";
 import auth0001 from "../../../core-auth/migrations/0001_core_auth.sql?raw";
 import mw0001 from "../../../multi-workspace/migrations/0001_multi_workspace.sql?raw";
 import m0001 from "../../migrations/0001_subscription_plans.sql?raw";
@@ -21,7 +20,6 @@ export const SECRET = "whsec_local_fixture";
 /** Whole seconds, as the provider sends times. */
 export const BASE = Math.floor(Date.now() / 1000) * 1000;
 export const at = (days: number) => new Date(BASE + days * DAY).toISOString();
-const seconds = (days: number) => Math.floor((BASE + days * DAY) / 1000);
 
 export async function reset(): Promise<void> {
   const tables = [
@@ -46,11 +44,25 @@ export const TERMS = { planId: "pro", amountMinor: 4900, currency: "INR" };
 export const link = (ws = "ws_a", id = "a", options?: Parameters<typeof linkProviderSubscription>[3]) =>
   linkProviderSubscription(db, ws, { ...TERMS, subscriptionId: `sub_${id}`, customerId: `cus_${id}` }, options);
 
-const gateway = createStripeGatewayCore({
-  call: () => Promise.reject(new Error("no provider call expected")),
-  webhookSecret: SECRET,
-  providerError: (message) => new Error(message),
-});
+async function sign(secret: string, text: string): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const bytes = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(text)));
+  return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function signatureHolds(rawBody: string, headers: Headers): Promise<boolean> {
+  const time = Number(headers.get("x-time"));
+  return Math.abs(Date.now() - time) <= 5 * 60_000 && headers.get("x-signature") === (await sign(SECRET, `${time}.${rawBody}`));
+}
+
+const noCall = () => Promise.reject(new Error("no provider call expected"));
+const gateway: PaymentGateway = {
+  createOrder: noCall,
+  fetchOrder: noCall,
+  verifyWebhook: async (rawBody, headers) => ({ kind: (await signatureHolds(rawBody, headers)) ? "ignored" : "invalid" }),
+  verifySubscriptionWebhook: async (rawBody, headers) =>
+    (await signatureHolds(rawBody, headers)) ? { kind: "subscription", event: JSON.parse(rawBody) as SubscriptionEvent } : { kind: "invalid" },
+};
 
 /** The brick's routes; `x-ws` and `x-role` stand in for the workspace middleware. */
 export function appWith(options: Partial<PlanRouteOptions> = {}): Hono<PlanEnv> {
@@ -73,39 +85,37 @@ export interface Sent {
   signedAt?: number;
   /** Days from now the event happened at the provider. */
   happened?: number;
-  invoice?: Record<string, unknown>;
+  /** What differs in the event itself. */
+  event?: Partial<SubscriptionEvent>;
 }
 
-/** Delivers one signed Stripe event to POST /plans/webhook. */
+/** Delivers one signed event to POST /plans/webhook. `from` and `to` are the period, in days from now. */
 export async function deliver(
   app: Hono<PlanEnv>,
-  type: string,
+  type: SubscriptionEvent["type"],
   from: number,
   to: number,
   more: Sent = {},
 ): Promise<{ status: number; body: Record<string, unknown> }> {
   const id = more.sub ?? "a";
-  const object =
-    type === "customer.subscription.deleted"
-      ? { id: `sub_${id}`, customer: `cus_${id}` }
-      : {
-          customer: `cus_${id}`,
-          parent: { subscription_details: { subscription: `sub_${id}` } },
-          billing_reason: "subscription_cycle",
-          status: type === "invoice.paid" ? "paid" : "open",
-          amount_paid: type === "invoice.paid" ? 4900 : 0,
-          currency: "inr",
-          lines: { data: [{ type: "subscription", proration: false, period: { start: seconds(from), end: seconds(to) } }] },
-          ...more.invoice,
-        };
-  const raw = JSON.stringify({ id: more.id ?? `evt_${++n}`, type, created: seconds(more.happened ?? 0), data: { object } });
-  const t = Math.floor((more.signedAt ?? Date.now()) / 1000);
-  const signature = toHex(await hmacSha256(more.secret ?? SECRET, `${t}.${raw}`));
-  const res = await app.request("/api/plans/webhook", { method: "POST", body: raw, headers: { "stripe-signature": `t=${t},v1=${signature}` } }, env);
+  const event: SubscriptionEvent = {
+    eventId: more.id ?? `evt_${++n}`,
+    type,
+    occurredAt: at(more.happened ?? 0),
+    subscriptionId: `sub_${id}`,
+    customerId: `cus_${id}`,
+    ...(type === "canceled" ? {} : { period: { start: at(from), end: at(to) } }),
+    ...(type === "paid" ? { amountMinor: 4900, currency: "INR" } : {}),
+    ...more.event,
+  };
+  const raw = JSON.stringify(event);
+  const time = more.signedAt ?? Date.now();
+  const headers = { "x-time": String(time), "x-signature": await sign(more.secret ?? SECRET, `${time}.${raw}`) };
+  const res = await app.request("/api/plans/webhook", { method: "POST", body: raw, headers }, env);
   return { status: res.status, body: (await res.json()) as Record<string, unknown> };
 }
-export const paid = (app: Hono<PlanEnv>, from: number, to: number, more?: Sent) => deliver(app, "invoice.paid", from, to, more);
-export const failed = (app: Hono<PlanEnv>, from: number, to: number, more?: Sent) => deliver(app, "invoice.payment_failed", from, to, more);
+export const paid = (app: Hono<PlanEnv>, from: number, to: number, more?: Sent) => deliver(app, "paid", from, to, more);
+export const failed = (app: Hono<PlanEnv>, from: number, to: number, more?: Sent) => deliver(app, "payment_failed", from, to, more);
 
 export const count = async (table: string, where = "1 = 1") =>
   (await db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${where}`).first<{ n: number }>())!.n;
