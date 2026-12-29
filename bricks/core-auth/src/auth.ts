@@ -11,20 +11,17 @@ import { allowedOriginsFromEnv, hardenedBetterAuthOptions, hashedSessionDatabase
 import type { AuthUser, D1Like, TransactionalEmail, TransactionalEmailSender } from "@tangebricks/sdk";
 import { printDevSignInCode } from "./dev-sign-in-code.ts";
 import { hashPassword, verifyPasswordHash } from "./password.ts";
+import { checkedProvidersPlugin, configuredSocialProviders, refuseUnverifiedEmail } from "./social-sign-in.ts";
+import type { SocialEnv } from "./social-sign-in.ts";
 import { STEP_UP_SECONDS } from "./step-up.ts";
 import { TWO_FACTOR_REQUIRED, twoFactorOn } from "./two-factor.ts";
 import type { PendingSecondFactor } from "./two-factor.ts";
 
 export type { AuthUser };
 
-export interface AuthEnv {
+export interface AuthEnv extends SocialEnv {
   DB: D1Like;
   BETTER_AUTH_SECRET?: string;
-  GITHUB_CLIENT_ID?: string;
-  GITHUB_CLIENT_SECRET?: string;
-  /** Story 6.17: Google sign-in, configured only when both are set (Worker secrets). */
-  GOOGLE_CLIENT_ID?: string;
-  GOOGLE_CLIENT_SECRET?: string;
   /**
    * Story 6.17: Cloudflare Turnstile's secret key. Set, every request that sends a sign-in email (an email code or a
    * sign-in link) needs a valid Turnstile token in the `x-captcha-response` header (fails closed: no token, a bad one, or
@@ -357,18 +354,6 @@ async function rehashCredential(db: D1Like, userId: string, storedHash: string, 
 /** Story 6.10: the sign-in endpoints after which a verified legacy or older hash is rehashed (never delete-user etc.). */
 const REHASH_ON_PATHS = new Set(["/sign-in/email"]);
 
-/** Story 6.17: the social sign-in providers whose client id and secret are both set (Worker secrets), by name. */
-export type SocialProviderName = "github" | "google";
-
-export function configuredSocialProviders(env: AuthEnv): Partial<Record<SocialProviderName, { clientId: string; clientSecret: string }>> {
-  const providers: Partial<Record<SocialProviderName, { clientId: string; clientSecret: string }>> = {};
-  const github = { clientId: env.GITHUB_CLIENT_ID?.trim(), clientSecret: env.GITHUB_CLIENT_SECRET?.trim() };
-  if (github.clientId && github.clientSecret) providers.github = { clientId: github.clientId, clientSecret: github.clientSecret };
-  const google = { clientId: env.GOOGLE_CLIENT_ID?.trim(), clientSecret: env.GOOGLE_CLIENT_SECRET?.trim() };
-  if (google.clientId && google.clientSecret) providers.google = { clientId: google.clientId, clientSecret: google.clientSecret };
-  return providers;
-}
-
 /** Story 6.17: the host a Turnstile token must be for: PX_APP_BASE_URL's when it is a valid origin, else the request's. */
 function turnstileHostname(env: AuthEnv, requestOrigin: string): string {
   const decided = emailLinkOrigin(env, requestOrigin);
@@ -415,7 +400,7 @@ export function createBetterAuth(
   // No fallback: a missing signing secret must fail loudly, never sign sessions with a value written in source.
   const secret = requireSecret("BETTER_AUTH_SECRET", env.BETTER_AUTH_SECRET);
   const passwords = email.passwords === true;
-  const socialProviders = configuredSocialProviders(env);
+  const { github, google, ...checked } = configuredSocialProviders(env);
   const turnstileSecret = env.TURNSTILE_SECRET_KEY?.trim();
   const relyingParty = passkeyRelyingParty(env, requestOrigin);
   const hardening = hardenedBetterAuthOptions({
@@ -561,9 +546,11 @@ export function createBetterAuth(
         else await task;
       }),
     },
-    // GitHub and Google sign-in, each configured only when both its credentials are set (Worker secrets). The callback is
-    // the request's origin + /api/auth/callback/<provider>.
-    socialProviders,
+    // GitHub and Google sign-in, each configured only when both its credentials are set (Worker secrets); Microsoft and
+    // Apple (story 14.9) are a plugin below. The callback is the request's origin + /api/auth/callback/<provider>.
+    socialProviders: { ...(github ? { github } : {}), ...(google ? { google } : {}) },
+    // Story 14.9: Microsoft and Apple may start or join an account only with an email they verified.
+    user: { validateUserInfo: refuseUnverifiedEmail },
     // Story 6.17: a provider sign-in joins an existing account with the same email only when the provider says that email
     // is verified AND the account's own email is verified (no provider is trusted blindly), so nobody can take over an
     // account by registering its address with a provider that does not check it. Otherwise the sign-in is refused.
@@ -572,6 +559,7 @@ export function createBetterAuth(
     },
     plugins: [
       bearer(),
+      ...(checked.microsoft || checked.apple ? [checkedProvidersPlugin(checked, env.DB)] : []),
       ...(email.secondFactorPassedBy ? [completeSecondFactorPlugin(email.secondFactorPassedBy)] : []),
       // Story 6.17: Turnstile in front of every endpoint that sends a sign-in email, only when its secret is configured.
       // The token must be for this app's host (PX_APP_BASE_URL's, or the request's) and for the action TURNSTILE_ACTION.

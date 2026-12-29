@@ -3,12 +3,13 @@ import type { Context } from "hono";
 import { z } from "zod";
 import { allowedOriginsFromEnv, createHttpGuard, isOriginAllowed, withD1Retry } from "@tangebricks/sdk";
 import type { AccountDeletionGuard, TransactionalEmailSender } from "@tangebricks/sdk";
-import { PASSKEY_MANAGE_PATHS, configuredSocialProviders, createBetterAuth, normalizeAuthHeaders, passkeyRelyingParty } from "./auth.ts";
+import { PASSKEY_MANAGE_PATHS, createBetterAuth, normalizeAuthHeaders, passkeyRelyingParty } from "./auth.ts";
 import type { AuthEnv } from "./auth.ts";
 import { passkey as passkeyPlugin } from "@better-auth/passkey";
 import { authSubpath, blockedAuthPath, passwordsDisabledBody, resolveAuthProfile } from "./profile.ts";
 import { requireAuth, type AuthAppEnv } from "./middleware.ts";
 import { copyAuthHeaders, crossSiteRefusal } from "./sign-in-http.ts";
+import { appleFormToVisit, configuredSocialProviders, reportSocialSetup } from "./social-sign-in.ts";
 import { registerAccountRoutes } from "./account-routes.ts";
 import { endAccessStatements } from "./end-access.ts";
 import { registerTwoFactorRoutes, secondFactorCodeRefusal, twoFactorAnswer } from "./two-factor-routes.ts";
@@ -135,8 +136,9 @@ export function createAuthRoutes(options: AuthRoutesOptions = {}): Hono<AuthAppE
   });
 
   // Story 6.17: what this app offers for signing in, for its page (no secret in it: the Turnstile site key is public).
-  router.get("/auth/methods", (c) =>
-    c.json({
+  router.get("/auth/methods", (c) => {
+    reportSocialSetup(c.env);
+    return c.json({
       profile,
       passwords,
       emailOtp: Boolean(options.mailer),
@@ -146,8 +148,16 @@ export function createAuthRoutes(options: AuthRoutesOptions = {}): Hono<AuthAppE
       passkeys: passkeysWorkHere(c.env, c.req.url),
       social: Object.keys(configuredSocialProviders(c.env)).sort(),
       turnstileSiteKey: options.turnstileSiteKey && options.turnstileSiteKey.length > 0 ? options.turnstileSiteKey : null,
-    }),
-  );
+    });
+  });
+
+  // Story 14.9: a provider that is not configured has no callback, and Apple's form post becomes a visit (see there).
+  router.use("/auth/callback/:provider", async (c, next) => {
+    const provider = c.req.param("provider") as string;
+    if (!Object.hasOwn(configuredSocialProviders(c.env), provider)) return c.json({ error: { code: "NOT_FOUND", message: "this sign-in is not set up" } }, 404);
+    if (provider === "apple" && c.req.method === "POST") return appleFormToVisit(c.req.raw);
+    await next();
+  });
 
   router.post("/auth/signup", async (c) => {
     const parsed = SignupBody.safeParse(await c.req.json().catch(() => null));
