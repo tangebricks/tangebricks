@@ -697,7 +697,7 @@
           "tool": "get_run_trace",
           "args": {
             "project": "eval-s9-missing-input",
-            "runId": "run_2cc43e3f"
+            "runId": "run_4333ad54"
           },
           "isError": false,
           "detectedIssue": {
@@ -724,7 +724,7 @@
           "tool": "query_logs",
           "args": {
             "project": "eval-s9-missing-input",
-            "runId": "run_2cc43e3f",
+            "runId": "run_4333ad54",
             "level": "error"
           },
           "isError": false
@@ -833,8 +833,8 @@
     }
   ],
   "provenance": {
-    "generatedAt": "2026-12-29T12:08:10.753Z",
-    "gitSha": "941618af618c1c30ab22144df8e71894c37d17ac",
+    "generatedAt": "2026-12-29T12:50:07.950Z",
+    "gitSha": "9764a2cde71a7b3632206fc83c955da81541f4e0",
     "gitDirty": false,
     "generator": "scripts/mcp-self-correct-eval.ts",
     "inputKind": "measured"
