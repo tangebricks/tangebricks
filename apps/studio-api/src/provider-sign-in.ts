@@ -84,7 +84,7 @@ function identityOf(query: { model?: unknown; where?: Array<{ field: string; val
 export function linkedOnce(database: Database): Database {
   return (options) => {
     let signingIn: Identity | null = null;
-    let madeUser = false;
+    let madeUser: unknown = null;
 
     const wrap = (inner: Adapter): Adapter => {
       const linkOf = async ({ providerId, accountId }: Identity): Promise<Row | null> => {
@@ -119,15 +119,18 @@ export function linkedOnce(database: Database): Database {
           const { model, data } = input;
           try {
             const created = await inner.create(input);
-            if (model === "user") madeUser = true;
+            if (model === "user") madeUser = (created as Row).id;
             return created;
           } catch (error) {
             if (model === "account" && says(error, LINKED)) {
               const link = await linkOf(data as unknown as Identity);
               if (link?.userId === data.userId) return link;
               // Better Auth takes null for "not linked" and says so on the page the user came from. A new user would get a
-              // session from it, without a way to sign in again, so there it is an error.
-              if (!madeUser) return null;
+              // session from it, without a way to sign in again, so there it is an error, and the user goes: D1 has no
+              // transaction to undo, and the email would stay taken.
+              if (madeUser === null || madeUser !== data.userId) return null;
+              const others = await inner.findMany({ model: "account", where: [{ field: "userId", value: madeUser }] });
+              if (others.length === 0) await inner.delete({ model: "user", where: [{ field: "id", value: madeUser }] });
               throw new APIError("CONFLICT", { code: "account_already_linked_to_different_user", message: "this provider account is linked to another user" });
             }
             const user = model === "user" && signingIn && says(error, EMAIL_TAKEN) ? await justSignedUp(signingIn, data.email) : null;

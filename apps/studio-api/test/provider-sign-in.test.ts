@@ -99,6 +99,13 @@ const addAccount = (id: string, userId: string, accountId = "4242", providerId =
     )
     .bind(id, userId, accountId, providerId, password)
     .run();
+/** Writes as a database from before this story takes them. */
+async function dropTriggers(...names: string[]) {
+  for (const name of names) await db.prepare(`DROP TRIGGER IF EXISTS "${name}"`).run();
+}
+const TOKEN_TRIGGERS = ["account_no_tokens_insert", "account_no_tokens_update"];
+/** Runs Studio's schema step (a caller without a session gets its 401 from /api/auth/me before that). */
+const anyRequest = async () => expect((await new Browser().send("GET", "/api/auth/get-session")).status).toBe(200);
 async function signUp(email: string) {
   const browser = new Browser();
   const res = await browser.send("POST", "/api/auth/sign-up/email", { email, password: PASSWORD, name: "Someone" });
@@ -136,7 +143,8 @@ describe("GitHub's tokens", () => {
     for (let visit = 0; visit < 2; visit++) {
       expect((await signIn(browser)).location).toBe("/home");
       expect(await accounts()).toMatchObject([{ providerId: "github", accountId: "4242", ...NO_TOKENS }]);
-      // As a Studio before this one left it.
+      // As a Studio before this one left it. Without the triggers, so that this is about what the Worker itself writes.
+      await dropTriggers(...TOKEN_TRIGGERS);
       await db.prepare(`UPDATE "account" SET "accessToken" = 'gho_old', "refreshToken" = 'ghr_old'`).run();
     }
     const [{ id }] = (await accounts()) as [AccountRow];
@@ -164,6 +172,12 @@ test.each(["callbackURL", "errorCallbackURL", "newUserCallbackURL"])("a %s that 
   for (const address of ["/.//evil.example", "/x/..//evil.example", "/%2e//evil.example"]) expect((await ask(address)).status, address).toBe(400);
   expect((await ask("https://evil.example/")).status).toBe(403);
   for (const address of ["/", "/projects?tab=1#//x", `${ORIGIN}/home`]) expect((await ask(address)).status, address).toBe(200);
+});
+
+test("the check of return addresses covers the query and every name", async () => {
+  const query = await new Browser().send("GET", "/api/auth/verify-email?token=x&callbackURL=/.//evil.example");
+  const named = await new Browser().send("POST", "/api/auth/request-password-reset", { email: ADA, redirectTo: "/.//evil.example" });
+  for (const res of [query, named]) expect([res.status, res.json.code]).toEqual([400, "INVALID_CALLBACK_URL"]);
 });
 
 describe("one GitHub account, one user", () => {
@@ -199,6 +213,18 @@ describe("one GitHub account, one user", () => {
     expect(await count("account")).toBe(0);
   });
 
+  test("nor does it become the user the GitHub account was linked to when that is not who signs up", async () => {
+    const browser = new Browser();
+    const authorize = await start(browser);
+    const meanwhile = async () => {
+      await addUser("u-email", ADA);
+      await addUser("u-linked", "other@example.com");
+      await addAccount("a-linked", "u-linked");
+    };
+    expect((await finish(browser, authorize, holding(/insert into "user"/i, meanwhile))).location).toBe("/?error=unable_to_create_user");
+    expect(await browser.userId()).toBeNull();
+  });
+
   test("an account another user links at that moment stays theirs, and the answer is Studio's page", async () => {
     await addUser("u-other", "other@example.com");
     const ada = await signUp(ADA);
@@ -218,6 +244,8 @@ describe("one GitHub account, one user", () => {
       expect([res.status, res.location], res.text).toEqual([302, expect.stringMatching(/^\/account\?tab=2&error=/)]);
       expect((await accounts()).filter((row) => row.providerId === "github").map((row) => row.userId)).toEqual(["u-other"]);
       expect(await who.userId()).toBe(before);
+      // The refused newcomer leaves nothing behind that keeps the email taken.
+      expect(await db.prepare(`SELECT "id" FROM "user" WHERE "email" = 'new@example.com'`).first()).toBeNull();
     }
   });
 
@@ -235,7 +263,7 @@ describe("a Studio database from before", () => {
     // A user who signed up with a password, on the old tables.
     const bob = await signUp(BOB);
     const bobId = (await bob.userId())!;
-    await db.prepare('DROP TRIGGER IF EXISTS "account_identity_once"').run();
+    await dropTriggers("account_identity_once", ...TOKEN_TRIGGERS);
     await addUser("u1", ADA);
     await addAccount("a1", "u1");
     await addAccount("a2", "u1");
@@ -256,20 +284,32 @@ describe("a Studio database from before", () => {
   });
 
   test("it happens once: a later step on the same database changes no account", async () => {
-    await new Browser().userId();
+    await anyRequest();
     await addUser("u1", ADA);
     await addAccount("a1", "u1");
+    // What the clean-up would change again if it ran again.
+    await dropTriggers(...TOKEN_TRIGGERS);
+    await db.prepare(`UPDATE "account" SET "accessToken" = 'gho_old'`).run();
     // Another table changes, so the whole step runs again.
     await db.prepare("CREATE TABLE story_14_23_other (id TEXT)").run();
-    await new Browser().userId();
+    await anyRequest();
     await db.prepare("DROP TABLE story_14_23_other").run();
     expect(await accounts()).toMatchObject([{ id: "a1", accessToken: "gho_old" }]);
+  });
+
+  test("a token an older Worker writes afterwards does not stay", async () => {
+    await anyRequest();
+    await addUser("u1", ADA);
+    await addAccount("a1", "u1");
+    expect(await accounts()).toMatchObject([{ id: "a1", ...NO_TOKENS }]);
+    await db.prepare(`UPDATE "account" SET "accessToken" = 'gho_new', "accessTokenExpiresAt" = '2027', "password" = 'kept'`).run();
+    expect(await accounts()).toMatchObject([{ id: "a1", ...NO_TOKENS, password: "kept" }]);
   });
 
   test("a GitHub account of two users: both rows stay, it signs in neither, and unlinking settles it", async () => {
     const bob = await signUp(BOB);
     const bobId = (await bob.userId())!;
-    await db.prepare('DROP TRIGGER IF EXISTS "account_identity_once"').run();
+    await dropTriggers("account_identity_once", ...TOKEN_TRIGGERS);
     await addUser("u1", ADA);
     await addAccount("a1", "u1");
     await addAccount("a2", bobId);
