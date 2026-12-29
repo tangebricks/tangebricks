@@ -68,6 +68,112 @@ Every app has Workers Logs on, written out in `wrangler.jsonc` so you can see an
 Sources: <https://developers.cloudflare.com/observability/pricing/>,
 <https://developers.cloudflare.com/workers/observability/logs/workers-logs/>.
 
+### Send errors to Sentry or another service
+
+Off by default. An app can set one function that is told about each unhandled request error, so that it can pass it on.
+It needs an `@tangebricks/sdk` newer than 0.6.0.
+
+**Turn it on.** Write the function in a file of your own, then change one line of `src/index.ts`:
+
+```ts
+import { reportError } from "./report-error.ts";
+
+app.use("*", requestIds({ reportError })); // was: requestIds()
+```
+
+This is for an app made with `npm create` or ejected, where `src/index.ts` is yours. Assembling from a blueprint writes
+the file again without your change. To turn it off, put `requestIds()` back.
+
+**When it is called.** Once for each error that a route or middleware threw and nothing caught, when the response is a
+5xx. It is not called for a 4xx, or for a 5xx the app answered itself without throwing; those have only their log line.
+A tool call through `/mcp` runs a route inside the app: an error there is reported for that route, although `/mcp` itself
+answers 200 with the tool's failure in it.
+
+**What it gets.** One object:
+
+| Field | Value |
+|---|---|
+| `requestId` | The ID in the log line and in the response's `x-request-id`, to [find the log line](../troubleshooting.md#find-a-failing-request-by-its-id) with |
+| `method` | A standard HTTP method, otherwise `OTHER` |
+| `route` | The route's pattern (`/api/workspaces/:id`), never the path that was asked for; `unknown` when none matched |
+| `status` | 500 to 599 |
+| `errorName` | The error's name when it looks like a class name ending in `Error` or `Exception` (`TypeError`), otherwise `Error` |
+| `workspaceId` | The workspace the request was checked for; left out when it did not get that far |
+
+- **The error's message and stack are left out on purpose.** They often quote user input, SQL values or another service's
+  answer, and no filter finds every name or address in them. The URL, body, headers and cookies are left out too.
+  Don't build an error's `name` from user data.
+- A caller can choose the request ID by sending its own `x-request-id`. It then appears in the response, the log line and
+  the report as sent, so callers must not put anything private in it.
+- `workspaceId` is random in an app made with tangebricks, but it does point to one customer. Send it to another company
+  only if your privacy terms allow it. The example below doesn't.
+
+The second argument is `{ env, signal }`. `env` holds all the Worker's bindings and secrets, so read your service's key
+from it and never send `env` itself.
+
+**It can't change or hold up a response.** It starts after the response has been returned, under `waitUntil`. If it throws,
+rejects or takes more than 5 seconds, the app writes one line, `{"level":"warn","event":"error_report_failed",...}`, with
+the request ID and the reason (`failed` or `timeout`), but not the function's own error. At 5 seconds `signal` is aborted,
+so pass it to `fetch`. A report is tried once. Code that keeps the CPU busy can't be interrupted, so keep the function
+to one `fetch`.
+
+**Queues, cron jobs and workflows are not covered.** They are not requests: they have no request ID and don't pass through
+the app's middleware. A queue or cron handler that throws shows in Workers Logs and in the
+[tail Worker alerts](#3-tail-worker-alert-path--payload-shape) below; a failed workflow run is listed under Workflows in
+the Cloudflare dashboard. An error thrown while a response is
+already streaming is not reported either.
+
+#### Example: Sentry
+
+This uses `fetch` and Sentry's documented envelope format, with no added package. **It has not been run against Sentry**,
+only against a stand-in in this repository's tests. Send yourself a test error before you rely on it.
+
+```ts
+// src/report-error.ts
+import type { ReportError } from "@tangebricks/sdk";
+
+export const reportError: ReportError = async (report, { env, signal }) => {
+  const dsn = env.SENTRY_DSN;
+  if (typeof dsn !== "string" || dsn === "") return;
+  // A DSN is https://<key>@<host>/<project id>
+  const { protocol, host, username: key, pathname } = new URL(dsn);
+  const path = pathname.replace(/\/+$/, "");
+  const cut = path.lastIndexOf("/");
+  const url = `${protocol}//${host}${path.slice(0, cut)}/api/${path.slice(cut + 1)}/envelope/`;
+
+  const eventId = crypto.randomUUID().replaceAll("-", "");
+  const now = new Date().toISOString();
+  const place = `${report.method} ${report.route}`;
+  const event = {
+    event_id: eventId,
+    timestamp: now,
+    platform: "javascript",
+    level: "error",
+    transaction: place,
+    exception: { values: [{ type: report.errorName, value: `${report.status} at ${place}` }] },
+    fingerprint: [report.errorName, place],
+    tags: { request_id: report.requestId, status: String(report.status) },
+  };
+  const envelope = [{ event_id: eventId, sent_at: now }, { type: "event" }, event];
+
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      "content-type": "application/x-sentry-envelope",
+      "x-sentry-auth": `Sentry sentry_version=7, sentry_client=my-app/1.0, sentry_key=${key}`,
+    },
+    body: envelope.map((part) => JSON.stringify(part)).join("\n"),
+    signal,
+  });
+  await res.body?.cancel();
+  if (!res.ok) throw new Error("Sentry refused the event");
+};
+```
+
+Set the DSN with `npx wrangler secret put SENTRY_DSN`. Sentry's formats:
+<https://develop.sentry.dev/sdk/foundations/transport/envelopes/>,
+<https://develop.sentry.dev/sdk/foundations/transport/event-payloads/>.
+
 ---
 
 ## 2. Where Logs and Traces Are

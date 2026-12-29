@@ -11,8 +11,12 @@
  *
  * `handleRequestError` replaces Hono's default error handler, which prints the thrown error (message included): it
  * answers the same 500 `Internal Server Error` and prints nothing, so the structured line is the only trace.
+ *
+ * Story 14.14: `requestIds({ reportError })` also hands an unhandled error to a hook of the app (error-report.ts).
  */
-import type { Context, ErrorHandler, MiddlewareHandler } from "hono";
+import type { Context, ErrorHandler, MiddlewareHandler, Next } from "hono";
+import { reportRequestError, trackAnswer } from "./error-report.ts";
+import type { ReportError } from "./error-report.ts";
 
 /** The response (and inbound request) header that carries the request ID. */
 export const REQUEST_ID_HEADER = "x-request-id";
@@ -49,23 +53,44 @@ function pickRequestId(inbound: string | null | undefined): string {
   return typeof inbound === "string" && INBOUND_ID.test(inbound) ? inbound : crypto.randomUUID();
 }
 
+export interface RequestIdsOptions {
+  /** Called after the response for each unhandled error, with a redacted report. Off when left out. */
+  reportError?: ReportError;
+}
+
 /** The middleware: register it first, before every other route and middleware of the app. */
-export function requestIds(): MiddlewareHandler {
+export function requestIds(options: RequestIdsOptions = {}): MiddlewareHandler {
+  const { reportError } = options;
   return async (c, next) => {
     const id = pickRequestId(c.req.header(REQUEST_ID_HEADER));
     c.set(REQUEST_ID_VAR as never, id as never);
+    if (!reportError) return answer(c, next, id);
+    const request = c.req.raw;
+    const answered = trackAnswer(c);
     try {
-      await next();
-    } catch (err) {
-      // Only a thrown non-Error reaches here (Hono hands an Error to the app's error handler): log it, let it go on.
-      writeLine(await failureLine(c, id, 500, err));
-      throw err;
+      await answer(c, next, id, (line, thrown) => reportRequestError(c, request, reportError, line, thrown));
+    } finally {
+      answered();
     }
-    setIdHeader(c, id);
-    const thrown = c.error;
-    if (c.res.status < 400 && !thrown) return;
-    writeLine(await failureLine(c, id, c.res.status, thrown));
   };
+}
+
+async function answer(c: Context, next: Next, id: string, report?: (line: RequestFailedLine, thrown: unknown) => void): Promise<void> {
+  try {
+    await next();
+  } catch (err) {
+    // Only a thrown non-Error reaches here (Hono hands an Error to the app's error handler): log it, let it go on.
+    const line = await failureLine(c, id, 500, err);
+    writeLine(line);
+    report?.(line, err);
+    throw err;
+  }
+  setIdHeader(c, id);
+  const thrown = c.error;
+  if (c.res.status < 400 && !thrown) return;
+  const line = await failureLine(c, id, c.res.status, thrown);
+  writeLine(line);
+  if (thrown) report?.(line, thrown);
 }
 
 /** The app's error handler (`app.onError`): Hono's default answer, without printing the error. */
@@ -148,8 +173,11 @@ function matchedRoute(c: Context): string {
 }
 
 function thrownName(thrown: unknown): string | undefined {
-  const name = thrown instanceof Error ? thrown.name : undefined;
-  return safe(name, ERROR_NAME);
+  try {
+    return safe(thrown instanceof Error ? thrown.name : undefined, ERROR_NAME);
+  } catch {
+    return undefined; // A getter that throws: the line is still written, without a code.
+  }
 }
 
 /** The app's own error code from a JSON error body (`error.code` or `code`), when it is code-shaped. */
