@@ -33,6 +33,28 @@ export type WebhookVerification =
   /** Correctly signed and about this order. Only a hint: the caller re-fetches the order and checks it before acting. */
   | { kind: "order"; orderId: string; providerRef?: string };
 
+/**
+ * Story 14.11 (beta): what a provider said about a recurring subscription, in neutral terms. Times are the provider's
+ * own (ISO 8601 UTC, as `toISOString` writes them), never the time of arrival.
+ */
+export interface SubscriptionEvent {
+  /** The provider's event id: the same on every delivery of the event. */
+  eventId: string;
+  type: "paid" | "payment_failed" | "canceled";
+  /** When it happened at the provider. */
+  occurredAt: string;
+  subscriptionId: string;
+  customerId: string;
+  /** The period the charge is for (`paid`, `payment_failed`): its start and end. */
+  period?: { start: string; end: string };
+  /** What was paid (`paid`), a whole number in the currency's minor unit. */
+  amountMinor?: number;
+  /** ISO 4217, upper case (`paid`). */
+  currency?: string;
+}
+
+export type SubscriptionWebhookVerification = { kind: "invalid" } | { kind: "ignored" } | { kind: "subscription"; event: SubscriptionEvent };
+
 export interface PaymentGateway {
   /**
    * `amountMinor` is a whole number in the currency's minor unit; `currency` is ISO 4217, upper case. `providerRef` is
@@ -48,6 +70,11 @@ export interface PaymentGateway {
   fetchOrder(orderId: string, providerRef: string | undefined): Promise<GatewayOrder>;
   /** Checks a webhook's signature over the exact raw body. */
   verifyWebhook(rawBody: string, headers: Headers): Promise<WebhookVerification>;
+  /**
+   * Story 14.11 (beta), optional: the same signature check, answering a recurring subscription's event. "ignored" is any
+   * other correctly signed event. Without it the brick handles no subscription events.
+   */
+  verifySubscriptionWebhook?(rawBody: string, headers: Headers): Promise<SubscriptionWebhookVerification>;
 }
 
 /** The order as the brick stored it: what a provider's answer has to match before anything is credited. */

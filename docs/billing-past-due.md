@@ -1,0 +1,69 @@
+# Past-due plans, dunning emails and plan gates (beta)
+
+**Beta, and test mode only.** This is the design note for the first half of
+[#173](https://github.com/tangebricks/tangebricks/issues/173). Starting a recurring subscription at a provider, and a
+customer portal link, are the second half and are not built yet: until then only host code can link one.
+
+## Who owns what
+
+| Part | Owner |
+| --- | --- |
+| Plans, a workspace's subscription, its state, the grace period, dunning steps and the entitlement helpers | `subscription-plans` |
+| Checking a provider's signature and turning its event into the neutral shape (`verifySubscriptionWebhook`) | the provider adapter (`gateway-adapters`; Stripe only) |
+| The neutral shape itself | `@tangebricks/sdk` |
+| Sending an email | the `transactional-email` capability (omnichannel-outbound) |
+| Who is a member | multi-workspace |
+| Who else holds the billing permission through a custom role | rbac-policy |
+| One-off checkouts and invoices for anything that is not a plan | `checkout-gateway`, which this does not change |
+
+## The facts, and the state worked out from them
+
+A provider subscription is linked to exactly one workspace (`sub_provider_links`). Three facts are kept for it:
+
+- **paid through**: the latest end of a period the provider says was paid. It only moves forward.
+- **canceled**: the provider ended the subscription. It never becomes uncanceled; a new subscription has a new id.
+- **last failure**: which unpaid period a charge failed for, and when (the provider's event time).
+
+The state follows from those facts, never from the order in which events arrive. Access always ends at *paid through*
+plus `pastDueGraceDays`, or at *paid through* itself when the plan is canceled or set to cancel. A failure event changes
+the label and starts the emails. It cannot move the end of access, so a late, repeated or replayed one gains nothing.
+
+| State | What the app does |
+| --- | --- |
+| `active` | Everything the plan includes. |
+| `past_due`, inside the grace period | Everything the plan includes, still. Show a banner with `grace_ends_at`. |
+| `past_due`, after the grace period | Never visible for long: the next read or the schedule moves it to the default tier. |
+| default tier | The free plan. Gates answer 402 with a reason. |
+| `canceled` | Nothing the plan includes. |
+
+| From | To | Trigger |
+| --- | --- | --- |
+| any plan | `active` | A paid event with a later period end than any before, for the linked amount, currency and customer. |
+| `active` | `past_due` | A failed charge for a period that starts at or after *paid through*, when the plan is not set to cancel. |
+| `past_due` | `past_due` | A provider retry that failed. It is counted; the grace period does not move. |
+| `past_due` | `active` | The paid event for that period. |
+| `active`, `past_due` | default tier | The end of access has passed. |
+| `past_due` | default tier | The provider ended the subscription, or a member canceled: there is nothing left to wait for. |
+| default tier | `active` | A paid event whose period is still running, such as one that arrived late. |
+| `canceled` | `active` | Only a paid event for a later period. A failure never reopens it. |
+
+What never changes a plan: a wrong or missing signature (401), an event id seen before, an event for a subscription that
+is not linked, and one whose customer, amount or currency is not the linked one.
+
+A one-off paid period (`POST /subscriptions/checkout`) has no link and no grace period, and ends as it always did. While
+one is running, a provider payment is recorded but does not replace it; when it ends, a linked subscription that is paid
+for that day takes over.
+
+## Dunning emails
+
+One email per step and per person: `payment_failed` at once, `reminder` halfway through the grace period, `final_notice`
+one day before it ends (only when the grace period is at least three days), and `plan_ended` when the plan lapsed unpaid.
+If the schedule was down, only the latest step that is due is sent.
+
+Each send is claimed in the database first, then sent, then recorded. **A crash between the claim and the record means
+that email is not sent again.** Two copies of "your payment failed" alarm a customer and cannot be taken back, while a
+missed one is followed by the next step, and the state in the app shows it all along. A send the provider clearly
+refused is retried; one whose outcome is unknown is not.
+
+Recipients are the workspace's members who hold `subscription-plans/subscriptions.change`. With no email sender, the
+state works the same and the brick logs `dunning_email_not_configured`.

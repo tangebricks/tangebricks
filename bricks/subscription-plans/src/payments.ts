@@ -169,7 +169,7 @@ export async function confirmPlanOrder(
         "INSERT INTO sub_subscriptions (workspace_id, plan_id, status, current_period_end, cancel_at_period_end, created_at, updated_at) " +
           "SELECT ?, ?, 'active', ?, 0, ?, ? WHERE EXISTS (SELECT 1 FROM sub_plan_orders WHERE order_id = ? AND workspace_id = ? AND apply_token = ?) " +
           "ON CONFLICT (workspace_id) DO UPDATE SET plan_id = excluded.plan_id, status = 'active', current_period_end = excluded.current_period_end, " +
-          "cancel_at_period_end = 0, credits_granted_period = NULL, credits_retry_after = NULL, updated_at = excluded.updated_at",
+          "cancel_at_period_end = 0, provider_subscription_id = NULL, grace_ends_at = NULL, past_due_since = NULL, credits_granted_period = NULL, credits_retry_after = NULL, updated_at = excluded.updated_at",
       )
       .bind(order.workspace_id, order.plan_id, paidPeriodEnd(from, plan.billing_interval), now, now, order.order_id, order.workspace_id, token),
   ]);

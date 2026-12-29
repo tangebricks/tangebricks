@@ -18,6 +18,7 @@ import wallet0005 from "../../credit-wallet/migrations/0005_paid_credits.sql?raw
 import migration0001 from "../migrations/0001_subscription_plans.sql?raw";
 import migration0002 from "../migrations/0002_plan_credits.sql?raw";
 import migration0003 from "../migrations/0003_plan_orders.sql?raw";
+import migration0004 from "../migrations/0004_past_due.sql?raw";
 import manifest from "../brick.manifest.json" with { type: "json" };
 import {
   CHECKOUT_PENDING_MS,
@@ -62,7 +63,7 @@ async function reset(): Promise<void> {
   ]) {
     await db.prepare(`DROP TABLE IF EXISTS ${t}`).run();
   }
-  for (const sql of [mwMigration, wallet0001, wallet0002, wallet0003, wallet0004, wallet0005, migration0001, migration0002, migration0003])
+  for (const sql of [mwMigration, wallet0001, wallet0002, wallet0003, wallet0004, wallet0005, migration0001, migration0002, migration0003, migration0004])
     await applyMigration(db, sql);
   for (const id of [WS, WS_OTHER]) {
     await db.prepare("INSERT INTO mw_workspaces (id, name, owner_id) VALUES (?, ?, ?)").bind(id, `Workspace ${id}`, OWNER).run();

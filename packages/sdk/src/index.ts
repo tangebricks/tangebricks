@@ -69,7 +69,16 @@ export {
   paymentNotifyUrl,
   toMinorUnits,
 } from "./payment-gateway.ts";
-export type { ExpectedPayment, GatewayOrder, PaymentCheck, PaymentGateway, PaymentMismatchField, WebhookVerification } from "./payment-gateway.ts";
+export type {
+  ExpectedPayment,
+  GatewayOrder,
+  PaymentCheck,
+  PaymentGateway,
+  PaymentMismatchField,
+  SubscriptionEvent,
+  SubscriptionWebhookVerification,
+  WebhookVerification,
+} from "./payment-gateway.ts";
 export type { NotConfiguredCode } from "./not-configured.ts";
 export type { RequestContext, SecondFactorState } from "./request-context.ts";
 export {

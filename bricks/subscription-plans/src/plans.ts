@@ -2,6 +2,7 @@ import type { D1Like } from "@tangebricks/sdk";
 import { scoped } from "@tangebricks/sdk";
 import { auditPlanEvent, grantPlanCredits } from "./credits.ts";
 import type { PlanCreditsConfig } from "./credits.ts";
+import { accessEndsAt, planInForce } from "./past-due.ts";
 
 export interface PlanFeatures {
   [key: string]: boolean | number | string;
@@ -22,6 +23,10 @@ export interface SubscriptionRecord {
   status: "active" | "past_due" | "canceled" | "trialing";
   current_period_end: string;
   cancel_at_period_end: boolean;
+  /** Story 14.11 (beta): set only for a plan a provider subscription manages. */
+  provider_subscription_id?: string | null;
+  grace_ends_at?: string | null;
+  past_due_since?: string | null;
   plan?: PlanRecord;
   created_at: string;
   updated_at: string;
@@ -186,14 +191,16 @@ export class PlanService {
       created_at: string;
       updated_at: string;
       credits_granted_period?: number | null;
+      provider_subscription_id: string | null;
+      grace_ends_at: string | null;
+      past_due_since: string | null;
     }
 
     const sub = await scoped(this.db, workspaceId).first<SubRow>("sub_subscriptions");
 
     if (sub) {
       const plan = await this.getPlan(sub.plan_id);
-      const periodEnd = Date.parse(sub.current_period_end);
-      if (plan && plan.price_cents > 0 && !(periodEnd > Date.now()) && depth < 3) {
+      if (plan && plan.price_cents > 0 && !(accessEndsAt(sub) > Date.now()) && depth < 3) {
         await this.lapseToDefault(workspaceId, sub);
         return this.getSubscription(workspaceId, depth + 1);
       }
@@ -204,6 +211,9 @@ export class PlanService {
         status: sub.status,
         current_period_end: sub.current_period_end,
         cancel_at_period_end: sub.cancel_at_period_end === 1,
+        ...(sub.provider_subscription_id
+          ? { provider_subscription_id: sub.provider_subscription_id, grace_ends_at: sub.grace_ends_at, past_due_since: sub.past_due_since }
+          : {}),
         plan: plan || undefined,
         created_at: sub.created_at,
         updated_at: sub.updated_at,
@@ -230,7 +240,10 @@ export class PlanService {
    * Story 3.7: moves a lapsed priced subscription to the default tier. Conditional on the row still being that plan
    * with that period end, so a renewal applied meanwhile is never undone.
    */
-  private async lapseToDefault(workspaceId: string, sub: { plan_id: string; current_period_end: string; cancel_at_period_end: number }): Promise<void> {
+  private async lapseToDefault(
+    workspaceId: string,
+    sub: { plan_id: string; current_period_end: string; cancel_at_period_end: number; grace_ends_at?: string | null },
+  ): Promise<void> {
     const planId = await this.defaultPlanId();
     const now = new Date().toISOString();
     const res = await scoped(this.db, workspaceId).update(
@@ -240,11 +253,14 @@ export class PlanService {
         status: "active",
         current_period_end: new Date(Date.now() + 3650 * 86400 * 1000).toISOString(),
         cancel_at_period_end: 0,
+        provider_subscription_id: null,
+        grace_ends_at: null,
+        past_due_since: null,
         ...this.resetCreditsMarker(),
         updated_at: now,
       },
-      "plan_id = ? AND current_period_end = ?",
-      [sub.plan_id, sub.current_period_end],
+      "plan_id = ? AND current_period_end = ? AND grace_ends_at IS ?",
+      [sub.plan_id, sub.current_period_end, sub.grace_ends_at ?? null],
     );
     if (res.meta.changes > 0) {
       await auditPlanEvent(
@@ -401,6 +417,9 @@ export class PlanService {
         status: "active",
         current_period_end: periodEnd,
         cancel_at_period_end: 0,
+        provider_subscription_id: null,
+        grace_ends_at: null,
+        past_due_since: null,
         // Story 1.20: the (possibly new) plan's credits for this period are not marked granted yet.
         ...this.resetCreditsMarker(),
         updated_at: now,
@@ -465,8 +484,7 @@ export class PlanService {
    */
   async hasFeature(workspaceId: string, featureKey: string): Promise<boolean> {
     const sub = await this.getSubscription(workspaceId);
-    if (sub.status !== "active" && sub.status !== "trialing") return false;
-    if (!sub.plan) return false;
+    if (!sub.plan || !planInForce(sub, sub.plan.price_cents)) return false;
 
     const val = sub.plan.features[featureKey];
     return val === true || (typeof val === "number" && val > 0);

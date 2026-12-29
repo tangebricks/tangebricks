@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { applyMigration } from "@tangebricks/sdk";
 import type { D1Like } from "@tangebricks/sdk";
 import migration from "../migrations/0001_subscription_plans.sql?raw";
+import pastDue from "../migrations/0004_past_due.sql?raw";
 import { createPlanRoutes, PlanService, requireFeature } from "../src/index.ts";
 import type { PlanEnv } from "../src/middleware.ts";
 
@@ -12,10 +13,11 @@ const WS_ALPHA = "ws_alpha_123";
 const WS_BETA = "ws_beta_456";
 
 async function resetDb(): Promise<void> {
-  for (const table of ["sub_subscriptions", "sub_plans"]) {
+  for (const table of ["sub_dunning_emails", "sub_provider_events", "sub_provider_links", "sub_subscriptions", "sub_plans"]) {
     await db.prepare(`DROP TABLE IF EXISTS ${table}`).run();
   }
   await applyMigration(db, migration);
+  await applyMigration(db, pastDue);
 }
 
 beforeEach(async () => {

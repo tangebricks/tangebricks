@@ -13,7 +13,8 @@
   "migrations": [
     "migrations/0001_subscription_plans.sql",
     "migrations/0002_plan_credits.sql",
-    "migrations/0003_plan_orders.sql"
+    "migrations/0003_plan_orders.sql",
+    "migrations/0004_past_due.sql"
   ],
   "routePrefixes": [
     "plans",
@@ -186,6 +187,15 @@
       {
         "table": "sub_plan_orders",
         "tombstone": true
+      },
+      {
+        "table": "sub_provider_links"
+      },
+      {
+        "table": "sub_provider_events"
+      },
+      {
+        "table": "sub_dunning_emails"
       }
     ]
   },
@@ -481,6 +491,22 @@
         "anonymize": [
           "user_id"
         ],
+        "export": true
+      },
+      "sub_provider_links": {
+        "subject": "workspace",
+        "erase": "delete",
+        "export": true
+      },
+      "sub_provider_events": {
+        "subject": "workspace",
+        "erase": "delete",
+        "export": true
+      },
+      "sub_dunning_emails": {
+        "subject": "user",
+        "userColumn": "user_id",
+        "erase": "delete",
         "export": true
       }
     }
