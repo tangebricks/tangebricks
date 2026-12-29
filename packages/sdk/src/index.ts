@@ -173,6 +173,7 @@ export type {
   TransactionalEmailResult,
   TransactionalEmailSender,
 } from "./outbound-delivery.ts";
+export type { AccountDeletionGuard } from "./account-deletion.ts";
 export { CREDIT_DECIMALS, MILLI_PER_CREDIT, formatMilli, fromMilli, parseMilli, toMilli, toMilliRounded } from "./credits.ts";
 export type { CreditRounding, ToMilliOptions } from "./credits.ts";
 export {

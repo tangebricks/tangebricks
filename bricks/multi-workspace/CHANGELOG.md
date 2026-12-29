@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.1.0 — a guard for account deletion (story 14.7)
+
+### Added
+
+- `accountDeletionGuard` (capability `account-deletion-guard`), which core-auth 2.8.0 takes: when a user deletes their
+  account, their memberships go in the same batch, and the last owner of a workspace is refused with `LAST_OWNER`.
+
 ## 2.0.2 — hono 4.13.26
 
 ### Security

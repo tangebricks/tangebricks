@@ -11,6 +11,9 @@ declare module "hono" {
       email: string;
       displayName: string | null;
       expiresAt: string;
+      /** Story 14.7: read by the step-up; absent (another identity set the session) means refused. */
+      signedInAt?: string;
+      emailVerified?: boolean;
     };
   }
 }
@@ -41,6 +44,8 @@ export const sessionMiddleware: MiddlewareHandler<AuthAppEnv> = async (c, next) 
       email: session.email,
       displayName: session.displayName,
       expiresAt: session.expiresAt,
+      signedInAt: session.signedInAt,
+      emailVerified: user.emailVerified === true,
     });
     await next();
     return;
@@ -73,6 +78,8 @@ export const requireAuth: MiddlewareHandler<AuthAppEnv> = async (c, next) => {
       email: session.email,
       displayName: session.displayName,
       expiresAt: session.expiresAt,
+      signedInAt: session.signedInAt,
+      emailVerified: user.emailVerified === true,
     });
     await next();
     return;

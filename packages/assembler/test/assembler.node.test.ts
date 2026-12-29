@@ -504,11 +504,12 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       // v0.6.0: its bricks' patch bumps (NOTICE names the current copyright holders) change them again.
       // Story 4.29: credit-wallet 2.1.2 and audit-trail 1.3.2 (D1 read retries, version bumps) change them again.
       // Story 14.1: hono 4.13.26 changes package.json, and the bricks' patch bumps change these two again.
-      "project.json": "b3bff465c6960a6616dc4dc4e8ec73085d34e35f28590c8942d585732a2070d8",
+      // Story 14.7: multi-workspace 2.1.0 (a version bump) changes these two again.
+      "project.json": "16e49f760e645995b93e99373434834188ef1d52358cd24cf1195a3494d38036",
       "src/identity.stub.ts": "f6f7e26885eca9904d03068a7f72620808ab584ee1a66c8b41af7e04fd3907f3",
       // Story 1.10: only the entry changed (the workspace-data purge, the suspension check and its app.use lines).
       // Story 4.28: the entry registers requestIds() and handleRequestError first; wrangler.jsonc turns Workers Logs on.
-      "src/index.ts": "3d8fb117fe661f9a31c49700139a742f09ef51c677878cc995bd33192d281ef6",
+      "src/index.ts": "170511f2587194306b908724c539c345dc29c5d6fc5e4bbeb4b6b8de6edd7984",
       // Story 6.9: credit-wallet's credit_paid_marks table changes the privacy manifest and the entry's purge.
       "src/privacy.generated.ts": "62f7cf77ff5b7798a527f539b8a5225d0284a8853ce1fa93d77e3b80e76d4127",
       "wrangler.jsonc": "51a896113879877ee510ccf716f7ae3f433798098a10c686b0c5b646ec250043",
@@ -540,13 +541,13 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       // Story 6.9: credit-wallet 2.1.0 changes them again, as above.
       // v0.6.0: its bricks' patch bumps (NOTICE names the current copyright holders) change them again.
       // Story 4.29: credit-wallet 2.1.2 and audit-trail 1.3.2 (D1 read retries) change them again, as above.
-      "project.json": "6059f05433cb45431d28488de81db4bdb79fc29af7ece9424ac7dece4dd245c7",
+      "project.json": "2304683200a1b89dce9d8f5a1a67fed29b92d63c0288268f6ec4c62fa4a23aa2",
       "src/entities.json": "5b153446783e693c0ada62b9c2626071e38f3e3e9bb047dd5a3a39c24179ba0a",
       "src/identity.stub.ts": "f6f7e26885eca9904d03068a7f72620808ab584ee1a66c8b41af7e04fd3907f3",
       // Story 1.10: only the entry changed (purge, including the declared entity's table, and the suspension check).
       // Story 4.17: the entity guards are mounted per entity of entities.json at start (a loop, not one line each).
       // Story 4.28: the entry registers requestIds() and handleRequestError first; wrangler.jsonc turns Workers Logs on.
-      "src/index.ts": "579a3ac8f456f837f1206f858af2d8a2c9d6fd8883650a6387fac79e1b36ca97",
+      "src/index.ts": "74aced3383a5c5b092e3b39dec287709d922c30c6ecfdc4dc93aac0dece07092",
       "src/privacy.generated.ts": "8e0b1029afe105f25b50c94533b7fcf13d0a522dc07616a7f03cb3485cacc11c",
       "wrangler.jsonc": "dce4f2410380b3d6191f87b3800b03e590155dbb167d2bd9a8364dce47c410c3",
     });
@@ -579,11 +580,11 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       // Story 3.9: audit-trail 1.3.0 (actor=self and the audit_events.read permission) changes the same two again.
       // v0.6.0: its bricks' patch bumps (NOTICE names the current copyright holders) change the same two again.
       // Story 4.29: audit-trail 1.3.2 (D1 read retries, a version bump) changes the same two again.
-      "project.json": "2b42d83f09147d159aaa9f62e785a087bbdb6c328654c4d5376b09aa7c928f05",
+      "project.json": "1ffcfbafc93c5f5fa08694dc0e93ff6dee2a56876f1c4bca63d37f77edc0b050",
       "src/identity.stub.ts": "f6f7e26885eca9904d03068a7f72620808ab584ee1a66c8b41af7e04fd3907f3",
       // Story 6.5: the scheduled handler's env types DB as D1Like (it was unknown), with its type-only import.
       // Story 4.28: the entry registers requestIds() and handleRequestError first; wrangler.jsonc turns Workers Logs on.
-      "src/index.ts": "c8828ce82a9bf8d7be5b55f5edbad4c7987482266e70b00d5fb8637c68b33612",
+      "src/index.ts": "30879779c5c26edee2f17e1ffddd11e576b4a2ea6244274f94c9b9ef30c9d355",
       "src/privacy.generated.ts": "80c5360cbd6da7af4831935dae4f8b03b26b0a8c5484101ef437428a5ebb21cf",
       "wrangler.jsonc": "edfde60865bf4b0ebeb37ec86f0139ab5a7387e404e68579d299348abf065fa5",
     });
