@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Two sign-ins with the same GitHub or Google account at the same moment both work.** They could leave the user with a
+  provider sign-in that no longer worked; core-auth 3.0.0's migration repairs that.
+- **The reference app shows a form only when it is its turn.** "Enter your code" and others were on the page all the time.
+  An app made from the template before this keeps its own `public/styles.css`: add `[hidden] { display: none !important; }`.
 - **The upgrade command can cross a platform minor.** `npx @tangebricks/cli@latest upgrade` could not take an app from
   0.6 to a 0.7 release: some bricks were held back on the old sdk while others moved to the new one, and npm refused the
   mix (ERESOLVE). It now moves only a set npm can install, and the dry run ends with the exact command, each
@@ -61,12 +65,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A page for trying tangebricks without an account** (`apps/trial-web`, not live yet). A visitor accepts Cloudflare's
   terms, watches the eight real setup steps, opens the app, reads its sign-in codes and can keep it. After a claim it shows how
   to replace the app's two secrets. See [its README](apps/trial-web/README.md).
-- **Sign-in with Microsoft and Apple.** core-auth 2.9.0 offers both next to GitHub and Google, each once its secrets are
+- **Sign-in with Microsoft and Apple.** core-auth 3.0.0 offers both next to GitHub and Google, each once its secrets are
   set, and the reference app shows the buttons and a plain message when a sign-in is refused. Apple needs a paid developer
   account and an https domain. An account starts or is joined only with an email the provider vouches for, so users with a
   personal Microsoft account may be refused; an emailed code works for them. Tested only against made-up answers and keys, not
   yet against the real Microsoft or Apple. Set-up steps: [core-auth](bricks/core-auth/README.md#microsoft-sign-in-story-149).
-- **Two-factor sign-in with an authenticator app.** In core-auth 2.9.0 a user can require a code from an authenticator app,
+- **core-auth 3.0.0 (breaking): the tokens GitHub and Google hand out are no longer stored.** Nothing in tangebricks uses
+  them; the upgrade also clears stored ones, and nobody has to sign in again. An app that calls GitHub's or Google's API for its users
+  turns on `providerTokens`, which stores them encrypted, and each user signs in with that provider once more. Scopes a client
+  adds to a sign-in are ignored. The upgrade command asks for `--accept-major core-auth`. Read
+  [the notes](bricks/core-auth/CHANGELOG.md) first.
+- **Two-factor sign-in with an authenticator app.** In core-auth 3.0.0 a user can require a code from an authenticator app,
   or a single-use recovery code, after every sign-in method but a passkey, which is two factors by itself. With it on,
   changing the email, deleting the account and adding a passkey need a code as well.
   multi-workspace 2.2.0 lets an owner require it of admins or of everyone. Off until a user or an owner turns it on. An

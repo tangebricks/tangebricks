@@ -1,6 +1,20 @@
 # Changelog
 
-## 2.9.0 — two-factor sign-in (story 14.8), Microsoft and Apple sign-in (story 14.9)
+## 3.0.0 — two-factor sign-in, Microsoft and Apple sign-in, no stored provider tokens (stories 14.8, 14.9 and 14.21)
+
+### Breaking
+
+- **The tokens GitHub and Google hand out are no longer stored.** A sign-in does not need them, and nothing in tangebricks
+  reads them. Migration 0004 also clears the ones stored so far; links and sessions stay, so nobody has to sign in again.
+  `/auth/get-access-token`, `/auth/refresh-token` and `/auth/account-info` now answer 404.
+  - **Your app does not call GitHub's or Google's API for its users:** nothing to change. A token GitHub gave out earlier stays valid
+    at GitHub; to end those too, use "Revoke all user tokens" in the settings of your OAuth app there. Copies also stay in
+    older database backups.
+  - **It does:** pass `providerTokens` to `createAuthRoutes` in `src/index.ts`, naming the provider and the scopes, and
+    read a token on the server with `providerAccessToken`. Each is stored encrypted. The old ones are cleared all the same, so each user
+    signs in with that provider once more before you have one again. See "Calling a provider's API" in the README.
+- **Scopes sent by a client are ignored** (`scopes` on `/auth/sign-in/social` and `/auth/link-social`), and so is every
+  `additionalParams` entry but `prompt`, `hd`, `hl`, `login` and `allow_signup`. Name the scopes in `providerTokens`.
 
 ### Added
 
@@ -38,8 +52,21 @@
 An app with its own sign-in page must handle `TWO_FACTOR_REQUIRED` and `#two-factor=` before its users turn this on; the
 reference app's page does. An app that offers the email change or account deletion must also ask these users for a code.
 
+### Changed
+
+- Migration `0004_one_account_per_provider_identity.sql`: a GitHub, Google, Microsoft or Apple account is linked at most once. If a
+  user has the same link twice, one stays. If two different users have it, both rows are kept and the database is still
+  upgraded: that provider account signs in to neither user, as before, until one of them unlinks it. The README has a
+  query that finds such rows ("One provider account, two users").
+
 ### Fixed
 
+- Two first sign-ins with the same provider account at the same moment (two tabs, a double click) both work. They could
+  leave two links, and that provider then stopped working for the user. Migration 0004 repairs users this happened to.
+- A link refused because something changed while the user was at the provider returns to the app's page with `error=`, where it
+  answered JSON.
+- Of two requests at the same moment that unlink a user's last two sign-in methods, one is now refused.
+- A two-factor code confirmed while the user's email is being changed no longer gives a session.
 - `/auth/login`, `/auth/register`, `/auth/logout` and `/auth/magic-link/confirm` copy each session cookie as its own
   `Set-Cookie` line. When Better Auth set two (a sign-in with `rememberMe: false`), they were joined and a browser lost the second.
 - The step-up in front of passkey changes could be skipped with a stolen session: a session cookie written in an unusual
