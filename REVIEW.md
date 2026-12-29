@@ -58,6 +58,11 @@ only guard: spend your time there.
   it only prints a report, so there the rule is **not checked**.
 - A route in the manifest's `permissionExempt` names the guard that protects it and a true reason. The same lint
   (`scripts/lint-route-permissions.ts`) checks the guard is present, not that it is enough.
+- A Studio API route keeps its checks and its place: a diff of `apps/studio-api/route-inventory.txt` is a change to who may
+  call what, so read it line by line. `apps/studio-api/test/route-inventory.node.test.ts` fails when the list is out of
+  date (`pnpm studio:routes` writes it). It lists checks of who is calling, not whether they are enough,
+  and its limits are at the top of `scripts/lib/studio-route-inventory.ts`;
+  `apps/studio-api/test/control-plane-attack.test.ts` sends the requests. `pnpm lint:route-permissions` reads bricks only.
 - A changed default role is deliberate. `test/route-permission-defaults.test.ts` pins the roles of every mutating route
   of the production bricks.
 - A `GET` that returns admin-only data checks a role or permission. **Not checked:** the lint
@@ -172,7 +177,8 @@ only guard: spend your time there.
 ## 8. Everything else
 
 - Imports respect the boundaries in [import boundaries](docs/import-boundaries.md). `pnpm lint:deps`.
-- `apps/studio-api/src/index.ts` does not grow: new logic goes in its own module. **Not checked.**
+- `apps/studio-api/src/index.ts` does not grow: a new route goes in `apps/studio-api/src/routes/`, new logic in its own module.
+  **Not checked.**
 - `packages/deploy/src/target.ts` only re-exports: deploy code goes in a module under `packages/deploy/src/target/`.
   `scripts/test/refactor-sweep-uc8.node.test.ts`.
 - A changed route, setting, table or tool follows the [versioning policy](docs/versioning.md): a break is a major
