@@ -3,6 +3,11 @@
 `@tangebricks/sdk` stays at 0.0.0: it is consumed from this repository or as a packed tarball, and not yet from the public npm
 registry. Notable changes are listed here.
 
+## Story 14.7 — account deletion guard
+
+- Type `AccountDeletionGuard`: what a brick that ties rows to users answers when one deletes their account (a refusal, and
+  the statements for the deletion's batch). multi-workspace 2.1.0 provides it; core-auth 2.8.0 takes it.
+
 ## Story 4.29 — retry temporary D1 errors
 
 - `withD1Retry(call, options?)`: runs one D1 call and retries it only when the error (or an error in its `cause` chain)

@@ -40,6 +40,12 @@ named in the path gets 404, so a workspace's existence never leaks. Writes on a 
   role and the new one. So an owner moves members and admins between `member` and `admin`, and an admin cannot promote
   anyone. Nobody makes or unmakes an owner here, so the last owner is always kept, and nobody changes their own role.
 
+## Account deletion (story 14.7)
+
+The brick provides `account-deletion-guard` (export `accountDeletionGuard`). core-auth takes it when both are enabled: a
+user who deletes their account leaves every workspace in the same batch, and the last owner of one is refused (409
+`LAST_OWNER`), the rule that already applies to leaving a workspace.
+
 ## Adopting existing tables
 
 An app that already keeps workspaces, members and invites in its own tables can expose them to this brick as `mw_*`
