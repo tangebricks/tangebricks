@@ -100,33 +100,64 @@ const KIND: Record<PackageMove["kind"], string> = {
   release: "prerelease to release",
 };
 
-/** The report lines for one move. */
-function moveLines(m: PackageMove): string[] {
+const STATUS: Record<PackageMove["status"], string> = { apply: "", refused: ": refused", held: ": held back", waiting: ": waits" };
+const flags = (names: readonly string[]) => names.map((name) => ` --accept-major ${name}`).join("");
+const BY_HAND = `${GUIDE}#a-brick-held-back`;
+
+/** The report lines for one move; `reachable` is false when accepting it is not enough to take it. */
+function moveLines(m: PackageMove, reachable: boolean): string[] {
   const kind = m.kind === "minor" && m.needsAck ? "0.x MINOR" : KIND[m.kind];
-  const L = [`${m.name} ${m.from} -> ${m.to} (${kind})${m.status === "apply" ? "" : m.status === "refused" ? ": refused" : ": held back"}`];
+  const L = [`${m.name} ${m.from} -> ${m.to} (${kind})${STATUS[m.status]}`];
   for (const n of m.notes) {
     const [title, ...body] = (n.notes ?? "(no CHANGELOG section)").split("\n");
     L.push(`    ${n.version}: ${title}`.trimEnd(), ...body.map((line) => `      ${line}`.trimEnd()));
   }
   for (const mig of m.migrations) L.push(`    new migration ${mig.key}${mig.destructive.length > 0 ? ` (DESTRUCTIVE: ${mig.destructive.join("; ")})` : ""}`);
   if (m.status === "refused")
-    L.push(`    a ${kind} move can break the app: read the notes above, then run again with --accept-major ${m.name.slice("@tangebricks/".length)}`);
-  for (const h of m.held) L.push(`    held back: ${h}`);
-  if (m.held.length > 0) L.push(`    take it by hand: create or eject the new release in another folder and compare (${GUIDE}#a-brick-held-back)`);
+    L.push(
+      `    a ${kind} move can break the app: read the notes above, then run again with --accept-major ${m.name.slice("@tangebricks/".length)}` +
+        (reachable ? "" : " (not enough on its own: see the end)"),
+    );
+  for (const h of m.held) L.push(`    held back: ${h.replaceAll("\n", "\n      ")}`);
+  if (m.held.length > 0) L.push(`    take it by hand: create or eject the new release in another folder and compare (${BY_HAND})`);
+  if (m.status === "waiting") L.push(`    waits: ${m.waits!.why}`);
   for (const f of m.followUps) L.push(`    follow-up: ${f}; openapi.json and mcp-tools.json are not regenerated (${GUIDE}#follow-ups)`);
   return L;
 }
 
 function report(plan: UpgradePlan, log: (line: string) => void): void {
-  for (const m of plan.moves) for (const line of moveLines(m)) log(`  ${line}`);
+  for (const m of plan.moves) for (const line of moveLines(m, plan.full?.applies.includes(m.name) ?? true)) log(`  ${line}`);
+  for (const [path, changes] of Object.entries(plan.wiring)) {
+    log(`  ${path}: the wiring the new releases need is merged in; your own changes stay`);
+    for (const c of changes) for (const line of [...c.remove.map((l) => `- ${l.trim()}`), ...c.add.map((l) => `+ ${l.trim()}`)]) log(`    ${line}`);
+  }
   for (const line of plan.hono.lines) log(`  ${line}`);
   if (plan.upToDate.length > 0) log(`  up to date: ${plan.upToDate.join(", ")}`);
   for (const l of plan.leftAlone) log(`  left alone: ${l}`);
+  for (const m of plan.misfits) log(`  note: npm may refuse to install this app as it is: ${m}`);
   if (!plan.envBlocks)
     log(
       `  note: wrangler.jsonc has no staging and production env blocks (an app created before they came in). Bricks still ` +
         `upgrade; add the env blocks by hand: ${ENV_GUIDE}`,
     );
+}
+
+/** What is in the way of the moves that are left, and what to do about it; nothing when accepting them is enough. */
+function blockedLines(plan: UpgradePlan): string[] {
+  const held = plan.moves.filter((m) => m.status === "held");
+  const waiting = plan.moves.filter((m) => m.status === "waiting");
+  const roots = waiting.filter((m) => !plan.moves.some((o) => o.name === m.waits!.on && o.status !== "apply"));
+  const blocked = plan.full?.blocked ?? [...held.map((m) => ({ name: m.name, why: m.held })), ...roots.map((m) => ({ name: m.name, why: [m.waits!.why] }))];
+  const waits = plan.full?.waiting ?? waiting.filter((m) => !roots.includes(m)).map((m) => m.name);
+  // A brick held back on its own is explained above; this is for what cannot move because of it.
+  if (blocked.length === 0 || (waits.length === 0 && blocked.every((b) => held.some((m) => m.name === b.name)))) return [];
+  return [
+    `Not everything can move${plan.full ? ", even with every --accept-major" : ""}. In the way:`,
+    ...blocked.flatMap((b) => [`  ${b.name}`, ...b.why.map((why) => `    ${why.replaceAll("\n", "\n      ")}`)]),
+    ...(waits.length > 0 ? [`  npm installs these only together with them, so they wait: ${waits.join(", ")}`] : []),
+    "What to do: make the change each one names and run the upgrade again. For a brick whose wiring has to change in your code, write the lines",
+    `above into the file. For any other, take that release by hand first, its pin included, without npm install: ${BY_HAND}`,
+  ];
 }
 
 /** Which of `paths` have uncommitted changes, when the folder is in a git work tree (an empty list otherwise). */
@@ -191,12 +222,19 @@ export function upgradeApp(argv: readonly string[], folder: string, env: NodeJS.
   const unapplied = plan.moves.filter((m) => m.status !== "apply");
   // An app whose range already takes the newer hono has only its lockfile to update.
   const nothing = paths.length === 0 && !plan.hono.update;
+  const accept = [...args.accept, ...(plan.full?.accept.filter((name) => !args.accept.includes(name)) ?? [])];
+  const more = plan.full !== undefined && accept.length > args.accept.length;
   if (!args.apply) {
-    log(
-      plan.moves.length === 0 && nothing
-        ? "Every @tangebricks package is at its latest version."
-        : `Dry run: nothing was changed. To write: ${COMMAND} --apply${unapplied.some((m) => m.status === "refused") ? " --accept-major <brick>" : ""}`,
-    );
+    for (const line of blockedLines(plan)) log(line);
+    if (plan.moves.length === 0 && nothing) log("Every @tangebricks package is at its latest version.");
+    else {
+      log(`Dry run: nothing was changed.${nothing ? "" : ` To write: ${COMMAND} --apply${flags(args.accept)}`}`);
+      if (more)
+        log(
+          `To take ${plan.full!.applies.length} of the ${plan.moves.length} moves, the breaking ones marked refused included (read their notes first):\n` +
+            `  ${COMMAND} --apply${flags(accept)}`,
+        );
+    }
     return 0;
   }
   if (nothing) {
@@ -204,7 +242,11 @@ export function upgradeApp(argv: readonly string[], folder: string, env: NodeJS.
       log("Every @tangebricks package is at its latest version; nothing to do.");
       return 0;
     }
-    log("Nothing was applied: every available move is refused or held back (above). Nothing was changed.");
+    for (const line of blockedLines(plan)) log(line);
+    log(
+      "Nothing was applied: every available move is refused, held back or waits for one that is (above). Nothing was changed." +
+        (more ? `\nTo take ${plan.full!.applies.length} of the ${plan.moves.length}, after reading the notes: ${COMMAND} --apply${flags(accept)}` : ""),
+    );
     return 1;
   }
   if (!plan.binding) {
@@ -267,12 +309,13 @@ export function upgradeApp(argv: readonly string[], folder: string, env: NodeJS.
     );
     return 1;
   }
+  const test = plan.testScript ? "npm test, " : "";
   log(
     `Upgraded ${[...applied.map((m) => `${m.name} ${m.from} -> ${m.to}`), ...(applied.length === 0 || plan.hono.pin ? ["the app's hono"] : [])].join(", ")}; installed, migrated locally and type-checked.\n` +
       (unapplied.length > 0 ? `Not applied (above): ${unapplied.map((m) => m.name).join(", ")}.\n` : "") +
       (plan.envBlocks
-        ? "Next: npm test, npm run dev, then `npm run deploy` (staging) and `npm run deploy -- --env production` apply the migrations remotely."
-        : "Next: npm test, npm run dev, then `npm run deploy` applies the migrations remotely."),
+        ? `Next: ${test}npm run dev, then \`npm run deploy\` (staging) and \`npm run deploy -- --env production\` apply the migrations remotely.`
+        : `Next: ${test}npm run dev, then \`npm run deploy\` applies the migrations remotely.`),
   );
   return 0;
 }

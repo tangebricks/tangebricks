@@ -12,7 +12,25 @@ export interface FixtureRelease {
   migration?: { file: string; sql: string };
   /** The hono the release is built with, when it differs from the staged copy's (story 14.16). */
   hono?: string;
+  /** The first-party versions the release is built for (story 14.18): an exact dependency, and a peer's `^` range. */
+  builtFor?: Record<string, string>;
+  /** A per-workspace table the release adds: its migration, and the rules that put it in the app's workspace purge. */
+  workspaceTable?: string;
+  /** A secret the release needs, which the upgrade cannot write. */
+  secret?: string;
 }
+
+interface FixtureManifest {
+  version: string;
+  migrations?: string[];
+  npmDependencies?: Record<string, string>;
+  secrets?: unknown[];
+  workspaceData?: { tables?: unknown[] };
+  privacy?: { tables?: Record<string, unknown> };
+}
+
+/** The migration file `workspaceTable` adds. */
+export const tableMigration = (table: string) => `9002_${table}.sql`;
 
 /**
  * Copies a staged package (`stage`, as registry-check stages it for publishing) to `out` as `release`: package.json's
@@ -22,21 +40,41 @@ export function makeFixtureRelease(stage: string, out: string, release: FixtureR
   rmSync(out, { recursive: true, force: true });
   cpSync(stage, out, { recursive: true });
   const pkgPath = join(out, "package.json");
-  const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { version: string; dependencies?: Record<string, string> };
+  const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as {
+    version: string;
+    dependencies?: Record<string, string>;
+    peerDependencies?: Record<string, string>;
+  };
   pkg.version = release.version;
   if (release.hono) pkg.dependencies = { ...pkg.dependencies, hono: release.hono };
+  for (const [name, version] of Object.entries(release.builtFor ?? {})) {
+    if (pkg.dependencies?.[name]) pkg.dependencies[name] = version;
+    if (pkg.peerDependencies?.[name]) pkg.peerDependencies[name] = `^${version}`;
+  }
   writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
   const manifestPath = join(out, "brick.manifest.json");
   if (existsSync(manifestPath)) {
-    const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { version: string; migrations?: string[]; npmDependencies?: Record<string, string> };
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as FixtureManifest;
     manifest.version = release.version;
     if (release.hono) manifest.npmDependencies = { ...manifest.npmDependencies, hono: release.hono };
-    if (release.migration) {
-      manifest.migrations = [...(manifest.migrations ?? []), `migrations/${release.migration.file}`];
-      writeFileSync(join(out, "migrations", release.migration.file), release.migration.sql);
+    const table = release.workspaceTable;
+    const added = [
+      ...(release.migration ? [release.migration] : []),
+      ...(table ? [{ file: tableMigration(table), sql: `CREATE TABLE IF NOT EXISTS ${table} (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL);\n` }] : []),
+    ];
+    for (const { file, sql } of added) {
+      manifest.migrations = [...(manifest.migrations ?? []), `migrations/${file}`];
+      writeFileSync(join(out, "migrations", file), sql);
     }
+    if (table) {
+      manifest.workspaceData = { ...manifest.workspaceData, tables: [...(manifest.workspaceData?.tables ?? []), { table }] };
+      const rule = { subject: "workspace", erase: "delete", export: false };
+      manifest.privacy = { ...manifest.privacy, tables: { ...manifest.privacy?.tables, [table]: rule } };
+    }
+    if (release.secret) manifest.secrets = [...(manifest.secrets ?? []), { name: release.secret, required: true }];
     writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-  } else if (release.migration) throw new Error(`${stage} is not a brick: a fixture migration needs a brick manifest`);
+  } else if (release.migration || release.workspaceTable || release.secret)
+    throw new Error(`${stage} is not a brick: a fixture migration needs a brick manifest`);
   const changelogPath = join(out, "CHANGELOG.md");
   const changelog = existsSync(changelogPath) ? readFileSync(changelogPath, "utf8") : "# Changelog\n";
   const section = `## ${release.version} — ${release.notes}\n\n- A fixture release made by upgrade:check; never published to npm.\n\n`;
