@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { RETIRED_BRICK_COPY, TURN_OFF_COPY } from "../../copy/bricks.ts";
 import { useCan } from "../../data/permissions.ts";
 import { useStudioStore } from "../../store.ts";
-import { retiredBrick } from "@tangebricks/assembler";
+import { retiredBrick } from "../../retired-brick.ts";
 import { computeBrickDisableImpact } from "../../types.ts";
 import { Button } from "../../ui/button.tsx";
 import { Callout } from "../../ui/callout.tsx";

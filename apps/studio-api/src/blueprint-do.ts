@@ -53,6 +53,7 @@ import {
   inverseFingerprint,
   parseBlueprintBundle,
   replayCatalog,
+  revertOpsPastRetired,
   semanticHash,
   triggerKindOf,
   withProposalDescription,
@@ -1910,7 +1911,7 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
       baseRevision: currentRevision,
       author: input.author,
       summary: `Revert to revision ${input.targetRevision}`,
-      ops: revertOps,
+      ops: revertOpsPastRetired(revertOps, currentState, catalog),
     });
   }
 

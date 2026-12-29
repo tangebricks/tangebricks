@@ -53,8 +53,8 @@ export function computeReadiness(state: BlueprintState, baseCatalog: Catalog, ba
       needs.push({
         code: "UNKNOWN_BRICK",
         path: `bricks.${b.id}`,
-        message: missingBrickMessage(b.id, available),
-        suggestedFix: retiredBrickFix(b.id, state) ?? `Remove unknown brick "${b.id}" or replace with a valid catalog brick`,
+        message: missingBrickMessage(b.id, catalog),
+        suggestedFix: retiredBrickFix(b.id, state, catalog) ?? `Remove unknown brick "${b.id}" or replace with a valid catalog brick`,
       });
     }
   }

@@ -2,9 +2,18 @@
 // error that names platform-admin wherever it is read, the brick can be removed, and its history can still be rebuilt.
 import { describe, expect, test } from "vitest";
 import { catalog } from "@tangebricks/assembler/catalog";
-import { missingBrickMessage, retiredBrick, retiredBrickIds } from "@tangebricks/assembler";
-import { applyOps, collectBlueprintActionableIssues, computeReadiness, createEmptyBlueprint, replayCatalog, toActionableIssue } from "../src/index.ts";
-import type { BlueprintState } from "../src/index.ts";
+import { missingBrickMessage, retiredBrick } from "@tangebricks/assembler";
+import {
+  applyOps,
+  collectBlueprintActionableIssues,
+  computeReadiness,
+  createEmptyBlueprint,
+  parseBlueprintBundle,
+  replayCatalog,
+  revertOpsPastRetired,
+  toActionableIssue,
+} from "../src/index.ts";
+import type { BlueprintState, Op } from "../src/index.ts";
 
 const RETIRED = /^brick "admin-console" was retired and is no longer in the catalog: use "platform-admin" instead/;
 
@@ -18,19 +27,11 @@ const saved = (): BlueprintState => ({
 
 const op = (type: string, brickId: string, more: object = {}) => ({ opId: `t-${type}-${brickId}`, type, brickId, ...more });
 
-describe("the retired bricks", () => {
-  test("each one is out of the catalog, and the brick that replaces it is in it", () => {
-    expect(retiredBrickIds()).toEqual(["admin-console"]);
-    for (const id of retiredBrickIds()) {
-      expect(catalog.bricks[id], id).toBeUndefined();
-      expect(catalog.bricks[retiredBrick(id)!.replacement], id).toBeDefined();
-    }
-  });
-
+describe("the message for a brick the catalog does not have", () => {
   test("any other id is unknown as before, one that names an object's own property included", () => {
-    expect(missingBrickMessage("no-such-brick", ["a", "b"])).toBe('unknown brick "no-such-brick" (available: a, b)');
-    expect(missingBrickMessage("no-such-brick", [])).toBe('unknown brick "no-such-brick" (available: none)');
-    for (const id of ["constructor", "__proto__", "toString"]) expect(retiredBrick(id), id).toBeUndefined();
+    expect(missingBrickMessage("no-such-brick", catalog)).toBe(`unknown brick "no-such-brick" (available: ${Object.keys(catalog.bricks).sort().join(", ")})`);
+    expect(missingBrickMessage("no-such-brick", { bricks: {} })).toBe('unknown brick "no-such-brick" (available: none)');
+    for (const id of ["constructor", "__proto__", "toString"]) expect(retiredBrick(id, catalog), id).toBeUndefined();
   });
 });
 
@@ -75,6 +76,40 @@ describe("a saved project that names a retired brick", () => {
     refusal(empty, op("remove_brick", "admin-console"));
     expect(refusal(saved(), op("configure_brick", "admin-console", { config: {} })).suggestedFix).toMatch(/^Remove "admin-console"/);
   });
+});
+
+describe("a revert past a retired brick", () => {
+  const off: BlueprintState = { ...createEmptyBlueprint("old-app"), bricks: [{ id: "multi-workspace", config: {} }] };
+  const run = (ops: object[], state: BlueprintState) => revertOpsPastRetired(ops as Op[], state, catalog);
+  const on = op("enable_brick", "admin-console");
+  const remove = op("remove_brick", "admin-console");
+  const other = op("enable_brick", "audit-trail");
+
+  test("drops the detour and keeps every other op, or one removal when the project has the brick", () => {
+    expect(run([other, on, remove], off)).toEqual([other]);
+    expect(run([remove, on, other, remove], saved())).toEqual([remove, other]);
+    expect(run([remove, other, on], saved())).toEqual([other]);
+    expect(run([op("enable_brick", "no-such-brick")], off)).toEqual([op("enable_brick", "no-such-brick")]);
+  });
+
+  test("with nothing else to change it is still one harmless op", () => {
+    const ops = run([on, remove], off);
+    expect(ops).toHaveLength(1);
+    const res = applyOps(off, ops, catalog);
+    expect(res.ok && res.state.bricks).toEqual(off.bricks);
+  });
+
+  test("one that would bring the brick back keeps its ops, and is refused", () => {
+    expect(run([other, on], off)).toEqual([other, on]);
+    expect(applyOps(off, run([other, on], off), catalog).ok).toBe(false);
+  });
+});
+
+test("importing a file that lists a retired brick is refused, and the fix is to edit the file", () => {
+  const res = parseBlueprintBundle(saved(), { catalog });
+  if (res.ok) throw new Error("imported");
+  expect(res.errors[0]!.message).toMatch(RETIRED);
+  expect(res.errors[0]!.suggestedFix).toBe('Delete "admin-console" from "bricks" in the file, then import it again');
 });
 
 describe("replaying history with a retired brick in it", () => {

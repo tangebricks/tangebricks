@@ -113,4 +113,23 @@ describe("a project that still lists the retired admin-console (story 14.5)", ()
     expect(JSON.stringify(reverted.body)).toContain("platform-admin");
     expect((await call(project, "")).body.revision).toBe(4);
   });
+
+  test("a revert to before the brick was ever on works, with the brick on now and with it off", async () => {
+    const on = "retired-revert-on";
+    await oldProject(on);
+    const fromOn = await call(on, "/revert", { targetRevision: 1 });
+    expect(fromOn.status, JSON.stringify(fromOn.body)).toBe(200);
+    expect(ids(fromOn.body.state)).toEqual(["multi-workspace"]);
+
+    const off = "retired-revert-off";
+    await oldProject(off);
+    expect((await call(off, "/ops", { ops: [{ opId: "drop", type: "remove_brick", brickId: "admin-console" }] })).status).toBe(200);
+    const fromOff = await call(off, "/revert", { targetRevision: 1 });
+    expect(fromOff.status, JSON.stringify(fromOff.body)).toBe(200);
+    expect(ids(fromOff.body.state)).toEqual(["multi-workspace"]);
+    // And a revert past that revert, which crosses the brick's time twice.
+    const again = await call(off, "/revert", { targetRevision: 1 });
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    expect(ids(again.body.state)).toEqual(["multi-workspace"]);
+  });
 });

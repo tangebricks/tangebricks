@@ -15653,5 +15653,10 @@
         }
       ]
     }
+  },
+  "retired": {
+    "admin-console": {
+      "replacement": "platform-admin"
+    }
   }
 }

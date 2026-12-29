@@ -578,14 +578,14 @@ export function toActionableIssue(raw: BlueprintValidationError | ReadinessNeed,
   if (rawCode === "UNKNOWN_BRICK") {
     // A retired brick: remove it when the project has it on, else turn on the brick that replaced it.
     const retiredId = /^\/bricks\/([^/]+)$/.exec(pointer)?.[1] ?? "";
-    const retired = retiredBrick(retiredId);
-    if (retired) {
+    const retired = ctx.catalog ? retiredBrick(retiredId, ctx.catalog) : undefined;
+    if (ctx.catalog && retired) {
       const isOn = ctx.state?.bricks.some((b) => b.id === retiredId) ?? false;
       return {
         code: "UNKNOWN_BRICK",
         path: pointer,
         message: raw.message,
-        suggestedFix: `Call apply_ops: ${retiredBrickFix(retiredId, ctx.state)}.`,
+        suggestedFix: `Call apply_ops: ${retiredBrickFix(retiredId, ctx.state, ctx.catalog)}.`,
         remediationOp: isOn
           ? { kind: "remove_brick", payloadExample: { brickId: retiredId } }
           : { kind: "enable_brick", payloadExample: { brickId: retired.replacement } },
@@ -704,7 +704,7 @@ export function collectBlueprintActionableIssues(state: BlueprintState, ctx: Iss
             {
               code: "UNKNOWN_BRICK",
               path: `bricks.${brick.id}`,
-              message: retiredBrick(brick.id) ? missingBrickMessage(brick.id, []) : `unknown brick "${brick.id}"`,
+              message: retiredBrick(brick.id, catalog) ? missingBrickMessage(brick.id, catalog) : `unknown brick "${brick.id}"`,
             },
             fullCtx,
           ),

@@ -1,5 +1,14 @@
-import { retiredBrick } from "@tangebricks/assembler";
+import type { RetiredBrick } from "@tangebricks/assembler";
+import catalogDataJson from "./catalog-data.json";
 import type { CatalogBrickManifest } from "./types.ts";
+
+/** The bricks taken out of the catalog for good, with what replaces each (bricks/retired-bricks.json). */
+export const RETIRED_BRICKS: Readonly<Record<string, RetiredBrick>> = (catalogDataJson as { retired: Record<string, RetiredBrick> }).retired;
+
+/** The retired brick with this id, or undefined for any other id. */
+export function retiredBrick(brickId: string): RetiredBrick | undefined {
+  return Object.hasOwn(RETIRED_BRICKS, brickId) ? RETIRED_BRICKS[brickId] : undefined;
+}
 
 /** A stand-in for a retired brick's catalog entry, so the turn-off sheet can open on it; undefined for any other id. */
 export function retiredManifest(brickId: string): CatalogBrickManifest | undefined {

@@ -164,7 +164,7 @@ export function assemble(input: unknown, catalog: Catalog, opts?: AssembleOption
     seen.add(id);
     const entry = catalog.bricks[id];
     if (!entry) {
-      errors.push(missingBrickMessage(id, available));
+      errors.push(missingBrickMessage(id, catalog));
       continue;
     }
     // Story 6.17: what the deployed app's lock recorded for this brick, so an upgrade can keep a setting's old behaviour.
@@ -926,7 +926,7 @@ function canonicalizeJson<T>(value: T): T {
  */
 export function checkBrickConfig(id: string, config: Record<string, SettingValue>, catalog: Catalog): string[] {
   const entry = catalog.bricks[id];
-  if (!entry) return [missingBrickMessage(id, Object.keys(catalog.bricks).sort())];
+  if (!entry) return [missingBrickMessage(id, catalog)];
   const errors: string[] = [];
   resolveSettings(id, entry.manifest.settings, config, errors, entry.manifest.settingRules);
   return errors;

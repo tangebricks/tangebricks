@@ -5,7 +5,7 @@
 //
 // test/copy-coverage.node.test.ts reads the codes from the producers and fails when one has no entry here.
 
-import { retiredBrick } from "@tangebricks/assembler";
+import { retiredBrick } from "../retired-brick.ts";
 
 interface ReadinessCopy {
   /** What needs attention, in plain words. */

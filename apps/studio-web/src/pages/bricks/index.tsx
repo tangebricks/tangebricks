@@ -6,7 +6,7 @@ import { readinessCopy, subjectOfIssue } from "../../copy/readiness.ts";
 import { useCan } from "../../data/permissions.ts";
 import type { BricksTab, StudioView } from "../../navigation.ts";
 import { canvasLock, canvasLockReason, useStudioStore } from "../../store.ts";
-import { retiredBrick } from "@tangebricks/assembler";
+import { retiredBrick } from "../../retired-brick.ts";
 import { RetiredBrickNotice } from "../_shared/retired-brick.tsx";
 import { TurnOffSheet } from "../_shared/turn-off-sheet.tsx";
 import { TurnOnSheet } from "../_shared/turn-on-sheet.tsx";

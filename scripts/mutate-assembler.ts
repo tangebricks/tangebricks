@@ -56,7 +56,7 @@ const cases: Array<{ name: string; file: string; from: string; to: string }> = [
   {
     name: "an unknown brick is skipped instead of refused",
     file: ASM,
-    from: "      errors.push(missingBrickMessage(id, available));\n      continue;",
+    from: "      errors.push(missingBrickMessage(id, catalog));\n      continue;",
     to: "      continue;",
   },
   { name: "a duplicate brick is accepted", file: ASM, from: "if (seen.has(id)) {", to: "if (false as boolean) {" },

@@ -28,7 +28,7 @@ import { Switch } from "../../ui/switch.tsx";
 import { Tag } from "../../ui/tag.tsx";
 import type { Status } from "../../ui/tag.tsx";
 import type { BrickPanel } from "../../navigation.ts";
-import { retiredBrick } from "@tangebricks/assembler";
+import { retiredBrick } from "../../retired-brick.ts";
 import { RetiredBrickNotice } from "../_shared/retired-brick.tsx";
 import { brickCategory, brickState } from "./brick-face.ts";
 import {

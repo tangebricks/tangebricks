@@ -176,6 +176,7 @@ export const RETIRED_BRICK_COPY = {
     `Your app can't be built or deployed while it's on. Turn it off, then turn on ${replacement} if you need what it did. Its tables stay in your database.`,
   turnOff: (brick: string) => `Turn off ${brick}`,
   removes: "Its routes go with your next deploy. Its tables, and the rows in them, stay in your database.",
+  undoRefused: (brick: string, replacement: string) => `${brick} was retired, so turning it off can't be undone. Use ${replacement} instead.`,
   noReturn: "It was retired, so it can't be turned on again.",
 } as const;
 

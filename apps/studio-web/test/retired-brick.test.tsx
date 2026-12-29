@@ -111,6 +111,30 @@ describe("a project that still lists the retired admin-console (story 14.5)", ()
     expect(TURN_OFF_COPY.confirmConsequence("Wallet", 0, 0)).toContain("Ctrl+Z brings it all back.");
   });
 
+  it("Ctrl+Z after the turn-off says it can't be undone, and the next one undoes the edit before it", async () => {
+    const sent: Array<{ ops: Array<Record<string, unknown>> }> = [];
+    globalThis.fetch = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+      sent.push(JSON.parse(String(init?.body)));
+      return new Response(JSON.stringify({ revision: 3, state: blueprint([]) }), { status: 200, headers: { "content-type": "application/json" } });
+    }) as unknown as typeof fetch;
+    open("owner", ["multi-workspace"]);
+    useStudioStore.setState({
+      currentRevision: 2,
+      undoStack: [
+        { ops: [], inverseOps: [{ opId: "a", type: "remove_brick", brickId: "multi-workspace" }], summary: "Turn on", revision: 1 },
+        { ops: [], inverseOps: [{ opId: "b", type: "enable_brick", brickId: "admin-console" }], summary: "Turn off", revision: 2 },
+      ],
+    });
+    const refused = await useStudioStore.getState().undoLastBatch();
+    const message = RETIRED_BRICK_COPY.undoRefused("admin-console", "platform-admin");
+    expect(refused).toEqual({ ok: false, error: message });
+    expect(useStudioStore.getState().mutationError).toBe(message);
+    expect(sent).toHaveLength(0);
+
+    expect((await useStudioStore.getState().undoLastBatch()).ok).toBe(true);
+    expect(sent[0]!.ops.map((o) => [o.type, o.brickId])).toEqual([["remove_brick", "multi-workspace"]]);
+  });
+
   it("a past revision is rebuilt with the brick in it, forwards and backwards", () => {
     const rev = (revision: number, type: string, brickId: string, inverse: string) =>
       ({

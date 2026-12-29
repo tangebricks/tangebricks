@@ -15,7 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   impersonation, on purpose, and no support or auditor roles, read-only workspaces or free-form workspace limits.
   - A project that still lists admin-console opens as before, its history included. Studio, the MCP server and
     `tangebricks eject` say that it was retired and name platform-admin, and Studio's Bricks page has a Turn off for it.
-    The project can't be built or deployed until it is off.
+    The project can't be built or deployed until it is off. Once off it stays off: undo and a revert to a revision that
+    had it are refused, while a revert to one without it works.
   - No migration drops its tables. `adm_super_admins`, `adm_tenant_overrides` and `adm_impersonation_sessions` stay in a
     database that has them, and nothing reads them any more. A data-privacy export or erasure no longer covers them, so
     delete those rows yourself if you must.

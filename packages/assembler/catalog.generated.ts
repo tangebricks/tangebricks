@@ -15399,5 +15399,10 @@ export const catalog: Catalog = {
         }
       ]
     }
+  },
+  "retired": {
+    "admin-console": {
+      "replacement": "platform-admin"
+    }
   }
 };

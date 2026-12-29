@@ -647,7 +647,7 @@ const getBrick: Tool = {
   },
   async run({ catalog }, args: { id: string }) {
     const entry = catalog.bricks[args.id];
-    if (!entry) return refuse(missingBrickMessage(args.id, Object.keys(catalog.bricks).sort()));
+    if (!entry) return refuse(missingBrickMessage(args.id, catalog));
     const { manifest } = entry;
     const entryAny = entry as unknown as Record<string, unknown>;
     const manifestAny = manifest as unknown as Record<string, unknown>;

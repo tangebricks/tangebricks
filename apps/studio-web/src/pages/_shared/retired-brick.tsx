@@ -1,5 +1,5 @@
 import { PowerIcon } from "@phosphor-icons/react";
-import { retiredBrick } from "@tangebricks/assembler";
+import { retiredBrick } from "../../retired-brick.ts";
 import { RETIRED_BRICK_COPY } from "../../copy/bricks.ts";
 import { Callout } from "../../ui/callout.tsx";
 

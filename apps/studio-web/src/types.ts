@@ -32,7 +32,7 @@ import type {
   WorkflowNode,
   WorkflowTrigger,
 } from "@tangebricks/blueprint";
-import { retiredManifest } from "./retired-brick.ts";
+import { RETIRED_BRICKS, retiredManifest } from "./retired-brick.ts";
 import catalogDataJson from "./catalog-data.json";
 import presetsDataJson from "./presets-data.json";
 
@@ -575,6 +575,7 @@ export function toBlueprintCatalog(catalog: Record<string, CatalogBrickManifest>
     ),
     nodePacks: DEFAULT_NODE_PACKS as unknown as BlueprintCatalogInput["nodePacks"],
     integrations: DEFAULT_INTEGRATIONS as unknown as BlueprintCatalogInput["integrations"],
+    retired: RETIRED_BRICKS,
   } as BlueprintCatalogInput;
 }
 
