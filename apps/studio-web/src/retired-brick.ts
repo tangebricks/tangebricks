@@ -1,5 +1,6 @@
 import type { RetiredBrick } from "@tangebricks/assembler";
-import catalogDataJson from "./catalog-data.json";
+// The attribute lets Node load this file too: the browser specs import the copy, which reads the retired list.
+import catalogDataJson from "./catalog-data.json" with { type: "json" };
 import type { CatalogBrickManifest } from "./types.ts";
 
 /** The bricks taken out of the catalog for good, with what replaces each (bricks/retired-bricks.json). */
