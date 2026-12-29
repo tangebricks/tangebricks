@@ -5,14 +5,15 @@
 // registry's `latest`, the kind of move, the CHANGELOG sections in between, the migrations a brick adds (destructive
 // ones flagged) and what is held back (app-upgrade-plan.ts). `--apply` writes the pins, project.json's versions, the new
 // migrations and their MIGRATIONS entries, then runs `npm install`, the local migrations (as `npm run dev` does) and
-// `npm run typecheck`. A failed install or local apply puts every file back as it was; a failed typecheck leaves the
+// `npm run typecheck`. A failed write, install or local apply puts every file back as it was (app-upgrade-files.ts); a failed typecheck leaves the
 // files and lists the errors. wrangler.jsonc, .dev.vars*, openapi.json, mcp-tools.json and scripts/ are never written.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { isReadableLock } from "@tangebricks/assembler";
-import { LIMITS_BY_HAND, planUpgrade, UPGRADE_FILES } from "./app-upgrade-plan.ts";
+import { planUpgrade, UPGRADE_FILES } from "./app-upgrade-plan.ts";
 import type { Blocker, PackageMove, UpgradePlan } from "./app-upgrade-plan.ts";
+import { BACKUP, brokenOff, writeUpgrade } from "./app-upgrade-files.ts";
 import { registeredMigrations } from "./add-entity.ts";
 import { npmRegistry } from "./npm-registry.ts";
 import type { UpgradeRegistry } from "./npm-registry.ts";
@@ -121,8 +122,7 @@ function moveLines(m: PackageMove, reachable: boolean): string[] {
   for (const h of m.held) L.push(`    held back: ${h.replaceAll("\n", "\n      ")}`);
   if (m.held.length > 0) L.push(`    take it by hand: create or eject the new release in another folder and compare (${BY_HAND})`);
   if (m.status === "waiting") L.push(`    waits: ${m.waits!.why}`);
-  for (const f of m.followUps)
-    L.push(f === LIMITS_BY_HAND ? `    follow-up: ${f}` : `    follow-up: ${f}; openapi.json and mcp-tools.json are not regenerated (${GUIDE}#follow-ups)`);
+  for (const f of m.followUps) L.push(`    follow-up: ${f} (${GUIDE}#follow-ups)`);
   return L;
 }
 
@@ -147,15 +147,18 @@ function report(plan: UpgradePlan, log: (line: string) => void): void {
 }
 
 /** What clears one blocker, as something that works when it is followed. */
-function wayForward(b: Blocker): string {
+function wayForward(b: Blocker, leftAlone: readonly string[]): string {
   if (b.fix === "wiring")
     return (
       "make this change in the file yourself, commit, and run the upgrade again. If your code does the same another way, take the release by hand " +
-      `instead: wiring, migrations and its pin in package.json, without npm install (${BY_HAND}), then run the upgrade again`
+      `instead: wiring, migrations, project.json and its pin in package.json, without npm install (${BY_HAND}), then run the upgrade again`
     );
-  if (b.fix === "by hand") return `take this release by hand, its pin in package.json included, without npm install (${BY_HAND}), then run the upgrade again`;
+  if (b.fix === "by hand")
+    return `take this release by hand, with its migrations, project.json and its pin in package.json, without npm install (${BY_HAND}), then run the upgrade again`;
   const { on, kind } = b.fix.wait;
-  if (kind === "needs") return `move ${on} in package.json yourself, then run the upgrade again`;
+  // The command moves its own packages itself, unless package.json asks for something else than one version.
+  if (kind === "needs" && (!on.startsWith("@tangebricks/") || leftAlone.some((l) => l.startsWith(`${on}:`))))
+    return `move ${on} in package.json yourself, then run the upgrade again`;
   return on.startsWith("@tangebricks/")
     ? `no release of ${on} fits yet: wait for one, or take that brick out of the app`
     : `npm uninstall ${on}, run the upgrade, then install a version of ${on} that fits`;
@@ -169,7 +172,11 @@ function blockedLines(plan: UpgradePlan): string[] {
   if (blocked.length === 0 || (waiting.length === 0 && blocked.every(explained))) return [];
   return [
     `Not everything can move${plan.full ? ", even with every --accept-major" : ""}. In the way:`,
-    ...blocked.flatMap((b) => [`  ${b.name}`, ...b.why.map((why) => `    ${why.replaceAll("\n", "\n      ")}`), `    what to do: ${wayForward(b)}`]),
+    ...blocked.flatMap((b) => [
+      `  ${b.name}`,
+      ...b.why.map((why) => `    ${why.replaceAll("\n", "\n      ")}`),
+      `    what to do: ${wayForward(b, plan.leftAlone)}`,
+    ]),
     ...(waiting.length > 0 ? [`  npm installs these only together with them, so they wait: ${waiting.join(", ")}`] : []),
   ];
 }
@@ -218,11 +225,34 @@ export function upgradeApp(argv: readonly string[], folder: string, env: NodeJS.
       return { status: ran.error ? null : ran.status, output: `${ran.stdout ?? ""}${ran.stderr ?? ""}` };
     });
 
+  const earlier = brokenOff(folder);
+  if (earlier && !args.apply) {
+    log(`tangebricks upgrade: an earlier upgrade was broken off; --apply puts the app's files back from ${BACKUP}/ first. Nothing was changed`);
+    return 1;
+  }
+  if (earlier) {
+    const failed = earlier.restore();
+    if (failed.length > 0) {
+      log(
+        `tangebricks upgrade: an earlier upgrade was broken off, and its files were not all put back:\n  ${failed.join("\n  ")}\n  put them right, then delete ${BACKUP}/`,
+      );
+      return 1;
+    }
+    log("an earlier upgrade was broken off: the app's files are back as they were before it");
+  }
+
   let planned: ReturnType<typeof planUpgrade>;
   try {
     planned = planUpgrade({ folder, registry, accept: args.accept });
   } catch (error) {
     log(`tangebricks upgrade: ${(error as Error).message}; nothing was changed (upgrade by hand: ${GUIDE}#a-brick-held-back)`);
+    return 1;
+  }
+  if (!planned.ok && planned.drift) {
+    log(
+      `tangebricks upgrade: the app's files name different releases, so nothing was planned or changed\n  ${planned.problems.join("\n  ")}\n` +
+        `  what a release taken by hand needs: ${BY_HAND}`,
+    );
     return 1;
   }
   if (!planned.ok) {
@@ -245,8 +275,8 @@ export function upgradeApp(argv: readonly string[], folder: string, env: NodeJS.
       log(`Dry run: nothing was changed.${nothing ? "" : ` To write: ${COMMAND} --apply${flags(args.accept)}`}`);
       if (more)
         log(
-          `To take ${plan.full!.applies.length} of the ${plan.moves.length} moves, the breaking ones marked refused included (read their notes first):\n` +
-            `  ${COMMAND} --apply${flags(accept)}`,
+          `To take ${plan.full!.applies.length} of the ${plan.moves.length} moves, the breaking ones marked refused included, read their notes and see what it would write:\n` +
+            `  ${COMMAND}${flags(accept)}\nThen add --apply to that command.`,
         );
     }
     return 0;
@@ -259,7 +289,9 @@ export function upgradeApp(argv: readonly string[], folder: string, env: NodeJS.
     for (const line of blockedLines(plan)) log(line);
     log(
       "Nothing was applied: every available move is refused, held back or waits for one that is (above). Nothing was changed." +
-        (more ? `\nTo take ${plan.full!.applies.length} of the ${plan.moves.length}, after reading the notes: ${COMMAND} --apply${flags(accept)}` : ""),
+        (more
+          ? `\nTo take ${plan.full!.applies.length} of the ${plan.moves.length}, read the notes and see what it would write: ${COMMAND}${flags(accept)}\nThen add --apply to that command.`
+          : ""),
     );
     return 1;
   }
@@ -277,39 +309,56 @@ export function upgradeApp(argv: readonly string[], folder: string, env: NodeJS.
     return 1;
   }
 
-  // Write, keeping what was there to put back.
-  const before = new Map<string, Buffer | null>();
-  for (const p of [...paths, LOCKFILE]) before.set(p, existsSync(join(folder, p)) ? readFileSync(join(folder, p)) : null);
-  const restore = () => {
-    for (const [p, data] of before) {
-      if (data === null) rmSync(join(folder, p), { force: true });
-      else writeFileSync(join(folder, p), data);
+  // Ctrl+C reaches the running npm too: it stops, its step has failed, and the files go back. With no listener Node would
+  // end here at once and leave them.
+  const onInterrupt = () => undefined;
+  process.on("SIGINT", onInterrupt);
+  let kept: ReturnType<typeof writeUpgrade> | undefined;
+  let installed = false;
+  const undo = (what: string, more = ""): number => {
+    const failed = kept?.restore() ?? [];
+    // After a good install, node_modules holds the new versions: install again from the restored lock (best effort).
+    let reinstalled = true;
+    try {
+      reinstalled = !installed || exec("npm", ["install", "--no-audit", "--no-fund"]).status === 0;
+    } catch {
+      reinstalled = false;
     }
+    log(
+      `tangebricks upgrade: ${what}; ` +
+        (failed.length > 0
+          ? `these could not be put back, every other file was:\n    ${failed.join("\n    ")}\n  what was there is in ${BACKUP}/`
+          : "every file it wrote was put back as it was") +
+        more +
+        (reinstalled ? "" : "\n  node_modules may still hold the new versions: run npm install"),
+    );
+    return 1;
   };
-  for (const [p, text] of Object.entries(plan.files)) {
-    mkdirSync(dirname(join(folder, p)), { recursive: true });
-    writeFileSync(join(folder, p), text);
-  }
-  if (paths.length > 0) log(`wrote ${paths.join(", ")}`);
-  const steps: Array<{ what: string; command: "npm" | "npx"; args: string[] }> = [
-    { what: "npm install", command: "npm", args: ["install", "--no-audit", "--no-fund"] },
-    ...(plan.hono.update ? [{ what: "npm update hono", command: "npm" as const, args: ["update", "hono", "--no-audit", "--no-fund"] }] : []),
-    { what: "the local migrations", command: "npx", args: ["wrangler", "d1", "migrations", "apply", plan.binding, "--local"] },
-  ];
-  for (const [i, step] of steps.entries()) {
-    log(`$ ${step.command} ${step.args.join(" ")}`);
-    const ran = exec(step.command, step.args);
-    if (ran.status !== 0) {
-      restore();
-      // After a good install, node_modules holds the new versions: install again from the restored lock (best effort).
-      const reinstalled = i > 0 ? exec("npm", ["install", "--no-audit", "--no-fund"]).status === 0 : true;
-      log(
-        `tangebricks upgrade: ${step.what} failed; every file it wrote was put back as it was:\n    ${lastLines(ran.output, 15)}` +
-          (reinstalled ? "" : "\n  node_modules may still hold the new versions: run npm install") +
-          (step.command === "npx" ? "\n  the local D1 may keep migrations that ran before the failure; delete .wrangler/state to start it afresh" : ""),
-      );
-      return 1;
+  try {
+    kept = writeUpgrade(folder, plan.files, [LOCKFILE]);
+    kept.write();
+    if (paths.length > 0) log(`wrote ${paths.join(", ")}`);
+    const steps: Array<{ what: string; command: "npm" | "npx"; args: string[] }> = [
+      { what: "npm install", command: "npm", args: ["install", "--no-audit", "--no-fund"] },
+      ...(plan.hono.update ? [{ what: "npm update hono", command: "npm" as const, args: ["update", "hono", "--no-audit", "--no-fund"] }] : []),
+      { what: "the local migrations", command: "npx", args: ["wrangler", "d1", "migrations", "apply", plan.binding, "--local"] },
+    ];
+    for (const step of steps) {
+      log(`$ ${step.command} ${step.args.join(" ")}`);
+      const ran = exec(step.command, step.args);
+      if (ran.status !== 0)
+        return undo(
+          `${step.what} failed`,
+          `:\n    ${lastLines(ran.output, 15)}` +
+            (step.command === "npx" ? "\n  the local D1 may keep migrations that ran before the failure; delete .wrangler/state to start it afresh" : ""),
+        );
+      installed = true;
     }
+    kept.done();
+  } catch (error) {
+    return undo(`it broke off (${(error as Error).message})`);
+  } finally {
+    process.removeListener("SIGINT", onInterrupt);
   }
   log("$ npm run typecheck");
   const typed = exec("npm", ["run", "typecheck"]);

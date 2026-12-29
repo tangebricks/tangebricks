@@ -62,8 +62,10 @@ brick is held back.
 Then it runs `npm install` (and `npm update hono` when only the lockfile holds an older one), applies the migrations to the local D1 database (`wrangler d1 migrations apply <binding>
 --local`, as `npm run dev` does) and `npm run typecheck`.
 
-- If `npm install` or the local migrations fail, every file the command wrote is put back as it was (and
-  `package-lock.json` too), and it exits 1. After a failed local apply it runs `npm install` again, so `node_modules`
+- If a file cannot be written, or `npm install` or the local migrations fail or are stopped with Ctrl+C, every file the
+  command wrote is put back as it was (and `package-lock.json` too), and it exits 1. Until then the old files are in
+  `.tangebricks-upgrade/`: if the run is killed, the next one says so, and `--apply` puts them back before it goes on. It
+  does not overwrite a file you changed in between; it names it instead. After a failed local apply it runs `npm install` again, so `node_modules`
   matches the restored pins; migrations that ran before the failure stay in the local D1 (delete `.wrangler/state` to
   start it afresh).
 - If the typecheck fails, which can happen after a major, the files stay written. The command lists the errors and
@@ -126,7 +128,7 @@ every brick, or none of them. The command works out which moves npm can install 
 - a brick that needs a newer sdk waits until the sdk moves, and the sdk waits while any package in the app, one of your
   own included, needs the older one. The dry run says `waits` with the package and range;
 - the dry run ends with the whole command, with an `--accept-major` for each breaking move in the set. Read their notes
-  first, then run it;
+  first, then run it: it is a dry run too, and shows everything it would write. Add `--apply` to take them;
 - if the set cannot be completed even then, it says so, names what is in the way and what clears each one, and `--apply`
   changes nothing across that minor. Moves that do not depend on it still apply.
 
@@ -138,9 +140,12 @@ new ones, and merges the difference into yours, as git merges a branch. The dry 
 written. Your own changes stay. If the wiring needs a table of the app itself (the first rate limit needs the limiter's
 counters), its migration is added too.
 
-If you changed the same place, it writes nothing there: the brick is held back, with the lines it needs. Write them into
-the file by hand, commit, and run the upgrade again; it sees that they are there. If your code does the same in another
-way, it cannot see that: take the release by hand, as below.
+It is careful with your lines. A value you changed on a line the release changes too is kept, and the new option goes in
+beside it. Anything less clear holds the brick back, with the lines it needs, and nothing is written: a line you commented
+out, put behind a condition, wrapped, moved or repeated; new lines next to one you changed; a place inside a comment or a
+block of your own. Write the lines into the file by hand, commit, and run the upgrade again; it sees that they are there.
+If your code does the same in another way, or you want that line off, it cannot see that: take the release by hand, as
+below.
 
 ## A brick held back
 
@@ -148,8 +153,10 @@ The command never writes `wrangler.jsonc`, `.dev.vars.example`, `openapi.json`, 
 does not decide who may do what. So it holds a brick back, with the reason, when its new release has:
 
 - new or changed bindings or secrets, required capabilities (`requires`), route prefixes, scheduled or queue triggers,
-  permissions, isolation, adapters or workflow nodes, or a capability it no longer provides;
+  isolation, adapters or workflow nodes, or a capability it no longer provides;
 - wiring that does not merge into your code (above), or a generated source file you deleted that has to change;
+- a permission the app has with other default roles, or without it, or an existing route that asks another permission. One
+  it adds is a follow-up with its default roles: nobody gets it another way, and no other right changes;
 - another answer to which of the app's existing routes need no permission. Routes it adds are listed as a follow-up;
 - MCP tools it no longer offers that `mcp-tools.json` still lists: take them out of the file, then run it again;
 - a setting the app has stored that the new release no longer accepts, or a new setting with no valid default;
@@ -159,7 +166,9 @@ does not decide who may do what. So it holds a brick back, with the reason, when
 There is no flag to force it. Take such a release by hand: make the newer release in another folder
 (`npm create @tangebricks@latest scratch -- --no-install`, or `tangebricks eject` with your blueprint), compare its
 `src/index.ts`, `wrangler.jsonc` and `.dev.vars.example` with yours, copy what changed, raise the pin in `package.json`
-and the brick's version in `project.json`, and add the brick's new migrations after your highest number. Then
+and the brick's version in `project.json`, and add the brick's new migrations after your highest number, each with its
+entry in `MIGRATIONS`. With only the pin raised the app would miss its new tables and wiring, so the next upgrade stops when
+the two files name different versions or a migration is missing. Then
 `npm install`, `npm run dev` and `npm run typecheck`.
 
 If other packages wait for that brick, npm cannot install it on its own either. Make the same changes, skip
@@ -172,8 +181,7 @@ Some changes apply, but leave something for you:
 - a brick that adds or changes routes or MCP tools: `openapi.json` and `mcp-tools.json` are not
   regenerated, so the API description and the tools list stay as they were until you update them (compare with a
   fresh app as above);
-- a brick whose rate limits changed at a place you changed too: the new
-  limits are not in force until you add them to `src/index.ts` (the next upgrade does not remind you);
+- a permission a brick adds, with the roles that have it by default;
 - a new setting that has a default: the app runs with the default;
 - a brick whose own npm dependencies changed, other than `hono`: npm installs them for the brick, but the app's own pins
   of the same packages in `package.json` stay as they are. The command names the packages.

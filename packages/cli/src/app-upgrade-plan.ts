@@ -16,9 +16,10 @@ import { planHono, withHono } from "./app-hono.ts";
 import { installableSet, needsOf, rootWaits } from "./app-peers.ts";
 import type { AppPackage, InstallableSet, Wait } from "./app-peers.ts";
 import { WIRED_FILES, planWiring } from "./app-wiring.ts";
-import type { BrickRelease, WiringChange, WiringResult } from "./app-wiring.ts";
+import type { BrickRelease, WiringResult } from "./app-wiring.ts";
+import type { WiringChange } from "./generated-merge.ts";
 import type { HonoPackageJson, HonoPlan, HonoUser } from "./app-hono.ts";
-import { migrationFileName, migrationKey, nextMigrationCounter, registeredMigrations, withMigrations } from "./add-entity.ts";
+import { migrationFileName, migrationKey, nextMigrationCounter, registeredMigrations, windowsLines, withMigrations } from "./add-entity.ts";
 import type { UpgradeRegistry } from "./npm-registry.ts";
 
 const SCOPE = "@tangebricks/";
@@ -153,17 +154,11 @@ export function needsAcknowledgement(from: string, kind: MoveKind): boolean {
 }
 
 /** The manifest keys whose change needs something the command does not write (wrangler.jsonc, .dev.vars, who may do what). */
-const HELD_KEYS = ["bindings", "secrets", "requires", "routePrefixes", "triggers", "permissions", "isolation", "nodes", "adapters"] as const;
+const HELD_KEYS = ["bindings", "secrets", "requires", "routePrefixes", "triggers", "isolation", "nodes", "adapters"] as const;
 /** The keys whose change shows only in the generated sources, which app-wiring.ts brings to the new release. */
-const WIRED_KEYS = ["provides", "globalTables", "worker", "privacy", "workspaceData"] as const;
-const RATE_LIMITS = "its rate limits changed";
-export const LIMITS_BY_HAND =
-  "its rate limits changed where src/index.ts was changed too, so they are not in force: add them by hand (a fresh app has the lines)";
-/** The manifest keys whose change only shows in openapi.json and mcp-tools.json, which the command does not regenerate. */
-const FOLLOW_UP: Record<string, string> = {
-  rateLimits: RATE_LIMITS,
-  httpRoutes: "its routes (and so the app's OpenAPI operations and MCP tools) changed",
-};
+const WIRED_KEYS = ["provides", "globalTables", "worker", "privacy", "workspaceData", "rateLimits"] as const;
+/** What a changed route leaves for the user: the command regenerates neither description of the app. */
+const ROUTES_CHANGED = "its routes (and so the app's OpenAPI operations and MCP tools) changed; openapi.json and mcp-tools.json are not regenerated";
 
 const normal = (value: unknown) =>
   value === undefined || value === null || (Array.isArray(value) && value.length === 0) || (typeof value === "object" && Object.keys(value).length === 0)
@@ -195,8 +190,19 @@ function manifestChanges(
   const capabilities = (provides: readonly string[] | undefined) => (provides ?? []).map((item) => item.split("@")[0]!);
   const gone = capabilities(before.provides).filter((name) => !capabilities(after.provides).includes(name));
   if (gone.length > 0) held.push(`it no longer provides ${gone.join(", ")}`);
-  for (const [key, what] of Object.entries(FOLLOW_UP))
-    if (normal(before[key as keyof BrickManifestFile]) !== normal(after[key as keyof BrickManifestFile])) followUps.push(what);
+  if (normal(before.httpRoutes) !== normal(after.httpRoutes)) followUps.push(ROUTES_CHANGED);
+  // A permission it adds only decides about what is new, and no role or grant of the app has it but by its own default
+  // roles. A generated list of every permission (rbac-policy's) is wiring. Any other change is the user's to decide.
+  const rights = (list: BrickManifestFile["permissions"]) => new Map((list ?? []).map((p) => [p.id, p]));
+  const [allowed, allows] = [rights(before.permissions), rights(after.permissions)];
+  const changed = [...allowed.keys()].filter((id) => normal(allowed.get(id)) !== normal(allows.get(id)));
+  if (changed.length > 0) held.push(`its manifest changes permissions the app has (${changed.join(", ")}): who may do what is yours to decide`);
+  const extra = [...allows.values()].filter((p) => !allowed.has(p.id));
+  if (extra.length > 0) wiring.push("it adds permissions, which the app's generated wiring lists");
+  for (const p of extra) followUps.push(`it adds the permission ${p.id}, for: ${p.defaultRoles.join(", ")} (${p.description})`);
+  const asks = new Map((before.httpRoutes ?? []).map((route) => [routeOf(route), route.permission]));
+  const other = (after.httpRoutes ?? []).filter((route) => asks.get(routeOf(route)) !== undefined && asks.get(routeOf(route)) !== route.permission);
+  if (other.length > 0) held.push(`its routes ask another permission than before: ${other.map(routeOf).join(", ")}`);
   // hono is kept in step by the upgrade itself (app-hono.ts); the app's pins of anything else are the user's to raise.
   const dependencies = [...new Set([...Object.keys(before.npmDependencies ?? {}), ...Object.keys(after.npmDependencies ?? {})])].filter(
     (name) => name !== "hono" && before.npmDependencies?.[name] !== after.npmDependencies?.[name],
@@ -314,7 +320,7 @@ export interface PlanInput {
 }
 
 /** The plan, or the problems that stop the command (offline, a package missing on the registry, an unreadable app). */
-export function planUpgrade(input: PlanInput): { ok: true; plan: UpgradePlan } | { ok: false; problems: string[] } {
+export function planUpgrade(input: PlanInput): { ok: true; plan: UpgradePlan } | { ok: false; drift?: true; problems: string[] } {
   const { folder, registry } = input;
   const packageText = readFileSync(join(folder, UPGRADE_FILES.packageJson), "utf8");
   const lockText = readFileSync(join(folder, UPGRADE_FILES.lock), "utf8");
@@ -476,6 +482,8 @@ export function planUpgrade(input: PlanInput): { ok: true; plan: UpgradePlan } |
     moves.push(move);
   }
   if (problems.length > 0) return { ok: false, problems };
+  const drift = disagreements(lock, pkg, moves, migrations, (name, version) => brickAt(folder, name, version, oldFiles));
+  if (drift.length > 0) return { ok: false, drift: true, problems: drift };
 
   // Story 14.18: the set that moves together.
   const accepted = (m: PackageMove) => !m.needsAck || input.accept.some((a) => a === m.name.slice(SCOPE.length) || a === m.name || a === m.ackKey);
@@ -516,8 +524,6 @@ export function planUpgrade(input: PlanInput): { ok: true; plan: UpgradePlan } |
     m.waits = chosen.set.waits.get(m.name);
     m.status = !accepted(m) ? "refused" : m.held.length > 0 ? "held" : m.waits ? "waiting" : "apply";
     if (m.status !== "apply") staying.push({ name: m.name, version: m.from });
-    else if (m.brick !== undefined && chosen.limitsLeft.has(m.name)) m.followUps = m.followUps.map((f) => (f === RATE_LIMITS ? LIMITS_BY_HAND : f));
-    else if (m.brick !== undefined && chosen.wired.has(m.brick)) m.followUps = m.followUps.filter((f) => f !== RATE_LIMITS);
   }
 
   const order = Object.keys(pkg.dependencies ?? {});
@@ -546,12 +552,39 @@ export function planUpgrade(input: PlanInput): { ok: true; plan: UpgradePlan } |
       testScript: pkg.scripts?.test !== undefined,
       envBlocks: Boolean(config.env && typeof config.env === "object" && "staging" in config.env && "production" in config.env),
       binding: config.d1_databases?.[0]?.binding,
-      files: upgradeFiles({ packageText, lock, entryText, migrations, moves, hono, wiring: chosen.wiring, wired: chosen.wired }),
+      files: upgradeFiles({ packageText, lockText, lock, entryText, migrations, moves, hono, wiring: chosen.wiring, wired: chosen.wired }),
     },
   };
 }
 
 const sorted = (record: Record<string, string>) => Object.fromEntries(Object.entries(record).sort(([a], [b]) => (a < b ? -1 : 1)));
+
+/**
+ * Where the app's files name different releases of a brick: a pin raised by hand with the rest of that release left
+ * out. The upgrade would call it up to date, and its new tables and wiring would never come.
+ */
+function disagreements(
+  lock: ProjectLock,
+  pkg: HonoPackageJson,
+  moves: readonly PackageMove[],
+  migrations: ReadonlyArray<{ file: string }>,
+  releaseAt: (name: string, version: string) => BrickRelease | undefined,
+): string[] {
+  const have = new Set(migrations.map((m) => migrationKey(m.file)));
+  return (lock.bricks ?? []).flatMap(({ id, version }) => {
+    const name = `${SCOPE}${id}`;
+    const pin = pkg.dependencies?.[name];
+    if (pin === undefined) return [`project.json lists ${id}, and package.json has no ${name}: put its pin back, or take the brick out of project.json too`];
+    if (splitVersion(pin) === null) return [];
+    if (pin !== version)
+      return [`project.json has ${id} at ${version}, and package.json pins ${pin}: bring in the rest of that release, or put the pin back to ${version}`];
+    // A brick that moves gets every migration it lacks.
+    if (moves.some((m) => m.name === name)) return [];
+    const listed = (releaseAt(name, pin)?.manifest as BrickManifestFile | undefined)?.migrations ?? [];
+    const missing = listed.map((path) => `${id}__${path.split("/").pop()!}`).filter((key) => !have.has(key));
+    return missing.length > 0 ? [`migrations/ has no ${missing.join(", ")}, which ${id} ${pin} needs: add it, and its entry in MIGRATIONS`] : [];
+  });
+}
 
 /** A brick's manifest and migrations at the version the app has: the installed copy, else the registry's. */
 function brickAt(
@@ -570,8 +603,8 @@ function brickAt(
   return manifest && { manifest, files: migrationsOf(manifest, (path) => old!.get(path)?.toString("utf8")) };
 }
 
-/** The wiring of these moving bricks; those in `limitsLeft` keep the rate limits they have. */
-type Wire = (bricks: readonly PackageMove[], limitsLeft: ReadonlySet<string>) => WiringResult;
+/** The wiring of these moving bricks. */
+type Wire = (bricks: readonly PackageMove[]) => WiringResult;
 type Wired = Extract<WiringResult, { ok: true }>;
 
 /** The wiring of a set of moving bricks (app-wiring.ts), with what it reads of the app read once. */
@@ -598,7 +631,7 @@ function wiringPlanner(input: {
     }
     return out;
   };
-  return (bricks, limitsLeft) => {
+  return (bricks) => {
     if (bricks.length === 0) return { ok: true, files: {}, changes: {}, migrations: [], stale: [], lock };
     installed ??= readInstalled();
     if (typeof installed.missing === "string")
@@ -610,7 +643,6 @@ function wiringPlanner(input: {
       bricks.map((m) => {
         const next = input.nextFiles.get(m.name)!;
         const manifest = manifestOf(next)!;
-        if (limitsLeft.has(m.name)) manifest.rateLimits = (old[m.brick!]?.manifest as BrickManifestFile | undefined)?.rateLimits ?? [];
         return [m.brick!, { manifest, files: migrationsOf(manifest, (path) => next.get(path)?.toString("utf8")) }];
       }),
     );
@@ -623,8 +655,6 @@ interface Chosen {
   wiring: Wired;
   /** The bricks whose wiring the app's code gets. */
   wired: Set<string>;
-  /** Bricks whose changed rate limits do not merge: they move, and the limits stay a follow-up. */
-  limitsLeft: Set<string>;
   /** Bricks held back because their wiring does not merge, by package, with the reasons. */
   unwired: Map<string, string[]>;
 }
@@ -638,36 +668,35 @@ function chooseMoves(input: {
   wire: Wire;
 }): Chosen {
   const unwired = new Map<string, string[]>();
-  const limitsLeft = new Set<string>();
-  for (;;) {
-    const wanted = input.moves.filter((m) => input.consent(m) && m.held.length === 0 && !unwired.has(m.name));
-    const set = installableSet(input.packages, input.pins, new Set(wanted.map((m) => m.name)));
-    const bricks = wanted.filter((m) => set.moving.has(m.name) && m.brick !== undefined);
-    const changed = bricks.filter((m) => m.wiring.length > 0 || (m.followUps.includes(RATE_LIMITS) && !limitsLeft.has(m.name)));
-    const moved = changed.length > 0 ? bricks : [];
-    const wiring = input.wire(moved, limitsLeft);
-    if (wiring.ok) return { set, wiring, wired: new Set(moved.map((m) => m.brick!)), unwired, limitsLeft };
-    // Which brick's change does not merge: one that does not on its own (unless it only assembles with the others), else
-    // the ones without which the rest does, else all of them.
-    const alone = changed.flatMap((m) => {
-      const result = input.wire([m], limitsLeft);
-      return result.ok || (wiring.assembled && !result.assembled) ? [] : [{ move: m, problems: result.problems }];
+  /** The bricks among these that need something in the app's code: new wiring, or a migration, whose table may need some. */
+  const needy = (bricks: readonly PackageMove[]) => bricks.filter((m) => m.wiring.length > 0 || m.migrations.length > 0);
+  const wire = (bricks: readonly PackageMove[]) => input.wire(needy(bricks).length > 0 ? bricks : []);
+  // Which brick's change does not merge: one that does not on its own (unless it only assembles with the others), else
+  // the ones without which the rest does, else all of them.
+  const blame = (bricks: readonly PackageMove[], failed: Extract<WiringResult, { ok: false }>): void => {
+    const alone = needy(bricks).flatMap((move) => {
+      const result = input.wire([move]);
+      return result.ok || (failed.assembled && !result.assembled) ? [] : [{ move, problems: result.problems }];
     });
-    const without =
-      alone.length > 0
-        ? []
-        : changed.filter(
-            (m) =>
-              input.wire(
-                moved.filter((o) => o !== m),
-                limitsLeft,
-              ).ok,
-          );
-    const together = (without.length > 0 ? without : changed).map((move) => ({ move, problems: wiring.problems }));
-    for (const { move, problems } of alone.length > 0 ? alone : together) {
-      if (move.wiring.length > 0) unwired.set(move.name, [...move.wiring, ...problems]);
-      else limitsLeft.add(move.name);
-    }
+    const without = alone.length > 0 ? [] : needy(bricks).filter((m) => wire(bricks.filter((o) => o !== m)).ok);
+    const together = (without.length > 0 ? without : needy(bricks)).map((move) => ({ move, problems: failed.problems }));
+    for (const { move, problems } of alone.length > 0 ? alone : together) unwired.set(move.name, [...move.wiring, ...problems]);
+  };
+  const wanted = () => input.moves.filter((m) => input.consent(m) && m.held.length === 0 && !unwired.has(m.name));
+  // First every brick that is wanted, also one that will wait for another: what is in its way is then named at once.
+  for (;;) {
+    const bricks = wanted().filter((m) => m.brick !== undefined);
+    const wiring = wire(bricks);
+    if (wiring.ok || !wiring.assembled) break;
+    blame(bricks, wiring);
+  }
+  for (;;) {
+    const moves = wanted();
+    const set = installableSet(input.packages, input.pins, new Set(moves.map((m) => m.name)));
+    const bricks = moves.filter((m) => set.moving.has(m.name) && m.brick !== undefined);
+    const wiring = wire(bricks);
+    if (wiring.ok) return { set, wiring, wired: new Set(needy(bricks).length > 0 ? bricks.map((m) => m.brick!) : []), unwired };
+    blame(bricks, wiring);
   }
 }
 
@@ -697,6 +726,7 @@ function fullUpgrade(moves: readonly PackageMove[], chosen: Chosen): FullUpgrade
 /** The files an apply writes for the moves whose status is "apply". */
 function upgradeFiles(input: {
   packageText: string;
+  lockText: string;
   lock: ProjectLock;
   entryText: string;
   migrations: ReadonlyArray<{ file: string }>;
@@ -742,7 +772,8 @@ function upgradeFiles(input: {
     }
     lockChanged = true;
   }
-  if (lockChanged) files[UPGRADE_FILES.lock] = `${JSON.stringify(lock, null, 2)}\n`;
+  const lockText = `${JSON.stringify(lock, null, 2)}\n`;
+  if (lockChanged) files[UPGRADE_FILES.lock] = windowsLines(input.lockText) ? lockText.replaceAll("\n", "\r\n") : lockText;
   // The new migrations: bricks in project.json order, each brick's in its own order, after the highest counter.
   const order = new Map((input.lock.bricks ?? []).map((b, i) => [b.id, i]));
   const byLock = applied.filter((m) => m.migrations.length > 0).sort((a, b) => (order.get(a.brick ?? "") ?? Infinity) - (order.get(b.brick ?? "") ?? Infinity));

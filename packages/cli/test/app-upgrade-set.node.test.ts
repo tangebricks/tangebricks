@@ -8,7 +8,8 @@ import type { ProjectLock } from "@tangebricks/assembler";
 import { catalog } from "@tangebricks/assembler/catalog";
 import { afterEach, describe, expect, test } from "vitest";
 import { installableSet, takesVersion } from "../src/app-peers.ts";
-import { mergeGenerated, planWiring } from "../src/app-wiring.ts";
+import { planWiring } from "../src/app-wiring.ts";
+import { mergeGenerated } from "../src/generated-merge.ts";
 import { app, bump, current, fakeRegistry, files, pinned, pkg, read, run, snapshot, tools } from "./upgrade-fixture.ts";
 import type { Release } from "./upgrade-fixture.ts";
 
@@ -32,11 +33,12 @@ describe("the versions a range takes", () => {
     const ranges = "^0.6.0 ^0.6.0-rc.2 ~0.6.0 0.6.0 =0.6.0 ^0.0.3 ^0 ^0.0 0.x 1 1.2 1.x.x ^1 ~1 ~1.2 >=0.6.0 >0.6 >1 <=1.2 <=0.6.0 <0.7.0 * ^4 >=4.13.20"
       .split(" ")
       .concat("", "^0.6.0 || ^0.7.0", ">=0.6.0 <0.7.0", ">= 1.0.0 < 2.0.0", "^1.0.0 || >=4", ">=0.6.0-rc.1 <1");
-    for (const range of ranges) for (const v of versions) expect([range, v, takesVersion(range, v)]).toEqual([range, v, semver.satisfies(v, range)]);
+    for (const range of ranges)
+      for (const v of versions) expect([range, v, takesVersion(range, v)]).toEqual([range, v, range === "*" || range === "" || semver.satisfies(v, range)]);
   });
 
   test("what it cannot read is unknown, not refused", () => {
-    for (const range of ["workspace:^", "latest", "1.0.0 - 2.0.0", "npm:other@1.0.0"]) expect(takesVersion(range, "1.5.0")).toBeUndefined();
+    for (const range of ["workspace:^", "latest", "npm:other@1.0.0"]) expect(takesVersion(range, "1.5.0")).toBeUndefined();
     expect(takesVersion("latest || ^1", "1.5.0")).toBe(true);
     expect(takesVersion("^1.0.0", "next")).toBeUndefined();
   });
@@ -99,16 +101,18 @@ describe("merging the generated wiring", () => {
   });
 
   test("the user's lines stay, around the change and on the same line", () => {
-    const ours = `// mine\n${base.replace("one: 1", "one: 99").replace("{ a }", "{ a, b }").replace("// end", "extra();\n// end")}`;
-    const merged = mergeGenerated(base, theirs, ours);
+    const ours = `// mine\n${base.replace("one: 1", "one: 99").replace("{ a }", "{ a, b }").replace("// end", "// end\nextra();")}`;
+    // A new line beside the edited one is a conflict (app-upgrade-safety.node.test.ts); here it stands apart.
+    const apart = theirs.replace("limit(2);\n", "").replace("limit(1);", "limit(2);\nlimit(1);");
+    const merged = mergeGenerated(base, apart, ours);
     expect(merged.conflicts).toEqual([]);
     // What is shown is what is written, the user's part included.
     expect(merged.changes).toContainEqual({
       remove: ["route(make({ one: 99, mailer: mail }));"],
-      add: ["limit(2);", "route(make({ one: 99, mailer: mail, guard: guard }));"],
+      add: ["route(make({ one: 99, mailer: mail, guard: guard }));"],
     });
     expect(merged.text).toBe(
-      '// mine\nimport { a, b, guard } from "x";\n\nlimit(1);\nlimit(2);\nroute(make({ one: 99, mailer: mail, guard: guard }));\nextra();\n// end\n',
+      '// mine\nimport { a, b, guard } from "x";\n\nlimit(2);\nlimit(1);\nroute(make({ one: 99, mailer: mail, guard: guard }));\n// end\nextra();\n',
     );
   });
 
@@ -243,7 +247,7 @@ describe("an upgrade across a platform minor", () => {
     const dry = run(dir, [], fakeRegistry(releases));
     expect(dry.code).toBe(0);
     expect(dry.out).toContain(`waits: it needs ${SDK} ^${nextMinor}, which stays at ${pinned(SDK)}`);
-    expect(dry.out).toContain(`upgrade --apply --accept-major gateway-adapters --accept-major sdk`);
+    expect(dry.out).toContain(`upgrade --accept-major gateway-adapters --accept-major sdk\nThen add --apply`);
     expect(dry.out).toContain(`To take ${ours.length} of the ${ours.length} moves`);
     expect(dry.out).not.toContain("Not everything can move");
     const refused = run(dir, ["--apply"], fakeRegistry(releases));
@@ -290,7 +294,10 @@ describe("an upgrade across a platform minor", () => {
       expect(r.ran).toEqual([]);
       expect(snapshot(dir)).toEqual(before);
     }
-    // The way forward: that release by hand, its pin included. The upgrade then takes the rest.
+    // The way forward: that release by hand, its pin and project.json included. The upgrade then takes the rest.
+    const lock = JSON.parse(read(dir, "project.json")) as { bricks: Array<{ id: string; version: string }> };
+    lock.bricks.find((b) => b.id === "feature-flags")!.version = releases[FLAGS]!.version;
+    writeFileSync(join(dir, "project.json"), `${JSON.stringify(lock, null, 2)}\n`);
     writeFileSync(join(dir, "package.json"), read(dir, "package.json").replace(`"${FLAGS}": "${pinned(FLAGS)}"`, `"${FLAGS}": "${releases[FLAGS]!.version}"`));
     const rest = run(dir, ["--apply", ...ACCEPT], fakeRegistry(releases));
     expect(rest.code).toBe(0);
@@ -337,19 +344,6 @@ describe("an upgrade across a platform minor", () => {
     const less = app();
     const drops: Release = { version, manifest: (m) => void (m.provides = []) };
     expect(run(less, ["--apply"], fakeRegistry({ [FLAGS]: drops })).out).toContain("held back: it no longer provides");
-  });
-
-  test("rate limits that meet the user's own change stay a follow-up; the brick still moves", () => {
-    const dir = app();
-    const entry = read(dir, "src/index.ts");
-    const mount = entry.split("\n").find((l) => l.startsWith('app.route("/api", createFlagRoutes('))!;
-    expect(mount).toBeDefined();
-    writeFileSync(join(dir, "src", "index.ts"), entry.replace(mount, `mine();\n${mount}`));
-    const release: Release = { version: bump(pinned(FLAGS), 2), manifest: (m) => void (m.rateLimits = [{ ...LIMIT }]) };
-    const r = run(dir, ["--apply"], fakeRegistry({ [FLAGS]: release }));
-    expect([r.code, deps(dir)[FLAGS]]).toEqual([0, release.version]);
-    expect(r.out).toContain("follow-up: its rate limits changed");
-    expect(read(dir, "src/index.ts")).toBe(entry.replace(mount, `mine();\n${mount}`));
   });
 
   test("a newest release still built for the old minor is named as in the way, and moves on its own", () => {

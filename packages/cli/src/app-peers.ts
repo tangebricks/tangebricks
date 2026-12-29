@@ -73,18 +73,20 @@ const namesPrereleaseOf = (text: string, version: Version) => {
   return named !== undefined && named.pre.length > 0 && named.parts.every((p, i) => p === version.parts[i]);
 };
 
-/** Whether npm takes `version` for `range`; undefined when either cannot be read (a tag, a URL, `workspace:^`, `1 - 2`). */
+/** Whether npm takes `version` for `range`; undefined when either cannot be read (a tag, a URL, `workspace:^`, `npm:`). */
 export function takesVersion(range: string, version: string): boolean | undefined {
   const v = readVersion(version);
   if (!v) return undefined;
+  // npm installs any version for a plain `*`, a prerelease too.
+  if (range.trim() === "*" || range.trim() === "") return true;
   let unread = false;
   for (const alternative of range.split("||")) {
     const parts = alternative
       .trim()
+      .replace(/^(\S+)\s+-\s+(\S+)$/, ">=$1 <=$2")
       .replace(/(\^|~|>=|<=|>|<|=)\s+/g, "$1")
       .split(/\s+/);
-    // `1.0.0 - 2.0.0` is one range, not two.
-    const answers = parts.includes("-") ? [undefined] : (parts.length === 1 && parts[0] === "" ? ["*"] : parts).map((part) => comparatorTakes(part, v));
+    const answers = (parts.length === 1 && parts[0] === "" ? ["*"] : parts).map((part) => comparatorTakes(part, v));
     // As npm does: a prerelease only fits where the range names a prerelease of the same version.
     if (v.pre.length > 0 && !answers.includes(undefined) && !parts.some((part) => namesPrereleaseOf(part, v))) continue;
     if (answers.every((a) => a === true)) return true;

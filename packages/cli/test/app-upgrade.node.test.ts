@@ -331,12 +331,12 @@ describe("edge cases found in review", () => {
     expect(after.capabilities[cap]).toBe("1.0.0");
   });
 
-  test("a new permission holds a brick back; a new npm dependency is a follow-up", () => {
+  test("a changed permission holds a brick back; a new npm dependency is a follow-up", () => {
     const perm: Release = {
       version: bump(pinned(MAJOR), 2),
-      manifest: (m) =>
-        void (m.permissions = [...((m.permissions as unknown[]) ?? []), { id: "flags.fixture", description: "A fixture", defaultRoles: ["owner"] }]),
+      manifest: (m) => void (m.permissions = [{ id: "flags.fixture", description: "A fixture", defaultRoles: ["owner", "admin", "member"] }]),
     };
+    current.manifest[MAJOR] = (m) => void (m.permissions = [{ id: "flags.fixture", description: "A fixture", defaultRoles: ["owner"] }]);
     const deps: Release = {
       version: bump(pinned(PATCH), 2),
       manifest: (m) => void (m.npmDependencies = { ...(m.npmDependencies as object), "left-pad": "1.3.0" }),
