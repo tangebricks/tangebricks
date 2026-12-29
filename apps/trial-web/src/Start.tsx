@@ -12,10 +12,14 @@ export function Start({ refused, onStart }: { refused?: string | undefined; onSt
   const [config, setConfig] = useState<Config | "loading" | "off" | "unreachable">("loading");
   const load = useCallback(async () => {
     const answer = await getConfig();
-    if (!answer.ok) return setConfig("unreachable");
+    if (!answer.ok) {
+      setConfig("unreachable");
+      return false;
+    }
     const { enabled, templates, turnstile, cloudflareTerms: terms } = answer.data;
     const usable = enabled && templates?.includes(TEMPLATE) && turnstile?.siteKey && httpsUrl(terms?.termsOfService) && httpsUrl(terms?.privacyPolicy);
     setConfig(usable ? answer.data : "off");
+    return true;
   }, []);
   useEffect(() => void load(), [load]);
 
@@ -38,12 +42,13 @@ function Off() {
   );
 }
 
-export function Unreachable({ onRetry, kept }: { onRetry(): Promise<unknown>; kept?: boolean }) {
+export function Unreachable({ onRetry, trial }: { onRetry(): Promise<boolean>; trial?: "known" | "unsure" }) {
   const announce = useContext(Announce);
   const [busy, setBusy] = useState(false);
   const retry = async () => {
     setBusy(true);
-    await onRetry();
+    const answered = await onRetry();
+    if (answered) return;
     setBusy(false);
     announce("Still no answer from the trial service");
   };
@@ -52,9 +57,11 @@ export function Unreachable({ onRetry, kept }: { onRetry(): Promise<unknown>; ke
       <Heading
         tab="No connection"
         lead={
-          kept
+          trial === "known"
             ? "Your trial is not lost. This tab still has its key, and the trial carries on without this page."
-            : "Check your internet connection. If it works, the trouble is on our side."
+            : trial === "unsure"
+              ? "We do not know yet whether your trial started. If it did, this tab finds it again."
+              : "Check your internet connection. If it works, the trouble is on our side."
         }
       >
         We cannot reach the trial service
@@ -62,7 +69,7 @@ export function Unreachable({ onRetry, kept }: { onRetry(): Promise<unknown>; ke
       <button type="button" className="button primary" aria-disabled={busy} onClick={() => !busy && void retry()}>
         {busy ? "Trying…" : "Try again"}
       </button>
-      {!kept && (
+      {!trial && (
         <div className="narrow panel gap-above">
           <Locally />
         </div>
@@ -102,8 +109,8 @@ function Form(props: { config: Config; refused?: string | undefined; onStart(ses
     // Kept before it is sent: a reload during the request finds the trial again.
     saveSession(session);
     const answer = await startTrial(session.key!, TEMPLATE, token);
-    // With no answer the trial may have started all the same: the trial screen asks with this key.
-    if (answer.ok || answer.code === "unreachable") return onStart(answer.ok ? { ...session, known: true } : session);
+    // With no clear answer the trial may have started all the same: the trial screen asks with this key.
+    if (answer.ok || ["unreachable", "unavailable"].includes(answer.code)) return onStart(answer.ok ? { ...session, known: true } : session);
     saveSession(null);
     setBusy(false);
     if (answer.code === "trials_off") return onOff();
@@ -180,6 +187,9 @@ function Form(props: { config: Config; refused?: string | undefined; onStart(ses
                 {missing === "bot" && !token && "Wait for the bot check to finish, then press this again."}
               </p>
             </div>
+            <p className="note">
+              Before you start, see <a href="#privacy">what we keep, and for how long</a>.
+            </p>
           </section>
           <section className="privacy" aria-labelledby="privacy">
             <h2 id="privacy">What we keep, and for how long</h2>

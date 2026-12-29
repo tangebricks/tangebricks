@@ -1,12 +1,15 @@
 import { WORKER } from "./copy.ts";
 import { EMAIL_GUIDE, Locally } from "./parts.tsx";
+import { useState } from "react";
 import { Heading, Line, Out } from "./ui.tsx";
 
 /**
  * After the claim. The key that reads the codes is replaced first: replacing the sign-in secret signs everyone out, and the
  * next sign-in needs a code that only the person's own key can read.
  */
-export function Claimed({ appUrl, onRestart }: { appUrl?: string | undefined; onRestart(): void }) {
+export function Claimed(props: { appUrl?: string | undefined; aiOff?: boolean | undefined; onRestart(): void }) {
+  const { appUrl, aiOff, onRestart } = props;
+  const [leaving, setLeaving] = useState(false);
   const address = appUrl ?? "https://YOUR-APP-ADDRESS";
   return (
     <>
@@ -21,7 +24,8 @@ export function Claimed({ appUrl, onRestart }: { appUrl?: string | undefined; on
           <section className="panel">
             <h2>In a terminal</h2>
             <p>
-              You need <Out href="https://nodejs.org">Node.js</Out> 22.12 or later. Work in an empty folder, in this order.
+              You need <Out href="https://nodejs.org">Node.js</Out> 22.19 or later. On Windows, use Command Prompt: PowerShell may refuse these commands. Work
+              in an empty folder, in this order.
             </p>
             <ol className="guide">
               <li>
@@ -36,7 +40,7 @@ export function Claimed({ appUrl, onRestart }: { appUrl?: string | undefined; on
               </li>
               <li>
                 <h3>Replace the key that reads sign-in codes</h3>
-                <p>Paste the first value when it asks. Nothing shows while you paste.</p>
+                <p>Paste the first value when it asks. It shows only stars.</p>
                 <Line text={`npx wrangler secret put POC_ACCESS_KEY --name ${WORKER}`} what="the command that replaces the codes key" />
               </li>
               <li>
@@ -46,10 +50,7 @@ export function Claimed({ appUrl, onRestart }: { appUrl?: string | undefined; on
               </li>
               <li>
                 <h3>Sign in again</h3>
-                <p>
-                  Ask your app for a code, then read it with this command. Put your first value in place of YOUR-FIRST-VALUE. In Windows PowerShell, write{" "}
-                  <code>curl.exe</code> instead of <code>curl</code>.
-                </p>
+                <p>Ask your app for a code, then read it with this command. Put your first value in place of YOUR-FIRST-VALUE.</p>
                 <Line text={`curl "${address}/api/message-outbox?limit=5" -H "x-poc-key: YOUR-FIRST-VALUE"`} what="the command that reads sign-in codes" />
               </li>
             </ol>
@@ -80,15 +81,26 @@ export function Claimed({ appUrl, onRestart }: { appUrl?: string | undefined; on
             <h2>Still switched off</h2>
             <ul className="plain">
               <li>
-                Email. The <Out href={EMAIL_GUIDE}>email guide</Out> shows how to send real sign-in codes. Do this before you invite anyone.
+                Email. Set it up before you invite anyone. This app has no project folder on your computer, so of the two ways in the{" "}
+                <Out href={EMAIL_GUIDE}>email guide</Out> only ZeptoMail fits. Set its four values with <code>npx wrangler secret put</code> and add{" "}
+                <code>--name {WORKER}</code> each time.
               </li>
+              {aiOff && <li>AI replies. Cloudflare did not allow them when we set this app up.</li>}
               <li>Scheduled jobs. The trial left them out. They come back when you deploy an app from your own project.</li>
             </ul>
           </section>
-          <Locally title="Change how it works" />
-          <button type="button" className="button" onClick={() => onRestart()}>
-            Start another trial
-          </button>
+          <Locally title="Change how it works" tried />
+          <div className="actions">
+            {leaving && <p id="leaving">This tab then forgets this app's address and these steps.</p>}
+            <button
+              type="button"
+              className="button"
+              aria-describedby={leaving ? "leaving" : undefined}
+              onClick={() => (leaving ? onRestart() : setLeaving(true))}
+            >
+              {leaving ? "Yes, start another trial" : "Start another trial"}
+            </button>
+          </div>
         </aside>
       </div>
     </>

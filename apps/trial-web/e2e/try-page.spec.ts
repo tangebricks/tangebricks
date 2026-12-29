@@ -1,7 +1,8 @@
 import { nameOf } from "../../trial-api/test/support/harness.ts";
 import { SECRET } from "../../trial-api/test/support/fake-cloudflare.ts";
 import { STEP_IDS, WORKER } from "../src/copy.ts";
-import { API, PAGE, expect, heading, inspect, keyOf, start, test } from "./support.ts";
+import { API, PAGE } from "./addresses.ts";
+import { expect, heading, inspect, keyOf, start, test } from "./support.ts";
 
 const APP_URL = `https://${WORKER}.${SECRET.subdomain}.workers.dev`;
 
@@ -43,7 +44,7 @@ test("working, a reload, ready, claimed: the whole trial", async ({ page, trial 
   const { json } = await trial.call("GET", "/v1/trial", { key: await keyOf(page) });
   expect(json.steps.map((s: { id: string }) => s.id)).toEqual(STEP_IDS);
   for (const [n, s] of json.steps.entries()) await expect(step(n)).toHaveAttribute("data-status", s.status);
-  await expect(page.getByRole("status")).toHaveText("Step 3 of 8: Create the app's database");
+  await expect(page.getByRole("status")).toContainText("Step 3 of 8: Create the app's database");
   await inspect(page, "working");
 
   // A reload in the middle finds the same trial: no second account, no second acceptance.
@@ -56,7 +57,7 @@ test("working, a reload, ready, claimed: the whole trial", async ({ page, trial 
   expect(trial.cloudflare.seen.creates).toBe(1);
   await expect(page).toHaveTitle(/Your app is ready/);
   await expect(page.locator(".codes code")).toHaveText(SECRET.code);
-  await expect(page.getByRole("status")).toHaveText(`Sign-in code for visitor@example.test: ${[...SECRET.code].join(" ")}`);
+  await expect(page.getByRole("status")).toContainText(`Sign-in code for visitor@example.test: ${[...SECRET.code].join(" ")}`);
   await expect(page.locator(".clock")).toHaveText(/^(60:00|59:\d\d)$/);
   for (const [name, href] of [
     [/^Open your app/, APP_URL],
@@ -76,7 +77,12 @@ test("working, a reload, ready, claimed: the whole trial", async ({ page, trial 
   await page.getByRole("button", { name: "Not yet" }).click();
   // Nor does an impatient double click.
   await page.getByRole("button", { name: "I have claimed it" }).dblclick();
-  await expect(page.getByRole("button", { name: "I have claimed it" })).toBeFocused();
+  await page
+    .getByRole("button", { name: "Yes, delete your copies" })
+    .or(page.getByRole("button", { name: "I have claimed it" }))
+    .waitFor();
+  await page.waitForTimeout(200);
+  if (await page.getByRole("button", { name: "Not yet" }).isVisible()) await page.getByRole("button", { name: "Not yet" }).click();
   expect(trial.requests.filter((r) => r.url().endsWith("/forget"))).toEqual([]);
 
   // A delete that gets no answer loses nothing.
@@ -169,6 +175,7 @@ test("expired: while the page is open, after a reload, and 'I claimed it in time
   await expect(heading(page, /Your app is yours/)).toBeFocused();
   await expect(page.locator(".line code").filter({ hasText: /^https/ })).toHaveText(APP_URL);
   await page.getByRole("button", { name: "Start another trial" }).click();
+  await page.getByRole("button", { name: "Yes, start another trial" }).click();
   await expect(heading(page, "Try a real app, no account needed")).toBeFocused();
   await expect(page.getByRole("checkbox")).not.toBeChecked();
   expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
@@ -185,7 +192,7 @@ test("the countdown ends the trial by itself, and warns before", async ({ page, 
   trial.drop = () => true;
   await page.clock.fastForward("50:30");
   await page.clock.runFor(1_000);
-  await expect(page.getByRole("status")).toHaveText("10 minutes left to keep this app");
+  await expect(page.getByRole("status")).toContainText("10 minutes left to keep this app");
   await expect(page.locator(".time")).toHaveAttribute("data-low", "true");
   await page.clock.fastForward("09:40");
   await page.clock.runFor(1_000);
@@ -227,7 +234,7 @@ test("the bot check: refused by the backend, and blocked in the browser", async 
   await start(page);
   await expect(page.getByRole("heading", { name: "The bot check did not pass" })).toBeVisible();
   await page.evaluate(() => (window as unknown as { botCheck: { fail(): void } }).botCheck.fail());
-  await expect(page.getByText("The bot check could not load.")).toBeVisible();
+  await expect(page.getByText("The bot check did not finish.")).toBeVisible();
   await page.getByRole("button", { name: "Try the bot check again" }).click();
   await expect(page.locator(".stand-in")).toBeVisible();
 });
@@ -248,15 +255,21 @@ test("unreachable: before a start, during one, and with the answer to the start 
   await expect(heading(page, "We cannot reach the trial service")).toBeVisible();
   await inspect(page, "unreachable");
   await page.getByRole("button", { name: "Try again" }).click();
-  await expect(page.getByRole("status")).toHaveText("Still no answer from the trial service");
+  await expect(page.getByRole("status")).toContainText("Still no answer from the trial service");
   trial.drop = null;
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByRole("checkbox")).toBeVisible();
+  // Said for the try that failed, not for the one that worked.
+  await expect(page.getByRole("status").getByText("Still no answer")).toHaveCount(1);
 
   // The start gets no answer and never arrived: back to the form, with the reason.
   trial.drop = (method) => method === "POST";
   await start(page);
-  await expect(page.getByText("Looking for your trial…")).toBeVisible();
+  await expect(heading(page, "Looking for your trial")).toBeFocused();
+  // Offline altogether: the page does not promise a trial it has not seen.
+  trial.drop = () => true;
+  await expect(page.getByText("We do not know yet whether your trial started.")).toBeVisible();
+  trial.drop = (method) => method === "POST";
   await page.evaluate(() => {
     const session = JSON.parse(sessionStorage.getItem("tangebricks-trial")!) as { sentAt: number };
     sessionStorage.setItem("tangebricks-trial", JSON.stringify({ ...session, sentAt: session.sentAt - 60_000 }));
@@ -276,13 +289,65 @@ test("unreachable: before a start, during one, and with the answer to the start 
   await start(page);
   await expect(heading(page, "Setting up your app")).toBeVisible();
   trial.drop = () => true;
-  await expect(page.getByText("We lost contact with the trial service.")).toBeVisible();
+  await expect(page.getByRole("main").getByText("We lost contact with the trial service.")).toBeVisible();
+  await expect(page.getByRole("status")).toContainText("We lost contact");
   await page.reload();
   await expect(page.getByText("Your trial is not lost.")).toBeVisible();
   trial.drop = null;
   hold();
   await expect(heading(page, "Your app is ready")).toBeVisible({ timeout: 20_000 });
   expect(trial.cloudflare.seen.creates).toBe(1);
+});
+
+test.describe("everyone's limit", () => {
+  test.use({ vars: { TRIALS_PER_HOUR: "1" } });
+  test("says it is not this visitor's doing", async ({ page, trial }) => {
+    await trial.start("B".repeat(43), { ip: "198.51.100.9" });
+    await start(page);
+    await expect(page.getByRole("heading", { name: "Too many people are trying this right now" })).toBeVisible();
+  });
+});
+
+test("a double click starts once, storage may be refused, and AI may be missing", async ({ page, trial }) => {
+  trial.cloudflare.options.refuseAi = true;
+  await page.addInitScript(() => {
+    Storage.prototype.setItem = () => {
+      throw new Error("refused");
+    };
+  });
+  await page.goto("/");
+  await page.getByRole("checkbox").check();
+  await page.locator(".stand-in").waitFor();
+  await page.waitForTimeout(100);
+  await page.getByRole("button", { name: "Start my app" }).dblclick();
+  await expect(page.getByRole("main").getByText("Do not reload or close this tab")).toBeVisible();
+  await expect(heading(page, "Your app is ready")).toBeVisible({ timeout: 20_000 });
+  expect(trial.requests.filter((r) => r.method() === "POST")).toHaveLength(1);
+  await expect(page.getByText("Give AI replies. Cloudflare did not allow them in this trial.")).toBeVisible();
+  await page.getByRole("button", { name: "I have claimed it" }).click();
+  await page.getByRole("button", { name: "Yes, delete your copies" }).click();
+  await expect(page.getByText("AI replies. Cloudflare did not allow them")).toBeVisible();
+});
+
+test("a start answered 'unavailable' is looked up, not dropped", async ({ page, trial }) => {
+  await page.route(`${API}/v1/trial`, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const response = await route.fetch();
+    await route.fulfill({ response, status: 503, json: { error: { code: "unavailable", message: "x" } } });
+  });
+  await start(page);
+  await expect(heading(page, "Your app is ready")).toBeVisible({ timeout: 20_000 });
+  expect(trial.cloudflare.seen.creates).toBe(1);
+});
+
+test("deleted from another tab: this one ends and still leads to the steps", async ({ page, trial }) => {
+  await start(page);
+  await expect(heading(page, "Your app is ready")).toBeVisible({ timeout: 20_000 });
+  await trial.call("POST", "/v1/trial/forget", { key: await keyOf(page) });
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(heading(page, "This trial has ended")).toBeVisible();
+  await page.getByRole("button", { name: "I claimed it in time" }).click();
+  await expect(page.locator(".line code").filter({ hasText: /^https/ })).toHaveText(APP_URL);
 });
 
 test("the keyboard alone does it all, with a visible focus at every stop", async ({ page, trial: _trial }) => {

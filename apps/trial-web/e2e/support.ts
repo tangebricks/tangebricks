@@ -4,10 +4,8 @@ import { join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { test as base, expect } from "@playwright/test";
 import type { Page, Request } from "@playwright/test";
+import { API, PAGE } from "./addresses.ts";
 import { ORIGIN, startBackend } from "../../trial-api/test/support/harness.ts";
-
-export const PAGE = "http://127.0.0.1:4190";
-export const API = "http://127.0.0.1:4191";
 
 type Backend = Awaited<ReturnType<typeof startBackend>>;
 export interface Trial extends Backend {

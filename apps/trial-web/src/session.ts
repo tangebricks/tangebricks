@@ -11,6 +11,8 @@ export interface Session {
   known?: boolean;
   /** The app's address, kept because the backend deletes its copy. */
   appUrl?: string;
+  /** Cloudflare refused AI for this app, so it was set up without it. */
+  aiOff?: boolean;
   /** The visitor said the app is in their account now. */
   claimed?: boolean;
 }

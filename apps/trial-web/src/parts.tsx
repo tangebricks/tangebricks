@@ -50,13 +50,15 @@ export function CannotDo({ ai }: { ai?: boolean }) {
   );
 }
 
-export function Locally({ title = "Continue on your computer" }: { title?: string }) {
+/** `tried`: there was a trial, whose contents do not come along. */
+export function Locally({ title, tried }: { title?: string; tried?: boolean }) {
   return (
     <section className="aside-section">
-      <h2>{title}</h2>
+      <h2>{title ?? (tried ? "Continue on your computer" : "Make one on your computer")}</h2>
       <p>
-        Make the same kind of app as a project you can change. You need <Out href="https://nodejs.org">Node.js</Out> 22.12 or later and a terminal. It starts
-        empty, without what you typed in the trial.
+        Make this kind of app as a project you can change. You need <Out href="https://nodejs.org">Node.js</Out> 22.12 or later and a terminal (on Windows,
+        Command Prompt).
+        {tried && " It starts empty, without what you typed in the trial."}
       </p>
       <Line text="npm create @tangebricks@latest my-app" what="the command that makes an app" />
       <p>

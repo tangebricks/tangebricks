@@ -51,7 +51,7 @@ export const FAILED: Record<string, { title: string; text: string }> = {
   },
   deploy_failed: {
     title: "The app could not be set up",
-    text: "The step marked below did not work. Anything that was made disappears within an hour. You can start again.",
+    text: "Something went wrong during the setup. Anything that was made disappears within an hour. You can start again.",
   },
 };
 
@@ -63,7 +63,7 @@ export const PRIVACY_INTRO = "We do not ask for your name or email address, and 
 export const PRIVACY: Array<[what: string, text: string]> = [
   [
     "Your network address",
-    "We send it to Cloudflare's bot check and do not store it. To limit how many trials one network can start, we store a scrambled code made from it for about an hour.",
+    "We send it to Cloudflare's bot check and do not store it. To limit how many trials one network can start, we store a scrambled code made from it for about an hour. The bot check is Cloudflare's own and also looks at your browser, under Cloudflare's privacy policy.",
   ],
   [
     "Your acceptance",

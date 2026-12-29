@@ -7,9 +7,10 @@
     color-scheme: dark;
     background: var(--color-surface-0);
     color: var(--color-text-primary);
+    /* Without tabular figures, which also widen the hyphen in running text. Set before the type roles read them. */
+    --font-ui--font-feature-settings: "cv11", "ss01";
+    --font-display--font-feature-settings: "cv11", "ss01";
     @apply type-lead;
-    /* Without tabular figures, which also widen the hyphen in running text. */
-    font-feature-settings: "cv11", "ss01";
   }
   ::selection {
     background: var(--color-platinum);

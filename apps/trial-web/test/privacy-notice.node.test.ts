@@ -2,7 +2,7 @@
 // notice is changed with it.
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
-import { PRIVACY, WORKER } from "../src/copy.ts";
+import { FAILED, PRIVACY, REFUSED, WORKER } from "../src/copy.ts";
 
 const source = (name: string) => readFileSync(new URL(`../../trial-api/${name}`, import.meta.url), "utf8");
 const says = (what: string) => PRIVACY.find(([title]) => title === what)![1];
@@ -31,6 +31,17 @@ it("the backend stores what the notice lists, and nothing more", () => {
   expect([...stored.matchAll(/^ {2}(\w+)\??:/gm)].map((m) => m[1])).toEqual(["phase", "template", "createdAt", "steps", "error", "expiresAt", "sealed"]);
   // Request logs would hold the session key, which the notice says is never stored.
   expect(source("wrangler.jsonc")).toContain('"invocation_logs": false');
+});
+
+it("every way a trial can fail has its own words", () => {
+  const messages = /const MESSAGES[^{]*\{([\s\S]*?)\n\};/.exec(source("src/trial-do.ts"))![1]!;
+  const codes = [...messages.matchAll(/^ {2}(\w+):/gm)].map((m) => m[1]!);
+  expect(codes.length).toBeGreaterThan(3);
+  expect(Object.keys(FAILED).sort()).toEqual(codes.sort());
+  for (const code of ["address_limit", "hourly_limit", "bot_check_failed"]) {
+    expect(source("src/worker.ts")).toContain(`  ${code}: [`);
+    expect(REFUSED[code]).toBeDefined();
+  }
 });
 
 it("the commands name the Worker a trial makes", () => {

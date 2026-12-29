@@ -1,5 +1,5 @@
 import { defineConfig } from "@playwright/test";
-import { PAGE } from "./e2e/support.ts";
+import { PAGE } from "./e2e/addresses.ts";
 
 // The built page, served with its own headers, against the real trial backend in workerd and that Worker's fake of
 // Cloudflare's API. Nothing outside this machine is called.

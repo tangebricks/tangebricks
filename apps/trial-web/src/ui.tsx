@@ -72,6 +72,18 @@ export function Line({ text, what }: { text: string; what: string }) {
   );
 }
 
+/** Trouble that passes by itself. Said when it comes and when it goes. */
+export function Warning({ children, over }: { children: string; over?: string }) {
+  const announce = useContext(Announce);
+  useEffect(() => {
+    announce(children);
+    return () => {
+      if (over) announce(over);
+    };
+  }, [announce, children, over]);
+  return <p className="warning">{children}</p>;
+}
+
 export function Notice({ title, children, tone = "warn" }: { title: string; children: ReactNode; tone?: "warn" | "danger" }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => ref.current?.focus(), []);

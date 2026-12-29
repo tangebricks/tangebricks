@@ -6,7 +6,7 @@ import { FAILED, STEP_TEXT } from "./copy.ts";
 import { CannotDo, Locally, Steps } from "./parts.tsx";
 import type { Session } from "./session.ts";
 import { Unreachable } from "./Start.tsx";
-import { Announce, Copy, Heading, Line, Notice, Out } from "./ui.tsx";
+import { Announce, Copy, Heading, Line, Notice, Out, Warning } from "./ui.tsx";
 
 /** How long a start that got no answer may still turn up at the backend (its bot check alone may take 10 seconds). */
 const LATE_START_MS = 20_000;
@@ -24,12 +24,12 @@ export function TrialScreen({ session, trialKey, remember, onRestart }: Props) {
   const [lost, setLost] = useState(false);
   const latest = useRef({ session, remember, onRestart });
   latest.current = { session, remember, onRestart };
-  const poll = useRef<() => Promise<void>>(async () => {});
+  const poll = useRef<() => Promise<boolean>>(async () => false);
 
   useEffect(() => {
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let asking: Promise<void> | undefined;
+    let asking: Promise<boolean> | undefined;
     const again = (ms: number) => {
       if (stopped) return;
       clearTimeout(timer);
@@ -39,33 +39,39 @@ export function TrialScreen({ session, trialKey, remember, onRestart }: Props) {
       stopped = true;
       clearTimeout(timer);
     };
-    const once = async () => {
+    /** Asks once. True when the backend answered. */
+    const once = async (): Promise<boolean> => {
       const answer = await getTrial(trialKey);
-      if (stopped) return;
+      if (stopped) return true;
       const { session, remember, onRestart } = latest.current;
       if (!answer.ok && answer.code !== "not_found") {
         setLost(true);
-        return again(3_000);
+        again(3_000);
+        return false;
       }
       setLost(false);
       if (!answer.ok) {
         // Known before and gone now: the backend forgets a trial an hour after its end.
         if (session.known) {
           over();
-          return setTrial({ state: "expired", steps: [] });
+          setTrial({ state: "expired", steps: [] });
+        } else if (Date.now() - session.sentAt < LATE_START_MS) again(2_000);
+        else {
+          over();
+          onRestart("lost");
         }
-        if (Date.now() - session.sentAt < LATE_START_MS) return again(2_000);
-        over();
-        return onRestart("lost");
+        return true;
       }
       const next = answer.data;
       const appUrl = httpsUrl(next.app?.url) ?? undefined;
-      if (!session.known || (appUrl && appUrl !== session.appUrl)) remember({ ...session, known: true, ...(appUrl ? { appUrl } : {}) });
+      if (!session.known || (appUrl && appUrl !== session.appUrl))
+        remember({ ...session, known: true, ...(appUrl ? { appUrl } : {}), ...(next.app?.aiAvailable === false ? { aiOff: true } : {}) });
       if (next.secondsLeft !== undefined) setEndsAt(Date.now() + next.secondsLeft * 1000);
       setTrial(next);
       if (next.state === "working") again(1_000);
       else if (next.state === "ready") again(30_000);
       else over();
+      return true;
     };
     const ask = () => (asking ??= once().finally(() => (asking = undefined)));
     poll.current = ask;
@@ -84,14 +90,21 @@ export function TrialScreen({ session, trialKey, remember, onRestart }: Props) {
   const end = useCallback(() => setTrial((now) => (now?.state === "ready" ? { state: "expired", steps: now.steps } : now)), []);
   const claimed = useCallback(() => {
     const { session, remember } = latest.current;
-    remember({ sentAt: session.sentAt, claimed: true, ...(session.appUrl ? { appUrl: session.appUrl } : {}) });
+    remember({ sentAt: session.sentAt, claimed: true, ...(session.appUrl ? { appUrl: session.appUrl } : {}), ...(session.aiOff ? { aiOff: true } : {}) });
   }, []);
 
   if (!trial) {
-    return lost ? <Unreachable kept onRetry={() => poll.current()} /> : <p className="lead waiting">Looking for your trial…</p>;
+    if (lost) return <Unreachable trial={session.known ? "known" : "unsure"} onRetry={() => poll.current()} />;
+    return (
+      <Heading tab="Looking for your trial" lead="This can take a few seconds.">
+        Looking for your trial
+      </Heading>
+    );
   }
   const trouble = lost && (
-    <p className="warning">We lost contact with the trial service. The trial carries on without this page. Trying again every few seconds.</p>
+    <Warning over="The trial service answers again.">
+      We lost contact with the trial service. The trial carries on without this page. Trying again every few seconds.
+    </Warning>
   );
   if (trial.state === "working") return <Working trial={trial} trouble={trouble} />;
   if (trial.state === "failed") return <Failed trial={trial} onRestart={onRestart} />;
@@ -181,7 +194,7 @@ function Ended({ onRestart, onClaimed }: { onRestart(): void; onClaimed(): void 
         </button>
       </div>
       <div className="narrow panel">
-        <Locally />
+        <Locally tried />
       </div>
     </>
   );
@@ -242,7 +255,7 @@ function Ready(props: { trial: Trial; trialKey: string; endsAt: number; trouble:
         </div>
         <aside>
           <Keep trialKey={trialKey} claimUrl={httpsUrl(trial.claim?.url)!} endsAt={endsAt} onEnd={onEnd} onClaimed={onClaimed} />
-          <Locally />
+          <Locally tried />
           <details>
             <summary>How we set it up</summary>
             <Steps steps={trial.steps} />
@@ -301,8 +314,8 @@ function Codes({ trialKey }: { trialKey: string }) {
     <section className="panel">
       <h2>Sign in with a code from here</h2>
       <p>
-        A trial cannot send email, so your codes appear here. In your app, type any email address and choose “Email me a code”. Then come back to this tab. The
-        sign-in link does not work in a trial.
+        A trial cannot send email, so your codes appear here. In your app, type an email address and choose “Email me a code”. Then come back to this tab. Use
+        your own address if you may keep the app. A code works once, for 5 minutes. The sign-in link does not work in a trial.
       </p>
       <div className="well codes">
         {codes.length === 0 ? (
@@ -324,7 +337,7 @@ function Codes({ trialKey }: { trialKey: string }) {
           </ul>
         )}
       </div>
-      {quiet && <p className="warning">We cannot read the codes right now. Trying again every few seconds.</p>}
+      {quiet && <Warning over="We can read the codes again.">We cannot read the codes right now. Trying again every few seconds.</Warning>}
     </section>
   );
 }
@@ -344,8 +357,9 @@ function Keep(props: { trialKey: string; claimUrl: string; endsAt: number; onEnd
     wasAsking.current = asking;
   }, [asking]);
 
-  const confirm = async () => {
-    if (busy) return;
+  const confirm = async (clicks: number) => {
+    // The second click of a double click on "I have claimed it" may land on this button: it must not delete.
+    if (busy || clicks > 1) return;
     setBusy(true);
     setFailed(false);
     announce("Deleting our copies");
@@ -367,8 +381,8 @@ function Keep(props: { trialKey: string; claimUrl: string; endsAt: number; onEnd
             Keep this app
           </Out>
           <p>
-            Cloudflare asks you to sign in or make an account. Finish every step there before the time is up. Opening the page is not enough. Anyone who has
-            this link can take the app, so do not share it.
+            Cloudflare asks you to sign in or make an account. Finish every step there before the time is up. Opening the page is not enough. Then come back to
+            this tab: it shows how to sign in from then on. Anyone who has this link can take the app, so do not share it.
           </p>
           <button ref={opener} type="button" className="button" onClick={() => setAsking(true)}>
             I have claimed it
@@ -391,11 +405,10 @@ function Keep(props: { trialKey: string; claimUrl: string; endsAt: number; onEnd
             </Notice>
           )}
           <div className="actions">
-            {/* First, because it lands where "I have claimed it" was: a double click must not delete. */}
             <button type="button" className="button" onClick={() => setAsking(false)}>
               Not yet
             </button>
-            <button type="button" className="button primary" aria-disabled={busy} onClick={() => void confirm()}>
+            <button type="button" className="button primary" aria-disabled={busy} onClick={(event) => void confirm(event.detail)}>
               {busy ? "Deleting…" : "Yes, delete your copies"}
             </button>
           </div>

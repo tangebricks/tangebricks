@@ -27,7 +27,7 @@ function load(): Promise<void> {
 /** Cloudflare Turnstile. A pass works once: give the component a new `key` to ask for another. */
 export function BotCheck({ siteKey, action, onToken }: { siteKey: string; action: string; onToken(token: string | null): void }) {
   const box = useRef<HTMLDivElement>(null);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<"load" | "finish" | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -47,12 +47,14 @@ export function BotCheck({ siteKey, action, onToken }: { siteKey: string; action
           "expired-callback": () => onToken(null),
           "error-callback": () => {
             onToken(null);
-            setFailed(true);
+            if (id) turnstile()?.remove(id);
+            id = undefined;
+            setFailed("finish");
             return true;
           },
         });
       })
-      .catch(() => !gone && setFailed(true));
+      .catch(() => !gone && setFailed("load"));
     return () => {
       gone = true;
       if (id) turnstile()?.remove(id);
@@ -62,12 +64,16 @@ export function BotCheck({ siteKey, action, onToken }: { siteKey: string; action
   if (!failed) return <div ref={box} className="bot-check" />;
   return (
     <div className="bot-check-failed" role="alert">
-      <p>The bot check could not load. An ad blocker or your network may be blocking challenges.cloudflare.com.</p>
+      <p>
+        {failed === "load"
+          ? "The bot check could not load. An ad blocker or your network may be blocking challenges.cloudflare.com."
+          : "The bot check did not finish. Please try it again, or use another browser."}
+      </p>
       <button
         type="button"
         className="button small"
         onClick={() => {
-          setFailed(false);
+          setFailed(null);
           setAttempt(attempt + 1);
         }}
       >
