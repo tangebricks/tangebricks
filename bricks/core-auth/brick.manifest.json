@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "kind": "brick",
   "id": "core-auth",
-  "version": "2.8.0",
+  "version": "2.9.0",
   "trust": "first-party",
   "provides": [
     "user-identity",
@@ -11,7 +11,8 @@
   "requires": [],
   "migrations": [
     "migrations/0001_core_auth.sql",
-    "migrations/0002_passkeys.sql"
+    "migrations/0002_passkeys.sql",
+    "migrations/0003_two_factor.sql"
   ],
   "routePrefixes": [
     "auth"
@@ -322,6 +323,87 @@
       "windowSeconds": 600,
       "key": "user",
       "failClosed": true
+    },
+    {
+      "method": "POST",
+      "path": "/auth/two-factor/verify",
+      "bucket": "auth-two-factor-verify-ip",
+      "limit": 20,
+      "windowSeconds": 600,
+      "key": "ip",
+      "failClosed": true
+    },
+    {
+      "method": "POST",
+      "path": "/auth/two-factor/setup",
+      "bucket": "auth-two-factor-settings-ip",
+      "limit": 20,
+      "windowSeconds": 600,
+      "key": "ip",
+      "failClosed": true
+    },
+    {
+      "method": "POST",
+      "path": "/auth/two-factor/setup",
+      "bucket": "auth-two-factor-settings-user",
+      "limit": 20,
+      "windowSeconds": 600,
+      "key": "user",
+      "failClosed": true
+    },
+    {
+      "method": "POST",
+      "path": "/auth/two-factor/enable",
+      "bucket": "auth-two-factor-settings-ip",
+      "limit": 20,
+      "windowSeconds": 600,
+      "key": "ip",
+      "failClosed": true
+    },
+    {
+      "method": "POST",
+      "path": "/auth/two-factor/enable",
+      "bucket": "auth-two-factor-settings-user",
+      "limit": 20,
+      "windowSeconds": 600,
+      "key": "user",
+      "failClosed": true
+    },
+    {
+      "method": "POST",
+      "path": "/auth/two-factor/disable",
+      "bucket": "auth-two-factor-settings-ip",
+      "limit": 20,
+      "windowSeconds": 600,
+      "key": "ip",
+      "failClosed": true
+    },
+    {
+      "method": "POST",
+      "path": "/auth/two-factor/disable",
+      "bucket": "auth-two-factor-settings-user",
+      "limit": 20,
+      "windowSeconds": 600,
+      "key": "user",
+      "failClosed": true
+    },
+    {
+      "method": "POST",
+      "path": "/auth/two-factor/recovery-codes",
+      "bucket": "auth-two-factor-settings-ip",
+      "limit": 20,
+      "windowSeconds": 600,
+      "key": "ip",
+      "failClosed": true
+    },
+    {
+      "method": "POST",
+      "path": "/auth/two-factor/recovery-codes",
+      "bucket": "auth-two-factor-settings-user",
+      "limit": 20,
+      "windowSeconds": 600,
+      "key": "user",
+      "failClosed": true
     }
   ],
   "npmDependencies": {
@@ -400,7 +482,7 @@
   "ui": {
     "displayName": "Core Authentication",
     "category": "identity",
-    "summary": "Passwordless sign-in (email codes, links, passkeys, GitHub, Google) on Better Auth; passwords on the paid profile. Outbox stores emails.",
+    "summary": "Passwordless sign-in (email codes, links, passkeys, GitHub, Google) on Better Auth, with optional two-factor; passwords on the paid profile.",
     "keywords": [
       "login",
       "signup",
@@ -408,12 +490,12 @@
       "sessions",
       "oauth",
       "github",
-      "password-reset",
       "magic-link",
       "email-otp",
       "passwordless",
       "google",
-      "passkeys"
+      "passkeys",
+      "two-factor"
     ],
     "maturity": "production",
     "behaviourTest": "test/better-auth.test.ts"
@@ -464,6 +546,10 @@
     {
       "table": "passkey",
       "reason": "Global Better Auth passkeys (WebAuthn public keys) of global user records, used to sign in before any workspace is chosen."
+    },
+    {
+      "table": "two_factor",
+      "reason": "Second factor (encrypted authenticator secret, hashed recovery codes) of global user records, checked at sign-in before any workspace is chosen."
     }
   ],
   "permissionExempt": [
@@ -528,6 +614,41 @@
       "path": "/auth/account/delete",
       "reason": "auth endpoint: deletes the caller's own account after a step-up, outside any workspace",
       "guard": "requireAuth",
+      "kind": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/auth/two-factor/setup",
+      "reason": "auth endpoint: makes the caller's own authenticator secret after a step-up, outside any workspace",
+      "guard": "requireAuth",
+      "kind": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/auth/two-factor/enable",
+      "reason": "auth endpoint: turns on the caller's own two-factor sign-in with a code, outside any workspace",
+      "guard": "requireAuth",
+      "kind": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/auth/two-factor/disable",
+      "reason": "auth endpoint: turns off the caller's own two-factor sign-in with a code, outside any workspace",
+      "guard": "requireAuth",
+      "kind": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/auth/two-factor/recovery-codes",
+      "reason": "auth endpoint: replaces the caller's own recovery codes with a code, outside any workspace",
+      "guard": "requireAuth",
+      "kind": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/auth/two-factor/verify",
+      "reason": "auth endpoint: second step of a sign-in, authorised by its single-use challenge and a code",
+      "guard": "findChallenge",
       "kind": "auth"
     },
     {
@@ -624,6 +745,48 @@
       "exempt": "auth"
     },
     {
+      "method": "GET",
+      "path": "/auth/two-factor",
+      "operationId": "get_two_factor",
+      "summary": "Whether the caller has two-factor sign-in on",
+      "tool": false
+    },
+    {
+      "method": "POST",
+      "path": "/auth/two-factor/setup",
+      "operationId": "start_two_factor",
+      "summary": "Get a new authenticator secret to scan",
+      "exempt": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/auth/two-factor/enable",
+      "operationId": "enable_two_factor",
+      "summary": "Turn on two-factor sign-in with a first code",
+      "exempt": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/auth/two-factor/disable",
+      "operationId": "disable_two_factor",
+      "summary": "Turn off two-factor sign-in with a code",
+      "exempt": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/auth/two-factor/recovery-codes",
+      "operationId": "renew_recovery_codes",
+      "summary": "Replace the caller's recovery codes",
+      "exempt": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/auth/two-factor/verify",
+      "operationId": "verify_two_factor",
+      "summary": "Finish a sign-in with a second-factor code",
+      "exempt": "auth"
+    },
+    {
       "method": "ALL",
       "path": "/auth/*",
       "operationId": "auth_handler",
@@ -675,6 +838,15 @@
     ]
   },
   "privacy": {
-    "tables": {}
+    "tables": {
+      "two_factor": {
+        "subject": "user",
+        "userColumn": "userId",
+        "platformWide": true,
+        "erase": "retain",
+        "retainReason": "Protects the sign-in of an account that exists outside this workspace: an erasure in one workspace must not switch it off. Deleted when the user turns it off or deletes the account",
+        "export": false
+      }
+    }
   }
 }

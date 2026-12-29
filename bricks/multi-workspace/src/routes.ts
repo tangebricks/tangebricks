@@ -1,10 +1,11 @@
 import { Hono } from "hono";
 import type { MiddlewareHandler } from "hono";
 import { z } from "zod";
-import { refuseApiKeyCaller, requirePermission, systemScope } from "@tangebricks/sdk";
+import { refuseApiKeyCaller, requirePermission, secondFactorOf, systemScope } from "@tangebricks/sdk";
 import type { D1Like } from "@tangebricks/sdk";
 import type { AuthUser, WorkspaceEnv, WorkspaceRole } from "./middleware.ts";
 import { WORKSPACE_PERMISSIONS } from "./permissions.ts";
+import { TWO_FACTOR_RULES, membershipWithRule, noRuleColumn, twoFactorRefusal } from "./two-factor-rule.ts";
 
 const CreateWorkspaceSchema = z.object({ name: z.string().trim().min(1).max(100) });
 /** The longest an invite may live: 90 days. */
@@ -18,6 +19,7 @@ const InviteSchema = z.object({
   // Optional: without it the invite never expires (as before).
   expiresInSeconds: z.number().int().min(MIN_INVITE_TTL_SECONDS).max(MAX_INVITE_TTL_SECONDS).optional(),
 });
+const TwoFactorRuleSchema = z.object({ rule: z.enum(TWO_FACTOR_RULES) });
 const SetRoleSchema = z.object({ role: z.enum(["owner", "admin", "member"]) });
 
 const err = (code: string, message: string) => ({ error: { code, message } });
@@ -92,6 +94,15 @@ async function membershipOf(db: D1Like, workspaceId: string, userId: string | un
     .first<{ role: WorkspaceRole; suspended: number }>();
 }
 
+/** A path segment as the router reads it (an undecodable one as it is). */
+function decodeSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
 export interface WorkspaceRoutesOptions {
   /**
    * Story 1.10: removes a workspace's data from every other brick (rows, and objects under declared prefixes). The
@@ -114,6 +125,29 @@ export function createWorkspaceRoutes(options: WorkspaceRoutesOptions = {}): Hon
   const refuseApiKey: MiddlewareHandler<WorkspaceEnv> = async (c, next) => refuseApiKeyCaller(c) ?? (await next());
   router.use("/workspaces", refuseApiKey);
   router.use("/workspaces/*", refuseApiKey);
+
+  // Story 14.8: a workspace's two-factor rule holds here too, for everything below /workspaces/:id. A member it refuses
+  // can still see the workspace (GET /workspaces/:id), read the rule, and leave.
+  const twoFactorGate: MiddlewareHandler<WorkspaceEnv> = async (c, next) => {
+    const uid = callerId(c.get("user"));
+    const [id, area, member] = c.req.path
+      .slice(c.req.path.indexOf("/workspaces/") + "/workspaces/".length)
+      .split("/")
+      .map(decodeSegment);
+    const open =
+      !uid ||
+      !id ||
+      id === "invites" ||
+      (c.req.method === "GET" && (!area || area === "two-factor")) ||
+      (c.req.method === "DELETE" && area === "members" && member === uid);
+    if (!open) {
+      const membership = await membershipWithRule(c.env.DB, "workspace two-factor rule check", id, uid);
+      const refused = membership ? await twoFactorRefusal(c, uid, membership) : null;
+      if (refused) return refused;
+    }
+    return next();
+  };
+  router.use("/workspaces/*", twoFactorGate);
 
   // List the workspaces the caller belongs to.
   router.get("/workspaces", async (c) => {
@@ -510,6 +544,48 @@ export function createWorkspaceRoutes(options: WorkspaceRoutesOptions = {}): Hon
       });
     } catch (error) {
       console.error("PATCH /workspaces/:id:", error);
+      return c.json({ error: "Internal error" }, 500);
+    }
+  });
+
+  // Story 14.8: whether the workspace requires two-factor sign-in: any member may read it.
+  router.get("/workspaces/:id/two-factor", async (c) => {
+    const uid = callerId(c.get("user"));
+    if (!uid) return c.json(err("UNAUTHORIZED", "Unauthorized"), 401);
+    try {
+      const membership = await membershipWithRule(c.env.DB, "workspace two-factor rule read", c.req.param("id"), uid);
+      if (!membership) return c.json(err("NOT_FOUND", "Workspace not found"), 404);
+      return c.json({ rule: membership.two_factor_rule ?? "off" });
+    } catch (error) {
+      console.error("GET /workspaces/:id/two-factor:", error);
+      return c.json({ error: "Internal error" }, 500);
+    }
+  });
+
+  // Story 14.8: sets the rule: the owner only. The owner needs two-factor on and a sign-in from the last minutes, for every
+  // value: so an owner cannot lock themselves out, and an old stolen session cannot lift the rule.
+  router.put("/workspaces/:id/two-factor", async (c) => {
+    const uid = callerId(c.get("user"));
+    if (!uid) return c.json(err("UNAUTHORIZED", "Unauthorized"), 401);
+    const workspaceId = c.req.param("id");
+    try {
+      const membership = await membershipOf(c.env.DB, workspaceId, uid, "workspace two-factor rule permission check");
+      if (!membership) return c.json(err("NOT_FOUND", "Workspace not found"), 404);
+      if (membership.suspended) return c.json(SUSPENDED, 403);
+      const denied = await checkPermission(c, "workspace.set_two_factor", uid, workspaceId, membership.role);
+      if (denied) return denied;
+      const body = TwoFactorRuleSchema.safeParse(await c.req.json().catch(() => ({})));
+      if (!body.success) return c.json(err("VALIDATION_ERROR", "rule must be off, admins or everyone"), 400);
+      const own = secondFactorOf(c, uid);
+      if (!(await own?.enabled())) return c.json(err("TWO_FACTOR_SETUP_REQUIRED", "Turn on two-factor sign-in for your own account first"), 403);
+      if (!(await own?.provenRecently())) return c.json(err("SIGN_IN_AGAIN", "Changing this needs a recent sign-in: sign in again, then retry"), 403);
+      await c.env.DB.prepare("UPDATE mw_workspaces SET two_factor_rule = ? WHERE id = ? AND suspended = 0").bind(body.data.rule, workspaceId).run();
+      const now = await membershipWithRule(c.env.DB, "workspace two-factor rule read back", workspaceId, uid);
+      if (now?.two_factor_rule !== body.data.rule) return c.json(err("CONFLICT", "The workspace changed meanwhile; try again"), 409);
+      return c.json({ rule: body.data.rule });
+    } catch (error) {
+      if (noRuleColumn(error)) return c.json(err("NOT_SUPPORTED", "This app's workspace tables cannot hold the rule"), 409);
+      console.error("PUT /workspaces/:id/two-factor:", error);
       return c.json({ error: "Internal error" }, 500);
     }
   });

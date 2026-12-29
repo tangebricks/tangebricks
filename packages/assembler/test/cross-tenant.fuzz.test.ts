@@ -1022,7 +1022,16 @@ describe("cross-tenant fuzz over every assembled route", () => {
     };
     const mallory = { authorization: `Bearer ${await signedIn("mallory", 60)}` };
     const bob = { authorization: `Bearer ${await signedIn("bob", 60)}` };
-    const users = async () => JSON.stringify((await db.prepare('SELECT "id", "email" FROM "user" ORDER BY "id"').all()).results);
+    // Story 14.8: bob has two-factor on.
+    await db
+      .prepare('INSERT INTO "two_factor" ("userId","secret","enabledAt","recoveryCodes","createdAt") VALUES (?,?,?,?,?)')
+      .bind("bob", "sealed", new Date().toISOString(), "digest", new Date().toISOString())
+      .run();
+    const users = async () =>
+      JSON.stringify([
+        (await db.prepare('SELECT "id", "email" FROM "user" ORDER BY "id"').all()).results,
+        (await db.prepare('SELECT * FROM "two_factor" ORDER BY "userId"').all()).results,
+      ]);
     const before = await users();
 
     const own = await call(app!, "GET", "/api/auth/sessions", { headers: mallory });
@@ -1035,10 +1044,37 @@ describe("cross-tenant fuzz over every assembled route", () => {
       ["/api/auth/account/delete", { userId: "bob" }],
       ["/api/auth/email-change/request", { newEmail: "mallory2@attack.test" }],
       ["/api/auth/email-change/confirm", { newEmail: "mallory2@attack.test", code: "123456" }],
+      ["/api/auth/two-factor/setup", { userId: "bob" }],
+      ["/api/auth/two-factor/enable", { userId: "bob", code: "123456" }],
+      ["/api/auth/two-factor/disable", { userId: "bob", code: "123456" }],
+      ["/api/auth/two-factor/recovery-codes", { userId: "bob", code: "123456" }],
     ] as const) {
       const res = await call(app!, "POST", path, { headers: mallory, body });
       expect([res.status, res.text.includes("SIGN_IN_AGAIN")], path).toEqual([403, true]);
     }
+    // Story 14.8: mallory reads only their own two-factor state, a session of theirs is no challenge, and no session can be
+    // made for bob without the second factor.
+    expect((await call(app!, "GET", "/api/auth/two-factor?userId=bob", { headers: mallory })).text).toContain('"enabled":false');
+    const guess = { challenge: mallory.authorization.slice("Bearer ".length), userId: "bob", code: "123456" };
+    expect((await call(app!, "POST", "/api/auth/two-factor/verify", { headers: mallory, body: guess })).status).toBe(401);
+    // From a fresh session the handlers themselves run: they act on mallory, whoever the body names.
+    await db.prepare(`UPDATE "session" SET "createdAt" = ? WHERE "userId" = 'mallory'`).bind(new Date().toISOString()).run();
+    for (const [path, status] of [
+      ["setup", 200],
+      ["enable", 400],
+      ["disable", 409],
+      ["recovery-codes", 409],
+    ] as const) {
+      const res = await call(app!, "POST", `/api/auth/two-factor/${path}`, { headers: mallory, body: { userId: "bob", code: "123456" } });
+      expect(res.status, `${path}: ${res.text}`).toBe(status);
+    }
+    await db.prepare(`DELETE FROM "two_factor" WHERE "userId" = 'mallory'`).run();
+    await expect(
+      db
+        .prepare('INSERT INTO "session" ("id","expiresAt","token","createdAt","updatedAt","userId") VALUES (?,?,?,?,?,?)')
+        .bind("bob-2", "2999-01-01", "t", "2026-01-01", "2026-01-01", "bob")
+        .run(),
+    ).rejects.toThrow(/TWO_FACTOR_REQUIRED/);
     expect((await call(app!, "GET", "/api/auth/sessions", { headers: bob })).text).toContain("bob-session");
     expect(await users()).toBe(before);
   });

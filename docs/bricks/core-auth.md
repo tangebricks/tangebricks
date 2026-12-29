@@ -2,9 +2,9 @@
 
 # Core Authentication
 
-`@tangebricks/core-auth` · version 2.8.0 · production tier · identity
+`@tangebricks/core-auth` · version 2.9.0 · production tier · identity
 
-> Passwordless sign-in (email codes, links, passkeys, GitHub, Google) on Better Auth; passwords on the paid profile. Outbox stores emails.
+> Passwordless sign-in (email codes, links, passkeys, GitHub, Google) on Better Auth, with optional two-factor; passwords on the paid profile.
 
 Sign-up and sign-in on Better Auth, with sessions in D1. The default auth profile, `free`, is passwordless (an emailed code, a sign-in link, a passkey, GitHub or Google); the `paid` profile adds email and password (see [Auth profiles](../../bricks/core-auth/README.md#auth-profiles-story-617)). A session is an `HttpOnly` cookie for browsers or a bearer token for other clients; session tokens are stored only as SHA-256 digests. `sessionMiddleware` (the manifest's `worker.guard`) sets `user` on every `/api` request that carries a valid session, and answers 401 to a forged or expired one.
 
@@ -31,6 +31,12 @@ More in the brick's [README](../../bricks/core-auth/README.md).
 | POST | `/api/auth/email-change/request` | Email a code to the caller's new address |
 | POST | `/api/auth/email-change/confirm` | Change the caller's email with the code |
 | POST | `/api/auth/account/delete` | Delete the caller's account |
+| GET | `/api/auth/two-factor` | Whether the caller has two-factor sign-in on |
+| POST | `/api/auth/two-factor/setup` | Get a new authenticator secret to scan |
+| POST | `/api/auth/two-factor/enable` | Turn on two-factor sign-in with a first code |
+| POST | `/api/auth/two-factor/disable` | Turn off two-factor sign-in with a code |
+| POST | `/api/auth/two-factor/recovery-codes` | Replace the caller's recovery codes |
+| POST | `/api/auth/two-factor/verify` | Finish a sign-in with a second-factor code |
 | ALL | `/api/auth/*` | The auth library's own endpoints |
 
 ## Settings
@@ -57,6 +63,7 @@ More in the brick's [README](../../bricks/core-auth/README.md).
 
 - `0001_core_auth.sql`
 - `0002_passkeys.sql`
+- `0003_two_factor.sql`
 
 ## Conformance
 
@@ -68,7 +75,7 @@ Skipped conformance checks:
 
 ## Attack tests
 
-Cross-tenant attack suite: 163 cases over 27 routes, 0 failures. What it attacks: [threat model](../threat-model.md).
+Cross-tenant attack suite: 198 cases over 33 routes, 0 failures. What it attacks: [threat model](../threat-model.md).
 
 | Method | Route | Cases | Failures |
 | :-- | :-- | --: | :-- |
@@ -92,12 +99,18 @@ Cross-tenant attack suite: 163 cases over 27 routes, 0 failures. What it attacks
 | POST | `/api/auth/passkey/verify-registration` | 6 | 0 |
 | POST | `/api/auth/email-change/request` | 7 | 0 |
 | POST | `/api/auth/email-change/confirm` | 7 | 0 |
+| POST | `/api/auth/two-factor/verify` | 6 | 0 |
+| POST | `/api/auth/two-factor/setup` | 6 | 0 |
+| POST | `/api/auth/two-factor/enable` | 6 | 0 |
+| POST | `/api/auth/two-factor/disable` | 6 | 0 |
+| POST | `/api/auth/two-factor/recovery-codes` | 6 | 0 |
 | GET | `/api/auth/methods` | 5 | 0 |
 | POST | `/api/auth/logout` | 6 | 0 |
 | GET | `/api/auth/me` | 5 | 0 |
 | GET | `/api/auth/sessions` | 6 | 0 |
 | POST | `/api/auth/sessions/revoke-others` | 7 | 0 |
 | POST | `/api/auth/account/delete` | 7 | 0 |
+| GET | `/api/auth/two-factor` | 5 | 0 |
 | DELETE | `/api/auth/sessions/:id` | 9 | 0 |
 
 Not attacked:
@@ -123,12 +136,19 @@ Not attacked:
 | POST | `/api/auth/passkey/verify-authentication` | UNAUTH | core-auth sign-up/sign-in/session endpoints (Better Auth) are public by design |
 | GET | `/api/auth/passkey/generate-register-options` | UNAUTH | core-auth sign-up/sign-in/session endpoints (Better Auth) are public by design |
 | POST | `/api/auth/passkey/verify-registration` | UNAUTH | core-auth sign-up/sign-in/session endpoints (Better Auth) are public by design |
+| POST | `/api/auth/two-factor/verify` | UNAUTH | core-auth sign-up/sign-in/session endpoints (Better Auth) are public by design |
+| POST | `/api/auth/two-factor/setup` | UNAUTH | core-auth sign-up/sign-in/session endpoints (Better Auth) are public by design |
+| POST | `/api/auth/two-factor/enable` | UNAUTH | core-auth sign-up/sign-in/session endpoints (Better Auth) are public by design |
+| POST | `/api/auth/two-factor/disable` | UNAUTH | core-auth sign-up/sign-in/session endpoints (Better Auth) are public by design |
+| POST | `/api/auth/two-factor/recovery-codes` | UNAUTH | core-auth sign-up/sign-in/session endpoints (Better Auth) are public by design |
 | GET | `/api/auth/methods` | UNAUTH | core-auth sign-up/sign-in/session endpoints (Better Auth) are public by design |
 | POST | `/api/auth/logout` | UNAUTH | core-auth sign-up/sign-in/session endpoints (Better Auth) are public by design |
 | GET | `/api/auth/me` | UNAUTH | core-auth sign-up/sign-in/session endpoints (Better Auth) are public by design |
+| GET | `/api/auth/two-factor` | UNAUTH | core-auth sign-up/sign-in/session endpoints (Better Auth) are public by design |
 | ALL | `/api/auth/*` | * | middleware (anonymous), not an endpoint |
 | ALL | `/api/auth/magic-link/verify` | * | middleware (anonymous), not an endpoint |
 | ALL | `/api/auth/passkey/*` | * | middleware (anonymous), not an endpoint |
+| ALL | `/api/auth/change-password` | * | middleware (anonymous), not an endpoint |
 | ALL | `/api/auth/*` | * | catch-all handler, public auth (core-auth Better Auth; sign-up/sign-in are public by design) |
 
 ---

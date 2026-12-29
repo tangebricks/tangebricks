@@ -2,7 +2,7 @@
 
 # Multi-Tenant Hierarchy
 
-`@tangebricks/multi-workspace` · version 2.1.0 · production tier · identity
+`@tangebricks/multi-workspace` · version 2.2.0 · production tier · identity
 
 > Multi-tenant workspace partitioning, membership roles, and tenant isolation middleware.
 
@@ -31,6 +31,7 @@ No secrets.
 
 - `0001_multi_workspace.sql`
 - `0002_invite_email_expiry.sql`
+- `0003_two_factor_rule.sql`
 
 ## Conformance
 
@@ -42,7 +43,7 @@ Skipped conformance checks:
 
 ## Attack tests
 
-Cross-tenant attack suite: 108 cases over 13 routes, 0 failures. What it attacks: [threat model](../threat-model.md).
+Cross-tenant attack suite: 127 cases over 15 routes, 0 failures. What it attacks: [threat model](../threat-model.md).
 
 | Method | Route | Cases | Failures |
 | :-- | :-- | --: | :-- |
@@ -54,6 +55,8 @@ Cross-tenant attack suite: 108 cases over 13 routes, 0 failures. What it attacks
 | POST | `/api/workspaces/:id/invites` | 10 | 0 |
 | GET | `/api/workspaces/:id/members` | 9 | 0 |
 | PATCH | `/api/workspaces/:id` | 10 | 0 |
+| GET | `/api/workspaces/:id/two-factor` | 9 | 0 |
+| PUT | `/api/workspaces/:id/two-factor` | 10 | 0 |
 | PATCH | `/api/workspaces/:id/members/:userId` | 10 | 0 |
 | GET | `/api/workspaces/:id/invites` | 9 | 0 |
 | DELETE | `/api/workspaces/:id/members/:userId` | 9 | 0 |
@@ -68,6 +71,7 @@ Not attacked:
 | DELETE | `/api/workspaces/:id/invites/:token` | ID_GUESS | no B row id fits every path param after seeding |
 | ALL | `/api/workspaces` | * | middleware (refuseApiKey), not an endpoint |
 | ALL | `/api/workspaces/*` | * | middleware (refuseApiKey), not an endpoint |
+| ALL | `/api/workspaces/*` | * | middleware (twoFactorGate), not an endpoint |
 
 ---
 

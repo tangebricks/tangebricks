@@ -71,16 +71,18 @@ export {
 } from "./payment-gateway.ts";
 export type { ExpectedPayment, GatewayOrder, PaymentCheck, PaymentGateway, PaymentMismatchField, WebhookVerification } from "./payment-gateway.ts";
 export type { NotConfiguredCode } from "./not-configured.ts";
-export type { RequestContext } from "./request-context.ts";
+export type { RequestContext, SecondFactorState } from "./request-context.ts";
 export {
   API_KEY_AUTHENTICATION,
   API_KEY_CREATOR_VAR,
   API_KEY_USER_PREFIX,
   AUTHENTICATED_BY_VAR,
   PERMISSION_RESOLVER_VAR,
+  SECOND_FACTOR_VAR,
   apiKeyCreatorId,
   isApiKeyRequest,
   refuseApiKeyCaller,
+  secondFactorOf,
 } from "./request-context.ts";
 export { PLATFORM_OPERATORS_ENV, isPlatformOperator, platformOperatorIds } from "./platform-operator.ts";
 export { WORKSPACE_ADMIN_ROLES, WORKSPACE_OWNER_ROLES, authUserId, platformOperatorRefusal, workspaceRoleRefusal } from "./authorise.ts";

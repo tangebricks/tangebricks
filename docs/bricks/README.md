@@ -9,7 +9,7 @@
 | [audit-trail](audit-trail.md) | Audit Trail & Compliance Ledger | production | 32 cases over 5 routes, 0 failures |
 | [binary-assets](binary-assets.md) | Binary Asset Pipeline | beta | 48 cases over 6 routes, 0 failures |
 | [checkout-gateway](checkout-gateway.md) | Multi-Gateway Checkout & Taxes | beta | 50 cases over 7 routes, 0 failures |
-| [core-auth](core-auth.md) | Core Authentication | production | 163 cases over 27 routes, 0 failures |
+| [core-auth](core-auth.md) | Core Authentication | production | 198 cases over 33 routes, 0 failures |
 | [credit-wallet](credit-wallet.md) | Ledger & Credit Wallet | beta | 92 cases over 14 routes, 0 failures |
 | [cron-alarms](cron-alarms.md) | Cron & Distributed Alarms | beta | 53 cases over 6 routes, 0 failures |
 | [data-privacy-gdpr](data-privacy-gdpr.md) | Data Privacy & GDPR Toolkit | beta | 67 cases over 9 routes, 0 failures |
@@ -23,7 +23,7 @@
 | [live-chat](live-chat.md) | Live Chat & Support Messenger | beta | 78 cases over 10 routes, 0 failures |
 | [llm-gateway](llm-gateway.md) | LLM Gateway & Prompt Router | beta | 40 cases over 6 routes, 0 failures |
 | [metered-usage](metered-usage.md) | Metered Usage & Event Ingestion | production | 26 cases over 4 routes, 0 failures |
-| [multi-workspace](multi-workspace.md) | Multi-Tenant Hierarchy | production | 108 cases over 13 routes, 0 failures |
+| [multi-workspace](multi-workspace.md) | Multi-Tenant Hierarchy | production | 127 cases over 15 routes, 0 failures |
 | [oidc-verify](oidc-verify.md) | OIDC Verification | beta | not applicable (no HTTP routes) |
 | [omnichannel-outbound](omnichannel-outbound.md) | Omnichannel Outbound Dispatcher | beta | 109 cases over 15 routes, 0 failures |
 | [outbound-webhooks](outbound-webhooks.md) | Outbound Developer Webhooks | beta | 58 cases over 8 routes, 0 failures |

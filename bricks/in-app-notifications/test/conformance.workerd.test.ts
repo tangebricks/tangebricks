@@ -8,6 +8,7 @@ import m0001 from "../migrations/0001_in_app_notifications.sql?raw";
 import m0002 from "../migrations/0002_notification_idempotency.sql?raw";
 import mw0001 from "../../multi-workspace/migrations/0001_multi_workspace.sql?raw";
 import mw0002 from "../../multi-workspace/migrations/0002_invite_email_expiry.sql?raw";
+import mw0003 from "../../multi-workspace/migrations/0003_two_factor_rule.sql?raw";
 import { createNotificationRoutes } from "../src/index.ts";
 
 // The routes read the user and workspace from the verified context only; conformanceContext stands in for the identity
@@ -37,6 +38,7 @@ runBrickConformance({
     "migrations/0002_notification_idempotency.sql": m0002,
     "zz-multi-workspace/0001_multi_workspace.sql": mw0001,
     "zz-multi-workspace/0002_invite_email_expiry.sql": mw0002,
+    "zz-multi-workspace/0003_two_factor_rule.sql": mw0003,
     "zz-multi-workspace/0003_conformance_memberships.sql": MEMBERSHIP_FIXTURE,
   },
   // multi-workspace's registry: a workspace row is keyed by its own id, which is the workspace.

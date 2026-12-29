@@ -2,6 +2,7 @@ import type { Context, MiddlewareHandler } from "hono";
 import { z } from "zod";
 import type { AuthUser, D1Like, RequestContext } from "@tangebricks/sdk";
 import { WORKSPACE_ADMIN_ROLES, isApiKeyRequest, systemScope } from "@tangebricks/sdk";
+import { membershipWithRule, twoFactorRefusal } from "./two-factor-rule.ts";
 
 export type { AuthUser, RequestContext };
 
@@ -70,13 +71,11 @@ export const workspaceMiddleware: MiddlewareHandler<WorkspaceEnv> = async (c, ne
   const workspaceId = requested.data;
 
   try {
-    const member = await systemScope(c.env.DB, "workspace middleware membership check")
-      .raw(
-        "SELECT m.role AS role, w.suspended AS suspended FROM mw_members m JOIN mw_workspaces w ON m.workspace_id = w.id WHERE m.workspace_id = ? AND m.user_id = ?",
-        [workspaceId, user.uid],
-      )
-      .first<{ role: WorkspaceRole; suspended: number }>();
+    const member = await membershipWithRule(c.env.DB, "workspace middleware membership check", workspaceId, user.uid as string);
     if (!member) return c.json({ error: "Not a member of this workspace" }, 403);
+    // Story 14.8: the workspace may require two-factor sign-in of this member.
+    const refused = await twoFactorRefusal(c, user.uid as string, member);
+    if (refused) return refused;
 
     c.set("workspace", { id: workspaceId, role: member.role, suspended: Boolean(member.suspended) });
     // A membership row matched `user.uid`, so it is a string here.

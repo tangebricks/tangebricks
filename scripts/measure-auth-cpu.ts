@@ -21,6 +21,7 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { SoftwareAuthenticator } from "../bricks/core-auth/test/support/software-authenticator.ts";
+import { totpCode, totpStep } from "../bricks/core-auth/src/totp.ts";
 import type { CreationOptionsJSON, RequestOptionsJSON } from "../bricks/core-auth/test/support/software-authenticator.ts";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -80,9 +81,12 @@ const MIGRATION = readFileSync(new URL("../bricks/core-auth/migrations/0001_core
 // Story 6.18: the passkey table.
 const PASSKEY_MIGRATION = readFileSync(new URL("../bricks/core-auth/migrations/0002_passkeys.sql", import.meta.url), "utf8");
 
+// Story 14.8: two-factor sign-in.
+const TWO_FACTOR_MIGRATION = readFileSync(new URL("../bricks/core-auth/migrations/0003_two_factor.sql", import.meta.url), "utf8");
+
 const ENTRY = `
 import { Hono } from "hono";
-import { applyMigration } from "./packages/sdk/src/index.ts";
+import { PX_RATE_LIMITS_DDL, applyMigration } from "./packages/sdk/src/index.ts";
 import { createAuthRoutes, sessionMiddleware } from "./bricks/core-auth/src/index.ts";
 const codes = new Map();
 const mailer = {
@@ -109,6 +113,8 @@ app.get("/__noop", (c) => c.text("ok"));
 app.post("/__setup", async (c) => {
   await applyMigration(c.env.DB, c.env.MIGRATION_SQL);
   await applyMigration(c.env.DB, c.env.PASSKEY_MIGRATION_SQL);
+  await applyMigration(c.env.DB, c.env.TWO_FACTOR_MIGRATION_SQL);
+  await applyMigration(c.env.DB, PX_RATE_LIMITS_DDL);
   await passkeyFixture();
   return c.text("ok");
 });
@@ -199,6 +205,7 @@ const mf = new Miniflare(
     bindings: {
       MIGRATION_SQL: MIGRATION,
       PASSKEY_MIGRATION_SQL: PASSKEY_MIGRATION,
+      TWO_FACTOR_MIGRATION_SQL: TWO_FACTOR_MIGRATION,
       BETTER_AUTH_SECRET: "test-only-bench-secret-0123456789abcdef0123",
       PX_ALLOWED_ORIGINS: ORIGIN,
       GITHUB_CLIENT_ID: "bench-github-client-id",
@@ -265,6 +272,26 @@ async function userWithPasskey(): Promise<SoftwareAuthenticator> {
   const response = await authenticator.create(JSON.parse(options.text) as CreationOptionsJSON, ORIGIN);
   expectStatus("register (setup)", await send("POST", "/api/auth/passkey/verify-registration", { response }, { cookie: cookiesOf(options, cookie) }), 200);
   return authenticator;
+}
+/** Story 14.8: a new user with two-factor on; the recovery codes, and the next app code (the enabling one is used up). */
+async function userWithTwoFactor(): Promise<{ email: string; recoveryCodes: string[]; nextCode: string }> {
+  const email = freshEmail();
+  const signedIn = await send("POST", "/api/auth/sign-in/email-otp", { email, otp: await codeFor(email) });
+  expectStatus("sign up by code (setup)", signedIn, 200);
+  const cookie = cookiesOf(signedIn);
+  const setup = await send("POST", "/api/auth/two-factor/setup", undefined, { cookie });
+  expectStatus("two-factor set-up (setup)", setup, 200);
+  const { secret } = JSON.parse(setup.text) as { secret: string };
+  const step = totpStep(Date.now());
+  const on = await send("POST", "/api/auth/two-factor/enable", { code: await totpCode(secret, step) }, { cookie });
+  expectStatus("two-factor enable (setup)", on, 200);
+  const { recoveryCodes } = JSON.parse(on.text) as { recoveryCodes: string[] };
+  return { email, recoveryCodes, nextCode: await totpCode(secret, step + 1) };
+}
+async function challengeFor(email: string): Promise<string> {
+  const reply = await send("POST", "/api/auth/sign-in/email-otp", { email, otp: await codeFor(email) });
+  expectStatus("first step (setup)", reply, 403);
+  return (JSON.parse(reply.text) as { twoFactor: { challenge: string } }).twoFactor.challenge;
 }
 async function codeFor(email: string): Promise<string> {
   expectStatus("send code (setup)", await send("POST", "/api/auth/email-otp/send-verification-otp", { email, type: "sign-in" }), 200);
@@ -369,6 +396,27 @@ const CANDIDATES: Candidate[] = [
       expectStatus("sign-in options (setup)", options, 200);
       const response = await authenticator.get(JSON.parse(options.text) as RequestOptionsJSON, ORIGIN);
       return timedRequest("passkey sign-in", "POST", "/api/auth/passkey/verify-authentication", { response }, [200], { cookie: cookiesOf(options) });
+    },
+  },
+  {
+    label: "two-factor: email code, first step (challenge)",
+    prepare: async () => {
+      const { email } = await userWithTwoFactor();
+      return timedRequest("first step", "POST", "/api/auth/sign-in/email-otp", { email, otp: await codeFor(email) }, [403]);
+    },
+  },
+  {
+    label: "two-factor: second step, app code",
+    prepare: async () => {
+      const { email, nextCode } = await userWithTwoFactor();
+      return timedRequest("app code", "POST", "/api/auth/two-factor/verify", { challenge: await challengeFor(email), code: nextCode }, [200]);
+    },
+  },
+  {
+    label: "two-factor: second step, recovery code",
+    prepare: async () => {
+      const { email, recoveryCodes } = await userWithTwoFactor();
+      return timedRequest("recovery code", "POST", "/api/auth/two-factor/verify", { challenge: await challengeFor(email), code: recoveryCodes[0] }, [200]);
     },
   },
   {

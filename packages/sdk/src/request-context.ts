@@ -59,3 +59,27 @@ export function refuseApiKeyCaller(c: unknown): Response | undefined {
  * permission's declared default roles when it is not.
  */
 export const PERMISSION_RESOLVER_VAR = "permissionResolver";
+
+/**
+ * Story 14.8: the request variable that holds what the identity brick knows about the signed-in user's second factor
+ * (`SecondFactorState`). core-auth sets it for a session of its own; it is absent for every other kind of caller.
+ */
+export const SECOND_FACTOR_VAR = "secondFactor";
+
+/** Asked only when a workspace has a two-factor rule, so a request that needs neither answer costs nothing. */
+export interface SecondFactorState {
+  /** Whose state this is: it says nothing about another user a later identity step may have set. */
+  readonly userId: string;
+  /** Whether the user has two-factor sign-in on. While it is, every session of theirs has passed it. */
+  enabled(): Promise<boolean>;
+  /** Whether this session signed in and passed the second factor within the step-up window. */
+  provenRecently(): Promise<boolean>;
+}
+
+/** The second-factor state of `userId` in this request, or undefined when there is none (then assume no second factor). */
+export function secondFactorOf(c: unknown, userId: string): SecondFactorState | undefined {
+  const get = (c as { get?: (key: string) => unknown } | undefined)?.get;
+  if (typeof get !== "function") return undefined;
+  const value = get.call(c, SECOND_FACTOR_VAR) as SecondFactorState | undefined;
+  return value && value.userId === userId && typeof value.enabled === "function" && typeof value.provenRecently === "function" ? value : undefined;
+}
