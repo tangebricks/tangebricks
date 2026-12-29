@@ -27,6 +27,7 @@
     "lint:studio-ui": "node scripts/lint-studio-ui.ts",
     "lint:simulated": "node scripts/check-no-simulated-success.ts --bundle",
     "lint:workspace-id": "node scripts/lint-workspace-id-source.ts",
+    "studio:routes": "node scripts/studio-route-inventory.ts",
     "lint:route-permissions": "node scripts/lint-route-permissions.ts",
     "routes:schemas": "node scripts/lint-route-permissions.ts --write-schemas",
     "lint:tenant-queries": "node scripts/lint-tenant-queries.ts",
