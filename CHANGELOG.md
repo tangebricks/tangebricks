@@ -23,6 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The upgrade command can cross a platform minor.** `npx @tangebricks/cli@latest upgrade` could not take an app from
+  0.6 to a 0.7 release: some bricks were held back on the old sdk while others moved to the new one, and npm refused the
+  mix (ERESOLVE). It now moves only a set npm can install, and the dry run ends with the exact command, each
+  `--accept-major` included. Wiring a new release needs in `src/index.ts` (a route option, a rate limit, a table in the
+  workspace purge) is merged into your file, shown first, and your own changes stay; where it is not clear that they do, the brick is held back. When something is really in the way,
+  the dry run names it and says what to do, and nothing is written. The command also no longer suggests `npm test` to an
+  app without that script. See [Upgrading an app](docs/upgrading-an-app.md#moves-that-go-together).
 - **The upgrade command keeps an app's `hono` in step with its bricks.** `npx @tangebricks/cli@latest upgrade` used to
   raise the bricks and leave the app's own `hono` behind, so npm installed several copies and the app no longer
   type-checked. It now raises an older `hono` with them and, when a package stays on another version, adds npm's

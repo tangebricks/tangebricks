@@ -29,7 +29,8 @@ A brick also runs platform code, so a new `sdk` can change an answer that bricks
 same. The release notes then name the bricks it affects.
 
 **Before 1.0, a minor version can break.** The platform packages are at 0.x, so read a minor move of one (0.6 to 0.7) as
-you would a major. Experimental bricks are not published, so nothing is promised about their versions.
+you would a major. It also moves every brick at once, because each brick is built for one minor of the sdk
+([Moves that go together](upgrading-an-app.md#moves-that-go-together)). Experimental bricks are not published, so nothing is promised about their versions.
 
 Two tools hold you to this. The upgrade command leaves out a major, a 0.x minor and any prerelease move until you accept
 it by name ([Majors](upgrading-an-app.md#majors)). Studio refuses to deploy a major brick upgrade until someone
