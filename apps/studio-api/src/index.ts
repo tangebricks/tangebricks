@@ -8745,7 +8745,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       },
     });
 
-    const verified = await verifyDeployTokenForRoute(c.env, plaintextToken, parsed.data.accountId);
+    const verified = await verifyDeployTokenForRoute(c.env, plaintextToken, parsed.data.accountId, appOptions.deploy);
     if (!verified.ok) return verified.response;
     const verification = verified.report;
 
@@ -8966,7 +8966,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       }
     }
 
-    const recheckVerified = await verifyDeployTokenForRoute(c.env, tokenToVerify, existingMeta.accountId);
+    const recheckVerified = await verifyDeployTokenForRoute(c.env, tokenToVerify, existingMeta.accountId, appOptions.deploy);
     if (!recheckVerified.ok) return recheckVerified.response;
     const verification = recheckVerified.report;
 
@@ -9220,10 +9220,11 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     env: StudioApiEnv,
     token: string,
     accountId: string | undefined,
+    deployOptions: StudioDeployOptions | undefined,
   ): Promise<{ ok: true; report: Awaited<ReturnType<typeof verifyCloudflareToken>> } | { ok: false; response: Response }> {
     let client: CloudflareApiClient;
     try {
-      client = getStudioVerificationClient(env, appOptions.deploy);
+      client = getStudioVerificationClient(env, deployOptions);
     } catch (error) {
       return {
         ok: false,
@@ -13127,7 +13128,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const inlineToken = (bodyData?.token ?? bodyData?.apiToken ?? "").trim();
     let inlineVerification: Extract<Awaited<ReturnType<typeof verifyDeployTokenForRoute>>, { ok: true }>["report"] | null = null;
     if (inlineToken) {
-      const inlineVerified = await verifyDeployTokenForRoute(c.env, inlineToken, bodyData?.accountId);
+      const inlineVerified = await verifyDeployTokenForRoute(c.env, inlineToken, bodyData?.accountId, appOptions.deploy);
       if (!inlineVerified.ok) return inlineVerified.response;
       const verification = inlineVerified.report;
       inlineVerification = verification;
