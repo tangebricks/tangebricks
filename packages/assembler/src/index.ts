@@ -114,6 +114,8 @@ export type { ArtifactHashes, CompositeBuildHashInput } from "./hash.ts";
 export { handleTail, renderTailWorker, renderTailWrangler, shouldAlert } from "./tail-worker.ts";
 export type { TailTraceItem } from "./tail-worker.ts";
 
+export { missingBrickMessage, retiredBrick, retiredBrickIds } from "./retired-bricks.ts";
+export type { RetiredBrick } from "./retired-bricks.ts";
 export { FIDELITY_CODES } from "./integration-fidelity-codes.ts";
 export type { FidelityCodeInfo, FidelityCodeName, FidelityCodeStatus } from "./integration-fidelity-codes.ts";
 

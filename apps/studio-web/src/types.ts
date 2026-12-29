@@ -10,6 +10,7 @@ import {
   isMoneyNodeType,
   isTriggerStepType,
   normalizeBlueprintState,
+  replayCatalog,
   semanticHash as canonicalSemanticHash,
 } from "@tangebricks/blueprint";
 import { extractStepExpressionPills, extractTemplatePlaceholders, validateStepExpression } from "@tangebricks/runtime/expressions";
@@ -31,6 +32,7 @@ import type {
   WorkflowNode,
   WorkflowTrigger,
 } from "@tangebricks/blueprint";
+import { retiredManifest } from "./retired-brick.ts";
 import catalogDataJson from "./catalog-data.json";
 import presetsDataJson from "./presets-data.json";
 
@@ -615,12 +617,18 @@ export function computeStudioReadiness(state: BlueprintState, catalog: Record<st
   return computeReadiness(canonical, toBlueprintCatalog(catalog), STUDIO_NODE_REGISTRY);
 }
 
+interface StudioOpsOptions {
+  /** The ops are stored history, so a brick retired since they were made is taken as it was (story 14.5). */
+  replay?: boolean;
+}
+
 export function applyStudioOps(
   baseState: BlueprintState,
   ops: ReadonlyArray<Record<string, unknown>>,
   catalog: Record<string, CatalogBrickManifest> = DEFAULT_CATALOG,
+  { replay = false }: StudioOpsOptions = {},
 ): BlueprintState {
-  const bpCatalog = toBlueprintCatalog(catalog);
+  const bpCatalog = replay ? replayCatalog(toBlueprintCatalog(catalog)) : toBlueprintCatalog(catalog);
   const canonicalBase = normalizeBlueprintState(baseState as CanonicalBlueprintState);
   const normalizedOps: Array<Record<string, unknown> & { opId: string }> = ops.map((rawOp, idx) => ({
     ...rawOp,
@@ -1164,7 +1172,8 @@ export function computeBrickDisableImpact(
   state: BlueprintState | null,
   catalog: Record<string, CatalogBrickManifest> = DEFAULT_CATALOG,
 ): BrickDisableImpact | null {
-  const manifest = catalog[brickId];
+  // Story 14.5: a retired brick has no entry, but a project that still lists it can turn it off.
+  const manifest = catalog[brickId] ?? retiredManifest(brickId);
   if (!manifest) return null;
 
   const enabledIds = [...new Set((state?.bricks ?? []).map((b) => b.id))];
@@ -1966,8 +1975,9 @@ export function computeStudioInverseOps(
   baseState: BlueprintState,
   ops: ReadonlyArray<Record<string, unknown>>,
   catalog: Record<string, CatalogBrickManifest> = DEFAULT_CATALOG,
+  { replay = false }: StudioOpsOptions = {},
 ): Array<Record<string, unknown>> {
-  const bpCatalog = toBlueprintCatalog(catalog);
+  const bpCatalog = replay ? replayCatalog(toBlueprintCatalog(catalog)) : toBlueprintCatalog(catalog);
   const canonicalBase = normalizeBlueprintState(baseState as CanonicalBlueprintState);
   const normalizedOps: Array<Record<string, unknown> & { opId: string }> = ops.map((rawOp, idx) => ({
     ...rawOp,
@@ -2013,7 +2023,7 @@ export function reconstructBlueprintStateAtRevision(
     for (const rev of ascending) {
       if (rev.revision > targetRev) break;
       if (rev.ops && rev.ops.length > 0) {
-        state = applyStudioOps(state, rev.ops, catalog);
+        state = applyStudioOps(state, rev.ops, catalog, { replay: true });
       }
     }
     return state;
@@ -2025,7 +2035,7 @@ export function reconstructBlueprintStateAtRevision(
     for (const rev of descending) {
       if (rev.revision <= targetRev) break;
       if (rev.revision <= currentRev && rev.inverseOps && rev.inverseOps.length > 0) {
-        state = applyStudioOps(state, rev.inverseOps, catalog);
+        state = applyStudioOps(state, rev.inverseOps, catalog, { replay: true });
       }
     }
     return state;
@@ -2052,7 +2062,7 @@ export function reconstructRevisionInverseOps(
   }
   const parentRev = rev.parentRevision ?? Math.max(0, targetRev - 1);
   const parentState = reconstructBlueprintStateAtRevision(project, revisions, parentRev, currentState, currentRev, catalog);
-  return computeStudioInverseOps(parentState, rev.ops, catalog);
+  return computeStudioInverseOps(parentState, rev.ops, catalog, { replay: true });
 }
 
 export interface StudioValidationIssue {

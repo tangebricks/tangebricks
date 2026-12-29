@@ -1,6 +1,6 @@
 /**
  * Platform operators are the people who may write all-tenant tables (global feature-flag and meter definitions, plan
- * prices) and create platform super-admins. A caller is an operator only when their user id is listed in the
+ * prices). A caller is an operator only when their user id is listed in the
  * `PX_PLATFORM_OPERATORS` env var (comma-separated). No value, an empty value, or a value that is not a string means
  * nobody is an operator, so every operator-only write is refused (fail closed). Workspace roles never count here: a
  * workspace owner is not a platform operator.

@@ -6,6 +6,8 @@ import { readinessCopy, subjectOfIssue } from "../../copy/readiness.ts";
 import { useCan } from "../../data/permissions.ts";
 import type { BricksTab, StudioView } from "../../navigation.ts";
 import { canvasLock, canvasLockReason, useStudioStore } from "../../store.ts";
+import { retiredBrick } from "@tangebricks/assembler";
+import { RetiredBrickNotice } from "../_shared/retired-brick.tsx";
 import { TurnOffSheet } from "../_shared/turn-off-sheet.tsx";
 import { TurnOnSheet } from "../_shared/turn-on-sheet.tsx";
 import { DEFAULT_INTEGRATIONS, computeStudioValidationIssues } from "../../types.ts";
@@ -193,7 +195,10 @@ export function BricksPage() {
   const appBricks = visibleBricks(manifests, enabledIds, { ...filters, tab: "app", query: "", category: "" });
   const catalogBricks = visibleBricks(manifests, enabledIds, { ...filters, tab: "catalog", query: "", category: "" });
   const catalogApps = visibleApps(apps, { ...filters, tab: "catalog", query: "", category: "" });
-  const missing = [...enabledIds].filter((id) => !catalog[id]);
+  const absent = [...enabledIds].filter((id) => !catalog[id]);
+  // Story 14.5: a retired brick never comes back to the catalog, so it gets its own notice with Turn off.
+  const retired = absent.filter((id) => retiredBrick(id));
+  const missing = absent.filter((id) => !retiredBrick(id));
 
   const shownBricks = visibleBricks(manifests, enabledIds, filters);
   const shownApps = visibleApps(apps, filters);
@@ -311,7 +316,7 @@ export function BricksPage() {
           }),
         )
       );
-  } else if (filters.tab === "app" && appBricks.length === 0 && missing.length === 0) {
+  } else if (filters.tab === "app" && appBricks.length === 0 && absent.length === 0) {
     content = (
       <div data-testid="bricks-app-empty" className="rounded-md elev-1">
         <EmptyState
@@ -436,6 +441,11 @@ export function BricksPage() {
                       />
                     </div>
                   ) : null}
+                  {filters.tab === "app"
+                    ? retired.map((id) => (
+                        <RetiredBrickNotice key={id} brickId={id} {...(edit.allowed && !lock && !isMutating ? { onTurnOff: openDisable } : {})} />
+                      ))
+                    : null}
                   {missing.length > 0 && filters.tab === "app" ? (
                     <div data-testid="bricks-partial">
                       <Callout variant="warn" title={BRICKS_COPY.partialTitle(missing.length)}>

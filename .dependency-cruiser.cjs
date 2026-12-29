@@ -64,7 +64,6 @@ const CREDIT_WIDGET = "bricks/credit-wallet/client/CreditWidget.tsx";
 const EXCEPTIONS = {
   "brick-no-path-into-other-brick": [
     ...[
-      "bricks/admin-console/test/admin.test.ts",
       "bricks/agent-sandbox/test/agent.test.ts",
       "bricks/audit-trail/test/audit.test.ts",
       "bricks/audit-trail/test/conformance.workerd.test.ts",

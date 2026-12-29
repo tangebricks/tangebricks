@@ -147,7 +147,7 @@ export const TURN_OFF_COPY = {
   cancel: "Cancel",
   confirm: (count: number, name: string) => (count > 1 ? `Turn off ${count} bricks` : `Turn off ${name}`),
   confirmTitle: (name: string) => `Turn off ${name}?`,
-  confirmConsequence: (name: string, others: number, workflows: number, signIn = false) =>
+  confirmConsequence: (name: string, others: number, workflows: number, signIn = false, retired = false) =>
     [
       others === 0
         ? `${name} turns off.`
@@ -156,7 +156,7 @@ export const TURN_OFF_COPY = {
           : `${name} and ${others} bricks that need it turn off.`,
       workflows === 0 ? "" : workflows === 1 ? "1 workflow loses steps it uses." : `${workflows} workflows lose steps they use.`,
       signIn ? "Sign-in goes back to the test sign-in." : "",
-      "Ctrl+Z brings it all back.",
+      retired ? RETIRED_BRICK_COPY.noReturn : "Ctrl+Z brings it all back.",
     ]
       .filter(Boolean)
       .join(" "),
@@ -167,6 +167,16 @@ export const TURN_OFF_COPY = {
   changedTitle: "This project changed while the sheet was open.",
   changedBody: "Nothing was turned off. Check what turns off now, then confirm again.",
   summary: (name: string, dependents: string[]) => (dependents.length > 0 ? `Turn off ${name} and ${dependents.join(", ")}` : `Turn off ${name}`),
+} as const;
+
+/** Story 14.5: a brick the project still lists that was taken out of the catalog for good. */
+export const RETIRED_BRICK_COPY = {
+  title: (brick: string, replacement: string) => `${brick} was retired. ${replacement} replaces it.`,
+  body: (replacement: string) =>
+    `Your app can't be built or deployed while it's on. Turn it off, then turn on ${replacement} if you need what it did. Its tables stay in your database.`,
+  turnOff: (brick: string) => `Turn off ${brick}`,
+  removes: "Its routes go with your next deploy. Its tables, and the rows in them, stay in your database.",
+  noReturn: "It was retired, so it can't be turned on again.",
 } as const;
 
 // Story 10.4 (EXPERIENCE.md Bricks, Inspector, Fix-it pattern; component-specs 3, 4, 11): the brick inspector's

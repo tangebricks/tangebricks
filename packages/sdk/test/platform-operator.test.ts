@@ -67,6 +67,13 @@ describe("workspaceRoleRefusal / platformOperatorRefusal (story 0.6)", () => {
     expect(await platformOperatorRefusal(env, { uid: "op" }, undefined)).toBeUndefined();
     expect(await platformOperatorRefusal({}, { uid: "u1" }, ctx("member"), async (id) => id === "u1")).toBeUndefined();
     expect((await platformOperatorRefusal({}, { uid: "u2" }, undefined, async (id) => id === "u1"))?.status).toBe(403);
+    // Moved from admin-console's tests (story 14.5): a workspace owner is no operator by the brick's own source either, and
+    // a signed-out caller is refused before that source is asked.
+    expect((await platformOperatorRefusal({}, { uid: "u2" }, ctx("owner"), async () => false))?.status).toBe(403);
+    let asked = 0;
+    const anyone = () => ((asked += 1), true);
+    expect((await platformOperatorRefusal(env, undefined, undefined, anyone))?.status).toBe(401);
+    expect(asked).toBe(0);
     // An empty ctx.userId falls back to the session user (same rule as the oauth-server route).
     expect(await platformOperatorRefusal(env, { uid: "op" }, Object.freeze({ userId: "", workspaceId: "ws1", role: "member" }))).toBeUndefined();
     // The operator refusal keeps its body (story 4.23 changes the role refusal only).

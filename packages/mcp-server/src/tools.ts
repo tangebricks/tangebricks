@@ -5,6 +5,7 @@ import {
   assemble,
   checkBrickConfig,
   computeArtifactHashes,
+  missingBrickMessage,
   projectIntegrationToNodes,
   sha256Hex,
 } from "@tangebricks/assembler";
@@ -646,7 +647,7 @@ const getBrick: Tool = {
   },
   async run({ catalog }, args: { id: string }) {
     const entry = catalog.bricks[args.id];
-    if (!entry) return refuse(`unknown brick "${args.id}" (available: ${Object.keys(catalog.bricks).sort().join(", ")})`);
+    if (!entry) return refuse(missingBrickMessage(args.id, Object.keys(catalog.bricks).sort()));
     const { manifest } = entry;
     const entryAny = entry as unknown as Record<string, unknown>;
     const manifestAny = manifest as unknown as Record<string, unknown>;

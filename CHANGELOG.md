@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- **The admin-console brick is retired; use [platform-admin](docs/bricks/platform-admin.md)** (#153). It was quarantined,
+  its impersonation routes had no role check, and it was never published to npm. platform-admin covers credit grants,
+  workspace suspension, flag overrides and user approval, for the operators you list in `PX_PLATFORM_OPERATORS`. It has no
+  impersonation, on purpose, and no support or auditor roles, read-only workspaces or free-form workspace limits.
+  - A project that still lists admin-console opens as before, its history included. Studio, the MCP server and
+    `tangebricks eject` say that it was retired and name platform-admin, and Studio's Bricks page has a Turn off for it.
+    The project can't be built or deployed until it is off.
+  - No migration drops its tables. `adm_super_admins`, `adm_tenant_overrides` and `adm_impersonation_sessions` stay in a
+    database that has them, and nothing reads them any more. A data-privacy export or erasure no longer covers them, so
+    delete those rows yourself if you must.
+
 ### Fixed
 
 - **The upgrade command keeps an app's `hono` in step with its bricks.** `npx @tangebricks/cli@latest upgrade` used to

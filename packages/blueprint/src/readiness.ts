@@ -1,8 +1,8 @@
-import { assemble, secretDeclarations } from "@tangebricks/assembler";
+import { assemble, missingBrickMessage, secretDeclarations } from "@tangebricks/assembler";
 import type { BrickManifestFile, Catalog } from "@tangebricks/assembler";
 import { toyRegistry, validateGraph } from "@tangebricks/sdk";
 import type { Registry } from "@tangebricks/sdk";
-import { buildCatalogNodeRegistry } from "./apply.ts";
+import { buildCatalogNodeRegistry, retiredBrickFix } from "./apply.ts";
 import { catalogForState, registryForState } from "./integrations.ts";
 import { toAssemblerBlueprint } from "./schema.ts";
 import type { BlueprintState } from "./schema.ts";
@@ -53,8 +53,8 @@ export function computeReadiness(state: BlueprintState, baseCatalog: Catalog, ba
       needs.push({
         code: "UNKNOWN_BRICK",
         path: `bricks.${b.id}`,
-        message: `unknown brick "${b.id}" (available: ${available.join(", ") || "none"})`,
-        suggestedFix: `Remove unknown brick "${b.id}" or replace with a valid catalog brick`,
+        message: missingBrickMessage(b.id, available),
+        suggestedFix: retiredBrickFix(b.id, state) ?? `Remove unknown brick "${b.id}" or replace with a valid catalog brick`,
       });
     }
   }

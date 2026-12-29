@@ -1,4 +1,4 @@
-import { checkBrickConfig, projectIntegrationToNodes } from "@tangebricks/assembler";
+import { checkBrickConfig, missingBrickMessage, projectIntegrationToNodes, retiredBrick } from "@tangebricks/assembler";
 import type { Catalog } from "@tangebricks/assembler";
 import {
   catalogNodeToBrickManifest,
@@ -388,6 +388,15 @@ function misplacedRelationKeys(
     }));
 }
 
+/** What to do about a retired brick: remove it when the project has it on, else turn on its replacement. Undefined for any other brick. */
+export function retiredBrickFix(brickId: string, state: BlueprintState | undefined): string | undefined {
+  const retired = retiredBrick(brickId);
+  if (!retired) return undefined;
+  return state?.bricks.some((b) => b.id === brickId)
+    ? `Remove "${brickId}" with remove_brick, then enable "${retired.replacement}" with enable_brick if you need what it did`
+    : `Enable "${retired.replacement}" with enable_brick instead`;
+}
+
 export interface ApplyOpOptions {
   /**
    * Leave relation targets unchecked in this op: applyOps checks them once on the final state, so a batch may add an
@@ -425,8 +434,8 @@ export function applyOp(state: BlueprintState, rawOp: unknown, baseCatalog: Cata
             {
               code: "UNKNOWN_BRICK",
               path: `bricks.${op.brickId}`,
-              message: `unknown brick "${op.brickId}" (available: ${availableBricks.join(", ") || "none"})`,
-              suggestedFix: `Choose a valid brick id from the catalog (e.g. ${availableBricks.slice(0, 5).join(", ")})`,
+              message: missingBrickMessage(op.brickId, availableBricks),
+              suggestedFix: retiredBrickFix(op.brickId, state) ?? `Choose a valid brick id from the catalog (e.g. ${availableBricks.slice(0, 5).join(", ")})`,
             },
           ],
         };
@@ -487,8 +496,8 @@ export function applyOp(state: BlueprintState, rawOp: unknown, baseCatalog: Cata
             {
               code: "UNKNOWN_BRICK",
               path: `bricks.${op.brickId}`,
-              message: `unknown brick "${op.brickId}" (available: ${availableBricks.join(", ") || "none"})`,
-              suggestedFix: `Choose a valid brick id from the catalog`,
+              message: missingBrickMessage(op.brickId, availableBricks),
+              suggestedFix: retiredBrickFix(op.brickId, state) ?? `Choose a valid brick id from the catalog`,
             },
           ],
         };
@@ -553,8 +562,14 @@ export function applyOp(state: BlueprintState, rawOp: unknown, baseCatalog: Cata
             {
               code: isKnown ? "BRICK_NOT_ENABLED" : "UNKNOWN_BRICK",
               path: `bricks.${op.brickId}`,
-              message: isKnown ? `brick "${op.brickId}" is not enabled in project "${state.project}"` : `unknown brick "${op.brickId}"`,
-              suggestedFix: isKnown ? `Check enabled bricks before calling remove_brick` : `Specify a valid enabled brick id`,
+              message: isKnown
+                ? `brick "${op.brickId}" is not enabled in project "${state.project}"`
+                : retiredBrick(op.brickId)
+                  ? missingBrickMessage(op.brickId, availableBricks)
+                  : `unknown brick "${op.brickId}"`,
+              suggestedFix: isKnown
+                ? `Check enabled bricks before calling remove_brick`
+                : (retiredBrickFix(op.brickId, state) ?? `Specify a valid enabled brick id`),
             },
           ],
         };

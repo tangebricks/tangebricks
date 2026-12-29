@@ -1,9 +1,9 @@
-import { checkBrickConfig, secretDeclarations } from "@tangebricks/assembler";
+import { checkBrickConfig, missingBrickMessage, retiredBrick, secretDeclarations } from "@tangebricks/assembler";
 import type { Catalog } from "@tangebricks/assembler";
 import { checkGraphBudget, checkWire, parseEntities, toyRegistry, validateGraph } from "@tangebricks/sdk";
 import type { Registry } from "@tangebricks/sdk";
 import { z } from "zod";
-import { buildCatalogNodeRegistry, relationSuggestedFix } from "./apply.ts";
+import { buildCatalogNodeRegistry, relationSuggestedFix, retiredBrickFix } from "./apply.ts";
 import type { BlueprintValidationError } from "./apply.ts";
 import { computeReadiness } from "./readiness.ts";
 import type { ReadinessNeed } from "./readiness.ts";
@@ -576,6 +576,21 @@ export function toActionableIssue(raw: BlueprintValidationError | ReadinessNeed,
   }
 
   if (rawCode === "UNKNOWN_BRICK") {
+    // A retired brick: remove it when the project has it on, else turn on the brick that replaced it.
+    const retiredId = /^\/bricks\/([^/]+)$/.exec(pointer)?.[1] ?? "";
+    const retired = retiredBrick(retiredId);
+    if (retired) {
+      const isOn = ctx.state?.bricks.some((b) => b.id === retiredId) ?? false;
+      return {
+        code: "UNKNOWN_BRICK",
+        path: pointer,
+        message: raw.message,
+        suggestedFix: `Call apply_ops: ${retiredBrickFix(retiredId, ctx.state)}.`,
+        remediationOp: isOn
+          ? { kind: "remove_brick", payloadExample: { brickId: retiredId } }
+          : { kind: "enable_brick", payloadExample: { brickId: retired.replacement } },
+      };
+    }
     const firstBrick = Object.keys(ctx.catalog?.bricks ?? {}).sort()[0] ?? "core-auth";
     return {
       code: "UNKNOWN_BRICK",
@@ -689,7 +704,7 @@ export function collectBlueprintActionableIssues(state: BlueprintState, ctx: Iss
             {
               code: "UNKNOWN_BRICK",
               path: `bricks.${brick.id}`,
-              message: `unknown brick "${brick.id}"`,
+              message: retiredBrick(brick.id) ? missingBrickMessage(brick.id, []) : `unknown brick "${brick.id}"`,
             },
             fullCtx,
           ),

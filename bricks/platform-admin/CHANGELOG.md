@@ -8,6 +8,10 @@
   brick does not use; no code change. In an existing app, `npx @tangebricks/cli@latest upgrade --apply` raises
   the app's own `hono` in `package.json` with it.
 
+### Changed
+
+- The README says what became of `admin-console`, which this brick replaces: it is retired. No code change.
+
 ## 2.2.1 — current copyright holders in NOTICE
 
 ### Changed

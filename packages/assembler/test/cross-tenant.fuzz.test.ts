@@ -290,7 +290,11 @@ function paramsOf(path: string): string[] {
  * max-compatible (for example a brick that is not in the set) is listed in the report as unmounted.
  */
 const ADMIN_CLASS: Array<{ method: string; pattern: RegExp; why: string }> = [
-  { method: "*", pattern: /^\/api\/admin(\/|$)/, why: "admin console" },
+  {
+    method: "*",
+    pattern: /^\/api\/admin(\/|$)/,
+    why: "any /api/admin route: no brick mounts one since admin-console was retired (14.5); kept so that a new one is attacked",
+  },
   { method: "POST", pattern: /^\/api\/plans$/, why: "plan prices (risk 14)" },
   { method: "POST", pattern: /^\/api\/subscriptions\/change$/, why: "plan switch (risk 14)" },
   { method: "POST", pattern: /^\/api\/sso\/connections$/, why: "SSO connection create (risk 9)" },

@@ -99,7 +99,6 @@ async function computeBuildHash(files: Record<string, string>): Promise<string> 
  * configured (story 0.9: no fake success), so the probe checks that explicit refusal instead of < 500.
  */
 const AUTH_ROUTE_BY_PREFIX: Record<string, { method?: string; path: string; body?: unknown; notConfigured?: boolean }> = {
-  admin: { path: "/api/admin/impersonations" },
   mcp: { path: "/api/mcp/tools" },
   audit: { path: "/api/audit/events" },
   assets: { path: "/api/assets" },

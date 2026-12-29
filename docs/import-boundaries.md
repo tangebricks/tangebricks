@@ -89,10 +89,10 @@ Each exception is one source file and the exact files it may import. They are li
 fails if an exception names an import that no longer exists, so the list only shrinks. All are test or demo code; no
 brick `src` and no package `src` other than `packages/deploy/src/h5-hosted.ts` is excepted.
 
-### `brick-no-path-into-other-brick` (38 files)
+### `brick-no-path-into-other-brick` (37 files)
 
 - **multi-workspace test stubs.** `bricks/multi-workspace/test/support/stub-workspace-context.ts` is imported by the tests of
-  admin-console, agent-sandbox, audit-trail (3 files), checkout-gateway (2), document-pdf, edge-traffic-armor,
+  agent-sandbox, audit-trail (3 files), checkout-gateway (2), document-pdf, edge-traffic-armor,
   identity-federation, live-chat, marketplace-splits, metered-usage, outbound-webhooks, product-analytics,
   queue-jobs (2), realtime-presence, search-faceted, tabular-engine, threaded-discussions and vector-memory.
   `bricks/multi-workspace/test/support/stub-identity.ts` is imported by credit-wallet (4 files, one in `client/test`),
