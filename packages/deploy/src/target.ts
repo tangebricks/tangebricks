@@ -6,7 +6,7 @@ import type { Catalog, ProjectLock } from "@tangebricks/assembler";
 import { planLockChanges, planMigrations } from "./provisioner/plan-core.ts";
 import { AppliedMigrationSet, migrationKey } from "./migration-key.ts";
 import { reviewRollbackSchema } from "./rollback-review.ts";
-import { assertNoPublicUnsignedWebhooks, unsignedWebhooksBlocker } from "./unsigned-webhooks.ts";
+import { UNSIGNED_WEBHOOKS_FLAG, assertNoPublicUnsignedWebhooks, dropHeldUnsignedWebhooksFlag, unsignedWebhooksBlocker } from "./unsigned-webhooks.ts";
 import { sandboxOrigin } from "./sandbox-host.ts";
 import type { RollbackSchemaReview } from "./rollback-review.ts";
 import type { LockPlan, MigrationPlan } from "./provisioner/plan-core.ts";
@@ -2047,9 +2047,22 @@ export function createByocProvisioner(options: { apiClient: CloudflareApiClient;
       // Story 4.8: a secret of `uploadSecrets` the Worker lacks (a failed earlier deploy, an out-of-band delete) is a change to
       // the Worker: it is uploaded again carrying the secret, never put on its own after a version without it went live.
       const heldSecrets = new Set(existingScript?.secrets ?? []);
+      const droppedFlag = await dropHeldUnsignedWebhooksFlag(apiClient, { accountId: target.accountId, token, scriptName, envName: target.envName }, input, [
+        ...heldSecrets,
+      ]);
+      if (droppedFlag)
+        appliedActions.push({
+          kind: "secret",
+          name: UNSIGNED_WEBHOOKS_FLAG,
+          action: "delete",
+          summary: `Removed secret ${UNSIGNED_WEBHOOKS_FLAG} from ${scriptName}`,
+        });
       const missingSecrets = Object.entries(input.uploadSecrets ?? {}).filter(([name]) => !heldSecrets.has(name));
       const accountCodeMatches =
-        missingSecrets.length === 0 && Boolean(existingScript?.codeHash) && existingScript!.codeHash === (input.codeHash ?? input.bundle.sha256);
+        !droppedFlag &&
+        missingSecrets.length === 0 &&
+        Boolean(existingScript?.codeHash) &&
+        existingScript!.codeHash === (input.codeHash ?? input.bundle.sha256);
       if (resolvedPlan.action === "noop" && existingScript && accountCodeMatches) {
         await emitStep(
           "d1_database",
@@ -2196,7 +2209,7 @@ export function createByocProvisioner(options: { apiClient: CloudflareApiClient;
 
       let versionId = existingScript?.versionId ?? "";
       let url = defaultUrl;
-      const scriptChanged = !existingScript || (existingScript.codeHash ?? existingScript.sha256) !== nextCodeHash || missingSecrets.length > 0;
+      const scriptChanged = !existingScript || (existingScript.codeHash ?? existingScript.sha256) !== nextCodeHash || missingSecrets.length > 0 || droppedFlag;
 
       // Story 4.8: the secrets the Worker does not hold yet ride on the upload (see ProvisionerApplyInput.uploadSecrets).
       const carriedSecrets = scriptChanged ? carriedUploadSecrets(input.uploadSecrets, heldSecrets, input.changedUploadSecrets) : [];
@@ -2592,7 +2605,13 @@ export function createHostedSandboxProvisioner(options?: HostedSandboxProvisione
       for (const [secName, secVal] of Object.entries(input.secrets ?? {})) {
         assertNoLivePaymentCredential(secName, secVal);
       }
-      assertNoPublicUnsignedWebhooks(target.envName, input); // a sandbox has no access key in front of it
+      // A sandbox has no access key in front of it, so it is public whatever its identity.
+      assertNoPublicUnsignedWebhooks(target.envName, {
+        secrets: input.secrets,
+        vars: input.vars,
+        envVars: input.envVars,
+        workerBindings: input.workerBindings,
+      });
 
       const existingRecord = await platform.getWorker(target.dispatchNamespace, target.sandboxId);
       const existingDb = await platform.getDatabase(target.sandboxId);
@@ -3867,7 +3886,7 @@ function computeDeployPlanFromResolvedState(params: {
     });
   }
 
-  const unsignedWebhooks = unsignedWebhooksBlocker(target.envName, input, configuredSet);
+  const unsignedWebhooks = unsignedWebhooksBlocker(target.envName, input, [...(input.configuredSecrets ?? []), ...(envState?.configuredSecrets ?? [])]);
   if (unsignedWebhooks) blockers.push(unsignedWebhooks);
 
   const readinessIssues = (input.readinessIssues ?? []).filter((issue) => issue.code !== "UNBOUND_BRICK_SECRET");

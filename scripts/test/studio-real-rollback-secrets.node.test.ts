@@ -182,6 +182,37 @@ describe("rollback and secrets on the real client", () => {
         expect(rollback.status, rollback.text).toBe(422);
         expect((rollback.body.error as { code: string }).code).toBe("DEPLOY_UNSIGNED_WEBHOOKS_ON_PUBLIC_DEPLOY");
         expect(fake.state().scripts.find((s) => s.name === script)!.versionIds).toHaveLength(versions);
+
+        // Unbound as the refusal says: the rollback goes through, and the flag leaves the Worker before the public upload.
+        const unbound = await call("DELETE", `/api/projects/${project}/secrets/sec_px_webhook_allow_unsigned?unbind=true`, undefined, session, orgId);
+        expect(unbound.status, unbound.text).toBe(200);
+        const before = fake.requests.length;
+        const again = await post("environments/preview/rollback", { targetDeploymentId: publicBuild.body.deployId, confirmDestructive: true });
+        expect(again.status, again.text).toBe(200);
+        expect(fake.secretOf(script, "PX_WEBHOOK_ALLOW_UNSIGNED")).toBeUndefined();
+        const writes = fake.requests.slice(before).filter((r) => r.path.includes(`/scripts/${script}`) && ["PUT", "DELETE"].includes(r.method));
+        const dropped = writes.findIndex((r) => r.method === "DELETE" && r.path.endsWith("/secrets/PX_WEBHOOK_ALLOW_UNSIGNED"));
+        const uploaded = writes.findIndex((r) => r.method === "PUT" && r.path.endsWith(`/scripts/${script}`));
+        expect(dropped).toBeGreaterThan(-1);
+        expect(uploaded).toBeGreaterThan(dropped);
+        expect(fake.secretOf(script, "BETTER_AUTH_SECRET")).toBeDefined();
+
+        // An unchanged public build whose Worker got the secret by hand: the next deploy removes it too.
+        const publicAgain = await post("ops", { summary: "public again", ops: [{ opId: "op_id2", type: "set_identity", identity: "core-auth" }] });
+        expect(publicAgain.status, publicAgain.text).toBe(200);
+        const deployed = await post("environments/preview/deploy", {});
+        expect(deployed.status, deployed.text).toBe(200);
+        const byHand = await fake.fetch(
+          new Request(`https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/workers/scripts/${script}/secrets`, {
+            method: "PUT",
+            headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+            body: JSON.stringify({ name: "PX_WEBHOOK_ALLOW_UNSIGNED", text: "dev", type: "secret_text" }),
+          }),
+        );
+        expect(byHand.status).toBe(200);
+        const redeployed = await post("environments/preview/deploy", {});
+        expect(redeployed.status, redeployed.text).toBe(200);
+        expect(fake.secretOf(script, "PX_WEBHOOK_ALLOW_UNSIGNED")).toBeUndefined();
       } finally {
         studio.close();
       }

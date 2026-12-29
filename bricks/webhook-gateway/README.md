@@ -26,9 +26,9 @@ A deployment is public when its identity is a real guard (`core-auth`, `oidc-ver
 
 - A deploy plan for `production` refuses the flag with `DEPLOY_UNSIGNED_WEBHOOKS_IN_PRODUCTION`.
 - A plan for any other public deployment (preview, staging) refuses it with `DEPLOY_UNSIGNED_WEBHOOKS_ON_PUBLIC_DEPLOY`.
-- A Studio or MCP deploy, promotion or rollback checks again just before the upload, and writes nothing when it refuses.
+- A Studio or MCP deploy, promotion or rollback checks again just before the upload, and writes nothing when it refuses. If the Worker still holds a secret of that name from before, it is deleted before the public build is uploaded.
 - `npm run deploy` in an app made with `npm create` refuses it for staging and production.
 
 The value `"dev"` is refused wherever it is set. A secret named `PX_WEBHOOK_ALLOW_UNSIGNED` is refused by its name, because a plan cannot read its value. Local development, and a deployment behind the access key (the stub identity, not in production), keep the flag.
 
-No check covers a plain `wrangler deploy` of an ejected app, a value set directly in the Cloudflare dashboard, or the `allowUnsignedForDev: true` option in your own code. Do not use them on a public Worker.
+No check covers a plain `wrangler deploy` of an ejected app, a value set by hand on a running Worker (dashboard, `wrangler secret put`, or the deploy package's `putSecret`) until its next deploy, or the `allowUnsignedForDev: true` option in your own code. Do not use them on a public Worker.

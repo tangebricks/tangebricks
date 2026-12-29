@@ -77,6 +77,28 @@ export class UnsignedWebhooksRefusedError extends Error {
   }
 }
 
+interface SecretStore {
+  deleteScriptSecret?(accountId: string, token: string, scriptName: string, secretName: string): Promise<void>;
+}
+
+/**
+ * Cloudflare keeps a Worker's secrets across uploads, so one named like the flag, bound while the Worker was keyed (or by
+ * hand), would go public with the next build. It is deleted before a public upload. Returns whether it was: the Worker's
+ * newest version is then the deletion's, so the caller uploads even an unchanged build.
+ */
+export async function dropHeldUnsignedWebhooksFlag(
+  store: SecretStore,
+  where: { accountId: string; token: string; scriptName: string; envName: string },
+  input: UnsignedWebhooksInput,
+  heldSecrets: readonly string[],
+): Promise<boolean> {
+  const blocker = unsignedWebhooksBlocker(where.envName, input, heldSecrets);
+  if (!blocker) return false;
+  if (!store.deleteScriptSecret) throw new UnsignedWebhooksRefusedError(blocker);
+  await store.deleteScriptSecret(where.accountId, where.token, where.scriptName, UNSIGNED_WEBHOOKS_FLAG);
+  return true;
+}
+
 /** The same rule where the deploy is carried out, on the values it would upload (a plan may never have been asked for). */
 export function assertNoPublicUnsignedWebhooks(envName: string | undefined, input: UnsignedWebhooksInput): void {
   const blocker = unsignedWebhooksBlocker(envName, input);

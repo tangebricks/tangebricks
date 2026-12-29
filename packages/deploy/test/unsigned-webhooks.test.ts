@@ -94,6 +94,25 @@ describe("carrying the deploy out, with no plan asked for", () => {
     expect((await provisioner.apply(input("preview", "stub", { uploadSecrets: FLAG }))).uploadedSecrets).toEqual([UNSIGNED_WEBHOOKS_FLAG]);
   });
 
+  test("a flag the Worker already holds is deleted before a public upload, or the deploy is refused when it cannot be", async () => {
+    for (const canDelete of [true, false]) {
+      const { controlPlane, provisioner } = byoc();
+      await provisioner.apply(input("preview", "stub", { uploadSecrets: FLAG }));
+      const deleted: string[] = [];
+      if (canDelete) Object.assign(controlPlane, { deleteScriptSecret: async (_a: string, _t: string, _s: string, name: string) => void deleted.push(name) });
+      const run = provisioner.apply(input("preview", "core-auth", {}));
+      if (!canDelete) {
+        await expect(run).rejects.toMatchObject({ code: PUBLIC });
+        continue;
+      }
+      // The same build hash: uploaded again all the same, and the removal is reported.
+      const applied = await run;
+      expect(deleted).toEqual([UNSIGNED_WEBHOOKS_FLAG]);
+      expect(applied.rebuiltWorker).toBe(true);
+      expect(applied.appliedActions).toContainEqual(expect.objectContaining({ kind: "secret", name: UNSIGNED_WEBHOOKS_FLAG, action: "delete" }));
+    }
+  });
+
   test("a promotion to production is refused", async () => {
     const { controlPlane, provisioner } = byoc();
     const { target: _target, ...rest } = input("production", "core-auth", {
@@ -109,7 +128,8 @@ describe("carrying the deploy out, with no plan asked for", () => {
     const sandbox = new HostedSandboxTarget({ platform: new SandboxDispatchPlatform() });
     const refused = await sandbox
       .apply(
-        { project: "acme-saas", buildHash: "sha256_b", secrets: FLAG },
+        // Even the stub identity: nothing keeps the public out of a sandbox.
+        { project: "acme-saas", buildHash: "sha256_b", secrets: FLAG, identity: "stub" },
         { type: "platform-sandbox", sandboxId: "sbx-unsigned", dispatchNamespace: "px-sandbox-preview", projectId: "acme-saas" },
       )
       .then(
