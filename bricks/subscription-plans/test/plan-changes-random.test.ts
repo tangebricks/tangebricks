@@ -20,7 +20,7 @@ interface Fact {
   from: number;
   to: number;
   happened: number;
-  /** Which terms a payment is on: 0 a yearly plan, 1 a dearer monthly one, 2 a cheaper monthly one. */
+  /** The terms it is on (a failure without one is on the last): 0 a yearly plan, 1 a dearer monthly one, 2 a cheaper monthly one. */
   epoch?: number;
 }
 const TERMS = [
@@ -32,14 +32,15 @@ const YEAR: Fact = { type: "paid", from: -30, to: 335, happened: -28, epoch: 0 }
 const ALL: Fact[] = [
   YEAR,
   { type: "paid", from: -395, to: -30, happened: -395, epoch: 0 },
-  { type: "payment_failed", from: -30, to: 335, happened: -30 },
-  { type: "payment_failed", from: -30, to: 335, happened: -29 },
-  { type: "payment_failed", from: -30, to: 335, happened: -27 }, // the provider's times may be out of step
+  { type: "payment_failed", from: -30, to: 335, happened: -30, epoch: 0 },
+  { type: "payment_failed", from: -30, to: 335, happened: -29, epoch: 0 },
+  { type: "payment_failed", from: -30, to: 335, happened: -27, epoch: 0 }, // the provider's times may be out of step
+  { type: "payment_failed", from: -30, to: 335, happened: 20, epoch: 0 }, // tried once more after the terms changed
   { type: "paid", from: -1, to: 29, happened: -1, epoch: 1 },
-  { type: "payment_failed", from: 29, to: 59, happened: 29 },
-  { type: "payment_failed", from: 29, to: 59, happened: 30 },
+  { type: "payment_failed", from: 29, to: 59, happened: 29, epoch: 1 },
+  { type: "payment_failed", from: 29, to: 59, happened: 30, epoch: 1 },
   { type: "paid", from: 29, to: 59, happened: 31, epoch: 1 },
-  { type: "payment_failed", from: 40, to: 70, happened: 40 },
+  { type: "payment_failed", from: 40, to: 70, happened: 40, epoch: 2 },
   { type: "paid", from: 40, to: 70, happened: 41, epoch: 2 },
   { type: "payment_failed", from: 70, to: 100, happened: 70 },
   { type: "canceled", from: 0, to: 0, happened: 35 },
@@ -84,10 +85,15 @@ beforeEach(async () => {
 });
 
 it("changed terms, cancels and cleared failures lead to one end state in any order", async () => {
-  for (let round = 0; round < 40; round += 1) {
+  for (let round = 0; round < 60; round += 1) {
     const changes = Math.floor(random() * 3);
-    const cancel: Cancel = chance(0.5) ? { day: changes > 0 && chance(0.5) ? 10 : -5, atOnce: chance(0.5) } : null;
-    const facts = ALL.filter((f) => (f.epoch ?? 0) <= changes && (round < 6 || chance(0.65) || (f === YEAR && cancel !== null)));
+    // One round in four has an unpaid year and only the first payment on the new terms, which has to settle it alone.
+    const sparse = round % 4 === 3;
+    const cancel: Cancel = !sparse && chance(0.5) ? { day: changes > 0 && chance(0.5) ? 10 : -5, atOnce: chance(0.5) } : null;
+    const facts = ALL.filter((f) => {
+      if ((f.epoch ?? 0) > changes || (sparse && f.type === "paid" && (f === YEAR || f.happened > 20))) return false;
+      return round < 6 || chance(0.65) || (f === YEAR && cancel !== null);
+    });
     const outcomes = new Set<string>();
     for (let run = 0; run < 6; run += 1) {
       const id = `t${round}_${run}`;
@@ -127,11 +133,12 @@ it("changed terms, cancels and cleared failures lead to one end state in any ord
       const until = Math.max(...payments.filter((f) => f.epoch === epoch).map((f) => f.to));
       const stopped = cancel !== null && !payments.some((f) => f.happened > cancel.day);
       const ended = facts.some((f) => f.type === "canceled");
+      // A failure counts until its period is paid, or a later payment reaches it, or a payment on later terms replaces it.
       const open = facts.filter(
         (f) =>
           f.type === "payment_failed" &&
           f.to > until &&
-          !payments.some((p) => (p.from === f.from && p.to === f.to) || (p.happened > f.happened && (p.to >= f.to || p.from >= f.from))),
+          !payments.some((p) => p.epoch! > (f.epoch ?? changes) || (p.from === f.from && p.to === f.to) || (p.happened > f.happened && p.to >= f.to)),
       );
       const seen: string[] = [];
       for (const on of DAYS) {
@@ -152,6 +159,10 @@ it("changed terms, cancels and cleared failures lead to one end state in any ord
         )
         .bind(id)
         .first();
+      expect(stored, `${order}: open failures`).toMatchObject({
+        failed_period: open.length > 0 ? at(Math.max(...open.map((f) => f.to))) : null,
+        failed_since: open.length > 0 ? at(Math.min(...open.map((f) => f.happened))) : null,
+      });
       outcomes.add(JSON.stringify([stored, seen]));
     }
     expect([...outcomes], `round ${round}`).toHaveLength(1);

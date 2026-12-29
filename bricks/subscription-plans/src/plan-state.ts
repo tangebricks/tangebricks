@@ -10,7 +10,7 @@ import type { PlanCreditsConfig } from "./credits.ts";
 const DAY_MS = 86_400_000;
 const ATTEMPTS = 5;
 /** The provider's times are whole seconds of another clock: a payment counts as made before a cancel only when it is older than this. */
-const CLOCK_MARGIN_MS = 5 * 60_000;
+const CLOCK_MARGIN_MS = 60_000;
 
 export interface ProviderLinkRow {
   provider_subscription_id: string;
@@ -300,13 +300,15 @@ export interface ChargeHistory {
 }
 
 /**
- * Whether a payment settles a failure for good, whatever terms come after it: it was for the same period; or it was made
- * later and reaches the end of the period that failed, or starts no earlier than it (changed terms, billed anew). Only the
- * provider's own times are compared, so the order of arrival does not matter.
+ * Whether a payment settles a failure for good, whatever terms come after it. It does when it was for the same period; for
+ * one that starts later (the failed invoice is of terms that were replaced, and trying it again changes nothing); or when it
+ * was made later, and reaches the end of the failed period or starts with it. Only the provider's own times are compared,
+ * so the order of arrival does not matter.
  */
 const settles = (paid: Charge, failed: Charge): boolean =>
   (paid.start === failed.start && paid.end === failed.end) ||
-  (paid.at > failed.at && (paid.end >= failed.end || (paid.start !== null && failed.start !== null && paid.start >= failed.start)));
+  (paid.start !== null && failed.start !== null && paid.start > failed.start) ||
+  (paid.at > failed.at && (paid.end >= failed.end || paid.start === failed.start));
 
 /** The facts one matching event leads to, given the charges stored for the subscription before it. Pure. */
 export function factsAfter(link: PricedLink, event: SubscriptionEvent, history: ChargeHistory, graceDays: number, nowMs: number): PricedLink {
@@ -320,8 +322,11 @@ export function factsAfter(link: PricedLink, event: SubscriptionEvent, history: 
     if (next.paid_through === null || end > next.paid_through || otherPlan) {
       next = { ...next, paid_through: end, paid_plan_id: link.plan_id, price: link.terms_price };
       // It buys something new, so a cancel made before it is over. One made after it covers it too, however late it arrives.
-      const canceledAfter = link.stopped_at !== null && Date.parse(event.occurredAt) + CLOCK_MARGIN_MS < Date.parse(link.stopped_at);
-      if (isStopped(link)) next = canceledAfter ? { ...next, stopped_period: end } : { ...next, stopped_period: null, stopped_at: null, stopped_now: 0 };
+      if (link.stopped_at !== null)
+        next =
+          Date.parse(event.occurredAt) + CLOCK_MARGIN_MS < Date.parse(link.stopped_at)
+            ? { ...next, stopped_period: end }
+            : { ...next, stopped_period: null, stopped_at: null, stopped_now: 0 };
     }
   }
   if (next.paid_through !== null) {

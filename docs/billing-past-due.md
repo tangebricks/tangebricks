@@ -27,10 +27,11 @@ are kept for each:
 - **failed period**: the latest unpaid period a charge failed for, and the first failure for what is unpaid. Only a payment
   that reaches that period clears it, so a late payment for an older one does not. A failure that was cleared stays cleared
   when the terms change and *paid through* moves back, and the first payment on changed terms clears a failure on the old
-  ones. This compares the provider's own times and periods, not the order of arrival.
+  ones, also when the provider tries that old invoice again. This compares the provider's own times and periods, not the order of arrival.
 - **stopped**: a member canceled it in the app, or switched to a free plan. A payment that buys something new, a later period
   or another plan, puts the plan back, in full. The same payment delivered again does not. Nor does a payment that was made
-  more than five minutes before the cancel and arrives after it: the cancel covers that one too. (The margin is there because the
+  more than a minute before the cancel and arrives after it: the cancel covers that one too, also when nothing had been
+  paid yet. (The margin is there because the
   provider's clock is another one.)
 
 After each event the workspace's plan is worked out from the facts of all its subscriptions and the plan it paid for once,
@@ -111,7 +112,8 @@ period is paid again for another plan, both payments were taken, so each plan's 
 `PLAN_MANAGED_BY_PROVIDER`: the provider would go on charging for the linked plan. A switch to a free plan, or
 `POST /subscriptions/cancel`, changes the plan here only. It does not stop the provider's subscription, and a new
 payment of it puts the plan back. A cancel applies to the plan that is in force when it is asked: if a payment for another
-plan lands at that moment, that other plan is not canceled. It answers success only once it is stored.
+plan lands at that moment, that other plan is not canceled, and when it replaced the one that was meant the answer is
+`success: false` with the plan as it is now. `success: true` is answered only once the cancel is stored.
 
 A one-off paid period (`POST /subscriptions/checkout`) has no link and no grace period, and ends as it always did. Beside a
 linked subscription the same rule holds: the dearer one is in force, and the other runs underneath it. A checkout for a plan

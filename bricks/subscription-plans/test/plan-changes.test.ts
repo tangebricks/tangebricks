@@ -2,7 +2,7 @@
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { D1Like, PaymentGateway } from "@tangebricks/sdk";
-import { PlanService, changeLinkedTerms, confirmPlanOrder, linkProviderSubscription, runPlanCreditSweep } from "../src/index.ts";
+import { PlanService, applySubscriptionEvent, changeLinkedTerms, confirmPlanOrder, linkProviderSubscription, runPlanCreditSweep } from "../src/index.ts";
 import type { PlanCreditsConfig } from "../src/index.ts";
 import { TERMS, appWith, at, count, db, failed, link, paid, planOf, reset, sweepAt } from "./support/billing.ts";
 
@@ -133,6 +133,17 @@ describe("a failure from before a change of terms", () => {
     expect(await planOf()).toBe("pro/active");
   });
 
+  it("stays cleared when the provider tries the old invoice once more", async () => {
+    await linkAs("year", 9000);
+    await paid(app, -366, -1, { happened: -366, ...amount(9000) });
+    await failed(app, -1, 364, { happened: -1 });
+    await terms("pro", 4900);
+    await paid(app, 0, 30);
+    await failed(app, -1, 364, { happened: 2 });
+    expect(await facts()).toMatchObject({ failed_period: null, dunning_next_at: null });
+    expect(await planOf()).toBe("pro/active");
+  });
+
   it("does not hide a failure on the new terms inside the year that was paid before", async () => {
     await linkAs("year", 9000);
     await paid(app, -10, 355, { happened: -10, ...amount(9000) });
@@ -180,6 +191,22 @@ describe("a cancel in the app, then a new payment on changed terms", () => {
     expect(await row()).toMatchObject({ plan_id: "pro", status, current_period_end: at(29), cancel_at_period_end: atOnce ? 0 : 1, grace_ends_at: at(29) });
     await paid(app, 29, 59, { happened: 29 });
     expect(await row()).toMatchObject({ plan_id: "pro", status: "active", cancel_at_period_end: 0, grace_ends_at: at(62) });
+  });
+});
+
+describe("a switch to the free plan before a linked subscription was paid", () => {
+  it.each([
+    [-0.05, "free/active", "canceled"],
+    [0.01, "pro/active", "active"],
+  ])("covers a payment made before it, and not one made after it (day %s)", async (happened, plan, second) => {
+    await link();
+    await service.subscribe("ws_a", "basic");
+    await service.changePlan("ws_a", "free");
+    await paid(app, 0, 30, { happened });
+    if (second === "canceled") expect(await service.hasFeature("ws_a", "deep_ai")).toBe(false);
+    else expect(await planOf()).toBe(plan);
+    await paid(app, 30, 60, { happened: 30 });
+    expect(await planOf()).toBe("pro/active");
   });
 });
 
@@ -245,6 +272,35 @@ describe("plan credits for one period that was paid for two plans", () => {
   });
 });
 
+it("records and credits a payment for the plan it was applied to, when the terms change at that moment", async () => {
+  await linkAs("proyear", 4900);
+  let looked = false;
+  const changing: D1Like = {
+    prepare: (sql) => {
+      const statement = db.prepare(sql);
+      if (looked || !sql.includes("FROM sub_provider_events WHERE event_id")) return statement;
+      looked = true;
+      return {
+        bind: (...binds: never[]) => ({ first: async () => (await terms("pro", 4900), statement.bind(...binds).first()) }),
+      } as unknown as typeof statement;
+    },
+    batch: (list) => db.batch(list),
+    exec: (sql) => db.exec(sql),
+  };
+  const event = {
+    eventId: "evt_t",
+    type: "paid" as const,
+    occurredAt: at(0),
+    subscriptionId: "sub_a",
+    customerId: "cus_a",
+    amountMinor: 4900,
+    currency: "INR",
+  };
+  await applySubscriptionEvent(changing, { ...event, period: { start: at(0), end: at(30) } }, OPTIONS);
+  expect(await facts()).toMatchObject({ paid_plan_id: "pro" });
+  expect(await count("sub_plan_orders", "plan_id = 'pro'")).toBe(1);
+});
+
 describe("a cancel that meets another write", () => {
   it.each([true, false])("cancels the plan paid once, not the linked plan that was paid meanwhile (at once: %s)", async (atOnce) => {
     await link();
@@ -257,6 +313,20 @@ describe("a cancel that meets another write", () => {
       ...(atOnce ? { base_plan_id: null } : { base_plan_id: "basic", base_cancel_at_period_end: 1 }),
     });
     expect(await facts()).toMatchObject({ stopped_period: null });
+  });
+
+  it.each([true, false])("leaves another plan alone that was bought meanwhile, and says that nothing was canceled (at once: %s)", async (atOnce) => {
+    await service.subscribe("ws_a", "basic");
+    expect(await new PlanService(racing(() => buyOnce("pro", 4900))).cancelSubscription("ws_a", atOnce)).toBe(false);
+    expect(await row()).toMatchObject({ plan_id: "pro", status: "active", cancel_at_period_end: 0 });
+  });
+
+  it("leaves the same subscription alone when it was paid for another plan meanwhile", async () => {
+    await linkAs("basic", 900);
+    await paid(app, 0, 30, amount(900));
+    await terms("pro", 4900);
+    expect(await new PlanService(racing(() => paid(app, 0, 30))).cancelSubscription("ws_a", true)).toBe(false);
+    expect(await planOf()).toBe("pro/active");
   });
 
   it.each([true, false])("is stored however often another write is first (at once: %s)", async (atOnce) => {

@@ -284,9 +284,9 @@ export async function applySubscriptionEvent(db: D1Like, event: SubscriptionEven
     const order =
       event.type === "paid"
         ? {
-            order_id: await periodOrderId(link.provider_subscription_id, event.period!.end, link.plan_id),
+            order_id: await periodOrderId(link.provider_subscription_id, event.period!.end, before.plan_id),
             workspace_id: link.workspace_id,
-            plan_id: link.plan_id,
+            plan_id: before.plan_id,
           }
         : null;
     if (order) {
@@ -300,8 +300,8 @@ export async function applySubscriptionEvent(db: D1Like, event: SubscriptionEven
             order.order_id,
             order.workspace_id,
             order.plan_id,
-            link.amount_minor,
-            link.currency,
+            before.amount_minor,
+            before.currency,
             link.provider_subscription_id,
             now,
             now,
@@ -321,8 +321,8 @@ export async function applySubscriptionEvent(db: D1Like, event: SubscriptionEven
       options.credits,
       link.workspace_id,
       `subscription.provider_${event.type}`,
-      link.plan_id,
-      { planId: link.plan_id, state: row!.status, occurredAt: event.occurredAt, paidThrough: after.paid_through },
+      before.plan_id,
+      { planId: before.plan_id, state: row!.status, occurredAt: event.occurredAt, paidThrough: after.paid_through },
       `provider-event:${event.eventId}`,
     );
     return { status: "applied", workspaceId: link.workspace_id, state: row!.status };

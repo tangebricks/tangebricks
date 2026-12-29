@@ -5,6 +5,7 @@ import type { PlanCreditsConfig } from "./credits.ts";
 import {
   accessEndsAt,
   baseCanceled,
+  baseOf,
   factsUnchanged,
   planInForce,
   planRowFrom,
@@ -260,12 +261,13 @@ export class PlanService {
   /**
    * Story 14.11: records on the workspace's links that a member ended them here: one that is named, else all. It holds until
    * something new is paid for (plan-state.ts). There is no renewal to wait for, so access ends with the paid period.
+   * One that was never paid only gets the time, which decides about a payment that is still on its way.
    */
   private stopLinks(workspaceId: string, immediately: boolean, only: string | null, condition: SqlCondition = { sql: "1 = 1", binds: [] }) {
     return this.db
       .prepare(
         "UPDATE sub_provider_links SET stopped_now = CASE WHEN stopped_period IS paid_through AND stopped_now = 1 THEN 1 ELSE ? END, stopped_period = paid_through, stopped_at = ?, access_ends_at = paid_through, " +
-          `dunning_next_at = NULL, revision = revision + 1 WHERE workspace_id = ? AND paid_through IS NOT NULL AND provider_subscription_id = COALESCE(?, provider_subscription_id) AND ${condition.sql}`,
+          `dunning_next_at = NULL, revision = revision + 1 WHERE workspace_id = ? AND provider_subscription_id = COALESCE(?, provider_subscription_id) AND ${condition.sql}`,
       )
       .bind(immediately ? 1 : 0, new Date(this.clock()).toISOString(), workspaceId, only, ...condition.binds);
   }
@@ -465,17 +467,20 @@ export class PlanService {
 
   /**
    * Cancels a workspace's subscription (at period end or immediately). Another plan it has paid for takes over then. False
-   * when there is none. Stored only while the plan and the links are still what was read, else read again; what is canceled
-   * stays the plan that was in force when it was asked, also when a payment for another one lands meanwhile. Throws when it
-   * could not be stored.
+   * when nothing was canceled: there is none, or the plan that was in force when it was asked was replaced meanwhile by one
+   * that was just paid for. Stored only while the plan and the links are still what was read, else read again. Throws when
+   * it could not be stored.
    */
   async cancelSubscription(workspaceId: string, immediately = false): Promise<boolean> {
-    let target: string | null | undefined;
+    let asked: ManagedSubscriptionRow | null = null;
     for (let attempt = 1; attempt <= WRITE_ATTEMPTS; attempt += 1) {
       const nowMs = this.clock();
       const facts = await readBillingFacts(this.db, workspaceId);
       if (!facts.row) return false;
-      if (target === undefined) target = facts.row.provider_subscription_id;
+      asked ??= facts.row;
+      const target = asked.provider_subscription_id;
+      const holds = target === null ? baseOf(facts.row)?.plan_id : facts.links.find((link) => link.provider_subscription_id === target)?.paid_plan_id;
+      if (holds !== asked.plan_id) return false;
       const canceled = target === null ? baseCanceled(facts.row, immediately) : facts.row;
       const links = facts.links.map((link) => (link.provider_subscription_id === target ? stoppedLink(link, immediately, nowMs) : link));
       const row = planRowFrom({ ...facts, links, row: canceled }, nowMs) ?? canceled;
