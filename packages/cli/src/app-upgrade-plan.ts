@@ -340,7 +340,7 @@ export function planUpgrade(input: PlanInput): { ok: true; plan: UpgradePlan } |
       status: "apply",
     };
     const after = manifestOf(next.value);
-    // A brick that is only installed, because another package names it as a peer (credit-wallet, for gateway-adapters), has
+    // A brick that is only installed, because another package names it as a peer, has
     // no wiring, settings or tables in the app: its pin moves like any other package's.
     const onlyInstalled =
       after !== undefined &&
