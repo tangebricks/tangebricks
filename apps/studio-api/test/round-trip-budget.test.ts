@@ -222,10 +222,10 @@ describe("what an isolate remembers about a database (story 16.2)", () => {
     await studio.call("/api/auth/me", { headers: human.headers });
     studio.reset();
     const headers = human.headers;
-    const answers = await Promise.all([1, 2, 3].map(() => app.request("/api/auth/me", { headers }, studio.env)));
+    const answers = await Promise.all([1, 2, 3].map(async () => await app.request("/api/auth/me", { headers }, studio.env)));
     expect(answers.map((r) => r.status)).toEqual([200, 200, 200]);
     // Each one's first read is the batch that carries the comparison.
-    expect(studio.trips.filter((sql) => sql.startsWith('BATCH(2) SELECT COUNT(*) AS n'))).toHaveLength(3);
+    expect(studio.trips.filter((sql) => sql.startsWith("BATCH(2) SELECT COUNT(*) AS n"))).toHaveLength(3);
     expect(studio.trips).toHaveLength(15);
   });
 
