@@ -2,7 +2,11 @@ import type { D1Like } from "@tangebricks/sdk";
 import { scoped } from "@tangebricks/sdk";
 import { grantPlanCredits } from "./credits.ts";
 import type { PlanCreditsConfig } from "./credits.ts";
-import { accessEndsAt, planInForce, readBillingFacts, settlePlanRow } from "./plan-state.ts";
+import { accessEndsAt, factsUnchanged, planInForce, planRowFrom, readBillingFacts, settlePlanRow, storeRow, unlinkedRow } from "./plan-state.ts";
+import type { SqlCondition } from "./plan-state.ts";
+
+/** How often a write is tried again when another one was first. */
+const WRITE_ATTEMPTS = 20;
 
 export interface PlanFeatures {
   [key: string]: boolean | number | string;
@@ -50,9 +54,9 @@ export class PlanService {
     this.clock = clock;
   }
 
-  /** Story 1.20: clears the sweep's marker when plan credits are on (with them off nothing reads or writes it). */
-  private resetCreditsMarker(): { credits_granted_period?: null } {
-    return this.credits.charger && this.credits.planCredits ? { credits_granted_period: null } : {};
+  /** Story 1.20: with plan credits off nothing reads or writes the sweep's marker. */
+  private get creditsOn(): boolean {
+    return Boolean(this.credits.charger && this.credits.planCredits);
   }
 
   /**
@@ -249,16 +253,15 @@ export class PlanService {
 
   /**
    * Story 14.11: records on the workspace's links that a member ended them here: one that is named, else all. It holds until
-   * a later period is paid.
+   * a later period is paid. There is no renewal to wait for, so access ends with the paid period.
    */
-  private async stopLinks(workspaceId: string, immediately: boolean, subscriptionId: string | null = null): Promise<void> {
-    await this.db
+  private stopLinks(workspaceId: string, immediately: boolean, only: string | null, condition: SqlCondition = { sql: "1 = 1", binds: [] }) {
+    return this.db
       .prepare(
-        "UPDATE sub_provider_links SET stopped_now = CASE WHEN stopped_period IS paid_through AND stopped_now = 1 THEN 1 ELSE ? END, stopped_period = paid_through, " +
-          "dunning_next_at = NULL, revision = revision + 1 WHERE workspace_id = ? AND paid_through IS NOT NULL AND provider_subscription_id = COALESCE(?, provider_subscription_id)",
+        "UPDATE sub_provider_links SET stopped_now = CASE WHEN stopped_period IS paid_through AND stopped_now = 1 THEN 1 ELSE ? END, stopped_period = paid_through, access_ends_at = paid_through, " +
+          `dunning_next_at = NULL, revision = revision + 1 WHERE workspace_id = ? AND paid_through IS NOT NULL AND provider_subscription_id = COALESCE(?, provider_subscription_id) AND ${condition.sql}`,
       )
-      .bind(immediately ? 1 : 0, workspaceId, subscriptionId)
-      .run();
+      .bind(immediately ? 1 : 0, workspaceId, only, ...condition.binds);
   }
 
   /**
@@ -322,6 +325,7 @@ export class PlanService {
   async changePlan(
     workspaceId: string,
     planIdRaw: string,
+    attempt = 1,
   ): Promise<
     | { ok: true; subscription: SubscriptionRecord }
     | { ok: false; status: 402; code: "PAYMENT_REQUIRED"; error: string }
@@ -389,18 +393,28 @@ export class PlanService {
         error: `Upgrading to plan "${target.id}" costs more than the current plan and needs a payment. Start one with POST /subscriptions/checkout; the plan changes only when the payment provider confirms it. The plan was not changed.`,
       };
     }
-    await scoped(this.db, workspaceId).update("sub_subscriptions", {
-      plan_id: target.id,
-      // Story 1.20: the new plan's credits for this period are not granted yet (the ledger key still stops a repeat).
-      ...this.resetCreditsMarker(),
-      updated_at: new Date().toISOString(),
-    });
+    // Only while the row and the links are still what was read: a payment applied meanwhile is never overwritten.
+    const facts = await readBillingFacts(this.db, workspaceId);
+    if (!facts.row || facts.row.provider_subscription_id !== null || facts.row.plan_id !== paid.plan_id) {
+      if (attempt >= WRITE_ATTEMPTS) throw new Error("the plan kept changing; try again");
+      return this.changePlan(workspaceId, planIdRaw, attempt + 1);
+    }
+    // Story 14.11: a linked plan that is paid for and costs more than the new choice takes over.
+    const chosen = { ...facts.row, plan_id: target.id };
+    const row = planRowFrom({ ...facts, row: chosen, basePrice: target.price_cents }, Date.now()) ?? chosen;
+    // Story 1.20: the new plan's credits for this period are not granted yet (the ledger key still stops a repeat).
+    const stored = await storeRow(this.db, workspaceId, row, Date.now(), factsUnchanged(workspaceId, facts), this.creditsOn).run();
+    if (stored.meta.changes === 0) {
+      if (attempt >= WRITE_ATTEMPTS) throw new Error("the plan kept changing; try again");
+      return this.changePlan(workspaceId, planIdRaw, attempt + 1);
+    }
     return { ok: true, subscription: await this.getSubscription(workspaceId) };
   }
 
   /**
-   * Assigns or upgrades a workspace to a plan. It replaces whatever the workspace has, a linked plan included (story
-   * 14.11), until a later payment of that link.
+   * Assigns or upgrades a workspace to a plan. Story 14.11: a free plan also stops the workspace's linked plans here, until a
+   * later payment of one. A priced one does not: a linked plan that is paid for and costs more stays in force, and takes
+   * over again when this one ends.
    */
   async subscribe(workspaceId: string, planIdRaw: string, durationDays = 30): Promise<SubscriptionRecord> {
     const planId = planIdRaw.toLowerCase().trim();
@@ -410,45 +424,21 @@ export class PlanService {
       plan = await this.createPlan(planId, planId.toUpperCase(), 0, "month", {});
     }
 
-    await this.stopLinks(workspaceId, true);
     const periodEnd = new Date(Date.now() + durationDays * 86400 * 1000).toISOString();
     const now = new Date().toISOString();
-
-    const update = () =>
-      scoped(this.db, workspaceId).update("sub_subscriptions", {
-        plan_id: plan.id,
-        status: "active",
-        current_period_end: periodEnd,
-        cancel_at_period_end: 0,
-        provider_subscription_id: null,
-        grace_ends_at: null,
-        past_due_since: null,
-        base_plan_id: null,
-        base_period_end: null,
-        base_cancel_at_period_end: null,
-        // Story 1.20: the (possibly new) plan's credits for this period are not marked granted yet.
-        ...this.resetCreditsMarker(),
-        updated_at: now,
-      });
-    const existing = await scoped(this.db, workspaceId).first("sub_subscriptions");
-    if (existing) {
-      await update();
-    } else {
-      try {
-        await scoped(this.db, workspaceId).insert("sub_subscriptions", {
-          plan_id: plan.id,
-          status: "active",
-          current_period_end: periodEnd,
-          cancel_at_period_end: 0,
-          created_at: now,
-          updated_at: now,
-        });
-      } catch (error) {
-        // Two first reads of a workspace can both find no row; the one that loses the insert updates the row instead.
-        if (!/UNIQUE|constraint/i.test(error instanceof Error ? error.message : String(error))) throw error;
-        await update();
-      }
+    const assigned = unlinkedRow(plan.id, periodEnd);
+    let row = assigned;
+    for (let attempt = 1; ; attempt += 1) {
+      const facts = await readBillingFacts(this.db, workspaceId);
+      if (plan.price_cents > 0) row = planRowFrom({ ...facts, row: assigned, basePrice: plan.price_cents }, Date.now()) ?? assigned;
+      const statements = [storeRow(this.db, workspaceId, row, Date.now(), factsUnchanged(workspaceId, facts), this.creditsOn)];
+      // Holds only if the statement before it stored the row and no link changed since they were read.
+      if (plan.price_cents <= 0 && facts.links.length > 0)
+        statements.push(this.stopLinks(workspaceId, true, null, factsUnchanged(workspaceId, { ...facts, row })));
+      if (((await this.db.batch(statements))[0]?.meta.changes ?? 0) > 0) break;
+      if (attempt >= WRITE_ATTEMPTS) throw new Error("the plan kept changing; try again");
     }
+    if (row.provider_subscription_id !== null) return this.getSubscription(workspaceId);
 
     // The period is counted from the row's own created_at, which an existing subscription keeps.
     const stored = await scoped(this.db, workspaceId).first<{ created_at: string }>("sub_subscriptions");
@@ -473,7 +463,7 @@ export class PlanService {
   async cancelSubscription(workspaceId: string, immediately = false): Promise<boolean> {
     const linkedTo = (await scoped(this.db, workspaceId).first<{ provider_subscription_id: string | null }>("sub_subscriptions"))?.provider_subscription_id;
     if (linkedTo) {
-      await this.stopLinks(workspaceId, immediately, linkedTo);
+      await this.stopLinks(workspaceId, immediately, linkedTo).run();
       await this.settle(workspaceId);
       return true;
     }

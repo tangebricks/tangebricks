@@ -10,6 +10,7 @@ import {
   changeLinkedTerms,
   checkEntitlement,
   confirmPlanOrder,
+  linkCovers,
   linkProviderSubscription,
   listUnappliedPayments,
   planLookup,
@@ -43,6 +44,18 @@ const current = async () =>
     paid_not_in_force?: Array<{ plan_id: string }>;
   };
 const cancel = (sub = "a") => deliver(app, "canceled", 0, 0, { sub, event: customer });
+
+/** A plan paid once by ws_a, confirmed by a stand-in provider. */
+async function buyOnce(planId: string, amountMinor: number): Promise<void> {
+  await db
+    .prepare(
+      "INSERT INTO sub_plan_orders (order_id, workspace_id, user_id, plan_id, amount_minor, currency, created_at) VALUES ('plan_x', 'ws_a', 'u', ?, ?, 'INR', ?)",
+    )
+    .bind(planId, amountMinor, at(0))
+    .run();
+  const gateway = { fetchOrder: async (orderId: string) => ({ orderId, status: "PAID", amountMinor, currency: "INR", customerId: "u" }) };
+  expect((await confirmPlanOrder(db, gateway as unknown as PaymentGateway, "plan_x", { credits: {} })).status).toBe("applied");
+}
 
 beforeEach(async () => {
   await reset();
@@ -201,6 +214,18 @@ describe("a payment that was refused", () => {
     expect(await planAt(1)).toBe("pro");
   });
 
+  it("puts a dearer plan in force when it is paid for a shorter period than the plan it replaced", async () => {
+    await linkBasic();
+    await paid(app, -10, 355, { event: { amountMinor: 900 } });
+    await changeLinkedTerms(db, "ws_a", "sub_a", TERMS, { credits });
+    expect((await paid(app, -40, -10)).body.status).toBe("recorded"); // a period that is over replaces nothing
+    expect(await planOf()).toBe("basic/active");
+    expect((await paid(app, -1, 29)).body.status).toBe("applied");
+    expect(await planOf()).toBe("pro/active");
+    await failed(app, 29, 59);
+    expect(await planOf()).toBe("pro/past_due");
+  });
+
   it("stays on the operator's list after the next renewal, until it is settled, and is never applied after that", async () => {
     await link();
     await paid(app, -30, 0, { happened: -30 });
@@ -241,6 +266,96 @@ describe("a payment that was refused", () => {
 });
 
 describe("linking and canceling", () => {
+  it.each([
+    ["a member", 29],
+    ["the provider", 364],
+  ])("adds a period bought once after what %s canceled and is still paid for", async (who, until) => {
+    await link();
+    await paid(app, -1, until);
+    if (who === "a member") await new PlanService(db).cancelSubscription("ws_a");
+    else await cancel();
+    await buyOnce("pro", 4900);
+    expect([await planOf(), await planAt(until + 20), await planAt(until + 32)]).toEqual(["pro/active", "pro", "free"]);
+  });
+
+  it("sells no cheaper plan underneath a canceled one that is still paid for", async () => {
+    await link();
+    await paid(app, -1, 29);
+    await cancel();
+    expect([await linkCovers(db, "ws_a", 900), await linkCovers(db, "ws_a", 4900)]).toEqual([true, false]);
+  });
+
+  it("goes back to a linked plan that is paid for when a plan the app granted ends", async () => {
+    await linkBasic();
+    await paid(app, -1, 364, { event: { amountMinor: 900 } });
+    expect((await new PlanService(db).subscribe("ws_a", "pro", 30)).plan_id).toBe("pro");
+    expect(await planAt(31)).toBe("basic");
+  });
+
+  it("puts a dearer linked plan in force when the plan beside it is moved down", async () => {
+    await new PlanService(db).createPlan("mini", "Mini", 100, "month");
+    await linkBasic();
+    await paid(app, -1, 29, { event: { amountMinor: 900 } });
+    await new PlanService(db).subscribe("ws_a", "pro");
+    expect(await new PlanService(db).changePlan("ws_a", "mini")).toMatchObject({ ok: true, subscription: { plan_id: "basic" } });
+  });
+
+  it.each(["free", "basic"])("never overwrites a payment that lands during a switch to %s", async (target) => {
+    await link();
+    if (target === "basic") await new PlanService(db).subscribe("ws_a", "pro");
+    else await paid(app, -31, -1);
+    let landed = false;
+    const racing: D1Like = {
+      prepare: (sql) => {
+        const statement = db.prepare(sql);
+        if (landed || !sql.startsWith("INSERT INTO sub_subscriptions")) return statement;
+        return { bind: (...binds: never[]) => statement.bind(...binds) } as typeof statement;
+      },
+      batch: async (list) => (await land(), db.batch(list)),
+      exec: (sql) => db.exec(sql),
+    };
+    const land = async () => {
+      if (landed) return;
+      landed = true;
+      await paid(app, -1, 29);
+    };
+    if (target === "basic") {
+      const prepare = racing.prepare;
+      racing.prepare = (sql) => {
+        if (landed || !sql.startsWith("INSERT INTO sub_subscriptions")) return prepare(sql);
+        return {
+          bind: (...binds: never[]) => ({
+            run: async () => (
+              await land(),
+              db
+                .prepare(sql)
+                .bind(...binds)
+                .run()
+            ),
+          }),
+        } as unknown as ReturnType<typeof prepare>;
+      };
+    }
+    await new PlanService(racing).changePlan("ws_a", target);
+    expect(landed).toBe(true);
+    // The free plan is what was asked for, and is recorded on the link; a cheaper paid one gives way to the linked plan.
+    expect(await planOf()).toBe(target === "free" ? "free/active" : "pro/active");
+    expect(await count("sub_provider_links", "stopped_period = paid_through")).toBe(target === "free" ? 1 : 0);
+  });
+
+  it("still says that an unpaid plan ended when a canceled one ran beside it", async () => {
+    await linkBasic();
+    await linkSecond();
+    await paid(app, -29.5, 0.5, { event: { amountMinor: 900 } });
+    await paid(app, -30, 0, { sub: "new", event: customer });
+    await planAt(0);
+    await db.prepare("UPDATE sub_subscriptions SET provider_subscription_id = 'sub_a', plan_id = 'basic'").run();
+    await new PlanService(db).cancelSubscription("ws_a");
+    await failed(app, 0, 30, { sub: "new", event: customer });
+    for (const day of [0.6, 3.1]) await sweep(day);
+    expect(box.at(-1)).toBe("billing-plan-ended");
+  });
+
   it("needs the settings of the routes, so an early payment's credits are not lost", async () => {
     await expect(
       (linkProviderSubscription as (...args: unknown[]) => Promise<boolean>)(db, "ws_a", { ...TERMS, subscriptionId: "s", customerId: "c" }),

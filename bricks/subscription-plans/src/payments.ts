@@ -2,7 +2,7 @@ import { checkGatewayOrder, scoped } from "@tangebricks/sdk";
 import type { D1Like, GatewayOrder, PaymentGateway, PaymentMismatchField } from "@tangebricks/sdk";
 import { auditPlanEvent, grantPaidPlanCredits } from "./credits.ts";
 import type { PaidPlanCreditOutcome, PlanCreditsConfig } from "./credits.ts";
-import { baseOf, factsUnchanged, planRowFrom, readBillingFacts, storeRow, unlinkedRow } from "./plan-state.ts";
+import { baseOf, factsUnchanged, isStopped, planRowFrom, readBillingFacts, storeRow, unlinkedRow } from "./plan-state.ts";
 
 /**
  * Story 3.7: a paid plan change waits for a verified payment.
@@ -185,8 +185,12 @@ async function applyPaidPeriod(
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const facts = await readBillingFacts(db, order.workspace_id);
     const held = baseOf(facts.row);
-    const heldEnd = held?.plan_id === order.plan_id ? Date.parse(held.current_period_end) : Number.NaN;
-    const from = heldEnd > nowMs ? heldEnd : nowMs;
+    const ends = held?.plan_id === order.plan_id ? [Date.parse(held.current_period_end)] : [];
+    // A linked plan that was canceled and still runs is paid for already: the bought period follows it.
+    for (const link of facts.links)
+      if (link.paid_plan_id === order.plan_id && link.paid_through !== null && (isStopped(link) ? link.stopped_now === 0 : link.canceled_at !== null))
+        ends.push(Date.parse(link.paid_through));
+    const from = Math.max(nowMs, ...ends.filter(Number.isFinite));
     const bought = unlinkedRow(order.plan_id, paidPeriodEnd(from, plan.billing_interval));
     const row = planRowFrom({ ...facts, row: bought, basePrice: plan.price_cents }, nowMs) ?? bought;
     const token = crypto.randomUUID();

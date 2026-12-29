@@ -278,8 +278,11 @@ export function factsAfter(link: PricedLink, event: SubscriptionEvent, failures:
   if (event.type === "canceled" && (next.canceled_at === null || event.occurredAt < next.canceled_at)) next.canceled_at = event.occurredAt;
   if (event.type === "paid") {
     const end = event.period!.end;
-    // The same period again, on other terms: the plan was changed at the provider and paid for.
-    if (next.paid_through === null || end >= next.paid_through) Object.assign(next, { paid_through: end, paid_plan_id: link.plan_id, price: link.terms_price });
+    // The first payment on changed terms replaces what was paid on the old ones, even when it ends sooner (a yearly plan
+    // changed to a dearer monthly one): one subscription has one plan at the provider.
+    const otherPlan = next.paid_plan_id !== link.plan_id && Date.parse(end) > nowMs;
+    if (next.paid_through === null || end > next.paid_through || otherPlan)
+      Object.assign(next, { paid_through: end, paid_plan_id: link.plan_id, price: link.terms_price });
   }
   if (next.paid_through !== null) {
     if (next.canceled_at) next.access_ends_at = next.paid_through;

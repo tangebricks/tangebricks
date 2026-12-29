@@ -20,6 +20,7 @@ For test mode only: nothing starts a recurring subscription yet. An app that lin
 ### Fixed
 
 - `getQuota` answers null for a subscription that was canceled at once, as `hasFeature` already answered false.
+  If your code reads null as "no limit", check `planInForce` or use `requireLimit` instead.
 
 ## 4.3.0 — other bricks can read a workspace's plan (story 14.6)
 

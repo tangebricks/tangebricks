@@ -26,7 +26,7 @@ are kept for each:
 - **canceled**: the provider ended the subscription. It never becomes uncanceled; a new subscription has a new id.
 - **failed period**: the latest unpaid period a charge failed for, and the first failure since the last paid period. Only a
   payment that reaches that period clears it, so a late payment for an older one does not.
-- **stopped**: a member canceled it in the app, or switched to another plan. It holds for the period that was paid then: a
+- **stopped**: a member canceled it in the app, or switched to a free plan. It holds for the period that was paid then: a
   payment for a later one puts the plan back, in full.
 
 After each event the workspace's plan is worked out from the facts of all its subscriptions and the plan it paid for once,
@@ -105,7 +105,11 @@ payment of it puts the plan back.
 
 A one-off paid period (`POST /subscriptions/checkout`) has no link and no grace period, and ends as it always did. Beside a
 linked subscription the same rule holds: the dearer one is in force, and the other runs underneath it. A checkout for a plan
-that a linked subscription already pays for, or for a cheaper one, is refused with 409 `PLAN_MANAGED_BY_PROVIDER`.
+that a linked subscription already pays for, or for a cheaper one, is refused with 409 `PLAN_MANAGED_BY_PROVIDER`. When the
+linked one was canceled and its paid period still runs, the same plan can be bought, and the new period starts after it.
+
+A plan your own code assigns with `PlanService.subscribe` follows the same rule: a free one stops the linked plans here, a
+priced one runs beside them.
 
 ## Dunning emails
 
@@ -146,7 +150,9 @@ it is given.
   subscription's id. The settings are required and must be the ones your routes have: a payment that arrived first is
   applied here, and gets its plan credits with them.
 - `changeLinkedTerms(db, workspaceId, subscriptionId, { planId, amountMinor, currency }, { credits })`: what the next
-  payments must match, after a change at the provider. The plan in force does not change until one is paid. Audited as
+  payments must match, after a change at the provider. The plan in force does not change until one is paid. The first payment
+  on the new terms then replaces what was paid on the old ones, even when its period ends sooner: a subscription has one
+  plan at the provider. It does so when it arrives, so do not bill a changed plan ahead of its period. Audited as
   `subscription.provider_terms_changed`.
 - `settleUnappliedPayment(db, workspaceId, eventId, { credits })`: marks a refused payment as dealt with. The operator's list
   has the `event_id`. Audited as `subscription.provider_payment_settled`.

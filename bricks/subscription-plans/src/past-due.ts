@@ -205,12 +205,15 @@ export async function applySubscriptionEvent(db: D1Like, event: SubscriptionEven
     const facts = await readBillingFacts(db, link.workspace_id);
     const before = facts.links.find((l) => l.provider_subscription_id === link.provider_subscription_id);
     if (!before || mismatchOf(before, event)) continue; // changed since it was looked up: read again
+    // From the earlier of the two: a payment on changed terms may end before what was paid.
+    const paidEnd = before.paid_through ?? "";
+    const failuresAfter = event.type === "paid" && event.period!.end < paidEnd ? event.period!.end : paidEnd;
     const failures = (
       await db
         .prepare(
           "SELECT period_end, MIN(occurred_at) AS since FROM sub_provider_events WHERE provider_subscription_id = ? AND workspace_id = ? AND type = 'payment_failed' AND period_end > ? GROUP BY period_end",
         )
-        .bind(link.provider_subscription_id, link.workspace_id, before.paid_through ?? "")
+        .bind(link.provider_subscription_id, link.workspace_id, failuresAfter)
         .all<FailedPeriod>()
     ).results;
     const after = factsAfter(before, event, failures, options.graceDays, nowMs);
@@ -387,10 +390,13 @@ function mismatchOf(link: ProviderLinkRow, event: SubscriptionEvent): "customer"
 }
 
 /**
- * True when a linked subscription is paid for now, by a member who did not cancel it, for a plan that costs as much as this
- * price or more: paying once for the plan as well would buy nothing.
+ * True when paying once for a plan at this price would buy nothing: a linked subscription is paid for now, for a plan that
+ * costs more, or as much and it will be renewed. (One that will not be renewed is extended by the purchase: payments.ts.)
  */
 export async function linkCovers(db: D1Like, workspaceId: string, priceMinor: number, nowMs: number = Date.now()): Promise<boolean> {
   const { links } = await readBillingFacts(db, workspaceId);
-  return links.some((link) => link.price >= priceMinor && link.canceled_at === null && !isStopped(link) && Date.parse(link.paid_through ?? "") > nowMs);
+  return links.some((link) => {
+    if (!(Date.parse(link.paid_through ?? "") > nowMs) || (isStopped(link) && link.stopped_now === 1)) return false;
+    return link.price > priceMinor || (link.price === priceMinor && link.canceled_at === null && !isStopped(link));
+  });
 }
