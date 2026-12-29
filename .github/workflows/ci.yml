@@ -189,8 +189,15 @@ jobs:
       - name: Install dependencies (frozen lockfile)
         run: pnpm install --frozen-lockfile
 
+      # The download sometimes hangs without an error, and the job then waited for hours. Each try gets four minutes.
       - name: Install Playwright Chromium and WebKit
-        run: pnpm exec playwright install --with-deps chromium webkit
+        timeout-minutes: 13
+        run: |
+          for try in 1 2 3; do
+            if timeout --kill-after=10 240 pnpm exec playwright install --with-deps chromium webkit; then exit 0; fi
+            echo "::warning::Playwright install failed or hung (try $try of 3)"
+          done
+          exit 1
 
       # The same files `pnpm ci:e2e` runs, one quarter per shard. The blob report (blob-report/report-N.zip) is what
       # e2e-report merges; list keeps the log readable.
