@@ -5,7 +5,7 @@ import { migrationKey } from "../migration-key.ts";
 import type { MigrationClass } from "../migration-lint.ts";
 
 // The pure part of a deploy plan: no network, no clock, no Node built-ins. planDeploy (the provisioner, which reads the account)
-// and Studio's BYOC plan in target.ts (which reads it through another client) both call these, so there is one implementation of
+// and Studio's BYOC plan in target/plan.ts (which reads it through another client) both call these, so there is one implementation of
 // what a migration is, what a brick move is and which of them block a deploy.
 
 export type BrickChangeKind = "major" | "minor" | "patch" | "added" | "removed" | "changed";

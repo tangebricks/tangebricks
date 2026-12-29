@@ -1,5 +1,5 @@
 import type { D1BatchWriter, DeployMigration, DeployRecords } from "./d1-deploy-sql.ts";
-import type { CloudflareApiClient } from "./target.ts";
+import type { CloudflareApiClient } from "./target/control-plane.ts";
 
 // Story 11.26: the BYOC apply's writes to the environment's database, sent as few calls as the control plane allows. The HTTP
 // client batches (one /query for every pending migration, one for the graphs, schedule rows and deploy-state record); a control
