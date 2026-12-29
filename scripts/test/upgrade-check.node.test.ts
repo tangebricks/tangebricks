@@ -38,6 +38,26 @@ describe("upgrade:check fixtures", () => {
     expect(JSON.parse(readFileSync(join(from, "package.json"), "utf8")).version).toBe("1.2.3");
   });
 
+  test("a fixture for the next platform minor names the versions it is built for, and can add wiring or a secret", () => {
+    const from = stage();
+    const needs = { dependencies: { "@tangebricks/runtime": "0.6.0", hono: "4.13.26" }, peerDependencies: { "@tangebricks/sdk": "^0.6.0" } };
+    writeFileSync(join(from, "package.json"), JSON.stringify({ name: "@tangebricks/x", version: "1.2.3", ...needs }));
+    const out = `${from}-minor`;
+    made.push(out);
+    const builtFor = { "@tangebricks/sdk": "0.7.0", "@tangebricks/runtime": "0.7.0", "@tangebricks/other": "2.0.0" };
+    makeFixtureRelease(from, out, { version: "1.2.4", notes: "n", builtFor, workspaceTable: "x_items", secret: "X_SECRET" });
+    expect(JSON.parse(readFileSync(join(out, "package.json"), "utf8"))).toMatchObject({
+      dependencies: { "@tangebricks/runtime": "0.7.0", hono: "4.13.26" },
+      peerDependencies: { "@tangebricks/sdk": "^0.7.0" },
+    });
+    expect(JSON.parse(readFileSync(join(out, "brick.manifest.json"), "utf8"))).toMatchObject({
+      migrations: ["migrations/0001_x.sql", "migrations/9002_x_items.sql"],
+      workspaceData: { tables: [{ table: "x_items" }] },
+      privacy: { tables: { x_items: { subject: "workspace" } } },
+      secrets: [{ name: "X_SECRET", required: true }],
+    });
+  });
+
   test("a fixture migration needs a brick", () => {
     const from = stage();
     rmSync(join(from, "brick.manifest.json"));

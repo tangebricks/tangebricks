@@ -2,6 +2,29 @@
 
 `@tangebricks/cli` stays at 0.0.0. Notable changes are listed here.
 
+## Story 14.18 — an upgrade across a platform minor
+
+- The moves are one set npm can install (`src/app-peers.ts`): each package's peers, and its `@tangebricks` dependencies,
+  are checked against the versions the app will have. A move that does not fit `waits`, with the reason. Other packages
+  in the lockfile that name a `@tangebricks` package as a peer count too.
+- A brick whose manifest changes `worker`, `provides`, `privacy`, `globalTables`, `workspaceData` or `rateLimits`, or adds
+  migrations or permissions, has its wiring worked out (`src/app-wiring.ts`, `src/generated-merge.ts`). The app is assembled with the old and the new
+  manifests, and the difference is merged three ways into `src/index.ts` and `src/privacy.generated.ts`. It is held back
+  when the merge meets the user's own change or is in any doubt about it, or when the difference reaches any other
+  generated file. A table of the app itself that the wiring needs is added as a migration. Changed rate limits that do not
+  merge now hold the brick back; before, it moved without them.
+- A permission a release adds is a follow-up with its default roles. One it changes or removes holds the brick back, and so
+  does an existing route that asks another permission.
+- An app whose `package.json` and `project.json` name different versions of a brick, or that lacks a migration of one, is
+  told so and not upgraded.
+- A write that fails, a step that throws and Ctrl+C put every file back (`src/app-upgrade-files.ts`). A killed run is found
+  by the next one.
+- `src/index.ts` and `project.json` keep Windows line ends, in `add-entity` too.
+- Still held back: an existing route whose permission exemption changes, and MCP tools a release takes back while
+  `mcp-tools.json` lists them. Routes a release adds without a permission are a follow-up.
+- The dry run ends with the command that shows, and with `--apply` takes, the set, with every `--accept-major` it needs, or with what is in the way.
+- `Next: npm test` is only said to an app that has the script.
+
 ## Story 14.16 — the upgrade keeps the app's hono in step
 
 - `tangebricks upgrade` (`src/app-hono.ts`) raises an older `hono` in the app's `package.json` to the version the
