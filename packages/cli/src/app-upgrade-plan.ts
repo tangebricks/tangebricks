@@ -192,7 +192,7 @@ function manifestChanges(
   if (gone.length > 0) held.push(`it no longer provides ${gone.join(", ")}`);
   if (normal(before.httpRoutes) !== normal(after.httpRoutes)) followUps.push(ROUTES_CHANGED);
   // A permission it adds only decides about what is new, and no role or grant of the app has it but by its own default
-  // roles. A generated list of every permission (rbac-policy's) is wiring. Any other change is the user's to decide.
+  // roles. A generated list of every permission is wiring. Any other change is the user's to decide.
   const rights = (list: BrickManifestFile["permissions"]) => new Map((list ?? []).map((p) => [p.id, p]));
   const [allowed, allows] = [rights(before.permissions), rights(after.permissions)];
   const changed = [...allowed.keys()].filter((id) => normal(allowed.get(id)) !== normal(allows.get(id)));
