@@ -61,7 +61,7 @@ More in the brick's [README](../../bricks/subscription-plans/README.md).
 
 ## Conformance
 
-Behaviour test `bricks/subscription-plans/test/plans.test.ts`: executed and passed; 16 tests run, 0 skipped, 76 assertions. The checks are described in the [brick conformance kit](../brick-conformance-kit.md).
+Behaviour test `bricks/subscription-plans/test/plans.test.ts`: executed and passed; 17 tests run, 0 skipped, 78 assertions. The checks are described in the [brick conformance kit](../brick-conformance-kit.md).
 
 Skipped conformance checks: none.
 
