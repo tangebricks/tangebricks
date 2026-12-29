@@ -81,6 +81,159 @@ export function analyzeSqlMigrations(migrations: AnalyzeMigrationsInput, options
   return warnings;
 }
 
+/** Each secret the app declares, and whether the environment has it. */
+function planSecrets(target: DeployTarget, input: ProvisionerPlanInput, existingScript: CloudflareWorkerScriptState | null): DeployPlanSecretCheck[] {
+  const envState = input.envState;
+  const configuredSet = new Set([
+    ...(input.configuredSecrets ?? []),
+    ...(envState?.configuredSecrets ?? []),
+    ...(envState?.presentSecrets ?? []),
+    ...(existingScript?.secrets ?? []),
+  ]);
+
+  const secretReqs: DeployPlanSecretRequirement[] =
+    input.secretRequirements && input.secretRequirements.length > 0
+      ? input.secretRequirements
+      : (input.requiredSecrets ?? []).map((name) => ({
+          name,
+          requiredByBrick: "blueprint",
+        }));
+
+  // Story 1.19: an optional secret never blocks; a `generate` secret is made by Studio on an approved preview deploy, while
+  // production never generates one (the owner binds a value or promotes from preview).
+  const secrets: DeployPlanSecretCheck[] = secretReqs.map((req) => ({
+    name: req.name,
+    ...(req.ref ? { ref: req.ref } : {}),
+    requiredByBrick: req.requiredByBrick,
+    ...(req.optional ? { optional: true } : {}),
+    ...(req.generate ? { generate: req.generate } : {}),
+    status: configuredSet.has(req.name)
+      ? "present"
+      : req.optional
+        ? "optional_missing"
+        : req.generate && target.envName === "preview"
+          ? "will_generate"
+          : "missing",
+  }));
+  return secrets;
+}
+
+/** What stops this deploy before the lock and the graphs are looked at: stub identity, unsigned webhooks, readiness, secrets. */
+function preflightBlockers(target: DeployTarget, input: ProvisionerPlanInput, secrets: DeployPlanSecretCheck[], missingSecrets: string[]): DeployPlanBlocker[] {
+  const envState = input.envState;
+  const blockers: DeployPlanBlocker[] = [];
+  const effectiveIdentity = input.blueprintIdentity ?? input.identity;
+
+  if (target.envName === "production" && effectiveIdentity === "stub") {
+    blockers.push({
+      code: "PRODUCTION_IDENTITY_STUB_FORBIDDEN",
+      message:
+        'Production deployments cannot use stub identity (identity: "stub"). Enable Better Auth (core-auth) or another user-identity provider before deploying to production.',
+      remediation: 'Switch blueprint identity from "stub" to "core-auth" (Better Auth).',
+    });
+  }
+
+  const unsignedWebhooks = unsignedWebhooksBlocker(target.envName, input, [...(input.configuredSecrets ?? []), ...(envState?.configuredSecrets ?? [])]);
+  if (unsignedWebhooks) blockers.push(unsignedWebhooks);
+
+  const readinessIssues = (input.readinessIssues ?? []).filter((issue) => issue.code !== "UNBOUND_BRICK_SECRET");
+  if (readinessIssues.length > 0) {
+    blockers.push({
+      code: "READINESS_NOT_READY",
+      message: readinessIssues.map((i) => i.message).join("; "),
+      remediation: "Resolve all blueprint readiness errors in Studio before deploying.",
+    });
+  }
+
+  if (missingSecrets.length > 0) {
+    blockers.push({
+      code: "MISSING_REQUIRED_SECRETS",
+      message: `Missing required secrets: ${missingSecrets.join(", ")}`,
+      remediation: secrets.some((s) => s.status === "missing" && s.generate)
+        ? "Production never generates a secret: bind a value in Studio (Connections/secrets) or promote from preview, where Studio generates it on an approved deploy."
+        : "Provide values for all missing required secrets in the preflight checklist or Connections view.",
+    });
+  }
+  return blockers;
+}
+
+/** The lock, migration classes and brick moves come from the shared planner, the same one the provisioner's planDeploy uses. */
+function planLock(
+  input: ProvisionerPlanInput,
+  appliedMigrationNames: AppliedMigrationSet,
+): { lockPlan: ProvisionerPlanResult["lockPlan"]; blockers: DeployPlanBlocker[] } {
+  const envState = input.envState;
+  const blockers: DeployPlanBlocker[] = [];
+  let lockPlan: ProvisionerPlanResult["lockPlan"];
+  if (input.lock) {
+    const applied = new Map<string, string | null>([...appliedMigrationNames].map((name) => [name, null]));
+    const migrationPlan = planMigrations(input.migrations ?? [], applied, { allowDestructive: true }); // destructive migrations are Studio's own warning and confirmation, not a second blocker here
+    const changes = planLockChanges(envState?.previousLock, input.lock, {
+      ...(input.allowMajor !== undefined ? { allowMajor: input.allowMajor } : {}),
+      ...(input.acknowledgeUpgrades !== undefined ? { acknowledgeUpgrades: input.acknowledgeUpgrades } : {}),
+      ...(input.catalog ? { catalog: input.catalog } : {}),
+    });
+    lockPlan = {
+      migrations: migrationPlan.migrations,
+      bricks: changes.bricks,
+      settings: changes.settings,
+      ...(changes.settingsUpgrade ? { settingsUpgrade: changes.settingsUpgrade } : {}),
+    };
+    for (const block of changes.blocks) {
+      blockers.push({
+        code: block.code,
+        message: block.message,
+        remediation:
+          block.code === "BRICK_MAJOR_UNACKNOWLEDGED"
+            ? "Review the brick's changelog, then plan again acknowledging the major (acknowledgeUpgrades)."
+            : "Fix the saved setting named in the message, then plan again.",
+      });
+    }
+  }
+  return { lockPlan, blockers };
+}
+
+/** Graph static budget check (UC7.4) */
+function graphBudgetBlockers(target: DeployTarget, input: ProvisionerPlanInput): DeployPlanBlocker[] {
+  const blockers: DeployPlanBlocker[] = [];
+  const accountPlan: "free" | "paid" = (target as { accountPlan?: "free" | "paid" }).accountPlan ?? input.accountPlan ?? "free";
+
+  const targetRegistry = input.registry ?? toyRegistry;
+  const graphsToCheck: Array<{ nodes: GraphNode[]; edges: GraphEdge[] }> = [];
+
+  if (input.graph) {
+    graphsToCheck.push(input.graph);
+  }
+  if (input.graphs) {
+    for (const g of Object.values(input.graphs)) {
+      if (typeof g === "string") {
+        try {
+          const parsed = JSON.parse(g);
+          if (parsed && Array.isArray(parsed.nodes) && Array.isArray(parsed.edges)) {
+            graphsToCheck.push(parsed);
+          }
+        } catch {
+          // ignore unparseable here; graph-run will reject
+        }
+      }
+    }
+  }
+
+  for (const g of graphsToCheck) {
+    const budgetIssues = checkGraphBudget(g, targetRegistry, accountPlan);
+    for (const issue of budgetIssues) {
+      if (issue.severity === "error") {
+        blockers.push({
+          code: issue.code,
+          message: `Graph budget exceeded [${issue.code}]: ${issue.message}`,
+          remediation: issue.fix,
+        });
+      }
+    }
+  }
+  return blockers;
+}
+
 export function computeDeployPlanFromResolvedState(params: {
   target: DeployTarget;
   scriptName: string;
@@ -261,138 +414,12 @@ export function computeDeployPlanFromResolvedState(params: {
     });
   }
 
-  const configuredSet = new Set([
-    ...(input.configuredSecrets ?? []),
-    ...(envState?.configuredSecrets ?? []),
-    ...(envState?.presentSecrets ?? []),
-    ...(existingScript?.secrets ?? []),
-  ]);
-
-  const secretReqs: DeployPlanSecretRequirement[] =
-    input.secretRequirements && input.secretRequirements.length > 0
-      ? input.secretRequirements
-      : (input.requiredSecrets ?? []).map((name) => ({
-          name,
-          requiredByBrick: "blueprint",
-        }));
-
-  // Story 1.19: an optional secret never blocks; a `generate` secret is made by Studio on an approved preview deploy, while
-  // production never generates one (the owner binds a value or promotes from preview).
-  const secrets: DeployPlanSecretCheck[] = secretReqs.map((req) => ({
-    name: req.name,
-    ...(req.ref ? { ref: req.ref } : {}),
-    requiredByBrick: req.requiredByBrick,
-    ...(req.optional ? { optional: true } : {}),
-    ...(req.generate ? { generate: req.generate } : {}),
-    status: configuredSet.has(req.name)
-      ? "present"
-      : req.optional
-        ? "optional_missing"
-        : req.generate && target.envName === "preview"
-          ? "will_generate"
-          : "missing",
-  }));
-
+  const secrets = planSecrets(target, input, existingScript);
   const missingSecrets = secrets.filter((s) => s.status === "missing").map((s) => s.name);
 
-  const blockers: DeployPlanBlocker[] = [];
-  const effectiveIdentity = input.blueprintIdentity ?? input.identity;
-
-  if (target.envName === "production" && effectiveIdentity === "stub") {
-    blockers.push({
-      code: "PRODUCTION_IDENTITY_STUB_FORBIDDEN",
-      message:
-        'Production deployments cannot use stub identity (identity: "stub"). Enable Better Auth (core-auth) or another user-identity provider before deploying to production.',
-      remediation: 'Switch blueprint identity from "stub" to "core-auth" (Better Auth).',
-    });
-  }
-
-  const unsignedWebhooks = unsignedWebhooksBlocker(target.envName, input, [...(input.configuredSecrets ?? []), ...(envState?.configuredSecrets ?? [])]);
-  if (unsignedWebhooks) blockers.push(unsignedWebhooks);
-
-  const readinessIssues = (input.readinessIssues ?? []).filter((issue) => issue.code !== "UNBOUND_BRICK_SECRET");
-  if (readinessIssues.length > 0) {
-    blockers.push({
-      code: "READINESS_NOT_READY",
-      message: readinessIssues.map((i) => i.message).join("; "),
-      remediation: "Resolve all blueprint readiness errors in Studio before deploying.",
-    });
-  }
-
-  if (missingSecrets.length > 0) {
-    blockers.push({
-      code: "MISSING_REQUIRED_SECRETS",
-      message: `Missing required secrets: ${missingSecrets.join(", ")}`,
-      remediation: secrets.some((s) => s.status === "missing" && s.generate)
-        ? "Production never generates a secret: bind a value in Studio (Connections/secrets) or promote from preview, where Studio generates it on an approved deploy."
-        : "Provide values for all missing required secrets in the preflight checklist or Connections view.",
-    });
-  }
-
-  // The lock, migration classes and brick moves come from the shared planner, the same one the provisioner's planDeploy uses.
-  let lockPlan: ProvisionerPlanResult["lockPlan"];
-  if (input.lock) {
-    const applied = new Map<string, string | null>([...appliedMigrationNames].map((name) => [name, null]));
-    const migrationPlan = planMigrations(input.migrations ?? [], applied, { allowDestructive: true }); // destructive migrations are Studio's own warning and confirmation, not a second blocker here
-    const changes = planLockChanges(envState?.previousLock, input.lock, {
-      ...(input.allowMajor !== undefined ? { allowMajor: input.allowMajor } : {}),
-      ...(input.acknowledgeUpgrades !== undefined ? { acknowledgeUpgrades: input.acknowledgeUpgrades } : {}),
-      ...(input.catalog ? { catalog: input.catalog } : {}),
-    });
-    lockPlan = {
-      migrations: migrationPlan.migrations,
-      bricks: changes.bricks,
-      settings: changes.settings,
-      ...(changes.settingsUpgrade ? { settingsUpgrade: changes.settingsUpgrade } : {}),
-    };
-    for (const block of changes.blocks) {
-      blockers.push({
-        code: block.code,
-        message: block.message,
-        remediation:
-          block.code === "BRICK_MAJOR_UNACKNOWLEDGED"
-            ? "Review the brick's changelog, then plan again acknowledging the major (acknowledgeUpgrades)."
-            : "Fix the saved setting named in the message, then plan again.",
-      });
-    }
-  }
-
-  // Graph static budget check (UC7.4)
-  const accountPlan: "free" | "paid" = (target as { accountPlan?: "free" | "paid" }).accountPlan ?? input.accountPlan ?? "free";
-
-  const targetRegistry = input.registry ?? toyRegistry;
-  const graphsToCheck: Array<{ nodes: GraphNode[]; edges: GraphEdge[] }> = [];
-
-  if (input.graph) {
-    graphsToCheck.push(input.graph);
-  }
-  if (input.graphs) {
-    for (const g of Object.values(input.graphs)) {
-      if (typeof g === "string") {
-        try {
-          const parsed = JSON.parse(g);
-          if (parsed && Array.isArray(parsed.nodes) && Array.isArray(parsed.edges)) {
-            graphsToCheck.push(parsed);
-          }
-        } catch {
-          // ignore unparseable here; graph-run will reject
-        }
-      }
-    }
-  }
-
-  for (const g of graphsToCheck) {
-    const budgetIssues = checkGraphBudget(g, targetRegistry, accountPlan);
-    for (const issue of budgetIssues) {
-      if (issue.severity === "error") {
-        blockers.push({
-          code: issue.code,
-          message: `Graph budget exceeded [${issue.code}]: ${issue.message}`,
-          remediation: issue.fix,
-        });
-      }
-    }
-  }
+  const blockers = preflightBlockers(target, input, secrets, missingSecrets);
+  const { lockPlan, blockers: lockBlockers } = planLock(input, appliedMigrationNames);
+  blockers.push(...lockBlockers, ...graphBudgetBlockers(target, input));
 
   const changes = actions.filter((a) => a.action !== "unchanged").length;
   const noChanges = !graphOnlyChanged && changes === 0;
