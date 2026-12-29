@@ -27,6 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **AI spend caps in money** (#178). llm-gateway 1.3.0 can cap what AI calls cost per UTC day, for the app, for each
+  workspace and for each subscription-plans plan, from a price table you set. The most a call can cost is reserved before it
+  runs, so parallel calls cannot pass a cap, and a model without a price is refused while a cap is set. Off by default. See
+  [its README](bricks/llm-gateway/README.md#spend-caps-in-money-story-146).
 - **Users manage their own sessions, email and account.** core-auth 2.8.0 lists a user's sessions and signs out one or
   all others at once, changes an email with a code sent to the new address, and deletes an account. The email change and
   the deletion need a sign-in from the last 10 minutes, as passkey changes already did. multi-workspace 2.1.0 refuses the

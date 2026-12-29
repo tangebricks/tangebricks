@@ -1,5 +1,5 @@
 {
-  "catalogVersion": "7de16fe3fd0aef317d3ae8816a828a66cb518236d0aadddac5f1ff96fe2eb1d1",
+  "catalogVersion": "d359169061149777372cf14d4b60b3f4af4f25ab3793582005f982a5bdf770d5",
   "bricks": {
     "admin-console": {
       "manifest": {
@@ -3141,7 +3141,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "llm-gateway",
-        "version": "1.2.2",
+        "version": "1.3.0",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -3153,7 +3153,8 @@
         "migrations": [
           "migrations/0001_llm_gateway.sql",
           "migrations/0002_billing_status.sql",
-          "migrations/0003_daily_call_caps.sql"
+          "migrations/0003_daily_call_caps.sql",
+          "migrations/0004_daily_spend_caps.sql"
         ],
         "routePrefixes": [
           "ai"
@@ -3219,6 +3220,36 @@
             "max": 5000,
             "default": -1,
             "since": "1.2.0"
+          },
+          "modelPrices": {
+            "type": "string",
+            "pattern": "^( *[A-Za-z0-9@][A-Za-z0-9@._/:-]{0,63}:[0-9]{1,9}:[0-9]{1,9} *(, *[A-Za-z0-9@][A-Za-z0-9@._/:-]{0,63}:[0-9]{1,9}:[0-9]{1,9} *)*)?$",
+            "example": "@cf/ibm-granite/granite-4.0-h-micro:17000:112000",
+            "maxLength": 512,
+            "default": "",
+            "since": "1.3.0"
+          },
+          "dailySpendCapMicro": {
+            "type": "integer",
+            "min": -1,
+            "max": 1000000000000,
+            "default": -1,
+            "since": "1.3.0"
+          },
+          "workspaceDailySpendCapMicro": {
+            "type": "integer",
+            "min": -1,
+            "max": 1000000000000,
+            "default": -1,
+            "since": "1.3.0"
+          },
+          "planDailySpendCaps": {
+            "type": "string",
+            "pattern": "^([a-z0-9][a-z0-9_.-]{0,63}:[0-9]{1,12}(,[a-z0-9][a-z0-9_.-]{0,63}:[0-9]{1,12}){0,19})?$",
+            "example": "free:50000,pro:2000000",
+            "maxLength": 512,
+            "default": "",
+            "since": "1.3.0"
           }
         },
         "nodes": [],
@@ -3237,6 +3268,10 @@
           {
             "table": "ai_daily_call_counters",
             "reason": "Daily model call counters (counts only) for the app-wide and per-workspace cost caps"
+          },
+          {
+            "table": "ai_daily_spend_counters",
+            "reason": "Daily spend counters (amounts only) for the app-wide and per-workspace money caps"
           }
         ],
         "privacy": {
@@ -3257,6 +3292,11 @@
               "userColumn": "user_id",
               "erase": "delete",
               "export": false
+            },
+            "ai_spend_reservations": {
+              "subject": "workspace",
+              "erase": "delete",
+              "export": false
             }
           }
         },
@@ -3270,6 +3310,9 @@
             },
             {
               "table": "ai_request_keys"
+            },
+            {
+              "table": "ai_spend_reservations"
             }
           ]
         },
@@ -3310,6 +3353,48 @@
                 },
                 "unpaidDailyCallCap": {
                   "$setting": "unpaidDailyCallCap"
+                },
+                "modelPrices": {
+                  "$setting": "modelPrices",
+                  "requiredWhen": {
+                    "setting": "modelPrices",
+                    "notEquals": ""
+                  }
+                },
+                "dailySpendCapMicro": {
+                  "$setting": "dailySpendCapMicro",
+                  "requiredWhen": {
+                    "setting": "dailySpendCapMicro",
+                    "notEquals": -1
+                  }
+                },
+                "workspaceDailySpendCapMicro": {
+                  "$setting": "workspaceDailySpendCapMicro",
+                  "requiredWhen": {
+                    "setting": "workspaceDailySpendCapMicro",
+                    "notEquals": -1
+                  }
+                },
+                "planDailySpendCaps": {
+                  "$setting": "planDailySpendCaps",
+                  "requiredWhen": {
+                    "setting": "planDailySpendCaps",
+                    "notEquals": ""
+                  }
+                },
+                "planLookup": {
+                  "$capability": "plan-entitlements.planLookup",
+                  "requiredWhen": {
+                    "setting": "planDailySpendCaps",
+                    "notEquals": ""
+                  }
+                },
+                "defaultPlan": {
+                  "$capabilitySetting": "plan-entitlements.defaultTier"
+                },
+                "auditRecorder": {
+                  "$capability": "audit-logging.auditRecorder",
+                  "requiredWhen": "provided"
                 }
               },
               "guardPaths": [
@@ -3324,9 +3409,11 @@
       "files": {
         "migrations/0001_llm_gateway.sql": "-- llm-gateway 0001: Prompt templates, generation sessions, and token telemetry.\n-- Hardened: template bounded to 64KB, cost and tokens checked non-negative.\n-- Prefixed with ai_ to prevent collisions.\n\nCREATE TABLE IF NOT EXISTS ai_prompt_templates (\n  id TEXT PRIMARY KEY,\n  workspace_id TEXT NOT NULL,\n  name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 100),\n  template_text TEXT NOT NULL CHECK (length(template_text) <= 65536),\n  default_model TEXT NOT NULL CHECK (length(default_model) <= 64),\n  temperature REAL NOT NULL DEFAULT 0.7 CHECK (temperature BETWEEN 0.0 AND 2.0),\n  created_at TEXT NOT NULL DEFAULT (datetime('now'))\n);\n\nCREATE INDEX IF NOT EXISTS ai_prompt_workspace_idx ON ai_prompt_templates(workspace_id);\n\nCREATE TABLE IF NOT EXISTS ai_generation_logs (\n  id TEXT PRIMARY KEY,\n  workspace_id TEXT NOT NULL,\n  user_id TEXT NOT NULL,\n  provider TEXT NOT NULL CHECK (length(provider) <= 64),\n  model TEXT NOT NULL CHECK (length(model) <= 64),\n  prompt_tokens INTEGER NOT NULL DEFAULT 0 CHECK (prompt_tokens >= 0),\n  completion_tokens INTEGER NOT NULL DEFAULT 0 CHECK (completion_tokens >= 0),\n  cost_credits INTEGER NOT NULL DEFAULT 0 CHECK (cost_credits >= 0),\n  latency_ms INTEGER NOT NULL DEFAULT 0 CHECK (latency_ms >= 0),\n  created_at TEXT NOT NULL DEFAULT (datetime('now'))\n);\n\nCREATE INDEX IF NOT EXISTS ai_logs_workspace_idx ON ai_generation_logs(workspace_id);\n",
         "migrations/0002_billing_status.sql": "-- llm-gateway 0002 (story 1.13): each generation log row says what happened to its money. A call first reserves its\n-- maximum cost from the workspace wallet (key ai:<log id>), writes its row as 'reserved', generates, then refunds what\n-- it did not use (key ai:<log id>:refund) and updates the row.\n--   reserved        the maximum is held and the call has not finished. Still 'reserved' well after the request time\n--                   limit means a cancelled or crashed call whose cost_credits are held: reconcile it;\n--   charged         the text was returned; cost_credits is the actual cost, the rest was refunded;\n--   refund_failed   the text was returned but the refund failed; cost_credits is the whole reservation, still held;\n--   refunded        every provider failed and the whole reservation was refunded; cost_credits is 0;\n--   billing_failed  no text, and credits may still be held (the refund failed, or it is unknown whether the reservation\n--                   was taken); cost_credits is what is held as far as is known;\n--   not_billed      the app runs with billing \"none\", and every row written before 1.13 (nothing was ever charged then).\n\nALTER TABLE ai_generation_logs ADD COLUMN billing_status TEXT NOT NULL DEFAULT 'not_billed' CHECK (billing_status IN ('reserved', 'charged', 'refund_failed', 'refunded', 'billing_failed', 'not_billed'));\n",
-        "migrations/0003_daily_call_caps.sql": "-- llm-gateway 0003 (story 3.5): hard daily caps on model calls, and request idempotency keys.\n--\n-- ai_daily_call_counters: one row per scope and UTC day. scope is 'global' (the whole app) or 'ws:<workspace id>'.\n-- A call takes a slot with one conditional upsert (calls = calls + 1 WHERE calls < cap) before the model is called, so\n-- parallel calls can never push a counter past its cap. A global table: it holds counts only, never a prompt or output.\nCREATE TABLE IF NOT EXISTS ai_daily_call_counters (\n  scope TEXT NOT NULL CHECK (length(scope) BETWEEN 1 AND 200),\n  day TEXT NOT NULL CHECK (length(day) = 10),\n  calls INTEGER NOT NULL DEFAULT 0 CHECK (calls >= 0),\n  PRIMARY KEY (scope, day)\n);\n\n-- ai_request_keys: a client's Idempotency-Key, claimed once per workspace (status 'pending') before anything is charged\n-- or generated, and marked 'done' when the call delivered text. A repeated key gets 409 (with the first call's log id)\n-- and never reaches the model or the wallet. A call that ends without delivering text releases its key, so it can be\n-- retried. A 'done' key expires after 24 hours, and a 'pending' one left by a crashed call after 10 minutes.\nCREATE TABLE IF NOT EXISTS ai_request_keys (\n  workspace_id TEXT NOT NULL,\n  request_key TEXT NOT NULL CHECK (length(request_key) BETWEEN 1 AND 128),\n  log_id TEXT NOT NULL CHECK (length(log_id) <= 64),\n  user_id TEXT NOT NULL,\n  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'done')),\n  created_at TEXT NOT NULL DEFAULT (datetime('now')),\n  PRIMARY KEY (workspace_id, request_key)\n);\n"
+        "migrations/0003_daily_call_caps.sql": "-- llm-gateway 0003 (story 3.5): hard daily caps on model calls, and request idempotency keys.\n--\n-- ai_daily_call_counters: one row per scope and UTC day. scope is 'global' (the whole app) or 'ws:<workspace id>'.\n-- A call takes a slot with one conditional upsert (calls = calls + 1 WHERE calls < cap) before the model is called, so\n-- parallel calls can never push a counter past its cap. A global table: it holds counts only, never a prompt or output.\nCREATE TABLE IF NOT EXISTS ai_daily_call_counters (\n  scope TEXT NOT NULL CHECK (length(scope) BETWEEN 1 AND 200),\n  day TEXT NOT NULL CHECK (length(day) = 10),\n  calls INTEGER NOT NULL DEFAULT 0 CHECK (calls >= 0),\n  PRIMARY KEY (scope, day)\n);\n\n-- ai_request_keys: a client's Idempotency-Key, claimed once per workspace (status 'pending') before anything is charged\n-- or generated, and marked 'done' when the call delivered text. A repeated key gets 409 (with the first call's log id)\n-- and never reaches the model or the wallet. A call that ends without delivering text releases its key, so it can be\n-- retried. A 'done' key expires after 24 hours, and a 'pending' one left by a crashed call after 10 minutes.\nCREATE TABLE IF NOT EXISTS ai_request_keys (\n  workspace_id TEXT NOT NULL,\n  request_key TEXT NOT NULL CHECK (length(request_key) BETWEEN 1 AND 128),\n  log_id TEXT NOT NULL CHECK (length(log_id) <= 64),\n  user_id TEXT NOT NULL,\n  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'done')),\n  created_at TEXT NOT NULL DEFAULT (datetime('now')),\n  PRIMARY KEY (workspace_id, request_key)\n);\n",
+        "migrations/0004_daily_spend_caps.sql": "-- llm-gateway 0004 (story 14.6, issue #178): daily caps in money. Every amount is a whole number of micro-units\n-- (millionths of the currency the app's modelPrices setting is written in).\n--\n-- ai_daily_spend_counters: one row per scope and UTC day. scope is 'global' (the whole app) or 'ws:<workspace id>'.\n-- spent_micro is what the day's finished calls cost plus the most the calls still running can cost. near_alerted_cap\n-- and reached_alerted_cap hold the cap an alert last fired for, so each fires once per scope and day, and again only if\n-- the cap was raised (a plan upgrade). A global table: amounts only, never a prompt or output.\nCREATE TABLE IF NOT EXISTS ai_daily_spend_counters (\n  scope TEXT NOT NULL CHECK (length(scope) BETWEEN 1 AND 200),\n  day TEXT NOT NULL CHECK (length(day) = 10),\n  spent_micro INTEGER NOT NULL DEFAULT 0 CHECK (typeof(spent_micro) = 'integer' AND spent_micro >= 0),\n  near_alerted_cap INTEGER,\n  reached_alerted_cap INTEGER,\n  PRIMARY KEY (scope, day)\n);\n\n-- ai_spend_reservations: one row per model call that is running, written in the same batch that adds its maximum to the\n-- counters, and deleted in the batch that settles it. That makes a settlement happen once. A row left behind is a call\n-- that was cut off: its maximum stays counted for its day. Rows older than the previous day are deleted by the\n-- workspace's next call.\nCREATE TABLE IF NOT EXISTS ai_spend_reservations (\n  id TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 80),\n  workspace_id TEXT NOT NULL,\n  day TEXT NOT NULL CHECK (length(day) = 10),\n  reserved_micro INTEGER NOT NULL CHECK (typeof(reserved_micro) = 'integer' AND reserved_micro >= 0)\n);\n\nCREATE INDEX IF NOT EXISTS ai_spend_reservations_workspace_idx ON ai_spend_reservations(workspace_id, day);\n\n-- The call's estimated cost for the app's owner; NULL when its model has no price (and on every older row).\nALTER TABLE ai_generation_logs ADD COLUMN cost_micro INTEGER CHECK (cost_micro IS NULL OR cost_micro >= 0);\n"
       },
       "changelog": {
+        "1.3.0": "daily spend caps in money (story 14.6)\n\n### Added\n\n- Daily caps in money, off by default: `dailySpendCapMicro` for the app, `workspaceDailySpendCapMicro` for each workspace\n  and `planDailySpendCaps` per subscription-plans plan, with costs worked out from tokens and the new `modelPrices` table.\n  Amounts are whole micro-units (migration 0004). The call caps are unchanged.\n- The most a call can cost is reserved before the provider is called and settled after, so parallel calls cannot pass a\n  cap. A call that failed, timed out or reported no usage keeps its reservation.\n- New answers: `429 SPEND_CAP_REACHED` with `scope` and `resetAt`, `503 SPEND_CAP_UNAVAILABLE`, and `503\n  MODEL_PRICE_UNKNOWN` for a model without a price while a cap is set.\n- Alerts `spend_cap_near` (80%) and `spend_cap_reached`, once per counter and day, as log lines and, with audit-trail, in\n  the workspace's audit log.\n- `ai_generation_logs.cost_micro`: the estimated cost of a call whose model has a price.",
         "1.2.2": "hono 4.13.26\n\n### Security\n\n- hono 4.13.26 (from 4.13.20), which fixes GHSA-fchq-xxfc-3c5m. The flaw is in Hono's AWS Lambda adapters, which this\n  brick does not use; no code change. In an existing app, also set the app's own `hono` in `package.json` to 4.13.26:\n  the upgrade command does not raise it.",
         "1.2.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "1.2.0": "the unpaid share of the daily cap (story 6.9)\n\n- New setting **`unpaidDailyCallCap`**: model calls per UTC day shared by every workspace that has never paid. Default\n  `-1`: 20% of `dailyCallCap`, rounded down, at least 1, and 0 when `dailyCallCap` is 0. Otherwise 0 to 5000; a value\n  above `dailyCallCap` is clamped to it with a warning logged once (it does not stop the Worker).\n- A call from a workspace that never paid takes a slot of the shared `unpaid` counter between its workspace slot and the\n  app slot (same atomic upsert, same give-back rules); over it the call answers `429 DAILY_CAP_REACHED`. Paid\n  workspaces use only the app-wide pool.\n- \"Paid\" comes from credit-wallet's `walletCharger.hasPaid` (credit-wallet 2.1.0), read through the `charger` the\n  assembler wires with `billingMode` `wallet`. New host-only route option `paidLookup` (not in the manifest) for a host\n  that mounts the routes with billing `none` and still wants the split.\n- **No lookup, no split:** with no wallet (billing `none` in an assembled app, or no credit-wallet), a host charger\n  without `hasPaid` or a wallet older than credit-wallet 2.1.0, every workspace keeps the whole `dailyCallCap`, as before,\n  and a warning is logged once. **Fail closed** only when a configured lookup throws or answers something that is not a\n  boolean: the workspace is then held to the unpaid pool.\n- Any verified payment counts as paid, sandbox (test mode) payments included.\n- Existing projects take the new setting at its default on their next assembly. The assembled entry passes the new\n  option, so its hash changes.",
@@ -5790,7 +5877,7 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "subscription-plans",
-        "version": "4.2.2",
+        "version": "4.3.0",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
@@ -6185,6 +6272,11 @@
         ],
         "worker": {
           "package": "@tangebricks/subscription-plans",
+          "capabilityExports": {
+            "plan-entitlements": [
+              "planLookup"
+            ]
+          },
           "routes": [
             {
               "factory": "createPlanRoutes",
@@ -6277,6 +6369,7 @@
         "migrations/0003_plan_orders.sql": "-- subscription-plans 0003 (story 3.7): paid plan changes wait for a verified payment.\n-- One row per checkout a workspace starts for a priced plan. The plan, the amount (the plan's price in the currency's\n-- minor unit when the checkout started, which is what the provider charges) and the currency are stored when the\n-- provider order is created; the verified webhook is checked against this row, never against the request.\n-- status moves once: 'pending' to 'applied' (the UPDATE that claims it writes apply_token, and the subscription change\n-- in the same batch only happens if that token is the row's), or 'pending' to 'mismatch' (the provider's paid order\n-- differs from this row; terminal, audited, nothing changes).\n-- refilled is 1 once the plan's credits for the paid period are granted (or there are none to grant);\n-- refill_retry_after is when the sweep may try a failed grant again.\n-- user_id is nullable: a user's erasure anonymizes it and keeps the money record.\nCREATE TABLE IF NOT EXISTS sub_plan_orders (\n  order_id TEXT PRIMARY KEY CHECK (length(order_id) BETWEEN 1 AND 64),\n  workspace_id TEXT NOT NULL,\n  user_id TEXT,\n  plan_id TEXT NOT NULL,\n  amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),\n  currency TEXT NOT NULL CHECK (length(currency) = 3),\n  provider_ref TEXT,\n  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'applied', 'mismatch')),\n  apply_token TEXT,\n  refilled INTEGER NOT NULL DEFAULT 0 CHECK (refilled IN (0, 1)),\n  refill_retry_after TEXT,\n  created_at TEXT NOT NULL DEFAULT (datetime('now')),\n  applied_at TEXT\n);\n\nCREATE INDEX IF NOT EXISTS sub_plan_orders_workspace_idx ON sub_plan_orders(workspace_id, plan_id, status, created_at);\nCREATE INDEX IF NOT EXISTS sub_plan_orders_refill_idx ON sub_plan_orders(status, refilled, refill_retry_after);\n"
       },
       "changelog": {
+        "4.3.0": "other bricks can read a workspace's plan (story 14.6)\n\n### Added\n\n- `planLookup.currentPlanId(db, workspaceId)`, offered to other bricks as `plan-entitlements.planLookup`: the plan in\n  force, or null (no subscription yet, not active or trialing, or a paid period that has ended). Read only. llm-gateway\n  1.3.0 uses it for its daily spend caps per plan.",
         "4.2.2": "hono 4.13.26\n\n### Security\n\n- hono 4.13.26 (from 4.13.20), which fixes GHSA-fchq-xxfc-3c5m. The flaw is in Hono's AWS Lambda adapters, which this\n  brick does not use; no code change. In an existing app, also set the app's own `hono` in `package.json` to 4.13.26:\n  the upgrade command does not raise it.",
         "4.2.1": "current copyright holders in NOTICE\n\n### Changed\n\n- NOTICE names the current copyright holders; no code change.",
         "4.2.0": "routes declared one by one (story 6.11)\n\n### Added\n\n- Declares its routes one by one in the manifest (`httpRoutes`), with the permission or exemption of each and the body\n  schemas (generated from the route schemas, now exported from the package). On an app with an MCP server,\n  `get_current_subscription`, `change_subscription`, `start_subscription_checkout` and `cancel_subscription` are tools\n  (the same permission checks and the same checkout rate-limit bucket as over HTTP); the operator's `POST /plans`, the\n  payment webhook and the public `GET /plans` are not. No behaviour change over HTTP.",

@@ -81,6 +81,45 @@ describe("llm-gateway billing wiring (story 1.13)", () => {
   });
 });
 
+describe("llm-gateway money caps (story 14.6)", () => {
+  const app = (config: Record<string, unknown>, ...others: string[]) => ({
+    project: "ai-app",
+    bricks: [AI_BRICKS[0], { id: "llm-gateway", config: { billingMode: "none", ...config } }, ...others],
+  });
+  const optionsOf = (input: unknown) => entryOf(input).match(/createAiRoutes\(([^)]*)\)/)![1]!;
+  const MODEL_PRICES = "@cf/ibm-granite/granite-4.0-h-micro:17000:112000";
+
+  test("with none set, no money option is passed", () => {
+    expect(optionsOf(app({}))).not.toMatch(/modelPrices|SpendCap|planLookup|defaultPlan/);
+  });
+
+  test("the caps, the price table and subscription-plans' plan lookup are wired", () => {
+    const config = { modelPrices: MODEL_PRICES, dailySpendCapMicro: 5_000_000, workspaceDailySpendCapMicro: 0, planDailySpendCaps: "free:50000,pro:2000000" };
+    const options = optionsOf(app(config, "subscription-plans"));
+    expect(options).toContain(`modelPrices: "${MODEL_PRICES}"`);
+    expect(options).toContain("dailySpendCapMicro: 5000000");
+    expect(options).toContain("workspaceDailySpendCapMicro: 0");
+    expect(options).toContain('planDailySpendCaps: "free:50000,pro:2000000"');
+    expect(options).toContain("planLookup: planLookup");
+    expect(options).toContain('defaultPlan: "free"');
+  });
+
+  test("plan caps without subscription-plans, and malformed values, are refused at assembly", () => {
+    const missing = assemble(app({ planDailySpendCaps: "free:50000" }), catalog);
+    expect(missing.ok).toBe(false);
+    if (!missing.ok) expect(missing.errors.join("\n")).toContain('needs "plan-entitlements" (its planLookup), which no enabled brick provides');
+    const bad = [
+      { modelPrices: "m:0.5:1" },
+      { modelPrices: "m:1" },
+      { planDailySpendCaps: "free" },
+      { planDailySpendCaps: "free:1.5" },
+      { dailySpendCapMicro: -2 },
+      { workspaceDailySpendCapMicro: 1.5 },
+    ];
+    for (const config of bad) expect(assemble(app(config, "subscription-plans"), catalog).ok, JSON.stringify(config)).toBe(false);
+  });
+});
+
 describe("the $capability route option (story 1.13)", () => {
   const withOption = (option: Record<string, unknown>, patch: Record<string, unknown> = {}): Catalog => {
     const base = catalog.bricks["llm-gateway"]!;
