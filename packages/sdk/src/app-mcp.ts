@@ -17,6 +17,7 @@
 //   initialize-based revisions (2025-11-25, 2025-06-18, 2025-03-26): `initialize` answers with the client's version when
 //   supported, else the latest; an MCP-Protocol-Version header naming a version this server does not speak is refused.
 //   No session id is ever issued.
+import { noteInnerRequest } from "./error-report.ts";
 import { isOriginAllowed, allowedOriginsFromEnv } from "./http-guards.ts";
 import { effectiveRateLimit, hitRateLimit, RATE_LIMITS_ENV, rateLimitStorageKey } from "./rate-limit.ts";
 import type { D1Like } from "./d1.ts";
@@ -508,6 +509,8 @@ export function createAppMcpHandler(options: AppMcpOptions) {
           }
           const subrequest = new Request(built.url, { method: tool.method, headers, ...(built.body !== undefined ? { body: built.body } : {}) });
           SUBREQUESTS.add(subrequest);
+          // Story 14.14: an error report about the inner call waits until this response is ready.
+          noteInnerRequest(subrequest, c);
           const answer = await options.dispatch(subrequest, c.env, executionCtx);
           const status = answer.status;
           const bytes = await readCapped(answer.body, APP_MCP_MAX_RESULT_BYTES);

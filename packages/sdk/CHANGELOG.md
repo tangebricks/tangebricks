@@ -11,6 +11,14 @@ registry. Notable changes are listed here.
 - `listWorkspaceContacts(db, workspaceId, limit?)` and type `WorkspaceContact`: a workspace's members with their account's
   email address, owners first. Empty for a suspended or unknown workspace. It does not decide who may be written to; the
   caller does. subscription-plans 4.4.0 uses both.
+## Story 14.14 — an optional error-reporter hook
+
+- `requestIds({ reportError })`: `reportError(report, { env, signal })` is called for each error a route or middleware threw
+  that ended in a 5xx. `report` holds `requestId`, `method`, `route` (the pattern), `status`, `errorName` and, when known,
+  `workspaceId`; never the error's message or stack, the URL, a body or another header. It starts after the response, under
+  `waitUntil`, with a 5-second limit; a throw, a rejection or a timeout writes one `error_report_failed` line and changes
+  nothing else. `requestIds()` behaves as before. Not called for queue, cron or workflow failures.
+- Types `ReportError`, `ReportErrorContext`, `RequestErrorReport` and `RequestIdsOptions`.
 
 ## Story 14.19 — one reader for the session cookie
 
