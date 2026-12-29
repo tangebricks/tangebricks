@@ -180,10 +180,11 @@ describe("compose", () => {
     // Story 4.29: the patch bumps of credit-wallet, audit-trail and core-auth (D1 read retries) change project.json and
     // the entry's BUILD_SHA again, so both hashes move.
     // Story 14.1: hono 4.13.26 changes package.json and the bricks' patch bumps the same two files, so both hashes move.
-    expect(await computeBuildHash(files)).toBe("35b5fdce3a3a77226a77ceee40bbb80d0e302717f4bfd21270bb65338ad63ee1");
+    // Story 14.7: multi-workspace 2.1.0 (a version bump) changes the same two files, so both hashes move.
+    expect(await computeBuildHash(files)).toBe("eb2c4683bd3635d311cde8b47a9b7fb4536125b283adc600774024f86ff5f9d8");
     const two = assemble(TWO_BRICK_BLUEPRINT, catalog);
     if (!two.ok) throw new Error(two.errors.join("; "));
-    expect(await computeBuildHash(two.files)).toBe("71a2cc6e0c33409d9c08bd17c87e0a2779896362d7dae11d7f31c1e7c2798a4c");
+    expect(await computeBuildHash(two.files)).toBe("f71c10194c18b24b672a9095bb37b372623ae1302201037513eb357537edb9cc");
   });
 
   test.each([
