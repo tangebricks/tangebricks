@@ -10,7 +10,8 @@
 // Every wrangler call names the env (--env). Safe to run again:
 //
 //   0. Before anything runs: an unknown env, a wrangler.jsonc with no env blocks, or a staging that shares production's
-//      database id, database name or Worker name is refused (deploy-env.mjs).
+//      database id, database name or Worker name is refused (deploy-env.mjs). So is PX_WEBHOOK_ALLOW_UNSIGNED="dev" in the
+//      env's vars; an app that reads that setting also has its Worker's secrets checked for it, before the migrations.
 //   1. The env's D1 database: when its database_id is still the placeholder, the database named there is reused if the
 //      account has one by that name, or created; its id is written into that env's block only. Later runs use that id.
 //   2. A database that already existed: the hand-over check (no migration a Tangebricks deploy ran may run again), then a
@@ -28,12 +29,14 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   DATABASE_ID_PLACEHOLDER,
+  UNSIGNED_WEBHOOKS_FLAG,
   bookmarkFrom,
   envTarget,
   guardProblems,
   parseDeployArgs,
   readConfig,
   restoreLines,
+  unsignedWebhooksProblem,
   withEnvDatabaseId,
 } from "./deploy-env.mjs";
 
@@ -104,14 +107,33 @@ export async function deploy({ cwd, env = "staging", ci = false, wrangler, rando
   const { worker, db } = envTarget(config, env);
   const guard = guardProblems(config);
   if (guard.length > 0) throw new Error(`refused, nothing was run: staging must never reach production's data or Worker.\n  ${guard.join("\n  ")}`);
+  const refuseUnsigned = (secretNames) => {
+    const problem = unsignedWebhooksProblem(config, env, secretNames);
+    if (problem) throw new Error(`refused, nothing was migrated or deployed: ${problem}`);
+  };
+  refuseUnsigned([]);
   const flag = ["--env", env];
   log(`env ${env}: the Worker ${worker}, the D1 database ${db.database_name}`);
+
+  const examplePath = join(cwd, ".dev.vars.example");
+  const example = existsSync(examplePath) ? readFileSync(examplePath, "utf8") : "";
+  // The env's first deploy: its block has no database id yet, so this script has never deployed its Worker.
+  const firstDeploy = !db.database_id || db.database_id === DATABASE_ID_PLACEHOLDER;
+  // Only an app that reads the flag needs this look (.dev.vars.example names every setting it reads). Before the first
+  // deploy there may be no Worker, so a failed list means no secrets; later it is a stop, never a guess.
+  if (example.includes(UNSIGNED_WEBHOOKS_FLAG)) {
+    const listed = await wrangler(["secret", "list", "--format", "json", ...flag], { echo: false });
+    const names = listed.status === 0 ? secretNamesFrom(stdoutOf(listed)) : undefined;
+    if (!names && !firstDeploy)
+      throw new Error(
+        `could not check the Worker's secrets for ${UNSIGNED_WEBHOOKS_FLAG}, so nothing was migrated or deployed. ${notReached("wrangler secret list", listed)}`,
+      );
+    refuseUnsigned(names ?? []);
+  }
 
   // 1. The database.
   let databaseId = db.database_id;
   let createdDatabase = false;
-  // The env's first deploy: its block has no database id yet, so this script has never deployed its Worker.
-  const firstDeploy = !databaseId || databaseId === DATABASE_ID_PLACEHOLDER;
   if (firstDeploy && ci)
     throw new Error(
       `env.${env} in wrangler.jsonc has no database_id yet, and the workflow never creates a database or edits wrangler.jsonc. ` +
@@ -170,8 +192,7 @@ export async function deploy({ cwd, env = "staging", ci = false, wrangler, rando
 
   // 4. The generated secrets the env's Worker does not have yet. On its first deploy the Worker has none, so a failed list
   //    means none. On a later deploy it is never guessed (a new session secret would sign everyone out): stop, put nothing.
-  const examplePath = join(cwd, ".dev.vars.example");
-  const { generated, required } = secretsOf(existsSync(examplePath) ? readFileSync(examplePath, "utf8") : "");
+  const { generated, required } = secretsOf(example);
   let existing = [];
   if (generated.length > 0 || required.length > 0) {
     const listed = await wrangler(["secret", "list", "--format", "json", ...flag], { echo: false });

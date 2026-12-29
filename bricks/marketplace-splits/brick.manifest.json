@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "kind": "brick",
   "id": "marketplace-splits",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "trust": "first-party",
   "provides": [
     "marketplace-payouts"
@@ -12,7 +12,8 @@
     "credit-wallet"
   ],
   "migrations": [
-    "migrations/0001_marketplace_splits.sql"
+    "migrations/0001_marketplace_splits.sql",
+    "migrations/0002_payout_ledger.sql"
   ],
   "routePrefixes": [
     "marketplace"
@@ -28,7 +29,7 @@
     "summary": "Platform fee splits, creator shares, and payouts.",
     "maturity": "experimental",
     "behaviourTest": "test/splits.test.ts",
-    "maturityReason": "QUARANTINED: payouts can double-spend (threat-model risk 6) and contracts/balances answer 200 for any vendor id from another workspace (attack suite ID_GUESS)"
+    "maturityReason": "QUARANTINED: payouts are recorded as paid but the provider call is a stub: no payment provider sends the money, so each payout must be sent by hand"
   },
   "workspaceData": {
     "tables": [
@@ -43,9 +44,43 @@
       {
         "table": "split_payouts",
         "tombstone": true
+      },
+      {
+        "table": "split_balances",
+        "tombstone": true
+      },
+      {
+        "table": "split_ledger",
+        "tombstone": true
       }
     ]
   },
+  "permissions": [
+    {
+      "id": "contracts.manage",
+      "description": "Set a vendor's fee, escrow and payout terms",
+      "defaultRoles": [
+        "owner",
+        "admin"
+      ]
+    },
+    {
+      "id": "splits.record",
+      "description": "Record a payment split for a vendor",
+      "defaultRoles": [
+        "owner",
+        "admin"
+      ]
+    },
+    {
+      "id": "payouts.request",
+      "description": "Pay out a vendor's available balance",
+      "defaultRoles": [
+        "owner",
+        "admin"
+      ]
+    }
+  ],
   "worker": {
     "package": "@tangebricks/marketplace-splits",
     "routes": [
@@ -73,6 +108,16 @@
         "export": true
       },
       "split_payouts": {
+        "subject": "workspace",
+        "erase": "delete",
+        "export": true
+      },
+      "split_balances": {
+        "subject": "workspace",
+        "erase": "delete",
+        "export": true
+      },
+      "split_ledger": {
         "subject": "workspace",
         "erase": "delete",
         "export": true

@@ -30,7 +30,10 @@ export const WORKFLOW_SHELL_BLUEPRINT = {
   bricks: ["multi-workspace", { id: "core-auth", config: { authProfile: "paid" } }, "user-profile", "workflow-dag"],
 } as const;
 
-/** realtime-presence is quarantined (story 0.11) and so not in max-compatible; GDPR erasure of its tables is tested here. */
+/**
+ * realtime-presence is quarantined (story 0.11) and so not in max-compatible. GDPR erasure of its tables is tested here, and
+ * packages/assembler/test/realtime-presence.attack.test.ts attacks its routes in this app (issue #155).
+ */
 export const PRIVACY_PRESENCE_BLUEPRINT = {
   project: "privacy-presence",
   bricks: ["multi-workspace", { id: "core-auth", config: { authProfile: "paid" } }, "data-privacy-gdpr", "realtime-presence"],
@@ -53,6 +56,15 @@ export const APPROVAL_GATE_BLUEPRINT = {
 export const PLAN_CREDITS_BLUEPRINT = {
   project: "plan-credits",
   bricks: ["multi-workspace", "credit-wallet", { id: "subscription-plans", config: { planCredits: "free:100,pro:1000" } }],
+} as const;
+
+/**
+ * Issue #154: marketplace-splits in a real app. It is quarantined, so max-compatible and its attack suite leave it out;
+ * packages/assembler/test/marketplace-splits.attack.test.ts attacks this app instead.
+ */
+export const MARKETPLACE_SPLITS_BLUEPRINT = {
+  project: "marketplace-splits",
+  bricks: ["multi-workspace", "credit-wallet", "marketplace-splits"],
 } as const;
 
 /**

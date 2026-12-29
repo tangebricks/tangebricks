@@ -240,7 +240,8 @@
       "passed": false,
       "testsRun": 0,
       "testsSkipped": 0,
-      "assertionCount": 0
+      "assertionCount": 0,
+      "skipped": []
     },
     {
       "id": "metered-usage",
@@ -530,8 +531,8 @@
     }
   ],
   "provenance": {
-    "generatedAt": "2026-12-29T08:58:12.645Z",
-    "gitSha": "068998a454032b03acc93ccb779bd63f0ffda186",
+    "generatedAt": "2026-12-29T09:30:10.393Z",
+    "gitSha": "b474927b9467bb96a668c3f265e120bedb73d988",
     "gitDirty": false,
     "generator": "reporters/evidence-reporter.ts",
     "inputKind": "measured"

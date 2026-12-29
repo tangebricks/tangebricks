@@ -1,6 +1,11 @@
-import { scoped, type D1Like } from "@tangebricks/sdk";
+import { scoped, type D1Like, type D1Statement } from "@tangebricks/sdk";
+
+// Every change to a vendor's balance is one D1 batch, and no balance is read into JavaScript and written back. The rules
+// are constraints in migration 0002: CHECK (available_cents >= 0) refuses an overdraw, and UNIQUE (workspace_id,
+// idempotency_key) refuses a second use of a key. A violation rolls the whole batch back.
 
 export type PayoutMethod = "stripe_connect" | "wise" | "manual";
+/** `paid_out` is only on transactions from before 2.0.0; what was paid is in the payouts. */
 export type TransactionStatus = "in_escrow" | "available" | "paid_out" | "refunded";
 export type PayoutStatus = "processing" | "paid" | "failed";
 
@@ -49,6 +54,29 @@ export interface PayoutRecord {
   completed_at: string | null;
 }
 
+export type SplitResult = { ok: true; transaction: SplitTransaction; duplicate: boolean } | { ok: false; code: "IDEMPOTENCY_KEY_REUSED"; error: string };
+
+export type PayoutResult =
+  | { ok: true; payout: PayoutRecord; duplicate: boolean }
+  | { ok: false; code: "INSUFFICIENT_BALANCE" | "IDEMPOTENCY_KEY_REUSED" | "VENDOR_NOT_FOUND"; error: string };
+
+export interface ProcessSplitInput {
+  workspaceId: string;
+  vendorId: string;
+  orderId: string;
+  grossAmountCents: number;
+  currency?: string | undefined;
+  idempotencyKey: string;
+}
+
+export interface RequestPayoutInput {
+  workspaceId: string;
+  vendorId: string;
+  amountCents: number;
+  currency?: string | undefined;
+  idempotencyKey: string;
+}
+
 export interface SetContractInput {
   workspaceId: string;
   vendorId: string;
@@ -57,6 +85,28 @@ export interface SetContractInput {
   payoutMethod?: PayoutMethod;
   payoutDestination?: string;
 }
+
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const isOverdraw = (error: unknown) => /CHECK constraint failed: available_cents >= 0/.test(errorText(error));
+const isDuplicateSplit = (error: unknown) =>
+  /UNIQUE constraint failed: split_transactions\.workspace_id, split_transactions\.idempotency_key/.test(errorText(error));
+const isDuplicatePayout = (error: unknown) => /UNIQUE constraint failed: split_ledger\.workspace_id, split_ledger\.idempotency_key/.test(errorText(error));
+
+const newId = (prefix: string) => `${prefix}_${crypto.randomUUID().replace(/-/g, "")}`;
+const currencyOf = (currency = "usd") => currency.toLowerCase();
+
+function requireKey(key: string): void {
+  if (typeof key !== "string" || key.length === 0 || key.length > 128) throw new RangeError("idempotencyKey must be 1 to 128 characters");
+}
+
+const KEY_REUSED = { ok: false, code: "IDEMPOTENCY_KEY_REUSED", error: "This idempotency key was used for a different request" } as const;
+
+/** A split_transactions row with its `escrow_state` column under the API's name, `status`. */
+const TRANSACTION_COLUMNS =
+  "id, workspace_id, vendor_id, order_id, gross_amount_cents, platform_fee_cents, vendor_amount_cents, currency, escrow_state AS status, available_at, created_at";
+
+/** A split_payouts row with its `method` column under the API's name, `payout_method`. */
+const PAYOUT_COLUMNS = "id, workspace_id, vendor_id, amount_cents, currency, method AS payout_method, status, created_at, completed_at";
 
 export class MarketplaceSplitsService {
   private readonly db: D1Like;
@@ -69,53 +119,34 @@ export class MarketplaceSplitsService {
    * Sets or updates revenue share terms and payout configurations for a vendor.
    */
   async setVendorContract(input: SetContractInput): Promise<VendorContract> {
-    const id = `scon_${crypto.randomUUID().replace(/-/g, "")}`;
+    const vendorId = input.vendorId.trim();
     const fee = input.platformFeePercent !== undefined ? Math.max(0, Math.min(100, input.platformFeePercent)) : 10.0;
     const escrowDays = input.escrowDays !== undefined ? Math.max(0, input.escrowDays) : 7;
     const method = input.payoutMethod || "stripe_connect";
     const dest = input.payoutDestination?.trim() || null;
-    const now = new Date().toISOString();
 
-    const existing = await scoped(this.db, input.workspaceId).first<VendorContract>("split_contracts", "vendor_id = ?", [input.vendorId.trim()]);
+    await this.db
+      .prepare(
+        `INSERT INTO split_contracts (id, workspace_id, vendor_id, platform_fee_percent, escrow_days, payout_method, payout_destination, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (workspace_id, vendor_id) DO UPDATE SET platform_fee_percent = excluded.platform_fee_percent,
+           escrow_days = excluded.escrow_days, payout_method = excluded.payout_method, payout_destination = excluded.payout_destination`,
+      )
+      .bind(newId("scon"), input.workspaceId, vendorId, fee, escrowDays, method, dest, new Date().toISOString())
+      .run();
+    return this.getVendorContract(input.workspaceId, vendorId);
+  }
 
-    if (existing) {
-      await scoped(this.db, input.workspaceId).update(
-        "split_contracts",
-        {
-          platform_fee_percent: fee,
-          escrow_days: escrowDays,
-          payout_method: method,
-          payout_destination: dest,
-        },
-        "vendor_id = ?",
-        [input.vendorId.trim()],
-      );
-    } else {
-      await scoped(this.db, input.workspaceId).insert("split_contracts", {
-        id,
-        vendor_id: input.vendorId.trim(),
-        platform_fee_percent: fee,
-        escrow_days: escrowDays,
-        payout_method: method,
-        payout_destination: dest,
-        created_at: now,
-      });
-    }
-
-    return {
-      id,
-      workspace_id: input.workspaceId,
-      vendor_id: input.vendorId.trim(),
-      platform_fee_percent: fee,
-      escrow_days: escrowDays,
-      payout_method: method,
-      payout_destination: dest,
-      created_at: now,
-    };
+  /** Whether this workspace knows the vendor: it has a contract or at least one split here. */
+  async vendorExists(workspaceId: string, vendorId: string): Promise<boolean> {
+    const db = scoped(this.db, workspaceId);
+    const id = vendorId.trim();
+    if (await db.first("split_contracts", "vendor_id = ?", [id])) return true;
+    return (await db.first("split_transactions", "vendor_id = ?", [id])) !== null;
   }
 
   /**
-   * Retrieves the contract for a vendor.
+   * The vendor's contract, or the default terms (id `default`) when none was set.
    */
   async getVendorContract(workspaceId: string, vendorId: string): Promise<VendorContract> {
     const row = await scoped(this.db, workspaceId).first<VendorContract>("split_contracts", "vendor_id = ?", [vendorId.trim()]);
@@ -136,173 +167,195 @@ export class MarketplaceSplitsService {
   }
 
   /**
-   * Splits an incoming payment gross amount between platform and vendor with escrow hold.
+   * The statements that move matured escrow into balances. They must run in one batch, in this order: each reads the
+   * transactions still `in_escrow`, and the last one changes that.
    */
-  async processSplit(workspaceId: string, vendorId: string, orderId: string, grossAmountCents: number, currency = "usd"): Promise<SplitTransaction> {
+  private releaseStatements(workspaceId: string, nowIso: string, vendorId?: string): D1Statement[] {
+    const matured = `t.escrow_state = 'in_escrow' AND t.available_at <= ?${vendorId === undefined ? "" : " AND t.vendor_id = ?"}`;
+    const params = vendorId === undefined ? [workspaceId, nowIso] : [workspaceId, nowIso, vendorId];
+    return [
+      this.db
+        .prepare(
+          `INSERT INTO split_ledger (id, workspace_id, vendor_id, currency, type, amount_cents, balance_after_cents, transaction_id, idempotency_key, created_at)
+           SELECT 'sled_' || lower(hex(randomblob(16))), t.workspace_id, t.vendor_id, t.currency, 'release', t.vendor_amount_cents,
+             COALESCE(b.available_cents, 0) + SUM(t.vendor_amount_cents) OVER (PARTITION BY t.vendor_id, t.currency ORDER BY t.available_at, t.id),
+             t.id, 'release:' || t.id, ?
+           FROM split_transactions t
+           LEFT JOIN split_balances b ON b.workspace_id = t.workspace_id AND b.vendor_id = t.vendor_id AND b.currency = t.currency
+           WHERE t.workspace_id = ? AND ${matured}`,
+        )
+        .bind(nowIso, ...params),
+      this.db
+        .prepare(
+          `INSERT INTO split_balances (workspace_id, vendor_id, currency, available_cents)
+           SELECT t.workspace_id, t.vendor_id, t.currency, SUM(t.vendor_amount_cents) FROM split_transactions t
+           WHERE t.workspace_id = ? AND ${matured} GROUP BY t.workspace_id, t.vendor_id, t.currency
+           ON CONFLICT (workspace_id, vendor_id, currency) DO UPDATE SET available_cents = available_cents + excluded.available_cents`,
+        )
+        .bind(...params),
+      this.db.prepare(`UPDATE split_transactions AS t SET escrow_state = 'available' WHERE t.workspace_id = ? AND ${matured}`).bind(...params),
+    ];
+  }
+
+  /**
+   * Splits an incoming payment between platform and vendor, once per key. The vendor's share is held in escrow; with no
+   * escrow days it is released to the balance in the same batch.
+   */
+  async processSplit(input: ProcessSplitInput): Promise<SplitResult> {
+    const { grossAmountCents, idempotencyKey } = input;
+    const workspaceId = input.workspaceId;
+    requireKey(idempotencyKey);
+    if (!Number.isSafeInteger(grossAmountCents) || grossAmountCents < 0) throw new RangeError("grossAmountCents must be a whole number, zero or more");
+    const vendorId = input.vendorId.trim();
+    const orderId = input.orderId.trim();
+    const currency = currencyOf(input.currency);
     const contract = await this.getVendorContract(workspaceId, vendorId);
 
     const platformFeeCents = Math.round(grossAmountCents * (contract.platform_fee_percent / 100));
-    const vendorAmountCents = grossAmountCents - platformFeeCents;
     const now = new Date();
-    const availableAt = new Date(now.getTime() + contract.escrow_days * 86400 * 1000).toISOString();
     const nowIso = now.toISOString();
-    const txId = `stx_${crypto.randomUUID().replace(/-/g, "")}`;
-    const curr = currency.toLowerCase().slice(0, 3);
+    const availableAt = new Date(now.getTime() + contract.escrow_days * 86400 * 1000).toISOString();
 
-    const status: TransactionStatus = contract.escrow_days === 0 ? "available" : "in_escrow";
+    const insert = this.db
+      .prepare(
+        `INSERT INTO split_transactions (id, workspace_id, vendor_id, order_id, gross_amount_cents, platform_fee_cents, vendor_amount_cents, currency, escrow_state, available_at, created_at, idempotency_key)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'in_escrow', ?, ?, ?)`,
+      )
+      .bind(
+        newId("stx"),
+        workspaceId,
+        vendorId,
+        orderId,
+        grossAmountCents,
+        platformFeeCents,
+        grossAmountCents - platformFeeCents,
+        currency,
+        availableAt,
+        nowIso,
+        idempotencyKey,
+      );
 
-    await scoped(this.db, workspaceId).insert("split_transactions", {
-      id: txId,
-      vendor_id: vendorId.trim(),
-      order_id: orderId.trim(),
-      gross_amount_cents: grossAmountCents,
-      platform_fee_cents: platformFeeCents,
-      vendor_amount_cents: vendorAmountCents,
-      currency: curr,
-      status,
-      available_at: availableAt,
-      created_at: nowIso,
-    });
-
-    return {
-      id: txId,
-      workspace_id: workspaceId,
-      vendor_id: vendorId.trim(),
-      order_id: orderId.trim(),
-      gross_amount_cents: grossAmountCents,
-      platform_fee_cents: platformFeeCents,
-      vendor_amount_cents: vendorAmountCents,
-      currency: curr,
-      status,
-      available_at: availableAt,
-      created_at: nowIso,
-    };
-  }
-
-  /**
-   * Transitions escrow transactions whose holding period has passed to 'available'.
-   */
-  async releaseMaturedEscrows(workspaceId: string): Promise<number> {
-    const nowIso = new Date().toISOString();
-    const res = await scoped(this.db, workspaceId).update("split_transactions", { status: "available" }, "status = 'in_escrow' AND available_at <= ?", [
-      nowIso,
-    ]);
-
-    return res.meta.changes;
-  }
-
-  /**
-   * Calculates vendor financial balances across escrow, available, and paid out.
-   */
-  async getVendorBalance(workspaceId: string, vendorId: string, currency = "usd"): Promise<VendorBalance> {
-    // Release any escrows that matured before querying balance
-    await this.releaseMaturedEscrows(workspaceId);
-
-    const curr = currency.toLowerCase().slice(0, 3);
-    interface SumRow {
-      status: TransactionStatus;
-      sum_cents: number;
+    let duplicate = false;
+    try {
+      await this.db.batch(contract.escrow_days === 0 ? [insert, ...this.releaseStatements(workspaceId, nowIso, vendorId)] : [insert]);
+    } catch (error) {
+      if (!isDuplicateSplit(error)) throw error;
+      duplicate = true;
     }
 
-    const rows = (
-      await scoped(this.db, workspaceId)
-        .raw(
-          `SELECT status, SUM(vendor_amount_cents) as sum_cents
-       FROM split_transactions
-       WHERE workspace_id = ? AND vendor_id = ? AND currency = ?
-       GROUP BY status`,
-          [workspaceId, vendorId.trim(), curr],
-        )
-        .all<SumRow>()
-    ).results;
-
-    let escrowCents = 0;
-    let availableCents = 0;
-    let paidOutCents = 0;
-
-    for (const r of rows) {
-      if (r.status === "in_escrow") escrowCents = r.sum_cents || 0;
-      if (r.status === "available") availableCents = r.sum_cents || 0;
-      if (r.status === "paid_out") paidOutCents = r.sum_cents || 0;
-    }
-
-    return {
-      vendor_id: vendorId.trim(),
-      escrow_cents: escrowCents,
-      available_cents: availableCents,
-      paid_out_cents: paidOutCents,
-      currency: curr,
-    };
+    const transaction = await scoped(this.db, workspaceId)
+      .raw(`SELECT ${TRANSACTION_COLUMNS} FROM split_transactions WHERE workspace_id = ? AND idempotency_key = ?`, [workspaceId, idempotencyKey])
+      .first<SplitTransaction>();
+    if (!transaction) throw new Error("the recorded split was not found");
+    const same =
+      transaction.vendor_id === vendorId &&
+      transaction.order_id === orderId &&
+      transaction.gross_amount_cents === grossAmountCents &&
+      transaction.currency === currency;
+    return same ? { ok: true, transaction, duplicate } : KEY_REUSED;
   }
 
-  // px-stub: quarantined: the balance check and the paid_out updates are not atomic, so two payouts can spend one balance
-  /**
-   * Requests a payout from available balance to vendor's configured external destination.
-   */
-  async requestPayout(
-    workspaceId: string,
-    vendorId: string,
-    amountCents: number,
-    currency = "usd",
-  ): Promise<{ ok: boolean; payout?: PayoutRecord; error?: string }> {
-    const curr = currency.toLowerCase().slice(0, 3);
-    const balance = await this.getVendorBalance(workspaceId, vendorId, curr);
+  /** Moves matured escrow into the vendors' balances (one vendor, or the whole workspace) and returns how many splits it released. */
+  async releaseMaturedEscrows(workspaceId: string, vendorId?: string): Promise<number> {
+    const results = await this.db.batch(this.releaseStatements(workspaceId, new Date().toISOString(), vendorId?.trim()));
+    return results[2]!.meta.changes;
+  }
 
-    if (amountCents > balance.available_cents) {
-      return {
-        ok: false,
-        error: `Insufficient available balance: requested ${amountCents} cents, available ${balance.available_cents} cents`,
-      };
-    }
+  /** A vendor's money in escrow, available and paid out, in one currency. */
+  async getVendorBalance(workspaceId: string, vendorId: string, currency?: string): Promise<VendorBalance> {
+    const id = vendorId.trim();
+    const curr = currencyOf(currency);
+    await this.releaseMaturedEscrows(workspaceId, id);
+    const row = await this.db
+      .prepare(
+        `SELECT
+           (SELECT COALESCE(SUM(vendor_amount_cents), 0) FROM split_transactions WHERE workspace_id = ? AND vendor_id = ? AND currency = ? AND escrow_state = 'in_escrow') AS escrow_cents,
+           (SELECT COALESCE(SUM(available_cents), 0) FROM split_balances WHERE workspace_id = ? AND vendor_id = ? AND currency = ?) AS available_cents,
+           (SELECT COALESCE(SUM(amount_cents), 0) FROM split_payouts WHERE workspace_id = ? AND vendor_id = ? AND currency = ? AND status <> 'failed') AS paid_out_cents`,
+      )
+      .bind(workspaceId, id, curr, workspaceId, id, curr, workspaceId, id, curr)
+      .first<{ escrow_cents: number; available_cents: number; paid_out_cents: number }>();
+    return { vendor_id: id, escrow_cents: row!.escrow_cents, available_cents: row!.available_cents, paid_out_cents: row!.paid_out_cents, currency: curr };
+  }
+
+  private payoutById(workspaceId: string, id: string): Promise<PayoutRecord | null> {
+    return scoped(this.db, workspaceId)
+      .raw(`SELECT ${PAYOUT_COLUMNS} FROM split_payouts WHERE workspace_id = ? AND id = ?`, [workspaceId, id])
+      .first<PayoutRecord>();
+  }
+
+  /** The payout already made under `key`, a refusal when the key was used for a different one, or null when it is free. */
+  private async earlierPayout(workspaceId: string, vendorId: string, amountCents: number, currency: string, key: string): Promise<PayoutResult | null> {
+    const db = scoped(this.db, workspaceId);
+    const entry = await db.first<{ payout_id: string }>("split_ledger", "idempotency_key = ?", [`payout:${key}`]);
+    if (!entry) return null;
+    const payout = await this.payoutById(workspaceId, entry.payout_id);
+    if (!payout || payout.vendor_id !== vendorId || payout.amount_cents !== amountCents || payout.currency !== currency) return KEY_REUSED;
+    return { ok: true, payout, duplicate: true };
+  }
+
+  // px-stub: the payout is recorded as paid, but no payment provider is called; the money must be sent outside the app
+  /** Takes a payout from the vendor's available balance and records it, once per key. */
+  async requestPayout(input: RequestPayoutInput): Promise<PayoutResult> {
+    const { amountCents, idempotencyKey } = input;
+    const workspaceId = input.workspaceId;
+    requireKey(idempotencyKey);
+    if (!Number.isSafeInteger(amountCents) || amountCents <= 0) throw new RangeError("amountCents must be a positive whole number");
+    const vendorId = input.vendorId.trim();
+    const currency = currencyOf(input.currency);
+
+    if (!(await this.vendorExists(workspaceId, vendorId))) return { ok: false, code: "VENDOR_NOT_FOUND", error: "Vendor not found" };
+    // First, so a retry is answered from its own payout even when the balance no longer covers it.
+    const earlier = await this.earlierPayout(workspaceId, vendorId, amountCents, currency, idempotencyKey);
+    if (earlier) return earlier;
 
     const contract = await this.getVendorContract(workspaceId, vendorId);
-    const payoutId = `pyt_${crypto.randomUUID().replace(/-/g, "")}`;
+    await this.releaseMaturedEscrows(workspaceId, vendorId);
+
+    const payoutId = newId("pyt");
     const nowIso = new Date().toISOString();
-
-    // Mark corresponding available transactions as paid_out up to requested amount
-    let remainingToDeduct = amountCents;
-    interface AvailableTx {
-      id: string;
-      vendor_amount_cents: number;
+    const balanceRow = "FROM split_balances WHERE workspace_id = ? AND vendor_id = ? AND currency = ?";
+    const scope = [workspaceId, vendorId, currency];
+    try {
+      const [debit] = await this.db.batch([
+        // Raises when the balance cannot cover the amount, which rolls the whole batch back.
+        this.db
+          .prepare("UPDATE split_balances SET available_cents = available_cents - ? WHERE workspace_id = ? AND vendor_id = ? AND currency = ?")
+          .bind(amountCents, ...scope),
+        // Both inserts read the balance row, so a vendor without one gets no payout and no ledger row.
+        this.db
+          .prepare(
+            `INSERT INTO split_payouts (id, workspace_id, vendor_id, amount_cents, currency, method, status, created_at, completed_at)
+             SELECT ?, workspace_id, vendor_id, ?, currency, ?, 'paid', ?, ? ${balanceRow}`,
+          )
+          .bind(payoutId, amountCents, contract.payout_method, nowIso, nowIso, ...scope),
+        this.db
+          .prepare(
+            `INSERT INTO split_ledger (id, workspace_id, vendor_id, currency, type, amount_cents, balance_after_cents, payout_id, idempotency_key, created_at)
+             SELECT ?, workspace_id, vendor_id, currency, 'payout', ?, available_cents, ?, ?, ? ${balanceRow}`,
+          )
+          .bind(newId("sled"), -amountCents, payoutId, `payout:${idempotencyKey}`, nowIso, ...scope),
+      ]);
+      if (debit!.meta.changes === 0) return this.insufficient(workspaceId, vendorId, amountCents, currency);
+    } catch (error) {
+      if (!isOverdraw(error) && !isDuplicatePayout(error)) throw error;
+      // The balance is checked before the key, so an overdraw may hide a retry whose first attempt just committed.
+      const raced = await this.earlierPayout(workspaceId, vendorId, amountCents, currency, idempotencyKey);
+      if (raced) return raced;
+      if (!isOverdraw(error)) throw error;
+      return this.insufficient(workspaceId, vendorId, amountCents, currency);
     }
-    const availRows = await scoped(this.db, workspaceId).select<AvailableTx>(
-      "split_transactions",
-      "vendor_id = ? AND currency = ? AND status = 'available'",
-      [vendorId.trim(), curr],
-      { orderBy: "created_at ASC" },
-    );
 
-    for (const tx of availRows) {
-      if (remainingToDeduct <= 0) break;
-      await scoped(this.db, workspaceId).update("split_transactions", { status: "paid_out" }, "id = ?", [tx.id]);
-      remainingToDeduct -= tx.vendor_amount_cents;
-    }
+    const payout = await this.payoutById(workspaceId, payoutId);
+    return { ok: true, payout: payout!, duplicate: false };
+  }
 
-    // Insert payout record
-    await scoped(this.db, workspaceId).insert("split_payouts", {
-      id: payoutId,
-      vendor_id: vendorId.trim(),
-      amount_cents: amountCents,
-      currency: curr,
-      payout_method: contract.payout_method,
-      status: "paid",
-      created_at: nowIso,
-      completed_at: nowIso,
-    });
-
+  private async insufficient(workspaceId: string, vendorId: string, amountCents: number, currency: string): Promise<PayoutResult> {
+    const { available_cents } = await this.getVendorBalance(workspaceId, vendorId, currency);
     return {
-      ok: true,
-      payout: {
-        id: payoutId,
-        workspace_id: workspaceId,
-        vendor_id: vendorId.trim(),
-        amount_cents: amountCents,
-        currency: curr,
-        payout_method: contract.payout_method,
-        status: "paid",
-        created_at: nowIso,
-        completed_at: nowIso,
-      },
+      ok: false,
+      code: "INSUFFICIENT_BALANCE",
+      error: `Insufficient available balance: requested ${amountCents} cents, available ${available_cents} cents`,
     };
   }
 
@@ -310,9 +363,13 @@ export class MarketplaceSplitsService {
    * Lists past payout records.
    */
   async listPayouts(workspaceId: string, vendorId?: string): Promise<PayoutRecord[]> {
-    return scoped(this.db, workspaceId).select<PayoutRecord>("split_payouts", vendorId ? "vendor_id = ?" : undefined, vendorId ? [vendorId.trim()] : [], {
-      orderBy: "created_at DESC",
-      limit: 50,
-    });
+    const vendor = vendorId?.trim();
+    const { results } = await scoped(this.db, workspaceId)
+      .raw(
+        `SELECT ${PAYOUT_COLUMNS} FROM split_payouts WHERE workspace_id = ? AND ${vendor ? "vendor_id = ?" : "1 = 1"} ORDER BY created_at DESC LIMIT 50`,
+        vendor ? [workspaceId, vendor] : [workspaceId],
+      )
+      .all<PayoutRecord>();
+    return results;
   }
 }

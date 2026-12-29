@@ -98,7 +98,7 @@
 | 2 | Workspace owner or member | Privacy export/erase routes with another workspace or user | Erase or export another tenant's data | 2, 3 | 0.6, 0.4 |
 | 3 | Any signed-in user | Admin-console self-registration | Becomes platform super-admin | 4 | 0.6, quarantined (0.11): admin-console; its safe functions replaced by platform-admin (2.6), operator status from `PX_PLATFORM_OPERATORS` only |
 | 4 | Any signed-in user | `POST /api/flags` writes the global `flag_definitions` table with no role check | Flips kill switches, paid gates and rollouts for every tenant | none (sweep B1) | 0.6 |
-| 5 | Signed-in user of any workspace | Reuse another tenant's wallet idempotency key; parallel payout requests | Free charges, balance disclosure, double-spent payouts | 5, 6 | 0.7, quarantined (0.11): marketplace-splits |
+| 5 | Signed-in user of any workspace | Reuse another tenant's wallet idempotency key; parallel payout requests | Free charges, balance disclosure, double-spent payouts | 5, 6 | 0.7; marketplace-splits quarantined (0.11), payouts made atomic in 2.0.0 (#154) |
 | 6 | Anyone with a session id, or any member | Mark a checkout session paid; overwrite plan prices or switch plans | Paid features and invoices without payment | 7, 14 | 0.9, 0.6 |
 | 7 | Holder of the shared MCP bearer | MCP endpoint, any project | Read and change every project; deploy in others' names | R-E, 11 | 0.10 |
 | 8 | Anyone who reads the source | Env secret missing, so code falls back to a constant in source | Forge auth sessions; decrypt vault and connection credentials | 10, R-A | 0.8 |
@@ -116,7 +116,7 @@ Every audit risk appears once.
 | 3 | Critical | Any member can export or erase any user's data in any workspace | 0.6 (+0.4) |
 | 4 | Critical | Anyone can make themselves platform super-admin | 0.6, quarantined (0.11): admin-console; replaced by platform-admin (2.6), which has no super-admin table and no impersonation |
 | 5 | Critical | Wallet idempotency keys shared across tenants | 0.7 |
-| 6 | Critical | Marketplace payouts double-spend and cross-workspace vendor | quarantined (0.11): marketplace-splits |
+| 6 | Critical | Marketplace payouts double-spend and cross-workspace vendor | quarantined (0.11): marketplace-splits; fixed in 2.0.0 (#154), still quarantined because no provider sends its payouts |
 | 7 | High | Anyone with a checkout session id can mark it paid | 0.9 |
 | 8 | High | Unauthenticated webhook subscription create with caller-chosen secret | 0.6 |
 | 9 | High | Unauthenticated SSO connection create/overwrite; secrets in clear | 0.6 |

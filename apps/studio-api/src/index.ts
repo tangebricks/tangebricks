@@ -247,6 +247,7 @@ import {
   verifyCloudflareToken,
   wrapSandboxD1WithStorageCap,
 } from "../../../packages/deploy/src/target.ts";
+import { UnsignedWebhooksRefusedError } from "../../../packages/deploy/src/unsigned-webhooks.ts";
 import type { CloudflareApiClient } from "../../../packages/deploy/src/target.ts";
 import { WORKFLOW_BINDING, WORKFLOW_CLASS } from "../../../packages/deploy/src/worker/graph-run.ts";
 import { KEY_HEADER } from "../../../packages/deploy/src/worker/gate.ts";
@@ -11668,6 +11669,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     else if (error instanceof CloudflareMalformedError) refusal = new StudioDeployRefusal("CLOUDFLARE_ERROR", message, 502, { partial });
     else if (error instanceof RequestGuardError) refusal = new StudioDeployRefusal("GUARD_REFUSED", message, 403, { partial });
     else if (error instanceof StudioDeployClientConfigError) refusal = new StudioDeployRefusal(error.code, message, 500, { partial });
+    else if (error instanceof UnsignedWebhooksRefusedError)
+      refusal = new StudioDeployRefusal(error.code, message, error.status, { partial }); // story 14.2
     // Anything else (an error from the client's own checks, a token that cannot be decrypted, a bundler failure) is still a
     // structured answer, never a bare 500; its message has every known secret hidden.
     else refusal = new StudioDeployRefusal("DEPLOY_FAILED", message, 502, { partial });

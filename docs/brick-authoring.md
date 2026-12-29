@@ -164,7 +164,7 @@ listed exceptions are in [import boundaries](import-boundaries.md).
 
 One exception matters when you copy audit-trail's tests: they import multi-workspace's test stubs
 (`bricks/multi-workspace/test/support/`), which `.dependency-cruiser.cjs` allows file by file for the bricks listed in
-[import boundaries](import-boundaries.md#brick-no-path-into-other-brick-37-files). A new brick's copies are not on that
+[import boundaries](import-boundaries.md#brick-no-path-into-other-brick-38-files). A new brick's copies are not on that
 list, so `pnpm lint:deps` fails them. Either write the small stub your tests need in your brick's own `test/support/`,
 or propose the exception in your pull request with its reason; do not add one just to get a change through.
 

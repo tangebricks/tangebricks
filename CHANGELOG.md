@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **marketplace-splits payouts can no longer be paid twice** (#154). Version 2.0.0 of the brick moves money in one
+  database batch with an idempotency key, keeps the rest of a split after a smaller payout, needs a permission on every
+  route that changes something, and answers 404 for an unknown vendor. Breaking for apps that already use it: see
+  [its changelog](bricks/marketplace-splits/CHANGELOG.md). It stays quarantined, because no payment provider sends the
+  payouts it records.
+- **realtime-presence members act only as themselves** (#155). In version 2.0.0 of the brick, joining or leaving a room
+  as another member needs `realtime-presence/rooms.manage`, and unknown users and rooms are 404. Breaking for apps that
+  already use it: see [its changelog](bricks/realtime-presence/CHANGELOG.md). It stays quarantined, because it still
+  polls over HTTP.
+
 ### Added
 
 - **An upgrade command for created apps.** `npx @tangebricks/cli@latest upgrade` (and `npm run upgrade` in new apps)
@@ -44,6 +56,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The repository's GitHub Actions workflows are locked down.** Every action is pinned to a commit SHA, each job gets
+  only the token permissions it needs (`id-token: write` only in the job that publishes to npm, which no longer uses a
+  shared cache), and the evidence workflow no longer pastes a branch name into a script. CI fails on a high-severity
+  zizmor finding. Nothing in the packages changes.
 - **Outbound webhook headers carry the product name.** `@tangebricks/outbound-webhooks` sends `X-Tangebricks-Event` and
   `X-Tangebricks-Signature`, and its User-Agent is `tangebricks-webhook-dispatcher/1.0`. The MCP server reports its name
   as `tangebricks`. The old internal name "ProjectX" is gone from docs, comments and messages; storage names that
@@ -60,6 +76,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Affects binary-assets, credit-wallet, cron-alarms, data-privacy-gdpr, feature-flags, identity-federation,
   integration-connections, llm-gateway, oauth-server, omnichannel-outbound and webhook-gateway, through
   `@tangebricks/sdk`'s `workspaceRoleRefusal`.
+
+### Security
+
+- **Unsigned webhooks are refused on every public deploy (#151).** `PX_WEBHOOK_ALLOW_UNSIGNED="dev"` was refused only for
+  `production`. A deploy with a real identity serves `/api` without the access key, so a preview or staging deploy with
+  the flag accepted unsigned webhooks from anyone. The plan now adds `DEPLOY_UNSIGNED_WEBHOOKS_ON_PUBLIC_DEPLOY`, a secret
+  with that name is refused too, and a deploy, promotion or rollback checks again before it uploads and deletes such a secret
+  the Worker still holds. `npm run deploy` in an
+  app made with `npm create` refuses the flag for staging and production; an app created earlier keeps its old script.
+  Local dev and deploys behind the access key are unchanged.
 
 ### Deprecated
 
