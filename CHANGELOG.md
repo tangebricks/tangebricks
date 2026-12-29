@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The upgrade command keeps an app's `hono` in step with its bricks.** `npx @tangebricks/cli@latest upgrade` used to
+  raise the bricks and leave the app's own `hono` behind, so npm installed several copies and the app no longer
+  type-checked. It now raises an older `hono` with them and, when a package stays on another version, adds npm's
+  `"overrides": { "hono": "$hono" }`, so there is one copy. Both are in the preview. It never lowers `hono`, never takes a
+  new major without `--accept-major hono`, and keeps your own override. See
+  [Upgrading an app](docs/upgrading-an-app.md#the-apps-hono).
 - **Reauthorizing a connection in Studio keeps its scope.** Signing in again through OAuth used to save the connection
   as shared by every workspace of the project, in the preview environment. It now keeps its own workspace and
   environment. If you reauthorized a connection limited to one workspace, check its scope and connect it again if needed.
@@ -110,8 +116,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **hono 4.13.26 and parse5 8.1.1.** Every brick, app and package that pins hono moves from 4.13.20 to 4.13.26
   (GHSA-fchq-xxfc-3c5m, a path confusion in Hono's AWS Lambda adapters, which nothing here uses). Published bricks get a
-  patch version. New apps start on 4.13.26; in an existing app, set the app's own `hono` in `package.json` to 4.13.26
-  when you upgrade its bricks, because the upgrade command does not raise it. parse5, a development dependency through
+  patch version. New apps start on 4.13.26; in an existing app, the upgrade command raises the app's own `hono`
+  with its bricks. parse5, a development dependency through
   jsdom, is held at 8.1.1 or later (GHSA-wp8c-jm64-5g84, a crash on malformed input).
 
 ## [0.6.0] - 2026-12-15

@@ -1,8 +1,8 @@
 # Upgrading an app
 
 An app made with `npm create @tangebricks` pins every `@tangebricks/*` package to an exact version. The upgrade command
-moves those pins to newer releases, copies the database migrations the new releases add, and tells you what it could
-not do for you.
+moves those pins to newer releases, keeps the app's own `hono` in step with them, copies the database migrations the new
+releases add, and tells you what it could not do for you.
 
 Run it in the app's folder:
 
@@ -27,6 +27,7 @@ the `latest` tag names (never `next`) and prints:
 - the CHANGELOG sections between the two, read from the new release's package;
 - for a brick, the migrations the new release adds, with any the migration linter calls destructive (a dropped
   table or column, a narrower type, ...) marked;
+- the change to the app's own `hono`, if it needs one ([below](#the-apps-hono));
 - anything that holds a brick back, and changes you have to follow up yourself (below).
 
 Packages already at `latest` are listed as up to date. The command asks the registry through npm (`npm view` and
@@ -43,7 +44,8 @@ npm run upgrade -- --apply
 
 `--apply` checks first, then writes, and writes only these files:
 
-- `package.json`: the pinned versions, and nothing else in it;
+- `package.json`: the pinned `@tangebricks/*` versions and, when needed, `hono` and its override ([below](#the-apps-hono)).
+  Nothing else in it changes;
 - `project.json`: each moved brick's version and the versions of the capabilities it provides;
 - `migrations/`: each new brick migration, numbered after the highest number in the folder (after your own
   migrations and the tables `npm run add-entity` added), bricks in `project.json` order;
@@ -54,7 +56,7 @@ Migrations already in the app are never renumbered: wrangler records them by nam
 without the number. A migration the app already has with the same SQL is skipped. If the app's copy differs, that
 brick is held back.
 
-Then it runs `npm install`, applies the migrations to the local D1 database (`wrangler d1 migrations apply <binding>
+Then it runs `npm install` (and `npm update hono` when only the lockfile holds an older one), applies the migrations to the local D1 database (`wrangler d1 migrations apply <binding>
 --local`, as `npm run dev` does) and `npm run typecheck`.
 
 - If `npm install` or the local migrations fail, every file the command wrote is put back as it was (and
@@ -70,6 +72,29 @@ stash them first, so `git diff` shows exactly what the upgrade did.
 
 It ends by saying how the migrations reach your Cloudflare databases: `npm run deploy` (staging), then
 `npm run deploy -- --env production`. The command itself never touches a remote database.
+
+## The app's hono
+
+Your app mounts the bricks' [Hono](https://hono.dev) apps inside its own, so all of them have to use the same copy of
+`hono`. With two copies in `node_modules` the type check fails. The upgrade therefore looks at the `hono` each
+`@tangebricks/*` package will be built with after it, takes the highest, and:
+
+- raises the app's `hono` in `package.json` if it is older, keeping a `^`, `~` or `>=` in front of it;
+- leaves a version or range that is already new enough. If the range takes the version but `package-lock.json` holds an
+  older one, it runs `npm update hono`;
+- adds `"overrides": { "hono": "$hono" }` when some package is built with another version, for example a brick that was
+  held back. This tells npm to give every package the app's copy. You can remove it once every brick is built with the
+  version your app has.
+
+If your packages are up to date and only `hono` is behind, it is raised on its own.
+
+It never lowers `hono`. It reports these and leaves them for you:
+
+- `hono` on an older major: a new major can break your own routes. Read hono's migration guide, then add
+  `--accept-major hono`;
+- `hono` on a newer major than the bricks are built with;
+- a tag, a URL or a range with several parts (`latest`, `^4 || ^5`);
+- your own `overrides` entry for `hono`, when the app's `hono` is too old: set both yourself.
 
 ## Majors
 
@@ -110,8 +135,8 @@ Some changes apply, but leave something for you:
   regenerated, so the API description and the tools list stay as they were until you update them (compare with a
   fresh app as above);
 - a new setting that has a default: the app runs with the default;
-- a brick whose own npm dependencies changed: npm installs them for the brick, but the app's own pins of the same
-  packages in `package.json` stay as they are.
+- a brick whose own npm dependencies changed, other than `hono`: npm installs them for the brick, but the app's own pins
+  of the same packages in `package.json` stay as they are. The command names the packages.
 
 ## An app created before staging and production
 

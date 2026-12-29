@@ -4,6 +4,7 @@
 // version (a brick held back), adds npm's `overrides` entry `"hono": "$hono"`, which gives every package the app's copy.
 // It never lowers the app's hono, never moves it to another major without `--accept-major hono`, and leaves a range or
 // version that is new enough, and the user's own override, as they are.
+import ts from "typescript";
 import { compareSemver, parseSemver, satisfiesSemver } from "@tangebricks/assembler";
 
 const HONO = "hono";
@@ -123,18 +124,38 @@ export function planHono(input: {
   return { pin, override, update, lines, leftAlone: undefined };
 }
 
-/** package.json with the plan's hono: the pin replaced in place; the override written by formatting the file as npm does. */
+/** The members of an object in package.json, by position, so an edit leaves the rest of the text as the user wrote it. */
+const member = (object: ts.ObjectLiteralExpression, name: string) =>
+  object.properties.filter(ts.isPropertyAssignment).findLast((p) => ts.isStringLiteral(p.name) && p.name.text === name)?.initializer;
+
+/** package.json with the plan's hono: the pin replaced in place and the override inserted; every other character stays. */
 export function withHono(packageText: string, plan: HonoPlan): string {
-  let text = packageText;
+  if (!plan.pin && !plan.override) return packageText;
+  const source = ts.parseJsonText("package.json", packageText);
+  const root = source.statements[0]?.expression;
+  if (!root || !ts.isObjectLiteralExpression(root)) throw new Error("package.json is not an object");
+  const edits: Array<{ start: number; end: number; text: string }> = [];
   if (plan.pin) {
-    const pin = `"${HONO}": ${JSON.stringify(plan.pin.from)}`;
-    if (text.split(pin).length !== 2) throw new Error(`package.json: expected one ${pin}`);
-    text = text.replace(pin, () => `"${HONO}": ${JSON.stringify(plan.pin!.to)}`);
+    const dependencies = member(root, "dependencies");
+    const pin = dependencies && ts.isObjectLiteralExpression(dependencies) ? member(dependencies, HONO) : undefined;
+    if (!pin || !ts.isStringLiteral(pin) || pin.text !== plan.pin.from) throw new Error(`package.json: expected dependencies.hono to be "${plan.pin.from}"`);
+    edits.push({ start: pin.getStart(source), end: pin.end, text: JSON.stringify(plan.pin.to) });
   }
-  if (!plan.override) return text;
-  const pkg = JSON.parse(text) as HonoPackageJson;
-  pkg.overrides = { ...pkg.overrides, [HONO]: OVERRIDE };
-  const indent = /^([ \t]+)"/m.exec(text)?.[1] ?? "  ";
-  const written = `${JSON.stringify(pkg, null, indent)}\n`;
-  return text.includes("\r\n") ? written.replace(/\n/g, "\r\n") : written;
+  if (plan.override) {
+    const newline = packageText.includes("\r\n") ? "\r\n" : "\n";
+    const indent = /^([ \t]+)"/m.exec(packageText)?.[1] ?? "  ";
+    const overrides = member(root, "overrides");
+    const inside = overrides && ts.isObjectLiteralExpression(overrides) ? overrides : undefined;
+    if (overrides && !inside) throw new Error("package.json: overrides is not an object");
+    const entry = `${indent}${indent}"${HONO}": "${OVERRIDE}"`;
+    const object = inside ?? root;
+    const text = inside ? entry : `${indent}"overrides": {${newline}${entry}${newline}${indent}}`;
+    const last = object.properties.at(-1);
+    // After the last member, or as the only one of an empty object.
+    if (last) edits.push({ start: last.end, end: last.end, text: `,${newline}${text}` });
+    else edits.push({ start: object.getStart(source), end: object.end, text: `{${newline}${text}${newline}${inside ? indent : ""}}` });
+  }
+  let text = packageText;
+  for (const e of edits.sort((a, b) => b.start - a.start)) text = text.slice(0, e.start) + e.text + text.slice(e.end);
+  return text;
 }

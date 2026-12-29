@@ -12,7 +12,7 @@ import { planEject, withEnvironments } from "../src/index.ts";
 import { ADD_ENTITY_SCRIPT } from "../src/ejected-files.ts";
 import { main as addEntity } from "../src/add-entity.ts";
 import type { AddEntityConfig } from "../src/add-entity.ts";
-import { readSpec } from "../src/app-hono.ts";
+import { readSpec, withHono } from "../src/app-hono.ts";
 import { moveKind, needsAcknowledgement } from "../src/app-upgrade-plan.ts";
 import { parseUpgradeArgs, upgradeApp, upgradeEnv, UPGRADE_SCRIPT, withUpgradeScript } from "../src/app-upgrade.ts";
 import type { Ran, UpgradeDeps } from "../src/app-upgrade.ts";
@@ -553,13 +553,42 @@ describe("edge cases found in review", () => {
   });
 });
 
+describe("a brick the app only installs, as another package's peer", () => {
+  const PEER = "@tangebricks/credit-wallet";
+  const newer: Record<string, Release> = {
+    [PEER]: { version: bump(pinned(PEER), 2), migrations: { "0099_x.sql": "CREATE TABLE IF NOT EXISTS wallet_x (id TEXT PRIMARY KEY);\n" } },
+  };
+
+  test("its pin moves like a library's: no migration, no project.json entry, no hold", () => {
+    const dir = app();
+    const before = snapshot(dir);
+    expect(run(dir, ["--apply"], fakeRegistry(newer)).code).toBe(0);
+    const after = snapshot(dir);
+    expect(Object.keys({ ...before, ...after }).filter((p) => before[p] !== after[p])).toEqual(["package.json"]);
+    expect(read(dir, "package.json")).toBe(files["package.json"]!.replace(`"${PEER}": "${pinned(PEER)}"`, `"${PEER}": "${newer[PEER]!.version}"`));
+  });
+
+  test("one the app's own code or database uses without a project.json entry is still held back", () => {
+    const imported = app();
+    writeFileSync(join(imported, "src", "wallet.ts"), `export * from '${PEER}/hono';\n`);
+    const migrated = app();
+    writeFileSync(join(migrated, "migrations", "0900_credit-wallet__0001_init.sql"), "CREATE TABLE IF NOT EXISTS w (id TEXT PRIMARY KEY);\n");
+    for (const dir of [imported, migrated]) {
+      const before = snapshot(dir);
+      const r = run(dir, ["--apply"], fakeRegistry(newer));
+      expect(r.out).toContain("project.json has no brick credit-wallet");
+      expect(snapshot(dir)).toEqual(before);
+    }
+  });
+});
+
 describe("the app's own hono (story 14.16)", () => {
   const START = pinned("hono");
   const NEWER = bump(START, 2);
   type Json = { dependencies: Record<string, string>; overrides?: Record<string, unknown> };
   const json = (dir: string) => JSON.parse(read(dir, "package.json")) as Json;
   const lockBricks = (JSON.parse(files["project.json"]!) as { bricks: Array<{ id: string }> }).bricks.map((b) => `@tangebricks/${b.id}`);
-  /** A package the app installs without mounting it as a brick: the upgrade holds it back, at the hono it has. */
+  /** A package the app installs without mounting it as a brick (a peer of gateway-adapters). */
   const UNMOUNTED = "@tangebricks/credit-wallet";
   /** Every brick of the app at a new patch release built with `hono`; `held` ones also change their secrets. */
   const releases = (hono: string, held: string[] = []): Record<string, Release> =>
@@ -701,6 +730,28 @@ describe("the app's own hono (story 14.16)", () => {
     const dir = appWith(START, (p) => (p.overrides = { esbuild: "0.25.0" }));
     expect(run(dir, ["--apply"], fakeRegistry(releases(NEWER, [PATCH]))).code).toBe(0);
     expect(json(dir).overrides).toEqual({ esbuild: "0.25.0", hono: "$hono" });
+  });
+
+  test("only hono's own values change in package.json: layout, order and line ends stay", () => {
+    const plan = { pin: { from: "4.13.20", to: "4.13.26" }, override: true, update: false, lines: [], leftAlone: undefined };
+    const mine = [
+      "{",
+      '\t"files": ["a", "b"],',
+      '\t"devDependencies": { "hono": "4.13.20" },',
+      '\t"dependencies": { "x":"1.0.0", "hono":"4.13.20" },',
+      '\t"overrides": { "y": { "hono": "4.13.20" } }',
+      "}",
+    ];
+    const text = withHono(mine.join("\r\n"), plan);
+    expect(text).toBe(
+      mine.join("\r\n").replace('"hono":"4.13.20" },', '"hono":"4.13.26" },').replace('"hono": "4.13.20" } }', '"hono": "4.13.20" },\r\n\t\t"hono": "$hono" }'),
+    );
+    expect(JSON.parse(text)).toMatchObject({ devDependencies: { hono: "4.13.20" }, dependencies: { hono: "4.13.26" }, overrides: { hono: "$hono" } });
+    const bare = { dependencies: { hono: "4.13.20" } };
+    for (const start of [bare, { ...bare, overrides: {} }])
+      expect(withHono(`${JSON.stringify(start, null, 2)}\n`, plan)).toBe(
+        `${JSON.stringify({ dependencies: { hono: "4.13.26" }, overrides: { hono: "$hono" } }, null, 2)}\n`,
+      );
   });
 
   test("a failed npm update hono puts every file back and installs again", () => {

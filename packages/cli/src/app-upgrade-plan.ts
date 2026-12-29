@@ -218,6 +218,17 @@ function installedHono(folder: string): string | undefined {
   return lock?.packages?.["node_modules/hono"]?.version ?? readJson<{ version?: string }>(join(folder, "node_modules", "hono", "package.json"))?.version;
 }
 
+/** Whether any code file under src/ names the package. */
+function sourceNames(folder: string, name: string): boolean {
+  const src = join(folder, "src");
+  if (!existsSync(src)) return false;
+  return readdirSync(src, { recursive: true, encoding: "utf8" }).some((path) => {
+    if (!/\.[cm]?[jt]sx?$/.test(path)) return false;
+    const text = readFileSync(join(src, path), "utf8");
+    return [`"${name}"`, `'${name}'`, `"${name}/`, `'${name}/`].some((quoted) => text.includes(quoted));
+  });
+}
+
 const manifestOf = (files: Map<string, Buffer>): BrickManifestFile | undefined => {
   const raw = files.get("brick.manifest.json");
   if (!raw) return undefined;
@@ -323,7 +334,14 @@ export function planUpgrade(input: PlanInput): { ok: true; plan: UpgradePlan } |
       status: "apply",
     };
     const after = manifestOf(next.value);
-    if (after) {
+    // A brick that is only installed, because another package names it as a peer (credit-wallet, for gateway-adapters), has
+    // no wiring, settings or tables in the app: its pin moves like any other package's.
+    const onlyInstalled =
+      after !== undefined &&
+      !lock.bricks?.some((b) => b.id === after.id) &&
+      !migrations.some((m) => migrationKey(m.file).startsWith(`${after.id}__`)) &&
+      !sourceNames(folder, name);
+    if (after && !onlyInstalled) {
       move.brick = after.id;
       for (const item of after.provides ?? []) {
         const at = item.indexOf("@");
