@@ -458,7 +458,7 @@ function BrickInspector({ manifest, draft, onDraftChange, onDiscard, onClose, on
             ) : secret.generated ? (
               BRICK_INSPECTOR_COPY.secretGenerated
             ) : (
-              BRICK_INSPECTOR_COPY.secretHelper
+              (BRICK_INSPECTOR_COPY.secretHints[secret.name] ?? BRICK_INSPECTOR_COPY.secretHelper)
             )
           }
           {...(secretReason ? { disabledReason: secretReason } : {})}

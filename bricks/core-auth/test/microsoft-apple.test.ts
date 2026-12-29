@@ -3,9 +3,15 @@ import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { applyMigration, createHttpGuard } from "@tangebricks/sdk";
 import type { D1Like } from "@tangebricks/sdk";
+import { workspaceMiddleware } from "@tangebricks/multi-workspace";
+import { requireApprovedUser } from "@tangebricks/platform-admin";
 import migration1 from "../migrations/0001_core_auth.sql?raw";
 import migration2 from "../migrations/0002_passkeys.sql?raw";
 import migration3 from "../migrations/0003_two_factor.sql?raw";
+import workspaces1 from "../../multi-workspace/migrations/0001_multi_workspace.sql?raw";
+import workspaces2 from "../../multi-workspace/migrations/0002_invite_email_expiry.sql?raw";
+import workspaces3 from "../../multi-workspace/migrations/0003_two_factor_rule.sql?raw";
+import approvals from "../../platform-admin/migrations/0001_platform_admin.sql?raw";
 import { configuredSocialProviders, createAuthRoutes, sessionMiddleware } from "../src/index.ts";
 import type { AuthEnv } from "../src/index.ts";
 import { appleClientSecret } from "../src/social-sign-in.ts";
@@ -42,12 +48,17 @@ const app = new Hono<{ Bindings: AuthEnv }>();
 app.use("/api/*", createHttpGuard());
 app.use("/api/*", sessionMiddleware as never);
 app.route("/api", createAuthRoutes() as never);
+// Two routes of other bricks' rules: a workspace's two-factor rule, and platform-admin's approval of new users.
+app.use("/api/in-workspace", workspaceMiddleware as never);
+app.use("/api/approved-only", requireApprovedUser as never);
+for (const path of ["/api/in-workspace", "/api/approved-only"]) app.get(path, (c) => c.json({ ok: true }));
 
 beforeEach(async () => {
   for (const table of ["two_factor", "passkey", "verification", "account", "session", "user"]) await db.prepare(`DROP TABLE IF EXISTS "${table}"`).run();
   for (const sql of [migration1, migration2, migration3]) await applyMigration(db, sql);
 });
 afterEach(() => {
+  keyIssuer = "https://login.microsoftonline.com/{tenantid}/v2.0";
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -59,7 +70,7 @@ class Browser {
   constructor(env: AuthEnv = BOTH) {
     this.env = env;
   }
-  async send(method: string, path: string, options: { body?: string; type?: string; crossSite?: string } = {}) {
+  async send(method: string, path: string, options: { body?: string; type?: string; crossSite?: string; workspace?: string } = {}) {
     const headers = new Headers();
     if (this.jar.size > 0 && !(options.crossSite && method !== "GET")) headers.set("cookie", [...this.jar].map(([k, v]) => `${k}=${v}`).join("; "));
     if (method !== "GET") headers.set("origin", options.crossSite ?? ORIGIN);
@@ -68,6 +79,7 @@ class Browser {
       headers.set("sec-fetch-mode", "navigate");
     }
     if (options.type) headers.set("content-type", options.type);
+    if (options.workspace) headers.set("x-workspace-id", options.workspace);
     const res = await app.fetch(
       new Request(new URL(path, ORIGIN), { method, headers, redirect: "manual", ...(options.body ? { body: options.body } : {}) }),
       this.env,
@@ -127,6 +139,8 @@ function baseClaims(provider: Provider, nonce: string): Claims {
 
 /** Requests the app made to the provider's token endpoint. */
 let tokenRequests: URLSearchParams[] = [];
+/** The issuer Microsoft publishes its key for. */
+let keyIssuer: string | undefined = "https://login.microsoftonline.com/{tenantid}/v2.0";
 
 async function stubProvider(token: string) {
   const jwk = { ...((await crypto.subtle.exportKey("jwk", rsa.publicKey)) as object), kid: "k1", alg: "RS256", use: "sig" };
@@ -135,9 +149,10 @@ async function stubProvider(token: string) {
     const url = new URL(input instanceof Request ? input.url : String(input));
     if (/\/(oauth2\/v2\.0|auth)\/token$/.test(url.pathname)) {
       tokenRequests.push(new URLSearchParams(input instanceof Request ? await input.text() : String(init?.body)));
-      return Response.json({ access_token: "at", token_type: "Bearer", expires_in: 3599, id_token: token });
+      return Response.json({ access_token: "at", refresh_token: "rt", token_type: "Bearer", expires_in: 3599, id_token: token });
     }
-    if (/\/(discovery\/v2\.0|auth)\/keys$/.test(url.pathname)) return Response.json({ keys: [jwk] });
+    if (/\/(discovery\/v2\.0|auth)\/keys$/.test(url.pathname))
+      return Response.json({ keys: [url.hostname.includes("microsoft") ? { ...jwk, issuer: keyIssuer } : jwk] });
     throw new Error(`unexpected fetch ${url}`);
   });
 }
@@ -206,10 +221,13 @@ describe("not configured", () => {
     expect(await social({ ...MICROSOFT, MICROSOFT_CLIENT_SECRET: " " })).toEqual([]);
     expect(await social({ ...MICROSOFT, MICROSOFT_TENANT_ID: "contoso.onmicrosoft.com" })).toEqual([]);
     expect(await social({ ...APPLE, APPLE_KEY_ID: undefined })).toEqual([]);
+    const cut = `-----BEGIN PRIVATE KEY-----${pkcs8.slice(0, 80)}-----END PRIVATE KEY-----`;
+    expect(await social({ ...APPLE, APPLE_PRIVATE_KEY: cut })).toEqual([]);
     expect(await social({ ...APPLE, APPLE_PRIVATE_KEY: "s3cret-not-a-key" })).toEqual([]);
     const lines = log.mock.calls.flat().join("\n");
     for (const name of ["MICROSOFT_CLIENT_SECRET", "MICROSOFT_TENANT_ID", "APPLE_KEY_ID", "APPLE_PRIVATE_KEY"]) expect(lines).toContain(name);
     expect(lines).not.toContain("s3cret");
+    expect(lines).not.toContain(pkcs8.slice(0, 40));
   });
 });
 
@@ -238,15 +256,18 @@ describe.each(["microsoft", "apple"] as const)("%s", (provider) => {
     const res = await signIn(other, provider, {
       claims: { email: "eve@example.com", ...(provider === "microsoft" ? { oid: "other" } : { sub: "002.other" }) },
     });
-    expect(refused(res)).toBe("account_not_linked");
+    expect(refused(res)).toBe("email_not_verified");
     expect(await other.userId()).toBeNull();
   });
 
   test("an unverified email neither joins an account nor starts one", async () => {
     await addUser("u-ada", ADA);
     const browser = new Browser();
-    expect(refused(await signIn(browser, provider, { claims: unverified[provider] }))).toBe("account_not_linked");
-    expect(refused(await signIn(browser, provider, { claims: { ...unverified[provider], email: "new@example.com" } }))).toBe("email_not_verified");
+    // The same answer whether or not the address has an account here: an organisation can put any address in its tokens.
+    const known = await signIn(browser, provider, { claims: unverified[provider] });
+    const unknown = await signIn(browser, provider, { claims: { ...unverified[provider], email: "new@example.com" } });
+    expect(known.location).toBe("/?error=email_not_verified");
+    expect(unknown.location).toBe(known.location);
     expect(refused(await signIn(browser, provider, { claims: { email: undefined } }))).toBe("email_not_found");
     expect(await browser.userId()).toBeNull();
     expect([await count("user"), await count("account"), await count("session")]).toEqual([1, 0, 0]);
@@ -327,8 +348,40 @@ describe.each(["microsoft", "apple"] as const)("%s", (provider) => {
     expect(await count("session")).toBe(0);
   });
 
+  test("no token is stored or handed out, and a client cannot ask for more scopes", async () => {
+    const browser = new Browser();
+    const started = await browser.post("/api/auth/sign-in/social", {
+      provider,
+      callbackURL: "/home",
+      scopes: ["offline_access", "Mail.Read"],
+      additionalParams: { domain_hint: "example.com" },
+    });
+    expect(started.status, started.text).toBe(200);
+    expect(started.json.url).not.toMatch(/offline_access|Mail\.Read|domain_hint/);
+    for (let i = 0; i < 2; i++) await signIn(browser, provider);
+    const row = await db.prepare('SELECT "id", "accessToken", "refreshToken", "idToken" FROM "account"').first<Record<string, string | null>>();
+    expect(row).toEqual({ id: expect.any(String), accessToken: null, refreshToken: null, idToken: null });
+    for (const path of ["get-access-token", "refresh-token"]) {
+      const res = await browser.post(`/api/auth/${path}`, { accountId: row!.id });
+      expect(res.text, path).not.toMatch(/"(accessToken|refreshToken|idToken)":"[^"]/);
+    }
+    expect((await browser.send("GET", `/api/auth/account-info?accountId=${row!.id}`)).status).toBeGreaterThanOrEqual(400);
+  });
+
+  test("with two-factor on, a first sign-in with a provider does not link it", async () => {
+    await addUser("u-ada", ADA);
+    await db
+      .prepare('INSERT INTO "two_factor" ("userId", "secret", "recoveryCodes", "lastUsedStep", "enabledAt", "createdAt") VALUES (?, ?, ?, ?, ?, ?)')
+      .bind("u-ada", "x", "", 0, new Date().toISOString(), new Date().toISOString())
+      .run();
+    expect(refused(await signIn(new Browser(), provider))).toBe("link_while_signed_in");
+    expect([await count("account"), await count("session")]).toEqual([0, 0]);
+  });
+
   test("a user with two-factor on gets the challenge, not a session", async () => {
     await addUser("u-ada", ADA);
+    await signIn(new Browser(), provider);
+    await db.prepare('DELETE FROM "session"').run();
     await db
       .prepare('INSERT INTO "two_factor" ("userId", "secret", "recoveryCodes", "lastUsedStep", "enabledAt", "createdAt") VALUES (?, ?, ?, ?, ?, ?)')
       .bind("u-ada", "x", "", 0, new Date().toISOString(), new Date().toISOString())
@@ -338,6 +391,90 @@ describe.each(["microsoft", "apple"] as const)("%s", (provider) => {
     expect(res.location).toMatch(/\/home#two-factor=[A-Z2-7]{32}$/);
     expect(await count("session")).toBe(0);
     expect(await browser.userId()).toBeNull();
+  });
+
+  test("a workspace's two-factor rule and platform-admin's approval hold for these users", async () => {
+    await db.prepare("DROP TABLE IF EXISTS pa_user_approvals").run();
+    for (const table of ["mw_invites", "mw_members", "mw_workspaces"]) await db.prepare(`DROP TABLE IF EXISTS "${table}"`).run();
+    for (const sql of [workspaces1, workspaces2, workspaces3, approvals]) await applyMigration(db, sql);
+    const browser = new Browser();
+    await signIn(browser, provider);
+    const id = await browser.userId();
+    await db.prepare("INSERT INTO mw_workspaces (id, name, owner_id) VALUES ('ws', 'W', 'u-owner')").run();
+    await db.prepare("INSERT INTO mw_members (workspace_id, user_id, role) VALUES ('ws', ?, 'member')").bind(id).run();
+    const inWorkspace = () => browser.send("GET", "/api/in-workspace", { workspace: "ws" });
+    expect((await inWorkspace()).status).toBe(200);
+    await db.prepare("UPDATE mw_workspaces SET two_factor_rule = 'everyone' WHERE id = 'ws'").run();
+    const covered = await inWorkspace();
+    expect([covered.status, covered.json.code]).toEqual([403, "TWO_FACTOR_SETUP_REQUIRED"]);
+
+    const waiting = await browser.send("GET", "/api/approved-only");
+    expect([waiting.status, waiting.json.error.code]).toEqual([403, "USER_NOT_APPROVED"]);
+    await db.prepare("UPDATE pa_user_approvals SET status = 'approved' WHERE user_id = ?").bind(id).run();
+    expect((await browser.send("GET", "/api/approved-only")).status).toBe(200);
+  });
+});
+
+describe("linked providers and the account's email", () => {
+  const sent: Array<{ to: string; kind: string; text: string }> = [];
+  const mailer = { send: async (_env: unknown, mail: (typeof sent)[number]) => (sent.push(mail), { status: "sent" }) };
+  const withMail = new Hono<{ Bindings: AuthEnv }>();
+  withMail.use("/api/*", sessionMiddleware as never);
+  withMail.route("/api", createAuthRoutes({ mailer: mailer as never }) as never);
+  const call = async (browser: Browser, path: string, body: unknown = {}) => {
+    const headers = { cookie: [...browser.jar].map(([k, v]) => `${k}=${v}`).join("; "), origin: ORIGIN, "content-type": "application/json" };
+    return withMail.fetch(new Request(ORIGIN + path, { method: "POST", headers, body: JSON.stringify(body) }), BOTH);
+  };
+  beforeEach(() => void (sent.length = 0));
+
+  test("a confirmed email change unlinks every provider but not the password; signing others out does not", async () => {
+    const browser = new Browser();
+    await signIn(browser, "microsoft");
+    const id = await browser.userId();
+    for (const other of ["github", "google", "credential"]) {
+      const at = new Date().toISOString();
+      await db
+        .prepare('INSERT INTO "account" ("id", "accountId", "providerId", "userId", "createdAt", "updatedAt") VALUES (?, ?, ?, ?, ?, ?)')
+        .bind(other, other, other, id, at, at)
+        .run();
+    }
+    expect((await call(browser, "/api/auth/sessions/revoke-others")).status).toBe(200);
+    expect(await count("account")).toBe(4);
+    const newEmail = "ada@home.example";
+    expect((await call(browser, "/api/auth/email-change/request", { newEmail })).status).toBe(200);
+    const code = /\d{6}/.exec(sent.at(-1)!.text)![0];
+    expect((await call(browser, "/api/auth/email-change/confirm", { newEmail, code })).status).toBe(200);
+    expect((await accounts()).map((a) => a.providerId)).toEqual(["credential"]);
+    expect(sent.at(-1)).toMatchObject({ to: ADA, kind: "email-changed", text: expect.stringContaining("unlinked") });
+    // The old identity starts an account of its own.
+    const employer = new Browser();
+    await signIn(employer, "microsoft");
+    expect(await employer.userId()).toBeTruthy();
+    expect(await employer.userId()).not.toBe(id);
+    expect(await browser.userId()).toBe(id);
+  });
+
+  test("the user is told of a provider added to their account, not of the one they signed up with; the last one can go", async () => {
+    const viaMail = async (browser: Browser) => {
+      const authorize = await start(browser, "microsoft");
+      await stubProvider(await idToken(baseClaims("microsoft", authorize.searchParams.get("nonce")!)));
+      const headers = { cookie: [...browser.jar].map(([k, v]) => `${k}=${v}`).join("; ") };
+      const url = `${ORIGIN}/api/auth/callback/microsoft?code=a&state=${authorize.searchParams.get("state")}`;
+      const res = await withMail.fetch(new Request(url, { headers, redirect: "manual" }), BOTH);
+      expect(res.headers.get("location")).toBe("/home");
+      for (const line of res.headers.getSetCookie()) browser.jar.set(...(line.split(";")[0]!.split(/=(.*)/s).slice(0, 2) as [string, string]));
+    };
+    await viaMail(new Browser());
+    expect(sent).toEqual([]);
+    await db.prepare('DELETE FROM "user"').run();
+    await db.prepare('DELETE FROM "account"').run();
+    await addUser("u-ada", ADA);
+    const browser = new Browser();
+    await viaMail(browser);
+    expect(sent.map((m) => [m.to, m.kind])).toEqual([[ADA, "sign-in-method-added"]]);
+    const { id } = (await db.prepare('SELECT "id" FROM "account"').first<{ id: string }>())!;
+    expect((await call(browser, "/api/auth/unlink-account", { accountId: id })).status).toBe(200);
+    expect(await count("account")).toBe(0);
   });
 });
 
@@ -352,10 +489,22 @@ describe("microsoft: what counts as verified", () => {
       { xms_edov: undefined, preferred_username: ADA, upn: ADA },
       { xms_edov: undefined, tid: CONSUMERS, iss: `https://login.microsoftonline.com/${CONSUMERS}/v2.0` },
     ];
-    for (const claims of forged) expect(refused(await signIn(new Browser(), "microsoft", { claims })), JSON.stringify(claims)).toBe("account_not_linked");
+    forged.push({ acct: 1 }, { acct: "1" }); // a guest
+    const anyone = { ...BOTH, MICROSOFT_TENANT_ID: "common" };
+    for (const claims of forged) expect(refused(await signIn(new Browser(anyone), "microsoft", { claims })), JSON.stringify(claims)).toBe("email_not_verified");
     // Claims mapping can add any claim, xms_edov too, but only to tokens signed with the tenant's own key.
     expect(refused(await signIn(new Browser(), "microsoft", { claims: { xms_edov: true }, key: tenantOwnKey }))).toBe("unable_to_get_user_info");
     expect([await count("account"), await count("session")]).toEqual([0, 0]);
+  });
+
+  test("a key signs only for the issuer Microsoft publishes it for, and the tenant is a GUID", async () => {
+    for (const issuer of [`https://login.microsoftonline.com/${CONSUMERS}/v2.0`, undefined]) {
+      keyIssuer = issuer;
+      expect(refused(await signIn(new Browser(), "microsoft")), String(issuer)).toBe("unable_to_get_user_info");
+    }
+    keyIssuer = "https://login.microsoftonline.com/{tenantid}/v2.0";
+    const claims = { tid: "contoso", iss: "https://login.microsoftonline.com/contoso/v2.0" };
+    expect(refused(await signIn(new Browser(), "microsoft", { claims }))).toBe("unable_to_get_user_info");
   });
 
   test("the same object id in another tenant is another user, and the issuer must be the token's own tenant", async () => {
@@ -380,7 +529,7 @@ describe("microsoft: what counts as verified", () => {
 
   test("asks only for the identity, with PKCE and a nonce", async () => {
     const url = await start(new Browser(), "microsoft");
-    expect(url.origin + url.pathname).toBe("https://login.microsoftonline.com/common/oauth2/v2.0/authorize");
+    expect(url.origin + url.pathname).toBe("https://login.microsoftonline.com/organizations/oauth2/v2.0/authorize");
     expect(url.searchParams.get("scope")).toBe("openid profile email");
     expect(url.searchParams.get("redirect_uri")).toBe(`${ORIGIN}/api/auth/callback/microsoft`);
     expect(url.searchParams.get("nonce")).toHaveLength(32);
@@ -401,9 +550,21 @@ describe("apple: the form post, the name and the client secret", () => {
     expect((await db.prepare('SELECT "name", "email", "emailVerified" FROM "user"').all()).results).toEqual([
       { name: "Ada Love lace", email: relay, emailVerified: 1 },
     ]);
+    expect([...browser.jar.keys()].filter((name) => name.includes("apple-name"))).toEqual([]);
   });
 
-  test("the post only becomes a visit: no cookie set, no token or email passed on, the body bounded", async () => {
+  test("a name in the callback's address is not read, and a broken name cookie is no name", async () => {
+    const browser = new Browser();
+    const authorize = await start(browser, "apple");
+    await stubProvider(await idToken(baseClaims("apple", authorize.searchParams.get("nonce")!)));
+    browser.jar.set("core-auth.apple-name", "%");
+    const user = encodeURIComponent(JSON.stringify({ name: { firstName: "Mallory" } }));
+    const res = await browser.send("GET", `/api/auth/callback/apple?code=abc&state=${authorize.searchParams.get("state")}&user=${user}`);
+    expect(res.location).toBe("/home");
+    expect((await db.prepare('SELECT "name" FROM "user"').first<{ name: string }>())?.name).not.toContain("Mallory");
+  });
+
+  test("the post only becomes a visit: no token, email or name in its address, the name in a cookie for that visit, the body bounded", async () => {
     const browser = new Browser();
     const post = (body: string) =>
       browser.send("POST", "/api/auth/callback/apple?next=https://evil.example", {
@@ -415,11 +576,24 @@ describe("apple: the form post, the name and the client secret", () => {
       new URLSearchParams({ code: "c", state: "s", id_token: "tok", user: JSON.stringify({ name: { firstName: "A" }, email: ADA }) }).toString(),
     );
     expect(res.status).toBe(303);
-    expect(res.location).toMatch(/^\/api\/auth\/callback\/apple\?code=c&state=s&user=/);
-    expect(res.location).not.toMatch(/tok|ada|evil/);
+    expect(res.location).toBe("/api/auth/callback/apple?code=c&state=s");
+    expect([...browser.jar]).toEqual([["core-auth.apple-name", encodeURIComponent('{"name":{"firstName":"A","lastName":""}}')]]);
+    // The next post has no name: an earlier one does not stay.
     expect((await post("user=not-json&state=s")).location).toBe("/api/auth/callback/apple?state=s");
-    expect((await post(`code=${"x".repeat(20_000)}`)).status).toBe(400);
     expect(browser.jar.size).toBe(0);
+    expect((await post(`code=${"x".repeat(20_000)}`)).status).toBe(400);
+    // Without a length: reading stops soon after the limit.
+    let pulled = 0;
+    const endless = new ReadableStream({
+      pull(controller) {
+        if (pulled > 20_000_000) return controller.close();
+        pulled += 65_536;
+        controller.enqueue(new Uint8Array(65_536).fill(97));
+      },
+    });
+    const headers = { "content-type": "application/x-www-form-urlencoded" };
+    expect((await app.fetch(new Request(`${ORIGIN}/api/auth/callback/apple`, { method: "POST", body: endless, headers }), BOTH)).status).toBe(400);
+    expect(pulled).toBeLessThan(1_000_000);
   });
 
   test("the CSRF guard still refuses a cross-site post that carries a session, on this address and others", async () => {
@@ -445,7 +619,8 @@ describe("apple: the form post, the name and the client secret", () => {
       true,
     );
     // A key that reads as one but does not import: refused, and nothing of it in the log.
-    const broken = `-----BEGIN PRIVATE KEY-----${pkcs8.slice(0, 80)}-----END PRIVATE KEY-----`;
+    const zeroed = Uint8Array.from(atob(pkcs8), (char) => char.charCodeAt(0)).fill(0, 36, 68);
+    const broken = `-----BEGIN PRIVATE KEY-----${btoa(String.fromCharCode(...zeroed))}-----END PRIVATE KEY-----`;
     const res = await signIn(new Browser({ ...BOTH, APPLE_PRIVATE_KEY: broken }), "apple");
     expect(refused(res)).toBe("invalid_code");
     const lines = logs.flatMap((log) => log.mock.calls.flat().map((x) => (x instanceof Error ? `${x.message} ${x.stack}` : JSON.stringify(x)))).join("\n");

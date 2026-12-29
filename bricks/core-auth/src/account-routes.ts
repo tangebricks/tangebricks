@@ -138,8 +138,9 @@ export function registerAccountRoutes(router: Hono<AuthAppEnv>, options: Account
   });
 
   // Completes the change with the code. With two-factor on it needs a code of that kind too (`twoFactorCode`). The caller's
-  // session stays; every other session, and any password-reset link still in the old mailbox, stops working; the old
-  // address is told.
+  // session stays; every other session, any password-reset link still in the old mailbox and every linked provider stops
+  // working (story 14.9: a provider account of the old address, a former employer's for one, would still sign in); the old
+  // address is told. Passkeys stay.
   router.post("/auth/email-change/confirm", requireAuth, emailChangeStepUp, async (c) => {
     if (!options.mailer) return c.notFound();
     const current = currentSession(c);
@@ -168,12 +169,13 @@ export function registerAccountRoutes(router: Hono<AuthAppEnv>, options: Account
       }
     }
     const db = c.env.DB;
-    const othersRevoked = await withD1Retry(() => db.batch(endAccessStatements(db, current.userId, current.id))).then(
+    const unlink = db.prepare(`DELETE FROM "account" WHERE "userId" = ? AND "providerId" <> 'credential'`).bind(current.userId);
+    const othersRevoked = await withD1Retry(() => db.batch([...endAccessStatements(db, current.userId, current.id), unlink])).then(
       () => true,
       () => false,
     );
-    if (!othersRevoked) console.error("core-auth: email changed, but the other sessions were not revoked: REVOKE_FAILED");
-    await notify(c, emailChangedEmail(current.email, current.userId));
+    if (!othersRevoked) console.error("core-auth: email changed, but the other sessions and linked providers were not removed: REVOKE_FAILED");
+    await notify(c, emailChangedEmail(current.email, current.userId, othersRevoked));
     return c.json({ ok: true, email: parsed.data.newEmail.toLowerCase(), otherSessionsRevoked: othersRevoked });
   });
 

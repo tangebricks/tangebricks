@@ -11,7 +11,7 @@ import { allowedOriginsFromEnv, hardenedBetterAuthOptions, hashedSessionDatabase
 import type { AuthUser, D1Like, TransactionalEmail, TransactionalEmailSender } from "@tangebricks/sdk";
 import { printDevSignInCode } from "./dev-sign-in-code.ts";
 import { hashPassword, verifyPasswordHash } from "./password.ts";
-import { checkedProvidersPlugin, configuredSocialProviders, refuseUnverifiedEmail } from "./social-sign-in.ts";
+import { checkedProvidersPlugin, configuredSocialProviders, linkRefusal, refuseUnverifiedEmail, withoutTokens } from "./social-sign-in.ts";
 import type { SocialEnv } from "./social-sign-in.ts";
 import { STEP_UP_SECONDS } from "./step-up.ts";
 import { TWO_FACTOR_REQUIRED, twoFactorOn } from "./two-factor.ts";
@@ -276,7 +276,8 @@ function emailChangeCodeEmail(to: string, userId: string, otp: string): Transact
 }
 
 /** To the OLD address. The new one is not named: the old mailbox may no longer be the user's. */
-export function emailChangedEmail(to: string, userId: string): TransactionalEmail {
+/** `unlinked`: whether the user's sign-in providers were removed with the change. */
+export function emailChangedEmail(to: string, userId: string, unlinked: boolean): TransactionalEmail {
   return {
     to,
     userId,
@@ -284,6 +285,9 @@ export function emailChangedEmail(to: string, userId: string): TransactionalEmai
     subject: "Your account's email was changed",
     text:
       "The email of your account was just changed, and this address no longer signs in to it. Every other session was signed out.\n\n" +
+      (unlinked
+        ? "Sign-in with GitHub, Google, Microsoft or Apple was unlinked from it too. Signing in that way with this address now starts a new, separate account.\n\n"
+        : "") +
       "If this was not you, contact the app's support now.\n",
   };
 }
@@ -295,6 +299,21 @@ export function accountDeletedEmail(to: string): TransactionalEmail {
     kind: "account-deleted",
     subject: "Your account was deleted",
     text: "Your account was just deleted, and every session was signed out.\n\nIf this was not you, contact the app's support now.\n",
+  };
+}
+
+const PROVIDER_NAMES: Record<string, string> = { github: "GitHub", google: "Google", microsoft: "Microsoft", apple: "Apple" };
+
+function signInMethodAddedEmail(to: string, userId: string, providerId: string): TransactionalEmail {
+  const name = PROVIDER_NAMES[providerId] ?? providerId;
+  return {
+    to,
+    userId,
+    kind: "sign-in-method-added",
+    subject: `${name} sign-in was added to your account`,
+    text:
+      `Sign-in with ${name} was just added to your account; it can now sign in to it.\n\nIf this was not you, sign in with an emailed code, ` +
+      "unlink it on your account page, and sign out your other sessions.\n",
   };
 }
 
@@ -418,6 +437,8 @@ export function createBetterAuth(
   // Story 6.18: set by the user-update hook when this request marks an email verified (Better Auth's promotion of an
   // unproven account); the after hook then removes that user's passkeys.
   let promotingToVerified = false;
+  // Story 14.9: the existing user a provider is being linked to in this request.
+  let linkingTo: string | null = null;
   // Story 3.3: a send after the answer when the Worker can (waitUntil), else before it.
   const deliver = async (message: TransactionalEmail): Promise<void> => {
     const task = sendAuthEmail(mailer!, env, message);
@@ -493,6 +514,19 @@ export function createBetterAuth(
     // predates the proof, so it is removed with the links and sessions Better Auth removes. (Passkeys can only be added to
     // a verified account since story 6.18's review, so this cleans up what an older release allowed.)
     databaseHooks: {
+      // Story 14.9: no token of Microsoft or Apple is stored, and a user is told of a provider added to their account.
+      account: {
+        create: {
+          before: async (account: { providerId?: unknown }) => withoutTokens(account),
+          after: async (account: { providerId: string; userId: string }) => {
+            if (linkingTo !== account.userId || !mailer) return;
+            linkingTo = null;
+            const user = await env.DB.prepare('SELECT "email" FROM "user" WHERE "id" = ?').bind(account.userId).first<{ email: string }>();
+            if (user) await deliver(signInMethodAddedEmail(user.email, account.userId, account.providerId));
+          },
+        },
+        update: { before: async (account: { providerId?: unknown }) => withoutTokens(account) },
+      },
       // Story 14.8: every Better Auth endpoint makes its session here, so this is where a user with two-factor on is
       // stopped, whatever the sign-in method. (Migration 0003's trigger holds the same rule for any other code.)
       session: {
@@ -550,12 +584,27 @@ export function createBetterAuth(
     // Apple (story 14.9) are a plugin below. The callback is the request's origin + /api/auth/callback/<provider>.
     socialProviders: { ...(github ? { github } : {}), ...(google ? { google } : {}) },
     // Story 14.9: Microsoft and Apple may start or join an account only with an email they verified.
-    user: { validateUserInfo: refuseUnverifiedEmail },
+    user: {
+      validateUserInfo: async (data: Parameters<typeof refuseUnverifiedEmail>[0] & { user: { id?: string } }, ctx: unknown) => {
+        const refused = refuseUnverifiedEmail(data);
+        if (refused || data.source.action !== "link-account" || !data.user.id) return refused;
+        const notNow = await linkRefusal(env.DB, data.user.id, (ctx as SigningInContext | null)?.path);
+        if (!notNow) linkingTo = data.user.id;
+        return notNow;
+      },
+    },
     // Story 6.17: a provider sign-in joins an existing account with the same email only when the provider says that email
     // is verified AND the account's own email is verified (no provider is trusted blindly), so nobody can take over an
     // account by registering its address with a provider that does not check it. Otherwise the sign-in is refused.
     account: {
-      accountLinking: { enabled: true, trustedProviders: [], requireLocalEmailVerified: true, allowDifferentEmails: false },
+      accountLinking: {
+        enabled: true,
+        trustedProviders: [],
+        requireLocalEmailVerified: true,
+        allowDifferentEmails: false,
+        // With emailed codes on, a user can always sign in, so even the only linked provider can go.
+        allowUnlinkingAll: Boolean(mailer),
+      },
     },
     plugins: [
       bearer(),

@@ -9,7 +9,7 @@ import { passkey as passkeyPlugin } from "@better-auth/passkey";
 import { authSubpath, blockedAuthPath, passwordsDisabledBody, resolveAuthProfile } from "./profile.ts";
 import { requireAuth, type AuthAppEnv } from "./middleware.ts";
 import { copyAuthHeaders, crossSiteRefusal } from "./sign-in-http.ts";
-import { appleFormToVisit, configuredSocialProviders, reportSocialSetup } from "./social-sign-in.ts";
+import { appleFormToVisit, appleNameCookie, configuredSocialProviders, reportSocialSetup, sameRefusal, withAppleName } from "./social-sign-in.ts";
 import { registerAccountRoutes } from "./account-routes.ts";
 import { endAccessStatements } from "./end-access.ts";
 import { registerTwoFactorRoutes, secondFactorCodeRefusal, twoFactorAnswer } from "./two-factor-routes.ts";
@@ -156,7 +156,12 @@ export function createAuthRoutes(options: AuthRoutesOptions = {}): Hono<AuthAppE
     const provider = c.req.param("provider") as string;
     if (!Object.hasOwn(configuredSocialProviders(c.env), provider)) return c.json({ error: { code: "NOT_FOUND", message: "this sign-in is not set up" } }, 404);
     if (provider === "apple" && c.req.method === "POST") return appleFormToVisit(c.req.raw);
+    if (provider !== "apple" && provider !== "microsoft") return next();
+    if (provider === "apple") c.req.raw = withAppleName(c.req.raw);
     await next();
+    if (provider === "apple") c.header("set-cookie", appleNameCookie(c.req.path, ""), { append: true });
+    const location = c.res.headers.get("location");
+    if (location) c.header("location", sameRefusal(location, c.req.url));
   });
 
   router.post("/auth/signup", async (c) => {

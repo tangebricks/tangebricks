@@ -1,7 +1,9 @@
 import { parseStringBoolean, verifyProviderIdToken } from "better-auth/oauth2";
 import type { OAuthProvider } from "better-auth/oauth2";
 import { apple, microsoft } from "better-auth/social-providers";
+import { getOAuthState } from "better-auth/api";
 import type { D1Like } from "@tangebricks/sdk";
+import { twoFactorOn } from "./two-factor.ts";
 
 // Sign-in with GitHub, Google, Microsoft and Apple: which are configured, and (story 14.9) what Microsoft and Apple need
 // on top of Better Auth's own providers. README, "Setting it up" and "Security trade-offs", has the reasons.
@@ -17,7 +19,7 @@ export interface SocialEnv {
   /** Story 14.9: Microsoft sign-in, configured only when both are set (Worker secrets). */
   MICROSOFT_CLIENT_ID?: string;
   MICROSOFT_CLIENT_SECRET?: string;
-  /** Who may sign in: a tenant's id, `organizations`, `consumers`, or `common` (the default: any Microsoft account). */
+  /** Who may sign in: a tenant's id, `organizations` (the default: any work or school account), `consumers` or `common`. */
   MICROSOFT_TENANT_ID?: string;
   /** Story 14.9: Apple sign-in, configured only when all four are set (Worker secrets). The id is the Services ID. */
   APPLE_CLIENT_ID?: string;
@@ -57,7 +59,7 @@ const REQUIRED: Record<SocialProviderName, ReadonlyArray<keyof SocialEnv>> = {
 };
 
 const read = (env: SocialEnv, name: keyof SocialEnv): string => env[name]?.trim() ?? "";
-const tenantOf = (env: SocialEnv): string => read(env, "MICROSOFT_TENANT_ID").toLowerCase() || "common";
+const tenantOf = (env: SocialEnv): string => read(env, "MICROSOFT_TENANT_ID").toLowerCase() || "organizations";
 
 /** The providers whose settings are all there, by name. */
 export function configuredSocialProviders(env: SocialEnv): ConfiguredProviders {
@@ -99,12 +101,17 @@ export function reportSocialSetup(env: SocialEnv): void {
 function pkcs8Of(text: string): Uint8Array<ArrayBuffer> | null {
   const body = /-----BEGIN PRIVATE KEY-----([\s\S]+?)-----END PRIVATE KEY-----/.exec(text.replace(/\\[rn]/g, "\n"))?.[1]?.replace(/\s/g, "");
   if (!body) return null;
+  let bytes: Uint8Array<ArrayBuffer>;
   try {
-    return Uint8Array.from(atob(body), (char) => char.charCodeAt(0));
+    bytes = Uint8Array.from(atob(body), (char) => char.charCodeAt(0));
   } catch {
     return null;
   }
+  // Whole (one DER sequence as long as it says, 128 to 255 bytes for these keys) and of the curve Apple uses.
+  const whole = bytes[0] === 0x30 && bytes[1] === 0x81 && bytes[2] === bytes.length - 3;
+  return whole && String.fromCharCode(...bytes).includes(P256_OID) ? bytes : null;
 }
+const P256_OID = "\x06\x08\x2a\x86\x48\xce\x3d\x03\x01\x07";
 
 const APPLE = "https://appleid.apple.com";
 /** Apple allows six months; a secret made for one request needs minutes. */
@@ -140,9 +147,28 @@ type Claims = Record<string, unknown>;
 /**
  * Whether Microsoft vouches for the `email` claim. That claim is whatever the user's organisation typed in, so on its own
  * it proves nothing. `xms_edov` is Microsoft's statement that the owner of the email's domain is verified; the app
- * registration has to ask for it. `email_verified` is not a claim Microsoft documents, so it is not read.
+ * registration has to ask for it. `email_verified` is not a claim Microsoft documents, so it is not read. A guest's email
+ * is from outside the organisation that signs the token in, so where `acct` says guest it is no proof.
  */
-const microsoftEmailVerified = (claims: Claims): boolean => [true, "true", 1, "1"].includes(claims.xms_edov as string);
+const microsoftEmailVerified = (claims: Claims): boolean =>
+  [true, "true", 1, "1"].includes(claims.xms_edov as string) && ![1, "1"].includes(claims.acct as string);
+
+const MICROSOFT = "https://login.microsoftonline.com";
+const GUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/**
+ * The key a Microsoft token names, only when Microsoft publishes it for that token's issuer: some of the shared keys sign
+ * for personal accounts alone. (Microsoft, "Validate the signing key issuer".)
+ */
+async function microsoftKey(tenant: string, header: { kid?: string }, token: { payload: unknown }) {
+  const res = await fetch(`${MICROSOFT}/${tenant}/discovery/v2.0/keys`, { redirect: "manual" });
+  const keys = res.ok ? ((await res.json()) as { keys?: Array<{ kty: string; kid?: string; issuer?: string }> }).keys : undefined;
+  const key = keys?.find((one) => one.kid !== undefined && one.kid === header.kid);
+  const { tid, iss } = claimsOf(`.${text(token.payload)}`);
+  if (!key || typeof tid !== "string" || !GUID.test(tid)) throw new Error("no key for this token");
+  if (typeof iss !== "string" || key.issuer?.replace(/\{tenantid\}/i, tid) !== iss) throw new Error("the key is not this issuer's");
+  return crypto.subtle.importKey("jwk", key, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
+}
 
 const text = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
 
@@ -177,14 +203,22 @@ function checkedProvider<P extends object>(
   identify: (claims: Claims, name: unknown) => Identity | null,
 ): OAuthProvider<Claims> {
   const verifyConfig = base.idToken;
-  const { idToken: _idToken, getUserInfoFromIdToken: _fromIdToken, options: _options, ...rest } = base;
+  const {
+    idToken: _idToken,
+    getUserInfoFromIdToken: _fromIdToken,
+    options: _options,
+    // Nothing to refresh: no token is kept (`withoutTokens`).
+    refreshAccessToken: _refresh,
+    ...rest
+  } = base;
   return {
     ...rest,
     // Without `idToken`, Better Auth refuses a token posted by a client: a leaked one would sign in for as long as it lives.
     options: {},
     requiresIdTokenNonce: true,
     createAuthorizationURL: async (data) => {
-      const url = await base.createAuthorizationURL(data);
+      // Scopes and parameters a client adds would ask the user for more than a sign-in needs.
+      const url = await base.createAuthorizationURL({ ...data, scopes: undefined, additionalParams: undefined });
       if (!data.idTokenNonce) throw new Error("no nonce for this sign-in");
       url.searchParams.set("nonce", data.idTokenNonce);
       return url;
@@ -229,7 +263,11 @@ function microsoftProvider(settings: MicrosoftSettings, db: D1Like): OAuthProvid
     disableProfilePhoto: true,
     prompt: "select_account",
   });
-  return checkedProvider(base, db, (claims) => {
+  const idToken = {
+    ...base.idToken,
+    jwks: (header: { kid?: string }, token: { payload: unknown }) => microsoftKey(settings.tenantId, header, token),
+  };
+  return checkedProvider({ ...base, idToken } as unknown as OAuthProvider, db, (claims) => {
     const tid = text(claims.tid).toLowerCase();
     const oid = text(claims.oid).toLowerCase();
     if (!tid || !oid) return null;
@@ -255,7 +293,6 @@ function appleProvider(settings: AppleSettings, db: D1Like): OAuthProvider<Claim
   return {
     ...base,
     validateAuthorizationCode: async (data) => (await signed()).validateAuthorizationCode(data),
-    refreshAccessToken: async (refreshToken) => (await signed()).refreshAccessToken!(refreshToken),
   };
 }
 
@@ -282,8 +319,30 @@ export const EMAIL_NOT_VERIFIED = "email_not_verified";
  */
 export function refuseUnverifiedEmail(data: { user: { emailVerified?: boolean | null }; source: { action: string; oauth?: { providerId: string } } }) {
   const provider = data.source.oauth?.providerId;
-  if ((provider !== "microsoft" && provider !== "apple") || data.source.action === "sign-in" || data.user.emailVerified === true) return;
+  if (!isChecked(provider) || data.source.action === "sign-in" || data.user.emailVerified === true) return;
   return { error: EMAIL_NOT_VERIFIED, errorDescription: "the provider did not confirm this email address" };
+}
+
+const isChecked = (providerId: unknown): boolean => providerId === "microsoft" || providerId === "apple";
+
+/** An account row of Microsoft or Apple without the provider's tokens: a sign-in is all they were for. */
+export const withoutTokens = (account: { providerId?: unknown }) =>
+  isChecked(account.providerId)
+    ? { data: { accessToken: null, refreshToken: null, idToken: null, accessTokenExpiresAt: null, refreshTokenExpiresAt: null } }
+    : undefined;
+
+/** What a user with two-factor on is told who signs in with a provider that is not linked yet. */
+export const LINK_WHILE_SIGNED_IN = "link_while_signed_in";
+
+/**
+ * Whether a provider may be added to an existing user. With two-factor on, only by a session of theirs, which has passed
+ * the second factor: on a first sign-in with that provider nobody has shown a code yet.
+ */
+export async function linkRefusal(db: D1Like, userId: string, path: string | undefined) {
+  if (path === "/link-social") return undefined;
+  const state = path?.startsWith("/callback/") ? await getOAuthState() : null;
+  if (state?.link?.userId === userId || !(await twoFactorOn(db, userId))) return undefined;
+  return { error: LINK_WHILE_SIGNED_IN, errorDescription: "sign in another way first, then link this provider" };
 }
 
 /** Longer than anything Apple sends. */
@@ -294,25 +353,83 @@ const FORM_LIMIT = 16 * 1024;
  * the one that ties the answer to the browser that asked included. This turns the post into a plain visit to the same
  * address, which does carry them. It reads no cookie, checks nothing and changes nothing: all of that happens on the
  * visit, so a forged post is worth no more than a link. The ID token in the form is dropped (the code gets a new one), and
- * of the `user` field only the name goes on.
+ * of the `user` field only the name goes on, in a cookie for the next two minutes: addresses end up in request logs,
+ * cookies do not. A forged post can set that cookie too, but Apple's own post always replaces it, and it is only a label.
  */
 export async function appleFormToVisit(request: Request): Promise<Response> {
-  const body = Number(request.headers.get("content-length") ?? 0) > FORM_LIMIT ? null : new TextDecoder().decode(await request.arrayBuffer());
-  if (body === null || body.length > FORM_LIMIT) return Response.json({ error: { code: "VALIDATION_ERROR", message: "invalid callback" } }, { status: 400 });
+  const body = await boundedText(request);
+  if (body === null) return Response.json({ error: { code: "VALIDATION_ERROR", message: "invalid callback" } }, { status: 400 });
   const form = new URLSearchParams(body);
   const visit = new URLSearchParams();
   for (const name of ["code", "state", "error"]) {
     const value = form.get(name);
     if (value) visit.set(name, value);
   }
+  let name = "";
   try {
-    const name = (JSON.parse(form.get("user") ?? "null") as { name?: { firstName?: unknown; lastName?: unknown } } | null)?.name;
-    if (name) visit.set("user", JSON.stringify({ name: { firstName: displayName(name.firstName), lastName: displayName(name.lastName) } }));
+    const sent = (JSON.parse(form.get("user") ?? "null") as { name?: { firstName?: unknown; lastName?: unknown } } | null)?.name;
+    if (sent) name = encodeURIComponent(JSON.stringify({ name: { firstName: displayName(sent.firstName), lastName: displayName(sent.lastName) } }));
   } catch {
     // No name, then.
   }
+  const { pathname } = new URL(request.url);
   return new Response(null, {
     status: 303,
-    headers: { location: `${new URL(request.url).pathname}?${visit}`, "cache-control": "no-store", "referrer-policy": "no-referrer" },
+    headers: {
+      location: `${pathname}?${visit}`,
+      "set-cookie": appleNameCookie(pathname, name),
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+    },
   });
+}
+
+/** The body as text; null, without reading on, once it is over the limit (a chunked body does not say how long it is). */
+async function boundedText(request: Request): Promise<string | null> {
+  if (Number(request.headers.get("content-length") ?? 0) > FORM_LIMIT) return null;
+  const reader = request.body?.getReader();
+  const decoder = new TextDecoder();
+  let read = 0;
+  let body = "";
+  for (;;) {
+    const part = await reader?.read();
+    if (!part || part.done) return body + decoder.decode();
+    read += part.value.byteLength;
+    if (read > FORM_LIMIT) {
+      await reader?.cancel().catch(() => undefined);
+      return null;
+    }
+    body += decoder.decode(part.value, { stream: true });
+  }
+}
+
+const APPLE_NAME_COOKIE = "core-auth.apple-name";
+/** Sets the name for the visit that follows; an empty one removes it. */
+export const appleNameCookie = (path: string, value: string): string =>
+  `${APPLE_NAME_COOKIE}=${value}; Path=${path}; Max-Age=${value ? 120 : 0}; HttpOnly; Secure; SameSite=Lax`;
+
+/** The visit as Better Auth reads it: the name from the cookie is its `user` parameter, and one in the address is dropped. */
+export function withAppleName(request: Request): Request {
+  const url = new URL(request.url);
+  url.searchParams.delete("user");
+  const value = new RegExp(`(?:^|;\\s*)${APPLE_NAME_COOKIE}=([^;]+)`).exec(request.headers.get("cookie") ?? "")?.[1];
+  try {
+    if (value) url.searchParams.set("user", decodeURIComponent(value));
+  } catch {
+    // Not a value this brick wrote.
+  }
+  return new Request(url, request);
+}
+
+/**
+ * Better Auth refuses an unverified email with `account_not_linked` when it has an account here and otherwise with this
+ * brick's `email_not_verified`. An organisation can put any address in its tokens, so the difference would tell its
+ * administrator who has an account. Both leave as the second one, with no description.
+ */
+export function sameRefusal(location: string, base: string): string {
+  const url = new URL(location, base);
+  if (!["account_not_linked", EMAIL_NOT_VERIFIED].includes(url.searchParams.get("error") ?? "")) return location;
+  url.searchParams.set("error", EMAIL_NOT_VERIFIED);
+  url.searchParams.delete("error_description");
+  return location.startsWith("/") ? `${url.pathname}${url.search}${url.hash}` : url.href;
 }

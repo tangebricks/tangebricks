@@ -6,7 +6,7 @@
  * (Miniflare, the runtime the Workers platform runs), measured the way story 6.10's `auth:hash-bench` measures a
  * password hash. The Worker mounts core-auth as an assembled app does (`sessionMiddleware` on /api/*, `createAuthRoutes`
  * at /api, profile "paid" so the password row can be compared), with a local D1 database and an in-memory mailer.
- * Every outbound call (GitHub, Google) is answered by a mock in this process: no real network at all.
+ * Every outbound call (GitHub, Google, Microsoft, Apple) is answered by a mock in this process: no real network at all.
  *
  * Each timed request is one dispatchFetch; the setup it needs (a code sent, an OAuth start) is a separate request that is
  * not timed. Times are wall time on an otherwise idle machine and include local D1 I/O, which is not CPU time on the
@@ -38,22 +38,41 @@ const jwk = { ...(publicKey.export({ format: "jwk" }) as Record<string, string>)
 const b64url = (value: string | Buffer) => Buffer.from(value).toString("base64url");
 
 /** An RS256 Google-style ID token for `email`, signed with this run's key. */
-function googleIdToken(email: string, nonce?: string): string {
+const googleIdToken = (email: string, nonce?: string): string =>
+  idToken({
+    iss: "https://accounts.google.com",
+    aud: GOOGLE_CLIENT_ID,
+    sub: `google-${email}`,
+    email,
+    email_verified: true,
+    name: "Bench User",
+    ...(nonce ? { nonce } : {}),
+  });
+
+// Story 14.9: Microsoft and Apple.
+const MICROSOFT_CLIENT_ID = "bench-microsoft-client-id";
+const APPLE_CLIENT_ID = "test.example.bench";
+const TENANT = "11111111-2222-4333-8444-555555555555";
+const applePrivateKey = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ type: "pkcs8", format: "pem" }) as string;
+const microsoftIdToken = (email: string, nonce?: string): string =>
+  idToken({
+    iss: `https://login.microsoftonline.com/${TENANT}/v2.0`,
+    aud: MICROSOFT_CLIENT_ID,
+    tid: TENANT,
+    oid: randomUUID(),
+    sub: email,
+    email,
+    xms_edov: true,
+    name: "Bench User",
+    nonce,
+  });
+const appleIdToken = (email: string, nonce?: string): string =>
+  idToken({ iss: "https://appleid.apple.com", aud: APPLE_CLIENT_ID, sub: `apple-${email}`, email, email_verified: "true", nonce });
+
+function idToken(claims: Record<string, unknown>): string {
   const now = Math.floor(Date.now() / 1000);
   const header = b64url(JSON.stringify({ alg: "RS256", kid: KID, typ: "JWT" }));
-  const payload = b64url(
-    JSON.stringify({
-      iss: "https://accounts.google.com",
-      aud: GOOGLE_CLIENT_ID,
-      sub: `google-${email}`,
-      email,
-      email_verified: true,
-      name: "Bench User",
-      iat: now,
-      exp: now + 600,
-      ...(nonce ? { nonce } : {}),
-    }),
-  );
+  const payload = b64url(JSON.stringify({ iat: now, exp: now + 600, ...claims }));
   const signer = createSign("RSA-SHA256");
   signer.update(`${header}.${payload}`);
   return `${header}.${payload}.${signer.sign(privateKey).toString("base64url")}`;
@@ -61,6 +80,7 @@ function googleIdToken(email: string, nonce?: string): string {
 
 // The OAuth mocks need to know which user the next callback is for (set before each timed callback).
 let nextGithubEmail = "";
+let nextChecked = { microsoft: "", apple: "" };
 let nextGoogle = { email: "", nonce: undefined as string | undefined };
 
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
@@ -73,6 +93,13 @@ function outbound(request: Request): Response {
   if (at === "https://api.github.com/user/emails") return json([{ email: nextGithubEmail, primary: true, verified: true }]);
   if (at === "https://oauth2.googleapis.com/token")
     return json({ access_token: "ya29.bench", token_type: "Bearer", expires_in: 3599, id_token: googleIdToken(nextGoogle.email, nextGoogle.nonce) });
+  if (at === "https://login.microsoftonline.com/organizations/oauth2/v2.0/token")
+    return json({ access_token: "ms.bench", token_type: "Bearer", expires_in: 3599, id_token: nextChecked.microsoft });
+  if (at === "https://appleid.apple.com/auth/token")
+    return json({ access_token: "apple.bench", token_type: "Bearer", expires_in: 3599, id_token: nextChecked.apple });
+  if (at === "https://login.microsoftonline.com/organizations/discovery/v2.0/keys")
+    return json({ keys: [{ ...jwk, issuer: "https://login.microsoftonline.com/{tenantid}/v2.0" }] });
+  if (at === "https://appleid.apple.com/auth/keys") return json({ keys: [jwk] });
   if (at === "https://www.googleapis.com/oauth2/v3/certs") return json({ keys: [jwk] });
   throw new Error(`unexpected outbound request to ${at}`);
 }
@@ -212,6 +239,12 @@ const mf = new Miniflare(
       GITHUB_CLIENT_SECRET: "bench-github-client-secret",
       GOOGLE_CLIENT_ID,
       GOOGLE_CLIENT_SECRET: "bench-google-client-secret",
+      MICROSOFT_CLIENT_ID,
+      MICROSOFT_CLIENT_SECRET: "bench-microsoft-client-secret",
+      APPLE_CLIENT_ID,
+      APPLE_TEAM_ID: "BENCHTEAM1",
+      APPLE_KEY_ID: "BENCHKEY01",
+      APPLE_PRIVATE_KEY: applePrivateKey,
     },
     outboundService: outbound,
   } as never),
@@ -304,12 +337,23 @@ async function verifiedUser(): Promise<string> {
   expectStatus("sign up by code (setup)", await send("POST", "/api/auth/sign-in/email-otp", { email, otp: await codeFor(email) }), 200);
   return email;
 }
-async function oauthStart(provider: "github" | "google") {
+async function oauthStart(provider: "github" | "google" | "microsoft" | "apple") {
   const start = await send("POST", "/api/auth/sign-in/social", { provider, callbackURL: `${ORIGIN}/` });
   expectStatus(`${provider} start (setup)`, start, 200);
   const url = new URL((JSON.parse(start.text) as { url: string }).url);
   const cookie = (start.headers.getSetCookie?.() ?? []).map((line) => line.split(";")[0]!).join("; ");
   return { state: url.searchParams.get("state") ?? "", nonce: url.searchParams.get("nonce") ?? undefined, cookie };
+}
+
+/** Story 14.9: a new user's callback from Microsoft or Apple: the ID token's signature and claims are checked. */
+async function checkedCallback(provider: "microsoft" | "apple") {
+  const { state, nonce, cookie } = await oauthStart(provider);
+  nextChecked = { ...nextChecked, [provider]: (provider === "microsoft" ? microsoftIdToken : appleIdToken)(freshEmail(), nonce) };
+  return async () => {
+    const reply = await send("GET", `/api/auth/callback/${provider}?code=bench-code&state=${encodeURIComponent(state)}`, undefined, { cookie });
+    expectStatus(`${provider} callback`, reply, 302);
+    if (reply.headers.get("location") !== `${ORIGIN}/`) throw new Error(`${provider} callback: redirected to ${reply.headers.get("location")}`);
+  };
 }
 
 /** One candidate: `prepare` runs untimed before each run and returns the timed request. */
@@ -374,6 +418,8 @@ const CANDIDATES: Candidate[] = [
     prepare: async () =>
       timedRequest("google id token", "POST", "/api/auth/sign-in/social", { provider: "google", idToken: { token: googleIdToken(freshEmail()) } }, [200]),
   },
+  { label: "Microsoft OAuth callback (mocked, id_token verified)", prepare: () => checkedCallback("microsoft") },
+  { label: "Apple OAuth callback (mocked, secret signed, verified)", prepare: () => checkedCallback("apple") },
   {
     label: "passkey assertion signature check only (ES256)",
     prepare: async () => timedRequest("passkey verify", "GET", "/__passkey", undefined, [200]),

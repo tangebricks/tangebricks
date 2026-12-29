@@ -4,9 +4,9 @@
 
 `@tangebricks/core-auth` · version 2.9.0 · production tier · identity
 
-> Passwordless sign-in (email codes, links, passkeys, GitHub, Google) on Better Auth, with optional two-factor; passwords on the paid profile.
+> Passwordless sign-in (email codes, links, passkeys, GitHub, Google, Microsoft, Apple), optional two-factor; passwords on the paid profile.
 
-Sign-up and sign-in on Better Auth, with sessions in D1. The default auth profile, `free`, is passwordless (an emailed code, a sign-in link, a passkey, GitHub or Google); the `paid` profile adds email and password (see [Auth profiles](../../bricks/core-auth/README.md#auth-profiles-story-617)). A session is an `HttpOnly` cookie for browsers or a bearer token for other clients; session tokens are stored only as SHA-256 digests. `sessionMiddleware` (the manifest's `worker.guard`) sets `user` on every `/api` request that carries a valid session, and answers 401 to a forged or expired one.
+Sign-up and sign-in on Better Auth, with sessions in D1. The default auth profile, `free`, is passwordless (an emailed code, a sign-in link, a passkey, GitHub, Google, Microsoft or Apple); the `paid` profile adds email and password (see [Auth profiles](../../bricks/core-auth/README.md#auth-profiles-story-617)). A session is an `HttpOnly` cookie for browsers or a bearer token for other clients; session tokens are stored only as SHA-256 digests. `sessionMiddleware` (the manifest's `worker.guard`) sets `user` on every `/api` request that carries a valid session, and answers 401 to a forged or expired one.
 
 More in the brick's [README](../../bricks/core-auth/README.md).
 
@@ -57,6 +57,13 @@ More in the brick's [README](../../bricks/core-auth/README.md).
 | `GITHUB_CLIENT_SECRET` | optional |
 | `GOOGLE_CLIENT_ID` | optional |
 | `GOOGLE_CLIENT_SECRET` | optional |
+| `MICROSOFT_CLIENT_ID` | optional |
+| `MICROSOFT_CLIENT_SECRET` | optional |
+| `MICROSOFT_TENANT_ID` | optional |
+| `APPLE_CLIENT_ID` | optional |
+| `APPLE_TEAM_ID` | optional |
+| `APPLE_KEY_ID` | optional |
+| `APPLE_PRIVATE_KEY` | optional |
 | `TURNSTILE_SECRET_KEY` | optional |
 
 ## Migrations

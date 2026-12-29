@@ -1,6 +1,6 @@
 // The reference app's landing page: talks only to its own origin. Sign-up and sign-in go to core-auth
 // (/api/auth/*), which sets an HttpOnly session cookie. Story 6.17: the page asks core-auth which methods are on
-// (GET /api/auth/methods): an emailed code always (sign-up and sign-in), GitHub/Google when configured, and the password
+// (GET /api/auth/methods): an emailed code always (sign-up and sign-in), GitHub, Google, Microsoft and Apple when configured, and the password
 // forms only on the "paid" auth profile; story 6.18: passkeys when the browser supports WebAuthn. Every later call sends that cookie (same origin) and
 // core-auth's guard reads it. core-auth also returns the session token in the JSON body (for bearer clients): this
 // page drops it as soon as the answer is parsed and never keeps or stores it; the cookie is all it relies on.
@@ -37,9 +37,20 @@ const landing = new URLSearchParams(window.location.hash.slice(1));
 let resetToken = landing.get("reset-token");
 let magicToken = landing.get("magic-token");
 // Story 14.8: the waiting second step of a sign-in, for a user with two-factor on: from a sign-in's answer, or from the
-// fragment (/#two-factor=...) after GitHub or Google.
+// fragment (/#two-factor=...) after GitHub, Google, Microsoft or Apple.
 let challenge = landing.get("two-factor");
 if (resetToken || magicToken || challenge) window.history.replaceState(null, "", window.location.pathname);
+// Story 14.9: a provider sign-in that was refused comes back as /?error=<code>. The page says one thing for every refusal:
+// the code could tell whether an address has an account here.
+const refusal = new URLSearchParams(window.location.search).get("error");
+if (refusal) {
+  window.history.replaceState(null, "", window.location.pathname + window.location.hash);
+  status(
+    ["access_denied", "user_cancelled_authorize"].includes(refusal)
+      ? "The sign-in was cancelled."
+      : "That sign-in did not work here. The provider may not have confirmed your email address. Sign in another way, for example with an emailed code.",
+  );
+}
 const reason = (res) => (res.data && (res.data.message || (res.data.error && (res.data.error.message || res.data.error)))) || `HTTP ${res.status}`;
 
 async function showWorkspaces() {
@@ -61,6 +72,7 @@ let methods = { passwords: false, emailOtp: true, magicLink: true, passkeys: fal
 const webauthn = typeof window.PublicKeyCredential === "function" && Boolean(navigator.credentials) && typeof navigator.credentials.create === "function";
 const passkeysOn = () => Boolean(methods.passkeys) && webauthn;
 let codeEmail = null;
+const PROVIDER_NAMES = { github: "GitHub", google: "Google", microsoft: "Microsoft", apple: "Apple" };
 
 async function loadMethods() {
   const res = await api("GET", "/api/auth/methods");
@@ -73,9 +85,9 @@ async function loadMethods() {
   for (const provider of methods.social || []) {
     const button = document.createElement("button");
     button.type = "button";
-    button.textContent = provider === "github" ? "GitHub" : provider === "google" ? "Google" : provider;
+    button.textContent = PROVIDER_NAMES[provider] || provider;
     button.addEventListener("click", async () => {
-      const started = await api("POST", "/api/auth/sign-in/social", { provider, callbackURL: "/" });
+      const started = await api("POST", "/api/auth/sign-in/social", { provider, callbackURL: "/", errorCallbackURL: "/" });
       if (started.ok && started.data && started.data.url) window.location.assign(started.data.url);
       else status(`Could not start the sign-in: ${reason(started)}`);
     });

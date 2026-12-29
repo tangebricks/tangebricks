@@ -76,8 +76,8 @@ Sign-in is the most CPU-hungry thing an app does.
   route answers 403 `PASSWORDS_DISABLED`. To allow passwords, set `authProfile: "paid"` and use Workers Paid. Its 30
   seconds of CPU per request cover the hash, and its 30 million included CPU-ms a month are about 190,000 password
   sign-ins.
-- **Passwordless.** Both templates start with the `free` profile: an emailed code, a sign-in link, passkeys, or GitHub
-  and Google. These measured about 4 to 6.5 ms of CPU each on one developer machine (the GitHub callback once
+- **Passwordless.** Both templates start with the `free` profile: an emailed code, a sign-in link, passkeys, or GitHub,
+  Google, Microsoft and Apple. These measured about 4 to 6.5 ms of CPU each on one developer machine (the GitHub callback once
   reached 7.3 ms). The second step of a [two-factor sign-in](bricks/core-auth.md) is a request of its own, at 1 to 2 ms.
   That is under Free's 10 ms, but not far under it.
 
