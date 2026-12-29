@@ -5,6 +5,7 @@ import { dropExpiredPendingEvents } from "./pending-events.ts";
 import type { ProviderLinkRow } from "./past-due.ts";
 import { PLAN_PERMISSIONS } from "./permissions.ts";
 import { PlanService } from "./plans.ts";
+import { sendOutcome } from "./send-outcome.ts";
 import { unappliedPayment } from "./subscription-webhook.ts";
 
 /**
@@ -153,8 +154,7 @@ async function sendStep(
     try {
       const { subject, text } = emailText(step, planName, graceEndsAt, context.options?.publicOrigin);
       const sent = await mailer.send(context.env, { to: person.email, subject, text, kind: `billing-${step.replace("_", "-")}`, userId: person.userId });
-      if (sent.status === "sent" || sent.status === "stored") status = "sent";
-      else status = sent.error.endsWith("UNKNOWN_OUTCOME") ? "unknown" : "failed";
+      status = sendOutcome(sent);
       if (sent.status === "not-configured") log("dunning_email_not_configured");
     } catch {
       status = "unknown";

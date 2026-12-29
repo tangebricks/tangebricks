@@ -14,6 +14,10 @@ For test mode only: nothing starts a recurring subscription yet. An app that lin
 - `requireEntitlement`, `requireLimit` and `checkEntitlement`: 402 with the reason.
 - `linkProviderSubscription`, for host code. Migration 0004 only adds columns and tables.
 
+### Fixed
+
+- `getQuota` answers null for a subscription that was canceled at once, as `hasFeature` already answered false.
+
 ## 4.3.0 — other bricks can read a workspace's plan (story 14.6)
 
 ### Added

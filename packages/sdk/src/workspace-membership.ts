@@ -33,7 +33,7 @@ export interface WorkspaceContact {
 
 /**
  * Story 14.11: a workspace's members with their account's email address, for a brick that has to write to the ones who
- * hold a permission (it decides who; this only lists them). At most `limit`, owners first. Empty for a suspended or
+ * hold a permission (it decides who; this only lists them). Only members with a verified address. At most `limit`, owners first. Empty for a suspended or
  * unknown workspace, and for a host without multi-workspace's or core-auth's tables.
  */
 export async function listWorkspaceContacts(db: D1Like, workspaceId: string, limit = 100): Promise<WorkspaceContact[]> {
@@ -45,7 +45,7 @@ export async function listWorkspaceContacts(db: D1Like, workspaceId: string, lim
     await systemScope(db, "the members a workspace's billing emails go to")
       .raw(
         'SELECT m.user_id AS userId, m.role AS role, u.email AS email FROM mw_members m JOIN mw_workspaces w ON w.id = m.workspace_id JOIN "user" u ON u.id = m.user_id ' +
-          "WHERE m.workspace_id = ? AND w.suspended = 0 ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, m.user_id LIMIT ?",
+          "WHERE m.workspace_id = ? AND w.suspended = 0 AND u.emailVerified = 1 ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, m.user_id LIMIT ?",
         [workspaceId, limit],
       )
       .all<WorkspaceContact>()

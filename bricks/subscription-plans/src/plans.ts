@@ -544,11 +544,12 @@ export class PlanService {
   }
 
   /**
-   * Retrieves numerical quota (e.g. max_members, storage_gb) for the workspace.
+   * Retrieves numerical quota (e.g. max_members, storage_gb) for the workspace. Null when the plan has none, or
+   * is not in force (canceled).
    */
   async getQuota(workspaceId: string, featureKey: string): Promise<number | null> {
     const sub = await this.getSubscription(workspaceId);
-    if (!sub.plan) return null;
+    if (!sub.plan || !planInForce(sub, sub.plan.price_cents, this.clock())) return null;
     const val = sub.plan.features[featureKey];
     return typeof val === "number" ? val : null;
   }

@@ -86,6 +86,9 @@ describe("Stripe subscription events", () => {
   });
 
   it("ignores unpaid, free and unrelated events, and a failed charge whose period it cannot read", async () => {
+    // A trial, a full coupon or a customer balance: the invoice is "paid", and no money was received.
+    for (const reason of ["subscription_create", "subscription_cycle"])
+      expect(await read(event("invoice.paid", invoice({ billing_reason: reason, amount_paid: 0 }))), reason).toEqual({ kind: "ignored" });
     for (const more of [{ billing_reason: "subscription_update", amount_paid: 0 }, { status: "open" }, { subscription: null }, { customer: null }])
       expect(await read(event("invoice.paid", invoice(more))), JSON.stringify(more)).toEqual({ kind: "ignored" });
     expect(await read(event("invoice.payment_succeeded", invoice()))).toEqual({ kind: "ignored" });

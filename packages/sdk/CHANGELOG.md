@@ -9,7 +9,7 @@ registry. Notable changes are listed here.
   `verifySubscriptionWebhook(rawBody, headers)`: a provider's signed subscription event in neutral terms (`paid`,
   `payment_failed`, `canceled`). A gateway without the method works as before.
 - `listWorkspaceContacts(db, workspaceId, limit?)` and type `WorkspaceContact`: a workspace's members with their account's
-  email address, owners first. Empty for a suspended or unknown workspace. It does not decide who may be written to; the
+  verified email address, owners first. Empty for a suspended or unknown workspace. It does not decide who may be written to; the
   caller does. subscription-plans 4.4.0 uses both.
 ## Story 14.14 — an optional error-reporter hook
 

@@ -65,6 +65,12 @@ audited; `GET /subscriptions/current` answers `unapplied_payment` with the reaso
 `payment_not_applied`; no dunning email is sent; and a platform operator sees them all at `GET /plans/unapplied-payments`.
 It counts as settled once a later payment of that subscription is applied.
 
+**An invoice of 0** (a free trial, a coupon for the full price, or one paid from a customer balance at the provider) is not a
+payment that was received. It is ignored: no refusal is shown, and it does not start or extend the plan. Free trials are
+therefore not supported yet, and a renewal paid in full from a balance or a coupon ends the plan after the grace period.
+
+**Refunds and disputes** change nothing in the app yet. End the plan yourself if you refund it.
+
 **Plan credits** (`planCredits`) are granted once for each period that was paid, through the same path as a one-off
 payment, and tried again by the plan credit schedule if the wallet could not take them.
 
@@ -85,9 +91,11 @@ If the schedule was down, only the latest step that is due is sent.
 
 Each send is claimed in the database first, then sent, then recorded. **A crash between the claim and the record means
 that email is not sent again.** Two copies of "your payment failed" alarm a customer and cannot be taken back, while a
-missed one is followed by the next step, and the state in the app shows it all along. A send the provider clearly refused is retried, five times at most; one whose outcome is unknown is not.
+missed one is followed by the next step, and the state in the app shows it all along. A send is retried, five times at most,
+only after a refusal on a fixed list (`send-outcome.ts`), such as a rate limit or a sender that is not set up. Any other
+failure, such as a lost answer, may follow a mail that was accepted, so it is not sent again.
 
-Recipients are the workspace's members who hold `subscription-plans/subscriptions.change`, by role or through a custom role of rbac-policy, at most 20. A suspended workspace gets none. With no email sender, the
+Recipients are the workspace's members who hold `subscription-plans/subscriptions.change`, by role or through a custom role of rbac-policy, with a verified address, at most 20. A suspended workspace gets none. With no email sender, the
 state works the same and the brick logs `dunning_email_not_configured`.
 
 ## Plan gates

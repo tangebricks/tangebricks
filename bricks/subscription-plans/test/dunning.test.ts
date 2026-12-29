@@ -121,9 +121,53 @@ describe("dunning emails", () => {
     expect(box).toHaveLength(3);
   });
 
+  it("does not send again when the provider may have taken the mail, whatever the code says", async () => {
+    await failed(app, 0, 30);
+    const codes = ["CLOUDFLARE_SEND_ERROR", "CLOUDFLARE_NO_MESSAGE_ID", "CLOUDFLARE_E_DELIVERY_FAILED", "CLOUDFLARE_E_INTERNAL_SERVER_ERROR"];
+    for (const error of [...codes, "ZEPTOMAIL_NO_REQUEST_ID", "ZEPTOMAIL_HTTP_500", "ZEPTOMAIL_HTTP_408", "NO_PROVIDER_ID", "PROVIDER_REJECTED"]) {
+      await db.prepare("DELETE FROM sub_dunning_emails").run();
+      await db.prepare("UPDATE sub_provider_links SET dunning_next_at = ?").bind(at(0)).run();
+      box.length = 0;
+      answer = () => ({ status: "failed", error, delivered: false });
+      for (let i = 0; i < 4; i += 1) await sweep(i * 0.05);
+      expect(box, error).toHaveLength(1);
+    }
+  });
+
+  it("tries again after each refusal it knows", async () => {
+    await failed(app, 0, 30);
+    const refusals: TransactionalEmailResult[] = [
+      ...["CLOUDFLARE_E_RATE_LIMIT_EXCEEDED", "CLOUDFLARE_E_SENDER_DOMAIN_NOT_AVAILABLE", "ZEPTOMAIL_HTTP_429", "ZEPTOMAIL_HTTP_401_TM_4001"].map((error) => ({
+        status: "failed" as const,
+        error,
+        delivered: false as const,
+      })),
+      { status: "not-configured", error: "PX_EMAIL_FROM_MISSING", delivered: false },
+    ];
+    for (const refusal of refusals) {
+      await db.prepare("DELETE FROM sub_dunning_emails").run();
+      await db.prepare("UPDATE sub_provider_links SET dunning_next_at = ?").bind(at(0)).run();
+      box.length = 0;
+      answer = () => refusal;
+      await sweep(0);
+      answer = () => ok;
+      await sweep(0.05);
+      await sweep(0.1);
+      expect(box, JSON.stringify(refusal)).toHaveLength(2);
+    }
+  });
+
+  it("writes only to verified addresses", async () => {
+    await member("zed", "owner");
+    await db.prepare("UPDATE \"user\" SET emailVerified = 0 WHERE id = 'olga'").run();
+    await failed(app, 0, 30);
+    await sweep(0);
+    expect(kinds()).toEqual(["billing-payment-failed zed@example.test"]);
+  });
+
   it("tries a clearly refused send again, five times at most", async () => {
     await failed(app, 0, 30);
-    answer = () => ({ status: "failed", error: "PROVIDER_REJECTED", delivered: false });
+    answer = () => ({ status: "failed", error: "ZEPTOMAIL_HTTP_429", delivered: false });
     await sweep(0);
     await sweep(0.001); // too soon
     expect(box).toHaveLength(1);

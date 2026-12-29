@@ -6,7 +6,7 @@
 
 - The Stripe adapters answer `verifySubscriptionWebhook`: with the same signature and five-minute check as `verifyWebhook`,
   `invoice.paid`, `invoice.payment_failed` and `customer.subscription.deleted` become the sdk's `SubscriptionEvent`. Any
-  other event is "ignored". A paid invoice whose period cannot be read with certainty, such as a prorated one, comes
+  other event is "ignored", and so is a paid invoice of 0. A paid invoice whose period cannot be read with certainty, such as a prorated one, comes
   without a period, so the brick can show it as not applied. Cashfree has no subscription events yet.
 - `verifyWebhook` accepts and refuses what it did before.
 

@@ -313,3 +313,14 @@ describe("Subscription Route Handlers & requireFeature Guard", () => {
     });
   });
 });
+
+describe("a plan that ended", () => {
+  it("getQuota answers no quota once the plan was canceled at once, as hasFeature does", async () => {
+    const service = new PlanService(db, "free");
+    await service.createPlan("pro", "Pro", 4900, "month", { max_members: 10, deep_ai: true });
+    await service.subscribe(WS_ALPHA, "pro");
+    expect([await service.hasFeature(WS_ALPHA, "deep_ai"), await service.getQuota(WS_ALPHA, "max_members")]).toEqual([true, 10]);
+    await service.cancelSubscription(WS_ALPHA, true);
+    expect([await service.hasFeature(WS_ALPHA, "deep_ai"), await service.getQuota(WS_ALPHA, "max_members")]).toEqual([false, null]);
+  });
+});

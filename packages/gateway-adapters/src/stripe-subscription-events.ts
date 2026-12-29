@@ -67,8 +67,8 @@ export function readStripeSubscriptionEvent(rawBody: string): SubscriptionEvent 
   const period = typeof subject.billing_reason === "string" && RENEWAL_REASONS.has(subject.billing_reason) ? linePeriod(subject) : null;
   if (event.type === "invoice.payment_failed") return period ? { eventId, type: "payment_failed", occurredAt, subscriptionId, customerId, period } : null;
   if (subject.status !== "paid" || typeof subject.amount_paid !== "number" || typeof subject.currency !== "string") return null;
-  // Nothing was paid for a change that costs nothing.
-  if (!period && subject.amount_paid === 0) return null;
+  // No money was received: a trial, a full coupon, a customer balance, or a change that costs nothing.
+  if (subject.amount_paid === 0) return null;
   const paid = { amountMinor: subject.amount_paid, currency: subject.currency.toUpperCase() };
   return { eventId, type: "paid", occurredAt, subscriptionId, customerId, ...(period ? { period } : {}), ...paid };
 }

@@ -220,15 +220,18 @@ change the plan in the app only. Cancel the subscription at Stripe as well, or t
 | A late payment arrives for a period that still runs | `active` again | None |
 
 The emails go to the members who may change the subscription (`subscription-plans/subscriptions.change`, by role or custom
-role), 20 at most. Each person gets each email once; if the app stops in the middle of a send, that email is skipped
+role) and have a verified email address, 20 at most. Each person gets each email once; if the app stops in the middle of a send, that email is skipped
 rather than sent twice.
 
 ### A payment that was not applied
 
-A payment is applied only when the customer, amount and currency are exactly the linked ones. Coupons, tax, trials and
-prorated invoices are therefore refused for now. Such a payment is recorded, not lost: `GET /subscriptions/current` answers
+A payment is applied only when the customer, amount and currency are exactly the linked ones. A coupon, tax or a
+prorated invoice is therefore refused for now. Such a payment is recorded, not lost: `GET /subscriptions/current` answers
 `unapplied_payment` with the reason, and no dunning email is sent to that workspace. Platform operators see the list at
 `GET /plans/unapplied-payments`. Look at it regularly: settling one, by a refund or a correction at Stripe, is up to you.
+
+An invoice of 0 (a free trial, a full coupon, a customer balance) is ignored: it neither shows a notice nor starts or extends
+the plan. Free trials are not supported yet. Refunds and disputes at Stripe change nothing in the app yet.
 
 ### Gating your routes
 
