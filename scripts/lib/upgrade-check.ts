@@ -10,6 +10,8 @@ export interface FixtureRelease {
   notes: string;
   /** A migration the release adds: file name (under migrations/) and SQL. */
   migration?: { file: string; sql: string };
+  /** The hono the release is built with, when it differs from the staged copy's (story 14.16). */
+  hono?: string;
 }
 
 /**
@@ -20,13 +22,15 @@ export function makeFixtureRelease(stage: string, out: string, release: FixtureR
   rmSync(out, { recursive: true, force: true });
   cpSync(stage, out, { recursive: true });
   const pkgPath = join(out, "package.json");
-  const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { version: string };
+  const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { version: string; dependencies?: Record<string, string> };
   pkg.version = release.version;
+  if (release.hono) pkg.dependencies = { ...pkg.dependencies, hono: release.hono };
   writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
   const manifestPath = join(out, "brick.manifest.json");
   if (existsSync(manifestPath)) {
-    const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { version: string; migrations?: string[] };
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { version: string; migrations?: string[]; npmDependencies?: Record<string, string> };
     manifest.version = release.version;
+    if (release.hono) manifest.npmDependencies = { ...manifest.npmDependencies, hono: release.hono };
     if (release.migration) {
       manifest.migrations = [...(manifest.migrations ?? []), `migrations/${release.migration.file}`];
       writeFileSync(join(out, "migrations", release.migration.file), release.migration.sql);

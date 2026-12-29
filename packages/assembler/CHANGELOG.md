@@ -2,6 +2,14 @@
 
 `@tangebricks/assembler` stays at 0.0.0. Notable changes are listed here.
 
+## Story 14.17 — columns a privacy export leaves out
+
+- A manifest's `privacy.tables.<table>.exportOmit` is a list of `{ column, reason }`. The generated `exportTenant` drops
+  those columns from every row, whole-workspace and per-user, and lists them with their reasons under `$omitted_columns`.
+- Refused: a column the brick's migrations do not create (by `assemble()` and `pnpm catalog:conformance`),
+  `workspace_id`, the `userColumn`, an `anonymize` column, a reason under 20 characters, and a table that is not exported.
+- `src/privacy.generated.ts` is byte-identical for an app with no such column.
+
 ## Story 4.28 — request IDs and structured error logs, Workers Logs on by default
 
 - The generated entry registers `requestIds()` first, before `/mcp` and every brick route, and sets

@@ -119,6 +119,7 @@ function moveLines(m: PackageMove): string[] {
 
 function report(plan: UpgradePlan, log: (line: string) => void): void {
   for (const m of plan.moves) for (const line of moveLines(m)) log(`  ${line}`);
+  for (const line of plan.hono.lines) log(`  ${line}`);
   if (plan.upToDate.length > 0) log(`  up to date: ${plan.upToDate.join(", ")}`);
   for (const l of plan.leftAlone) log(`  left alone: ${l}`);
   if (!plan.envBlocks)
@@ -190,7 +191,7 @@ export function upgradeApp(argv: readonly string[], folder: string, env: NodeJS.
   const unapplied = plan.moves.filter((m) => m.status !== "apply");
   if (!args.apply) {
     log(
-      plan.moves.length === 0
+      plan.moves.length === 0 && paths.length === 0
         ? "Every @tangebricks package is at its latest version."
         : `Dry run: nothing was changed. To write: ${COMMAND} --apply${unapplied.some((m) => m.status === "refused") ? " --accept-major <brick>" : ""}`,
     );
@@ -234,15 +235,16 @@ export function upgradeApp(argv: readonly string[], folder: string, env: NodeJS.
   log(`wrote ${paths.join(", ")}`);
   const steps: Array<{ what: string; command: "npm" | "npx"; args: string[] }> = [
     { what: "npm install", command: "npm", args: ["install", "--no-audit", "--no-fund"] },
+    ...(plan.hono.update ? [{ what: "npm update hono", command: "npm" as const, args: ["update", "hono", "--no-audit", "--no-fund"] }] : []),
     { what: "the local migrations", command: "npx", args: ["wrangler", "d1", "migrations", "apply", plan.binding, "--local"] },
   ];
-  for (const step of steps) {
+  for (const [i, step] of steps.entries()) {
     log(`$ ${step.command} ${step.args.join(" ")}`);
     const ran = exec(step.command, step.args);
     if (ran.status !== 0) {
       restore();
       // After a good install, node_modules holds the new versions: install again from the restored lock (best effort).
-      const reinstalled = step.command === "npx" ? exec("npm", ["install", "--no-audit", "--no-fund"]).status === 0 : true;
+      const reinstalled = i > 0 ? exec("npm", ["install", "--no-audit", "--no-fund"]).status === 0 : true;
       log(
         `tangebricks upgrade: ${step.what} failed; every file it wrote was put back as it was:\n    ${lastLines(ran.output, 15)}` +
           (reinstalled ? "" : "\n  node_modules may still hold the new versions: run npm install") +
@@ -264,7 +266,7 @@ export function upgradeApp(argv: readonly string[], folder: string, env: NodeJS.
     return 1;
   }
   log(
-    `Upgraded ${applied.map((m) => `${m.name} ${m.from} -> ${m.to}`).join(", ")}; installed, migrated locally and type-checked.\n` +
+    `Upgraded ${[...applied.map((m) => `${m.name} ${m.from} -> ${m.to}`), ...(applied.length === 0 || plan.hono.pin ? ["the app's hono"] : [])].join(", ")}; installed, migrated locally and type-checked.\n` +
       (unapplied.length > 0 ? `Not applied (above): ${unapplied.map((m) => m.name).join(", ")}.\n` : "") +
       (plan.envBlocks
         ? "Next: npm test, npm run dev, then `npm run deploy` (staging) and `npm run deploy -- --env production` apply the migrations remotely."

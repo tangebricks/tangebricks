@@ -12,6 +12,7 @@ import { planEject, withEnvironments } from "../src/index.ts";
 import { ADD_ENTITY_SCRIPT } from "../src/ejected-files.ts";
 import { main as addEntity } from "../src/add-entity.ts";
 import type { AddEntityConfig } from "../src/add-entity.ts";
+import { readSpec } from "../src/app-hono.ts";
 import { moveKind, needsAcknowledgement } from "../src/app-upgrade-plan.ts";
 import { parseUpgradeArgs, upgradeApp, upgradeEnv, UPGRADE_SCRIPT, withUpgradeScript } from "../src/app-upgrade.ts";
 import type { Ran, UpgradeDeps } from "../src/app-upgrade.ts";
@@ -68,7 +69,7 @@ function repoFiles(name: string): Map<string, Buffer> {
   const short = name.slice("@tangebricks/".length);
   const dir = existsSync(join(repoRoot, "bricks", short)) ? join(repoRoot, "bricks", short) : join(repoRoot, "packages", short);
   const out = new Map<string, Buffer>();
-  for (const f of ["brick.manifest.json", "CHANGELOG.md"]) if (existsSync(join(dir, f))) out.set(f, readFileSync(join(dir, f)));
+  for (const f of ["brick.manifest.json", "CHANGELOG.md", "package.json"]) if (existsSync(join(dir, f))) out.set(f, readFileSync(join(dir, f)));
   if (existsSync(join(dir, "migrations")))
     for (const f of readdirSync(join(dir, "migrations"))) out.set(`migrations/${f}`, readFileSync(join(dir, "migrations", f)));
   const hook = currentManifest[name];
@@ -88,6 +89,8 @@ interface Release {
   notes?: string;
   migrations?: Record<string, string>;
   manifest?: (m: Record<string, unknown>) => void;
+  /** The hono the release is built with. */
+  hono?: string;
 }
 
 /** The newer release of `name`: its repository files with the version, a CHANGELOG section, migrations and manifest changes. */
@@ -102,7 +105,13 @@ function release(name: string, r: Release): Map<string, Buffer> {
       out.set(`migrations/${file}`, Buffer.from(sql));
     }
     r.manifest?.(m);
+    if (r.hono) m.npmDependencies = { ...(m.npmDependencies as object), hono: r.hono };
     out.set("brick.manifest.json", Buffer.from(JSON.stringify(m, null, 2)));
+  }
+  if (r.hono) {
+    const p = JSON.parse(out.get("package.json")!.toString("utf8")) as { dependencies: Record<string, string> };
+    p.dependencies.hono = r.hono;
+    out.set("package.json", Buffer.from(JSON.stringify(p)));
   }
   out.set(
     "CHANGELOG.md",
@@ -541,5 +550,181 @@ describe("edge cases found in review", () => {
       undefined,
       undefined,
     ]);
+  });
+});
+
+describe("the app's own hono (story 14.16)", () => {
+  const START = pinned("hono");
+  const NEWER = bump(START, 2);
+  type Json = { dependencies: Record<string, string>; overrides?: Record<string, unknown> };
+  const json = (dir: string) => JSON.parse(read(dir, "package.json")) as Json;
+  const lockBricks = (JSON.parse(files["project.json"]!) as { bricks: Array<{ id: string }> }).bricks.map((b) => `@tangebricks/${b.id}`);
+  /** A package the app installs without mounting it as a brick: the upgrade holds it back, at the hono it has. */
+  const UNMOUNTED = "@tangebricks/credit-wallet";
+  /** Every brick of the app at a new patch release built with `hono`; `held` ones also change their secrets. */
+  const releases = (hono: string, held: string[] = []): Record<string, Release> =>
+    Object.fromEntries(
+      Object.keys(pkg.dependencies)
+        .filter((name) => lockBricks.includes(name))
+        .map((name) => [
+          name,
+          {
+            version: bump(pinned(name), 2),
+            hono,
+            ...(held.includes(name) ? { manifest: (m: Record<string, unknown>) => void (m.secrets = [{ name: "NEW_SECRET", required: true }]) } : {}),
+          },
+        ]),
+    );
+  /** The app with its hono set to `spec` (and other package.json changes), and a lockfile that holds `locked`. */
+  function appWith(spec: string | undefined, change: (p: Json) => unknown = () => {}, locked = START): string {
+    const dir = app();
+    const p = json(dir);
+    if (spec === undefined) delete p.dependencies.hono;
+    else p.dependencies.hono = spec;
+    change(p);
+    writeFileSync(join(dir, "package.json"), `${JSON.stringify(p, null, 2)}\n`);
+    writeFileSync(join(dir, "package-lock.json"), JSON.stringify({ lockfileVersion: 3, packages: { "node_modules/hono": { version: locked } } }));
+    return dir;
+  }
+
+  test("an older pin is raised with the bricks, shown in the preview, and nothing else in package.json changes", () => {
+    const dir = appWith(START, (p) => delete p.dependencies[UNMOUNTED]);
+    const start = read(dir, "package.json");
+    const registry = fakeRegistry(releases(NEWER));
+    const dry = run(dir, [], registry);
+    expect(dry.out).toContain(`hono ${START} -> ${NEWER} (the app's own pin, to match `);
+    expect(dry.out).not.toContain("npm dependencies changed");
+    expect(read(dir, "package.json")).toBe(start);
+    const r = run(dir, ["--apply"], registry);
+    expect(r.code).toBe(0);
+    expect(json(dir).dependencies.hono).toBe(NEWER);
+    expect(json(dir).overrides).toBeUndefined();
+    expect(r.ran).not.toContain("npm update hono --no-audit --no-fund");
+    // The same text but for the pins.
+    const unpinned = (text: string) => text.replace(/": "\d[^"]*"/g, '": ""');
+    expect(unpinned(read(dir, "package.json"))).toBe(unpinned(start));
+  });
+
+  test("a brick held back at the older hono gets the app's copy through an npm override", () => {
+    const dir = app();
+    const r = run(dir, ["--apply"], fakeRegistry(releases(NEWER, [PATCH])));
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(`so ${PATCH} ${pinned(PATCH)}, ${UNMOUNTED} ${pinned(UNMOUNTED)} use the app's copy`);
+    expect(json(dir).dependencies.hono).toBe(NEWER);
+    expect(json(dir).overrides).toEqual({ hono: "$hono" });
+    // The next run keeps the override and does not list it again.
+    const again = run(dir, [], fakeRegistry(releases(NEWER, [PATCH])));
+    expect(again.out).not.toContain('adds "overrides"');
+  });
+
+  test("nothing moves: the app's hono stays as it is", () => {
+    const dir = app();
+    const r = run(dir, ["--apply"], fakeRegistry({}));
+    expect(r.out).toContain("nothing to do");
+    expect(read(dir, "package.json")).toBe(files["package.json"]);
+    // Only a held brick has the newer hono: the app stays with the ones it has.
+    const held = run(dir, ["--apply"], fakeRegistry({ [PATCH]: releases(NEWER, [PATCH])[PATCH]! }));
+    expect(held.code).toBe(1);
+    expect(read(dir, "package.json")).toBe(files["package.json"]);
+  });
+
+  test("bricks upgraded earlier while hono stayed behind: the pin alone is raised", () => {
+    const dir = appWith("4.0.0", undefined, "4.0.0");
+    expect(run(dir, [], fakeRegistry({})).out).toContain("Dry run: nothing was changed. To write:");
+    const r = run(dir, ["--apply"], fakeRegistry({}));
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("Upgraded the app's hono; installed");
+    expect(json(dir).dependencies.hono).toBe(START);
+    expect(run(dir, ["--apply"], fakeRegistry({})).out).toContain("nothing to do");
+  });
+
+  test("a newer version of the user's own is kept, and the bricks use it", () => {
+    const mine = bump(START, 1);
+    const dir = appWith(mine);
+    const r = run(dir, ["--apply"], fakeRegistry(releases(NEWER)));
+    expect(r.code).toBe(0);
+    expect(json(dir).dependencies.hono).toBe(mine);
+    expect(json(dir).overrides).toEqual({ hono: "$hono" });
+  });
+
+  test("a range that takes the new version is kept; the lockfile's older copy is updated within it", () => {
+    const dir = appWith(`^${START}`);
+    const r = run(dir, ["--apply"], fakeRegistry(releases(NEWER)));
+    expect(r.code).toBe(0);
+    expect(json(dir).dependencies.hono).toBe(`^${START}`);
+    expect(json(dir).overrides).toEqual({ hono: "$hono" });
+    expect(r.ran.filter((l) => /^np[mx]/.test(l))).toEqual([
+      "npm install --no-audit --no-fund",
+      "npm update hono --no-audit --no-fund",
+      "npx wrangler d1 migrations apply DB --local",
+      "npm run typecheck",
+    ]);
+  });
+
+  test("a range that stops short of it is raised and keeps its operator", () => {
+    const dir = appWith("~4.1.0", undefined, "4.1.0");
+    expect(run(dir, ["--apply"], fakeRegistry(releases(NEWER))).code).toBe(0);
+    expect(json(dir).dependencies.hono).toBe(`~${NEWER}`);
+  });
+
+  test("an older major is reported, not raised, until --accept-major hono", () => {
+    const dir = appWith("3.12.0", undefined, "3.12.0");
+    const r = run(dir, ["--apply"], fakeRegistry(releases(NEWER)));
+    expect(r.out).toContain(`left alone: hono: 3.12.0 is an older major than ${NEWER}`);
+    expect(r.out).toContain("--accept-major hono");
+    expect(json(dir).dependencies.hono).toBe("3.12.0");
+    expect(json(dir).overrides).toBeUndefined();
+    expect(run(dir, ["--apply", "--accept-major", "hono"], fakeRegistry(releases(NEWER))).code).toBe(0);
+    expect(json(dir).dependencies.hono).toBe(NEWER);
+  });
+
+  test("a newer major, a tag, the user's own override and an app without hono are left as they are", () => {
+    const cases: Array<[string | undefined, (p: Json) => unknown, string | undefined]> = [
+      ["5.0.0", () => {}, "is a newer major"],
+      ["latest", () => {}, '"latest" is not an exact version or a simple range'],
+      [START, (p) => (p.overrides = { hono: START }), "has its own overrides for hono"],
+      [undefined, () => {}, undefined],
+    ];
+    for (const [spec, change, said] of cases) {
+      const dir = appWith(spec, change);
+      const before = json(dir);
+      const r = run(dir, ["--apply"], fakeRegistry(releases(NEWER)));
+      expect(r.code).toBe(0);
+      expect(json(dir).dependencies.hono).toBe(spec);
+      expect(json(dir).overrides).toEqual(before.overrides);
+      if (said) expect(r.out).toContain(said);
+      else expect(r.out).not.toMatch(/hono(:| \d)/);
+    }
+  });
+
+  test("the user's other overrides stay beside the new one", () => {
+    const dir = appWith(START, (p) => (p.overrides = { esbuild: "0.25.0" }));
+    expect(run(dir, ["--apply"], fakeRegistry(releases(NEWER, [PATCH]))).code).toBe(0);
+    expect(json(dir).overrides).toEqual({ esbuild: "0.25.0", hono: "$hono" });
+  });
+
+  test("a failed npm update hono puts every file back and installs again", () => {
+    const dir = appWith(`^${START}`);
+    const before = snapshot(dir);
+    const t = tools();
+    const exec = t.exec;
+    t.exec = (command, args) => (args[0] === "update" ? { status: 1, output: "npm error" } : exec(command, args));
+    const r = run(dir, ["--apply"], fakeRegistry(releases(NEWER)), t);
+    expect(r.code).toBe(1);
+    expect(snapshot(dir)).toEqual(before);
+    expect(r.ran.filter((l) => l.startsWith("npm install"))).toHaveLength(2);
+  });
+
+  test("the specs it reads", () => {
+    expect(["4.13.20", "^4", "~4.13", "4.x", "4.13.x", ">=4.13.20", "~4"].map((s) => readSpec(s)?.range)).toEqual([
+      "4.13.20",
+      "^4.0.0",
+      "~4.13.0",
+      "^4.0.0",
+      "~4.13.0",
+      ">=4.13.20",
+      "^4.0.0",
+    ]);
+    for (const other of ["*", "latest", "4.14.0-rc.1", "^4 || ^5", "<5", "github:honojs/hono", "file:../hono"]) expect(readSpec(other)).toBeUndefined();
   });
 });

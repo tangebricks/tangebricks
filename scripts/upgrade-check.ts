@@ -14,6 +14,8 @@
  *    version, the migration is appended after the app's highest counter and registered in MIGRATIONS, and only those
  *    files (and package-lock.json) changed; the local D1 has it (`wrangler d1 migrations list --local` has nothing
  *    left), and `npm run typecheck`, `npm test` and `npm run dev` (GET /readyz 200) pass.
+ *    Story 14.16: the patch is built with a newer hono than the app and its other bricks (the newest patch on
+ *    npm, when there is one), so the app's own hono pin must move with it and node_modules must hold one hono.
  * 4. `npm run upgrade -- --apply --accept-major <brick>` takes the major; `npm run typecheck` and `npm test` pass.
  *
  * Usage: node scripts/upgrade-check.ts [--keep]
@@ -23,6 +25,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { compareSemver } from "../packages/assembler/src/index.ts";
 import { registryEnv, runNpm } from "../packages/cli/src/index.ts";
 import { freePort, npmCreate, stopTree } from "./create-check.ts";
 import { waitFor200, withoutCloudflareLogin } from "./lib/create-check.ts";
@@ -68,6 +71,19 @@ function publishFixture(pkg: PackedPackage, release: Parameters<typeof makeFixtu
   writeFileSync(join(out, ".npmrc"), npmrcFor(registry));
   must("npm", ["publish", "--ignore-scripts", "--registry", registry.url, "--tag", "latest"], out, npmEnv(work));
   console.log(`published the fixture ${pkg.name}@${release.version}`);
+}
+
+/** Every hono in the app's node_modules, from its lockfile. */
+const honoCopies = (folder: string): string[] => {
+  const lock = JSON.parse(readFileSync(join(folder, "package-lock.json"), "utf8")) as { packages: Record<string, { version?: string }> };
+  return Object.entries(lock.packages).flatMap(([path, p]) => (path.endsWith("node_modules/hono") ? [`${path}@${p.version}`] : []));
+};
+
+/** The newest hono patch of `current`'s minor on the registry, when it is newer than `current`. */
+function newerHono(current: string, cwd: string, env: NodeJS.ProcessEnv): string | undefined {
+  const found: unknown = JSON.parse(must("npm", ["view", `hono@~${current}`, "version", "--json"], cwd, env));
+  const newest = [found].flat().map(String).sort(compareSemver).pop();
+  return newest !== undefined && compareSemver(newest, current) > 0 ? newest : undefined;
 }
 
 const pins = (folder: string) => (JSON.parse(readFileSync(join(folder, "package.json"), "utf8")) as { dependencies: Record<string, string> }).dependencies;
@@ -151,13 +167,18 @@ export async function main(argv: string[]): Promise<number> {
 
       // 3. A patch with an additive migration: applied, the major still refused.
       const patchVersion = bump(patchPkg.version, "patch");
-      publishFixture(patchPkg, { version: patchVersion, notes: "a fixture patch from upgrade:check", migration: MIGRATION }, work, registry);
+      const hono = newerHono(pins(folder).hono!, folder, env);
+      const patch = { version: patchVersion, notes: "a fixture patch from upgrade:check", migration: MIGRATION, ...(hono ? { hono } : {}) };
+      publishFixture(patchPkg, patch, work, registry);
       const applied = run("npm", ["run", "upgrade", "--", "--apply"], folder, env);
       if (applied.status !== 0) throw new Error(`npm run upgrade -- --apply exited ${applied.status}`);
       const changed = changedFiles(start, appHashes(folder));
       const problems = patchChangeProblems(changed, PATCH_BRICK, MIGRATION.file);
       if (pins(folder)[patchPkg.name] !== patchVersion || lockVersion(folder, PATCH_BRICK) !== patchVersion)
         problems.push(`package.json or project.json does not name ${patchPkg.name}@${patchVersion}`);
+      const copies = honoCopies(folder);
+      if (hono && pins(folder).hono !== hono) problems.push(`package.json pins hono ${pins(folder).hono}, not the patch's ${hono}`);
+      if (copies.length !== 1) problems.push(`node_modules holds ${copies.length} copies of hono: ${copies.join(", ")}`);
       if (pins(folder)[majorPkg.name] !== majorPkg.version) problems.push("the major was applied without --accept-major");
       const migration = changed.find((p) => p.startsWith("migrations/"));
       const name = migration?.slice("migrations/".length);
@@ -172,7 +193,7 @@ export async function main(argv: string[]): Promise<number> {
       git(["commit", "-q", "-m", "patch"], folder);
       passed.push(
         `${patchPkg.name}@${patchVersion}: --apply took it (major still refused): pins, project.json, ${migration} and its MIGRATIONS entry, ` +
-          "applied to the local D1; typecheck, npm test and npm run dev (GET /readyz 200) pass",
+          `applied to the local D1; ${hono ? `the app's hono raised to ${hono}` : "npm has no newer hono to test with"}, one copy; typecheck, npm test and npm run dev (GET /readyz 200) pass`,
       );
 
       // 4. The major, accepted.

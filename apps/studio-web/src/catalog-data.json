@@ -1,5 +1,5 @@
 {
-  "catalogVersion": "d359169061149777372cf14d4b60b3f4af4f25ab3793582005f982a5bdf770d5",
+  "catalogVersion": "72b78a594f7b78a39981b012a491c9e6f1ff28b697bb10e0a9d8e96755c50021",
   "bricks": {
     "admin-console": {
       "manifestVersion": 2,
@@ -3240,7 +3240,13 @@
             "subject": "user",
             "userColumn": "user_id",
             "erase": "delete",
-            "export": true
+            "export": true,
+            "exportOmit": [
+              {
+                "column": "cost_micro",
+                "reason": "The app owner's estimated cost of the AI call, which is business data of the owner and not about you or your workspace"
+              }
+            ]
           },
           "ai_request_keys": {
             "subject": "user",

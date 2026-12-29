@@ -10,6 +10,8 @@ import ts from "typescript";
 import { changelogExcerpt, checkBrickConfig, checkSettingsUpgrade, parseChangelog, upgradeAckKey, versionChangeKind } from "@tangebricks/assembler";
 import type { BrickManifestFile, Catalog, ChangelogExcerptEntry, ProjectLock } from "@tangebricks/assembler";
 import { lintMigration } from "@tangebricks/assembler/migration-lint";
+import { planHono, withHono } from "./app-hono.ts";
+import type { HonoPackageJson, HonoPlan, HonoUser } from "./app-hono.ts";
 import { migrationFileName, migrationKey, nextMigrationCounter, registeredMigrations, withMigrations } from "./add-entity.ts";
 import type { UpgradeRegistry } from "./npm-registry.ts";
 
@@ -47,11 +49,13 @@ export interface UpgradePlan {
   upToDate: string[];
   /** Pinned newer than `latest`, or not pinned to an exact version: left alone. */
   leftAlone: string[];
+  /** What happens to the app's own hono (story 14.16). */
+  hono: HonoPlan;
   /** wrangler.jsonc has 4.30's env.staging and env.production. */
   envBlocks: boolean;
   /** The D1 binding `npm run dev` migrates (wrangler.jsonc's first). */
   binding: string | undefined;
-  /** What `--apply` writes: path -> new text (only for moves whose status is "apply"). */
+  /** What `--apply` writes: path -> new text (only for moves whose status is "apply", and the app's hono). */
   files: Record<string, string>;
 }
 
@@ -128,7 +132,6 @@ const WIRING = [
 const FOLLOW_UP: Record<string, string> = {
   rateLimits: "its rate limits changed",
   httpRoutes: "its routes (and so the app's OpenAPI operations and MCP tools) changed",
-  npmDependencies: "its npm dependencies changed; package.json's own pins of them are not raised",
 };
 
 const normal = (value: unknown) =>
@@ -148,6 +151,11 @@ function manifestChanges(
     if (normal(before[key]) !== normal(after[key])) held.push(`its manifest changes ${key}, which the app's generated wiring has to match`);
   for (const [key, what] of Object.entries(FOLLOW_UP))
     if (normal(before[key as keyof BrickManifestFile]) !== normal(after[key as keyof BrickManifestFile])) followUps.push(what);
+  // hono is kept in step by the upgrade itself (app-hono.ts); the app's pins of anything else are the user's to raise.
+  const dependencies = [...new Set([...Object.keys(before.npmDependencies ?? {}), ...Object.keys(after.npmDependencies ?? {})])].filter(
+    (name) => name !== "hono" && before.npmDependencies?.[name] !== after.npmDependencies?.[name],
+  );
+  if (dependencies.length > 0) followUps.push(`its npm dependencies changed (${dependencies.join(", ")}); package.json's own pins of them are not raised`);
   // The settings the app recorded, against the new definitions (the checks Studio's upgrade review runs).
   const catalog = { bricks: { [after.id]: { manifest: after, files: {} } } } as unknown as Catalog;
   const settings = checkSettingsUpgrade({ bricks: [lockEntry] }, catalog);
@@ -184,6 +192,32 @@ function installedManifest(folder: string, name: string, version: string): Brick
   return readJson<BrickManifestFile>(join(dir, "brick.manifest.json"));
 }
 
+interface PackageHono {
+  dependencies?: Record<string, string>;
+  peerDependencies?: Record<string, string>;
+}
+
+/** What a package's own package.json says about hono. */
+const honoUser = (name: string, version: string, pkg: PackageHono | undefined): HonoUser => ({
+  label: `${name} ${version}`,
+  dependency: pkg?.dependencies?.hono,
+  peer: pkg?.peerDependencies?.hono,
+});
+
+const packageJsonOf = (files: Map<string, Buffer>): PackageHono | undefined => {
+  try {
+    return JSON.parse(files.get("package.json")?.toString("utf8") ?? "null") as PackageHono | undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/** The hono the app has now: its lockfile's, or the one in node_modules. */
+function installedHono(folder: string): string | undefined {
+  const lock = readJson<{ packages?: Record<string, { version?: string }> }>(join(folder, "package-lock.json"));
+  return lock?.packages?.["node_modules/hono"]?.version ?? readJson<{ version?: string }>(join(folder, "node_modules", "hono", "package.json"))?.version;
+}
+
 const manifestOf = (files: Map<string, Buffer>): BrickManifestFile | undefined => {
   const raw = files.get("brick.manifest.json");
   if (!raw) return undefined;
@@ -208,7 +242,7 @@ export function planUpgrade(input: PlanInput): { ok: true; plan: UpgradePlan } |
   const packageText = readFileSync(join(folder, UPGRADE_FILES.packageJson), "utf8");
   const lockText = readFileSync(join(folder, UPGRADE_FILES.lock), "utf8");
   const entryText = readFileSync(join(folder, UPGRADE_FILES.entry), "utf8");
-  const pkg = JSON.parse(packageText) as { dependencies?: Record<string, string> };
+  const pkg = JSON.parse(packageText) as HonoPackageJson;
   const lock = JSON.parse(lockText) as ProjectLock;
   const wrangler = existsSync(join(folder, "wrangler.jsonc")) ? readFileSync(join(folder, "wrangler.jsonc"), "utf8") : "";
   let config: { env?: Record<string, unknown>; d1_databases?: Array<{ binding?: string }> } = {};
@@ -225,6 +259,9 @@ export function planUpgrade(input: PlanInput): { ok: true; plan: UpgradePlan } |
   const moves: PackageMove[] = [];
   const upToDate: string[] = [];
   const leftAlone: string[] = [];
+  /** The packages that stay at the version the app pins, and the new release's hono of each that could move. */
+  const staying: Array<{ name: string; version: string }> = [];
+  const nextHono = new Map<string, HonoUser>();
 
   for (const [name, pinned] of Object.entries(pkg.dependencies ?? {})) {
     if (!name.startsWith(SCOPE)) continue;
@@ -236,14 +273,18 @@ export function planUpgrade(input: PlanInput): { ok: true; plan: UpgradePlan } |
     const kind = moveKind(pinned, latest.value);
     if (kind === null) {
       leftAlone.push(`${name}: ${pinned} is not an exact version (latest ${latest.value})`);
+      const version = readJson<{ version?: string }>(join(folder, "node_modules", ...name.split("/"), "package.json"))?.version;
+      if (version) staying.push({ name, version });
       continue;
     }
     if (kind === "same") {
       upToDate.push(`${name}@${pinned}`);
+      staying.push({ name, version: pinned });
       continue;
     }
     if (kind === "downgrade") {
       leftAlone.push(`${name}: ${pinned} is newer than latest ${latest.value}`);
+      staying.push({ name, version: pinned });
       continue;
     }
     const next = registry.files(name, latest.value);
@@ -251,6 +292,7 @@ export function planUpgrade(input: PlanInput): { ok: true; plan: UpgradePlan } |
       problems.push(next.problem);
       continue;
     }
+    nextHono.set(name, honoUser(name, latest.value, packageJsonOf(next.value)));
     const short = name.slice(SCOPE.length);
     const release = splitVersion(latest.value)!.release;
     const ackKey = upgradeAckKey(short, release);
@@ -328,9 +370,22 @@ export function planUpgrade(input: PlanInput): { ok: true; plan: UpgradePlan } |
     }
     if (move.needsAck && !input.accept.some((a) => a === short || a === name || a === ackKey)) move.status = "refused";
     else if (move.held.length > 0) move.status = "held";
+    if (move.status !== "apply") staying.push({ name, version: pinned });
     moves.push(move);
   }
   if (problems.length > 0) return { ok: false, problems };
+
+  // Story 14.16: the app's hono, against the packages as they will be. One whose package.json cannot be read says nothing.
+  const applied = moves.filter((m) => m.status === "apply");
+  const users: HonoUser[] = applied.map((m) => nextHono.get(m.name)!);
+  if (pkg.dependencies?.hono !== undefined)
+    for (const { name, version } of staying) {
+      const here = readJson<PackageHono & { version?: string }>(join(folder, "node_modules", ...name.split("/"), "package.json"));
+      const old = here?.version === version ? undefined : registry.files(name, version);
+      users.push(honoUser(name, version, old?.ok ? packageJsonOf(old.value) : old ? undefined : here));
+    }
+  const hono = planHono({ pkg, users, installed: installedHono(folder), moving: applied.length > 0, accept: input.accept });
+  if (hono.leftAlone) leftAlone.push(hono.leftAlone);
 
   return {
     ok: true,
@@ -338,9 +393,10 @@ export function planUpgrade(input: PlanInput): { ok: true; plan: UpgradePlan } |
       moves,
       upToDate,
       leftAlone,
+      hono,
       envBlocks: Boolean(config.env && typeof config.env === "object" && "staging" in config.env && "production" in config.env),
       binding: config.d1_databases?.[0]?.binding,
-      files: upgradeFiles({ packageText, lock, entryText, migrations, moves }),
+      files: upgradeFiles({ packageText, lock, entryText, migrations, moves, hono }),
     },
   };
 }
@@ -352,18 +408,19 @@ function upgradeFiles(input: {
   entryText: string;
   migrations: ReadonlyArray<{ file: string }>;
   moves: readonly PackageMove[];
+  hono: HonoPlan;
 }): Record<string, string> {
   const applied = input.moves.filter((m) => m.status === "apply");
-  if (applied.length === 0) return {};
+  if (applied.length === 0 && !input.hono.pin && !input.hono.override) return {};
   const files: Record<string, string> = {};
-  // package.json: only the pins (its text otherwise as it is).
+  // package.json: only the pins and hono's override (its text otherwise as it is).
   let packageText = input.packageText;
   for (const m of applied) {
     const pin = `"${m.name}": "${m.from}"`;
     if (packageText.split(pin).length !== 2) throw new Error(`package.json: expected one ${pin}`);
     packageText = packageText.replace(pin, `"${m.name}": "${m.to}"`);
   }
-  files[UPGRADE_FILES.packageJson] = packageText;
+  files[UPGRADE_FILES.packageJson] = withHono(packageText, input.hono);
   // project.json: each moved brick's version and the versions of the capabilities it provides.
   const lock = structuredClone(input.lock);
   const versions = new Map(applied.filter((m) => m.brick !== undefined).map((m) => [m.brick!, m]));

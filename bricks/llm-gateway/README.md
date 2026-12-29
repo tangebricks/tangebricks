@@ -112,9 +112,11 @@ This allows $5 a day for the app, $0.05 for each workspace on `free` and $2 for 
   cap of only a few calls the second can come first. Each fires at most once per counter and UTC day, and again only if
   the cap was raised (a plan upgrade). A cap of `0` fires none. Both are JSON log lines (`console.warn`) with `scope`, `spentMicro`,
   `capMicro` and `resetAt`. With audit-trail in the app, a workspace's or plan's alert is also in that workspace's audit
-  log. Nothing is emailed: point a log alert at `spend_cap_near`.
+  log, without the two amounts, because its members can read it. Nothing is emailed: point a log alert at `spend_cap_near`.
 - **What is stored.** `ai_daily_spend_counters` holds the day's totals and `ai_spend_reservations` the calls that are
-  running. `ai_generation_logs.cost_micro` is a call's estimated cost, for every model with a price, capped or not. It is part of a workspace's data export.
+  running. `ai_generation_logs.cost_micro` is a call's estimated cost, for every model with a price, capped or not.
+  It is your cost, not your customer's data, so a privacy export leaves it out and says so (`$omitted_columns`); an erasure
+  still deletes the whole row.
   With billing `none` a call that got no text has no log row, so the rows can add up to less than the counters.
 - A price belongs to a model id, not a provider. If a fallback provider charges more for the same model, list the higher price.
 - Counting starts when a cap is first set: spend earlier that day is not in the counters.
