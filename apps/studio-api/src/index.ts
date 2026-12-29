@@ -83,6 +83,7 @@ import type { ApprovalBinding, ApprovalStatus } from "./approvals.ts";
 import { phoneAcceptRefusal, phoneApproveRefusal } from "./phone-decisions.ts";
 import { inboxTargetOf } from "./inbox-events.ts";
 import { authorizeOrgTokenCustody } from "./org-token-custody.ts";
+import { refuseConnectingProject } from "./project-org.ts";
 import { verifyDeployTokenForRoute } from "./deploy-token-verification.ts";
 import { createCloudflareTokenConnectRoutes } from "./routes/cloudflare-token-connect.ts";
 import { getBlueprintStub } from "./blueprint-stub.ts";
@@ -1431,8 +1432,8 @@ export class StudioDeployRefusal extends Error {
  * token (scopes carry "analytics:read" and nothing else outside "analytics:"), saved from the Connected screen, never
  * does; a token with empty or other scopes stays eligible, as before.
  */
-function isDeployFallbackToken(token: { status: DeployTokenStatus; scopes: string[]; pending?: true }): boolean {
-  if (!isUsableDeployToken(token)) return false;
+function isDeployFallbackToken(token: { status: DeployTokenStatus; scopes: string[]; pending?: true; lastVerifiedAt: string | null }): boolean {
+  if (!isUsableDeployToken(token) || !token.lastVerifiedAt) return false;
   const analyticsOnly = token.scopes.includes("analytics:read") && token.scopes.every((scope) => scope.startsWith("analytics:"));
   return !analyticsOnly;
 }
@@ -7051,8 +7052,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
     if (rawBody.useDeployedGraph === true) {
       const envRow = await db
-        .prepare("SELECT deployed_state_json FROM project_environments WHERE project_id = ? AND env_name = ? LIMIT 1")
-        .bind(project, targetEnv)
+        .prepare("SELECT deployed_state_json FROM project_environments WHERE project_id = ? AND env_name = ? AND org_id = ? LIMIT 1")
+        .bind(project, targetEnv, authz.orgId)
         .first<{ deployed_state_json: string | null }>();
       if (envRow?.deployed_state_json) {
         try {
@@ -8849,9 +8850,9 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           .prepare(
             `UPDATE project_environments
              SET deployed_state_json = ?, updated_at = ?
-             WHERE project_id = ? AND env_name = ?`,
+             WHERE project_id = ? AND env_name = ? AND org_id = ?`,
           )
-          .bind(JSON.stringify(nextDeployedState), new Date().toISOString(), project, envName)
+          .bind(JSON.stringify(nextDeployedState), new Date().toISOString(), project, envName, orgId)
           .run();
       }
     }
@@ -10028,9 +10029,9 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
              deployed_state_json = ?,
              status = 'deployed',
              updated_at = ?
-         WHERE project_id = ? AND env_name = ?`,
+         WHERE project_id = ? AND env_name = ? AND org_id = ?`,
       )
-      .bind(shippedRevision, ctx.buildHash, ctx.codeHash, ctx.graphHash, JSON.stringify(nextDeployedState), nowIso, project, envName)
+      .bind(shippedRevision, ctx.buildHash, ctx.codeHash, ctx.graphHash, JSON.stringify(nextDeployedState), nowIso, project, envName, orgId)
       .run();
 
     await db
@@ -12104,6 +12105,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         );
       }
     }
+    const connectRefusal = await refuseConnectingProject(db, authz.orgId, project);
+    if (connectRefusal) return c.json({ error: connectRefusal.error }, connectRefusal.status);
     const existingByocToken = !inlineToken && bodyData?.tokenRef ? await getDeployTokenMetadata(db, bodyData.tokenRef, authz.orgId) : null;
     // Story 11.11: a stored token is used only when it is active and not pending (a pending token deploys nothing).
     if (existingByocToken && !isUsableDeployToken(existingByocToken)) {
@@ -12859,8 +12862,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         appliedMigrationSql: Object.fromEntries(onDatabase.filter((n) => knownSql[n] !== undefined).map((n) => [n, knownSql[n]!])),
       };
       await db
-        .prepare("UPDATE project_environments SET deployed_state_json = ?, updated_at = ? WHERE project_id = ? AND env_name = ?")
-        .bind(JSON.stringify(currentDeployedState), new Date().toISOString(), project, envName)
+        .prepare("UPDATE project_environments SET deployed_state_json = ?, updated_at = ? WHERE project_id = ? AND env_name = ? AND org_id = ?")
+        .bind(JSON.stringify(currentDeployedState), new Date().toISOString(), project, envName, authz.orgId)
         .run();
       await recordStudioAuditLog(db, {
         orgId: authz.orgId,
@@ -13448,8 +13451,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           ...(reverted.upload ? { liveCodeHash: reverted.upload.bundleSha } : {}),
         };
         await db
-          .prepare("UPDATE project_environments SET deployed_state_json = ?, updated_at = ? WHERE project_id = ? AND env_name = ?")
-          .bind(JSON.stringify(revertedState), new Date().toISOString(), project, envName)
+          .prepare("UPDATE project_environments SET deployed_state_json = ?, updated_at = ? WHERE project_id = ? AND env_name = ? AND org_id = ?")
+          .bind(JSON.stringify(revertedState), new Date().toISOString(), project, envName, authz.orgId)
           .run();
         await recordStudioAuditLog(db, {
           orgId: authz.orgId,
@@ -13551,9 +13554,19 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
                deployed_state_json = ?,
                status = 'deployed',
                updated_at = ?
-           WHERE project_id = ? AND env_name = ?`,
+           WHERE project_id = ? AND env_name = ? AND org_id = ?`,
       )
-      .bind(targetRevision, targetRow.build_hash, targetRow.code_hash, targetRow.graph_hash, JSON.stringify(nextDeployedState), nowIso, project, envName)
+      .bind(
+        targetRevision,
+        targetRow.build_hash,
+        targetRow.code_hash,
+        targetRow.graph_hash,
+        JSON.stringify(nextDeployedState),
+        nowIso,
+        project,
+        envName,
+        authz.orgId,
+      )
       .run();
 
     await db

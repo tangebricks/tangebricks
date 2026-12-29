@@ -7,7 +7,7 @@ import studioSecretVaultSql from "../migrations/0002_studio_secret_vault.sql?raw
 import cp5DeployTokensSql from "../migrations/0003_cp5_deploy_tokens.sql?raw";
 import { app as studioApp } from "../src/index.ts";
 import type { StudioApiEnv } from "../src/index.ts";
-import { clearDeployTokenPending, markDeployTokenVerificationStatus } from "../src/security/token-vault.ts";
+import { connectPendingDeployToken, markDeployTokenVerificationStatus, sealDeployToken } from "../src/security/token-vault.ts";
 import { joinOrgDirectly } from "./org-member.ts";
 
 const rawEnv = env as unknown as StudioApiEnv;
@@ -343,10 +343,23 @@ describe("Story 5.2 — Connect Cloudflare API, Per-Permission Verifier, Environ
     // Story 11.3: a check that fails on permissions keeps the token active but never moves lastVerifiedAt, and the
     // token list returns the failed check (so a reopened deploy plan still shows it).
     await new Promise((resolve) => setTimeout(resolve, 5));
+    // The stored token now lacks a permission in Cloudflare: the fake reads that from its spelling, so the row gets the
+    // sealed copy of one spelled that way.
+    const lacking = await sealDeployToken(
+      studioDb,
+      { orgId, accountId: "abcdef0123456789abcdef0123456789", plaintextToken: "cf_missing_d1_edit_token_1234", createdBy: "test" },
+      TEST_ENV,
+    );
+    await studioDb
+      .prepare(
+        "UPDATE deploy_tokens SET (ciphertext, iv, wrapped_dek, dek_iv) = (SELECT ciphertext, iv, wrapped_dek, dek_iv FROM deploy_tokens WHERE token_ref = ?) WHERE token_ref = ?",
+      )
+      .bind(lacking.tokenRef, savedBody.tokenRef)
+      .run();
     const recheckMissingRes = await callStudio(`/api/orgs/${orgId}/cloudflare-tokens/${savedBody.tokenRef}/recheck`, {
       method: "POST",
       token: ownerSessionToken,
-      body: { token: "cf_missing_d1_edit_token_1234" },
+      body: {},
     });
     expect(recheckMissingRes.status).toBe(200);
     const recheckMissingBody = (await recheckMissingRes.json()) as {
@@ -564,7 +577,10 @@ describe("Story 5.2 — Connect Cloudflare API, Per-Permission Verifier, Environ
     expect(await boundCount(ref)).toBe(0);
 
     // the race itself: a check that passed after the row was revoked can neither connect nor revive it
-    expect(await clearDeployTokenPending(studioDb, ref, orgId)).toBe(false);
+    expect(
+      await connectPendingDeployToken(studioDb, { orgId, projectIds: ["acme-billing"], accountId: "a".repeat(32), accountName: "A", tokenRef: ref }),
+    ).toBeNull();
+    expect(await boundCount(ref)).toBe(0);
     await markDeployTokenVerificationStatus(studioDb, ref, "active", undefined, { ok: true, status: "active", isGlobalApiKey: false, missingPermissions: [] });
     expect(await tokenRow(ref)).toMatchObject({ status: "revoked", ciphertext: null });
   });

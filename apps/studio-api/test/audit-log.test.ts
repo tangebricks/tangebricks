@@ -168,6 +168,9 @@ describe("Story 8.2 — Immutable Audit Log & All 8 Privileged Action Categories
       token: { tokenRef: string };
     };
     const tokenRef = cfTokenData.token.tokenRef;
+    // Saved without a check, so no deploy picks it yet: a Re-check that passes makes it the org's deploy token.
+    const cfRecheckRes = await studioReq(`/api/orgs/${orgId}/cloudflare-tokens/${tokenRef}/recheck`, { method: "POST" });
+    expect(cfRecheckRes.status).toBe(200);
 
     // Category 3 & Category 4 (part 2): Build, deploy, promote, rollback + cloudflare_token.use
     const buildRes = await studioReq(`/api/projects/${project}/build`, {

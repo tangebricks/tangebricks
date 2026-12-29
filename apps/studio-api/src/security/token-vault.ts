@@ -1,6 +1,7 @@
 import type { D1Like } from "@tangebricks/sdk";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
+import { ENVIRONMENT_OF_PROJECT_ORG } from "../project-org.ts";
 
 export interface TokenResolutionContext {
   actor: string;
@@ -542,22 +543,6 @@ export async function sealDeployToken(db: D1Like, input: SealDeployTokenInput, e
 }
 
 /**
- * Story 11.11: a pending token's Re-check passed: it is a connected token from now on. Atomic: it changes the row only
- * while it is still pending, active and sealed in this org, so a token the sheet's close (or a second tab's save) revoked
- * meanwhile is never revived. Returns whether it changed the row; when it did not, the caller binds nothing.
- */
-export async function clearDeployTokenPending(db: D1Like, tokenRef: string, orgId: string): Promise<boolean> {
-  await ensureStudioD1Schema(db);
-  const result = await db
-    .prepare(
-      "UPDATE deploy_tokens SET pending_at = NULL WHERE token_ref = ? AND org_id = ? AND pending_at IS NOT NULL AND status = 'active' AND ciphertext IS NOT NULL",
-    )
-    .bind(tokenRef, orgId)
-    .run();
-  return changedRows(result) > 0;
-}
-
-/**
  * Story 11.11: revokes the token only while it is still pending (the connect sheet's close). Atomic: a token whose
  * Re-check connected it a moment earlier is not touched. Returns the revocation, or null when the token was kept.
  */
@@ -640,14 +625,16 @@ export async function listPendingDeployTokenRefs(db: D1Like, orgId: string, crea
 
 /**
  * Decrypts a stored token. A pending token (story 11.11) is refused unless `options.allowPending` is set, which only its
- * own Re-check does: every other use (a deploy, a promotion, analytics) never gets a pending token's plaintext.
+ * own Re-check does: every other use (a deploy, a promotion, analytics) never gets a pending token's plaintext. An
+ * expired token is refused the same way unless `options.allowExpired` is set, again only by a Re-check: its owner may
+ * have extended it in Cloudflare.
  */
 export async function decryptToken(
   db: D1Like,
   tokenRef: string,
   context: TokenResolutionContext,
   envOrKek?: StudioApiEnv | TokenKekConfig,
-  options?: { allowPending?: boolean },
+  options?: { allowPending?: boolean; allowExpired?: boolean },
 ): Promise<string> {
   await ensureStudioD1Schema(db);
 
@@ -668,7 +655,8 @@ export async function decryptToken(
     throw new DeployTokenVaultError("TOKEN_NOT_FOUND", `Deploy token "${tokenRef}" was not found`, tokenRef);
   }
 
-  if (row.status !== "active" || row.ciphertext === null || row.iv === null || row.wrapped_dek === null || row.dek_iv === null) {
+  const usableStatus = row.status === "active" || (row.status === "expired" && options?.allowExpired === true);
+  if (!usableStatus || row.ciphertext === null || row.iv === null || row.wrapped_dek === null || row.dek_iv === null) {
     throw new DeployTokenVaultError("TOKEN_REVOKED", `TOKEN_REVOKED: Deploy token "${tokenRef}" has been revoked and cannot be used`, tokenRef);
   }
   if (row.pending_at && !options?.allowPending) {
@@ -1349,51 +1337,52 @@ export async function listOnboardingFunnelEvents(
   });
 }
 
-export async function upsertProjectDeployEnvironments(
-  db: D1Like,
-  input: {
-    orgId: string;
-    projectIds: string[];
-    accountId: string;
-    accountName: string;
-    tokenRef: string;
-  },
-): Promise<ProjectEnvironmentTargetRecord[]> {
-  await ensureStudioD1Schema(db);
+export interface ProjectDeployTarget {
+  orgId: string;
+  projectIds: string[];
+  accountId: string;
+  accountName: string;
+  tokenRef: string;
+}
 
-  const nowIso = new Date().toISOString();
-  const envs: Array<"preview" | "production"> = ["preview", "production"];
-  const records: ProjectEnvironmentTargetRecord[] = [];
+/**
+ * The one statement that connects the projects' Preview and Production, so either all of them are written or none. It
+ * writes only projects that exist and belong to `orgId`, and a saved row only when it is recorded under `orgId` too. It
+ * answers the rows it wrote. `connectedTokenOnly`: and only while the token is active and not pending.
+ */
+function environmentsStatement(db: D1Like, input: ProjectDeployTarget, nowIso: string, connectedTokenOnly: boolean) {
+  return db
+    .prepare(
+      `INSERT INTO project_environments (
+        project_id, org_id, env_name, target_type, account_id, account_name, token_ref, status, updated_at
+      )
+      SELECT p.project_id, p.org_id, e.value, 'byoc', ?1, ?2, ?3, 'connected', ?4
+      FROM projects p, json_each('["preview","production"]') e
+      WHERE p.org_id = ?5 AND p.project_id IN (SELECT value FROM json_each(?6))
+        ${connectedTokenOnly ? "AND EXISTS (SELECT 1 FROM deploy_tokens t WHERE t.token_ref = ?3 AND t.org_id = ?5 AND t.status = 'active' AND t.pending_at IS NULL)" : ""}
+      ON CONFLICT(project_id, env_name) DO UPDATE SET
+        target_type = 'byoc',
+        account_id = excluded.account_id,
+        account_name = excluded.account_name,
+        token_ref = excluded.token_ref,
+        status = 'connected',
+        updated_at = excluded.updated_at
+      WHERE project_environments.org_id = excluded.org_id
+      RETURNING project_id, env_name`,
+    )
+    .bind(input.accountId, input.accountName, input.tokenRef, nowIso, input.orgId, JSON.stringify(input.projectIds));
+}
 
-  for (const projectId of input.projectIds) {
-    for (const envName of envs) {
-      await db
-        .prepare(
-          `INSERT INTO project_environments (
-            project_id, org_id, env_name, target_type, account_id, account_name, token_ref, status, updated_at
-          ) VALUES (?, ?, ?, 'byoc', ?, ?, ?, 'connected', ?)
-          ON CONFLICT(project_id, env_name) DO UPDATE SET
-            org_id = excluded.org_id,
-            target_type = 'byoc',
-            account_id = excluded.account_id,
-            account_name = excluded.account_name,
-            token_ref = excluded.token_ref,
-            status = 'connected',
-            updated_at = excluded.updated_at`,
-        )
-        .bind(projectId, input.orgId, envName, input.accountId, input.accountName, input.tokenRef, nowIso)
-        .run();
-
-      records.push({
+function writtenEnvironments(input: ProjectDeployTarget, nowIso: string, rows: unknown[] | undefined): ProjectEnvironmentTargetRecord[] {
+  const written = new Set(((rows ?? []) as Array<{ project_id: string; env_name: string }>).map((r) => `${r.env_name}:${r.project_id}`));
+  return input.projectIds.flatMap((projectId) =>
+    (["preview", "production"] as const)
+      .filter((envName) => written.has(`${envName}:${projectId}`))
+      .map((envName) => ({
         projectId,
         orgId: input.orgId,
         envName,
-        target: {
-          type: "byoc",
-          accountId: input.accountId,
-          tokenRef: input.tokenRef,
-          envName,
-        },
+        target: { type: "byoc" as const, accountId: input.accountId, tokenRef: input.tokenRef, envName },
         accountName: input.accountName,
         deployedRev: null,
         buildHash: null,
@@ -1401,17 +1390,46 @@ export async function upsertProjectDeployEnvironments(
         graphHash: null,
         status: "connected",
         updatedAt: nowIso,
-      });
-    }
-  }
-
-  return records;
+      })),
+  );
 }
 
+/**
+ * Connects the projects' Preview and Production to a Cloudflare account and token, and returns the environments it
+ * wrote: a project (or one of its two environments) that is missing from the answer was not connected.
+ */
+export async function upsertProjectDeployEnvironments(db: D1Like, input: ProjectDeployTarget): Promise<ProjectEnvironmentTargetRecord[]> {
+  await ensureStudioD1Schema(db);
+  const nowIso = new Date().toISOString();
+  const result = await environmentsStatement(db, input, nowIso, false).all();
+  return writtenEnvironments(input, nowIso, result.results);
+}
+
+/**
+ * Story 11.11: a pending token's check passed: it is a connected token from now on, and the projects deploy with it. One
+ * D1 batch (a transaction), so a write that fails leaves the token pending and its Re-check can be run again. The token
+ * is connected only while it is still pending, active and sealed in this org: one the sheet's close (or a second tab's
+ * save) revoked meanwhile is never revived. Null when it was not connected; then nothing is bound to it.
+ */
+export async function connectPendingDeployToken(db: D1Like, input: ProjectDeployTarget): Promise<ProjectEnvironmentTargetRecord[] | null> {
+  await ensureStudioD1Schema(db);
+  const nowIso = new Date().toISOString();
+  const [cleared, environments] = await db.batch([
+    db
+      .prepare(
+        "UPDATE deploy_tokens SET pending_at = NULL WHERE token_ref = ? AND org_id = ? AND pending_at IS NOT NULL AND status = 'active' AND ciphertext IS NOT NULL",
+      )
+      .bind(input.tokenRef, input.orgId),
+    environmentsStatement(db, input, nowIso, true),
+  ]);
+  return changedRows(cleared) > 0 ? writtenEnvironments(input, nowIso, (environments as { results?: unknown[] }).results) : null;
+}
+
+/** The saved environments, by organization, by project or both. A row not recorded under its project's organization is never returned. */
 export async function listProjectDeployEnvironments(db: D1Like, filter: { orgId?: string; projectId?: string }): Promise<ProjectEnvironmentTargetRecord[]> {
   await ensureStudioD1Schema(db);
 
-  const clauses: string[] = [];
+  const clauses: string[] = [ENVIRONMENT_OF_PROJECT_ORG];
   const binds: string[] = [];
 
   if (filter.orgId) {
@@ -1423,14 +1441,13 @@ export async function listProjectDeployEnvironments(db: D1Like, filter: { orgId?
     binds.push(filter.projectId);
   }
 
-  const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
   const rows = await db
     .prepare(
       `SELECT
         project_id, org_id, env_name, target_type, account_id, account_name, token_ref,
         deployed_rev, build_hash, code_hash, graph_hash, deployed_state_json, status, updated_at
       FROM project_environments
-      ${whereSql}
+      WHERE ${clauses.join(" AND ")}
       ORDER BY project_id ASC, env_name ASC`,
     )
     .bind(...binds)
