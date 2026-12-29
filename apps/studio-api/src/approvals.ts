@@ -16,7 +16,7 @@ import type { InboxRisk } from "@tangebricks/blueprint";
 import type { D1Like } from "@tangebricks/sdk";
 import { recordStudioAuditLog } from "./auth.ts";
 import type { StudioCaller } from "./auth.ts";
-import { STUDIO_APPROVAL_REQUESTS_DDL } from "./blueprint-do.ts";
+import { ensureStudioD1Schema } from "./blueprint-do.ts";
 import { approvalInboxTitle, emitInboxEvent } from "./inbox-events.ts";
 import type { InboxDoTarget, InboxEventName } from "./inbox-events.ts";
 
@@ -123,10 +123,6 @@ async function emitApprovalEvent(options: ApprovalWriteOptions, row: ApprovalRow
   });
 }
 
-async function ensureApprovalSchema(db: D1Like): Promise<void> {
-  await db.batch(STUDIO_APPROVAL_REQUESTS_DDL.map((sql) => db.prepare(sql)));
-}
-
 function rowStatus(row: ApprovalRow, nowMs: number): ApprovalStatus {
   if (row.status === "consumed" || row.consumed_at) return "consumed";
   if (row.status === "rejected") return "rejected";
@@ -184,7 +180,7 @@ export async function readApprovalRequest(
   approvalId: string,
   now: Date = new Date(),
 ): Promise<ApprovalRequestRecord | null> {
-  await ensureApprovalSchema(db);
+  await ensureStudioD1Schema(db);
   const row = await readApprovalRow(db, orgId, projectId, approvalId);
   return row ? toRecord(row, now.getTime()) : null;
 }
@@ -293,7 +289,7 @@ export async function requireApproval(
 ): Promise<RequireApprovalResult> {
   const now = options.now ?? new Date();
   if (caller.kind === "session") return { ok: true, approvalId: null };
-  await ensureApprovalSchema(db);
+  await ensureStudioD1Schema(db);
 
   const env = binding.env ?? "";
   const target = binding.target ?? "";
@@ -461,7 +457,7 @@ export async function releaseApproval(
   input: { orgId: string; projectId: string; approvalId: string; consumedAt: string; reason: string },
   options: ApprovalWriteOptions = {},
 ): Promise<boolean> {
-  await ensureApprovalSchema(db);
+  await ensureStudioD1Schema(db);
   const released = await db
     .prepare(
       `UPDATE studio_approval_requests SET status = 'approved', consumed_at = NULL
@@ -495,7 +491,7 @@ export async function listApprovalRequests(
   status?: ApprovalStatus,
   now: Date = new Date(),
 ): Promise<ApprovalRequestRecord[]> {
-  await ensureApprovalSchema(db);
+  await ensureStudioD1Schema(db);
   const nowIso = now.toISOString();
   // The status is filtered in SQL, before the limit, so older rows of the wanted status are never cut off.
   const statusSql: Record<ApprovalStatus, string> = {
@@ -537,7 +533,7 @@ export async function decideApprovalRequest(
   options: ApprovalWriteOptions = {},
 ): Promise<DecideApprovalResult> {
   const now = options.now ?? new Date();
-  await ensureApprovalSchema(db);
+  await ensureStudioD1Schema(db);
   const nowIso = now.toISOString();
   const row = await readApprovalRow(db, input.orgId, input.projectId, input.approvalId);
   if (!row) {
