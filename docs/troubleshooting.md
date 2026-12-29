@@ -395,13 +395,14 @@ command again; it changed nothing.
 
 **Fix.** Commit or stash them, then run `--apply` again: `git diff` then shows exactly what the upgrade changed.
 
-### A brick is `refused` or `held back`
+### A brick is `refused`, `held back` or `waits`
 
-**Cause.** A refused move is a major, a 0.x minor or a prerelease move; a held-back brick needs wiring the command
-does not write, or adds a destructive migration.
+**Cause.** A refused move is a major, a 0.x minor or a prerelease move; a held-back brick needs something the command
+does not write, or adds a destructive migration; one that waits cannot be installed by npm until another package moves.
 
 **Fix.** For a refused one, read its notes and run again with `--accept-major <brick>`. A held-back one is taken by
-hand: [Upgrading an app](upgrading-an-app.md#a-brick-held-back).
+hand: [Upgrading an app](upgrading-an-app.md#a-brick-held-back). For one that waits, run the command the dry run ends
+with, or clear what it names as in the way ([Moves that go together](upgrading-an-app.md#moves-that-go-together)).
 
 ### The upgrade is written but the app no longer type-checks
 

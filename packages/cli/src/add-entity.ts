@@ -63,6 +63,9 @@ export function registeredMigrations(entryText: string, errors: string[]): Array
   return list ? (parseJson(`${ENTRY}'s MIGRATIONS`, list[2], errors) as Array<{ name: string; sha256: string }> | undefined) : undefined;
 }
 
+/** Whether a file has Windows line ends throughout, which what is written into it then gets too. */
+export const windowsLines = (text: string) => text.includes("\r\n") && !/(?:^|[^\r])\n/.test(text);
+
 /** Story 4.31: src/index.ts with `added` appended to its MIGRATIONS list, each with the sha256 of its SQL. */
 export function withMigrations(
   entryText: string,
@@ -70,7 +73,8 @@ export function withMigrations(
   added: ReadonlyArray<{ name: string; sql: string }>,
 ): string {
   const list = [...registered, ...added.map((m) => ({ name: m.name, sha256: sha256(m.sql) }))];
-  return entryText.replace(MIGRATIONS_LIST, (_, head: string) => `${head}${JSON.stringify(list, null, 2)};`);
+  const text = JSON.stringify(list, null, 2);
+  return entryText.replace(MIGRATIONS_LIST, (_, head: string) => `${head}${windowsLines(entryText) ? text.replaceAll("\n", "\r\n") : text};`);
 }
 
 function sortKeys(value: unknown): unknown {

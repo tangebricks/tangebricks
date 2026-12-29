@@ -17,11 +17,16 @@
  *    Story 14.16: the patch is built with a newer hono than the app and its other bricks (the newest patch on
  *    npm, when there is one), so the app's own hono pin must move with it and node_modules must hold one hono.
  * 4. `npm run upgrade -- --apply --accept-major <brick>` takes the major; `npm run typecheck` and `npm test` pass.
+ * 5. Story 14.18: a fixture platform minor. The sdk, the platform packages the app reaches and every brick it pins are
+ *    published for the next minor, one brick adding a per-workspace table (so new wiring in src/index.ts) and another
+ *    needing a new secret. `--apply` with every flag stops before it writes anything and names that brick. Once it has a
+ *    release without the secret, `--apply` with the flags the command itself names takes the whole set: npm installs one
+ *    sdk and one hono, src/index.ts purges the new table, and the command's own type check passes.
  *
  * Usage: node scripts/upgrade-check.ts [--keep]
  */
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,7 +35,7 @@ import { registryEnv, runNpm } from "../packages/cli/src/index.ts";
 import { freePort, npmCreate, stopTree } from "./create-check.ts";
 import { waitFor200, withoutCloudflareLogin } from "./lib/create-check.ts";
 import { isInside } from "./lib/registry-tracer.ts";
-import { appHashes, changedFiles, makeFixtureRelease, patchChangeProblems } from "./lib/upgrade-check.ts";
+import { appHashes, changedFiles, makeFixtureRelease, patchChangeProblems, tableMigration } from "./lib/upgrade-check.ts";
 import { NPM_CACHE_DIR, npmEnv, npmrcFor, publishLocally } from "./registry-check.ts";
 import type { LocalRegistry, PackedPackage } from "./registry-check.ts";
 
@@ -40,9 +45,11 @@ const PATCH_BRICK = "audit-trail";
 const MAJOR_BRICK = "vector-memory";
 const MIGRATION = { file: "9001_upgrade_check.sql", sql: "CREATE TABLE IF NOT EXISTS upgrade_check_rows (id TEXT PRIMARY KEY);\n" };
 
-function bump(version: string, part: "major" | "patch"): string {
+const TABLE = "upgrade_check_items";
+
+function bump(version: string, part: "major" | "minor" | "patch"): string {
   const [major, minor, patch] = version.split("-")[0]!.split(".").map(Number) as [number, number, number];
-  return part === "major" ? `${major + 1}.0.0` : `${major}.${minor}.${patch + 1}`;
+  return part === "major" ? `${major + 1}.0.0` : part === "minor" ? `${major}.${minor + 1}.0` : `${major}.${minor}.${patch + 1}`;
 }
 
 function run(command: "npm" | "npx", args: string[], cwd: string, env: NodeJS.ProcessEnv): { status: number | null; out: string } {
@@ -64,19 +71,23 @@ function git(args: string[], cwd: string): void {
   if (ran.status !== 0) throw new Error(`git ${args.join(" ")} exited ${ran.status}: ${ran.stderr}`);
 }
 
+/** The newest release of each package that was published: a fixture is made from the one before it. */
+const latestStage = new Map<string, string>();
+
 /** Publishes a fixture release of `pkg` to the local registry. */
 function publishFixture(pkg: PackedPackage, release: Parameters<typeof makeFixtureRelease>[2], work: string, registry: LocalRegistry): void {
   const out = join(work, "fixtures", `${pkg.name.split("/")[1]}-${release.version}`);
-  makeFixtureRelease(pkg.stage, out, release);
+  makeFixtureRelease(latestStage.get(pkg.name) ?? pkg.stage, out, release);
+  latestStage.set(pkg.name, out);
   writeFileSync(join(out, ".npmrc"), npmrcFor(registry));
   must("npm", ["publish", "--ignore-scripts", "--registry", registry.url, "--tag", "latest"], out, npmEnv(work));
   console.log(`published the fixture ${pkg.name}@${release.version}`);
 }
 
-/** Every hono in the app's node_modules, from its lockfile. */
-const honoCopies = (folder: string): string[] => {
+/** Every copy of a package in the app's node_modules, from its lockfile. */
+const copiesOf = (folder: string, name: string): string[] => {
   const lock = JSON.parse(readFileSync(join(folder, "package-lock.json"), "utf8")) as { packages: Record<string, { version?: string }> };
-  return Object.entries(lock.packages).flatMap(([path, p]) => (path.endsWith("node_modules/hono") ? [`${path}@${p.version}`] : []));
+  return Object.entries(lock.packages).flatMap(([path, p]) => (path.endsWith(`node_modules/${name}`) ? [`${path}@${p.version}`] : []));
 };
 
 /** The newest hono patch of `current`'s minor on the registry, when it is newer than `current`. */
@@ -84,6 +95,21 @@ function newerHono(current: string, cwd: string, env: NodeJS.ProcessEnv): string
   const found: unknown = JSON.parse(must("npm", ["view", `hono@~${current}`, "version", "--json"], cwd, env));
   const newest = [found].flat().map(String).sort(compareSemver).pop();
   return newest !== undefined && compareSemver(newest, current) > 0 ? newest : undefined;
+}
+
+/** The release-version packages an app with `roots` installs, itself or through another package. */
+function platformPackages(packages: readonly PackedPackage[], roots: readonly string[]): PackedPackage[] {
+  const version = packages.find((p) => p.name === "@tangebricks/sdk")!.version;
+  const reached = new Set<string>();
+  const queue = [...roots];
+  while (queue.length > 0) {
+    const pkg = packages.find((p) => p.name === queue[0]);
+    queue.shift();
+    if (!pkg || reached.has(pkg.name)) continue;
+    reached.add(pkg.name);
+    queue.push(...Object.keys({ ...pkg.manifest.dependencies, ...pkg.manifest.peerDependencies }));
+  }
+  return packages.filter((p) => reached.has(p.name) && p.version === version && !existsSync(join(p.stage, "brick.manifest.json")));
 }
 
 const pins = (folder: string) => (JSON.parse(readFileSync(join(folder, "package.json"), "utf8")) as { dependencies: Record<string, string> }).dependencies;
@@ -176,7 +202,7 @@ export async function main(argv: string[]): Promise<number> {
       const problems = patchChangeProblems(changed, PATCH_BRICK, MIGRATION.file);
       if (pins(folder)[patchPkg.name] !== patchVersion || lockVersion(folder, PATCH_BRICK) !== patchVersion)
         problems.push(`package.json or project.json does not name ${patchPkg.name}@${patchVersion}`);
-      const copies = honoCopies(folder);
+      const copies = copiesOf(folder, "hono");
       if (hono && pins(folder).hono !== hono) problems.push(`package.json pins hono ${pins(folder).hono}, not the patch's ${hono}`);
       if (copies.length !== 1) problems.push(`node_modules holds ${copies.length} copies of hono: ${copies.join(", ")}`);
       if (pins(folder)[majorPkg.name] !== majorPkg.version) problems.push("the major was applied without --accept-major");
@@ -203,6 +229,56 @@ export async function main(argv: string[]): Promise<number> {
       must("npm", ["run", "typecheck"], folder, env);
       must("npm", ["test"], folder, env);
       passed.push(`${majorPkg.name}@${majorVersion}: --apply --accept-major ${MAJOR_BRICK} took it; typecheck and npm test pass`);
+      git(["add", "-A"], folder);
+      git(["commit", "-q", "-m", "major"], folder);
+
+      // 5. The next platform minor: one set, or nothing.
+      const platform = platformPackages(packages, Object.keys(pins(folder)));
+      const next = bump(find("sdk").version, "minor");
+      const bricks = packages.filter((p) => pins(folder)[p.name] !== undefined && !platform.includes(p));
+      const builtFor = Object.fromEntries([...platform.map((p) => [p.name, next]), ...bricks.map((p) => [p.name, bump(pins(folder)[p.name]!, "patch")])]);
+      const notes = "a fixture for the next platform minor from upgrade:check";
+      for (const p of [...platform, ...bricks])
+        publishFixture(
+          p,
+          {
+            version: builtFor[p.name]!,
+            notes,
+            builtFor,
+            ...(p === patchPkg ? { workspaceTable: TABLE } : {}),
+            ...(p === majorPkg ? { secret: "UPGRADE_CHECK_SECRET" } : {}),
+          },
+          work,
+          registry,
+        );
+      const crossing = appHashes(folder);
+      const flags = platform.filter((p) => pins(folder)[p.name] !== undefined).flatMap((p) => ["--accept-major", p.name.slice("@tangebricks/".length)]);
+      const blocked = run("npm", ["run", "upgrade", "--", "--apply", ...flags], folder, env);
+      if (blocked.status !== 1 || !/In the way:\s+@tangebricks\/(\S+)\s+its manifest changes secrets/.exec(blocked.out)?.[1]?.startsWith(MAJOR_BRICK))
+        throw new Error(`the platform minor with ${majorPkg.name} held back did not stop naming it (exit ${blocked.status})`);
+      const written = changedFiles(crossing, appHashes(folder));
+      if (written.length > 0) throw new Error(`the platform minor that cannot be completed changed ${written.join(", ")}`);
+
+      const fixed = bump(builtFor[majorPkg.name]!, "patch");
+      latestStage.set(majorPkg.name, majorPkg.stage);
+      publishFixture(majorPkg, { version: fixed, notes, builtFor }, work, registry);
+      must("npm", ["run", "upgrade", "--", "--apply", ...flags], folder, env);
+      const want = { ...builtFor, [majorPkg.name]: fixed };
+      const wrong = Object.entries(pins(folder)).flatMap(([name, version]) =>
+        want[name] === undefined || want[name] === version ? [] : [`${name} is at ${version}`],
+      );
+      for (const name of ["hono", "@tangebricks/sdk"]) {
+        const found = copiesOf(folder, name);
+        if (found.length !== 1) wrong.push(`node_modules holds ${found.length} copies of ${name}: ${found.join(", ")}`);
+      }
+      const entry = readFileSync(join(folder, "src", "index.ts"), "utf8");
+      if (!entry.includes(`DELETE FROM \\"${TABLE}\\" WHERE workspace_id = ?`)) wrong.push(`src/index.ts does not purge ${TABLE} with its workspace`);
+      if (!entry.includes(`__${tableMigration(TABLE)}"`)) wrong.push(`MIGRATIONS does not list ${tableMigration(TABLE)}`);
+      if (wrong.length > 0) throw new Error(`the platform minor:\n  ${wrong.join("\n  ")}`);
+      passed.push(
+        `platform minor ${next}: with ${majorPkg.name} held back --apply stopped, named it and changed nothing; then ${flags.join(" ")} took ` +
+          `${platform.length + bricks.length} packages as one set: one sdk, one hono, the new table's wiring in src/index.ts, type-checked`,
+      );
     } finally {
       await registry.stop();
     }

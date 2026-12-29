@@ -114,9 +114,9 @@ The same input gives the same files; only the date lines change with `--date`.
 
 Default mode: the `@tangebricks/*` packages are pinned to exact versions. `npx @tangebricks/cli@latest upgrade` in the
 app's folder lists the newer releases, and `--apply` raises the pins, copies the new migrations and registers them
-([Upgrading an app](upgrading-an-app.md)). It never rewrites the generated wiring in `src/`: a release that needs new
-wiring is held back, and ejecting the newer release to another folder shows what it would generate. Commit the
-lockfile.
+([Upgrading an app](upgrading-an-app.md)). New wiring in `src/` is merged into your code, and your changes stay. A release
+that needs more than that is held back, and ejecting the newer release to another folder shows what it would generate.
+Commit the lockfile.
 
 `--vendor`: the copies no longer follow releases. To take a newer release, eject it again to another folder and compare
 the two yourself; then hand-edit what you want to keep. To move from the default to owning the code, eject again with
