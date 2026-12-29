@@ -73,8 +73,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **core-auth 3.0.0 (breaking): the tokens GitHub and Google hand out are no longer stored.** Nothing in tangebricks uses
   them; the upgrade also clears stored ones, and nobody has to sign in again. An app that calls GitHub's or Google's API for its users
   turns on `providerTokens`, which stores them encrypted, and each user signs in with that provider once more. Scopes a client
-  adds to a sign-in are ignored. The upgrade command asks for `--accept-major core-auth`. Read
-  [the notes](bricks/core-auth/CHANGELOG.md) first.
+  adds to a sign-in are ignored. Read [the notes](bricks/core-auth/CHANGELOG.md) first. The upgrade command names this
+  release but does not take it, because it also has new optional secrets: see
+  [A brick held back](docs/upgrading-an-app.md#a-brick-held-back).
 - **Two-factor sign-in with an authenticator app.** In core-auth 3.0.0 a user can require a code from an authenticator app,
   or a single-use recovery code, after every sign-in method but a passkey, which is two factors by itself. With it on,
   changing the email, deleting the account and adding a passkey need a code as well.
