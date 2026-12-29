@@ -303,6 +303,34 @@ describe("Story 5.3 — Pre-deploy Plan & Diff, Destructive-Migration Guard, and
     expect(prodDeployErr.error.code).toBe("PRODUCTION_IDENTITY_STUB_FORBIDDEN");
   });
 
+  it("story 14.2: a bound PX_WEBHOOK_ALLOW_UNSIGNED blocks plan and deploy of a public preview, and not of a keyed one", async () => {
+    const post = (projectId: string, path: string, body: unknown = {}) =>
+      callStudio(`/api/projects/${projectId}/${path}`, { token: ownerSessionToken, headers: { "x-org-id": orgId }, body });
+    for (const identity of ["core-auth", "stub"] as const) {
+      const projectId = `plan-unsigned-${identity}`;
+      await seedProjectAndConnectCloudflare(projectId, identity);
+      const bound = await post(projectId, "secrets", {
+        ref: "sec_allow_unsigned",
+        kind: "brick_secret",
+        label: "Allow unsigned",
+        appOrBrick: "core-auth",
+        value: "dev",
+        bindTarget: { targetKind: "brick", targetId: "core-auth", secretName: "PX_WEBHOOK_ALLOW_UNSIGNED" },
+      });
+      expect(bound.status).toBe(200);
+      const plan = (await (await post(projectId, "environments/preview/plan")).json()) as { blockers: Array<{ code: string }> };
+      const deploy = await post(projectId, "environments/preview/deploy");
+      if (identity === "stub") {
+        expect(plan.blockers).toEqual([]);
+        expect(deploy.status).toBe(200);
+        continue;
+      }
+      expect(plan.blockers.map((b) => b.code)).toEqual(["DEPLOY_UNSIGNED_WEBHOOKS_ON_PUBLIC_DEPLOY"]);
+      expect(deploy.status).toBe(422);
+      expect(await deploy.json()).toMatchObject({ ok: false, error: { code: "DEPLOY_UNSIGNED_WEBHOOKS_ON_PUBLIC_DEPLOY" } });
+    }
+  });
+
   it("flags destructive SQL migrations, blocks deploy without confirmDestructive: true (HTTP 422), and succeeds when confirmed", async () => {
     const projectId = "plan-diff-destructive";
     await seedProjectAndConnectCloudflare(projectId, "core-auth");

@@ -364,6 +364,11 @@ const PINS: Record<string, Pin | "exempt"> = {
     app: rbac,
   },
   ...Object.fromEntries(["/auth/signup", "/auth/login", "/auth/logout", "/auth/magic-link/confirm"].map((p) => [`core-auth POST ${p}`, "exempt" as const])),
+  "core-auth POST /auth/sessions/revoke-others": "exempt",
+  "core-auth DELETE /auth/sessions/:id": "exempt",
+  "core-auth POST /auth/email-change/request": "exempt",
+  "core-auth POST /auth/email-change/confirm": "exempt",
+  "core-auth POST /auth/account/delete": "exempt",
   "core-auth ALL /auth/*": "exempt",
   ...Object.fromEntries(
     [

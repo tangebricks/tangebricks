@@ -134,6 +134,11 @@ export const LOCAL_RATE_LIMIT_BUCKETS = [
   "auth-passkey-sign-in-ip",
   "auth-passkey-register-options-ip",
   "auth-passkey-register-ip",
+  "auth-email-change-ip",
+  "auth-email-change-user",
+  "auth-email-change-address",
+  "auth-email-change-confirm-ip",
+  "auth-email-change-confirm-user",
 ] as const;
 /** The local limit for each of them: 1000 a minute. */
 export const LOCAL_RATE_LIMIT = { limit: 1000, windowSeconds: 60 } as const;

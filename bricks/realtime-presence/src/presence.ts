@@ -72,12 +72,12 @@ export class RealtimePresenceService {
   }
 
   /**
-   * Updates user heartbeat, status, and live cursor position in a room.
+   * Updates user heartbeat, status, and live cursor position in a room. Without a `userName` the stored one is kept.
    */
   async heartbeat(
     workspaceId: string,
     roomName: string,
-    user: { userId: string; userName: string },
+    user: { userId: string; userName?: string | undefined },
     options: {
       cursor?: CursorPosition;
       status?: PresenceStatus;
@@ -94,15 +94,17 @@ export class RealtimePresenceService {
 
     const existing = await scoped(this.db, workspaceId).first<{
       id: string;
+      user_name: string;
       cursor_json: string | null;
       metadata_json: string | null;
     }>("pres_sessions", "room_id = ? AND user_id = ?", [roomId, user.userId.trim()]);
+    const userName = user.userName?.trim() || existing?.user_name || "Anonymous";
 
     if (existing) {
       await scoped(this.db, workspaceId).update(
         "pres_sessions",
         {
-          user_name: user.userName.trim(),
+          user_name: userName,
           status,
           cursor_json: cursorJson ?? existing.cursor_json,
           metadata_json: metaJson ?? existing.metadata_json,
@@ -116,7 +118,7 @@ export class RealtimePresenceService {
         id,
         room_id: roomId,
         user_id: user.userId.trim(),
-        user_name: user.userName.trim(),
+        user_name: userName,
         status,
         cursor_json: cursorJson,
         metadata_json: metaJson,
@@ -127,7 +129,7 @@ export class RealtimePresenceService {
 
     return {
       user_id: user.userId.trim(),
-      user_name: user.userName.trim(),
+      user_name: userName,
       status,
       cursor: options.cursor || null,
       metadata: options.metadata || {},
@@ -137,14 +139,16 @@ export class RealtimePresenceService {
   }
 
   /**
-   * Retrieves active presence participants in a room, filtering out expired sessions.
+   * Retrieves active presence participants in a room, filtering out expired sessions. Null when the workspace has no
+   * such room: a room exists from its first heartbeat, and reading never creates one.
    */
-  async getRoomPresence(workspaceId: string, roomNameRaw: string, ttlSeconds = this.defaultTtlSeconds): Promise<RoomPresence> {
+  async getRoomPresence(workspaceId: string, roomNameRaw: string, ttlSeconds = this.defaultTtlSeconds): Promise<RoomPresence | null> {
     const roomName = roomNameRaw.trim().toLowerCase();
-    const roomId = await this.getOrCreateRoom(workspaceId, roomName);
+    const room = await scoped(this.db, workspaceId).first<{ id: string }>("pres_rooms", "name = ?", [roomName]);
+    if (!room) return null;
     const thresholdMs = Date.now() - ttlSeconds * 1000;
 
-    const rows = await scoped(this.db, workspaceId).select<RawSessionRow>("pres_sessions", "room_id = ? AND status != 'offline'", [roomId], {
+    const rows = await scoped(this.db, workspaceId).select<RawSessionRow>("pres_sessions", "room_id = ? AND status != 'offline'", [room.id], {
       orderBy: "last_heartbeat_at DESC",
     });
 
@@ -191,12 +195,12 @@ export class RealtimePresenceService {
   }
 
   /**
-   * Explicitly marks a user as offline or removes them from room presence.
+   * Marks a user as offline in a room. False when they were never in it, null when the workspace has no such room.
    */
-  async leaveRoom(workspaceId: string, roomNameRaw: string, userId: string): Promise<boolean> {
+  async leaveRoom(workspaceId: string, roomNameRaw: string, userId: string): Promise<boolean | null> {
     const roomName = roomNameRaw.trim().toLowerCase();
     const room = await scoped(this.db, workspaceId).first<{ id: string }>("pres_rooms", "name = ?", [roomName]);
-    if (!room) return false;
+    if (!room) return null;
 
     const res = await scoped(this.db, workspaceId).update("pres_sessions", { status: "offline" }, "user_id = ? AND room_id = ?", [userId.trim(), room.id]);
 

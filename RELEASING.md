@@ -57,7 +57,8 @@ anything is published.
 ## The release workflow
 
 `.github/workflows/release.yml` runs on a `v*` tag push and nothing else. Its job runs in the `npm-publish`
-environment, which accepts only `v*` tags and waits for the owner's approval. Then it:
+environment, which accepts only `v*` tags and waits for the owner's approval. `id-token: write` (what npm trusted
+publishing needs) is granted to that job only, and the job uses no shared cache. Then it:
 
 1. installs with the frozen lockfile, on Node 24 with npm 11 (trusted publishing needs npm 11.5.1 or later);
 2. runs `pnpm release:check --ref $GITHUB_SHA` on the tagged commit;

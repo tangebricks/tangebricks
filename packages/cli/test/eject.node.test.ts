@@ -368,6 +368,14 @@ describe("the ejected app's readiness and settings", () => {
     expect(vars).not.toMatch(/^# DB=$/m);
   });
 
+  test("story 14.2: .dev.vars.example lists the unsigned-webhook flag as local only, not among the settings to put in production", () => {
+    const bricks = [...(reference.bricks as unknown[]), "webhook-gateway"];
+    const vars = okPlan({ ...reference, bricks }).files[".dev.vars.example"]!;
+    expect(vars).toMatch(/^# Local development only: .*\n# PX_WEBHOOK_ALLOW_UNSIGNED=$/m);
+    expect(vars.split("PX_WEBHOOK_ALLOW_UNSIGNED")).toHaveLength(2);
+    expect(files[".dev.vars.example"]).not.toContain("PX_WEBHOOK_ALLOW_UNSIGNED");
+  });
+
   test("story 4.27: .dev.vars.example names the email providers (outbox, cloudflare with its binding, zeptomail)", () => {
     const vars = files[".dev.vars.example"]!;
     expect(vars).toMatch(/^PX_EMAIL_PROVIDER=$/m);

@@ -580,6 +580,9 @@ export function forbiddenPaths(repoRoot: string): string[] {
   return [...pathSpellings(resolve(repoRoot)), ...(home.length > 1 ? pathSpellings(home + sep) : [])];
 }
 
+/** Story 14.2: the webhook gateway's local-only setting; `npm run deploy` looks for this name in .dev.vars.example. */
+const UNSIGNED_WEBHOOKS_SETTING = "PX_WEBHOOK_ALLOW_UNSIGNED";
+
 /** Placeholders for every secret the app's bricks declare (and the blueprint's secret references). Never a value. */
 function devVarsExample(order: string[], catalog: Catalog, secretRefs: Array<{ secretName?: string }>, settings: string[]): string {
   const lines = [
@@ -612,7 +615,14 @@ function devVarsExample(order: string[], catalog: Catalog, secretRefs: Array<{ s
       `${ACCESS_KEY_SETTING}=`,
     );
   }
-  const plainSettings = settings.filter((name) => name !== ACCESS_KEY_SETTING);
+  if (settings.includes(UNSIGNED_WEBHOOKS_SETTING)) {
+    lines.push(
+      "",
+      '# Local development only: "dev" accepts unsigned webhooks from anyone who can reach the app. Never set it on a deployed Worker.',
+      `# ${UNSIGNED_WEBHOOKS_SETTING}=`,
+    );
+  }
+  const plainSettings = settings.filter((name) => name !== ACCESS_KEY_SETTING && name !== UNSIGNED_WEBHOOKS_SETTING);
   if (plainSettings.length > 0) {
     lines.push(
       "",

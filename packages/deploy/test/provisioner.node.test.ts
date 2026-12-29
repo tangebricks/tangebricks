@@ -161,6 +161,25 @@ describe("a first deploy to an empty account", () => {
     expect(hostUploadBody).toContain("BRICK_FIXTURE_ISOLATED");
   });
 
+  test("story 14.2: an isolated brick Worker with the unsigned-webhook flag is refused before any call, unless the host is keyed", async () => {
+    const lock = (identity: string) => ({ identity, bricks: [] }) as unknown as NonNullable<DeployInput["lock"]>;
+    const brickWorkers = [
+      {
+        id: "webhook-gateway",
+        bundle: { code: "export default {}", sha256: "abc123" },
+        bindings: [{ type: "plain_text", name: "PX_WEBHOOK_ALLOW_UNSIGNED", text: "dev" }],
+      },
+    ];
+    for (const over of [{ lock: lock("core-auth") }, {}]) {
+      const w = world();
+      await expect(deploy(w.input({ brickWorkers, ...over }))).rejects.toMatchObject({ code: "DEPLOY_UNSIGNED_WEBHOOKS_ON_PUBLIC_DEPLOY" });
+      expect(w.fake.requests).toEqual([]);
+    }
+    const keyed = world();
+    await deploy(keyed.input({ brickWorkers, lock: lock("stub") }));
+    expect(keyed.fake.state().scripts).toHaveLength(2);
+  });
+
   test("a migration that is several statements, with an index, is applied for real and its record lands with it", async () => {
     const w = world();
     await deploy(w.input());
