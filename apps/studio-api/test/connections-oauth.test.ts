@@ -414,6 +414,35 @@ describe("Story 10.2 — OAuth2 PKCE S256 Start/Callback, Case A Connections Vau
     expect(Date.parse(after!.authorizedAt!)).toBeGreaterThan(Date.parse(reauthJson.serverTime));
   });
 
+  test("a reauthorized connection keeps its own workspace and environment: signing in again never shares it wider", async () => {
+    const { aliceCookie, orgId } = await seedHumanOwnerAndAgentToken();
+    const scope = () =>
+      envDb
+        .prepare("SELECT workspace_id, env_name FROM px_connections WHERE project_id = 'oauth-proj' AND ref = 'sec_slack_scoped'")
+        .first<{ workspace_id: string; env_name: string }>();
+    const finish = async (state: string, code: string) => {
+      const cb = await callStudio(`/api/connections/oauth/slack/callback?state=${encodeURIComponent(state)}&code=studio_local_code_${code}`, {
+        method: "GET",
+        cookie: aliceCookie,
+      });
+      expect(cb.status).toBe(200);
+    };
+
+    const start = await callStudio("/api/projects/oauth-proj/connections/oauth/slack/start", {
+      cookie: aliceCookie,
+      orgId,
+      body: { ref: "sec_slack_scoped", workspaceId: "ws_default", envScope: "production" },
+    });
+    expect(start.status).toBe(200);
+    await finish(((await start.json()) as { state: string }).state, "scoped1");
+    expect(await scope()).toEqual({ workspace_id: "ws_default", env_name: "production" });
+
+    const reauth = await callStudio("/api/projects/oauth-proj/connections/sec_slack_scoped/reauthorize", { cookie: aliceCookie, orgId, body: {} });
+    expect(reauth.status).toBe(200);
+    await finish(((await reauth.json()) as { state: string }).state, "scoped2");
+    expect(await scope()).toEqual({ workspace_id: "ws_default", env_name: "production" });
+  });
+
   test("7. Story 11.10: the redirect_uri is Studio's own callback on the request's origin, for start and reauthorize; any other is refused", async () => {
     const { aliceCookie, orgId } = await seedHumanOwnerAndAgentToken();
     const own = "https://example.test/api/connections/oauth/slack/callback";

@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Reauthorizing a connection in Studio keeps its scope.** Signing in again through OAuth used to save the connection
+  as shared by every workspace of the project, in the preview environment. It now keeps its own workspace and
+  environment. If you reauthorized a connection limited to one workspace, check its scope and connect it again if needed.
 - **marketplace-splits payouts can no longer be paid twice** (#154). Version 2.0.0 of the brick moves money in one
   database batch with an idempotency key, keeps the rest of a split after a smaller payout, needs a permission on every
   route that changes something, and answers 404 for an unknown vendor. Breaking for apps that already use it: see

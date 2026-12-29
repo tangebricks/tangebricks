@@ -6546,7 +6546,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         `INSERT INTO studio_oauth_states (
            state, org_id, project_id, app, ref, label, env_scope, workspace_id,
            code_verifier, code_challenge, scopes_json, redirect_uri, created_by, expires_at, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, 'preview', 'default', ?, ?, ?, ?, ?, ?, ?)`,
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         state,
@@ -6555,6 +6555,9 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         appSlug,
         ref,
         existing?.label ?? `${appSlug} OAuth2`,
+        // The callback saves the connection with these: its own scope, so signing in again never shares it wider.
+        existing?.env_name ?? "preview",
+        existing?.workspace_id ?? "default",
         codeVerifier,
         codeChallenge,
         existing?.scopes_json ?? "[]",
