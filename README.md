@@ -254,8 +254,9 @@ Tangebricks is **pre-1.0 beta** and **not production-ready**. Do not put real cu
 - **Studio deploys** use the real Cloudflare REST client ([live deploy](docs/live-deploy.md)) but have been proved only by
   scripted live runs on a test account. There is no hosted Studio.
 - **Restore** of a D1 database has only been drilled against a fake Cloudflare.
-- **The MCP endpoint** has been driven by a real model only in the [agent benchmark](docs/benchmark.md), on a test account
-  with a few private briefs. The self-correction evaluation still uses scripted sessions.
+- **The MCP endpoint:** the committed MCP evidence (`evidence/mcp-self-correction-eval.json`,
+  `evidence/mcp-token-budget.json`) comes from scripted sessions. A real model has driven it only in the
+  [agent benchmark](docs/benchmark.md), on a test account with a few private briefs; its results are not published here.
 - **Live evidence** comes from single runs on one day; the live-evidence table shows dates and staleness.
 
 The [threat model](docs/threat-model.md) lists known risks and the stories that fix them.
@@ -286,7 +287,9 @@ Report vulnerabilities privately as [SECURITY.md](SECURITY.md) describes, never 
 Working on Tangebricks itself (setup, tests, evidence commands, releases, repository layout) is in
 [CONTRIBUTING.md](CONTRIBUTING.md). Commits need a DCO `Signed-off-by` line, and `pnpm check:changed` must pass. Small,
 checked first tasks are labelled
-[`good first issue`](https://github.com/tangebricks/tangebricks/labels/good%20first%20issue).
+[`good first issue`](https://github.com/tangebricks/tangebricks/labels/good%20first%20issue). Reviewers follow
+[REVIEW.md](REVIEW.md), and everyone the [code of conduct](CODE_OF_CONDUCT.md). What a version number promises, and how
+long a deprecated feature stays, is in the [versioning policy](docs/versioning.md).
 
 ## Licence
 
