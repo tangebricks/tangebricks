@@ -179,10 +179,11 @@ describe("compose", () => {
     // Story 4.28: every entry wires requestIds() first and wrangler.jsonc turns Workers Logs on, so both hashes move.
     // Story 4.29: the patch bumps of credit-wallet, audit-trail and core-auth (D1 read retries) change project.json and
     // the entry's BUILD_SHA again, so both hashes move.
-    expect(await computeBuildHash(files)).toBe("17e6d9787a5423bcb3dd7a8b7a1ac74eb7c6d64da4a8414b7de0d4b6970f12fc");
+    // Story 14.1: hono 4.13.26 changes package.json and the bricks' patch bumps the same two files, so both hashes move.
+    expect(await computeBuildHash(files)).toBe("35b5fdce3a3a77226a77ceee40bbb80d0e302717f4bfd21270bb65338ad63ee1");
     const two = assemble(TWO_BRICK_BLUEPRINT, catalog);
     if (!two.ok) throw new Error(two.errors.join("; "));
-    expect(await computeBuildHash(two.files)).toBe("0da7e92675920b87ca5ab7af0ad13dcf5054077b44d020ec8d8c186ea0243e30");
+    expect(await computeBuildHash(two.files)).toBe("71a2cc6e0c33409d9c08bd17c87e0a2779896362d7dae11d7f31c1e7c2798a4c");
   });
 
   test.each([
