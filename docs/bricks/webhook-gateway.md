@@ -68,6 +68,9 @@ Not attacked:
 | ALL | `/api/webhooks/endpoints` | * | middleware (apiKeyIdentity), not an endpoint |
 | ALL | `/api/webhooks/endpoints/*` | * | middleware (apiKeyIdentity), not an endpoint |
 | ALL | `/api/webhooks/subscriptions` | * | middleware (apiKeyIdentity), not an endpoint |
+| ALL | `/api/webhooks/endpoints` | * | middleware (mcpOAuthIdentity), not an endpoint |
+| ALL | `/api/webhooks/endpoints/*` | * | middleware (mcpOAuthIdentity), not an endpoint |
+| ALL | `/api/webhooks/subscriptions` | * | middleware (mcpOAuthIdentity), not an endpoint |
 | ALL | `/api/webhooks/endpoints` | * | middleware (workspaceMiddleware), not an endpoint |
 | ALL | `/api/webhooks/endpoints` | * | middleware (notSuspended_workspace_context), not an endpoint |
 | ALL | `/api/webhooks/endpoints/*` | * | middleware (workspaceMiddleware), not an endpoint |

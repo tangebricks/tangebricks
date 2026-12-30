@@ -1,6 +1,6 @@
 {
-  "routeCount": 76,
-  "honoRouteCount": 231,
+  "routeCount": 83,
+  "honoRouteCount": 242,
   "specOnlyRoutes": [
     "GET /api/ai",
     "POST /api/ai",
@@ -44,14 +44,14 @@
     "GET /api/webhooks",
     "POST /api/webhooks"
   ],
-  "cases": 2042,
+  "cases": 2110,
   "casesByAttack": {
-    "HEADER_B": 1088,
-    "QUERY_B": 272,
-    "BODY_B": 144,
-    "ID_GUESS": 215,
+    "HEADER_B": 1132,
+    "QUERY_B": 283,
+    "BODY_B": 149,
+    "ID_GUESS": 218,
     "ROLE_ESCALATION": 25,
-    "UNAUTH": 232,
+    "UNAUTH": 237,
     "NOT_OPERATOR": 66
   },
   "attacks": [
@@ -121,6 +121,14 @@
     {
       "route": "GET /openapi.json",
       "reason": "health and OpenAPI endpoints, no tenant data"
+    },
+    {
+      "route": "GET /.well-known/oauth-protected-resource/mcp",
+      "reason": "OAuth metadata (RFC 9728, RFC 8414): a client reads it before anybody has signed in; it names only this app's own addresses"
+    },
+    {
+      "route": "GET /.well-known/oauth-authorization-server",
+      "reason": "OAuth metadata (RFC 9728, RFC 8414): a client reads it before anybody has signed in; it names only this app's own addresses"
     },
     {
       "route": "GET /healthz",
@@ -261,6 +269,22 @@
     {
       "route": "GET /api/message-outbox/status",
       "reason": "omnichannel-outbound's outbox read (story 3.3) has its own gate (the deployment's access key or a platform operator) and answers anyone else with the app's 404, like a path that does not exist"
+    },
+    {
+      "route": "POST /api/mcp-oauth/register",
+      "reason": "OAuth endpoints called by the client program, not by a person: registration is open, stores nothing and is limited by address; for the others the code with its PKCE verifier or the token is the proof"
+    },
+    {
+      "route": "GET /api/mcp-oauth/authorize",
+      "reason": "the OAuth consent page: a request without a valid client is refused (400) before anybody is asked to sign in; signed out it shows only links to sign in and to this same request (mcp-oauth.attack.test.ts)"
+    },
+    {
+      "route": "POST /api/mcp-oauth/token",
+      "reason": "OAuth endpoints called by the client program, not by a person: registration is open, stores nothing and is limited by address; for the others the code with its PKCE verifier or the token is the proof"
+    },
+    {
+      "route": "POST /api/mcp-oauth/revoke",
+      "reason": "OAuth endpoints called by the client program, not by a person: registration is open, stores nothing and is limited by address; for the others the code with its PKCE verifier or the token is the proof"
     },
     {
       "route": "GET /api/users/:id/profile",
@@ -419,6 +443,18 @@
       "route": "/openapi.json",
       "attack": "UNAUTH",
       "reason": "health and OpenAPI endpoints, no tenant data"
+    },
+    {
+      "method": "GET",
+      "route": "/.well-known/oauth-protected-resource/mcp",
+      "attack": "UNAUTH",
+      "reason": "OAuth metadata (RFC 9728, RFC 8414): a client reads it before anybody has signed in; it names only this app's own addresses"
+    },
+    {
+      "method": "GET",
+      "route": "/.well-known/oauth-authorization-server",
+      "attack": "UNAUTH",
+      "reason": "OAuth metadata (RFC 9728, RFC 8414): a client reads it before anybody has signed in; it names only this app's own addresses"
     },
     {
       "method": "GET",
@@ -629,6 +665,30 @@
       "route": "/api/message-outbox/status",
       "attack": "UNAUTH",
       "reason": "omnichannel-outbound's outbox read (story 3.3) has its own gate (the deployment's access key or a platform operator) and answers anyone else with the app's 404, like a path that does not exist"
+    },
+    {
+      "method": "POST",
+      "route": "/api/mcp-oauth/register",
+      "attack": "UNAUTH",
+      "reason": "OAuth endpoints called by the client program, not by a person: registration is open, stores nothing and is limited by address; for the others the code with its PKCE verifier or the token is the proof"
+    },
+    {
+      "method": "GET",
+      "route": "/api/mcp-oauth/authorize",
+      "attack": "UNAUTH",
+      "reason": "the OAuth consent page: a request without a valid client is refused (400) before anybody is asked to sign in; signed out it shows only links to sign in and to this same request (mcp-oauth.attack.test.ts)"
+    },
+    {
+      "method": "POST",
+      "route": "/api/mcp-oauth/token",
+      "attack": "UNAUTH",
+      "reason": "OAuth endpoints called by the client program, not by a person: registration is open, stores nothing and is limited by address; for the others the code with its PKCE verifier or the token is the proof"
+    },
+    {
+      "method": "POST",
+      "route": "/api/mcp-oauth/revoke",
+      "attack": "UNAUTH",
+      "reason": "OAuth endpoints called by the client program, not by a person: registration is open, stores nothing and is limited by address; for the others the code with its PKCE verifier or the token is the proof"
     },
     {
       "method": "GET",
@@ -1079,6 +1139,414 @@
       "route": "/api/webhooks/subscriptions",
       "attack": "*",
       "reason": "middleware (apiKeyIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/audit",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/audit/*",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/assets",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/assets/*",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/checkout",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/checkout/sessions",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/checkout/sessions/*",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/checkout/invoices",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/checkout/invoices/*",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/wallet",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/wallet/*",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/payments/create-order",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/schedules",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/schedules/*",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/privacy",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/privacy/*",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/docs",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/docs/*",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/records",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/records/*",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/armor",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/armor/*",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/flags",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/flags/*",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/notifications",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/notifications/*",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/integrations",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/integrations/*",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/connect/*",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/chat",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/chat/*",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/ai",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/ai/*",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/meters",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/meters/*",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/events",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/events/*",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/usage",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/usage/*",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/messages",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/messages/*",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/subscriptions",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/subscriptions/*",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/analytics",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/analytics/*",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/api-keys",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/api-keys/*",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/jobs",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/jobs/*",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/roles",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/roles/*",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/policies",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/policies/*",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/scripts",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/scripts/*",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/search",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/search/*",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/tabular",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/tabular/*",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/threads",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/threads/*",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/onboarding",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/onboarding/*",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/vectors",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/vectors/*",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/webhooks/endpoints",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/webhooks/endpoints/*",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
+    },
+    {
+      "method": "ALL",
+      "route": "/api/webhooks/subscriptions",
+      "attack": "*",
+      "reason": "middleware (mcpOAuthIdentity), not an endpoint"
     },
     {
       "method": "ALL",
@@ -2080,6 +2548,18 @@
       "failures": []
     },
     {
+      "route": "/.well-known/oauth-protected-resource/mcp",
+      "method": "GET",
+      "cases": 5,
+      "failures": []
+    },
+    {
+      "route": "/.well-known/oauth-authorization-server",
+      "method": "GET",
+      "cases": 5,
+      "failures": []
+    },
+    {
       "route": "/healthz",
       "method": "GET",
       "cases": 5,
@@ -3016,6 +3496,54 @@
       "failures": []
     },
     {
+      "route": "/api/mcp-oauth/register",
+      "method": "POST",
+      "cases": 6,
+      "failures": []
+    },
+    {
+      "route": "/api/mcp-oauth/authorize",
+      "method": "GET",
+      "cases": 5,
+      "failures": []
+    },
+    {
+      "route": "/api/mcp-oauth/authorize",
+      "method": "POST",
+      "cases": 7,
+      "failures": []
+    },
+    {
+      "route": "/api/mcp-oauth/token",
+      "method": "POST",
+      "cases": 6,
+      "failures": []
+    },
+    {
+      "route": "/api/mcp-oauth/revoke",
+      "method": "POST",
+      "cases": 6,
+      "failures": []
+    },
+    {
+      "route": "/api/mcp-oauth/connections",
+      "method": "GET",
+      "cases": 6,
+      "failures": []
+    },
+    {
+      "route": "/api/mcp-oauth/connected",
+      "method": "GET",
+      "cases": 6,
+      "failures": []
+    },
+    {
+      "route": "/api/mcp-oauth/connected",
+      "method": "POST",
+      "cases": 7,
+      "failures": []
+    },
+    {
       "route": "/api/jobs/enqueue",
       "method": "POST",
       "cases": 7,
@@ -3688,6 +4216,12 @@
       "failures": []
     },
     {
+      "route": "/api/mcp-oauth/connections/:id",
+      "method": "DELETE",
+      "cases": 9,
+      "failures": []
+    },
+    {
       "route": "/api/scripts/:id",
       "method": "DELETE",
       "cases": 9,
@@ -3707,8 +4241,8 @@
     }
   ],
   "provenance": {
-    "generatedAt": "2026-12-30T08:29:45.499Z",
-    "gitSha": "3141c4209527d7339f56d27d8f52c10761b6b3a6",
+    "generatedAt": "2026-12-30T09:13:36.973Z",
+    "gitSha": "91dd8195bf5ee2a2f771a685e0eae83140c8420b",
     "gitDirty": false,
     "generator": "reporters/evidence-reporter.ts",
     "inputKind": "measured"
