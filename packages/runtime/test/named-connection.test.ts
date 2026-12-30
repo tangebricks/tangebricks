@@ -241,6 +241,23 @@ describe.each(Object.entries(WAYS))("%s", (_way, step) => {
     expect(sent.map((s) => s.key)).toEqual(["key-of-my-account"]);
   });
 
+  test("data that reaches a step names no connection for it when its settings name none", async () => {
+    await save("sec_mine", "key-of-my-account");
+    await save("sec_other", "key-of-the-other-account");
+    await db.prepare("UPDATE px_connections SET updated_at = '2099-01-01' WHERE ref = 'sec_other'").run();
+    const names: unknown[] = ["sec_mine", "project:sec_mine", { ref: "sec_mine" }, { scope: "workspace", app: "acme" }, { app: "another" }];
+    const payloads = names.flatMap((name) => [{ connectionRef: name }, { connection: name }, { in: { connectionRef: name } }]);
+    for (const payload of payloads) {
+      for (const data of [{}, { connectionRef: "acme" }]) expect(await step(data, { payload }), JSON.stringify(payload)).toBeNull();
+    }
+    // An operation's own parameter of that name is a value for the operation only.
+    expect(await step({}, { type: "int:acme.create_user", payload: { connection: "sec_mine" } })).toBeNull();
+    expect(new Set(sent.map((s) => s.key))).toEqual(new Set(["key-of-the-other-account"]));
+    // The step's settings can still take the name from the data, by an expression.
+    expect(await step({ connectionRef: "{{trigger.output.account}}" }, { payload: { account: "sec_mine" } })).toBeNull();
+    expect(sent.at(-1)!.key).toBe("key-of-my-account");
+  });
+
   test("an operation's own parameter called `connection` is no connection name", async () => {
     expect(await step({ connection: "Username-Password" }, { type: "int:acme.create_user" })).toBeNull();
     expect(sent[0]!.key).toBe("key-of-the-other-account");

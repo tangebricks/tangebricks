@@ -369,7 +369,9 @@ export function wrapSandboxD1WithStorageCap(underlyingDb: D1Like, options: Sandb
       // that runs a batch in one transaction (the sandbox's Durable Object) keeps all of it or none of it.
       const underlying = statements.map((s) => underlyingOf.get(s));
       if (underlying.every((u) => u !== undefined)) {
-        for (const u of underlying) await assertWithinStorageCap(u!.sql);
+        // Nothing is written between the checks, so one of them says it for all.
+        const write = underlying.find((u) => isWriteSqlMutation(u!.sql));
+        if (write) await assertWithinStorageCap(write.sql);
         return (await underlyingDb.batch(underlying.map((u) => u!.stmt))) as unknown as D1Result<T>[];
       }
       const results: D1Result<T>[] = [];

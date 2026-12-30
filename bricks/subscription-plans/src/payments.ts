@@ -58,6 +58,31 @@ export async function hasPendingCheckout(db: D1Like, workspaceId: string, planId
   return row !== null;
 }
 
+/**
+ * What a payment for this plan does not end, for the answer of its checkout: the linked subscriptions that have not ended at the
+ * provider, whoever linked them, and the other plans with a checkout that is pending and younger than CHECKOUT_PENDING_MS
+ * (paid too, the later payment counts). Read once the order is stored, so of two checkouts at the same moment one names the other.
+ */
+export async function besideCheckout(
+  db: D1Like,
+  workspaceId: string,
+  planId: string,
+  nowMs: number = Date.now(),
+): Promise<{ other_subscriptions?: string[]; open_checkouts?: string[] }> {
+  const links = await db
+    .prepare("SELECT provider_subscription_id AS id FROM sub_provider_links WHERE workspace_id = ? AND canceled_at IS NULL ORDER BY id")
+    .bind(workspaceId)
+    .all<{ id: string }>();
+  const rows = await db
+    .prepare("SELECT DISTINCT plan_id FROM sub_plan_orders WHERE workspace_id = ? AND plan_id <> ? AND status = 'pending' AND created_at > ? ORDER BY plan_id")
+    .bind(workspaceId, planId, sqliteTime(nowMs - CHECKOUT_PENDING_MS))
+    .all<{ plan_id: string }>();
+  return {
+    ...(links.results.length > 0 ? { other_subscriptions: links.results.map((link) => link.id) } : {}),
+    ...(rows.results.length > 0 ? { open_checkouts: rows.results.map((row) => row.plan_id) } : {}),
+  };
+}
+
 /** Creates the provider order for the plan's price, then records it as pending. Throws what the gateway throws. */
 export async function createPlanOrder(
   db: D1Like,
@@ -206,7 +231,8 @@ const endedAtOnce = (link: ProviderLinkRow): boolean => isStopped(link) && link.
 /** The period that paying once for a plan at `nowMs` buys, and when it starts. */
 function periodBought(facts: BillingFacts, plan: { id: string; billing_interval: string }, nowMs: number): { from: number; bought: ManagedSubscriptionRow } {
   const held = baseOf(facts.row);
-  const ends = held?.plan_id === plan.id ? [Date.parse(held.current_period_end)] : [];
+  // What was left of a plan canceled at once was given up with it, as for a linked one below.
+  const ends = held?.plan_id === plan.id && held.status !== "canceled" ? [Date.parse(held.current_period_end)] : [];
   // A linked plan that was canceled and still runs is paid for already: the bought period follows it.
   for (const link of facts.links)
     if (link.paid_plan_id === plan.id && link.paid_through !== null && willEnd(link) && !endedAtOnce(link)) ends.push(Date.parse(link.paid_through));
@@ -243,7 +269,8 @@ export async function checkoutRefusal(
 /**
  * Story 14.38: the other plan paid once (or assigned) that this one takes the place of as soon as it is paid, and until when it is
  * paid for. That time is given up: only a payment for the same plan is added to it. Null when there is none. A linked
- * subscription is not named: it is kept, and goes on at the provider. As of now: a checkout paid later is not foreseen.
+ * subscription is not one: it is kept, and goes on at the provider (`besideCheckout` names it,
+ * and what else may be paid later). As of now.
  */
 export async function replacedPlan(
   db: D1Like,

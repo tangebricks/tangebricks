@@ -18,7 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     its own connections in `px_connections`, a connection must be saved under exactly that name; or clear the setting to use
     the app's connection. The project's readiness in Studio and `validate_blueprint` list each step whose connection is not
     saved in Studio.
-  - A connection reference that came with the data of an earlier step no longer replaces the one in the step's settings.
+  - A connection comes from the step's settings only. A `connectionRef` or `connection` in the data that reaches a step is
+    data, also when its settings name none: the step then uses the app's connection. To take the name from the data, say so
+    in the settings: `"connectionRef": "{{trigger.output.account}}"`.
   - `{ "scope": "workspace", "app": ..., "ref": ... }` now fails when `ref` is not the id, account or label of the workspace's
     connection.
 
@@ -38,6 +40,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Studio: accepting a suggestion always makes its change.** Op ids are chosen by the caller, so a later change can use the
+  same ones. An edit or suggestion whose op ids were all used before is answered as already made only when its content is the
+  same too, and an accepted suggestion is recorded together with its change.
+- **Studio: the data browser leaves out more columns of the bricks' own tables** (invite codes, sign-ins under way, received
+  webhook headers, stored hashes and sealed values), also in deployed apps. A test now reads every brick's tables. When the project's blueprint
+  can't be read, the answer is 503 `PROJECT_STATE_UNAVAILABLE` instead of a part of it.
+- **Studio: seeding preview data is all or nothing.** It writes an audit row, leaves a row whose id is there as it is (counted
+  in `keptCount`), refuses ledger tables, and answers 422 `SEED_ROWS_INVALID` for rows it can't write, with nothing written.
+  Each row needs a text `id` and `workspace_id`, and one request can add 1,000 rows.
+- **Studio: a change that is made but can't be logged is answered as made**, with `notRecorded: true`, for edits, suggestions,
+  accept, reject and data browser writes. A preview that can't be looked up no longer reads as one that is not deployed.
 - **Studio: signing in to an app is finished by the person who started it.** When the app sends the browser back, Studio checks
   that the same person is signed in there and may still change the project's connections; otherwise nothing is connected. A
   sign-in that was started can be used once. The new tab now shows a short page that says how it ended, instead of raw JSON,
@@ -302,6 +315,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   month. The order now keeps the interval and the plan credits it was started with. Open checkouts from before the upgrade
   still complete. Migration 0007 only adds columns and an index. The checkout also answers `replaces_plan` when the payment
   would end another paid plan early: show it to your customer. Guide: [subscription-plans](docs/bricks/subscription-plans.md).
+- **A plan paid once, canceled at once and bought again starts when it is paid** (subscription-plans 5.0.0), no longer at the end of the
+  canceled period. One order whose credits cannot be granted no longer holds up those of the others, and changing or canceling a
+  plan is limited to 20 requests a minute for each workspace.
 - **A free switch between paid plans stays within one interval** (subscription-plans 5.0.0, a major). `POST
   /subscriptions/change` compared the bare prices, so a customer on a plan of 9000 a year could switch for free to one of 4900 a
   month for the rest of the year. A switch from a paid plan to a priced one with another interval (monthly, yearly, paid once) now

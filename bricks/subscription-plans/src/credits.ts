@@ -266,10 +266,7 @@ export async function grantPaidPlanCredits(
     // The order stays unrefilled and the sweep tries it again after PLAN_CREDIT_RETRY_DELAY_MS.
     if (result.code === "IDEMPOTENCY_KEY_REUSED")
       console.error(JSON.stringify({ brick: "subscription-plans", event: "plan_refill_key_reused", workspaceId: order.workspace_id, key }));
-    await db
-      .prepare("UPDATE sub_plan_orders SET refill_retry_after = ? WHERE order_id = ? AND workspace_id = ? AND refilled = 0")
-      .bind(new Date(nowMs + PLAN_CREDIT_RETRY_DELAY_MS).toISOString(), order.order_id, order.workspace_id)
-      .run();
+    await refillLater(db, order, nowMs);
     return "failed";
   }
   await markRefilled(db, order);
@@ -285,6 +282,14 @@ export async function grantPaidPlanCredits(
       key,
     );
   return granted ? "granted" : "already_granted";
+}
+
+/** Leaves an order whose credits are still due alone for PLAN_CREDIT_RETRY_DELAY_MS. */
+async function refillLater(db: D1Like, order: { order_id: string; workspace_id: string }, nowMs: number): Promise<void> {
+  await db
+    .prepare("UPDATE sub_plan_orders SET refill_retry_after = ? WHERE order_id = ? AND workspace_id = ? AND refilled = 0")
+    .bind(new Date(nowMs + PLAN_CREDIT_RETRY_DELAY_MS).toISOString(), order.order_id, order.workspace_id)
+    .run();
 }
 
 async function markRefilled(db: D1Like, order: { order_id: string; workspace_id: string }): Promise<void> {
@@ -409,11 +414,15 @@ export async function runPlanCreditSweep(context: PlanCreditSweepContext): Promi
  * Story 3.7: applied paid orders whose credits were not granted yet (the grant failed at the webhook: no wallet could
  * be opened then, or its key was taken). At most PLAN_CREDIT_SWEEP_LIMIT per run, never-tried first, then the oldest
  * retry time; an order whose grant fails waits PLAN_CREDIT_RETRY_DELAY_MS before the next try, so stuck orders (a
- * workspace that is gone) cannot fill every run's window. Each grant is keyed by its order, so a retry that races the
+ * workspace that is gone) cannot fill every run's window. One that throws waits too, and the others go on. Each grant is keyed by its order, so a retry that races the
  * webhook's own retry still grants once.
  */
 async function retryPaidRefills(db: D1Like, config: PlanCreditsConfig, nowMs: number, storedOnly = false): Promise<number> {
   let refills = 0;
+  const failed = (error: unknown) =>
+    console.error(
+      JSON.stringify({ brick: "subscription-plans", event: "plan_refill_sweep_error", message: error instanceof Error ? error.message : String(error) }),
+    );
   try {
     const orders = (
       await db
@@ -426,12 +435,15 @@ async function retryPaidRefills(db: D1Like, config: PlanCreditsConfig, nowMs: nu
         .all<{ order_id: string; workspace_id: string; plan_id: string; credits: number | null }>()
     ).results;
     for (const order of orders) {
-      if ((await grantPaidPlanCredits(db, config, order, nowMs)) === "granted") refills += 1;
+      try {
+        if ((await grantPaidPlanCredits(db, config, order, nowMs)) === "granted") refills += 1;
+      } catch (error) {
+        failed(error);
+        await refillLater(db, order, nowMs).catch(() => {});
+      }
     }
   } catch (error) {
-    console.error(
-      JSON.stringify({ brick: "subscription-plans", event: "plan_refill_sweep_error", message: error instanceof Error ? error.message : String(error) }),
-    );
+    failed(error);
   }
   return refills;
 }

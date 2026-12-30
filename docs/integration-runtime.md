@@ -89,8 +89,9 @@ name). The rule is the same in Test Step, a run in Studio and a deployed app:
 
 In Studio, a key picked in a step's settings is the connection the step names, when its `connectionRef` says nothing. Studio
 binds it by the step's id, so it is not used when two workflows have a step of that id; the readiness list says so. A deployed app does not get that
-binding: set `connectionRef` for a step that must use one certain account there. Data that reaches the step from an earlier
-one never replaces the connection its settings name.
+binding: set `connectionRef` for a step that must use one certain account there. Data that reaches the step never
+names its connection, also when its settings name none. To choose by the data, write an expression in the settings:
+`"connectionRef": "{{trigger.output.account}}"`.
 
 ---
 

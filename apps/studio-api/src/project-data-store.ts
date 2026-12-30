@@ -267,6 +267,10 @@ async function ensureProjectTestStore(
   return { sandboxId: TEST_STORE_SANDBOX_ID, d1: store.bindings.d1Binding, rawD1: store.bindings.rawD1, created: store.created };
 }
 
+/** The project's blueprint or its preview could not be looked up just now: nothing was read from its data or written to it. */
+export const projectStateUnavailable = () =>
+  new ProjectDataStoreError("PROJECT_STATE_UNAVAILABLE", 503, "Studio could not read the project just now. Nothing was changed. Try again in a moment.");
+
 /** Story 11.25: whether the project's test store is there (null when the server has no SANDBOX_DO binding). */
 export async function projectTestStoreStatus(env: StudioApiEnv, project: string): Promise<TestStoreStatus | null> {
   const namespace = env.SANDBOX_DO as unknown as SandboxDoNamespace | undefined;
@@ -295,7 +299,11 @@ export async function resolveProjectDataStore(
     .prepare("SELECT sandbox_id FROM studio_sandboxes WHERE project_id = ? AND org_id = ? AND status = 'active' ORDER BY created_at DESC LIMIT 1")
     .bind(project, orgId)
     .first<{ sandbox_id: string }>()
-    .catch(() => null);
+    .catch((error: unknown) => {
+      // Not the same as no preview: deploying one would not help.
+      console.error("the project's preview could not be looked up:", error instanceof Error ? error.message : error);
+      throw projectStateUnavailable();
+    });
   if (!activeSbx) return null;
   // Only the database's bindings: no Worker record, code or secrets cross from the sandbox's DO (review 8.15).
   const sbxDb = await studioSandboxPlatformFor(env, project).getDatabaseBindings(activeSbx.sandbox_id);

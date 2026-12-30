@@ -3,17 +3,13 @@
 import type { IntegrationManifestFile, IntegrationOperation } from "@tangebricks/assembler";
 import type { ExecutionContext } from "@tangebricks/sdk";
 import { isPlainObject } from "./redaction.ts";
-import { resolveParamValue } from "./request-build.ts";
 
 /** The settings a step can name its connection in, in the order they count. */
 const CONNECTION_FIELDS = ["connectionRef", "connection"] as const;
 
 export type ConnectionChoice =
-  /**
-   * No name: the app's connection. `given` is looked at first: a name that came with the data that reached the step, or
-   * (`own`) the app's name as the settings spell it, which a saved connection can have too.
-   */
-  | { kind: "app"; given?: string; own?: boolean }
+  /** No name: the app's connection. `spelled` is looked at first: the app's name as the settings spell it, which a saved connection can have too. */
+  | { kind: "app"; spelled?: string }
   | { kind: "project"; names: string[] }
   | { kind: "workspace"; app: string; name?: string; workspaceId?: string }
   /** Named by an expression, or in a form, that gives no name. */
@@ -61,7 +57,7 @@ function choiceOf(names: string[], app: string): ConnectionChoice {
   const others = names.filter((name) => !isAppName(name, app));
   if (others.length > 0) return { kind: "project", names: others };
   const spelled = names.map((name) => name.replace(/^project:/, "")).find((name) => name !== app);
-  return { kind: "app", ...(spelled ? { given: spelled, own: true } : {}) };
+  return { kind: "app", ...(spelled ? { spelled } : {}) };
 }
 
 function referenceChoice(value: Fields, app: string, field: string, expression: "whole" | "part" | undefined): ConnectionChoice {
@@ -98,13 +94,7 @@ export function connectionChoice(ctx: ExecutionContext, manifest: IntegrationMan
     return name ? choiceOf([name], app) : { kind: "empty", field };
   }
 
-  // The step's settings name none. A value that came with its data counts as before: used when there is such a connection.
-  const given = resolveParamValue(ctx, "connectionRef") ?? resolveParamValue(ctx, "connection");
-  if (isPlainObject(given)) {
-    const refApp = text(given.app);
-    if (refApp && refApp !== app) throw mismatch(refApp, app);
-    if (given.scope === "workspace") return { kind: "workspace", app, ...(typeof given.workspaceId === "string" ? { workspaceId: given.workspaceId } : {}) };
-    return { kind: "app", ...(text(given.ref) ? { given: text(given.ref) } : {}) };
-  }
-  return { kind: "app", ...(typeof given === "string" && given.trim() ? { given: given.trim() } : {}) };
+  // The step's settings name none: the app's connection. What the data that reached the step says about a connection is only
+  // data, since it can come from outside; settings that want a name from it say so with an expression.
+  return { kind: "app" };
 }
