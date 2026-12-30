@@ -34,6 +34,10 @@ const SANDBOX_LIMIT: ErrorCopy = { sentence: "The sandbox hit one of its free li
 export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
   // A Studio that is run for others (story 16.7)
   SIGN_UPS_STOPPED: { sentence: "New accounts are stopped in this Studio for now.", fix: "If you have an account, sign in. If not, try again later." },
+  ADDRESS_NOT_ACCEPTED: {
+    sentence: "This Studio takes no new account with this address.",
+    fix: "Ask the people who run this Studio.",
+  },
   ACCOUNT_SUSPENDED: {
     sentence: "Your account is suspended by the people who run this Studio.",
     fix: "Nothing was deleted. Reload the page to see how to ask about it.",

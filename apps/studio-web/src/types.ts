@@ -272,6 +272,7 @@ export interface StudioUser {
   suspended?: { contact: string | null };
   /** Their organizations that are suspended; `orgs` holds the others. */
   suspendedOrgs?: Array<{ id: string; name: string }>;
+  suspendedOrgsContact?: string | null;
 }
 
 export interface StudioOrg {

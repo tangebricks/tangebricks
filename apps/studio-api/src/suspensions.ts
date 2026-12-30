@@ -4,6 +4,7 @@
 // The checks are conditions inside queries that Studio makes anyway (the token lookup, the session read, the project's
 // authorisation), so no request makes a round trip more. A suspension deletes nothing: its undo deletes the row.
 // docs/sign-up-controls.md describes it for operators.
+import { getPath } from "hono/utils/url";
 import { sha256Hex } from "@tangebricks/assembler";
 import type { D1Like, D1Statement } from "@tangebricks/sdk";
 import type { StudioApiEnv } from "./blueprint-do.ts";
@@ -12,7 +13,7 @@ import type { SandboxDoNamespace } from "./sandbox-do.ts";
 import { closeProjectSockets } from "./socket-access.ts";
 import { orgStoppedSql, orgSuspendedSql } from "./suspension-sql.ts";
 
-export type SuspendedKind = "person" | "organization";
+type SuspendedKind = "person" | "organization";
 
 export interface SuspensionSettings {
   /** How a suspended person reaches the operator: an address or a sentence, shown as text. Unset: nothing is said about it. */
@@ -32,6 +33,11 @@ export const accountSuspended = (env: SuspensionSettings, who: "you" | "token" =
       ? `Your account is suspended by the people who run this Studio. Nothing was deleted.${askThere(env)}`
       : `This agent token does not work: the person it acts for, or who made it, is suspended by the people who run this Studio.${askThere(env)}`,
 });
+/** For a new account with the address of a suspended one. It does not say why: whoever types an address may not own it. */
+export const addressRefused = (env: SuspensionSettings) => ({
+  code: "ADDRESS_NOT_ACCEPTED" as const,
+  message: `This Studio takes no new account with this address.${askThere(env)}`,
+});
 export const organizationSuspended = (env: SuspensionSettings = {}) => ({
   code: "ORGANIZATION_SUSPENDED" as const,
   message: `This organization is suspended by the people who run this Studio. Nothing was deleted. Your other organizations still work.${askThere(env)}`,
@@ -40,9 +46,9 @@ export const organizationSuspended = (env: SuspensionSettings = {}) => ({
 /** For /api/auth/me: what Studio shows a suspended person in place of everything else. */
 export const suspendedNote = (env: SuspensionSettings) => ({ suspended: { contact: contactOf(env) } });
 
-/** The organization in the address of a route under /api/orgs/:orgId, read as the router reads it. */
-export function orgOfPath(url: string): string | null {
-  const segment = /^\/api\/orgs\/([^/]+)/.exec(new URL(url).pathname)?.[1];
+/** The organization in the address of a route under /api/orgs/:orgId. Hono's own reading of it: it decodes before it routes. */
+export function orgOfPath(request: Request): string | null {
+  const segment = /^\/api\/orgs\/([^/]+)/.exec(getPath(request))?.[1];
   if (segment === undefined) return null;
   try {
     return decodeURIComponent(segment);
@@ -60,9 +66,19 @@ export const addressDigest = (env: { BETTER_AUTH_SECRET?: string }, email: strin
   return sha256Hex(JSON.stringify(["suspended-address", env.BETTER_AUTH_SECRET, email.trim().toLowerCase()]));
 };
 
-/** The tokens a person made: they may hold the secret of one that acts for somebody else. */
+/** The tokens a person made (those of an organization they left were revoked): they may hold the secret of one that acts for somebody else. */
 const TOKENS_MADE_BY = `SELECT json_extract(a.details_json, '$.tokenId') AS id FROM studio_audit_logs a
-  WHERE a.action = 'org.mcp_token.create' AND a.status = 'succeeded' AND a.actor_type = 'human' AND a.actor_id = ?1`;
+  WHERE a.action = 'org.mcp_token.create' AND a.status = 'succeeded' AND a.actor_type = 'human' AND a.actor_id = ?1
+    AND a.org_id IN (SELECT org_id FROM studio_org_members WHERE user_id = ?1)`;
+
+/** For the batch that records a token's maker: a suspension that came while it was made did not see it. */
+export const suspendNewTokenStatement = (db: D1Like, tokenId: string, makerId: string): D1Statement =>
+  db
+    .prepare(
+      `INSERT OR IGNORE INTO studio_suspensions (kind, id, reason, suspended_at, suspended_by, address_digest, person)
+       SELECT 'token', ?1, '', suspended_at, suspended_by, NULL, id FROM studio_suspensions WHERE kind = 'person' AND id = ?2`,
+    )
+    .bind(tokenId, makerId);
 
 export interface SuspensionTarget {
   kind: SuspendedKind;
@@ -81,7 +97,7 @@ export async function suspendStatements(
   const first = db
     .prepare(
       `INSERT INTO studio_suspensions (kind, id, reason, suspended_at, suspended_by, address_digest, person) VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL)
-       ON CONFLICT(kind, id) DO UPDATE SET reason = ?3`,
+       ON CONFLICT(kind, id) DO UPDATE SET reason = ?3, suspended_at = ?4, suspended_by = ?5`,
     )
     .bind(target.kind, target.id, by.reason, by.at, by.operatorId, digest);
   if (target.kind === "organization") return [first];

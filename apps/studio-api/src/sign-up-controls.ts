@@ -8,7 +8,7 @@ import { APIError, createAuthMiddleware } from "better-auth/api";
 import { sha256Hex } from "@tangebricks/assembler";
 import type { D1Like } from "@tangebricks/sdk";
 import type { UsageLimitSettings } from "./usage-limits.ts";
-import { accountSuspended, addressDigest } from "./suspensions.ts";
+import { accountSuspended, addressDigest, addressRefused } from "./suspensions.ts";
 import type { SuspensionSettings } from "./suspensions.ts";
 import { orgSuspendedSql, personSuspendedSql } from "./suspension-sql.ts";
 
@@ -226,13 +226,25 @@ export function signUpGate(env: Env, origin: string) {
       )
       .bind(known)
       .first<{ why: string }>();
-    if (no) throw refuse(no.why === "stopped" ? REFUSALS.signUpsStopped : accountSuspended(env));
+    if (no) throw refuse(no.why === "stopped" ? REFUSALS.signUpsStopped : addressRefused(env));
     if (!verifiedEmailRequired(env)) return;
     if (inviteOnly(env) && !(await isInvited(db, email))) {
       await joinWaitingList(db, email);
       throw refuse(REFUSALS.waiting);
     }
     return { data: { ...user, emailVerified: true } };
+  };
+
+  /** A sign-in with GitHub that was started before a suspension may not be linked during it: it would still work after the undo. */
+  const mayLink = async (account: { userId: string; providerId: string }) => {
+    if (account.providerId === "credential") return;
+    if (
+      await db
+        .prepare(`SELECT 1 AS n WHERE ${personSuspendedSql("?")}`)
+        .bind(account.userId)
+        .first()
+    )
+      throw refuse(accountSuspended(env));
   };
 
   return {
@@ -249,6 +261,7 @@ export function signUpGate(env: Env, origin: string) {
               },
             },
           },
+          account: { create: { before: mayLink } },
           session: { create: { after: async () => (verifiedEmailRequired(env) ? deleteExpired(db) : undefined) } },
         },
       },

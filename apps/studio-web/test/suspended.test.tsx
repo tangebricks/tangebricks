@@ -1,9 +1,13 @@
 // Story 16.7: what a suspended person sees in place of Studio, and how Studio gets there.
-import { cleanup, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { AuthScreen } from "../src/components/AuthScreen.tsx";
 import { Suspended } from "../src/components/suspended.tsx";
 import { SUSPENDED_COPY } from "../src/copy/auth.ts";
 import { checkSession, nothingLeft } from "../src/session.ts";
+import { useSessionExpiry } from "../src/shell/session-expiry.ts";
+import { fetchStudioProjects } from "../src/api.ts";
 import { useStudioStore } from "../src/store.ts";
 
 vi.mock("../src/pages/_shared/use-sign-out.ts", () => ({ useSignOut: () => vi.fn() }));
@@ -50,4 +54,53 @@ it("takes over for a suspended organization only when no other is left", () => {
   expect(nothingLeft(user, [])).toBe(true);
   expect(nothingLeft(ME, [])).toBe(false);
   expect(nothingLeft(null, [])).toBe(false);
+});
+
+it("shows a person whose only organization is suspended how to ask, and their invitations to others", async () => {
+  vi.stubGlobal("fetch", async (input: string) =>
+    Response.json(
+      input.includes("/invites")
+        ? { invites: [{ id: "inv_1", orgId: "org_3", orgName: "Three", role: "builder", invitedByName: null }] }
+        : { user: ME, orgs: [], suspendedOrgs: [{ id: "org_2", name: "Two" }], contact: "help@example.com" },
+    ),
+  );
+  await checkSession();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Suspended />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByRole("heading").textContent).toBe(SUSPENDED_COPY.orgsHeading);
+  expect(screen.getByText(SUSPENDED_COPY.contact("help@example.com"))).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "Join Three" })).toBeTruthy();
+});
+
+it("leads a suspended person from the sign-in form to the page, not to an error", async () => {
+  vi.stubGlobal("fetch", async (input: string) => {
+    if (input.includes("/auth/methods")) return Response.json({ emailPassword: true, github: false });
+    if (input.includes("/auth/login")) return Response.json({ user: ME, token: "t" });
+    if (input.includes("/auth/me")) return Response.json({ user: { ...ME, suspended: { contact: null } }, orgs: [] });
+    return Response.json({ error: { code: "ACCOUNT_SUSPENDED", message: "no" } }, { status: 401 });
+  });
+  render(<AuthScreen />);
+  fireEvent.change(await screen.findByLabelText(/email/i), { target: { value: ME.email } });
+  fireEvent.change(screen.getByLabelText(/password/i), { target: { value: "correct-horse-battery" } });
+  fireEvent.submit(screen.getByLabelText(/password/i).closest("form")!);
+  await waitFor(() => expect(useStudioStore.getState().user?.suspended).toEqual({ contact: null }));
+});
+
+it("takes over when the suspension comes while Studio is open", async () => {
+  useStudioStore.setState({ user: ME, orgs: [ORG], activeOrgId: ORG.id } as never);
+  vi.stubGlobal("fetch", async (input: string) =>
+    input.includes("/auth/me")
+      ? Response.json({ user: { ...ME, suspended: { contact: null } }, orgs: [] })
+      : Response.json({ error: { code: "ACCOUNT_SUSPENDED", message: "no" } }, { status: 401 }),
+  );
+  const Open = () => {
+    useSessionExpiry(new QueryClient());
+    return null;
+  };
+  render(<Open />);
+  await fetchStudioProjects().catch(() => undefined);
+  await waitFor(() => expect(useStudioStore.getState().user?.suspended).toEqual({ contact: null }));
 });

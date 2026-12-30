@@ -47,7 +47,7 @@ You use these as a signed-in person in `PX_PLATFORM_OPERATORS`. An agent token c
 | `POST /api/admin/sign-up/remove` with `{"email": "person@example.com"}` | Takes an address off the waiting list, or withdraws its invitation. |
 | `GET /api/admin/suspensions` | Shows who and what is suspended, with the reason, and the last suspensions and undos. See [Suspend a person or an organization](#suspend-a-person-or-an-organization). |
 | `POST /api/admin/suspensions` with `{"person": {"email": "person@example.com"}, "reason": "Sends spam"}` | Suspends a person. `{"person": {"id": "..."}}` works too, and `{"organization": {"id": "..."}}` suspends an organization. |
-| `POST /api/admin/suspensions/undo` with the same `person` or `organization` | Ends the suspension. |
+| `POST /api/admin/suspensions/undo` with the same `person` or `organization` | Ends the suspension. When the account or organization was deleted meanwhile, name it by its `id`. |
 | `PUT /api/admin/switches/sign_ups` with `{"stopped": true}` | Stops new accounts at once, in every mode. People who have one still sign in. |
 | `PUT /api/admin/switches/deploys` with `{"stopped": true}` | Stops new sandboxes, deploys, promotions and rollbacks at once, for people and agents. A deploy that has begun goes on. |
 
@@ -62,11 +62,11 @@ A suspended person:
 - can sign in and out, and sees one page that says their account is suspended and, with `PX_STUDIO_CONTACT`, how to ask about it. Everything else is refused, on the pages, through the API and for their agents;
 - loses their live connections at once;
 - cannot use a token they made for somebody else, bring people in with an invitation they sent, or have something run that they approved. Another member can make a new token, send the invitation again or approve again;
-- cannot make a new account with the same address, also when the old one was deleted. With another address they can, unless your Studio is invite-only.
+- cannot make a new account with the same address, also when the old one was deleted. With another address they can, unless your Studio is invite-only. This rests on `BETTER_AUTH_SECRET`: when you change that secret, addresses of accounts deleted before are free again.
 
 They cannot read or export their data while suspended, because a suspension is also what you use when somebody else got into the account. The data is still there. In many countries people have a right to a copy of their data, suspended or not. If someone asks you for it, check who they are, and end the suspension or give them the copy yourself.
 
-A suspended organization refuses its projects, settings and agents to all its members, and takes no reports from its apps. Its members keep their accounts and their other organizations. Somebody who has no other one gets their personal organization.
+A suspended organization refuses its projects, settings and agents to all its members, and takes no reports from its apps. Its members keep their accounts and their other organizations. Somebody who has no other one gets their personal organization. If the personal one is what you suspend, its owner can still make or join another: to stop a person, suspend the person.
 
 Organizations of a suspended person:
 
@@ -77,7 +77,7 @@ Sandboxes of what is stopped answer every visitor that the preview is stopped. T
 
 Apps in a person's own Cloudflare account are left alone: they run and are paid for there, and Studio cannot suspend them. A deploy to such an account that had already begun goes on to its end, so the app is not left half changed.
 
-You cannot suspend an operator, or yourself. Take the person out of `PX_PLATFORM_OPERATORS` first.
+You cannot suspend an operator, or yourself. Take the person out of `PX_PLATFORM_OPERATORS` first. The other way round, undo a suspension before you make the person an operator: they could sign in and work, but their agents would stay refused.
 
 ## Usage limits
 

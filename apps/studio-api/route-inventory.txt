@@ -27,9 +27,10 @@ m10 /api/projects/:project/sandbox/deploy: inline e047acdc
 m11 /api/projects/:project/sandbox/promote-to-byoc: inline e047acdc
     calls settleApprovalLease
 m12 /api/projects/:project/sandbox/deploy: releaseUnstartedSandboxDeployClaim
-m13 /api/auth/*: closeSocketsOfEndedSessions(async (env, request) => { const { user, suspended } = await resolveStudioAuthSession(env, request); if (suspended) fromSuspended.add(request); return user?.id ?? null; })
+m13 /api/auth/*: closeSocketsOfEndedSessions(async (env, request) => { const { user, suspended } = await resolveStudioAuthSession(env, request); fromSuspended.set(request, Boolean(suspended)); return user?.id ?? null; })
     guard resolveStudioAuthSession(env, request)
-m14 /api/auth/*: inline 98652a18
+m14 /api/auth/*: inline 4aa5c145
+    guard resolveStudioAuthSession(c.env, c.req.raw) -> no exit found on its result
 errors: inline 0c5ff096
 
 ## Rate limits
@@ -306,6 +307,7 @@ POST /api/orgs/:orgId/mcp-tokens
     test targetMember.role === "viewer" -> no exit found on its result
     refuses 403 if projectRow.org_id !== orgId
     refuses limited.status if limited
+    calls studioAuditLogStatements
 DELETE /api/orgs/:orgId/mcp-tokens/:tokenId
     runs m1 m2 m3 m4
     csrf refused
@@ -1781,7 +1783,7 @@ personOf
     refuses its own answer if tokenRefusal || resolved.caller.kind !== "session"
     test resolved.caller.kind !== "session" -> exits if tokenRefusal || resolved.caller.kind !== "session" with its own answer
 personalOrgCleanupStatements
-    sql `DELETE FROM studio_orgs WHERE id = ? AND NOT EXISTS (SELECT 1 FROM studio_org_members WHERE org_id = ? AND user_id <> ?) AND NOT EXISTS (SELECT 1 FROM studio_org_invites WHERE org_id = ? AND status = 'pending') AND ${holds("projects")} AND ${holds("studio_mcp_tokens")} AND ${holds("studio_secret_vault")} AND ${holds("deploy_tokens")} AND ${holds("studio_connections_metadata")} AND ${holds("connected_projects")} AND ${holds("studio_oauth_clients")} ${extra}` -> returned
+    sql `DELETE FROM studio_orgs WHERE id = ? AND NOT EXISTS (SELECT 1 FROM studio_org_members WHERE org_id = ? AND user_id <> ?) AND NOT EXISTS (SELECT 1 FROM studio_org_invites WHERE org_id = ? AND status = 'pending') AND ${holds("projects")} AND ${holds("studio_mcp_tokens")} AND ${holds("studio_secret_vault")} AND ${holds("deploy_tokens")} AND ${holds("studio_connections_metadata")} AND ${holds("connected_projects")} AND ${holds("studio_oauth_clients")} AND NOT ${orgSuspendedSql("studio_orgs.id")} ${extra}` -> returned
 phoneAcceptRefusal
     body 7e507395
     calls audit
@@ -1878,7 +1880,7 @@ resolveStudioAuthSession
     body de185d0c
     calls createStudioBetterAuth
 resolveStudioCaller
-    body f362de73
+    body 1c19d4e4
     refuses its own answer if bearerToken
     refuses its own answer if mcpTokenRow [when bearerToken]
     refuses its own answer if mcpTokenRow.revoked_at !== null [when bearerToken && mcpTokenRow]
@@ -1891,7 +1893,7 @@ resolveStudioCaller
     guard resolveStudioAuthSession(env, request) [when presentedCredentials]
     refuses its own answer if user && session [when presentedCredentials]
     refuses its own answer if suspended [when presentedCredentials && user && session]
-    refuses its own answer if suspendedOrgs?.includes(orgOfPath(request.url) ?? "") [when presentedCredentials && user && session]
+    refuses its own answer if suspendedOrgs?.includes(orgOfPath(request) ?? "") [when presentedCredentials && user && session]
 revokeMcpTokenRow
     guard callerStillAllowedSql(managers) -> exits if res.meta.changes > 0 with its own answer
     sql "SELECT role FROM studio_org_members WHERE org_id = ? AND user_id = ? LIMIT 1" -> no exit found on its result

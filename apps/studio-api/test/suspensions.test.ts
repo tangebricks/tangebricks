@@ -13,7 +13,7 @@ import { reporterOf } from "../src/project-signing.ts";
 import { guardSandboxUpload } from "../src/sandbox-deploy-guard.ts";
 import { DurableSandboxPlatform, sandboxDurableObjectName } from "../src/sandbox-do.ts";
 import type { SandboxDoNamespace } from "../src/sandbox-do.ts";
-import { isInvited } from "../src/sign-up-controls.ts";
+import { isInvited, signUpGate } from "../src/sign-up-controls.ts";
 import { mayHoldSocket } from "../src/socket-access.ts";
 import { sandboxOrigin } from "../../../packages/deploy/src/sandbox-host.ts";
 
@@ -91,8 +91,10 @@ async function sandbox(org: { id: string; project: string }) {
     sandboxId,
     projectId: org.project,
     code: "export default {}",
-    expiresAt: new Date(now.getTime() + 7 * 86_400_000).toISOString(),
-  } as never);
+    buildHash: "b".repeat(16),
+    codeHash: "c".repeat(16),
+    graphHash: "g".repeat(16),
+  });
   await db
     .prepare(
       `INSERT INTO studio_sandboxes (sandbox_id, project_id, org_id, build_hash, code_hash, graph_hash, preview_url, created_at, expires_at)
@@ -148,6 +150,10 @@ function everyRoute(ids: { orgId: string; project: string; userId: string }): Ar
   return [...seen].map((route) => route.split(" ") as [string, string]);
 }
 
+/** What answers everybody the same, signed in or not, and what is refused for everybody. */
+const SAME_FOR_ALL =
+  /^(GET \/api\/(catalog|templates) 200|(GET|POST) \/api\/connections\/oauth\/slack\/callback 400 .*OAUTH_STATE_MISMATCH|\w+ \S+\/ledger 403 .*LEDGER_IMMUTABLE)/;
+
 describe("a suspended person", () => {
   it("gets nothing from any route but who they are and signing out, in every session, and all of it back after the undo", async () => {
     const owner = await person("owner");
@@ -167,7 +173,8 @@ describe("a suspended person", () => {
     for (const [method, path] of routes) {
       for (const token of [owner.token, agentToken.token]) {
         const res = await call(token, method, path, ["GET", "HEAD", "DELETE"].includes(method) ? undefined : {});
-        if (!res.text.includes("ACCOUNT_SUSPENDED") && res.status !== 405) answered.push(`${method} ${path} ${res.status} ${res.text.slice(0, 80)}`);
+        const line = `${method} ${path} ${res.status} ${res.text.slice(0, 80)}`;
+        if (!res.text.includes("ACCOUNT_SUSPENDED") && !SAME_FOR_ALL.test(line)) answered.push(line);
       }
     }
     expect(answered).toEqual([]);
@@ -185,6 +192,9 @@ describe("a suspended person", () => {
     ] as const) {
       expect(code(await call(owner.token, "POST", path, body)), path).toBe("ACCOUNT_SUSPENDED");
     }
+    for (const path of ["/api/auth/list-sessions", "/api/auth/list-accounts", "/api/%61uth/list-accounts"]) {
+      expect(code(await call(owner.token, "GET", path)), path).toBe("ACCOUNT_SUSPENDED");
+    }
     // Signing in again leads to the same sentence, not around it.
     const later = await call(null, "POST", "/api/auth/sign-in/email", { email: owner.email, password: PASSWORD });
     expect(later.status).toBe(200);
@@ -200,13 +210,14 @@ describe("a suspended person", () => {
   });
 
   it("leaves a shared organization to its other members, but not through a token they made or an invitation or approval they gave", async () => {
-    const [owner, bad, friend] = [await person("owner"), await person("bad"), await person("friend")];
+    const [owner, bad, friend, helper] = [await person("owner"), await person("bad"), await person("friend"), await person("helper")];
     const org = await organization(owner);
     await join(org.id, owner, bad, "admin");
+    await join(org.id, owner, helper, "builder");
     const sandboxId = await sandbox(org);
     const ownersAgent = await agent(owner, org);
-    // Made by the suspended person, acting for the owner: they may still know its secret.
-    const planted = await agent(bad, org, { userId: owner.id });
+    // Made by the suspended person, acting for a member: they may still know its secret.
+    const planted = await agent(bad, org, { userId: helper.id });
     const heldBy = await db.prepare("SELECT user_id FROM studio_mcp_tokens WHERE id = ?").bind(planted.id).first<{ user_id: string }>();
     const invited = await call(bad.token, "POST", `/api/orgs/${org.id}/members`, { email: friend.email, role: "builder" });
     const accept = () => call(friend.token, "POST", `/api/me/invites/${invited.body.invite.id}/accept`, { expectedRole: "builder" });
@@ -236,7 +247,7 @@ describe("a suspended person", () => {
     expect((await mayHoldSocket(db, org.project, { userId: null, tokenId: planted.id })).ok).toBe(false);
     expect((await mayHoldSocket(db, org.project, { userId: owner.id, tokenId: null })).ok).toBe(true);
 
-    expect(heldBy?.user_id).toBe(owner.id);
+    expect(heldBy?.user_id).toBe(helper.id);
     expect(code(await call(planted.token, "GET", `/api/projects/${org.project}`))).toBe("ACCOUNT_SUSPENDED");
     expect(await isInvited(db, friend.email)).toBe(false);
     expect((await call(friend.token, "GET", "/api/me/invites")).body.invites).toEqual([]);
@@ -257,6 +268,49 @@ describe("a suspended person", () => {
     expect(await requireApproval(db, asking.caller, binding, approvalId)).toMatchObject({ ok: true });
   });
 
+  it("gets no working token out of a request that began before the suspension", async () => {
+    const [bad, helper] = [await person("bad"), await person("helper")];
+    const org = await organization(bad);
+    await join(org.id, bad, helper, "builder");
+    // The suspension lands between the new token's row and the record of who made it.
+    let landed = false;
+    const late = new Proxy(settings.STUDIO_DB, {
+      get(real, name) {
+        const value = Reflect.get(real, name) as unknown;
+        if (name !== "prepare") return typeof value === "function" ? value.bind(real) : value;
+        return (sql: string) => {
+          const statement = real.prepare(sql);
+          if (!sql.includes("INSERT INTO studio_mcp_tokens")) return statement;
+          return {
+            bind: (...binds: unknown[]) => ({
+              run: async () => {
+                const written = await statement.bind(...binds).run();
+                expect((await suspend({ person: { id: bad.id } })).status).toBe(200);
+                landed = true;
+                return written;
+              },
+            }),
+          };
+        };
+      },
+    });
+    const body = { clientName: "agent", projectId: org.project, scopes: ["read"], userId: helper.id };
+    const made = await call(bad.token, "POST", `/api/orgs/${org.id}/mcp-tokens`, body, { ...settings, STUDIO_DB: late });
+    expect([made.status, landed]).toEqual([201, true]);
+    expect(code(await call(made.body.token, "GET", `/api/projects/${org.project}`))).toBe("ACCOUNT_SUSPENDED");
+    await undo({ person: { id: bad.id } });
+    expect((await call(made.body.token, "GET", `/api/projects/${org.project}`)).status).toBe(200);
+  });
+
+  it("cannot finish linking a GitHub sign-in that would outlive the suspension", async () => {
+    const someone = await person("someone");
+    const gate = signUpGate(settings as never, ORIGIN).init().options.databaseHooks.account.create.before;
+    const link = () => gate({ userId: someone.id, providerId: "github" });
+    await expect(link()).resolves.toBeUndefined();
+    await suspend({ person: { id: someone.id } });
+    await expect(link()).rejects.toMatchObject({ body: { code: "ACCOUNT_SUSPENDED" } });
+  });
+
   it("stays out with a new account for the same address, and with no row nobody is kept out", async () => {
     const gone = await person("gone");
     await suspend({ person: { id: gone.id } });
@@ -267,7 +321,9 @@ describe("a suspended person", () => {
     ]);
     const signUp = () => call(null, "POST", "/api/auth/signup", { email: gone.email, password: PASSWORD, displayName: "x" });
     const refused = await signUp();
-    expect([refused.status, code(refused)]).toEqual([400, "ACCOUNT_SUSPENDED"]);
+    expect([refused.status, code(refused)]).toEqual([400, "ADDRESS_NOT_ACCEPTED"]);
+    // Whoever types an address may not own it: they are not told that somebody was suspended.
+    expect(refused.text).not.toContain("suspended");
     expect((await db.prepare("SELECT * FROM studio_suspensions WHERE id = ?").bind(gone.id).all()).results).not.toContainEqual(
       expect.objectContaining({ address_digest: expect.stringContaining("@") }),
     );
@@ -297,10 +353,18 @@ describe("a suspended organization", () => {
     expect(routes.length).toBeGreaterThan(110);
     const answered: string[] = [];
     for (const [method, path] of routes) {
-      const res = await call(owner.token, method, path, ["GET", "HEAD", "DELETE"].includes(method) ? undefined : {});
+      const body = ["GET", "HEAD", "DELETE"].includes(method) ? undefined : {};
+      const res = await call(owner.token, method, path, body);
+      const line = `${method} ${path} ${res.status} ${res.text.slice(0, 100)}`;
+      if (SAME_FOR_ALL.test(line)) continue;
+      // The router decodes an address before it reads it, so another spelling of it is no way around.
+      if (path.startsWith("/api/orgs/") && res.text.includes("ORGANIZATION_SUSPENDED")) {
+        const spelled = await call(owner.token, method, path.replace("/orgs/", "/%6Frgs/"), body);
+        if (!spelled.text.includes("ORGANIZATION_SUSPENDED")) answered.push(`spelled another way: ${line}`);
+      }
       // A request that is refused for its form got no further either.
       if (res.status < 400 || (res.status !== 400 && res.status !== 422 && !res.text.includes("ORGANIZATION_SUSPENDED"))) {
-        answered.push(`${method} ${path} ${res.status} ${res.text.slice(0, 100)}`);
+        answered.push(line);
       }
     }
     expect(answered).toEqual([]);
@@ -327,6 +391,15 @@ describe("a suspended organization", () => {
     // Somebody who is in no other organization gets their personal one, so they are not locked out of Studio.
     const theirs = (await call(member.token, "GET", "/api/auth/me")).body;
     expect(theirs.orgs.map((o: { id: string }) => o.id)).toEqual([`org_personal_${member.id}`]);
+
+    // A person whose only organization is suspended can still make or join another; the suspended one is kept.
+    const alone = await person("alone");
+    await call(alone.token, "GET", "/api/auth/me");
+    const own = `org_personal_${alone.id}`;
+    await suspend({ organization: { id: own } });
+    expect((await call(alone.token, "GET", "/api/auth/me")).body).toMatchObject({ orgs: [], suspendedOrgs: [{ id: own }], contact: CONTACT });
+    expect((await call(alone.token, "POST", "/api/orgs", { name: "Next", slug: `next-${crypto.randomUUID().slice(0, 8)}` })).status).toBe(201);
+    expect(await db.prepare("SELECT 1 AS n FROM studio_orgs WHERE id = ?").bind(own).first()).not.toBeNull();
 
     expect(await reporterOf(settings, org.project, async () => true)).toBe("suspended");
     expect(await reporterOf(settings, org.project, async () => false)).toBeNull();

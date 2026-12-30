@@ -1,0 +1,4 @@
+-- Story 16.7, part C: studio_suspensions (people and organizations suspended by an operator).
+--
+-- This migration is intentionally a no-op, as 0022 is: Studio's runtime schema step (apps/studio-api/src/sign-up-schema.ts)
+-- creates the table with CREATE ... IF NOT EXISTS. The file keeps the number so the sequence stays intact.
