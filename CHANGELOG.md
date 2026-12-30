@@ -40,6 +40,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Studio: people can download what it keeps.** `GET /api/me/export` gives a person one JSON file about them, with everything
+  in organizations they are alone in. `GET /api/orgs/<id>/export` gives an owner one of the organization. Only within ten
+  minutes after signing in (`EXPORT_SIGN_IN_AGAIN`), and never for an agent token. Values of secrets and other people's
+  email addresses are not in it. The file says what is missing and how to get it. See [Export your data](docs/export-your-data.md).
+- **Studio: a person can delete their account.** `POST /api/me/delete`, signed in and with the password, or within ten minutes
+  after signing in where there is none. Organizations they are alone in go too; the others go on, and one that would be left
+  without an owner stops the deletion (`ACCOUNT_ONLY_OWNER`, 409). Name, address and sign-in methods are deleted at once, also
+  from invitations and audit logs. The daily clean-up now finishes every deletion that could not be finished at once, not only
+  that of projects. Studio's pages have no button for it yet. See
+  [When a person deletes their account](docs/sign-up-controls.md#when-a-person-deletes-their-account).
 - **Studio: deleting an organization deletes everything in it.** It left Cloudflare tokens, connected apps, open invitations
   and the first-steps records behind. They go now, and email addresses go out of its audit log, which stays. While a deploy or
   rollback of one of its projects runs, the deletion is refused (`ORG_DEPLOY_RUNNING`, 409) and nothing changes. A deletion that

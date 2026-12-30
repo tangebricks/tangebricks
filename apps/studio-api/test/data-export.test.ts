@@ -61,7 +61,6 @@ const inBlueprint = <T>(project: string, look: (sql: SqlStorage, state: DurableO
   runInDurableObject(blueprintOf(project) as never, (_, state) => look(state.storage.sql as SqlStorage, state as unknown as DurableObjectState));
 const describeProject = (owner: Person, project: string, text: string) =>
   owner.send("POST", `/api/projects/${project}/ops`, {
-    expectedRevision: 0,
     summary: text,
     ops: [{ opId: crypto.randomUUID(), type: "set_metadata", metadata: { displayName: text } }],
   });
@@ -217,7 +216,13 @@ describe("what goes into a file", () => {
   test("takes addresses, network facts and key hints out of the log, and leaves a blueprint whole", async () => {
     const owner = await person("log");
     const org = await organization(owner);
-    await describeProject(owner, org.project, "Write to sales@shop.example");
+    expect((await describeProject(owner, org.project, "Write to sales@shop.example")).status).toBe(200);
+    const suggested = await owner.send("POST", `/api/projects/${org.project}/ops`, {
+      mode: "propose",
+      summary: "Another name",
+      ops: [{ opId: crypto.randomUUID(), type: "set_metadata", metadata: { displayName: "Another" } }],
+    });
+    expect(suggested.status).toBeLessThan(300);
     const details = {
       email: "asked@example.test",
       keyHint: "sk_…9f2a",
@@ -234,6 +239,9 @@ describe("what goes into a file", () => {
     expect(file.text).not.toMatch(/sha256:|9f2a/);
     expect(file.body.cloudflareAccounts[0].accountName).toBe("(email address)'s Account");
     expect(JSON.stringify(file.body.projects[0].blueprint)).toContain("sales@shop.example");
+    expect(file.body.projects[0].proposals).toMatchObject([
+      { summary: "Another name", status: "pending", actor: { type: "human", id: owner.id }, ops: [{ metadata: { displayName: "Another" } }], reviewedBy: null },
+    ]);
     expect(file.body.projects[0].revisions[0]).toMatchObject({ summary: "Write to sales@shop.example", authorId: owner.id, ops: [{ type: "set_metadata" }] });
   });
 

@@ -5,6 +5,7 @@ import { app as studioApp, ensureStudioD1Schema } from "../src/index.ts";
 import type { StudioApiEnv } from "../src/index.ts";
 import { splitStatements } from "@tangebricks/sdk";
 import { STORED_OBJECTS, STORED_TABLES } from "../src/stored-data.ts";
+import type { StoredTable } from "../src/stored-data.ts";
 import wranglerConfig from "../wrangler.jsonc?raw";
 
 const studioEnv = env as unknown as StudioApiEnv;
@@ -75,6 +76,12 @@ describe("the list of what Studio stores", () => {
       const said = stored.why !== undefined || stored.orgDelete === "purge";
       if (names.includes("org_id") && !stored.org && !said) missing.push(`${table}.org_id`);
       if (names.includes("project_id") && !stored.project && !said && table !== "projects") missing.push(`${table}.project_id`);
+      // Who made or did something is a person, whatever the column is called.
+      const who = names.filter((name) => /^(user_?id|person|actor(_id)?|.*_by(_user)?|.*_user_id|.*email)$/i.test(name));
+      if (who.length > 0 && stored.personDelete === "none") missing.push(`${table}.${who.join(", ")} may name a person`);
+      if (stored.personDelete === "now" && !stored.person && !stored.personWhy && table !== "user")
+        missing.push(`${table} says not how a person's rows are found`);
+      if (stored.personDelete === "kept" && !stored.personWhy) missing.push(`${table} says no reason to keep a person's rows`);
       if ((stored.orgDelete === "kept" || stored.orgDelete === "none") && !stored.why) missing.push(`${table} says no reason`);
     }
     expect(missing).toEqual([]);
@@ -186,6 +193,33 @@ describe("deleting an organization", () => {
     expect(await rowsOf("studio_org_members", "user_id", person.userId)).toMatchObject([{ org_id: next, role: "owner" }]);
     expect((await person.req(`/api/orgs/${next}/projects`, "POST", { project: slug })).status).toBe(201);
     await plant("deployment_steps", { project_id: slug });
+  });
+});
+
+describe("deleting a person", () => {
+  test("does with each table what the list says, in an organization that goes on, and refuses rows that come later", async () => {
+    const [leaver, friend] = [await signUp("leaver"), await signUp("friend")];
+    const { org } = (await (await friend.req("/api/orgs", "POST", { name: "Goes on" })).json()) as { org: { id: string } };
+    const tables = Object.entries(STORED_TABLES).filter(([, stored]) => stored.person && !stored.madeLater);
+    expect(tables.length).toBeGreaterThan(12);
+    const row = (table: string, stored: StoredTable, person: string) => {
+      // One row for each organization.
+      const orgId = table === "studio_beta_cohort_partners" && person === friend.userId ? "org_of_friend" : org.id;
+      return { [stored.person!]: person, ...(stored.org ? { [stored.org]: orgId } : {}) };
+    };
+    for (const [table, stored] of tables)
+      for (const { userId } of [leaver, friend])
+        if (!(await rowsOf(table, stored.person!, userId)).some((one) => !stored.org || one[stored.org] === org.id))
+          await plant(table, row(table, stored, userId));
+
+    const answer = await leaver.req("/api/me/delete", "POST", { password: "Password12345!" });
+    expect(await answer.json()).toMatchObject({ finished: true, leftOrganizations: [{ id: org.id }] });
+    for (const [table, stored] of tables) {
+      expect((await rowsOf(table, stored.person!, leaver.userId)).length > 0, table).toBe(stored.personDelete === "kept");
+      expect(await rowsOf(table, stored.person!, friend.userId), `${table} of the other person`).not.toEqual([]);
+      await expect(plant(table, row(table, stored, leaver.userId)), table).rejects.toThrow(/OWNER_DELETED/);
+    }
+    expect(await rowsOf("user", "id", leaver.userId)).toEqual([]);
   });
 });
 

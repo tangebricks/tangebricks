@@ -33,7 +33,7 @@ import {
   suspendedNote,
 } from "./suspensions.ts";
 import { deleteOrganization } from "./organization-deletion.ts";
-import { AUDIT_LOG_NO_UPDATE_DDL } from "./stored-data.ts";
+import { AUDIT_LOG_NO_UPDATE_DDL, jsonWithoutAddress } from "./stored-data.ts";
 import { SUSPENDED_ORGS_OF_SESSION, orgStoppedSql, orgSuspendedSql, personSuspendedSql, tokenSuspendedSql } from "./suspension-sql.ts";
 
 export type StudioOrgRole = "owner" | "admin" | "builder" | "viewer";
@@ -602,9 +602,20 @@ export async function studioAuditLogStatements(db: D1Like, entry: StudioAuditLog
   const ipHash = await computeAuditIpHash(entry.request, entry.ipHash);
 
   const param = (n: number) => `?${when.binds.length + n + 1}`;
-  // Story 16.8: the log of a deleted organization holds no email address, also when this is written after the deletion.
+  // Story 16.8: the log of a deleted organization holds no email address, also when this is written after the deletion. Nor does
+  // an entry about an invitation that is gone, or a Cloudflare account whose name was changed, because the person with that
+  // address deleted their account.
+  const inviteId = typeof mergedMetadata.inviteId === "string" ? mergedMetadata.inviteId : null;
+  const { tokenRef, accountName } = mergedMetadata;
+  const account = inviteId === null && typeof tokenRef === "string" && typeof accountName === "string" ? [tokenRef, accountName] : null;
+  const addressGone =
+    inviteId !== null
+      ? ` OR NOT EXISTS (SELECT 1 FROM studio_org_invites WHERE id = ${param(14)})`
+      : account !== null
+        ? ` OR EXISTS (SELECT 1 FROM deploy_tokens WHERE token_ref = ${param(14)} AND account_name IS NOT ${param(15)})`
+        : "";
   const withoutAddress = (n: number) =>
-    `CASE WHEN EXISTS (SELECT 1 FROM studio_deletions WHERE kind = 'organization' AND id = ${param(2)}) THEN json_remove(${param(n)}, '$.email') ELSE ${param(n)} END`;
+    `CASE WHEN EXISTS (SELECT 1 FROM studio_deletions WHERE kind = 'organization' AND id = ${param(2)})${addressGone} THEN ${jsonWithoutAddress(param(n))} ELSE ${param(n)} END`;
   return [
     db.prepare(AUDIT_LOG_NO_UPDATE_DDL),
     db.prepare(
@@ -632,6 +643,7 @@ export async function studioAuditLogStatements(db: D1Like, entry: StudioAuditLog
         detailsJson,
         ipHash,
         nowIso,
+        ...(inviteId !== null ? [inviteId] : (account ?? [])),
       ),
     db
       .prepare(
@@ -3090,7 +3102,18 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
       status: "succeeded",
       details: { tokenId, targetUserId, clientName, projectId, scopes },
     });
-    await db.batch([...made, suspendNewTokenStatement(db, tokenId, resolved.caller.author.id)]);
+    const written = await db.batch([
+      ...made,
+      suspendNewTokenStatement(db, tokenId, resolved.caller.author.id),
+      // Story 16.8: whoever made it may have deleted their account meanwhile, which finds such a token by the entry above.
+      db
+        .prepare(
+          "UPDATE studio_mcp_tokens SET revoked_at = ?1 WHERE id = ?2 AND NOT EXISTS (SELECT 1 FROM studio_org_members WHERE org_id = ?3 AND user_id = ?4)",
+        )
+        .bind(nowIso, tokenId, orgId, resolved.caller.userId),
+    ]);
+    if ((written.at(-1)?.meta.changes ?? 0) > 0)
+      return c.json({ error: { code: "FORBIDDEN_ORG", message: "Caller is not a member of this organization" } }, 403);
 
     const tokenRecord = {
       id: tokenId,

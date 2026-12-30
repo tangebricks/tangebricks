@@ -47,3 +47,8 @@ One person can download 30 files an hour, parts included. An operator changes th
 
 A suspended person can't download anything. [Suspend a person or an organization](sign-up-controls.md#suspend-a-person-or-an-organization) says what the operator does when somebody asks for a copy. If your Studio wants confirmed email addresses, confirm yours first.
 
+## For operators: what a download takes
+
+Studio reads one project at a time and sends it on before it reads the next, so a large organization needs no more memory than its largest project. A project takes one database query and one call to its own store. One file stops before 900 of the 1,000 queries that Cloudflare allows a request on its free plan.
+
+Measured on a developer's computer, not on Cloudflare: 20 projects with 200 revisions each and 5,000 log entries, 12.7 MB, took 36 queries, about 24,000 rows read and 0.3 seconds, of which about 0.1 seconds was work of Studio itself. That is more than the 10 milliseconds of computing time a request has on the free plan, so there only a small file is sure to work. A file that Cloudflare stops has no `end`. On the paid plan the limit is far away.

@@ -543,6 +543,8 @@ export const EXPORT_TABLES: Readonly<Record<string, TableExport>> = {
   studio_project_purges: { leftOut: "Names of deleted projects until their contents are removed" },
   studio_deletions: { leftOut: "Ids of what was deleted, so that nothing is written for it any more" },
 
+  studio_person_closings: { leftOut: "Ids of deleted accounts whose open connections may not be closed yet" },
+
   studio_sign_up_list: {
     person: {
       name: "waitingList",
