@@ -71,7 +71,7 @@ Every package on the publish list is built when packed. The list is computed by 
 production- and beta-tier brick (`evidence/brick-tiers.json`), `@tangebricks/sdk`, `@tangebricks/telemetry`,
 `@tangebricks/cli`, `@tangebricks/mcp-server` and `@tangebricks/create` (`npm create @tangebricks`, see
 [quick-start.md](quick-start.md)), and the packages those need at run time (`@tangebricks/assembler`, `blueprint`,
-`runtime`, `core-nodes` and `gateway-adapters`): 44 packages today. Experimental bricks, the apps, and the
+`runtime`, `core-nodes` and `gateway-adapters`): 45 packages today. Experimental bricks, the apps, and the
 `deploy`, `harness` and `integrations` packages are never on it, and a listed package that depends on one of them fails
 the check, naming both.
 

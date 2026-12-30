@@ -178,6 +178,26 @@ describe("nothing the gate says contains the key", () => {
   });
 });
 
+describe("OAuth sign-in for /mcp (story 14.10): the two metadata documents", () => {
+  const paths = ["/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server"];
+  const status = async (options: { publicMode?: boolean; mcpOAuth?: boolean }, path: string, method = "GET") => {
+    const app = { fetch: () => new Response("app", { status: 299 }) };
+    const res = await createGatedWorker({ app, demoHtml: "", ...options }).fetch(new Request(`https://x.test${path}`, { method }), { POC_ACCESS_KEY: KEY }, {});
+    return res.status;
+  };
+
+  test("skip the key only in a public app that offers it, by GET, and at exactly those paths", async () => {
+    for (const path of paths) {
+      expect(await status({ publicMode: true, mcpOAuth: true }, path)).toBe(299);
+      expect(await status({ publicMode: true }, path)).toBe(401);
+      expect(await status({ mcpOAuth: true }, path)).toBe(401);
+      expect(await status({ publicMode: true, mcpOAuth: true }, path, "POST")).toBe(401);
+      expect(await status({ publicMode: true, mcpOAuth: true }, `${path}/x`)).toBe(401);
+    }
+    expect(await status({ publicMode: true, mcpOAuth: true }, "/.well-known/oauth-protected-resource")).toBe(401);
+  });
+});
+
 describe("sameSecret", () => {
   test("equal strings match and any difference does not", async () => {
     expect(await sameSecret(KEY, KEY)).toBe(true);

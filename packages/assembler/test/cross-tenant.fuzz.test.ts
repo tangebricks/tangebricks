@@ -363,7 +363,7 @@ function adminClassOf(route: RouteInfo): string | undefined {
  * Routes that answer without a signed-in user by design, so UNAUTH does not attack them. Each has a reason; everything
  * else must refuse an anonymous caller with 401/403.
  */
-const PUBLIC_ROUTES: Array<{ pattern: RegExp; reason: string }> = [
+const PUBLIC_ROUTES: Array<{ pattern: RegExp; methods?: string[]; reason: string }> = [
   { pattern: /^\/(healthz|readyz|openapi\.json)$/, reason: "health and OpenAPI endpoints, no tenant data" },
   // Story 14.7: a user's own sessions, email change and account deletion are not public, so UNAUTH attacks them.
   {
@@ -385,11 +385,28 @@ const PUBLIC_ROUTES: Array<{ pattern: RegExp; reason: string }> = [
     reason:
       "omnichannel-outbound's outbox read (story 3.3) has its own gate (the deployment's access key or a platform operator) and answers anyone else with the app's 404, like a path that does not exist",
   },
+  // Story 14.10. The rest of mcp-oauth needs a real session, which this app's stand-in identity never gives, so here it only
+  // proves that others are refused; one person against another's connection is in mcp-oauth.attack.test.ts.
+  {
+    pattern: /^\/\.well-known\/oauth-(protected-resource\/mcp|authorization-server)$/,
+    reason: "OAuth metadata (RFC 9728, RFC 8414): a client reads it before anybody has signed in; it names only this app's own addresses",
+  },
+  {
+    pattern: /^\/api\/mcp-oauth\/(register|token|revoke)$/,
+    reason:
+      "OAuth endpoints called by the client program, not by a person: registration is open, stores nothing and is limited by address; for the others the code with its PKCE verifier or the token is the proof",
+  },
+  {
+    pattern: /^\/api\/mcp-oauth\/authorize$/,
+    methods: ["GET"],
+    reason:
+      "the OAuth consent page: a request without a valid client is refused (400) before anybody is asked to sign in; signed out it shows only links to sign in and to this same request (mcp-oauth.attack.test.ts)",
+  },
   { pattern: /^\/api\/users\/:[^/]+\/profile$/, reason: "user-profile public profile lookup by design (returns only public fields)" },
 ];
 
 function publicReason(route: RouteInfo): string | undefined {
-  return PUBLIC_ROUTES.find((p) => p.pattern.test(route.path))?.reason;
+  return PUBLIC_ROUTES.find((p) => p.pattern.test(route.path) && (!p.methods || p.methods.includes(route.method)))?.reason;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

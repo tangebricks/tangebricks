@@ -95,7 +95,7 @@ Multi-tenant data isolation is enforced at the database abstraction layer throug
 
 ### 2. Continuous AST Query Linter (`lint:tenant`)
 The repository enforces tenant boundary isolation continuously via `pnpm lint:tenant` (`scripts/lint-tenant-queries.ts`):
-- Automatically scans TypeScript source files across all 42 bricks against catalog-derived tenant migrations.
+- Automatically scans TypeScript source files across all 43 bricks against catalog-derived tenant migrations.
 - Reads the SQL itself (AD-V2, story 0.7): every query string that touches a tenant table must carry a `workspace_id` predicate in its WHERE clause (an INSERT, a `workspace_id` column), whether it is run by `db.prepare(...)`, `scoped().raw()`, `global()` or `systemScope()`.
 - Unscoped queries fail CI unless exempted by name with a reason: a `{ file, table, reason }` entry in `scripts/tenant-lint-allowlist.json`, or a `// tenant-lint: allow <reason>` comment above the query.
 

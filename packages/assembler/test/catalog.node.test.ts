@@ -24,7 +24,7 @@ describe("the committed catalog", () => {
 
   test("holds every brick that has a manifest, and nothing else", () => {
     expect(Object.keys(catalog.bricks).sort()).toEqual(brickDirs.sort());
-    expect(brickDirs.length).toBe(42);
+    expect(brickDirs.length).toBe(43);
   });
 
   test("a retired brick is out of the catalog and the brick that replaces it is in it; the list is not part of catalogVersion", () => {

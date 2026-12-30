@@ -200,10 +200,13 @@ export function handlePreflight(request: Request, allowList: readonly string[]):
   return new Response(null, { status: 204, headers });
 }
 
-/** Adds the CORS response headers for an allowed cross-origin caller. Returns the response to send. */
+/**
+ * Adds the CORS response headers for an allowed cross-origin caller. Returns the response to send. A response that says
+ * `Cross-Origin-Resource-Policy: same-origin` gets none: its route wants no other origin to read it, allowed or not.
+ */
 export function applyCorsHeaders(request: Request, response: Response, allowList: readonly string[]): Response {
   const origin = corsOrigin(request, allowList);
-  if (!origin || response.status === 101) return response;
+  if (!origin || response.status === 101 || response.headers.get("cross-origin-resource-policy") === "same-origin") return response;
   const set = (headers: Headers) => {
     headers.set("access-control-allow-origin", origin);
     headers.set("access-control-allow-credentials", "true");
