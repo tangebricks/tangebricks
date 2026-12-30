@@ -61,6 +61,7 @@ import {
   revertOpsPastRetired,
   semanticHash,
   triggerKindOf,
+  withEndedStepKeys,
   withProposalDescription,
 } from "@tangebricks/blueprint";
 
@@ -2056,7 +2057,7 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
         summary: `Revert to revision ${input.targetRevision}`,
         ops: revertOpsPastRetired(revertOps, currentState, catalog),
       },
-      { builtHere: true },
+      { builtHere: true, exact: true },
     );
   }
 
@@ -2079,17 +2080,26 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     }));
   }
 
+  /** The fingerprints of the inverses this project stored with its revisions, of those revisions whose inverses have `text`. */
+  private storedInverses(text: string): Set<string> {
+    const rows = this.ctx.storage.sql
+      .exec<{ inverse_ops_json: string }>("SELECT inverse_ops_json FROM revisions WHERE instr(inverse_ops_json, ?) > 0", text)
+      .toArray();
+    return new Set(rows.flatMap((row) => (JSON.parse(row.inverse_ops_json) as unknown[]).map(inverseFingerprint)));
+  }
+
+  /** The caller's ops, then those that end the keys of the steps they remove. An undo of an older removal keeps the step's key. */
+  private endStepKeys(state: BlueprintState, parsed: readonly Op[], raw: readonly unknown[], revision: number): unknown[] {
+    let undone: Set<string> | undefined;
+    const putsBack = (op: Op) => (undone ??= this.storedInverses('"type":"add_node"')).has(inverseFingerprint(op));
+    return [...raw, ...withEndedStepKeys(state, parsed, catalog, { idPrefix: `end-key-r${revision}`, putsBack }).slice(parsed.length)];
+  }
+
   /** A 422 when an op carries `restore` but is not an inverse a revision of this project stored; else null. */
   private refuseUnstoredRestore(ops: readonly unknown[]): ApplyBatchOutcome | null {
     const restoring = ops.filter(carriesRestore);
     if (restoring.length === 0) return null;
-    const rows = this.ctx.storage.sql
-      .exec<{ inverse_ops_json: string }>(`SELECT inverse_ops_json FROM revisions WHERE inverse_ops_json LIKE '%"restore":true%'`)
-      .toArray();
-    const stored = new Set<string>();
-    for (const row of rows) {
-      for (const inv of JSON.parse(row.inverse_ops_json) as unknown[]) stored.add(inverseFingerprint(inv));
-    }
+    const stored = this.storedInverses('"restore":true');
     const stray = restoring.find((op) => !stored.has(inverseFingerprint(op)));
     if (!stray) return null;
     const opId = typeof (stray as { opId?: unknown }).opId === "string" ? (stray as { opId: string }).opId : "op";
@@ -2113,11 +2123,12 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
   /**
    * `builtHere`: this object made the ops for the current revision (a revert, an import, an accepted proposal), so they are
    * always a new change. Only a caller's ops can be a retry of a change already committed under the same op ids.
+   * `exact`: the ops give a whole state (an earlier revision, an imported blueprint) with the keys it has: none are ended.
    * `onCommit` runs in the transaction that commits the revision: what it writes is kept or dropped with it.
    */
   public async applyBatch(
     rawInput: ApplyOpsInput,
-    { builtHere = false, onCommit }: { builtHere?: boolean; onCommit?: (revision: number) => void } = {},
+    { builtHere = false, exact = false, onCommit }: { builtHere?: boolean; exact?: boolean; onCommit?: (revision: number) => void } = {},
   ): Promise<ApplyBatchOutcome> {
     this.ensureTables();
     // Story 6.13: an imported API applied directly by a human records that human as the one who acknowledged its losses.
@@ -2255,6 +2266,9 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
         parsedIncomingOps.push(parsed.data as Op);
       }
 
+      // Story 14.15: a step's key ends with the step, by ops of this batch.
+      const ops = exact ? input.ops : this.endStepKeys(currentState, parsedIncomingOps, input.ops, currentRevision + 1);
+
       // 4. Stale baseRevision: check target overlap and auto-rebase if disjoint
       let rebasedFrom: number | undefined;
       if (input.baseRevision !== undefined && input.baseRevision < currentRevision) {
@@ -2338,7 +2352,7 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
           };
         }
 
-        const rebasedApplied = applyOps(currentState, input.ops, catalog);
+        const rebasedApplied = applyOps(currentState, ops, catalog);
         if (!rebasedApplied.ok) {
           const lastIntervening = interveningRows[interveningRows.length - 1];
           const fallbackRevision = lastIntervening ? Number(lastIntervening.revision) : currentRevision;
@@ -2379,7 +2393,7 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
         rebasedFrom = input.baseRevision;
       }
 
-      const applied = applyOps(currentState, input.ops, catalog);
+      const applied = applyOps(currentState, ops, catalog);
       if (!applied.ok) {
         return {
           ok: false,
@@ -2507,7 +2521,7 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
         input.author.client ?? null,
         input.author.onBehalfOf ?? null,
         summary,
-        JSON.stringify(input.ops),
+        JSON.stringify(ops),
         JSON.stringify(applied.inverseOps),
         nextSemanticHash,
         nowIso,
@@ -2552,7 +2566,7 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
         ok: true,
         status: 200,
         updatedAt: nowIso,
-        committedOps: parsedIncomingOps,
+        committedOps: [...parsedIncomingOps, ...(ops.slice(parsedIncomingOps.length) as Op[])],
         data: {
           project: input.project,
           ...(resolvedOrgId ? { orgId: resolvedOrgId } : {}),
@@ -4257,7 +4271,7 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
         ops,
         ...(input.dryRun ? { dryRun: true } : {}),
       },
-      { builtHere: true },
+      { builtHere: true, exact: true },
     );
   }
 }
