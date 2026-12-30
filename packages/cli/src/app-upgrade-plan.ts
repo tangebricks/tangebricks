@@ -693,6 +693,14 @@ function chooseMoves(input: {
     const together = (without.length > 0 ? without : needy(bricks)).map((move) => ({ move, problems: failed.problems }));
     for (const { move, problems } of alone.length > 0 ? alone : together) unwired.set(move.name, [...move.wiring, ...problems]);
   };
+  /** Bricks that change only their routes: the description of the app follows, and nothing holds them back when it cannot. */
+  const describe = (bricks: readonly PackageMove[], wiring: Wired): Wired => {
+    if (!bricks.some((m) => m.followUps.includes(ROUTES_CHANGED))) return wiring;
+    const result = input.wire(bricks);
+    if (!result.ok) return { ...wiring, stale: ["openapi.json", "mcp-tools.json"] };
+    const text = result.files["openapi.json"];
+    return { ...wiring, files: text === undefined ? {} : { "openapi.json": text }, stale: result.stale, operations: result.operations };
+  };
   const wanted = () => input.moves.filter((m) => input.consent(m) && m.held.length === 0 && !unwired.has(m.name));
   // First every brick that is wanted, also one that will wait for another: what is in its way is then named at once.
   for (;;) {
@@ -706,7 +714,8 @@ function chooseMoves(input: {
     const set = installableSet(input.packages, input.pins, new Set(moves.map((m) => m.name)));
     const bricks = moves.filter((m) => set.moving.has(m.name) && m.brick !== undefined);
     const wiring = wire(bricks);
-    if (wiring.ok) return { set, wiring, wired: new Set(needy(bricks).length > 0 ? bricks.map((m) => m.brick!) : []), unwired };
+    if (wiring.ok && needy(bricks).length === 0) return { set, wiring: describe(bricks, wiring), wired: new Set(), unwired };
+    if (wiring.ok) return { set, wiring, wired: new Set(bricks.map((m) => m.brick!)), unwired };
     blame(bricks, wiring);
   }
 }

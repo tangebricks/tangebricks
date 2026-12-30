@@ -9,6 +9,8 @@ import { join } from "node:path";
 
 /** Where the client is in an app. */
 export const API_TYPES = "client/api.types.ts";
+/** How the generated file starts, whichever release wrote it. */
+export const TYPES_START = "// The types of the app's API, written from openapi.json";
 const OPENAPI = "openapi.json";
 const METHODS = ["get", "post", "put", "patch", "delete"] as const;
 const COMPONENT = "#/components/schemas/";
@@ -192,7 +194,7 @@ export function apiTypes(document: unknown): string {
     declared.push(`${note}${literal ? `export interface ${name} ${type}` : `export type ${name} = ${type};`}`);
   }
   return [
-    `// The types of the app's API, written from ${OPENAPI} by \`npm run client\`. The next run writes it again, so change openapi.json and not this file.`,
+    `${TYPES_START} by \`npm run client\`. The next run writes it again, so change openapi.json and not this file.`,
     ...(left.length > 0
       ? [
           `// ${OPENAPI} does not describe the routes under these paths; call them with \`request()\` (client/api.ts):`,

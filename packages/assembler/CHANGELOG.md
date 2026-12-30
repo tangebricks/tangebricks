@@ -5,7 +5,7 @@
 ## Story 15.11 — answers in `openapi.json`
 
 - A declared brick route has a `2XX` answer and a `default` error answer; before, one `default` stood for both. The
-  placeholder of a brick that does not declare its routes says that it is one.
+  placeholder of a brick that does not declare its routes says that it is one. `X-Workspace-Id` is not required.
 
 ## Story 14.10 — OAuth sign-in at `/mcp`
 

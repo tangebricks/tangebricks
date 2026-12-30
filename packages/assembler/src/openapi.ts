@@ -1,4 +1,4 @@
-import { entityOpenApi, errorAnswer, parseEntities } from "@tangebricks/sdk";
+import { entityOpenApi, errorAnswer, parseEntities, workspaceHeaderParameter } from "@tangebricks/sdk";
 import type { Entity, EntityApiContext } from "@tangebricks/sdk";
 import type { Blueprint, BrickManifestFile, Catalog } from "./schemas.ts";
 import { resolveDeclaredRoutes } from "./declared-routes.ts";
@@ -195,8 +195,7 @@ function declaredOperation(brickId: string, resolved: ResolvedRoute): Record<str
       ? []
       : [{ BearerAuth: [] }, { SessionCookie: [] }];
   const parameters: Array<Record<string, unknown>> = [];
-  if (resolved.workspaceGuarded)
-    parameters.push({ name: "X-Workspace-Id", in: "header", required: true, schema: { type: "string" }, description: "Workspace context identifier" });
+  if (resolved.workspaceGuarded) parameters.push(workspaceHeaderParameter());
   for (const name of resolved.pathParams) parameters.push({ name, in: "path", required: true, schema: { type: "string" } });
   for (const [name, q] of Object.entries(route.query ?? {})) {
     parameters.push({
@@ -309,17 +308,7 @@ export function generateOpenApiSpec(
         ]
       : [{ BearerAuth: [] }, { SessionCookie: [] }];
 
-    const headerParameters = requiresTenancyGuard
-      ? [
-          {
-            name: "X-Workspace-Id",
-            in: "header",
-            required: true,
-            schema: { type: "string" },
-            description: "Workspace context identifier",
-          },
-        ]
-      : [];
+    const headerParameters = requiresTenancyGuard ? [workspaceHeaderParameter()] : [];
 
     // Story 6.11: a brick that declares its routes gets exactly those operations, never the prefix placeholders.
     if (brick.manifest.httpRoutes !== undefined) {

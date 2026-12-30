@@ -182,7 +182,8 @@ If other packages wait for that brick, npm cannot install it on its own either. 
 Some changes apply, but leave something for you:
 
 - a brick that adds or changes routes: the upgrade writes them into `openapi.json` and then the types of the
-  [typed client](typed-client.md). A changed route that you described in your own way there is kept and listed;
+  [typed client](typed-client.md). What you changed there stays, such as your description of an answer. When you and the
+  release changed the same part of a route, the route is left as it is and listed;
 - a brick that adds or changes MCP tools: `mcp-tools.json` is not regenerated, so the tools list stays as it was until
   you update it (compare with a fresh app as above);
 - a permission a brick adds, with the roles that have it by default;

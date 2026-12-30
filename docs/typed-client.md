@@ -89,7 +89,8 @@ npx @tangebricks/cli@latest client
 ```
 
 It writes `client/` and the `client` script, puts the check in front of `npm run typecheck`, and corrects how
-`openapi.json` describes the answers of your tables. It changes no other code. Look at the change with `git diff`.
+`openapi.json` describes the answers of your tables. What you changed there yourself stays, and so does a `client/api.ts` that is
+there already. It changes no other code. Look at the change with `git diff`.
 
 The `add-entity` of such an app does not write the types: run `npm run client` after it. `npm run typecheck` reminds you.
 

@@ -157,9 +157,12 @@ export function planWiring(input: WiringInput): WiringResult {
   const ours = input.files[OPENAPI];
   if (stale.includes(OPENAPI) && ours !== undefined) {
     const merged = mergeOpenApi(ours, before.files[OPENAPI]!, after.files[OPENAPI]!);
-    operations = merged.kept;
-    if (merged.text !== ours) files[OPENAPI] = merged.text;
-    stale.splice(stale.indexOf(OPENAPI), 1);
+    // Not JSON any more: it stays as it is, and is named as left behind.
+    if (merged) {
+      operations = merged.kept;
+      if (merged.text !== ours) files[OPENAPI] = merged.text;
+      stale.splice(stale.indexOf(OPENAPI), 1);
+    }
   }
   return { ok: true, files, changes, migrations, stale, operations, lock: JSON.parse(after.files["project.json"]!) as ProjectLock };
 }

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import ts from "typescript";
 import { afterAll, describe, expect, test, vi } from "vitest";
-import { entityOpenApi, parseEntities } from "@tangebricks/sdk";
+import { entityOpenApi, parseEntities, workspaceHeaderParameter } from "@tangebricks/sdk";
 import { catalog } from "../../assembler/catalog.generated.ts";
 import preset from "../../../presets/reference-ai-saas.blueprint.json" with { type: "json" };
 import { addClient } from "../src/add-client.ts";
@@ -281,15 +281,10 @@ describe("npm run client", () => {
 });
 
 describe("an app made before the client", () => {
-  /** openapi.json as an older release described a table: the record itself as the answer, and no query. */
+  /** openapi.json as release 0.6.0 wrote it for a table `notes`, with a route of the user's own. */
   const older = () => {
-    const doc = JSON.parse(JSON.stringify(tables(NOTES))) as {
-      paths: Record<string, Record<string, { parameters: Array<{ in: string }>; responses: unknown }>>;
-    };
-    const list = doc.paths["/api/notes"]!.get!;
-    list.parameters = list.parameters.filter((p) => p.in !== "query");
-    doc.paths["/api/notes/{id}"]!.get!.responses = { "200": { content: { "application/json": { schema: { $ref: "#/components/schemas/Notes" } } } } };
-    doc.paths["/api/mine"] = { get: { responses: {} } } as never;
+    const doc = JSON.parse(readFileSync(join(import.meta.dirname, "fixtures/openapi-before-client.json"), "utf8")) as { paths: Record<string, unknown> };
+    doc.paths["/api/mine"] = { get: { responses: {} } };
     return `${JSON.stringify(doc, null, 2)}\n`;
   };
 
@@ -314,6 +309,48 @@ describe("an app made before the client", () => {
     expect(addClient([], dir, (l) => lines.push(l))).toBe(0);
     expect(readFileSync(join(dir, "client/api.ts"), "utf8")).toBe("// mine\n");
     expect(lines.join("\n")).not.toContain("wrote");
+  });
+
+  test("the table is then described as in a new app", () => {
+    const { paths, components } = JSON.parse(describeTables(older(), NOTES)) as { paths: Record<string, unknown>; components: { schemas: unknown } };
+    delete paths["/api/mine"];
+    const now = JSON.parse(JSON.stringify(tables(NOTES))) as { paths: unknown; components: { schemas: unknown } };
+    expect(paths).toEqual(now.paths);
+    expect(components.schemas).toEqual(now.components.schemas);
+  });
+
+  test("what the user changed in openapi.json stays, now and when the command runs again", () => {
+    type Doc = {
+      paths: Record<string, Record<string, Record<string, unknown>>>;
+      components: { schemas: Record<string, { properties: Record<string, unknown> }> };
+    };
+    const doc = JSON.parse(older()) as Doc;
+    const own = {
+      "200": { description: "my answer", content: { "application/json": { schema: { type: "object", properties: { mine: { type: "string" } } } } } },
+    };
+    doc.paths["/api/notes/{id}"]!.get!.responses = own;
+    doc.paths["/api/notes"]!.get!.summary = "My notes";
+    doc.components.schemas.Notes!.properties.extra = { type: "string" };
+    delete doc.paths["/api/notes/{id}"]!.delete;
+    const once = describeTables(JSON.stringify(doc), NOTES);
+    const after = JSON.parse(once) as Doc;
+    expect(after.paths["/api/notes/{id}"]!.get!.responses).toEqual(own);
+    expect(after.paths["/api/notes/{id}"]!.delete).toBeUndefined();
+    expect(after.paths["/api/notes"]!.get!.summary).toBe("My notes");
+    expect(JSON.stringify(after.paths["/api/notes"]!.get!.responses)).toContain('"total"');
+    expect(Object.keys(after.components.schemas.Notes!.properties)).toContain("extra");
+    expect(Object.keys(after.components.schemas.Notes!.properties)).not.toContain("workspace_id");
+    expect(describeTables(once, NOTES)).toBe(once);
+  });
+
+  test("a client/api.types.ts of the user's own is not overwritten", () => {
+    const own = { "package.json": "{}", "openapi.json": older(), "client/api.types.ts": "export type Mine = 1;\n" };
+    const dir = write("own-types", own);
+    const lines: string[] = [];
+    expect(addClient([], dir, (l) => lines.push(l))).toBe(1);
+    expect(lines.join()).toContain("client/api.types.ts is there already");
+    for (const [path, text] of Object.entries(own)) expect(readFileSync(join(dir, path), "utf8")).toBe(text);
+    expect(existsSync(join(dir, "scripts"))).toBe(false);
   });
 
   test("scripts of the user's own are kept, with a note", () => {
@@ -344,17 +381,17 @@ describe("openapi.json in an upgrade", () => {
     const before = doc({ "/a": { get: op("a") }, "/b": { get: op("b") }, "/c": { post: op("c") }, "/d": { get: op("d") }, "/e": { get: op("e") } });
     const after = doc({ "/a": { get: op("a", query), post: op("a2") }, "/c": { post: op("c", query) }, "/d": { get: op("d", query) }, "/e": { get: op("e") } });
     const ours = doc({
-      // Worded by an older release: only its answers differ.
+      // The user says what it answers; the release changes what it takes.
       "/a": { get: { ...op("a"), responses: { "200": {} } } },
       "/b": { get: op("b"), post: op("mine") },
       "/c": { post: op("c", { parameters: [{ name: "own", in: "query" }] }) },
       "/e": { get: op("e", { summary: "my words" }) },
     });
-    const { text, kept } = mergeOpenApi(ours, before, after);
+    const { text, kept } = mergeOpenApi(ours, before, after)!;
     expect(kept).toEqual(["POST /c"]);
     expect(JSON.parse(text)).toEqual({
       paths: {
-        "/a": { get: op("a", query), post: op("a2") },
+        "/a": { get: { ...op("a", query), responses: { "200": {} } }, post: op("a2") },
         "/b": { post: op("mine") },
         "/c": { post: op("c", { parameters: [{ name: "own", in: "query" }] }) },
         "/e": { get: op("e", { summary: "my words" }) },
@@ -362,5 +399,23 @@ describe("openapi.json in an upgrade", () => {
       components: { schemas: { Mine: {} }, securitySchemes: {} },
     });
     expect(mergeOpenApi(ours, before, before)).toEqual({ text: ours, kept: [] });
+    expect(mergeOpenApi("{", before, after)).toBeUndefined();
+  });
+
+  test("an operation as an older release worded it is not taken for the user's", () => {
+    const header = (required: boolean, description: string) => ({ name: "X-Workspace-Id", in: "header", required, schema: { type: "string" }, description });
+    const json = { "application/json": { schema: { type: "object", additionalProperties: true } } };
+    const older = {
+      ...op("a", { parameters: [header(true, "Workspace context identifier")] }),
+      responses: { default: { description: "The route's JSON answer: its own status, and `{ error: { code, message } }` on a refusal", content: json } },
+    };
+    const now = (more: object[]) => ({
+      ...op("a", { parameters: [workspaceHeaderParameter(), ...more] }),
+      responses: { "2XX": { content: json }, default: {} },
+    });
+    const next = now([{ name: "q", in: "query" }]);
+    const { text, kept } = mergeOpenApi(doc({ "/a": { get: older } }), doc({ "/a": { get: now([]) } }), doc({ "/a": { get: next } }))!;
+    expect(kept).toEqual([]);
+    expect(JSON.parse(text).paths).toEqual({ "/a": { get: next } });
   });
 });

@@ -367,9 +367,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`openapi.json` describes a table's routes as they answer.** A record comes as `{ item }`, a list has `total`, `limit` and
   `offset`, a delete answers `{ deleted: true }`, an optional field can be null, and there is no `workspace_id`. The list's
-  `limit` and `offset` and the error answers are described too. The routes themselves did not change.
+  `limit` and `offset` and the error answers are described too, and `X-Workspace-Id` is no longer required, because an API
+  key has its own workspace. The routes themselves did not change.
 - An app's MCP tool that lists a table takes `limit` and `offset`, so an agent can read past the first 50 rows.
-- `tangebricks upgrade` writes the routes a new brick release changes into `openapi.json`. Before, it only said that they changed.
+- `tangebricks upgrade` writes the routes a new brick release changes into `openapi.json`, and keeps what
+  you changed there. Before, it only said that they changed.
 - **A checkout buys the plan as it was offered** (subscription-plans 5.0.0). If a plan's interval was changed while a checkout was
   open, the payment gave the new interval at the old amount: 900 for a month became a year, and a paid year could become a
   month. The order now keeps the interval and the plan credits it was started with. Open checkouts from before the upgrade

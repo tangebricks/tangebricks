@@ -46,6 +46,12 @@ export function errorAnswer(): Json {
   return { description: "Refused or failed", content: { "application/json": { schema } } };
 }
 
+/** The workspace header of a guarded route. Not required: an API key has its own workspace (a session must send it). */
+export function workspaceHeaderParameter(): Json {
+  const description = "The workspace of the call. A session must send it; an API key has its own workspace and can leave it out";
+  return { name: "X-Workspace-Id", in: "header", required: false, schema: { type: "string" }, description };
+}
+
 /** The OpenAPI component schemas and path items of one entity's CRUD routes. */
 export function entityOpenApi(
   entity: Pick<Entity, "name" | "fields">,
@@ -80,9 +86,7 @@ export function entityOpenApi(
         { SessionCookie: [], WorkspaceHeader: [] },
       ]
     : [{ BearerAuth: [] }, { SessionCookie: [] }];
-  const header = context.workspaceHeader
-    ? [{ name: "X-Workspace-Id", in: "header", required: true, schema: { type: "string" }, description: "Workspace context identifier" }]
-    : [];
+  const header = context.workspaceHeader ? [workspaceHeaderParameter()] : [];
   const brick = context.brick ? { "x-px-brick": context.brick } : {};
   const op = (verb: string, summary: string): Json => ({
     operationId: `${verb}_${entity.name}`,

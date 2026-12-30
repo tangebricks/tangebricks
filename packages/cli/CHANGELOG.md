@@ -8,7 +8,7 @@
   front of `tsc` in `npm run typecheck`. `add-entity` writes the types again.
 - `tangebricks client` adds them to an app made before, and describes its tables in `openapi.json` as the SDK does now.
 - `tangebricks upgrade` merges the operations a release changes into `openapi.json` (`src/app-openapi.ts`), then runs
-  `npm run client`. One the user described in another way is kept and listed.
+  `npm run client`. What the user changed stays; an operation both changed in the same part is kept and listed.
 
 ## Story 14.11 — a schedule that stays off holds nothing back
 
