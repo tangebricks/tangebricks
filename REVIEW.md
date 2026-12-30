@@ -115,7 +115,7 @@ only guard: spend your time there.
   name every op; that the two lists are complete is **not checked**.
 - A Studio route that deploys, promotes, rolls back, reverts or imports calls `gateDestructiveAction`, which uses
   `requireApproval` (`apps/studio-api/src/approvals.ts`), and is listed in `APPROVAL_GATED_ROUTES`
-  (`apps/studio-api/src/index.ts`), so a failed action gives the approval back. Existing routes:
+  (`apps/studio-api/src/approval-gate.ts`), so a failed action gives the approval back. Existing routes:
   `apps/studio-api/test/approvals.test.ts`. A new route without the gate: **not checked**.
 - An approval is bound to everything that changes the outcome. A new option on a gated route goes into the target or
   `computePlanFingerprint` (`apps/studio-api/src/approvals.ts`). **Not checked** for a new option.

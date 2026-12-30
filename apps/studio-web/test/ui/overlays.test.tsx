@@ -19,6 +19,8 @@ import { INSPECTOR_DEFAULT, INSPECTOR_MAX, INSPECTOR_MIN, Inspector, inspectorWi
 import type { InspectorHandle } from "../../src/ui/inspector.tsx";
 import { DIALOG_ON_SHEET_ERROR } from "../../src/ui/lib/layers.ts";
 import { DIALOG_MOTION, ENTER_MOTION, SCRIM_MOTION, SHEET_MOTION } from "../../src/ui/lib/utils.ts";
+import { Popover } from "../../src/ui/popover.tsx";
+import { Select } from "../../src/ui/select.tsx";
 import { Sheet } from "../../src/ui/sheet.tsx";
 import type { SheetConfirm } from "../../src/ui/sheet.tsx";
 import { TOAST_DURATION, TOAST_MOTION, Toaster, dismissToast, toast } from "../../src/ui/toast.tsx";
@@ -335,6 +337,66 @@ describe("Inspector", () => {
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(item));
+  });
+
+  it("story 14.28: Esc with a popup of the panel open closes only the popup, also while focus is still on its button", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(
+      <Inspector type="Step" name="Parse the invoice" unsavedCount={1} onSave={() => undefined} onClose={onClose}>
+        <Popover title="Fields" trigger={<Button>Open fields</Button>}>
+          <p>status</p>
+        </Popover>
+        <Select aria-label="Operator" options={[{ value: "eq", label: "is" }]} value="eq" onValueChange={() => undefined} />
+      </Inspector>,
+    );
+    for (const [button, popup] of [
+      [screen.getByRole("button", { name: "Open fields" }), "dialog"],
+      [screen.getByRole("combobox", { name: "Operator" }), "listbox"],
+    ] as const) {
+      await user.click(button);
+      await screen.findByRole(popup);
+      // Focus as it is before the popup takes it.
+      act(() => button.focus());
+      expect(button.getAttribute("aria-expanded")).toBe("true");
+      fireEvent.keyDown(button, { key: "Escape" });
+      await waitFor(() => expect(screen.queryByRole(popup)).toBeNull());
+      expect(screen.queryByRole("dialog", { name: "Discard changes?" })).toBeNull();
+    }
+    // Nothing is open any more: Esc is the inspector's again.
+    act(() => screen.getByRole("button", { name: "Open fields" }).focus());
+    await user.keyboard("{Escape}");
+    await screen.findByRole("dialog", { name: "Discard changes?" });
+    // The question takes focus a frame after it shows, too: an Esc before that answers it (keeps the edits).
+    const panel = document.querySelector<HTMLElement>("[data-slot=inspector]")!;
+    fireEvent.keyDown(panel, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Discard changes?" })).toBeNull());
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("story 14.28: Esc with only a tooltip showing on a popup's button still closes the inspector", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(
+      <Inspector type="Step" name="Parse the invoice" onClose={onClose}>
+        <Popover
+          title="Fields"
+          trigger={
+            <Button disabled disabledReason="You can only view this project">
+              Open fields
+            </Button>
+          }
+        >
+          <p>status</p>
+        </Popover>
+      </Inspector>,
+    );
+    const button = screen.getByRole("button", { name: "Open fields" });
+    await user.hover(button);
+    await waitFor(() => expect(button.hasAttribute("data-popup-open")).toBe(true));
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.keyDown(document.querySelector("[data-slot=inspector]")!, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("with focusOnOpen false, opening leaves focus where it is (story 9.3: the canvas keeps arrow keys on its steps)", async () => {

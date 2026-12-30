@@ -117,4 +117,64 @@ test.describe("Step Inspector (story 9.3)", () => {
     await page.getByRole("dialog", { name: "Discard changes?" }).getByRole("button", { name: "Discard changes" }).click();
     await expect.poll(() => new URL(page.url()).pathname).toBe(`/p/${project}/overview`);
   });
+
+  // Opening "Data from earlier steps" moves focus into it on the next animation frame. On a slow page a person sees it and
+  // presses Esc before that frame, with focus still on its button in the inspector. The test holds the page's animation
+  // frames so that this order happens every time.
+  test("story 14.28: Esc pressed before focus has moved into Data from earlier steps closes only that, and the step's settings stay", async ({ page }) => {
+    await page.addInitScript(() => {
+      const request = window.requestAnimationFrame.bind(window);
+      const cancel = window.cancelAnimationFrame.bind(window);
+      const held = new Map<number, FrameRequestCallback>();
+      let holding = false;
+      // Far above the browser's own ids, and never -1: Floating UI cancels -1 for "no frame".
+      let next = 1_000_000_000;
+      window.requestAnimationFrame = (callback) => {
+        if (!holding) return request(callback);
+        held.set(next, callback);
+        return next++;
+      };
+      window.cancelAnimationFrame = (id) => {
+        if (!held.delete(id)) cancel(id);
+      };
+      (window as unknown as { __holdFrames: (hold: boolean) => void }).__holdFrames = (hold) => {
+        holding = hold;
+        if (hold) return;
+        for (const callback of held.values()) request(callback);
+        held.clear();
+      };
+    });
+    const holdFrames = (hold: boolean) => page.evaluate((h) => (window as unknown as { __holdFrames: (hold: boolean) => void }).__holdFrames(h), hold);
+
+    await signIn(page);
+    await newProject(page);
+    await page.getByTestId("sidebar-item-workflows").click();
+    await newWorkflow(page, "Low balance");
+    await chooseTrigger(page, "webhook");
+    await addStep(page, "trigger", "core.if", { search: "if", id: "node-if-2" });
+    await selectStep(page, "node-if-2");
+    // An edit in progress: closing the settings would ask to discard it.
+    await fillSetting(page, "value", "50");
+
+    const open = setting(page, "field").getByRole("button", { name: "Data from earlier steps" });
+    const tree = page.getByRole("tree", { name: "Upstream fields" });
+    await holdFrames(true);
+    await open.click();
+    await expect(tree).toBeVisible();
+    await expect(open).toBeFocused();
+    await page.keyboard.press("Escape");
+    await holdFrames(false);
+    await expect(tree).toHaveCount(0);
+    await expect(page.getByRole("dialog", { name: "Discard changes?" })).toHaveCount(0);
+    await expect(page.getByTestId("step-inspector")).toHaveAttribute("data-step", "node-if-2");
+    await expect(open).toBeFocused();
+
+    // It opens again and takes a pill; the edit is still there. The next Esc, with nothing open, is the inspector's.
+    await insertPill(page, "field", "trigger", "body");
+    await expect(pills(page, "field")).toHaveCount(1);
+    await expect(setting(page, "value").locator("[data-slot=expression-editor]")).toHaveText("50");
+    await open.focus();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: "Discard changes?" })).toBeVisible();
+  });
 });
