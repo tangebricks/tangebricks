@@ -253,7 +253,12 @@ describe("More", () => {
     ).toEqual(["Call the bank"]);
     await userEvent.setup().click(within(confirm).getByTestId("more-confirm-go"));
     await waitFor(() => expect(sent.some((r) => r.url.endsWith("/workflows/wf-billing/runs"))).toBe(true));
-    expect(sent.find((r) => r.url.endsWith("/workflows/wf-billing/runs"))?.body).toMatchObject({ mode: "run", env: "preview", usePinnedOutputs: false });
+    expect(sent.find((r) => r.url.endsWith("/workflows/wf-billing/runs"))?.body).toMatchObject({
+      mode: "run",
+      env: "preview",
+      usePinnedOutputs: false,
+      connectionSteps: ["call"],
+    });
   });
 
   it("Run for real never uses pinned data, even with Use pinned data on", async () => {

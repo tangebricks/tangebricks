@@ -179,7 +179,14 @@ describe("story 9.7: test a step and the workflow", () => {
     await waitFor(() => expect(screen.getByTestId("workflow-test-result").getAttribute("data-passed")).toBe("true"));
     const run = requests.find((r) => r.url.endsWith("/workflows/wf_alert/runs"));
     // A test, in preview: no environment is sent (production never runs a test).
-    expect(run?.body).toEqual({ triggerPayload: { balance: 20 }, mode: "test", usePinnedOutputs: true });
+    expect(run?.body).toEqual({
+      triggerPayload: { balance: 20 },
+      mode: "test",
+      usePinnedOutputs: true,
+      listedWorkflow: JSON.parse(
+        JSON.stringify((({ nodes, edges }) => ({ nodes, edges }))(useStudioStore.getState().projectState!.workflows.find((w) => w.id === "wf_alert")!)),
+      ),
+    });
     expect(screen.getByTestId("workflow-test-not-sent-send").textContent).toBe("Send message");
     expect(screen.queryByTestId("workflow-test-sent-for-real")).toBeNull();
     expect(screen.getByTestId("workflow-test-result").textContent).toContain(WORKFLOW_TEST_COPY.nothingLeft);
@@ -197,6 +204,57 @@ describe("story 9.7: test a step and the workflow", () => {
     expect(screen.getByTestId("test-step-not-sent")).toBeTruthy();
     expect(screen.getByTestId("test-step-output-table").textContent).toContain("priya@example.com");
     expect(screen.queryByTestId("pin-node-output-button")).toBeNull();
+  });
+
+  test("Test names the steps that can really send before it runs, and lets only those use a saved connection", async () => {
+    signIn("owner", { selection: { kind: "workflow", id: "wf_alert" } });
+    useStudioStore.setState((s) => ({
+      projectState: {
+        ...s.projectState!,
+        workflows: s.projectState!.workflows.map((w) =>
+          w.id === "wf_alert"
+            ? {
+                ...w,
+                nodes: [...w.nodes, { id: "call", type: "core.http_request", label: "Call API", data: { method: "post", url: "https://example.com/hook" } }],
+              }
+            : w,
+        ),
+      },
+    }));
+    mockFetch((url, method) => (url.endsWith("/workflows/wf_alert/runs") && method === "POST" ? json(testRunResponse()) : null));
+    render(<WorkflowsPage workflowId={null} />);
+    fireEvent.click(screen.getByTestId("workflow-test-button"));
+    const popover = await screen.findByTestId("workflow-test");
+    const before = within(popover).getByTestId("workflow-test-will-send");
+    expect(before.textContent).toContain(WORKFLOW_TEST_COPY.willSend(1));
+    expect(within(before).getByTestId("workflow-test-will-send-call").textContent).toBe("Call API");
+    fireEvent.click(within(popover).getByTestId("workflow-test-run"));
+    await waitFor(() => expect(requests.some((r) => r.url.endsWith("/workflows/wf_alert/runs"))).toBe(true));
+    expect(requests.find((r) => r.url.endsWith("/workflows/wf_alert/runs"))?.body).toMatchObject({ mode: "test", connectionSteps: ["call"] });
+  });
+
+  test("a test refused because the workflow changed loads the workflow again", async () => {
+    signIn("owner", { selection: { kind: "workflow", id: "wf_alert" } });
+    const { projectState } = useStudioStore.getState();
+    const project = useStudioStore.getState().activeProjectId!;
+    const changed = {
+      ...projectState!,
+      workflows: projectState!.workflows.map((w) =>
+        w.id === "wf_alert" ? { ...w, nodes: [...w.nodes, { id: "call", type: "core.http_request", label: "Call API", data: {} }] } : w,
+      ),
+    };
+    mockFetch((url, method) => {
+      if (url.endsWith("/workflows/wf_alert/runs") && method === "POST")
+        return json({ error: { code: "WORKFLOW_CHANGED_SINCE_LISTED", message: "changed" } }, 409);
+      return url.endsWith(`/api/projects/${project}`) ? json({ project, revision: 99, state: changed, readiness: { ready: true, needs: [] } }) : null;
+    });
+    render(<WorkflowsPage workflowId={null} />);
+    fireEvent.click(screen.getByTestId("workflow-test-button"));
+    const popover = await screen.findByTestId("workflow-test");
+    expect(within(popover).queryByTestId("workflow-test-will-send")).toBeNull();
+    fireEvent.click(within(popover).getByTestId("workflow-test-run"));
+    expect((await screen.findByTestId("workflow-test-will-send-call")).textContent).toBe("Call API");
+    expect(screen.getByTestId("workflow-test-request-error").textContent).toContain("The workflow changed, so nothing was run.");
   });
 
   test("a failed test run lists the step's what, why and fix; Show opens that step's Test tab; sent for real is a warning", async () => {

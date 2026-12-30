@@ -21,6 +21,7 @@ import {
   writeSecretRefs,
 } from "../secret-writes.ts";
 import type { BlueprintWriteAnswer, SecretWrite } from "../secret-writes.ts";
+import { secretUsesOf } from "../secret-uses.ts";
 import { isLivePaymentCredential } from "../../../../packages/deploy/src/target.ts";
 
 // A field left out keeps what the ref already has; a new ref gets the usual one (an API key for app "custom", every environment).
@@ -79,48 +80,7 @@ export function createSecretRoutes() {
     const stub = getBlueprintStub(c.env, project);
     const stateRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
     const current = (await stateRes.json()) as ProjectStatePayload;
-    const secretRefs = current.state?.secretRefs ?? [];
-
-    const usedByMap = new Map<
-      string,
-      Array<{
-        targetKind: "brick" | "node" | "connection";
-        targetId: string;
-        secretName: string;
-      }>
-    >();
-    for (const sr of secretRefs) {
-      const list = usedByMap.get(sr.ref) ?? [];
-      list.push({
-        targetKind: sr.targetKind === "connection" ? "node" : sr.targetKind,
-        targetId: sr.targetId,
-        secretName: sr.secretName,
-      });
-      usedByMap.set(sr.ref, list);
-    }
-
-    for (const wf of current.state?.workflows ?? []) {
-      for (const node of wf.nodes ?? []) {
-        const dataRec = (node.data as Record<string, unknown> | undefined) ?? {};
-        const nodeConnRef =
-          typeof dataRec.connectionRef === "string" && dataRec.connectionRef.trim()
-            ? dataRec.connectionRef.trim()
-            : typeof dataRec.connection === "string" && dataRec.connection.trim()
-              ? dataRec.connection.trim()
-              : null;
-        if (nodeConnRef) {
-          const list = usedByMap.get(nodeConnRef) ?? [];
-          if (!list.some((item) => item.targetId === node.id)) {
-            list.push({
-              targetKind: "node",
-              targetId: node.id,
-              secretName: "connection",
-            });
-            usedByMap.set(nodeConnRef, list);
-          }
-        }
-      }
-    }
+    const usedByMap = secretUsesOf(current.state);
 
     const envDb = db;
     await ensureConnectionsTable(envDb);
@@ -363,6 +323,7 @@ export function createSecretRoutes() {
 
     if (isAgentCaller) {
       await recordStudioAuditLog(db, {
+        request: c.req.raw,
         // Story 16: the project's own org, never a client-named one.
         orgId: await auditOrgOf(db, resolved.caller, project),
         projectId: project,
@@ -412,6 +373,7 @@ export function createSecretRoutes() {
     );
     if (!authz.ok) {
       await recordStudioAuditLog(db, {
+        request: c.req.raw,
         orgId: authz.orgId,
         projectId: project,
         actorType: resolved.caller.author.type,
@@ -491,6 +453,7 @@ export function createSecretRoutes() {
     const next = await credentialsForNewValue(held, data.ref, data.value, authType, c.env.PX_CONN_KEY ?? c.env.PX_VAULT_KEY ?? c.env.BETTER_AUTH_SECRET);
     if (!next.ok) {
       await recordStudioAuditLog(db, {
+        request: c.req.raw,
         orgId: authz.orgId,
         projectId: project,
         actorType: "human",
@@ -519,6 +482,7 @@ export function createSecretRoutes() {
     if (!createOnly || data.bindTarget) await resolveConnectionRequests(db, project, [appOrBrick], nowIso);
 
     await recordStudioAuditLog(db, {
+      request: c.req.raw,
       orgId: authz.orgId,
       projectId: project,
       actorType: "human",
@@ -548,6 +512,7 @@ export function createSecretRoutes() {
         orgId: authz.orgId,
         role: authz.role,
         caller: resolved.caller,
+        request: c.req.raw,
         action: "secret.bind",
         ref: data.ref,
         summary: `Bind secret ${data.ref} to ${target.targetKind} ${target.targetId}`,
@@ -601,6 +566,7 @@ export function createSecretRoutes() {
 
     const auditDelete = (orgId: string, status: string, details: Record<string, unknown>) =>
       recordStudioAuditLog(db, {
+        request: c.req.raw,
         orgId,
         projectId: project,
         actorType: isAgentCaller ? "agent" : resolved.caller.author.type,
@@ -650,6 +616,7 @@ export function createSecretRoutes() {
           orgId: authz.orgId,
           role: authz.role,
           caller: resolved.caller,
+          request: c.req.raw,
           action: "secret.unbind",
           ref,
           summary: `Unbind secret ${ref} to delete it`,

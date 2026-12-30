@@ -7,6 +7,7 @@ import { getBlueprintStub } from "../blueprint-stub.ts";
 import { authorizeProjectAccess, recordStudioAuditLog, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { ProjectStatePayload, StudioApiEnv } from "../blueprint-do.ts";
+import { saveBuild } from "../studio-builds.ts";
 
 export interface BuildRoutesOptions {
   readonly catalog: Catalog;
@@ -104,25 +105,16 @@ export function createBuildRoutes({ catalog }: BuildRoutesOptions) {
     }
 
     const buildHash = await computeBuildHash(assembled.files);
-    const fileCount = Object.keys(assembled.files).length;
-    const byteCount = Object.values(assembled.files).reduce((sum, text) => sum + new TextEncoder().encode(text).length, 0);
-
     const db = c.env.STUDIO_DB;
     await ensureStudioD1Schema(db);
-    await db
-      .prepare(
-        `INSERT INTO studio_builds (project_id, revision, build_hash, semantic_hash, file_count, byte_count, files_json, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
-         ON CONFLICT(project_id, revision) DO UPDATE SET
-           build_hash = excluded.build_hash,
-           semantic_hash = excluded.semantic_hash,
-           file_count = excluded.file_count,
-           byte_count = excluded.byte_count,
-           files_json = excluded.files_json,
-           created_at = excluded.created_at`,
-      )
-      .bind(project, current.revision, buildHash, current.semanticHash, fileCount, byteCount, JSON.stringify(assembled.files))
-      .run();
+    const { fileCount, byteCount } = await saveBuild(db, {
+      project,
+      orgId: authz.orgId,
+      revision: current.revision,
+      semanticHash: current.semanticHash,
+      buildHash,
+      files: assembled.files,
+    });
 
     await recordStudioAuditLog(db, {
       orgId: authz.orgId,

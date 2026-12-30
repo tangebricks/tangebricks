@@ -1,0 +1,141 @@
+// Story 14.29: what a Studio run, rerun or Test Step gets from the project's stored connections. One place, so a run is never
+// given more than Test Step: the project's own rows (its workspace's or the shared ones), never one saved for production, and
+// every stored value redacted. A run also names the steps it may use a connection for: the ones the person was shown first.
+import type { D1Like } from "@tangebricks/sdk";
+import { ensureConnectionsTable, unsealConnectionCredentials } from "@tangebricks/runtime";
+import { collectSecretStringsFromValue } from "@tangebricks/telemetry";
+import type { StudioApiEnv } from "./blueprint-do.ts";
+
+const MAX_CONNECTION_STEPS = 1_000;
+
+/**
+ * The steps a run request lets use a stored connection (`connectionSteps`). None named: none may, and such a step says so. A
+ * list that is not step ids is null, and the run is refused before anything runs.
+ */
+export function connectionStepsOf(body: Record<string, unknown>): ReadonlySet<string> | null {
+  const named = body.connectionSteps;
+  if (named === undefined || named === null) return new Set();
+  if (!Array.isArray(named) || named.length > MAX_CONNECTION_STEPS) return null;
+  return named.every((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 160) ? new Set(named) : null;
+}
+
+/** The steps the graph has among those a run may use a connection for, for its audit row. */
+export const stepsInGraph = (steps: ReadonlySet<string>, graph: { nodes?: ReadonlyArray<{ id: string }> }): string[] =>
+  (graph.nodes ?? []).map((n) => n.id).filter((id) => steps.has(id));
+
+interface ListedWorkflow {
+  nodes?: ReadonlyArray<{ id: string; type: string; data?: unknown }>;
+  edges?: ReadonlyArray<{ source: string; target: string; sourceHandle?: string | null; targetHandle?: string | null }>;
+}
+
+/** What a run does with a workflow, as one text: its steps with their settings, and its wires, whatever their order. */
+function whatRuns(workflow: ListedWorkflow): string {
+  const sorted = (value: unknown) =>
+    JSON.stringify(value, (_key, v: unknown) =>
+      v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : v,
+    );
+  const nodes = (workflow.nodes ?? []).map((n) => sorted([n.id, n.type, n.data ?? {}])).sort();
+  const edges = (workflow.edges ?? []).map((e) => sorted([e.source, e.target, e.sourceHandle ?? "", e.targetHandle ?? ""])).sort();
+  return JSON.stringify([nodes, edges]);
+}
+
+/**
+ * The page sends the workflow whose steps it listed (`listedWorkflow`: nodes and edges). When the one that would run is
+ * different, nothing runs: null when it is the same, or when the caller names none. It covers the workflow's steps and wires;
+ * what they refer to (an app's definition, a connection) is read when the run starts, as Test Step reads it.
+ */
+export function changedSinceListed(body: Record<string, unknown>, workflow: ListedWorkflow): Response | null {
+  const listed = body.listedWorkflow;
+  if (listed === undefined || listed === null) return null;
+  let same = false;
+  try {
+    same = whatRuns(listed as ListedWorkflow) === whatRuns(workflow);
+  } catch {
+    // Not a workflow: not the one that would run.
+  }
+  if (same) return null;
+  return Response.json(
+    {
+      error: {
+        code: "WORKFLOW_CHANGED_SINCE_LISTED",
+        message: "The workflow is not the one whose steps were listed any more. Nothing was run. Load it again and look at the steps first.",
+      },
+    },
+    { status: 409 },
+  );
+}
+
+export const invalidConnectionSteps = () =>
+  Response.json({ error: { code: "INVALID_REQUEST", message: "connectionSteps must be a list of step ids. Nothing was run." } }, { status: 400 });
+
+/**
+ * Connections saved before environments were checked can say "Production" with their run row still kept under preview. Their
+ * saved environment wins: the row goes under production, where a run outside production does not use it.
+ */
+async function correctProductionConnections(db: D1Like, project: string): Promise<void> {
+  const scopeIn = (table: string) => `(SELECT s.env_scope FROM ${table} s WHERE s.project_id = px_connections.project_id AND s.ref = px_connections.ref)`;
+  await db
+    .prepare(
+      `UPDATE px_connections SET env_name = 'production'
+       WHERE project_id = ? AND env_name <> 'production'
+         AND lower(trim(COALESCE(${scopeIn("studio_secret_vault")}, ${scopeIn("studio_connections_metadata")}, env_name), char(9, 10, 11, 12, 13, 32, 160))) = 'production'`,
+    )
+    .bind(project)
+    .run();
+}
+
+/** Fields that describe a connection and are no secret: redacting them would blank ordinary words in a run's data. */
+const DESCRIBING = new Set(["app", "authType", "provider", "workspaceId", "scopes"]);
+
+const base64Of = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
+
+/** Adds a stored credential's values, and the forms they are sent or echoed in, to the values a run redacts. */
+export function addCredentialValues(credentials: Record<string, unknown>, into: Set<string>): void {
+  const secret = Object.fromEntries(Object.entries(credentials).filter(([field]) => !DESCRIBING.has(field)));
+  const found = collectSecretStringsFromValue(secret);
+  for (const value of Object.values(secret)) if (typeof value === "string" && value.trim().length >= 3) found.add(value);
+  const { username, password } = secret;
+  if (typeof username === "string" && typeof password === "string") found.add(base64Of(`${username}:${password}`));
+  for (const value of found) {
+    into.add(value);
+    // A value of several lines (a private key) inside a JSON text.
+    const escaped = JSON.stringify(value).slice(1, -1);
+    if (escaped !== value) into.add(escaped);
+  }
+}
+
+/**
+ * Makes the project's stored connections ready for one run: adds every stored value to `secretValues`, and answers the host
+ * bindings a run opens them with (put these on last, so no secret of the same name replaces one) and the runtime's options.
+ */
+export async function storedConnectionsFor(
+  env: StudioApiEnv,
+  project: string,
+  targetEnv: string,
+  secretValues: Set<string>,
+): Promise<{ bindings: Record<string, unknown>; options: { connectionDb: D1Like; separateProduction: true } }> {
+  const db = env.STUDIO_DB;
+  const connKey = env.PX_CONN_KEY ?? env.PX_VAULT_KEY ?? env.BETTER_AUTH_SECRET;
+  await ensureConnectionsTable(db);
+  await correctProductionConnections(db, project);
+  const rows = await db
+    .prepare("SELECT ciphertext_b64, iv_b64 FROM px_connections WHERE project_id = ?")
+    .bind(project)
+    .all<{ ciphertext_b64: string; iv_b64: string }>();
+  for (const row of rows.results ?? []) {
+    try {
+      const credentials = await unsealConnectionCredentials(row.ciphertext_b64, row.iv_b64, connKey);
+      addCredentialValues(credentials as Record<string, unknown>, secretValues);
+    } catch {
+      // A value that can't be opened can't be used by the run either.
+    }
+  }
+  return {
+    bindings: {
+      PX_ENV: targetEnv,
+      ...(connKey ? { PX_CONN_KEY: connKey } : {}),
+      ...(env.__OAUTH_FETCHER ? { __OAUTH_FETCHER: env.__OAUTH_FETCHER } : {}),
+    },
+    options: { connectionDb: db, separateProduction: true },
+  };
+}

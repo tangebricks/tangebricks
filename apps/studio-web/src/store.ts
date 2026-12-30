@@ -4,8 +4,10 @@ import {
   commitProjectOps,
   deleteProjectSecret,
   fetchProjectActivity,
+  fetchProjectDetail,
   fetchProjectProposals,
   fetchProjectRevisionState,
+  fetchProjectRevisions,
   fetchProjectRunDetail,
   fetchProjectSecrets,
   fetchWorkflowPins,
@@ -357,6 +359,8 @@ export interface StudioState {
     runId: string,
     fromNodeId: string,
     useCurrentDraftRev?: boolean,
+    connectionSteps?: string[],
+    listedWorkflow?: Pick<WorkflowDefinition, "nodes" | "edges">,
   ) => Promise<{ ok: true; response: WorkflowRunApiResponse } | { ok: false; error: string; code?: string }>;
 
   /** Story 9.8: opens the Workflows page's runs drawer, or closes it (push). */
@@ -842,6 +846,21 @@ function projectSwitchReset(state: Pick<StudioState, "projects" | "projectState"
 const sessionOf = () => useStudioStore.getState().sessionEpoch;
 const ended = (epoch: number) => sessionOf() !== epoch;
 
+/** Story 14.29: a run was refused because the workflow changed: the page loads what the server has, so its steps are listed anew. */
+async function loadChangedProject(project: string): Promise<void> {
+  const [detail, revisions] = await Promise.all([fetchProjectDetail(project).catch(() => null), fetchProjectRevisions(project).catch(() => null)]);
+  const store = useStudioStore.getState();
+  // A live change that arrived meanwhile is newer: it stays.
+  if (!detail?.state || store.activeProjectId !== project || detail.revision < store.currentRevision) return;
+  store.setProjectData({
+    project: detail.project,
+    revision: detail.revision,
+    state: detail.state,
+    readiness: detail.readiness,
+    ...(revisions ? { revisions } : {}),
+  });
+}
+
 export const useStudioStore = create<StudioState>((set, get) => ({
   ...BASE_STATE,
   sessionEpoch: 0,
@@ -1203,7 +1222,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     }
   },
 
-  rerunFromNode: async (runId, fromNodeId, useCurrentDraftRev = true) => {
+  rerunFromNode: async (runId, fromNodeId, useCurrentDraftRev = true, connectionSteps = [], listedWorkflow) => {
     const epoch = sessionOf();
     const state = get();
     const gate = can("run_tests", activeRoleOf(state));
@@ -1222,6 +1241,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         useCurrentDraftRev,
         // Story 9.8 review: a rerun runs the current draft, so it always runs in preview, never on production data.
         env: "preview",
+        ...(connectionSteps.length > 0 ? { connectionSteps } : {}),
+        ...(listedWorkflow ? { listedWorkflow } : {}),
       });
       if (ended(epoch)) return { ok: false, error: SIGNED_OUT };
       if (Array.isArray(response.stepEvents) && response.stepEvents.length > 0) {
@@ -1251,6 +1272,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       if (ended(epoch)) return { ok: false, error: SIGNED_OUT };
       const msg = err instanceof Error ? err.message : String(err);
       set({ isRunningWorkflow: false, mutationError: msg });
+      if (err instanceof StudioApiError && err.code === "WORKFLOW_CHANGED_SINCE_LISTED") await loadChangedProject(project);
       return { ok: false, error: msg, ...(err instanceof StudioApiError ? { code: err.code } : {}) };
     }
   },
@@ -1572,6 +1594,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           liveAnnouncement: `Workflow run on ${workflowId} didn't start`,
         };
       });
+      if (err instanceof StudioApiError && err.code === "WORKFLOW_CHANGED_SINCE_LISTED") await loadChangedProject(project);
       return { ok: false, error: msg, ...(err instanceof StudioApiError ? { code: err.code } : {}) };
     }
   },

@@ -669,7 +669,10 @@ export async function resolveCaseBWorkspaceConnection(providerRaw: string, optio
     const lockKey = `ws:${workspaceId}:${provider}`;
     const existingPromise = activeRefreshPromises.get(lockKey);
     if (existingPromise) {
-      return existingPromise;
+      const shared = await existingPromise;
+      // Another run is refreshing it: this run redacts the new token too.
+      if (options.trackedSecrets) collectSecretStringsFromValue(shared, options.trackedSecrets);
+      return shared;
     }
 
     const refreshTask = (async (): Promise<Record<string, unknown>> => {
@@ -847,7 +850,10 @@ export async function resolveCaseAConnection(
     const refreshKey = `px_connections:${row.project_id}:${row.ref}`;
     const existingPromise = activeRefreshPromises.get(refreshKey);
     if (existingPromise) {
-      return existingPromise;
+      const shared = await existingPromise;
+      // Another run is refreshing it: this run redacts the new token too.
+      if (options.trackedSecrets) collectSecretStringsFromValue(shared, options.trackedSecrets);
+      return shared;
     }
 
     const refreshTask = (async (): Promise<Record<string, unknown>> => {

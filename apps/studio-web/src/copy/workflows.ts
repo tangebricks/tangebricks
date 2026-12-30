@@ -143,7 +143,7 @@ export const STEP_PICKER_COPY = {
 export const STEP_TEST_COPY = {
   heading: "Test this step",
   intro: "Runs this step on its own with the input below. A brick step is checked and shows what it would do, and is not sent.",
-  sendsForReal: "This step reaches outside Studio: testing it really sends the request.",
+  sendsForReal: "This step reaches outside Studio: testing it really sends the request, with this project's saved connection if it uses one.",
   sendRequest: "Send test request",
   stale: "This step's settings changed since that test run. Test it again to see the new result.",
   input: {
@@ -218,7 +218,10 @@ export const STEP_TEST_COPY = {
 export const WORKFLOW_TEST_COPY = {
   button: "Test",
   title: "Test the workflow",
-  body: "Runs every step with the sample payload, in preview. Brick steps are checked and show what they would do; nothing is sent. Other steps, such as HTTP requests, really run.",
+  body: "Runs every step with the sample payload, in preview. Brick steps are checked and show what they would do; nothing is sent. Other steps, such as HTTP requests and connected apps, really run.",
+  // Story 14.29: said before the test, by name.
+  willSend: (n: number) => (n === 1 ? "1 step can really send" : `${n} steps can really send`),
+  willSendBody: "The test runs these steps for real, with this project's saved connections. Production connections are not used.",
   payload: "Sample payload (JSON)",
   payloadHelp: "What the trigger receives.",
   invalid: (reason: string) => `This isn't valid JSON: ${reason}`,
@@ -304,7 +307,8 @@ export const REPLAY_COPY = {
   rerunMissingStep: (step: string) => `${step} isn't in the workflow any more, so there's nothing to rerun from. Pick a step that still exists.`,
   rerunCurrentVersion: "Reruns the workflow as it is now, from this step, in preview.",
   confirmTitle: (n: number) => (n === 1 ? "1 step will really send" : `${n} steps will really send`),
-  confirmBody: "The rerun uses the workflow as it is now, in preview, and reaches outside Studio from these steps:",
+  confirmBody:
+    "The rerun uses the workflow as it is now, in preview, and reaches outside Studio from these steps, with this project's saved connections. Production connections are not used.",
   confirm: "Rerun and send",
   cancel: "Cancel",
   rerunPick: "Select a step to rerun from it.",
@@ -365,7 +369,8 @@ export const MORE_COPY = {
   runRealBusy: "A run is already going.",
   runRealFixJson: "Fix the sample payload's JSON in Test first.",
   runRealConfirmTitle: (n: number) => (n === 1 ? "1 step will really send" : `${n} steps will really send`),
-  runRealConfirmBody: "The workflow runs for real, in preview, and reaches outside Studio from these steps:",
+  runRealConfirmBody:
+    "The workflow runs for real, in preview, and reaches outside Studio from these steps, with this project's saved connections. Production connections are not used.",
   runRealConfirm: "Run and send",
   delete: "Delete workflow",
   deleteDuringReplay: "Exit the replay to delete this workflow.",

@@ -151,7 +151,19 @@ import type {
 
 import { computeSecretKeyHint, decryptSecretValue, deriveAesGcmVaultKey, encryptSecretValue } from "./secrets-vault.ts";
 import type { SealedSecretRecord } from "./secrets-vault.ts";
-import { matchSecretsFor, planWithSecretScopes, runPlace, SecretScopeSchema, secretServes, secretsLeftOutOfRun } from "./secret-scope.ts";
+import {
+  matchSecretsFor,
+  planWithSecretScopes,
+  runPlace,
+  SecretScopeSchema,
+  secretServes,
+  secretsLeftNote,
+  secretsLeftOutOfRun,
+  secretsOfRollback,
+} from "./secret-scope.ts";
+import { changedSinceListed, connectionStepsOf, invalidConnectionSteps, stepsInGraph, storedConnectionsFor } from "./run-connections.ts";
+import { saveBuild } from "./studio-builds.ts";
+import { secretUsesOf } from "./secret-uses.ts";
 import {
   auditOfWrite,
   changedMeanwhile,
@@ -3552,6 +3564,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       .run();
 
     await recordStudioAuditLog(db, {
+      request: c.req.raw,
       orgId: stateRow.org_id,
       projectId: stateRow.project_id,
       actorType: "human",
@@ -3626,47 +3639,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const stub = getBlueprintStub(c.env, project);
     const stateRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
     const current = (await stateRes.json()) as ProjectStatePayload;
-    const secretRefs = current.state?.secretRefs ?? [];
-
-    const usedByMap = new Map<
-      string,
-      Array<{
-        targetKind: "brick" | "node" | "connection";
-        targetId: string;
-        secretName: string;
-      }>
-    >();
-    for (const sr of secretRefs) {
-      const list = usedByMap.get(sr.ref) ?? [];
-      list.push({
-        targetKind: sr.targetKind === "connection" ? "node" : sr.targetKind,
-        targetId: sr.targetId,
-        secretName: sr.secretName,
-      });
-      usedByMap.set(sr.ref, list);
-    }
-    for (const wf of current.state?.workflows ?? []) {
-      for (const node of wf.nodes ?? []) {
-        const dataRec = (node.data as Record<string, unknown> | undefined) ?? {};
-        const nodeConnRef =
-          typeof dataRec.connectionRef === "string" && dataRec.connectionRef.trim()
-            ? dataRec.connectionRef.trim()
-            : typeof dataRec.connection === "string" && dataRec.connection.trim()
-              ? dataRec.connection.trim()
-              : null;
-        if (nodeConnRef) {
-          const list = usedByMap.get(nodeConnRef) ?? [];
-          if (!list.some((item) => item.targetId === node.id)) {
-            list.push({
-              targetKind: "node",
-              targetId: node.id,
-              secretName: "connection",
-            });
-            usedByMap.set(nodeConnRef, list);
-          }
-        }
-      }
-    }
+    const usedByMap = secretUsesOf(current.state);
 
     const envDb = db;
     await ensureConnectionsTable(envDb);
@@ -3971,6 +3944,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       .run();
 
     await recordStudioAuditLog(db, {
+      request: c.req.raw,
       orgId: authz.orgId,
       projectId: project,
       actorType: "human",
@@ -4005,6 +3979,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       const target = data.bindTarget;
       const bind = await writeSecretRefs({
         env: c.env,
+        request: c.req.raw,
         project,
         orgId: authz.orgId,
         role: authz.role,
@@ -4380,6 +4355,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     await db.prepare("DELETE FROM studio_secret_vault WHERE project_id = ? AND ref = ?").bind(project, ref).run();
 
     await recordStudioAuditLog(db, {
+      request: c.req.raw,
       orgId: authz.orgId,
       projectId: project,
       actorType: "human",
@@ -4641,25 +4617,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       }
     }
 
-    const connKeySecret = c.env.PX_CONN_KEY ?? c.env.PX_VAULT_KEY ?? c.env.BETTER_AUTH_SECRET;
-    const envDbForRehearse = db;
-    await ensureConnectionsTable(envDbForRehearse);
-    const pxConnRows = await envDbForRehearse
-      .prepare("SELECT ref, ciphertext_b64, iv_b64 FROM px_connections WHERE project_id = ?")
-      .bind(project)
-      .all<{ ref: string; ciphertext_b64: string; iv_b64: string }>();
-    for (const pxRow of pxConnRows.results ?? []) {
-      try {
-        const creds = await unsealConnectionCredentials(pxRow.ciphertext_b64, pxRow.iv_b64, connKeySecret);
-        for (const val of Object.values(creds)) {
-          if (typeof val === "string" && val.trim().length >= 3) {
-            secretValues.add(val);
-          }
-        }
-      } catch {
-        // Ignore unseal failures
-      }
-    }
+    const stored = await storedConnectionsFor(c.env, project, targetEnv, secretValues); // story 14.29
 
     // Story 17: brick executors write the app's tables; never into STUDIO_DB. Story 11.25: Test Step is always a test,
     // so it writes to the project's test store, never to the preview sandbox.
@@ -4679,9 +4637,6 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     if (!(await studioProjectSecret(c.env, project, "control-plane"))) return signingSecretNotConfigured();
     const rehearsalEnv: Record<string, unknown> = {
       DB: rehearseDataDb.d1,
-      PX_ENV: targetEnv,
-      ...(connKeySecret ? { PX_CONN_KEY: connKeySecret } : {}),
-      ...(c.env.__OAUTH_FETCHER ? { __OAUTH_FETCHER: c.env.__OAUTH_FETCHER } : {}),
     };
     if (typeof rawBody.secrets === "object" && rawBody.secrets !== null) {
       for (const [k, v] of Object.entries(rawBody.secrets as Record<string, unknown>)) {
@@ -4705,7 +4660,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
     // Story 1.17: the project's own bindings, as its deployed worker holds them (derived secrets only, never the root),
     // applied last so nothing the client sends replaces them.
-    Object.assign(rehearsalEnv, await projectWorkerSecretBindings(c.env, project));
+    Object.assign(rehearsalEnv, stored.bindings, await projectWorkerSecretBindings(c.env, project));
 
     const connections =
       typeof rawBody.connections === "object" && rawBody.connections !== null && !Array.isArray(rawBody.connections)
@@ -4784,8 +4739,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       telemetryProjectId: project,
       env: rehearsalEnv,
       // Story 11.25: stored connections are Studio's (STUDIO_DB), not rows of the project's data store.
-      connectionDb: db,
-      separateProduction: true,
+      ...stored.options,
       ...(connections ? { connections } : {}),
       pxEnv: targetEnv,
       telemetrySecret,
@@ -4841,6 +4795,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     });
 
     await recordStudioAuditLog(db, {
+      request: c.req.raw,
       orgId: authz.orgId,
       projectId: project,
       actorType: resolved.caller.author.type,
@@ -4910,6 +4865,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       return c.json({ error: { code: "INVALID_REQUEST", message: 'mode must be "run" or "test"' } }, 400);
     }
     const testMode = rawBody.mode === "test";
+    const connectionSteps = connectionStepsOf(rawBody);
+    if (!connectionSteps) return invalidConnectionSteps();
     // "test" is reserved for test runs: a real run may not record itself as one.
     if (!testMode && rawBody.triggerType === "test") {
       return c.json({ error: { code: "INVALID_REQUEST", message: 'triggerType "test" is reserved for test runs (mode: "test")' } }, 400);
@@ -4963,6 +4920,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         404,
       );
     }
+    const changed = changedSinceListed(rawBody, workflow);
+    if (changed) return changed;
 
     // Unseal project secrets for runtime execution while tracking all secret values for telemetry redaction
     const vaultRows = await db
@@ -4994,25 +4953,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       }
     }
 
-    const connKeySecret = c.env.PX_CONN_KEY ?? c.env.PX_VAULT_KEY ?? c.env.BETTER_AUTH_SECRET;
-    const envDbForRun = db;
-    await ensureConnectionsTable(envDbForRun);
-    const pxConnRows = await envDbForRun
-      .prepare("SELECT ref, ciphertext_b64, iv_b64 FROM px_connections WHERE project_id = ?")
-      .bind(project)
-      .all<{ ref: string; ciphertext_b64: string; iv_b64: string }>();
-    for (const pxRow of pxConnRows.results ?? []) {
-      try {
-        const creds = await unsealConnectionCredentials(pxRow.ciphertext_b64, pxRow.iv_b64, connKeySecret);
-        for (const val of Object.values(creds)) {
-          if (typeof val === "string" && val.trim().length >= 3) {
-            secretValues.add(val);
-          }
-        }
-      } catch {
-        // Ignore unseal failures
-      }
-    }
+    const stored = await storedConnectionsFor(c.env, project, targetEnv, secretValues); // story 14.29
 
     // Story 17: brick executors write the app's tables; never into STUDIO_DB. Story 11.25: a test run always writes to the
     // project's own test store (created on the first one), never to the preview sandbox; a real run to the preview's.
@@ -5036,9 +4977,6 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     if (!(await studioProjectSecret(c.env, project, "control-plane"))) return signingSecretNotConfigured();
     const runEnv: Record<string, unknown> = {
       DB: runDataDb.d1,
-      PX_ENV: targetEnv,
-      ...(connKeySecret ? { PX_CONN_KEY: connKeySecret } : {}),
-      ...(c.env.__OAUTH_FETCHER ? { __OAUTH_FETCHER: c.env.__OAUTH_FETCHER } : {}),
     };
     if (typeof rawBody.secrets === "object" && rawBody.secrets !== null) {
       for (const [k, v] of Object.entries(rawBody.secrets as Record<string, unknown>)) {
@@ -5061,7 +4999,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       }
     }
     // Story 1.17: the project's own bindings (derived secrets only, never the root), applied last.
-    Object.assign(runEnv, await projectWorkerSecretBindings(c.env, project));
+    Object.assign(runEnv, stored.bindings, await projectWorkerSecretBindings(c.env, project));
 
     const connections =
       typeof rawBody.connections === "object" && rawBody.connections !== null && !Array.isArray(rawBody.connections)
@@ -5134,8 +5072,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       telemetryProjectId: project,
       env: runEnv,
       // Story 11.25: stored connections are Studio's (STUDIO_DB), not rows of the project's data store.
-      connectionDb: db,
-      separateProduction: true,
+      ...stored.options,
+      connectionSteps,
       ...(connections ? { connections } : {}),
       pxEnv: targetEnv,
       telemetrySecret,
@@ -5178,6 +5116,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     });
 
     await recordStudioAuditLog(db, {
+      request: c.req.raw,
       orgId: authz.orgId,
       projectId: project,
       actorType: resolved.caller.author.type,
@@ -5191,6 +5130,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         revision: projectState.revision,
         env: targetEnv,
         mode: resultBody.mode,
+        ...(connectionSteps.size > 0 ? { connectionSteps: stepsInGraph(connectionSteps, workflow) } : {}),
         ...(resultBody.mode === "test" ? { notSent: resultBody.notSent, notRun: resultBody.notRun, sentForReal: resultBody.sentForReal } : {}),
         ...(resolved.caller.author.client ? { client: resolved.caller.author.client } : {}),
       },
@@ -5761,6 +5701,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         404,
       );
     }
+    const changed = changedSinceListed(rawBody, workflow);
+    if (changed) return changed;
 
     const targetEnv = typeof rawBody.env === "string" && (rawBody.env === "preview" || rawBody.env === "production") ? rawBody.env : "preview";
     const vaultRows = await db
@@ -5784,6 +5726,9 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       }
     }
 
+    const connectionSteps = connectionStepsOf(rawBody);
+    if (!connectionSteps) return invalidConnectionSteps();
+    const stored = await storedConnectionsFor(c.env, project, targetEnv, secretValues);
     // Story 17: brick executors write the app's tables; never into STUDIO_DB.
     const rerunDataDb = await resolveRunDataDb(c.env, db, project, authz.orgId, targetEnv);
     if (!rerunDataDb) {
@@ -5791,7 +5736,6 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
     const runEnv: Record<string, unknown> = {
       DB: rerunDataDb.d1,
-      PX_ENV: targetEnv,
     };
     for (const [ref, plaintext] of unsealedByRef.entries()) {
       runEnv[ref] = plaintext;
@@ -5806,7 +5750,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     // Without Studio's root secret nothing can be signed: 503, as the other signing routes answer.
     if (!(await studioProjectSecret(c.env, project, "control-plane"))) return signingSecretNotConfigured();
     // Story 1.17: the project's own bindings (derived secrets only, never the root), applied last.
-    Object.assign(runEnv, await projectWorkerSecretBindings(c.env, project));
+    Object.assign(runEnv, stored.bindings, await projectWorkerSecretBindings(c.env, project));
 
     const newRunId =
       typeof rawBody.runId === "string" && rawBody.runId.trim().length > 0
@@ -5861,8 +5805,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       db,
       telemetryProjectId: project,
       env: runEnv,
-      connectionDb: db,
-      separateProduction: true,
+      ...stored.options,
+      connectionSteps,
       pxEnv: targetEnv,
       telemetrySecret,
       telemetryWebhookUrl: webhookUrl,
@@ -5887,6 +5831,26 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     if (workerRes.status !== 200) {
       return c.json(resultBody, workerRes.status as 400 | 401 | 404 | 422);
     }
+    await recordStudioAuditLog(db, {
+      request: c.req.raw,
+      orgId: authz.orgId,
+      projectId: project,
+      actorType: resolved.caller.author.type,
+      actorId: resolved.caller.author.id,
+      action: "workflow.run",
+      status: resultBody.runStatus === "failed" ? "failed" : "succeeded",
+      details: {
+        runId: newRunId,
+        workflowId: sourceRun.workflowId,
+        sourceRunId,
+        fromNodeId,
+        env: targetEnv,
+        revision: targetStatePayload.revision,
+        mode: "run",
+        connectionSteps: stepsInGraph(connectionSteps, workflow),
+        ...(resolved.caller.author.client ? { client: resolved.caller.author.client } : {}),
+      },
+    });
 
     return c.json(
       {
@@ -6580,49 +6544,16 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         graphHash = hashes.graphHash;
         bundleCode = assembled.files["src/index.ts"] ?? "export default { fetch() { return new Response('ok'); } };";
 
-        const fileCount = Object.keys(assembled.files).length;
-        const byteCount = Object.values(assembled.files).reduce((sum, text) => sum + new TextEncoder().encode(text).length, 0);
-        await db
-          .prepare(
-            `INSERT INTO studio_builds (project_id, revision, build_hash, semantic_hash, file_count, byte_count, files_json, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
-             ON CONFLICT(project_id, revision) DO UPDATE SET
-               build_hash = excluded.build_hash,
-               semantic_hash = excluded.semantic_hash,
-               file_count = excluded.file_count,
-               byte_count = excluded.byte_count,
-               files_json = excluded.files_json,
-               created_at = excluded.created_at`,
-          )
-          .bind(project, current.revision, buildHash, current.semanticHash, fileCount, byteCount, JSON.stringify(assembled.files))
-          .run();
-
-        await db
-          .prepare(
-            `INSERT INTO builds (
-               build_hash, project_id, revision, semantic_hash, code_hash, graph_hash,
-               catalog_version, bundle_code, bundle_sha256, files_json, assemble_count, created_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
-             ON CONFLICT(build_hash) DO UPDATE SET
-               revision = excluded.revision,
-               semantic_hash = excluded.semantic_hash,
-               files_json = excluded.files_json
-             WHERE builds.project_id = excluded.project_id`,
-          )
-          .bind(
-            buildHash,
-            project,
-            current.revision,
-            current.semanticHash,
-            codeHash,
-            graphHash,
-            catalogVersion,
-            bundleCode,
-            codeHash,
-            JSON.stringify(assembled.files),
-            assembleCount,
-          )
-          .run();
+        const deployable = { codeHash, graphHash, catalogVersion, bundleCode, assembleCount };
+        await saveBuild(db, {
+          project,
+          orgId: params.orgId,
+          revision: current.revision,
+          semanticHash: current.semanticHash,
+          buildHash,
+          files: assembled.files,
+          deployable,
+        });
 
         for (const [filePath, sqlText] of Object.entries(assembled.files)) {
           if (filePath.startsWith("migrations/") && filePath.endsWith(".sql")) {
@@ -7348,19 +7279,6 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     if (!subdomain) return undefined;
     const { scriptName } = deriveEnvironmentResourceNames(p.project, p.target);
     return `https://${scriptName}.${subdomain}.workers.dev`;
-  }
-
-  /** `sealed:<ref>` for each recorded name → ref whose ref still has a valid row for this environment in the project's vault; the rest left out. */
-  async function stillValidVaultRefs(db: D1Like, project: string, envName: DeployEnvName, refs: Record<string, string>): Promise<Record<string, string>> {
-    const out: Record<string, string> = {};
-    for (const [name, ref] of Object.entries(refs)) {
-      const row = await db
-        .prepare("SELECT env_scope FROM studio_secret_vault WHERE project_id = ? AND ref = ? AND status = 'valid' LIMIT 1")
-        .bind(project, ref)
-        .first<{ env_scope: string }>();
-      if (row && secretServes(row.env_scope, envName)) out[name] = `sealed:${ref}`;
-    }
-    return out;
   }
 
   /** The same keyed smoke check the CLI provisioner runs: /healthz with the gate's access key, a few tries. */
@@ -9445,50 +9363,17 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         graphHash = hashes.graphHash;
         bundleCode = assembled.files["src/index.ts"] ?? "export default { fetch() { return new Response('ok'); } };";
 
-        const fileCount = Object.keys(assembled.files).length;
-        const byteCount = Object.values(assembled.files).reduce((sum, text) => sum + new TextEncoder().encode(text).length, 0);
+        const deployable = { codeHash, graphHash, catalogVersion, bundleCode, assembleCount };
+        const { fileCount } = await saveBuild(db, {
+          project,
+          orgId: authz.orgId,
+          revision: current.revision,
+          semanticHash: current.semanticHash,
+          buildHash,
+          files: assembled.files,
+          deployable,
+        });
         buildOutcome = { action: "create", status: "succeeded", summary: `Built revision ${current.revision} (${fileCount} files)` };
-        await db
-          .prepare(
-            `INSERT INTO studio_builds (project_id, revision, build_hash, semantic_hash, file_count, byte_count, files_json, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
-             ON CONFLICT(project_id, revision) DO UPDATE SET
-               build_hash = excluded.build_hash,
-               semantic_hash = excluded.semantic_hash,
-               file_count = excluded.file_count,
-               byte_count = excluded.byte_count,
-               files_json = excluded.files_json,
-               created_at = excluded.created_at`,
-          )
-          .bind(project, current.revision, buildHash, current.semanticHash, fileCount, byteCount, JSON.stringify(assembled.files))
-          .run();
-
-        await db
-          .prepare(
-            `INSERT INTO builds (
-               build_hash, project_id, revision, semantic_hash, code_hash, graph_hash,
-               catalog_version, bundle_code, bundle_sha256, files_json, assemble_count, created_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
-             ON CONFLICT(build_hash) DO UPDATE SET
-               revision = excluded.revision,
-               semantic_hash = excluded.semantic_hash,
-               files_json = excluded.files_json
-             WHERE builds.project_id = excluded.project_id`,
-          )
-          .bind(
-            buildHash,
-            project,
-            current.revision,
-            current.semanticHash,
-            codeHash,
-            graphHash,
-            catalogVersion,
-            bundleCode,
-            codeHash,
-            JSON.stringify(assembled.files),
-            assembleCount,
-          )
-          .run();
 
         for (const [filePath, sqlText] of Object.entries(assembled.files)) {
           if (filePath.startsWith("migrations/") && filePath.endsWith(".sql")) {
@@ -10871,6 +10756,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       Date.now(),
     );
     const review = rollbackReviewOf(restoreData, schema, dataRestore);
+    const { left: secretsLeft } = await secretsOfRollback(db, project, envName, currentDeployedState.secretRefs);
     const refuseRollback = async (status: 409 | 422, code: string, message: string, extra: Record<string, unknown> = {}) => {
       await recordStudioAuditLog(db, {
         orgId: authz.orgId,
@@ -10927,6 +10813,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           assembleCount: getProjectAssembleCount(project),
           plan: rollbackPlan,
           rollback: review,
+          secretsLeft,
           ...(restorePoint && dataRestore.available
             ? { restoreData: { fromDeploymentId: restorePoint.deploymentId, takenAt: restorePoint.createdAt, lossWindow: dataRestore.lossWindow } }
             : {}),
@@ -11094,7 +10981,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
             target: envRecord.target,
             // Exactly the vault refs the last deploy resolved each brick secret from (recorded as secretRefs), never a guess by
             // name; a ref no longer in the vault leaves that secret on the Worker untouched (a rollback never deletes a secret).
-            configuredSecretValues: await stillValidVaultRefs(db, project, envName, b.previous.secretRefs ?? {}),
+            configuredSecretValues: (await secretsOfRollback(db, project, envName, b.previous.secretRefs)).given,
             ...(b.state.kitHash ? { kitHash: b.state.kitHash } : {}), // story 11.2: compose with exactly the recorded kit
             appOrigin: await workersDevOriginFor({
               controlPlane,
@@ -11392,7 +11279,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
     const nowIso = new Date().toISOString();
     const targetRevision = Number(targetRow.revision);
-    const statusMessage = `Rolled back to r${targetRevision}`;
+    const statusMessage = `Rolled back to r${targetRevision}${secretsLeftNote(secretsLeft)}`;
 
     // Story 6.4: a code rollback leaves the database as it is, so its migrations stay on record (a later deploy must not
     // run them again); a data restore put the database back to before them, so the target's are on record.
@@ -11556,6 +11443,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         buildHash: targetRow.build_hash,
         reusedCachedBuild: reusedBuild,
         dataKept: restoredData === null,
+        ...(secretsLeft.length > 0 ? { secretsLeft } : {}),
         ...(restoredData
           ? {
               restoreData: true,
@@ -11665,6 +11553,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         liveWithoutRedeploy: applyResult.liveWithoutRedeploy,
         steps: applyResult.steps,
         plan: rollbackPlan,
+        secretsLeft,
         rollback: review,
         // restoreData: D1 is back at the bookmark; previous_bookmark restores the data as it was just before (the undo token).
         ...(restoredData
