@@ -75,6 +75,8 @@ Not attacked:
 | :-- | :-- | :-- | :-- |
 | ALL | `/api/ai` | * | middleware (apiKeyIdentity), not an endpoint |
 | ALL | `/api/ai/*` | * | middleware (apiKeyIdentity), not an endpoint |
+| ALL | `/api/ai` | * | middleware (mcpOAuthIdentity), not an endpoint |
+| ALL | `/api/ai/*` | * | middleware (mcpOAuthIdentity), not an endpoint |
 | ALL | `/api/ai` | * | middleware (workspaceMiddleware), not an endpoint |
 | ALL | `/api/ai` | * | middleware (notSuspended_workspace_context), not an endpoint |
 | ALL | `/api/ai/*` | * | middleware (workspaceMiddleware), not an endpoint |
