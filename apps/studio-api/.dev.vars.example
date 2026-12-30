@@ -9,6 +9,9 @@ PX_TELEMETRY_SECRET=replace-with-32-plus-random-characters
 # Optional: GitHub sign-in is enabled only when both are set.
 # GITHUB_CLIENT_ID=
 # GITHUB_CLIENT_SECRET=
+# Optional: people connect Cloudflare by signing in there only when both are set. See docs/connect-cloudflare-sign-in.md.
+# PX_CLOUDFLARE_OAUTH_CLIENT_ID=
+# PX_CLOUDFLARE_OAUTH_CLIENT_SECRET=
 # Optional: comma-separated user ids of platform operators, the only callers allowed to write all-tenant tables
 # (global feature flags, meter definitions, plan prices). Unset means nobody.
 # PX_PLATFORM_OPERATORS=

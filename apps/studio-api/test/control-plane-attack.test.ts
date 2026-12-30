@@ -623,6 +623,9 @@ function isPublicRoute(method: string, path: string): boolean {
   if (method === "POST" && path === "/api/sign-up/start") return true; // asks for a code before there is an account
   if (method === "GET" && (path === "/api/catalog" || path === "/api/templates")) return true;
   if (path === "/api/connections/oauth/:app/callback") return true;
+  // State-bound too: it always sends the browser back to Studio's page. That a stranger, another person and another session
+  // get nothing but an error code there is tested in cloudflare-sign-in.test.ts.
+  if (method === "GET" && path === "/api/cloudflare/sign-in/callback") return true;
   if (method === "POST" && path === "/api/projects/:project/telemetry/webhook") return true;
   return false;
 }

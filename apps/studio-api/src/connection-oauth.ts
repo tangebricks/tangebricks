@@ -19,7 +19,7 @@ export function generateRandomBase64Url(byteLength = 32): string {
   return toBase64Url(bytes);
 }
 
-async function computePkceS256Challenge(verifier: string): Promise<string> {
+export async function computePkceS256Challenge(verifier: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
   return toBase64Url(new Uint8Array(digest));
 }
@@ -72,9 +72,14 @@ export function getIntegrationOAuthConfig(appSlug: string): {
  * page on another origin than Studio is expected to forward `/api`.
  */
 export function studioOAuthCallbackUrl(request: Request, env: unknown, appSlug: string): string {
+  return `${studioOriginOf(request, env)}/api/connections/oauth/${encodeURIComponent(appSlug)}/callback`;
+}
+
+/** The origin of studioOAuthCallbackUrl. */
+export function studioOriginOf(request: Request, env: unknown): string {
   const page = request.headers.get("origin") ?? request.headers.get("referer");
   const proxied = (request.headers.get("sec-fetch-site") ?? "same-origin") === "same-origin" && isOriginAllowed(page, request.url, allowedOriginsFromEnv(env));
-  return `${new URL(proxied ? page! : request.url).origin}/api/connections/oauth/${encodeURIComponent(appSlug)}/callback`;
+  return new URL(proxied ? page! : request.url).origin;
 }
 
 /** The scopes signing in to a connection asks for when the request names none: its own, or the app's usual ones. */

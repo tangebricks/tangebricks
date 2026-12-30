@@ -1,0 +1,12 @@
+-- Story 16.6: connecting a Cloudflare account by signing in there.
+--
+-- This migration is intentionally a no-op, as 0011 to 0021 are. Studio's runtime schema step (ensureStudioD1Schema in
+-- apps/studio-api/src/blueprint-do.ts) makes the table and adds the columns.
+--
+-- Table cloudflare_sign_ins, one row per sign-in someone began: the SHA-256 of its state, who began it (organization, person,
+-- session), what it is for (project, the token it replaces), the PKCE verifier, the callback URL, the client id, and when it
+-- ends (ten minutes). The callback deletes the row as it reads it.
+-- Columns of deploy_tokens: auth_kind ('oauth' for a sign-in, null for a pasted token), oauth_client_id (the client it was made
+-- with), oauth_expires_at (its access token's end), oauth_lock and oauth_lock_until (who renews it now), oauth_choice_json (until
+-- an account is chosen: the accounts to choose from and what the sign-in is for). The access and the refresh token are sealed in
+-- the columns a pasted token is sealed in.

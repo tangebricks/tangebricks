@@ -54,6 +54,8 @@ import {
 import { createEnvironmentRepairRoutes, readEnvironmentsAndRepair } from "./routes/environment-repair.ts";
 import { verifyDeployTokenForRoute } from "./deploy-token-verification.ts";
 import { createCloudflareTokenConnectRoutes } from "./routes/cloudflare-token-connect.ts";
+import { createCloudflareSignInRoutes } from "./routes/cloudflare-sign-in.ts";
+import { CloudflareSignInError, signInRefusalAnswer } from "./security/cloudflare-sign-in.ts";
 import { getBlueprintStub } from "./blueprint-stub.ts";
 import { FIRST_WRITE_TOOLS, refusalAsIssues } from "./project-claim.ts";
 import { createApprovalReleaseMiddleware, gateDestructiveAction, holdRevertTo, keepApprovalSpent, revertApprovalBinding } from "./approval-gate.ts";
@@ -1404,6 +1406,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
   // Connecting a Cloudflare token: verify and save, and Re-check (routes/cloudflare-token-connect.ts).
   app.route("/", createCloudflareTokenConnectRoutes(appOptions));
+  app.route("/", createCloudflareSignInRoutes(appOptions));
 
   // Story 2.14: connected projects (routes/connected-projects.ts).
   app.route("/", createConnectedProjectRoutes(appOptions));
@@ -4017,13 +4020,15 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       return plainToken;
     };
     /** Story 6.4 review: the migrations the environment's database itself records (read-only), or null when unreadable. */
+    const signIn: { refusal?: CloudflareSignInError } = {};
     const readDatabaseMigrations = async (action: string) => (await readDatabase(action))?.found?.appliedMigrations.map((m) => m.name) ?? null;
     const readDatabase = async (action: string) => {
       try {
         if (!controlPlane.getDatabase) return null;
         const found = await controlPlane.getDatabase(envRecord.target.accountId, await rollbackToken(action), resourceNames.databaseName);
         return { found };
-      } catch {
+      } catch (error) {
+        if (error instanceof CloudflareSignInError) signIn.refusal = error;
         return null;
       }
     };
@@ -4032,6 +4037,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     // nothing runs.
     if (currentDeployedState.dataStateUnknown) {
       const onDatabase = await readDatabaseMigrations("reconcile_d1_state");
+      if (signIn.refusal) return c.json(signInRefusalAnswer(signIn.refusal), 403);
       if (!onDatabase)
         return c.json(
           {
@@ -4065,6 +4071,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     };
     const live = await withLiveMigrations(db, envRecord, currentDeployedState, targetState.appliedMigrationSql, read);
     if (!live) {
+      if (signIn.refusal) return c.json(signInRefusalAnswer(signIn.refusal), 403);
       const message = `The database of ${envName} may differ from what Studio has on record, and it could not be read. Nothing was changed; retry once Cloudflare answers.`;
       return c.json({ ok: false, error: { code: "ENVIRONMENT_STATE_UNKNOWN", message } }, 409);
     }
@@ -4175,7 +4182,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const dataRestore = dataRestoreOptionOf(foundPoint, envName, targetRow.deploy_id, currentDeployedState.databaseId ?? null, Date.now());
     const review = rollbackReviewOf(restoreData, schema, dataRestore);
     const { left: secretsLeft } = await secretsOfRollback(db, project, envName, currentDeployedState.secretRefs);
-    const refuseRollback = async (status: 409 | 422, code: string, message: string, extra: Record<string, unknown> = {}) => {
+    const refuseRollback = async (status: 403 | 409 | 422, code: string, message: string, extra: Record<string, unknown> = {}) => {
       await recordStudioAuditLog(db, {
         orgId: authz.orgId,
         projectId: project,
@@ -4349,6 +4356,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           restorePoint.createdAt.replace(/\.\d+Z$/, "Z"),
         );
       } catch (error) {
+        if (error instanceof CloudflareSignInError) return refuseRollback(403, error.code, error.message);
         const why = redact(error instanceof Error ? error.message : String(error));
         return refuseRollback(
           409,
