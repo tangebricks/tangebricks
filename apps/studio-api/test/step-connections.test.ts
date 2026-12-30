@@ -158,6 +158,23 @@ describe("the connection an app step uses in Studio", () => {
     expect(sent).toEqual([]);
   });
 
+  it("the data that reaches a step names no connection for it: a step that names none uses the app's", async () => {
+    const w = await world();
+    await deploySandbox(w);
+    await saveAccount(w, "sec_first", "first-account-0001");
+    await saveAccount(w, "sec_last", "last-account-0001");
+    const named = [{ connectionRef: "sec_first" }, { connection: "project:sec_first" }, { connectionRef: { scope: "project", ref: "sec_first" } }];
+    for (const data of [...named, ...named.map((inner) => ({ in: inner }))]) {
+      const body = { workspaceId: "ws_run", connectionSteps: ["n_send"] };
+      const runId = `run_${crypto.randomUUID()}`;
+      await call(`/api/projects/${w.project}/workflows/wf_msg/nodes/n_send/test-step`, w, { workspaceId: "ws_run", input: data });
+      await call(`/api/projects/${w.project}/workflows/wf_msg/runs`, w, { ...body, runId, payload: data });
+      await call(`/api/projects/${w.project}/runs/${runId}/rerun`, w, { ...body, fromNodeId: "n_send" });
+    }
+    expect(sent).toHaveLength(18);
+    expect(new Set(sent)).toEqual(new Set([expect.stringContaining("last-account-0001")]));
+  });
+
   it("a key bound to an id that two workflows have is not used for either, and readiness asks for the choice", async () => {
     const w = await world();
     await deploySandbox(w);
