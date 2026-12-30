@@ -88,6 +88,7 @@
     "evidence:refresh": "node scripts/refresh-evidence.ts",
     "evidence:stale": "node scripts/evidence-stale.ts",
     "evidence:record-live": "node scripts/record-live-evidence.ts",
+    "merge:main": "node scripts/merge-main.ts",
     "readme:generate": "node scripts/generate-readme.ts",
     "readme:check": "node scripts/generate-readme.ts --check",
     "docs:bricks": "node scripts/generate-brick-docs.ts",

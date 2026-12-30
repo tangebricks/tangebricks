@@ -13,6 +13,9 @@ name: Evidence refresh
 # GitHub then holds the pull request's runs for approval ("Approve workflows to run" in the merge box), so the job also
 # starts CI and Security on the branch itself.
 #
+# CI does not run its heavy jobs on a commit whose evidence is stale; it waits for the commit made here (ci.yml, "scope").
+# So when this job fails, it starts CI on the branch itself, and the author still sees every check.
+#
 # Loop guard: a head commit authored by github-actions[bot] is never refreshed again.
 # Pull requests from forks get a read-only token, so they are skipped; their authors run `pnpm evidence:refresh`
 # locally (CONTRIBUTING.md).
@@ -35,7 +38,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write # push the evidence commit to the pull request branch
-      actions: write # without EVIDENCE_PUSH_TOKEN: start the CI and Security workflows on that branch
+      actions: write # start CI (and Security) on that branch: without EVIDENCE_PUSH_TOKEN, or when the refresh failed
     env:
       CI: "true"
       # The branch name is the author's text: the scripts read it from here, never pasted into the shell source.
@@ -127,3 +130,9 @@ jobs:
           gh workflow run ci.yml --ref "$HEAD_REF"
           gh workflow run security.yml --ref "$HEAD_REF"
           echo "::warning::EVIDENCE_PUSH_TOKEN is not set: approve the held pull request runs in the merge box, or add the secret."
+
+      - name: Start CI on the branch (the refresh failed, so no commit of it will)
+        if: failure() && steps.push.outputs.pushed != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run ci.yml --ref "$HEAD_REF"

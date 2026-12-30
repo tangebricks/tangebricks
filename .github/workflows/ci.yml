@@ -47,7 +47,8 @@ jobs:
     name: Prose-only check
     runs-on: ubuntu-latest
     outputs:
-      code: ${{ steps.scope.outputs.code }}
+      # "true": run the gate. "false": prose only. "waiting": the evidence bot is about to replace this commit.
+      code: ${{ steps.evidence.outputs.code || steps.scope.outputs.code }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -72,6 +73,34 @@ jobs:
           done <<< "$files"
           echo "changed files:"; echo "$files"
           echo "code=$code" >> "$GITHUB_OUTPUT"
+
+      # A pull request that changes what the evidence measures gets the bot's "Evidence refresh" commit some minutes later,
+      # and that commit gets the full run. Running everything on this one too would only be cancelled. The jobs skip, and
+      # cp0 fails, so nothing can merge on this commit. Asked of the pull request's own commit, as evidence-refresh.yml
+      # does; not for a fork, Dependabot (no write token there) or the bot's own commit, which nobody replaces. When this
+      # cannot tell, everything runs. When the refresh fails, evidence-refresh.yml starts the full run.
+      - name: Setup Node.js >= 24
+        if: >-
+          steps.scope.outputs.code == 'true' && github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]'
+        id: node
+        continue-on-error: true # then the question is not asked, and everything runs
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - id: evidence
+        name: Is the evidence bot about to replace this commit?
+        if: steps.node.outcome == 'success'
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git checkout -q --detach "$HEAD_SHA" || exit 0
+          [ "$(git log -1 --format=%an)" != "github-actions[bot]" ] || exit 0
+          answer="$(node scripts/evidence-inputs-stale.ts)" || exit 0
+          [ "$answer" = "waiting" ] || exit 0
+          echo "code=waiting" >> "$GITHUB_OUTPUT"
+          echo "::notice::The evidence is stale. The Evidence refresh workflow commits it, and that commit gets the full run."
   # The gate is split into eight parallel jobs, plus e2e-report after e2e. The first five (with e2e-report) run every check the old single
   # sequential `cp0` job ran (ci:cp4 -> cp0..cp3, then cp5..cp10 and mcp:budget), each exactly once; eject, registry and
   # create are new:
@@ -539,6 +568,7 @@ jobs:
         run: |
           [ "${{ needs.scope.result }}" = "success" ] || { echo "the prose-only check ended: ${{ needs.scope.result }}"; exit 1; }
           if [ "${{ needs.scope.outputs.code }}" = "false" ]; then echo "prose-only pull request: the gate jobs were skipped"; exit 0; fi
+          if [ "${{ needs.scope.outputs.code }}" = "waiting" ]; then echo "::error::stale evidence: the Evidence refresh workflow's commit gets the full run"; exit 1; fi
           for r in "${{ needs.vitest.result }}" "${{ needs.e2e.result }}" "${{ needs.e2e-report.result }}" "${{ needs.trial-web.result }}" "${{ needs.gates.result }}" "${{ needs.proof.result }}" "${{ needs.coverage.result }}" "${{ needs.eject.result }}" "${{ needs.registry.result }}" "${{ needs.create.result }}"; do
             [ "$r" = "success" ] || { echo "a required job ended: $r"; exit 1; }
           done
