@@ -4,6 +4,7 @@ import type { D1Like, D1Result, D1Statement } from "@tangebricks/sdk";
 import { APP_WORKSPACE, GRAPH_MIGRATIONS, GRAPH_TABLE, TELEMETRY_MIGRATION } from "./worker/graph-run.ts";
 import { migrationKey } from "./migration-key.ts";
 import { SANDBOX_HOST_SUFFIX } from "./sandbox-host.ts";
+import { addsToStorage } from "./storage-writes.ts";
 
 export const SANDBOX_DAILY_REQUEST_LIMIT = 10_000;
 export const SANDBOX_DAILY_REQUEST_QUOTA = SANDBOX_DAILY_REQUEST_LIMIT;
@@ -77,10 +78,22 @@ const LIVE_PAYMENT_KEY_PATTERNS: readonly RegExp[] = [
 
 const LIVE_PAYMENT_HOSTS: readonly string[] = ["api.cashfree.com", "payout.cashfree.com", "checkout.stripe.com"];
 
+/** Characters nobody sees: spaces of every kind, controls, and format characters such as a zero-width space. */
+const UNSEEN = /[\s\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]+/gu;
+
+/** The value as the payment provider would read it: without unseen characters, and without the scheme of an `Authorization` value. */
+function paymentKeyIn(value: string): string {
+  return value
+    .replace(UNSEEN, "")
+    .normalize("NFKC")
+    .replace(/^["'`]*(?:Authorization:)?(?:(?:Bearer|Basic|Token)[:=]?)?["'`]*/i, "");
+}
+
 export function isLivePaymentCredential(secretNameOrRef: string, secretValue: string): { blocked: boolean; reason?: string } {
   const trimmedVal = secretValue.trim();
+  const bareVal = paymentKeyIn(secretValue);
   for (const pattern of LIVE_PAYMENT_KEY_PATTERNS) {
-    if (pattern.test(trimmedVal)) {
+    if (pattern.test(trimmedVal) || pattern.test(bareVal)) {
       return {
         blocked: true,
         reason: `Live payment credential detected in "${secretNameOrRef}". Hosted sandboxes only permit test/sandbox credentials (e.g. sk_test_*). Move to your Cloudflare account (BYOC) to use live payment keys.`,
@@ -88,7 +101,7 @@ export function isLivePaymentCredential(secretNameOrRef: string, secretValue: st
     }
   }
   const lowerName = secretNameOrRef.toLowerCase();
-  const lowerVal = trimmedVal.toLowerCase();
+  const lowerVal = bareVal.toLowerCase();
   if (
     (lowerName.includes("stripe") || lowerName.includes("cashfree") || lowerName.includes("payment")) &&
     (lowerVal.startsWith("live_") || lowerVal.includes("_prod_"))
@@ -260,14 +273,6 @@ export interface GuardedSandboxD1 extends D1Like {
   setSimulatedStorageStats(stats: { totalRows?: number; totalBytes?: number }): void;
 }
 
-function isWriteSqlMutation(sql: string): boolean {
-  const cleaned = sql
-    .replace(/\/\*[\s\S]*?\*\//g, " ")
-    .replace(/--[^\r\n]*/g, " ")
-    .trim();
-  return /^(?:INSERT|UPDATE|REPLACE)\b/i.test(cleaned);
-}
-
 export function wrapSandboxD1WithStorageCap(underlyingDb: D1Like, options: SandboxStorageCapOptions = {}): GuardedSandboxD1 {
   const maxRows = options.maxRows ?? SANDBOX_D1_MAX_ROWS;
   const maxBytes = options.maxBytes ?? SANDBOX_D1_MAX_BYTES;
@@ -319,7 +324,7 @@ export function wrapSandboxD1WithStorageCap(underlyingDb: D1Like, options: Sandb
   }
 
   async function assertWithinStorageCap(sql: string): Promise<void> {
-    if (!isWriteSqlMutation(sql)) {
+    if (!addsToStorage(sql)) {
       return;
     }
     const stats = await measureStorageStats();
@@ -370,7 +375,7 @@ export function wrapSandboxD1WithStorageCap(underlyingDb: D1Like, options: Sandb
       const underlying = statements.map((s) => underlyingOf.get(s));
       if (underlying.every((u) => u !== undefined)) {
         // Nothing is written between the checks, so one of them says it for all.
-        const write = underlying.find((u) => isWriteSqlMutation(u!.sql));
+        const write = underlying.find((u) => addsToStorage(u!.sql));
         if (write) await assertWithinStorageCap(write.sql);
         return (await underlyingDb.batch(underlying.map((u) => u!.stmt))) as unknown as D1Result<T>[];
       }

@@ -16,9 +16,9 @@ function contentOf(op: unknown): string {
   });
 }
 
-/** Whether `sent` is the op of that id among those a revision committed (its stored `ops_json`). */
-export function wasCommittedAs(opsJson: string | undefined, sent: unknown): boolean {
+/** Whether `sent` is the op of that id among those a revision committed. */
+export function wasCommittedAs(committed: readonly unknown[], sent: unknown): boolean {
   const idOf = (op: unknown) => String((op as { opId?: unknown } | null)?.opId ?? "").trim();
   // One batch can hold an id twice, so every op of that id counts.
-  return (JSON.parse(opsJson ?? "[]") as unknown[]).some((op) => idOf(op) === idOf(sent) && contentOf(op) === contentOf(sent));
+  return committed.some((op) => idOf(op) === idOf(sent) && contentOf(op) === contentOf(sent));
 }

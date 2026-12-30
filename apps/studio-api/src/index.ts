@@ -162,7 +162,7 @@ import type { PersistedDeployedState } from "./deploy/deployed-state.ts";
 import { computeCurrentBlueprintArtifactHashes, enrichEnvironmentWithDriftAndHistory, loadEnvironmentDeploymentHistory } from "./deploy/environment-status.ts";
 import { isDeployFallbackToken } from "./deploy/fallback-token.ts";
 import { buildEnvironmentPlanContext } from "./deploy/plan-context.ts";
-import { promotedFromPreview } from "./deploy/promoted-revision.ts";
+import { fromPreviewOnly, previewBuild, sameAsPreview } from "./deploy/ships-preview.ts";
 import { acknowledgedMajors, upgradeRefusalError, upgradeReviewFor, upgradeSummary } from "./deploy/upgrades.ts";
 import {
   CLOUDFLARE_API_TOKENS_DASHBOARD_URL,
@@ -2491,11 +2491,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     // Story 11.4: Production is reached by promoting what Preview runs, so its plan is the promote's plan: Preview's
     // deployed build (its diff, majors, destructive migrations and notes), as POST promote ships it. With nothing on
     // Preview yet, the plan is of the head revision, as before.
-    const previewEnv =
-      envName === "production"
-        ? ((await listProjectDeployEnvironments(db, { orgId: authz.orgId, projectId: project })).find((e) => e.envName === "preview") ?? null)
-        : null;
-    const promoted = promotedFromPreview(previewEnv);
+    const promoted = envName === "production" ? await previewBuild(db, authz.orgId, project) : null;
     const ctx = await buildEnvironmentPlanContext(
       {
         env: c.env,
@@ -2732,7 +2728,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       });
       return c.json({ error: authz.error }, authz.status);
     }
-    const ctx = await buildEnvironmentPlanContext(
+    const planned = await buildEnvironmentPlanContext(
       {
         env: c.env,
         project,
@@ -2744,6 +2740,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       },
       deployContext,
     );
+    const ctx = envName === "production" ? sameAsPreview(await previewBuild(db, authz.orgId, project), planned) : planned;
 
     if (!ctx.ok) {
       await recordStudioAuditLog(db, {
@@ -3134,22 +3131,17 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       return c.json({ error: authz.error }, authz.status);
     }
 
-    const environments = await listProjectDeployEnvironments(db, {
-      orgId: authz.orgId,
-      projectId: project,
-    });
-    const previewEnv = environments.find((e) => e.envName === "preview") ?? null;
-
+    const promoted = await previewBuild(db, authz.orgId, project);
     const assembleCountBefore = getProjectAssembleCount(project);
     const customMigs = bodyData?.migrations ?? bodyData?.pendingMigrations;
 
-    const ctx = await buildEnvironmentPlanContext(
+    const planned = await buildEnvironmentPlanContext(
       {
         env: c.env,
         project,
         orgId: authz.orgId,
         envName,
-        promoted: promotedFromPreview(previewEnv),
+        promoted,
         allowPreviewScopedSecrets: true,
         customMigrationsInput: customMigs,
         persistCustomMigrations: false,
@@ -3157,6 +3149,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       },
       deployContext,
     );
+    const ctx = fromPreviewOnly(promoted, planned);
 
     if (!ctx.ok) {
       await recordStudioAuditLog(db, {

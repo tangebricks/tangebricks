@@ -32,11 +32,13 @@ export const VALUE_PATTERNS: readonly ValuePattern[] = [
     regex: /\bBearer\s+[A-Za-z0-9._~+/=-]{6,}\b/gi,
     fastCheck: "Bearer",
   }),
-  // 2. JSON Web Tokens (three base64url segments starting with eyJ)
+  // 2. JSON Web Tokens (three base64url segments starting with eyJ). A run of token characters is read once, from its
+  // start, and only when two dots follow as in a token: a long text is read in one pass (story 14.15).
   definePattern({
     kind: "jwt",
-    regex: /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*\b/g,
+    regex: /(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.)([A-Za-z0-9_-]*?)\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*\b/g,
     fastCheck: "eyJ",
+    replace: (_match: string, before: string) => `${before}[REDACTED:jwt]`,
   }),
   // 3. Stripe secret and restricted API keys (sk_live_, sk_test_, rk_live_, rk_test_)
   definePattern({
@@ -79,10 +81,11 @@ export const VALUE_PATTERNS: readonly ValuePattern[] = [
     regex: /\bAIza[0-9A-Za-z_-]{35}\b/g,
     fastCheck: "AIza",
   }),
-  // 10. PEM private key blocks (-----BEGIN ... PRIVATE KEY-----)
+  // 10. PEM private key blocks (-----BEGIN ... PRIVATE KEY-----). One without its END line (a text that was cut short) goes
+  // up to the end of the text, so what is left of the key goes too, and a long text is read in one pass (story 14.15).
   definePattern({
     kind: "pem",
-    regex: /-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----)?/g,
+    regex: /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
     fastCheck: "-----BEGIN",
   }),
   // 11. URL query parameter secrets (?key=..., &token=..., etc.)

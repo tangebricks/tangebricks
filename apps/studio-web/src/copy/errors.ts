@@ -210,6 +210,11 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
     sentence: "Studio couldn't read the revision this build was made from, so nothing was deployed.",
     fix: "Deploy Preview (or the sandbox) again, then promote it.",
   },
+  NOTHING_ON_PREVIEW: { sentence: "Nothing is on Preview yet, so there's nothing to promote.", fix: "Deploy Preview first, then promote it." },
+  PRODUCTION_SHIPS_PREVIEW: {
+    sentence: "Production gets what Preview runs, and your draft is not what Preview runs, so nothing was deployed.",
+    fix: "Deploy Preview, then promote it.",
+  },
   ENVIRONMENT_STATE_UNKNOWN: { sentence: "Studio doesn't know what's live in this environment yet.", fix: "Deploy to it once, then try again." },
   INVALID_ENVIRONMENT_NAME: { sentence: "That environment doesn't exist.", fix: "Choose production, preview or sandbox." },
   INVALID_ROLLBACK_BODY: BAD_REQUEST,
