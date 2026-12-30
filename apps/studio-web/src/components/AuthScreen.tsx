@@ -1,8 +1,10 @@
 import { GithubLogoIcon } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { fetchGitHubSignInOffered, fetchStudioOrgs, fetchStudioProjects, signInWithEmail, signUpWithEmail } from "../api.ts";
-import { AUTH_COPY } from "../copy/auth.ts";
+import { fetchAuthMe, fetchSignInMethods, fetchStudioOrgs, fetchStudioProjects, signInWithEmail, signUpWithEmail, startSignUp } from "../api.ts";
+import type { SignInMethods } from "../api.ts";
+import { AUTH_COPY, SIGN_UP_COPY } from "../copy/auth.ts";
+import { BotCheck } from "./bot-check.tsx";
 import { BrandMark } from "./brand-mark.tsx";
 import { useStudioStore } from "../store.ts";
 import { Button } from "../ui/button.tsx";
@@ -27,6 +29,9 @@ const MODE_BUTTON = cn(
 /** What GitHub or the server answered when the person did not want the sign-in after all. */
 const CANCELLED = ["access_denied", "user_cancelled_authorize"];
 
+/** Refusals of a sign-in with GitHub that say nothing about an account: this Studio's own settings. */
+const GITHUB_NOTES: Record<string, string> = { ON_THE_WAITING_LIST: SIGN_UP_COPY.waiting, SIGN_UPS_STOPPED: SIGN_UP_COPY.stopped };
+
 interface AuthScreenProps {
   /** Starts the sign-in with GitHub and leaves for its page. Without it the button is not shown. */
   onGitHub?: () => Promise<void>;
@@ -41,9 +46,14 @@ export function AuthScreen({ onGitHub, providerError }: AuthScreenProps) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [githubError, setGithubError] = useState<string | null>(
-    providerError ? (CANCELLED.includes(providerError) ? AUTH_COPY.githubCancelled : AUTH_COPY.githubRefused) : null,
+    providerError ? (CANCELLED.includes(providerError) ? AUTH_COPY.githubCancelled : (GITHUB_NOTES[providerError] ?? AUTH_COPY.githubRefused)) : null,
   );
-  const [githubOffered, setGithubOffered] = useState(false);
+  const [methods, setMethods] = useState<SignInMethods>({ github: false });
+  const [botToken, setBotToken] = useState<string | null>(null);
+  const [botTry, setBotTry] = useState(0);
+  const [code, setCode] = useState("");
+  /** The address a code was asked for; the second step of a sign-up that needs one. */
+  const [sentTo, setSentTo] = useState<string | null>(null);
   const [startingGithub, setStartingGithub] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -52,13 +62,18 @@ export function AuthScreen({ onGitHub, providerError }: AuthScreenProps) {
 
   useEffect(() => {
     let left = false;
-    void fetchGitHubSignInOffered().then((offered) => {
-      if (!left) setGithubOffered(offered);
+    void fetchSignInMethods().then((answer) => {
+      if (!left) setMethods(answer);
     });
     return () => {
       left = true;
     };
   }, []);
+
+  const signingUp = mode === "signup";
+  /** The first step of such a sign-up: only the address. */
+  const asking = signingUp && methods.signUp !== undefined && sentTo === null;
+  const checkingBot = signingUp && methods.botCheck !== undefined && sentTo === null;
 
   const handleGithub = async () => {
     if (startingGithub || !onGitHub) return;
@@ -78,29 +93,40 @@ export function AuthScreen({ onGitHub, providerError }: AuthScreenProps) {
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     // The loading button stays enabled (it keeps its look and focus), so Enter in a field could submit again.
-    if (submitting) return;
+    if (submitting || (checkingBot && !botToken)) return;
     setError(null);
     setGithubError(null);
     setSubmitting(true);
     try {
+      if (asking) {
+        await startSignUp(email, botToken);
+        setSentTo(email);
+        return;
+      }
       const result =
         mode === "signin"
           ? await signInWithEmail({ email, password })
-          : await signUpWithEmail({ name: name || email.split("@")[0] || "Builder", email, password });
+          : await signUpWithEmail({ name: name || email.split("@")[0] || "Builder", email: sentTo ?? email, password }, { code, botToken });
+      // Only a Studio that needs confirmed addresses is asked whether this one is.
+      const me = methods.signUp ? await fetchAuthMe() : null;
 
       const orgs = await fetchStudioOrgs();
       const projects = await fetchStudioProjects();
-      setAuth(result.user, orgs, orgs[0]?.id ?? null);
+      setAuth(me?.status === "signed-in" ? me.user : result.user, orgs, orgs[0]?.id ?? null);
       setProjects(projects, projects[0]?.project ?? null);
     } catch (err) {
       setError(err instanceof Error ? err.message : AUTH_COPY.fallbackError);
     } finally {
       setSubmitting(false);
+      // A pass of the bot check works once.
+      setBotTry((n) => n + 1);
     }
   };
 
   const choose = (next: Mode) => {
     setMode(next);
+    setSentTo(null);
+    setCode("");
     setError(null);
     setGithubError(null);
   };
@@ -114,8 +140,12 @@ export function AuthScreen({ onGitHub, providerError }: AuthScreenProps) {
             <span className="type-label text-text-primary">{AUTH_COPY.brand}</span>
           </span>
           <div className="flex flex-col gap-1">
-            <h1 className="type-h1 text-balance text-text-primary">{mode === "signin" ? AUTH_COPY.signInHeading : AUTH_COPY.signUpHeading}</h1>
-            <p className="type-body text-text-secondary">{AUTH_COPY.lead}</p>
+            <h1 className="type-h1 text-balance text-text-primary">
+              {mode === "signin" ? AUTH_COPY.signInHeading : sentTo ? SIGN_UP_COPY.sentHeading : AUTH_COPY.signUpHeading}
+            </h1>
+            <p role={sentTo ? "status" : undefined} data-testid="auth-lead" className="type-body wrap-anywhere text-text-secondary">
+              {leadOf(methods.signUp, asking, sentTo)}
+            </p>
           </div>
         </div>
 
@@ -131,14 +161,37 @@ export function AuthScreen({ onGitHub, providerError }: AuthScreenProps) {
 
           {error || githubError ? (
             <div role="alert" data-testid="auth-error">
-              <Callout variant="danger" title={githubError ? AUTH_COPY.githubFailed : mode === "signin" ? AUTH_COPY.signInFailed : AUTH_COPY.signUpFailed}>
+              <Callout
+                variant="danger"
+                title={
+                  githubError
+                    ? providerError === "ON_THE_WAITING_LIST"
+                      ? SIGN_UP_COPY.waitingTitle
+                      : AUTH_COPY.githubFailed
+                    : mode === "signin"
+                      ? AUTH_COPY.signInFailed
+                      : AUTH_COPY.signUpFailed
+                }
+              >
                 {githubError ?? error}
               </Callout>
             </div>
           ) : null}
 
           <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-            {mode === "signup" ? (
+            {sentTo ? (
+              <Field label={SIGN_UP_COPY.code} id="auth-code">
+                <Input
+                  data-testid="auth-code-input"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                  required
+                />
+              </Field>
+            ) : null}
+            {signingUp && !asking ? (
               <Field label={AUTH_COPY.name} id="auth-name">
                 <Input
                   data-testid="auth-name-input"
@@ -150,33 +203,44 @@ export function AuthScreen({ onGitHub, providerError }: AuthScreenProps) {
                 />
               </Field>
             ) : null}
-            <Field label={AUTH_COPY.email} id="auth-email">
-              <Input
-                data-testid="auth-email-input"
-                type="email"
-                autoComplete="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder={AUTH_COPY.emailPlaceholder}
-                required
-              />
-            </Field>
-            <Field label={AUTH_COPY.password} id="auth-password" helper={mode === "signup" ? AUTH_COPY.passwordHelper : undefined}>
-              <Input
-                data-testid="auth-password-input"
-                type="password"
-                autoComplete={mode === "signin" ? "current-password" : "new-password"}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-              />
-            </Field>
+            {sentTo ? null : (
+              <Field label={AUTH_COPY.email} id="auth-email">
+                <Input
+                  data-testid="auth-email-input"
+                  type="email"
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder={AUTH_COPY.emailPlaceholder}
+                  required
+                />
+              </Field>
+            )}
+            {asking ? null : (
+              <Field label={AUTH_COPY.password} id="auth-password" helper={signingUp ? AUTH_COPY.passwordHelper : undefined}>
+                <Input
+                  data-testid="auth-password-input"
+                  type="password"
+                  autoComplete={signingUp ? "new-password" : "current-password"}
+                  minLength={sentTo ? 8 : undefined}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                />
+              </Field>
+            )}
+            {checkingBot && methods.botCheck ? <BotCheck key={botTry} {...methods.botCheck} onToken={setBotToken} /> : null}
             <Button type="submit" variant="primary" reasonPlacement="tooltip" loading={submitting} data-testid="auth-submit-button" className="w-full">
-              {mode === "signin" ? AUTH_COPY.signInSubmit : AUTH_COPY.signUpSubmit}
+              {mode === "signin" ? AUTH_COPY.signInSubmit : asking ? SIGN_UP_COPY.startSubmit : AUTH_COPY.signUpSubmit}
             </Button>
+            {sentTo ? (
+              <Button type="button" variant="secondary" onClick={() => choose("signup")} data-testid="auth-other-address" className="w-full">
+                {SIGN_UP_COPY.otherAddress}
+              </Button>
+            ) : null}
           </form>
 
-          {githubOffered && onGitHub ? (
+          {methods.github && onGitHub ? (
             <>
               <div className="flex items-center gap-3" aria-hidden="true">
                 <span className="h-px flex-1 bg-border-1" />
@@ -200,4 +264,10 @@ export function AuthScreen({ onGitHub, providerError }: AuthScreenProps) {
       </div>
     </main>
   );
+}
+
+function leadOf(signUp: SignInMethods["signUp"], asking: boolean, sentTo: string | null): string {
+  if (sentTo) return signUp === "invite-only" ? SIGN_UP_COPY.sentInvite(sentTo) : SIGN_UP_COPY.sentCode(sentTo);
+  if (asking) return signUp === "invite-only" ? SIGN_UP_COPY.inviteLead : SIGN_UP_COPY.codeLead;
+  return AUTH_COPY.lead;
 }

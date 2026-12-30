@@ -266,6 +266,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Sign-up controls for a Studio you run for other people** ([docs](docs/sign-up-controls.md)). Settings for invite-only sign-up with
+  a waiting list, a confirmed email address, and a Turnstile bot check; operator routes to invite people, and to stop new
+  accounts or new sandboxes and deploys at once. All of it is off by default: without the settings Studio works as before.
 - **Studio: sign in to an app with your own OAuth client.** An owner or admin adds the client id and secret the app gave them,
   once for the organization, under Connections, Connect an app. Studio shows the callback address to register, signs in with
   that client, and renews the access with it. The secret is sealed, never shown again, and sent only to the app's own token

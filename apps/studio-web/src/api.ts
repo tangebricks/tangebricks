@@ -82,7 +82,7 @@ export async function fetchAuthMe(): Promise<SessionCheck> {
   if (!res.ok) return { status: "unreachable", detail: `GET /api/auth/me answered ${res.status}` };
   try {
     const data = (await res.json()) as {
-      user?: { id: string; email?: string; name?: string; displayName?: string };
+      user?: { id: string; email?: string; name?: string; displayName?: string; confirmEmail?: boolean };
       orgs?: StudioOrg[];
     };
     if (!data.user?.id) return { status: "signed-out" };
@@ -92,6 +92,7 @@ export async function fetchAuthMe(): Promise<SessionCheck> {
         id: data.user.id,
         email: data.user.email ?? "",
         name: data.user.name ?? data.user.displayName ?? data.user.email ?? "User",
+        ...(data.user.confirmEmail ? { confirmEmail: true } : {}),
       },
       orgs: data.orgs ?? [],
     };
@@ -124,16 +125,42 @@ export async function signInWithEmail(input: { email: string; password: string }
   };
 }
 
-/** Whether this Studio has GitHub sign-in. No answer counts as no: the email form works without it. */
-export async function fetchGitHubSignInOffered(): Promise<boolean> {
+export interface SignInMethods {
+  github: boolean;
+  /** Set when an emailed code comes before the account: "invite-only" also has a waiting list. */
+  signUp?: "invite-only" | "code";
+  botCheck?: { siteKey: string; action: string };
+}
+
+/** What this Studio's sign-in page offers and asks for. No answer counts as nothing special: the email form works without it. */
+export async function fetchSignInMethods(): Promise<SignInMethods> {
   try {
     const res = await studioFetch("/api/auth/methods");
-    const body = res.ok ? ((await res.json()) as { social?: unknown }) : null;
-    return Array.isArray(body?.social) && body.social.includes("github");
+    const body = res.ok ? ((await res.json()) as Partial<SignInMethods> & { social?: unknown }) : null;
+    return { github: Array.isArray(body?.social) && body.social.includes("github"), signUp: body?.signUp, botCheck: body?.botCheck };
   } catch {
-    return false;
+    return { github: false };
   }
 }
+
+async function postOrThrow(path: string, body: unknown, headers: Record<string, string> = {}): Promise<void> {
+  const res = await studioFetch(path, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...headers },
+    credentials: "include",
+    body: JSON.stringify(body),
+  });
+  if (res.ok) return;
+  const answer = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+  throw new Error(answer?.error?.message ?? `The request failed (${res.status})`);
+}
+
+const botHeader = (botToken: string | null | undefined): Record<string, string> => (botToken ? { "x-captcha-response": botToken } : {});
+
+/** Asks for a code by email, or for a place on the waiting list. The answer is the same for every address. */
+export const startSignUp = (email: string, botToken: string | null) => postOrThrow("/api/sign-up/start", { email }, botHeader(botToken));
+export const sendConfirmCode = () => postOrThrow("/api/me/email/start", {});
+export const confirmEmail = (code: string) => postOrThrow("/api/me/email/confirm", { code });
 
 /**
  * Starts the sign-in with GitHub and answers GitHub's address for it. GitHub sends the browser back to `redirect`, a path
@@ -155,10 +182,13 @@ export async function startGitHubSignIn(origin: string, redirect: string | undef
   return body.url;
 }
 
-export async function signUpWithEmail(input: { name: string; email: string; password: string }): Promise<{ user: StudioUser }> {
+export async function signUpWithEmail(
+  input: { name: string; email: string; password: string },
+  proof: { code?: string; botToken?: string | null } = {},
+): Promise<{ user: StudioUser }> {
   const res = await studioFetch("/api/auth/sign-up/email", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...botHeader(proof.botToken), ...(proof.code ? { "x-sign-up-code": proof.code.trim() } : {}) },
     credentials: "include",
     body: JSON.stringify(input),
   });

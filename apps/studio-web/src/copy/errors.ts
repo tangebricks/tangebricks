@@ -32,6 +32,21 @@ const STATUS_PAGE: ErrorCopy = { sentence: "The app's status page couldn't be re
 const SANDBOX_LIMIT: ErrorCopy = { sentence: "The sandbox hit one of its free limits.", fix: "Move the app to your Cloudflare account to lift the limits." };
 
 export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
+  // A Studio that is run for others (story 16.7)
+  SIGN_UPS_STOPPED: { sentence: "New accounts are stopped in this Studio for now.", fix: "If you have an account, sign in. If not, try again later." },
+  DEPLOYS_STOPPED: {
+    sentence: "New sandboxes and deploys are stopped in this Studio for now.",
+    fix: "Apps that are already running keep running. Try again later.",
+  },
+  BOT_CHECK_FAILED: { sentence: "The bot check did not pass.", fix: "Do it again and try once more." },
+  SIGN_UP_CODE_WRONG: { sentence: "That code is wrong or no longer works.", fix: "Check it, or ask for a new one." },
+  ON_THE_WAITING_LIST: {
+    sentence: "This Studio is open to invited people, and you are on the waiting list.",
+    fix: "Sign in again when you have an invitation.",
+  },
+  EMAIL_NOT_VERIFIED: { sentence: "Your email address is not confirmed yet.", fix: "Reload the page and confirm it with the code we send you." },
+  SIGN_UP_EMAIL_NOT_SET: { sentence: "This Studio can't send email yet, so it can't confirm addresses.", fix: "Ask the people who run it to set that up." },
+  INVALID_SIGN_UP_REQUEST: BAD_REQUEST,
   // Sign-in and sessions
   UNAUTHORIZED: SIGN_IN_AGAIN,
   MISSING_TOKEN: SIGN_IN_AGAIN,
