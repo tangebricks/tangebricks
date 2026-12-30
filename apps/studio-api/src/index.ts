@@ -173,6 +173,7 @@ import { realUploadCompatibilityFlags, storeGeneratedSecrets } from "./generated
 import { changedUploadSecrets, secretValueHashes } from "./deploy-secrets.ts";
 import { composeOrRefuse, composedBundleParts, kitRecordOf, kitsForDeploy, promotedKitHash } from "./deploy-kits.ts";
 import type { ComposedUploadFields } from "./deploy-kits.ts";
+import type { DeployContext } from "./deploy/context.ts";
 import {
   CLOUDFLARE_API_TOKENS_DASHBOARD_URL,
   DeployTokenVaultError,
@@ -935,6 +936,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
   /** Story 11.25: assembled schemas by project and blueprint version, so a run or a read does not assemble again. */
   const assembledSchemaCache = new Map<string, AssembledSchema | null>();
   const dataSchemas: ProjectDataSchemas = { catalog, assembledSchemaCache };
+  const deployContext: DeployContext = { catalog, appOptions, buildLockCache };
 
   // Studio keeps an HMAC of each Worker secret in its own state (secretHashes). It is bookkeeping, never part of an answer:
   // every JSON response from the API and MCP routes has the key removed, wherever it sits.
@@ -1490,7 +1492,13 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     );
   });
 
-  async function computeCurrentBlueprintArtifactHashes(db: D1Like, project: string, current: ProjectStatePayload): Promise<CurrentBlueprintHashes> {
+  async function computeCurrentBlueprintArtifactHashes(
+    db: D1Like,
+    project: string,
+    current: ProjectStatePayload,
+    deployContext: DeployContext,
+  ): Promise<CurrentBlueprintHashes> {
+    const { catalog } = deployContext;
     if (current.revision === 0) {
       const codeHash = computeBlueprintCodeHash(current.state);
       const graphHash = computeBlueprintGraphHash(current.state);
@@ -1657,7 +1665,9 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     envRecord: ProjectEnvironmentTargetRecord,
     currentHashes: CurrentBlueprintHashes,
     env: StudioApiEnv,
+    deployContext: DeployContext,
   ) {
+    const { appOptions } = deployContext;
     const deployedState: PersistedDeployedState = (envRecord.deployedState as PersistedDeployedState | null) ?? {};
     const deployments = await loadEnvironmentDeploymentHistory(db, project, envRecord.envName);
     const latestDeployment = deployments[0] ?? null;
@@ -1741,11 +1751,11 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const stub = getBlueprintStub(c.env, project);
     const stateRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
     const current = (await stateRes.json()) as ProjectStatePayload;
-    const currentHashes = await computeCurrentBlueprintArtifactHashes(db, project, current);
+    const currentHashes = await computeCurrentBlueprintArtifactHashes(db, project, current, deployContext);
 
     const enrichedEnvironments = [];
     for (const envRec of environments) {
-      enrichedEnvironments.push(await enrichEnvironmentWithDriftAndHistory(db, project, envRec, currentHashes, c.env));
+      enrichedEnvironments.push(await enrichEnvironmentWithDriftAndHistory(db, project, envRec, currentHashes, c.env, deployContext));
     }
 
     const sandbox = await loadProjectSandboxSummary(db, project, () => studioSandboxPlatformFor(c.env, project));
@@ -1882,26 +1892,29 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     lastDataRestore?: { deployId: string; at: string; bookmark: string; previousBookmark: string | null };
   }
 
-  async function buildEnvironmentPlanContext(params: {
-    env: StudioApiEnv;
-    project: string;
-    orgId: string;
-    envName: DeployEnvName;
-    preferredBuildHash?: string;
-    /** Story 1.19: a promotion from preview may use secrets Studio generated for preview; a direct production plan may not. */
-    allowPreviewScopedSecrets?: boolean;
-    customMigrationsInput?: Array<{
-      name?: string;
-      migrationName?: string;
-      sql: string;
-      sha256?: string;
-    }>;
-    persistCustomMigrations?: boolean;
-    /** Story 6.1: the major brick upgrades this plan or deploy acknowledges (`<brick>@<major>`). */
-    acknowledgeUpgrades?: readonly string[];
-    /** Plan for this account and token, which are not the saved ones yet; no environment is bound to them. */
-    destination?: DeployTokenMetadata | null;
-  }): Promise<
+  async function buildEnvironmentPlanContext(
+    params: {
+      env: StudioApiEnv;
+      project: string;
+      orgId: string;
+      envName: DeployEnvName;
+      preferredBuildHash?: string;
+      /** Story 1.19: a promotion from preview may use secrets Studio generated for preview; a direct production plan may not. */
+      allowPreviewScopedSecrets?: boolean;
+      customMigrationsInput?: Array<{
+        name?: string;
+        migrationName?: string;
+        sql: string;
+        sha256?: string;
+      }>;
+      persistCustomMigrations?: boolean;
+      /** Story 6.1: the major brick upgrades this plan or deploy acknowledges (`<brick>@<major>`). */
+      acknowledgeUpgrades?: readonly string[];
+      /** Plan for this account and token, which are not the saved ones yet; no environment is bound to them. */
+      destination?: DeployTokenMetadata | null;
+    },
+    deployContext: DeployContext,
+  ): Promise<
     | {
         ok: true;
         plan: ProvisionerPlanResult;
@@ -1964,6 +1977,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         };
       }
   > {
+    const { catalog } = deployContext;
     const { env, project, orgId, envName } = params;
     const db = env.STUDIO_DB;
 
@@ -2021,7 +2035,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const previousFiles = deployedLock.state === "ok" ? deployedLock.files : null;
     let nextFiles: Record<string, string> | null = null;
     // Removed and added back: a brick the live lock lacks is checked against the highest version this environment ever ran.
-    const deployHistory = previousLock ? await deployedLockHistory(db, project, envName) : [];
+    const deployHistory = previousLock ? await deployedLockHistory(db, project, envName, deployContext) : [];
     const checkedAgainst = (ids: Iterable<string>) => (previousLock ? withHighWaterMarks(previousLock, deployHistory, ids) : null);
     const blueprintBrickIds = (current.state.bricks ?? []).map((b) => (typeof b === "string" ? b : b.id));
     const acknowledgeUpgrades = params.acknowledgeUpgrades ?? [];
@@ -2491,7 +2505,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
    * cheap, as GET upgrades asks it: only the distinct build hashes of its latest DEPLOYED_LOCK_HISTORY_LIMIT deployments,
    * and of each build only its project.json (extracted in SQL), cached per build hash (a build's files never change).
    */
-  async function deployedLockHistory(db: D1Like, project: string, envName: string): Promise<ProjectLock[]> {
+  async function deployedLockHistory(db: D1Like, project: string, envName: string, deployContext: DeployContext): Promise<ProjectLock[]> {
+    const { buildLockCache } = deployContext;
     const hashes = (
       (
         await db
@@ -2581,18 +2596,22 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
    * high-water marks) to `next`, its version change and acknowledgement, changelog excerpt, new migrations (flagged when
    * destructive, by the same analysis the deploy plan blocks on) and settings changes.
    */
-  function upgradeReviewFor(params: {
-    baseline: ProjectLock | null;
-    next: ReadonlyMap<string, string>;
-    previousFiles: Record<string, string> | null;
-    nextFiles: Record<string, string> | null;
-    /** The environment's ledger: what has run (names as recorded, compared without the counter) and its SQL. */
-    deployedState: PersistedDeployedState | null;
-    /** The build being deployed: its lock's resolved settings (the plan); else the blueprint's config is used. */
-    nextLock?: ProjectLock | null;
-    blueprintBricks: ReadonlyArray<string | { id: string; config?: Record<string, unknown> }>;
-    acknowledgeUpgrades?: readonly string[];
-  }): UpgradeReview {
+  function upgradeReviewFor(
+    params: {
+      baseline: ProjectLock | null;
+      next: ReadonlyMap<string, string>;
+      previousFiles: Record<string, string> | null;
+      nextFiles: Record<string, string> | null;
+      /** The environment's ledger: what has run (names as recorded, compared without the counter) and its SQL. */
+      deployedState: PersistedDeployedState | null;
+      /** The build being deployed: its lock's resolved settings (the plan); else the blueprint's config is used. */
+      nextLock?: ProjectLock | null;
+      blueprintBricks: ReadonlyArray<string | { id: string; config?: Record<string, unknown> }>;
+      acknowledgeUpgrades?: readonly string[];
+    },
+    deployContext: DeployContext,
+  ): UpgradeReview {
+    const { catalog } = deployContext;
     const ledger = params.deployedState?.appliedMigrations;
     const appliedSql = params.deployedState?.appliedMigrationSql ? Object.values(params.deployedState.appliedMigrationSql) : null;
     return buildUpgradeReview({
@@ -2620,14 +2639,18 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
   }
 
   /** Story 6.1: the "upgrade available" answer for an environment: its deployed lock against this Studio's catalog. */
-  function upgradeSummary(params: {
-    lock: ProjectLock | null;
-    buildHash: string | null;
-    deployedRev: number | null;
-    blueprintCatalogVersion: string | null;
-    /** Story 6.3: what the next deploy would change, brick by brick. */
-    review: UpgradeReview;
-  }) {
+  function upgradeSummary(
+    params: {
+      lock: ProjectLock | null;
+      buildHash: string | null;
+      deployedRev: number | null;
+      blueprintCatalogVersion: string | null;
+      /** Story 6.3: what the next deploy would change, brick by brick. */
+      review: UpgradeReview;
+    },
+    deployContext: DeployContext,
+  ) {
+    const { catalog } = deployContext;
     const report = availableUpgrades(params.lock, catalog);
     const catalogVersion = catalog.catalogVersion ?? null;
     // Studio assembles every new revision with the catalog it serves: any new revision deploys these versions (a major only
@@ -3486,6 +3509,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         graphHash: ctx.graphHash,
       },
       env,
+      deployContext,
     );
 
     return {
@@ -3573,16 +3597,19 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         ? ((await listProjectDeployEnvironments(db, { orgId: authz.orgId, projectId: project })).find((e) => e.envName === "preview") ?? null)
         : null;
     const previewBuildHash = previewEnv?.buildHash ?? undefined;
-    const ctx = await buildEnvironmentPlanContext({
-      env: c.env,
-      project,
-      orgId: authz.orgId,
-      envName,
-      ...(previewBuildHash ? { preferredBuildHash: previewBuildHash, allowPreviewScopedSecrets: true } : {}),
-      customMigrationsInput: customMigs,
-      persistCustomMigrations: Boolean(customMigs && customMigs.length > 0),
-      ...(bodyData?.acknowledgeUpgrades ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades } : {}),
-    });
+    const ctx = await buildEnvironmentPlanContext(
+      {
+        env: c.env,
+        project,
+        orgId: authz.orgId,
+        envName,
+        ...(previewBuildHash ? { preferredBuildHash: previewBuildHash, allowPreviewScopedSecrets: true } : {}),
+        customMigrationsInput: customMigs,
+        persistCustomMigrations: Boolean(customMigs && customMigs.length > 0),
+        ...(bodyData?.acknowledgeUpgrades ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades } : {}),
+      },
+      deployContext,
+    );
 
     if (!ctx.ok) {
       await recordStudioAuditLog(db, {
@@ -3650,24 +3677,30 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         preflight: ctx.preflight,
         environment: ctx.envRecord,
         // Story 6.1: what the deployed lock could move to under this Studio's catalog ("upgrade available").
-        upgrades: upgradeSummary({
-          lock: ctx.previousLock,
-          buildHash: ctx.envRecord.buildHash ?? null,
-          deployedRev: ctx.envRecord.deployedRev ?? null,
-          blueprintCatalogVersion: ctx.current.state.metadata?.catalogVersion ?? null,
-          // Story 6.3: the review of exactly this plan: the gate's baseline against the build it deploys
-          review: upgradeReviewFor({
-            baseline: ctx.upgradeBaseline,
-            next: new Map((ctx.nextLock?.bricks ?? []).map((b) => [b.id, b.version])),
-            previousFiles: ctx.previousFiles,
-            nextFiles: ctx.nextFiles,
-            deployedState: ctx.deployedState,
-            // the build being deployed (a cached or promoted one too): its settings, not the blueprint's
-            nextLock: ctx.nextLock,
-            blueprintBricks: ctx.current.state.bricks ?? [],
-            acknowledgeUpgrades: bodyData?.acknowledgeUpgrades ?? [],
-          }),
-        }),
+        upgrades: upgradeSummary(
+          {
+            lock: ctx.previousLock,
+            buildHash: ctx.envRecord.buildHash ?? null,
+            deployedRev: ctx.envRecord.deployedRev ?? null,
+            blueprintCatalogVersion: ctx.current.state.metadata?.catalogVersion ?? null,
+            // Story 6.3: the review of exactly this plan: the gate's baseline against the build it deploys
+            review: upgradeReviewFor(
+              {
+                baseline: ctx.upgradeBaseline,
+                next: new Map((ctx.nextLock?.bricks ?? []).map((b) => [b.id, b.version])),
+                previousFiles: ctx.previousFiles,
+                nextFiles: ctx.nextFiles,
+                deployedState: ctx.deployedState,
+                // the build being deployed (a cached or promoted one too): its settings, not the blueprint's
+                nextLock: ctx.nextLock,
+                blueprintBricks: ctx.current.state.bricks ?? [],
+                acknowledgeUpgrades: bodyData?.acknowledgeUpgrades ?? [],
+              },
+              deployContext,
+            ),
+          },
+          deployContext,
+        ),
       },
       200,
     );
@@ -3708,7 +3741,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const baseline = lock
       ? nextIds.every((id) => live.has(id))
         ? lock
-        : withHighWaterMarks(lock, await deployedLockHistory(db, project, envName), nextIds)
+        : withHighWaterMarks(lock, await deployedLockHistory(db, project, envName, deployContext), nextIds)
       : null;
     // MCP passes the agent's acknowledgements, so the review says which majors it has acknowledged
     const acknowledgeUpgrades = (c.req.query("acknowledgeUpgrades") ?? "")
@@ -3722,21 +3755,27 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         project,
         orgId: authz.orgId,
         envName,
-        ...upgradeSummary({
-          lock,
-          buildHash: envRecord?.buildHash ?? null,
-          deployedRev: envRecord?.deployedRev ?? null,
-          blueprintCatalogVersion: state?.metadata?.catalogVersion ?? null,
-          review: upgradeReviewFor({
-            baseline,
-            next,
-            previousFiles: deployed.state === "ok" ? deployed.files : null,
-            nextFiles: null,
-            deployedState: (envRecord?.deployedState as PersistedDeployedState | null | undefined) ?? null,
-            blueprintBricks,
-            acknowledgeUpgrades,
-          }),
-        }),
+        ...upgradeSummary(
+          {
+            lock,
+            buildHash: envRecord?.buildHash ?? null,
+            deployedRev: envRecord?.deployedRev ?? null,
+            blueprintCatalogVersion: state?.metadata?.catalogVersion ?? null,
+            review: upgradeReviewFor(
+              {
+                baseline,
+                next,
+                previousFiles: deployed.state === "ok" ? deployed.files : null,
+                nextFiles: null,
+                deployedState: (envRecord?.deployedState as PersistedDeployedState | null | undefined) ?? null,
+                blueprintBricks,
+                acknowledgeUpgrades,
+              },
+              deployContext,
+            ),
+          },
+          deployContext,
+        ),
       },
       200,
     );
@@ -3794,15 +3833,18 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       });
       return c.json({ error: authz.error }, authz.status);
     }
-    const ctx = await buildEnvironmentPlanContext({
-      env: c.env,
-      project,
-      orgId: authz.orgId,
-      envName,
-      customMigrationsInput: customMigs,
-      persistCustomMigrations: false,
-      ...(bodyData?.acknowledgeUpgrades ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades } : {}),
-    });
+    const ctx = await buildEnvironmentPlanContext(
+      {
+        env: c.env,
+        project,
+        orgId: authz.orgId,
+        envName,
+        customMigrationsInput: customMigs,
+        persistCustomMigrations: false,
+        ...(bodyData?.acknowledgeUpgrades ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades } : {}),
+      },
+      deployContext,
+    );
 
     if (!ctx.ok) {
       await recordStudioAuditLog(db, {
@@ -4093,15 +4135,18 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         },
       };
     }
-    const ctx = await buildEnvironmentPlanContext({
-      env: p.env,
-      project: p.project,
-      orgId: p.orgId,
-      envName: p.envName,
-      customMigrationsInput: p.customMigs,
-      persistCustomMigrations: false,
-      ...(p.acknowledgeUpgrades ? { acknowledgeUpgrades: p.acknowledgeUpgrades } : {}),
-    });
+    const ctx = await buildEnvironmentPlanContext(
+      {
+        env: p.env,
+        project: p.project,
+        orgId: p.orgId,
+        envName: p.envName,
+        customMigrationsInput: p.customMigs,
+        persistCustomMigrations: false,
+        ...(p.acknowledgeUpgrades ? { acknowledgeUpgrades: p.acknowledgeUpgrades } : {}),
+      },
+      deployContext,
+    );
     if (!ctx.ok) return { ok: false, status: 422, error: ctx.error };
     if (ctx.envRecord.target.accountId !== p.approved.accountId) return { ...environmentChangedMeanwhile(p.envName), status: 409 };
     // Only the bind may have changed the blueprint: any other op that landed after the approval is not deployed under it. The
@@ -4202,17 +4247,20 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const assembleCountBefore = getProjectAssembleCount(project);
     const customMigs = bodyData?.migrations ?? bodyData?.pendingMigrations;
 
-    const ctx = await buildEnvironmentPlanContext({
-      env: c.env,
-      project,
-      orgId: authz.orgId,
-      envName,
-      preferredBuildHash,
-      allowPreviewScopedSecrets: true,
-      customMigrationsInput: customMigs,
-      persistCustomMigrations: false,
-      ...(bodyData?.acknowledgeUpgrades ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades } : {}),
-    });
+    const ctx = await buildEnvironmentPlanContext(
+      {
+        env: c.env,
+        project,
+        orgId: authz.orgId,
+        envName,
+        preferredBuildHash,
+        allowPreviewScopedSecrets: true,
+        customMigrationsInput: customMigs,
+        persistCustomMigrations: false,
+        ...(bodyData?.acknowledgeUpgrades ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades } : {}),
+      },
+      deployContext,
+    );
 
     if (!ctx.ok) {
       await recordStudioAuditLog(db, {
@@ -5413,15 +5461,18 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     // sandbox build and whether production is deployed too. It runs after the validations above and right before the
     // token is sealed and the deploy starts; a later failure gives the approval back.
     const move = await moveApprovalOf(resolved.caller, bodyData, (planEnv) =>
-      buildEnvironmentPlanContext({
-        env: c.env,
-        project,
-        orgId: authz.orgId,
-        envName: planEnv,
-        preferredBuildHash: sandboxSummary.buildHash,
-        persistCustomMigrations: false,
-        destination: moveDestination(authz.orgId, inlineVerification, existingByocToken),
-      }),
+      buildEnvironmentPlanContext(
+        {
+          env: c.env,
+          project,
+          orgId: authz.orgId,
+          envName: planEnv,
+          preferredBuildHash: sandboxSummary.buildHash,
+          persistCustomMigrations: false,
+          destination: moveDestination(authz.orgId, inlineVerification, existingByocToken),
+        },
+        deployContext,
+      ),
     );
     if (move instanceof Response) return move;
     const currentPreviewTarget = (await listProjectDeployEnvironments(db, { orgId: authz.orgId, projectId: project })).find(
@@ -5507,14 +5558,17 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     // Step 2: Retrieve the existing content-addressed build artifact for the sandbox's deployed rev WITHOUT calling assemble() again
     const assembleCountBefore = getProjectAssembleCount(project);
 
-    const ctx = await buildEnvironmentPlanContext({
-      env: c.env,
-      project,
-      orgId: authz.orgId,
-      envName: "preview",
-      preferredBuildHash: sandboxSummary.buildHash,
-      persistCustomMigrations: false,
-    });
+    const ctx = await buildEnvironmentPlanContext(
+      {
+        env: c.env,
+        project,
+        orgId: authz.orgId,
+        envName: "preview",
+        preferredBuildHash: sandboxSummary.buildHash,
+        persistCustomMigrations: false,
+      },
+      deployContext,
+    );
 
     if (!ctx.ok) {
       return c.json({ error: ctx.error }, ctx.status);
@@ -5553,14 +5607,17 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           reason,
         );
       try {
-        const prodCtx = await buildEnvironmentPlanContext({
-          env: c.env,
-          project,
-          orgId: authz.orgId,
-          envName: "production",
-          preferredBuildHash: sandboxSummary.buildHash,
-          persistCustomMigrations: false,
-        });
+        const prodCtx = await buildEnvironmentPlanContext(
+          {
+            env: c.env,
+            project,
+            orgId: authz.orgId,
+            envName: "production",
+            preferredBuildHash: sandboxSummary.buildHash,
+            persistCustomMigrations: false,
+          },
+          deployContext,
+        );
         if (!prodCtx.ok) return await stopped(prodCtx.error);
         const changedProduction = await refuseChangedMove(c.req.raw, move, "production", prodCtx);
         if (changedProduction) return await stopped(changedProduction);
@@ -5775,9 +5832,9 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const stub = getBlueprintStub(c.env, project);
     const stateRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
     const current = (await stateRes.json()) as ProjectStatePayload;
-    const currentHashes = await computeCurrentBlueprintArtifactHashes(db, project, current);
+    const currentHashes = await computeCurrentBlueprintArtifactHashes(db, project, current, deployContext);
 
-    const enriched = await enrichEnvironmentWithDriftAndHistory(db, project, envRecord, currentHashes, c.env);
+    const enriched = await enrichEnvironmentWithDriftAndHistory(db, project, envRecord, currentHashes, c.env, deployContext);
 
     return c.json(
       {
@@ -6966,8 +7023,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
     const stateRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
     const current = (await stateRes.json()) as ProjectStatePayload;
-    const currentHashes = await computeCurrentBlueprintArtifactHashes(db, project, current);
-    const enrichedEnv = await enrichEnvironmentWithDriftAndHistory(db, project, updatedEnvRecord, currentHashes, c.env);
+    const currentHashes = await computeCurrentBlueprintArtifactHashes(db, project, current, deployContext);
+    const enrichedEnv = await enrichEnvironmentWithDriftAndHistory(db, project, updatedEnvRecord, currentHashes, c.env, deployContext);
 
     return c.json(
       {
