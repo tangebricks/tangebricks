@@ -45,9 +45,20 @@ export async function newWorkflow(page: Page, name: string): Promise<string> {
   return id;
 }
 
+/**
+ * Waits until no change is saving. The server announces a revision to every open page before it answers the save itself,
+ * so the new revision, step or workflow can show while the save is still open; until then the canvas refuses the next
+ * change ("Another change is still saving.").
+ */
+export async function changesSaved(page: Page) {
+  await expect(page.getByTestId("workflow-save-state")).toHaveAttribute("data-state", "saved");
+}
+
 /** Picks the trigger on an empty workflow's 'Choose a trigger' card; an event names its brick event (its step type). */
 export async function chooseTrigger(page: Page, kind: "manual" | "webhook" | "schedule" | "queue" | "event", event?: string) {
   const card = page.getByTestId("choose-a-trigger");
+  await expect(card).toBeVisible();
+  await changesSaved(page);
   await card.getByTestId(`trigger-chooser-kind-${kind}`).click();
   if (kind === "event") await card.getByTestId(`trigger-chooser-choice-${event}`).click();
   await expect(page.getByTestId("canvas-node-trigger")).toBeVisible();
@@ -66,6 +77,7 @@ export async function addStep(page: Page, after: string, type: string, options: 
   const picker = page.getByTestId("step-picker");
   await expect(picker).toBeVisible();
   await picker.getByTestId("step-picker-search").fill(options.search ?? type.replace(/^core\./, "").replace(/[_.]/g, " "));
+  await changesSaved(page);
   await picker.getByTestId(`step-picker-item-${type}`).click();
   await expect(picker).toHaveCount(0);
   if (options.id) await expect(page.getByTestId(`canvas-node-${options.id}`)).toBeVisible();
