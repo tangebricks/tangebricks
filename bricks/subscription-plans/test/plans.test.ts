@@ -5,6 +5,7 @@ import { applyMigration } from "@tangebricks/sdk";
 import type { D1Like } from "@tangebricks/sdk";
 import migration from "../migrations/0001_subscription_plans.sql?raw";
 import pastDue from "../migrations/0004_past_due.sql?raw";
+import starts from "../migrations/0005_provider_subscription_starts.sql?raw";
 import { createPlanRoutes, PlanService, requireFeature } from "../src/index.ts";
 import type { PlanEnv } from "../src/middleware.ts";
 
@@ -18,6 +19,7 @@ async function resetDb(): Promise<void> {
   }
   await applyMigration(db, migration);
   await applyMigration(db, pastDue);
+  await applyMigration(db, starts);
 }
 
 beforeEach(async () => {

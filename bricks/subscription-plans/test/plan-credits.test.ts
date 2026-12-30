@@ -17,6 +17,7 @@ import migration0001 from "../migrations/0001_subscription_plans.sql?raw";
 import migration0002 from "../migrations/0002_plan_credits.sql?raw";
 import migration0003 from "../migrations/0003_plan_orders.sql?raw";
 import migration0004 from "../migrations/0004_past_due.sql?raw";
+import migration0005 from "../migrations/0005_provider_subscription_starts.sql?raw";
 import {
   PLAN_CREDIT_RETRY_DELAY_MS,
   PLAN_CREDIT_SWEEP_LIMIT,
@@ -43,6 +44,7 @@ async function reset(): Promise<void> {
   for (const t of [
     "sub_plan_orders",
     "sub_subscriptions",
+    "sub_provider_links",
     "sub_plans",
     "credit_ledger",
     "credit_orders",
@@ -54,7 +56,19 @@ async function reset(): Promise<void> {
   ]) {
     await db.prepare(`DROP TABLE IF EXISTS ${t}`).run();
   }
-  for (const sql of [mwMigration, wallet0001, wallet0002, wallet0003, wallet0004, wallet0005, migration0001, migration0002, migration0003, migration0004])
+  for (const sql of [
+    mwMigration,
+    wallet0001,
+    wallet0002,
+    wallet0003,
+    wallet0004,
+    wallet0005,
+    migration0001,
+    migration0002,
+    migration0003,
+    migration0004,
+    migration0005,
+  ])
     await applyMigration(db, sql);
   for (const id of [WS_A, WS_B]) await registerWorkspace(id);
 }

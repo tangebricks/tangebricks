@@ -20,7 +20,7 @@ named in the path gets 404, so a workspace's existence never leaks. Writes on a 
 | `POST /workspaces` `{ name }` | anyone | Creates a workspace with the caller as owner. |
 | `GET /workspaces/:id` | member | One workspace. |
 | `PATCH /workspaces/:id` `{ name }` | admin, owner | Renames it. |
-| `DELETE /workspaces/:id` | owner | Deletes it, with the other bricks' data (see `workspaceDataPurge`). |
+| `DELETE /workspaces/:id` | owner | Deletes it, with the other bricks' data (see `workspaceDataPurge`). 409 with a reason while a brick's `workspace-deletion-guard` refuses. |
 | `GET /workspaces/:id/two-factor` | member | `{ rule }`: `off`, `admins` or `everyone`. |
 | `PUT /workspaces/:id/two-factor` `{ rule }` | owner | Requires two-factor sign-in of the members (below). |
 | `GET /workspaces/:id/members` | member | `{ members: [{ userId, role, joinedAt }] }`. |

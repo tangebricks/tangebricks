@@ -3,6 +3,8 @@ import type { D1Like, PaymentGateway, SubscriptionWebhookVerification } from "@t
 import { applyPendingEvents, applySubscriptionEvent } from "./past-due.ts";
 import type { ApplyOptions } from "./past-due.ts";
 import { readBillingFacts } from "./plan-state.ts";
+import { listUnconfirmed } from "./subscription-followup.ts";
+import { receiveStartNotice } from "./subscription-start.ts";
 
 /** Story 14.11 (beta): the recurring subscription half of `POST /plans/webhook`, and the payments it could not apply. */
 export type SubscriptionWebhookAnswer = { status: 200; body: { received: true; status: string } } | { status: 401 | 500 | 503; code: string; message: string };
@@ -26,6 +28,7 @@ export async function receiveSubscriptionEvent(
       return { status: 401, code: "INVALID_SIGNATURE", message: "Invalid webhook signature" };
     }
     if (verified.kind === "ignored") return { status: 200, body: { received: true, status: "ignored" } };
+    if (verified.kind === "start") return { status: 200, body: { received: true, status: await receiveStartNotice(db, verified.notice, options) } };
     const result = await applySubscriptionEvent(db, verified.event, options);
     if (result.status === "busy" || result.status === "not_kept") {
       console.error(JSON.stringify({ brick: "subscription-plans", event: "provider_event_not_taken", reason: result.status }));
@@ -100,7 +103,8 @@ export async function paidNotInForce(db: D1Like, workspaceId: string, nowMs: num
 
 /**
  * For platform operators: up to 100 payments that were refused and are neither settled nor applied, newest first; up to 100
- * plans that are paid for and not in force; and how many events wait for a subscription to be linked.
+ * plans that are paid for and not in force; the starts and subscriptions whose payment is not confirmed (story 14.12); and how many
+ * events wait for a subscription to be linked.
  */
 export async function listUnappliedPayments(db: D1Like, nowMs: number = Date.now()) {
   const rows = (
@@ -127,5 +131,6 @@ export async function listUnappliedPayments(db: D1Like, nowMs: number = Date.now
     payments: rows.map(({ outcome, ...row }) => ({ ...row, reason: outcome.slice("refused:".length) })),
     paid_not_in_force: beside,
     unlinked_events: waiting?.n ?? 0,
+    ...(await listUnconfirmed(db, nowMs)),
   };
 }

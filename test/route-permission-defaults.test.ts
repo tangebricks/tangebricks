@@ -184,6 +184,17 @@ const PINS: Record<string, Pin | "exempt"> = {
     noCtx: 403,
     app: plan,
   },
+  // Story 14.12: the same permission; with recurringSubscriptions off, as here, it is 404 for the roles that pass.
+  "subscription-plans POST /subscriptions/start": {
+    path: "/subscriptions/start",
+    body: { planId: "pro" },
+    permission: "subscriptions.change",
+    allowed: OWNER_ADMIN,
+    apiKey: "defaults",
+    noSession: 401,
+    noCtx: 403,
+    app: plan,
+  },
   "subscription-plans POST /plans": "exempt",
   // Story 3.7: the payment provider's webhook (no caller, no workspace); its guard is the signature check.
   "subscription-plans POST /plans/webhook": "exempt",

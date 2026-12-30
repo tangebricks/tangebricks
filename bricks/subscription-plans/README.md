@@ -9,7 +9,7 @@ Exports: `createPlanRoutes`, `createPlanEntitlementMiddleware`, `planEntitlement
 `requireEntitlement`, `requireLimit`, `checkEntitlement`, `linkProviderSubscription`, `changeLinkedTerms`,
 `settleUnappliedPayment` and `runDunningSweep`. Tables:
 `sub_plans` (global), `sub_subscriptions`, `sub_plan_orders`, `sub_provider_links`, `sub_provider_events`,
-`sub_dunning_emails` and `sub_pending_provider_events` (global: events no workspace is linked to yet). Every error answer is
+`sub_dunning_emails`, `sub_subscription_starts`, `sub_provider_customers` and `sub_pending_provider_events` (global: events no workspace is linked to yet). Every error answer is
 `{ error: { code, message } }`.
 
 ## Using it
@@ -94,7 +94,7 @@ curl -X POST "$APP/api/subscriptions/checkout" -b cookies.txt -H "Origin: $APP" 
   | --- | --- |
   | 404 `PLAN_NOT_FOUND` | the plan does not exist |
   | 400 `PLAN_NOT_PRICED` | a free plan: use `/subscriptions/change` |
-  | 409 `PLAN_MANAGED_BY_PROVIDER` | a linked recurring subscription (beta, below) already pays for this plan or a dearer one. |
+  | 409 `PLAN_MANAGED_BY_PROVIDER` | a linked recurring subscription (beta, below) stays in force, so this plan would not be; or a subscription is being started (`START_PENDING`). |
   | 409 `CHECKOUT_PENDING` | a checkout for the same plan has waited less than 30 minutes for its payment. An older one no longer blocks, and is still applied if its payment arrives. |
   | 400 `CUSTOMER_DETAILS_REQUIRED` | Cashfree without a phone number |
   | 503 `NOT_CONFIGURED` or `NOTIFY_URL_UNAVAILABLE` | no payment configuration, or no public address (set `publicOrigin`) |
@@ -243,10 +243,21 @@ await settleUnappliedPayment(env.DB, workspaceId, eventId, { credits });
 
 Both are audited and act only on the workspace you name. They are not routes: check who is asking first.
 
+### Starting a subscription (story 14.12, beta, test mode)
+
+With `recurringSubscriptions` on, Stripe as the provider, `paymentEnvironment` `sandbox` and a test-mode key,
+`POST /subscriptions/start` `{ "planId": "pro", "returnPath": "/billing" }` answers the `url` of Stripe's payment page. The plan
+changes when Stripe's signed events arrive. It was written from Stripe's documentation and has not been run against
+Stripe yet; a live key is refused.
+
+There is no cancel from the app yet: `POST /subscriptions/cancel` and a switch to a free plan answer 409
+`CANCEL_AT_PROVIDER` until the subscription was canceled at Stripe, and its workspace cannot be deleted before that.
+
 ### Two plans at once
 
-A workspace can have several linked subscriptions, and a plan it paid for once. The plan with the higher price is in force
-while it is paid for; when it ends, the other takes over. `GET /subscriptions/current` lists what is paid for and not in
+A workspace can have several linked subscriptions, and a plan it paid for once. A plan gives way only to a dearer one with the
+same interval; otherwise the one that has been paid for longest stays in force, and the other takes over when it ends.
+`GET /subscriptions/current` lists what is paid for and not in
 force as `paid_not_in_force`, and the operator's list does too. No dunning email is sent while any of the subscriptions is
 paid for.
 

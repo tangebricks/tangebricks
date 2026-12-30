@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import type { MiddlewareHandler } from "hono";
 import { z } from "zod";
 import { refuseApiKeyCaller, requirePermission, secondFactorOf, systemScope } from "@tangebricks/sdk";
-import type { D1Like } from "@tangebricks/sdk";
+import type { WorkspaceDeletionGuard, D1Like } from "@tangebricks/sdk";
 import type { AuthUser, WorkspaceEnv, WorkspaceRole } from "./middleware.ts";
 import { WORKSPACE_PERMISSIONS } from "./permissions.ts";
 import { TWO_FACTOR_RULES, membershipWithRule, noRuleColumn, twoFactorRefusal } from "./two-factor-rule.ts";
@@ -110,6 +110,11 @@ export interface WorkspaceRoutesOptions {
    * rows. Without it (this brick used standalone) a delete removes only this brick's rows, as before.
    */
   workspaceDataPurge?: (env: { DB: D1Like }, workspaceId: string) => Promise<void>;
+  /**
+   * Story 14.12: what a brick has to say before a workspace is deleted (capability `workspace-deletion-guard`), such as a
+   * subscription that a payment provider would keep charging for. A refusal answers 409 and nothing is deleted.
+   */
+  deletionGuard?: WorkspaceDeletionGuard;
 }
 
 /**
@@ -376,6 +381,9 @@ export function createWorkspaceRoutes(options: WorkspaceRoutesOptions = {}): Hon
       const denied = await checkPermission(c, "workspace.delete", uid, workspaceId, membership.role);
       if (denied) return denied;
 
+      const refusal = await options.deletionGuard?.refusal(c.env.DB, workspaceId);
+      if (refusal) return c.json(err(refusal.code, refusal.message), 409);
+
       // The fence: from here on the suspension checks refuse every new request for this workspace. Story 2.6: it applies
       // only while the workspace is still unsuspended (or already fenced by an earlier delete), so a suspension that
       // lands between the check above and here (an operator's) is never overwritten: the delete is refused as above.
@@ -387,6 +395,15 @@ export function createWorkspaceRoutes(options: WorkspaceRoutesOptions = {}): Hon
         .raw("SELECT suspended, suspended_reason FROM mw_workspaces WHERE id = ?", [workspaceId])
         .first<{ suspended: number; suspended_reason: string | null }>();
       if (!fence || !fence.suspended || fence.suspended_reason !== DELETING) return c.json(SUSPENDED, 403);
+      // Asked again behind the fence: a request that was already running may have started something. The fence goes again.
+      const late = await options.deletionGuard?.refusal(c.env.DB, workspaceId);
+      if (late) {
+        if (!membership.suspended)
+          await c.env.DB.prepare("UPDATE mw_workspaces SET suspended = 0, suspended_reason = NULL WHERE id = ? AND suspended_reason = ?")
+            .bind(workspaceId, DELETING)
+            .run();
+        return c.json(err(late.code, late.message), 409);
+      }
       if (options.workspaceDataPurge) await options.workspaceDataPurge(c.env, workspaceId);
       await c.env.DB.batch([
         c.env.DB.prepare("DELETE FROM mw_invites WHERE workspace_id = ?").bind(workspaceId),

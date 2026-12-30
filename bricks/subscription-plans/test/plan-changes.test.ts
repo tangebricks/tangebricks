@@ -223,24 +223,19 @@ describe("a plan bought once beside a canceled subscription that is still paid f
   };
   const REFUSED = [409, "PLAN_MANAGED_BY_PROVIDER"];
 
-  it("is refused at the same price when it would end first, and sold when it would not", async () => {
-    await linkAs("proyear", 4900);
-    await paid(app, 0, 365);
+  it("is refused while the canceled one goes first, and sold when it would be in force", async () => {
+    await linkAs("basic", 900);
+    await paid(app, 0, 30, amount(900));
     await service.cancelSubscription("ws_a");
-    expect(await buy("pro")).toEqual(REFUSED);
-    expect(await buy("basic")).toEqual(REFUSED);
+    await service.createPlan("mini", "Mini", 100, "month");
+    await service.createPlan("year", "Year", 90_000, "year");
+    expect(await buy("mini")).toEqual(REFUSED);
+    expect(await buy("year")).toEqual(REFUSED); // another interval: what is paid for goes first until it ends
     expect(await count("sub_plan_orders", "status = 'pending'")).toBe(0);
-    expect((await buy("proyear"))[0]).toBe(201); // the same plan: the period is added after the one that runs
-    expect((await buy("year"))[0]).toBe(201); // dearer: in force at once
-  });
-
-  it("is sold at the same price when it outlasts what is paid for", async () => {
-    await linkAs("proyear", 4900);
-    await paid(app, -355, 10);
-    await service.cancelSubscription("ws_a");
-    expect((await buy("pro"))[0]).toBe(201);
-    await buyOnce("pro", 4900);
-    expect(await planOf()).toBe("pro/active");
+    expect((await buy("basic"))[0]).toBe(201); // the same plan: the period is added after the one that runs
+    expect((await buy("pro"))[0]).toBe(201); // dearer: in force at once
+    await service.cancelSubscription("ws_a", true);
+    expect((await buy("year"))[0]).toBe(201);
   });
 });
 

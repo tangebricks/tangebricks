@@ -13,3 +13,12 @@ export interface AccountDeletionGuard {
    */
   statements(db: D1Like, userId: string): ReturnType<D1Like["prepare"]>[];
 }
+
+/**
+ * The `workspace-deletion-guard` capability (story 14.12): what a brick has to say before a workspace is deleted, when
+ * something outside the app would go on without it, such as a subscription that a payment provider keeps charging for.
+ */
+export interface WorkspaceDeletionGuard {
+  /** Why this workspace may not be deleted now, or null. The code and message go to the user. */
+  refusal(db: D1Like, workspaceId: string): Promise<{ code: string; message: string } | null>;
+}

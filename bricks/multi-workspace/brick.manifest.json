@@ -145,6 +145,10 @@
         "options": {
           "workspaceDataPurge": {
             "$workspaceData": "purgeWorkspaceData"
+          },
+          "deletionGuard": {
+            "$capability": "workspace-deletion-guard.subscriptionDeletionGuard",
+            "requiredWhen": "provided"
           }
         }
       }

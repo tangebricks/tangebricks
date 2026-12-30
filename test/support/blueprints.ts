@@ -96,6 +96,7 @@ export const PAST_DUE_BLUEPRINT = {
         paymentEnvironment: "sandbox",
         paymentCurrency: "INR",
         dunningEmails: true,
+        recurringSubscriptions: true,
       },
     },
   ],
