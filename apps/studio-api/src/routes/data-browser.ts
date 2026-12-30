@@ -5,7 +5,15 @@ import { signedDataBrowserRequest } from "../telemetry-reads.ts";
 import { signingSecretNotConfigured, studioProjectSecret } from "../project-signing.ts";
 import { authorizeProjectAccess, recordStudioAuditLog, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
-import { applyPreviewDataSchema, describeProjectEnvironmentData, projectDataStoreNotConfigured, resolveProjectDataStore } from "../project-data-store.ts";
+import { addSeedRows, seedRowsOf } from "../data-seed.ts";
+import {
+  applyPreviewDataSchema,
+  describeProjectEnvironmentData,
+  projectDataStoreNotConfigured,
+  projectStateUnavailable,
+  resolveProjectDataStore,
+} from "../project-data-store.ts";
+import { recordedAfter } from "../recorded-after.ts";
 import type { ProjectDataSchemas } from "../project-data-store.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
 import { generateUuidV7 } from "../security/token-vault.ts";
@@ -52,6 +60,8 @@ export function createDataBrowserRoutes({ dataSchemas }: DataBrowserRoutesOption
       return projectDataStoreNotConfigured(params.project, params.envName);
     }
     const description = await describeProjectEnvironmentData(params.env, params.project, dataSchemas);
+    // Which columns are secret is part of the blueprint: without it nothing is shown.
+    if (!description.stateRead) throw projectStateUnavailable();
     if (dataStore.kind === "preview") await applyPreviewDataSchema(params.env, params.project, dataStore.sandboxId, description);
     const targetDataDb: D1Like = dataStore.d1;
     const { declaredEntities, secretColumns } = description;
@@ -100,53 +110,59 @@ export function createDataBrowserRoutes({ dataSchemas }: DataBrowserRoutesOption
       const auditId = `dba_${generateUuidV7()}`;
       const createdAt = new Date().toISOString();
 
-      await params.db
-        .prepare(
-          `INSERT INTO data_browser_audit_log (
+      // The row is changed: a log write that fails does not make the answer an error (recorded-after.ts).
+      const listed = await recordedAfter(() =>
+        params.db
+          .prepare(
+            `INSERT INTO data_browser_audit_log (
              audit_id, org_id, project_id, env_name, workspace_id,
              table_name, row_id, operation, actor,
              before_snapshot, after_snapshot, created_at
            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`,
-        )
-        .bind(
-          auditId,
-          params.orgId,
-          params.project,
-          params.envName,
-          payload.workspaceId,
-          payload.tableName,
-          payload.rowId,
-          payload.operation,
-          params.actor,
-          payload.beforeSnapshot ? JSON.stringify(payload.beforeSnapshot) : null,
-          payload.afterSnapshot ? JSON.stringify(payload.afterSnapshot) : null,
-          createdAt,
-        )
-        .run();
+          )
+          .bind(
+            auditId,
+            params.orgId,
+            params.project,
+            params.envName,
+            payload.workspaceId,
+            payload.tableName,
+            payload.rowId,
+            payload.operation,
+            params.actor,
+            payload.beforeSnapshot ? JSON.stringify(payload.beforeSnapshot) : null,
+            payload.afterSnapshot ? JSON.stringify(payload.afterSnapshot) : null,
+            createdAt,
+          )
+          .run(),
+      );
 
-      await recordStudioAuditLog(params.db, {
-        orgId: params.orgId,
-        projectId: params.project,
-        actorType: params.actor.startsWith("agent:") || params.actor.startsWith("mcp_") ? "agent" : "human",
-        actorId: params.actor,
-        action: `data_browser.${payload.operation}`,
-        status: "succeeded",
-        targetRef: `${payload.tableName}:${payload.rowId}`,
-        details: {
-          auditId,
-          envName: params.envName,
-          workspaceId: payload.workspaceId,
-          tableName: payload.tableName,
-          rowId: payload.rowId,
-          operation: payload.operation,
-        },
-      });
+      const logged = await recordedAfter(() =>
+        recordStudioAuditLog(params.db, {
+          orgId: params.orgId,
+          projectId: params.project,
+          actorType: params.actor.startsWith("agent:") || params.actor.startsWith("mcp_") ? "agent" : "human",
+          actorId: params.actor,
+          action: `data_browser.${payload.operation}`,
+          status: "succeeded",
+          targetRef: `${payload.tableName}:${payload.rowId}`,
+          details: {
+            auditId,
+            envName: params.envName,
+            workspaceId: payload.workspaceId,
+            tableName: payload.tableName,
+            rowId: payload.rowId,
+            operation: payload.operation,
+          },
+        }),
+      );
 
       return Response.json(
         {
           ...payload,
-          auditId,
-          auditedAt: createdAt,
+          ...(listed.notRecorded ? {} : { auditId, auditedAt: createdAt }),
+          ...listed,
+          ...logged,
         },
         { status: workerRes.status },
       );
@@ -575,8 +591,8 @@ export function createDataBrowserRoutes({ dataSchemas }: DataBrowserRoutesOption
     const body = ((await c.req.json().catch(() => null)) ?? {}) as {
       orgId?: string;
       ddl?: string[];
-      tables?: Record<string, Array<Record<string, unknown>>>;
-      rows?: Array<{ table: string; values: Record<string, unknown> }>;
+      tables?: unknown;
+      rows?: unknown;
     };
 
     const authz = await authorizeProjectAccess(db, resolved.caller, project, "mutate", body.orgId ?? c.req.query("orgId") ?? c.req.header("x-org-id"));
@@ -600,23 +616,15 @@ export function createDataBrowserRoutes({ dataSchemas }: DataBrowserRoutesOption
       );
     }
 
+    const invalidRows = (message: string) => ({ error: { code: "SEED_ROWS_INVALID", message: `Nothing was written: ${message}` } });
+    const read = seedRowsOf(body);
+    if (!read.ok) return c.json(invalidRows(read.message), 422);
+
     const description = await describeProjectEnvironmentData(c.env, project, dataSchemas);
+    if (!description.stateRead) throw projectStateUnavailable();
     const entityTables = description.entityTables;
 
-    const mergedTables: Record<string, Array<Record<string, unknown>>> = {
-      ...body.tables,
-    };
-    if (Array.isArray(body.rows)) {
-      for (const item of body.rows) {
-        if (item && typeof item.table === "string" && item.values && typeof item.values === "object") {
-          const list = mergedTables[item.table] ?? [];
-          list.push(item.values);
-          mergedTables[item.table] = list;
-        }
-      }
-    }
-
-    const refusedTables = Object.keys(mergedTables).filter((t) => !entityTables.has(t));
+    const refusedTables = [...read.tables.keys()].filter((t) => !entityTables.has(t));
     if (refusedTables.length > 0) {
       return c.json(
         {
@@ -630,38 +638,41 @@ export function createDataBrowserRoutes({ dataSchemas }: DataBrowserRoutesOption
       );
     }
 
+    const ledgerTable = [...read.tables.keys()].find(isImmutableLedgerTable);
+    if (ledgerTable) {
+      return c.json(
+        { error: { code: "LEDGER_IMMUTABLE_READ_ONLY", message: `Table "${ledgerTable}" is a wallet or usage ledger, which can't be seeded.` } },
+        403,
+      );
+    }
+
     const dataStore = await resolveProjectDataStore(c.env, db, project, authz.orgId, parsedEnvName.data, dataSchemas);
     if (!dataStore) {
       return projectDataStoreNotConfigured(project, parsedEnvName.data);
     }
     if (dataStore.kind === "preview") await applyPreviewDataSchema(c.env, project, dataStore.sandboxId, description);
 
-    let insertedCount = 0;
-    for (const [tableName, rows] of Object.entries(mergedTables)) {
-      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(tableName) || !Array.isArray(rows)) {
-        continue;
-      }
-      for (const rawRow of rows) {
-        const row: Record<string, unknown> = rawRow;
-        const cols = Object.keys(row).filter((k) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k));
-        if (cols.length === 0) continue;
-        const quotedCols = cols.map((col) => `"${col}"`).join(", ");
-        const placeholders = cols.map((_, idx) => `?${idx + 1}`).join(", ");
-        const vals = cols.map((col) => {
-          const v = row[col];
-          if (typeof v === "boolean") return v ? 1 : 0;
-          if (v !== null && typeof v === "object") return JSON.stringify(v);
-          return v ?? null;
-        });
-        await dataStore.d1
-          .prepare(`INSERT OR REPLACE INTO "${tableName}" (${quotedCols}) VALUES (${placeholders})`)
-          .bind(...vals)
-          .run();
-        insertedCount += 1;
-      }
-    }
+    const result = await addSeedRows(dataStore.d1, read.tables);
+    if ("invalid" in result) return c.json(invalidRows(result.invalid), 422);
+    const insertedCount = Object.values(result.added).reduce((sum, count) => sum + count, 0);
+    const keptCount = [...read.tables.values()].reduce((sum, rows) => sum + rows.length, 0) - insertedCount;
+    const recorded =
+      insertedCount === 0
+        ? {}
+        : await recordedAfter(() =>
+            recordStudioAuditLog(db, {
+              orgId: authz.orgId,
+              projectId: project,
+              actorType: resolved.caller.author.type,
+              actorId: resolved.caller.author.id,
+              action: "data_browser.seed",
+              status: "succeeded",
+              targetRef: dataStore.sandboxId,
+              details: { envName: parsedEnvName.data, added: result.added, keptCount },
+            }),
+          );
 
-    return c.json({ ok: true, project, insertedCount, dataStore: { kind: "sandbox", sandboxId: dataStore.sandboxId } }, 200);
+    return c.json({ ok: true, project, insertedCount, keptCount, dataStore: { kind: "sandbox", sandboxId: dataStore.sandboxId }, ...recorded }, 200);
   });
 
   return router;

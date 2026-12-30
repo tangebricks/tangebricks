@@ -1,7 +1,9 @@
 // Story 14.15: a request whose op ids were all used before is a retry only when it says the same as what was committed
 // under them. Another change with those ids is made like any other, and an accepted proposal's change is always made.
+// A change that is made and can't be recorded is answered as made.
 import { describe, expect, it } from "vitest";
-import { call, ownerWorld } from "./owner-world.ts";
+import { before } from "./before-statement.ts";
+import { OWNER_ENV, call, ownerWorld } from "./owner-world.ts";
 import type { World } from "./owner-world.ts";
 
 const entity = (opId: string, name: string, maxLength = 100) => ({
@@ -82,5 +84,37 @@ describe("op ids that were used before", () => {
       expect((await send(w, [again])).body, JSON.stringify(again)).toMatchObject({ revision: 2 });
     }
     expect((await call(`/api/projects/${w.project}`, w)).body.revision).toBe(2);
+  });
+});
+
+describe("a change whose log entry can't be written", () => {
+  const unlogged = (match = /INSERT INTO studio_audit_log/) => ({
+    env: {
+      ...OWNER_ENV,
+      STUDIO_DB: before(match, async () => {
+        throw new Error("the database is not available");
+      }).STUDIO_DB,
+    },
+  });
+
+  it("an edit, a suggestion, an accept and a reject answer with what they did, and that it was not recorded", async () => {
+    const w = await world();
+    for (const [name, table] of [
+      ["notes", /INSERT INTO studio_audit_log/],
+      ["tasks", /SELECT event_id[^;]*FROM studio_onboarding_events/],
+    ] as const) {
+      const edit = await call(path(w, "ops"), w, { ops: [entity(`op-${name}`, name)] }, unlogged(table));
+      expect(edit.body, edit.text).toMatchObject({ revision: expect.any(Number), notRecorded: true });
+    }
+    const suggested = await call(path(w, "proposals"), w, { ops: [entity("op-3", "invoices")] }, unlogged());
+    expect(suggested.body, suggested.text).toMatchObject({ status: "pending", proposalId: expect.any(String), notRecorded: true });
+    const id = suggested.body.proposalId as string;
+    expect((await call(path(w, `proposals/${id}/accept`), w, {}, unlogged())).body).toMatchObject({ status: "accepted", notRecorded: true });
+    const other = await propose(w, [entity("op-4", "orders")]);
+    expect((await call(path(w, `proposals/${other}/reject`), w, {}, unlogged())).body).toMatchObject({ notRecorded: true });
+    expect([await statusOf(w, id), await statusOf(w, other)]).toEqual(["accepted", "rejected"]);
+    expect(await entities(w)).toEqual(["invoices", "notes", "tasks"]);
+    const recorded = await send(w, [entity("op-5", "plans")]);
+    expect(recorded.body).not.toHaveProperty("notRecorded");
   });
 });

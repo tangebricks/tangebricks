@@ -18,7 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     its own connections in `px_connections`, a connection must be saved under exactly that name; or clear the setting to use
     the app's connection. The project's readiness in Studio and `validate_blueprint` list each step whose connection is not
     saved in Studio.
-  - A connection reference that came with the data of an earlier step no longer replaces the one in the step's settings.
+  - A connection comes from the step's settings only. A `connectionRef` or `connection` in the data that reaches a step is
+    data, also when its settings name none: the step then uses the app's connection. To take the name from the data, say so
+    in the settings: `"connectionRef": "{{trigger.output.account}}"`.
   - `{ "scope": "workspace", "app": ..., "ref": ... }` now fails when `ref` is not the id, account or label of the workspace's
     connection.
 
@@ -38,6 +40,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Studio: accepting a suggestion always makes its change.** Op ids are chosen by the caller, so a later change can use the
+  same ones. An edit or suggestion whose op ids were all used before is answered as already made only when its content is the
+  same too, and an accepted suggestion is recorded together with its change.
+- **Studio: the data browser leaves out more columns of the bricks' own tables** (invite codes, sign-ins under way, stored
+  hashes and sealed values), also in deployed apps. A test now reads every brick's tables. When the project's blueprint
+  can't be read, the answer is 503 `PROJECT_STATE_UNAVAILABLE` instead of a part of it.
+- **Studio: seeding preview data is all or nothing.** It writes an audit row, leaves a row whose id is there as it is (counted
+  in `keptCount`), refuses ledger tables, and answers 422 `SEED_ROWS_INVALID` for rows it can't write, with nothing written.
+- **Studio: a change that is made but can't be logged is answered as made**, with `notRecorded: true`, for edits, suggestions,
+  accept, reject and data browser writes. A preview that can't be looked up no longer reads as one that is not deployed.
 - **Studio: an app step uses the key picked in its settings** (a deployed app does not get that choice: set `connectionRef` for
   it). Picking a key also replaces a connection the step named before. When two workflows have a step of the same id, a key
   bound to that id is not used and the readiness list asks for the choice again; new steps get an id no other step has.
