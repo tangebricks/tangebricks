@@ -27,8 +27,9 @@ m10 /api/projects/:project/sandbox/deploy: inline e047acdc
 m11 /api/projects/:project/sandbox/promote-to-byoc: inline e047acdc
     calls settleApprovalLease
 m12 /api/projects/:project/sandbox/deploy: releaseUnstartedSandboxDeployClaim
-m13 /api/auth/*: closeSocketsOfEndedSessions(async (env, request) => (await resolveStudioAuthSession(env, request)).user?.id ?? null)
-    guard resolveStudioAuthSession(env, request) -> returned
+m13 /api/auth/*: closeSocketsOfEndedSessions(async (env, request) => { const { user, suspended } = await resolveStudioAuthSession(env, request); if (suspended) fromSuspended.add(request); return user?.id ?? null; })
+    guard resolveStudioAuthSession(env, request)
+m14 /api/auth/*: inline 98652a18
 errors: inline 0c5ff096
 
 ## Rate limits
@@ -81,15 +82,31 @@ PUT /api/admin/switches/:name
     csrf refused
     calls asOperator
     calls recorded
+GET /api/admin/suspensions
+    runs m1 m2 m3 m4
+    calls asOperator
+POST /api/admin/suspensions
+    runs m1 m2 m3 m4
+    csrf refused
+    calls asOperator
+    calls recorded
+    calls applySuspension
+    calls organizationsOf
+POST /api/admin/suspensions/undo
+    runs m1 m2 m3 m4
+    csrf refused
+    calls asOperator
+    calls recorded
+    calls applySuspension
 POST /api/auth/signup
-    runs m1 m2 m3 m4 m13
+    runs m1 m2 m3 m4 m13 m14
     csrf refused
     guard rateLimit(STUDIO_AUTH_RATE_LIMITS.signupIp, studioDb)
     calls createStudioBetterAuth
     guard signUpRefusal
     calls ensurePersonalDefaultOrg
 POST /api/auth/login
-    runs m1 m2 m3 m4 m13
+    runs m1 m2 m3 m4 m13 m14
     csrf refused
     guard rateLimit(STUDIO_AUTH_RATE_LIMITS.loginIp, studioDb)
     guard rateLimit(STUDIO_AUTH_RATE_LIMITS.loginAccount, studioDb)
@@ -97,31 +114,31 @@ POST /api/auth/login
     refuses 401 if !res.ok
     calls ensurePersonalDefaultOrg
 POST /api/auth/logout
-    runs m1 m2 m3 m4 m13
+    runs m1 m2 m3 m4 m13 m14
     csrf refused
-    guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
-    refuses 401 if !resolved.ok
+    guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok && !resolved.suspendedPerson with 401
+    refuses 401 if !resolved.ok && !resolved.suspendedPerson
     calls createStudioBetterAuth
 GET /api/auth/methods
-    runs m1 m2 m3 m4 m13
+    runs m1 m2 m3 m4 m13 m14
     NO CHECK FOUND
 GET /api/auth/me
-    runs m1 m2 m3 m4 m13
-    guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
+    runs m1 m2 m3 m4 m13 m14
+    guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok && resolved.suspendedPerson with its own answer
     refuses 401 if !resolved.ok
     test resolved.caller.kind === "mcp_token" -> exits if resolved.caller.kind === "mcp_token" with its own answer
     calls ensurePersonalDefaultOrg
 POST /api/auth/sign-in/email
-    runs m1 m2 m3 m4 m13
+    runs m1 m2 m3 m4 m13 m14
     csrf refused
     guard rateLimit(STUDIO_AUTH_RATE_LIMITS.loginIp, studioDb)
     guard rateLimit(STUDIO_AUTH_RATE_LIMITS.loginAccount, studioDb)
 POST /api/auth/sign-up/email
-    runs m1 m2 m3 m4 m13
+    runs m1 m2 m3 m4 m13 m14
     csrf refused
     guard rateLimit(STUDIO_AUTH_RATE_LIMITS.signupIp, studioDb)
 ALL /api/auth/*
-    runs m1 m2 m3 m4 m13
+    runs m1 m2 m3 m4 m13 m14
     csrf refused
     calls createStudioBetterAuth
     calls ensurePersonalDefaultOrg
@@ -208,7 +225,7 @@ GET /api/me/invites
     guard refuseTokenOnMyInvites(resolved.caller) -> exits if refusal || resolved.caller.kind !== "session" with 403
     refuses 403 if refusal || resolved.caller.kind !== "session"
     test resolved.caller.kind !== "session" -> exits if refusal || resolved.caller.kind !== "session" with 403
-    sql `SELECT i.id, i.org_id, o.name AS org_name, i.role, i.created_at, i.expires_at, u."name" AS invited_by_name FROM studio_org_invites i JOIN studio_orgs o ON o.id = i.org_id LEFT JOIN "user" u ON u."id" = i.invited_by WHERE i.email = ? AND i.status = 'pending' AND i.expires_at > ? AND NOT EXISTS (SELECT 1 FROM studio_org_members m WHERE m.org_id = i.org_id AND m.user_id = ?) ORDER BY i.created_at ASC, i.id ASC` -> no exit found on its result
+    sql `SELECT i.id, i.org_id, o.name AS org_name, i.role, i.created_at, i.expires_at, u."name" AS invited_by_name FROM studio_org_invites i JOIN studio_orgs o ON o.id = i.org_id LEFT JOIN "user" u ON u."id" = i.invited_by WHERE i.email = ? AND i.status = 'pending' AND i.expires_at > ? AND NOT ${personSuspendedSql("i.invited_by")} AND NOT ${orgSuspendedSql("i.org_id")} AND NOT EXISTS (SELECT 1 FROM studio_org_members m WHERE m.org_id = i.org_id AND m.user_id = ?) ORDER BY i.created_at ASC, i.id ASC` -> no exit found on its result
 POST /api/me/invites/:inviteId/accept
     runs m1 m2 m3 m4
     csrf refused
@@ -270,6 +287,7 @@ DELETE /api/orgs/:orgId/members/:userId
     calls removeMember
     refuses removal.refusal.status if removal.refusal
     guard auditMemberRefusal(db, resolved.caller, orgId, "org.member.remove", targetUserId, removal.refusal, { currentRole: target.role, callerRole: callerMember.role }, c.req.raw) [when removal.refusal]
+    calls closeRemovedMemberSockets
 POST /api/orgs/:orgId/mcp-tokens
     runs m1 m2 m3 m4
     csrf refused
@@ -441,6 +459,7 @@ GET /api/projects
     refuses 401 if !resolved.ok
     test resolved.caller.kind === "mcp_token" -> exits if resolved.caller.kind === "mcp_token" with 200
     refuses 403 if requestedOrgId
+    refuses 403 if resolved.caller.suspendedOrgs?.includes(requestedOrgId) [when requestedOrgId]
     sql "SELECT role FROM studio_org_members WHERE org_id = ? AND user_id = ? LIMIT 1" -> exits if !memberRow with 403 [when requestedOrgId]
     refuses 403 if !memberRow [when requestedOrgId]
 POST /api/projects
@@ -763,7 +782,9 @@ POST /api/projects/:project/connections/requests
 POST /api/projects/:project/telemetry/webhook
     runs m1 m2 m3 m4
     csrf NOT CHECKED
+    calls reporterOf
     guard verifyTelemetryWebhook(rawBody, signatureHeader, secret) -> returned
+    refuses 403 if reporter === "suspended"
     refuses 401 if !reporter
 GET /api/projects/:project/telemetry/events
     runs m1 m2 m3 m4
@@ -778,6 +799,8 @@ POST /api/projects/:project/telemetry/reconcile
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
+    calls heldProject
+    calls secretsToCallApp
 POST /api/projects/:project/workflows/:workflowId/nodes/:nodeId/test-step
     runs m1 m2 m3 m4
     csrf refused
@@ -786,7 +809,9 @@ POST /api/projects/:project/workflows/:workflowId/nodes/:nodeId/test-step
     refuses 403 if targetEnv === "production"
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", requestedOrgId) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
+    calls heldProject
     calls resolveRunDataDb
+    calls projectSecrets
     refuses previewRes.status as 400 | 401 | 403 | 422 if previewRes.status !== 200
     calls recordStudioAuditLog
 POST /api/projects/:project/workflows/:workflowId/runs
@@ -831,6 +856,7 @@ PUT /api/projects/:project/workflows/:workflowId/nodes/:nodeId/pin
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", typeof rawBody.orgId === "string" ? rawBody.orgId : (c.req.query("orgId") ?? c.req.header("x-org-id"))) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
+    calls heldProject
 DELETE /api/projects/:project/workflows/:workflowId/nodes/:nodeId/pin
     runs m1 m2 m3 m4
     csrf refused
@@ -838,6 +864,7 @@ DELETE /api/projects/:project/workflows/:workflowId/nodes/:nodeId/pin
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
+    calls heldProject
 POST /api/projects/:project/runs/:runId/rerun
     runs m1 m2 m3 m4
     csrf refused
@@ -845,7 +872,9 @@ POST /api/projects/:project/runs/:runId/rerun
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", typeof rawBody.orgId === "string" ? rawBody.orgId : (c.req.query("orgId") ?? c.req.header("x-org-id"))) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
+    calls heldProject
     calls resolveRunDataDb
+    calls projectSecrets
     refuses workerRes.status as 400 | 401 | 404 | 422 if workerRes.status !== 200
     calls recordStudioAuditLog
 POST /api/orgs/:orgId/cloudflare-tokens
@@ -1125,7 +1154,7 @@ POST /api/projects/:project/sandbox/deploy
     refuses 403 if check.blocked
     refuses 403 if check.blocked
     guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "sandbox_deploy", env: "preview", target: sandboxId, blueprintRev: current.revision, planFingerprint: await sha256Hex(JSON.stringify({ buildHash, codeHash, graphHash, sandboxId, dispatchNamespace, secrets: sandboxSecretsDigest, expiresAt: callerExpiresAt ?? null, now: callerNow ?? null})), summary: { revision: current.revision, buildHash, sandboxId, secretNames: Object.keys(bodyData?.secrets ?? {}).sort(), expiresAt: callerExpiresAt ?? `default (${Math.round(SANDBOX_TTL_MS / 3600000)} h after the deploy)`, ...(callerNow !== undefined ? { clock: String(callerNow) } : {})}}, bodyData?.approvalId) -> exits if sandboxGate with its own answer
-    guard guardSandboxUpload({ env: c.env, project, orgId: authz.orgId, target: sandboxTarget, platform: sandboxPlatform }, (step) => reporter.provisionerStepStarted(step)) -> no exit found on its result
+    guard guardSandboxUpload({ env: c.env, project, orgId: authz.orgId, userId: resolved.caller.userId, target: sandboxTarget, platform: sandboxPlatform }, (step) => reporter.provisionerStepStarted(step)) -> no exit found on its result
     calls applyPreviewDataSchema
     calls recordStudioAuditLog
 POST /api/projects/:project/sandbox/promote-to-byoc
@@ -1356,13 +1385,15 @@ POST /api/projects/:project/environment-repair
 acceptOrgInvite
     test answer.expectedRole === "owner" -> exits if (answer.expectedRole === "owner" || answer.expectedRole === "admin") && !emailVerified && accountAfterInvite !== false with answer.inviteId
     test answer.expectedRole === "admin" -> exits if (answer.expectedRole === "owner" || answer.expectedRole === "admin") && !emailVerified && accountAfterInvite !== false with answer.inviteId
-    sql `UPDATE studio_org_invites SET status = 'accepted', responded_at = ?, responded_by = ? WHERE id = ? AND status = 'pending' AND email = ? AND expires_at > ? AND role = ? AND EXISTS ( SELECT 1 FROM studio_org_members m WHERE m.org_id = studio_org_invites.org_id AND m.user_id = studio_org_invites.invited_by AND (m.role = 'owner' OR (m.role = 'admin' AND studio_org_invites.role <> 'owner')) )`
+    sql `UPDATE studio_org_invites SET status = 'accepted', responded_at = ?, responded_by = ? WHERE id = ? AND status = 'pending' AND email = ? AND expires_at > ? AND role = ? AND EXISTS ( SELECT 1 FROM studio_org_members m WHERE m.org_id = studio_org_invites.org_id AND m.user_id = studio_org_invites.invited_by AND (m.role = 'owner' OR (m.role = 'admin' AND studio_org_invites.role <> 'owner')) AND NOT ${personSuspendedSql("m.user_id")} AND NOT ${orgSuspendedSql("m.org_id")} )`
     calls personalOrgCleanupStatements
 allowedCallerRoles
     test targetRole === "owner" -> returned
     test newRole === "owner" -> returned
 applyPreviewDataSchema
     calls missingFields
+applySuspension
+    calls orgsOf
 asOperator
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -1381,12 +1412,14 @@ auditMemberRefusal
 auditOrgOf
     test caller.kind === "mcp_token" -> exits if caller.kind === "mcp_token" with its own answer
 authorizeOrgTokenCustody
-    body 86bab105
+    body b01093d2
     refuses its own answer if caller.kind === "mcp_token" && !options.allowMcpToken
     test caller.kind === "mcp_token" -> exits if caller.kind === "mcp_token" && !options.allowMcpToken with its own answer
     guard refuseMcpTokenOnOrgRoute(caller) -> returned [when caller.kind === "mcp_token" && !options.allowMcpToken]
     refuses its own answer if caller.kind === "mcp_token" && caller.orgId !== orgId
     test caller.kind === "mcp_token" -> exits if caller.kind === "mcp_token" && caller.orgId !== orgId with its own answer
+    refuses its own answer if caller.kind === "session" && caller.suspendedOrgs?.includes(orgId)
+    test caller.kind === "session" -> exits if caller.kind === "session" && caller.suspendedOrgs?.includes(orgId) with its own answer
     sql "SELECT role FROM studio_org_members WHERE org_id = ? AND user_id = ? LIMIT 1" -> no exit found on its result
     test caller.kind === "mcp_token" -> exits if !role with its own answer
     refuses its own answer if !role
@@ -1410,7 +1443,7 @@ authorizeOwner
     test caller.kind === "session" -> exits if allowed with its own answer
     calls recordStudioAuditLog
 authorizeProjectAccess
-    body 2b5f6e58
+    body cebde7ad
     refuses its own answer if caller.kind === "mcp_token"
     test caller.kind === "mcp_token" -> exits if caller.kind === "mcp_token" with its own answer
     refuses its own answer if projectRow && projectRow.org_id !== caller.orgId [when caller.kind === "mcp_token"]
@@ -1422,6 +1455,7 @@ authorizeProjectAccess
     test caller.kind === "mcp_token"
     sql "SELECT role FROM studio_org_members WHERE org_id = ? AND user_id = ? LIMIT 1" -> exits if !role with its own answer [when not (caller.kind === "mcp_token")] [when not (caller.kind === "mcp_token") && not (projectRow)]
     refuses its own answer if !role [when not (caller.kind === "mcp_token")]
+    refuses its own answer if Number(projectRow?.suspended) === 1
     test caller.kind === "mcp_token" -> exits if !canReadProject(role, scopes) with its own answer [when mode === "read"]
     refuses its own answer if mode === "read"
     refuses its own answer if !canReadProject(role, scopes) [when mode === "read"]
@@ -1475,7 +1509,8 @@ checkConnectedProjectBaseUrl
 checkSpecUrl
     guard assertPublicUrl(url, resolveHost)
 chooseSessionCreateOrg
-    sql "SELECT org_id, role FROM studio_org_members WHERE user_id = ? ORDER BY created_at ASC" -> exits if !memberships.some((m) => m.org_id === selected) with its own answer [when selected]
+    sql `SELECT org_id, role, ${orgSuspendedSql("studio_org_members.org_id")} AS suspended FROM studio_org_members WHERE user_id = ? ORDER BY created_at ASC` -> exits if inUse.length < memberships.length && (inUse.length === 0 || memberships.some((m) => m.org_id === selected && !inUse.includes(m))) with its own answer
+    refuses its own answer if inUse.length < memberships.length && (inUse.length === 0 || memberships.some((m) => m.org_id === selected && !inUse.includes(m)))
     refuses its own answer if selected
     refuses its own answer if !memberships.some((m) => m.org_id === selected) [when selected]
     refuses its own answer if memberships.length === 0
@@ -1484,6 +1519,8 @@ claimProject
     guard refuseProjectName(db, project, orgId) -> exits if refusal with its own answer
 claimSandboxDeploy
     body c97f1190
+closeRemovedMemberSockets
+    calls orgStoppedSql
 compareWithDatabase
     guard refuseUsedNames(db, plan, live)
     calls entityMigrations
@@ -1509,7 +1546,7 @@ decideApprovalRequest
 discardedWhileChecked
     calls recordStudioAuditLog
 ensurePersonalDefaultOrg
-    sql "SELECT org_id FROM studio_org_members WHERE user_id = ? LIMIT 1" -> exits if existing with a return
+    sql `SELECT org_id FROM studio_org_members WHERE user_id = ? AND (org_id = ? OR NOT ${orgSuspendedSql("studio_org_members.org_id")}) LIMIT 1` -> exits if existing with a return
 entityMigrations
     guard typeRefusal(entity.name, there, field) -> returned [when !onlyAdd]
 executeEnvironmentDeployment
@@ -1543,6 +1580,7 @@ finishSignIn
     guard livePaymentRefusal(db, signIn.project, write) -> exits if live with 403
     refuses 403 if live
 forwardToWorkerDataBrowser
+    calls projectSecrets
     calls applyPreviewDataSchema
     refuses { status: workerRes.status } if isMutation && (workerRes.status === 200 || workerRes.status === 201)
     calls recordStudioAuditLog
@@ -1554,7 +1592,8 @@ generateApprovedDeploySecrets
     calls buildEnvironmentPlanContext
     calls asShown
 guardSandboxUpload
-    body 88803c5c
+    body c2ea1154
+    calls orgStoppedSql
 handleApprovalDecision
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with { status: 401 }
     refuses { status: 401 } if !resolved.ok
@@ -1576,8 +1615,10 @@ handleExecuteWorkflowRun
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", requestedOrgId) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
+    calls heldProject
     refuses 403 if testMode && targetEnv === "production"
     calls resolveRunDataDb
+    calls projectSecrets
     refuses workerRes.status as 400 | 401 | 403 | 422 if workerRes.status !== 200
     calls recordStudioAuditLog
 handleGetOrgAuditLogs
@@ -1628,6 +1669,7 @@ handleStudioHealthRead
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
+    calls projectSecrets
     refuses workerRes.status as 400 | 401 | 403 | 500 if workerRes.status !== 200
 handleStudioHealthSeed
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
@@ -1652,11 +1694,13 @@ handleStudioLogsIngest
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", (typeof rawBody.orgId === "string" ? rawBody.orgId : undefined) ?? c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
+    calls heldProject
 handleStudioLogsRead
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
+    calls projectSecrets
     refuses workerRes.status as 400 | 401 | 403 | 500 if workerRes.status !== 200
 handleStudioMcp
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with its own answer
@@ -1682,6 +1726,10 @@ handleUpdateProjectRetentionSettings
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", (parsedBody.success ? parsedBody.data.orgId : undefined) ?? c.req.query("orgId") ?? c.req.header("x-org-id"), "edit") -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
     calls recordStudioAuditLog
+heldProject
+    calls heldProjectId
+heldProjectId
+    calls projectIdOf
 inviteCallerRoles
     test role === "owner" -> returned
 isAgent
@@ -1718,6 +1766,14 @@ moveApprovalOf
     refuses { status: built.status } if !built.ok
 normalizeOrgRole
     test role === "editor" -> exits if role === "editor" with its own answer
+orgStoppedSql
+    sql `(${orgSuspendedSql(id)} OR ( EXISTS (SELECT 1 FROM studio_org_members sm JOIN studio_suspensions sp ON sp.kind = 'person' AND sp.id = sm.user_id WHERE sm.org_id = ${id}) AND NOT EXISTS (SELECT 1 FROM studio_org_members sm WHERE sm.org_id = ${id} AND NOT ${personSuspendedSql("sm.user_id")})))` -> returned
+organizationsOf
+    sql `SELECT o.id, o.name, m.role, (SELECT COUNT(*) FROM studio_org_members x WHERE x.org_id = o.id AND x.user_id <> m.user_id) AS others, (SELECT COUNT(*) FROM studio_org_members x WHERE x.org_id = o.id AND x.user_id <> m.user_id AND x.role = 'owner') AS other_owners, ${orgStoppedSql("o.id")} AS stopped, ${orgSuspendedSql("o.id")} AS suspended FROM studio_org_members m JOIN studio_orgs o ON o.id = m.org_id WHERE m.user_id = ? ORDER BY o.created_at`
+    calls orgStoppedSql
+    test o.role === "owner" -> returned
+orgsOf
+    sql "SELECT org_id FROM studio_org_members WHERE user_id = ?" -> returned [when not (target.kind === "organization")]
 personOf
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with its own answer
     refuses its own answer if !resolved.ok
@@ -1739,8 +1795,13 @@ prepare
     calls fetchSpecText
 prepareRealWorkerUpload
     calls composeOrRefuse
+    calls projectSecrets
 previewIntegrationImport
     calls prepare
+projectIdOf
+    calls orgStoppedSql
+projectSecrets
+    calls heldProjectId
 pruneExpiredSandboxes
     calls recordStudioAuditLog
 prunePushSubscriptions
@@ -1797,35 +1858,47 @@ removeMember
     sql `UPDATE studio_mcp_tokens SET revoked_at = ? WHERE org_id = ? AND revoked_at IS NULL AND NOT EXISTS (SELECT 1 FROM studio_org_members WHERE org_id = ? AND user_id = ?) AND ( user_id = ? OR id IN ( SELECT json_extract(details_json, '$.tokenId') FROM studio_audit_logs WHERE org_id = ? AND action = 'org.mcp_token.create' AND status = 'succeeded' AND actor_type = 'human' AND actor_id = ? ) ) RETURNING id`
     sql `DELETE FROM studio_push_subscriptions WHERE org_id = ? AND user_id = ? AND NOT EXISTS (SELECT 1 FROM studio_org_members WHERE org_id = ? AND user_id = ?)`
     calls explainMemberWriteMiss
+reporterOf
+    calls projectIdOf
 requireApproval
-    body 95392014
+    body e05235ef
     test caller.kind === "session" -> exits if caller.kind === "session" with its own answer
     calls recordStudioAuditLog
     refuses "APPROVAL_REQUIRED" if approvalId === undefined || approvalId.trim().length === 0
     refuses "APPROVAL_REJECTED" if status === "rejected"
     refuses "APPROVAL_EXPIRED" if status === "expired"
     refuses "APPROVAL_PENDING" if status === "pending"
+    refuses "APPROVAL_REJECTED" if (consumed.meta?.changes ?? 0) !== 1
+    refuses "APPROVAL_REJECTED" if now && rowStatus(now, nowMs) === "approved" [when (consumed.meta?.changes ?? 0) !== 1]
 requireStudioSecret
     body c2bfd803
 resolveRunDataDb
     calls applyPreviewDataSchema
 resolveStudioAuthSession
-    body c88edad6
+    body de185d0c
     calls createStudioBetterAuth
 resolveStudioCaller
-    body 1c1ccf3d
+    body f362de73
     refuses its own answer if bearerToken
     refuses its own answer if mcpTokenRow [when bearerToken]
     refuses its own answer if mcpTokenRow.revoked_at !== null [when bearerToken && mcpTokenRow]
     refuses its own answer if mcpTokenRow.project_id === null || mcpTokenRow.project_id.trim().length === 0 [when bearerToken && mcpTokenRow]
     refuses its own answer if !mcpTokenRow.owner_role [when bearerToken && mcpTokenRow]
+    refuses its own answer if Number(mcpTokenRow.person_suspended) === 1 [when bearerToken && mcpTokenRow]
+    refuses its own answer if Number(mcpTokenRow.org_suspended) === 1 [when bearerToken && mcpTokenRow]
     refuses its own answer if bearerToken.startsWith("px_mcp_") [when bearerToken]
+    refuses its own answer if presentedCredentials
     guard resolveStudioAuthSession(env, request) [when presentedCredentials]
+    refuses its own answer if user && session [when presentedCredentials]
+    refuses its own answer if suspended [when presentedCredentials && user && session]
+    refuses its own answer if suspendedOrgs?.includes(orgOfPath(request.url) ?? "") [when presentedCredentials && user && session]
 revokeMcpTokenRow
     guard callerStillAllowedSql(managers) -> exits if res.meta.changes > 0 with its own answer
     sql "SELECT role FROM studio_org_members WHERE org_id = ? AND user_id = ? LIMIT 1" -> no exit found on its result
 rollbackTargetRefusal
     body 495a4d95
+secretsToCallApp
+    calls heldProjectId
 sessionReviewerRefusal
     body 78295bbf
     test caller.kind === "session" -> exits if caller.kind === "session" with its own answer

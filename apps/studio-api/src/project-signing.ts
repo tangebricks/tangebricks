@@ -15,12 +15,14 @@ import { deriveWorkerAccessKey } from "./deploy-client.ts";
 import { secretValueHashes } from "./deploy-secrets.ts";
 import { ENVIRONMENT_OF_PROJECT_ORG } from "./project-org.ts";
 import { firstRowOnCurrentSchema } from "./studio-schema-check.ts";
+import { orgStoppedSql } from "./suspension-sql.ts";
 
 /** What the id of a project made by a Studio that gave no ids starts with; it is given on first use. */
 const MADE_BEFORE_IDS = "before-";
 
 type SigningEnv = { STUDIO_DB: D1Like; PX_TELEMETRY_SECRET?: string };
-type ProjectId = { orgId: string; uniqueId: string };
+/** `stopped`: its organization is suspended, or everybody in it is. */
+type ProjectId = { orgId: string; uniqueId: string; stopped?: boolean };
 
 /** The HMAC key shared with deployed workers' /__px routes. No source fallback: a missing key fails the request. */
 export function requireTelemetrySecret(env: { PX_TELEMETRY_SECRET?: string }): string {
@@ -39,8 +41,8 @@ function rootSecretOf(env: SigningEnv): string | null {
 
 /** The project that has this name now, or null. */
 async function projectIdOf(db: D1Like, project: string): Promise<ProjectId | null> {
-  type Row = { org_id: string; unique_id: string | null };
-  const read = db.prepare("SELECT org_id, unique_id FROM projects WHERE project_id = ? LIMIT 1").bind(project);
+  type Row = { org_id: string; unique_id: string | null; stopped: number };
+  const read = db.prepare(`SELECT org_id, unique_id, ${orgStoppedSql("projects.org_id")} AS stopped FROM projects WHERE project_id = ? LIMIT 1`).bind(project);
   let row = await firstRowOnCurrentSchema<Row>(db, ensureStudioD1Schema, read);
   if (row && !row.unique_id) {
     // Of two requests at once, one gives the id and both read it.
@@ -50,7 +52,7 @@ async function projectIdOf(db: D1Like, project: string): Promise<ProjectId | nul
       .run();
     row = await read.first<Row>();
   }
-  return row?.unique_id ? { orgId: row.org_id, uniqueId: row.unique_id } : null;
+  return row?.unique_id ? { orgId: row.org_id, uniqueId: row.unique_id, ...(Number(row.stopped) === 1 ? { stopped: true } : {}) } : null;
 }
 
 /** What a project's secrets are derived for. A project name has no colon, so this is never another project's name. */
@@ -144,13 +146,13 @@ export async function secretsToCallApp(env: SigningEnv, project: string, orgId: 
 
 /**
  * The project whose app signed a run report sent to `project`'s address, or null when no app of the project that has the name
- * now did; "not-configured" when Studio has no root secret. `signedWith` checks the report's signature against one secret.
+ * now did; "not-configured" when Studio has no root secret, "suspended" when its organization is suspended. `signedWith` checks the report's signature against one secret.
  */
 export async function reporterOf(
   env: SigningEnv,
   project: string,
   signedWith: (secret: string) => Promise<boolean>,
-): Promise<HeldProject | null | "not-configured"> {
+): Promise<HeldProject | null | "not-configured" | "suspended"> {
   const root = rootSecretOf(env);
   if (root === null) return "not-configured";
   const id = await projectIdOf(env.STUDIO_DB, project);
@@ -158,6 +160,7 @@ export async function reporterOf(
   const known =
     (await signedWith(await deriveProjectSecret(root, signingName(project, id), "telemetry-webhook"))) ||
     (await secretFromName(env, { root, project, id, purpose: "telemetry-webhook", matches: signedWith })) !== null;
+  if (known && id.stopped) return "suspended"; // said only to the project's own app
   return known ? heldProjectOf(env.STUDIO_DB, project, id) : null;
 }
 

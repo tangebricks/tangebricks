@@ -5,6 +5,7 @@
 // found by the close (the object counts closes and checks again when one ran during the check).
 import type { D1Like } from "@tangebricks/sdk";
 import type { StudioApiEnv } from "./blueprint-do.ts";
+import { orgSuspendedSql, personSuspendedSql, tokenSuspendedSql } from "./suspension-sql.ts";
 
 /** An id as studio-api writes it (Better Auth user ids, `mcp_<uuid>` token ids, seeded test ids); socket tags use it. */
 export const SOCKET_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
@@ -34,7 +35,7 @@ export async function mayHoldSocket(
       .prepare(
         `SELECT s."expiresAt" AS expires FROM projects p JOIN studio_org_members m ON m.org_id = p.org_id
          JOIN "session" s ON s."userId" = m.user_id
-         WHERE p.project_id = ? AND m.user_id = ? AND s."id" = ? LIMIT 1`,
+         WHERE p.project_id = ? AND m.user_id = ? AND s."id" = ? AND NOT ${personSuspendedSql("m.user_id")} AND NOT ${orgSuspendedSql("p.org_id")} LIMIT 1`,
       )
       .bind(project, userId, sessionId)
       .first<{ expires: string }>();
@@ -49,14 +50,15 @@ export async function mayHoldSocket(
             `SELECT 1 AS n FROM studio_mcp_tokens t
              JOIN projects p ON p.project_id = t.project_id AND p.org_id = t.org_id
              JOIN studio_org_members m ON m.org_id = t.org_id AND m.user_id = t.user_id
-             WHERE t.id = ? AND t.project_id = ? AND t.revoked_at IS NULL LIMIT 1`,
+             WHERE t.id = ? AND t.project_id = ? AND t.revoked_at IS NULL
+               AND NOT ${personSuspendedSql("t.user_id")} AND NOT ${orgSuspendedSql("p.org_id")} AND NOT ${tokenSuspendedSql("t.id")} LIMIT 1`,
           )
           .bind(tokenId, project)
           .first()
       : await db
           .prepare(
             `SELECT 1 AS n FROM projects p JOIN studio_org_members m ON m.org_id = p.org_id
-             WHERE p.project_id = ? AND m.user_id = ? LIMIT 1`,
+             WHERE p.project_id = ? AND m.user_id = ? AND NOT ${personSuspendedSql("m.user_id")} AND NOT ${orgSuspendedSql("p.org_id")} LIMIT 1`,
           )
           .bind(project, userId)
           .first();

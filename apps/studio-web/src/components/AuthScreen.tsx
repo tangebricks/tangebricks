@@ -6,6 +6,7 @@ import type { SignInMethods } from "../api.ts";
 import { AUTH_COPY, SIGN_UP_COPY } from "../copy/auth.ts";
 import { BotCheck } from "./bot-check.tsx";
 import { BrandMark } from "./brand-mark.tsx";
+import { nothingLeft } from "../session.ts";
 import { useStudioStore } from "../store.ts";
 import { Button } from "../ui/button.tsx";
 import { Callout } from "../ui/callout.tsx";
@@ -101,6 +102,7 @@ export function AuthScreen({ onGitHub, providerError }: AuthScreenProps) {
     setError(null);
     setGithubError(null);
     setSubmitting(true);
+    let signedIn = false;
     try {
       if (asking) {
         await startSignUp(email, botToken);
@@ -111,6 +113,7 @@ export function AuthScreen({ onGitHub, providerError }: AuthScreenProps) {
         mode === "signin"
           ? await signInWithEmail({ email, password })
           : await signUpWithEmail({ name: name || email.split("@")[0] || "Builder", email: sentTo ?? email, password }, { code, botToken });
+      signedIn = true;
       // Only a Studio that needs confirmed addresses is asked whether this one is.
       const me = methods.signUp ? await fetchAuthMe() : null;
 
@@ -119,7 +122,10 @@ export function AuthScreen({ onGitHub, providerError }: AuthScreenProps) {
       setAuth(me?.status === "signed-in" ? me.user : result.user, orgs, orgs[0]?.id ?? null);
       setProjects(projects, projects[0]?.project ?? null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : AUTH_COPY.fallbackError);
+      // The password was right, but nothing else answers: a suspended person gets the page about it (story 16.7).
+      const me = signedIn ? await fetchAuthMe() : null;
+      if (me?.status === "signed-in" && nothingLeft(me.user, me.orgs)) setAuth(me.user, [], null);
+      else setError(err instanceof Error ? err.message : AUTH_COPY.fallbackError);
     } finally {
       setSubmitting(false);
       // A pass of the bot check works once.

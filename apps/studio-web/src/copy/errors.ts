@@ -34,6 +34,21 @@ const SANDBOX_LIMIT: ErrorCopy = { sentence: "The sandbox hit one of its free li
 export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
   // A Studio that is run for others (story 16.7)
   SIGN_UPS_STOPPED: { sentence: "New accounts are stopped in this Studio for now.", fix: "If you have an account, sign in. If not, try again later." },
+  ACCOUNT_SUSPENDED: {
+    sentence: "Your account is suspended by the people who run this Studio.",
+    fix: "Nothing was deleted. Reload the page to see how to ask about it.",
+  },
+  ORGANIZATION_SUSPENDED: {
+    sentence: "This organization is suspended by the people who run this Studio.",
+    fix: "Nothing was deleted. Your other organizations still work.",
+  },
+  OPERATOR_NOT_SUSPENDED: { sentence: "An operator cannot be suspended.", fix: "Take the person out of PX_PLATFORM_OPERATORS first." },
+  INVALID_SUSPENSION: { sentence: "That suspension could not be read.", fix: "Name one person or one organization, and give a reason." },
+  DEPLOY_SUSPENDED: {
+    sentence: "The person or the organization was suspended while this deployed.",
+    fix: "Nothing was uploaded. Try again when the suspension is over.",
+  },
+  SANDBOX_STOPPED: { sentence: "This preview is stopped by the people who run this Studio.", fix: "Try again later." },
   DEPLOYS_STOPPED: {
     sentence: "New sandboxes and deploys are stopped in this Studio for now.",
     fix: "Apps that are already running keep running. Try again later.",

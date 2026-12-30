@@ -24,6 +24,7 @@ import type {
 } from "../../../packages/deploy/src/sandbox-dispatcher.ts";
 import { applyProjectDataSchema, projectDataSchemaHash } from "./project-data-schema.ts";
 import { SANDBOX_HOST_SUFFIX } from "../../../packages/deploy/src/sandbox-host.ts";
+import { orgStoppedSql } from "./suspension-sql.ts";
 
 // Story 8.15: the hosted sandbox lives in a Durable Object, one per project sandbox, so every request of every Studio
 // isolate reaches the same sandbox. The DO runs the unchanged SandboxDispatchPlatform (guardrails included: daily quota,
@@ -93,6 +94,10 @@ export type TestStoreStatus = { exists: false } | { exists: true; createdAt: str
 const KIND_KEY = "kind";
 /** Story 14.42: names this object's data while it lasts. A purge or an expiry ends it, and what comes next gets another. */
 const LIFE_KEY = "life";
+/** Story 16.7: `{ project }` while the project's organization is suspended: the sandbox keeps everything and answers nobody. */
+const STOPPED_KEY = "stopped";
+/** A stopped sandbox that is visited looks again whether it still is, at most this often. */
+const STOPPED_LOOK_MS = 60_000;
 const TEST_STORE_META_KEY = "testStore";
 const TEST_STORE_CAP_MESSAGE = `Test data is full (${TEST_STORE_MAX_ROWS.toLocaleString("en-US")} rows / ${TEST_STORE_MAX_BYTES / (1024 * 1024)} MB). It is cleared after 3 days without a test run.`;
 
@@ -230,6 +235,8 @@ export type SandboxDoOp =
   | { op: "putSecret"; dispatchNamespace: string; sandboxId: string; secretName: string; secretValue: string }
   | { op: "updateWorkerHashes"; dispatchNamespace: string; sandboxId: string; hashes: { buildHash?: string; codeHash?: string; graphHash?: string } }
   | { op: "setDatabaseGraphHash"; sandboxId: string; graphHash: string }
+  /** Story 16.7: looks up whether the project's organization is suspended, and keeps the answer. Returns it. */
+  | { op: "refreshStopped"; project: string }
   | { op: "destroySandbox"; dispatchNamespace: string; sandboxId: string }
   /**
    * Deletes everything the DO holds, the day's request count included (its project was deleted). With `project`, refused
@@ -329,6 +336,8 @@ export class SandboxDO extends DurableObjectBase<unknown> implements SandboxDoRp
   /** Story 11.25: "test" once this DO is a project's test store (kept in storage, so it survives hibernation). */
   private kind: ProjectDataStoreKind = "preview";
   private life: string | undefined;
+  private stopped: { project: string } | undefined;
+  private lookedAt = 0;
 
   constructor(ctx: DurableObjectState, env: unknown) {
     super(ctx, env);
@@ -372,6 +381,7 @@ export class SandboxDO extends DurableObjectBase<unknown> implements SandboxDoRp
 
   private async load(): Promise<void> {
     this.life = await this.ctx.storage.get<string>(LIFE_KEY);
+    this.stopped = await this.ctx.storage.get<{ project: string }>(STOPPED_KEY);
     if ((await this.ctx.storage.get<string>(KIND_KEY)) === "test") {
       this.kind = "test";
       this.platform = this.freshPlatform("test");
@@ -439,7 +449,48 @@ export class SandboxDO extends DurableObjectBase<unknown> implements SandboxDoRp
     await this.ctx.storage.deleteAll();
     this.written = new Map();
     this.kind = "preview";
+    this.stopped = undefined;
     this.platform = this.freshPlatform();
+  }
+
+  /**
+   * Story 16.7. The answer is read here and not sent along, and no other call runs meanwhile: of a suspension and its undo
+   * right after each other, the later one always counts. Throws when it cannot be read; what was known then stays.
+   */
+  private async refreshStopped(project: string): Promise<boolean> {
+    const db = (this.env as { STUDIO_DB?: D1Like } | undefined)?.STUDIO_DB;
+    if (!db) return this.stopped !== undefined;
+    const outcome = await this.ctx.blockConcurrencyWhile(async () => {
+      try {
+        const row = await db
+          .prepare(`SELECT ${orgStoppedSql("projects.org_id")} AS stopped FROM projects WHERE project_id = ?`)
+          .bind(project)
+          .first<{ stopped: number }>();
+        if (Number(row?.stopped) === 1) {
+          this.stopped = { project };
+          await this.ctx.storage.put(STOPPED_KEY, this.stopped);
+          // Of a deploy that never gets here nothing else would delete it. A deploy that does sets its own time.
+          if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(sandboxExpiryAlarmAt(Date.now()));
+        } else if (this.stopped) {
+          this.stopped = undefined;
+          await this.ctx.storage.delete(STOPPED_KEY);
+        }
+        this.lookedAt = Date.now();
+        return { ok: true as const };
+      } catch (error) {
+        return { ok: false as const, error }; // a throw in here resets the object
+      }
+    });
+    if (!outcome.ok) throw outcome.error;
+    return this.stopped !== undefined;
+  }
+
+  /** Whether a visitor is turned away. No read while it runs; a stopped one finds out by itself that it was undone. */
+  private async turnedAway(): Promise<boolean> {
+    if (!this.stopped) return false;
+    if (Date.now() - this.lookedAt < STOPPED_LOOK_MS) return true;
+    this.lookedAt = Date.now();
+    return this.refreshStopped(this.stopped.project).catch(() => true);
   }
 
   /** A test store never deploys, holds secrets or serves requests: it only holds a test run's rows (story 11.25). */
@@ -619,6 +670,8 @@ export class SandboxDO extends DurableObjectBase<unknown> implements SandboxDoRp
         p.setDatabaseGraphHash(op.sandboxId, op.graphHash);
         await this.persist(op.sandboxId);
         return null;
+      case "refreshStopped":
+        return this.refreshStopped(op.project);
       case "destroySandbox": {
         const removed = p.destroySandbox(op.dispatchNamespace, op.sandboxId);
         // The day's request count outlives a teardown, as it does in the in-memory platform, until the end of the next
@@ -684,6 +737,10 @@ export class SandboxDO extends DurableObjectBase<unknown> implements SandboxDoRp
     if (this.kind === "test") {
       // A test store serves no app: it never sends or takes a request (story 11.25).
       return new SandboxGuardrailError("SANDBOX_NOT_FOUND", 404, "A test store serves no app.").toResponse();
+    }
+    if (await this.turnedAway()) {
+      const message = "This preview is stopped by the people who run this Studio.";
+      return Response.json({ error: { code: "SANDBOX_STOPPED", message } }, { status: 403 });
     }
     try {
       return await this.platform.dispatchRequest(request, { now: nowMs, ...(dispatchNamespace ? { dispatchNamespace } : {}) });
@@ -909,6 +966,11 @@ export class DurableSandboxPlatform implements SandboxPlatform {
 
   async setDatabaseGraphHash(sandboxId: string, graphHash: string): Promise<void> {
     await this.call(sandboxId, { op: "setDatabaseGraphHash", sandboxId, graphHash });
+  }
+
+  /** Story 16.7: makes the sandbox look again whether its organization is suspended; true when it does not answer now. */
+  async refreshStopped(sandboxId: string): Promise<boolean> {
+    return this.call<boolean>(sandboxId, { op: "refreshStopped", project: this.project });
   }
 
   async destroySandbox(dispatchNamespace: string, sandboxId: string): Promise<{ removedWorker: boolean; removedDatabase: boolean }> {
