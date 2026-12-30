@@ -5,7 +5,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { API_TYPES, generatedTypes, main as writeTypes } from "./api-client.ts";
 import { describeTables } from "./app-openapi.ts";
-import { clientFiles, withClientScripts } from "./ejected-files.ts";
+import { CLIENT_LIBRARY, CLIENT_SCRIPT, clientFiles, withClientScripts } from "./ejected-files.ts";
+import { runNpm } from "./write.ts";
 
 const HEADER = "// Added by `npx @tangebricks/cli client`. This code is yours to edit.";
 
@@ -49,7 +50,11 @@ export function addClient(argv: readonly string[], folder: string, log: (line: s
   }
   if (wrote.length > 0) log(`tangebricks client: wrote ${wrote.join(", ")}`);
   for (const note of notes) log(`tangebricks client: ${note}`);
-  const status = writeTypes([], folder, log);
+  // An app that had the client already checks its types with its own copy of the generator, so that one writes them.
+  const own = !wrote.includes(CLIENT_LIBRARY);
+  const ran = own ? runNpm("node", [CLIENT_SCRIPT], folder, "pipe") : undefined;
+  if (ran) log((ran.output ?? ran.error?.message ?? "").trim());
+  const status = ran ? (ran.status ?? 1) : writeTypes([], folder, log);
   if (status === 0) log(`Call the API with createClient() from client/api.ts. After openapi.json changes, \`npm run client\` writes ${API_TYPES} again.`);
   return status;
 }

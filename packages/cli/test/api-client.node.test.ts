@@ -268,6 +268,7 @@ describe("the placeholder of a brick that does not declare its routes", () => {
     const content = { "application/json": { schema } };
     expect(typesOf({ ...placeholder, requestBody: { required: true, content } })).toContain("body: {\n        name: string;");
     expect(typesOf({ ...placeholder, responses: { "201": { content } } })).toContain("answer: {\n        name: string;");
+    expect(typesOf({ ...placeholder, responses: { "204": { description: "Done" } } })).toContain("answer: undefined;");
     expect(typesOf({ ...placeholder, responses: { "201": { content } } })).not.toContain("does not describe the routes");
   });
 });

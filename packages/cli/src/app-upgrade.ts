@@ -6,8 +6,8 @@
 // ones flagged) and what is held back (app-upgrade-plan.ts). `--apply` writes the pins, project.json's versions, the new
 // migrations and their MIGRATIONS entries, then runs `npm install`, the local migrations (as `npm run dev` does) and
 // `npm run typecheck`. A failed write, install or local apply puts every file back as it was (app-upgrade-files.ts); a failed typecheck leaves the
-// files and lists the errors. Story 15.11: the operations a release changes are written into openapi.json, and `npm run
-// client` then writes the client's types. wrangler.jsonc, .dev.vars*, mcp-tools.json and scripts/ are never written.
+// files and lists the errors. Story 15.11: the operations a release changes are written into openapi.json, and
+// scripts/api-client.mjs then writes the client's types. wrangler.jsonc, .dev.vars*, mcp-tools.json and scripts/ are never written.
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -17,7 +17,7 @@ import type { Blocker, PackageMove, UpgradePlan } from "./app-upgrade-plan.ts";
 import { BACKUP, brokenOff, writeUpgrade } from "./app-upgrade-files.ts";
 import { registeredMigrations } from "./add-entity.ts";
 import { API_TYPES, generatedTypes } from "./api-client.ts";
-import { CLIENT_COMMAND } from "./ejected-files.ts";
+import { CLIENT_SCRIPT } from "./ejected-files.ts";
 import { npmRegistry } from "./npm-registry.ts";
 import type { UpgradeRegistry } from "./npm-registry.ts";
 import { registryEnv, runNpm } from "./write.ts";
@@ -58,7 +58,7 @@ export type Ran = { status: number | null; output: string };
 export interface UpgradeDeps {
   registry?: UpgradeRegistry;
   /** Runs npm or npx in the app folder (tests pass a stand-in). */
-  exec?: (command: "npm" | "npx", args: string[]) => Ran;
+  exec?: (command: "npm" | "npx" | "node", args: string[]) => Ran;
   /** Runs git in the app folder; status null when git is not installed. */
   git?: (args: string[]) => Ran;
   log?: (line: string) => void;
@@ -306,11 +306,8 @@ export function upgradeApp(argv: readonly string[], folder: string, env: NodeJS.
     log("tangebricks upgrade: wrangler.jsonc names no D1 binding to apply the migrations to; nothing was changed");
     return 1;
   }
-  // The types of the API client follow openapi.json, in an app that has the client (and its script).
-  const oldTypes = plan.files[OPENAPI] !== undefined && generatedTypes(folder);
-  const types = oldTypes && plan.clientScript;
-  if (oldTypes && !types)
-    log(`  follow-up: package.json has a "client" script of its own; run \`${CLIENT_COMMAND}\` after the upgrade to write ${API_TYPES} again`);
+  // The types of the API client follow openapi.json. The app's own script writes them, whatever its `client` script runs.
+  const types = plan.files[OPENAPI] !== undefined && generatedTypes(folder) && existsSync(join(folder, CLIENT_SCRIPT));
   const alsoWritten = [LOCKFILE, ...(types ? [API_TYPES] : [])];
   // package-lock.json too: npm install rewrites it, and a failed run puts it back.
   const uncommitted = dirty(
@@ -351,10 +348,10 @@ export function upgradeApp(argv: readonly string[], folder: string, env: NodeJS.
     kept = writeUpgrade(folder, plan.files, alsoWritten);
     kept.write();
     if (paths.length > 0) log(`wrote ${paths.join(", ")}`);
-    const steps: Array<{ what: string; command: "npm" | "npx"; args: string[] }> = [
+    const steps: Array<{ what: string; command: "npm" | "npx" | "node"; args: string[] }> = [
       { what: "npm install", command: "npm", args: ["install", "--no-audit", "--no-fund"] },
       ...(plan.hono.update ? [{ what: "npm update hono", command: "npm" as const, args: ["update", "hono", "--no-audit", "--no-fund"] }] : []),
-      ...(types ? [{ what: "npm run client", command: "npm" as const, args: ["run", "client"] }] : []),
+      ...(types ? [{ what: "writing the client's types", command: "node" as const, args: [CLIENT_SCRIPT] }] : []),
       { what: "the local migrations", command: "npx", args: ["wrangler", "d1", "migrations", "apply", plan.binding, "--local"] },
     ];
     for (const step of steps) {

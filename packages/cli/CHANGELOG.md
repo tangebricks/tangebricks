@@ -7,8 +7,8 @@
 - Eject writes `client/api.ts`, `client/api.types.ts` and `npm run client` (`src/api-client.ts`), and puts its `--check` in
   front of `tsc` in `npm run typecheck`. `add-entity` writes the types again.
 - `tangebricks client` adds them to an app made before, and describes its tables in `openapi.json` as the SDK does now.
-- `tangebricks upgrade` merges the operations a release changes into `openapi.json` (`src/app-openapi.ts`), then runs
-  `npm run client`. What the user changed stays; an operation both changed in the same part is kept and listed.
+- `tangebricks upgrade` merges the operations a release changes into `openapi.json` (`src/app-openapi.ts`), then writes
+  the client's types. What the user changed stays; an operation both changed in the same part is kept and listed.
 
 ## Story 14.11 — a schedule that stays off holds nothing back
 

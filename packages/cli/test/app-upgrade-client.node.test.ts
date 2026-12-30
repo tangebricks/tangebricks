@@ -1,6 +1,6 @@
 // Story 15.11: an upgrade whose new release changes a brick's routes, in an app with the typed API client. openapi.json
 // and the client's types follow it, what the user wrote stays, and a run that fails puts both back. npm is a stand-in,
-// except for `npm run client`, which writes the types as the app's own script does (upgrade-fixture.ts).
+// except for the client's script and its check, which are the real code (upgrade-fixture.ts).
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
@@ -31,10 +31,13 @@ function npm(dir: string, fail?: "install" | "migrations" | "client", git?: { re
   const t = tools(fail === "client" ? undefined : fail, git);
   return {
     ...t,
-    exec: (command: "npm" | "npx", args: string[]) => {
+    exec: (command: "npm" | "npx" | "node", args: string[]) => {
       const ran = t.exec(command, args);
-      if (args.join(" ") !== "run client") return ran;
       const lines: string[] = [];
+      // `npm run typecheck` fails on old types first, as the app's does.
+      if (args.join(" ") === "run typecheck" && client(["--check"], dir, (line) => lines.push(line)) !== 0) return { status: 1, output: lines.join("\n") };
+      if (command !== "node") return ran;
+      expect(args).toEqual(["scripts/api-client.mjs"]);
       const status = client([], dir, (line) => lines.push(line));
       return fail === "client" ? { status: 1, output: "client: broken" } : { status, output: lines.join("\n") };
     },
@@ -71,7 +74,7 @@ describe("an upgrade that changes routes, in an app with the client", () => {
     expect(r.code).toBe(0);
     expect(r.ran.filter((line) => !line.startsWith("git"))).toEqual([
       "npm install --no-audit --no-fund",
-      "npm run client",
+      "node scripts/api-client.mjs",
       "npx wrangler d1 migrations apply DB --local",
       "npm run typecheck",
     ]);
@@ -110,13 +113,13 @@ describe("an upgrade that changes routes, in an app with the client", () => {
     expect(openapi(dir).paths[`${LIST}/fixture`]).toBeDefined();
   });
 
-  test("a client script of the user's own is not run", () => {
+  test("a client script of the user's own is not run, and the types are written all the same", () => {
     const dir = app();
     writeFileSync(join(dir, "package.json"), read(dir, "package.json").replace('"client": "node scripts/api-client.mjs"', '"client": "vite"'));
     const r = run(dir, ["--apply"], registry(), npm(dir));
     expect(r.code).toBe(0);
     expect(r.ran).not.toContain("npm run client");
-    expect(r.out).toContain("run `node scripts/api-client.mjs` after the upgrade");
+    expect(read(dir, API_TYPES)).toContain("fixture?: string;");
     expect(openapi(dir).paths[`${LIST}/fixture`]).toBeDefined();
   });
 
@@ -138,18 +141,20 @@ describe("an upgrade that changes routes, in an app with the client", () => {
     expect(snapshot(dir)).toEqual(before);
   });
 
-  test("an app without client/, or with an openapi.json that is not JSON, still upgrades", () => {
+  test("an app without client/, or with an openapi.json that is not JSON, still gets the upgrade", () => {
     const dir = app();
     rmSync(join(dir, "client"), { recursive: true });
     const r = run(dir, ["--apply"], registry(), npm(dir));
     expect(r.code).toBe(0);
-    expect(r.ran).not.toContain("npm run client");
+    expect(r.ran).not.toContain("node scripts/api-client.mjs");
     expect(openapi(dir).paths[`${LIST}/fixture`]).toBeDefined();
 
     const broken = app();
     writeFileSync(join(broken, "openapi.json"), "{ mine");
     const b = run(broken, ["--apply"], registry(), npm(broken));
-    expect(b.code).toBe(0);
+    // The upgrade is written. The app's own check says what is wrong with the file, as it did before the upgrade.
+    expect(b.out).toContain("openapi.json cannot be read");
+    expect(read(broken, "package.json")).toContain(`"${BRICK}": "${routes.version}"`);
     expect(b.out).toMatch(/follow-up: the new releases change openapi\.json/);
     expect(read(broken, "openapi.json")).toBe("{ mine");
   });

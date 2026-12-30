@@ -12,7 +12,6 @@ import ts from "typescript";
 import { changelogExcerpt, checkBrickConfig, checkSettingsUpgrade, parseChangelog, upgradeAckKey, versionChangeKind } from "@tangebricks/assembler";
 import type { BrickManifestFile, Catalog, ChangelogExcerptEntry, ProjectLock } from "@tangebricks/assembler";
 import { lintMigration } from "@tangebricks/assembler/migration-lint";
-import { CLIENT_COMMAND } from "./ejected-files.ts";
 import { planHono, withHono } from "./app-hono.ts";
 import { installableSet, needsOf, rootWaits } from "./app-peers.ts";
 import type { AppPackage, InstallableSet, Wait } from "./app-peers.ts";
@@ -98,8 +97,6 @@ export interface UpgradePlan {
   full: FullUpgrade | undefined;
   /** package.json has a `test` script (an app made before it came in has none). */
   testScript: boolean;
-  /** package.json's `client` script is the one that writes the types of the API client, not one of the user's own. */
-  clientScript: boolean;
   /** wrangler.jsonc has 4.30's env.staging and env.production. */
   envBlocks: boolean;
   /** The D1 binding `npm run dev` migrates (wrangler.jsonc's first). */
@@ -560,7 +557,6 @@ export function planUpgrade(input: PlanInput): { ok: true; plan: UpgradePlan } |
       misfits: chosen.set.misfits,
       full,
       testScript: pkg.scripts?.test !== undefined,
-      clientScript: pkg.scripts?.client === CLIENT_COMMAND,
       envBlocks: Boolean(config.env && typeof config.env === "object" && "staging" in config.env && "production" in config.env),
       binding: config.d1_databases?.[0]?.binding,
       files: upgradeFiles({ packageText, lockText, lock, entryText, migrations, moves, hono, wiring: chosen.wiring, wired: chosen.wired }),

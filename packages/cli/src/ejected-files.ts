@@ -69,10 +69,9 @@ export function addEntityLibrary(header: string): string {
 
 /** Story 15.11: the app's typed API client, and where `npm run client` (api-client.ts as JavaScript) lands. */
 const CLIENT_FILE = "client/api.ts";
-const CLIENT_SCRIPT = "scripts/api-client.mjs";
-const CLIENT_LIBRARY = "scripts/api-client.lib.mjs";
-/** The command of the `client` script. An app can have a script of its own with that name. */
-export const CLIENT_COMMAND = `node ${CLIENT_SCRIPT}`;
+export const CLIENT_SCRIPT = "scripts/api-client.mjs";
+export const CLIENT_LIBRARY = "scripts/api-client.lib.mjs";
+const CLIENT_COMMAND = `node ${CLIENT_SCRIPT}`;
 const CLIENT_CHECK = `node ${CLIENT_SCRIPT} --check`;
 const TYPECHECK = "tsc --noEmit";
 

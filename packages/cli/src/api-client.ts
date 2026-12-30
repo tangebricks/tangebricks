@@ -168,10 +168,11 @@ export function apiTypes(document: unknown): string {
     const start = `${method}_${plain(brick)}_`;
     // One that says what it takes or answers was described by hand.
     const open = (holder: unknown) => {
-      const { type, additionalProperties: _any, ...rest } = record(jsonOf(holder) ?? { type: "object" });
-      return type === "object" && Object.keys(rest).length === 0;
+      const { type, additionalProperties: any, ...rest } = record(jsonOf(component(holder)));
+      return type === "object" && any === true && Object.keys(rest).length === 0;
     };
-    const described = !open(operation.requestBody) || list(operation.parameters).some((p) => record(p).in !== "header");
+    const described =
+      (operation.requestBody !== undefined && !open(operation.requestBody)) || list(operation.parameters).some((p) => record(p).in !== "header");
     if (described || !Object.values(record(operation.responses)).every(open)) return false;
     return operation.operationId.startsWith(start) && plain(path).endsWith(`_${operation.operationId.slice(start.length)}`);
   };
@@ -230,7 +231,8 @@ export function main(argv: readonly string[], folder = process.cwd(), log: (line
     return 1;
   }
   const target = join(folder, API_TYPES);
-  if (check && !existsSync(target)) return 0;
+  // No client, or types written by hand: there is nothing to compare.
+  if (check && !generatedTypes(folder)) return 0;
   if (!existsSync(join(folder, "client"))) {
     log("client: this app has no client/ folder, so there is nothing to write");
     return 1;
