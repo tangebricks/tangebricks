@@ -569,12 +569,16 @@ POST /api/projects/:project/secrets
     test resolved.caller.kind === "mcp_token" -> exits if isAgentCaller with 403
     test resolved.caller.author.type === "agent" -> exits if isAgentCaller with 403
     refuses 403 if isAgentCaller
-    test resolved.caller.kind === "mcp_token" -> no exit found on its result [when isAgentCaller]
     calls recordStudioAuditLog
+    calls auditOrgOf
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", (rawJson && typeof rawJson === "object" && typeof (rawJson as { orgId?: unknown; }).orgId === "string" ? (rawJson as { orgId: string; }).orgId : undefined) ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
-    refuses 403 if activeSandboxForSecret || parsedBody.data.envScope === "sandbox"
-    refuses 403 if livePaymentCheck.blocked [when activeSandboxForSecret || parsedBody.data.envScope === "sandbox"]
+    refuses 403 if activeSandboxForSecret || envScope === "sandbox"
+    refuses 403 if livePaymentCheck.blocked [when activeSandboxForSecret || envScope === "sandbox"]
+    refuses next.status if !next.ok
+    refuses bind.status if data.bindTarget
+    calls writeSecretRefs
+    refuses bind.status if !bind.ok [when data.bindTarget]
 DELETE /api/projects/:project/secrets/:ref
     runs m1 m2 m3
     csrf refused
@@ -582,10 +586,14 @@ DELETE /api/projects/:project/secrets/:ref
     refuses 401 if !resolved.ok
     test resolved.caller.kind === "mcp_token" -> exits if isAgentCaller with 403
     test resolved.caller.author.type === "agent" -> exits if isAgentCaller with 403
+    calls recordStudioAuditLog
     refuses 403 if isAgentCaller
+    calls auditOrgOf
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
-    calls recordStudioAuditLog
+    refuses unbind.status if uses.length > 0 [when c.req.query("unbind") === "true"]
+    calls writeSecretRefs
+    refuses unbind.status if !unbind.ok [when c.req.query("unbind") === "true" && uses.length > 0]
 GET /api/connections/oauth/:app/start
     runs m1 m2 m3
     calls handleOAuthStart
@@ -616,9 +624,13 @@ POST /api/projects/:project/connections
     refuses 403 if isAgentCaller
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", (rawJson && typeof rawJson === "object" && typeof (rawJson as { orgId?: unknown; }).orgId === "string" ? (rawJson as { orgId: string; }).orgId : undefined) ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
-    refuses 403 if activeSandboxForConn || data.envScope === "sandbox"
-    refuses 403 if livePaymentCheck.blocked [when activeSandboxForConn || data.envScope === "sandbox"]
+    refuses next.status if !next.ok
+    refuses 403 if activeSandboxForConn || envScope === "sandbox"
+    refuses 403 if livePaymentCheck.blocked [when activeSandboxForConn || envScope === "sandbox"]
     calls recordStudioAuditLog
+    refuses bind.status if data.bindTarget
+    calls writeSecretRefs
+    refuses bind.status if !bind.ok [when data.bindTarget]
 POST /api/projects/:project/connections/:ref/test
     runs m1 m2 m3
     csrf refused
@@ -639,6 +651,7 @@ POST /api/projects/:project/connections/:ref/reauthorize
     refuses 403 if isAgentCaller
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
+    refuses next.status if !next.ok [when typeof rawBody.value === "string" || typeof rawBody.credentials === "object"]
     calls recordStudioAuditLog
 DELETE /api/projects/:project/connections/:ref
     runs m1 m2 m3
@@ -1244,6 +1257,8 @@ auditMemberBodyRefusal
 auditMemberRefusal
     body 6e86ccf2
     calls recordStudioAuditLog
+auditOrgOf
+    test caller.kind === "mcp_token" -> exits if caller.kind === "mcp_token" with its own answer
 authorizeOrgTokenCustody
     body 86bab105
     refuses its own answer if caller.kind === "mcp_token" && !options.allowMcpToken
@@ -1653,3 +1668,5 @@ writeOrgInvite
     guard callerStillAllowedSql(roles) -> returned
     guard callerStillAllowedSql(owners) -> returned
     guard callerStillAllowedSql(roles) -> exits if inserted.meta.changes > 0 with its own answer
+writeSecretRefs
+    calls recordStudioAuditLog
