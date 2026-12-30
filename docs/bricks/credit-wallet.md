@@ -88,9 +88,6 @@ Not attacked:
 | ALL | `/api/wallet` | * | middleware (apiKeyIdentity), not an endpoint |
 | ALL | `/api/wallet/*` | * | middleware (apiKeyIdentity), not an endpoint |
 | ALL | `/api/payments/create-order` | * | middleware (apiKeyIdentity), not an endpoint |
-| ALL | `/api/wallet` | * | middleware (mcpOAuthIdentity), not an endpoint |
-| ALL | `/api/wallet/*` | * | middleware (mcpOAuthIdentity), not an endpoint |
-| ALL | `/api/payments/create-order` | * | middleware (mcpOAuthIdentity), not an endpoint |
 | ALL | `/api/wallet` | * | middleware (workspaceMiddleware), not an endpoint |
 | ALL | `/api/wallet` | * | middleware (notSuspended_workspace_context), not an endpoint |
 | ALL | `/api/wallet/*` | * | middleware (workspaceMiddleware), not an endpoint |

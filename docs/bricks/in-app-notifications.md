@@ -64,8 +64,6 @@ Not attacked:
 | :-- | :-- | :-- | :-- |
 | ALL | `/api/notifications` | * | middleware (apiKeyIdentity), not an endpoint |
 | ALL | `/api/notifications/*` | * | middleware (apiKeyIdentity), not an endpoint |
-| ALL | `/api/notifications` | * | middleware (mcpOAuthIdentity), not an endpoint |
-| ALL | `/api/notifications/*` | * | middleware (mcpOAuthIdentity), not an endpoint |
 | ALL | `/api/notifications` | * | middleware (workspaceMiddleware), not an endpoint |
 | ALL | `/api/notifications` | * | middleware (notSuspended_workspace_context), not an endpoint |
 | ALL | `/api/notifications/*` | * | middleware (workspaceMiddleware), not an endpoint |

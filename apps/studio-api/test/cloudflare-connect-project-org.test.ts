@@ -17,6 +17,7 @@ import {
   sealDeployToken,
   upsertProjectDeployEnvironments,
 } from "../src/security/token-vault.ts";
+import { before } from "./before-statement.ts";
 import { joinOrgDirectly } from "./org-member.ts";
 
 const studioEnv = env as unknown as StudioApiEnv;
@@ -556,7 +557,7 @@ describe("bodies, replaced tokens and event metadata", () => {
     await call(`/api/projects/${w.ownProject}/environments/preview/deploy`, {
       token: w.a.owner.token,
       body: {},
-      env: dbMeanwhile(/UPDATE project_environments\s+SET deployed_rev/, moved),
+      env: before(/UPDATE project_environments\s+SET deployed_rev/, moved),
     });
     const [preview] = await envRows(w.ownProject);
     expect([preview!.org_id, preview!.deployed_rev, preview!.deployed_state_json]).toEqual([w.orgB, null, null]);

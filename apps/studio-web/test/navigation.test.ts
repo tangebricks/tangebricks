@@ -508,7 +508,7 @@ describe("the store navigates through the bridge", () => {
   });
 
   it("follows an agent's change with a replace, not a new history entry", () => {
-    useStudioStore.setState({ followAi: true, activeNav: "overview", projectState: createEmptyBlueprint("acme-saas") });
+    useStudioStore.setState({ followAi: true, activeNav: "overview", currentRevision: 2, projectState: createEmptyBlueprint("acme-saas") });
     useStudioStore.getState().applyIncomingRevision({
       project: "acme-saas",
       revision: 3,

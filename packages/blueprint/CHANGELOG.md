@@ -2,6 +2,11 @@
 
 `@tangebricks/blueprint` stays at 0.0.0. Notable changes are listed here.
 
+## Story 14.33 — the connection a step names
+
+- `stepConnectionName` and `boundStepConnection` say which saved connection a workflow step uses. Readiness and the issues
+  list also report a missing one named by a reference (`{ "ref": ... }`) or in an app step's `connection` setting.
+
 ## Story 14.5 — retired bricks
 
 - `replayCatalog` rebuilds stored revisions that turned on a brick retired since, and `revertOpsPastRetired` lets a revert

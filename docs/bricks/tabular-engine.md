@@ -57,8 +57,6 @@ Not attacked:
 | :-- | :-- | :-- | :-- |
 | ALL | `/api/tabular` | * | middleware (apiKeyIdentity), not an endpoint |
 | ALL | `/api/tabular/*` | * | middleware (apiKeyIdentity), not an endpoint |
-| ALL | `/api/tabular` | * | middleware (mcpOAuthIdentity), not an endpoint |
-| ALL | `/api/tabular/*` | * | middleware (mcpOAuthIdentity), not an endpoint |
 | ALL | `/api/tabular` | * | middleware (workspaceMiddleware), not an endpoint |
 | ALL | `/api/tabular` | * | middleware (notSuspended_workspace_context), not an endpoint |
 | ALL | `/api/tabular/*` | * | middleware (workspaceMiddleware), not an endpoint |

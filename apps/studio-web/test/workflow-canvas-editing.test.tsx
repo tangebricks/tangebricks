@@ -31,7 +31,8 @@ function installBackendFetchHandler() {
       };
       const currentState = useStudioStore.getState().projectState!;
       const nextState = applyStudioOps(currentState, body.ops);
-      const nextRev = (body.baseRevision ?? 0) + 1;
+      // As the server: a save without a base (an undo) is the next revision too.
+      const nextRev = (body.baseRevision ?? useStudioStore.getState().currentRevision) + 1;
       const hash = semanticHash(nextState);
       return new Response(
         JSON.stringify({

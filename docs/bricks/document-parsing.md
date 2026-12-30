@@ -58,8 +58,6 @@ Not attacked:
 | :-- | :-- | :-- | :-- |
 | ALL | `/api/docs` | * | middleware (apiKeyIdentity), not an endpoint |
 | ALL | `/api/docs/*` | * | middleware (apiKeyIdentity), not an endpoint |
-| ALL | `/api/docs` | * | middleware (mcpOAuthIdentity), not an endpoint |
-| ALL | `/api/docs/*` | * | middleware (mcpOAuthIdentity), not an endpoint |
 | ALL | `/api/docs` | * | middleware (workspaceMiddleware), not an endpoint |
 | ALL | `/api/docs` | * | middleware (notSuspended_workspace_context), not an endpoint |
 | ALL | `/api/docs/*` | * | middleware (workspaceMiddleware), not an endpoint |

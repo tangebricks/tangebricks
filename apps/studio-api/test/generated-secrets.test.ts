@@ -297,13 +297,37 @@ describe("story 1.19: generated secrets on an approved preview deploy", () => {
 
   it("a Studio session deploy to preview generates the secret without an approval", async () => {
     const w = await world();
-    const deployed = await call(`/api/projects/${w.project}/environments/preview/deploy`, { token: w.owner.token, headers: { "x-org-id": w.orgId }, body: {} });
+    const deployed = await call(`/api/projects/${w.project}/environments/preview/deploy`, {
+      token: w.owner.token,
+      headers: { "x-org-id": w.orgId, "cf-connecting-ip": "203.0.113.7" },
+      body: {},
+    });
     expect(deployed.status, JSON.stringify(deployed.body)).toBe(200);
+    // Story 14.33: the row of the generated secret holds the person's address.
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("px-audit-ip:203.0.113.7")));
+    const hex = [...digest].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const made = await studioDb
+      .prepare("SELECT ip_hash FROM studio_audit_logs WHERE project_id = ? AND action = 'secret.generate'")
+      .bind(w.project)
+      .first<{ ip_hash: string }>();
+    expect(made?.ip_hash).toBe(`sha256:${hex.slice(0, 16)}`);
     const row = await vaultRow(w.project, generatedSecretRef("BETTER_AUTH_SECRET"));
     expect(row?.key_hint).toBe(GENERATED_SECRET_KEY_HINT);
     const value = await decryptSecretValue(row!.ciphertext_b64, row!.iv_b64, TEST_ENV.PX_VAULT_KEY);
     for (const body of seenBodies) expect(body.includes(value)).toBe(false);
     expect((await auditText(w.project)).includes(value)).toBe(false);
+  });
+
+  it("an environment connected to another account between the approval gate and the deploy is not deployed", async () => {
+    const w = await world();
+    studioApp = hookedApp;
+    betweenGateAndBind = async () => {
+      betweenGateAndBind = null;
+      await studioDb.prepare("UPDATE project_environments SET account_id = '0f0e0d0c0b0a09080706050403020100' WHERE project_id = ?").bind(w.project).run();
+    };
+    const { retried } = await approvedAgentDeploy(w);
+    expect(retried.json.error?.code, retried.text).toBe("ENVIRONMENT_CHANGED");
+    expect(await deployCount(w.project, "preview")).toBe(0);
   });
 
   it("an op that lands between the approval gate and the deploy is never deployed under that approval: APPROVAL_STALE, nothing deployed", async () => {

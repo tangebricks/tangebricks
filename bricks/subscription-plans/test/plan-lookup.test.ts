@@ -9,6 +9,7 @@ import m0003 from "../migrations/0003_plan_orders.sql?raw";
 import m0004 from "../migrations/0004_past_due.sql?raw";
 import m0005 from "../migrations/0005_provider_subscription_starts.sql?raw";
 import m0006 from "../migrations/0006_provider_subscription_ends.sql?raw";
+import m0007 from "../migrations/0007_plan_order_offer.sql?raw";
 import { PlanService, planLookup } from "../src/index.ts";
 
 const db = env.DB as D1Like;
@@ -22,7 +23,7 @@ const subscribe = (workspaceId: string, planId: string, status: string, periodEn
 
 beforeEach(async () => {
   for (const table of ["sub_plan_orders", "sub_provider_links", "sub_subscriptions", "sub_plans"]) await db.prepare(`DROP TABLE IF EXISTS ${table}`).run();
-  for (const migration of [m0001, m0002, m0003, m0004, m0005, m0006]) await applyMigration(db, migration);
+  for (const migration of [m0001, m0002, m0003, m0004, m0005, m0006, m0007]) await applyMigration(db, migration);
   await service.createPlan("free", "Free", 0, "month");
   await service.createPlan("pro", "Pro", 1000, "month");
 });

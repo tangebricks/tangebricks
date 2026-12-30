@@ -1,4 +1,5 @@
 import type { D1Like } from "@tangebricks/sdk";
+import { keepOfferedInterval } from "./plan-offer.ts";
 
 /**
  * Story 3.7: plans declared by configuration. The `planCatalog` setting (`"free:0:month,pro:100:month"`: a plan id, its
@@ -38,14 +39,15 @@ export function parsePlanCatalog(spec: string | undefined): CatalogPlan[] {
 export async function writePlanCatalog(db: D1Like, plans: readonly CatalogPlan[]): Promise<void> {
   if (plans.length === 0) return;
   await db.batch(
-    plans.map((plan) =>
+    plans.flatMap((plan) => [
+      keepOfferedInterval(db, plan.id, plan.billingInterval),
       db
         .prepare(
           "INSERT INTO sub_plans (id, name, price_cents, billing_interval, features_json) VALUES (?, ?, ?, ?, '{}') " +
             "ON CONFLICT (id) DO UPDATE SET price_cents = excluded.price_cents, billing_interval = excluded.billing_interval",
         )
         .bind(plan.id, plan.name, plan.priceCents, plan.billingInterval),
-    ),
+    ]),
   );
 }
 

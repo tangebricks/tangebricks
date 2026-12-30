@@ -119,7 +119,7 @@ describe("round-trip budgets (story 16.2)", () => {
     expect(created.status, created.text).toBe(201);
     const res = await studio.call(`/api/projects/${project}`, { headers: human.headers });
     expect(res.status).toBe(200);
-    expect(res.trips.some((sql) => sql.startsWith("BATCH(2) SELECT ref FROM studio_secret_vault"))).toBe(true);
+    expect(res.trips.some((sql) => sql.startsWith("BATCH(3) SELECT ref FROM studio_secret_vault"))).toBe(true);
     expect(res.trips.length).toBeLessThanOrEqual(10);
     expect(res.trips).toHaveLength(6);
   });

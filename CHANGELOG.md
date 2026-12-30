@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- **A workflow step that names a connection uses that one or fails.** Until now a step whose `connectionRef` (or
+  `connection`) named a connection that did not exist was sent through another account of the same app. It now fails with
+  `INTEGRATION_CONNECTION_MISSING`, which names the step and the connection, before anything is sent. This holds for Test
+  Step, runs in Studio and deployed apps, for bricks and steps that use `ctx.connection`, and for a name that an expression
+  leaves empty. A step that names no connection, or only its app, works as before.
+  - **Before you deploy with this release**, look at each app step (`int:...`) that has a `connectionRef`. In an app that keeps
+    its own connections in `px_connections`, a connection must be saved under exactly that name; or clear the setting to use
+    the app's connection. The project's readiness in Studio and `validate_blueprint` list each step whose connection is not
+    saved in Studio.
+  - A connection reference that came with the data of an earlier step no longer replaces the one in the step's settings.
+  - `{ "scope": "workspace", "app": ..., "ref": ... }` now fails when `ref` is not the id, account or label of the workspace's
+    connection.
+
 ### Removed
 
 - **The admin-console brick is retired; use [platform-admin](docs/bricks/platform-admin.md)** (#153). It was quarantined,
@@ -23,6 +38,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Studio: an app step uses the key picked in its settings** (a deployed app does not get that choice: set `connectionRef` for
+  it). Picking a key also replaces a connection the step named before. When two workflows have a step of the same id, a key
+  bound to that id is not used and the readiness list asks for the choice again; new steps get an id no other step has.
+  Runs and Test Step used the account of the app that was saved last instead. A key that was picked and later deleted now
+  makes the step fail with its name, and readiness lists it.
+- **Studio: a live change no longer makes the page show steps that are not the saved ones.** A change by someone else is applied
+  only to the revision it was made on; after a gap the page loads the saved state again.
+- **Studio: more connection values are redacted from runs**: short secrets kept as text in nested fields (a PIN, a pass), user name and
+  password pairs under other field names, and copies in capitals. The audit row of a generated secret now keeps a hash of
+  the person's address, as other secret rows do.
 - **Studio: a refused request leaves no project.** A project that does not exist is now created only by project create or by
   a first write that is really made: an edit, a proposal, an import, a secret, a connection or a request for one. A request that is refused,
   or whose change does not pass its checks, creates nothing, and every other request about a project that does not exist
@@ -97,6 +122,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   removed meanwhile. A project's deployment history and rollbacks use its own organization's deployments only. A deploy or
   rollback whose environment was removed meanwhile answers 409 `DEPLOYMENT_NOT_RECORDED` instead of success. When a
   Cloudflare token was connected but the log could not be written, the answer is still a success, with `notRecorded`.
+- **Studio checks the Cloudflare account again when it records a deploy.** A deploy, promotion, rollback or move is
+  recorded on its environment only while that is still connected to the account the work was done in. When it is not, the
+  answer is 409 `DEPLOYMENT_ACCOUNT_CHANGED` (or `DEPLOYMENT_NOT_RECORDED` when the environment is gone), and it and the
+  audit log name what was made and where: the account, the app's address, the Worker, the database, the queues and any
+  data restored. An approval used for it stays used. A move goes only to the account it named. A rollback review whose
+  environment changed meanwhile answers 409 `ENVIRONMENT_CHANGED`. The environment and its history are now written
+  together; if that fails after the app was changed, the answer is 500 `DEPLOYMENT_SAVE_FAILED` with the same facts.
+  When only a later log write fails, the answer is a success with `notRecorded`. After a data restore, the bookmark that
+  undoes it is also kept with the environment.
+- **A move from the sandbox that stops before production says so.** It answers 409 `MOVE_STOPPED_AT_PRODUCTION` with where
+  the preview is and what became of production, and it keeps the sandbox and the approval used.
+- **An approval of a deploy, promotion or rollback names its Cloudflare account and holds for that account only.** Approvals
+  still waiting, or given and not used, when you update must be asked for again.
+- **Studio's Connections page can remove deploy settings recorded under another organization.** It says when a project has
+  them, and an owner reads what is lost and what stays before confirming. Until now this was only in the API.
+- **D1 restore points say which organization they belong to.** Older ones get it from the deployment history or the audit
+  log. When the first one after the target has no organization on record, a rollback with `restoreData` is refused and no
+  later one is used in its place; its bookmark can still be restored by hand, as `docs/runbooks/d1-restore.md` says.
 - **Studio's audit log keeps refusals of people outside the organization short.** Each shows who, the action and the reason,
   and there is a daily limit; a row says when it was reached. Refusals of members are recorded as before.
 - **Two sign-ins with the same GitHub or Google account at the same moment both work.** They could leave the user with a
@@ -221,6 +264,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A checkout buys the plan as it was offered** (subscription-plans 5.0.0). If a plan's interval was changed while a checkout was
+  open, the payment gave the new interval at the old amount: 900 for a month became a year, and a paid year could become a
+  month. The order now keeps the interval and the plan credits it was started with. Open checkouts from before the upgrade
+  still complete. Migration 0007 only adds columns and an index. The checkout also answers `replaces_plan` when the payment
+  would end another paid plan early: show it to your customer. Guide: [subscription-plans](docs/bricks/subscription-plans.md).
 - **A free switch between paid plans stays within one interval** (subscription-plans 5.0.0, a major). `POST
   /subscriptions/change` compared the bare prices, so a customer on a plan of 9000 a year could switch for free to one of 4900 a
   month for the rest of the year. A switch from a paid plan to a priced one with another interval (monthly, yearly, paid once) now

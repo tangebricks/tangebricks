@@ -67,10 +67,6 @@ Not attacked:
 | ALL | `/api/roles/*` | * | middleware (apiKeyIdentity), not an endpoint |
 | ALL | `/api/policies` | * | middleware (apiKeyIdentity), not an endpoint |
 | ALL | `/api/policies/*` | * | middleware (apiKeyIdentity), not an endpoint |
-| ALL | `/api/roles` | * | middleware (mcpOAuthIdentity), not an endpoint |
-| ALL | `/api/roles/*` | * | middleware (mcpOAuthIdentity), not an endpoint |
-| ALL | `/api/policies` | * | middleware (mcpOAuthIdentity), not an endpoint |
-| ALL | `/api/policies/*` | * | middleware (mcpOAuthIdentity), not an endpoint |
 | ALL | `/api/roles` | * | middleware (workspaceMiddleware), not an endpoint |
 | ALL | `/api/roles` | * | middleware (notSuspended_workspace_context), not an endpoint |
 | ALL | `/api/roles/*` | * | middleware (workspaceMiddleware), not an endpoint |
