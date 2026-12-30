@@ -2,10 +2,9 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { STUDIO_PREVIEW_WORKSPACE } from "./preview-workspace.ts";
 import { entityAddColumnStatements } from "./entity-evolution.ts";
-import { signedDataBrowserRequest } from "./telemetry-reads.ts";
 import { z } from "zod";
-import { createHttpGuard, entityDdl, isProductionEnvironment, parseEntities, tableName as entityTableName } from "@tangebricks/sdk";
-import type { D1Like, Entity as SdkEntity, Executors } from "@tangebricks/sdk";
+import { createHttpGuard, isProductionEnvironment, tableName as entityTableName } from "@tangebricks/sdk";
+import type { D1Like, Executors } from "@tangebricks/sdk";
 import {
   DEFAULT_CATALOG_VERSION,
   assemble,
@@ -31,7 +30,6 @@ import { catalog as shippedCatalog } from "@tangebricks/assembler/catalog";
 // Story 6.3: the bricks' release notes for the upgrade review (kept out of the catalog module the MCP Worker bundles)
 import { brickChangelogs } from "@tangebricks/assembler/changelogs";
 import {
-  EntityDefinitionSchema,
   catalogForState,
   PROJECT_SLUG_PATTERN,
   canonicalCodePayload,
@@ -42,7 +40,6 @@ import {
   evaluateProposalSelection,
   summarizeProposalOps,
   toAssemblerBlueprint,
-  toSdkEntity,
 } from "@tangebricks/blueprint";
 import type { ProposalActor, ProposalRecord, ProposalSelectionEvaluation, ProposalStatus } from "@tangebricks/blueprint";
 import {
@@ -68,6 +65,14 @@ import { FIRST_WRITE_TOOLS, claimProject, projectRemoved, refusalAsIssues } from
 import { createApprovalReleaseMiddleware, currentBlueprintRevision, gateDestructiveAction, holdRevertTo, revertApprovalBinding } from "./approval-gate.ts";
 import { projectHasLiveProduction } from "./live-production.ts";
 import {
+  getProjectAssembleCount,
+  getStudioSandboxPlatform,
+  resetStudioDeployTestState,
+  studioMemorySandboxPlatform,
+  studioProjectAssembleCounts,
+  studioSandboxPlatformFor,
+} from "./studio-sandbox-platform.ts";
+import {
   projectWorkerSecretBindings,
   requireProjectSecret,
   requireTelemetrySecret,
@@ -79,6 +84,7 @@ import { createConnectedProjectRoutes } from "./routes/connected-projects.ts";
 import { createChangeRoutes } from "./routes/changes.ts";
 import { createApprovalRoutes } from "./routes/approvals.ts";
 import { createActivityRoutes } from "./routes/activity.ts";
+import { createDataBrowserRoutes } from "./routes/data-browser.ts";
 import { createBuildRoutes } from "./routes/build.ts";
 import { createCloudflareTokenRoutes } from "./routes/cloudflare-tokens.ts";
 import { createOpenApiRoutes } from "./routes/openapi.ts";
@@ -114,13 +120,19 @@ import {
 import type { StudioAuditLogInput, StudioAuthSession, StudioAuthUser, StudioCaller, StudioMcpScope, StudioOrgRole, StudioOrgRoleInput } from "./auth.ts";
 import { BlueprintDO, STUDIO_API_MIGRATION_SQL, ensureStudioD1Schema, generateBatchSummary } from "./blueprint-do.ts";
 import { oneSchemaCheckPerRequest } from "./studio-schema-check.ts";
-import { DurableSandboxPlatform, SandboxDO, TEST_STORE_SANDBOX_ID, selectSandboxPlatform } from "./sandbox-do.ts";
-import type { ProjectDataStoreKind, SandboxDoNamespace, TestStoreStatus } from "./sandbox-do.ts";
-import { ProjectDataSchemaError, ProjectDataStoreError, applyCreateOnlySchema } from "./project-data-schema.ts";
+import { SandboxDO, TEST_STORE_SANDBOX_ID } from "./sandbox-do.ts";
+import {
+  applyPreviewDataSchema,
+  describeProjectEnvironmentData,
+  projectDataStoreNotConfigured,
+  projectTestStoreStatus,
+  resolveProjectDataStore,
+  resolveRunDataDb,
+} from "./project-data-store.ts";
+import type { AssembledSchema, ProjectDataSchemas, ProjectEnvironmentDataDescription } from "./project-data-store.ts";
 import { defaultSandboxIdFor } from "./project-purge.ts";
 import { claimSandboxDeploy, guardSandboxUpload, releaseUnstartedSandboxDeployClaim, sandboxDeployStarted } from "./sandbox-deploy-guard.ts";
 import type { SandboxPlatform } from "../../../packages/deploy/src/sandbox-dispatcher.ts";
-import { migrationKey } from "../../../packages/deploy/src/migration-key.ts";
 import { sandboxOrigin } from "../../../packages/deploy/src/sandbox-host.ts";
 import type {
   AcceptProposalInput,
@@ -302,7 +314,6 @@ import {
   getStudioControlPlane,
   getStudioFakeControlPlane,
   getStudioVerificationClient,
-  resetStudioFakeControlPlanes,
   studioDeployClientMode,
   StudioDeployClientConfigError,
 } from "./deploy-client.ts";
@@ -320,8 +331,9 @@ export {
 };
 export type { StudioDeployClientEnv, StudioDeployOptions };
 export { requireTelemetrySecret, studioTelemetryScope };
+export { getProjectAssembleCount, getStudioSandboxPlatform, resetStudioDeployTestState, studioSandboxPlatformFor };
 import { SANDBOX_SAMPLE_ROW_LIMIT, sandboxSampleRows } from "./sandbox-sample.ts";
-import { handleDataBrowserRequest, isImmutableLedgerTable, workspaceHasBrowsableData } from "../../../packages/deploy/src/worker/data-browser.ts";
+import { workspaceHasBrowsableData } from "../../../packages/deploy/src/worker/data-browser.ts";
 import type {
   BlueprintDriftReport,
   CloudflareTokenTemplateMetadata,
@@ -805,23 +817,6 @@ const OAUTH_APP_NOT_CONFIGURED = (appSlug: string) => ({
   error: { code: "OAUTH_APP_NOT_CONFIGURED", message: `Studio has no OAuth sign-in for "${appSlug}"` },
 });
 
-const studioProjectAssembleCounts = new Map<string, number>();
-/** The in-memory hosted sandbox platform: tests and local harnesses only (PX_SANDBOX_PLATFORM=memory), see below. */
-let studioMemorySandboxPlatform = new SandboxDispatchPlatform();
-
-/** Test-only: the in-memory platform the suite runs on (PX_SANDBOX_PLATFORM=memory in vitest.workers.config.ts). */
-export function getStudioSandboxPlatform(): SandboxDispatchPlatform {
-  return studioMemorySandboxPlatform;
-}
-
-/**
- * Story 8.15: the hosted sandbox platform for a project. In a deployed Studio each project sandbox is its own Durable
- * Object (SANDBOX_DO), so every isolate reaches the same sandbox; the in-memory platform is for tests only.
- */
-export function studioSandboxPlatformFor(env: Pick<StudioApiEnv, "SANDBOX_DO" | "PX_SANDBOX_PLATFORM" | "PX_ENVIRONMENT">, project: string): SandboxPlatform {
-  return selectSandboxPlatform(env, project, () => studioMemorySandboxPlatform);
-}
-
 export interface StudioSandboxSummary {
   sandboxId: string;
   projectId: string;
@@ -1065,23 +1060,6 @@ async function loadProjectSandboxSummary(
   };
 }
 
-export function getProjectAssembleCount(project: string, revision?: number): number {
-  if (revision !== undefined) {
-    return studioProjectAssembleCounts.get(`${project}:r${revision}`) ?? 0;
-  }
-  return studioProjectAssembleCounts.get(project) ?? 0;
-}
-
-/**
- * Test-only reset. `createSandboxD1` lets a test stand a real D1 binding in for each sandbox database (the default is
- * the platform's lightweight in-memory D1).
- */
-export function resetStudioDeployTestState(options?: { createSandboxD1?: (sandboxId: string, dbName: string) => D1Like }): void {
-  resetStudioFakeControlPlanes();
-  studioProjectAssembleCounts.clear();
-  studioMemorySandboxPlatform = new SandboxDispatchPlatform(options?.createSandboxD1 ? { createD1: options.createSandboxD1 } : undefined);
-}
-
 function createOrgScopedBlueprintClient(env: StudioApiEnv, orgId: string, role: StudioOrgRole, create: boolean): BlueprintClient {
   const baseClient = createDurableObjectBlueprintClient(env.BLUEPRINT_DO);
   return {
@@ -1214,6 +1192,10 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
   const buildLockCache = new Map<string, ProjectLock | null>();
   const BUILD_LOCK_CACHE_MAX = 2000;
   const DEPLOYED_LOCK_HISTORY_LIMIT = 500;
+
+  /** Story 11.25: assembled schemas by project and blueprint version, so a run or a read does not assemble again. */
+  const assembledSchemaCache = new Map<string, AssembledSchema | null>();
+  const dataSchemas: ProjectDataSchemas = { catalog, assembledSchemaCache };
 
   // Studio keeps an HMAC of each Worker secret in its own state (secretHashes). It is bookkeeping, never part of an answer:
   // every JSON response from the API and MCP routes has the key removed, wherever it sits.
@@ -1800,7 +1782,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     // Story 1.17: trimmed; `default` (the project-shared bucket) or one of the project's own preview workspaces.
     const connectionWorkspace = await resolveConnectionWorkspace({
       studioDb: db,
-      projectDataDbs: [(await resolveProjectDataStore(c.env, db, project, authz.orgId, "preview"))?.d1 ?? null],
+      projectDataDbs: [(await resolveProjectDataStore(c.env, db, project, authz.orgId, "preview", dataSchemas))?.d1 ?? null],
       project,
       requested: c.req.query("workspaceId") ?? rawBody.workspaceId,
     });
@@ -2436,7 +2418,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     // Story 1.17: the stored workspace is trimmed and must be `default` or one of the project's own preview workspaces.
     const connectionWorkspace = await resolveConnectionWorkspace({
       studioDb: db,
-      projectDataDbs: [(await resolveProjectDataStore(c.env, db, project, authz.orgId, "preview"))?.d1 ?? null],
+      projectDataDbs: [(await resolveProjectDataStore(c.env, db, project, authz.orgId, "preview", dataSchemas))?.d1 ?? null],
       project,
       requested: data.workspaceId,
     });
@@ -3180,14 +3162,14 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
     // Story 17: brick executors write the app's tables; never into STUDIO_DB. Story 11.25: Test Step is always a test,
     // so it writes to the project's test store, never to the preview sandbox.
-    const rehearseDataDb = await resolveRunDataDb(c.env, db, project, authz.orgId, "test");
+    const rehearseDataDb = await resolveRunDataDb(c.env, db, project, authz.orgId, "test", dataSchemas);
     if (!rehearseDataDb) {
       return projectDataStoreNotConfigured(project, "test");
     }
     // Story 1.17: the workspace is one of the project's own preview workspaces, checked before anything is signed.
     const rehearsalWorkspace = await resolveProjectPreviewWorkspace({
       studioDb: db,
-      projectDataDbs: [rehearseDataDb.d1, (await resolveProjectDataStore(c.env, db, project, authz.orgId, "preview"))?.d1 ?? null],
+      projectDataDbs: [rehearseDataDb.d1, (await resolveProjectDataStore(c.env, db, project, authz.orgId, "preview", dataSchemas))?.d1 ?? null],
       project,
       requested: rawBody.workspaceId,
     });
@@ -3518,14 +3500,14 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     // Story 17: brick executors write the app's tables; never into STUDIO_DB. Story 11.25: a test run always writes to the
     // project's own test store (created on the first one), never to the preview sandbox; a real run to the preview's.
     const dataKind = testMode ? "test" : targetEnv;
-    const runDataDb = await resolveRunDataDb(c.env, db, project, authz.orgId, dataKind);
+    const runDataDb = await resolveRunDataDb(c.env, db, project, authz.orgId, dataKind, dataSchemas);
     if (!runDataDb) {
       return projectDataStoreNotConfigured(project, dataKind);
     }
     // Story 1.17: the workspace is one of the project's own preview workspaces, checked before anything is signed. For a
     // test run the test store is the project's own too (story 11.25).
     const previewStoreForRun =
-      runDataDb.kind === "preview" ? runDataDb.d1 : ((await resolveProjectDataStore(c.env, db, project, authz.orgId, "preview"))?.d1 ?? null);
+      runDataDb.kind === "preview" ? runDataDb.d1 : ((await resolveProjectDataStore(c.env, db, project, authz.orgId, "preview", dataSchemas))?.d1 ?? null);
     const runWorkspace = await resolveProjectPreviewWorkspace({
       studioDb: db,
       projectDataDbs: runDataDb.kind === "test" ? [runDataDb.d1, previewStoreForRun] : [previewStoreForRun],
@@ -4287,7 +4269,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     if (!connectionSteps) return invalidConnectionSteps();
     const stored = await storedConnectionsFor(c.env, project, targetEnv, secretValues);
     // Story 17: brick executors write the app's tables; never into STUDIO_DB.
-    const rerunDataDb = await resolveRunDataDb(c.env, db, project, authz.orgId, targetEnv);
+    const rerunDataDb = await resolveRunDataDb(c.env, db, project, authz.orgId, targetEnv, dataSchemas);
     if (!rerunDataDb) {
       return projectDataStoreNotConfigured(project, targetEnv);
     }
@@ -7529,7 +7511,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
   app.get("/api/projects/:project/sandbox/app/data", async (c) => {
     const access = await authorizeSandboxAppRead(c);
     if (!access.ok) return access.response;
-    const description = await describeProjectEnvironmentData(c.env, access.project);
+    const description = await describeProjectEnvironmentData(c.env, access.project, dataSchemas);
     return c.json({ ok: true, tables: sandboxReadableEntities(description) }, 200);
   });
 
@@ -7539,7 +7521,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const { project, db } = access;
 
     const entity = c.req.param("entity");
-    const description = await describeProjectEnvironmentData(c.env, project);
+    const description = await describeProjectEnvironmentData(c.env, project, dataSchemas);
     const readable = sandboxReadableEntities(description).find((r) => r.entity === entity);
     if (!readable) {
       return c.json({ error: { code: "TABLE_NOT_FOUND", message: `The app declares no data table named "${entity}".` } }, 404);
@@ -8093,7 +8075,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           schemaStep.start(clock());
           // Story 11.25: the deploy above ran the build's migrations through the platform's ledger; this only finds what that
           // ledger still lacks (nothing, after a deploy of the same build), so it never runs a migration twice.
-          const dataDescription = await describeProjectEnvironmentData(c.env, project);
+          const dataDescription = await describeProjectEnvironmentData(c.env, project, dataSchemas);
           await applyPreviewDataSchema(c.env, project, sandboxId, dataDescription);
           const statements = dataDescription.schemaSql.length;
           reporter.finish(
@@ -10011,971 +9993,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     );
   });
 
-  // ============================================================================
-  // CP6 Story 6.1 — Workspace-Scoped Data Browser & Preview Audited Writes
-  // ============================================================================
-
-  // Story 17: a generated app's entity and brick tables never live in STUDIO_DB. Describing the project's data
-  // (declared entities, secret columns, entity table names, schema DDL) reads only the blueprint; applying the schema
-  // runs only against the project's own data store (the active sandbox D1 for preview).
-  interface ProjectEnvironmentDataDescription {
-    declaredEntities: string[];
-    secretColumns: string[];
-    entityTables: Set<string>;
-    schemaSql: string[];
-    /**
-     * Story 11.25: the app's migrations as its build emits them (name, SQL, hash), in order; null when the blueprint does
-     * not assemble. A preview store is migrated with these through the sandbox platform's own ledger, the one its deploys
-     * use, so a deploy and a run never apply the same migration twice.
-     */
-    migrations: Array<{ name: string; sql: string; sha256: string }> | null;
-    /** Story 11.25: false when the blueprint could not be read, so schemaSql is empty from an error, not from the app. */
-    stateRead: boolean;
-  }
-
-  interface AssembledSchema {
-    schemaSql: string[];
-    migrations: Array<{ name: string; sql: string; sha256: string }>;
-  }
-
-  /** Story 11.25: assembled schemas by project and blueprint version, so a run or a read does not assemble again. */
-  const assembledSchemaCache = new Map<string, AssembledSchema | null>();
-
-  /**
-   * The blueprint's app migrations in the build's order: as the deploy emits them (for a preview store, through the
-   * platform's ledger), and each create made IF NOT EXISTS (for the test store); null when it does not assemble.
-   */
-  async function assembledSchemaFor(project: string, current: ProjectStatePayload): Promise<AssembledSchema | null> {
-    const key = `${project}:${current.revision}:${current.semanticHash}`;
-    const cached = assembledSchemaCache.get(key);
-    if (cached !== undefined) return cached;
-    let schema: AssembledSchema | null = null;
-    try {
-      const assembled = assemble(toAssemblerBlueprint(current.state), catalogForState(catalog, current.state));
-      if (assembled.ok) {
-        const files = Object.entries(assembled.files)
-          .filter(([path]) => path.startsWith("migrations/") && path.endsWith(".sql"))
-          .sort(([a], [b]) => a.localeCompare(b));
-        schema = { schemaSql: [], migrations: [] };
-        for (const [path, sqlText] of files) {
-          schema.migrations.push({ name: path.replace(/^migrations\//, ""), sql: sqlText, sha256: await sha256Hex(sqlText) });
-          schema.schemaSql.push(
-            sqlText
-              .replace(/CREATE TABLE\s+(?!IF\s+NOT\s+EXISTS)/gi, "CREATE TABLE IF NOT EXISTS ")
-              .replace(/CREATE INDEX\s+(?!IF\s+NOT\s+EXISTS)/gi, "CREATE INDEX IF NOT EXISTS ")
-              .replace(/CREATE UNIQUE INDEX\s+(?!IF\s+NOT\s+EXISTS)/gi, "CREATE UNIQUE INDEX IF NOT EXISTS "),
-          );
-        }
-      }
-    } catch {
-      schema = null;
-    }
-    if (assembledSchemaCache.size >= 200) assembledSchemaCache.delete(assembledSchemaCache.keys().next().value!);
-    assembledSchemaCache.set(key, schema);
-    return schema;
-  }
-
-  async function describeProjectEnvironmentData(env: StudioApiEnv, project: string): Promise<ProjectEnvironmentDataDescription> {
-    const declaredEntities: string[] = [];
-    const entityTables = new Set<string>();
-    const schemaSql: string[] = [];
-    let migrations: ProjectEnvironmentDataDescription["migrations"] = null;
-    let stateRead = false;
-    const secretColumns = new Set<string>([
-      "password",
-      "password_hash",
-      "hashed_password",
-      "secret",
-      "secret_token",
-      "access_token",
-      "refresh_token",
-      "api_key",
-      "signing_secret",
-      "webhook_secret",
-      "ciphertext",
-      "wrapped_dek",
-    ]);
-
-    try {
-      const stub = getBlueprintStub(env, project);
-      const stateRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
-      if (stateRes.ok) {
-        const current = (await stateRes.json()) as ProjectStatePayload;
-        stateRead = true;
-        const bpEntities = current.state?.entities ?? [];
-        for (const ent of bpEntities) {
-          if (ent?.name) {
-            declaredEntities.push(ent.name);
-          }
-        }
-
-        const reserved = new Set(Object.values(catalog.bricks).flatMap((b) => b.manifest.routePrefixes));
-        // The blueprint's declarations go through toSdkEntity first, so blueprint-only types (string, integer, json,
-        // datetime) and relations are read the way the assembler reads them. One that does not parse is left out on
-        // its own instead of taking every other entity's table with it.
-        const sdkEntities: SdkEntity[] = [];
-        for (const ent of bpEntities) {
-          const declared = EntityDefinitionSchema.safeParse(ent);
-          if (!declared.success) continue;
-          try {
-            sdkEntities.push(toSdkEntity(declared.data));
-          } catch {
-            // Not representable as an SDK entity; its table is not shown.
-          }
-        }
-        // Only the DDL is needed here, so a relation whose target is missing or was skipped above hides nothing.
-        const parsedEnts = parseEntities(sdkEntities, reserved, "free", { skipRelationTargets: true });
-        if (parsedEnts.ok) {
-          for (const ent of parsedEnts.entities) {
-            entityTables.add(entityTableName(ent));
-            schemaSql.push(entityDdl(ent).replace(/CREATE TABLE\s+(?!IF\s+NOT\s+EXISTS)/gi, "CREATE TABLE IF NOT EXISTS "));
-          }
-        }
-
-        for (const brickCfg of current.state?.bricks ?? []) {
-          const brickEntry = catalog.bricks[brickCfg.id];
-          if (!brickEntry) continue;
-          const manifestConfig = (
-            brickEntry.manifest as {
-              config?: Record<string, { secret?: boolean }>;
-            }
-          ).config;
-          for (const [cfgKey, cfgDef] of Object.entries(manifestConfig ?? {})) {
-            if (cfgDef && typeof cfgDef === "object" && cfgDef.secret) {
-              secretColumns.add(cfgKey);
-            }
-          }
-          for (const node of brickEntry.manifest.nodes ?? []) {
-            const maybeSecretFields = (node as { secretFields?: string[] }).secretFields;
-            for (const secField of maybeSecretFields ?? []) {
-              secretColumns.add(secField);
-            }
-          }
-          for (const migPath of brickEntry.manifest.migrations ?? []) {
-            const sqlText = brickEntry.files[migPath];
-            if (sqlText) {
-              schemaSql.push(
-                sqlText
-                  .replace(/CREATE TABLE\s+(?!IF\s+NOT\s+EXISTS)/gi, "CREATE TABLE IF NOT EXISTS ")
-                  .replace(/CREATE INDEX\s+(?!IF\s+NOT\s+EXISTS)/gi, "CREATE INDEX IF NOT EXISTS ")
-                  .replace(/CREATE UNIQUE INDEX\s+(?!IF\s+NOT\s+EXISTS)/gi, "CREATE UNIQUE INDEX IF NOT EXISTS "),
-              );
-            }
-          }
-        }
-
-        // Story 11.25: the app's migrations as its build has them (the assembler's order, with the shell's own tables), so
-        // a test store and a deployed preview store of one blueprint end with the same schema. A blueprint that does not
-        // assemble keeps the list above.
-        const assembledSchema = await assembledSchemaFor(project, current);
-        if (assembledSchema) {
-          schemaSql.splice(0, schemaSql.length, ...assembledSchema.schemaSql);
-          migrations = assembledSchema.migrations;
-        }
-      }
-    } catch {
-      // Ignore blueprint state lookup errors when project has no DO state yet
-    }
-
-    return {
-      declaredEntities,
-      secretColumns: [...secretColumns],
-      entityTables,
-      schemaSql,
-      migrations,
-      stateRead,
-    };
-  }
-
-  /**
-   * Story 11.25: brings a preview sandbox's database up to the app's migrations. A preview store has one schema ledger,
-   * the sandbox platform's (keyed by migrationKey), which its deploys write: Studio applies only what that ledger lacks,
-   * through the platform's own applyMigration, which records it there. So a deploy after a run, or a run after a deploy,
-   * finds the other's work recorded and never runs a migration twice. A blueprint that does not assemble has no
-   * migrations a deploy could run either, so only its create-only entries are applied (see below). A failure is
-   * DATA_SCHEMA_APPLY_FAILED. Never STUDIO_DB.
-   */
-  async function applyPreviewDataSchema(
-    env: StudioApiEnv,
-    project: string,
-    sandboxId: string,
-    description: ProjectEnvironmentDataDescription,
-  ): Promise<number> {
-    const platform = studioSandboxPlatformFor(env, project);
-    if (!description.migrations) {
-      // No build, so its deploy ran no app migrations: only the create-only entries (entity tables, bricks' first
-      // tables) are applied. They keep no ledger because running them again changes nothing, and every CREATE a later
-      // build's migrations run is IF NOT EXISTS too. Anything else (an ALTER) waits for a blueprint that assembles.
-      console.log(JSON.stringify({ event: "data_schema.preview_not_assembled", project, sandboxId }));
-      const bindings = await platform.getDatabaseBindings(sandboxId);
-      if (!bindings) return 0;
-      return applyCreateOnlySchema(bindings.rawD1, description.schemaSql);
-    }
-    const record = await platform.getDatabase(sandboxId);
-    const applied = new Set((record?.appliedMigrations ?? []).map((m) => migrationKey(m.name)));
-    let count = 0;
-    for (const migration of description.migrations) {
-      if (applied.has(migrationKey(migration.name))) continue;
-      try {
-        await platform.applyMigration(sandboxId, migration);
-      } catch (error) {
-        if (error instanceof SandboxGuardrailError) throw error;
-        throw new ProjectDataSchemaError(`Migration ${migration.name} failed: ${error instanceof Error ? error.message : String(error)}`);
-      }
-      count += 1;
-    }
-    return count;
-  }
-
-  /**
-   * Story 11.25: the project's test store (`<project>/test`, a test kind of the SandboxDO), created on the first test run
-   * and rebuilt when the schema changed. It always lives in the SANDBOX_DO binding (also when preview sandboxes run in
-   * memory): it has no Worker to fake. Without the binding it is a server configuration gap.
-   */
-  async function ensureProjectTestStore(
-    env: StudioApiEnv,
-    project: string,
-  ): Promise<{ sandboxId: string; d1: D1Like; rawD1: D1Like; created: boolean } | null> {
-    const namespace = env.SANDBOX_DO as unknown as SandboxDoNamespace | undefined;
-    if (!namespace) return null;
-    const description = await describeProjectEnvironmentData(env, project);
-    let store: Awaited<ReturnType<DurableSandboxPlatform["ensureTestStore"]>>;
-    try {
-      // A blueprint that could not be read gives no schema (null), never an empty one: the store is used as it is, not
-      // rebuilt empty.
-      store = await new DurableSandboxPlatform(namespace, project).ensureTestStore(description.stateRead ? description.schemaSql : null);
-    } catch (error) {
-      const code = (error as { code?: unknown }).code;
-      if (code === "DATA_SCHEMA_APPLY_FAILED") throw new ProjectDataSchemaError((error as Error).message);
-      if (code === "TEST_STORE_ID_TAKEN") throw new ProjectDataStoreError(code, 409, (error as Error).message);
-      if (code === "PROJECT_STATE_UNAVAILABLE") throw new ProjectDataStoreError(code, 503, (error as Error).message);
-      throw error;
-    }
-    return { sandboxId: TEST_STORE_SANDBOX_ID, d1: store.bindings.d1Binding, rawD1: store.bindings.rawD1, created: store.created };
-  }
-
-  /** Story 11.25: whether the project's test store is there (null when the server has no SANDBOX_DO binding). */
-  async function projectTestStoreStatus(env: StudioApiEnv, project: string): Promise<TestStoreStatus | null> {
-    const namespace = env.SANDBOX_DO as unknown as SandboxDoNamespace | undefined;
-    return namespace ? new DurableSandboxPlatform(namespace, project).testStoreStatus() : null;
-  }
-
-  /**
-   * The project's own data store of one kind (story 11.25): `test` is the project's test store, where test runs write
-   * (created on demand); `preview` is the active sandbox's database. Production, or a preview with no active sandbox, has
-   * no data store Studio can reach, so callers answer 503 (projectDataStoreNotConfigured).
-   */
-  async function resolveProjectDataStore(
-    env: StudioApiEnv,
-    db: D1Like,
-    project: string,
-    orgId: string,
-    kind: ProjectDataStoreKind | DeployEnvName,
-  ): Promise<{ kind: ProjectDataStoreKind; sandboxId: string; d1: D1Like; rawD1: D1Like } | null> {
-    if (kind === "test") {
-      const store = await ensureProjectTestStore(env, project);
-      return store ? { kind: "test", sandboxId: store.sandboxId, d1: store.d1, rawD1: store.rawD1 } : null;
-    }
-    if (kind !== "preview") return null;
-    const activeSbx = await db
-      .prepare("SELECT sandbox_id FROM studio_sandboxes WHERE project_id = ? AND org_id = ? AND status = 'active' ORDER BY created_at DESC LIMIT 1")
-      .bind(project, orgId)
-      .first<{ sandbox_id: string }>()
-      .catch(() => null);
-    if (!activeSbx) return null;
-    // Only the database's bindings: no Worker record, code or secrets cross from the sandbox's DO (review 8.15).
-    const sbxDb = await studioSandboxPlatformFor(env, project).getDatabaseBindings(activeSbx.sandbox_id);
-    if (!sbxDb) return null;
-    return {
-      kind: "preview",
-      sandboxId: activeSbx.sandbox_id,
-      d1: sbxDb.d1Binding,
-      rawD1: sbxDb.rawD1,
-    };
-  }
-
-  /**
-   * The database a workflow run's brick executors write to: always the project's own data store of that kind, with its
-   * schema applied (the test store applies its own when it is created). Never STUDIO_DB and never a shared database
-   * (story 11.25: the `env.DB` shortcut is gone); null means answer 503 (projectDataStoreNotConfigured).
-   */
-  async function resolveRunDataDb(
-    env: StudioApiEnv,
-    db: D1Like,
-    project: string,
-    orgId: string,
-    kind: ProjectDataStoreKind | DeployEnvName,
-  ): Promise<{ kind: ProjectDataStoreKind; d1: D1Like } | null> {
-    const store = await resolveProjectDataStore(env, db, project, orgId, kind);
-    if (!store) return null;
-    if (store.kind === "preview") await applyPreviewDataSchema(env, project, store.sandboxId, await describeProjectEnvironmentData(env, project));
-    return { kind: store.kind, d1: store.d1 };
-  }
-
-  /**
-   * No data store for that kind. A preview with no sandbox is the user's next step (deploy a preview), so it has its own
-   * code (story 11.25); NOT_CONFIGURED is kept for gaps in the server's own configuration.
-   */
-  function projectDataStoreNotConfigured(project: string, kind: ProjectDataStoreKind | DeployEnvName): Response {
-    if (kind === "preview") {
-      return Response.json(
-        {
-          error: {
-            code: "PREVIEW_NOT_DEPLOYED",
-            message: `Project "${project}" has no preview yet; deploy a preview to run against preview data.`,
-          },
-        },
-        { status: 503 },
-      );
-    }
-    return Response.json(
-      {
-        error: {
-          code: "NOT_CONFIGURED",
-          message:
-            kind === "test"
-              ? "This server has no SANDBOX_DO binding, so test runs have no test store."
-              : `Project "${project}" has no data store Studio can reach for ${kind}.`,
-        },
-      },
-      { status: 503 },
-    );
-  }
-
-  async function forwardToWorkerDataBrowser(params: {
-    env: StudioApiEnv;
-    db: D1Like;
-    project: string;
-    orgId: string;
-    envName: DeployEnvName;
-    actor: string;
-    method: string;
-    workerPathAndQuery: string;
-    rawBody?: string;
-  }): Promise<Response> {
-    // Story 1.4: the data routes take only the control-plane signature made with PX_TELEMETRY_SECRET; without it
-    // Studio cannot sign, and answers 503 rather than signing with another secret.
-    const signingSecret = await studioProjectSecret(params.env, params.project, "control-plane");
-    if (!signingSecret) {
-      return signingSecretNotConfigured();
-    }
-    // Story 17: the data browser reads the project's own data store and never falls back to STUDIO_DB.
-    const dataStore = await resolveProjectDataStore(params.env, params.db, params.project, params.orgId, params.envName);
-    if (!dataStore) {
-      return projectDataStoreNotConfigured(params.project, params.envName);
-    }
-    const description = await describeProjectEnvironmentData(params.env, params.project);
-    if (dataStore.kind === "preview") await applyPreviewDataSchema(params.env, params.project, dataStore.sandboxId, description);
-    const targetDataDb: D1Like = dataStore.d1;
-    const { declaredEntities, secretColumns } = description;
-
-    const workerReq = await signedDataBrowserRequest({
-      method: params.method,
-      workerPathAndQuery: params.workerPathAndQuery,
-      ...(params.rawBody !== undefined ? { rawBody: params.rawBody } : {}),
-      signingSecret,
-    });
-
-    const workerRes = await handleDataBrowserRequest(workerReq, {
-      db: targetDataDb,
-      pxEnv: params.envName,
-      telemetrySecret: signingSecret,
-      declaredEntities,
-      secretColumns,
-    });
-
-    if (!workerRes) {
-      return Response.json(
-        {
-          error: {
-            code: "DATA_BROWSER_ROUTE_NOT_FOUND",
-            message: `No Data Browser handler matched ${params.workerPathAndQuery}`,
-          },
-        },
-        { status: 404 },
-      );
-    }
-
-    const isMutation = params.method === "POST" || params.method === "PATCH" || params.method === "DELETE";
-
-    if (isMutation && (workerRes.status === 200 || workerRes.status === 201)) {
-      const payload = (await workerRes.json()) as {
-        ok: boolean;
-        operation: "insert" | "update" | "delete";
-        workspaceId: string;
-        tableName: string;
-        rowId: string;
-        beforeSnapshot: Record<string, unknown> | null;
-        afterSnapshot: Record<string, unknown> | null;
-        [key: string]: unknown;
-      };
-
-      const auditId = `dba_${generateUuidV7()}`;
-      const createdAt = new Date().toISOString();
-
-      await params.db
-        .prepare(
-          `INSERT INTO data_browser_audit_log (
-             audit_id, org_id, project_id, env_name, workspace_id,
-             table_name, row_id, operation, actor,
-             before_snapshot, after_snapshot, created_at
-           ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`,
-        )
-        .bind(
-          auditId,
-          params.orgId,
-          params.project,
-          params.envName,
-          payload.workspaceId,
-          payload.tableName,
-          payload.rowId,
-          payload.operation,
-          params.actor,
-          payload.beforeSnapshot ? JSON.stringify(payload.beforeSnapshot) : null,
-          payload.afterSnapshot ? JSON.stringify(payload.afterSnapshot) : null,
-          createdAt,
-        )
-        .run();
-
-      await recordStudioAuditLog(params.db, {
-        orgId: params.orgId,
-        projectId: params.project,
-        actorType: params.actor.startsWith("agent:") || params.actor.startsWith("mcp_") ? "agent" : "human",
-        actorId: params.actor,
-        action: `data_browser.${payload.operation}`,
-        status: "succeeded",
-        targetRef: `${payload.tableName}:${payload.rowId}`,
-        details: {
-          auditId,
-          envName: params.envName,
-          workspaceId: payload.workspaceId,
-          tableName: payload.tableName,
-          rowId: payload.rowId,
-          operation: payload.operation,
-        },
-      });
-
-      return Response.json(
-        {
-          ...payload,
-          auditId,
-          auditedAt: createdAt,
-        },
-        { status: workerRes.status },
-      );
-    }
-
-    return workerRes;
-  }
-
-  app.get("/api/projects/:project/environments/:envName/data/workspaces", async (c) => {
-    const resolved = await resolveStudioCaller(c.env, c.req.raw);
-    if (!resolved.ok) {
-      return c.json({ error: resolved.error }, 401);
-    }
-
-    const project = c.req.param("project");
-    const parsedEnvName = DeployEnvNameSchema.safeParse(c.req.param("envName"));
-    if (!parsedEnvName.success) {
-      return c.json(
-        {
-          error: {
-            code: "INVALID_ENVIRONMENT_NAME",
-            message: "Environment must be 'preview' or 'production'.",
-          },
-        },
-        400,
-      );
-    }
-    const envName = parsedEnvName.data;
-
-    const db = c.env.STUDIO_DB;
-    await ensureStudioD1Schema(db);
-
-    const authz = await authorizeProjectAccess(db, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id"));
-    if (!authz.ok) {
-      return c.json({ error: authz.error }, authz.status);
-    }
-
-    return forwardToWorkerDataBrowser({
-      env: c.env,
-      db,
-      project,
-      orgId: authz.orgId,
-      envName,
-      actor: resolved.caller.author.id,
-      method: "GET",
-      workerPathAndQuery: "/__px/data/workspaces",
-    });
-  });
-
-  app.get("/api/projects/:project/environments/:envName/data/tables", async (c) => {
-    const resolved = await resolveStudioCaller(c.env, c.req.raw);
-    if (!resolved.ok) {
-      return c.json({ error: resolved.error }, 401);
-    }
-
-    const project = c.req.param("project");
-    const parsedEnvName = DeployEnvNameSchema.safeParse(c.req.param("envName"));
-    if (!parsedEnvName.success) {
-      return c.json(
-        {
-          error: {
-            code: "INVALID_ENVIRONMENT_NAME",
-            message: "Environment must be 'preview' or 'production'.",
-          },
-        },
-        400,
-      );
-    }
-    const envName = parsedEnvName.data;
-
-    const db = c.env.STUDIO_DB;
-    await ensureStudioD1Schema(db);
-
-    const authz = await authorizeProjectAccess(db, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id"));
-    if (!authz.ok) {
-      return c.json({ error: authz.error }, authz.status);
-    }
-
-    const reqUrl = new URL(c.req.url);
-    return forwardToWorkerDataBrowser({
-      env: c.env,
-      db,
-      project,
-      orgId: authz.orgId,
-      envName,
-      actor: resolved.caller.author.id,
-      method: "GET",
-      workerPathAndQuery: `/__px/data/tables${reqUrl.search}`,
-    });
-  });
-
-  app.get("/api/projects/:project/environments/:envName/data/tables/:tableName/rows", async (c) => {
-    const resolved = await resolveStudioCaller(c.env, c.req.raw);
-    if (!resolved.ok) {
-      return c.json({ error: resolved.error }, 401);
-    }
-
-    const project = c.req.param("project");
-    const parsedEnvName = DeployEnvNameSchema.safeParse(c.req.param("envName"));
-    if (!parsedEnvName.success) {
-      return c.json(
-        {
-          error: {
-            code: "INVALID_ENVIRONMENT_NAME",
-            message: "Environment must be 'preview' or 'production'.",
-          },
-        },
-        400,
-      );
-    }
-    const envName = parsedEnvName.data;
-    const tableName = c.req.param("tableName");
-
-    const db = c.env.STUDIO_DB;
-    await ensureStudioD1Schema(db);
-
-    const authz = await authorizeProjectAccess(db, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id"));
-    if (!authz.ok) {
-      return c.json({ error: authz.error }, authz.status);
-    }
-
-    const reqUrl = new URL(c.req.url);
-    return forwardToWorkerDataBrowser({
-      env: c.env,
-      db,
-      project,
-      orgId: authz.orgId,
-      envName,
-      actor: resolved.caller.author.id,
-      method: "GET",
-      workerPathAndQuery: `/__px/data/tables/${encodeURIComponent(tableName)}/rows${reqUrl.search}`,
-    });
-  });
-
-  const handleStudioDataBrowserWrite = async (c: {
-    env: StudioApiEnv;
-    req: {
-      raw: Request;
-      url: string;
-      method: string;
-      param: (name: string) => string;
-      query: (name: string) => string | undefined;
-      header: (name: string) => string | undefined;
-      text: () => Promise<string>;
-    };
-    json: (body: unknown, status?: number) => Response;
-  }) => {
-    const resolved = await resolveStudioCaller(c.env, c.req.raw);
-    if (!resolved.ok) {
-      return c.json({ error: resolved.error }, 401);
-    }
-
-    const project = c.req.param("project");
-    const parsedEnvName = DeployEnvNameSchema.safeParse(c.req.param("envName"));
-    if (!parsedEnvName.success) {
-      return c.json(
-        {
-          error: {
-            code: "INVALID_ENVIRONMENT_NAME",
-            message: "Environment must be 'preview' or 'production'.",
-          },
-        },
-        400,
-      );
-    }
-    const envName = parsedEnvName.data;
-    const tableName = c.req.param("tableName");
-    const rowIdParam = c.req.param("rowId");
-
-    const db = c.env.STUDIO_DB;
-    await ensureStudioD1Schema(db);
-
-    const rawBody = await c.req.text();
-    let parsedOrgId: string | undefined;
-    try {
-      const parsed = JSON.parse(rawBody) as Record<string, unknown>;
-      if (typeof parsed?.orgId === "string") {
-        parsedOrgId = parsed.orgId;
-      }
-    } catch {
-      // Ignore JSON parse errors here; Worker handler validates JSON body
-    }
-
-    const authz = await authorizeProjectAccess(db, resolved.caller, project, "mutate", parsedOrgId ?? c.req.query("orgId") ?? c.req.header("x-org-id"));
-    if (!authz.ok) {
-      return c.json({ error: authz.error }, authz.status);
-    }
-
-    // Wallet & usage ledger tables are immutable in BOTH preview and production
-    if (isImmutableLedgerTable(tableName)) {
-      return c.json(
-        {
-          error: {
-            code: "LEDGER_IMMUTABLE_READ_ONLY",
-            message: "Wallet and usage ledger tables are immutable and cannot be modified from the Data Browser in any environment.",
-          },
-        },
-        403,
-      );
-    }
-
-    // Enforce production read-only guardrail at studio-api layer as well as Worker shell
-    if (envName === "production") {
-      return c.json(
-        {
-          error: {
-            code: "PRODUCTION_DATA_WRITE_FORBIDDEN",
-            message: "Data Browser writes are strictly forbidden in the production environment.",
-          },
-        },
-        403,
-      );
-    }
-
-    const reqUrl = new URL(c.req.url);
-    const rowPathSuffix = rowIdParam ? `/${encodeURIComponent(rowIdParam)}` : "";
-    return forwardToWorkerDataBrowser({
-      env: c.env,
-      db,
-      project,
-      orgId: authz.orgId,
-      envName,
-      actor: resolved.caller.author.id,
-      method: c.req.method,
-      workerPathAndQuery: `/__px/data/tables/${encodeURIComponent(tableName)}/rows${rowPathSuffix}${reqUrl.search}`,
-      rawBody,
-    });
-  };
-
-  app.post("/api/projects/:project/environments/:envName/data/tables/:tableName/rows", handleStudioDataBrowserWrite);
-  app.patch("/api/projects/:project/environments/:envName/data/tables/:tableName/rows", handleStudioDataBrowserWrite);
-  app.patch("/api/projects/:project/environments/:envName/data/tables/:tableName/rows/:rowId", handleStudioDataBrowserWrite);
-  app.put("/api/projects/:project/environments/:envName/data/tables/:tableName/rows", handleStudioDataBrowserWrite);
-  app.put("/api/projects/:project/environments/:envName/data/tables/:tableName/rows/:rowId", handleStudioDataBrowserWrite);
-  app.delete("/api/projects/:project/environments/:envName/data/tables/:tableName/rows", handleStudioDataBrowserWrite);
-  app.delete("/api/projects/:project/environments/:envName/data/tables/:tableName/rows/:rowId", handleStudioDataBrowserWrite);
-
-  const handleStudioLedgerRead = async (c: import("hono").Context<{ Bindings: StudioApiEnv }>) => {
-    const resolved = await resolveStudioCaller(c.env, c.req.raw);
-    if (!resolved.ok) {
-      return c.json({ error: resolved.error }, 401);
-    }
-
-    const project = c.req.param("project") ?? "";
-    const parsedEnvName = DeployEnvNameSchema.safeParse(c.req.param("envName"));
-    if (!parsedEnvName.success) {
-      return c.json(
-        {
-          error: {
-            code: "INVALID_ENVIRONMENT_NAME",
-            message: "Environment must be 'preview' or 'production'.",
-          },
-        },
-        400,
-      );
-    }
-    const envName = parsedEnvName.data;
-
-    const db = c.env.STUDIO_DB;
-    await ensureStudioD1Schema(db);
-
-    const authz = await authorizeProjectAccess(db, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id"));
-    if (!authz.ok) {
-      return c.json({ error: authz.error }, authz.status);
-    }
-
-    const reqUrl = new URL(c.req.url);
-    return forwardToWorkerDataBrowser({
-      env: c.env,
-      db,
-      project,
-      orgId: authz.orgId,
-      envName,
-      actor: resolved.caller.author.id,
-      method: "GET",
-      workerPathAndQuery: `/__px/data/ledger${reqUrl.search}`,
-    });
-  };
-
-  const handleStudioLedgerWriteRefusal = async (c: import("hono").Context<{ Bindings: StudioApiEnv }>) => {
-    const resolved = await resolveStudioCaller(c.env, c.req.raw);
-    if (!resolved.ok) {
-      return c.json({ error: resolved.error }, 401);
-    }
-    return c.json(
-      {
-        error: {
-          code: "LEDGER_IMMUTABLE_READ_ONLY",
-          message: "Wallet and usage ledger tables are immutable and cannot be modified from the Data Browser in any environment.",
-        },
-      },
-      403,
-    );
-  };
-
-  for (const ledgerRoutePath of ["/api/projects/:project/environments/:envName/ledger", "/api/projects/:project/environments/:envName/data/ledger"] as const) {
-    app.get(ledgerRoutePath, handleStudioLedgerRead);
-    app.post(ledgerRoutePath, handleStudioLedgerWriteRefusal);
-    app.patch(ledgerRoutePath, handleStudioLedgerWriteRefusal);
-    app.put(ledgerRoutePath, handleStudioLedgerWriteRefusal);
-    app.delete(ledgerRoutePath, handleStudioLedgerWriteRefusal);
-  }
-
-  app.get("/api/projects/:project/environments/:envName/data/audit-log", async (c) => {
-    const resolved = await resolveStudioCaller(c.env, c.req.raw);
-    if (!resolved.ok) {
-      return c.json({ error: resolved.error }, 401);
-    }
-
-    const project = c.req.param("project");
-    const parsedEnvName = DeployEnvNameSchema.safeParse(c.req.param("envName"));
-    if (!parsedEnvName.success) {
-      return c.json(
-        {
-          error: {
-            code: "INVALID_ENVIRONMENT_NAME",
-            message: "Environment must be 'preview' or 'production'.",
-          },
-        },
-        400,
-      );
-    }
-    const envName = parsedEnvName.data;
-
-    const db = c.env.STUDIO_DB;
-    await ensureStudioD1Schema(db);
-
-    const authz = await authorizeProjectAccess(db, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id"));
-    if (!authz.ok) {
-      return c.json({ error: authz.error }, authz.status);
-    }
-
-    const workspaceId = c.req.query("workspaceId")?.trim();
-    const tableName = c.req.query("tableName")?.trim();
-    const limitRaw = Number(c.req.query("limit") ?? "100");
-    const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(200, Math.trunc(limitRaw))) : 100;
-
-    const whereClauses = ["project_id = ?1", "env_name = ?2"];
-    const bindVals: unknown[] = [project, envName];
-
-    if (workspaceId) {
-      bindVals.push(workspaceId);
-      whereClauses.push(`workspace_id = ?${bindVals.length}`);
-    }
-    if (tableName) {
-      bindVals.push(tableName);
-      whereClauses.push(`table_name = ?${bindVals.length}`);
-    }
-    bindVals.push(limit);
-
-    const rowsRes = await db
-      .prepare(
-        `SELECT audit_id, org_id, project_id, env_name, workspace_id, table_name, row_id,
-                  operation, actor, before_snapshot, after_snapshot, created_at
-           FROM data_browser_audit_log
-           WHERE ${whereClauses.join(" AND ")}
-           ORDER BY created_at DESC, audit_id DESC
-           LIMIT ?${bindVals.length}`,
-      )
-      .bind(...bindVals)
-      .all<{
-        audit_id: string;
-        org_id: string;
-        project_id: string;
-        env_name: string;
-        workspace_id: string;
-        table_name: string;
-        row_id: string;
-        operation: "insert" | "update" | "delete";
-        actor: string;
-        before_snapshot: string | null;
-        after_snapshot: string | null;
-        created_at: string;
-      }>();
-
-    const entries = (rowsRes.results ?? []).map((r) => ({
-      auditId: r.audit_id,
-      orgId: r.org_id,
-      projectId: r.project_id,
-      envName: r.env_name,
-      workspaceId: r.workspace_id,
-      tableName: r.table_name,
-      rowId: r.row_id,
-      operation: r.operation,
-      actor: r.actor,
-      beforeSnapshot: r.before_snapshot ? (JSON.parse(r.before_snapshot) as Record<string, unknown>) : null,
-      afterSnapshot: r.after_snapshot ? (JSON.parse(r.after_snapshot) as Record<string, unknown>) : null,
-      createdAt: r.created_at,
-    }));
-
-    return c.json(
-      {
-        ok: true,
-        project,
-        orgId: authz.orgId,
-        envName,
-        entries,
-      },
-      200,
-    );
-  });
-
-  app.post("/api/projects/:project/environments/:envName/data/seed", async (c) => {
-    const resolved = await resolveStudioCaller(c.env, c.req.raw);
-    if (!resolved.ok) {
-      return c.json({ error: resolved.error }, 401);
-    }
-
-    const project = c.req.param("project");
-    const parsedEnvName = DeployEnvNameSchema.safeParse(c.req.param("envName"));
-    if (!parsedEnvName.success) {
-      return c.json(
-        {
-          error: {
-            code: "INVALID_ENVIRONMENT_NAME",
-            message: "Environment must be 'preview' or 'production'.",
-          },
-        },
-        400,
-      );
-    }
-
-    const db = c.env.STUDIO_DB;
-    await ensureStudioD1Schema(db);
-
-    const body = ((await c.req.json().catch(() => null)) ?? {}) as {
-      orgId?: string;
-      ddl?: string[];
-      tables?: Record<string, Array<Record<string, unknown>>>;
-      rows?: Array<{ table: string; values: Record<string, unknown> }>;
-    };
-
-    const authz = await authorizeProjectAccess(db, resolved.caller, project, "mutate", body.orgId ?? c.req.query("orgId") ?? c.req.header("x-org-id"));
-    if (!authz.ok) {
-      return c.json({ error: authz.error }, authz.status);
-    }
-
-    // Story 16 guards stay: raw DDL is refused and rows may only go into this project's own blueprint entity tables.
-    // Story 17: the rows are written to the project's own data store (the active sandbox D1 for preview), never
-    // to STUDIO_DB; with no data store the seed answers 503 (PREVIEW_NOT_DEPLOYED, or NOT_CONFIGURED for production) and
-    // writes nothing.
-    if (Array.isArray(body.ddl) && body.ddl.length > 0) {
-      return c.json(
-        {
-          error: {
-            code: "SEED_DDL_REFUSED",
-            message: "Raw DDL is not accepted; declare entities in the blueprint and seed their tables",
-          },
-        },
-        400,
-      );
-    }
-
-    const description = await describeProjectEnvironmentData(c.env, project);
-    const entityTables = description.entityTables;
-
-    const mergedTables: Record<string, Array<Record<string, unknown>>> = {
-      ...body.tables,
-    };
-    if (Array.isArray(body.rows)) {
-      for (const item of body.rows) {
-        if (item && typeof item.table === "string" && item.values && typeof item.values === "object") {
-          const list = mergedTables[item.table] ?? [];
-          list.push(item.values);
-          mergedTables[item.table] = list;
-        }
-      }
-    }
-
-    const refusedTables = Object.keys(mergedTables).filter((t) => !entityTables.has(t));
-    if (refusedTables.length > 0) {
-      return c.json(
-        {
-          error: {
-            code: "SEED_TABLE_FORBIDDEN",
-            message: `Only this project's blueprint entity tables can be seeded; refused: ${refusedTables.join(", ")}`,
-            refusedTables,
-          },
-        },
-        403,
-      );
-    }
-
-    const dataStore = await resolveProjectDataStore(c.env, db, project, authz.orgId, parsedEnvName.data);
-    if (!dataStore) {
-      return projectDataStoreNotConfigured(project, parsedEnvName.data);
-    }
-    if (dataStore.kind === "preview") await applyPreviewDataSchema(c.env, project, dataStore.sandboxId, description);
-
-    let insertedCount = 0;
-    for (const [tableName, rows] of Object.entries(mergedTables)) {
-      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(tableName) || !Array.isArray(rows)) {
-        continue;
-      }
-      for (const rawRow of rows) {
-        const row: Record<string, unknown> = rawRow;
-        const cols = Object.keys(row).filter((k) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k));
-        if (cols.length === 0) continue;
-        const quotedCols = cols.map((col) => `"${col}"`).join(", ");
-        const placeholders = cols.map((_, idx) => `?${idx + 1}`).join(", ");
-        const vals = cols.map((col) => {
-          const v = row[col];
-          if (typeof v === "boolean") return v ? 1 : 0;
-          if (v !== null && typeof v === "object") return JSON.stringify(v);
-          return v ?? null;
-        });
-        await dataStore.d1
-          .prepare(`INSERT OR REPLACE INTO "${tableName}" (${quotedCols}) VALUES (${placeholders})`)
-          .bind(...vals)
-          .run();
-        insertedCount += 1;
-      }
-    }
-
-    return c.json({ ok: true, project, insertedCount, dataStore: { kind: "sandbox", sandboxId: dataStore.sandboxId } }, 200);
-  });
+  // A project's data browser, ledger, data audit log and seed (routes/data-browser.ts).
+  app.route("/", createDataBrowserRoutes({ dataSchemas }));
 
   // Story 6.3: an environment's structured logs (routes/logs.ts).
   app.route("/", createLogRoutes());

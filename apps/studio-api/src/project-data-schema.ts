@@ -5,7 +5,7 @@ import type { D1Like } from "@tangebricks/sdk";
 // them) to its test store, inside the test store's Durable Object. Each schema entry runs once per store and is recorded
 // there by its content hash, so a migration that is not idempotent (a column rename, a data update) never runs twice; a
 // failure is an error with a code, never swallowed. A preview store is migrated through its sandbox platform's ledger
-// instead (index.ts), the one its deploys write.
+// instead (project-data-store.ts), the one its deploys write.
 
 /** The table in a project data store that records which schema entries have been applied. */
 export const SCHEMA_APPLIED_TABLE = "_px_schema_applied";
@@ -92,7 +92,7 @@ export async function applyCreateOnlySchema(db: D1Like, schemaSql: readonly stri
  * Applies the schema entries the store has not recorded yet, in order. Each entry runs as one batch (one transaction)
  * with its own record, so an entry that fails part way leaves nothing of itself behind and is tried whole next time; the
  * first failure throws ProjectDataSchemaError. Used for the test store only (story 11.25): a preview store's schema
- * ledger is its sandbox platform's, which its deploys write (applyPreviewDataSchema in index.ts), so no preview store
+ * ledger is its sandbox platform's, which its deploys write (applyPreviewDataSchema in project-data-store.ts), so no preview store
  * ever has two.
  */
 export async function applyProjectDataSchema(db: D1Like, schemaSql: readonly string[]): Promise<{ applied: number }> {
