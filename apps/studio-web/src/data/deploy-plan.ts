@@ -1,7 +1,7 @@
 import { keepPreviousData, useIsMutating, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { MutationState } from "@tanstack/react-query";
 import { DeployPlanError, StudioApiError, executeEnvironmentDeploy, fetchEnvironmentDeployPlan, promoteEnvironmentDeployment } from "../api.ts";
-import type { DeployExecutionResponse, DeployPlanPayload } from "../api.ts";
+import type { DeployExecutionResponse, DeployPlanPayload, ShownPlanPayload } from "../api.ts";
 import { changedWithoutRecord } from "../copy/errors.ts";
 import { ENVIRONMENTS_UPDATED_EVENT } from "./environments.ts";
 import { environmentUpgradesKey } from "./upgrades.ts";
@@ -93,6 +93,8 @@ export interface DeployRequest {
   /** The build the plan showed (its next build hash): a sheet follows only a deploy of the build it shows. */
   buildHash: string | null;
   revision: number | null;
+  /** What the plan showed, as it came: the server refuses to ship anything else. */
+  shown?: ShownPlanPayload | undefined;
   acknowledgeUpgrades?: readonly string[];
   /** The destructive migrations confirmed (every one the plan named), or none. */
   confirmedMigrationNames?: readonly string[];
@@ -126,6 +128,7 @@ export function useDeployEnvironment(projectId: string | null, envName: PlanEnvi
       const confirmed = request.confirmedMigrationNames ?? [];
       const body = {
         ...(orgId ? { orgId } : {}),
+        ...(request.shown ? { shown: request.shown } : {}),
         ...(acks.length > 0 ? { acknowledgeUpgrades: [...acks] } : {}),
         ...(confirmed.length > 0 ? { confirmDestructive: true, confirmedMigrationNames: [...confirmed] } : {}),
       };

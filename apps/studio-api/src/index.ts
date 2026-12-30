@@ -151,7 +151,7 @@ import type {
 
 import { computeSecretKeyHint, decryptSecretValue, deriveAesGcmVaultKey, encryptSecretValue } from "./secrets-vault.ts";
 import type { SealedSecretRecord } from "./secrets-vault.ts";
-import { secretServes, secretsLeftNote, secretsOfRollback } from "./secret-scope.ts";
+import { secretServes, secretsFromPreview, secretsLeftNote, secretsOfRollback } from "./secret-scope.ts";
 import { saveBuild } from "./studio-builds.ts";
 import { realUploadCompatibilityFlags, storeGeneratedSecrets } from "./generated-secrets.ts";
 import { changedUploadSecrets, secretValueHashes } from "./deploy-secrets.ts";
@@ -164,8 +164,10 @@ import { computeCurrentBlueprintArtifactHashes, enrichEnvironmentWithDriftAndHis
 import { planMustFit } from "./deploy/account-tables.ts";
 import type { Confirmed } from "./deploy/account-tables.ts";
 import { isDeployFallbackToken } from "./deploy/fallback-token.ts";
+import { planBlocked } from "./deploy/plan-blocked.ts";
 import { buildEnvironmentPlanContext } from "./deploy/plan-context.ts";
 import { fromPreviewOnly, previewBuild, sameAsPreview } from "./deploy/ships-preview.ts";
+import { asShown, refuseUnseenMove, shownPlanOf } from "./deploy/shown-plan.ts";
 import { StudioDeployRefusal } from "./deploy/refusal.ts";
 export { StudioDeployRefusal };
 import { acknowledgedMajors, upgradeRefusalError, upgradeReviewFor, upgradeSummary } from "./deploy/upgrades.ts";
@@ -2551,6 +2553,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         envName,
         // Story 11.4: a plan of Preview's build is of the revision that build was made from (what ships), not the head's.
         revision: ctx.current.revision,
+        shown: await shownPlanOf(ctx),
         headRevision: ctx.headRevision,
         deployedRev: ctx.envRecord.deployedRev,
         codeHash: ctx.codeHash,
@@ -2732,7 +2735,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       },
       deployContext,
     );
-    const ctx = envName === "production" ? sameAsPreview(await previewBuild(db, authz.orgId, project), planned) : planned;
+    const ctx = await asShown(rawBody, envName === "production" ? sameAsPreview(await previewBuild(db, authz.orgId, project), planned) : planned);
 
     if (!ctx.ok) {
       await recordStudioAuditLog(db, {
@@ -2751,8 +2754,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       return c.json({ error: ctx.error }, ctx.status);
     }
 
-    if (ctx.plan.blockers.length > 0) {
-      const primaryBlocker = ctx.plan.blockers[0]!;
+    const blocked = planBlocked(ctx.plan, envName);
+    if (blocked) {
       await recordStudioAuditLog(db, {
         orgId: authz.orgId,
         projectId: project,
@@ -2760,25 +2763,9 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         actorId: resolved.caller.author.id,
         action: "environment.deploy",
         status: "validation_failed",
-        details: {
-          envName,
-          code: primaryBlocker.code,
-          blockers: ctx.plan.blockers,
-        },
+        details: blocked.audit,
       });
-      return c.json(
-        {
-          ok: false,
-          error: {
-            code: primaryBlocker.code,
-            message: primaryBlocker.message,
-            remediation: primaryBlocker.remediation,
-            blockers: ctx.plan.blockers,
-          },
-          plan: ctx.plan,
-        },
-        422,
-      );
+      return c.json(blocked.answer, 422);
     }
 
     if (ctx.plan.d1.destructiveWarnings.length > 0) {
@@ -2896,7 +2883,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         secrets: ctx.plan.secrets.filter((s) => s.status === "will_generate"),
         customMigs,
         ...(bodyData?.acknowledgeUpgrades ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades } : {}),
-        approved: { revision: ctx.current.revision, state: ctx.current.state, accountId: ctx.envRecord.target.accountId },
+        approved: { state: ctx.current.state, ...(await shownPlanOf(ctx)) },
       });
       if (!generated.ok) return c.json({ ok: false, error: generated.error }, generated.status);
       deployCtx = generated.ctx;
@@ -2946,7 +2933,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     /** Story 6.1: the major upgrades the deploy acknowledged; the plan built again after the bind keeps them. */
     acknowledgeUpgrades?: readonly string[];
     /** What the approval (or the session's request) covered: the bind may move the revision by one, and nothing else. */
-    approved: { revision: number; state: ProjectStatePayload["state"]; accountId: string };
+    approved: { revision: number; state: ProjectStatePayload["state"]; accountId: string; migrations: string };
   }): Promise<
     | { ok: true; ctx: Extract<Awaited<ReturnType<typeof buildEnvironmentPlanContext>>, { ok: true }> }
     | { ok: false; status: 409 | 422 | 500; error: { code: string; message: string; remediation?: string } }
@@ -3068,7 +3055,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       const b = ctx.plan.blockers[0]!;
       return { ok: false, status: 422, error: { code: b.code, message: b.message, remediation: b.remediation } };
     }
-    return { ok: true, ctx };
+    const checked = await asShown({ shown: { buildHash: ctx.buildHash, migrations: p.approved.migrations } }, ctx);
+    return checked.ok ? { ok: true, ctx: checked } : checked;
   }
 
   app.post("/api/projects/:project/environments/:envName/promote", async (c) => {
@@ -3141,7 +3129,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       },
       deployContext,
     );
-    const ctx = fromPreviewOnly(promoted, planned);
+    const ctx = await asShown(rawBody, fromPreviewOnly(promoted, planned, bodyData?.rev));
 
     if (!ctx.ok) {
       await recordStudioAuditLog(db, {
@@ -3163,8 +3151,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const assembleCountAfter = getProjectAssembleCount(project);
     const reusedCachedBuild = ctx.reusedCachedBuild || assembleCountAfter === assembleCountBefore;
 
-    if (ctx.plan.blockers.length > 0) {
-      const primaryBlocker = ctx.plan.blockers[0]!;
+    const blocked = planBlocked(ctx.plan, envName);
+    if (blocked) {
       await recordStudioAuditLog(db, {
         orgId: authz.orgId,
         projectId: project,
@@ -3172,25 +3160,9 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         actorId: resolved.caller.author.id,
         action: "environment.promote",
         status: "validation_failed",
-        details: {
-          envName,
-          code: primaryBlocker.code,
-          blockers: ctx.plan.blockers,
-        },
+        details: blocked.audit,
       });
-      return c.json(
-        {
-          ok: false,
-          error: {
-            code: primaryBlocker.code,
-            message: primaryBlocker.message,
-            remediation: primaryBlocker.remediation,
-            blockers: ctx.plan.blockers,
-          },
-          plan: ctx.plan,
-        },
-        422,
-      );
+      return c.json(blocked.answer, 422);
     }
 
     if (ctx.plan.d1.destructiveWarnings.length > 0) {
@@ -3246,6 +3218,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           ...(bodyData?.confirmedMigrationNames ? { confirmedMigrationNames: bodyData.confirmedMigrationNames } : {}),
           extra: {
             accountId: ctx.envRecord.target.accountId,
+            ...secretsFromPreview(ctx.plan),
             ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } : {}),
           },
         }),
@@ -3254,6 +3227,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           accountName: ctx.envRecord.accountName,
           planAction: ctx.plan.action,
           promotedFromEnv: "preview",
+          ...secretsFromPreview(ctx.plan),
           revision: ctx.current.revision,
           deployedRev: ctx.envRecord.deployedRev,
           buildHash: ctx.buildHash,
@@ -4290,6 +4264,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
     // Story 14.43: what moves is the sandbox's build, planned from the revision it was made from, not from the draft.
     const promoted = { from: "sandbox" as const, buildHash: sandboxSummary.buildHash, revision: sandboxSummary.deployedRev };
+    const unseen = refuseUnseenMove(rawBody, promoted);
+    if (unseen) return unseen;
 
     // Step 1: If a plaintext Cloudflare API token was supplied inline, verify it (sealed after the approval gate below)
     const inlineToken = (bodyData?.token ?? bodyData?.apiToken ?? "").trim();

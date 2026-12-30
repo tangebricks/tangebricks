@@ -12,6 +12,8 @@ import {
   revertOpsPastRetired,
   semanticHash,
   summarizeProposalOps,
+  stepsPutBackBy,
+  withEndedStepKeys,
 } from "@tangebricks/blueprint";
 import type { BlueprintState, BlueprintValidationError, Op, ProposalRecord, ProposalStatus, ReadinessResult, SemanticDiff } from "@tangebricks/blueprint";
 import type { D1Like } from "@tangebricks/sdk";
@@ -343,6 +345,8 @@ export function createInMemoryBlueprintClient(catalog: Catalog, maxProjects = MA
   const projects = new Map<string, InMemoryProjectRecord>();
   /** The ops of accepted proposals: always a change of their own, never a retry (as `builtHere` in the DO). */
   const acceptedOps = new WeakSet<object>();
+  /** The ops of a revert, told apart the same way. */
+  const revertedOps = new WeakSet<object>();
   // AD-V8: proposals are stored like the DO's `proposals` table, keyed by project, in creation order.
   const proposals = new Map<string, Map<string, ProposalRecord>>();
 
@@ -577,6 +581,13 @@ export function createInMemoryBlueprintClient(catalog: Catalog, maxProjects = MA
         }
         parsedIncomingOps.push(parsed.data as Op);
       }
+      // Story 14.15: a step's key ends with the step, as in the DO; a revert gives an earlier revision back as it was.
+      const ops = revertedOps.has(input.ops)
+        ? parsedIncomingOps
+        : withEndedStepKeys(currentState, parsedIncomingOps, catalog, {
+            idPrefix: `end-key-r${currentRevision + 1}`,
+            removedEarlier: (id) => [...(existingRec?.revisions.values() ?? [])].some((r) => stepsPutBackBy(r.inverseOps).includes(id)),
+          });
 
       let rebasedFrom: number | undefined;
       if (existingRec && input.baseRevision !== undefined && input.baseRevision < currentRevision) {
@@ -635,7 +646,7 @@ export function createInMemoryBlueprintClient(catalog: Catalog, maxProjects = MA
           };
         }
 
-        const rebasedCheck = applyOps(currentState, input.ops, catalog);
+        const rebasedCheck = applyOps(currentState, ops, catalog);
         if (!rebasedCheck.ok) {
           const lastEntry = existingRec.revisions.get(currentRevision);
           const fallbackAuthor = lastEntry?.author ?? { type: "agent", id: "agent:mcp" };
@@ -663,7 +674,7 @@ export function createInMemoryBlueprintClient(catalog: Catalog, maxProjects = MA
         rebasedFrom = input.baseRevision;
       }
 
-      const applied = applyOps(currentState, input.ops, catalog);
+      const applied = applyOps(currentState, ops, catalog);
       if (!applied.ok) {
         return {
           ok: false,
@@ -738,7 +749,7 @@ export function createInMemoryBlueprintClient(catalog: Catalog, maxProjects = MA
         ...(rebasedFrom !== undefined ? { rebasedFrom } : {}),
         author: input.author,
         summary,
-        ops: parsedIncomingOps,
+        ops,
         inverseOps: applied.inverseOps,
         state: nextState,
         semanticHash: nextHash,
@@ -823,12 +834,14 @@ export function createInMemoryBlueprintClient(catalog: Catalog, maxProjects = MA
         }
       }
 
+      const ops = revertOpsPastRetired(revertOps, currentState, catalog);
+      revertedOps.add(ops);
       return this.applyOps({
         project: input.project,
         baseRevision: currentRevision,
         author: input.author,
         summary: `Revert to revision ${input.targetRevision}`,
-        ops: revertOpsPastRetired(revertOps, currentState, catalog),
+        ops,
       });
     },
 

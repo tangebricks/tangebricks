@@ -350,6 +350,29 @@ describe("a revoke request and a session that ends by itself", () => {
   });
 });
 
+describe("a new password that fails partway", () => {
+  test.each(["a password change that signs the others out", "a password reset"])("%s: no connection stays when the sessions ended", async (ending) => {
+    // The database stops answering at the nth step, for good; what was written until then stays.
+    const seen = new Set<string>();
+    for (let nth = 1, more = true; more; nth++) {
+      await restore();
+      const [clientId, { verifier, challenge }] = [await newClient(), await pkce()];
+      const { json } = await redeem(await codeFrom(await consent(carol, ws, clientId, challenge)), clientId, verifier);
+      let steps = 0;
+      const DB = stepping(async () => {
+        if (++steps >= nth) throw new Error("D1_ERROR: the database is not there");
+      });
+      await ENDINGS[ending]!()(DB).catch(() => {});
+      more = steps >= nth;
+      const sessions = Number((await db.prepare('SELECT COUNT(*) AS n FROM "session" WHERE "id" = ?').bind(carol.sessionId).first<{ n: number }>())!.n);
+      const connected = [await count(), await works(json.access_token as string)];
+      seen.add(`${sessions} session, ${connected.join(" ")}`);
+      expect(connected, `stopped at step ${nth}`).toEqual(sessions === 1 ? [1, 200] : [0, 401]);
+    }
+    expect([...seen].sort()).toEqual(["0 session, 0 401", "1 session, 1 200"]);
+  });
+});
+
 describe("two-factor turned on and off again", () => {
   test("does not bring an idle connection back, and a password change with it on removes the rows", async () => {
     const connected = async () => {

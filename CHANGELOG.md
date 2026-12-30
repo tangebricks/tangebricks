@@ -40,6 +40,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Studio: what you confirm is what goes live.** A deploy, a promotion to Production and a move from the sandbox now send what
+  the sheet showed. When something else would go live by then, for example because somebody deployed Preview again, nothing goes
+  live, the answer is `PLAN_OUTDATED` (409), and you look at the new plan first. A plan answers `shown`: the build, the revision,
+  the Cloudflare account and the database changes. A client of the API sends it back as `shown` with the deploy; one that sends
+  nothing works as before. The move from the sandbox says which revision moves. A rollback was held to the deploy it showed already.
+- **Studio: an agent's `deploy_apply` for Production does what its plan says.** It promotes what Preview runs. Until now the plan
+  had no blockers and the deploy answered `MISSING_REQUIRED_SECRETS` when Studio had made a secret for Preview. The plan and the
+  approval request name the secrets of Preview that Production gets. With nothing on Preview it deploys the draft directly, as before.
+  While something is on Preview, a `rev` other than its revision is refused (`PRODUCTION_SHIPS_PREVIEW`), and an approval for
+  Production that an agent asked for before this release and has not used yet is asked for again.
+- **Studio: a key you chose for a workflow step ends with the step.** When a step or its workflow is removed, or its trigger is
+  replaced by one with another id, the key is unbound in the same change. A step added later with the same id gets no key until you
+  choose one for it. Undo and going back to an earlier revision bring the step back with its key, and a renamed step keeps it. When two
+  workflows have a step with the same id and one of the two is removed, choose the key of the other one again.
+- **core-auth: a password change that signs the others out ends the connected apps together with the sessions,** also when it is
+  interrupted, and so does a password reset. See the brick's changelog.
 - **Studio: Production only gets what Preview runs.** The plan of Production shows Preview's build, but `POST
   .../environments/production/deploy` (also behind an agent's `deploy_apply`) put the project's draft live. It is now refused with
   `PRODUCTION_SHIPS_PREVIEW` while the draft is not what Preview runs: deploy Preview, then promote it. A promotion with nothing
