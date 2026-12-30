@@ -503,6 +503,11 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
   WORKSPACE_ID_REQUIRED: { sentence: "No workspace is selected.", fix: "Pick a workspace from the list." },
   WORKSPACE_MISMATCH: { sentence: "That record belongs to another workspace.", fix: "Switch to its workspace." },
   WORKSPACE_NOT_IN_PROJECT: { sentence: "That workspace isn't part of this project.", fix: "Pick a workspace from the list." },
+  ORG_DEPLOY_RUNNING: {
+    sentence: "A deploy or rollback in this organization is running. Nothing was deleted.",
+    fix: "Wait for it to finish, then delete the organization. One that was cut off stops counting after five minutes.",
+  },
+  OWNER_DELETED: { sentence: "This was deleted while Studio worked on it, so your change was not saved.", fix: "Reload to see what is still there." },
   DEPLOY_RUNNING: { sentence: "A deploy of this project is running. Nothing was deleted.", fix: "Wait for the deploy to finish, then delete the project." },
   PROJECT_DELETE_CONFIRMATION_REQUIRED: { sentence: "The slug you typed doesn't match. Nothing was deleted.", fix: "Type the project's slug exactly." },
   // Story 12.2: push notifications for this device.

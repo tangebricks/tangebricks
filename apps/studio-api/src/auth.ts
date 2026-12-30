@@ -18,7 +18,7 @@ import { instantiateStarterTemplateForProject } from "./templates.ts";
 import { emitAgentConnected } from "./agent-events.ts";
 import { recordProjectTemplate } from "./template-sample-data.ts";
 import { RESERVED_PROJECT_SLUGS, refuseProjectName, reservedProjectSlugError } from "./project-claim.ts";
-import { purgeDeletedProjects, purgeProjectState, recordProjectPurgeFailure, retryPendingProjectPurges } from "./project-purge.ts";
+import { purgeProjectState, recordProjectPurgeFailure } from "./project-purge.ts";
 import type { PurgeProjectStateOptions } from "./project-purge.ts";
 import { closeProjectSockets, closeSocketsOfEndedSessions } from "./socket-access.ts";
 import { insertWithinLimits, writeOrganization, writeProject } from "./usage-limits.ts";
@@ -32,6 +32,8 @@ import {
   suspendNewTokenStatement,
   suspendedNote,
 } from "./suspensions.ts";
+import { deleteOrganization } from "./organization-deletion.ts";
+import { AUDIT_LOG_NO_UPDATE_DDL } from "./stored-data.ts";
 import { SUSPENDED_ORGS_OF_SESSION, orgStoppedSql, orgSuspendedSql, personSuspendedSql, tokenSuspendedSql } from "./suspension-sql.ts";
 
 export type StudioOrgRole = "owner" | "admin" | "builder" | "viewer";
@@ -599,10 +601,12 @@ export async function studioAuditLogStatements(db: D1Like, entry: StudioAuditLog
     (typeof mergedMetadata.targetRef === "string" && mergedMetadata.targetRef.trim() ? mergedMetadata.targetRef.trim() : (entry.projectId ?? entry.orgId));
   const ipHash = await computeAuditIpHash(entry.request, entry.ipHash);
 
+  const param = (n: number) => `?${when.binds.length + n + 1}`;
+  // Story 16.8: the log of a deleted organization holds no email address, also when this is written after the deletion.
+  const withoutAddress = (n: number) =>
+    `CASE WHEN EXISTS (SELECT 1 FROM studio_deletions WHERE kind = 'organization' AND id = ${param(2)}) THEN json_remove(${param(n)}, '$.email') ELSE ${param(n)} END`;
   return [
-    db.prepare(
-      "CREATE TRIGGER IF NOT EXISTS trg_studio_audit_logs_no_update BEFORE UPDATE ON studio_audit_logs BEGIN SELECT RAISE(ABORT, 'AUDIT_LOG_IMMUTABLE: UPDATE and DELETE are forbidden on studio_audit_logs'); END",
-    ),
+    db.prepare(AUDIT_LOG_NO_UPDATE_DDL),
     db.prepare(
       "CREATE TRIGGER IF NOT EXISTS trg_studio_audit_logs_no_delete BEFORE DELETE ON studio_audit_logs BEGIN SELECT RAISE(ABORT, 'AUDIT_LOG_IMMUTABLE: UPDATE and DELETE are forbidden on studio_audit_logs'); END",
     ),
@@ -610,7 +614,7 @@ export async function studioAuditLogStatements(db: D1Like, entry: StudioAuditLog
       .prepare(
         `INSERT INTO studio_audit_logs (
           id, ts, org_id, project_id, actor_type, actor_id, actor, action, status, target_ref, metadata_json, details_json, ip_hash, created_at
-        ) SELECT ${Array.from({ length: 14 }, (_, n) => `?${when.binds.length + n + 1}`).join(", ")} WHERE ${when.sql}`,
+        ) SELECT ${Array.from({ length: 14 }, (_, n) => (n === 10 || n === 11 ? withoutAddress(n) : param(n))).join(", ")} WHERE ${when.sql}`,
       )
       .bind(
         ...when.binds,
@@ -765,7 +769,7 @@ export async function chooseSessionCreateOrg(
     return { ok: true, orgId: selected };
   }
   if (inUse.length === 1) return { ok: true, orgId: inUse[0]!.org_id };
-  const personal = inUse.find((m) => m.org_id === `org_personal_${userId}`);
+  const personal = inUse.find((m) => m.org_id === `org_personal_${userId}` || m.org_id.startsWith(`org_personal_${userId}_`));
   if (personal) return { ok: true, orgId: personal.org_id };
   if (memberships.length === 0) {
     return {
@@ -1415,14 +1419,25 @@ function generateMcpPlaintextToken(): string {
   return `px_mcp_${hex}`;
 }
 
+/**
+ * The id of the personal organization of the person bound to its one `?`. One that was deleted never comes back: the next has
+ * a number behind its id, so nothing of the old one, its log or a write that was under way, is the new one's (story 16.8).
+ */
+const PERSONAL_ORG_ID = `(SELECT CASE COUNT(d.id) WHEN 0 THEN p.base ELSE p.base || '_' || COUNT(d.id) END
+  FROM (SELECT 'org_personal_' || ? AS base) p LEFT JOIN studio_deletions d
+    ON d.kind = 'organization' AND (d.id = p.base OR (d.id > p.base || '_' AND d.id < p.base || '\`')))`;
+
 async function ensurePersonalDefaultOrg(db: D1Like, userId: string, label?: string | null): Promise<void> {
-  const orgId = `org_personal_${userId}`;
   // A suspended organization is none to work in; the personal one is made only once, suspended or not.
-  const existing = await db
-    .prepare(`SELECT org_id FROM studio_org_members WHERE user_id = ? AND (org_id = ? OR NOT ${orgSuspendedSql("studio_org_members.org_id")}) LIMIT 1`)
-    .bind(userId, orgId)
-    .first<{ org_id: string }>();
-  if (existing) return;
+  const found = await db
+    .prepare(
+      `SELECT own.id, EXISTS (SELECT 1 FROM studio_org_members m WHERE m.user_id = ? AND (m.org_id = own.id OR NOT ${orgSuspendedSql("m.org_id")})) AS has_one
+       FROM (SELECT ${PERSONAL_ORG_ID} AS id) own`,
+    )
+    .bind(userId, userId)
+    .first<{ id: string; has_one: number }>();
+  if (!found || found.has_one) return;
+  const orgId = found.id;
 
   const cleanLabel = (label?.trim() || "Personal").split("@")[0] || "Personal";
   const orgName = `${cleanLabel}'s Org`;
@@ -1636,22 +1651,25 @@ async function acceptOrgInvite(
  * request" inside the accept batch.
  */
 function personalOrgCleanupStatements(db: D1Like, userId: string, extra = "", extraBinds: unknown[] = []) {
-  const orgId = `org_personal_${userId}`;
-  const holds = (table: string) => `NOT EXISTS (SELECT 1 FROM ${table} WHERE org_id = ?)`;
+  const holds = (table: string) => `NOT EXISTS (SELECT 1 FROM ${table} WHERE org_id = studio_orgs.id)`;
   return [
     db
       .prepare(
         `DELETE FROM studio_orgs
-         WHERE id = ?
-           AND NOT EXISTS (SELECT 1 FROM studio_org_members WHERE org_id = ? AND user_id <> ?)
-           AND NOT EXISTS (SELECT 1 FROM studio_org_invites WHERE org_id = ? AND status = 'pending')
+         WHERE id = ${PERSONAL_ORG_ID}
+           AND NOT EXISTS (SELECT 1 FROM studio_org_members WHERE org_id = studio_orgs.id AND user_id <> ?)
+           AND NOT EXISTS (SELECT 1 FROM studio_org_invites WHERE org_id = studio_orgs.id AND status = 'pending')
            AND ${holds("projects")} AND ${holds("studio_mcp_tokens")} AND ${holds("studio_secret_vault")}
            AND ${holds("deploy_tokens")} AND ${holds("studio_connections_metadata")} AND ${holds("connected_projects")}
            AND ${holds("studio_oauth_clients")} AND NOT ${orgSuspendedSql("studio_orgs.id")}
            ${extra}`,
       )
-      .bind(orgId, orgId, userId, orgId, orgId, orgId, orgId, orgId, orgId, orgId, orgId, ...extraBinds),
-    db.prepare("DELETE FROM studio_org_members WHERE org_id = ? AND NOT EXISTS (SELECT 1 FROM studio_orgs WHERE id = ?)").bind(orgId, orgId),
+      .bind(userId, userId, ...extraBinds),
+    db
+      .prepare(
+        `DELETE FROM studio_org_members WHERE org_id = ${PERSONAL_ORG_ID} AND NOT EXISTS (SELECT 1 FROM studio_orgs WHERE id = studio_org_members.org_id)`,
+      )
+      .bind(userId),
   ];
 }
 
@@ -3712,86 +3730,15 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
       return c.json({ error: tokenRefusal }, 403);
     }
 
-    const orgId = c.req.param("orgId");
-    const db = c.env.STUDIO_DB;
-
-    const callerMember = await db
-      .prepare("SELECT role FROM studio_org_members WHERE org_id = ? AND user_id = ? LIMIT 1")
-      .bind(orgId, resolved.caller.userId)
-      .first<{ role: StudioOrgRole }>();
-
-    if (!callerMember) {
-      return c.json({ error: { code: "FORBIDDEN_ORG", message: "Caller is not a member of this organization" } }, 403);
-    }
-
-    if (callerMember.role !== "owner" || resolved.caller.kind !== "session") {
-      await recordStudioAuditLog(db, {
-        orgId,
-        actorType: resolved.caller.author.type,
-        actorId: resolved.caller.author.id,
-        action: "org.delete",
-        status: "forbidden",
-        targetRef: orgId,
-        details: { callerRole: callerMember.role },
-        request: c.req.raw,
-      });
-      return c.json(
-        {
-          error: {
-            code: "FORBIDDEN_ROLE",
-            message: "Only an organization owner can delete an organization",
-          },
-        },
-        403,
-      );
-    }
-
-    await ensureStudioD1Schema(db);
-    // Each project of the org gets a purge marker in the same batch that removes it (one statement, so a project created
-    // meanwhile cannot slip between), then its state is purged (project-purge.ts). A purge that fails keeps its marker:
-    // the slug is then claimed only through project create, which finishes the purge first.
-    const deletedAt = new Date().toISOString();
-    await db.batch([
-      db
-        .prepare(
-          `INSERT INTO studio_project_purges (project_id, org_id, requested_at)
-           SELECT project_id, org_id, ? FROM projects WHERE org_id = ?
-           ON CONFLICT(project_id) DO UPDATE SET org_id = excluded.org_id, requested_at = excluded.requested_at`,
-        )
-        .bind(deletedAt, orgId),
-      db.prepare("DELETE FROM studio_org_members WHERE org_id = ?").bind(orgId),
-      db.prepare("DELETE FROM studio_oauth_clients WHERE org_id = ?").bind(orgId),
-      db.prepare("DELETE FROM studio_mcp_tokens WHERE org_id = ?").bind(orgId),
-      // Story 12.2: the org's push subscriptions go with it.
-      db.prepare("DELETE FROM studio_push_subscriptions WHERE org_id = ?").bind(orgId),
-      db.prepare("DELETE FROM projects WHERE org_id = ?").bind(orgId),
-      // Story 8.12: the org's projects are no longer template projects (a slug made again elsewhere starts afresh).
-      db.prepare("DELETE FROM studio_project_templates WHERE org_id = ?").bind(orgId),
-      db.prepare("DELETE FROM studio_orgs WHERE id = ?").bind(orgId),
-    ]);
-    const marked = await db
-      .prepare("SELECT project_id FROM studio_project_purges WHERE org_id = ? ORDER BY project_id")
-      .bind(orgId)
-      .all<{ project_id: string }>();
-    const deletedProjects = (marked.results ?? []).map((row) => row.project_id);
-    const pendingPurges = await purgeDeletedProjects(c.env, deletedProjects, orgId, purgeOptionsFor(c.env));
-    // studio-api has no scheduled handler: a few earlier purges that failed are retried here, fewest attempts first.
-    await retryPendingProjectPurges(c.env, purgeOptionsFor(c.env), 3).catch((error: unknown) => {
-      console.error("retry of pending project purges failed:", error instanceof Error ? error.message : error);
-    });
-
-    await recordStudioAuditLog(db, {
-      orgId,
-      actorType: resolved.caller.author.type,
-      actorId: resolved.caller.author.id,
-      action: "org.delete",
-      status: "succeeded",
-      targetRef: orgId,
-      details: { deletedOrgId: orgId, deletedProjects, pendingPurges },
+    await ensureStudioD1Schema(c.env.STUDIO_DB);
+    const { status, body } = await deleteOrganization({
+      env: c.env,
       request: c.req.raw,
+      caller: resolved.caller,
+      orgId: c.req.param("orgId"),
+      options: purgeOptionsFor(c.env),
     });
-
-    return c.json({ ok: true, deletedOrgId: orgId, deletedProjects, pendingPurges }, 200);
+    return c.json(body, status);
   });
 
   const handleGetOrgAuditLogs = async (c: {
