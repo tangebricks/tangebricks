@@ -7,6 +7,7 @@ import type { StudioOrgRole } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { ProjectStatePayload, StudioApiEnv } from "../blueprint-do.ts";
 import { getBlueprintStub } from "../blueprint-stub.ts";
+import { needsWithSavedConnections } from "../step-connections.ts";
 import { listStarterTemplates } from "../templates.ts";
 
 export interface ProjectListRoutesOptions {
@@ -195,55 +196,9 @@ export function createProjectListRoutes({ catalog, app }: ProjectListRoutesOptio
       body.readiness !== null &&
       Array.isArray((body.readiness as { needs?: unknown[] }).needs)
     ) {
-      const readinessObj = body.readiness as {
-        ready: boolean;
-        needs: Array<{ code: string; id: string; message: string; suggestedFix?: string }>;
-        checks?: Record<string, boolean>;
-      };
-      if (readinessObj.needs.some((n) => n.code === "UNBOUND_CONNECTION" || n.code === "UNBOUND_BRICK_SECRET")) {
-        const db = c.env.STUDIO_DB;
-        await ensureStudioD1Schema(db);
-        const boundRefs = new Set<string>();
-        const refRows = await db.batch([
-          db.prepare("SELECT ref FROM studio_secret_vault WHERE project_id = ? AND status = 'valid'").bind(project),
-          db.prepare("SELECT ref FROM studio_connections_metadata WHERE project_id = ? AND status = 'connected'").bind(project),
-        ]);
-        for (const row of refRows.flatMap((r) => (r.results ?? []) as Array<{ ref: string }>)) boundRefs.add(row.ref);
-
-        if (boundRefs.size > 0) {
-          const stateObj = body.state as ProjectStatePayload["state"] | undefined;
-          const nodeConnRefByNodeId = new Map<string, string>();
-          for (const wf of stateObj?.workflows ?? []) {
-            for (const node of wf.nodes ?? []) {
-              const dataRec = (node.data ?? {}) as Record<string, unknown>;
-              const connRef =
-                typeof dataRec.connectionRef === "string"
-                  ? dataRec.connectionRef.trim()
-                  : typeof dataRec.connection === "string"
-                    ? dataRec.connection.trim()
-                    : "";
-              if (connRef) {
-                nodeConnRefByNodeId.set(node.id, connRef);
-              }
-            }
-          }
-
-          const filteredNeeds = readinessObj.needs.filter((need) => {
-            if (need.code === "UNBOUND_CONNECTION") {
-              const nodeConnRef = nodeConnRefByNodeId.get(need.id);
-              if (boundRefs.has(need.id) || (nodeConnRef && boundRefs.has(nodeConnRef))) {
-                return false;
-              }
-            }
-            return true;
-          });
-          body.readiness = {
-            ...readinessObj,
-            ready: filteredNeeds.length === 0,
-            needs: filteredNeeds,
-          };
-        }
-      }
+      const readiness = body.readiness as { ready: boolean; needs: Array<{ code: string; path: string; message: string; suggestedFix?: string }> };
+      const needs = await needsWithSavedConnections(c.env.STUDIO_DB, project, body.state as ProjectStatePayload["state"] | undefined, readiness.needs, catalog);
+      body.readiness = { ...readiness, ready: needs.length === 0, needs };
     }
 
     return c.json(body, response.status as 200 | 400 | 404);

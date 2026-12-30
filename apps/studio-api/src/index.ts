@@ -168,6 +168,7 @@ import {
 import { changedSinceListed, connectionStepsOf, invalidConnectionSteps, stepsInGraph, storedConnectionsFor } from "./run-connections.ts";
 import { saveBuild } from "./studio-builds.ts";
 import { secretUsesOf } from "./secret-uses.ts";
+import { stepsForRun } from "./step-connections.ts";
 import {
   auditOfWrite,
   changedMeanwhile,
@@ -4741,7 +4742,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       revision: projectState.revision,
       nodeId,
       nodeType,
-      config: mergedConfig,
+      config: stepsForRun(projectState.state, [{ id: nodeId, type: nodeType, data: mergedConfig }], catalog)[0]!.data, // story 14.33
       input: effectiveInput ?? {},
       workspaceId: rehearsalWorkspace.workspaceId,
       ...(Object.keys(mergedUpstreamSteps).length > 0 ? { upstreamSteps: mergedUpstreamSteps } : {}),
@@ -5065,11 +5066,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       workspaceId: runWorkspace.workspaceId,
       ...(usePinnedOutputs ? { usePinnedOutputs: true, pinnedOutputs: pinnedOutputsMap } : {}),
       graph: {
-        nodes: (workflow.nodes ?? []).map((n) => ({
-          id: n.id,
-          type: n.type,
-          data: (n.data as Record<string, unknown> | undefined) ?? {},
-        })),
+        nodes: stepsForRun(projectState.state, workflow.nodes, catalog),
         edges: (workflow.edges ?? []).map((e) => ({
           id: e.id,
           source: e.source,
@@ -5799,11 +5796,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         workspaceId: ev.workspaceId || sourceRun!.workspaceId,
       })),
       graph: {
-        nodes: (workflow.nodes ?? []).map((n) => ({
-          id: n.id,
-          type: n.type,
-          data: (n.data as Record<string, unknown> | undefined) ?? {},
-        })),
+        nodes: stepsForRun(targetStatePayload.state, workflow.nodes, catalog),
         edges: (workflow.edges ?? []).map((e) => ({
           id: e.id,
           source: e.source,
@@ -8423,6 +8416,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         project,
         orgId: authz.orgId,
         envName,
+        request: c.req.raw,
         role: authz.role,
         caller: resolved.caller,
         secrets: ctx.plan.secrets.filter((s) => s.status === "will_generate"),
@@ -8470,6 +8464,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     project: string;
     orgId: string;
     envName: DeployEnvName;
+    request: Request;
     role: string;
     caller: StudioCaller;
     secrets: ReadonlyArray<{ name: string; requiredByBrick: string }>;
@@ -8534,6 +8529,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
             })
           ).status;
     await recordStudioAuditLog(db, {
+      request: p.request,
       orgId: p.orgId,
       projectId: p.project,
       actorType: p.caller.author.type,

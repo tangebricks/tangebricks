@@ -16,6 +16,7 @@ import {
   firstPickable,
   newStepId,
   newStepPosition,
+  takenStepIds,
   stepPickerGroups,
 } from "../pages/workflows/step-picker.ts";
 import { stepSecretHandle, stepSecretName } from "../pages/workflows/step-settings.ts";
@@ -919,7 +920,8 @@ function InnerWorkflowCanvas({ workflow, layout, isViewer: viewerRole, paletteIt
     from: { stepId: string; portId: string },
     bind?: { ref: string; secretName: string },
   ): { ok: true; stepId: string; ops: Array<Record<string, unknown>> } | { ok: false; error: string } => {
-    const stepId = newStepId(workflow, item.type);
+    const taken = takenStepIds(useStudioStore.getState().projectState);
+    const stepId = newStepId(workflow, item.type, taken);
     const inputs = getCatalogNodeDefinition(item.type, catalog, projectState?.integrations).inputs.map((p) => p.id);
     const candidates = inputs.length === 0 ? ["in"] : [...inputs.filter((id) => id === "in"), ...inputs.filter((id) => id !== "in")];
     const draft = { ...workflow, nodes: [...workflow.nodes, { id: stepId, type: item.type, label: item.label, data: item.defaultData }] };
@@ -943,6 +945,7 @@ function InnerWorkflowCanvas({ workflow, layout, isViewer: viewerRole, paletteIt
       from,
       targetPort: check.targetPort?.id ?? targetPort,
       position,
+      taken,
       ...(bind ? { bind } : {}),
       stamp: Date.now(),
     });

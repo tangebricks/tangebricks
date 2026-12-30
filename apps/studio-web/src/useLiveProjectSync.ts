@@ -12,7 +12,7 @@ import type { AgentConnectedFrame } from "./data/agents.ts";
 import { forgetSeenRuns, invalidateRunsOnFrame } from "./data/runs.ts";
 import { invalidateTimelineOnFrame } from "./data/timeline.ts";
 import type { StructuredLogEntryPayload } from "./api.ts";
-import { useStudioStore } from "./store.ts";
+import { trackProjectLoad, useStudioStore } from "./store.ts";
 import { connection } from "./sync-status.ts";
 import type { IncomingRevisionEnvelope, IncomingTelemetryFrame } from "./store.ts";
 import type { ProposalRecord, ReadinessResult } from "./types.ts";
@@ -154,7 +154,7 @@ export function useLiveProjectSync(enabled = true, options: LiveProjectSyncOptio
     // Whether a socket of this session has connected before: only a later `connected` is a reconnect.
     let connectedBefore = false;
 
-    const syncLatestFromHttp = () => {
+    const loadLatest = () =>
       Promise.all([fetchProjectDetail(activeProjectId).catch(() => null), fetchProjectRevisions(activeProjectId).catch(() => [])]).then(([detail, revs]) => {
         if (disposed) return;
         const store = useStudioStore.getState();
@@ -162,7 +162,8 @@ export function useLiveProjectSync(enabled = true, options: LiveProjectSyncOptio
         const loaded = Boolean(detail && detail.state && Array.isArray(detail.state.bricks));
         onLoadRef.current?.({ ok: loaded || useStudioStore.getState().projectState?.project === activeProjectId });
         if (detail && detail.state && Array.isArray(detail.state.bricks)) {
-          if (detail.revision >= wsRevisionSeen) {
+          // Story 14.33: never older than what the page shows. A change seen meanwhile that it lacks loads it again.
+          if (!store.projectState || detail.revision >= store.currentRevision) {
             store.setProjectData({
               project: detail.project,
               revision: detail.revision,
@@ -179,7 +180,7 @@ export function useLiveProjectSync(enabled = true, options: LiveProjectSyncOptio
           void store.loadProjectActivity();
         }
       });
-    };
+    const syncLatestFromHttp = () => void trackProjectLoad(activeProjectId, loadLatest);
 
     // Fetch latest project state & revisions on mount / project switch if server is available
     syncLatestFromHttp();

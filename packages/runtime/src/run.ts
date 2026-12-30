@@ -24,7 +24,8 @@ import {
   upsertRunRecord,
 } from "@tangebricks/telemetry";
 import type { RunRecord, StepEvent, StepStatus, StructuredLogEntry, TelemetryWebhookPayload } from "@tangebricks/telemetry";
-import { leftOutNote, resolveCaseAConnection } from "./connections.ts";
+import { envConnection, handedInConnection, leftOutNote, resolveCaseAConnection } from "./connections.ts";
+import { noteConnectionExpressions } from "./integration/connection-name.ts";
 import { resolveStepExpressions } from "./expressions.ts";
 import { collectConnectionsMapSecrets, getRegisteredTokenUrlsByApp } from "./integration-executor.ts";
 import { parseDurationMs, stepPolicyFor } from "./step-policy.ts";
@@ -781,31 +782,10 @@ export async function runGraph(
                   : undefined;
 
           const connection = <T = Record<string, unknown>>(nameOrSelector: string | ConnectionLookupSelector): T | Promise<T> => {
-            if (typeof nameOrSelector === "string") {
-              const fromConnections = options.connections?.[nameOrSelector];
-              const fromEnv = options.env?.[nameOrSelector];
-              const candidate = fromConnections ?? fromEnv;
-              if (candidate !== undefined && candidate !== null && typeof candidate === "object") {
-                collectSecretStringsFromValue(candidate, trackedSecrets);
-                return candidate as T;
-              }
-            } else if (options.connections) {
-              // The run's workspace only: a selector's own workspaceId is never used.
-              const wsId = workspaceId;
-              const keysToTry = [
-                ...(nameOrSelector.scope === "workspace" && nameOrSelector.app
-                  ? [`workspace:${wsId}:${nameOrSelector.app}`, `workspace:${nameOrSelector.app}`]
-                  : []),
-                ...(nameOrSelector.ref ? [nameOrSelector.ref, `project:${nameOrSelector.ref}`] : []),
-                ...(nameOrSelector.app ? [nameOrSelector.app] : []),
-              ];
-              for (const k of keysToTry) {
-                const candidate = options.connections[k];
-                if (candidate !== undefined && candidate !== null && typeof candidate === "object") {
-                  collectSecretStringsFromValue(candidate, trackedSecrets);
-                  return candidate as T;
-                }
-              }
+            const handedIn = handedInConnection(options.connections, nameOrSelector, workspaceId) ?? envConnection(options.env, nameOrSelector);
+            if (handedIn) {
+              collectSecretStringsFromValue(handedIn, trackedSecrets);
+              return handedIn as T;
             }
 
             if (options.connectionSteps && !options.connectionSteps.has(id)) {
@@ -856,6 +836,7 @@ export async function runGraph(
           inputs = gatherInputs(incoming, result.outputs);
           checkMissingStepInputFields(id, node.data, result.outputs);
           resolvedData = resolveStepExpressions(node.data, result.outputs, options.payload) as Readonly<Record<string, unknown>>;
+          noteConnectionExpressions(node.data, resolvedData);
 
           await emitStepTelemetry({
             nodeId: id,

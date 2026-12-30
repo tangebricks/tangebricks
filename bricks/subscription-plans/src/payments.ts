@@ -1,5 +1,6 @@
 import { checkGatewayOrder, scoped } from "@tangebricks/sdk";
 import type { D1Like, GatewayOrder, PaymentGateway, PaymentMismatchField } from "@tangebricks/sdk";
+import type { BillingInterval } from "./catalog.ts";
 import { auditPlanEvent, grantPaidPlanCredits } from "./credits.ts";
 import type { PaidPlanCreditOutcome, PlanCreditsConfig } from "./credits.ts";
 import { baseOf, factsUnchanged, isStopped, isUnpaid, planInForce, planRowFrom, readBillingFacts, storeRow, unlinkedRow } from "./plan-state.ts";
@@ -12,9 +13,9 @@ import type { BillingFacts, ManagedSubscriptionRow, PricedLink, ProviderLinkRow 
  * and creates the provider order for exactly that amount. Nothing about the subscription changes then. Only the
  * provider's webhook (`POST /plans/webhook`), once its signature holds, applies it: the order is re-fetched from the
  * provider and must be PAID for this order id, exactly the stored amount, the stored currency and the user who started
- * it. The order is applied at the stored price, which is what the provider charged, even if the plan was repriced
- * since. Then one D1 batch claims the order (pending -> applied, with a fresh token) and switches the subscription only
- * if that claim is this call's, so replayed or concurrent webhooks switch it once. The plan's credits for the paid
+ * it. The order is applied at the stored price, which is what the provider charged, and buys the stored interval and
+ * credits, whatever the plan is sold as since (story 14.38). Then one D1 batch claims the order (pending -> applied, with
+ * a fresh token) and switches the subscription only if that claim is this call's, so replayed or concurrent webhooks switch it once. The plan's credits for the paid
  * period are then granted under a ledger key unique to the order, so they are granted once. A paid order that does not
  * match its row is marked `mismatch` once (terminal, audited) and changes nothing.
  */
@@ -37,6 +38,9 @@ export interface PlanOrderRow {
   provider_ref: string | null;
   status: "pending" | "applied" | "mismatch";
   refilled: number;
+  /** Story 14.38: what was offered when the checkout started. Null on an order from before that was stored. */
+  billing_interval: BillingInterval | null;
+  credits: number | null;
 }
 
 /** SQLite's `datetime('now')` form of an instant, which `created_at` holds. */
@@ -59,7 +63,8 @@ export async function createPlanOrder(
   db: D1Like,
   gateway: PaymentGateway,
   workspaceId: string,
-  order: { userId: string; planId: string; amountMinor: number; currency: string },
+  /** `billingInterval` and `credits` (whole ones): what the amount buys. Left out, the plan and the settings decide when it is paid. */
+  order: { userId: string; planId: string; amountMinor: number; currency: string; billingInterval?: BillingInterval; credits?: number },
   /** Story 14.12: asked again once the order is stored, when the workspace has a subscription that has not ended. */
   refusal: () => Promise<CheckoutRefusal | null> = () => Promise.resolve(null),
 ): Promise<{ orderId: string; paymentSessionId: string }> {
@@ -75,6 +80,8 @@ export async function createPlanOrder(
       currency: order.currency,
       provider_ref: created.providerRef,
       status: "pending",
+      billing_interval: order.billingInterval ?? null,
+      credits: order.credits ?? null,
     });
   } catch (error) {
     // The provider has an order this brick has no row for: say which, so it can be found and cancelled.
@@ -138,8 +145,10 @@ export async function confirmPlanOrder(
   options: { credits: PlanCreditsConfig; nowMs?: number },
 ): Promise<ConfirmPlanOrderResult> {
   const order = await db
-    // tenant-lint: allow the provider's signed webhook names an order by its unguessable id; the row says which workspace it belongs to, and every write below binds that workspace
-    .prepare("SELECT order_id, workspace_id, user_id, plan_id, amount_minor, currency, provider_ref, status, refilled FROM sub_plan_orders WHERE order_id = ?")
+    .prepare(
+      // tenant-lint: allow the provider's signed webhook names an order by its unguessable id; the row says which workspace it belongs to, and every write below binds that workspace
+      "SELECT order_id, workspace_id, user_id, plan_id, amount_minor, currency, provider_ref, status, refilled, billing_interval, credits FROM sub_plan_orders WHERE order_id = ?",
+    )
     .bind(orderId)
     .first<PlanOrderRow>();
   if (!order) return { status: "order_not_found" };
@@ -166,13 +175,8 @@ export async function confirmPlanOrder(
 
   // The order is applied at its stored price (what the provider charged), whatever the plan costs now. A plan that no
   // longer exists cannot be applied.
-  const plan = await db
-    .prepare("SELECT billing_interval, price_cents FROM sub_plans WHERE id = ?")
-    .bind(order.plan_id)
-    .first<{ billing_interval: string; price_cents: number }>();
-  if (!plan) return markMismatch(db, options.credits, order, "plan");
-
-  const claimed = await applyPaidPeriod(db, order, plan, nowMs);
+  const claimed = await applyPaidPeriod(db, order, nowMs);
+  if (claimed === "no_plan") return markMismatch(db, options.credits, order, "plan");
   if (claimed === "busy") return { status: "gateway_error" }; // answered 502, so the provider sends it again
   if (claimed === "already_processed") return { status: "already_processed" }; // a concurrent delivery won
 
@@ -182,7 +186,14 @@ export async function confirmPlanOrder(
     order.workspace_id,
     "subscription.plan_upgraded",
     order.plan_id,
-    { planId: order.plan_id, amountMinor: order.amount_minor, currency: order.currency, verifiedPayment: true, renewal: claimed.renewal },
+    {
+      planId: order.plan_id,
+      amountMinor: order.amount_minor,
+      currency: order.currency,
+      interval: claimed.interval,
+      verifiedPayment: true,
+      renewal: claimed.renewal,
+    },
     `plan-order:${order.order_id}`,
   );
   return { status: "applied", workspaceId: order.workspace_id, planId: order.plan_id, refill: await refillSafely(db, options.credits, order, nowMs) };
@@ -230,6 +241,23 @@ export async function checkoutRefusal(
 }
 
 /**
+ * Story 14.38: the other plan paid once (or assigned) that this one takes the place of as soon as it is paid, and until when it is
+ * paid for. That time is given up: only a payment for the same plan is added to it. Null when there is none. A linked
+ * subscription is not named: it is kept, and goes on at the provider. As of now: a checkout paid later is not foreseen.
+ */
+export async function replacedPlan(
+  db: D1Like,
+  workspaceId: string,
+  planId: string,
+  nowMs: number = Date.now(),
+): Promise<{ plan_id: string; paid_through: string } | null> {
+  const facts = await readBillingFacts(db, workspaceId);
+  const held = baseOf(facts.row);
+  if (!held || held.plan_id === planId || facts.basePrice <= 0 || !planInForce(held, facts.basePrice, nowMs)) return null;
+  return { plan_id: held.plan_id, paid_through: held.current_period_end };
+}
+
+/**
  * True when a linked subscription would stay in force if this plan was paid for once now (plan-state.ts), so the payment
  * would buy nothing yet. A renewal that failed counts as if it was paid while its grace period runs: the provider tries again,
  * and a payment then would put the linked plan back over what was bought meanwhile. The same plan can be bought once the linked one will not be renewed: the bought period follows it.
@@ -257,17 +285,27 @@ function covers(facts: BillingFacts, plan: { id: string; price_cents: number; bi
 /**
  * Moves the order from pending to applied, once, and stores the plan row it leads to, in one batch. A renewal of a plan
  * paid once, inside its period, extends that period; anything else starts now. Story 14.11: a linked subscription that is
- * paid for and goes first stays in force, and this period runs underneath it (plan-state.ts).
+ * paid for and goes first stays in force, and this period runs underneath it (plan-state.ts). What the plan is sold as now
+ * only ranks it there, as on every later read; the period is the one stored with the order (story 14.38).
  */
 async function applyPaidPeriod(
   db: D1Like,
   order: PlanOrderRow,
-  plan: { billing_interval: string; price_cents: number },
   nowMs: number,
-): Promise<{ renewal: boolean } | "already_processed" | "busy"> {
+): Promise<{ renewal: boolean; interval: string } | "already_processed" | "busy" | "no_plan"> {
   for (let attempt = 0; attempt < 5; attempt += 1) {
+    // Read together, after the provider was asked: the plan may be changed at any moment, which stores its old interval on an
+    // order that has none (plan-offer.ts). So an order without one is always read with the interval it was offered.
+    const plan = await db
+      .prepare(
+        "SELECT o.billing_interval AS offered, p.billing_interval, p.price_cents FROM sub_plan_orders o JOIN sub_plans p ON p.id = o.plan_id WHERE o.order_id = ? AND o.workspace_id = ?",
+      )
+      .bind(order.order_id, order.workspace_id)
+      .first<{ offered: string | null; billing_interval: string; price_cents: number }>();
+    if (!plan) return "no_plan";
+    const interval = plan.offered ?? plan.billing_interval;
     const facts = await readBillingFacts(db, order.workspace_id);
-    const { from, bought } = periodBought(facts, { id: order.plan_id, ...plan }, nowMs);
+    const { from, bought } = periodBought(facts, { id: order.plan_id, billing_interval: interval }, nowMs);
     const row = planRowFrom({ ...facts, row: bought, basePrice: plan.price_cents, baseInterval: plan.billing_interval }, nowMs) ?? bought;
     const token = crypto.randomUUID();
     const unchanged = factsUnchanged(order.workspace_id, facts);
@@ -284,7 +322,7 @@ async function applyPaidPeriod(
         binds: [order.order_id, order.workspace_id, token],
       }),
     ]);
-    if ((results[0]?.meta.changes ?? 0) > 0) return { renewal: from !== nowMs };
+    if ((results[0]?.meta.changes ?? 0) > 0) return { renewal: from !== nowMs, interval };
     const now = await db
       .prepare("SELECT status FROM sub_plan_orders WHERE order_id = ? AND workspace_id = ?")
       .bind(order.order_id, order.workspace_id)

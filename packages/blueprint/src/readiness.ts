@@ -6,6 +6,7 @@ import { buildCatalogNodeRegistry, retiredBrickFix } from "./apply.ts";
 import { catalogForState, registryForState } from "./integrations.ts";
 import { toAssemblerBlueprint } from "./schema.ts";
 import type { BlueprintState } from "./schema.ts";
+import { stepConnectionName } from "./step-connection.ts";
 
 export interface ReadinessNeed {
   code: string;
@@ -220,9 +221,8 @@ export function computeReadiness(state: BlueprintState, baseCatalog: Catalog, ba
     }
 
     for (const node of wf.nodes) {
-      const connRef = node.data?.connectionRef;
-      if (typeof connRef === "string" && connRef.trim().length > 0) {
-        const trimmedRef = connRef.trim();
+      const trimmedRef = stepConnectionName(node, catalog);
+      if (trimmedRef) {
         const isBoundInSecretRefs = state.secretRefs.some((s) => s.ref === trimmedRef);
         if (!isBoundInSecretRefs) {
           needs.push({

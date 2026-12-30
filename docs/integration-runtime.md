@@ -70,8 +70,27 @@ Fidelity entries in `manifest.fidelity.unsupported` declare whether a loss is bl
 - **`INTEGRATION_OPERATION_UNSUPPORTED`**: Blueprint validation code in `DOCUMENTED_ERROR_CODES` returned by `applyOp` (`add_node`, `update_node`).
 - **`INTEGRATION_OPERATION_NOT_FOUND`**: Thrown by `callOperation` when the requested `operationId` is not present in `manifest.operations`.
 - **`INTEGRATION_MISSING_PARAM`**: Thrown by `callOperation` when a required path parameter, header parameter, query parameter, or body field is omitted in `args`.
-- **`INTEGRATION_CONNECTION_MISSING`**: Thrown when authentication is required by `manifest.auth` but no connection is provided in options.
+- **`INTEGRATION_CONNECTION_MISSING`**: Thrown when authentication is required by `manifest.auth` but there is no connection to use. In a workflow it names the step and the connection (see "Which connection a step uses").
 - **`INTEGRATION_CONNECTION_MISMATCH`**: Thrown when connection credential `app` does not match `manifest.app`.
+
+---
+
+## Which connection a step uses
+
+A step's own settings name its connection in `connectionRef` (or `connection`, unless the operation has a parameter of that
+name). The rule is the same in Test Step, a run in Studio and a deployed app:
+
+| The step's settings | The connection used |
+|---|---|
+| `"sec_sales"`, `"project:sec_sales"`, `{ "ref": "sec_sales" }` | that one, or the step fails with `INTEGRATION_CONNECTION_MISSING`, naming it, before anything is sent |
+| an expression that comes out empty, or a list or another value that can't be read as a name | none: the step fails the same way |
+| `{ "scope": "workspace", "app": "google" }` | the workspace's own connection for the app, or `WORKSPACE_CONNECTION_NOT_FOUND`. A `ref` there must be that connection's id, account or label |
+| nothing, the app's name (`"Slack"` is also looked for as written first), or `{ "app": "slack" }` | the connection saved as `slack`, else the one saved last for the app |
+
+In Studio, a key picked in a step's settings is the connection the step names, when its `connectionRef` says nothing. Studio
+binds it by the step's id, so it is not used when two workflows have a step of that id; the readiness list says so. A deployed app does not get that
+binding: set `connectionRef` for a step that must use one certain account there. Data that reaches the step from an earlier
+one never replaces the connection its settings name.
 
 ---
 
