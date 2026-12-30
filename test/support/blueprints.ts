@@ -39,6 +39,21 @@ export const PRIVACY_PRESENCE_BLUEPRINT = {
   bricks: ["multi-workspace", { id: "core-auth", config: { authProfile: "paid" } }, "data-privacy-gdpr", "realtime-presence"],
 } as const;
 
+/** Story 14.10: an app whose people connect MCP clients by signing in (mcp-oauth), with one table to read and write through /mcp. */
+export const MCP_OAUTH_BLUEPRINT = {
+  project: "mcp-oauth",
+  identity: "core-auth",
+  bricks: [
+    "multi-workspace",
+    { id: "core-auth", config: { authProfile: "paid", passwords: true } },
+    "audit-trail",
+    "public-api-keys",
+    "in-app-notifications",
+    "mcp-oauth",
+  ],
+  entities: [{ name: "notes", fields: [{ name: "body", type: "text", required: true }] }],
+} as const;
+
 /**
  * Story 2.6: platform-admin with its opt-in user approval gate turned on, so the gate the assembler mounts can be tested
  * in a real assembled app (max-compatible keeps the default, off).

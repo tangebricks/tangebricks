@@ -5,6 +5,7 @@ import { allowedOriginsFromEnv, createHttpGuard, isOriginAllowed, withD1Retry } 
 import type { AccountDeletionGuard, ConnectedAppsEnder, TransactionalEmailSender } from "@tangebricks/sdk";
 import { PASSKEY_MANAGE_PATHS, createBetterAuth, normalizeAuthHeaders, passkeyRelyingParty } from "./auth.ts";
 import type { AuthEnv } from "./auth.ts";
+import { registerNativeRevocation } from "./connected-apps.ts";
 import { passkey as passkeyPlugin } from "@better-auth/passkey";
 import { authSubpath, blockedAuthPath, passwordsDisabledBody, resolveAuthProfile } from "./profile.ts";
 import { requireAuth, type AuthAppEnv } from "./middleware.ts";
@@ -444,6 +445,8 @@ export function createAuthRoutes(options: AuthRoutesOptions = {}): Hono<AuthAppE
 
   // Story 14.8: the second step of a sign-in, and a user's own two-factor settings.
   registerTwoFactorRoutes(router, { sessionDuration, passwords, backgroundOf: waitUntilOf, ...(options.mailer ? { mailer: options.mailer } : {}) });
+
+  if (options.connectedApps) registerNativeRevocation(router, options.connectedApps, authSubpath);
 
   // Better Auth's own endpoints (sign-in/up, OAuth, password reset, session management). Their answers, errors included,
   // keep Better Auth's shape (`{ code, message }`), which its client library reads; the routes above are this brick's.
