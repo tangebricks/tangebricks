@@ -11,7 +11,7 @@ export type { McpOAuthEnv, McpOAuthRouteOptions } from "./http.ts";
 
 export function createMcpOAuthRoutes(options: McpOAuthRouteOptions): Hono<McpOAuthEnv> {
   const router = new Hono<McpOAuthEnv>();
-  registerConsentRoutes(router, options);
+  registerConsentRoutes(router, { audit: options.audit, signInPath: options.signInPath ?? "/" });
   registerTokenRoutes(router);
   registerConnectionRoutes(router, options);
   return router;

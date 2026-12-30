@@ -43,5 +43,15 @@
     "file": "bricks/webhook-gateway/src/gateway.ts",
     "table": "px_connections",
     "reason": "Inbound webhook verification unseals the signing secret named by the subscription's connection_ref, a platform-wide primary key. Follow-up: also bind the subscription's workspace_id."
+  },
+  {
+    "file": "bricks/mcp-oauth/src/grants.ts",
+    "table": "mcpo_grants",
+    "reason": "A connection is found by the hash of its own code or token, by its id from a signed token, or by the signed-in person it belongs to (their own connections in every workspace), before a workspace is known; every use then reads that person's membership in the connection's own workspace."
+  },
+  {
+    "file": "bricks/mcp-oauth/src/grants.ts",
+    "table": "mw_members",
+    "reason": "The consent page lists the signed-in person's own workspaces, by their user id; the choice is checked again for that workspace and user when the connection is made."
   }
 ]

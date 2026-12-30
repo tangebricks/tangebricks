@@ -1,5 +1,5 @@
 {
-  "catalogVersion": "36e85d014f14d39e09801c2183d502025713e9abbf6d716697a718e4a8004c87",
+  "catalogVersion": "53a913aaf05339594acb2cf74aff7c959a255d90b94d0dfa9bf579921a886a9a",
   "bricks": {
     "agent-sandbox": {
       "manifest": {
@@ -3730,6 +3730,7 @@
           "category": "developer",
           "summary": "People connect MCP clients to the app's own MCP server by signing in, without an API key.",
           "maturity": "beta",
+          "maturityReason": "Tested with the official MCP client library against an assembled app in workerd; not yet with other clients or on a live deployment",
           "behaviourTest": "test/mcp-oauth.test.ts",
           "keywords": [
             "oauth",
@@ -3967,6 +3968,11 @@
           "mcpOAuth": {
             "export": "mcpOAuth"
           },
+          "capabilityExports": {
+            "connected-apps": [
+              "connectedAppsEnder"
+            ]
+          },
           "routes": [
             {
               "factory": "createMcpOAuthRoutes",
@@ -3986,6 +3992,9 @@
       },
       "files": {
         "migrations/0001_mcp_oauth.sql": "-- mcp-oauth 0001: one row per app a person connected to the app's /mcp in one workspace (a grant).\n-- Times are Unix milliseconds. Codes and tokens are stored as SHA-256 hashes only; a grant has at most one live code, one\n-- access token and one refresh token, so a refresh stores nothing new. The row goes with the person's account.\nCREATE TABLE IF NOT EXISTS mcpo_grants (\n  id TEXT PRIMARY KEY CHECK (length(id) = 37),\n  workspace_id TEXT NOT NULL,\n  user_id TEXT NOT NULL REFERENCES \"user\" (\"id\") ON DELETE CASCADE,\n  session_id TEXT NOT NULL,\n  client_hash TEXT NOT NULL CHECK (length(client_hash) = 64),\n  client_name TEXT NOT NULL CHECK (length(client_name) BETWEEN 1 AND 128),\n  redirect_uri TEXT NOT NULL CHECK (length(redirect_uri) <= 512),\n  scope TEXT NOT NULL CHECK (scope IN ('read', 'read write')),\n  role_cap TEXT NOT NULL CHECK (role_cap IN ('member', 'admin')),\n  resource TEXT NOT NULL,\n  security_stamp TEXT NOT NULL CHECK (length(security_stamp) = 64),\n  code_challenge TEXT NOT NULL CHECK (length(code_challenge) = 43),\n  code_hash TEXT UNIQUE,\n  code_expires_at INTEGER NOT NULL,\n  access_hash TEXT UNIQUE,\n  access_expires_at INTEGER,\n  refresh_hash TEXT UNIQUE,\n  refresh_expires_at INTEGER,\n  expires_at INTEGER NOT NULL,\n  created_at INTEGER NOT NULL,\n  last_used_at INTEGER\n);\n\nCREATE INDEX IF NOT EXISTS mcpo_grants_user_idx ON mcpo_grants(user_id, session_id);\nCREATE INDEX IF NOT EXISTS mcpo_grants_workspace_idx ON mcpo_grants(workspace_id);\n"
+      },
+      "changelog": {
+        "1.0.0": "OAuth sign-in for an app's MCP server, beta (story 14.10)\n\n- New brick. People connect an MCP client to the app's `/mcp` by signing in and allowing it, without an API key."
       }
     },
     "metered-usage": {

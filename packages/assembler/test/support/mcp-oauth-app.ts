@@ -151,7 +151,7 @@ const unescape = (text: string) =>
     .replace(/&amp;/g, "&");
 /** The hidden fields of the form on a page, as a browser would send them. */
 export const hiddenFields = (page: string): Record<string, string> =>
-  Object.fromEntries([...page.matchAll(/<input type="hidden" name="([^"]*)" value="([^"]*)">/g)].map((m) => [unescape(m[1]!), unescape(m[2]!)]));
+  Object.fromEntries([...page.matchAll(/<input type="hidden" name="([^"]*)" value="([^"]*)" ?\/?>/g)].map((m) => [unescape(m[1]!), unescape(m[2]!)]));
 
 export const postForm = (path: string, form: Record<string, string>, headers: Record<string, string> = {}) =>
   send(path, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", ...headers }, body: new URLSearchParams(form).toString() });

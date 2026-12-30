@@ -344,7 +344,9 @@ describe("what a token opens", () => {
     expect((await mcp(c.access, "tools/list", {}, "https://other.test")).status).toBe(401);
     const names = ((await mcp(c.access, "tools/list")).json.result.tools as Array<{ name: string }>).map((t) => t.name);
     expect(names.filter((n) => /oauth|connection|consent|api_key|workspace|auth/.test(n))).toEqual([]);
-    const made = await callTool(c.access, "create_notes", { body: { body: "from-a" }, workspaceId: wsB });
+    // Another workspace cannot be named: the tool has no such argument.
+    expect((await callTool(c.access, "create_notes", { body: { body: "into-b" }, workspaceId: wsB })).json.result.isError).toBe(true);
+    const made = await callTool(c.access, "create_notes", { body: { body: "from-a" } });
     expect(made.status, JSON.stringify(made.json)).toBe(200);
     const list = await callTool(c.access, "list_notes");
     expect(JSON.stringify(list.json)).toContain("from-a");

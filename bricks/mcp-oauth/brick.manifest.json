@@ -101,7 +101,8 @@
       "integrations"
     ],
     "maturity": "beta",
-    "behaviourTest": "test/mcp-oauth.test.ts"
+    "behaviourTest": "test/mcp-oauth.test.ts",
+    "maturityReason": "Tested with the official MCP client library against an assembled app in workerd; not yet with other clients or on a live deployment"
   },
   "secrets": [
     {
@@ -246,7 +247,12 @@
           }
         }
       }
-    ]
+    ],
+    "capabilityExports": {
+      "connected-apps": [
+        "connectedAppsEnder"
+      ]
+    }
   },
   "privacy": {
     "tables": {

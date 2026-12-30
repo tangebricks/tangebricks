@@ -110,8 +110,8 @@ function consentPage(who: SignedIn, asked: AuthorizeRequest, spaces: Array<{ id:
   );
 }
 
-export function registerConsentRoutes(router: Hono<McpOAuthEnv>, options: McpOAuthRouteOptions): void {
-  const signInPath = options.signInPath ?? "/";
+export function registerConsentRoutes(router: Hono<McpOAuthEnv>, options: Required<McpOAuthRouteOptions>): void {
+  const signInPath = options.signInPath;
   const unavailable = () => message("Not available", "Connecting apps is not set up here: MCP_OAUTH_SECRET is not set.", 503);
   const refused = (text: string, status = 400) => message("This app cannot be connected", text, status);
 

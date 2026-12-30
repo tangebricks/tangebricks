@@ -14,21 +14,21 @@ export function registerNativeRevocation(router: Hono<AuthAppEnv>, connectedApps
   router.use("/auth/*", async (c, next) => {
     const sub = subpathOf(c.req.path)?.replace(/\/+$/, "");
     if (c.req.method !== "POST" || !sub || !REVOKE_PATHS.has(sub)) return next();
-    const { user, session } = await resolveAuthSession(c.env, c.req.raw);
-    if (!user || !session) return next();
+    const { session } = await resolveAuthSession(c.env, c.req.raw);
+    if (!session) return next();
     const db = c.env.DB;
     const sessionIds = async () =>
-      ((await db.prepare('SELECT "id" FROM "session" WHERE "userId" = ?').bind(user.id).all<{ id: string }>()).results ?? []).map((row) => row.id);
+      ((await db.prepare('SELECT "id" FROM "session" WHERE "userId" = ?').bind(session.userId).all<{ id: string }>()).results ?? []).map((row) => row.id);
     const before = sub === "/revoke-session" ? await sessionIds() : [];
     await next();
     if (!c.res.ok) return;
     try {
       await withD1Retry(async () => {
-        let statements = connectedApps.allButStatements(db, user.id, sub === "/revoke-sessions" ? "" : session.id);
+        let statements = connectedApps.allButStatements(db, session.userId, sub === "/revoke-sessions" ? "" : session.id);
         if (sub === "/revoke-session") {
           const left = new Set(await sessionIds());
           // Signing this session out is an ordinary sign-out, which leaves its connections alone.
-          statements = before.filter((id) => !left.has(id) && id !== session.id).flatMap((id) => connectedApps.sessionStatements(db, user.id, id));
+          statements = before.filter((id) => !left.has(id) && id !== session.id).flatMap((id) => connectedApps.sessionStatements(db, session.userId, id));
         }
         if (statements.length > 0) await db.batch(statements);
       });

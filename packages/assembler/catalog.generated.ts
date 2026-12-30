@@ -2,7 +2,7 @@
 import type { Catalog } from "./src/schemas.ts";
 
 export const catalog: Catalog = {
-  "catalogVersion": "36e85d014f14d39e09801c2183d502025713e9abbf6d716697a718e4a8004c87",
+  "catalogVersion": "53a913aaf05339594acb2cf74aff7c959a255d90b94d0dfa9bf579921a886a9a",
   "bricks": {
     "agent-sandbox": {
       "manifest": {
@@ -3609,6 +3609,7 @@ export const catalog: Catalog = {
           "category": "developer",
           "summary": "People connect MCP clients to the app's own MCP server by signing in, without an API key.",
           "maturity": "beta",
+          "maturityReason": "Tested with the official MCP client library against an assembled app in workerd; not yet with other clients or on a live deployment",
           "behaviourTest": "test/mcp-oauth.test.ts",
           "keywords": [
             "oauth",
@@ -3845,6 +3846,11 @@ export const catalog: Catalog = {
           },
           "mcpOAuth": {
             "export": "mcpOAuth"
+          },
+          "capabilityExports": {
+            "connected-apps": [
+              "connectedAppsEnder"
+            ]
           },
           "routes": [
             {

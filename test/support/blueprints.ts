@@ -48,6 +48,7 @@ export const MCP_OAUTH_BLUEPRINT = {
     { id: "core-auth", config: { authProfile: "paid", passwords: true } },
     "audit-trail",
     "public-api-keys",
+    "dynamic-entities",
     "in-app-notifications",
     "mcp-oauth",
   ],

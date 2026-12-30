@@ -893,7 +893,7 @@ function resolveMcpOAuth(chosen: Chosen[], mcp: McpMount | undefined, errors: st
   if (offers.length > 1) errors.push(`${offers.map((b) => b.id).join(" and ")} both offer OAuth sign-in for /mcp (worker.mcpOAuth); enable only one`);
   if (brick.manifest.trust !== "first-party" || brick.manifest.isolation === "dispatch" || isQuarantinedManifest(brick.manifest))
     errors.push(`${brick.id}: worker.mcpOAuth is refused: only a first-party, non-isolated, non-quarantined brick may sign MCP clients in`);
-  if (!mcp) errors.push(`${brick.id}: OAuth sign-in for /mcp needs an app that serves /mcp: enable public-api-keys and audit-trail`);
+  if (!mcp) errors.push(`${brick.id}: OAuth sign-in for /mcp needs an app that serves /mcp (an MCP authenticator and an audit recorder)`);
   return { pkg: brick.manifest.worker.package, export: brick.manifest.worker.mcpOAuth!.export };
 }
 
