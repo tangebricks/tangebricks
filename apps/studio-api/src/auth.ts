@@ -1711,7 +1711,7 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
     }),
   );
   // Story 16.7: a suspended person reads and changes nothing about their account either (sessions, password, linked sign-ins).
-  // Studio's own pages read none of these with GET, so its requests make no read more. A read that fails lets nobody through.
+  // Studio's own pages read none of these with GET, so its requests make no read more.
   router.use("/api/auth/*", async (c, next) => {
     if (AUTH_WHILE_SUSPENDED.test(c.req.path)) return next();
     const suspended = fromSuspended.get(c.req.raw) ?? Boolean((await resolveStudioAuthSession(c.env, c.req.raw)).suspended);

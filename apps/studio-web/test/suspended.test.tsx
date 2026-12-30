@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AuthScreen } from "../src/components/AuthScreen.tsx";
 import { Suspended } from "../src/components/suspended.tsx";
-import { SUSPENDED_COPY } from "../src/copy/auth.ts";
+import { SIGN_UP_COPY, SUSPENDED_COPY } from "../src/copy/auth.ts";
 import { checkSession, nothingLeft } from "../src/session.ts";
 import { useSessionExpiry } from "../src/shell/session-expiry.ts";
 import { fetchStudioProjects } from "../src/api.ts";
@@ -75,18 +75,25 @@ it("shows a person whose only organization is suspended how to ask, and their in
   expect(await screen.findByRole("button", { name: "Join Three" })).toBeTruthy();
 });
 
-it("leads a suspended person from the sign-in form to the page, not to an error", async () => {
+it.each([
+  { what: "a suspended person", me: { user: { ...ME, suspended: { contact: null } }, orgs: [] } },
+  { what: "somebody whose organizations are all suspended", me: { user: ME, orgs: [], suspendedOrgs: [{ id: "org_2", name: "Two" }] } },
+])("leads $what from the sign-in form to the page", async ({ me }) => {
   vi.stubGlobal("fetch", async (input: string) => {
     if (input.includes("/auth/methods")) return Response.json({ emailPassword: true, github: false });
-    if (input.includes("/auth/login")) return Response.json({ user: ME, token: "t" });
-    if (input.includes("/auth/me")) return Response.json({ user: { ...ME, suspended: { contact: null } }, orgs: [] });
-    return Response.json({ error: { code: "ACCOUNT_SUSPENDED", message: "no" } }, { status: 401 });
+    if (input.includes("/auth/sign-in")) return Response.json({ user: ME, token: "t" });
+    return Response.json(input.includes("/auth/me") ? me : { orgs: [], projects: [] });
   });
   render(<AuthScreen />);
-  fireEvent.change(await screen.findByLabelText(/email/i), { target: { value: ME.email } });
-  fireEvent.change(screen.getByLabelText(/password/i), { target: { value: "correct-horse-battery" } });
-  fireEvent.submit(screen.getByLabelText(/password/i).closest("form")!);
-  await waitFor(() => expect(useStudioStore.getState().user?.suspended).toEqual({ contact: null }));
+  fireEvent.change(screen.getByTestId("auth-email-input"), { target: { value: ME.email } });
+  fireEvent.change(screen.getByTestId("auth-password-input"), { target: { value: "correct-horse-battery" } });
+  fireEvent.click(screen.getByTestId("auth-submit-button"));
+  await waitFor(() => expect(nothingLeft(useStudioStore.getState().user, useStudioStore.getState().orgs)).toBe(true));
+});
+
+it("says after a sign-in with GitHub why it was refused", () => {
+  render(<AuthScreen providerError="ACCOUNT_SUSPENDED" />);
+  expect(screen.getByText(SIGN_UP_COPY.suspended)).toBeTruthy();
 });
 
 it("takes over when the suspension comes while Studio is open", async () => {

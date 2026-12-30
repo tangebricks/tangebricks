@@ -73,7 +73,7 @@ Organizations of a suspended person:
 - One with other members goes on without them. If the suspended person is its only owner, the others keep working, but nobody can change owners or delete it. The answer of `POST /api/admin/suspensions` names each organization, with `onlyOwner` and `otherMembers`. Suspend it too if you want it to stop.
 - One where everybody is suspended, such as their personal one, stops: nobody can open it, and its sandboxes stop.
 
-Sandboxes of what is stopped answer every visitor that the preview is stopped. They keep their data, and their 7 days go on. After the undo they answer again, if their time is not over. The answer says how many `sandboxes` were `stopped`, and how many could not be told (`failed`). If `failed` or `failedProjects` is not 0, send the same request again.
+Sandboxes of what is stopped answer every visitor that the preview is stopped. They keep their data, and their 7 days go on. After the undo they answer again, if their time is not over. The answer says how many `sandboxes` were `stopped`, and how many could not be told (`failed`). If `failed` or `failedProjects` is not 0, send the same request again. For a very large organization a request may not reach everything however often you send it; what it misses keeps running until its 7 days are over.
 
 Apps in a person's own Cloudflare account are left alone: they run and are paid for there, and Studio cannot suspend them. A deploy to such an account that had already begun goes on to its end, so the app is not left half changed.
 

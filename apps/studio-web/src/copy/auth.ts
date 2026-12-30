@@ -44,6 +44,8 @@ export const SUSPENDED_COPY = {
 
 /** Story 16.7: what a Studio that is run for others says while somebody joins it. */
 export const SIGN_UP_COPY = {
+  addressRefused: "This Studio takes no new account with this address. Ask the people who run it.",
+  suspended: "Your account is suspended by the people who run this Studio. Sign in with your password to see how to ask about it.",
   inviteLead: "This Studio is open to invited people. Give your address: you get a code if you are invited, and a place on the waiting list if not.",
   codeLead: "We send a code to your address first.",
   startSubmit: "Continue",

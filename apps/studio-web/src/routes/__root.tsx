@@ -28,5 +28,5 @@ function StudioRoot() {
   const confirmFirst = useStudioStore((s) => s.user?.confirmEmail === true);
   const suspended = useStudioStore((s) => nothingLeft(s.user, s.orgs));
   useSuspendedOrgsNotice();
-  return <QueryClientProvider client={queryClient}>{suspended ? <Suspended /> : confirmFirst ? <ConfirmEmail /> : <Outlet />}</QueryClientProvider>;
+  return <QueryClientProvider client={queryClient}>{confirmFirst ? <ConfirmEmail /> : suspended ? <Suspended /> : <Outlet />}</QueryClientProvider>;
 }

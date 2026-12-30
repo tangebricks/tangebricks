@@ -31,7 +31,12 @@ const MODE_BUTTON = cn(
 const CANCELLED = ["access_denied", "user_cancelled_authorize"];
 
 /** Refusals of a sign-in with GitHub that say nothing about an account: this Studio's own settings. */
-const GITHUB_NOTES: Record<string, string> = { ON_THE_WAITING_LIST: SIGN_UP_COPY.waiting, SIGN_UPS_STOPPED: SIGN_UP_COPY.stopped };
+const GITHUB_NOTES: Record<string, string> = {
+  ON_THE_WAITING_LIST: SIGN_UP_COPY.waiting,
+  SIGN_UPS_STOPPED: SIGN_UP_COPY.stopped,
+  ADDRESS_NOT_ACCEPTED: SIGN_UP_COPY.addressRefused,
+  ACCOUNT_SUSPENDED: SIGN_UP_COPY.suspended,
+};
 
 interface AuthScreenProps {
   /** Starts the sign-in with GitHub and leaves for its page. Without it the button is not shown. */
