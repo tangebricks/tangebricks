@@ -224,11 +224,6 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
     fix: "Make the table again in the database with a CREATE TABLE that lists its columns, then plan again.",
     tellsMore: true,
   },
-  MOVE_DELETES_DATA: {
-    sentence: "This move would delete fields or entities, with their values.",
-    fix: "Deploy it from the Deploys page instead: it shows what is deleted and asks you to confirm.",
-    tellsMore: true,
-  },
   CUSTOM_MIGRATION_NAME_USED: {
     sentence: "The name of a custom migration was used before. Nothing was deployed.",
     fix: "Give the migration a new name, then plan again.",

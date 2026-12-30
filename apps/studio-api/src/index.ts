@@ -88,7 +88,7 @@ import { createHealthRoutes } from "./routes/health.ts";
 import { createLogRoutes } from "./routes/logs.ts";
 import { createProjectRoutes } from "./routes/projects.ts";
 import { createProjectListRoutes } from "./routes/project-list.ts";
-import { moveApprovalOf, moveDestination, refuseChangedMove, refuseUnconfirmedDrops, stoppedAtProduction } from "./move-approval.ts";
+import { moveApprovalOf, moveDestination, refuseChangedMove, stoppedAtProduction } from "./move-approval.ts";
 import { recordedAfter } from "./recorded-after.ts";
 import { createProjectHistoryRoutes } from "./routes/project-history.ts";
 import { createProjectSettingsRoutes } from "./routes/project-settings.ts";
@@ -161,6 +161,7 @@ import { deployedLockHistory, deployedLockOf, deployedLockUnreadable } from "./d
 import type { PersistedDeployedState } from "./deploy/deployed-state.ts";
 import { computeCurrentBlueprintArtifactHashes, enrichEnvironmentWithDriftAndHistory, loadEnvironmentDeploymentHistory } from "./deploy/environment-status.ts";
 import { planMustFit } from "./deploy/account-tables.ts";
+import type { Confirmed } from "./deploy/account-tables.ts";
 import { isDeployFallbackToken } from "./deploy/fallback-token.ts";
 import { buildEnvironmentPlanContext } from "./deploy/plan-context.ts";
 import { StudioDeployRefusal } from "./deploy/refusal.ts";
@@ -1994,6 +1995,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     actionOverride?: "apply" | "promote";
     promotedFromEnv?: DeployEnvName;
     reusedCachedBuild?: boolean;
+    move?: Confirmed; // a sandbox moved here: what its body confirms
   }) {
     const { env, project, orgId, envName, caller, ctx } = params;
     const shippedRevision = ctx.current.revision; // a promotion: the revision its build was made from, not the draft's
@@ -2135,7 +2137,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         _actionOverride: params.actionOverride ?? "apply",
         // The bookmark is kept before any migration runs, so a deploy that fails after migrating still leaves a restore point.
         onPreMigrationBookmark: async ({ databaseId, bookmark }) => recordRestorePoint(db, { orgId, project, envName, deployId, databaseId, bookmark }),
-        onDatabaseRead: (live) => planMustFit(db, ctx, live),
+        onDatabaseRead: (live) => planMustFit(db, ctx, live, params.move),
         onStep: async (step) => {
           doneSteps.push({ stepName: step.stepName, action: step.action, resourceName: step.resourceName });
           const at = { stepId: `dstep_${generateUuidV7()}`, deployId, project, envName };
@@ -4459,7 +4461,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     if (!ctx.ok) {
       return c.json({ error: ctx.error }, ctx.status);
     }
-    const changed = (await refuseChangedMove(c.req.raw, move, "preview", ctx)) ?? refuseUnconfirmedDrops(bodyData, "preview", ctx);
+    const changed = await refuseChangedMove(c.req.raw, move, "preview", ctx);
     if (changed) return changed;
 
     const assembleCountAfter = getProjectAssembleCount(project);
@@ -4474,6 +4476,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       envName: "preview",
       caller: resolved.caller,
       ctx,
+      move: bodyData ?? {},
       actionOverride: "apply",
       reusedCachedBuild,
     });
@@ -4501,7 +4504,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           deployContext,
         );
         if (!prodCtx.ok) return await stopped(prodCtx.error);
-        const changedProduction = (await refuseChangedMove(c.req.raw, move, "production", prodCtx)) ?? refuseUnconfirmedDrops(bodyData, "production", prodCtx);
+        const changedProduction = await refuseChangedMove(c.req.raw, move, "production", prodCtx);
         if (changedProduction) return await stopped(changedProduction);
         byocProductionResult = await executeEnvironmentDeployment({
           env: c.env,
@@ -4510,6 +4513,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           envName: "production",
           caller: resolved.caller,
           ctx: prodCtx,
+          move: bodyData ?? {},
           actionOverride: "promote",
           promotedFromEnv: "preview",
           reusedCachedBuild: true,
@@ -5702,6 +5706,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const nextDeployedState: PersistedDeployedState = {
       appliedMigrations: migrationsOnRecord.appliedMigrations ?? [],
       appliedMigrationSql: migrationsOnRecord.appliedMigrationSql ?? {},
+      ...(migrationsOnRecord.tablesRead ? { tablesRead: migrationsOnRecord.tablesRead } : {}),
       queues: targetState.queues ?? [],
       cronTriggers: targetState.cronTriggers ?? [],
       workflows: targetState.workflows ?? [],

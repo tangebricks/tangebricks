@@ -394,7 +394,9 @@ export class MockCloudflareControlPlane implements CloudflareApiClient {
             const tables = tablesOf(v.tableSql);
             const error = runOnTables(tables, migration.sql);
             if (error) throw new Error(`D1_ERROR: ${error} (migration ${migration.name})`);
-            v.tableSql = createSqlOf(tables);
+            // A table made without a list of columns: from here on the fake can't tell what is there.
+            if ([...tables.values()].some((columns) => columns.size === 0)) delete v.tableSql;
+            else v.tableSql = createSqlOf(tables);
           }
           v.appliedMigrations.push({
             name: migration.name,
@@ -595,8 +597,9 @@ export class MockCloudflareControlPlane implements CloudflareApiClient {
       if (meta.appliedMigrations !== undefined) {
         const now = new Date().toISOString();
         forgetTablesUnlessKnown(existingDb, meta.appliedMigrations);
+        const ran = new Map(existingDb.appliedMigrations.map((m) => [m.name, m]));
         existingDb.appliedMigrations = meta.appliedMigrations.map((m) =>
-          typeof m === "string" ? { name: m, sha256: `sha256_${m}`, appliedAt: now } : structuredClone(m),
+          typeof m === "string" ? (ran.get(m) ?? { name: m, sha256: `sha256_${m}`, appliedAt: now }) : structuredClone(m),
         );
       }
     }

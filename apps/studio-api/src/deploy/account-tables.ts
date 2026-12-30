@@ -42,7 +42,7 @@ function asRead(state: PersistedDeployedState, live: CloudflareD1DatabaseState |
  * record, where it waits for the next deploy: under that name it can never run.
  */
 async function refuseUsedNames(db: D1Like, plan: PlannedOnRecord, live: CloudflareD1DatabaseState | null): Promise<void> {
-  const onRecord = new AppliedMigrationSet(plan.deployedState.appliedMigrations ?? []);
+  const onRecord = new AppliedMigrationSet(Object.keys(plan.deployedState.appliedMigrationSql ?? {}));
   const others = new Set([...plan.shipping.assembled, ...plan.entityChanges].map((m) => m.name));
   const ran = new Map(live?.appliedMigrations.map((m) => [migrationKey(m.name), m.sha256]));
   const used = plan.allMigrations.find((m) => {
@@ -50,13 +50,14 @@ async function refuseUsedNames(db: D1Like, plan: PlannedOnRecord, live: Cloudfla
     return !others.has(m.name) && !onRecord.has(m.name) && hash !== undefined && hash !== m.sha256;
   });
   if (!used) return;
+  const waiting = (plan.deployedState.pendingCustomMigrations ?? []).filter((m) => m.name !== used.name);
   const { projectId, envName, orgId, target } = plan.envRecord;
   await db
     .prepare(
-      `UPDATE project_environments SET deployed_state_json = json_remove(deployed_state_json, '$.pendingCustomMigrations')
+      `UPDATE project_environments SET deployed_state_json = json_set(deployed_state_json, '$.pendingCustomMigrations', json(?))
        WHERE project_id = ? AND env_name = ? AND org_id = ? AND account_id = ?`,
     )
-    .bind(projectId, envName, orgId, target.accountId)
+    .bind(JSON.stringify(waiting), projectId, envName, orgId, target.accountId)
     .run();
   throw new StudioDeployRefusal(
     "CUSTOM_MIGRATION_NAME_USED",
@@ -65,11 +66,39 @@ async function refuseUsedNames(db: D1Like, plan: PlannedOnRecord, live: Cloudfla
   );
 }
 
+export interface Confirmed {
+  confirmDestructive?: boolean | undefined;
+  confirmedMigrationNames?: readonly string[] | undefined;
+}
+
+/**
+ * A move that would drop a field's or an entity's values is refused unless they were confirmed by name. The move window has
+ * nothing to confirm with, so the answer names the page that has. Asked once the plan fits, so only about data that is there.
+ */
+function refuseUnconfirmedDrops(move: Confirmed, plan: PlannedOnRecord, live: CloudflareD1DatabaseState | null): void {
+  const ran = new AppliedMigrationSet(live?.appliedMigrations.map((m) => m.name) ?? []);
+  const drops = plan.entityChanges.map((m) => m.name).filter((name) => !ran.has(name) && /^\d+_drop_/.test(name));
+  const confirmed = new Set(move.confirmDestructive === true ? move.confirmedMigrationNames : []);
+  if (drops.every((name) => confirmed.has(name))) return;
+  const { envName } = plan.envRecord;
+  throw new StudioDeployRefusal(
+    "MOVE_DELETES_DATA",
+    `This would delete fields or entities, with their values, from the database of ${envName}. Nothing was deployed to ${envName}. Deploy from the Deploys page instead: it shows what is deleted and asks you to confirm.`,
+    422,
+    { requiredMigrationNames: drops },
+  );
+}
+
 /**
  * Throws the reason to stop when the planned field changes are wrong for the account's database (`live`, null when it has
  * none). A database whose tables could not be read is not compared.
  */
-export async function planMustFit(db: D1Like, plan: PlannedOnRecord, live: CloudflareD1DatabaseState | null): Promise<void> {
+export async function planMustFit(db: D1Like, plan: PlannedOnRecord, live: CloudflareD1DatabaseState | null, move?: Confirmed): Promise<void> {
+  await compareWithDatabase(db, plan, live);
+  if (move) refuseUnconfirmedDrops(move, plan, live);
+}
+
+async function compareWithDatabase(db: D1Like, plan: PlannedOnRecord, live: CloudflareD1DatabaseState | null): Promise<void> {
   if (live && !live.tableSql) return;
   const { envRecord, shipping } = plan;
   await refuseUsedNames(db, plan, live);

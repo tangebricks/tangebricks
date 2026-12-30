@@ -108,18 +108,23 @@ function changeNames(applied: readonly string[]): (counter: string, base: string
 /** How SQLite keeps a field: it can't change a column's type, and money is two columns that check each other. */
 const storedAs = (type: string) => (type === "money" ? "money" : ["number", "integer", "boolean"].includes(type) ? "number" : "text");
 
-/** What a field is in the database: as recorded with the last deploy, else as its column is there. */
-function fieldInDatabase(field: Field, recorded: Field | undefined, columns: ReadonlyMap<string, TableColumn>): Field {
-  if (recorded) return recorded;
-  const isMoney = columns.has(`${field.name}__currency`.toLowerCase());
-  return { name: field.name, type: isMoney ? "money" : (columns.get(field.name.toLowerCase())?.stores ?? field.type) };
+/**
+ * The type a field has in the database when the app can't use it as it is there; else null. The column says it, unless the
+ * last deploy had the field as it is now: that app works with the column it has. The record alone can be wrong.
+ */
+function otherType(field: Field, recorded: Field | undefined, columns: ReadonlyMap<string, TableColumn>): string | null {
+  const stores = columns.get(field.name.toLowerCase())?.stores;
+  const there = stores === "number" && columns.has(`${field.name}__currency`.toLowerCase()) ? "money" : (stores ?? recorded?.type);
+  const wanted = storedAs(field.type);
+  if (there === undefined || storedAs(there) === wanted || (recorded && storedAs(recorded.type) === wanted)) return null;
+  return recorded && storedAs(recorded.type) === storedAs(there) ? recorded.type : there;
 }
 
-function typeRefusal(entity: string, before: Field, after: Field): EntityRefusal {
+function typeRefusal(entity: string, before: string, after: Field): EntityRefusal {
   return {
     code: "FIELD_TYPE_CHANGE_UNSUPPORTED",
-    message: `The field "${after.name}" of "${entity}" is ${before.type} in the database and ${after.type} in the app you deploy. That can't be changed in a table that exists. Nothing was deployed.`,
-    remediation: `Set "${after.name}" back to ${before.type}, and add a field with another name for the ${after.type} values.`,
+    message: `The field "${after.name}" of "${entity}" is ${before} in the database and ${after.type} in the app you deploy. That can't be changed in a table that exists. Nothing was deployed.`,
+    remediation: `Set "${after.name}" back to ${before}, and add a field with another name for the ${after.type} values.`,
   };
 }
 
@@ -162,12 +167,12 @@ export async function entityMigrations(input: EntityMigrationInput): Promise<{ o
     const changed = new Set<string>();
     for (const field of entity.fields) {
       if (!has(field.name)) continue;
-      const there = fieldInDatabase(
+      const there = otherType(
         field,
         before.find((f) => f.name === field.name),
         columns,
       );
-      if (storedAs(there.type) === storedAs(field.type)) continue;
+      if (there === null) continue;
       if (!onlyAdd) return { ok: false, error: typeRefusal(entity.name, there, field) };
       changed.add(field.name);
     }

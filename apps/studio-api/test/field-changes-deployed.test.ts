@@ -143,6 +143,13 @@ describe("a database that is not as Studio had it on record", () => {
     expect(ran).toHaveLength(count);
   });
 
+  it("a wrong type on record doesn't block a field that the table has as the app wants it", async () => {
+    const t = await withDatabase("wrong-type");
+    await t.p.ship("preview");
+    await t.changeRecord((state) => (state.entities[0].fields[0].type = "number"));
+    expect(await t.deploy(notes("title", "body"))).toEqual(["9004_add_column__notes_body.sql"]);
+  });
+
   it("a custom migration that loses a column is still found out after the record was read from the database", async () => {
     const t = await withDatabase("lint-after-read");
     vi.spyOn(t.fake, "putScript").mockRejectedValueOnce(new Error("upload failed"));
@@ -246,6 +253,15 @@ describe("custom migrations", () => {
     expect(await customs()).toHaveLength(4);
   });
 
+  it("one whose name is on record without its SQL is held against what ran", async () => {
+    const { p, changeRecord } = await withDatabase("custom-name-only");
+    for (const table of ["one", "two"]) await studioDb.prepare(`DROP TABLE IF EXISTS ${table}`).run();
+    expect((await p.ship("preview", { migrations: [{ name: "9910_a.sql", sql: add("one") }] })).status).toBe(200);
+    await changeRecord((state) => delete state.appliedMigrationSql["9910_a.sql"]);
+    expect((await p.ship("preview", { migrations: [{ name: "9910_a.sql", sql: add("two") }] })).body.error.code).toBe("CUSTOM_MIGRATION_NAME_USED");
+    expect((await p.ship("preview", { migrations: [{ name: "9910_a.sql", sql: add("one") }] })).status).toBe(200);
+  });
+
   it("one whose name ran unrecorded with other SQL is refused, not skipped, and does not block the next deploy", async () => {
     const { p, fake } = await withDatabase("custom-half-way");
     for (const table of ["one", "two"]) await studioDb.prepare(`DROP TABLE IF EXISTS ${table}`).run();
@@ -273,5 +289,17 @@ describe("moving a sandbox to the account", () => {
     const confirmed = await move({ confirmDestructive: true, confirmedMigrationNames: ["9002_drop_column__notes_body.sql"] });
     expect(confirmed.status, JSON.stringify(confirmed.body)).toBeLessThan(300);
     expect(await t.columns()).toEqual(["title"]);
+  });
+
+  it("to a database that has nothing isn't refused for data that isn't there", async () => {
+    const t = await withDatabase("move-empty");
+    await t.p.ship("preview");
+    await t.deploy(notes("title", "body"));
+    await t.p.edit({ type: "update_entity", entity: notes("title") });
+    await t.p.ok(`/api/projects/${t.p.project}/sandbox/deploy`, {});
+    vi.spyOn(t.fake, "getDatabase").mockResolvedValueOnce(null);
+    const move = () => t.p.call(`/api/projects/${t.p.project}/sandbox/promote-to-byoc`, {});
+    expect((await move()).body.error.code).toBe("DATABASE_NOT_AS_RECORDED");
+    expect((await t.p.plan("preview")).body.d1.destructiveWarnings).toEqual([]);
   });
 });

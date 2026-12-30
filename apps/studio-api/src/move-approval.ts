@@ -112,28 +112,6 @@ export async function moveApprovalOf(
 }
 
 /**
- * Story 14.44: a move that would drop a field's or an entity's values is refused unless they were confirmed by name. The move
- * window has nothing to confirm with, so the answer names the page that has.
- */
-export function refuseUnconfirmedDrops(
-  body: { confirmDestructive?: boolean | undefined; confirmedMigrationNames?: readonly string[] | undefined } | undefined,
-  envName: MoveEnv,
-  { plan, entityChanges }: { plan: MovePlan; entityChanges: ReadonlyArray<{ name: string }> },
-): Response | null {
-  const pending = new Set(plan.d1.pendingMigrations);
-  const drops = entityChanges.map((m) => m.name).filter((name) => pending.has(name) && /^\d+_drop_/.test(name));
-  const confirmed = new Set(body?.confirmDestructive === true ? body.confirmedMigrationNames : []);
-  if (drops.every((name) => confirmed.has(name))) return null;
-  const error = {
-    code: "MOVE_DELETES_DATA",
-    message: `This would delete fields or entities, with their values, from the database of ${envName}. Nothing was deployed to ${envName}.`,
-    remediation: "Deploy it from the Deploys page instead: it shows what is deleted and asks you to confirm.",
-    requiredMigrationNames: drops,
-  };
-  return Response.json({ ok: false, error }, { status: 422 });
-}
-
-/**
  * Right before an environment is deployed: a conflict when it is connected to another account than the one the move goes
  * to, or when its migrations are no longer those that were approved.
  */
