@@ -16,6 +16,7 @@ import { recordedAfter } from "./recorded-after.ts";
 import { wasCommittedAs } from "../../../packages/mcp-server/src/repeated-ops.ts";
 import { ACCESS_ENDED_CLOSE_CODE, SOCKET_ID_PATTERN, mayHoldSocket, openSockets, socketSessionTag, socketTokenTag, socketUserTag } from "./socket-access.ts";
 import { InboxPusher } from "./push/send.ts";
+import { answerBlueprintPart } from "./blueprint-export.ts";
 import { catalog } from "@tangebricks/assembler/catalog";
 
 const DurableObjectBase = (await import("cloudflare:workers")
@@ -889,6 +890,7 @@ CREATE TABLE IF NOT EXISTS studio_audit_logs (
 );
 CREATE INDEX IF NOT EXISTS studio_audit_logs_org_idx ON studio_audit_logs(org_id, ts DESC);
 CREATE INDEX IF NOT EXISTS studio_audit_logs_project_idx ON studio_audit_logs(project_id, ts DESC);
+CREATE INDEX IF NOT EXISTS studio_audit_logs_actor_idx ON studio_audit_logs(actor_id, ts DESC);
 
 CREATE TABLE IF NOT EXISTS project_retention_settings (
   project_id TEXT NOT NULL,
@@ -1164,6 +1166,7 @@ export async function ensureStudioD1Schema(db: D1Like): Promise<void> {
     ),
     db.prepare("CREATE INDEX IF NOT EXISTS studio_audit_logs_org_idx ON studio_audit_logs(org_id, ts DESC)"),
     db.prepare("CREATE INDEX IF NOT EXISTS studio_audit_logs_project_idx ON studio_audit_logs(project_id, ts DESC)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS studio_audit_logs_actor_idx ON studio_audit_logs(actor_id, ts DESC)"), // Story 16.8: what one person did
     db.prepare(
       "CREATE TRIGGER IF NOT EXISTS trg_studio_audit_logs_no_delete BEFORE DELETE ON studio_audit_logs BEGIN SELECT RAISE(ABORT, 'AUDIT_LOG_IMMUTABLE: UPDATE and DELETE are forbidden on studio_audit_logs'); END",
     ),
@@ -3469,6 +3472,8 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
         { status: 200 },
       );
     }
+
+    if (request.method === "GET" && url.pathname === "/export-part") return answerBlueprintPart(this.ctx.storage.sql, url.searchParams);
 
     if (request.method === "GET" && url.pathname === "/export") {
       const revParam = url.searchParams.get("revision");
