@@ -599,7 +599,8 @@ curl -X POST "$APP/api/auth/account/delete" -b cookies.txt -H "Origin: $APP" -H 
 - **Email change** needs an account whose email is proven (403 `EMAIL_NOT_VERIFIED`) and an email sender (404 without one).
   Asking for an address that already has an account gets the same answer, and no mail. The code works for 5 minutes, for
   the user who asked, with 3 wrong guesses (400 `INVALID_CODE`). Afterwards the other sessions are signed out, a password
-  reset link still in the old mailbox stops working, and the old address is told. Passkeys stay.
+  reset link still in the old mailbox stops working, and the old address is told. Passkeys stay. A sign-in with the old email
+  that is under way at that moment fails.
   Linked GitHub, Google, Microsoft and Apple sign-ins are removed: one with the old address, such as a former employer's
   account, would otherwise still open the account. The user can link them again when the address matches. Signing in with the old one starts
   a new, separate account under the old address. If the answer says `otherSessionsRevoked: false` and `providersUnlinked: false`, the email did change but

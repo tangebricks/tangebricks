@@ -14,6 +14,7 @@ import { hashPassword, verifyPasswordHash } from "./password.ts";
 import { checkedProvidersPlugin, configuredSocialProviders, linkRefusal, refuseUnverifiedEmail } from "./social-sign-in.ts";
 import type { SocialEnv } from "./social-sign-in.ts";
 import { linkedOnce } from "./one-link.ts";
+import { dropSessionOfOtherEmail } from "./end-access.ts";
 import { dropAccountWithAnother, dropLinkOfOtherEmail, dropSessionOfRemovedLink, otherEmailRefusal, refusedLinkLocation } from "./provider-links.ts";
 import { PROVIDER_TOKEN_PATHS, askedOf, withoutTokens } from "./provider-tokens.ts";
 import type { ProviderTokenOptions } from "./provider-tokens.ts";
@@ -137,30 +138,22 @@ async function signInDestination(ctx: SigningInContext | null | undefined): Prom
 }
 
 /** Makes the session of the user who passed the second factor. Server-only: it has no HTTP route. */
-function completeSecondFactorPlugin(db: D1Like, { id: userId, email: provenEmail, endWaiting }: NonNullable<AuthEmailOptions["secondFactorPassedBy"]>) {
+function completeSecondFactorPlugin(db: D1Like, { id: userId, endWaiting }: NonNullable<AuthEmailOptions["secondFactorPassedBy"]>) {
   return {
     id: "core-auth-two-factor",
     endpoints: {
       completeSecondFactor: createAuthEndpoint.serverOnly({ method: "POST" }, async (ctx) => {
         const remember = (ctx.body as { remember?: unknown } | undefined)?.remember !== false;
         const user = await ctx.context.internalAdapter.findUserById(userId);
+        // Refused by the hook on new sessions when the email is no longer the one the first step was for (stories 14.21, 14.36).
         const session = user ? await ctx.context.internalAdapter.createSession(user.id, !remember) : null;
         if (!user || !session) throw new APIError("UNAUTHORIZED", { code: "SIGN_IN_FAILED", message: "sign in again" });
-        // An email change ends the user's sessions in a batch after it wrote the email: this one goes with that batch, or
-        // sees the new email here (story 14.21).
-        const ended = await db
-          .prepare('DELETE FROM "session" WHERE "id" = ? AND NOT EXISTS (SELECT 1 FROM "user" WHERE "id" = ? AND "email" = ?)')
-          .bind(session.id, userId, provenEmail)
-          .run();
         // What ends a user's access (`endAccessStatements`) ends their waiting sign-ins in the same batch, so this session goes
         // with it too, or finds its waiting sign-in gone (story 14.22). After an error nobody gets this session: it goes.
-        const mine = Number(ended.meta?.changes ?? 0) === 0;
-        const finished =
-          mine &&
-          (await endWaiting(session.id).catch(async (error: unknown) => {
-            await db.prepare('DELETE FROM "session" WHERE "id" = ?').bind(session.id).run();
-            throw error;
-          }));
+        const finished = await endWaiting(session.id).catch(async (error: unknown) => {
+          await db.prepare('DELETE FROM "session" WHERE "id" = ?').bind(session.id).run();
+          throw error;
+        });
         if (!finished) {
           throw new APIError("UNAUTHORIZED", { code: "SIGN_IN_FAILED", message: "sign in again" });
         }
@@ -476,6 +469,9 @@ export function createBetterAuth(
   let promotingToVerified = false;
   // Story 14.9: the existing user a provider is being linked to in this request, and the email it was allowed for.
   let linking: { userId: string; email: string } | null = null;
+  // Story 14.36: the email each user had when this request first looked them up, or proved in the first of two steps.
+  const startedFor = new Map<string, string>();
+  if (email.secondFactorPassedBy) startedFor.set(email.secondFactorPassedBy.id, email.secondFactorPassedBy.email);
   // Story 3.3: a send after the answer when the Worker can (waitUntil), else before it.
   const deliver = async (message: TransactionalEmail): Promise<void> => {
     const task = sendAuthEmail(mailer!, env, message);
@@ -491,7 +487,9 @@ export function createBetterAuth(
   };
 
   return betterAuth({
-    database: linkedOnce(hashedSessionDatabase(getAdapter, env.DB)) as unknown as Record<string, unknown>,
+    database: linkedOnce(hashedSessionDatabase(getAdapter, env.DB), (user) => {
+      if (!startedFor.has(user.id)) startedFor.set(user.id, user.email);
+    }) as unknown as Record<string, unknown>,
     // Always the request's origin: PX_APP_BASE_URL only shapes email links, so OAuth redirect URIs never move.
     baseURL: requestOrigin,
     basePath: "/api/auth",
@@ -594,13 +592,25 @@ export function createBetterAuth(
               remember: signingIn?.body?.rememberMe !== false,
               ...(returnTo !== undefined ? { returnTo } : {}),
               ...(provider ? { provider } : {}),
+              ...(startedFor.has(session.userId) ? { email: startedFor.get(session.userId)! } : {}),
             });
             throw new APIError("FORBIDDEN", { code: TWO_FACTOR_REQUIRED, message: "this account needs a second factor to sign in" });
           },
           after: async (session: { id: string; userId: string }, ctx: unknown) => {
-            const provider = signInProvider(ctx as SigningInContext | null | undefined);
-            const refused = provider && (await dropSessionOfRemovedLink(env.DB, session, provider));
-            if (refused) throw new APIError("CONFLICT", { ...refused });
+            const request = ctx as SigningInContext | null | undefined;
+            const provider = signInProvider(request);
+            if (provider) {
+              const refused = await dropSessionOfRemovedLink(env.DB, session, provider);
+              if (refused) throw new APIError("CONFLICT", { ...refused });
+              return;
+            }
+            // Story 14.36: every other sign-in is for the email it began with. A signed-in caller's new session (a password
+            // change makes one) is for the email of the session they came with. A passkey is not tied to an email.
+            const caller = request?.context?.session?.user;
+            const began = caller?.id === session.userId ? caller.email : startedFor.get(session.userId);
+            if (began !== undefined && (await dropSessionOfOtherEmail(env.DB, session, began))) {
+              throw new APIError("UNAUTHORIZED", { code: "SIGN_IN_FAILED", message: "sign in again" });
+            }
           },
         },
       },
