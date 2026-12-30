@@ -101,7 +101,8 @@ export async function suspendStatements(
   const first = db
     .prepare(
       `INSERT INTO studio_suspensions (kind, id, reason, suspended_at, suspended_by, address_digest, person) VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL)
-       ON CONFLICT(kind, id) DO UPDATE SET reason = ?3, suspended_at = ?4, suspended_by = ?5`,
+       ON CONFLICT(kind, id) DO UPDATE SET reason = ?3, suspended_at = ?4, suspended_by = ?5,
+         address_digest = COALESCE(?6, address_digest)`,
     )
     .bind(target.kind, target.id, by.reason, by.at, by.operatorId, digest);
   if (target.kind === "organization") return [first];

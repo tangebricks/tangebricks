@@ -1,12 +1,15 @@
 import { ArrowsClockwiseIcon } from "@phosphor-icons/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { StudioApiError, checkProjectEnvironmentDrift } from "../../api.ts";
 import type { ProjectDeployEnvironmentRecord } from "../../api.ts";
+import { needsConnectAgain } from "../../copy/cloudflare-sign-in.ts";
 import { DRIFT_COPY as copy } from "../../copy/drift.ts";
-import { describeError } from "../../copy/errors.ts";
+import { describeError, errorCodeOf, errorText } from "../../copy/errors.ts";
 import { ENVIRONMENTS_UPDATED_EVENT, environmentsKey } from "../../data/environments.ts";
 import { activeRoleOf, can, useCan } from "../../data/permissions.ts";
 import { useStudioStore } from "../../store.ts";
+import { useConnectAgain } from "../_shared/connect-again.ts";
 import { Button } from "../../ui/button.tsx";
 import { Callout } from "../../ui/callout.tsx";
 import { Tag } from "../../ui/tag.tsx";
@@ -42,6 +45,11 @@ export function DriftCheck({ env, record }: DriftCheckProps) {
       window.dispatchEvent(new CustomEvent(ENVIRONMENTS_UPDATED_EVENT));
     },
   });
+  const connectAgain = useConnectAgain(env);
+  // Another connection: what the last check found about the old one no longer holds.
+  const tokenRef = record?.target?.tokenRef;
+  const { reset } = check;
+  useEffect(() => reset(), [tokenRef, reset]);
   if (!record) return null;
 
   const deployed = record.deployedRev !== null && record.deployedRev !== undefined;
@@ -51,6 +59,13 @@ export function DriftCheck({ env, record }: DriftCheckProps) {
   const blueprint = drift?.blueprintDrift;
   const outOfBand = drift?.outOfBandDrift ?? [];
   const failure = check.isError ? describeError(check.error) : null;
+  // Story 16.6: Studio could not read the account, so the report is only its own half and "In sync" would claim too much.
+  const read = (checked ? check.data?.environment.drift : undefined) ?? record.drift;
+  const unread = read?.status === "unknown";
+  const failedCode = errorCodeOf(check.error);
+  // After the access ended, the environment itself says that its connection is gone.
+  const endedCode = [failedCode, unread ? read.code : null, record.status === "token_revoked" ? "TOKEN_REVOKED" : null].find(needsConnectAgain) ?? null;
+  const again = connectAgain(endedCode);
   const run = () => {
     if (!can("deploy", activeRoleOf(useStudioStore.getState())).allowed) return;
     check.mutate();
@@ -62,7 +77,7 @@ export function DriftCheck({ env, record }: DriftCheckProps) {
         <span data-testid={`env-drift-status-${env}`} className="flex shrink-0">
           {!deployed ? (
             <Tag status="neutral">{copy.notDeployed}</Tag>
-          ) : !drift ? (
+          ) : !drift || (unread && drift.inSync) ? (
             <Tag status="neutral">{copy.notChecked}</Tag>
           ) : (
             <Tag status={drift.inSync ? "ok" : "warn"}>{drift.inSync ? copy.inSync : copy.driftFound}</Tag>
@@ -106,7 +121,26 @@ export function DriftCheck({ env, record }: DriftCheckProps) {
           </Callout>
         </div>
       ) : null}
-      {failure ? (
+      {unread && !again && !failure ? (
+        <p role="status" data-testid={`env-drift-unread-${env}`} className="type-body text-text-secondary">
+          {copy.unread}
+        </p>
+      ) : null}
+      {again ? (
+        <div role="status" data-testid={`env-access-ended-${env}`} className="flex min-w-0 flex-col items-start gap-2">
+          <p className="type-body text-text-secondary">{errorText(endedCode)}</p>
+          <Button
+            size="dense"
+            data-testid={`env-connect-again-${env}`}
+            disabled={again.disabledReason !== null}
+            disabledReason={again.disabledReason ?? ""}
+            onClick={again.onClick}
+          >
+            {again.label}
+          </Button>
+        </div>
+      ) : null}
+      {failure && !(again && failedCode === endedCode) ? (
         <div role="alert" data-testid={`check-drift-error-${env}`}>
           <Callout variant="danger" title={copy.checkFailed} {...(failure.details ? { details: failure.details } : {})}>
             {failure.text}

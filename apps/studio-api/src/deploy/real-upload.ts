@@ -2,7 +2,7 @@
 import { lockOfFiles, sha256Hex } from "@tangebricks/assembler";
 import { projectSecrets } from "../project-signing.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
-import { decryptSecretValue } from "../secrets-vault.ts";
+import { openVaultValue, SECRET_UNREADABLE } from "../root-keys.ts";
 import { secretServes } from "../secret-scope.ts";
 import { RESERVED_SECRET_NAMES } from "../reserved-secret-names.ts";
 import { realUploadCompatibilityFlags } from "../generated-secrets.ts";
@@ -151,7 +151,6 @@ export async function prepareRealWorkerUpload(
     PX_TELEMETRY_WEBHOOK_SECRET: signing.webhook,
   };
   // Brick secrets: the vault's plaintext, decrypted here and sent only in the secret's own request body.
-  const vaultKey = env.PX_VAULT_KEY ?? env.BETTER_AUTH_SECRET;
   for (const [name, value] of Object.entries(params.configuredSecretValues)) {
     if (!value.startsWith("sealed:")) continue;
     if (RESERVED_SECRET_NAMES.has(name)) continue; // story 14.45: a plan refuses it; a rollback to before that keeps Studio's own
@@ -170,7 +169,13 @@ export async function prepareRealWorkerUpload(
     if (!secretServes(row.env_scope, envName, { promoted: true })) {
       throw new StudioDeployRefusal("SECRET_NOT_IN_VAULT", `The secret ${name} was saved for ${row.env_scope} only while this deploy ran: plan again.`, 422);
     }
-    secrets[name] = await decryptSecretValue(row.ciphertext_b64, row.iv_b64, vaultKey);
+    secrets[name] = await openVaultValue(env, row.ciphertext_b64, row.iv_b64).catch(() => {
+      throw new StudioDeployRefusal(
+        SECRET_UNREADABLE,
+        `The secret ${name} is saved, but Studio has no key that opens it. Nothing was uploaded and the value was not changed: the people who run this Studio can set the key it was saved with (docs/running-a-studio.md, "Keys").`,
+        500,
+      );
+    });
   }
   return {
     ...composed?.fields,

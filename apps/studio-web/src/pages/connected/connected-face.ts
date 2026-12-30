@@ -1,4 +1,5 @@
 import type { CloudflareTokenMetadataSummary, ConnectedProjectShadowEntry, ConnectedProjectTimelineEntry } from "../../api.ts";
+import { CLOUDFLARE_SIGN_IN_COPY } from "../../copy/cloudflare-sign-in.ts";
 import { CONNECTED_COPY } from "../../copy/connected.ts";
 import { absoluteTime } from "../../copy/time.ts";
 import type { Status } from "../../ui/tag.tsx";
@@ -60,6 +61,11 @@ function isAnalyticsOnlyToken(token: { scopes: string[] }): boolean {
   return token.scopes.includes("analytics:read") && token.scopes.every((scope) => scope.startsWith("analytics:"));
 }
 
+/** The account, and how it is connected: the token's last characters, or signed in (which has none). */
+function tokenName(token: CloudflareTokenMetadataSummary): string {
+  return `${token.accountName} (${token.signedIn ? CLOUDFLARE_SIGN_IN_COPY.signedInShort : `…${token.tokenLast4}`})`;
+}
+
 /** The vault's active tokens, as the add sheet lists them (the server's order). */
 function activeTokens(tokens: CloudflareTokenMetadataSummary[] | undefined): CloudflareTokenMetadataSummary[] {
   return (tokens ?? []).filter((t) => t.status === "active");
@@ -72,14 +78,14 @@ export function replaceTokenOptions(tokens: CloudflareTokenMetadataSummary[] | u
     { value: "", label: CONNECTED_COPY.keepToken },
     ...sorted.map((t) => ({
       value: t.tokenRef,
-      label: `${t.accountName} (…${t.tokenLast4})${isAnalyticsOnlyToken(t) ? CONNECTED_COPY.analyticsOnly : ""}${t.tokenRef === currentRef ? CONNECTED_COPY.current : ""}`,
+      label: `${tokenName(t)}${isAnalyticsOnlyToken(t) ? CONNECTED_COPY.analyticsOnly : ""}${t.tokenRef === currentRef ? CONNECTED_COPY.current : ""}`,
     })),
   ];
 }
 
 /** The add sheet's token choices. */
 export function addTokenOptions(tokens: CloudflareTokenMetadataSummary[] | undefined): Array<{ value: string; label: string }> {
-  return activeTokens(tokens).map((t) => ({ value: t.tokenRef, label: `${t.accountName} (…${t.tokenLast4})` }));
+  return activeTokens(tokens).map((t) => ({ value: t.tokenRef, label: tokenName(t) }));
 }
 
 const DATASET = /^[a-z][a-z0-9_]{0,63}$/;

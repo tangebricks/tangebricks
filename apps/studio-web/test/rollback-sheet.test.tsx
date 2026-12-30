@@ -9,6 +9,8 @@ import { DONE_NOT_RECORDED } from "../src/copy/deploys.ts";
 import type { EnvironmentDeploymentRecordPayload, RollbackReviewPayload } from "../src/api.ts";
 import { rollbackBlockedReason } from "../src/pages/deploys/rollback-face.ts";
 import { RollbackSheet } from "../src/pages/deploys/rollback-sheet.tsx";
+import { environmentsKey } from "../src/data/environments.ts";
+import { useCloudflareConnect } from "../src/data/cloudflare-sign-in.ts";
 import { useStudioStore } from "../src/store.ts";
 
 const isDisabled = (el: HTMLElement) => el.hasAttribute("disabled") || el.getAttribute("aria-disabled") === "true";
@@ -128,6 +130,19 @@ describe("the rollback sheet (story 11.5)", () => {
     const left = await screen.findByTestId("rollback-secrets-left");
     expect(left.textContent).toContain("MAIL_KEY: sec_mail is saved for production only");
     expect(left.textContent).toContain("SMS_KEY: sec_sms is no longer saved");
+  });
+
+  it("story 16.6: when the access to the account ended, the dry run offers Connect again", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => json({ ok: false, error: { code: "CLOUDFLARE_ACCESS_ENDED", message: "x" } }, 403));
+    const client = newClient();
+    client.setQueryData(environmentsKey("acme"), {
+      activeToken: null,
+      environments: [{ envName: "preview", accountName: "Acme", target: { tokenRef: "tok_old" } }],
+    });
+    render(sheet(client));
+    fireEvent.click(await screen.findByRole("button", { name: "Connect again" }));
+    expect(useCloudflareConnect.getState().view).toMatchObject({ kind: "connect", replacing: { tokenRef: "tok_old" } });
+    useCloudflareConnect.setState({ view: null });
   });
 
   it("shows the dry run before the confirm, then rolls the code back only, with the data kept", async () => {

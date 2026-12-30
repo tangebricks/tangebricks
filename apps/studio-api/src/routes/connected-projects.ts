@@ -330,7 +330,7 @@ export function createConnectedProjectRoutes(appOptions: ConnectedProjectRoutesO
     const statusPromise = (async (): Promise<StatusResult> => {
       let key: string;
       try {
-        key = await readStatusKey(row, c.env.PX_VAULT_KEY);
+        key = await readStatusKey(row, c.env);
       } catch {
         return { ok: false, error: "STATUS_KEY_UNREADABLE" };
       }

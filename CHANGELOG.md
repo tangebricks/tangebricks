@@ -333,6 +333,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Connect Cloudflare by signing in, instead of pasting a token.** A person signs in at Cloudflare, comes back to the page
+  they were on and chooses the account to deploy to. Studio checks the account's rights before it connects anything, renews
+  the access by itself, and tells Cloudflare when the account is disconnected. When a deploy, a rollback or a drift check
+  finds that the access ended, Studio offers **Connect again**, which replaces the old connection in every project of the
+  organization. It is off until the person who runs the Studio registers an OAuth client at Cloudflare and sets
+  `PX_CLOUDFLARE_OAUTH_CLIENT_ID` and `PX_CLOUDFLARE_OAUTH_CLIENT_SECRET`; without them nothing changes, and pasting a token
+  works as before. It was tested against a stand-in, not yet against the real Cloudflare. See
+  [Let people connect Cloudflare by signing in](docs/connect-cloudflare-sign-in.md).
 - **A created app has a typed client for its own API** (#174). `client/api.ts` is a small `fetch` client with no dependency,
   for a browser, a Worker or a script, with a session cookie or an API key. Its types are made from the app's
   `openapi.json`: a wrong field, path or query parameter does not compile. `npm run add-entity` and an upgrade write them
@@ -341,6 +349,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Running a Studio for other people** ([docs](docs/running-a-studio.md)). A daily clean-up that deletes what has ended, when you give
   Studio a cron trigger; `GET /healthz`, which says whether Studio and its database work, for an uptime check; and how to set alerts for
   errors and spending in Cloudflare. A Studio you run for yourself needs none of it, and nothing is on until you turn it on.
+- **Each of Studio's own keys can be replaced without losing a saved secret** ([docs](docs/running-a-studio.md#keys)). Keep the old
+  key beside the new one (`PX_VAULT_KEY_OLD`, `PX_CONN_KEY_OLD`, `PX_TOKEN_KEK_OLD`): saved values open with either, an operator
+  route encrypts them again with the new one, and says when the old one can go. `PX_TELEMETRY_SECRET_OLD` keeps the reports of
+  deployed apps coming until each is deployed again. The docs also say what to do when a key leaked. A Studio without a second
+  key works as before.
 - **Sign-up controls for a Studio you run for other people** ([docs](docs/sign-up-controls.md)). Settings for invite-only sign-up with
   a waiting list, a confirmed email address, and a Turnstile bot check; operator routes to invite people, and to stop new
   accounts or new sandboxes and deploys at once. `PX_STUDIO_LIMITS` limits how many organizations, projects, sandboxes, sandbox

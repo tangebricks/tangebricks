@@ -237,13 +237,6 @@ export interface TokenKekConfig {
   keyring?: Record<number, string>;
 }
 
-export interface RotateKekResult {
-  fromKekVersion: number;
-  toKekVersion: number;
-  rotatedCount: number;
-  rotatedTokenRefs: string[];
-}
-
 interface DeployTokenRow {
   token_ref: string;
   org_id: string;
@@ -337,6 +330,11 @@ async function importRawDekCryptoKey(rawDekBytes: Uint8Array<ArrayBuffer>) {
   return crypto.subtle.importKey("raw", rawDekBytes, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
 }
 
+export function currentKekVersionOf(env: Pick<StudioApiEnv, "PX_TOKEN_KEK_VERSION">): number {
+  const version = env.PX_TOKEN_KEK_VERSION ? Number.parseInt(env.PX_TOKEN_KEK_VERSION, 10) : 1;
+  return Number.isFinite(version) && version >= 1 ? version : 1;
+}
+
 function resolveKekConfig(envOrConfig?: StudioApiEnv | TokenKekConfig): Required<TokenKekConfig> {
   if (!envOrConfig) {
     return missingKek();
@@ -344,8 +342,7 @@ function resolveKekConfig(envOrConfig?: StudioApiEnv | TokenKekConfig): Required
 
   if ("STUDIO_DB" in envOrConfig || "BLUEPRINT_DO" in envOrConfig) {
     const env = envOrConfig as StudioApiEnv;
-    const versionRaw = env.PX_TOKEN_KEK_VERSION ? Number.parseInt(env.PX_TOKEN_KEK_VERSION, 10) : 1;
-    const currentKekVersion = Number.isFinite(versionRaw) && versionRaw >= 1 ? versionRaw : 1;
+    const currentKekVersion = currentKekVersionOf(env);
     const currentKek = env.PX_TOKEN_KEK && env.PX_TOKEN_KEK.trim().length > 0 ? env.PX_TOKEN_KEK.trim() : missingKek();
     const keyring: Record<number, string> = {
       ...env.PX_TOKEN_KEK_MAP,
@@ -372,13 +369,16 @@ function resolveKekConfig(envOrConfig?: StudioApiEnv | TokenKekConfig): Required
   };
 }
 
-function resolveKekForVersion(kekVersion: number, envOrConfig?: StudioApiEnv | TokenKekConfig, tokenRef?: string): string {
-  const resolved = resolveKekConfig(envOrConfig);
-  const secret = resolved.keyring[kekVersion];
-  if (!secret || secret.trim().length === 0) {
-    throw new DeployTokenVaultError("KEK_VERSION_NOT_FOUND", `No Key Encryption Key configured for kekVersion ${kekVersion}`, tokenRef);
-  }
-  return secret;
+/**
+ * The keys that may have wrapped a token's own key: that of its version first, then the others. The version alone does not
+ * decide (story 16.10): an operator may replace PX_TOKEN_KEK and keep its number, with the old key in PX_TOKEN_KEK_OLD.
+ */
+function keksToTry(kekVersion: number, envOrConfig?: StudioApiEnv | TokenKekConfig): { keks: string[]; knownVersion: boolean } {
+  const { keyring, currentKek } = resolveKekConfig(envOrConfig);
+  const old = (envOrConfig as StudioApiEnv).PX_TOKEN_KEK_OLD;
+  const ofVersion = keyring[kekVersion];
+  const keks = [ofVersion, currentKek, old, ...Object.values(keyring)].flatMap((kek) => (typeof kek === "string" && kek.trim() ? [kek.trim()] : []));
+  return { keks: [...new Set(keks)], knownVersion: Boolean(ofVersion?.trim()) };
 }
 
 function parseScopesColumn(raw: string): string[] {
@@ -667,22 +667,26 @@ export async function listPendingDeployTokenRefs(db: D1Like, orgId: string, crea
 
 /** Opens what sealTokenText sealed; a changed or foreign value is TOKEN_TAMPERED. */
 export async function openTokenText(sealed: SealedTokenText, tokenRef: string, envOrKek?: StudioApiEnv | TokenKekConfig): Promise<string> {
-  const kekSecret = resolveKekForVersion(sealed.kekVersion, envOrKek, tokenRef);
-  const kekKey = await deriveKekCryptoKey(kekSecret);
+  const { keks, knownVersion } = keksToTry(sealed.kekVersion, envOrKek);
+  const wrappedDekBytes = base64ToBytes(sealed.wrappedDek);
+  const dekIvBytes = base64ToBytes(sealed.dekIv);
 
-  let rawDekBytes: Uint8Array<ArrayBuffer>;
-  try {
-    const wrappedDekBytes = base64ToBytes(sealed.wrappedDek);
-    const dekIvBytes = base64ToBytes(sealed.dekIv);
-    const unwrappedBuffer = await crypto.subtle.decrypt({ name: "AES-GCM", iv: dekIvBytes }, kekKey, wrappedDekBytes);
-    rawDekBytes = new Uint8Array(unwrappedBuffer);
-  } catch (err) {
-    if (err instanceof DeployTokenVaultError) {
-      throw err;
+  let rawDekBytes: Uint8Array<ArrayBuffer> | null = null;
+  for (const kek of keks) {
+    try {
+      rawDekBytes = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: dekIvBytes }, await deriveKekCryptoKey(kek), wrappedDekBytes));
+      break;
+    } catch {
+      // Not this key, or the row was changed.
+    }
+  }
+  if (!rawDekBytes) {
+    if (!knownVersion) {
+      throw new DeployTokenVaultError("KEK_VERSION_NOT_FOUND", `No Key Encryption Key configured for kekVersion ${sealed.kekVersion}`, tokenRef);
     }
     throw new DeployTokenVaultError(
       "TOKEN_TAMPERED",
-      `Failed to unwrap DEK for token "${tokenRef}" (ciphertext or wrapped_dek integrity check failed)`,
+      `Failed to unwrap DEK for token "${tokenRef}" (ciphertext or wrapped_dek integrity check failed, or it was sealed with a PX_TOKEN_KEK that Studio does not have)`,
       tokenRef,
     );
   }
@@ -818,84 +822,6 @@ export async function revokeDeployToken(db: D1Like, tokenRef: string, options: R
   };
 }
 
-export async function rotateDeployTokenKek(
-  db: D1Like,
-  options: {
-    fromKekVersion: number;
-    fromKek: string;
-    toKekVersion: number;
-    toKek: string;
-    orgId?: string;
-  },
-  passesLeft = 3,
-): Promise<RotateKekResult> {
-  await ensureStudioD1Schema(db);
-
-  const query = options.orgId
-    ? `SELECT token_ref, org_id, ciphertext, iv, wrapped_dek, dek_iv, kek_version
-       FROM deploy_tokens
-       WHERE status = 'active' AND kek_version = ? AND org_id = ?`
-    : `SELECT token_ref, org_id, ciphertext, iv, wrapped_dek, dek_iv, kek_version
-       FROM deploy_tokens
-       WHERE status = 'active' AND kek_version = ?`;
-
-  const stmt = options.orgId ? db.prepare(query).bind(options.fromKekVersion, options.orgId) : db.prepare(query).bind(options.fromKekVersion);
-
-  const rows = await stmt.all<{
-    token_ref: string;
-    org_id: string;
-    ciphertext: string | null;
-    iv: string | null;
-    wrapped_dek: string | null;
-    dek_iv: string | null;
-    kek_version: number;
-  }>();
-
-  const oldKekKey = await deriveKekCryptoKey(options.fromKek);
-  const newKekKey = await deriveKekCryptoKey(options.toKek);
-  const rotatedTokenRefs: string[] = [];
-  let changedMeanwhile = false;
-
-  for (const row of rows.results ?? []) {
-    if (!row.wrapped_dek || !row.dek_iv) continue;
-
-    const wrappedDekBytes = base64ToBytes(row.wrapped_dek);
-    const dekIvBytes = base64ToBytes(row.dek_iv);
-    let rawDekBytes: Uint8Array<ArrayBuffer>;
-    try {
-      const unwrappedBuffer = await crypto.subtle.decrypt({ name: "AES-GCM", iv: dekIvBytes }, oldKekKey, wrappedDekBytes);
-      rawDekBytes = new Uint8Array(unwrappedBuffer);
-    } catch {
-      throw new DeployTokenVaultError("TOKEN_TAMPERED", `Failed to unwrap DEK for token "${row.token_ref}" during KEK rotation`, row.token_ref);
-    }
-
-    const nextDekIv = crypto.getRandomValues(new Uint8Array(12));
-    const rewrappedDekBuffer = await crypto.subtle.encrypt({ name: "AES-GCM", iv: nextDekIv }, newKekKey, rawDekBytes);
-    rawDekBytes.fill(0);
-
-    // A sign-in renewed meanwhile (story 16.6) has a new key of its own: the old one must not be written over it.
-    const rewrapped = await db
-      .prepare(
-        `UPDATE deploy_tokens
-         SET wrapped_dek = ?, dek_iv = ?, kek_version = ?
-         WHERE token_ref = ? AND wrapped_dek = ?`,
-      )
-      .bind(bytesToBase64(new Uint8Array(rewrappedDekBuffer)), bytesToBase64(nextDekIv), options.toKekVersion, row.token_ref, row.wrapped_dek)
-      .run();
-
-    if (changedRows(rewrapped) > 0) rotatedTokenRefs.push(row.token_ref);
-    else changedMeanwhile = true;
-  }
-  if (changedMeanwhile && passesLeft > 0) rotatedTokenRefs.push(...(await rotateDeployTokenKek(db, options, passesLeft - 1)).rotatedTokenRefs);
-
-  return {
-    fromKekVersion: options.fromKekVersion,
-    toKekVersion: options.toKekVersion,
-    rotatedCount: rotatedTokenRefs.length,
-    rotatedTokenRefs,
-  };
-}
-
 export async function getDeployTokenMetadata(db: D1Like, tokenRef: string, orgId?: string): Promise<DeployTokenMetadata | null> {
   await ensureStudioD1Schema(db);
   const row = await db
@@ -977,7 +903,6 @@ export interface StudioTokenVault {
   sealToken(input: SealDeployTokenInput): Promise<DeployTokenMetadata>;
   decryptToken(tokenRef: string, context: TokenResolutionContext): Promise<string>;
   revokeToken(tokenRef: string, options: RevokeDeployTokenOptions): Promise<RevokeDeployTokenResult>;
-  rotateKek(options: { fromKekVersion: number; fromKek: string; toKekVersion: number; toKek: string; orgId?: string }): Promise<RotateKekResult>;
   getMetadata(tokenRef: string, orgId?: string): Promise<DeployTokenMetadata | null>;
   listOrgTokens(orgId: string): Promise<DeployTokenMetadata[]>;
   listAuditLog(filter: { tokenRef?: string; orgId?: string }): Promise<DeployTokenAuditEntry[]>;
@@ -989,7 +914,6 @@ export function createTokenVault(db: D1Like, envOrKek?: StudioApiEnv | TokenKekC
     sealToken: (input) => sealDeployToken(db, input, envOrKek),
     decryptToken: (tokenRef, context) => decryptToken(db, tokenRef, context, envOrKek),
     revokeToken: (tokenRef, options) => revokeDeployToken(db, tokenRef, options),
-    rotateKek: (options) => rotateDeployTokenKek(db, options),
     getMetadata: (tokenRef, orgId) => getDeployTokenMetadata(db, tokenRef, orgId),
     listOrgTokens: (orgId) => listOrgDeployTokens(db, orgId),
     listAuditLog: (filter) => listDeployTokenAuditLog(db, filter),

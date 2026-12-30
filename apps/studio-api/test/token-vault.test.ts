@@ -12,10 +12,10 @@ import {
   createStudioTokenResolver,
   decryptToken,
   listDeployTokenAuditLog,
-  rotateDeployTokenKek,
   sealDeployToken,
 } from "../src/index.ts";
 import type { StudioApiEnv } from "../src/index.ts";
+import { resealStoredValues } from "../src/root-keys.ts";
 import { MockCloudflareControlPlane, createByocProvisioner } from "../../../packages/deploy/src/target.ts";
 import type { DeployTarget } from "../../../packages/deploy/src/target.ts";
 import { joinOrgDirectly } from "./org-member.ts";
@@ -278,16 +278,9 @@ describe("Story 5.1 — Token Vault AES-256-GCM Envelope Encryption, Audit Log &
       .first<{ ciphertext: string; wrapped_dek: string; kek_version: number }>();
     expect(beforeRowA!.kek_version).toBe(1);
 
-    const rotation = await rotateDeployTokenKek(studioDb, {
-      fromKekVersion: 1,
-      fromKek: KEK_V1,
-      toKekVersion: 2,
-      toKek: KEK_V2,
-      orgId: "org_rotate",
-    });
+    const rotation = await resealStoredValues({ STUDIO_DB: studioDb, PX_TOKEN_KEK: KEK_V2, PX_TOKEN_KEK_VERSION: "2", PX_TOKEN_KEK_OLD: KEK_V1 });
 
-    expect(rotation.rotatedCount).toBe(2);
-    expect(rotation.rotatedTokenRefs.sort()).toEqual([metaA.tokenRef, metaB.tokenRef].sort());
+    expect(rotation.tables.deploy_tokens).toMatchObject({ moved: 2, left: 0 });
 
     const afterRowA = await studioDb
       .prepare("SELECT ciphertext, wrapped_dek, kek_version FROM deploy_tokens WHERE token_ref = ?")

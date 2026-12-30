@@ -12,6 +12,7 @@ import { DEFAULT_VIEW } from "../src/navigation.ts";
 import { PLAN_SHEET_COPY } from "../src/copy/deploys.ts";
 import { DeployPlanSheet } from "../src/pages/deploys/plan-sheet.tsx";
 import type { DeployPlanSheetProps } from "../src/pages/deploys/plan-sheet.tsx";
+import { useCloudflareConnect } from "../src/data/cloudflare-sign-in.ts";
 import { useStudioStore } from "../src/store.ts";
 
 const now = Date.now();
@@ -206,6 +207,25 @@ describe("Deploy plan sheet (story 11.3)", () => {
     await screen.findByTestId("deploy-plan-noop");
     expect(screen.queryByTestId("deploy-plan-not-passed")).toBeNull();
     expect(isDisabled(screen.getByTestId("deploy-plan-deploy"))).toBe(true);
+  });
+
+  it("story 16.6: when the access to the account ended, Connect again closes the plan and opens the connect sheet", async () => {
+    signIn("owner");
+    route("POST", "/api/projects/acme/environments/preview/plan", { ok: false, error: { code: "CLOUDFLARE_ACCESS_ENDED", message: "x" } }, 403);
+    route("GET", "/api/projects/acme/environments", {
+      project: "acme",
+      orgId: "org_1",
+      activeToken: null,
+      environments: [{ envName: "preview", accountName: "Acme", target: { type: "byoc", tokenRef: "tok_old" } }],
+    });
+    const onClose = vi.fn();
+    renderSheet({ onClose });
+    const again = await screen.findByTestId("deploy-plan-connect-again");
+    expect(screen.getByTestId("deploy-plan-sheet").textContent).toContain("Studio no longer has access to this Cloudflare account.");
+    fireEvent.click(again);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(useCloudflareConnect.getState().view).toMatchObject({ kind: "connect", replacing: { tokenRef: "tok_old" } }));
+    useCloudflareConnect.setState({ view: null });
   });
 
   it("adds a missing secret inline, then plans again", async () => {

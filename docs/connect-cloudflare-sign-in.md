@@ -2,7 +2,7 @@
 
 People connect their own Cloudflare account to Studio so that it can deploy their apps there. By default they paste an API token. If you run a Studio for other people, you can also let them sign in at Cloudflare and choose an account. For that, your Studio needs its own OAuth client at Cloudflare.
 
-Without the two settings below nothing changes: Studio offers the API token only. Studio's page does not show the sign-in yet. This page describes the server side, which is ready for it.
+Without the two settings below nothing changes: Studio offers the API token only. With them, **Connect Cloudflare** in Studio opens with **Sign in with Cloudflare**, and pasting a token is the second way.
 
 We have tested this against a stand-in for Cloudflare, not yet against the real one. What we could not check is listed under [Not tried yet](#not-tried-yet). Try it on your own account before you offer it to anyone.
 
@@ -66,13 +66,13 @@ Studio needs the settings to tell Cloudflare that an access has ended. So ask pe
 - The access token and the refresh token, encrypted in the same way as a pasted API token, with a key of their own that `PX_TOKEN_KEK` protects. They are in no answer, log or audit entry.
 - The account the person chose, the rights they gave, who connected it and when, when the access ends, and the client id.
 - For a sign-in that has begun: who began it, in which session and for what, until it is finished. It can be used once, within ten minutes. Studio deletes an unused one when the next sign-in begins, or in the [daily clean-up](running-a-studio.md#daily-clean-up) when that is on.
-- Until the person chooses an account: the names and ids of the accounts they let Studio into. A sign-in without a choice can no longer be used after an hour. Studio ends it, here and at Cloudflare, in the daily clean-up or the next time someone in the organization opens its Cloudflare connections or begins a sign-in.
+- Until the person chooses an account: the names and ids of the accounts they let Studio into. The page ends the sign-in when the person stops or goes to another page. A reload keeps it, and so does closing the tab. A sign-in without a choice can no longer be used after an hour. Studio ends it, here and at Cloudflare, in the daily clean-up or the next time someone in the organization opens its Cloudflare connections or begins a sign-in.
 
 A sign-in works for the chosen account only, even when the person let Studio into more.
 
 ## Take the access away
 
-- **In Studio:** disconnect the account. Studio deletes the tokens and tells Cloudflare. If Cloudflare does not confirm it, the answer says so.
+- **In Studio:** disconnect the account. Studio deletes the tokens and tells Cloudflare. If Cloudflare does not confirm it, Studio says so and links to the page where you end it yourself.
 - **At Cloudflare:** open [Manage OAuth authorizations](https://dash.cloudflare.com/?to=/profile/access-management/authorization) in your profile and revoke Studio. Studio notices it at its next request, deletes the tokens and asks to connect again. An app that is already deployed keeps running.
 
 An administrator of a Cloudflare account can keep public apps out of it under **Manage Account** > **Members** > **Settings** > **Public OAuth App access**. This stops new sign-ins, not the ones that exist.

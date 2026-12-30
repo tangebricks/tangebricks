@@ -112,6 +112,14 @@ POST /api/me/delete
     test resolved.caller.kind !== "session" -> exits if resolved.caller.kind !== "session" with 403
     calls deletePerson
     calls createStudioBetterAuth
+GET /api/admin/keys
+    runs m1 m2 m3 m4
+    calls asOperator
+POST /api/admin/keys/reseal
+    runs m1 m2 m3 m4
+    csrf refused
+    calls asOperator
+    calls studioAuditLogStatements
 POST /api/admin/deletions/finish
     runs m1 m2 m3 m4
     csrf refused

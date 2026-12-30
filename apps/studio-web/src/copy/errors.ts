@@ -695,6 +695,10 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
   COMPOSE_NO_ENTRY: { sentence: "The build has no entry file, so there's nothing to deploy.", fix: "Deploy a new revision." },
   COMPOSE_INVALID_PROJECT: { sentence: "The build's project file couldn't be read.", fix: "Deploy a new revision." },
   ASSETS_NEED_REAL_IDENTITY: { sentence: "Apps with static files need a real sign-in brick.", fix: "Turn on Core auth or another sign-in brick, then deploy." },
+  SECRET_UNREADABLE: {
+    sentence: "Studio can't open a secret the app uses.",
+    fix: "Its value was not changed. Ask the people who run this Studio, or save the value again in Connections.",
+  },
   SECRET_NOT_IN_VAULT: { sentence: "A secret the app uses has no saved value.", fix: "Add its value again in Connections, then deploy." },
   SMOKE_CHECK_FAILED: { sentence: "The deployed app didn't answer its health check in time.", fix: "Read the details, then deploy again." },
   INTEGRATION_REDIRECT_FORBIDDEN: { sentence: "The API redirected to an address that isn't allowed.", fix: "Use the API's final public https address." },
