@@ -259,7 +259,7 @@ test.describe("phone shell", () => {
         const url = `${fillRoute(pattern, params)}${search}`;
         await tab.goto(url);
         await expect(tab.locator('[data-testid="phone-frame"], [data-testid="not-found-page"]').first()).toBeVisible({ timeout: 15_000 });
-        await settlePhone(tab, 3_000);
+        await settlePhone(tab);
         await expectNoEditingSurface(tab, `${pattern} (${url})`);
         // Every page without a phone page names itself ("Open on desktop" never says "This page").
         const fallback = tab.getByTestId("phone-open-on-desktop");

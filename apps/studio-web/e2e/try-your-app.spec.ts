@@ -144,18 +144,18 @@ test.describe("Story 8.11: Try your app", () => {
   test("leaving mid-deploy and coming back shows the progress; a reload resumes a running deploy without starting another", async ({ page }) => {
     test.setTimeout(150_000);
     const project = await emptyProject();
-    // Hold the socket's deploy frames after the first step finished, and the deploy's answer, so the page sits mid-deploy.
+    // Hold the socket's deploy frames from the second step's end on (by what they say: a socket that opened late misses the first), and the deploy's answer, so the page sits mid-deploy.
     let holding = true;
     const held: Array<() => void> = [];
-    let passed = 0;
     await page.routeWebSocket(/\/api\/projects\/[^/]+\/ws/, (ws) => {
       const server = ws.connectToServer();
       ws.onMessage((message) => server.send(message));
       server.onMessage((message) => {
         const isDeploy = typeof message === "string" && message.includes('"type":"deploy"');
         if (isDeploy && holding) {
-          passed += 1;
-          if (passed > 4) {
+          const { event, stepOrder = 0 } = JSON.parse(message) as { event: string; stepOrder?: number };
+          const before = event === "deploy_started" || stepOrder === 1 || (event === "step_started" && stepOrder === 2);
+          if (held.length > 0 || !before) {
             held.push(() => ws.send(message));
             return;
           }

@@ -168,6 +168,16 @@ dependency-cruiser, oxlint and the like) are listed in `vitest.node-serial.confi
 every other test, so they never collide with each other or with a test that reads the same tree. Add a new test of
 that kind to the list, and remove anything it writes in a `finally`.
 
+### Browser tests
+
+`pnpm exec playwright test apps/studio-web/e2e` runs them, one worker at a time; `--workers=2` is faster if your machine has
+the memory. Start a spec file with `const test = studioTest();` from `e2e/studio-test.ts`. Playwright then gives the file a
+worker process with a Studio of its own: its own ports, and the seeded data of `e2e/studio-server.ts` and nothing else. A
+file can't rely on what another one made. Relative URLs go to that Studio; for a full address use `WEB` or `API` from
+`e2e/addresses.ts`, never a fixed port.
+
+### Evidence generators
+
 The evidence generators that also run as gates (`pnpm mcp:budget` in `ci:gates`, `pnpm catalog:tiers` in `ci:tiers`)
 only check by default. Pass `--write` to update their file under `evidence/`; `pnpm evidence:refresh` writes them all.
 `pnpm catalog:tiers` also fails when `evidence/brick-tiers.json` does not match the tiers it derives, unless the evidence
