@@ -35,9 +35,25 @@ interface Need {
   suggestedFix?: string;
 }
 
+interface NamedStep {
+  ref: string;
+  path: string;
+  workflowId: string;
+  stepId: string;
+  /** The step's app; null for a step that is no app step. */
+  app: string | null;
+}
+
+/** Why an app step can't use the connection it names, as a run would find it; null when it can. */
+function whyUnusable(app: string, row: { app: string; production: number } | undefined): string | null {
+  if (!row) return "which is not saved in this project";
+  if ((/^int:([^.]+)\./.exec(row.app)?.[1] ?? row.app) !== app) return `which is saved for "${row.app}", not for ${app}`;
+  return row.production ? "which is saved for production only, so it fails in every run in Studio" : null;
+}
+
 /**
  * The project's needs with its saved connections counted: a step whose connection is saved needs nothing, and an app step
- * whose connection is not saved is named, also when only a binding to a deleted key is left.
+ * whose connection it can't use is named with the reason, also when only a binding to a deleted key is left.
  */
 export async function needsWithSavedConnections<N extends Need>(
   db: D1Like,
@@ -47,38 +63,37 @@ export async function needsWithSavedConnections<N extends Need>(
   catalog: Catalog,
 ): Promise<Array<N | Need>> {
   const known = catalogOf(state, catalog);
-  const named = new Map<string, { ref: string; need: Need; appStep: boolean }>();
+  const steps: NamedStep[] = [];
   for (const wf of state?.workflows ?? []) {
     for (const step of wf.nodes ?? []) {
       const ref = stepConnectionName({ type: step.type, data: dataOf(step) }, known) ?? boundTo(state, step, known);
-      if (!ref) continue;
-      const path = `workflows.${wf.id}.nodes.${step.id}.data.connectionRef`;
-      named.set(path, {
-        ref,
-        appStep: step.type.startsWith("int:"),
-        need: {
-          code: "UNBOUND_CONNECTION",
-          path,
-          message: `workflow "${wf.id}" node "${step.id}" uses the connection "${ref}", which is not saved in this project, so the step will fail`,
-          suggestedFix: `Add connection "${ref}" in Connections, or choose another one for the step`,
-        },
-      });
+      const app = /^int:([^.]+)\./.exec(step.type)?.[1] ?? null;
+      if (ref) steps.push({ ref, path: `workflows.${wf.id}.nodes.${step.id}.data.connectionRef`, workflowId: wf.id, stepId: step.id, app });
     }
   }
-  if (named.size === 0) return [...needs];
+  if (steps.length === 0) return [...needs];
   await ensureStudioD1Schema(db);
-  const rows = await db.batch([
-    db.prepare("SELECT ref, status = 'valid' AS usable FROM studio_secret_vault WHERE project_id = ?").bind(project),
-    db.prepare("SELECT ref, status = 'connected' AS usable FROM studio_connections_metadata WHERE project_id = ?").bind(project),
+  const [vault, metadata, live] = await db.batch([
+    db.prepare("SELECT ref FROM studio_secret_vault WHERE project_id = ? AND status = 'valid'").bind(project),
+    db.prepare("SELECT ref FROM studio_connections_metadata WHERE project_id = ? AND status = 'connected'").bind(project),
+    db.prepare("SELECT ref, app, env_name = 'production' AS production FROM px_connections WHERE project_id = ?").bind(project),
   ]);
-  const saved = new Set<string>();
-  const usable = new Set<string>();
-  for (const row of rows.flatMap((r) => (r.results ?? []) as Array<{ ref: string; usable: number }>)) {
-    saved.add(row.ref);
-    if (row.usable) usable.add(row.ref);
-  }
-  const kept = needs.filter((need) => need.code !== "UNBOUND_CONNECTION" || !usable.has(named.get(need.path ?? "")?.ref ?? ""));
+  const usable = new Set([...(vault?.results ?? []), ...(metadata?.results ?? [])].map((row) => (row as { ref: string }).ref));
+  const rows = new Map(((live?.results ?? []) as Array<{ ref: string; app: string; production: number }>).map((row) => [row.ref, row]));
+  const byPath = new Map(steps.map((step) => [step.path, step]));
+  const kept = needs.filter((need) => need.code !== "UNBOUND_CONNECTION" || !usable.has(byPath.get(need.path ?? "")?.ref ?? ""));
   const listed = new Set(kept.map((need) => need.path));
-  const missing = [...named.values()].filter((step) => step.appStep && !saved.has(step.ref) && !listed.has(step.need.path)).map((step) => step.need);
-  return [...kept, ...missing];
+  const failing = steps.flatMap((step): Need[] => {
+    const why = step.app && !listed.has(step.path) ? whyUnusable(step.app, rows.get(step.ref)) : null;
+    if (!why) return [];
+    return [
+      {
+        code: "UNBOUND_CONNECTION",
+        path: step.path,
+        message: `workflow "${step.workflowId}" node "${step.stepId}" uses the connection "${step.ref}", ${why}`,
+        suggestedFix: `Add connection "${step.ref}" for ${step.app} in Connections, or choose another one for the step`,
+      },
+    ];
+  });
+  return [...kept, ...failing];
 }

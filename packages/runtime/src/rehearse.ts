@@ -15,7 +15,7 @@ import {
 } from "@tangebricks/telemetry";
 import type { RunRecord, StepEvent } from "@tangebricks/telemetry";
 import { envConnection, handedInConnection, leftOutNote, resolveCaseAConnection } from "./connections.ts";
-import { markEmptyConnectionNames } from "./integration/connection-name.ts";
+import { noteConnectionExpressions } from "./integration/connection-name.ts";
 import { DryRunInputError, NOT_RUN_REASON, createDryRunTracker, dryBrickActionExecutor, isDryRunOutput, withDryBrickActions } from "./dry-run.ts";
 import type { DryRunTracker } from "./dry-run.ts";
 import { isNotConfiguredExecutor } from "./not-configured-executor.ts";
@@ -291,7 +291,7 @@ export async function rehearseStep(rawRequest: StepRehearsalInput, options: Rehe
   const { inputs, payload } = normalizeRehearsalInputs(request.input, declaredPortIds);
 
   const resolvedData = resolveStepExpressions(request.config, request.upstreamSteps ?? {}, payload) as Record<string, unknown>;
-  markEmptyConnectionNames(request.config, resolvedData);
+  noteConnectionExpressions(request.config, resolvedData);
 
   const startedAt = new Date().toISOString();
   const startMs = Date.now();

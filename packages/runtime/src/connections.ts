@@ -173,20 +173,29 @@ export function handedInConnection(
 ): Record<string, unknown> | undefined {
   if (!connections) return undefined;
   let keys: string[];
-  if (typeof nameOrSelector === "string") keys = [nameOrSelector];
+  const bothForms = (name: string) => [name, name.startsWith("project:") ? name.slice("project:".length) : `project:${name}`];
+  /** A workspace's connection asked for by a name must be the one of that name. */
+  let wanted = "";
+  if (typeof nameOrSelector === "string") keys = bothForms(nameOrSelector);
   else {
     const { scope, ref, app } = nameOrSelector;
-    const named = ref && ref !== app ? [ref, `project:${ref}`] : [];
-    if (named.length > 0) keys = named;
-    else if (!app) keys = [];
-    else keys = scope === "workspace" ? [`workspace:${workspaceId}:${app}`, `workspace:${app}`] : [app];
+    const named = ref && ref !== app;
+    if (scope === "workspace") {
+      keys = app ? [`workspace:${workspaceId}:${app}`, `workspace:${app}`] : [];
+      if (named) wanted = ref;
+    } else if (named) keys = bothForms(ref);
+    else keys = app ? [app] : [];
   }
   for (const key of keys) {
     const candidate = Object.hasOwn(connections, key) ? connections[key] : undefined;
-    if (typeof candidate === "object" && candidate !== null) return candidate;
+    if (typeof candidate !== "object" || candidate === null) continue;
+    if (!wanted || [candidate.ref, candidate.id, candidate.label].includes(wanted)) return candidate;
   }
   return undefined;
 }
+
+/** What a platform binding (a database, a bucket, a queue, a service) can do and a connection can't. */
+const BINDING_METHODS = ["prepare", "fetch", "get", "put", "send", "run", "create", "idFromName"];
 
 /** An app's own binding that holds a connection as an object, by its exact name. */
 export function envConnection(
@@ -195,7 +204,9 @@ export function envConnection(
 ): Record<string, unknown> | undefined {
   if (typeof nameOrSelector !== "string" || nameOrSelector === "__proto__") return undefined;
   const candidate = env?.[nameOrSelector];
-  return typeof candidate === "object" && candidate !== null ? (candidate as Record<string, unknown>) : undefined;
+  if (typeof candidate !== "object" || candidate === null) return undefined;
+  const connection = candidate as Record<string, unknown>;
+  return BINDING_METHODS.some((method) => typeof connection[method] === "function") ? undefined : connection;
 }
 
 const activeRefreshPromises = new Map<string, Promise<Record<string, unknown>>>();
@@ -447,10 +458,11 @@ function buildLookupCandidates(
       candidates.push(trimmed.slice("project:".length));
     }
     // Another account of the app stands in only for the app's own name, never for a connection that is named (story 14.33).
-    const namesApp = options.defaultApp === undefined || trimmed.toLowerCase() === options.defaultApp.toLowerCase();
+    const plain = trimmed.replace(/^project:/, "");
+    const namesApp = options.defaultApp === undefined || plain.toLowerCase() === options.defaultApp.toLowerCase();
     return {
       candidates,
-      ...(namesApp ? { targetApp: options.defaultApp ?? trimmed } : {}),
+      ...(namesApp ? { targetApp: options.defaultApp ?? plain } : {}),
       targetWorkspaceId: defaultWs,
     };
   }

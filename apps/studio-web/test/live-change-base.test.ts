@@ -128,6 +128,49 @@ describe("a live change and the revision it builds on", () => {
     expect(page()).toEqual({ revision: 5, steps: ["a"], listed: 5 });
   });
 
+  test("each load that brings something newer is followed by another while changes keep coming", async () => {
+    answer = async () => {
+      const next = server.revision + 1;
+      if (next <= 11) {
+        server = { revision: next, steps: [`s${next}`] };
+        apply(change(next, "b", { parentRevision: next - 1 }));
+      }
+    };
+    server = { revision: 7, steps: ["s7"] };
+    apply(change(7, "b"));
+    await vi.waitFor(() => expect(page()).toEqual({ revision: 11, steps: ["s11"], listed: 11 }));
+  });
+
+  test("a load that never answers does not keep later changes away", async () => {
+    vi.useFakeTimers();
+    try {
+      answer = () => new Promise<void>(() => {});
+      apply(change(7, "b"));
+      await vi.advanceTimersByTimeAsync(1);
+      answer = async () => {};
+      server = { revision: 8, steps: ["c"] };
+      apply(change(8, "c"));
+      expect(loads).toBe(1);
+      await vi.advanceTimersByTimeAsync(20_100);
+      expect(page()).toEqual({ revision: 8, steps: ["c"], listed: 8 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("the late answer to the person's own save does not take the page back", async () => {
+    const saved = Promise.withResolvers<Response>();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => saved.promise),
+    );
+    const own = useStudioStore.getState().commitOps([{ opId: "mine", type: "add_node", workflowId: "wf", node: step("mine") }], "Mine");
+    apply(change(6, "mine"), change(7, "theirs"));
+    saved.resolve(json({ ok: true, project: PROJECT, revision: 6, parentRevision: 5, state: withSteps("a", "mine"), readiness: { ready: true, needs: [] } }));
+    expect((await own).ok).toBe(true);
+    expect(page()).toEqual({ revision: 7, steps: ["a", "mine", "theirs"], listed: 7 });
+  });
+
   test("a newer state stays when an older answer arrives", async () => {
     let release = () => {};
     answer = () => new Promise<void>((resolve) => (release = resolve));

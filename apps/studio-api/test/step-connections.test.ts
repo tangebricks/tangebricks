@@ -145,12 +145,27 @@ describe("the connection an app step uses in Studio", () => {
     expect(await threeWays(w)).toEqual([null, null, null]);
     expect(sent).toHaveLength(3);
     expect(sent.every((s) => s.includes("bound-account-0001"))).toBe(true);
+    // An older binding under another name does not count before the key picked in the settings.
+    await ops(w, [{ type: "bind_secret_ref", targetKind: "connection", targetId: "n_send", secretName: "API_KEY", ref: "sec_other" }]);
+    expect(await threeWays(w)).toEqual([null, null, null]);
+    expect(sent.slice(3).every((s) => s.includes("bound-account-0001"))).toBe(true);
     sent = [];
     for (const table of ["px_connections", "studio_secret_vault", "studio_connections_metadata"]) {
       await db.prepare(`DELETE FROM ${table} WHERE project_id = ? AND ref = 'sec_bound'`).bind(w.project).run();
     }
     expect((await needsOf(w)).map((n) => n.message)).toEqual([expect.stringContaining("sec_bound")]);
     for (const error of await threeWays(w)) expect(error).toMatch(/INTEGRATION_CONNECTION_MISSING.*sec_bound/);
+    expect(sent).toEqual([]);
+  });
+
+  it("readiness gives the reason for a connection that is saved and can't be used", async () => {
+    const w = await world({ connectionRef: "sec_named" });
+    await deploySandbox(w);
+    await saveAccount(w, "sec_named", "slack-account-0001", "slack");
+    expect((await needsOf(w)).map((n) => n.message)).toEqual([expect.stringMatching(/"sec_named".*saved for "slack", not for discord/)]);
+    for (const error of await threeWays(w)) expect(error).toMatch(/INTEGRATION_CONNECTION_MISMATCH/);
+    await db.prepare("UPDATE px_connections SET app = 'discord', env_name = 'production' WHERE project_id = ?").bind(w.project).run();
+    expect((await needsOf(w)).map((n) => n.message)).toEqual([expect.stringMatching(/"sec_named".*production only/)]);
     expect(sent).toEqual([]);
   });
 });

@@ -38,11 +38,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Studio: an app step uses the key picked in its settings.** Runs and Test Step used the account of the app that was saved
+- **Studio: an app step uses the key picked in its settings** (a deployed app does not get that choice: set `connectionRef` for
+  it). Picking a key also replaces a connection the step named before. Runs and Test Step used the account of the app that was saved
   last instead. A key that was picked and later deleted now makes the step fail with its name, and readiness lists it.
-- **Studio: the page never shows steps that are not the saved ones after a live change.** A change by someone else is applied
+- **Studio: a live change no longer makes the page show steps that are not the saved ones.** A change by someone else is applied
   only to the revision it was made on; after a gap the page loads the saved state again.
-- **Studio: more connection values are redacted from runs**: short secrets in nested fields (a PIN, a pass), user name and
+- **Studio: more connection values are redacted from runs**: short secrets kept as text in nested fields (a PIN, a pass), user name and
   password pairs under other field names, and copies in capitals. The audit row of a generated secret now keeps a hash of
   the person's address, as other secret rows do.
 - **Studio: an approval says what its action does, and holds for the revision it was given for.** An agent's import is

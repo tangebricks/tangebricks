@@ -25,7 +25,7 @@ import {
 } from "@tangebricks/telemetry";
 import type { RunRecord, StepEvent, StepStatus, StructuredLogEntry, TelemetryWebhookPayload } from "@tangebricks/telemetry";
 import { envConnection, handedInConnection, leftOutNote, resolveCaseAConnection } from "./connections.ts";
-import { markEmptyConnectionNames } from "./integration/connection-name.ts";
+import { noteConnectionExpressions } from "./integration/connection-name.ts";
 import { resolveStepExpressions } from "./expressions.ts";
 import { collectConnectionsMapSecrets, getRegisteredTokenUrlsByApp } from "./integration-executor.ts";
 import { parseDurationMs, stepPolicyFor } from "./step-policy.ts";
@@ -836,7 +836,7 @@ export async function runGraph(
           inputs = gatherInputs(incoming, result.outputs);
           checkMissingStepInputFields(id, node.data, result.outputs);
           resolvedData = resolveStepExpressions(node.data, result.outputs, options.payload) as Readonly<Record<string, unknown>>;
-          markEmptyConnectionNames(node.data, resolvedData);
+          noteConnectionExpressions(node.data, resolvedData);
 
           await emitStepTelemetry({
             nodeId: id,

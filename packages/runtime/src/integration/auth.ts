@@ -21,7 +21,7 @@ export async function resolveConnectionForOperation(
   const choice = connectionChoice(ctx, manifest, operation);
   if (choice.kind === "empty") {
     throw missingConnection(
-      `the connection step "${ctx.nodeId}" names came out empty (its ${choice.field} setting), so it was given none. Nothing was sent. Name a saved connection there, or clear the setting to use the one saved for ${manifest.app}.`,
+      `the connection step "${ctx.nodeId}" names came out empty or can't be read (its ${choice.field} setting), so it was given none. Nothing was sent. Name a saved connection there, or clear the setting to use the one saved for ${manifest.app}.`,
       true,
     );
   }
@@ -69,6 +69,8 @@ export async function resolveConnectionForOperation(
         throw err;
       }
       lastError = err;
+      // Saved under the app's name as the step spells it, and it can't be used: not another account in its place.
+      if (choice.kind === "app" && choice.own && !isNotFound(err)) break;
     }
   }
 
@@ -76,7 +78,7 @@ export async function resolveConnectionForOperation(
     const detail = lastError instanceof Error ? lastError.message : `connection for "${manifest.app}" not found`;
     if (choice.kind === "app") throw missingConnection(detail);
     const named = choice.names.map((n) => `"${n}"`).join(" or ");
-    const found = !/was not found in px_connections|was not provided$/.test(detail) && lastError !== undefined;
+    const found = lastError !== undefined && !isNotFound(lastError);
     throw missingConnection(
       found
         ? `step "${ctx.nodeId}" names the connection ${named}, which could not be used: ${detail}. Nothing was sent. Save the connection again, or name another one in the step's connectionRef setting.`
@@ -86,6 +88,8 @@ export async function resolveConnectionForOperation(
   }
   return checkedConnection(manifest, resolvedConn, trackedSecrets);
 }
+
+const isNotFound = (error: unknown) => error instanceof Error && /was not found in px_connections|was not provided$/.test(error.message);
 
 /** Lookup errors that say what is wrong with the connection itself: passed on as they are. */
 const KEPT_ERRORS = ["CONNECTION_EXPIRED:", "CONNECTION_NOT_CONFIRMED:", "WORKSPACE_CONNECTION_NOT_FOUND:", "WORKSPACE_CREDENTIAL_INTEGRITY_ERROR:"];

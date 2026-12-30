@@ -125,6 +125,14 @@ describe("Step settings (story 9.3)", () => {
     expect(ops.map((op) => op.type)).toEqual(["update_node", "bind_secret_ref"]);
     expect(ops[0]).toMatchObject({ workflowId: "wf-low", nodeId: "n-if", label: "If balance is low", data: { operator: "eq", value: "50" } });
     expect(ops[1]).toMatchObject({ targetKind: "connection", targetId: "n-if", ref: "sec_bearer" });
+    // Story 14.33: an app step's settings that name a connection name the picked key, never a workspace's own connection.
+    const app = (connectionRef: unknown) => ({ ...node, type: "int:slack.send", data: { ...node.data, connectionRef } });
+    const picked = (step: ReturnType<typeof app>, data = {}) =>
+      (saveOps({ ...draft, data, secret: { kind: "saved", handle: "sec_bearer" } }, step, {}, "", 1)[0]!.data as { connectionRef?: unknown }).connectionRef;
+    expect(picked(app("sec_old"))).toBe("sec_bearer");
+    expect(picked(app("sec_old"), { connectionRef: "sec_typed" })).toBe("sec_typed");
+    expect(picked(app(undefined))).toBeUndefined();
+    expect(picked(app({ scope: "workspace", app: "slack" }))).toEqual({ scope: "workspace", app: "slack" });
     // The same secret as bound already: no binding op.
     expect(saveOps({ ...draft, secret: { kind: "saved", handle: "sec_bearer" } }, node, defs, "sec_bearer", 1)).toHaveLength(1);
     // Clearing the table removes it from the data.

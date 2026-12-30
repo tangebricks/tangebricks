@@ -3,7 +3,15 @@
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { D1Like } from "@tangebricks/sdk";
-import { buildExecutorsFromCatalog, buildRegistryFromCatalog, ensureConnectionsTable, rehearseStep, runGraph, upsertSealedConnection } from "../src/index.ts";
+import {
+  buildExecutorsFromCatalog,
+  buildRegistryFromCatalog,
+  ensureConnectionsTable,
+  rehearseStep,
+  resolveCaseAConnection,
+  runGraph,
+  upsertSealedConnection,
+} from "../src/index.ts";
 import { sealWorkspaceCredentialsWithAad } from "../src/connections.ts";
 
 const db = (env as unknown as { DB: D1Like }).DB;
@@ -166,10 +174,41 @@ describe.each(Object.entries(WAYS))("%s", (_way, step) => {
   });
 
   test("a name that comes out empty fails instead of meaning the app's connection", async () => {
-    for (const connectionRef of ["{{trigger.output.account}}", "{{trigger.output.a}}{{trigger.output.b}}", { ref: "{{trigger.output.account}}" }]) {
-      expect(await step({ connectionRef })).toMatch(/INTEGRATION_CONNECTION_MISSING.*empty/);
+    const payload = { blank: "", none: null, bare: {}, half: { ref: "" } };
+    const names = ["{{trigger.output.account}}", "{{trigger.output.a}}{{trigger.output.b}}", "{{trigger.output.blank}}", "{{trigger.output.none}}"];
+    const values = [...names, ...names.flatMap((n) => [{ ref: n }, { id: n }, { name: n, app: "acme" }]), "{{trigger.output.bare}}", "{{trigger.output.half}}"];
+    for (const value of values) {
+      for (const field of ["connectionRef", "connection"]) {
+        expect(await step({ [field]: value }, { payload }), JSON.stringify({ [field]: value })).toMatch(/INTEGRATION_CONNECTION_MISSING.*empty/);
+      }
     }
     expect(sent).toEqual([]);
+  });
+
+  test("a name in a form that can't be read fails too", async () => {
+    for (const connectionRef of [["sec_x"], true, { ref: ["sec_x"] }, { ref: true }, { ref: { id: "sec_x" } }, { connection: "sec_x" }]) {
+      expect(await step({ connectionRef }), JSON.stringify(connectionRef)).toMatch(/INTEGRATION_CONNECTION_MISSING/);
+    }
+    expect(sent).toEqual([]);
+  });
+
+  test("a connection saved under the app's name in other letters is that one, also when it can't be opened", async () => {
+    await save("Acme", "key-saved-as-Acme");
+    await save("acme", "key-saved-as-acme");
+    expect(await step({ connectionRef: "Acme" })).toBeNull();
+    expect(await step({ connectionRef: "project:acme" })).toBeNull();
+    expect(sent.map((s) => s.key)).toEqual(["key-saved-as-Acme", "key-saved-as-acme"]);
+    await db.prepare("UPDATE px_connections SET ciphertext_b64 = 'AAAA' WHERE ref = 'Acme'").run();
+    expect(await step({ connectionRef: "Acme" })).toMatch(/INTEGRATION_CONNECTION_MISSING/);
+    expect(sent).toHaveLength(2);
+  });
+
+  test("an id counts, whatever the name beside it says", async () => {
+    await save("sec_mine", "key-of-my-account");
+    await save("sec_other", "key-of-the-other-account");
+    expect(await step({ connectionRef: { id: "sec_mine", name: "Acme" } })).toBeNull();
+    expect(sent.map((s) => s.key)).toEqual(["key-of-my-account"]);
+    expect(await step({ connectionRef: { id: "sec_gone", name: "Acme" } })).toContain("sec_gone");
   });
 
   test("a connection of another project or workspace is missing, not replaced", async () => {
@@ -226,8 +265,21 @@ describe.each(Object.entries(WAYS))("%s", (_way, step) => {
     expect(sent).toEqual([]);
     expect(await step({ connectionRef: "sec_mine" }, { connections })).toBeNull();
     expect(await step({}, { connections })).toBeNull();
-    expect(sent.map((s) => s.key)).toEqual(["mine-handed-in", "key-handed-in"]);
+    expect(await step({ connectionRef: "project:sec_mine" }, { connections })).toBeNull();
+    expect(sent.map((s) => s.key)).toEqual(["mine-handed-in", "key-handed-in", "mine-handed-in"]);
+    // The workspace's connection is asked for: never a project's of that name.
+    expect(await step({ connectionRef: { scope: "workspace", app: "acme", ref: "sec_mine" } }, { connections })).toMatch(/WORKSPACE_CONNECTION_NOT_FOUND/);
+    const ofWorkspace = { ...connections, [`workspace:${WS}:acme`]: { app: "acme", id: "acct_1", apiKey: "workspace-handed-in" } };
+    expect(await step({ connectionRef: { scope: "workspace", app: "acme", ref: "acct_1" } }, { connections: ofWorkspace })).toBeNull();
+    expect(sent.at(-1)!.key).toBe("workspace-handed-in");
   });
+});
+
+test("a platform binding is no connection, and a name with project: is the app's when no app is known", async () => {
+  expect(await WAYS["a deployed app's run"]({ connectionRef: "DB" })).toMatch(/INTEGRATION_CONNECTION_MISSING.*"DB"/);
+  expect(sent).toEqual([]);
+  const found = await resolveCaseAConnection("project:acme", { db, connKey: CONN_KEY, projectId: "p1", workspaceId: WS });
+  expect(found.ref).toBe("sec_other");
 });
 
 test("Test Step says where to add the missing connection", async () => {

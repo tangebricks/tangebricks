@@ -254,6 +254,12 @@ export function saveOps(
   const secret = draft.secret;
   const ref = secret?.kind === "saved" ? secret.handle : secret?.kind === "new" && secret.value.trim() ? sealedHandle : "";
   if (ref && ref !== boundSecret) {
+    // Story 14.33: a connection the step's settings name wins over a bound key, so the picked key takes its place there. Not
+    // the place of a workspace's own connection: each workspace would send through the one key.
+    const [update] = ops as [{ data: Record<string, unknown> }];
+    const named = update.data.connectionRef as { scope?: unknown } | string | null | undefined;
+    const workspaces = typeof named === "object" && named?.scope === "workspace";
+    if (node.type.startsWith("int:") && named && !workspaces && !("connectionRef" in draft.data)) update.data = { ...update.data, connectionRef: ref };
     ops.push({
       opId: `bind-node-sec-${node.id}-${stamp}`,
       type: "bind_secret_ref",

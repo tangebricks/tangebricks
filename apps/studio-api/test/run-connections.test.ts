@@ -253,18 +253,28 @@ describe("a run in Studio and the project's stored connections", () => {
         app: "acme",
         accountSid: "AC0001",
         authToken: "Tok-9f8e7d",
-        login: { user: "jo", pass: "p4s", accountPin: "4821", region: "eu-1", branch: "main", year: "2026", currencyCode: "USD" },
+        login: {
+          user: "jo",
+          pass: "p4s",
+          accountPin: "4821",
+          region: "eu-1",
+          branch: "main",
+          year: "2026",
+          currencyCode: "USD",
+          sortKey: "date",
+          passwd: "abc1",
+        },
         team: "Marketing",
       },
       values,
     );
-    for (const value of ["AC0001", "p4s", "4821", "TOK-9F8E7D", "tok-9f8e7d", btoa("AC0001:Tok-9f8e7d"), btoa("Tok-9f8e7d:"), btoa("jo:p4s")]) {
+    for (const value of ["AC0001", "p4s", "4821", "abc1", "TOK-9F8E7D", "tok-9f8e7d", btoa("AC0001:Tok-9f8e7d"), btoa("Tok-9f8e7d:"), btoa("jo:p4s")]) {
       expect(values, value).toContain(value);
     }
-    const text = redactTelemetryString(`echo TOK-9F8E7D pin 4821 basic ${btoa("AC0001:Tok-9f8e7d")} on main in eu-1, 2026, acme, USD, marketing`, {
+    const text = redactTelemetryString(`echo TOK-9F8E7D pin 4821 basic ${btoa("AC0001:Tok-9f8e7d")} on main in eu-1, 2026, acme, USD, date, marketing`, {
       secretValues: values,
     });
-    expect(text).toBe("echo [REDACTED] pin [REDACTED] basic [REDACTED] on main in eu-1, 2026, acme, USD, marketing");
+    expect(text).toBe("echo [REDACTED] pin [REDACTED] basic [REDACTED] on main in eu-1, 2026, acme, USD, date, marketing");
   });
 
   it("another project's or another workspace's connection is not found, by name or by app", async () => {

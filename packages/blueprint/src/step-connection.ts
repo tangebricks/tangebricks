@@ -34,19 +34,32 @@ function connectionSetting(step: Omit<Step, "id">, catalog?: Pick<Catalog, "inte
  */
 export function stepConnectionName(step: Omit<Step, "id">, catalog?: Pick<Catalog, "integrations">): string | null {
   const value = connectionSetting(step, catalog);
+  const isAppName = (n: string) => n.replace(/^project:/, "").toLowerCase() === appOfStep(step.type)?.toLowerCase();
   let name = text(value);
   if (typeof value === "object" && value !== null) {
     const ref = value as Record<string, unknown>;
     if (ref.scope === "workspace") return null;
-    name = text(ref.ref) || text(ref.id) || text(ref.name);
+    const names = text(ref.ref) ? [text(ref.ref)] : [text(ref.id), text(ref.name)];
+    name = names.find((n) => n && !isAppName(n)) ?? "";
   }
-  if (!name || name.includes("{{") || name.toLowerCase() === appOfStep(step.type)?.toLowerCase()) return null;
-  return name.startsWith("project:") ? name.slice("project:".length) : name;
+  if (!name || name.includes("{{") || isAppName(name)) return null;
+  return name.replace(/^project:/, "");
+}
+
+/** The names Studio's step settings bind a picked key under. */
+const PICKED_KEY_NAMES = ["AUTHORIZATION_BEARER", "WEBHOOK_SIGNING_SECRET"];
+
+/** The binding of a key to a step: the one picked in the step's settings before any other. */
+export function stepBinding<S extends { ref: string; targetKind: string; targetId: string; secretName: string }>(
+  secretRefs: readonly S[] | undefined,
+  stepId: string,
+): S | undefined {
+  const own = (secretRefs ?? []).filter((s) => (s.targetKind === "connection" || s.targetKind === "node") && s.targetId === stepId);
+  return own.find((s) => PICKED_KEY_NAMES.includes(s.secretName)) ?? own[0];
 }
 
 /** The key bound to an app step (Studio's step settings bind one), when the step's settings say nothing about its connection. */
 export function boundStepConnection(state: Pick<BlueprintState, "secretRefs">, step: Step, catalog?: Pick<Catalog, "integrations">): string | null {
   if (!appOfStep(step.type) || connectionSetting(step, catalog) !== undefined) return null;
-  const kinds: readonly string[] = ["connection", "node"];
-  return state.secretRefs?.find((s) => kinds.includes(s.targetKind) && s.targetId === step.id)?.ref ?? null;
+  return stepBinding(state.secretRefs, step.id)?.ref ?? null;
 }

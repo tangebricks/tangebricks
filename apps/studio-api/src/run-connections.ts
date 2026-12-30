@@ -91,9 +91,9 @@ const base64Of = (text: string) => btoa(String.fromCharCode(...new TextEncoder()
 
 /**
  * Names of fields that hold a short secret (a PIN, a pass); telemetry knows the `password`, `secret` and `token` ones. Not
- * `code`: a country's or a currency's code is an ordinary word of a run.
+ * `code` or `key`: a currency's code or a sort key is an ordinary word of a run.
  */
-const SHORT_SECRET = /^(pin|otp|pass|pwd|passcode|passphrase|key|.*[-_](pin|otp|pass|pwd|passcode|key)|.*(Pin|Otp|Pass|Pwd|Passcode|Key))$/;
+const SHORT_SECRET = /^(pin|otp|pass|pwd|passwd|passcode|passphrase|.*[-_](pin|otp|pass|pwd|passcode)|.*(Pin|Otp|Pass|Pwd|Passcode))$/;
 /** A value that is no plain word: only these are looked for in capitals and in small letters too. */
 const NOT_A_WORD = /\d|[a-z][A-Z]/;
 /** Above this many fields in one object, only a user name and password are joined: every pair would be too many. */

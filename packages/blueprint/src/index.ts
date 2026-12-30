@@ -166,7 +166,7 @@ export {
   sha256HexSync,
 } from "./hash.ts";
 
-export { boundStepConnection, stepConnectionName } from "./step-connection.ts";
+export { boundStepConnection, stepBinding, stepConnectionName } from "./step-connection.ts";
 export { computeSemanticDiff } from "./diff.ts";
 export type {
   AssetsDiff,
