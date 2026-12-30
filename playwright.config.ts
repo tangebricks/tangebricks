@@ -43,9 +43,9 @@ export default defineConfig({
   timeout: 60_000,
   // A spec file's tests run in order in one worker, unless the file says its tests may be spread (mode "parallel").
   fullyParallel: false,
-  // A CI machine has 4 processors and nothing else to do. Elsewhere one worker, about 1 GB with its browser; ask for
-  // more with --workers=<n>.
-  workers: process.env.CI ? 4 : 1,
+  // A CI machine has 4 processors; with 4 workers the canvas specs ran at half speed. Elsewhere one worker, about 1 GB with
+  // its browser; ask for more with --workers=<n>.
+  workers: process.env.CI ? 3 : 1,
   reporter: [["list"], ["json", { outputFile: "test-results/playwright-report.json" }]],
   globalSetup: "./apps/studio-web/e2e/global-setup.ts",
   use: {

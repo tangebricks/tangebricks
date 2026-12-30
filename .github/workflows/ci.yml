@@ -79,7 +79,7 @@ jobs:
   #                       `vitest run <subset>` in ci:cp1..cp10 and the @tangebricks/studio-web unit tests.
   #   e2e (4 shards)    - the full Playwright suite of `pnpm ci:e2e` (covers studio:a11y, the Studio tells check
   #                       e2e/tells.spec.ts, the cp5..cp7 test:e2e subsets and sandbox-to-byoc), split with --shard
-  #                       (issue #266); each shard builds the Studio page once and runs four workers, and every spec
+  #                       (issue #266); each shard builds the Studio page once and runs three workers, and every spec
   #                       file gets a worker with a Studio of its own (issue #267). The two specs that measure frame
   #                       times run after shard 1's others, with nothing beside them.
   #   e2e-report        - merges the shards' blob reports into test-results/playwright-report.json, checks that every

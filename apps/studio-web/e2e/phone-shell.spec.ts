@@ -5,7 +5,7 @@
 import { randomBytes } from "node:crypto";
 import { API } from "./addresses.ts";
 import { expect, studioTest } from "./studio-test.ts";
-import type { APIRequestContext, Cookie } from "@playwright/test";
+import type { APIRequestContext, Cookie, Page } from "@playwright/test";
 import { e2eProjectToken } from "./project-token.ts";
 import { measureTells } from "./tells.ts";
 import {
@@ -252,22 +252,30 @@ test.describe("phone shell", () => {
       "*": "no-such-page",
     };
     const walked: string[] = [];
-    for (const pattern of routeTreePaths()) {
-      if (pattern in NOT_WALKED) continue;
+    const walk = async (tab: Page, pattern: string) => {
       // Each route plain, and (project and org pages) with each search param that opens a sheet on the desktop page.
       const searches = pattern.startsWith("/p/") || pattern.startsWith("/o/") ? ["", ...SHEET_SEARCHES] : [""];
       for (const search of searches) {
         const url = `${fillRoute(pattern, params)}${search}`;
-        await page.goto(url);
-        await expect(page.locator('[data-testid="phone-frame"], [data-testid="not-found-page"]').first()).toBeVisible({ timeout: 15_000 });
-        await settlePhone(page, 3_000);
-        await expectNoEditingSurface(page, `${pattern} (${url})`);
+        await tab.goto(url);
+        await expect(tab.locator('[data-testid="phone-frame"], [data-testid="not-found-page"]').first()).toBeVisible({ timeout: 15_000 });
+        await settlePhone(tab, 3_000);
+        await expectNoEditingSurface(tab, `${pattern} (${url})`);
         // Every page without a phone page names itself ("Open on desktop" never says "This page").
-        const fallback = page.getByTestId("phone-open-on-desktop");
+        const fallback = tab.getByTestId("phone-open-on-desktop");
         if ((await fallback.count()) > 0) expect(await fallback.getAttribute("data-page"), url).not.toBe("This page");
       }
       walked.push(pattern);
-    }
+    };
+    // Most of the walk is waiting for each page's network to go quiet, so three tabs share it.
+    const queue = routeTreePaths().filter((pattern) => !(pattern in NOT_WALKED));
+    const others = [await page.context().newPage(), await page.context().newPage()];
+    for (const tab of others) await tab.setViewportSize(PHONE_VIEWPORT);
+    await Promise.all(
+      [page, ...others].map(async (tab) => {
+        for (let pattern = queue.shift(); pattern !== undefined; pattern = queue.shift()) await walk(tab, pattern);
+      }),
+    );
     // Every project page was walked, and nothing in the tree was skipped without a reason.
     expect(walked).toEqual(
       expect.arrayContaining(["/p/$project/overview", "/p/$project/workflows/$workflowId", "/p/$project/data/$table", "/o/$org/connected"]),
