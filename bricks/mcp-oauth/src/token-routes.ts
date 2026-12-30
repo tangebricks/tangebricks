@@ -54,7 +54,8 @@ export function registerTokenRoutes(router: Hono<McpOAuthEnv>, options: McpOAuth
 
   /**
    * The form, its client and the connection its code or token belongs to. A request without all of these is counted by its
-   * address and refused here, before any lookup. A client secret or an Authorization header is never read.
+   * address and refused here, before any lookup. One with a genuine code or token that belongs to no connection of its client
+   * is counted by its address too, once that is known. A client secret or an Authorization header is never read.
    */
   const refuseUnknown = async (c: Context<McpOAuthEnv>, answer: () => Response) => {
     const counted = await countRequest(c.env, UNKNOWN_LIMIT, addressOf(c.req.raw));
@@ -88,11 +89,11 @@ export function registerTokenRoutes(router: Hono<McpOAuthEnv>, options: McpOAuth
 
     const resource = resourceOf(c.req.raw);
     if (form.resource !== undefined && form.resource !== resource)
-      return oauthError(c, 400, "invalid_target", "A token of this app is for its own MCP address only");
+      return refuseUnknown(c, () => oauthError(c, 400, "invalid_target", "A token of this app is for its own MCP address only"));
     let input: Parameters<typeof exchange>[2];
     if (kind === "code") {
       if (!/^[A-Za-z0-9._~-]{43,128}$/.test(form.code_verifier!))
-        return oauthError(c, 400, "invalid_request", "code_verifier must be 43 to 128 unreserved characters");
+        return refuseUnknown(c, () => oauthError(c, 400, "invalid_request", "code_verifier must be 43 to 128 unreserved characters"));
       input = {
         kind,
         value,
@@ -104,7 +105,8 @@ export function registerTokenRoutes(router: Hono<McpOAuthEnv>, options: McpOAuth
     const result = await exchange(c.env.DB, secret, input, resource, Date.now());
     if (!result.ok) {
       await recordEnding(options.audit, c.env.DB, result.ended);
-      return oauthError(c, 400, result.error, result.description);
+      const answer = () => oauthError(c, 400, result.error, result.description);
+      return result.unknown ? refuseUnknown(c, answer) : answer();
     }
     const { accessToken, refreshToken, expiresIn, scope } = result.tokens;
     return c.json({ access_token: accessToken, token_type: "Bearer", expires_in: expiresIn, refresh_token: refreshToken, scope }, 200, {
@@ -126,8 +128,9 @@ export function registerTokenRoutes(router: Hono<McpOAuthEnv>, options: McpOAuth
       if (!id) continue;
       const counted = await countRequest(c.env, REVOKE_LIMIT, `${token}:${clientId}`);
       if (!counted.ok) return tooMany(c, counted);
-      await recordEnding(options.audit, c.env.DB, await revokeByToken(c.env.DB, kind, id, token, clientId));
-      return done();
+      const ended = await revokeByToken(c.env.DB, kind, id, token, clientId);
+      await recordEnding(options.audit, c.env.DB, ended);
+      return ended ? done() : refuseUnknown(c, done);
     }
     return refuseUnknown(c, done);
   });

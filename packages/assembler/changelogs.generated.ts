@@ -127,7 +127,7 @@ export const brickChangelogs: Record<string, Record<string, string>> = {
     "1.0.0": "initial versioned release"
   },
   "mcp-oauth": {
-    "1.0.0": "OAuth sign-in for an app's MCP server, beta (story 14.10)\n\n- New brick. People connect an MCP client to the app's `/mcp` by signing in and allowing it, without an API key."
+    "1.0.0": "OAuth sign-in for an app's MCP server, beta (story 14.10)\n\n- New brick. People connect an MCP client to the app's `/mcp` by signing in and allowing it, without an API key.\n- A connection ends with the write that changes the password, email, two-factor or membership, also for a request under way.\n  A sign-in that only renews the stored format of a password leaves it alone (needs core-auth 3.0.0).\n- A consent page can be answered once. A connection is in the audit trail before its code leaves the app."
   },
   "metered-usage": {
     "2.2.2": "hono 4.13.26\n\n### Security\n\n- hono 4.13.26 (from 4.13.20), which fixes GHSA-fchq-xxfc-3c5m. The flaw is in Hono's AWS Lambda adapters, which this\n  brick does not use; no code change. In an existing app, `npx @tangebricks/cli@latest upgrade --apply` raises\n  the app's own `hono` in `package.json` with it.",

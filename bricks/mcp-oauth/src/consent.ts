@@ -2,11 +2,13 @@ import type { Context, Hono } from "hono";
 import { secondFactorOf } from "@tangebricks/sdk";
 import { isLoopbackRedirect, matchesRedirect, readClient } from "./client.ts";
 import type { OAuthClient } from "./client.ts";
-import { base64url, mac, macMatches, oauthSecret } from "./crypto.ts";
-import { createGrant, judgeStanding, listWorkspacesOf, newGrantId, readStanding, securityStamp } from "./grants.ts";
+import { base64url, mac, macMatches, oauthSecret, randomToken } from "./crypto.ts";
+import { createGrant, endOwnGrant, judgeStanding, listWorkspacesOf, newGrantId, readStanding } from "./grants.ts";
 import type { GrantScope } from "./grants.ts";
 import { fromOwnPage, issuerOf, readForm, resourceOf, signedIn, singleValues } from "./http.ts";
 import type { McpOAuthEnv, McpOAuthRouteOptions, SignedIn } from "./http.ts";
+import { recordEnding } from "./endings.ts";
+import { FORM_TTL_MS, firstAnswer } from "./limits.ts";
 import { html, message, page } from "./page.ts";
 import type { Markup } from "./page.ts";
 
@@ -46,8 +48,20 @@ async function readRequest(secret: string, request: Request, params: Record<stri
   };
 }
 
+/** One consent page: a random id, so that it can be answered once, and when it was made. */
+interface Form {
+  id: string;
+  madeAt: number;
+}
+
 /** Ties the form to this session, this person and exactly these parameters. */
-const formParts = (who: SignedIn, given: Record<string, string>) => [who.sessionId, who.userId, ...PARAMETERS.map((name) => given[name] ?? null)];
+const formParts = (who: SignedIn, form: Form, given: Record<string, string>) => [
+  who.sessionId,
+  who.userId,
+  form.id,
+  form.madeAt,
+  ...PARAMETERS.map((name) => given[name] ?? null),
+];
 
 /** Why this session may not hand out lasting access, or null: a proven email, and a sign-in (with second factor) of the last 10 minutes. */
 async function stepUpRefusal(c: Context<McpOAuthEnv>, who: SignedIn): Promise<string | null> {
@@ -72,7 +86,13 @@ function signInFirst(c: Context, text: string, signInPath: string, given: Record
   );
 }
 
-function consentPage(who: SignedIn, asked: AuthorizeRequest, spaces: Array<{ id: string; name: string }>, seal: string, action: string): Response {
+function consentPage(
+  who: SignedIn,
+  asked: AuthorizeRequest,
+  spaces: Array<{ id: string; name: string }>,
+  form: Form & { seal: string },
+  action: string,
+): Response {
   const url = new URL(asked.redirectUri);
   const local = isLoopbackRedirect(asked.redirectUri);
   const hidden: Markup[] = Object.entries(asked.given).map(([name, value]) => html`<input type="hidden" name="${name}" value="${value}" />`);
@@ -91,7 +111,8 @@ function consentPage(who: SignedIn, asked: AuthorizeRequest, spaces: Array<{ id:
         can then act for you until you end the connection, for at most 90 days.
       </p>
       <form method="post" action="${action}">
-        ${hidden}<input type="hidden" name="seal" value="${seal}" />
+        ${hidden}<input type="hidden" name="form" value="${form.id}" /><input type="hidden" name="made" value="${String(form.madeAt)}" />
+        <input type="hidden" name="seal" value="${form.seal}" />
         <fieldset>
           <legend>Workspace</legend>
           ${spaces.map((s) => html`<label><input type="radio" name="workspace" value="${s.id}" required${spaces.length === 1 ? html` checked` : ""} /> ${s.name}</label>`)}
@@ -139,8 +160,9 @@ export function registerConsentRoutes(router: Hono<McpOAuthEnv>, options: Requir
     if (stepUp) return signInFirst(c, stepUp, signInPath, asked.given);
     const spaces = await listWorkspacesOf(c.env.DB, who.userId);
     if (spaces.length === 0) return refused("You are not a member of an active workspace, so there is nothing to connect.", 403);
-    const seal = base64url(await mac(secret, "consent", formParts(who, asked.given)));
-    return consentPage(who, asked, spaces, seal, new URL(c.req.url).pathname);
+    const form = { id: randomToken(), madeAt: Date.now() };
+    const seal = base64url(await mac(secret, "consent", formParts(who, form, asked.given)));
+    return consentPage(who, asked, spaces, { ...form, seal }, new URL(c.req.url).pathname);
   });
 
   router.post("/mcp-oauth/authorize", async (c) => {
@@ -152,12 +174,14 @@ export function registerConsentRoutes(router: Hono<McpOAuthEnv>, options: Requir
     const form = await readForm(c, 16_384);
     const asked = await readRequest(secret, c.req.raw, form);
     if (typeof asked === "string" || !form) return refused(typeof asked === "string" ? asked : "The form could not be read.");
-    if (!(await macMatches(secret, "consent", formParts(who, asked.given), form.seal ?? "")))
+    const sent: Form = { id: form.form ?? "", madeAt: Number(form.made) };
+    if (!(await macMatches(secret, "consent", formParts(who, sent, asked.given), form.seal ?? "")))
       return refused("This page belongs to another sign-in. Start again in the client.", 403);
     if (form.decision !== "allow") return message("Not connected", "Nothing was connected. You can close this page.", 200);
     if (form.access !== "read" && !(form.access === "write" && asked.mayWrite)) return refused("Choose what the app may do.");
     const stepUp = await stepUpRefusal(c, who);
     if (stepUp) return signInFirst(c, stepUp, signInPath, asked.given);
+    if (!(Date.now() - sent.madeAt < FORM_TTL_MS)) return refused("This page was open for too long. Start again in the client.");
 
     const db = c.env.DB;
     const workspaceId = form.workspace ?? "";
@@ -166,19 +190,16 @@ export function registerConsentRoutes(router: Hono<McpOAuthEnv>, options: Requir
     const judged = judgeStanding(standing);
     if (!judged.ok) return refused(judged.code === "NOT_A_MEMBER" ? "Choose one of your own workspaces." : `${judged.message}.`, 403);
     const scope: GrantScope = form.access === "write" ? "read write" : "read";
-    const id = newGrantId();
+    let first: boolean;
     try {
-      await options.audit.record(db, workspaceId, {
-        actorId: who.userId,
-        action: "mcp.app_connected",
-        targetType: "mcp_connection",
-        targetId: id,
-        metadata: { grantId: id, userId: who.userId, client: asked.client.name, redirectHost: new URL(asked.redirectUri).host, scope },
-      });
+      first = await firstAnswer(db, sent);
     } catch (error) {
-      console.error("mcp-oauth: the connection was not made, because it could not be recorded:", error);
-      return refused("The connection could not be recorded, so it was not made. Try again.", 503);
+      console.error("mcp-oauth: the connection was not made, because its form could not be marked as answered:", error);
+      return refused("The connection was not made. Start again in the client.", 503);
     }
+    if (!first)
+      return message("Sent already", "This page was answered already, and one answer makes one connection. To connect again, start again in the client.", 409);
+    const id = newGrantId();
     const code = await createGrant(
       db,
       secret,
@@ -193,13 +214,33 @@ export function registerConsentRoutes(router: Hono<McpOAuthEnv>, options: Requir
         scope,
         role: judged.role,
         resource: resourceOf(c.req.raw),
-        stamp: await securityStamp(secret, standing),
-        joinedAt: standing.joined_at,
+        standing,
         challenge: asked.challenge,
       },
       Date.now(),
     );
-    if (!code) return refused("The connection was not made. You may have reached the limit of 50 connected apps: end one, then try again.", 409);
+    if (!code)
+      return refused(
+        "The connection was not made. Your account changed meanwhile, or you have reached the limit of 50 connected apps: then end one. Start again in the client.",
+        409,
+      );
+    // Recorded once it is there, and before its code leaves: without the code nobody can use it, so none is used unrecorded.
+    try {
+      await options.audit.record(db, workspaceId, {
+        actorId: who.userId,
+        action: "mcp.app_connected",
+        targetType: "mcp_connection",
+        targetId: id,
+        metadata: { grantId: id, userId: who.userId, client: asked.client.name, redirectHost: new URL(asked.redirectUri).host, scope },
+      });
+    } catch (error) {
+      console.error("mcp-oauth: the connection was taken back, because it could not be recorded:", error);
+      // Should this fail too, the row is over with its code, a minute from now.
+      await endOwnGrant(db, who.userId, id).catch(() => null);
+      // The record may be there all the same, with only its answer lost: then its end belongs beside it.
+      await recordEnding(options.audit, db, { id, workspaceId, userId: who.userId, reason: "not_recorded" });
+      return refused("The connection could not be recorded, so it was not made. Start again in the client.", 503);
+    }
     return returnPage(asked, code, issuerOf(c.req.raw));
   });
 }
