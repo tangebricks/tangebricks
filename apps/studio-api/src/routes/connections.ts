@@ -4,11 +4,15 @@ import { z } from "zod";
 import { PROJECT_SLUG_PATTERN } from "@tangebricks/blueprint";
 import {
   OAUTH_APP_NOT_CONFIGURED,
-  computePkceS256Challenge,
+  beginConnectionSignIn,
   generateRandomBase64Url,
   getIntegrationOAuthConfig,
+  signInNameRefusal,
+  signInScopes,
   studioOAuthCallbackUrl,
 } from "../connection-oauth.ts";
+import { resolveConnectionRequests } from "../connection-requests.ts";
+import { livePaymentRefusal } from "../live-payment-check.ts";
 import { getBlueprintStub } from "../blueprint-stub.ts";
 import { claimProject, projectRemoved } from "../project-claim.ts";
 import { resolveConnectionWorkspace } from "../project-workspace.ts";
@@ -19,18 +23,8 @@ import type { ProjectDataSchemas } from "../project-data-store.ts";
 import type { ProjectStatePayload, StudioApiEnv } from "../blueprint-do.ts";
 import { SecretScopeSchema } from "../secret-scope.ts";
 import { secretUsesOf } from "../secret-uses.ts";
-import {
-  auditOfWrite,
-  changedMeanwhile,
-  credentialsForConnection,
-  readHeldSecret,
-  signInBasis,
-  signInRefusal,
-  writeSecret,
-  writeSecretRefs,
-} from "../secret-writes.ts";
+import { auditOfWrite, changedMeanwhile, credentialsForConnection, readHeldSecret, signInRefusal, writeSecret, writeSecretRefs } from "../secret-writes.ts";
 import type { BlueprintWriteAnswer, SecretWrite } from "../secret-writes.ts";
-import { isLivePaymentCredential } from "../../../../packages/deploy/src/target.ts";
 import { ensureConnectionsTable, unsealConnectionCredentials } from "@tangebricks/runtime";
 
 const UpsertConnectionBodySchema = z.object({
@@ -53,6 +47,12 @@ const UpsertConnectionBodySchema = z.object({
       secretName: z.string().min(1).max(120),
     })
     .optional(),
+});
+
+/** What re-authorizing takes: a new value under the rules of saving, or neither value nor credentials for a new sign-in. */
+const ReauthorizeBodySchema = UpsertConnectionBodySchema.pick({ authType: true, credentials: true }).extend({
+  app: z.string().max(120).optional(),
+  value: z.string().max(8192).optional(),
 });
 
 const CreateConnectionRequestBodySchema = z.object({
@@ -362,27 +362,6 @@ export function createConnectionRoutes({ dataSchemas }: ConnectionRoutesOptions)
     if (!next.ok) return c.json({ error: next.error }, next.status);
     const credentialsPayload = next.credentials;
 
-    const activeSandboxForConn = await db
-      .prepare("SELECT sandbox_id FROM studio_sandboxes WHERE project_id = ? AND status = 'active' LIMIT 1")
-      .bind(project)
-      .first<{ sandbox_id: string }>();
-
-    if (activeSandboxForConn || envScope === "sandbox") {
-      const checkPayloadStr = `${data.value ?? ""} ${JSON.stringify(credentialsPayload)}`;
-      const livePaymentCheck = isLivePaymentCredential(`${data.ref}:${data.app}:${data.label ?? ""}`, checkPayloadStr);
-      if (livePaymentCheck.blocked) {
-        return c.json(
-          {
-            error: {
-              code: "SANDBOX_LIVE_PAYMENTS_BLOCKED",
-              message: livePaymentCheck.reason ?? "Live payment credentials (sk_live_*, Cashfree production keys) are blocked in hosted sandboxes.",
-            },
-          },
-          403,
-        );
-      }
-    }
-
     const nowIso = new Date().toISOString();
     const write: SecretWrite = {
       ref: data.ref,
@@ -396,17 +375,14 @@ export function createConnectionRoutes({ dataSchemas }: ConnectionRoutesOptions)
       expiresAt: data.expiresAt ?? null,
       vault: next.vault,
     };
+    const live = await livePaymentRefusal(db, project, write, data.value);
+    if (live) return c.json(live, 403);
     const unclaimed = authz.exists ? null : await claimProject(db, project, authz.orgId);
     if (unclaimed) return c.json({ error: unclaimed.error }, unclaimed.status);
     const saved = await writeSecret({ env: c.env, project, orgId: authz.orgId, userId: resolved.caller.userId, held, write, nowIso });
     if (!saved.ok) return c.json(changedMeanwhile(data.ref), 409);
 
-    await db
-      .prepare(
-        "UPDATE studio_connection_requests SET status = 'connected', resolved_at = ? WHERE project_id = ? AND app = ? AND status = 'pending_user_consent'",
-      )
-      .bind(nowIso, project, data.app)
-      .run();
+    await resolveConnectionRequests(db, project, [data.app], nowIso);
 
     await recordStudioAuditLog(db, {
       request: c.req.raw,
@@ -547,14 +523,19 @@ export function createConnectionRoutes({ dataSchemas }: ConnectionRoutesOptions)
       status = "error";
     }
 
-    await envDb
-      .prepare("UPDATE px_connections SET status = ?, last_checked_at = ?, updated_at = ? WHERE ref = ? AND project_id = ?")
-      .bind(status, nowIso, nowIso, ref, project)
-      .run();
-    await db
-      .prepare("UPDATE studio_connections_metadata SET status = ?, last_checked_at = ?, updated_at = ? WHERE project_id = ? AND ref = ?")
-      .bind(status, nowIso, nowIso, project, ref)
-      .run();
+    // The status is that of the credential just read; one saved meanwhile keeps its own.
+    const [checked] = await db.batch([
+      db
+        .prepare("UPDATE px_connections SET status = ?, last_checked_at = ?, updated_at = ? WHERE ref = ? AND project_id = ? AND iv_b64 = ?")
+        .bind(status, nowIso, nowIso, ref, project, pxRow.iv_b64),
+      db
+        .prepare(
+          `UPDATE studio_connections_metadata SET status = ?, last_checked_at = ?, updated_at = ? WHERE project_id = ? AND ref = ?
+           AND EXISTS (SELECT 1 FROM px_connections WHERE project_id = ? AND ref = ? AND iv_b64 = ?)`,
+        )
+        .bind(status, nowIso, nowIso, project, ref, project, ref, pxRow.iv_b64),
+    ]);
+    if (checked?.meta?.changes === 0) return c.json(changedMeanwhile(ref), 409);
 
     return c.json(
       {
@@ -610,35 +591,38 @@ export function createConnectionRoutes({ dataSchemas }: ConnectionRoutesOptions)
       rawBody = {};
     }
 
+    const parsedBody = ReauthorizeBodySchema.safeParse({
+      ...rawBody,
+      ...(typeof rawBody.authType === "string" ? { authType: rawBody.authType.trim() || undefined } : {}),
+    });
+    if (!parsedBody.success) {
+      return c.json(
+        { error: { code: "VALIDATION_FAILED", message: parsedBody.error.issues.map((i) => i.message).join("; "), issues: parsedBody.error.issues } },
+        422,
+      );
+    }
+    const body = parsedBody.data;
+
     const envDb = db;
     await ensureConnectionsTable(envDb);
     const existing = await envDb
-      .prepare("SELECT ref, app, auth_type, label, scopes_json, workspace_id, env_name FROM px_connections WHERE ref = ? AND project_id = ? LIMIT 1")
+      .prepare("SELECT app, auth_type FROM px_connections WHERE ref = ? AND project_id = ? LIMIT 1")
       .bind(ref, project)
-      .first<{
-        ref: string;
-        app: string;
-        auth_type: string;
-        label: string;
-        scopes_json: string;
-        workspace_id: string;
-        env_name: string;
-      }>();
+      .first<{ app: string; auth_type: string }>();
 
-    const appSlug = (typeof rawBody.app === "string" && rawBody.app.trim() ? rawBody.app.trim() : existing?.app) ?? "custom";
-    const authType = (typeof rawBody.authType === "string" && rawBody.authType.trim() ? rawBody.authType.trim() : existing?.auth_type) ?? "oauth2";
+    const appSlug = body.app?.trim() || (existing?.app ?? "custom");
+    const authType = body.authType ?? existing?.auth_type ?? "oauth2";
 
     const nowIso = new Date().toISOString();
     const connKeySecret = c.env.PX_CONN_KEY ?? c.env.PX_VAULT_KEY ?? c.env.BETTER_AUTH_SECRET;
 
-    if (typeof rawBody.value === "string" || typeof rawBody.credentials === "object") {
+    if (body.value !== undefined || body.credentials !== undefined) {
       // New credentials replace this project's own connection; a ref this project does not hold is not found here.
       if (!existing) {
         return c.json({ error: { code: "CONNECTION_NOT_FOUND", message: `Connection "${ref}" not found` } }, 404);
       }
-      const valStr = typeof rawBody.value === "string" ? rawBody.value : "";
+      const valStr = body.value ?? "";
       const held = await readHeldSecret(db, project, ref);
-      const inline = typeof rawBody.credentials === "object" && rawBody.credentials !== null ? (rawBody.credentials as Record<string, unknown>) : undefined;
       const next = await credentialsForConnection(
         held,
         {
@@ -646,7 +630,7 @@ export function createConnectionRoutes({ dataSchemas }: ConnectionRoutesOptions)
           authType,
           value: valStr,
           credentials:
-            inline ??
+            body.credentials ??
             (authType === "oauth2" && existing.auth_type !== "oauth2" && valStr
               ? { accessToken: valStr, tokenType: "Bearer", expiresAt: new Date(Date.now() + 3600_000).toISOString() }
               : undefined),
@@ -658,6 +642,8 @@ export function createConnectionRoutes({ dataSchemas }: ConnectionRoutesOptions)
       const expiresAt = typeof creds.expiresAt === "string" ? creds.expiresAt : authType === "oauth2" ? new Date(Date.now() + 3600_000).toISOString() : null;
       const { label, envScope, workspaceId, scopes } = held.kept!;
       const write: SecretWrite = { ref, app: appSlug, authType, label, envScope, workspaceId, scopes, credentials: creds, expiresAt, vault: next.vault };
+      const live = await livePaymentRefusal(db, project, write, valStr);
+      if (live) return c.json(live, 403);
       const saved = await writeSecret({ env: c.env, project, orgId: authz.orgId, userId: resolved.caller.userId, held, write, nowIso });
       if (!saved.ok) return c.json(changedMeanwhile(ref), 409);
       await recordStudioAuditLog(db, {
@@ -694,63 +680,35 @@ export function createConnectionRoutes({ dataSchemas }: ConnectionRoutesOptions)
     const held = await readHeldSecret(db, project, ref);
     const refusal = signInRefusal(held, ref);
     if (refusal) return c.json({ error: refusal.error }, refusal.status);
-    // For OAuth2 without inline credentials, generate a fresh PKCE state & authorizationUrl AND mark connected if requested in studio local reauth
-    const oauthCfg = getIntegrationOAuthConfig(appSlug);
+    const unnamed = signInNameRefusal(held, ref);
+    if (unnamed) return c.json(unnamed, 422);
+    const signInApp = appSlug.toLowerCase();
+    const oauthCfg = getIntegrationOAuthConfig(signInApp);
     if (!oauthCfg) return c.json(OAUTH_APP_NOT_CONFIGURED(appSlug), 400);
-    const state = `st_${generateRandomBase64Url(24)}.${await signInBasis(held)}`;
-    const codeVerifier = generateRandomBase64Url(32);
-    const codeChallenge = await computePkceS256Challenge(codeVerifier);
-    const redirectUri = studioOAuthCallbackUrl(c.req.url, appSlug);
+    const scopes = signInScopes(held, oauthCfg.defaultScopes);
+    const { state, codeChallenge, authorizeUrl } = await beginConnectionSignIn(db, oauthCfg.authorizationUrl, held, {
+      orgId: authz.orgId,
+      project,
+      app: signInApp,
+      ref,
+      label: held.kept?.label ?? `${signInApp} OAuth2`,
+      envScope: held.kept?.envScope ?? "preview",
+      workspaceId: held.kept?.workspaceId ?? "default",
+      scopes,
+      redirectUri: studioOAuthCallbackUrl(c.req.raw, c.env, signInApp),
+      userId: resolved.caller.userId,
+    });
 
-    await db
-      .prepare(
-        `INSERT INTO studio_oauth_states (
-           state, org_id, project_id, app, ref, label, env_scope, workspace_id,
-           code_verifier, code_challenge, scopes_json, redirect_uri, created_by, expires_at, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        state,
-        authz.orgId,
-        project,
-        appSlug,
-        ref,
-        existing?.label ?? `${appSlug} OAuth2`,
-        // The callback saves the connection with these: its own scope, so signing in again never shares it wider.
-        held.kept?.envScope ?? "preview",
-        existing?.workspace_id ?? "default",
-        codeVerifier,
-        codeChallenge,
-        existing?.scopes_json ?? "[]",
-        redirectUri,
-        resolved.caller.userId,
-        new Date(Date.now() + 10 * 60 * 1000).toISOString(),
-        nowIso,
-      )
-      .run();
-
-    const authUrl = new URL(oauthCfg.authorizationUrl);
-    authUrl.searchParams.set("response_type", "code");
-    authUrl.searchParams.set("client_id", `px_studio_${appSlug}`);
-    authUrl.searchParams.set("redirect_uri", redirectUri);
-    authUrl.searchParams.set("state", state);
-    authUrl.searchParams.set("code_challenge", codeChallenge);
-    authUrl.searchParams.set("code_challenge_method", "S256");
-
+    // Begun, not done: the callback records the sign-in itself. The state stays out of the log, whose readers could use it.
     await recordStudioAuditLog(db, {
       orgId: authz.orgId,
       projectId: project,
       actorType: "human",
       actorId: resolved.caller.userId,
       action: "connection.reauthorize",
-      status: "succeeded",
+      status: "started",
       targetRef: ref,
-      details: {
-        ref,
-        app: appSlug,
-        authType: "oauth2",
-        state,
-      },
+      details: { ref, app: signInApp, authType: "oauth2", scopes },
       request: c.req.raw,
     });
 
@@ -758,11 +716,12 @@ export function createConnectionRoutes({ dataSchemas }: ConnectionRoutesOptions)
       {
         ok: true,
         ref,
-        app: appSlug,
+        app: signInApp,
         state,
         codeChallenge,
         codeChallengeMethod: "S256",
-        authorizationUrl: authUrl.toString(),
+        authorizationUrl: authorizeUrl,
+        scopes,
         status: existing ? "connected" : "pending",
         // As on start: the re-authorization is done once the connection's authorizedAt is later than this.
         serverTime: new Date().toISOString(),
@@ -909,7 +868,7 @@ export function createConnectionRoutes({ dataSchemas }: ConnectionRoutesOptions)
 
     const appSlug = parsedBody.data.app.trim().toLowerCase();
     const suggestedRef = parsedBody.data.suggestedRef ?? `sec_${appSlug.replace(/[^a-z0-9_]/g, "_")}_conn`;
-    const requestId = `connreq_${project}_${appSlug}_${Date.now()}`;
+    const requestId = `connreq_${project}_${appSlug}_${Date.now()}_${generateRandomBase64Url(6)}`;
     const connectUrl = `https://studio.tangebricks.local/projects/${encodeURIComponent(project)}/connections/new?app=${encodeURIComponent(appSlug)}&ref=${encodeURIComponent(suggestedRef)}`;
     const nowIso = new Date().toISOString();
     const unclaimed = authz.exists ? null : await claimProject(db, project, authz.orgId);

@@ -442,20 +442,21 @@ describe("a change made meanwhile is never undone", () => {
   });
 
   const LOCAL = { ...TEST_ENV, PX_ENVIRONMENT: "test" };
-  const finish = (state: string) => call(`/api/connections/oauth/slack/callback?state=${encodeURIComponent(state)}&code=studio_local_code_1`, { env: LOCAL });
+  const finish = (w: World, state: string) =>
+    call(`/api/connections/oauth/slack/callback?state=${encodeURIComponent(state)}&code=studio_local_code_1`, { token: w.token, env: LOCAL });
 
   it("a sign-in saves the connection it started from, and is refused when that changed", async () => {
     const w = await world();
     await bound(w, "sec_signin", { authType: "oauth2", credentials: expired, scopes: ["custom:one"] });
     const first = await at(w, "connections/oauth/slack/start", { ref: "sec_signin" });
     expect(first.body.scopes).toEqual(["custom:one"]);
-    const done = await finish(first.body.state);
+    const done = await finish(w, first.body.state);
     expect(done.status, done.text).toBe(200);
     expect(await held(w, "sec_signin")).toMatchObject({ workspace_id: "ws_one", env_name: "production", auth_type: "oauth2" });
     const second = await at(w, "connections/sec_signin/reauthorize");
     expect(second.status, second.text).toBe(200);
     await bound(w, "sec_signin", { workspaceId: "ws_two" });
-    const late = await finish(second.body.state);
+    const late = await finish(w, second.body.state);
     expect([late.status, late.body.error?.code]).toEqual([409, "SECRET_CHANGED_MEANWHILE"]);
     expect(await held(w, "sec_signin")).toMatchObject({ workspace_id: "ws_two", auth_type: "bearer" });
   });
@@ -468,7 +469,7 @@ describe("a change made meanwhile is never undone", () => {
     const odd = await at(w, "connections/oauth/slack/start", { ref: "sec_new_one", envScope: "staging" });
     expect(odd.status).toBe(422);
     const spelled = await at(w, "connections/oauth/slack/start", { ref: "sec_new_one", envScope: "Production" });
-    expect((await finish(spelled.body.state)).status).toBe(200);
+    expect((await finish(w, spelled.body.state)).status).toBe(200);
     expect(await held(w, "sec_new_one")).toMatchObject({ env_name: "production" });
   });
 });
