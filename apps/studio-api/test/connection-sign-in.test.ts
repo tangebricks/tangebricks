@@ -399,6 +399,7 @@ describe("a new value while re-authorizing follows the rules of saving", () => {
       { value: "live_0123456789" },
       { credentials: { apiKey: `\n${LIVE_KEY}` } },
       { credentials: { nested: { key: "live_0123456789" } } },
+      { credentials: { [LIVE_KEY]: "x" } },
     ]) {
       const res = await at(w, w.owner, "connections/sec_pay/reauthorize", body);
       expect([res.status, res.body.error?.code]).toEqual([403, "SANDBOX_LIVE_PAYMENTS_BLOCKED"]);
