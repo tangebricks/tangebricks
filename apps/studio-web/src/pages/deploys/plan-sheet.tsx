@@ -320,11 +320,13 @@ function PlanSheet({ open, project, orgId, envName, section, returnFocus, onClos
               ? PLAN_SHEET_COPY.loadingReason
               : data.action === "noop"
                 ? PLAN_SHEET_COPY.noopReason
-                : planBlocked(data)
-                  ? PLAN_SHEET_COPY.blockedReason
-                  : destructive && !destructiveConfirmed
-                    ? PLAN_SHEET_COPY.destructive.reason
-                    : null);
+                : envName === "production" && data.promotedFromEnv !== "preview"
+                  ? PLAN_SHEET_COPY.previewFirstReason
+                  : planBlocked(data)
+                    ? PLAN_SHEET_COPY.blockedReason
+                    : destructive && !destructiveConfirmed
+                      ? PLAN_SHEET_COPY.destructive.reason
+                      : null);
   const readyLine = data ? PLAN_SHEET_COPY.readyReason(env, data.revision ?? null) : "";
 
   const tokenItem: CheckListItem | null = token

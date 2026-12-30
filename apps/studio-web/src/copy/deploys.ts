@@ -226,6 +226,7 @@ export const PLAN_SHEET_COPY = {
   planAgainReason: "The last deploy didn't finish. Plan again before you deploy",
   noop: (env: string, rev: number) => `${env} already runs revision r${rev}. There's nothing new to deploy.`,
   noopReason: "Nothing new to deploy",
+  previewFirstReason: "Nothing is on Preview yet. Deploy Preview first, then promote it",
   blockedReason: "Fix the checks marked Blocked or Missing to deploy",
   loadingReason: "The plan is still loading",
   deployingReason: "The deploy is running",

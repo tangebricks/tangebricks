@@ -10,7 +10,7 @@ import { agentConnectedFrameOf, deliverAgentFrame } from "./agent-events.ts";
 import type { InboxFrame, InboxSocketTarget } from "./inbox-events.ts";
 import { projectRemoved, refuseOtherHolder } from "./project-claim.ts";
 import { recordedAfter } from "./recorded-after.ts";
-import { wasCommittedAs } from "./repeated-ops.ts";
+import { wasCommittedAs } from "../../../packages/mcp-server/src/repeated-ops.ts";
 import { ACCESS_ENDED_CLOSE_CODE, SOCKET_ID_PATTERN, mayHoldSocket, openSockets, socketSessionTag, socketTokenTag, socketUserTag } from "./socket-access.ts";
 import { InboxPusher } from "./push/send.ts";
 import { catalog } from "@tangebricks/assembler/catalog";
@@ -2170,7 +2170,7 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
               opId,
             )
             .toArray();
-          if (rows[0] && wasCommittedAs(rows[0].ops_json, input.ops[index])) {
+          if (rows[0] && wasCommittedAs(JSON.parse(rows[0].ops_json) as unknown[], input.ops[index])) {
             committedRevisions.push(Number(rows[0].revision));
           } else {
             allAlreadyCommitted = false;

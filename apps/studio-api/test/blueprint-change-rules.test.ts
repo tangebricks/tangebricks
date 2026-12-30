@@ -89,6 +89,24 @@ describe("op ids that were used before", () => {
   });
 });
 
+describe("two answers to one suggestion at the same moment", () => {
+  it.each([
+    ["accept", "reject"],
+    ["reject", "accept"],
+    ["accept", "accept"],
+  ])("%s and %s: only one of them counts", async (one, other) => {
+    const w = await world();
+    const id = await propose(w, [entity("op-1", "notes")]);
+    const answers = await Promise.all([one, other].map((action) => call(path(w, `proposals/${id}/${action}`), w, {})));
+    expect(answers.map((a) => a.status).sort()).toEqual([200, 409]);
+    expect(answers.find((a) => a.status === 409)!.body.error.code).toBe("PROPOSAL_ALREADY_REVIEWED");
+    const made = answers.find((a) => a.status === 200)!.body.status as string;
+    expect(await statusOf(w, id)).toBe(made);
+    expect(await entities(w)).toEqual(made === "accepted" ? ["notes"] : []);
+    expect((await call(`/api/projects/${w.project}`, w)).body.revision).toBe(made === "accepted" ? 2 : 1);
+  });
+});
+
 describe("a change whose log entry can't be written", () => {
   const unlogged = (match = /INSERT INTO studio_audit_log/) => ({
     env: {
@@ -118,5 +136,25 @@ describe("a change whose log entry can't be written", () => {
     expect(await entities(w)).toEqual(["invoices", "notes", "tasks"]);
     const recorded = await send(w, [entity("op-5", "plans")]);
     expect(recorded.body).not.toHaveProperty("notRecorded");
+  });
+
+  it("a decision on an approval request too", async () => {
+    const w = await world();
+    for (const [decision, status] of [
+      ["approve", "approved"],
+      ["reject", "rejected"],
+    ]) {
+      const id = `apr-${crypto.randomUUID()}`;
+      await OWNER_ENV.STUDIO_DB.prepare(
+        `INSERT INTO studio_approval_requests (id, org_id, project_id, action, env, blueprint_rev, requested_by_token, created_at, expires_at)
+         VALUES (?, ?, ?, 'deploy', 'preview', 1, 'token-1', ?, ?)`,
+      )
+        .bind(id, w.orgId, w.project, new Date().toISOString(), new Date(Date.now() + 3_600_000).toISOString())
+        .run();
+      const decided = await call(path(w, `approvals/${id}/${decision}`), w, {}, unlogged());
+      expect([decided.status, decided.body.approval?.status, decided.body.notRecorded], decided.text).toEqual([200, status, true]);
+      const again = await call(path(w, `approvals/${id}/${decision}`), w, {});
+      expect(again.status).toBe(409);
+    }
   });
 });

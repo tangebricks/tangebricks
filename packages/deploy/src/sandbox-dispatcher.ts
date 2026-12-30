@@ -4,6 +4,7 @@ import type { D1Like, D1Result, D1Statement } from "@tangebricks/sdk";
 import { APP_WORKSPACE, GRAPH_MIGRATIONS, GRAPH_TABLE, TELEMETRY_MIGRATION } from "./worker/graph-run.ts";
 import { migrationKey } from "./migration-key.ts";
 import { SANDBOX_HOST_SUFFIX } from "./sandbox-host.ts";
+import { addsToStorage } from "./storage-writes.ts";
 
 export const SANDBOX_DAILY_REQUEST_LIMIT = 10_000;
 export const SANDBOX_DAILY_REQUEST_QUOTA = SANDBOX_DAILY_REQUEST_LIMIT;
@@ -77,10 +78,31 @@ const LIVE_PAYMENT_KEY_PATTERNS: readonly RegExp[] = [
 
 const LIVE_PAYMENT_HOSTS: readonly string[] = ["api.cashfree.com", "payout.cashfree.com", "checkout.stripe.com"];
 
+/** Controls and format characters nobody sees, such as a zero-width space. Spaces and line breaks are looked at apart. */
+const UNSEEN = /(?![\t\n\v\f\r])[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
+
+/** What the `Basic` values in a text say when they are decoded. */
+function basicCredentials(text: string): string[] {
+  return [...text.matchAll(/\bBasic\s+([A-Za-z0-9+/_-]+)/gi)].map(([, encoded]) => {
+    try {
+      return atob(encoded!.replace(/-/g, "+").replace(/_/g, "/"));
+    } catch {
+      return "";
+    }
+  });
+}
+
+/** The forms a payment key in this value can be read in: as written, without unseen characters, without spaces, decoded. */
+function readingsOf(value: string): string[] {
+  const visible = value.replace(UNSEEN, "").normalize("NFKC").trim();
+  const withoutScheme = visible.replace(/^(?:Authorization:\s*)?(?:(?:Bearer|Basic|Token)\s+)+/i, "");
+  return [value.trim(), visible, withoutScheme.replace(/\s+/g, ""), ...basicCredentials(visible)];
+}
+
 export function isLivePaymentCredential(secretNameOrRef: string, secretValue: string): { blocked: boolean; reason?: string } {
-  const trimmedVal = secretValue.trim();
+  const readings = readingsOf(secretValue);
   for (const pattern of LIVE_PAYMENT_KEY_PATTERNS) {
-    if (pattern.test(trimmedVal)) {
+    if (readings.some((reading) => pattern.test(reading))) {
       return {
         blocked: true,
         reason: `Live payment credential detected in "${secretNameOrRef}". Hosted sandboxes only permit test/sandbox credentials (e.g. sk_test_*). Move to your Cloudflare account (BYOC) to use live payment keys.`,
@@ -88,10 +110,9 @@ export function isLivePaymentCredential(secretNameOrRef: string, secretValue: st
     }
   }
   const lowerName = secretNameOrRef.toLowerCase();
-  const lowerVal = trimmedVal.toLowerCase();
   if (
     (lowerName.includes("stripe") || lowerName.includes("cashfree") || lowerName.includes("payment")) &&
-    (lowerVal.startsWith("live_") || lowerVal.includes("_prod_"))
+    readings.some((reading) => /^["'`]*live_|[\s:=]live_(?=[A-Za-z]*\d)[A-Za-z0-9]{6,}|_prod_/i.test(reading))
   ) {
     return {
       blocked: true,
@@ -260,14 +281,6 @@ export interface GuardedSandboxD1 extends D1Like {
   setSimulatedStorageStats(stats: { totalRows?: number; totalBytes?: number }): void;
 }
 
-function isWriteSqlMutation(sql: string): boolean {
-  const cleaned = sql
-    .replace(/\/\*[\s\S]*?\*\//g, " ")
-    .replace(/--[^\r\n]*/g, " ")
-    .trim();
-  return /^(?:INSERT|UPDATE|REPLACE)\b/i.test(cleaned);
-}
-
 export function wrapSandboxD1WithStorageCap(underlyingDb: D1Like, options: SandboxStorageCapOptions = {}): GuardedSandboxD1 {
   const maxRows = options.maxRows ?? SANDBOX_D1_MAX_ROWS;
   const maxBytes = options.maxBytes ?? SANDBOX_D1_MAX_BYTES;
@@ -319,7 +332,7 @@ export function wrapSandboxD1WithStorageCap(underlyingDb: D1Like, options: Sandb
   }
 
   async function assertWithinStorageCap(sql: string): Promise<void> {
-    if (!isWriteSqlMutation(sql)) {
+    if (!addsToStorage(sql)) {
       return;
     }
     const stats = await measureStorageStats();
@@ -370,7 +383,7 @@ export function wrapSandboxD1WithStorageCap(underlyingDb: D1Like, options: Sandb
       const underlying = statements.map((s) => underlyingOf.get(s));
       if (underlying.every((u) => u !== undefined)) {
         // Nothing is written between the checks, so one of them says it for all.
-        const write = underlying.find((u) => isWriteSqlMutation(u!.sql));
+        const write = underlying.find((u) => addsToStorage(u!.sql));
         if (write) await assertWithinStorageCap(write.sql);
         return (await underlyingDb.batch(underlying.map((u) => u!.stmt))) as unknown as D1Result<T>[];
       }
