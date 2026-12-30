@@ -11,7 +11,11 @@ const OLD = ["0001_auth__0001_users.sql", "0002_wallet__0001_wallets.sql", "0003
 // `auth` added 0002_sessions.sql: wallet's files moved from 0002/0003 to 0003/0004
 const NEW = ["0001_auth__0001_users.sql", "0002_auth__0002_sessions.sql", "0003_wallet__0001_wallets.sql", "0004_wallet__0002_add_note.sql"];
 const sql = (name: string) =>
-  name.includes("add_note") ? "ALTER TABLE wallets ADD COLUMN note TEXT;" : `CREATE TABLE IF NOT EXISTS t_${migrationKey(name).replace(/\W/g, "_")} (id TEXT);`;
+  name.includes("0001_wallets")
+    ? "CREATE TABLE IF NOT EXISTS wallets (id TEXT);"
+    : name.includes("add_note")
+      ? "ALTER TABLE wallets ADD COLUMN note TEXT;"
+      : `CREATE TABLE IF NOT EXISTS t_${migrationKey(name).replace(/\W/g, "_")} (id TEXT);`;
 
 describe("migrationKey and AppliedMigrationSet", () => {
   test("a renumbered migration is the same migration; a new one is not", () => {

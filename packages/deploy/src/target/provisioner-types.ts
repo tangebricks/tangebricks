@@ -4,6 +4,7 @@ import type { ComposedWorkerParts } from "../kit/upload-parts.ts";
 import type { DestructiveMigrationWarning } from "../migration-lint.ts";
 import type { AssetFile } from "../provisioner/assets.ts";
 import type { LockPlan, MigrationPlan } from "../provisioner/plan-core.ts";
+import type { CloudflareD1DatabaseState } from "./control-plane.ts";
 import type { DeployEnvName, DeployTarget } from "./deploy-target.ts";
 
 export interface ProvisionerMigrationItem {
@@ -295,6 +296,8 @@ export interface ProvisionerApplyInput extends ProvisionerPlanInput {
    * durably even if the deploy fails later. If it throws, the deploy stops before any migration.
    */
   onPreMigrationBookmark?: (info: { databaseId: string; bookmark: string }) => void | Promise<void>;
+  /** Story 14.44: called with the account's database (null when there is none) before anything is written. If it throws, nothing is. */
+  onDatabaseRead?: (database: CloudflareD1DatabaseState | null) => void | Promise<void>;
 }
 
 export interface ProvisionerApplyResult {

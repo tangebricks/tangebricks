@@ -210,6 +210,29 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
     sentence: "Studio couldn't read the revision this build was made from, so nothing was deployed.",
     fix: "Deploy Preview (or the sandbox) again, then promote it.",
   },
+  DATABASE_NOT_AS_RECORDED: {
+    sentence: "The database is not as Studio had it on record. Nothing was deployed.",
+    fix: "Plan again, look at what will change, then deploy.",
+  },
+  FIELD_TYPE_CHANGE_UNSUPPORTED: {
+    sentence: "The type of a field changed in a way the database can't follow. Nothing was deployed.",
+    fix: "Set the field back to its old type, and add a field with another name for the new values.",
+    tellsMore: true,
+  },
+  ENTITY_TABLE_UNREADABLE: {
+    sentence: "Studio can't tell which columns a table has. Nothing was deployed.",
+    fix: "Make the table again in the database with a CREATE TABLE that lists its columns, then plan again.",
+    tellsMore: true,
+  },
+  MOVE_DELETES_DATA: {
+    sentence: "This move would delete fields or tables, with their values, so it was stopped.",
+    fix: "Deploy from the Deploys page instead: it shows what is deleted and asks you to confirm.",
+  },
+  CUSTOM_MIGRATION_NAME_USED: {
+    sentence: "The name of a custom migration was used before. Nothing was deployed.",
+    fix: "Give the migration a new name, then plan again.",
+    tellsMore: true,
+  },
   ENVIRONMENT_STATE_UNKNOWN: { sentence: "Studio doesn't know what's live in this environment yet.", fix: "Deploy to it once, then try again." },
   INVALID_ENVIRONMENT_NAME: { sentence: "That environment doesn't exist.", fix: "Choose production, preview or sandbox." },
   INVALID_ROLLBACK_BODY: BAD_REQUEST,

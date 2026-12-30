@@ -343,32 +343,48 @@ describe("Story 5.3 — Pre-deploy Plan & Diff, Destructive-Migration Guard, and
     });
     expect(firstDeployRes.status).toBe(200);
 
-    // Drop column `legacy_note` and narrow `amount` from text -> number on `invoices` entity
-    const mutateEntityRes = await callStudio(`/api/projects/${projectId}/ops`, {
-      token: ownerSessionToken,
-      headers: { "x-org-id": orgId },
-      body: {
-        summary: "Drop legacy_note and narrow amount to number on invoices",
-        ops: [
-          {
-            opId: "op_upd_invoices",
-            type: "update_entity",
-            entity: {
-              name: "invoices",
-              workspaceScoped: true,
-              fields: [{ name: "amount", type: "number", required: true }],
+    const updateInvoices = (type: string) =>
+      callStudio(`/api/projects/${projectId}/ops`, {
+        token: ownerSessionToken,
+        headers: { "x-org-id": orgId },
+        body: {
+          summary: `Drop legacy_note, amount is ${type}`,
+          ops: [
+            {
+              opId: `op_upd_invoices_${type}`,
+              type: "update_entity",
+              entity: {
+                name: "invoices",
+                workspaceScoped: true,
+                fields: [{ name: "amount", type, required: true }],
+              },
             },
-          },
-        ],
-      },
-    });
-    expect(mutateEntityRes.status).toBe(200);
-
-    // Plan on preview now includes destructiveWarnings for drop_column and type_narrowing
-    const destructivePlanRes = await callStudio(`/api/projects/${projectId}/environments/preview/plan`, {
+          ],
+        },
+      });
+    // A text field can't become a number in a table that exists (story 14.44): the plan says so instead of failing later.
+    expect((await updateInvoices("number")).status).toBe(200);
+    const typeChange = await callStudio(`/api/projects/${projectId}/environments/preview/plan`, {
       token: ownerSessionToken,
       headers: { "x-org-id": orgId },
       body: {},
+    });
+    expect(typeChange.status).toBe(422);
+    expect(((await typeChange.json()) as { error: { code: string } }).error.code).toBe("FIELD_TYPE_CHANGE_UNSUPPORTED");
+    expect((await updateInvoices("text")).status).toBe(200);
+
+    // Plan on preview, with a custom migration that rebuilds the table with amount as a number, now includes destructiveWarnings for drop_column and type_narrowing
+    const destructivePlanRes = await callStudio(`/api/projects/${projectId}/environments/preview/plan`, {
+      token: ownerSessionToken,
+      headers: { "x-org-id": orgId },
+      body: {
+        migrations: [
+          {
+            name: "9910_amount_is_a_number.sql",
+            sql: "CREATE TABLE invoices_new (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, amount INTEGER, created_at TEXT, updated_at TEXT); DROP TABLE ent_invoices; ALTER TABLE invoices_new RENAME TO ent_invoices;",
+          },
+        ],
+      },
     });
     expect(destructivePlanRes.status).toBe(200);
     const destructivePlan = (await destructivePlanRes.json()) as {
@@ -383,10 +399,10 @@ describe("Story 5.3 — Pre-deploy Plan & Diff, Destructive-Migration Guard, and
     };
     expect(destructivePlan.d1.destructiveWarnings.length).toBeGreaterThanOrEqual(2);
     expect(
-      destructivePlan.d1.destructiveWarnings.some((w) => w.kind === "drop_column" && w.affectedTable === "invoices" && w.affectedColumn === "legacy_note"),
+      destructivePlan.d1.destructiveWarnings.some((w) => w.kind === "drop_column" && w.affectedTable === "ent_invoices" && w.affectedColumn === "legacy_note"),
     ).toBe(true);
     expect(
-      destructivePlan.d1.destructiveWarnings.some((w) => w.kind === "type_narrowing" && w.affectedTable === "invoices" && w.affectedColumn === "amount"),
+      destructivePlan.d1.destructiveWarnings.some((w) => w.kind === "type_narrowing" && w.affectedTable === "ent_invoices" && w.affectedColumn === "amount"),
     ).toBe(true);
 
     // Deploy without confirmDestructive: true -> HTTP 422 DESTRUCTIVE_MIGRATION_CONFIRMATION_REQUIRED
@@ -433,12 +449,12 @@ describe("Story 5.3 — Pre-deploy Plan & Diff, Destructive-Migration Guard, and
     expect(firstPromote.status).toBe(200);
 
     const mutate = await call("/ops", {
-      summary: "Drop legacy_note on invoices",
+      summary: "Drop amount and legacy_note on invoices",
       ops: [
         {
           opId: "op_upd_invoices_11_4",
           type: "update_entity",
-          entity: { name: "invoices", workspaceScoped: true, fields: [{ name: "amount", type: "number", required: true }] },
+          entity: { name: "invoices", workspaceScoped: true, fields: [{ name: "total", type: "number", required: true }] },
         },
       ],
     });

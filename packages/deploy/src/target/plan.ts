@@ -269,7 +269,8 @@ export function computeDeployPlanFromResolvedState(params: {
   const pendingMigrations: string[] = [];
   const pendingMigrationSql: Record<string, string> = {};
   const pendingMigrationItems: ProvisionerMigrationItem[] = [];
-  const previouslyAppliedSql: string[] = [...(envState?.previousSchemaSql ?? [])];
+  // What ran is on record. This build's migration of the same name can say something else (an entity that changed since).
+  const previouslyAppliedSql: string[] = [];
 
   for (const mig of input.migrations ?? []) {
     const alreadyApplied = appliedMigrationNames.has(mig.name);
@@ -290,7 +291,7 @@ export function computeDeployPlanFromResolvedState(params: {
 
   const destructiveWarnings = analyzeSqlMigrations(pendingMigrationItems, {
     previousSchemas: envState?.previousTableSchemas,
-    previousSql: previouslyAppliedSql,
+    previousSql: [...previouslyAppliedSql, ...(envState?.previousSchemaSql ?? [])],
   });
 
   const currentBuildHash =

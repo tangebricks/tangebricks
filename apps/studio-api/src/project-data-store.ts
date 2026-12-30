@@ -5,6 +5,7 @@ import type { D1Like, Entity as SdkEntity } from "@tangebricks/sdk";
 import { assemble, sha256Hex } from "@tangebricks/assembler";
 import type { Catalog } from "@tangebricks/assembler";
 import { EntityDefinitionSchema, catalogForState, toAssemblerBlueprint, toSdkEntity } from "@tangebricks/blueprint";
+import { missingFields } from "./deploy/entity-migrations.ts";
 import { getBlueprintStub } from "./blueprint-stub.ts";
 import { studioSandboxPlatformFor } from "./studio-sandbox-platform.ts";
 import { DurableSandboxPlatform, TEST_STORE_SANDBOX_ID } from "./sandbox-do.ts";
@@ -32,6 +33,8 @@ export interface ProjectEnvironmentDataDescription {
    * use, so a deploy and a run never apply the same migration twice.
    */
   migrations: Array<{ name: string; sql: string; sha256: string }> | null;
+  /** The entities the blueprint declares, as they are. */
+  entities: Array<{ name: string; fields: Array<{ name: string; type: string }> }>;
   /** Story 11.25: false when the blueprint could not be read, so schemaSql is empty from an error, not from the app. */
   stateRead: boolean;
 }
@@ -96,6 +99,7 @@ export async function describeProjectEnvironmentData(
   const schemaSql: string[] = [];
   let migrations: ProjectEnvironmentDataDescription["migrations"] = null;
   let stateRead = false;
+  let entities: ProjectEnvironmentDataDescription["entities"] = [];
   const secretColumns = new Set<string>([
     "password",
     "password_hash",
@@ -118,6 +122,7 @@ export async function describeProjectEnvironmentData(
       const current = (await stateRes.json()) as ProjectStatePayload;
       stateRead = true;
       const bpEntities = current.state?.entities ?? [];
+      entities = bpEntities;
       for (const ent of bpEntities) {
         if (ent?.name) {
           declaredEntities.push(ent.name);
@@ -198,6 +203,7 @@ export async function describeProjectEnvironmentData(
     entityTables,
     schemaSql,
     migrations,
+    entities,
     stateRead,
   };
 }
@@ -231,6 +237,20 @@ export async function applyPreviewDataSchema(
   let count = 0;
   for (const migration of description.migrations) {
     if (applied.has(migrationKey(migration.name))) continue;
+    try {
+      await platform.applyMigration(sandboxId, migration);
+    } catch (error) {
+      if (error instanceof SandboxGuardrailError) throw error;
+      throw new ProjectDataSchemaError(`Migration ${migration.name} failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    count += 1;
+  }
+  // Story 14.44: an entity's own migration only creates its table, so a field added since is added here. Nothing is removed.
+  const bindings = await platform.getDatabaseBindings(sandboxId);
+  if (!bindings) return count;
+  const migrations = [...applied].concat(description.migrations.map((m) => migrationKey(m.name)));
+  const missing = await missingFields(bindings.rawD1, { migrations, assembled: description.migrations, next: description.entities });
+  for (const migration of missing) {
     try {
       await platform.applyMigration(sandboxId, migration);
     } catch (error) {
