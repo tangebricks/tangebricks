@@ -127,8 +127,9 @@ export function ConnectionsPage() {
   const binds = useMemo(() => bindOptions(projectState, catalog), [projectState, catalog]);
   const apps = useMemo(() => oauthApps(integrations), [integrations]);
   const appName = (app: string) => catalogAppName(integrations, app);
-  const stepLabel = (nodeId: string) => {
+  const stepLabel = (nodeId: string, workflowId?: string) => {
     for (const workflow of projectState?.workflows ?? []) {
+      if (workflowId !== undefined && workflow.id !== workflowId) continue;
       const node = workflow.nodes.find((n) => n.id === nodeId);
       if (node) return node.label ?? node.id;
     }
@@ -168,7 +169,7 @@ export function ConnectionsPage() {
       selectItem({ kind: "brick", id: target.targetId }, "bricks");
       return;
     }
-    const workflow = projectState?.workflows.find((wf) => wf.nodes.some((n) => n.id === target.targetId));
+    const workflow = projectState?.workflows.find((wf) => (target.workflowId ?? wf.id) === wf.id && wf.nodes.some((n) => n.id === target.targetId));
     selectItem({ kind: "node", id: target.targetId, workflowId: workflow?.id ?? projectState?.workflows[0]?.id }, "workflows");
   };
 
@@ -462,10 +463,10 @@ export function ConnectionsPage() {
             <p className="type-body text-text-secondary">{CONNECTIONS_COPY.secrets.deleteBound(confirming.secret.usedBy.length)}</p>
             <ul className="flex min-w-0 flex-col gap-1">
               {confirming.secret.usedBy.map((target) => (
-                <li key={`${target.targetKind}:${target.targetId}:${target.secretName}`} className="type-mono text-text-primary">
+                <li key={`${target.targetKind}:${target.workflowId ?? ""}:${target.targetId}:${target.secretName}`} className="type-mono text-text-primary">
                   {target.targetKind === "brick"
                     ? CONNECTIONS_COPY.secrets.brickChip(target.targetId)
-                    : CONNECTIONS_COPY.secrets.stepChip(stepLabel(target.targetId))}
+                    : CONNECTIONS_COPY.secrets.stepChip(stepLabel(target.targetId, target.workflowId))}
                   {` (${target.secretName})`}
                 </li>
               ))}

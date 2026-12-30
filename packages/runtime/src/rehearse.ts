@@ -132,6 +132,9 @@ function generateRehearsalRunId(): string {
   return `rehearsal:${uuid}`;
 }
 
+/** How a run refuses a stored connection to a step the host did not allow one (RunGraphOptions.connectionSteps). */
+const CONNECTION_NOT_CONFIRMED = "CONNECTION_NOT_CONFIRMED";
+
 function buildStructuredRehearsalError(nodeId: string, nodeType: string, redactedMessage: string, redactedStack: string): StructuredRehearsalError {
   const whatHappened = `Step "${nodeId}" (${nodeType}) failed during rehearsal.`;
   const why = redactedMessage;
@@ -151,6 +154,8 @@ function buildStructuredRehearsalError(nodeId: string, nodeType: string, redacte
   } else if (/invalid ISO timestamp/i.test(redactedMessage)) {
     field = "iso";
     whatToDo = 'Provide a valid ISO-8601 timestamp string (e.g. "2026-10-01T00:00:00.000Z") in the "iso" field.';
+  } else if (redactedMessage.includes(CONNECTION_NOT_CONFIRMED)) {
+    whatToDo = "Load the workflow again and run it from its page, which lists the steps that use a saved connection first. Or test this step on its own.";
   } else if (/no executor registered/i.test(redactedMessage)) {
     whatToDo = "Verify that the node type belongs to an enabled catalog brick or core node pack.";
   }
@@ -689,6 +694,8 @@ export interface ExecuteWorkflowRunOptions extends RehearseStepOptions {
    * other step runs as in a real run. The run is recorded with trigger type "test". Refused in production.
    */
   testMode?: boolean;
+  /** Set by the host only, never from the signed request body: the steps that may read a stored connection (see RunGraphOptions). */
+  connectionSteps?: ReadonlySet<string>;
 }
 
 export interface WorkflowRunResponse {
@@ -818,7 +825,10 @@ export async function executeWorkflowRun(rawInput: WorkflowRunInput, options: Ex
     env: options.env,
     connections: options.connections,
     ...(options.connectionDb ? { connectionDb: options.connectionDb } : {}),
-    ...(options.separateProduction ? { separateProduction: true } : {}),
+    // The environment is the host's (pxEnv), as in Test Step: a secret that happens to be named PX_ENV never changes it.
+    ...(options.separateProduction ? { separateProduction: true, connectionEnvName: options.pxEnv ?? "preview" } : {}),
+    ...(options.connectionSteps ? { connectionSteps: options.connectionSteps } : {}),
+    trackedSecrets,
     ...(effectivePinnedOutputs ? { pinnedOutputs: effectivePinnedOutputs } : {}),
     ...(request.seededOutputs ? { seededOutputs: request.seededOutputs } : {}),
     ...(request.reusedNodeIds ? { reusedNodeIds: new Set(request.reusedNodeIds) } : {}),
@@ -898,6 +908,9 @@ function sentForRealIn(
     .filter((n) => {
       const out = runResult.outputs[n.id];
       if (out) return out.fromPinned !== true && !request.reusedNodeIds?.includes(n.id);
+      // An app operation asks for its connection before it calls the app: refused one, it reached nothing.
+      const isAppOperation = n.type === "integration.operation" || n.type.startsWith("int:");
+      if (isAppOperation && runResult.failed[n.id]?.includes(CONNECTION_NOT_CONFIRMED)) return false;
       return Object.hasOwn(runResult.failed, n.id);
     })
     .map((n) => n.id);

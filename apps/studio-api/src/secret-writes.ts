@@ -361,6 +361,8 @@ export async function writeSecretRefs(p: {
   orgId: string;
   role: string;
   caller: StudioCaller;
+  /** The person's request, for the address in the audit row. */
+  request: Request;
   action: "secret.bind" | "secret.unbind";
   ref: string;
   summary: string;
@@ -387,6 +389,7 @@ export async function writeSecretRefs(p: {
   }
   const reason = typeof body?.error?.message === "string" ? ` ${body.error.message}` : "";
   await recordStudioAuditLog(p.env.STUDIO_DB, {
+    request: p.request,
     orgId: p.orgId,
     projectId: p.project,
     actorType: "human",

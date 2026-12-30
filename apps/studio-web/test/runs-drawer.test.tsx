@@ -482,7 +482,7 @@ describe("reruns use preview; a replay is read-only", () => {
     expect(sent("/rerun")).toHaveLength(1);
     act(() => screen.getByTestId("replay-banner-rerun-confirm-send").click());
     await waitFor(() => expect(sent("/rerun")).toHaveLength(2));
-    expect(JSON.parse(sent("/rerun")[1]!.body)).toMatchObject({ fromNodeId: "trigger", env: "preview" });
+    expect(JSON.parse(sent("/rerun")[1]!.body)).toMatchObject({ fromNodeId: "trigger", env: "preview", connectionSteps: ["call"] });
   });
 
   it("a step that is no longer in the workflow can't be rerun from; otherwise Rerun says it runs the current version", async () => {

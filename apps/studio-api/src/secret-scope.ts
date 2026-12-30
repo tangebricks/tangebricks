@@ -1,4 +1,5 @@
 // Story 14.27: which environments a stored secret is for, and what a deploy, a sandbox or a Studio run is given.
+import type { D1Like } from "@tangebricks/sdk";
 import { z } from "zod";
 import type { ProvisionerPlanResult } from "../../../packages/deploy/src/target.ts";
 
@@ -124,4 +125,42 @@ export function secretsLeftOutOfRun(
     for (const r of refs) if (r.ref === row.ref) out[r.secretName] = row.env_scope;
   }
   return Object.keys(out).length > 0 ? { PX_SECRETS_LEFT_OUT: JSON.stringify(out) } : {};
+}
+
+/** A secret a rollback does not give the Worker, so the value there stays as it is. */
+export interface SecretLeftByRollback {
+  name: string;
+  ref: string;
+  /** The environment its saved value is for, or null when the project no longer has that secret. */
+  savedFor: string | null;
+}
+
+/**
+ * The secrets of the last deploy (`refs`: each name and the ref it came from) as a rollback finds them: `given` is
+ * `sealed:<ref>` for each one still saved for this environment, `left` names the others. A rollback never deletes a secret.
+ */
+export async function secretsOfRollback(
+  db: D1Like,
+  project: string,
+  envName: SecretPlace,
+  refs: Record<string, string> | undefined,
+): Promise<{ given: Record<string, string>; left: SecretLeftByRollback[] }> {
+  const given: Record<string, string> = {};
+  const left: SecretLeftByRollback[] = [];
+  for (const [name, ref] of Object.entries(refs ?? {})) {
+    const row = await db
+      .prepare("SELECT env_scope FROM studio_secret_vault WHERE project_id = ? AND ref = ? AND status = 'valid' LIMIT 1")
+      .bind(project, ref)
+      .first<{ env_scope: string }>();
+    if (row && secretServes(row.env_scope, envName)) given[name] = `sealed:${ref}`;
+    else left.push({ name, ref, savedFor: row ? normal(row.env_scope) : null });
+  }
+  return { given, left };
+}
+
+/** One sentence for the rollback's answer; empty when nothing was left. */
+export function secretsLeftNote(left: readonly SecretLeftByRollback[]): string {
+  if (left.length === 0) return "";
+  const each = left.map((s) => (s.savedFor ? `${s.name} (${s.ref} is saved for ${s.savedFor} only)` : `${s.name} (${s.ref} is no longer saved)`));
+  return `. Left as the app already had ${left.length === 1 ? "it" : "them"}: ${each.join(", ")}`;
 }

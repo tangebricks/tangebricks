@@ -563,9 +563,9 @@ describe("runs inside Studio, promotion and rollback", () => {
       return JSON.parse(text) as Record<string, any>;
     };
     await post("workflows/wf_probe/nodes/n_debit/test-step", { input: {}, workspaceId: "ws_run" }, /production only/);
-    const run = await post("workflows/wf_probe/runs", { workspaceId: "ws_run", runId: `run_${w.project}` }, /production only|was not found/);
+    const run = await post("workflows/wf_probe/runs", { workspaceId: "ws_run", runId: `run_${w.project}`, connectionSteps: ["n_debit"] }, /production only/);
     expect(run).toBeTruthy();
-    await post(`runs/run_${w.project}/rerun`, { workspaceId: "ws_run", fromNodeId: "n_debit" }, /production only|was not found/);
+    await post(`runs/run_${w.project}/rerun`, { workspaceId: "ws_run", fromNodeId: "n_debit", connectionSteps: ["n_debit"] }, /production only/);
   });
 
   it("a run is told which secret it was not given, by name and environment", () => {
