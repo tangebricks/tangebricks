@@ -45,9 +45,13 @@ import { requireFeature } from "@tangebricks/subscription-plans";
 app.post("/api/ai/deep-analysis", requireFeature("deep_ai"), handler); // 403 FEATURE_NOT_AVAILABLE otherwise
 ```
 
-- A switch to a priced plan needs a paid state and may not cost more than the current plan (402 `PAYMENT_REQUIRED`);
-  a plan id with no plan row is 404 `PLAN_NOT_FOUND`. An upgrade is paid for through `POST /subscriptions/checkout`
-  (below).
+- A switch to a priced plan is free only from a paid plan with the same interval that costs as much or more, by the prices
+  both plans have now. The period keeps its end. Any other switch to a priced plan is 402 `PAYMENT_REQUIRED` and is paid for
+  through `POST /subscriptions/checkout` (below): a dearer plan, and any plan with another interval, because a year, a month and
+  a plan paid once cannot be compared by price. The new plan then starts at once and replaces the current one, whose remaining
+  time is not carried over, so tell the customer before you open the checkout. A plan that is set to cancel does not count as
+  paid here. Where a linked subscription that is active and not set to cancel pays for the plan, the answer is 409
+  `PLAN_MANAGED_BY_PROVIDER` instead. A plan id with no plan row is 404 `PLAN_NOT_FOUND`.
 - With the `planCredits` setting (`"free:100,pro:1000"`) and credit-wallet enabled, each free plan's credits (a plan
   priced 0) are granted once per `creditPeriod`, on read and by the per-minute sweep. A priced plan's credits are
   granted only with a verified payment (story 3.7, below).
@@ -152,7 +156,7 @@ curl -X POST "$APP/api/subscriptions/checkout" -b cookies.txt -H "Origin: $APP" 
   can use up the app's global daily AI call cap (`dailyCallCap`), leaving none for paying workspaces that day. The
   per-workspace cap bounds each one. Its `planDailySpendCaps` setting caps
   what each plan's workspaces may spend a day in money (story 14.6); call caps per plan are not built.
-- **Priced plans reached another way.** A paid workspace may still switch to a cheaper priced plan with
+- **Priced plans reached another way.** A paid workspace may still switch to a cheaper priced plan with the same interval with
   `POST /subscriptions/change` (the period end is kept), but that plan's credits are not granted: a priced plan's
   credits come only with its own verified payment. A subscription that host code or an operator puts on a priced plan
   gets no credits either.

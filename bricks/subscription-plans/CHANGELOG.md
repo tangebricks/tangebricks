@@ -1,5 +1,31 @@
 # Changelog
 
+## 5.0.0 — a free plan switch stays within one interval (story 14.25)
+
+### Breaking
+
+- **`POST /subscriptions/change` between two paid plans with different intervals now needs a payment** (402
+  `PAYMENT_REQUIRED`). It used to compare the bare prices, so a customer who had paid 9000 for a year could switch for free
+  to a plan of 4900 a month for the rest of that year. `PlanService.changePlan` answers the same.
+
+  | From a paid plan to | Before | Now |
+  |---|---|---|
+  | a cheaper or equally priced plan with the same interval | free | free |
+  | a dearer plan with the same interval | payment | payment |
+  | a plan with another interval (monthly, yearly, paid once), at a lower or equal price in figures | free | **payment** |
+  | a plan with another interval, at a higher price in figures | payment | payment |
+  | a free plan | free | free |
+
+  This holds in both directions, also from yearly to a monthly plan that is cheaper over the year: prices of different intervals
+  do not say which plan is the higher one.
+- What to change: if your app offers a switch between intervals, send the customer to `POST /subscriptions/checkout` on a 402,
+  as for an upgrade. The new plan then starts at once, and the time left on the current one is not carried over. To use that time
+  first, the customer buys the new plan once the current one has ended. A plan paid once does not renew, so nothing has to be
+  canceled for that. An app without a payment provider can assign the plan in its own code with
+  `PlanService.subscribe(workspaceId, planId, durationDays)`. Pass the days: the default is 30 from now, also for a workspace with more left.
+
+Nobody is charged by the upgrade, and no plan or period that is stored changes. A switch made before it stays as it is. No migration.
+
 ## 4.4.0 — past-due plans, dunning emails and plan gates, beta (story 14.11)
 
 For test mode only. An app that links or starts no subscription behaves as before.
