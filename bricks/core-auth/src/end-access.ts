@@ -23,9 +23,12 @@ export async function dropSessionOfOtherEmail(db: D1Like, session: { id: string;
   const drop = db
     .prepare('DELETE FROM "session" WHERE "id" = ? AND NOT EXISTS (SELECT 1 FROM "user" WHERE "id" = ? AND "email" = ?)')
     .bind(session.id, session.userId, email);
-  const dropped = await withD1Retry(() => drop.run()).catch(async (error: unknown) => {
+  let runs = 0;
+  const dropped = await withD1Retry(() => (runs++, drop.run())).catch(async (error: unknown) => {
     await db.prepare('DELETE FROM "session" WHERE "id" = ?').bind(session.id).run();
     throw error;
   });
-  return Number(dropped.meta?.changes ?? 0) > 0;
+  if (Number(dropped.meta?.changes ?? 0) > 0) return true;
+  // A run whose answer was lost may have removed it already.
+  return runs > 1 && !(await db.prepare('SELECT 1 AS "kept" FROM "session" WHERE "id" = ?').bind(session.id).first());
 }

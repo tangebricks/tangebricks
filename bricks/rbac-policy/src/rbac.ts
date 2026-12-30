@@ -1,4 +1,4 @@
-import { scoped, type D1Like } from "@tangebricks/sdk";
+import { madeDuringMembershipSql, scoped, type D1Like } from "@tangebricks/sdk";
 
 export interface Permission {
   resource: string;
@@ -20,11 +20,16 @@ const OF_A_MEMBER = "m.workspace_id = a.workspace_id AND m.user_id = a.user_id";
 
 /**
  * SQL: the assignment `a` was made during the membership `m`: its `member_since` is that membership's `joined_at`, or, for an
- * assignment older than migration 0003, it was made at or after it. `unknown` is the answer where an app's own view gives no
- * time to compare. Compared as text, the form `member_since` is stored in.
+ * assignment older than migration 0003, it was made at or after it. `otherwise` decides where these times are not SQLite's own
+ * text or are missing, which only an app's own view gives. Compared as text, the form `member_since` is stored in.
  */
-const assignedDuringMembership = (unknown: 0 | 1): string =>
-  `COALESCE(a.member_since = CAST(m.joined_at AS TEXT), julianday(a.assigned_at) >= julianday(m.joined_at), ${unknown})`;
+const assignedDuringMembership = (otherwise: string): string =>
+  `COALESCE(a.member_since = CAST(m.joined_at AS TEXT), julianday(a.assigned_at) >= julianday(m.joined_at), ${otherwise})`;
+
+/** Such times grant no brick permission. */
+const FOR_BRICKS = assignedDuringMembership("0");
+/** An app's own checks read Unix times too, and count the role where memberships cannot be told apart. */
+const FOR_THE_APP = assignedDuringMembership(madeDuringMembershipSql("a.assigned_at", "m.joined_at"));
 
 export class RbacService {
   private readonly db: D1Like;
@@ -213,7 +218,7 @@ export class RbacService {
    */
   async getUserPermissions(workspaceId: string, userId: string): Promise<Set<string>> {
     try {
-      return await this.grants(workspaceId, userId, `${OF_A_MEMBER} AND ${assignedDuringMembership(1)}`);
+      return await this.grants(workspaceId, userId, `${OF_A_MEMBER} AND ${FOR_THE_APP}`);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (/no such column: (m\.)?joined_at\b/i.test(message)) return this.grants(workspaceId, userId, OF_A_MEMBER);
@@ -229,7 +234,7 @@ export class RbacService {
    * `mw_members` or its `joined_at`.
    */
   async memberGrants(workspaceId: string, userId: string): Promise<Set<string>> {
-    return this.grants(workspaceId, userId, `${OF_A_MEMBER} AND ${assignedDuringMembership(0)}`);
+    return this.grants(workspaceId, userId, `${OF_A_MEMBER} AND ${FOR_BRICKS}`);
   }
 
   /** The grants of the user's roles whose assignment (`a`) passes `rule`, one of this module's own SQL conditions. */

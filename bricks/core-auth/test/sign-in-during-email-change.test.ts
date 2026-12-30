@@ -234,6 +234,33 @@ test("a password change that signs the others out gives its new session only whi
   expect([held.ran(), await other.signedIn(), await owner.signedIn()]).toEqual([true, false, true]);
 });
 
+test.each(["their own", "someone else's"])("a browser that already has %s session follows the same rule", async (whose) => {
+  const owner = await byCode(new Browser());
+  const signedIn = await byCode(new Browser(), whose === "their own" ? OLD : "bob@example.com");
+  const otp = await codeFor(OLD);
+  const held = holding(NEW_SESSION, () => changeEmail(owner));
+  const other = new Browser(held);
+  other.jar = signedIn.jar;
+  expect((await other.call("POST", "/api/auth/sign-in/email-otp", { email: OLD, otp })).status).toBe(401);
+  expect(held.ran()).toBe(true);
+  // Bob's own session has nothing to do with it; Ada's old one ended with the change.
+  expect([await other.signedIn(), await owner.signedIn()]).toEqual([whose !== "their own", true]);
+});
+
+test("a check whose answer was lost says so when it is asked again", async () => {
+  const owner = await byCode(new Browser());
+  const otp = await codeFor(OLD);
+  // The change comes before the session; then the check runs, and its first answer is lost on the way.
+  const lost = holding(/^DELETE FROM "session" WHERE "id" = \? AND NOT EXISTS/, () => Promise.reject(new Error("D1_ERROR: Network connection lost.")), "after");
+  const changing = holding(NEW_SESSION, () => changeEmail(owner));
+  const DB = new Proxy(db as any, {
+    get: (_target, key) => (key === "prepare" ? (sql: string) => (NEW_SESSION.test(sql) ? changing.DB : lost.DB).prepare(sql) : (db as any)[key].bind(db)),
+  });
+  const other = new Browser({ ...ENV, DB });
+  expect((await other.call("POST", "/api/auth/sign-in/email-otp", { email: OLD, otp })).status).toBe(401);
+  expect([changing.ran(), lost.ran(), await count("session")]).toEqual([true, true, 1]);
+});
+
 test("a first sign-in by emailed code still makes the account", async () => {
   const browser = await byCode(new Browser(), "new@example.com");
   expect([await browser.signedIn(), await count("user"), await count("session")]).toEqual([true, 1, 1]);

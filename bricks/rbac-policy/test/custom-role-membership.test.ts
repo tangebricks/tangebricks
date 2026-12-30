@@ -210,6 +210,18 @@ describe("an app that keeps its members in its own tables", () => {
     expect(await answers()).toEqual(all(false));
   });
 
+  it.each([1, 1000])("an assignment from before migration 0003 is compared with a joined_at in Unix time (times %d)", async (unit) => {
+    await view("since");
+    const now = Date.now() / 1000;
+    await run("INSERT INTO app_people VALUES (?, ?, ?)", WS, ADA, (now - 2 * 86_400) * unit);
+    await assignedEarlier();
+    expect(await answers()).toEqual(all(true));
+    await run("UPDATE app_people SET since = ?", (now - 3600) * unit);
+    expect(await answers()).toEqual(all(false));
+    // Brick permissions stay as they were: they count no such assignment.
+    expect(await brickPermission()).toBe(false);
+  });
+
   it("no workspace tables at all: an assigned role counts, as before, for two statements a check", async () => {
     await run("DROP TABLE mw_members");
     await assignedEarlier();
