@@ -181,9 +181,9 @@ export function checkedWrites(database: Database, db: D1Like, rules: AccountWrit
     };
     const wrap = (inner: Adapter): Adapter => ({
       ...inner,
-      findMany: <T>(query: Parameters<Adapter["findMany"]>[0]) =>
+      findMany: (query: Parameters<Adapter["findMany"]>[0]) =>
         // Better Auth takes a failed read of the session to delete for "none there" and says it was revoked.
-        inner.findMany<T>(query).catch((error: unknown) => {
+        inner.findMany(query).catch((error: unknown) => {
           if (rules.revoking) rules.revoking.failed = true;
           throw error;
         }),

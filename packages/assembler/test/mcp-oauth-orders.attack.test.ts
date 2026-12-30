@@ -390,6 +390,7 @@ describe("one approval, one recorded connection", () => {
 });
 
 test("client ids are free, so a genuine token of another connection counts for the address, and never for its own client", async () => {
+  await run("DELETE FROM audit_events");
   const [clientId, { verifier, challenge }] = [await newClient(), await pkce()];
   const { json } = await redeem(await codeFrom(await consent(carol, ws, clientId, challenge)), clientId, verifier);
   const vars = { ...testEnv, PX_RATE_LIMITS: JSON.stringify({ "mcp-oauth-unknown-ip": { limit: 3, windowSeconds: 600 } }) };
