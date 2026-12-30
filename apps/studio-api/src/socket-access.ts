@@ -90,8 +90,8 @@ export function closeSocketsOfEndedSessions(userIdOf: (env: StudioApiEnv, reques
     const userId = c.req.method === "GET" ? null : await userIdOf(c.env, c.req.raw).catch(() => null);
     if (userId === null) return next();
     const db = c.env.STUDIO_DB;
-    // Null when they can't be read. That never stops the request; it only means more sockets are closed than ended, and
-    // Studio opens those again by itself.
+    // Null when they can't be read. That never stops the request; it only means that all of this person's sockets are
+    // closed, their agents' too. Studio opens its own again by itself.
     const sessions = async () => {
       const rows = await db
         .prepare('SELECT "id" FROM "session" WHERE "userId" = ?')

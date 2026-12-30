@@ -343,6 +343,10 @@ export async function requireApproval(
         .prepare("UPDATE studio_approval_requests SET summary_json = ? WHERE id = ? AND org_id = ? AND status = 'pending'")
         .bind(JSON.stringify(summary), id, binding.orgId)
         .run();
+      if (existing.summary_json !== JSON.stringify(summary)) {
+        const updated = await readApprovalRow(db, binding.orgId, binding.projectId, id);
+        if (updated) await emitApprovalEvent(options, updated, "updated", nowMs);
+      }
     } else {
       id = `apr_${crypto.randomUUID().replace(/-/g, "")}`;
       await db

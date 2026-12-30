@@ -21,9 +21,11 @@ const MAX_VALUE_LENGTH = 300;
 const LEAD = 40;
 const HIDDEN = "a secret value (not shown)";
 
-/** A setting that holds a secret by its name. One that names a secret (`secretName`, `tokenField`) does not hold it. */
-const SECRET_NAME = /secret|token|passw|passphrase|api_?-?key|(private|signing|access|encryption)_?-?key|credential|authorization|cookie|^pin$/i;
-const NAMES_A_SECRET = /(name|ref|field|header|id|kind|type)$/i;
+/** A setting that holds a secret by its name. One that names a secret (`secretName`, `tokenRef`) does not hold it. */
+const SECRET_NAME = /secret|token|passw|passphrase|passcode|api_?-?key|(private|signing|access|encryption)_?-?key|credential|authorization|cookie|^pin$/i;
+const NAMES_A_SECRET = /(name|ref|kind|type)$/i;
+/** Numbers are shown (`maxTokens`), except under a name that can only be the secret itself. */
+const SECRET_NUMBER = /^pin$|(password|passcode|secret)$/i;
 
 type Values = Readonly<Record<string, unknown>>;
 const isObject = (value: unknown): value is object => typeof value === "object" && value !== null;
@@ -37,42 +39,72 @@ function flat(value: unknown, path: string[] = [], out = new Map<string, { path:
   return out;
 }
 
-function textOf(leaf: { path: string[]; value: unknown } | undefined): string | null {
-  if (!leaf) return null;
-  if (typeof leaf.value !== "string") return JSON.stringify(leaf.value) ?? "null";
-  if (leaf.value !== "" && leaf.path.some((key) => SECRET_NAME.test(key) && !NAMES_A_SECRET.test(key))) return HIDDEN;
-  return redactTelemetryString(leaf.value).replace(/(\/\/)[^/@\s]+@/g, "$1[REDACTED]@");
+/** Characters that don't show, or show as something else, are written out: two values that differ never look the same. */
+const visible = (text: string): string =>
+  text
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u115F\u1160\u3164\uFFA0]|(?! )\p{Zs}/gu, (c) => `\\u{${c.codePointAt(0)!.toString(16)}}`)
+    .replace(/ {2,}/g, (spaces) => "\\u{20}".repeat(spaces.length));
+
+interface Shown {
+  text: string | null;
+  /** False when something of the value is left out. */
+  whole: boolean;
+}
+
+function show(leaf: { path: string[]; value: unknown } | undefined, holdsSecrets: boolean): Shown {
+  if (!leaf) return { text: null, whole: true };
+  const { path, value } = leaf;
+  const secret = holdsSecrets && path.some((key) => SECRET_NAME.test(key) && !NAMES_A_SECRET.test(key));
+  if (typeof value !== "string") {
+    const hide = secret && typeof value === "number" && path.some((key) => SECRET_NUMBER.test(key));
+    return hide ? { text: HIDDEN, whole: false } : { text: JSON.stringify(value) ?? "null", whole: true };
+  }
+  if (secret && value !== "") return { text: HIDDEN, whole: false };
+  // Only what stands before the host is a login: "https://a.example?@b.example" goes to a.example.
+  const safe = redactTelemetryString(value).replace(/(\/\/)[^/?#\\\s]+@/g, "$1[REDACTED]@");
+  // A text that reads like a number, a switch, nothing or a note of ours is quoted.
+  const text = /^(null|true|false|-?\d.*|[[{"].*|a secret value.*|)$/s.test(safe) ? JSON.stringify(safe) : safe;
+  return { text: visible(text), whole: safe === value };
 }
 
 /** A long value from just before the first character that differs, so what changed is in the part that is shown. */
-function cut(text: string | null, from: number): string | null {
-  if (text === null || text.length <= MAX_VALUE_LENGTH) return text;
+function cut({ text, whole }: Shown, from: number): Shown {
+  if (text === null || text.length <= MAX_VALUE_LENGTH) return { text, whole };
   const start = Math.max(0, from - LEAD);
   const end = start + MAX_VALUE_LENGTH;
-  return `${start > 0 ? "…" : ""}${text.slice(start, end)}${end < text.length ? "…" : ""} (part of ${text.length} characters)`;
+  return { text: `${start > 0 ? "…" : ""}${text.slice(start, end)}${end < text.length ? "…" : ""} (part of ${text.length} characters)`, whole: false };
 }
 
-function changedSettings(of: string, before: Values = {}, after: Values = {}): ChangedSetting[] {
+/** A changed setting, and whether both its sides are shown in full. */
+type Row = ChangedSetting & { whole: boolean };
+
+const nameOf = (path: readonly string[]) => path.map((key) => (/^[\w-]+$/.test(key) ? key : visible(JSON.stringify(key)))).join(".");
+
+function changedSettings(of: string, before: Values = {}, after: Values = {}, holdsSecrets = true): Row[] {
   const [was, will] = [flat(before), flat(after)];
   return [...new Set([...was.keys(), ...will.keys()])].sort().flatMap((key) => {
     const [a, b] = [was.get(key), will.get(key)];
     if (a && b && JSON.stringify(a.value) === JSON.stringify(b.value)) return [];
-    const [textA, textB] = [textOf(a), textOf(b)];
+    const [full, next] = [show(a, holdsSecrets), show(b, holdsSecrets)];
     let from = 0;
-    while (textA && textB && from < textA.length && textA[from] === textB[from]) from += 1;
-    const same = textA === textB && textA !== HIDDEN;
+    while (full.text && next.text && from < full.text.length && full.text[from] === next.text[from]) from += 1;
+    const [shownBefore, shownAfter] = [cut(full, from), cut(next, from)];
+    const same = full.text === next.text && full.text !== HIDDEN;
+    const name = nameOf((a ?? b)!.path);
     return [
       {
-        of,
-        setting: (a ?? b)!.path.join("."),
-        before: cut(textA, from),
-        after: same ? `${cut(textB, from)} (it differs in a part that is not shown)` : cut(textB, from),
+        of: visible(of),
+        setting: name.length > MAX_VALUE_LENGTH ? `${name.slice(0, MAX_VALUE_LENGTH)}…` : name,
+        before: shownBefore.text,
+        after: same ? `${shownAfter.text} (it differs in a part that is not shown)` : shownAfter.text,
+        whole: shownBefore.whole && shownAfter.whole && name.length <= MAX_VALUE_LENGTH,
       },
     ];
   });
 }
 
-const stepValues = (node: WorkflowNode): Values => ({ type: node.type, label: node.label, ...node.data });
+/** What the step is stays apart from its data, whose keys anyone may choose. */
+const stepValues = (node: WorkflowNode): Values => ({ kind: node.type, label: node.label, data: node.data });
 const edgeEnds = (edge: WorkflowEdge) => {
   const end = (id: string, handle: string | undefined) => (handle ? `${id} (${handle})` : id);
   return `${end(edge.source, edge.sourceHandle)} → ${end(edge.target, edge.targetHandle)}`;
@@ -84,12 +116,12 @@ const tableValues = (entity: Entity | undefined): Values => {
 };
 
 /** Every changed setting, those that decide about money first. */
-function settingsOf(diff: SemanticDiff, from: BlueprintState | null, to: BlueprintState): ChangedSetting[] {
+function settingsOf(diff: SemanticDiff, from: BlueprintState | null, to: BlueprintState): Row[] {
   const workflow = (state: BlueprintState | null, id: string) => state?.workflows?.find((w) => w.id === id);
   const table = (state: BlueprintState | null, name: string) => state?.entities?.find((e) => e.name === name);
-  const first: ChangedSetting[] = [];
-  const rest: ChangedSetting[] = [];
-  const add = (money: boolean, rows: ChangedSetting[]) => (money ? first : rest).push(...rows);
+  const first: Row[] = [];
+  const rest: Row[] = [];
+  const add = (money: boolean, rows: Row[]) => (money ? first : rest).push(...rows);
   const isMoneyBrick = (id: string) => (MONEY_AFFECTING_BRICKS as readonly string[]).includes(id);
 
   for (const b of diff.bricks.added) add(isMoneyBrick(b.id), changedSettings(b.id, {}, b.config));
@@ -101,19 +133,33 @@ function settingsOf(diff: SemanticDiff, from: BlueprintState | null, to: Bluepri
   for (const w of changedWorkflows) {
     const [before, after] = [workflow(from, w.id), workflow(to, w.id)];
     const money = [before, after].some((side) => side?.nodes.some((n) => isMoneyNodeType(n.type)));
-    const step = (id: string) => `${w.name}: ${id}`;
+    const flow = `${w.name} (${w.id})`;
+    const step = (id: string) => `${flow}: ${id}`;
+    const row = (of: string, setting: string, was: string | null, will: string | null) => ({ of: visible(of), setting, before: was, after: will, whole: true });
     add(money, [
-      ...changedSettings(w.name, { name: before?.name, trigger: before?.trigger }, { name: after?.name, trigger: after?.trigger }),
+      ...changedSettings(flow, { name: before?.name, trigger: before?.trigger }, { name: after?.name, trigger: after?.trigger }),
       ...w.nodesAdded.flatMap((n) => changedSettings(step(n.id), {}, stepValues(n))),
       ...w.nodesUpdated.flatMap((n) => changedSettings(step(n.id), stepValues(n.before), stepValues(n.after))),
-      ...w.nodesRemoved.map((n) => ({ of: step(n.id), setting: "step", before: n.type, after: null })),
-      ...w.edgesRemoved.map((e) => ({ of: w.name, setting: "connection", before: edgeEnds(e), after: null })),
-      ...w.edgesAdded.map((e) => ({ of: w.name, setting: "connection", before: null, after: edgeEnds(e) })),
+      ...w.nodesRemoved.map((n) => row(step(n.id), "step", visible(n.type), null)),
+      ...w.edgesRemoved.map((e) => row(flow, "connection", visible(edgeEnds(e)), null)),
+      ...w.edgesAdded.map((e) => row(flow, "connection", null, visible(edgeEnds(e)))),
     ]);
   }
   for (const { name } of [...diff.entities.added, ...diff.entities.updated])
-    add(false, changedSettings(name, tableValues(table(from, name)), tableValues(table(to, name))));
-  for (const s of diff.secretRefs.updated) add(isMoneyBrick(s.before.targetId) || isMoneyBrick(s.after.targetId), changedSettings(s.ref, s.before, s.after));
+    add(false, changedSettings(name, tableValues(table(from, name)), tableValues(table(to, name)), false));
+  const bindings = [
+    ...diff.secretRefs.added.map((s) => [undefined, s] as const),
+    ...diff.secretRefs.removed.map((s) => [s, undefined] as const),
+    ...diff.secretRefs.updated.map((s) => [s.before, s.after] as const),
+  ];
+  // Which secret goes where; a binding holds names only.
+  const boundTo = (s: { targetKind: string; targetId: string; secretName: string } | undefined) =>
+    s ? { boundTo: `${s.targetKind} ${s.targetId}: ${s.secretName}` } : {};
+  for (const [a, b] of bindings)
+    add(
+      [a, b].some((s) => s && isMoneyBrick(s.targetId)),
+      changedSettings((a ?? b)!.ref, boundTo(a), boundTo(b), false),
+    );
   return [...first, ...rest];
 }
 
@@ -187,8 +233,12 @@ export async function describeChange(
   const settings = settingsOf(diff, from, to);
   const { reasons } = classifyProposalRisk(opsOf(diff, from, to), { liveProduction: await isLiveInProduction(db, project), currentState: from });
   return {
-    changedSettings: settings.slice(0, MAX_SETTINGS),
+    changedSettings: settings.slice(0, MAX_SETTINGS).map(({ whole: _whole, ...row }) => row),
     ...(settings.length > MAX_SETTINGS ? { moreChangedSettings: settings.length - MAX_SETTINGS } : {}),
-    riskReasons: [...reasons, ...(settings.length > MAX_SETTINGS ? ["Changes more settings than can be listed here"] : [])],
+    riskReasons: [
+      ...reasons,
+      ...(settings.every((row) => row.whole) ? [] : ["Changes a value that is not shown in full"]),
+      ...(settings.length > MAX_SETTINGS ? ["Changes more settings than can be listed here"] : []),
+    ],
   };
 }

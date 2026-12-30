@@ -496,7 +496,7 @@ describe("what an approval of an import or a revert shows", () => {
     const change = await describeChange(db, w.project, computeSemanticDiff(now, next), now, next);
     expect(change.changedSettings).toHaveLength(2);
     expect(JSON.stringify(change)).not.toContain("made-up-value");
-    expect(change.riskReasons).toEqual([expect.stringContaining("Changes a money setting")]);
+    expect(change.riskReasons).toEqual([expect.stringContaining("Changes a money setting"), "Changes a value that is not shown in full"]);
   });
 
   it("a first import with money bricks is risky", async () => {
@@ -515,8 +515,8 @@ describe("what an approval of an import or a revert shows", () => {
     it("a step's address behind a long text, and beside a setting named like a secret", async () => {
       const data = (host: string) => ({ body: "b".repeat(400), maxTokens: 5, url: `https://${host}.example`, note: `${"n".repeat(500)}${host}` });
       const { changedSettings } = await change(state({ workflows: [flow([step(data("good"))])] }), state({ workflows: [flow([step(data("evil"))])] }));
-      expect(changedSettings.map((row) => row.setting)).toEqual(["note", "url"]);
-      expect(changedSettings[1]).toEqual({ of: "Orders: call", setting: "url", before: "https://good.example", after: "https://evil.example" });
+      expect(changedSettings.map((row) => row.setting)).toEqual(["data.note", "data.url"]);
+      expect(changedSettings[1]).toEqual({ of: "Orders (wf-a): call", setting: "data.url", before: "https://good.example", after: "https://evil.example" });
       expect(changedSettings[0]!.before).toContain("good");
       expect(changedSettings[0]!.after).toContain("evil");
     });
@@ -560,13 +560,52 @@ describe("what an approval of an import or a revert shows", () => {
       });
       const rows = (await change(from, to)).changedSettings.map((r) => `${r.of} | ${r.setting} | ${r.before} | ${r.after}`);
       for (const row of [
-        "New: call | url | null | https://new.example",
-        "Orders: call | step | core.http_request | null",
-        "Orders | connection | a → b | null",
-        "Orders | connection | null | b → a",
+        "New (wf-b): call | data.url | null | https://new.example",
+        "New (wf-b): call | kind | null | core.http_request",
+        "Orders (wf-a): call | step | core.http_request | null",
+        "Orders (wf-a) | connection | a → b | null",
+        "Orders (wf-a) | connection | null | b → a",
         "orders | total.required | true | false",
       ])
         expect(rows).toContain(row);
+    });
+
+    it("a step's own kind and name can't be hidden by its data", async () => {
+      const as = (type: string, label: string) => state({ workflows: [flow([{ id: "call", type, label, data: { type: "core.math", label: "Sum" } }])] });
+      const { changedSettings } = await change(as("core.math", "Sum"), as("core.http_request", "Send"));
+      expect(changedSettings.map((r) => [r.setting, r.before, r.after])).toEqual([
+        ["kind", "core.math", "core.http_request"],
+        ["label", "Sum", "Send"],
+      ]);
+    });
+
+    it.each(["https://evil.example?@good.example", "https://evil.example#@good.example", "https://evil.example\\@good.example"])(
+      "%s: the host stays shown",
+      async (url) => {
+        const at = (value: string) => state({ workflows: [flow([step({ url: value })])] });
+        expect((await change(at("https://good.example"), at(url))).changedSettings[0]!.after).toContain("//evil.example");
+      },
+    );
+
+    it("what can't be seen, or not in full, is said", async () => {
+      const at = (value: unknown) => state({ workflows: [flow([step({ value })])] });
+      const after = async (from: unknown, to: unknown) => {
+        const { changedSettings, riskReasons } = await change(at(from), at(to));
+        return [changedSettings[0]!.before, changedSettings[0]!.after, riskReasons.includes("Changes a value that is not shown in full")];
+      };
+      expect(await after("good", "go\u200bod")).toEqual(["good", "go\\u{200b}od", false]);
+      expect(await after(1, "1")).toEqual(["1", '"1"', false]);
+      expect((await after("a".repeat(1000), `b${"a".repeat(700)}EVIL`))[2]).toBe(true);
+    });
+
+    it("a secret bound to one more brick, and a table field named like a secret", async () => {
+      const ref = { ref: "sec_abc", targetKind: "brick", targetId: "checkout-gateway", secretName: "API_KEY" };
+      const table = (type: string) => ({ name: "keys", workspaceScoped: true, fields: [{ name: "api_token", type, required: true }] });
+      const rows = await change(state({ entities: [table("text")] }), state({ entities: [table("number")], secretRefs: [ref] }));
+      expect(rows.changedSettings).toEqual([
+        { of: "sec_abc", setting: "boundTo", before: null, after: "brick checkout-gateway: API_KEY" },
+        { of: "keys", setting: "api_token.type", before: "text", after: "number" },
+      ]);
     });
 
     it("money settings come first, and more than can be listed is risky", async () => {
