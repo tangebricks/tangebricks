@@ -185,6 +185,13 @@ export interface InspectorProps {
   footer?: ReactNode;
 }
 
+/**
+ * The panel's button for a menu, select or popover that is open. A popup is seen before it takes focus (Base UI moves
+ * focus on the next animation frame), so an Esc meant for it can still come from its button. Not data-popup-open: a
+ * tooltip on the same button sets that too, and an Esc with only a tooltip showing is the inspector's.
+ */
+const OPEN_POPUP = '[aria-haspopup][aria-expanded="true"]';
+
 export interface InspectorHandle {
   /** Runs `then` now, or after the user discards the unsaved edits. */
   requestLeave: (then: () => void) => void;
@@ -259,13 +266,17 @@ export function Inspector({
   }, [pending, root]);
   const requestCloseRef = useRef(requestClose);
   requestCloseRef.current = requestClose;
+  const askingRef = useRef(asking);
+  askingRef.current = asking;
 
   // Esc closes the inspector. A native listener on the panel, so Esc inside its menu or a tooltip (portalled
-  // elsewhere) closes only that.
+  // elsewhere) closes only that. While a popup opened from the panel is open, Esc is the popup's wherever focus is: the
+  // event goes on to the document, where the popup listens (story 14.28). The same for the Discard changes? dialog.
   useEffect(() => {
     if (!root) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (askingRef.current || root.querySelector(OPEN_POPUP)) return;
       // The inspector takes this Esc: the Discard changes? dialog it may open must not see it reach the document.
       event.preventDefault();
       event.stopPropagation();
