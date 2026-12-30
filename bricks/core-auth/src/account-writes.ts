@@ -1,6 +1,8 @@
 import { APIError } from "better-auth/api";
 import { withD1Retry } from "@tangebricks/sdk";
-import type { D1Like, hashedSessionDatabase } from "@tangebricks/sdk";
+import type { ConnectedAppsEnder, D1Like, hashedSessionDatabase } from "@tangebricks/sdk";
+import { revokeWithApps } from "./connected-apps.ts";
+import type { Revoking } from "./connected-apps.ts";
 import { endAccessStatements } from "./end-access.ts";
 import { dropLinkOfOtherEmail } from "./provider-links.ts";
 
@@ -40,6 +42,10 @@ export interface AccountWriteRules {
   provenBy: () => "mailbox" | "provider";
   /** The session an email change was asked in. */
   emailChangeSession: string | undefined;
+  /** Ends the apps connected to the account, in the batch that ends its sessions. */
+  connectedApps: ConnectedAppsEnder | undefined;
+  /** Set for a request to one of the endpoints that revoke sessions, when apps can be connected. */
+  revoking: Revoking | undefined;
 }
 
 const UNPROVEN = `EXISTS (SELECT 1 FROM "user" WHERE "id" = ? AND "emailVerified" = 0)`;
@@ -89,6 +95,12 @@ const passwordNotSet = () => new APIError("CONFLICT", { code: "PASSWORD_NOT_CHAN
 
 /** Wraps the database of ONE request's Better Auth instance. */
 export function checkedWrites(database: Database, db: D1Like, rules: AccountWriteRules): Database {
+  /** Ends the user's sessions but one, and every connected app: those rest on the password and the email. Only when `onlyIf` holds. */
+  const endAll = (userId: string, exceptSessionId: string, onlyIf: { sql: string; values: unknown[] }) => [
+    ...endAccessStatements(db, userId, exceptSessionId, onlyIf),
+    ...(rules.connectedApps?.allButStatements(db, userId, "", onlyIf) ?? []),
+  ];
+
   /** Changes a stored password while the account has the email, and the password, the request read. */
   const updatePassword = async (where: Write["where"], hash: string): Promise<number> => {
     const value = (field: string) => where.find((clause) => clause.field === field)?.value;
@@ -103,9 +115,7 @@ export function checkedWrites(database: Database, db: D1Like, rules: AccountWrit
     const user = rules.signingOut();
     /** Better Auth ended the sessions before the write: once more with it, for a sign-in with the old password since. */
     const endOthers = (now: string) =>
-      user === undefined
-        ? []
-        : endAccessStatements(db, user, "", { sql: 'EXISTS (SELECT 1 FROM "account" WHERE "userId" = ? AND "password" = ?)', values: [user, now] });
+      user === undefined ? [] : endAll(user, "", { sql: 'EXISTS (SELECT 1 FROM "account" WHERE "userId" = ? AND "password" = ?)', values: [user, now] });
     const write = async (expected: string | null) => {
       const update = db
         .prepare(`UPDATE "account" SET "password" = ?4, "updatedAt" = ?5 WHERE ${theirs} AND (?6 IS NULL OR "password" IN (?6, ?4))`)
@@ -153,7 +163,7 @@ export function checkedWrites(database: Database, db: D1Like, rules: AccountWrit
     const asking = { sql: 'EXISTS (SELECT 1 FROM "session" WHERE "id" = ? AND "userId" = ?)', values: [sessionId, userId] };
     const results = await withD1Retry(() =>
       db.batch([
-        ...endAccessStatements(db, userId, sessionId, asking),
+        ...endAll(userId, sessionId, asking),
         db
           .prepare(`UPDATE "user" SET "email" = ?, "emailVerified" = 1, "updatedAt" = ? WHERE "id" = ? AND ${asking.sql}`)
           .bind(email, new Date().toISOString(), userId, ...asking.values),
@@ -163,46 +173,78 @@ export function checkedWrites(database: Database, db: D1Like, rules: AccountWrit
   };
 
   return (options) => {
-    const wrap = (inner: Adapter): Adapter => ({
-      ...inner,
-      create: async (input: { model: string; data: Row }) => {
-        const { model, data } = input;
-        if (model === "account" && data.providerId === "credential" && typeof data.password === "string") {
-          const id = await createPassword(data, data.password);
-          const row = await inner.findOne({ model, where: [{ field: "id", value: id }] });
-          // Not written, or removed again already: somebody proved the email.
-          if (!row) throw rules.madeUnproven(String(data.userId)) ? emailTaken() : passwordNotSet();
+    const revoking = rules.revoking;
+    /** The session a revoke request looks at, unless it is the one it is asked in or somebody else's. */
+    const otherSession = (model: string, row: Row | null): string | null =>
+      model === "session" && row && row.userId === revoking?.userId && row.id !== revoking?.sessionId ? String(row.id) : null;
+    const wrap = (inner: Adapter): Adapter => {
+      const { delete: remove } = inner;
+      return {
+        ...inner,
+        findMany: (query: Parameters<Adapter["findMany"]>[0]) =>
+          // Better Auth takes a failed read of the session to delete for "none there" and says it was revoked.
+          inner.findMany(query).catch((error: unknown) => {
+            if (revoking) revoking.failed = true;
+            throw error;
+          }),
+        findOne: async (query: Parameters<Adapter["findOne"]>[0]) => {
+          const row = (await inner.findOne(query)) as Row | null;
+          const other = revoking?.what === "one" ? otherSession(query.model, row) : null;
+          if (other !== null) revoking!.target = other;
+          return row as never;
+        },
+        // Revoked sessions go together with the apps connected in them, before Better Auth's own delete. It also deletes the asking
+        // session, one by one, when that has expired: then the request is refused, and nothing else ends.
+        delete: async (query: Parameters<Adapter["delete"]>[0]) => {
+          if (revoking && revoking.what !== "all" && otherSession(query.model, (await inner.findOne(query)) as Row | null) !== null)
+            await revokeWithApps(db, revoking);
+          return remove(query);
+        },
+        deleteMany: async (query: Parameters<Adapter["deleteMany"]>[0]) => {
+          if (revoking?.what !== "all" || query.model !== "session") return inner.deleteMany(query);
+          // Every session went with it. A second delete could only end one made since, without the apps connected in it.
+          await revokeWithApps(db, revoking);
+          return 0;
+        },
+        create: async (input: { model: string; data: Row }) => {
+          const { model, data } = input;
+          if (model === "account" && data.providerId === "credential" && typeof data.password === "string") {
+            const id = await createPassword(data, data.password);
+            const row = await inner.findOne({ model, where: [{ field: "id", value: id }] });
+            // Not written, or removed again already: somebody proved the email.
+            if (!row) throw rules.madeUnproven(String(data.userId)) ? emailTaken() : passwordNotSet();
+            return row;
+          }
+          const row = (await inner.create(input)) as Row;
+          if (model === "user") rules.onNewUser({ id: String(row.id), email: String(row.email), emailVerified: Boolean(row.emailVerified) });
+          if (model === "account" && rules.madeUnproven(String(row.userId))) {
+            const account = { id: String(row.id), userId: String(row.userId) };
+            const refused = await dropLinkOfOtherEmail(db, account, rules.emailOf(account.userId) ?? "", { unproven: true });
+            if (refused) throw new APIError("CONFLICT", { ...refused });
+          }
           return row;
-        }
-        const row = (await inner.create(input)) as Row;
-        if (model === "user") rules.onNewUser({ id: String(row.id), email: String(row.email), emailVerified: Boolean(row.emailVerified) });
-        if (model === "account" && rules.madeUnproven(String(row.userId))) {
-          const account = { id: String(row.id), userId: String(row.userId) };
-          const refused = await dropLinkOfOtherEmail(db, account, rules.emailOf(account.userId) ?? "", { unproven: true });
-          if (refused) throw new APIError("CONFLICT", { ...refused });
-        }
-        return row;
-      },
-      update: async (query: Write) => {
-        const { model, where, update } = query;
-        if (model === "account" && typeof update.password === "string") {
-          await updatePassword(where, update.password);
-          return inner.findOne({ model, where });
-        }
-        const id = where.length === 1 && where[0]!.field === "id" ? where[0]!.value : undefined;
-        if (model === "user" && typeof id === "string") {
-          if (typeof update.email === "string" && rules.emailChangeSession !== undefined) {
-            await changeEmail(id, update.email, rules.emailChangeSession);
+        },
+        update: async (query: Write) => {
+          const { model, where, update } = query;
+          if (model === "account" && typeof update.password === "string") {
+            await updatePassword(where, update.password);
             return inner.findOne({ model, where });
           }
-          if (update.emailVerified === true) await proveEmail(db, id, rules.provenBy() === "mailbox" ? "all" : "none");
-        }
-        return inner.update(query);
-      },
-      updateMany: (query: Write) =>
-        query.model === "account" && typeof query.update.password === "string" ? updatePassword(query.where, query.update.password) : inner.updateMany(query),
-      transaction: (callback) => inner.transaction((trx) => callback(wrap(trx as Adapter))),
-    });
+          const id = where.length === 1 && where[0]!.field === "id" ? where[0]!.value : undefined;
+          if (model === "user" && typeof id === "string") {
+            if (typeof update.email === "string" && rules.emailChangeSession !== undefined) {
+              await changeEmail(id, update.email, rules.emailChangeSession);
+              return inner.findOne({ model, where });
+            }
+            if (update.emailVerified === true) await proveEmail(db, id, rules.provenBy() === "mailbox" ? "all" : "none");
+          }
+          return inner.update(query);
+        },
+        updateMany: (query: Write) =>
+          query.model === "account" && typeof query.update.password === "string" ? updatePassword(query.where, query.update.password) : inner.updateMany(query),
+        transaction: (callback) => inner.transaction((trx) => callback(wrap(trx as Adapter))),
+      };
+    };
     return wrap(database(options));
   };
 }

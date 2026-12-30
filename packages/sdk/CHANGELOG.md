@@ -10,7 +10,8 @@ registry. Notable changes are listed here.
 - `applyCorsHeaders` and `createHttpGuard` leave a response alone that says `Cross-Origin-Resource-Policy: same-origin`: no other
   origin may read it, whether or not `PX_ALLOWED_ORIGINS` lists that origin.
 - `AppMcpCaller` may carry `userId` (named in the audit rows) and `limitKey` (what the request limit counts).
-- Type `ConnectedAppsEnder`: how an identity brick ends the apps connected in the sessions it revokes.
+- Type `ConnectedAppsEnder`: how an identity brick ends the apps connected in the sessions it revokes,
+  with an optional condition for a batch whose first write may be refused.
 
 ## Story 14.22 — which membership a row was made in
 

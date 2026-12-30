@@ -1,7 +1,7 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod";
 import { allowedOriginsFromEnv, isOriginAllowed } from "@tangebricks/sdk";
-import type { TransactionalEmail, TransactionalEmailSender } from "@tangebricks/sdk";
+import type { ConnectedAppsEnder, TransactionalEmail, TransactionalEmailSender } from "@tangebricks/sdk";
 import { createBetterAuth, sendAuthEmail } from "./auth.ts";
 import { endAccessStatements } from "./end-access.ts";
 import { requireAuth, type AuthAppEnv } from "./middleware.ts";
@@ -30,6 +30,8 @@ export interface TwoFactorRoutesOptions {
   sessionDuration: number;
   passwords: boolean;
   mailer?: TransactionalEmailSender;
+  /** Two-factor turned on or off ends every connected app, in the same batch. */
+  connectedApps?: ConnectedAppsEnder;
   /** The Worker's waitUntil for a request, when it has one. */
   backgroundOf: (c: Context<AuthAppEnv>) => ((task: Promise<unknown>) => void) | undefined;
 }
@@ -226,6 +228,7 @@ export function registerTwoFactorRoutes(router: Hono<AuthAppEnv>, options: TwoFa
         .prepare(`UPDATE "session" SET "secondFactorAt" = ? WHERE "id" = ? AND "userId" = ? AND ${byThisRequest.sql}`)
         .bind(now, current.id, userId, ...byThisRequest.values),
       ...endAccessStatements(db, userId, current.id, byThisRequest),
+      ...(options.connectedApps?.allButStatements(db, userId, "", byThisRequest) ?? []),
     ]);
     if (Number(enabled?.meta?.changes ?? 0) !== 1) return c.json({ error: { code: "CONFLICT", message: "the set-up changed meanwhile: start again" } }, 409);
     await notify(c, userId, current.email, "on");
@@ -247,7 +250,12 @@ export function registerTwoFactorRoutes(router: Hono<AuthAppEnv>, options: TwoFa
     if (!current) return noSession(c);
     const refused = await codeRefusal(c, current.userId, current.email);
     if (refused) return refused;
-    await c.env.DB.prepare('DELETE FROM "two_factor" WHERE "userId" = ?').bind(current.userId).run();
+    // Off already, by another request: what was connected since stays.
+    const stillOn = { sql: 'EXISTS (SELECT 1 FROM "two_factor" WHERE "userId" = ? AND "enabledAt" IS NOT NULL)', values: [current.userId] };
+    await c.env.DB.batch([
+      ...(options.connectedApps?.allButStatements(c.env.DB, current.userId, "", stillOn) ?? []),
+      c.env.DB.prepare('DELETE FROM "two_factor" WHERE "userId" = ?').bind(current.userId),
+    ]);
     await notify(c, current.userId, current.email, "off");
     return c.json({ ok: true });
   });

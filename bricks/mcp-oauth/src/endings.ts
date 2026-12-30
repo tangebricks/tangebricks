@@ -1,7 +1,8 @@
 import type { AppMcpAuditRecorder, D1Like } from "./types.ts";
 
 /** Why a connection ended without the person ending it. */
-export type EndReason = "code_used_again" | "refresh_token_used_again" | "failed_exchange" | "expired" | "no_longer_allowed" | "ended_by_client";
+export type EndReason =
+  "code_used_again" | "refresh_token_used_again" | "failed_exchange" | "expired" | "no_longer_allowed" | "ended_by_client" | "not_recorded";
 
 export interface EndedGrant {
   id: string;
