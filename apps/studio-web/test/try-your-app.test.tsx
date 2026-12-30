@@ -181,6 +181,11 @@ describe("where Try your app stands", () => {
 
     const refused = tryView(null, { pending: false, error: { code: "SANDBOX_LIVE_PAYMENTS_BLOCKED" }, previousDeployId: null }, T0);
     expect(refused).toMatchObject({ phase: "refused", steps: [], errorCode: "SANDBOX_LIVE_PAYMENTS_BLOCKED" });
+
+    // A usage limit (story 16.7) says itself how many and what to do, so its own words are shown.
+    const message = "You have 2 running sandboxes, and this Studio allows 2 for each person. Wait until one ends.";
+    const limited = tryView(null, { pending: false, error: { code: "USAGE_LIMIT_REACHED", message }, previousDeployId: null }, T0);
+    expect(failureCopy(limited!.errorCode, limited!.message)).toMatchObject({ why: message, fix: "retry" });
   });
 
   it("reads a running deploy with no activity for two minutes as stopped, and shows nothing with no deploy", () => {

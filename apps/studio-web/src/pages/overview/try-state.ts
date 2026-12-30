@@ -39,6 +39,8 @@ export interface TryView {
   durationMs: number | null;
   /** The code the failure carried (a frame's or the request's), for the copy and Details. */
   errorCode: string | null;
+  /** What the server said, for a refusal whose message tells more than the copy (a usage limit). */
+  message?: string;
   /** The failed step's title, when a step failed. */
   failedStep: string | null;
 }
@@ -175,7 +177,10 @@ export function tryView(deploy: SandboxLastDeployPayload | null, request: TryReq
     // The request ended in an error before (or without) the deploy reporting its end: a refusal, or a failure whose
     // frames did not arrive. With steps reported, the running one is the one that failed.
     const code = codeOf(request.error);
-    if (!current || current.steps.length === 0) return { phase: "refused", steps: [], durationMs: null, errorCode: code, failedStep: null };
+    if (!current || current.steps.length === 0) {
+      const message = errorCopy(code).tellsMore ? (request.error as { message?: string }).message : undefined;
+      return { phase: "refused", steps: [], durationMs: null, errorCode: code, failedStep: null, ...(message ? { message } : {}) };
+    }
     const steps = toSteps(current, now, "failed");
     return { phase: "failed", steps, durationMs: null, errorCode: code, failedStep: steps.find((s) => s.state === "failed")?.title ?? null };
   }
@@ -240,9 +245,10 @@ export function tryIsLive(view: TryView | null): boolean {
 }
 
 /** What a failure says (why) and what its fix button does: open Connections for a payment key, otherwise try again. */
-export function failureCopy(code: string | null): { why: string; fix: "connections" | "retry"; fixLabel: string; details: string | null } {
+export function failureCopy(code: string | null, message?: string): { why: string; fix: "connections" | "retry"; fixLabel: string; details: string | null } {
   const copy = errorCopy(code);
-  const why = copy.fix ? `${copy.sentence} ${copy.fix}` : copy.sentence;
+  const sentence = message ?? copy.sentence;
+  const why = copy.fix ? `${sentence} ${copy.fix}` : sentence;
   if (code === "SANDBOX_LIVE_PAYMENTS_BLOCKED") return { why, fix: "connections", fixLabel: "Open Connections", details: code };
   return { why, fix: "retry", fixLabel: "Try again", details: code };
 }
