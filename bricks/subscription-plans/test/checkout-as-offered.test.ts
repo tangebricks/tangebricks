@@ -245,7 +245,7 @@ describe("an order from before the upgrade", () => {
     expect(await order(bySetting)).toMatchObject({ status: "applied", billing_interval: "month", credits: null });
   });
 
-  it.each(["fetch", "claim"])("keeps it too when the plan is changed while its payment is confirmed (before the %s is done)", async (moment) => {
+  it.each(["fetch", "claim"])("keeps it too when the plan is changed while its payment is confirmed (during the %s)", async (moment) => {
     const id = await upgraded();
     gateway.setOrder(id, { status: "PAID" });
     let changed = 0;

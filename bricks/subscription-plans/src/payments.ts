@@ -294,8 +294,8 @@ async function applyPaidPeriod(
   nowMs: number,
 ): Promise<{ renewal: boolean; interval: string } | "already_processed" | "busy" | "no_plan"> {
   for (let attempt = 0; attempt < 5; attempt += 1) {
-    // Read together, and the claim holds only while the order says the same: the plan may be changed at any moment, which
-    // stores its old interval on an order that has none (plan-offer.ts).
+    // Read together, after the provider was asked: the plan may be changed at any moment, which stores its old interval on an
+    // order that has none (plan-offer.ts). So an order without one is always read with the interval it was offered.
     const plan = await db
       .prepare(
         "SELECT o.billing_interval AS offered, p.billing_interval, p.price_cents FROM sub_plan_orders o JOIN sub_plans p ON p.id = o.plan_id WHERE o.order_id = ? AND o.workspace_id = ?",
@@ -313,9 +313,9 @@ async function applyPaidPeriod(
       // The claim: only one call ever moves this order from pending to applied, and only that call's token is stored.
       db
         .prepare(
-          `UPDATE sub_plan_orders SET status = 'applied', apply_token = ?, applied_at = ? WHERE order_id = ? AND workspace_id = ? AND status = 'pending' AND billing_interval IS ? AND ${unchanged.sql}`,
+          `UPDATE sub_plan_orders SET status = 'applied', apply_token = ?, applied_at = ? WHERE order_id = ? AND workspace_id = ? AND status = 'pending' AND ${unchanged.sql}`,
         )
-        .bind(token, new Date(nowMs).toISOString(), order.order_id, order.workspace_id, plan.offered, ...unchanged.binds),
+        .bind(token, new Date(nowMs).toISOString(), order.order_id, order.workspace_id, ...unchanged.binds),
       // The switch, only if the claim above is this call's. A workspace with no subscription row yet gets one.
       storeRow(db, order.workspace_id, row, nowMs, {
         sql: "EXISTS (SELECT 1 FROM sub_plan_orders WHERE order_id = ? AND workspace_id = ? AND apply_token = ?)",

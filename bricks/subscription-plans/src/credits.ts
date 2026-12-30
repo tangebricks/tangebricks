@@ -356,7 +356,7 @@ export async function runPlanCreditSweep(context: PlanCreditSweepContext): Promi
   const nowMs = context.controller?.scheduledTime ?? Date.now();
   if (tiers.length === 0) {
     // Nothing for a free plan, but credits sold with an order before the setting changed are still due. Only those: an order
-    // that stores none would be settled with 0 now, and stays due until the setting has credits again.
+    // that stores none would be settled with 0 now, and this schedule leaves it due until the setting has credits again.
     result.refills = await retryPaidRefills(db, config, nowMs, true);
     return result;
   }

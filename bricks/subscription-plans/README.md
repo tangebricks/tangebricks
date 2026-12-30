@@ -95,7 +95,7 @@ curl -X POST "$APP/api/subscriptions/checkout" -b cookies.txt -H "Origin: $APP" 
   and creates the provider order for exactly that amount. Nothing about the subscription changes. Renewing the plan the workspace holds
   is allowed. When the workspace holds another plan paid once (or assigned by your code), the answer has `replaces_plan`: that plan ends as soon as this
   one is paid, and the time left until its `paid_through` is not carried over. It says how things stand at that moment, so a second checkout that is still open is not in it. A
-  linked recurring subscription (beta, below) is not named: it is kept, and goes on being charged at the provider.
+  linked recurring subscription (beta, below) is not named: it is kept, and goes on being charged at the provider unless it was canceled.
 
   | Answer | When |
   | --- | --- |

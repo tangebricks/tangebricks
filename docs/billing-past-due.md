@@ -71,7 +71,8 @@ The app sells nothing that this rule would keep out of force: a checkout beside 
 `PLAN_MANAGED_BY_PROVIDER`, and a subscription is not started while another paid plan runs. Two paid plans
 can still meet when your own code links or assigns one, or when a checkout older than 30 minutes is paid after all. Then the
 other plan is kept and shown, never lost. The same can happen when a plan is repriced or gets another interval between a checkout and
-its payment: plans are ranked by what they are sold as now, so the paid period may run underneath the subscription. All this applies only where a linked subscription is involved. Without one there is
+its payment: plans are ranked by what they are sold as now, so the paid period may run underneath the subscription. A plan
+made free in between is not kept underneath: it can be chosen for nothing. All this applies only where a linked subscription is involved. Without one there is
 nothing to compare: the plan bought last is in force, and the checkout answers `replaces_plan` when that ends another paid plan early. `POST /subscriptions/change` uses the same comparison: a switch between
 paid plans is free only to one with the same interval that is not dearer, and any other needs a payment. (A checkout for it can still be
 refused with 409 while a linked subscription that goes first is paid for.) A switch to a free plan never needs one.
