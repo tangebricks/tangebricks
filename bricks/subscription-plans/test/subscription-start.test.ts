@@ -44,6 +44,8 @@ const subscriptions: SubscriptionGateway = {
     if (fault === "down") throw failure(false);
     return [...pages.values()].find((page) => page.state.sessionId === sessionId)!.state;
   },
+  // Every subscription goes on at the provider here; subscription-followup.test.ts is about those that ended.
+  fetchSubscription: async (subscriptionId) => ({ subscriptionId, customerId: null, ended: false, endedAt: null }),
 };
 let notice: SubscriptionStartNotice | null;
 const gateway = {
@@ -367,8 +369,9 @@ describe("while only the provider can cancel", () => {
     expect(await refusal()).toBeUndefined();
     await start();
     expect(await refusal()).toBe("SUBSCRIPTION_STARTING");
-    await db.prepare("UPDATE sub_subscription_starts SET expires_at = ?").bind(at(-3.1)).run();
-    expect(await refusal()).toBeUndefined();
+    // Time alone does not tell whether the page was paid.
+    await db.prepare("UPDATE sub_subscription_starts SET expires_at = ?").bind(at(-30)).run();
+    expect(await refusal()).toBe("SUBSCRIPTION_STARTING");
     await send(complete());
     expect(await refusal()).toBe("SUBSCRIPTION_ACTIVE");
     await cancel({ ...firstPayment });

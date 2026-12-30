@@ -136,6 +136,16 @@ describe("subscription-plans past-due wiring (story 14.11)", () => {
     expect(files["wrangler.jsonc"]).toContain('"crons"');
   });
 
+  test("recurringSubscriptions wires the schedule that settles overdue starts, with the gateway the routes have; off, nothing", () => {
+    const pay = { paymentProvider: "stripe", paymentCurrency: "INR", paymentEnvironment: "sandbox" };
+    expect(app(pay)["src/index.ts"]).not.toContain("runSubscriptionStartSweep");
+    const files = app({ ...pay, recurringSubscriptions: true }, "core-auth", "omnichannel-outbound", "audit-trail");
+    expect(files["src/index.ts"]).toMatch(
+      /runSubscriptionStartSweep\(\{.*options: \{ recurringSubscriptions: true, paymentProvider: "stripe", paymentEnvironment: "sandbox", gatewayResolver: resolvePaymentGateway, pastDueGraceDays: 3, auditRecorder: auditRecorder \} \}\);/,
+    );
+    expect(files["wrangler.jsonc"]).toContain('"crons"');
+  });
+
   test("dunningEmails without a mail brick still assembles: the schedule runs without a mailer, and says so in the log", () => {
     const entry = app({ dunningEmails: true })["src/index.ts"]!;
     expect(entry).toMatch(/runDunningSweep\(\{.*options: \{ dunningEmails: true, defaultTier: "free", publicOrigin: "" \} \}\);/);

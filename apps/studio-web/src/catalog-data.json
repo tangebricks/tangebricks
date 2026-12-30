@@ -1,5 +1,5 @@
 {
-  "catalogVersion": "33067d6a75922ab0e1d3a6d6873cbf91aa3c26f0139dd6ab7cd6dd8ddf687835",
+  "catalogVersion": "50dd97e29d66ae487095fb5c5a0377eccd3eeb3515c70eccdaf4feb9ac552751",
   "bricks": {
     "agent-sandbox": {
       "manifestVersion": 2,
@@ -6086,6 +6086,70 @@
             },
             "enabledWhen": {
               "setting": "dunningEmails",
+              "equals": true
+            }
+          },
+          {
+            "id": "subscription-starts",
+            "cron": "* * * * *",
+            "handler": "runSubscriptionStartSweep",
+            "options": {
+              "recurringSubscriptions": {
+                "$setting": "recurringSubscriptions"
+              },
+              "paymentProvider": {
+                "$setting": "paymentProvider",
+                "requiredWhen": {
+                  "setting": "paymentProvider",
+                  "notEquals": ""
+                }
+              },
+              "paymentEnvironment": {
+                "$setting": "paymentEnvironment",
+                "requiredWhen": {
+                  "setting": "paymentProvider",
+                  "notEquals": ""
+                }
+              },
+              "gatewayResolver": {
+                "$import": "@tangebricks/gateway-adapters/configured",
+                "export": "resolvePaymentGateway",
+                "requiredWhen": {
+                  "setting": "paymentProvider",
+                  "notEquals": ""
+                }
+              },
+              "pastDueGraceDays": {
+                "$setting": "pastDueGraceDays"
+              },
+              "planCredits": {
+                "$setting": "planCredits",
+                "requiredWhen": {
+                  "setting": "planCredits",
+                  "notEquals": ""
+                }
+              },
+              "creditPeriod": {
+                "$setting": "creditPeriod",
+                "requiredWhen": {
+                  "setting": "planCredits",
+                  "notEquals": ""
+                }
+              },
+              "charger": {
+                "$capability": "credit-wallet.walletCharger",
+                "requiredWhen": {
+                  "setting": "planCredits",
+                  "notEquals": ""
+                }
+              },
+              "auditRecorder": {
+                "$capability": "audit-logging.auditRecorder",
+                "requiredWhen": "provided"
+              }
+            },
+            "enabledWhen": {
+              "setting": "recurringSubscriptions",
               "equals": true
             }
           }

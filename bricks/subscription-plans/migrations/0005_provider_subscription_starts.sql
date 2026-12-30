@@ -7,6 +7,10 @@
 ALTER TABLE sub_subscriptions ADD COLUMN base_since TEXT;
 ALTER TABLE sub_provider_links ADD COLUMN paid_since TEXT;
 ALTER TABLE sub_provider_links ADD COLUMN resumed_after TEXT;
+-- check_at (here and on a start): when the schedule asks the provider about it next; NULL: not at all. On a link it is set
+-- when a workspace could not be deleted because of it. It is no fact about the plan, so it does not count as a revision.
+ALTER TABLE sub_provider_links ADD COLUMN check_at TEXT;
+CREATE INDEX IF NOT EXISTS sub_provider_links_check_idx ON sub_provider_links(check_at) WHERE check_at IS NOT NULL;
 
 -- The customer this app made at the provider for a workspace. One each, for good, so a customer never pays for two workspaces.
 CREATE TABLE IF NOT EXISTS sub_provider_customers (
@@ -18,6 +22,9 @@ CREATE TABLE IF NOT EXISTS sub_provider_customers (
 -- One start of a recurring subscription: everything the call to the provider needs, so that a repeat is the same call. The
 -- plan, amount and currency are what the subscription is linked with; nothing from the request or the event is.
 -- status: 'open' until the provider said that it was completed ('linked'), or that it expired or was refused ('closed').
+-- closed_reason: why it is 'closed'. 'expired', 'refused' and 'never_made' are what is known. 'not_known' (the provider has no such
+-- page, so the key may be another account's) and 'not_asked' (no test-mode gateway is left) are assumptions, shown to the
+-- app's owner until settled ('owner').
 -- expires_at: when the provider's page stops taking a payment. user_id is nullable for a user's erasure.
 CREATE TABLE IF NOT EXISTS sub_subscription_starts (
   start_id TEXT PRIMARY KEY CHECK (length(start_id) BETWEEN 1 AND 64),
@@ -32,8 +39,12 @@ CREATE TABLE IF NOT EXISTS sub_subscription_starts (
   return_url TEXT NOT NULL,
   provider_session_id TEXT,
   status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'linked', 'closed')),
+  closed_reason TEXT CHECK (closed_reason IN ('expired', 'refused', 'never_made', 'not_known', 'not_asked', 'owner')),
   expires_at TEXT NOT NULL,
+  check_at TEXT,
   created_at TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS sub_subscription_starts_workspace_idx ON sub_subscription_starts(workspace_id, customer_id);
+CREATE INDEX IF NOT EXISTS sub_subscription_starts_check_idx ON sub_subscription_starts(check_at) WHERE status = 'open';
 -- One open start at a time for each workspace, whoever asks and however many at once.
 CREATE UNIQUE INDEX IF NOT EXISTS sub_subscription_starts_open_idx ON sub_subscription_starts(workspace_id) WHERE status = 'open';

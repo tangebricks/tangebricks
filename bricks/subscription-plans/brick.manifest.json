@@ -220,6 +220,70 @@
             "requiredWhen": "provided"
           }
         }
+      },
+      {
+        "id": "subscription-starts",
+        "cron": "* * * * *",
+        "handler": "runSubscriptionStartSweep",
+        "enabledWhen": {
+          "setting": "recurringSubscriptions",
+          "equals": true
+        },
+        "options": {
+          "recurringSubscriptions": {
+            "$setting": "recurringSubscriptions"
+          },
+          "paymentProvider": {
+            "$setting": "paymentProvider",
+            "requiredWhen": {
+              "setting": "paymentProvider",
+              "notEquals": ""
+            }
+          },
+          "paymentEnvironment": {
+            "$setting": "paymentEnvironment",
+            "requiredWhen": {
+              "setting": "paymentProvider",
+              "notEquals": ""
+            }
+          },
+          "gatewayResolver": {
+            "$import": "@tangebricks/gateway-adapters/configured",
+            "export": "resolvePaymentGateway",
+            "requiredWhen": {
+              "setting": "paymentProvider",
+              "notEquals": ""
+            }
+          },
+          "pastDueGraceDays": {
+            "$setting": "pastDueGraceDays"
+          },
+          "planCredits": {
+            "$setting": "planCredits",
+            "requiredWhen": {
+              "setting": "planCredits",
+              "notEquals": ""
+            }
+          },
+          "creditPeriod": {
+            "$setting": "creditPeriod",
+            "requiredWhen": {
+              "setting": "planCredits",
+              "notEquals": ""
+            }
+          },
+          "charger": {
+            "$capability": "credit-wallet.walletCharger",
+            "requiredWhen": {
+              "setting": "planCredits",
+              "notEquals": ""
+            }
+          },
+          "auditRecorder": {
+            "$capability": "audit-logging.auditRecorder",
+            "requiredWhen": "provided"
+          }
+        }
       }
     ]
   },

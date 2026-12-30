@@ -3,7 +3,7 @@ import type { D1Like, GatewayOrder, PaymentGateway, PaymentMismatchField } from 
 import { auditPlanEvent, grantPaidPlanCredits } from "./credits.ts";
 import type { PaidPlanCreditOutcome, PlanCreditsConfig } from "./credits.ts";
 import { baseOf, factsUnchanged, isStopped, isUnpaid, planInForce, planRowFrom, readBillingFacts, storeRow, unlinkedRow } from "./plan-state.ts";
-import type { BillingFacts, ManagedSubscriptionRow, ProviderLinkRow } from "./plan-state.ts";
+import type { BillingFacts, ManagedSubscriptionRow, PricedLink, ProviderLinkRow } from "./plan-state.ts";
 
 /**
  * Story 3.7: a paid plan change waits for a verified payment.
@@ -60,6 +60,8 @@ export async function createPlanOrder(
   gateway: PaymentGateway,
   workspaceId: string,
   order: { userId: string; planId: string; amountMinor: number; currency: string },
+  /** Story 14.12: asked again once the order is stored, when the workspace has a subscription that has not ended. */
+  refusal: () => Promise<CheckoutRefusal | null> = () => Promise.resolve(null),
 ): Promise<{ orderId: string; paymentSessionId: string }> {
   if (!Number.isSafeInteger(order.amountMinor) || order.amountMinor <= 0) throw new RangeError("a plan order needs a positive whole price");
   const orderId = `plan_${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
@@ -79,15 +81,19 @@ export async function createPlanOrder(
     console.error(`subscription-plans: provider order created but not recorded (order ${orderId}, provider ref ${created.providerRef})`);
     throw error;
   }
-  // Story 14.12: a subscription start that got in between wins. The payment page of this order was never handed out.
-  if (
-    await db
-      .prepare("SELECT 1 AS n FROM sub_subscription_starts WHERE workspace_id = ? AND status = 'open' AND expires_at > ?")
-      .bind(workspaceId, new Date().toISOString())
-      .first()
-  ) {
+  // Story 14.12: a subscription start that got in between wins, also one that was completed since. The payment page of this
+  // order was never handed out.
+  const now = await db
+    .prepare(
+      "SELECT EXISTS (SELECT 1 FROM sub_subscription_starts WHERE workspace_id = ? AND status = 'open' AND expires_at > ?) AS starting, " +
+        "EXISTS (SELECT 1 FROM sub_provider_links WHERE workspace_id = ? AND canceled_at IS NULL) AS linked",
+    )
+    .bind(workspaceId, new Date().toISOString(), workspaceId)
+    .first<{ starting: number; linked: number }>();
+  const code = now?.starting ? "START_PENDING" : now?.linked ? await refusal() : null;
+  if (code) {
     await db.prepare("DELETE FROM sub_plan_orders WHERE order_id = ? AND workspace_id = ? AND status = 'pending'").bind(orderId, workspaceId).run();
-    throw Object.assign(new Error("a subscription is being started"), { code: "START_PENDING" });
+    throw Object.assign(new Error("a subscription got in between"), { code });
   }
   return { orderId, paymentSessionId: created.paymentSessionId };
 }
@@ -199,6 +205,30 @@ function periodBought(facts: BillingFacts, plan: { id: string; billing_interval:
   return { from, bought: unlinkedRow(plan.id, paidPeriodEnd(from, plan.billing_interval), renews ? held.base_since : new Date(from).toISOString()) };
 }
 
+/** Why a plan is not sold once beside a linked subscription. */
+export type CheckoutRefusal = "PLAN_MANAGED_BY_PROVIDER" | "SUBSCRIPTION_UNPAID";
+
+/**
+ * Story 14.12: why paying once for this plan now is refused, or null. SUBSCRIPTION_UNPAID: a subscription has not ended at the
+ * provider and either no payment of it was seen yet, or its access is over because the renewal was not paid. A payment of it
+ * may be on its way, or be tried again, and would then be for the same time as what is sold here. The second case is only for
+ * one this app started, or any with `recurring` on: for those a cancel in the app would not stop the provider.
+ */
+export async function checkoutRefusal(
+  db: D1Like,
+  workspaceId: string,
+  plan: { id: string; price_cents: number; billing_interval: string },
+  recurring: boolean,
+  nowMs: number = Date.now(),
+): Promise<CheckoutRefusal | null> {
+  const facts = await readBillingFacts(db, workspaceId);
+  const charges = (link: PricedLink) =>
+    link.canceled_at === null &&
+    (link.paid_through === null || ((recurring || link.started_here === 1) && !(Date.parse(link.access_ends_at ?? link.paid_through) > nowMs)));
+  if (facts.links.some(charges)) return "SUBSCRIPTION_UNPAID";
+  return covers(facts, plan, nowMs) ? "PLAN_MANAGED_BY_PROVIDER" : null;
+}
+
 /**
  * True when a linked subscription would stay in force if this plan was paid for once now (plan-state.ts), so the payment
  * would buy nothing yet. A renewal that failed counts as if it was paid while its grace period runs: the provider tries again,
@@ -210,7 +240,10 @@ export async function linkCovers(
   plan: { id: string; price_cents: number; billing_interval: string },
   nowMs: number = Date.now(),
 ): Promise<boolean> {
-  const facts = await readBillingFacts(db, workspaceId);
+  return covers(await readBillingFacts(db, workspaceId), plan, nowMs);
+}
+
+function covers(facts: BillingFacts, plan: { id: string; price_cents: number; billing_interval: string }, nowMs: number): boolean {
   const { bought } = periodBought(facts, plan, nowMs);
   const links = facts.links.map((l) => (isUnpaid(l) && Date.parse(l.access_ends_at ?? "") > nowMs ? { ...l, failed_period: null, failed_since: null } : l));
   const inForce = planRowFrom(

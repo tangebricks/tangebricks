@@ -234,7 +234,7 @@ export async function readBillingFacts(db: D1Like, workspaceId: string): Promise
   const links = (
     await db
       .prepare(
-        "SELECT l.*, COALESCE(p.price_cents, -1) AS price, p.billing_interval, COALESCE(t.price_cents, -1) AS terms_price, t.billing_interval AS terms_interval, EXISTS (SELECT 1 FROM sub_provider_customers c WHERE c.workspace_id = ? AND c.customer_id = l.customer_id) AS started_here FROM sub_provider_links l " +
+        "SELECT l.*, COALESCE(p.price_cents, -1) AS price, p.billing_interval, COALESCE(t.price_cents, -1) AS terms_price, t.billing_interval AS terms_interval, EXISTS (SELECT 1 FROM sub_subscription_starts c WHERE c.workspace_id = ? AND c.customer_id = l.customer_id) AS started_here FROM sub_provider_links l " +
           "LEFT JOIN sub_plans p ON p.id = l.paid_plan_id LEFT JOIN sub_plans t ON t.id = l.plan_id WHERE l.workspace_id = ?",
       )
       .bind(workspaceId, workspaceId)

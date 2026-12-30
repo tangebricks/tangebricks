@@ -5,7 +5,7 @@
 ## Story 14.12 — starting a subscription at Stripe, beta
 
 - With a test-mode key the configured Stripe gateway has `subscriptions`: a customer for a workspace, a hosted page that starts a
-  subscription, and its state. Written from the documentation of API version 2026-12-16.endive, not yet run against Stripe.
+  subscription, its state, and the state of a subscription. An error says when Stripe definitely does not have what was named. Written from the documentation of API version 2026-12-16.endive, not yet run against Stripe.
 - `verifySubscriptionWebhook` reads `checkout.session.completed` and `checkout.session.expired` for subscriptions, and ignores every
   subscription event whose `livemode` is not the key's. `verifyWebhook` is unchanged.
 

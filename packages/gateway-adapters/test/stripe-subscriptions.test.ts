@@ -2,7 +2,7 @@
 // are made up. No call to Stripe.
 import { describe, expect, it } from "vitest";
 import type { SubscriptionStartInput } from "@tangebricks/sdk";
-import { isProviderRefusal } from "@tangebricks/sdk";
+import { isProviderRefusal, providerUnknown } from "@tangebricks/sdk";
 import { resolvePaymentGateway } from "../src/configured-payment-gateway.ts";
 import { STRIPE_SUBSCRIPTIONS_API_VERSION } from "../src/stripe-subscriptions.ts";
 import { hmacSha256, toHex } from "../src/webhook-signature.ts";
@@ -160,5 +160,62 @@ describe("a signed notice about the page", () => {
     expect(await read(event(), "production")).toEqual({ kind: "ignored" });
     expect(await read(event({}, { client_reference_id: null }))).toEqual({ kind: "ignored" });
     expect(await read(event({}, { mode: "payment" }))).toEqual({ kind: "ignored" });
+  });
+});
+
+describe("what Stripe definitely does not have", () => {
+  const missing = (param: string) => ({ error: { type: "invalid_request_error", code: "resource_missing", param, message: "No such thing: secret text" } });
+  const unknown = async (answer: { status?: number; body?: unknown } | "unreachable", call: "fetchStart" | "fetchSubscription" | "startSubscription") => {
+    const { subscriptions } = gatewayWith(answer).gateway;
+    const asked = call === "startSubscription" ? subscriptions!.startSubscription(INPUT) : subscriptions![call]("cs_test_1");
+    const error: unknown = await asked.catch((e: unknown) => e);
+    expect(String(error)).not.toContain("secret text");
+    return providerUnknown(error);
+  };
+
+  it("is only what its own error says, never a wrong key, an outage or a bare 404", async () => {
+    expect(await unknown({ status: 404, body: missing("session") }, "fetchStart")).toBe("asked");
+    expect(await unknown({ status: 404, body: missing("id") }, "fetchSubscription")).toBe("asked");
+    expect(await unknown({ status: 400, body: missing("customer") }, "startSubscription")).toBe("customer");
+    expect(await unknown({ status: 400, body: missing("line_items[0][price]") }, "startSubscription")).toBeNull();
+    for (const answer of [
+      { status: 404 },
+      { status: 404, body: { error: "x" } },
+      { status: 401, body: missing("session") },
+      { status: 500 },
+      "unreachable",
+    ] as const)
+      expect(await unknown(answer, "fetchStart"), JSON.stringify(answer)).toBeNull();
+  });
+
+  it("a replaced customer is made with another key than the first", async () => {
+    const { gateway, sent } = gatewayWith({ body: { id: "cus_2" } });
+    await gateway.subscriptions!.createCustomer({ workspaceId: "ws_a" });
+    await gateway.subscriptions!.createCustomer({ workspaceId: "ws_a", replaces: "cus_1" });
+    expect(sent.map((s) => s.headers.get("idempotency-key"))).toEqual(["subcustomer:ws_a", "subcustomer:ws_a:cus_1"]);
+  });
+});
+
+describe("the state of a subscription", () => {
+  const SUBSCRIPTION = { id: "sub_1", object: "subscription", livemode: false, customer: "cus_1", ended_at: null };
+  const read = async (more: object) => gatewayWith({ body: { ...SUBSCRIPTION, ...more } }).gateway.subscriptions!.fetchSubscription("sub_1");
+
+  it.each(["canceled", "incomplete_expired"])("%s: it has ended", async (status) => {
+    expect(await read({ status, ended_at: 1_798_600_000 })).toEqual({
+      subscriptionId: "sub_1",
+      customerId: "cus_1",
+      ended: true,
+      endedAt: new Date(1_798_600_000_000).toISOString(),
+    });
+    expect(await read({ status })).toMatchObject({ ended: true, endedAt: null });
+  });
+
+  it.each(["incomplete", "trialing", "active", "past_due", "unpaid", "paused", "something_new"])("%s: it has not", async (status) => {
+    expect(await read({ status, canceled_at: 1_798_600_000 })).toMatchObject({ ended: false });
+  });
+
+  it("another subscription, live mode or no status is an error", async () => {
+    for (const wrong of [{ id: "sub_2", status: "canceled" }, { livemode: true, status: "canceled" }, {}])
+      await expect(read(wrong)).rejects.toThrow("PROVIDER_ERROR");
   });
 });

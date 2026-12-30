@@ -79,8 +79,14 @@ export type {
   SubscriptionWebhookVerification,
   WebhookVerification,
 } from "./payment-gateway.ts";
-export { isProviderRefusal } from "./payment-subscriptions.ts";
-export type { SubscriptionGateway, SubscriptionStartInput, SubscriptionStartNotice, SubscriptionStartState } from "./payment-subscriptions.ts";
+export { isProviderRefusal, providerUnknown } from "./payment-subscriptions.ts";
+export type {
+  SubscriptionGateway,
+  SubscriptionStartInput,
+  SubscriptionStartNotice,
+  SubscriptionStartState,
+  SubscriptionState,
+} from "./payment-subscriptions.ts";
 export type { WorkspaceDeletionGuard } from "./account-deletion.ts";
 export type { NotConfiguredCode } from "./not-configured.ts";
 export type { RequestContext, SecondFactorState } from "./request-context.ts";

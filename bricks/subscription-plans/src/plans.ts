@@ -280,6 +280,17 @@ export class PlanService {
     return facts.links.filter((link) => link.canceled_at === null && (this.recurring || link.started_here === 1));
   }
 
+  /** Whether `liveLinks` has any, in one query. */
+  private async hasLiveLink(workspaceId: string): Promise<boolean> {
+    const live = await this.db
+      .prepare(
+        "SELECT 1 AS n FROM sub_provider_links l WHERE l.workspace_id = ? AND l.canceled_at IS NULL AND (? = 1 OR EXISTS (SELECT 1 FROM sub_subscription_starts c WHERE c.workspace_id = ? AND c.customer_id = l.customer_id)) LIMIT 1",
+      )
+      .bind(workspaceId, this.recurring ? 1 : 0, workspaceId)
+      .first();
+    return live !== null;
+  }
+
   /**
    * Story 14.11: records on the workspace's links that a member ended them here: one that is named, else all. It holds until
    * something new is paid for (plan-state.ts). There is no renewal to wait for, so access ends with the paid period.
@@ -391,6 +402,8 @@ export class PlanService {
       current.cancel_at_period_end === 0 &&
       Date.parse(current.current_period_end) > Date.now()
     ) {
+      // Story 14.12: on the free plan already, but a subscription that is unpaid, or whose payment is on its way, goes on.
+      if ((target?.price_cents ?? 0) <= 0 && (await this.hasLiveLink(workspaceId))) throw new SubscriptionManagedError();
       return { ok: true, subscription: await this.getSubscription(workspaceId) };
     }
     if (!target || target.price_cents <= 0) {

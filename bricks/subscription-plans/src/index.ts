@@ -10,4 +10,7 @@ export { accessEndsAt, planInForce } from "./plan-state.ts";
 export * from "./entitlements.ts";
 export * from "./dunning.ts";
 export * from "./subscription-webhook.ts";
+export { endProviderSubscription } from "./subscription-check.ts";
+export { closeSubscriptionStart, runSubscriptionStartSweep } from "./subscription-followup.ts";
+export type { StartSweepOptions } from "./subscription-followup.ts";
 export { subscriptionDeletionGuard } from "./subscription-start.ts";

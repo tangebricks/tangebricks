@@ -39,12 +39,35 @@ export interface SubscriptionStartNotice {
   live: boolean;
 }
 
+/** What the provider says about one subscription now. */
+export interface SubscriptionState {
+  subscriptionId: string;
+  customerId: string | null;
+  /** It is over for good, so nothing more is charged for it. */
+  ended: boolean;
+  /** ISO 8601, when it ended, if the provider says so. */
+  endedAt: string | null;
+}
+
 export interface SubscriptionGateway {
-  /** The provider's customer for a workspace. A repeat within a day answers the same one. */
-  createCustomer(input: { workspaceId: string }): Promise<{ customerId: string }>;
+  /**
+   * The provider's customer for a workspace. A repeat within a day answers the same one. `replaces`: a customer of the
+   * workspace that the provider does not know any more, so another one is needed.
+   */
+  createCustomer(input: { workspaceId: string; replaces?: string }): Promise<{ customerId: string }>;
   startSubscription(input: SubscriptionStartInput): Promise<SubscriptionStartState>;
   fetchStart(sessionId: string): Promise<SubscriptionStartState>;
+  fetchSubscription(subscriptionId: string): Promise<SubscriptionState>;
 }
 
 /** An adapter's error when the provider refused the call for good, so nothing was made. Any other error may follow a call that was carried out. */
 export const isProviderRefusal = (error: unknown): boolean => (error as { refused?: unknown } | null)?.refused === true;
+
+/**
+ * What an adapter's error says the provider definitely does not have, or null: "asked" is the page or subscription that was
+ * asked for, "customer" the customer a call named. The key was accepted, so this is no outage; it may be the key of another account.
+ */
+export const providerUnknown = (error: unknown): "asked" | "customer" | null => {
+  const unknown = (error as { unknown?: unknown } | null)?.unknown;
+  return unknown === "asked" || unknown === "customer" ? unknown : null;
+};

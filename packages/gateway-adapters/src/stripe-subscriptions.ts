@@ -1,6 +1,6 @@
-import type { SubscriptionGateway, SubscriptionStartState } from "@tangebricks/sdk";
+import type { SubscriptionGateway, SubscriptionStartState, SubscriptionState } from "@tangebricks/sdk";
 import { STRIPE_UNSUPPORTED_CURRENCIES } from "./stripe-core.ts";
-import { idOf, object } from "./stripe-subscription-events.ts";
+import { idOf, isoOf, object } from "./stripe-subscription-events.ts";
 
 /**
  * Story 14.12 (beta, test mode): recurring subscriptions through Stripe's hosted Checkout page. Written from Stripe's
@@ -23,6 +23,15 @@ export interface StripeSubscriptionsOptions {
 /** Answers after which nothing was made. 409 is a call with the same key that is still running, and 429 can be tried again. */
 const REFUSED = new Set([400, 401, 402, 403, 404]);
 
+/** What a refusal says Stripe does not have. Only its own error object counts: a 404 of something in between says nothing. */
+async function unknownOf(response: Response, asked: boolean): Promise<"asked" | "customer" | null> {
+  const { error } = object(await response.json().catch(() => null));
+  const { code, param } = object(error);
+  if (code !== "resource_missing") return null;
+  if (asked) return response.status === 404 ? "asked" : null;
+  return param === "customer" ? "customer" : null;
+}
+
 export function createStripeSubscriptions(options: StripeSubscriptionsOptions): SubscriptionGateway {
   const send = async (what: string, path: string, post?: { form: Record<string, string>; idempotencyKey: string }): Promise<Record<string, unknown>> => {
     const headers: Record<string, string> = {
@@ -42,7 +51,7 @@ export function createStripeSubscriptions(options: StripeSubscriptionsOptions): 
     }
     if (response.status < 200 || response.status >= 300) {
       const error = options.providerError(`PROVIDER_ERROR: Stripe ${what} answered HTTP ${response.status}`, response.status);
-      throw REFUSED.has(response.status) ? Object.assign(error, { refused: true }) : error;
+      throw REFUSED.has(response.status) ? Object.assign(error, { refused: true, unknown: await unknownOf(response, !post) }) : error;
     }
     try {
       return object(await response.json());
@@ -61,9 +70,11 @@ export function createStripeSubscriptions(options: StripeSubscriptionsOptions): 
   };
 
   return {
-    async createCustomer({ workspaceId }) {
+    async createCustomer({ workspaceId, replaces }) {
       const form = { "metadata[workspace_id]": workspaceId };
-      const customerId = idOf((await send("createCustomer", "/customers", { form, idempotencyKey: `subcustomer:${workspaceId}` })).id);
+      // A replaced one needs another key: the first key would answer the customer that is gone.
+      const idempotencyKey = `subcustomer:${workspaceId}${replaces ? `:${replaces}` : ""}`;
+      const customerId = idOf((await send("createCustomer", "/customers", { form, idempotencyKey })).id);
       if (!customerId) throw options.providerError("PROVIDER_ERROR: Stripe createCustomer answered no customer", 200);
       return { customerId };
     },
@@ -93,5 +104,19 @@ export function createStripeSubscriptions(options: StripeSubscriptionsOptions): 
     },
 
     fetchStart: async (sessionId) => stateOf("fetchStart", await send("fetchStart", `/checkout/sessions/${encodeURIComponent(sessionId)}`)),
+
+    async fetchSubscription(subscriptionId): Promise<SubscriptionState> {
+      const found = await send("fetchSubscription", `/subscriptions/${encodeURIComponent(subscriptionId)}`);
+      const { status } = found;
+      if (idOf(found.id) !== subscriptionId || found.livemode !== false || typeof status !== "string")
+        throw options.providerError("PROVIDER_ERROR: Stripe fetchSubscription answered no test-mode subscription", 200);
+      return {
+        subscriptionId,
+        customerId: idOf(found.customer),
+        // The two states a subscription never leaves. An `unpaid` or `paused` one can still charge again.
+        ended: status === "canceled" || status === "incomplete_expired",
+        endedAt: isoOf(found.ended_at),
+      };
+    },
   };
 }

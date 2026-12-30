@@ -20,7 +20,7 @@ export const idOf = (value: unknown): string | null => {
   return typeof id === "string" && id.length > 0 && id.length <= 128 ? id : null;
 };
 /** Unix seconds as ISO 8601, or null for anything that is not a plausible time. */
-const isoOf = (seconds: unknown): string | null =>
+export const isoOf = (seconds: unknown): string | null =>
   typeof seconds === "number" && Number.isSafeInteger(seconds) && seconds > 0 && seconds < 253_402_300_800 ? new Date(seconds * 1000).toISOString() : null;
 
 const RENEWAL_REASONS = new Set(["subscription_create", "subscription_cycle"]);
