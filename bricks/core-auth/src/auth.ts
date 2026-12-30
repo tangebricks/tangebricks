@@ -8,7 +8,7 @@ import { captcha } from "better-auth/plugins/captcha";
 import { emailOTP } from "better-auth/plugins/email-otp";
 import { magicLink } from "better-auth/plugins/magic-link";
 import { allowedOriginsFromEnv, hardenedBetterAuthOptions, hashedSessionDatabase, readSessionCookie, sessionCookieSecure, withD1Retry } from "@tangebricks/sdk";
-import type { AuthUser, D1Like, TransactionalEmail, TransactionalEmailSender } from "@tangebricks/sdk";
+import type { AuthUser, ConnectedAppsEnder, D1Like, TransactionalEmail, TransactionalEmailSender } from "@tangebricks/sdk";
 import { printDevSignInCode } from "./dev-sign-in-code.ts";
 import { hashPassword, verifyPasswordHash } from "./password.ts";
 import { checkedProvidersPlugin, configuredSocialProviders, linkRefusal, refuseUnverifiedEmail } from "./social-sign-in.ts";
@@ -94,6 +94,8 @@ export interface AuthEmailOptions {
   emailChangeFor?: string;
   /** Story 14.39: the session that change was asked in. The email changes only while it is still there. */
   emailChangeSession?: string;
+  /** Ends the apps connected to the account with the sessions that a change of password or email ends. */
+  connectedApps?: ConnectedAppsEnder;
   /**
    * Story 14.8: told when a sign-in passed its first step but the user has two-factor on. No session was made; the caller
    * answers with a challenge. Without it Better Auth's own 403 TWO_FACTOR_REQUIRED stands.
@@ -379,7 +381,7 @@ function magicLinkEmail(to: string, userId: string, url: string): TransactionalE
  */
 async function rehashCredential(db: D1Like, userId: string, storedHash: string, password: string): Promise<void> {
   try {
-    const next = await hashPassword(password);
+    const next = await hashPassword(password, storedHash);
     await db
       .prepare('UPDATE "account" SET "password" = ?, "updatedAt" = ? WHERE "userId" = ? AND "providerId" = ? AND "password" = ?')
       .bind(next, new Date().toISOString(), userId, "credential", storedHash)
@@ -535,6 +537,7 @@ export function createBetterAuth(
         onPassword: (hash) => (password = { hash }),
         onNewUser,
         signingOut: () => signingOut,
+        connectedApps: email.connectedApps,
         madeUnproven: (userId) => madeUnproven.has(userId),
         provenBy: () => provenBy,
         emailChangeSession: email.emailChangeFor ? email.emailChangeSession : undefined,
@@ -600,6 +603,7 @@ export function createBetterAuth(
                 ...(password ? [onlyPasswordStatement(env.DB, user.id, password.hash)] : []),
                 endChallengesStatement(env.DB, user.id),
                 env.DB.prepare('DELETE FROM "session" WHERE "userId" = ?').bind(user.id),
+                ...(email.connectedApps?.allButStatements(env.DB, user.id, "") ?? []),
               ]);
             },
           }

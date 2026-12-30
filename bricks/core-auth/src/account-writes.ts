@@ -1,6 +1,6 @@
 import { APIError } from "better-auth/api";
 import { withD1Retry } from "@tangebricks/sdk";
-import type { D1Like, hashedSessionDatabase } from "@tangebricks/sdk";
+import type { ConnectedAppsEnder, D1Like, hashedSessionDatabase } from "@tangebricks/sdk";
 import { endAccessStatements } from "./end-access.ts";
 import { dropLinkOfOtherEmail } from "./provider-links.ts";
 
@@ -40,6 +40,8 @@ export interface AccountWriteRules {
   provenBy: () => "mailbox" | "provider";
   /** The session an email change was asked in. */
   emailChangeSession: string | undefined;
+  /** Ends the apps connected to the account, in the batch that ends its sessions. */
+  connectedApps: ConnectedAppsEnder | undefined;
 }
 
 const UNPROVEN = `EXISTS (SELECT 1 FROM "user" WHERE "id" = ? AND "emailVerified" = 0)`;
@@ -89,6 +91,12 @@ const passwordNotSet = () => new APIError("CONFLICT", { code: "PASSWORD_NOT_CHAN
 
 /** Wraps the database of ONE request's Better Auth instance. */
 export function checkedWrites(database: Database, db: D1Like, rules: AccountWriteRules): Database {
+  /** Ends the user's sessions but one, and every connected app: those rest on the password and the email. Only when `onlyIf` holds. */
+  const endAll = (userId: string, exceptSessionId: string, onlyIf: { sql: string; values: unknown[] }) => [
+    ...endAccessStatements(db, userId, exceptSessionId, onlyIf),
+    ...(rules.connectedApps?.allButStatements(db, userId, "", onlyIf) ?? []),
+  ];
+
   /** Changes a stored password while the account has the email, and the password, the request read. */
   const updatePassword = async (where: Write["where"], hash: string): Promise<number> => {
     const value = (field: string) => where.find((clause) => clause.field === field)?.value;
@@ -103,9 +111,7 @@ export function checkedWrites(database: Database, db: D1Like, rules: AccountWrit
     const user = rules.signingOut();
     /** Better Auth ended the sessions before the write: once more with it, for a sign-in with the old password since. */
     const endOthers = (now: string) =>
-      user === undefined
-        ? []
-        : endAccessStatements(db, user, "", { sql: 'EXISTS (SELECT 1 FROM "account" WHERE "userId" = ? AND "password" = ?)', values: [user, now] });
+      user === undefined ? [] : endAll(user, "", { sql: 'EXISTS (SELECT 1 FROM "account" WHERE "userId" = ? AND "password" = ?)', values: [user, now] });
     const write = async (expected: string | null) => {
       const update = db
         .prepare(`UPDATE "account" SET "password" = ?4, "updatedAt" = ?5 WHERE ${theirs} AND (?6 IS NULL OR "password" IN (?6, ?4))`)
@@ -153,7 +159,7 @@ export function checkedWrites(database: Database, db: D1Like, rules: AccountWrit
     const asking = { sql: 'EXISTS (SELECT 1 FROM "session" WHERE "id" = ? AND "userId" = ?)', values: [sessionId, userId] };
     const results = await withD1Retry(() =>
       db.batch([
-        ...endAccessStatements(db, userId, sessionId, asking),
+        ...endAll(userId, sessionId, asking),
         db
           .prepare(`UPDATE "user" SET "email" = ?, "emailVerified" = 1, "updatedAt" = ? WHERE "id" = ? AND ${asking.sql}`)
           .bind(email, new Date().toISOString(), userId, ...asking.values),

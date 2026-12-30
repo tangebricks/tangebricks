@@ -12,7 +12,7 @@ import mw3 from "../../multi-workspace/migrations/0003_two_factor_rule.sql?raw";
 import migration from "../migrations/0001_mcp_oauth.sql?raw";
 import { UNNAMED_CLIENT, cleanClientName, isAllowedRedirectUri, issueClient, matchesRedirect, readClient } from "../src/client.ts";
 import { base64url, fromBase64url, mac, macMatches, sha256 } from "../src/crypto.ts";
-import { authenticateAccessToken, createGrant, endGrantsStatements, exchange, judgeStanding, newGrantId, readStanding, securityStamp } from "../src/grants.ts";
+import { authenticateAccessToken, createGrant, endGrantsStatements, exchange, judgeStanding, newGrantId, readStanding } from "../src/grants.ts";
 import { singleValues } from "../src/http.ts";
 import { html, page } from "../src/page.ts";
 import { mcpOAuth, mcpOAuthIdentity } from "../src/index.ts";
@@ -146,14 +146,16 @@ describe("one connection", () => {
       role: "admin" as const,
       resource: RESOURCE,
     };
-    const more = { stamp: await securityStamp(SECRET, standing), joinedAt: standing.joined_at!, challenge: base64url(await sha256(VERIFIER)) };
+    const more = { standing, challenge: base64url(await sha256(VERIFIER)) };
     return createGrant(db, SECRET, { ...base, ...more, ...over }, Date.now());
   };
   const redeem = (value: string) => exchange(db, SECRET, { kind: "code", value, clientId: "c", verifier: VERIFIER }, RESOURCE, Date.now());
 
   it("is made only while the session, the membership and its joining date still stand", async () => {
     expect(await grant({ sessionId: "gone" })).toBeNull();
-    expect(await grant({ joinedAt: "2000-01-01 00:00:00" })).toBeNull();
+    const standing = (await readStanding(db, "u1", "w1"))!;
+    for (const other of [{ joined_at: "2000-01-01 00:00:00" }, { password: "another" }, { email: "other@example.com" }, { two_factor_at: "2026-01-01" }])
+      expect(await grant({ standing: { ...standing, ...other } })).toBeNull();
     expect(await grant({ workspaceId: "w2" })).toBeNull();
     await db
       .prepare(`UPDATE "session" SET "expiresAt" = ?`)
@@ -237,7 +239,7 @@ describe("one connection", () => {
     // An app's own member view may have no joining date: the connection then follows the current membership.
     await db.prepare("ALTER TABLE mw_members RENAME TO own_members").run();
     await db.prepare("CREATE VIEW mw_members AS SELECT workspace_id, user_id, role, NULL AS joined_at FROM own_members").run();
-    expect((await redeem((await grant({ joinedAt: null }))!)).ok).toBe(true);
+    expect((await redeem((await grant())!)).ok).toBe(true);
     await db.prepare("DROP VIEW mw_members").run();
     await db.prepare("DROP TABLE own_members").run();
     expect(judgeStanding({ ...standing, role: "guest" })).toMatchObject({ ok: false, ends: true });

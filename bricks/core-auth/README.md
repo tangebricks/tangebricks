@@ -706,7 +706,7 @@ v2$scrypt$ln=13,r=8,p=10$<salt: 16 bytes hex>$<key: 32 bytes hex>     current (l
   v2 hash with older parameters, core-auth hashes the password again with the current parameters and stores it for that
   user, after the answer (`waitUntil`) where the Worker has one, so its CPU does not delay the sign-in. The update is
   scoped to the user and replaces only the exact hash that verified (a password changed meanwhile is never
-  overwritten), and sets `updatedAt`. It is best-effort: a failure is logged as `REHASH_FAILED` and the sign-in still
+  overwritten), and sets `updatedAt`. It keeps the salt of the old hash; only a newly set password gets a new one. It is best-effort: a failure is logged as `REHASH_FAILED` and the sign-in still
   succeeds. Other checks of the current password (`/verify-password`, delete-user) never rehash. Every write of a new
   password (sign-up, reset, change) stores the current format; a sign-in link stores no password.
 - **Equal work on failure.** Every failed verification spends the scrypt work of one current hash: a malformed stored

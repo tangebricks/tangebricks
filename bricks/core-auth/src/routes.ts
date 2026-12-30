@@ -463,6 +463,7 @@ export function createAuthRoutes(options: AuthRoutesOptions = {}): Hono<AuthAppE
       ...(options.mailer ? { mailer: options.mailer } : {}),
       ...(background ? { background } : {}),
       ...(passkey ? { passkey } : {}),
+      ...(options.connectedApps ? { connectedApps: options.connectedApps } : {}),
       providerTokens: options.providerTokens,
     });
     if (sub === "/passkey/generate-authenticate-options" && c.req.method === "GET") {
