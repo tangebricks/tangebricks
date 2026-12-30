@@ -288,13 +288,17 @@ export function classifyProposalRisk(ops: ReadonlyArray<unknown>, options: Apply
   return toInboxRisk(findApplyRisks(records, options).map((f) => f.plain));
 }
 
+/** The approval actions that change the blueprint itself: their risk is worked out from the change when approval is asked. */
+const BLUEPRINT_ACTIONS: ReadonlySet<string> = new Set(["import", "revert"]);
+
 /** The approval actions that put a build live in the approval's environment. */
 const DEPLOYING_ACTIONS: ReadonlySet<string> = new Set(["deploy", "promote", "promote_to_byoc"]);
 
 /**
  * AD-9: an approval request's risk. Risky when it deploys (or rolls back) production, when a rollback restores an
  * earlier copy of the data (any environment), or when the plan it is bound to runs a destructive migration, as its
- * stored summary records; otherwise normal.
+ * stored summary records; an import or a revert for the reasons a proposal of the same change would have, which its
+ * summary lists (`riskReasons`); otherwise normal.
  */
 export function classifyApprovalRisk(approval: { action: string; env?: string | null; summary?: Readonly<Record<string, unknown>> | null }): InboxRisk {
   const reasons: string[] = [];
@@ -306,6 +310,9 @@ export function classifyApprovalRisk(approval: { action: string; env?: string | 
   const rollback = asRecord(summary.rollback);
   if (approval.action === "rollback" && (summary.restoreData === true || rollback.dataKept === false)) {
     reasons.push("Restores an earlier copy of the data; newer data is lost");
+  }
+  if (BLUEPRINT_ACTIONS.has(approval.action) && Array.isArray(summary.riskReasons)) {
+    reasons.push(...summary.riskReasons.filter((r): r is string => typeof r === "string"));
   }
   // A destructive migration: the table it drops when the summary records one, never the migration's file name.
   const migrations = Array.isArray(summary.migrations) ? summary.migrations : [];

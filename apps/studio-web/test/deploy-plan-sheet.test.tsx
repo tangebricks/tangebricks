@@ -7,6 +7,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DONE_NOT_RECORDED } from "../src/copy/deploys.ts";
 import { DEFAULT_VIEW } from "../src/navigation.ts";
 import { PLAN_SHEET_COPY } from "../src/copy/deploys.ts";
 import { DeployPlanSheet } from "../src/pages/deploys/plan-sheet.tsx";
@@ -231,6 +232,17 @@ describe("Deploy plan sheet (story 11.3)", () => {
     renderSheet();
     fireEvent.click(await screen.findByTestId("deploy-plan-token-recheck"));
     await waitFor(() => expect(screen.getByTestId("deploy-plan-token-line").textContent).toContain("Last checked just now"));
+  });
+
+  it("a deploy that worked but was not fully recorded says so", async () => {
+    signIn("owner");
+    route("POST", "/api/projects/acme/environments/preview/plan", planBody({ secrets: [], blockers: [] }));
+    const body = { ok: true, notRecorded: true, deployId: "dep_1", envName: "preview", revision: 9, noChanges: false, steps: [] };
+    route("POST", "/api/projects/acme/environments/preview/deploy", { ...body, deployment: { url: "u", buildHash: "b" } });
+    renderSheet();
+    await waitFor(() => expect(screen.getByTestId("deploy-plan-reason").textContent).toBe("Deploys revision r9 to Preview."));
+    fireEvent.click(screen.getByTestId("deploy-plan-deploy"));
+    await waitFor(() => expect(document.body.textContent).toContain(DONE_NOT_RECORDED));
   });
 
   it("deploys and shows the progress, then the server's steps", async () => {

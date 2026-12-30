@@ -483,3 +483,85 @@ describe("the data of a rollback", () => {
     }
   });
 });
+
+const refused = async () => {
+  throw new Error("this write fails in the test");
+};
+const approvalStatus = (id: string) => all("SELECT status FROM studio_approval_requests WHERE id = ?", id);
+
+describe("a record that fails once the app was changed", () => {
+  test.each([
+    ["deploy", "preview"],
+    ["promote", "production"],
+    ["rollback", "preview"],
+  ] as const)("%s: a step that cannot be listed does not stop the work, and the approval stays used", async (kind, envName) => {
+    const w = await world();
+    const agent = await w.agent();
+    const url = `${w.path}/environments/${envName}/${kind}`;
+    if (kind === "deploy")
+      expect((await call(`${w.path}/ops`, w.owner, { ops: [{ opId: "op-4", type: "enable_brick", brickId: "dynamic-entities", config: {} }] })).status).toBe(
+        200,
+      );
+    const body = kind === "rollback" ? { targetDeploymentId: w.one.body.deployId } : {};
+    const approvalId = await agent.approved(url, body);
+    const res = await call(url, agent.token, { ...body, approvalId }, before(/INSERT INTO deployment_steps/, refused));
+    expect([res.status, res.body.notRecorded], res.text).toEqual([200, true]);
+    expect(await approvalStatus(approvalId)).toEqual([{ status: "consumed" }]);
+  });
+
+  test.each([
+    ["its log", /INSERT INTO studio_audit_logs/, 1, 200],
+    ["its sandbox row", /INSERT INTO studio_sandboxes/, 0, 500],
+  ] as const)("sandbox deploy: %s cannot be written, and the approval stays used", async (_what, write, skip, status) => {
+    const w = await world();
+    const agent = await w.agent();
+    const url = `${w.path}/sandbox/deploy`;
+    const approvalId = await agent.approved(url, {});
+    // The first audit row of the request is the approval's own.
+    const res = await call(url, agent.token, { approvalId }, before(write, refused, skip));
+    expect(res.status, res.text).toBe(status);
+    if (status === 200) expect(res.body.notRecorded).toBe(true);
+    else expect(res.body.error).toMatchObject({ code: "DEPLOYMENT_SAVE_FAILED", workerUrl: expect.stringContaining("http") });
+    expect(await approvalStatus(approvalId)).toEqual([{ status: "consumed" }]);
+  });
+
+  test.each([
+    ["the sandbox's row", /UPDATE studio_sandboxes\s+SET status = 'promoted'/, true],
+    ["the log", /INSERT INTO studio_audit_logs/, true],
+  ])("a move whose last write to %s fails is answered as made", async (what, write, destroyed) => {
+    const w = await world();
+    expect((await call(`${w.path}/sandbox/deploy`, w.owner, {})).status).toBe(200);
+    const body = { token: "cf_valid_token_move_0123456789", accountId: "a1b2c3d4e5f60718293a4b5c6d7e8f90" };
+    const name = `no_move_log_${tag()}`;
+    if (what === "the log")
+      await db
+        .prepare(
+          `CREATE TRIGGER ${name} BEFORE INSERT ON studio_audit_logs WHEN NEW.project_id = '${w.project}' AND NEW.action = 'sandbox.promote_to_byoc' BEGIN SELECT RAISE(ABORT, 'no'); END`,
+        )
+        .run();
+    const res = await call(`${w.path}/sandbox/promote-to-byoc`, w.owner, body, what === "the log" ? studioEnv : before(write, refused));
+    expect([res.status, res.body.notRecorded, res.body.sandboxDestroyed], res.text).toEqual([200, true, destroyed]);
+  });
+});
+
+describe("a rollback goes back from the deployment it was reviewed against", () => {
+  test.each(["a person", "an agent"])("a deploy that lands after the check: nothing is changed for %s", async (who) => {
+    const w = await world();
+    const agent = await w.agent();
+    const url = `${w.path}/environments/preview/rollback`;
+    const body = { targetDeploymentId: w.one.body.deployId };
+    const approvalId = who === "an agent" ? await agent.approved(url, body) : undefined;
+    let landed: string | undefined;
+    // Which deployment is live is read when the rollback is planned, and once more right before the upload.
+    const settings = before(
+      /SELECT deploy_id FROM deployments\s+WHERE project_id = \? AND env_name = \? AND org_id/,
+      async () => void (landed = (await w.deploy()).body.deployId),
+    );
+    const res = await call(url, approvalId ? agent.token : w.owner, { ...body, ...(approvalId ? { approvalId } : {}) }, settings);
+    expect(landed).toBeTruthy();
+    expect([res.status, res.body.error?.code], res.text).toEqual([409, "ROLLBACK_LIVE_CHANGED"]);
+    expect((await w.history()).map((row) => row.deploy_id)).toContain(landed);
+    expect(await all("SELECT 1 FROM deployments WHERE project_id = ? AND action = 'rollback'", w.project)).toEqual([]);
+    if (approvalId) expect((await call(url, agent.token, { ...body, approvalId })).body.error?.code).toBe("APPROVAL_STALE");
+  });
+});
