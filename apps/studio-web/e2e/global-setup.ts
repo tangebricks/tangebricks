@@ -32,7 +32,7 @@ export default async function globalSetup(): Promise<void> {
         emptyOutDir: true,
         minify: false,
         reportCompressedSize: false,
-        rolldownOptions: { output: { entryFileNames: chunkName, chunkFileNames: chunkName } },
+        rolldownOptions: { output: { entryFileNames: chunkName, chunkFileNames: chunkName, assetFileNames: "assets/[hash]/[name][extname]" } },
       },
     });
   } finally {
