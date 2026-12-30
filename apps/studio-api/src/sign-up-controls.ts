@@ -32,14 +32,14 @@ const isOn = (value: string | undefined) => Boolean(value?.trim());
 export const botCheckOn = (env: SignUpSettings): boolean => isOn(env.TURNSTILE_SECRET_KEY) || isOn(env.TURNSTILE_SITE_KEY);
 export const canSendEmail = (env: SignUpSettings): boolean => isOn(env.PX_EMAIL_FROM) && typeof env.EMAIL?.send === "function";
 
-export const BOT_CHECK_ACTION = "studio-sign-up";
-export const CODE_HEADER = "x-sign-up-code";
+const BOT_CHECK_ACTION = "studio-sign-up";
+const CODE_HEADER = "x-sign-up-code";
 const CODE_MINUTES = 15;
 const CODE_ATTEMPTS = 5;
 /** Better Auth's own limits for a password in Studio. */
 const PASSWORD_LENGTH = { min: 8, max: 128 };
 const DAY_MS = 86_400_000;
-export const WAITING_DAYS = 90;
+const WAITING_DAYS = 90;
 export const INVITED_DAYS = 30;
 
 export const normalizeEmail = (email: string): string => email.trim().toLowerCase();

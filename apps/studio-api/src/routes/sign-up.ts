@@ -25,7 +25,7 @@ const PER_ACCOUNT = { bucket: "confirm-email-account", limit: 5, windowSeconds: 
 const studioDb = { db: (env: Record<string, unknown>) => env.STUDIO_DB as D1Like | undefined };
 
 /** The log of operator actions: rows of studio_audit_logs under this name, which is no organization's id. */
-export const OPERATOR_LOG = "studio-operators";
+const OPERATOR_LOG = "studio-operators";
 
 /** What makes a new sandbox or deploys an app, for people and (through the same routes) for agents. */
 const DEPLOY_PATH = /^\/api\/projects\/[^/]+\/(sandbox\/(deploy|promote-to-byoc)|environments\/[^/]+\/(deploy|promote|rollback))\/?$/;
