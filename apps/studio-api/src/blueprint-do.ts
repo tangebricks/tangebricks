@@ -89,7 +89,7 @@ import type {
 import { PX_RATE_LIMITS_DDL, applyMigration, hashLegacySessionTokensOnce } from "@tangebricks/sdk";
 import type { D1Like } from "@tangebricks/sdk";
 import { PX_TELEMETRY_MIGRATION_SQL, ensureTelemetryTables } from "@tangebricks/telemetry";
-import { deleteOldCopies, ensureRunDataSchema, type RunCutoffs } from "./old-run-data.ts";
+import { deleteOldCopies, type RunCutoffs } from "./old-run-data.ts";
 import type { RunRecord, StepEvent, TelemetryWebhookPayload, TelemetryWsFrame } from "@tangebricks/telemetry";
 
 export interface StudioApiEnv extends SignUpSettings {
@@ -1224,7 +1224,6 @@ export async function ensureStudioD1Schema(db: D1Like): Promise<void> {
   // appears later is rewritten on first use by the hashed-session adapter. Either way its holder stays signed in.
   await hashLegacySessionTokensOnce(db);
   await ensureTelemetryTables(db);
-  if (!(await ensureRunDataSchema(db))) complete = false;
   if (!(await backfillProjectPurgeMarkersOnce(db))) complete = false;
   await ensureDeletionGuards(db); // Story 16.8: last, it puts a trigger on the tables above.
   // Story 16.2: remembered for this isolate only when nothing above was left undone.

@@ -9,7 +9,6 @@ import type { D1Like } from "@tangebricks/sdk";
 import type { StudioApiEnv } from "./blueprint-do.ts";
 import { getBlueprintStub } from "./blueprint-stub.ts";
 import { retentionSettingsOf } from "./retention-settings.ts";
-import { addMissingColumns } from "./studio-schema-check.ts";
 
 const DAY_MS = 86_400_000;
 const ROWS_PER_STEP = 500;
@@ -20,11 +19,8 @@ const MS_PER_RUN = 4 * 60_000;
 /** A run that has not ended is kept until nothing was heard of it for this long: the longest time that can be set. */
 const UNFINISHED_DAYS = 90;
 
-/** Studio's own additions to the tables of runs: after ensureTelemetryTables, which makes them. False when one is missing. */
-export async function ensureRunDataSchema(db: D1Like): Promise<boolean> {
-  await db.prepare("CREATE TABLE IF NOT EXISTS studio_data_sweeps (project_id TEXT PRIMARY KEY, tried_at TEXT NOT NULL, done_at TEXT)").run();
-  return addMissingColumns(db, [{ table: "px_runs", column: "env_name", type: "TEXT" }]);
-}
+/** When old data of a project was last looked for, and when the last of it was deleted. Made with the guards in stored-data.ts. */
+export const DATA_SWEEPS_DDL = "CREATE TABLE IF NOT EXISTS studio_data_sweeps (project_id TEXT PRIMARY KEY, tried_at TEXT NOT NULL, done_at TEXT)";
 
 /** Runs before `before` go, per environment; `other` is for a run whose environment is not known. */
 export interface RunCutoffs {
