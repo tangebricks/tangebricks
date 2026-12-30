@@ -86,8 +86,10 @@ export interface UpgradePlan {
   misfits: string[];
   /** The app's own tables the wiring needs, as migrations it adds. */
   tables: string[];
-  /** Files that describe the app and are left behind (openapi.json, mcp-tools.json). */
+  /** Files that describe the app and are left behind (mcp-tools.json). */
   stale: string[];
+  /** Changed operations of openapi.json that the user changed too: left as they are. */
+  operations: string[];
   /** What is in the way of the moves this run leaves, and what waits for it. */
   blocked: Blocker[];
   waiting: string[];
@@ -95,6 +97,8 @@ export interface UpgradePlan {
   full: FullUpgrade | undefined;
   /** package.json has a `test` script (an app made before it came in has none). */
   testScript: boolean;
+  /** package.json has the `client` script, which writes the types of the API client. */
+  clientScript: boolean;
   /** wrangler.jsonc has 4.30's env.staging and env.production. */
   envBlocks: boolean;
   /** The D1 binding `npm run dev` migrates (wrangler.jsonc's first). */
@@ -158,8 +162,8 @@ export function needsAcknowledgement(from: string, kind: MoveKind): boolean {
 const HELD_KEYS = ["bindings", "secrets", "requires", "routePrefixes", "isolation", "nodes", "adapters"] as const;
 /** The keys whose change shows only in the generated sources, which app-wiring.ts brings to the new release. */
 const WIRED_KEYS = ["provides", "globalTables", "worker", "privacy", "workspaceData", "rateLimits"] as const;
-/** What a changed route leaves for the user: the command regenerates neither description of the app. */
-const ROUTES_CHANGED = "its routes (and so the app's OpenAPI operations and MCP tools) changed; openapi.json and mcp-tools.json are not regenerated";
+/** What a changed route leaves for the user: the command does not write the list of MCP tools. */
+const ROUTES_CHANGED = "its routes (and so the app's OpenAPI operations and MCP tools) changed; mcp-tools.json is not regenerated";
 
 const normal = (value: unknown) =>
   value === undefined || value === null || (Array.isArray(value) && value.length === 0) || (typeof value === "object" && Object.keys(value).length === 0)
@@ -550,10 +554,12 @@ export function planUpgrade(input: PlanInput): { ok: true; plan: UpgradePlan } |
       wiring: chosen.wiring.changes,
       tables: chosen.wiring.migrations.map((m) => m.key),
       stale: chosen.wiring.stale,
+      operations: chosen.wiring.operations,
       ...inTheWay,
       misfits: chosen.set.misfits,
       full,
       testScript: pkg.scripts?.test !== undefined,
+      clientScript: pkg.scripts?.client !== undefined,
       envBlocks: Boolean(config.env && typeof config.env === "object" && "staging" in config.env && "production" in config.env),
       binding: config.d1_databases?.[0]?.binding,
       files: upgradeFiles({ packageText, lockText, lock, entryText, migrations, moves, hono, wiring: chosen.wiring, wired: chosen.wired }),
@@ -636,12 +642,13 @@ function wiringPlanner(input: {
     return out;
   };
   return (bricks) => {
-    if (bricks.length === 0) return { ok: true, files: {}, changes: {}, migrations: [], stale: [], lock };
+    if (bricks.length === 0) return { ok: true, files: {}, changes: {}, migrations: [], stale: [], operations: [], lock };
     installed ??= readInstalled();
     if (typeof installed.missing === "string")
       return { ok: false, assembled: false, problems: [`the wiring cannot be worked out: ${installed.missing} could not be read`] };
     const files: Record<string, string> = { [UPGRADE_FILES.entry]: input.entryText };
-    for (const path of [...WIRED_FILES, "mcp-tools.json"]) if (existsSync(join(folder, path))) files[path] = readFileSync(join(folder, path), "utf8");
+    for (const path of [...WIRED_FILES, "openapi.json", "mcp-tools.json"])
+      if (existsSync(join(folder, path))) files[path] = readFileSync(join(folder, path), "utf8");
     const old = installed as Record<string, BrickRelease>;
     const moving = Object.fromEntries(
       bricks.map((m) => {

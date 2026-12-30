@@ -6,6 +6,7 @@
 // back with the lines it needs. A change that reaches any other generated file (wrangler.jsonc, .dev.vars) is never merged.
 import { ManifestSchema, assemble, formatIssues, upgradeAckKey } from "@tangebricks/assembler";
 import type { Catalog, ProjectLock } from "@tangebricks/assembler";
+import { mergeOpenApi } from "./app-openapi.ts";
 import { mergeGenerated } from "./generated-merge.ts";
 import type { WiringChange } from "./generated-merge.ts";
 
@@ -13,9 +14,10 @@ import type { WiringChange } from "./generated-merge.ts";
 export const WIRED_FILES = ["src/index.ts", "src/privacy.generated.ts"] as const;
 /** Generated files the upgrade writes its own way. */
 const WRITTEN = /^(?:migrations\/.+|package\.json|project\.json)$/;
-/** Descriptions of the app that are not regenerated: a difference is reported. */
-const DESCRIPTIONS = ["openapi.json", "mcp-tools.json"];
+const OPENAPI = "openapi.json";
 const MCP_TOOLS = "mcp-tools.json";
+/** Descriptions of the app: openapi.json gets what changed, a difference in mcp-tools.json is reported. */
+const DESCRIPTIONS = [OPENAPI, MCP_TOOLS];
 /** A brick at one version: its manifest as its package has it, and its migrations by path. */
 export interface BrickRelease {
   manifest: unknown;
@@ -46,6 +48,8 @@ export type WiringResult =
       migrations: Array<{ key: string; sql: string }>;
       /** The descriptions of the app that the new releases change and nothing regenerates. */
       stale: string[];
+      /** Operations of openapi.json that the new releases change and the user changed too: left as they are. */
+      operations: string[];
       /** project.json as the new release assembles it: a moved brick's capabilities and settings. */
       lock: ProjectLock;
     }
@@ -94,7 +98,7 @@ function toolNames(text: string | undefined): string[] {
 
 /** The app's wiring for the bricks that move, or why it cannot be written. */
 export function planWiring(input: WiringInput): WiringResult {
-  if (Object.keys(input.moving).length === 0) return { ok: true, files: {}, changes: {}, migrations: [], stale: [], lock: input.lock };
+  if (Object.keys(input.moving).length === 0) return { ok: true, files: {}, changes: {}, migrations: [], stale: [], operations: [], lock: input.lock };
   const before = assembled(input, input.installed);
   if ("problems" in before) return { ok: false, assembled: false, problems: before.problems.map((p) => `the app cannot be assembled from project.json: ${p}`) };
   const after = assembled(input, { ...input.installed, ...input.moving }, input.lock);
@@ -149,5 +153,13 @@ export function planWiring(input: WiringInput): WiringResult {
     changes[path] = merged.changes;
   }
   if (problems.length > 0) return { ok: false, assembled: true, problems };
-  return { ok: true, files, changes, migrations, stale, lock: JSON.parse(after.files["project.json"]!) as ProjectLock };
+  let operations: string[] = [];
+  const ours = input.files[OPENAPI];
+  if (stale.includes(OPENAPI) && ours !== undefined) {
+    const merged = mergeOpenApi(ours, before.files[OPENAPI]!, after.files[OPENAPI]!);
+    operations = merged.kept;
+    if (merged.text !== ours) files[OPENAPI] = merged.text;
+    stale.splice(stale.indexOf(OPENAPI), 1);
+  }
+  return { ok: true, files, changes, migrations, stale, operations, lock: JSON.parse(after.files["project.json"]!) as ProjectLock };
 }

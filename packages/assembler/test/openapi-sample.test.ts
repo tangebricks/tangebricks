@@ -57,7 +57,8 @@ describe("a create built only from the app's openapi.json (story 1.32)", () => {
       additionalProperties: false,
     });
     expect(lease.properties.starts_on).toEqual({ type: "string", format: "date" });
-    expect(spec.components.schemas.TenantCreate!.properties.notes).toMatchObject({ type: "string" });
+    // Story 15.11: notes is optional, so it can be null.
+    expect(spec.components.schemas.TenantCreate!.properties.notes).toMatchObject({ type: ["string", "null"] });
   });
 
   test("lease: the unit and the tenant are created first from their own schemas, then the lease returns 201 and updates", async () => {

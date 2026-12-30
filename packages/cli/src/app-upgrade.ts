@@ -6,7 +6,8 @@
 // ones flagged) and what is held back (app-upgrade-plan.ts). `--apply` writes the pins, project.json's versions, the new
 // migrations and their MIGRATIONS entries, then runs `npm install`, the local migrations (as `npm run dev` does) and
 // `npm run typecheck`. A failed write, install or local apply puts every file back as it was (app-upgrade-files.ts); a failed typecheck leaves the
-// files and lists the errors. wrangler.jsonc, .dev.vars*, openapi.json, mcp-tools.json and scripts/ are never written.
+// files and lists the errors. Story 15.11: the operations a release changes are written into openapi.json, and `npm run
+// client` then writes the client's types. wrangler.jsonc, .dev.vars*, mcp-tools.json and scripts/ are never written.
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -15,6 +16,7 @@ import { planUpgrade, UPGRADE_FILES } from "./app-upgrade-plan.ts";
 import type { Blocker, PackageMove, UpgradePlan } from "./app-upgrade-plan.ts";
 import { BACKUP, brokenOff, writeUpgrade } from "./app-upgrade-files.ts";
 import { registeredMigrations } from "./add-entity.ts";
+import { API_TYPES } from "./api-client.ts";
 import { npmRegistry } from "./npm-registry.ts";
 import type { UpgradeRegistry } from "./npm-registry.ts";
 import { registryEnv, runNpm } from "./write.ts";
@@ -26,6 +28,7 @@ const GUIDE = "https://github.com/tangebricks/tangebricks/blob/main/docs/upgradi
 const ENV_GUIDE = "https://github.com/tangebricks/tangebricks/blob/main/docs/how-changes-go-live.md#an-app-created-before-staging";
 const USAGE = `usage: ${COMMAND} [--apply] [--accept-major <brick>]...`;
 const LOCKFILE = "package-lock.json";
+const OPENAPI = "openapi.json";
 
 export interface UpgradeArgs {
   apply: boolean;
@@ -136,6 +139,9 @@ function report(plan: UpgradePlan, log: (line: string) => void): void {
   for (const key of plan.tables) log(`  new migration ${key} (a table of the app itself, for the wiring above)`);
   if (plan.stale.length > 0)
     log(`  follow-up: the new releases change ${plan.stale.join(" and ")}, which the upgrade does not regenerate (${GUIDE}#follow-ups)`);
+  if (plan.files[OPENAPI] !== undefined) log(`  ${OPENAPI}: the routes the new releases change are described anew`);
+  if (plan.operations.length > 0)
+    log(`  follow-up: ${OPENAPI} has your own description of ${plan.operations.join(", ")}, which the new releases change; bring it up to date by hand`);
   if (plan.upToDate.length > 0) log(`  up to date: ${plan.upToDate.join(", ")}`);
   for (const l of plan.leftAlone) log(`  left alone: ${l}`);
   for (const m of plan.misfits) log(`  note: npm may refuse to install this app as it is: ${m}`);
@@ -299,10 +305,13 @@ export function upgradeApp(argv: readonly string[], folder: string, env: NodeJS.
     log("tangebricks upgrade: wrangler.jsonc names no D1 binding to apply the migrations to; nothing was changed");
     return 1;
   }
+  // The types of the API client follow openapi.json, in an app that has the client (and its script).
+  const types = plan.files[OPENAPI] !== undefined && plan.clientScript && existsSync(join(folder, API_TYPES));
+  const alsoWritten = [LOCKFILE, ...(types ? [API_TYPES] : [])];
   // package-lock.json too: npm install rewrites it, and a failed run puts it back.
   const uncommitted = dirty(
     git,
-    [...paths, LOCKFILE].filter((p) => existsSync(join(folder, p))),
+    [...paths, ...alsoWritten].filter((p) => existsSync(join(folder, p))),
   );
   if (uncommitted.length > 0) {
     log(`tangebricks upgrade: refused, nothing was changed: commit or stash the changes to ${uncommitted.join(", ")} first`);
@@ -335,12 +344,13 @@ export function upgradeApp(argv: readonly string[], folder: string, env: NodeJS.
     return 1;
   };
   try {
-    kept = writeUpgrade(folder, plan.files, [LOCKFILE]);
+    kept = writeUpgrade(folder, plan.files, alsoWritten);
     kept.write();
     if (paths.length > 0) log(`wrote ${paths.join(", ")}`);
     const steps: Array<{ what: string; command: "npm" | "npx"; args: string[] }> = [
       { what: "npm install", command: "npm", args: ["install", "--no-audit", "--no-fund"] },
       ...(plan.hono.update ? [{ what: "npm update hono", command: "npm" as const, args: ["update", "hono", "--no-audit", "--no-fund"] }] : []),
+      ...(types ? [{ what: "npm run client", command: "npm" as const, args: ["run", "client"] }] : []),
       { what: "the local migrations", command: "npx", args: ["wrangler", "d1", "migrations", "apply", plan.binding, "--local"] },
     ];
     for (const step of steps) {

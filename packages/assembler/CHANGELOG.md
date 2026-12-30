@@ -2,6 +2,11 @@
 
 `@tangebricks/assembler` stays at 0.0.0. Notable changes are listed here.
 
+## Story 15.11 — answers in `openapi.json`
+
+- A declared brick route has a `2XX` answer and a `default` error answer; before, one `default` stood for both. The
+  placeholder of a brick that does not declare its routes says that it is one.
+
 ## Story 14.10 — OAuth sign-in at `/mcp`
 
 - New brick `mcp-oauth`, off unless a blueprint lists it.

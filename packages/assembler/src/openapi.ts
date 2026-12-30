@@ -1,4 +1,4 @@
-import { entityOpenApi, parseEntities } from "@tangebricks/sdk";
+import { entityOpenApi, errorAnswer, parseEntities } from "@tangebricks/sdk";
 import type { Entity, EntityApiContext } from "@tangebricks/sdk";
 import type { Blueprint, BrickManifestFile, Catalog } from "./schemas.ts";
 import { resolveDeclaredRoutes } from "./declared-routes.ts";
@@ -8,6 +8,9 @@ import type { ResolvedRoute } from "./declared-routes.ts";
 // All keys are sorted canonically so repeated assemblies produce byte-identical JSON.
 
 const IDENTITY_CAPABILITY = ["user", "identity"].join("-");
+
+/** What the placeholder of a brick that does not declare its routes says. */
+const UNDESCRIBED = "A placeholder: the brick has routes under this path, and they are not described here. This one may not exist";
 
 export interface OrderedBrickInput {
   id: string;
@@ -225,10 +228,11 @@ function declaredOperation(brickId: string, resolved: ResolvedRoute): Record<str
     ...(parameters.length > 0 ? { parameters } : {}),
     ...(route.body ? { requestBody: { required: route.body.required, content: { "application/json": { schema: structuredClone(route.body.schema) } } } } : {}),
     responses: {
-      default: {
-        description: "The route's JSON answer: its own status, and `{ error: { code, message } }` on a refusal",
+      "2XX": {
+        description: "The route's JSON answer, with a status of its own",
         content: { "application/json": { schema: { type: "object", additionalProperties: true } } },
       },
+      default: errorAnswer(),
     },
   };
 }
@@ -347,6 +351,7 @@ export function generateOpenApiSpec(
         get: {
           operationId: `get_${safeOpSuffix}`,
           summary: `${brick.manifest.ui?.displayName ?? brick.id} (${prefix})`,
+          description: UNDESCRIBED,
           tags: [brick.id],
           "x-px-brick": brick.id,
           security,
@@ -368,6 +373,7 @@ export function generateOpenApiSpec(
         post: {
           operationId: `post_${safeOpSuffix}`,
           summary: `${brick.manifest.ui?.displayName ?? brick.id} action (${prefix})`,
+          description: UNDESCRIBED,
           tags: [brick.id],
           "x-px-brick": brick.id,
           security,

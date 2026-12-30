@@ -207,6 +207,13 @@ export interface EntityRoute {
   create: { properties: Record<string, FieldLike>; required: string[] };
 }
 
+/** A field that may be null (`type: [t, "null"]`), as the type it has when it holds a value. */
+function withValue(field: FieldLike): FieldLike {
+  if (!Array.isArray(field.type)) return field;
+  const type = (field.type as unknown[]).find((t) => t !== "null");
+  return { ...field, type, ...(Array.isArray(field.enum) ? { enum: field.enum.filter((v) => v !== null) } : {}) };
+}
+
 function resolveRef(spec: OpenApiLike, schema: unknown): Schema {
   const ref = (schema as { $ref?: unknown } | undefined)?.$ref;
   if (typeof ref !== "string") return (schema as Schema | undefined) ?? {};
@@ -225,7 +232,8 @@ export function entityRoutes(spec: OpenApiLike): Map<string, EntityRoute> {
     const operationId = typeof post?.operationId === "string" ? post.operationId : "";
     if (!operationId.startsWith("create_") || !paths[`${path}/{id}`]?.get) continue;
     const schema = resolveRef(spec, post?.requestBody?.content?.["application/json"]?.schema);
-    const properties = (typeof schema.properties === "object" && schema.properties !== null ? schema.properties : {}) as Record<string, FieldLike>;
+    const declared = (typeof schema.properties === "object" && schema.properties !== null ? schema.properties : {}) as Record<string, FieldLike>;
+    const properties = Object.fromEntries(Object.entries(declared).map(([name, field]) => [name, withValue(field)]));
     const required = Array.isArray(schema.required) ? schema.required.filter((r): r is string => typeof r === "string") : [];
     routes.set(operationId.slice("create_".length), { entity: operationId.slice("create_".length), collectionPath: path, create: { properties, required } });
   }

@@ -282,7 +282,7 @@ export type {
 } from "./app-mcp.ts";
 export { MCP_TOOL_DENYLIST, entityFieldJsonSchema, entityMcpTools, finishMcpTools, isDeniedMcpPath, mcpToolName, withEntityTools } from "./entity-mcp-tools.ts";
 export type { EntityToolsConfig } from "./entity-mcp-tools.ts";
-export { entityOpenApi, entityPrivacyTable } from "./entity-generated.ts";
+export { entityOpenApi, entityPrivacyTable, errorAnswer } from "./entity-generated.ts";
 export type { EntityApiContext } from "./entity-generated.ts";
 export { SEND_MESSAGE_SETTINGS, SEND_TO_EMPTY, SEND_TO_EMPTY_COPY, sendMessageFromStep } from "./send-message-settings.ts";
 export type { SendMessageFromStep } from "./send-message-settings.ts";

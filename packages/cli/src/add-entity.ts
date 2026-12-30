@@ -4,6 +4,7 @@
 //   - migrations/<next number>_entity__<name>.sql creates the table;
 //   - src/index.ts's MIGRATIONS lists that migration with its sha256, so the readiness check (GET /readyz) waits for it;
 //   - openapi.json describes its routes and schemas;
+//   - client/api.types.ts, the types of the app's API client, is written again from it (when the app has client/);
 //   - src/privacy.generated.ts exports and erases its rows with their workspace.
 // Every check runs before anything is written: a name that is taken (by a table of the app or by a brick's routes), a
 // name or field that is not allowed, or a file that is not as generated changes nothing and exits 1.
@@ -20,6 +21,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join } from "node:path";
 import { entityDdl, entityOpenApi, entityPrivacyTable, parseEntities } from "@tangebricks/sdk";
 import type { EntityApiContext } from "@tangebricks/sdk";
+import { API_TYPES, apiTypes } from "./api-client.ts";
 
 /** What eject knows and the app does not: the route names a table may not take, and where the entity routes are. */
 export interface AddEntityConfig {
@@ -226,6 +228,7 @@ function planAddEntity(folder: string, args: readonly string[], config: AddEntit
       },
     }),
   );
+  if (existsSync(join(folder, API_TYPES))) files[API_TYPES] = apiTypes(JSON.parse(files[OPENAPI]));
   if (privacy && rules) files[PRIVACY] = privacyText!.replace(PRIVACY_LIST, (_, head: string) => `${head}${JSON.stringify([row, ...rules], null, 2)};\n`);
   return { ok: true, entity: name, files };
 }
