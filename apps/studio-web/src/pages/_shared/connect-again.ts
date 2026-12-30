@@ -36,7 +36,10 @@ export function useConnectAgain(env: string) {
         const known = client.getQueryData<EnvironmentsPayload>(environmentsKey(projectId ?? ""));
         if (known || !projectId) return open(known);
         // Not loaded on this page: without the old connection, the new one would stand beside it instead of replacing it.
-        void fetchEnvironments(client, projectId, orgId).then(open, () => open(undefined));
+        const page = window.location.pathname;
+        // Someone who went on to another page meanwhile is not interrupted there.
+        const openHere = (loaded?: EnvironmentsPayload) => (window.location.pathname === page ? open(loaded) : undefined);
+        void fetchEnvironments(client, projectId, orgId).then(openHere, () => openHere());
       },
     };
   };

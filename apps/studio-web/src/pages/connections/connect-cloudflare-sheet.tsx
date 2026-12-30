@@ -59,6 +59,8 @@ export interface ConnectCloudflareSheetProps {
   replacing: CloudflareReplacing | null;
   /** Why a sign-in at Cloudflare came back without an account to choose. */
   returned?: { code: string | null; accessLeft: boolean };
+  /** An earlier sign-in was ended, but nobody confirmed that its access at Cloudflare ended too. */
+  accessLeft?: boolean;
   /** Where a sign-in at Cloudflare brings the person back to; the page they are on when absent. */
   returnTo?: string | null;
   onClose: () => void;
@@ -66,7 +68,16 @@ export interface ConnectCloudflareSheetProps {
   onRepair: () => void;
 }
 
-export function ConnectCloudflareSheet({ projectId, orgId, replacing, returned, returnTo = null, onClose, onRepair }: ConnectCloudflareSheetProps) {
+export function ConnectCloudflareSheet({
+  projectId,
+  orgId,
+  replacing,
+  returned,
+  accessLeft: endedUnsure = false,
+  returnTo = null,
+  onClose,
+  onRepair,
+}: ConnectCloudflareSheetProps) {
   const copy = CONNECTIONS_COPY.cloudflareSheet;
   const gate = useCan("manage_connections");
   const templateUrl = useCloudflareTemplateUrl(orgId);
@@ -87,7 +98,7 @@ export function ConnectCloudflareSheet({ projectId, orgId, replacing, returned, 
         }
       : null,
   );
-  const accessLeft = returned?.accessLeft === true;
+  const accessLeft = returned?.accessLeft === true || endedUnsure;
   const router = useRouter({ warn: false }) as ReturnType<typeof useRouter> | null;
   const offered = useCloudflareSignInOffered(orgId);
   const [byToken, setByToken] = useState(false);

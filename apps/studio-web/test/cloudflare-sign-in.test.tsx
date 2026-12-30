@@ -89,7 +89,7 @@ let drift: Record<string, unknown> = {};
 /** The page as the browser loads it at an address; a second call is a reload: only sessionStorage is left of the first. */
 function load(address: string) {
   cleanup();
-  useCloudflareConnect.setState({ view: null });
+  useCloudflareConnect.setState({ view: null, accessLeft: false });
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const root = createRootRoute({
     component: () => (
@@ -315,6 +315,42 @@ describe("back from Cloudflare", () => {
       await new Promise((resolve) => setTimeout(resolve, 100));
       expect(screen.queryByTestId("cf-access-left-toast")).toBeNull();
     }
+  });
+
+  it("Sign in again after an end that is not certain: the sheet itself says it, where a toast could not be reached", async () => {
+    answers[`POST /api/cloudflare/sign-in/${REF}/account`] = () => refusal("MISSING_REQUIRED_PERMISSIONS", 422, { permissions: [] });
+    answers[`DELETE /api/orgs/org_acme/cloudflare-tokens/${REF}`] = () => json({ ok: true, revokedAtCloudflare: false });
+    load(RETURNED);
+    await choice();
+    await inState("ready");
+    fireEvent.click(screen.getByRole("radio", { name: "Account 1" }));
+    fireEvent.click(screen.getByTestId("cf-connect-account-button"));
+    await inState("failed");
+    fireEvent.click(screen.getByTestId("cf-sign-in-again-button"));
+    expect(await screen.findByTestId("cf-access-left")).toBeTruthy();
+    expect(screen.queryByTestId("cf-access-left-toast")).toBeNull();
+  });
+
+  it("a drift check's finding goes when the environment has another connection", async () => {
+    const at = (tokenRef: string) => ({
+      envName: "preview",
+      target: { type: "byoc", tokenRef },
+      deployedRev: 3,
+      status: "ready",
+      updatedAt: "2026-12-30T00:00:00.000Z",
+    });
+    vi.mocked(globalThis.fetch).mockImplementation(async () => refusal("CLOUDFLARE_ACCESS_ENDED", 403));
+    const page = (tokenRef: string) => (
+      <QueryClientProvider client={client}>
+        <DriftCheck env="preview" record={at(tokenRef) as never} />
+      </QueryClientProvider>
+    );
+    client = new QueryClient();
+    const shown = render(page("tok_old"));
+    fireEvent.click(screen.getByRole("button", { name: /check/i }));
+    expect(await screen.findByTestId("env-connect-again-preview")).toBeTruthy();
+    shown.rerender(page("tok_new"));
+    await waitFor(() => expect(screen.queryByTestId("env-connect-again-preview")).toBeNull());
   });
 
   it("the next person who signs in without a reload does not get the sheet", async () => {

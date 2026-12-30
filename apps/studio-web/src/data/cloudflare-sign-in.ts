@@ -60,8 +60,8 @@ function show(view: CloudflareConnectView): void {
 }
 
 /** Ends an unfinished sign-in, in Studio and at Cloudflare; the host says so when Cloudflare's end of it is not certain. */
-export function endUnfinishedCloudflareSignIn(orgId: string | null, tokenRef: string): void {
-  disconnectCloudflareToken(orgId ?? "", tokenRef, { onlyIfPending: true }).then(
+export function endUnfinishedCloudflareSignIn(orgId: string | null, tokenRef: string): Promise<unknown> {
+  return disconnectCloudflareToken(orgId ?? "", tokenRef, { onlyIfPending: true }).then(
     // `kept`: it was connected meanwhile, so nothing was to end.
     (answer) => answer.kept || answer.revokedAtCloudflare === true || useCloudflareConnect.setState({ accessLeft: true }),
     // Not found: it was ended before.
@@ -95,14 +95,16 @@ export function connectCloudflareHere(target: CloudflareConnectTarget): void {
 }
 
 /** An unfinished sign-in this tab still remembers ends: the page came back from the browser's cache, before it was made. */
-function endRemembered(except: string | null = null): void {
+async function endRemembered(except: string | null = null): Promise<void> {
   const journey = readJourney();
-  if (journey?.tokenRef && journey.tokenRef !== except) endUnfinishedCloudflareSignIn(journey.orgId, journey.tokenRef);
+  if (journey?.tokenRef && journey.tokenRef !== except) await endUnfinishedCloudflareSignIn(journey.orgId, journey.tokenRef);
 }
 
 /** Closes the sheet the host shows; nothing of the sign-in is remembered any more. `ended`: the one the host has ended. */
 export function closeCloudflareConnect(ended: string | null = null): void {
-  endRemembered(ended);
+  void endRemembered(ended);
+  // The connect sheet has said it.
+  if (useCloudflareConnect.getState().view?.kind === "connect") useCloudflareConnect.setState({ accessLeft: false });
   writeJourney(null);
   useCloudflareConnect.setState({ view: null });
 }
@@ -146,7 +148,7 @@ export function takeCloudflareReturn(
     // The page to come back to stays known until the sheet closes: this effect may run twice (React's StrictMode).
     // An earlier sign-in this tab had not finished (the person went back to Cloudflare's page) ends here.
     if (journey?.tokenRef) {
-      endUnfinishedCloudflareSignIn(journey.orgId, journey.tokenRef);
+      void endUnfinishedCloudflareSignIn(journey.orgId, journey.tokenRef);
       writeJourney({ ...target, userId: journey.userId, returnTo: journey.returnTo, at: journey.at });
     }
     const code = typeof search.signInError === "string" ? search.signInError : null;
@@ -174,7 +176,8 @@ export async function startCloudflareSignIn(target: CloudflareConnectTarget, ret
     if (!res.ok) throw await connectionsError(res, "The sign-in didn't start");
     const { authorizeUrl } = (await res.json()) as { authorizeUrl: string };
     if (new URL(authorizeUrl).protocol !== "https:") throw new Error("Not an https address");
-    endRemembered();
+    // The browser leaves next, which could cut the request off; it waits no longer than this.
+    await Promise.race([endRemembered(), new Promise((resolve) => setTimeout(resolve, 5_000))]);
     writeJourney({ ...target, userId: personNow(), returnTo, at: Date.now() });
     return authorizeUrl;
   } catch (error) {

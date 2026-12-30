@@ -49,7 +49,8 @@ export function CloudflareConnectHost() {
   }, [signedIn, userId]);
 
   useEffect(() => {
-    if (!accessLeft) return;
+    // Under an open sheet a toast can't be reached: the connect sheet says it itself.
+    if (!accessLeft || view) return;
     useCloudflareConnect.setState({ accessLeft: false });
     toast(CLOUDFLARE_SIGN_IN_COPY.leftTitle, {
       description: CLOUDFLARE_SIGN_IN_COPY.leftAfterReturn,
@@ -57,10 +58,10 @@ export function CloudflareConnectHost() {
       testId: "cf-access-left-toast",
       action: () => <CloudflareAuthorizationsLink short />,
     });
-  }, [accessLeft]);
+  }, [accessLeft, view]);
 
   const end = () => {
-    if (unfinished && !connected.current) endUnfinishedCloudflareSignIn(found.current?.orgId ?? view?.orgId ?? activeOrg, unfinished);
+    if (unfinished && !connected.current) void endUnfinishedCloudflareSignIn(found.current?.orgId ?? view?.orgId ?? activeOrg, unfinished);
     closeCloudflareConnect(unfinished);
   };
   const endNow = useRef(end);
@@ -110,6 +111,7 @@ export function CloudflareConnectHost() {
         orgId={orgId}
         replacing={view.replacing}
         {...(view.failure ? { returned: view.failure } : {})}
+        accessLeft={accessLeft}
         onClose={() => closeCloudflareConnect()}
         onRepair={() => setRepair(projectId)}
       />
