@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
  * CI's browser jobs (e2e and trial-web in .github/workflows/ci.yml) take their browsers from Playwright's own container
- * image. This fails, saying what to change, unless the image was made for the installed @playwright/test: a version apart,
- * Playwright either finds no browser or silently tests with another one. The image names its version in .docker-info.
+ * image. This fails, saying what to change, unless the image was made for the installed @playwright/test: after an
+ * upgrade, Playwright would otherwise find no browser, or run with an older image unnoticed. The image names its version
+ * in .docker-info.
  *
  *   node scripts/check-playwright-image.ts     (inside the image, after `pnpm install`)
  */
