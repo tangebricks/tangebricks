@@ -4,7 +4,7 @@ import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { PaymentGateway } from "@tangebricks/sdk";
 import { PlanService, confirmPlanOrder, linkProviderSubscription } from "../src/index.ts";
-import { appWith, at, count, db, paid, planOf, reset } from "./support/billing.ts";
+import { appWith, at, count, db, failed, paid, planOf, reset } from "./support/billing.ts";
 
 const PRICES = {
   basic: [4900, "month"],
@@ -166,6 +166,16 @@ describe("a purchase beside a linked plan", () => {
     for (const plan of ["basic", "basicyear", "proyear", "enterprise"] as const) expect(await checkout(plan), plan).toBe(409);
     expect(await count("sub_plan_orders", "status = 'pending'")).toBe(0);
     expect(await checkout("pro")).toBe(201);
+  });
+
+  it("is refused while a failed renewal can still be paid, and sold when the grace period is over", async () => {
+    await link("basic");
+    await payLinked("basic", -31);
+    await failed(app, -1, 29, { happened: -1, ...amount("basic") });
+    expect(await planOf()).toBe("basic/past_due");
+    expect(await checkout("proyear")).toBe(409); // the provider's next try would put basic back over it
+    await db.prepare("UPDATE sub_provider_links SET access_ends_at = ?").bind(at(-0.1)).run();
+    expect(await checkout("proyear")).toBe(201);
   });
 
   it("is sold once the linked plan was canceled at once", async () => {

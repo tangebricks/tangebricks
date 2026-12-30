@@ -10,6 +10,9 @@
   core-auth 3.0.0.
 - Migration `0003_two_factor_rule.sql`: the column `mw_workspaces.two_factor_rule`, `off` by default, so existing
   workspaces behave as before.
+- `deletionGuard` on `createWorkspaceRoutes` (story 14.12), wired when a brick provides `workspace-deletion-guard`: `DELETE
+  /workspaces/:id` answers 409 with its reason, and deletes nothing, while something outside the app depends on the
+  workspace. subscription-plans refuses while a payment provider still charges for a subscription.
 
 ## 2.1.0 — a guard for account deletion (story 14.7)
 

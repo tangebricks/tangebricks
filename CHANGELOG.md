@@ -65,6 +65,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   route and say why they refuse. The app does not start or cancel a Stripe subscription yet: your own code has to link
   one, and canceling in the app does not stop Stripe from charging. Apps that link none behave as before. See
   [Payments (beta)](docs/payments-beta.md) and [the design note](docs/billing-past-due.md).
+- **Start a recurring subscription through Stripe, in beta and for test mode only** (part of #173). The setting
+  `recurringSubscriptions` of subscription-plans, off by default, adds `POST /subscriptions/start`. It was written from Stripe's
+  documentation and has not been run against Stripe yet; a live key is refused. Canceling from the app is not built yet, so
+  while Stripe charges for one, a cancel in the app and deleting the workspace are refused with a reason. The route is also in
+  the list of an app that offers its routes as MCP tools, and answers 404 while the setting is off.
 - **An app can send its unhandled errors to Sentry or a similar service** (#175). Set one function with
   `requestIds({ reportError })` in `src/index.ts`. It gets the request ID, route pattern, status and error name after the
   response has gone, never a message, stack, URL, header or body, and it can't change or delay a response. Off by default.

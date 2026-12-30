@@ -205,10 +205,41 @@ describe("a repeated start", () => {
     fault = "down";
     expect(await start()).toMatchObject({ status: 502 });
     await expireRow();
-    expect(await start("year")).toMatchObject({ status: 502 }); // cannot be asked: nothing new is started
-    fault = null;
+    fault = null; // no page was ever handed out for it, so there is nothing to ask
     expect(await start("year")).toMatchObject({ status: 201 });
     expect(await count("sub_subscription_starts", "status = 'open'")).toBe(1);
+  });
+});
+
+describe("a start whose page has ended without a notice", () => {
+  it("is not taken for over while the provider cannot be asked", async () => {
+    await start();
+    await expireRow();
+    fault = "down";
+    expect(await start("year")).toMatchObject({ status: 502 });
+    expect(await post("/subscriptions/checkout", { planId: "life" })).toMatchObject({ status: 502 });
+    expect(await count("sub_subscription_starts", "status = 'open'")).toBe(1);
+  });
+
+  it.each([
+    ["the setting off", { recurringSubscriptions: false }],
+    ["a gateway without test mode", { gateway: { ...gateway, subscriptions: undefined } as PaymentGateway }],
+  ])("does not block a checkout with %s", async (_name, options) => {
+    await start();
+    expect(await post("/subscriptions/checkout", { planId: "life" }, { options })).toMatchObject({ status: 409, code: "START_PENDING" });
+    page().state.status = "expired";
+    await expireRow();
+    expect(await post("/subscriptions/checkout", { planId: "life" }, { options })).toMatchObject({ status: 201 });
+  });
+
+  it("is linked by the next checkout when it had been completed, and keeps the workspace until then", async () => {
+    await start();
+    complete();
+    await expireRow();
+    expect((await subscriptionDeletionGuard.refusal(db, "ws_a"))?.code).toBe("SUBSCRIPTION_STARTING");
+    await paid(events, -1, 29, firstPayment);
+    expect(await post("/subscriptions/checkout", { planId: "life" })).toMatchObject({ status: 409, code: "PLAN_MANAGED_BY_PROVIDER" });
+    expect(await planOf()).toBe("pro/active");
   });
 });
 
@@ -313,6 +344,12 @@ describe("while only the provider can cancel", () => {
     expect(await post("/subscriptions/cancel", { immediately: true })).toMatchObject({ status: 200, json: { success: true } });
   });
 
+  it("a cancel or a switch to the free plan is no success while the page can be paid", async () => {
+    await start();
+    expect(await post("/subscriptions/cancel")).toMatchObject({ status: 409, code: "START_PENDING" });
+    expect(await post("/subscriptions/change", { planId: "free" })).toMatchObject({ status: 409, code: "START_PENDING" });
+  });
+
   it("a cancel of an unpaid one, which is not in force any more, is no success either", async () => {
     await start();
     await send(complete());
@@ -330,7 +367,7 @@ describe("while only the provider can cancel", () => {
     expect(await refusal()).toBeUndefined();
     await start();
     expect(await refusal()).toBe("SUBSCRIPTION_STARTING");
-    await expireRow();
+    await db.prepare("UPDATE sub_subscription_starts SET expires_at = ?").bind(at(-3.1)).run();
     expect(await refusal()).toBeUndefined();
     await send(complete());
     expect(await refusal()).toBe("SUBSCRIPTION_ACTIVE");

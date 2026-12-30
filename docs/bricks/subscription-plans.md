@@ -26,6 +26,7 @@ More in the brick's [README](../../bricks/subscription-plans/README.md).
 | GET | `/api/subscriptions/current` | The workspace's subscription |
 | POST | `/api/subscriptions/change` | Switch the workspace to another plan |
 | POST | `/api/subscriptions/checkout` | Start paying for a priced plan |
+| POST | `/api/subscriptions/start` | Start a recurring subscription at the payment provider (beta, test mode) |
 | POST | `/api/subscriptions/cancel` | Cancel the workspace's subscription |
 
 ## Settings
@@ -42,6 +43,7 @@ More in the brick's [README](../../bricks/subscription-plans/README.md).
 | `publicOrigin` | string | `""` | max length 200; pattern `^(\|https://[a-z0-9.-]+(:[0-9]{1,5})?)$` |
 | `pastDueGraceDays` | integer | `3` | 0 to 60 |
 | `dunningEmails` | boolean | `false` | — |
+| `recurringSubscriptions` | boolean | `false` | — |
 
 ## Secrets
 
@@ -58,6 +60,7 @@ More in the brick's [README](../../bricks/subscription-plans/README.md).
 - `0002_plan_credits.sql`
 - `0003_plan_orders.sql`
 - `0004_past_due.sql`
+- `0005_provider_subscription_starts.sql`
 
 ## Conformance
 

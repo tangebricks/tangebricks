@@ -19,7 +19,7 @@ import { parsePlanCatalog, planCatalogEnsurer } from "./catalog.ts";
 import { PLAN_ORDER_ID, confirmPlanOrder, createPlanOrder, hasPendingCheckout, linkCovers } from "./payments.ts";
 import { PLAN_PERMISSIONS } from "./permissions.ts";
 import { graceDaysOf } from "./past-due.ts";
-import { hasOpenStart, startSubscription } from "./subscription-start.ts";
+import { isStarting, settleStart, startSubscription } from "./subscription-start.ts";
 import { listUnappliedPayments, paidNotInForce, receiveSubscriptionEvent, unappliedPayment } from "./subscription-webhook.ts";
 
 /**
@@ -346,6 +346,8 @@ export function createPlanRoutes(options: PlanRouteOptions = {}): Hono<PlanEnv> 
     }
 
     const service = planService(c.env.DB);
+    // A page that may be paid at this moment: "you are on the free plan now" would not be true for long.
+    if (((await service.getPlan(parsed.data.planId.trim()))?.price_cents ?? 0) <= 0 && (await isStarting(c.env.DB, workspace.id))) return startPending(c);
     const changed = await service.changePlan(workspace.id, parsed.data.planId).catch(managedAtProvider);
     if (changed === "managed") return cancelAtProvider(c);
     if (!changed.ok) {
@@ -381,7 +383,13 @@ export function createPlanRoutes(options: PlanRouteOptions = {}): Hono<PlanEnv> 
     if (plan.price_cents <= 0) {
       return fail(c, 400, "PLAN_NOT_PRICED", `Plan "${plan.id}" has no price; switch to it with POST /subscriptions/change.`);
     }
-    if (await hasOpenStart(c.env.DB, ctx.workspaceId)) return startPending(c);
+    try {
+      if (await settleStart(c.env.DB, () => gatewayFor(c)?.subscriptions, ctx.workspaceId, { graceDays, credits })) return startPending(c);
+    } catch (error) {
+      if (error instanceof NotConfiguredError && error.code === "NOT_CONFIGURED") return notConfigured(c);
+      console.error(JSON.stringify({ brick: "subscription-plans", event: "subscription_start_not_settled" }));
+      return fail(c, 502, "GATEWAY_ERROR", "Payment gateway error");
+    }
     if (await linkCovers(c.env.DB, ctx.workspaceId, plan)) {
       return fail(
         c,
@@ -504,6 +512,7 @@ export function createPlanRoutes(options: PlanRouteOptions = {}): Hono<PlanEnv> 
     const immediately = parsed.success ? parsed.data.immediately : false;
 
     const service = planService(c.env.DB);
+    if (await isStarting(c.env.DB, workspace.id)) return startPending(c);
     const success = await service.cancelSubscription(workspace.id, immediately).catch(managedAtProvider);
     if (success === "managed") return cancelAtProvider(c);
     // Story 3.2: the answer also carries the subscription as it now stands.
@@ -518,7 +527,7 @@ const startPending = (c: Ctx) =>
     c,
     409,
     "START_PENDING",
-    "A recurring subscription is being started for this workspace, so nothing else was sold. Finish it, or try again when its page has expired.",
+    "A recurring subscription is being started for this workspace, so nothing was changed or sold. Finish it, or try again when its page has expired.",
   );
 
 function managedAtProvider(error: unknown): "managed" {

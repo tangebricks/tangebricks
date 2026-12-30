@@ -13,9 +13,9 @@ import { planInForce, planRowFrom, readBillingFacts } from "./plan-state.ts";
  * provider says that the page was completed, and only its signed payment events put a plan in force.
  */
 /** How long the provider's page takes a payment. Stripe asks for at least 30 minutes from its own clock, also for a repeat of the call. */
-export const START_OPEN_MS = 60 * 60 * 1000;
-/** A page completed in its last moment is told a little later; a workspace is not deleted before that. */
-const NOTICE_MARGIN_MS = 60 * 60 * 1000;
+const START_OPEN_MS = 60 * 60 * 1000;
+/** How long a page that ended without a notice may still turn out to be completed: the provider tries to deliver one for three days. */
+const NOTICE_MARGIN_MS = 3 * 86_400_000;
 
 interface StartRow {
   start_id: string;
@@ -61,9 +61,31 @@ const closeStart = (db: D1Like, row: StartRow) =>
     .bind(row.start_id, row.workspace_id)
     .run();
 
-/** Whether a subscription is being started: until it is settled, nothing else is sold to the workspace. */
-export async function hasOpenStart(db: D1Like, workspaceId: string): Promise<boolean> {
-  return (await openStart(db, workspaceId)) !== null;
+/** Whether the provider's page for a subscription can be paid now. */
+export async function isStarting(db: D1Like, workspaceId: string): Promise<boolean> {
+  const open = await openStart(db, workspaceId);
+  return open !== null && Date.parse(open.expires_at) > Date.now();
+}
+
+/**
+ * Before anything else is sold: true while a page can still be paid. One whose time is over is settled with the provider first, so
+ * a completed one is linked and does not block, or get lost. Without a test-mode gateway it is closed: no real money was
+ * taken for it. Throws what the gateway throws.
+ */
+export async function settleStart(db: D1Like, gatewayOf: () => SubscriptionGateway | undefined, workspaceId: string, options: ApplyOptions): Promise<boolean> {
+  const open = await openStart(db, workspaceId);
+  if (!open) return false;
+  if (Date.parse(open.expires_at) > Date.now()) return true;
+  const gateway = gatewayOf();
+  const state = gateway ? await currentState(db, gateway, open) : "never_made";
+  if (state === "never_made" || state.status === "expired") {
+    await closeStart(db, open);
+    return false;
+  }
+  if (state.status === "open") return true;
+  if (!state.subscriptionId || !(await linkStart(db, open, { ...state, subscriptionId: state.subscriptionId }, options)))
+    throw new Error("the completed start could not be linked");
+  return false;
 }
 
 /** Why a new start would charge for something the workspace has already, or null. */
@@ -124,13 +146,9 @@ async function callFor(db: D1Like, gateway: SubscriptionGateway, row: StartRow):
 async function currentState(db: D1Like, gateway: SubscriptionGateway, row: StartRow): Promise<SubscriptionStartState | "never_made"> {
   let sessionId = row.provider_session_id;
   if (sessionId === null) {
-    try {
-      sessionId = (await callFor(db, gateway, row)).sessionId;
-    } catch (error) {
-      // After the page's end the provider refuses to make it, and a page that had been made would have been answered.
-      if (isProviderRefusal(error) && !(Date.parse(row.expires_at) > Date.now())) return "never_made";
-      throw error;
-    }
+    // A page's address is only given out after its id was stored, so nobody can have paid on this one.
+    if (!(Date.parse(row.expires_at) > Date.now())) return "never_made";
+    sessionId = (await callFor(db, gateway, row)).sessionId;
   }
   return gateway.fetchStart(sessionId);
 }
@@ -287,13 +305,16 @@ export const subscriptionDeletionGuard: WorkspaceDeletionGuard = {
           "This workspace has a recurring subscription at the payment provider, which would go on charging. It has to be canceled at the provider first; the workspace was not deleted.",
       };
     const open = await db
-      .prepare("SELECT 1 AS n FROM sub_subscription_starts WHERE workspace_id = ? AND status = 'open' AND expires_at > ? LIMIT 1")
-      .bind(workspaceId, new Date(Date.now() - NOTICE_MARGIN_MS).toISOString())
+      .prepare(
+        "SELECT 1 AS n FROM sub_subscription_starts WHERE workspace_id = ? AND status = 'open' AND expires_at > CASE WHEN provider_session_id IS NULL THEN ? ELSE ? END LIMIT 1",
+      )
+      .bind(workspaceId, new Date().toISOString(), new Date(Date.now() - NOTICE_MARGIN_MS).toISOString())
       .first();
     return open
       ? {
           code: "SUBSCRIPTION_STARTING",
-          message: "A recurring subscription is being started for this workspace. Try again in two hours at the latest; the workspace was not deleted.",
+          message:
+            "A recurring subscription was started for this workspace, and it is not known yet whether it was paid. Finish it, or start it again once its page has expired, or try again in three days; the workspace was not deleted.",
         }
       : null;
   },

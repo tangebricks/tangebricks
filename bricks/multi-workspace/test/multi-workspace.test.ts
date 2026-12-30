@@ -510,6 +510,30 @@ describe("story 1.10: invites, suspension and the workspace delete hook", () => 
     expect(ran).toBe(false);
   });
 
+  it("a workspace that a deletion guard refuses is left as it was, also when it refuses only behind the fence", async () => {
+    let purged = 0;
+    for (const refuseAt of [1, 2]) {
+      const id = `ws_guard_${refuseAt}`;
+      await seedWorkspace(id);
+      let asked = 0;
+      const refusal = async (_db: unknown, workspaceId: string) => {
+        expect(workspaceId).toBe(id);
+        asked += 1;
+        return asked >= refuseAt ? { code: "STILL_CHARGED", message: "Cancel it first" } : null;
+      };
+      const app = appWith({ deletionGuard: { refusal }, workspaceDataPurge: async () => void (purged += 1) });
+      const res = await send(app, "DELETE", `/workspaces/${id}`, "usr_owner");
+      expect([res.status, await res.json()]).toEqual([409, { error: { code: "STILL_CHARGED", message: "Cancel it first" } }]);
+      expect(await db.prepare("SELECT suspended, suspended_reason FROM mw_workspaces WHERE id = ?").bind(id).first()).toEqual({
+        suspended: 0,
+        suspended_reason: null,
+      });
+      // Nobody but a member with the permission learns the reason.
+      expect((await send(app, "DELETE", `/workspaces/${id}`, "usr_stranger")).status).toBe(404);
+    }
+    expect(purged).toBe(0);
+  });
+
   it("two concurrent accepts of one invite give exactly one member", async () => {
     const app = appWith();
     await seedWorkspace("ws_race");

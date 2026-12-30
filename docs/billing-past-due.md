@@ -1,8 +1,9 @@
 # Past-due plans, dunning emails and plan gates (beta)
 
-**Beta, and test mode only.** This is the design note for the first half of
-[#173](https://github.com/tangebricks/tangebricks/issues/173). Starting a recurring subscription at a provider, and a
-customer portal link, are the second half and are not built yet: until then only host code can link one.
+**Beta, and test mode only.** This is the design note for [#173](https://github.com/tangebricks/tangebricks/issues/173).
+Starting a recurring subscription at Stripe is built, behind the setting `recurringSubscriptions` (off by default), and was
+written from Stripe's documentation: it has not been run against Stripe yet. Canceling and resuming one from the app, and a
+customer portal link, are not built yet: a subscription is canceled at Stripe.
 
 ## Who owns what
 
@@ -38,8 +39,8 @@ After each event the workspace's plan is worked out from the facts of all its su
 if any (`plan-state.ts`). The order in which events arrive cannot matter, and a cancel in the app counts from the moment it
 was made:
 
-1. Of the plans that are paid for now, the one that costs more over the same time is in force (then the one that ends later). A
-   subscription whose renewal has neither been paid nor failed yet counts until its grace period ends.
+1. Of the plans that are paid for now, the one that goes first (next section). A subscription whose renewal has neither been
+   paid nor failed yet counts until its grace period ends.
 2. If none is paid for, a past-due one inside its grace period.
 3. Otherwise the default tier.
 
@@ -47,11 +48,24 @@ When the plan in force ends, the next one takes over. A plan that is paid for an
 `GET /subscriptions/current` lists it in `paid_not_in_force`, and so does `GET /plans/unapplied-payments` for a platform
 operator.
 
-**Prices are compared over the same time.** A yearly price counts as twelve months, and a plan that is paid once counts as
-the ten years it buys. So a linked plan of 4900 a month goes before a plan of 9000 a year (750 a month), and the customer who
-is charged monthly has the plan they pay for. A checkout for a plan that would not come into force is refused with 409
-`PLAN_MANAGED_BY_PROVIDER` before anything is charged. This applies only where a linked subscription is involved. Without one there is nothing to compare: the plan
-bought last is in force, and `POST /subscriptions/change` still compares the prices as the plans have them.
+**Which of several paid plans goes first.** A plan gives way only to a dearer plan with the same interval. Between a monthly
+plan, a yearly one and one paid once, the prices do not say which is the higher plan: a year can be discounted below a
+month of a lower plan, and a plan for life can cost anything. There the plan that has been paid for longest without a break
+stays, and the other takes over when it ends. So:
+
+- An enterprise plan bought for life is not displaced by a linked basic plan at 4900 a month, nor is a discounted yearly pro plan.
+- A linked monthly pro plan is not displaced by a yearly basic plan.
+- A subscription that lapsed, or was canceled here, and is charged again later does not come back over a plan that was
+  bought in between.
+
+"Longest" is by the time of the first payment in a run without a gap in access, by the provider's clock, so the order in which
+events arrive does not matter. For a plan paid once it is when its period began.
+
+The app sells nothing that this rule would keep out of force: a checkout beside a linked plan is refused with 409
+`PLAN_MANAGED_BY_PROVIDER`, and a subscription is not started while another paid plan runs. Two paid plans
+can still meet when your own code links or assigns one, or when a checkout older than 30 minutes is paid after all. Then the
+other plan is kept and shown, never lost. All this applies only where a linked subscription is involved. Without one there is
+nothing to compare: the plan bought last is in force, and `POST /subscriptions/change` compares the prices as the plans have them.
 
 Access always ends at *paid through* plus `pastDueGraceDays` (default 3), or at *paid through* itself when the plan is
 canceled or set to cancel. A failure event changes the label and starts the emails. It cannot move the end of access, so a
@@ -67,7 +81,7 @@ late, repeated or replayed one gains nothing.
 
 | From | To | Trigger |
 | --- | --- | --- |
-| any plan | `active` | A paid event with a later period end than any before, for the linked amount, currency and customer, unless a dearer plan is paid for. |
+| any plan | `active` | A paid event with a later period end than any before, for the linked amount, currency and customer, unless another paid plan goes first. |
 | `active` | `past_due` | A failed charge for a period that ends after *paid through*, when the plan is not set to cancel. |
 | `past_due` | `past_due` | A provider retry that failed. It is recorded; the grace period does not move. |
 | `past_due` | `active` | The paid event for that period. |
@@ -111,22 +125,73 @@ therefore not supported yet, and a renewal paid in full from a balance or a coup
 payment, and tried again by the plan credit schedule if the wallet could not take them. When the terms change and the same
 period is paid again for another plan, both payments were taken, so each plan's credits are granted, and retried, on their own.
 
-**Switching plans.** While a provider subscription pays for a plan, a switch to another priced plan is refused with 409
-`PLAN_MANAGED_BY_PROVIDER`: the provider would go on charging for the linked plan. A switch to a free plan, or
-`POST /subscriptions/cancel`, changes the plan here only. It does not stop the provider's subscription, and a new
-payment of it puts the plan back. A cancel applies to the plan that is in force when it is asked: if a payment for another
-plan lands at that moment, that other plan is not canceled, and when it replaced the one that was meant the answer is
+**Switching and canceling.** While a provider subscription pays for a plan, a switch to another priced plan is refused with 409
+`PLAN_MANAGED_BY_PROVIDER`: the provider would go on charging for the linked plan. For a subscription this app started, and for
+every linked one while `recurringSubscriptions` is on, a switch to a free plan and `POST /subscriptions/cancel` answer 409
+`CANCEL_AT_PROVIDER` and change nothing, until the provider has ended it. `PlanService` throws `SubscriptionManagedError` there.
+
+For a subscription your own code linked, with the setting off, both change the plan here only. That does not stop the provider's
+subscription, and a new payment of it puts the plan back. A cancel applies to the plan that is in force when it is asked: if a
+payment for another plan lands at that moment, that other plan is not canceled, and when it replaced the one that was meant the answer is
 `success: false` with the plan as it is now. `success: true` is answered only once the cancel is stored.
 
-A one-off paid period (`POST /subscriptions/checkout`) has no link and no grace period, and ends as it always did. Beside a
-linked subscription the same rule holds: the dearer one is in force, and the other runs underneath it. A checkout for a plan
-that a linked subscription already pays for, or for a cheaper one, is refused with 409 `PLAN_MANAGED_BY_PROVIDER`. When the
-linked one was canceled and its paid period still runs, the same plan can be bought, and the new period starts after it.
-Another plan at the same price per month can be bought only if its period would end later than the one that runs: otherwise it would
-never come into force, and the checkout is refused in the same way.
+A one-off paid period (`POST /subscriptions/checkout`) has no link and no grace period, and ends as it always did. When a
+linked subscription was canceled and its paid period still runs, the same plan can be bought, and the new period starts after it.
+Another plan can be bought then if it is a dearer one with the same interval; otherwise after that period, or once the
+canceled plan was given up with an immediate cancel. A dearer one-off plan beside a subscription that goes on comes into force at once,
+and the provider keeps charging for the cheaper one until it is canceled there.
 
 A plan your own code assigns with `PlanService.subscribe` follows the same rule: a free one stops the linked plans here, a
 priced one runs beside them.
+
+## Starting a subscription (beta, test mode)
+
+`POST /subscriptions/start` `{ planId, returnPath? }`, permission `subscriptions.change`, answers `{ url, plan_id, expires_at }`:
+send the customer to `url`, Stripe's own payment page. `returnPath` is a path of your app; coming back proves nothing.
+
+It needs `recurringSubscriptions` on, `paymentProvider` `stripe`, `paymentEnvironment` `sandbox` and a test-mode key. Anything
+else, a live key included, is 503 `NOT_CONFIGURED`. With the setting off the route answers 404.
+
+- **The server decides** the plan, price, currency and customer. The page has no promotion codes and no conversion into another
+  currency, because a payment is applied only when it is exactly the plan's price.
+- **One open start for each workspace.** It is stored before Stripe is called, with everything the call needs. A second click, or a
+  repeat after a lost answer, leads to the same page. The page takes a payment for 60 minutes; another plan is refused
+  (`START_PENDING`) until then. A plan that is repriced in that hour is still sold at the price on the page.
+- **After those 60 minutes** Stripe is asked about the page before anything new is started, so a completed one whose notice
+  is late does not lead to a second subscription. If Stripe cannot be asked, nothing is started (502).
+- **Refused with 409**: `ALREADY_SUBSCRIBED` while a subscription has not ended at the provider, also an unpaid one or one
+  canceled here only; `PLAN_STILL_PAID` while another paid plan runs, which includes a plan bought for life;
+  `CHECKOUT_PENDING` while a one-off checkout is younger than 30 minutes. A one-off checkout, a cancel and a switch to a free plan are refused while the page can be paid.
+- **Stripe saves a 500 it answered** and repeats it for the same call. Such a start is over when its 60 minutes are,
+  because its page was never handed out.
+
+Starting changes no plan. In Stripe, send these events to `POST /plans/webhook`: `checkout.session.completed`,
+`checkout.session.expired`, `invoice.paid`, `invoice.payment_failed` and `customer.subscription.deleted`. The first links the subscription,
+and only if it names a start of this app with the start's own page and customer; the terms are the stored ones, never the
+event's. A payment that arrives before it is kept and applied then. A subscription event of the other mode (live or test) is ignored and logged.
+A notice that is not about a start of this app is answered 200 and logged as `subscription_start_ignored`, with no id.
+
+**Deleting a workspace** is refused with 409 while one of its subscriptions has not ended at the provider
+(`SUBSCRIPTION_ACTIVE`), and while one is being started (`SUBSCRIPTION_STARTING`: until its page is known to have expired, three
+days at most; starting again after the 60 minutes, or a one-off checkout, asks Stripe at once), because the provider would go on
+charging. multi-workspace asks through the capability `workspace-deletion-guard`. The last owner of a workspace cannot delete
+their account before the workspace, so an account's deletion leaves no charge behind either. If the event that ended the
+subscription was missed, send it again from Stripe's dashboard.
+
+## Known limits
+
+- **A one-off checkout older than 30 minutes** can still be paid after a subscription was started. It is kept, shown in
+  `paid_not_in_force`, and used when the subscription ends, unless it is dearer with the same interval: then it is in force at once.
+- **A start and the deletion of its workspace in the same moment** can leave a page for a workspace that is gone. Its notice is
+  logged as `subscription_start_ignored`; cancel it at Stripe.
+- **A customer deleted at Stripe** (test data wiped, another test account) makes every start of its workspace fail with 502
+  until its row in `sub_provider_customers` is deleted.
+- **A payment less than a minute before a cancel in the app** can count as made after it, because the clocks differ, and then
+  the plan goes on for the period that was paid. This concerns only subscriptions your own code linked.
+- **Canceled at once, then again at the period's end**: the immediate cancel stays. There is nothing left to give back.
+- **An invoice that replaces another one and starts with the new period** needs a plan change or proration at the provider. A
+  subscription started here has neither. Switch plan changes off in Stripe's customer portal settings: the changed amount would be
+  refused, in sight, and not applied.
 
 ## Dunning emails
 

@@ -2,7 +2,7 @@ import { checkGatewayOrder, scoped } from "@tangebricks/sdk";
 import type { D1Like, GatewayOrder, PaymentGateway, PaymentMismatchField } from "@tangebricks/sdk";
 import { auditPlanEvent, grantPaidPlanCredits } from "./credits.ts";
 import type { PaidPlanCreditOutcome, PlanCreditsConfig } from "./credits.ts";
-import { baseOf, factsUnchanged, isStopped, planInForce, planRowFrom, readBillingFacts, storeRow, unlinkedRow } from "./plan-state.ts";
+import { baseOf, factsUnchanged, isStopped, isUnpaid, planInForce, planRowFrom, readBillingFacts, storeRow, unlinkedRow } from "./plan-state.ts";
 import type { BillingFacts, ManagedSubscriptionRow, ProviderLinkRow } from "./plan-state.ts";
 
 /**
@@ -80,7 +80,12 @@ export async function createPlanOrder(
     throw error;
   }
   // Story 14.12: a subscription start that got in between wins. The payment page of this order was never handed out.
-  if (await db.prepare("SELECT 1 AS n FROM sub_subscription_starts WHERE workspace_id = ? AND status = 'open'").bind(workspaceId).first()) {
+  if (
+    await db
+      .prepare("SELECT 1 AS n FROM sub_subscription_starts WHERE workspace_id = ? AND status = 'open' AND expires_at > ?")
+      .bind(workspaceId, new Date().toISOString())
+      .first()
+  ) {
     await db.prepare("DELETE FROM sub_plan_orders WHERE order_id = ? AND workspace_id = ? AND status = 'pending'").bind(orderId, workspaceId).run();
     throw Object.assign(new Error("a subscription is being started"), { code: "START_PENDING" });
   }
@@ -196,7 +201,8 @@ function periodBought(facts: BillingFacts, plan: { id: string; billing_interval:
 
 /**
  * True when a linked subscription would stay in force if this plan was paid for once now (plan-state.ts), so the payment
- * would buy nothing yet. The same plan can be bought once the linked one will not be renewed: the bought period follows it.
+ * would buy nothing yet. A renewal that failed counts as if it was paid while its grace period runs: the provider tries again,
+ * and a payment then would put the linked plan back over what was bought meanwhile. The same plan can be bought once the linked one will not be renewed: the bought period follows it.
  */
 export async function linkCovers(
   db: D1Like,
@@ -206,7 +212,11 @@ export async function linkCovers(
 ): Promise<boolean> {
   const facts = await readBillingFacts(db, workspaceId);
   const { bought } = periodBought(facts, plan, nowMs);
-  const inForce = planRowFrom({ ...facts, row: bought, basePrice: plan.price_cents, baseInterval: plan.billing_interval }, nowMs)?.provider_subscription_id;
+  const links = facts.links.map((l) => (isUnpaid(l) && Date.parse(l.access_ends_at ?? "") > nowMs ? { ...l, failed_period: null, failed_since: null } : l));
+  const inForce = planRowFrom(
+    { ...facts, links, row: bought, basePrice: plan.price_cents, baseInterval: plan.billing_interval },
+    nowMs,
+  )?.provider_subscription_id;
   const link = inForce ? facts.links.find((l) => l.provider_subscription_id === inForce) : undefined;
   return link !== undefined && !(link.paid_plan_id === plan.id && willEnd(link));
 }

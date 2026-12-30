@@ -113,6 +113,7 @@ const ADMIN_TOOLS = [
   "record_usage_event",
   "remove_ip_rule",
   "send_notification",
+  "start_recurring_subscription",
   "start_subscription_checkout",
 ];
 const READ_TOOLS = [
@@ -298,6 +299,16 @@ describe("brick routes as MCP tools on the route-permissions app (story 6.11)", 
     });
     const paid = { ...(env as unknown as Json), PX_PAYMENT_KEY_ID: "TEST-app-id", PX_PAYMENT_SECRET_KEY: "TEST-secret" };
     const clearOrders = () => db.prepare("DELETE FROM sub_plan_orders").run();
+    // Story 14.12: this app leaves recurringSubscriptions off, so the route is not there, for a tool call either.
+    const recurring = { planId: "pro" };
+    const off = await same(
+      adminKey,
+      "start_recurring_subscription",
+      { body: recurring },
+      { method: "POST", path: "/api/subscriptions/start", body: recurring },
+    );
+    expect(off.status).toBe(404);
+
     const checkout = { planId: "pro", customerPhone: "9999999999" };
     try {
       const started = await same(

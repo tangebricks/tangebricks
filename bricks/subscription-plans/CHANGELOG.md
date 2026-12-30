@@ -2,7 +2,7 @@
 
 ## 4.4.0 — past-due plans, dunning emails and plan gates, beta (story 14.11)
 
-For test mode only: nothing starts a recurring subscription yet. An app that links none behaves as before.
+For test mode only. An app that links or starts no subscription behaves as before.
 
 ### Added
 
@@ -12,14 +12,18 @@ For test mode only: nothing starts a recurring subscription yet. An app that lin
   and `GET /plans/unapplied-payments` for platform operators.
 - Dunning emails, once per step and person, with the setting `dunningEmails` (off by default).
 - `requireEntitlement`, `requireLimit` and `checkEntitlement`: 402 with the reason.
-- Several linked subscriptions and a plan paid once, side by side: the dearer one that is paid for is in force, whatever the
-  order of the events, and the other takes over when it ends. `GET /subscriptions/current` lists it as `paid_not_in_force`.
-- Those plans are compared by what they cost over the same time (story 14.12): 4900 a month goes before 9000 a year. A checkout
-  for a plan that would not come into force is refused. Without a linked subscription nothing is compared, and nothing changes.
+- Several linked subscriptions and a plan paid once, side by side: one is in force, whatever the order of the events, and the
+  other takes over when it ends. A plan gives way only to a dearer one with the same interval; otherwise the one that has been paid
+  for longest stays (story 14.12). `GET /subscriptions/current` lists the other as `paid_not_in_force`, and a checkout for a plan
+  that would not come into force is refused. Without a linked subscription nothing is compared, and nothing changes.
+- `POST /subscriptions/start` (story 14.12) with the setting `recurringSubscriptions`, off by default: starts a recurring subscription
+  through Stripe's payment page, in test mode only. While the provider charges for it, a cancel or a switch to a free plan in the
+  app answers 409 `CANCEL_AT_PROVIDER`, and its workspace cannot be deleted (needs multi-workspace 2.2.0).
+  An app that offers its routes as MCP tools lists one more, `start_recurring_subscription`; it answers 404 while the setting is off.
 - A cancel is stored in one guarded write, for the plan that was in force when it was asked, and answers success only once it
   is stored.
-- `linkProviderSubscription`, `changeLinkedTerms` and `settleUnappliedPayment`, for host code. Migration 0004 only adds
-  columns and tables.
+- `linkProviderSubscription`, `changeLinkedTerms` and `settleUnappliedPayment`, for host code. Migrations 0004 and 0005 only
+  add columns and tables.
 
 ### Fixed
 
