@@ -262,7 +262,11 @@ export function saveOps(
     const named = (update.data.connectionRef || update.data.connection) as { scope?: unknown } | string | null | undefined;
     const workspaces = typeof named === "object" && named?.scope === "workspace";
     const typed = "connectionRef" in draft.data || "connection" in draft.data;
-    if (node.type.startsWith("int:") && (named || sharedId) && !workspaces && !typed) update.data = { ...update.data, connectionRef: ref };
+    if (node.type.startsWith("int:") && (named || sharedId) && !workspaces && !typed) {
+      update.data = { ...update.data, connectionRef: ref };
+      // The binding of a shared id would be the other step's too, once this one is gone.
+      if (sharedId) return ops;
+    }
     ops.push({
       opId: `bind-node-sec-${node.id}-${stamp}`,
       type: "bind_secret_ref",
