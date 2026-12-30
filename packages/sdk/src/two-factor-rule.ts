@@ -15,7 +15,7 @@ export function twoFactorRuleCovers(rule: string | null | undefined, role: strin
  * True when the workspace registry has no such column: a database from before multi-workspace's migration 0003, or an app
  * that exposes its own workspace tables as views (docs/adopting-existing-tables.md). No rule can have been saved there.
  */
-export function noTwoFactorRuleColumn(error: unknown): boolean {
+function noTwoFactorRuleColumn(error: unknown): boolean {
   return /no such column: \S*two_factor_rule/i.test(error instanceof Error ? error.message : String(error));
 }
 

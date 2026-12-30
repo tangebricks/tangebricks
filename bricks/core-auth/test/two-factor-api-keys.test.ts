@@ -148,5 +148,18 @@ describe("API keys and the workspace's two-factor rule", () => {
     expect(await withKey(key)).toBe(200);
     expect((await admin.call("POST", "/api/auth/account/delete", {})).status).toBe(200);
     expect(await withKey(key)).toBe("INVALID_API_KEY");
+    await db
+      .prepare("INSERT INTO mw_members (workspace_id, user_id, role, joined_at) VALUES (?, ?, 'admin', '2099-01-01 00:00:00.000')")
+      .bind(ws, admin.id)
+      .run();
+    expect(await withKey(key)).toBe("INVALID_API_KEY");
+  });
+
+  test("an app that cannot store the rule says so before it asks about keys", async () => {
+    await enrol(owner.call, owner.id);
+    await makeKey(admin, "deploy");
+    await db.prepare("ALTER TABLE mw_workspaces DROP COLUMN two_factor_rule").run();
+    const res = await owner.call("PUT", `/api/workspaces/${ws}/two-factor`, { rule: "admins" });
+    expect([res.status, res.json.error.code]).toEqual([409, "NOT_SUPPORTED"]);
   });
 });

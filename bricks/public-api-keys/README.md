@@ -88,9 +88,10 @@ Any other scope list is refused with `400`. A brick that wants finer checks can 
   workspace. If the creator joins again, their old keys stay ended. The key stores the membership's `joined_at` in
   `member_since`. A key from before migration `0004` has none, so its creation time is compared: it goes on if it was made
   during the creator's current membership. An app that keeps its members behind a view (`docs/adopting-existing-tables.md`)
-  must give a real `joined_at`: without one a key is checked against its creator's current membership only.
+  must give a `joined_at` as described there: without one a key is checked against its creator's current membership only.
 - `GET /api/api-keys` shows what stops a key as `stopped_reason`: `membership_ended`, `creator_role`, `creator_two_factor` or
-  `null`.
+  `null`. A key with no recorded creator shows as `membership_ended`. Whoever may list keys (owners and admins, or a role you
+  gave `api_keys.read`) can thus see that a colleague lacks the two-factor sign-in the workspace requires.
 - A key does not end when its creator changes their password, signs out everywhere or turns two-factor off in a workspace
   without the rule. Revoke it if its secret may be known to someone else.
 
@@ -99,7 +100,8 @@ Any other scope list is refused with `400`. A brick that wants finer checks can 
 multi-workspace lets an owner require two-factor sign-in of owners and admins, or of everyone. A key follows it through its
 creator, by the creator's role now, with no grace period, exactly as for a person. It works again as soon as the creator turns
 two-factor on, and the same person cannot create a key before that. The owner who sets the rule is told first which keys would
-stop. For an integration that must not depend on one person's settings, let someone who has two-factor on create the key.
+stop. Nobody is told when the creator turns their own two-factor off, or when a member without it becomes an admin under the
+`admins` rule; `stopped_reason` shows it. For an integration that must not depend on one person's settings, let someone who has two-factor on create the key.
 
 ## Creating a key
 

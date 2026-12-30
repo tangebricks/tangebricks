@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { MiddlewareHandler } from "hono";
 import { z } from "zod";
-import { noTwoFactorRuleColumn, refuseApiKeyCaller, requirePermission, secondFactorOf, systemScope } from "@tangebricks/sdk";
+import { refuseApiKeyCaller, requirePermission, secondFactorOf, systemScope } from "@tangebricks/sdk";
 import type { WorkspaceDeletionGuard, D1Like, TwoFactorRuleImpact } from "@tangebricks/sdk";
 import type { AuthUser, WorkspaceEnv, WorkspaceRole } from "./middleware.ts";
 import { WORKSPACE_PERMISSIONS } from "./permissions.ts";
@@ -591,7 +591,7 @@ export function createWorkspaceRoutes(options: WorkspaceRoutesOptions = {}): Hon
     if (!uid) return c.json(err("UNAUTHORIZED", "Unauthorized"), 401);
     const workspaceId = c.req.param("id");
     try {
-      const membership = await membershipOf(c.env.DB, workspaceId, uid, "workspace two-factor rule permission check");
+      const membership = await membershipWithRule(c.env.DB, "workspace two-factor rule permission check", workspaceId, uid);
       if (!membership) return c.json(err("NOT_FOUND", "Workspace not found"), 404);
       if (membership.suspended) return c.json(SUSPENDED, 403);
       const denied = await checkPermission(c, "workspace.set_two_factor", uid, workspaceId, membership.role);
@@ -601,6 +601,7 @@ export function createWorkspaceRoutes(options: WorkspaceRoutesOptions = {}): Hon
       const own = secondFactorOf(c, uid);
       if (!(await own?.enabled())) return c.json(err("TWO_FACTOR_SETUP_REQUIRED", "Turn on two-factor sign-in for your own account first"), 403);
       if (!(await own?.provenRecently())) return c.json(err("SIGN_IN_AGAIN", "Changing this needs a recent sign-in: sign in again, then retry"), 403);
+      if (membership.two_factor_rule === undefined) return c.json(err("NOT_SUPPORTED", "This app's workspace tables cannot hold the rule"), 409);
       // Story 14.32: an integration that would stop is named before the change, not found broken after it.
       const apiKeys = body.data.stopApiKeys ? [] : ((await options.twoFactorRuleImpact?.stoppedBy(c.env.DB, workspaceId, body.data.rule)) ?? []);
       if (apiKeys.length > 0) {
@@ -612,7 +613,6 @@ export function createWorkspaceRoutes(options: WorkspaceRoutesOptions = {}): Hon
       if (now?.two_factor_rule !== body.data.rule) return c.json(err("CONFLICT", "The workspace changed meanwhile; try again"), 409);
       return c.json({ rule: body.data.rule });
     } catch (error) {
-      if (noTwoFactorRuleColumn(error)) return c.json(err("NOT_SUPPORTED", "This app's workspace tables cannot hold the rule"), 409);
       console.error("PUT /workspaces/:id/two-factor:", error);
       return c.json({ error: "Internal error" }, 500);
     }

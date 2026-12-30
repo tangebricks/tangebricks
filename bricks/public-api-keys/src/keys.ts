@@ -185,7 +185,9 @@ export class ApiKeyService {
       (await keysToManage(this.db, "k.workspace_id = ? AND k.idempotency_key = ?", [workspaceId, input.idempotencyKey!]))[0];
     // Read before the key is stored: if the membership ends in between, the key is already ended.
     const membership = await creatorMembership(this.db, workspaceId, input.creator);
-    if (!membership) return { ok: false, error: "Only a workspace owner or admin can create API keys", code: 403, errorCode: "FORBIDDEN" };
+    // Their role as it is now: the caller's was read earlier in the request.
+    if (!membership || !KEY_MANAGER_ROLES.includes(membership.role))
+      return { ok: false, error: "Only a workspace owner or admin can create API keys", code: 403, errorCode: "FORBIDDEN" };
     if (twoFactorRuleCovers(membership.two_factor_rule, membership.role) && (await usersWithTwoFactor(this.db, [input.creator.userId])).size === 0) {
       return {
         ok: false,

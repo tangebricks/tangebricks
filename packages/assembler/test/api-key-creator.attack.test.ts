@@ -116,6 +116,13 @@ describe("a key ends with its creator's membership", () => {
     expect(await both(await mint("adam", { role: "admin" }))).toEqual(WORKS);
   });
 
+  test("deleting the workspace removes its keys", async () => {
+    const key = await mint("adam");
+    expect((await api("DELETE", `/api/workspaces/${ws}`, { user: "alice" })).status).toBe(200);
+    expect(await both(key)).toEqual(["401 INVALID_API_KEY", "401 INVALID_API_KEY"]);
+    expect(await db.prepare("SELECT COUNT(*) AS n FROM key_api_keys").first<{ n: number }>()).toEqual({ n: 0 });
+  });
+
   test("a role lowered and raised again is one membership: the key stops, then works again", async () => {
     const key = await mint("adam", { role: "admin" });
     await api("PATCH", `/api/workspaces/${ws}/members/adam`, { user: "alice", body: { role: "member" } });

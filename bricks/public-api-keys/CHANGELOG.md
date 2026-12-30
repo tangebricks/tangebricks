@@ -10,6 +10,9 @@
   - Existing keys: one made during its creator's current membership goes on; one made before it answers 401
     `INVALID_API_KEY` after the upgrade. `GET /api-keys` shows those with `stopped_reason: "membership_ended"`; create new
     keys for the integrations that use them.
+  - An app that keeps its members behind SQL views: check that `joined_at` is as
+    [the guide](../../docs/adopting-existing-tables.md) asks before you upgrade. Local time without an offset, or a value that
+    changes while someone stays, ends keys that should go on.
 - Where multi-workspace's two-factor rule covers the creator of a key and they have not turned it on, the key answers 403
   `API_KEY_CREATOR_TWO_FACTOR_REQUIRED`, on `/mcp` too. It works again when they turn it on. Workspaces without the rule
   notice nothing. Creating a key follows the rule as well (`TWO_FACTOR_SETUP_REQUIRED`).
@@ -27,7 +30,7 @@
 ### Changed
 
 - A request with a key asks the database one query instead of two to check it, and two in a workspace whose rule covers the
-  creator.
+  creator. An app whose own views lack the rule or `joined_at` sends one more for each missing column.
 
 ## 3.2.2 — hono 4.13.26
 

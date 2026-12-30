@@ -138,6 +138,44 @@ describe("a key ends with its creator's membership", () => {
     for (const key of [before, after]) expect(await service.validateKey(key)).toBeNull();
   });
 
+  /** Puts the members behind a view that gives this for `joined_at`, as an app with its own tables does. */
+  async function behindView(joinedAt: string) {
+    await run("ALTER TABLE mw_members RENAME TO host_members");
+    await run(`CREATE VIEW mw_members AS SELECT workspace_id, user_id, role${joinedAt} FROM host_members`);
+  }
+  const rejoinHost = (at: string) => run("UPDATE host_members SET joined_at = ? WHERE user_id = 'adam'", at);
+
+  it("a view without the column: keys go on, are listed and can be made", async () => {
+    const before = await older("before", "2026-05-31T09:00:00.000Z");
+    await behindView("");
+    const after = await mint("after");
+    for (const key of [before, after]) expect(await service.validateKey(key)).not.toBeNull();
+    expect(await reasons()).toEqual({ before: null, after: null });
+    await run("ALTER TABLE mw_workspaces DROP COLUMN two_factor_rule");
+    expect(await service.validateKey(after)).not.toBeNull();
+  });
+
+  it.each([
+    ["seconds", "CAST(strftime('%s', joined_at) AS INTEGER) + 0"],
+    ["milliseconds", "CAST(round((julianday(joined_at) - 2440587.5) * 86400000.0) AS INTEGER)"],
+    ["real milliseconds", "round((julianday(joined_at) - 2440587.5) * 86400000.0)"],
+    ["a Julian day", "julianday(joined_at)"],
+    ["ISO text", "strftime('%Y-%m-%dT%H:%M:%fZ', joined_at)"],
+  ])("a view that gives %s: new and older keys work, and end with the membership", async (_format, expression) => {
+    const current = await older("current", "2026-06-01T12:00:03.000Z");
+    const earlier = await older("earlier", "2026-05-31T09:00:00.000Z");
+    await behindView(`, ${expression} AS joined_at`);
+    const made = await mint("made");
+    expect(await reasons()).toEqual({ made: null, current: null, earlier: "membership_ended" });
+    await rejoinHost("2099-07-01 00:00:00.000");
+    for (const key of [current, earlier, made]) expect(await service.validateKey(key)).toBeNull();
+  });
+
+  it("someone whose role was lowered during the request makes no key", async () => {
+    await run("UPDATE mw_members SET role = 'member' WHERE user_id = 'adam'");
+    expect(await service.createKey(WS, { name: "k", creator: ADAM })).toMatchObject({ ok: false, code: 403, errorCode: "FORBIDDEN" });
+  });
+
   it("an app without workspace tables still makes, repeats and lists keys", async () => {
     await run("DROP TABLE mw_members");
     await run("DROP TABLE mw_workspaces");

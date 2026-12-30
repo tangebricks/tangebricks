@@ -55,6 +55,7 @@ They can still see the workspace and the rule, and leave.
 - **API keys** follow the rule (public-api-keys 4.0.0): a key whose creator does not meet it answers 403 until they do. If a
   change would stop keys that work now, it answers 409 `API_KEYS_WOULD_STOP` with `apiKeys: [{ id, name, createdBy }]` and
   changes nothing. Send `{ rule, stopApiKeys: true }` to go on. Keys whose creators turn on two-factor first never stop.
+  Making someone without two-factor an admin under the `admins` rule stops their keys too, without a warning.
 - An app that keeps its own workspace tables behind views has nowhere to store the rule: setting it answers 409
   `NOT_SUPPORTED`.
 

@@ -9,7 +9,7 @@ export const ROLE_RANK: Record<string, number> = { member: 1, admin: 2, owner: 3
 
 /**
  * Why a key that is neither revoked nor expired is refused:
- *   - `membership_ended`: its creator left the workspace since. For good, also when they join again.
+ *   - `membership_ended`: its creator left the workspace since (or none is recorded). For good, also when they join again.
  *   - `creator_role`: its creator's role is now below the key's. Until they have that role again.
  *   - `creator_two_factor`: the workspace requires two-factor sign-in of its creator. Until they turn it on.
  */
@@ -38,6 +38,30 @@ export interface KeyWithCreator extends KeyRow {
   same_membership: number;
 }
 
+/** What the host's workspace tables have: an app's own views over its tables may lack either column. */
+interface Columns {
+  rule: boolean;
+  joinedAt: boolean;
+}
+
+/** Runs a query with both columns, and again without one the tables do not have. */
+async function readWithColumns<T>(read: (has: Columns) => Promise<T>): Promise<T> {
+  try {
+    return await readWithTwoFactorRule((rule) => read({ rule, joinedAt: true }));
+  } catch (error) {
+    if (!/no such column: \S*joined_at/i.test(error instanceof Error ? error.message : String(error))) throw error;
+    return readWithTwoFactorRule((rule) => read({ rule, joinedAt: false }));
+  }
+}
+
+/** A membership's identity, always compared as text: a view may give a number, which changes its form on the way through D1. */
+const MEMBERSHIP_ID = "CAST(m.joined_at AS TEXT)";
+
+/** When the membership began, as a Julian day; a view may give Unix seconds or milliseconds. */
+const MEMBERSHIP_BEGAN =
+  "CASE WHEN typeof(m.joined_at) NOT IN ('integer', 'real') OR m.joined_at < 5373485 THEN julianday(m.joined_at) " +
+  "WHEN m.joined_at < 100000000000 THEN julianday(m.joined_at, 'unixepoch') ELSE julianday(m.joined_at / 1000.0, 'unixepoch') END";
+
 /**
  * Whether the creator's membership is the one the key was made in. A key from before migration 0004 has no `member_since`: it
  * then counts when it was made after the membership began, give or take 5 seconds, since the Worker's clock wrote one time and
@@ -45,19 +69,19 @@ export interface KeyWithCreator extends KeyRow {
  * and the key counts, as before.
  */
 const SAME_MEMBERSHIP =
-  "CASE WHEN m.joined_at IS NULL THEN 1 WHEN k.member_since IS NOT NULL THEN k.member_since = m.joined_at " +
-  "ELSE COALESCE(julianday(k.created_at) + 5.0 / 86400 >= julianday(m.joined_at), 1) END";
+  `CASE WHEN m.joined_at IS NULL THEN 1 WHEN k.member_since IS NOT NULL THEN k.member_since = ${MEMBERSHIP_ID} ` +
+  `ELSE COALESCE(julianday(k.created_at) + 5.0 / 86400 >= ${MEMBERSHIP_BEGAN}, 1) END`;
 
 type KeyFilter = "k.key_hash = ? AND k.revoked = 0" | "k.workspace_id = ?" | "k.workspace_id = ? AND k.idempotency_key = ?";
 
 /** The keys that match, newest first, each with its creator's membership. Throws in an app without workspace tables. */
 export async function keysWithCreator(db: D1Like, where: KeyFilter, params: readonly string[]): Promise<KeyWithCreator[]> {
   // tenant-lint: allow `where` is one of KeyFilter: the key's own secret hash, before its workspace is known, or a bound workspace_id
-  const { results } = await readWithTwoFactorRule((hasRule) =>
+  const { results } = await readWithColumns((has) =>
     systemScope(db, "API keys with their creators' memberships")
       .raw(
         "SELECT k.*, m.role AS creator_role, w.suspended AS workspace_suspended, " +
-          `${hasRule ? "w.two_factor_rule" : "NULL"} AS two_factor_rule, ${SAME_MEMBERSHIP} AS same_membership FROM key_api_keys k ` +
+          `${has.rule ? "w.two_factor_rule" : "NULL"} AS two_factor_rule, ${has.joinedAt ? SAME_MEMBERSHIP : "1"} AS same_membership FROM key_api_keys k ` +
           "LEFT JOIN mw_workspaces w ON w.id = k.workspace_id LEFT JOIN mw_members m ON m.workspace_id = w.id AND m.user_id = k.created_by " +
           `WHERE ${where} ORDER BY k.created_at DESC`,
         [...params],
@@ -97,10 +121,10 @@ interface CreatorMembership {
 /** The membership a new key will belong to, with the workspace's two-factor rule; null when the creator is not a member. */
 export async function creatorMembership(db: D1Like, workspaceId: string, creator: { userId: string; role: string }): Promise<CreatorMembership | null> {
   try {
-    return await readWithTwoFactorRule((hasRule) =>
+    return await readWithColumns((has) =>
       systemScope(db, "API key creator's membership")
         .raw(
-          `SELECT m.role AS role, m.joined_at AS joined_at, ${hasRule ? "w.two_factor_rule" : "NULL"} AS two_factor_rule ` +
+          `SELECT m.role AS role, ${has.joinedAt ? MEMBERSHIP_ID : "NULL"} AS joined_at, ${has.rule ? "w.two_factor_rule" : "NULL"} AS two_factor_rule ` +
             "FROM mw_members m JOIN mw_workspaces w ON w.id = m.workspace_id WHERE m.workspace_id = ? AND m.user_id = ?",
           [workspaceId, creator.userId],
         )
