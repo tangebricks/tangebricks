@@ -32,6 +32,7 @@ import {
   suspendNewTokenStatement,
   suspendedNote,
 } from "./suspensions.ts";
+import { AUDIT_LOG_NO_UPDATE_DDL, deleteOrganizationStatements } from "./stored-data.ts";
 import { SUSPENDED_ORGS_OF_SESSION, orgStoppedSql, orgSuspendedSql, personSuspendedSql, tokenSuspendedSql } from "./suspension-sql.ts";
 
 export type StudioOrgRole = "owner" | "admin" | "builder" | "viewer";
@@ -600,9 +601,7 @@ export async function studioAuditLogStatements(db: D1Like, entry: StudioAuditLog
   const ipHash = await computeAuditIpHash(entry.request, entry.ipHash);
 
   return [
-    db.prepare(
-      "CREATE TRIGGER IF NOT EXISTS trg_studio_audit_logs_no_update BEFORE UPDATE ON studio_audit_logs BEGIN SELECT RAISE(ABORT, 'AUDIT_LOG_IMMUTABLE: UPDATE and DELETE are forbidden on studio_audit_logs'); END",
-    ),
+    db.prepare(AUDIT_LOG_NO_UPDATE_DDL),
     db.prepare(
       "CREATE TRIGGER IF NOT EXISTS trg_studio_audit_logs_no_delete BEFORE DELETE ON studio_audit_logs BEGIN SELECT RAISE(ABORT, 'AUDIT_LOG_IMMUTABLE: UPDATE and DELETE are forbidden on studio_audit_logs'); END",
     ),
@@ -3751,24 +3750,7 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
     // meanwhile cannot slip between), then its state is purged (project-purge.ts). A purge that fails keeps its marker:
     // the slug is then claimed only through project create, which finishes the purge first.
     const deletedAt = new Date().toISOString();
-    await db.batch([
-      db
-        .prepare(
-          `INSERT INTO studio_project_purges (project_id, org_id, requested_at)
-           SELECT project_id, org_id, ? FROM projects WHERE org_id = ?
-           ON CONFLICT(project_id) DO UPDATE SET org_id = excluded.org_id, requested_at = excluded.requested_at`,
-        )
-        .bind(deletedAt, orgId),
-      db.prepare("DELETE FROM studio_org_members WHERE org_id = ?").bind(orgId),
-      db.prepare("DELETE FROM studio_oauth_clients WHERE org_id = ?").bind(orgId),
-      db.prepare("DELETE FROM studio_mcp_tokens WHERE org_id = ?").bind(orgId),
-      // Story 12.2: the org's push subscriptions go with it.
-      db.prepare("DELETE FROM studio_push_subscriptions WHERE org_id = ?").bind(orgId),
-      db.prepare("DELETE FROM projects WHERE org_id = ?").bind(orgId),
-      // Story 8.12: the org's projects are no longer template projects (a slug made again elsewhere starts afresh).
-      db.prepare("DELETE FROM studio_project_templates WHERE org_id = ?").bind(orgId),
-      db.prepare("DELETE FROM studio_orgs WHERE id = ?").bind(orgId),
-    ]);
+    await db.batch(deleteOrganizationStatements(db, orgId, resolved.caller.userId, deletedAt));
     const marked = await db
       .prepare("SELECT project_id FROM studio_project_purges WHERE org_id = ? ORDER BY project_id")
       .bind(orgId)

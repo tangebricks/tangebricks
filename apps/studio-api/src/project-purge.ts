@@ -28,10 +28,11 @@ import type { SandboxDoNamespace, SandboxDoRpc } from "./sandbox-do.ts";
 //     first) after its own purges, and project create finishes the purge of the slug it claims. A cron is deferred.
 // Purges are idempotent: a retry deletes what is left and is a no-op once nothing is.
 //
-// Kept on purpose: the audit logs (studio_audit_log, studio_audit_logs) and the onboarding analytics are org-scoped
+// Kept on purpose when one project goes: the audit logs (studio_audit_log, studio_audit_logs) and the onboarding analytics are org-scoped
 // records of what an org did; every read of them is scoped to the reader's org, so they are not project state. Also
 // kept: the org's own things a project only uses (its Cloudflare deploy tokens, pending or not, its connected apps,
 // its invites and members), and everything on the user's Cloudflare account: Studio never deletes a deployed app.
+// What goes with an org is listed in stored-data.ts (story 16.8).
 
 /**
  * STUDIO_DB tables that hold state of one project, keyed by its slug (`column`). A table that does not exist yet (made

@@ -3,6 +3,7 @@ import { STUDIO_PREVIEW_WORKSPACE } from "./preview-workspace.ts";
 import { providerLinkStatements } from "./provider-link-schema.ts";
 import type { SignUpSettings } from "./sign-up-controls.ts";
 import { signUpStatements } from "./sign-up-schema.ts";
+import { ensureDeletionGuards } from "./stored-data.ts";
 import { addMissingColumns, isStudioSchemaCurrent, rememberStudioSchema } from "./studio-schema-check.ts";
 import type { AddedColumn } from "./studio-schema-check.ts";
 import { approvalInboxTitle, deliverInboxFrame, emitInboxEvent, inboxFrameOf } from "./inbox-events.ts";
@@ -1130,9 +1131,6 @@ export async function ensureStudioD1Schema(db: D1Like): Promise<void> {
     db.prepare("CREATE INDEX IF NOT EXISTS studio_audit_logs_org_idx ON studio_audit_logs(org_id, ts DESC)"),
     db.prepare("CREATE INDEX IF NOT EXISTS studio_audit_logs_project_idx ON studio_audit_logs(project_id, ts DESC)"),
     db.prepare(
-      "CREATE TRIGGER IF NOT EXISTS trg_studio_audit_logs_no_update BEFORE UPDATE ON studio_audit_logs BEGIN SELECT RAISE(ABORT, 'AUDIT_LOG_IMMUTABLE: UPDATE and DELETE are forbidden on studio_audit_logs'); END",
-    ),
-    db.prepare(
       "CREATE TRIGGER IF NOT EXISTS trg_studio_audit_logs_no_delete BEFORE DELETE ON studio_audit_logs BEGIN SELECT RAISE(ABORT, 'AUDIT_LOG_IMMUTABLE: UPDATE and DELETE are forbidden on studio_audit_logs'); END",
     ),
     db.prepare(
@@ -1189,9 +1187,9 @@ export async function ensureStudioD1Schema(db: D1Like): Promise<void> {
   // guarded step rewrites them to their digest once per isolate (a full scan, so not on every call); a legacy row that
   // appears later is rewritten on first use by the hashed-session adapter. Either way its holder stays signed in.
   await hashLegacySessionTokensOnce(db);
-  await db.prepare("CREATE INDEX IF NOT EXISTS studio_mcp_tokens_org_project_idx ON studio_mcp_tokens(org_id, project_id)").run();
   await ensureTelemetryTables(db);
   if (!(await backfillProjectPurgeMarkersOnce(db))) complete = false;
+  await ensureDeletionGuards(db); // Story 16.8: last, it puts a trigger on the tables above.
   // Story 16.2: remembered for this isolate only when nothing above was left undone.
   if (complete) await rememberStudioSchema(db);
 }
