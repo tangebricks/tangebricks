@@ -43,7 +43,9 @@ export const STORED_TABLES: Readonly<Record<string, StoredTable>> = {
   studio_mcp_tokens: ofOrg("Agent tokens: name, scopes, a digest", { person: "user_id", project: "project_id" }),
   studio_oauth_clients: ofOrg("The organization's own OAuth clients, encrypted", { person: "updated_by" }),
   studio_push_subscriptions: ofOrg("Devices that get notifications", { person: "user_id" }),
-  deploy_tokens: ofOrg("Cloudflare tokens, encrypted", { person: "created_by" }),
+  // The tokens of a sign-in stay, revoked, until Cloudflare was told that it ended (organization-deletion.ts).
+  deploy_tokens: ofOrg("Cloudflare tokens, and the tokens and accounts of a sign-in with Cloudflare, encrypted", { person: "created_by" }),
+  cloudflare_sign_ins: ofOrg("A sign-in with Cloudflare that has begun", { person: "user_id", project: "project_id" }),
   deploy_token_audit_log: ofOrg("Each use of a Cloudflare token"),
   connected_projects: ofOrg("Apps connected by address, and their status key, encrypted", { person: "created_by" }),
   connected_project_groups: {

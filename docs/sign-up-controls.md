@@ -156,10 +156,11 @@ An entry whose time is over has no effect from that moment. It is deleted the ne
 An owner deletes it with `DELETE /api/orgs/<id>`. At once, nobody can use it: its members, its agents, its live connections and its sandboxes. Members keep their accounts. Somebody who has no other organization gets their personal one. Everything in it is deleted, except what the table above says stays. A name of a project can be used again, and starts empty.
 
 - **Apps in the organization's own Cloudflare account keep running and are not deleted.** Studio deletes only its own copy of the tokens. Delete the apps, and the tokens, in Cloudflare if you don't want them any more. The answer lists the environments under `environmentsKept`.
+- **Sign-ins with Cloudflare end there too.** Studio asks Cloudflare once. If Cloudflare does not confirm it, the deletion goes on, and the answer says so (`cloudflareNotConfirmed`): revoke Studio yourself under [Manage OAuth authorizations](https://dash.cloudflare.com/?to=/profile/access-management/authorization).
 - While a deploy or rollback of one of its projects runs, the answer is 409 and nothing is deleted. Try again when it has ended.
 - The answer says how many other members lose access (`membersWithoutAccess`).
 - A 202 with `"finished": false` means that the contents of the projects under `pendingPurges` must still be removed. The person who deleted the organization sends the same request again.
-- As an operator you can finish it too. `openDeletions` in the answer of `GET /api/admin/sign-up` says how many deleted projects still have contents, and `POST /api/admin/deletions/finish` goes on with them. Send it again while it answers 202.
+- As an operator you can finish it too. `openDeletions` in the answer of `GET /api/admin/sign-up` says how many deletions still have something left, and `POST /api/admin/deletions/finish` goes on with them. Send it again while it answers 202.
 - A suspended organization can't be deleted by its owner.
 - Studio versions before this one left Cloudflare tokens (encrypted), connected apps and open invitations in the database when an organization was deleted. This version does not look for them.
 

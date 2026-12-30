@@ -45,7 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rollback of one of its projects runs, the deletion is refused (`ORG_DEPLOY_RUNNING`, 409) and nothing changes. A deletion that
   can't be finished at once answers 202 with what is left, and the same request finishes it. A request that
   was still running can't bring anything back: it is refused, with `OWNER_DELETED` (410) where nothing more exact is known. The
-  same now holds for a deleted project. A personal organization that is made again is a new one, with a new id. Apps in your own Cloudflare account keep running, and the answer lists them. See
+  same now holds for a deleted project. A personal organization that is made again is a new one, with a new id. Sign-ins with
+  Cloudflare are ended there too, and the answer says when Cloudflare did not confirm it. Apps in your own Cloudflare account keep running, and the answer lists them. See
   [When an organization is deleted](docs/sign-up-controls.md#when-an-organization-is-deleted).
 - **Studio: a deploy after a failed one tells the truth.** When a deploy or rollback stopped after it had changed the app, the
   next deploy could find nothing new and answer that all was well, without asking the app. It now sends the app and its secrets once

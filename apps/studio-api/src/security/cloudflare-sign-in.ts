@@ -384,29 +384,37 @@ export async function disconnectDeployToken(
   return toTheEnd(disconnectSignIn(env, meta.tokenRef, revoke, onlyPending === true));
 }
 
+/**
+ * Ends a sign-in at Cloudflare; its row stays, for the caller to end or delete. Null when there is none with tokens. `told`:
+ * whether Cloudflare confirmed it, for all tokens it may have given.
+ */
+export async function endSignInAtCloudflare(env: StudioApiEnv, tokenRef: string, orgId: string, onlyPending = false): Promise<{ told: boolean } | null> {
+  // Marked before it is read: a renewal in flight can then no longer save, and ends what it got itself.
+  const row = await env.STUDIO_DB.prepare(
+    `UPDATE deploy_tokens SET status = 'revoked' WHERE token_ref = ? AND org_id = ? AND auth_kind = 'oauth' AND ciphertext IS NOT NULL
+       ${onlyPending ? "AND pending_at IS NOT NULL" : ""} RETURNING ${SIGN_IN_COLUMNS}`,
+  )
+    .bind(tokenRef, orgId)
+    .first<SignInRow>();
+  if (!row) return null;
+  const tokens = await openTokens(env, tokenRef, row).catch(() => null);
+  const told = tokens !== null && (await revokeAtCloudflare(env, tokens));
+  // With a lock, Cloudflare may have made tokens that are not in the row: a renewal runs now, or its answer was lost.
+  return { told: told && row.oauth_lock === null };
+}
+
 async function disconnectSignIn(
   env: StudioApiEnv,
   tokenRef: string,
   options: { orgId: string; actor: string; deployId?: string },
   onlyPending: boolean,
 ): Promise<DisconnectedDeployToken | null> {
-  const db = env.STUDIO_DB;
-  // Marked before it is read: a renewal in flight can then no longer save, and ends what it got itself.
-  const row = await db
-    .prepare(
-      `UPDATE deploy_tokens SET status = 'revoked' WHERE token_ref = ? AND org_id = ? AND auth_kind = 'oauth' AND ciphertext IS NOT NULL
-       ${onlyPending ? "AND pending_at IS NOT NULL" : ""} RETURNING ${SIGN_IN_COLUMNS}`,
-    )
-    .bind(tokenRef, options.orgId)
-    .first<SignInRow>();
-  if (!row && onlyPending) return null;
-  const tokens = row ? await openTokens(env, tokenRef, row).catch(() => null) : null;
-  const told = tokens !== null && (await revokeAtCloudflare(env, tokens));
-  const end = () => revokeDeployToken(db, tokenRef, options);
+  const ended = await endSignInAtCloudflare(env, tokenRef, options.orgId, onlyPending);
+  if (!ended && onlyPending) return null;
+  const end = () => revokeDeployToken(env.STUDIO_DB, tokenRef, options);
   const revoked = await end().catch(end);
-  // With a lock, Cloudflare may have made tokens that are not in the row: a renewal runs now, or its answer was lost.
   // Without a row its tokens were gone already: Cloudflare ended the sign-in, or it was disconnected before.
-  return { ...revoked, ...(row ? { revokedAtCloudflare: told && row.oauth_lock === null } : {}) };
+  return { ...revoked, ...(ended ? { revokedAtCloudflare: ended.told } : {}) };
 }
 
 /** Ends the sign-ins of an organization that nobody finished within an hour, here and at Cloudflare. */

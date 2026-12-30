@@ -5,7 +5,9 @@
 //     organization and no deploy or rollback of its projects runs; every other statement asks for that tombstone. A deploy
 //     takes its place with one insert, so it is either there before this batch, which then changes nothing, or it is refused.
 //  2. Its live connections are closed and its sandboxes stop answering.
-//  3. The contents of each project are purged (project-purge.ts). Until that is over its marker stays in
+//  3. Cloudflare is told that Studio's sign-ins there ended. It is asked once: one that does not confirm it does not hold the
+//     deletion up, and the answer says so.
+//  4. The contents of each project are purged (project-purge.ts). Until that is over its marker stays in
 //     studio_project_purges, and the answer is a 202 that says what is left. The person who deleted the organization goes on
 //     with the same request (its id is never used again), and so can an operator (finishOpenDeletions).
 import type { D1Like, D1Statement } from "@tangebricks/sdk";
@@ -14,6 +16,7 @@ import type { StudioCaller, StudioOrgRole } from "./auth.ts";
 import type { StudioApiEnv } from "./blueprint-do.ts";
 import { deployRunningSince, noDeployRunning, purgeDeletedProjects, retryPendingProjectPurges } from "./project-purge.ts";
 import type { PurgeProjectStateOptions } from "./project-purge.ts";
+import { endSignInAtCloudflare, toTheEnd } from "./security/cloudflare-sign-in.ts";
 import { closeProjectSockets } from "./socket-access.ts";
 import { STORED_TABLES, jsonWithoutAddress } from "./stored-data.ts";
 import { orgSuspendedSql, personSuspendedSql } from "./suspension-sql.ts";
@@ -30,10 +33,16 @@ const BUDGET: DeletionBudget = { projects: 20, ms: 20_000 };
 
 const APPS_NOTE = "Apps in your own Cloudflare account keep running and are not deleted. Delete them there if you don't want them any more.";
 
+const NOT_CONFIRMED_NOTE =
+  "Cloudflare did not confirm that Studio's access there has ended. Open Manage OAuth authorizations in your Cloudflare profile and revoke Studio.";
+
 const quoted = (name: string) => `"${name}"`;
 
 /** Binds of every statement below: ?1 the organization, ?2 the person, ?3 the time, which names this deletion. */
 const OURS = "EXISTS (SELECT 1 FROM studio_deletions WHERE kind = 'organization' AND id = ?1 AND by_person = ?2 AND at = ?3)";
+
+/** A row of deploy_tokens with which Studio may still have access at Cloudflare. */
+const LIVE_SIGN_IN = "(auth_kind = 'oauth' AND ciphertext IS NOT NULL)";
 
 function deleteOrganizationStatements(db: D1Like, orgId: string, person: string, at: string, nowMs: number): D1Statement[] {
   const now = Object.entries(STORED_TABLES).filter(([, stored]) => stored.orgDelete === "now" && stored.org);
@@ -70,7 +79,10 @@ function deleteOrganizationStatements(db: D1Like, orgId: string, person: string,
       `DELETE FROM studio_push_sends WHERE (project_id IN (SELECT project_id FROM projects WHERE org_id = ?1)
          OR subscription_id IN (SELECT id FROM studio_push_subscriptions WHERE org_id = ?1))`,
     ),
-    ...now.map(([table, stored]) => ours(`DELETE FROM ${quoted(table)} WHERE ${quoted(stored.org!)} = ?1`)),
+    ours("UPDATE deploy_tokens SET status = 'revoked' WHERE org_id = ?1"),
+    ...now.map(([table, stored]) =>
+      ours(`DELETE FROM ${quoted(table)} WHERE ${quoted(stored.org!)} = ?1${table === "deploy_tokens" ? ` AND NOT ${LIVE_SIGN_IN}` : ""}`),
+    ),
     ours("DELETE FROM studio_limit_uses WHERE org = ?1 AND kind IN ('organization', 'project', 'sandbox')"),
     inLogs("studio_audit_logs", ["details_json", "metadata_json"]),
     inLogs("studio_audit_log", ["details_json"]),
@@ -86,13 +98,36 @@ const pendingOf = async (db: D1Like, orgId: string): Promise<string[]> =>
       .results ?? []
   ).map((row) => row.project_id);
 
+/** Ends the sign-ins of a deleted organization at Cloudflare, each once, and deletes them here whatever Cloudflare says. */
+async function endSignIns(env: StudioApiEnv, orgId: string): Promise<{ notConfirmed: number; left: number }> {
+  const db = env.STUDIO_DB;
+  const { results } = await db.prepare(`SELECT token_ref FROM deploy_tokens WHERE org_id = ? AND ${LIVE_SIGN_IN}`).bind(orgId).all<{ token_ref: string }>();
+  let notConfirmed = 0;
+  let left = 0;
+  const end = async (tokenRef: string) => {
+    const ended = await endSignInAtCloudflare(env, tokenRef, orgId);
+    await db.prepare("DELETE FROM deploy_tokens WHERE token_ref = ? AND org_id = ?").bind(tokenRef, orgId).run();
+    if (ended && !ended.told) notConfirmed += 1;
+  };
+  for (const answer of await Promise.allSettled((results ?? []).map((row) => toTheEnd(end(row.token_ref))))) {
+    if (answer.status === "fulfilled") continue;
+    left += 1;
+    console.error("a Cloudflare sign-in of a deleted organization not ended:", errorText(answer.reason));
+  }
+  return { notConfirmed, left };
+}
+
 /** Closes what is open, then purges projects of a deleted organization while the budget lasts. */
 async function purgeOrganization(env: StudioApiEnv, orgId: string, options: PurgeOptions, budget: DeletionBudget) {
   const until = Date.now() + budget.ms;
   const projects = await pendingOf(env.STUDIO_DB, orgId);
-  const { failed } = await refreshSandboxes(env, [orgId]);
-  const left = await purgeDeletedProjects(env, projects, orgId, options, { until, atMost: budget.projects });
-  return { deleted: projects.filter((project) => !left.includes(project)), left, until, answering: failed };
+  const purge = async () => {
+    const { failed } = await refreshSandboxes(env, [orgId]);
+    return { answering: failed, left: await purgeDeletedProjects(env, projects, orgId, options, { until, atMost: budget.projects }) };
+  };
+  // At the same time: a Cloudflare that is slow to answer keeps nothing else open.
+  const [{ answering, left }, signIns] = await Promise.all([purge(), endSignIns(env, orgId)]);
+  return { deleted: projects.filter((project) => !left.includes(project)), left, until, answering, signIns };
 }
 
 type Answer = { status: 200 | 202 | 401 | 403 | 404 | 409; body: Record<string, unknown> };
@@ -181,23 +216,37 @@ async function finish(deletion: OrganizationDeletion, more: Record<string, unkno
   let round: Awaited<ReturnType<typeof purgeOrganization>> | null = null;
   try {
     round = await purgeOrganization(env, orgId, options, budget);
-    if (round.deleted.length > 0) await logged(deletion, "org.delete.contents", "succeeded", { deletedProjects: round.deleted, pendingPurges: round.left });
+    if (round.deleted.length > 0 || round.signIns.notConfirmed > 0)
+      await logged(deletion, "org.delete.contents", "succeeded", {
+        deletedProjects: round.deleted,
+        pendingPurges: round.left,
+        cloudflareNotConfirmed: round.signIns.notConfirmed,
+      });
   } catch (error) {
     console.error("the contents of a deleted organization are not all removed:", errorText(error));
   }
-  const body = { ok: true, ...more, deletedProjects: round?.deleted ?? [], ...(round ? { pendingPurges: round.left } : {}) };
-  if (!round || round.left.length > 0) {
-    const what = round ? `the contents of ${round.left.length === 1 ? "1 project" : `${round.left.length} projects`}` : "some of its contents";
+  const notConfirmed = round?.signIns.notConfirmed ?? 0;
+  const note = `${APPS_NOTE}${notConfirmed > 0 ? ` ${NOT_CONFIRMED_NOTE}` : ""}`;
+  const body = {
+    ok: true,
+    ...more,
+    ...(notConfirmed > 0 ? { cloudflareNotConfirmed: notConfirmed } : {}),
+    deletedProjects: round?.deleted ?? [],
+    ...(round ? { pendingPurges: round.left } : {}),
+  };
+  if (!round || round.left.length > 0 || round.signIns.left > 0) {
+    const what =
+      round && round.left.length > 0 ? `the contents of ${round.left.length === 1 ? "1 project" : `${round.left.length} projects`}` : "some of its contents";
     const previews = round?.answering
       ? ` ${round.answering === 1 ? "1 preview" : `${round.answering} previews`} could not be stopped and may still answer.`
       : "";
-    const message = `Nobody can open the organization or its projects in Studio any more, but it is not completely deleted yet: ${what} must still be removed.${previews} Send this request again to finish. ${APPS_NOTE}`;
+    const message = `Nobody can open the organization or its projects in Studio any more, but it is not completely deleted yet: ${what} must still be removed.${previews} Send this request again to finish. ${note}`;
     return { status: 202, body: { ...body, finished: false, orgId, message } };
   }
   // Studio has no scheduled handler: a few purges of others that failed are tried again here, fewest attempts first.
   if (Date.now() < round.until)
     await retryPendingProjectPurges(env, options, 3).catch((error: unknown) => console.error("retry of pending project purges failed:", errorText(error)));
-  return { status: 200, body: { ...body, finished: true, deletedOrgId: orgId, message: `The organization is deleted. ${APPS_NOTE}` } };
+  return { status: 200, body: { ...body, finished: true, deletedOrgId: orgId, message: `The organization is deleted. ${note}` } };
 }
 
 const entryOf = ({ caller, orgId, request }: OrganizationDeletion, action: string, status: "forbidden" | "succeeded", details: Record<string, unknown>) => ({
@@ -216,9 +265,13 @@ async function logged(deletion: OrganizationDeletion, action: string, status: "f
   await db.batch(await studioAuditLogStatements(db, entryOf(deletion, action, status, details)));
 }
 
-/** How many deleted projects still have contents, of deleted organizations and of projects deleted on their own. */
+/** Deleted organizations whose sign-ins at Cloudflare were not ended yet. */
+const WITH_SIGN_INS = `SELECT DISTINCT org_id FROM deploy_tokens WHERE ${LIVE_SIGN_IN} AND org_id IN (SELECT id FROM studio_deletions WHERE kind = 'organization')`;
+
+/** How many deleted projects still have contents, and deleted organizations a sign-in at Cloudflare. */
 export async function openDeletions(db: D1Like): Promise<number> {
-  return Number((await db.prepare("SELECT COUNT(*) AS n FROM studio_project_purges").first<{ n: number }>())?.n ?? 0);
+  const row = await db.prepare(`SELECT (SELECT COUNT(*) FROM studio_project_purges) + (SELECT COUNT(*) FROM (${WITH_SIGN_INS})) AS n`).first<{ n: number }>();
+  return Number(row?.n ?? 0);
 }
 
 /** For an operator, and for a job that runs by itself: goes on with deletions that are not finished, whoever began them. */
@@ -235,6 +288,8 @@ export async function finishOpenDeletions(env: StudioApiEnv, options: PurgeOptio
     { all: true },
   );
   await refreshSandboxes(env, [...new Set(open.map((row) => row.org_id))]);
+  const signedIn = await env.STUDIO_DB.prepare(`${WITH_SIGN_INS} LIMIT 20`).all<{ org_id: string }>();
+  for (const { org_id } of signedIn.results ?? []) await endSignIns(env, org_id);
   await retryPendingProjectPurges(env, options, budget.projects, Date.now() + budget.ms);
   return { left: await openDeletions(env.STUDIO_DB) };
 }

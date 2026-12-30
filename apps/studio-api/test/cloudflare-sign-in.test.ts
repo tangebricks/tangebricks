@@ -566,4 +566,63 @@ describe("connecting Cloudflare by signing in", () => {
     await renewal;
     expect(s.cf.state.grants.size).toBe(0);
   });
+
+  it("deleting the organization ends its sign-ins at Cloudflare, one whose account was not chosen too", async () => {
+    const s = await studio();
+    await s.connect();
+    await s.callback(await s.start());
+    expect(s.cf.state.grants.size).toBe(2);
+    const done = await s.call("DELETE", `/api/orgs/${s.orgId}`, s.owner.session);
+    const answer = (await done.json()) as Record<string, unknown>;
+    expect(answer).toMatchObject({ finished: true });
+    expect(answer).not.toHaveProperty("cloudflareNotConfirmed");
+    expect(s.cf.state.grants.size).toBe(0);
+    expect(await rawEnv.STUDIO_DB.prepare("SELECT 1 AS n FROM deploy_tokens WHERE org_id = ?").bind(s.orgId).first()).toBeNull();
+  });
+
+  it("a Cloudflare that does not confirm it does not hold the deletion up, and the answer says so", async () => {
+    const s = await studio();
+    await s.connect();
+    s.cf.state.revokeFails = true;
+    const done = await s.call("DELETE", `/api/orgs/${s.orgId}`, s.owner.session);
+    const answer = (await done.json()) as { message: string };
+    expect(answer).toMatchObject({ finished: true, cloudflareNotConfirmed: 1 });
+    expect(answer.message).toContain("Cloudflare did not confirm");
+    expect(await rawEnv.STUDIO_DB.prepare("SELECT 1 AS n FROM deploy_tokens WHERE org_id = ?").bind(s.orgId).first()).toBeNull();
+  });
+
+  it("a deletion that stopped before Cloudflare was told is not finished; until then the tokens open nothing, and the next try tells it", async () => {
+    const s = await studio();
+    const ref = await s.connect();
+    const real = s.env.STUDIO_DB;
+    s.env.STUDIO_DB = new Proxy(real, {
+      get(db, key) {
+        if (key === "prepare")
+          return (sql: string) => {
+            if (/UPDATE deploy_tokens SET status = 'revoked' WHERE token_ref/.test(sql)) throw new Error("no answer");
+            return db.prepare(sql);
+          };
+        const value = db[key as keyof typeof db] as unknown;
+        return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(db) : value;
+      },
+    });
+    const half = await s.call("DELETE", `/api/orgs/${s.orgId}`, s.owner.session);
+    expect([half.status, ((await half.json()) as { finished: boolean }).finished]).toEqual([202, false]);
+    s.env.STUDIO_DB = real;
+    expect(s.cf.state.grants.size).toBe(1);
+    await expect(currentAccess(s.env, ref)).rejects.toMatchObject({ code: "CLOUDFLARE_ACCESS_ENDED" });
+    const done = await s.call("DELETE", `/api/orgs/${s.orgId}`, s.owner.session);
+    expect([done.status, s.cf.state.grants.size, await s.row(ref)]).toEqual([200, 0, null]);
+  });
+
+  it("the organization is deleted while Cloudflare answers a sign-in: the access is given back", async () => {
+    const s = await studio();
+    const authorize = await s.start();
+    s.cf.state.onExchange = async () => {
+      expect((await s.call("DELETE", `/api/orgs/${s.orgId}`, s.owner.session)).status).toBe(200);
+    };
+    expect((await s.callback(authorize)).signIn).toBeNull();
+    expect(s.cf.state.grants.size).toBe(0);
+    expect(await rawEnv.STUDIO_DB.prepare("SELECT 1 AS n FROM deploy_tokens WHERE org_id = ?").bind(s.orgId).first()).toBeNull();
+  });
 });
