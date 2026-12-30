@@ -23,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Studio: a refused request leaves no project.** A project that does not exist is now created only by project create or by
+  a first write that is really made: an edit, a proposal, an import, a secret or a connection. A request that is refused,
+  or whose change does not pass its checks, creates nothing, and every other request about a project that does not exist
+  answers 404. A write also checks that the project still belongs to your organization when it is saved; if it was removed
+  meanwhile, the answer says so.
 - **Studio: a full run or rerun uses the project's saved connections, as Test Step does.** Until now such a step failed in
   a run although its own test worked. The page first lists the steps that reach outside Studio, for Test as well, and only
   those steps may use a connection; the audit log names them. Through the API, name them in `connectionSteps`: a step you

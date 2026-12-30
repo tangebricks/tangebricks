@@ -76,6 +76,7 @@ import { createEnvironmentRepairRoutes } from "./routes/environment-repair.ts";
 import { verifyDeployTokenForRoute } from "./deploy-token-verification.ts";
 import { createCloudflareTokenConnectRoutes } from "./routes/cloudflare-token-connect.ts";
 import { getBlueprintStub } from "./blueprint-stub.ts";
+import { FIRST_WRITE_TOOLS, claimProject, refusalAsIssues } from "./project-claim.ts";
 import { createApprovalReleaseMiddleware, currentBlueprintRevision, gateDestructiveAction, revertApprovalSummary } from "./approval-gate.ts";
 import { AuthorSchema, resolveEffectiveAuthor } from "./request-author.ts";
 import { resolveConnectionRequests } from "./connection-requests.ts";
@@ -1174,7 +1175,7 @@ async function projectHasLiveProduction(env: StudioApiEnv, orgId: string, projec
   return environments.some((e) => e.envName === "production" && e.deployedRev !== null && e.deployedRev !== undefined);
 }
 
-function createOrgScopedBlueprintClient(env: StudioApiEnv, orgId: string, role: StudioOrgRole): BlueprintClient {
+function createOrgScopedBlueprintClient(env: StudioApiEnv, orgId: string, role: StudioOrgRole, create: boolean): BlueprintClient {
   const baseClient = createDurableObjectBlueprintClient(env.BLUEPRINT_DO);
   return {
     getProject: (project, revision) => baseClient.getProject(project, revision),
@@ -1190,6 +1191,7 @@ function createOrgScopedBlueprintClient(env: StudioApiEnv, orgId: string, role: 
           ...input,
           orgId,
           callerRole: role,
+          create,
         }),
       });
       const body = (await res.json()) as Record<string, unknown>;
@@ -1214,7 +1216,7 @@ function createOrgScopedBlueprintClient(env: StudioApiEnv, orgId: string, role: 
       return {
         ok: false,
         status: 422,
-        error: body.error as never,
+        error: refusalAsIssues(body.error) as never,
       };
     },
     async revertToRevision(input) {
@@ -1249,7 +1251,7 @@ function createOrgScopedBlueprintClient(env: StudioApiEnv, orgId: string, role: 
       return {
         ok: false,
         status: 422,
-        error: body.error as never,
+        error: refusalAsIssues(body.error) as never,
       };
     },
   };
@@ -1517,10 +1519,10 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         );
       };
 
-      const mode: "read" | "mutate" = tool.readOnly ? "read" : "mutate";
+      const mode = tool.readOnly ? "read" : isRevertAlias || !FIRST_WRITE_TOOLS.has(name) ? "mutate" : "create";
       const requiredScope: StudioMcpScope = name === "deploy_apply" ? "deploy" : name === "request_connection" ? "connect" : "edit";
 
-      if (targetProject === undefined && mode === "mutate") {
+      if (targetProject === undefined && mode !== "read") {
         return Response.json({
           jsonrpc: "2.0",
           id,
@@ -1535,11 +1537,12 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       // no project reaches the catalog only: its blueprint client is pinned to no project.
       let authzOrgId: string | null = null;
       let authzRole: StudioOrgRole | null = null;
+      let authzExists = true;
       if (targetProject !== undefined) {
         const authz = await authorizeProjectAccess(c.env.STUDIO_DB, caller, targetProject, mode, undefined, requiredScope);
 
         if (!authz.ok) {
-          if (mode === "mutate") {
+          if (mode !== "read") {
             await recordStudioAuditLog(c.env.STUDIO_DB, {
               orgId: authz.orgId,
               projectId: targetProject,
@@ -1565,6 +1568,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         }
         authzOrgId = authz.orgId;
         authzRole = authz.role;
+        authzExists = authz.exists;
       }
 
       const effectiveArgs = isRevertAlias
@@ -1624,7 +1628,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
       const blueprintClient = pinBlueprintClient(
         authzOrgId !== null && authzRole !== null
-          ? createOrgScopedBlueprintClient(c.env, authzOrgId, authzRole)
+          ? createOrgScopedBlueprintClient(c.env, authzOrgId, authzRole, !authzExists)
           : createDurableObjectBlueprintClient(c.env.BLUEPRINT_DO),
         targetProject ?? null,
       );
@@ -1711,7 +1715,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         }
       }
 
-      if (mode === "mutate" && authzOrgId !== null) {
+      if (mode !== "read" && authzOrgId !== null) {
         await recordStudioAuditLog(c.env.STUDIO_DB, {
           orgId: authzOrgId,
           projectId: targetProject ?? null,
@@ -1795,7 +1799,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       );
     }
 
-    const authz = await authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "mutate", c.req.header("x-org-id"));
+    const authz = await authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "create", c.req.header("x-org-id"));
     if (!authz.ok) {
       await recordStudioAuditLog(c.env.STUDIO_DB, {
         orgId: authz.orgId,
@@ -1905,6 +1909,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       project,
       orgId: authz.orgId,
       callerRole: authz.role,
+      create: !authz.exists,
       ...(parsedBody.data.baseRevision !== undefined ? { baseRevision: parsedBody.data.baseRevision } : {}),
       author: effectiveAuthor,
       ...(parsedBody.data.summary !== undefined ? { summary: parsedBody.data.summary } : {}),
@@ -1996,7 +2001,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     if (!resolved.ok) return c.json({ error: resolved.error }, 401);
     const project = c.req.param("project") ?? "";
     if (!PROJECT_SLUG_PATTERN.test(project)) return c.json(importError("INVALID_PROJECT_SLUG", `Invalid project slug "${project}"`), 400);
-    const authz = await authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "mutate", c.req.header("x-org-id"));
+    const authz = await authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, kind === "preview" ? "mutate" : "create", c.req.header("x-org-id"));
     if (!authz.ok) return c.json({ error: authz.error }, authz.status);
     const action = kind === "preview" ? "project.integration.import.preview" : "project.integration.import.propose";
     const effectiveAuthor = resolveEffectiveAuthor(resolved.caller);
@@ -2087,6 +2092,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         project,
         orgId: authz.orgId,
         callerRole: authz.role,
+        create: !authz.exists,
         ...(current ? { baseRevision: current.revision } : {}),
         author: effectiveAuthor,
         summary: body.summary ?? `Import API ${body.app} (${built.preview.selection.length} operation(s))`,
@@ -2200,7 +2206,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       );
     }
 
-    const authz = await authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "mutate", c.req.header("x-org-id"));
+    const authz = await authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "create", c.req.header("x-org-id"));
     if (!authz.ok) {
       await recordStudioAuditLog(c.env.STUDIO_DB, {
         orgId: authz.orgId,
@@ -2259,6 +2265,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       project,
       orgId: authz.orgId,
       callerRole: authz.role,
+      create: !authz.exists,
       ...(parsedBody.data.baseRevision !== undefined ? { baseRevision: parsedBody.data.baseRevision } : {}),
       author: effectiveAuthor,
       ...(parsedBody.data.summary !== undefined ? { summary: parsedBody.data.summary } : {}),
@@ -3858,7 +3865,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       db,
       resolved.caller,
       project,
-      "mutate",
+      "create",
       (rawJson && typeof rawJson === "object" && typeof (rawJson as { orgId?: unknown }).orgId === "string"
         ? (rawJson as { orgId: string }).orgId
         : undefined) ?? c.req.header("x-org-id"),
@@ -3933,6 +3940,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       expiresAt: data.expiresAt ?? null,
       vault: next.vault,
     };
+    const unclaimed = authz.exists ? null : await claimProject(db, project, authz.orgId);
+    if (unclaimed) return c.json({ error: unclaimed.error }, unclaimed.status);
     const saved = await writeSecret({ env: c.env, project, orgId: authz.orgId, userId: resolved.caller.userId, held, write, nowIso });
     if (!saved.ok) return c.json(changedMeanwhile(data.ref), 409);
 

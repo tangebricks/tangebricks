@@ -439,7 +439,7 @@ POST /api/projects/:project/import
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
-    guard authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "mutate", c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
+    guard authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "create", c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
     calls recordStudioAuditLog
     test resolved.caller.kind === "mcp_token" -> exits if resolved.caller.kind === "mcp_token" with its own answer
@@ -462,7 +462,7 @@ POST /api/projects/:project/ops
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
-    guard authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "mutate", c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
+    guard authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "create", c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
     calls recordStudioAuditLog
     test resolved.caller.kind === "mcp_token" -> exits if isAgentCaller && effectiveMode === "apply" with 403
@@ -487,7 +487,7 @@ POST /api/projects/:project/proposals
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
-    guard authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "mutate", c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
+    guard authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "create", c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
     calls recordStudioAuditLog
 POST /api/projects/:project/proposals/:proposalId/accept
@@ -574,11 +574,13 @@ POST /api/projects/:project/secrets
     refuses 403 if isAgentCaller
     calls recordStudioAuditLog
     calls auditOrgOf
-    guard authorizeProjectAccess(db, resolved.caller, project, "mutate", (rawJson && typeof rawJson === "object" && typeof (rawJson as { orgId?: unknown; }).orgId === "string" ? (rawJson as { orgId: string; }).orgId : undefined) ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
+    guard authorizeProjectAccess(db, resolved.caller, project, "create", (rawJson && typeof rawJson === "object" && typeof (rawJson as { orgId?: unknown; }).orgId === "string" ? (rawJson as { orgId: string; }).orgId : undefined) ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
     refuses 403 if activeSandboxForSecret || envScope === "sandbox"
     refuses 403 if livePaymentCheck.blocked [when activeSandboxForSecret || envScope === "sandbox"]
     refuses next.status if !next.ok
+    guard claimProject(db, project, authz.orgId) -> exits if unclaimed with unclaimed.status [when not (authz.exists)]
+    refuses unclaimed.status if unclaimed
     refuses bind.status if data.bindTarget
     calls writeSecretRefs
     refuses bind.status if !bind.ok [when data.bindTarget]
@@ -625,11 +627,13 @@ POST /api/projects/:project/connections
     test resolved.caller.kind === "mcp_token" -> exits if isAgentCaller with 403
     test resolved.caller.author.type === "agent" -> exits if isAgentCaller with 403
     refuses 403 if isAgentCaller
-    guard authorizeProjectAccess(db, resolved.caller, project, "mutate", (rawJson && typeof rawJson === "object" && typeof (rawJson as { orgId?: unknown; }).orgId === "string" ? (rawJson as { orgId: string; }).orgId : undefined) ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
+    guard authorizeProjectAccess(db, resolved.caller, project, "create", (rawJson && typeof rawJson === "object" && typeof (rawJson as { orgId?: unknown; }).orgId === "string" ? (rawJson as { orgId: string; }).orgId : undefined) ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
     refuses next.status if !next.ok
     refuses 403 if activeSandboxForConn || envScope === "sandbox"
     refuses 403 if livePaymentCheck.blocked [when activeSandboxForConn || envScope === "sandbox"]
+    guard claimProject(db, project, authz.orgId) -> exits if unclaimed with unclaimed.status [when not (authz.exists)]
+    refuses unclaimed.status if unclaimed
     calls recordStudioAuditLog
     refuses bind.status if data.bindTarget
     calls writeSecretRefs
@@ -1306,13 +1310,13 @@ authorizeOwner
     test caller.kind === "session" -> exits if allowed with its own answer
     calls recordStudioAuditLog
 authorizeProjectAccess
-    body fed53174
+    body 2b5f6e58
     refuses its own answer if caller.kind === "mcp_token"
     test caller.kind === "mcp_token" -> exits if caller.kind === "mcp_token" with its own answer
     refuses its own answer if projectRow && projectRow.org_id !== caller.orgId [when caller.kind === "mcp_token"]
     refuses its own answer if project !== caller.projectId [when caller.kind === "mcp_token"]
     guard boundProjectRefusal(caller.projectId) -> returned [when caller.kind === "mcp_token" && project !== caller.projectId]
-    test caller.kind === "mcp_token" -> returned [when !projectRow && mode === "read"]
+    test caller.kind === "mcp_token" -> returned [when !projectRow && mode !== "create"]
     test caller.kind === "mcp_token" [when not (projectRow)]
     calls chooseSessionCreateOrg
     test caller.kind === "mcp_token"
@@ -1328,7 +1332,7 @@ authorizeProjectAccess
     test role === "owner" -> no exit found on its result [when !canMutateProject(role, scopes, requiredScope)]
     test role === "admin" -> no exit found on its result [when !canMutateProject(role, scopes, requiredScope)]
     test role === "builder" -> no exit found on its result [when !canMutateProject(role, scopes, requiredScope)]
-    refuses its own answer if !projectRow || projectRow.org_id !== targetOrgId [when !projectRow]
+    guard refuseProjectName(db, project, targetOrgId) -> exits if refusal with its own answer [when !projectRow]
 authorizeSandboxAppRead
     body 02b776e2
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with its own answer
@@ -1364,6 +1368,9 @@ chooseSessionCreateOrg
     refuses its own answer if selected
     refuses its own answer if !memberships.some((m) => m.org_id === selected) [when selected]
     refuses its own answer if memberships.length === 0
+claimProject
+    body d0d573a4
+    guard refuseProjectName(db, project, orgId) -> exits if refusal with its own answer
 claimSandboxDeploy
     body a53c2121
 completeTokenConnection
@@ -1456,7 +1463,7 @@ handleGetProjectAuditLogs
 handleIntegrationImport
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
-    guard authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "mutate", c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
+    guard authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, kind === "preview" ? "mutate" : "create", c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
     calls recordStudioAuditLog
     calls previewIntegrationImport
@@ -1612,6 +1619,8 @@ refuseNonPlatformOperator
     test caller.kind === "mcp_token" -> exits if caller.kind === "mcp_token" with its own answer
 refuseOtherOrgProject
     body 6d27560f
+refuseProjectName
+    body efa7ac5e
 refuseRollbackTargetIfNotSucceeded
     body d0a72b47
     guard rollbackTargetRefusal(target) -> exits if !refusal with its own answer

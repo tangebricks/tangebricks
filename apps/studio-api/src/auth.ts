@@ -16,7 +16,8 @@ import { recordStudioOnboardingEvent } from "./security/token-vault.ts";
 import { instantiateStarterTemplateForProject } from "./templates.ts";
 import { emitAgentConnected } from "./agent-events.ts";
 import { recordProjectTemplate } from "./template-sample-data.ts";
-import { hasLeftoverProjectState, purgeDeletedProjects, purgeProjectState, recordProjectPurgeFailure, retryPendingProjectPurges } from "./project-purge.ts";
+import { RESERVED_PROJECT_SLUGS, refuseProjectName, reservedProjectSlugError } from "./project-claim.ts";
+import { purgeDeletedProjects, purgeProjectState, recordProjectPurgeFailure, retryPendingProjectPurges } from "./project-purge.ts";
 import type { PurgeProjectStateOptions } from "./project-purge.ts";
 
 export type StudioOrgRole = "owner" | "admin" | "builder" | "viewer";
@@ -740,19 +741,20 @@ export async function chooseSessionCreateOrg(
  * - The org and role always come from the project's `projects` row, checked against the caller's verified membership
  *   (or, for an MCP token, the token's own org and project). A client-sent org (`explicitOrgId`, from `x-org-id` or a
  *   body/query `orgId`) never grants anything: it is ignored for an existing project.
- * - A project with no row: a read is 404. A write claims the slug by creating the row, only in an org the caller can
- *   mutate: the org the client selected (one of the caller's own), else the caller's only or personal org. An MCP token
- *   ignores the client org entirely and can only write its own bound project, in its own org.
+ * - A project with no row is a 404, and nothing here ever creates one. A route whose first write may create the project
+ *   asks for mode "create" (project-claim.ts lists the rule): it is then allowed with `exists: false`, in an org the caller
+ *   can mutate (the org the client selected, one of the caller's own, else the caller's only or personal org), and the
+ *   route's write takes the name. An MCP token ignores the client org entirely and can only write its own bound project.
  */
 export async function authorizeProjectAccess(
   db: D1Like,
   caller: StudioCaller,
   project: string,
-  mode: "read" | "mutate",
+  mode: "read" | "mutate" | "create",
   explicitOrgId?: string,
   requiredScope: StudioMcpScope | "any" = "edit",
 ): Promise<
-  | { ok: true; orgId: string; role: StudioOrgRole }
+  | { ok: true; orgId: string; role: StudioOrgRole; exists: boolean }
   | {
       ok: false;
       status: 400 | 403 | 404 | 409;
@@ -775,7 +777,7 @@ export async function authorizeProjectAccess(
       )
       .bind(caller.userId, project)
       .first<{ project_id: string; org_id: string; caller_role: StudioOrgRole | null }>();
-  let projectRow = await readRow();
+  const projectRow = await readRow();
 
   // An MCP token is bound to one project; any other project, in its org or not, is refused.
   if (caller.kind === "mcp_token") {
@@ -806,7 +808,7 @@ export async function authorizeProjectAccess(
     }
   }
 
-  if (!projectRow && mode === "read") {
+  if (!projectRow && mode !== "create") {
     return {
       ok: false,
       status: 404,
@@ -866,7 +868,7 @@ export async function authorizeProjectAccess(
         error: { code: "FORBIDDEN_ROLE", message: "Caller lacks read permission for project" },
       };
     }
-    return { ok: true, orgId: targetOrgId, role };
+    return { ok: true, orgId: targetOrgId, role, exists: true };
   }
 
   if (!canMutateProject(role, scopes, requiredScope)) {
@@ -883,50 +885,12 @@ export async function authorizeProjectAccess(
     };
   }
 
-  // A write to a project with no row claims it: the row is created in the authorised org, and from then on it is the
-  // only source of the project's org. If another org's claim won a race, this caller is refused.
   if (!projectRow) {
-    if (RESERVED_PROJECT_SLUGS.has(project)) {
-      return { ok: false, status: 400, orgId: targetOrgId, role, error: reservedProjectSlugError(project) };
-    }
-    // A slug that still carries a deleted project's state (a purge marker, or another org's history or rows) is claimed
-    // only through project create, which purges it first (project-purge.ts). A write here would land on that state.
-    if (await hasLeftoverProjectState(db, project, targetOrgId)) {
-      return {
-        ok: false,
-        status: 409,
-        orgId: targetOrgId,
-        role,
-        error: {
-          code: "PROJECT_NOT_CREATED",
-          message: `Project "${project}" does not exist; create the project first`,
-        },
-      };
-    }
-    await db
-      .prepare(
-        `INSERT INTO projects (project_id, org_id, current_revision, semantic_hash, updated_at)
-         VALUES (?, ?, 0, ?, ?)
-         ON CONFLICT(project_id) DO NOTHING`,
-      )
-      .bind(project, targetOrgId, semanticHash(createEmptyBlueprint(project)), new Date().toISOString())
-      .run();
-    projectRow = await readRow();
-    if (!projectRow || projectRow.org_id !== targetOrgId) {
-      return {
-        ok: false,
-        status: 403,
-        orgId: projectRow?.org_id ?? targetOrgId,
-        role: null,
-        error: {
-          code: "FORBIDDEN_ORG",
-          message: "Access denied: project belongs to another organization",
-        },
-      };
-    }
+    const refusal = await refuseProjectName(db, project, targetOrgId);
+    if (refusal) return { ...refusal, orgId: targetOrgId, role };
   }
 
-  return { ok: true, orgId: targetOrgId, role };
+  return { ok: true, orgId: targetOrgId, role, exists: projectRow !== null };
 }
 
 /**
@@ -1372,16 +1336,6 @@ function mcpTokenSummary(row: McpTokenSummaryRow) {
     lastUsedAt: row.last_used_at,
     revokedAt: row.revoked_at,
   };
-}
-
-/**
- * Slugs no new project may take. `default` is the project id that connection rows carry when no project is given, so a
- * project with that slug would see them as its own.
- */
-const RESERVED_PROJECT_SLUGS: ReadonlySet<string> = new Set(["default"]);
-
-function reservedProjectSlugError(project: string): { code: "PROJECT_SLUG_RESERVED"; message: string } {
-  return { code: "PROJECT_SLUG_RESERVED", message: `The project name "${project}" is reserved; choose a different name` };
 }
 
 const CreateOrgProjectBodySchema = z.object({
@@ -3552,20 +3506,22 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
       .prepare("UPDATE projects SET current_revision = ?, semantic_hash = ?, updated_at = ? WHERE project_id = ? AND org_id = ?")
       .bind(initialRevision, initialHash, nowIso, projectSlug, orgId)
       .run();
-    if (setUp.meta?.changes !== 1) {
+    const nameLost = async () => {
       const holder = await db.prepare("SELECT org_id FROM projects WHERE project_id = ? LIMIT 1").bind(projectSlug).first<{ org_id: string }>();
       const error = holder
         ? { code: "PROJECT_ALREADY_EXISTS", message: `Project "${projectSlug}" belongs to another organization` }
         : { code: "PROJECT_NOT_CREATED", message: `Project "${projectSlug}" was removed while it was being created; create it again` };
       return c.json({ error }, 409);
-    }
+    };
+    if (setUp.meta?.changes !== 1) return nameLost();
 
     let templateImport: Response | null = null;
+    let placed: Response | null = null;
     if (c.env.BLUEPRINT_DO) {
       const doId = c.env.BLUEPRINT_DO.idFromName(projectSlug);
       const stub = c.env.BLUEPRINT_DO.get(doId);
       if (templateInst) {
-        templateImport = await stub.fetch("http://blueprint-do/import", {
+        placed = templateImport = await stub.fetch("http://blueprint-do/import", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
@@ -3578,13 +3534,16 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
           }),
         });
       } else {
-        await stub.fetch("http://blueprint-do/init", {
+        placed = await stub.fetch("http://blueprint-do/init", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ project: projectSlug, orgId }),
         });
       }
     }
+
+    // The Blueprint object asks who holds the project before it writes: it was removed, or is another organization's by now.
+    if (placed?.status === 403 || placed?.status === 404) return nameLost();
 
     // Story 8.12: a project made from a template gets the template's sample rows on its first sandbox deploy, recorded
     // only when the Blueprint DO took the template's import (at the revision it answered); a blank project is no

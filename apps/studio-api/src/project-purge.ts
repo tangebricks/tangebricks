@@ -16,7 +16,7 @@ import type { SandboxDoNamespace, SandboxDoRpc } from "./sandbox-do.ts";
 //     the project is initialised, whether or not a marker is there (this also clears state left by deletes made before
 //     this fix). Only the request whose insert made the row purges (a lost race is refused with 409). If the purge
 //     fails, the marker is kept (or written) and the claim this request made is given back (503).
-//  3. A write that implicitly claims a slug with no project row (authorizeProjectAccess) is refused while the slug
+//  3. A first write that would claim a slug with no project row (project-claim.ts) is refused while the slug
 //     carries leftover state (a purge marker, or another org's history or rows); the project has to be created through
 //     the create route, which purges first. Migration 0009 (and a once-per-isolate step in ensureStudioD1Schema) writes
 //     markers for slugs left with state by deletes made before this fix.
@@ -265,14 +265,14 @@ const LEFTOVER_STATE_TABLES: readonly string[] = [
 
 /**
  * Whether a slug with no projects row still carries state of a deleted project that `orgId` must not inherit: a pending
- * purge marker, audit history of another org, or per-project rows of any org (the caller's own too: late writes of a
+ * purge marker, audit history of another org (of changes made: a refused request leaves no project), or per-project rows of any org (the caller's own too: late writes of a
  * deploy that outlived its project's delete). A write must not claim such a slug; project create purges it first. A
  * table that does not exist yet holds nothing.
  */
 export async function hasLeftoverProjectState(db: D1Like, project: string, orgId: string): Promise<boolean> {
   const checks: Array<{ sql: string; binds: unknown[] }> = [
     { sql: "SELECT 1 AS hit FROM studio_project_purges WHERE project_id = ? LIMIT 1", binds: [project] },
-    { sql: "SELECT 1 AS hit FROM studio_audit_log WHERE project_id = ? AND org_id IS NOT ? LIMIT 1", binds: [project, orgId] },
+    { sql: "SELECT 1 AS hit FROM studio_audit_log WHERE project_id = ? AND org_id IS NOT ? AND status = 'succeeded' LIMIT 1", binds: [project, orgId] },
     ...LEFTOVER_STATE_TABLES.map((table) => ({ sql: `SELECT 1 AS hit FROM ${table} WHERE project_id = ? LIMIT 1`, binds: [project] })),
   ];
   for (const check of checks) {
