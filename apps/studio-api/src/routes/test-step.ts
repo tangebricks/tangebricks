@@ -13,7 +13,7 @@ import type { ProjectDataSchemas } from "../project-data-store.ts";
 import type { PinnedNodeOutput, ProjectStatePayload, StudioApiEnv } from "../blueprint-do.ts";
 import { decryptSecretValue } from "../secrets-vault.ts";
 import { runPlace, secretServes, secretsLeftOutOfRun } from "../secret-scope.ts";
-import { storedConnectionsFor } from "../run-connections.ts";
+import { secretInFieldName, storedConnectionsFor } from "../run-connections.ts";
 import { stepsForRun } from "../step-connections.ts";
 import { recordStudioOnboardingEvent } from "../security/token-vault.ts";
 import { ensureTelemetryTables, isTelemetryPreviewTruncated, listRunRecords, listStepEventsForRun, redactTelemetryPayload } from "@tangebricks/telemetry";
@@ -511,8 +511,7 @@ export function createPinRoutes() {
       secretValues,
     });
     // Redaction hides values, not field names, so a pin with a secret as a field's name is not stored.
-    const toStore = JSON.stringify(redactedOutput) ?? "";
-    if ([...secretValues].some((value) => value.length >= 8 && toStore.includes(JSON.stringify(value).slice(1, -1)))) {
+    if (secretInFieldName(redactedOutput, secretValues)) {
       return c.json(
         {
           error: {

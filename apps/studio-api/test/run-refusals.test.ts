@@ -290,13 +290,15 @@ describe("the input of a step test, and pins", () => {
         app: "slack",
         authType: "bearer",
         label: "Slack",
-        credentials: { accessToken: "stored_value_1234" },
+        credentials: { accessToken: "stored_value_1234", username: "customer", accountId: "12345678" },
       },
       CONN_KEY,
     );
     const res = await pin(w, JSON.stringify({ output: { echoed: "sent with stored_value_1234" }, sourceRunId: "stored_value_1234" }));
     expect(res.status, res.text).toBe(200);
     expect((await pin(w, JSON.stringify({ output: { nested: { stored_value_1234: 1 } } }))).body.error?.code).toBe("SECRET_NOT_PINNABLE");
+    // A stored word inside an ordinary name, and a number, are no secret in a field's name.
+    expect((await pin(w, JSON.stringify({ output: { customer_id: 5, order: 9912345678001, list: [1, 2] } }))).status).toBe(200);
     expect(res.text + JSON.stringify(await pins(w))).not.toContain("stored_value_1234");
   });
 });
