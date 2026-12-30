@@ -226,7 +226,7 @@ export async function failRealDeploy(
     });
   else if (error instanceof CloudflareNetworkError) refusal = new StudioDeployRefusal("CLOUDFLARE_UNREACHABLE", message, 502, { partial });
   else if (error instanceof CloudflareMalformedError) refusal = new StudioDeployRefusal("CLOUDFLARE_ERROR", message, 502, { partial });
-  else if (error instanceof RequestGuardError) refusal = new StudioDeployRefusal("GUARD_REFUSED", message, 403, { partial });
+  else if (error instanceof RequestGuardError) refusal = new StudioDeployRefusal(error.code, message, 403, { partial });
   else if (error instanceof StudioDeployClientConfigError) refusal = new StudioDeployRefusal(error.code, message, 500, { partial });
   else if (error instanceof UnsignedWebhooksRefusedError)
     refusal = new StudioDeployRefusal(error.code, message, error.status, { partial }); // story 14.2

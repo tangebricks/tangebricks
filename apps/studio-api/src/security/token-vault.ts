@@ -2,6 +2,7 @@ import type { D1Like } from "@tangebricks/sdk";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
 import { ENVIRONMENT_OF_PROJECT_ORG } from "../project-org.ts";
+import { looksLikeSignInStandIn, signInStandIn } from "./cloudflare-stand-in.ts";
 
 export interface TokenResolutionContext {
   actor: string;
@@ -159,6 +160,8 @@ export interface DeployTokenMetadata {
   pending?: true;
   /** Story 11.11: when it was saved pending (a pending token older than PENDING_DEPLOY_TOKEN_TTL_MS is revoked). */
   pendingAt?: string;
+  /** Story 16.6: connected by signing in at Cloudflare, not by pasting a token (security/cloudflare-sign-in.ts). */
+  signedIn?: true;
 }
 
 /** Story 11.11: how long a pending token waits for its Re-check before it is revoked (lazily, on the next token call). */
@@ -201,7 +204,8 @@ export interface DeployTokenAuditEntry {
 
 export interface SealDeployTokenInput {
   orgId: string;
-  accountId: string;
+  /** Left out only for a sign-in, whose account is chosen later. */
+  accountId?: string;
   accountName?: string;
   plaintextToken: string;
   scopes?: string[];
@@ -209,6 +213,8 @@ export interface SealDeployTokenInput {
   lastVerifiedAt?: string | null;
   /** Story 11.11: save it pending (no permission check passed yet): see DeployTokenMetadata.pending. */
   pending?: boolean;
+  /** Story 16.6: a Cloudflare sign-in; its account is chosen later, so it has none yet and must be pending. */
+  signIn?: { clientId: string; expiresAt: string; choiceJson: string };
 }
 
 export interface RevokeDeployTokenOptions {
@@ -257,6 +263,7 @@ interface DeployTokenRow {
   revoked_at: string | null;
   last_check_json?: string | null;
   pending_at?: string | null;
+  auth_kind?: string | null;
 }
 
 interface DeployTokenAuditRow {
@@ -406,6 +413,7 @@ function rowToMetadata(row: DeployTokenRow): DeployTokenMetadata {
     revokedAt: row.revoked_at ?? null,
     lastCheck: parseLastCheck(row.last_check_json),
     ...(row.pending_at ? { pending: true as const, pendingAt: row.pending_at } : {}),
+    ...(row.auth_kind === "oauth" ? { signedIn: true as const } : {}),
   };
 }
 
@@ -460,18 +468,16 @@ async function recordTokenAuditEntry(
   };
 }
 
-export async function sealDeployToken(db: D1Like, input: SealDeployTokenInput, envOrKek?: StudioApiEnv | TokenKekConfig): Promise<DeployTokenMetadata> {
-  await ensureStudioD1Schema(db);
+/** A token's text as deploy_tokens keeps it: encrypted with its own fresh key, which is wrapped with the KEK. */
+export interface SealedTokenText {
+  ciphertext: string;
+  iv: string;
+  wrappedDek: string;
+  dekIv: string;
+  kekVersion: number;
+}
 
-  const plaintext = input.plaintextToken.trim();
-  if (!plaintext) {
-    throw new DeployTokenVaultError("INVALID_TOKEN_INPUT", "Cloudflare API token value must not be empty");
-  }
-  const accountId = input.accountId.trim();
-  if (!accountId) {
-    throw new DeployTokenVaultError("INVALID_TOKEN_INPUT", "Cloudflare accountId must not be empty");
-  }
-
+export async function sealTokenText(plaintext: string, envOrKek?: StudioApiEnv | TokenKekConfig): Promise<SealedTokenText> {
   const { currentKek, currentKekVersion } = resolveKekConfig(envOrKek);
 
   // 1. Generate a fresh random 256-bit DEK and 96-bit IV for the token ciphertext
@@ -489,10 +495,36 @@ export async function sealDeployToken(db: D1Like, input: SealDeployTokenInput, e
   // Zero out raw DEK bytes in memory after wrapping
   rawDek.fill(0);
 
+  return {
+    ciphertext: bytesToBase64(new Uint8Array(ciphertextBuffer)),
+    iv: bytesToBase64(tokenIv),
+    wrappedDek: bytesToBase64(new Uint8Array(wrappedDekBuffer)),
+    dekIv: bytesToBase64(dekIv),
+    kekVersion: currentKekVersion,
+  };
+}
+
+export async function sealDeployToken(db: D1Like, input: SealDeployTokenInput, envOrKek?: StudioApiEnv | TokenKekConfig): Promise<DeployTokenMetadata> {
+  await ensureStudioD1Schema(db);
+
+  const plaintext = input.plaintextToken.trim();
+  if (!plaintext) {
+    throw new DeployTokenVaultError("INVALID_TOKEN_INPUT", "Cloudflare API token value must not be empty");
+  }
+  if (!input.signIn && looksLikeSignInStandIn(plaintext)) {
+    throw new DeployTokenVaultError("INVALID_TOKEN_INPUT", "This is not a Cloudflare API token");
+  }
+  const accountId = input.accountId?.trim() ?? "";
+  if (!accountId && !(input.signIn && input.pending)) {
+    throw new DeployTokenVaultError("INVALID_TOKEN_INPUT", "Cloudflare accountId must not be empty");
+  }
+
+  const sealed = await sealTokenText(plaintext, envOrKek);
+
   const tokenRef = generateTokenRef();
   const nowIso = new Date().toISOString();
   const accountName = input.accountName?.trim() || `Account ${accountId.slice(0, 6)}`;
-  const tokenLast4 = computeTokenLast4(plaintext);
+  const tokenLast4 = input.signIn ? "" : computeTokenLast4(plaintext);
   const scopes = input.scopes ?? ["workers_scripts:write", "d1:write", "queues:write", "account:read"];
   const lastVerifiedAt = input.pending ? null : input.lastVerifiedAt !== undefined ? input.lastVerifiedAt : nowIso;
   const pendingAt = input.pending ? nowIso : null;
@@ -502,8 +534,9 @@ export async function sealDeployToken(db: D1Like, input: SealDeployTokenInput, e
       `INSERT INTO deploy_tokens (
         token_ref, org_id, account_id, account_name, token_last4, scopes, status,
         ciphertext, iv, wrapped_dek, dek_iv, kek_version,
-        created_by, created_at, last_verified_at, revoked_at, pending_at
-      ) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+        created_by, created_at, last_verified_at, revoked_at, pending_at,
+        auth_kind, oauth_client_id, oauth_expires_at, oauth_choice_json
+      ) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`,
     )
     .bind(
       tokenRef,
@@ -512,15 +545,19 @@ export async function sealDeployToken(db: D1Like, input: SealDeployTokenInput, e
       accountName,
       tokenLast4,
       JSON.stringify(scopes),
-      bytesToBase64(new Uint8Array(ciphertextBuffer)),
-      bytesToBase64(tokenIv),
-      bytesToBase64(new Uint8Array(wrappedDekBuffer)),
-      bytesToBase64(dekIv),
-      currentKekVersion,
+      sealed.ciphertext,
+      sealed.iv,
+      sealed.wrappedDek,
+      sealed.dekIv,
+      sealed.kekVersion,
       input.createdBy,
       nowIso,
       lastVerifiedAt,
       pendingAt,
+      input.signIn ? "oauth" : null,
+      input.signIn?.clientId ?? null,
+      input.signIn?.expiresAt ?? null,
+      input.signIn?.choiceJson ?? null,
     )
     .run();
 
@@ -532,13 +569,14 @@ export async function sealDeployToken(db: D1Like, input: SealDeployTokenInput, e
     tokenLast4,
     scopes,
     status: "active",
-    kekVersion: currentKekVersion,
+    kekVersion: sealed.kekVersion,
     createdBy: input.createdBy,
     createdAt: nowIso,
     lastVerifiedAt,
     revokedAt: null,
     lastCheck: null,
     ...(pendingAt ? { pending: true as const, pendingAt } : {}),
+    ...(input.signIn ? { signedIn: true as const } : {}),
   };
 }
 
@@ -576,13 +614,14 @@ export async function revokePendingDeployToken(
 /**
  * Story 11.21: drops the sealed copy of pending tokens that are no longer active (a Re-check found them invalid, expired
  * or revoked at Cloudflare). Such a token can never connect and no use may decrypt a pending token, so the blob is dead.
+ * Not that of a Cloudflare sign-in (story 16.6): it is still needed to end the access at Cloudflare.
  */
 async function wipeDeadPendingCiphertext(db: D1Like, where: { tokenRef: string } | { orgId: string }): Promise<void> {
   const [column, value] = "tokenRef" in where ? ["token_ref", where.tokenRef] : ["org_id", where.orgId];
   await db
     .prepare(
       `UPDATE deploy_tokens SET ciphertext = NULL, iv = NULL, wrapped_dek = NULL, dek_iv = NULL
-       WHERE ${column} = ? AND pending_at IS NOT NULL AND status <> 'active' AND ciphertext IS NOT NULL`,
+       WHERE ${column} = ? AND pending_at IS NOT NULL AND status <> 'active' AND ciphertext IS NOT NULL AND auth_kind IS NULL`,
     )
     .bind(value)
     .run();
@@ -590,14 +629,15 @@ async function wipeDeadPendingCiphertext(db: D1Like, where: { tokenRef: string }
 
 /**
  * Story 11.11: revokes the org's pending tokens older than the TTL (no scheduled handler, so token calls run it). Story
- * 11.21: and drops the sealed copy of any pending token that is no longer active, whatever its age.
+ * 11.21: and drops the sealed copy of any pending token that is no longer active, whatever its age. A Cloudflare sign-in
+ * nobody finished is not ended here: Cloudflare is told too (endUnfinishedSignIns, security/cloudflare-sign-in.ts).
  */
 export async function sweepExpiredPendingDeployTokens(db: D1Like, orgId: string, nowMs = Date.now()): Promise<string[]> {
   await ensureStudioD1Schema(db);
   await wipeDeadPendingCiphertext(db, { orgId });
   const cutoff = new Date(nowMs - PENDING_DEPLOY_TOKEN_TTL_MS).toISOString();
   const rows = await db
-    .prepare("SELECT token_ref FROM deploy_tokens WHERE org_id = ? AND status = 'active' AND pending_at IS NOT NULL AND pending_at <= ?")
+    .prepare("SELECT token_ref FROM deploy_tokens WHERE org_id = ? AND status = 'active' AND pending_at IS NOT NULL AND pending_at <= ? AND auth_kind IS NULL")
     .bind(orgId, cutoff)
     .all<{ token_ref: string }>();
   const swept: string[] = [];
@@ -608,7 +648,7 @@ export async function sweepExpiredPendingDeployTokens(db: D1Like, orgId: string,
 }
 
 /** Rows a D1 write changed (D1 reports meta.changes; a fake may report changes at the top level). */
-function changedRows(result: unknown): number {
+export function changedRows(result: unknown): number {
   const r = result as { meta?: { changes?: number }; changes?: number } | null | undefined;
   return Number(r?.meta?.changes ?? r?.changes ?? 0);
 }
@@ -617,10 +657,54 @@ function changedRows(result: unknown): number {
 export async function listPendingDeployTokenRefs(db: D1Like, orgId: string, createdBy: string): Promise<string[]> {
   await ensureStudioD1Schema(db);
   const rows = await db
-    .prepare("SELECT token_ref FROM deploy_tokens WHERE org_id = ? AND created_by = ? AND status = 'active' AND pending_at IS NOT NULL ORDER BY created_at ASC")
+    .prepare(
+      "SELECT token_ref FROM deploy_tokens WHERE org_id = ? AND created_by = ? AND status = 'active' AND pending_at IS NOT NULL AND auth_kind IS NULL ORDER BY created_at ASC",
+    )
     .bind(orgId, createdBy)
     .all<{ token_ref: string }>();
   return (rows.results ?? []).map((r) => r.token_ref);
+}
+
+/** Opens what sealTokenText sealed; a changed or foreign value is TOKEN_TAMPERED. */
+export async function openTokenText(sealed: SealedTokenText, tokenRef: string, envOrKek?: StudioApiEnv | TokenKekConfig): Promise<string> {
+  const kekSecret = resolveKekForVersion(sealed.kekVersion, envOrKek, tokenRef);
+  const kekKey = await deriveKekCryptoKey(kekSecret);
+
+  let rawDekBytes: Uint8Array<ArrayBuffer>;
+  try {
+    const wrappedDekBytes = base64ToBytes(sealed.wrappedDek);
+    const dekIvBytes = base64ToBytes(sealed.dekIv);
+    const unwrappedBuffer = await crypto.subtle.decrypt({ name: "AES-GCM", iv: dekIvBytes }, kekKey, wrappedDekBytes);
+    rawDekBytes = new Uint8Array(unwrappedBuffer);
+  } catch (err) {
+    if (err instanceof DeployTokenVaultError) {
+      throw err;
+    }
+    throw new DeployTokenVaultError(
+      "TOKEN_TAMPERED",
+      `Failed to unwrap DEK for token "${tokenRef}" (ciphertext or wrapped_dek integrity check failed)`,
+      tokenRef,
+    );
+  }
+
+  let plaintext: string;
+  try {
+    const dekKey = await importRawDekCryptoKey(rawDekBytes);
+    const cipherBytes = base64ToBytes(sealed.ciphertext);
+    const ivBytes = base64ToBytes(sealed.iv);
+    const plainBuffer = await crypto.subtle.decrypt({ name: "AES-GCM", iv: ivBytes }, dekKey, cipherBytes);
+    plaintext = new TextDecoder().decode(plainBuffer);
+  } catch (err) {
+    rawDekBytes.fill(0);
+    if (err instanceof DeployTokenVaultError) {
+      throw err;
+    }
+    throw new DeployTokenVaultError("TOKEN_TAMPERED", `Failed to decrypt ciphertext for token "${tokenRef}" (AES-GCM authentication tag mismatch)`, tokenRef);
+  }
+
+  rawDekBytes.fill(0);
+
+  return plaintext;
 }
 
 /**
@@ -643,7 +727,7 @@ export async function decryptToken(
       `SELECT
         token_ref, org_id, account_id, account_name, token_last4, scopes, status,
         ciphertext, iv, wrapped_dek, dek_iv, kek_version,
-        created_by, created_at, last_verified_at, revoked_at, pending_at
+        created_by, created_at, last_verified_at, revoked_at, pending_at, auth_kind
       FROM deploy_tokens
       WHERE token_ref = ?
       LIMIT 1`,
@@ -667,42 +751,14 @@ export async function decryptToken(
     );
   }
 
-  const kekSecret = resolveKekForVersion(Number(row.kek_version), envOrKek, tokenRef);
-  const kekKey = await deriveKekCryptoKey(kekSecret);
-
-  let rawDekBytes: Uint8Array<ArrayBuffer>;
-  try {
-    const wrappedDekBytes = base64ToBytes(row.wrapped_dek);
-    const dekIvBytes = base64ToBytes(row.dek_iv);
-    const unwrappedBuffer = await crypto.subtle.decrypt({ name: "AES-GCM", iv: dekIvBytes }, kekKey, wrappedDekBytes);
-    rawDekBytes = new Uint8Array(unwrappedBuffer);
-  } catch (err) {
-    if (err instanceof DeployTokenVaultError) {
-      throw err;
-    }
-    throw new DeployTokenVaultError(
-      "TOKEN_TAMPERED",
-      `Failed to unwrap DEK for token "${tokenRef}" (ciphertext or wrapped_dek integrity check failed)`,
-      tokenRef,
-    );
-  }
-
-  let plaintext: string;
-  try {
-    const dekKey = await importRawDekCryptoKey(rawDekBytes);
-    const cipherBytes = base64ToBytes(row.ciphertext);
-    const ivBytes = base64ToBytes(row.iv);
-    const plainBuffer = await crypto.subtle.decrypt({ name: "AES-GCM", iv: ivBytes }, dekKey, cipherBytes);
-    plaintext = new TextDecoder().decode(plainBuffer);
-  } catch (err) {
-    rawDekBytes.fill(0);
-    if (err instanceof DeployTokenVaultError) {
-      throw err;
-    }
-    throw new DeployTokenVaultError("TOKEN_TAMPERED", `Failed to decrypt ciphertext for token "${tokenRef}" (AES-GCM authentication tag mismatch)`, tokenRef);
-  }
-
-  rawDekBytes.fill(0);
+  // Story 16.6: a sign-in's access token stays with the sender of a request; everyone else gets its stand-in.
+  // It is opened here all the same, so a sign-in that cannot be opened stops the work before it starts.
+  const opened = await openTokenText(
+    { ciphertext: row.ciphertext, iv: row.iv, wrappedDek: row.wrapped_dek, dekIv: row.dek_iv, kekVersion: Number(row.kek_version) },
+    tokenRef,
+    envOrKek,
+  );
+  const plaintext = row.auth_kind === "oauth" ? await signInStandIn(row.token_ref, resolveKekConfig(envOrKek).currentKek) : opened;
 
   await recordTokenAuditEntry(db, {
     tokenRef: row.token_ref,
@@ -771,6 +827,7 @@ export async function rotateDeployTokenKek(
     toKek: string;
     orgId?: string;
   },
+  passesLeft = 3,
 ): Promise<RotateKekResult> {
   await ensureStudioD1Schema(db);
 
@@ -797,6 +854,7 @@ export async function rotateDeployTokenKek(
   const oldKekKey = await deriveKekCryptoKey(options.fromKek);
   const newKekKey = await deriveKekCryptoKey(options.toKek);
   const rotatedTokenRefs: string[] = [];
+  let changedMeanwhile = false;
 
   for (const row of rows.results ?? []) {
     if (!row.wrapped_dek || !row.dek_iv) continue;
@@ -815,17 +873,20 @@ export async function rotateDeployTokenKek(
     const rewrappedDekBuffer = await crypto.subtle.encrypt({ name: "AES-GCM", iv: nextDekIv }, newKekKey, rawDekBytes);
     rawDekBytes.fill(0);
 
-    await db
+    // A sign-in renewed meanwhile (story 16.6) has a new key of its own: the old one must not be written over it.
+    const rewrapped = await db
       .prepare(
         `UPDATE deploy_tokens
          SET wrapped_dek = ?, dek_iv = ?, kek_version = ?
-         WHERE token_ref = ?`,
+         WHERE token_ref = ? AND wrapped_dek = ?`,
       )
-      .bind(bytesToBase64(new Uint8Array(rewrappedDekBuffer)), bytesToBase64(nextDekIv), options.toKekVersion, row.token_ref)
+      .bind(bytesToBase64(new Uint8Array(rewrappedDekBuffer)), bytesToBase64(nextDekIv), options.toKekVersion, row.token_ref, row.wrapped_dek)
       .run();
 
-    rotatedTokenRefs.push(row.token_ref);
+    if (changedRows(rewrapped) > 0) rotatedTokenRefs.push(row.token_ref);
+    else changedMeanwhile = true;
   }
+  if (changedMeanwhile && passesLeft > 0) rotatedTokenRefs.push(...(await rotateDeployTokenKek(db, options, passesLeft - 1)).rotatedTokenRefs);
 
   return {
     fromKekVersion: options.fromKekVersion,
@@ -842,7 +903,7 @@ export async function getDeployTokenMetadata(db: D1Like, tokenRef: string, orgId
       `SELECT
         token_ref, org_id, account_id, account_name, token_last4, scopes, status,
         ciphertext, iv, wrapped_dek, dek_iv, kek_version,
-        created_by, created_at, last_verified_at, revoked_at, last_check_json, pending_at
+        created_by, created_at, last_verified_at, revoked_at, last_check_json, pending_at, auth_kind
       FROM deploy_tokens
       WHERE token_ref = ?
       LIMIT 1`,
@@ -862,7 +923,7 @@ export async function listOrgDeployTokens(db: D1Like, orgId: string): Promise<De
       `SELECT
         token_ref, org_id, account_id, account_name, token_last4, scopes, status,
         ciphertext, iv, wrapped_dek, dek_iv, kek_version,
-        created_by, created_at, last_verified_at, revoked_at, last_check_json, pending_at
+        created_by, created_at, last_verified_at, revoked_at, last_check_json, pending_at, auth_kind
       FROM deploy_tokens
       WHERE org_id = ? AND pending_at IS NULL
       ORDER BY created_at DESC`,

@@ -84,7 +84,7 @@ class CountLagError extends CloudflareMalformedError {}
  * client rethrows it unchanged, with no retry, so it is reported as a refusal, not as Cloudflare being unreachable.
  */
 export class RequestGuardError extends Error {
-  readonly code = "GUARD_REFUSED" as const;
+  readonly code: string = "GUARD_REFUSED";
   constructor(message: string) {
     super(message);
     this.name = "RequestGuardError";

@@ -108,7 +108,7 @@ export const UNUSED_ALLOWLIST: readonly UnusedAllowance[] = [
   {
     file: "packages/deploy/src/provisioner/cloudflare.ts",
     kind: "exports",
-    names: ["API_BASE", "CLOUDFLARE_REQUESTS_PER_WINDOW", "LIST_PAGE_SIZE", "sqlKindOf"],
+    names: ["CLOUDFLARE_REQUESTS_PER_WINDOW", "LIST_PAGE_SIZE", "sqlKindOf"],
     reason: REASON.proofInput,
   },
   { file: "packages/deploy/src/provisioner/cloudflare.ts", kind: "types", names: ["Outcome"], reason: REASON.proofInput },

@@ -72,6 +72,8 @@ function isIntentionallyPublicRoute(method: string, path: string): boolean {
   if (path === "/api/integrations/:app/oauth/callback" || path === "/api/connections/oauth/:app/callback") {
     return true;
   }
+  // Bound to its state as the two above; it sends every caller back to Studio's page (cloudflare-sign-in.test.ts).
+  if (method === "GET" && path === "/api/cloudflare/sign-in/callback") return true;
   // Telemetry & log ingestion endpoints use x-px-telemetry-signature HMAC rather than session cookies
   if (method === "POST" && (path === "/api/projects/:project/telemetry" || path === "/api/projects/:project/environments/:envName/logs")) {
     return true;

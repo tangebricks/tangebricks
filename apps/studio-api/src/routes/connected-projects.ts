@@ -6,6 +6,7 @@ import { recordStudioAuditLog, resolveStudioCaller } from "../auth.ts";
 import type { StudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
+import { CloudflareSignInError, cloudflareFetch } from "../security/cloudflare-sign-in.ts";
 import { isUsableDeployToken, decryptToken, getDeployTokenMetadata } from "../security/token-vault.ts";
 import {
   CloudflareApiError,
@@ -282,8 +283,8 @@ export function createConnectedProjectRoutes(appOptions: ConnectedProjectRoutesO
       return { ok: false, error: "TOKEN_UNAVAILABLE" };
     }
     // Analytics reads draw on their own per-account budget (the default), never the deploy budget.
-    const query = (sql: string) =>
-      queryAnalyticsEngineSql({ accountId: meta.accountId, token, sql, fetch: appOptions.deploy?.fetch ?? ((request) => fetch(request)) });
+    const send = cloudflareFetch(env, appOptions.deploy?.fetch ?? ((request) => fetch(request)));
+    const query = (sql: string) => queryAnalyticsEngineSql({ accountId: meta.accountId, token, sql, fetch: send });
     try {
       const groups = summarizeTrafficRows(await query(buildRouteGroupTrafficSql(row.dataset, window)));
       // Flip dates over the whole retention, not the viewer's window. A failure here leaves the traffic shown.
@@ -297,7 +298,7 @@ export function createConnectedProjectRoutes(appOptions: ConnectedProjectRoutesO
     } catch (error) {
       if (error instanceof AnalyticsResponseTooLargeError) return { ok: false, error: "ANALYTICS_TOO_LARGE" };
       if (error instanceof CloudflareApiError && (error.status === 401 || error.status === 403)) return { ok: false, error: "ANALYTICS_FORBIDDEN" };
-      if (error instanceof RequestGuardError) return { ok: false, error: "GUARD_REFUSED" };
+      if (error instanceof RequestGuardError) return { ok: false, error: error instanceof CloudflareSignInError ? "TOKEN_UNAVAILABLE" : "GUARD_REFUSED" };
       return { ok: false, error: "ANALYTICS_UNAVAILABLE" };
     }
   }
