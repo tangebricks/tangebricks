@@ -10,8 +10,8 @@ import { STEP_UP_CHECKS, emailProven, requireStepUp } from "./step-up.ts";
 import { newTotpSecret, otpauthUrl } from "./totp.ts";
 import {
   TWO_FACTOR_REQUIRED,
-  consumeChallenge,
   createChallenge,
+  endChallenge,
   findChallenge,
   newRecoveryCodes,
   parseCode,
@@ -290,11 +290,10 @@ export function registerTwoFactorRoutes(router: Hono<AuthAppEnv>, options: TwoFa
       const owner = await db.prepare('SELECT "email" FROM "user" WHERE "id" = ?').bind(challenge.userId).first<{ email: string }>();
       if (owner) await notify(c, challenge.userId, owner.email, "recoveryUsed");
     }
-    if (!(await consumeChallenge(db, body.data.challenge))) return expired();
 
     const auth = createBetterAuth(c.env, c.req.url, options.sessionDuration, undefined, {
       passwords: options.passwords,
-      secondFactorPassedBy: { id: challenge.userId, email: challenge.email },
+      secondFactorPassedBy: { id: challenge.userId, email: challenge.email, endWaiting: (sessionId) => endChallenge(db, body.data.challenge, sessionId) },
     });
     const complete = (auth.api as unknown as { completeSecondFactor: (input: unknown) => Promise<Response> }).completeSecondFactor;
     const res = await complete({ body: { remember: challenge.remember }, headers: c.req.raw.headers, asResponse: true });

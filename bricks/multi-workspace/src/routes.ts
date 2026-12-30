@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { MiddlewareHandler } from "hono";
 import { z } from "zod";
-import { refuseApiKeyCaller, requirePermission, secondFactorOf, systemScope } from "@tangebricks/sdk";
+import { madeDuringMembershipSql, refuseApiKeyCaller, requirePermission, secondFactorOf, systemScope } from "@tangebricks/sdk";
 import type { WorkspaceDeletionGuard, D1Like, TwoFactorRuleImpact } from "@tangebricks/sdk";
 import type { AuthUser, WorkspaceEnv, WorkspaceRole } from "./middleware.ts";
 import { WORKSPACE_PERMISSIONS } from "./permissions.ts";
@@ -42,6 +42,27 @@ const JOINED_NOW = "strftime('%Y-%m-%d %H:%M:%f', 'now')";
 
 /** Role order for invites and member removal. */
 const ROLE_RANK: Record<WorkspaceRole, number> = { member: 1, admin: 2, owner: 3 };
+
+const rankSql = (role: string): string => `CASE ${role} WHEN 'owner' THEN 3 WHEN 'admin' THEN 2 WHEN 'member' THEN 1 END`;
+
+/**
+ * SQL that is 1 while an invite's maker can still grant it (stories 1.10 and 14.22): they are a member at or above its role,
+ * in the membership they made it in. `invites` is the invite table's name in the query. With `dated` false (an app's own view
+ * lacks one of the two times) any membership of theirs counts.
+ */
+const grantedSql = (invites: string, dated: boolean): string =>
+  `EXISTS (SELECT 1 FROM mw_members g WHERE g.workspace_id = ${invites}.workspace_id AND g.user_id = ${invites}.created_by ` +
+  `AND ${rankSql("g.role")} >= ${rankSql(`${invites}.role`)}${dated ? ` AND ${madeDuringMembershipSql(`${invites}.created_at`, "g.joined_at")}` : ""})`;
+
+/** Runs a query that uses `grantedSql`, and again without the times when an app's own view lacks one. */
+async function readDated<T>(read: (dated: boolean) => Promise<T>): Promise<T> {
+  try {
+    return await read(true);
+  } catch (error) {
+    if (!/no such column: \S*(joined_at|created_at)/i.test(error instanceof Error ? error.message : String(error))) throw error;
+    return read(false);
+  }
+}
 
 /** One invite row as the routes read it. `email` and `expires_at` (ISO-8601, UTC) are null for an open, endless invite. */
 interface InviteRow {
@@ -219,14 +240,19 @@ export function createWorkspaceRoutes(options: WorkspaceRoutesOptions = {}): Hon
     const token = c.req.param("token");
 
     try {
-      // tenant-lint: allow the invitee is not yet a member, so the invite is found by its unguessable single-use token
-      const invite = await systemScope(c.env.DB, "invite token lookup")
-        .raw(
-          "SELECT i.token AS token, i.workspace_id AS workspace_id, i.role AS role, i.used AS used, i.created_by AS created_by, " +
-            "i.email AS email, i.expires_at AS expires_at, w.suspended AS suspended FROM mw_invites i JOIN mw_workspaces w ON i.workspace_id = w.id WHERE i.token = ?",
-          [token],
-        )
-        .first<InviteRow & { used: number; suspended: number }>();
+      let dated = true;
+      const invite = await readDated((has) => {
+        dated = has;
+        // tenant-lint: allow the invitee is not yet a member, so the invite is found by its unguessable single-use token
+        return systemScope(c.env.DB, "invite token lookup")
+          .raw(
+            "SELECT i.token AS token, i.workspace_id AS workspace_id, i.role AS role, i.used AS used, i.created_by AS created_by, " +
+              `i.email AS email, i.expires_at AS expires_at, w.suspended AS suspended, ${grantedSql("i", dated)} AS granted ` +
+              "FROM mw_invites i JOIN mw_workspaces w ON i.workspace_id = w.id WHERE i.token = ?",
+            [token],
+          )
+          .first<InviteRow & { used: number; suspended: number; granted: number }>();
+      });
       if (!invite) return c.json(err("NOT_FOUND", "Invite not found"), 404);
       if (invite.used) return c.json(err("INVITE_ALREADY_USED", "Invite token has already been used"), 409);
       if (invite.suspended) return c.json(SUSPENDED, 403);
@@ -243,18 +269,11 @@ export function createWorkspaceRoutes(options: WorkspaceRoutesOptions = {}): Hon
         .first<{ role: WorkspaceRole }>();
       if (existing) return c.json(err("ALREADY_MEMBER", "Already a member of this workspace"), 409);
 
-      // Story 1.10: the inviter must still be a member at or above the invite's role; otherwise the invite is revoked
-      // (and not consumed).
-      const inviter = invite.created_by
-        ? await systemScope(c.env.DB, "invite accept inviter check")
-            .raw("SELECT role FROM mw_members WHERE workspace_id = ? AND user_id = ?", [invite.workspace_id, invite.created_by])
-            .first<{ role: WorkspaceRole }>()
-        : null;
-      if (!inviter || ROLE_RANK[inviter.role] < ROLE_RANK[invite.role]) {
-        return c.json(err("INVITE_REVOKED", "The inviter can no longer grant this invite"), 403);
-      }
+      // Story 1.10: an invite its maker can no longer grant is revoked (and not consumed). The claim below asks again.
+      const revoked = () => c.json(err("INVITE_REVOKED", "The inviter can no longer grant this invite"), 403);
+      if (!invite.granted) return revoked();
 
-      // One atomic batch: the invite is claimed for this caller only while it is still unused, and the membership is
+      // One atomic batch: the invite is claimed for this caller only while it is still unused and granted, and the membership is
       // inserted only when the claim is this caller's and they are not a member yet. So two concurrent accepts of one
       // token give exactly one member, and an accept never changes an existing member's role. The outcome is read
       // back afterwards instead of taken from change counts, so the same SQL works when mw_* are views over an app's
@@ -262,7 +281,7 @@ export function createWorkspaceRoutes(options: WorkspaceRoutesOptions = {}): Hon
       // writes in D1).
       await c.env.DB.batch([
         // tenant-lint: allow consumes the same single-use token just looked up, before the invitee is a member
-        c.env.DB.prepare("UPDATE mw_invites SET used = 1, used_by = ? WHERE token = ? AND used = 0").bind(uid, token),
+        c.env.DB.prepare(`UPDATE mw_invites SET used = 1, used_by = ? WHERE token = ? AND used = 0 AND ${grantedSql("mw_invites", dated)}`).bind(uid, token),
         c.env.DB.prepare(
           `INSERT INTO mw_members (workspace_id, user_id, role, joined_at) SELECT ?, ?, ?, ${JOINED_NOW} ` +
             "WHERE EXISTS (SELECT 1 FROM mw_invites WHERE token = ? AND workspace_id = ? AND used = 1 AND used_by = ?) " +
@@ -271,8 +290,9 @@ export function createWorkspaceRoutes(options: WorkspaceRoutesOptions = {}): Hon
       ]);
       // tenant-lint: allow reads back the claim on the same single-use token
       const claimed = await systemScope(c.env.DB, "invite accept claim check")
-        .raw("SELECT used_by FROM mw_invites WHERE token = ?", [token])
-        .first<{ used_by: string | null }>();
+        .raw("SELECT used, used_by FROM mw_invites WHERE token = ?", [token])
+        .first<{ used: number; used_by: string | null }>();
+      if (claimed && !claimed.used) return revoked();
       const joined = await systemScope(c.env.DB, "invite accept membership check")
         .raw("SELECT role FROM mw_members WHERE workspace_id = ? AND user_id = ?", [invite.workspace_id, uid])
         .first<{ role: WorkspaceRole }>();
@@ -285,7 +305,7 @@ export function createWorkspaceRoutes(options: WorkspaceRoutesOptions = {}): Hon
     }
   });
 
-  // The pending, unexpired invites addressed to the caller's verified email, across workspaces (the caller is not yet
+  // The invites addressed to the caller's verified email that can still be accepted, across workspaces (the caller is not yet
   // a member of them). Mounted under /workspaces to comply with routePrefixes (`/me` belongs to another brick).
   router.get("/workspaces/invites/mine", async (c) => {
     const user = c.get("user");
@@ -295,14 +315,17 @@ export function createWorkspaceRoutes(options: WorkspaceRoutesOptions = {}): Hon
     if (!email || user.emailVerified === false) return c.json({ invites: [] });
     try {
       // tenant-lint: allow the caller is not yet a member of the inviting workspaces; bound to the caller's own email
-      const { results } = await systemScope(c.env.DB, "invites addressed to the caller")
-        .raw(
-          "SELECT i.token AS token, i.workspace_id AS workspace_id, i.role AS role, i.email AS email, i.created_by AS created_by, " +
-            "i.created_at AS created_at, i.expires_at AS expires_at, w.name AS workspace_name " +
-            "FROM mw_invites i JOIN mw_workspaces w ON i.workspace_id = w.id WHERE i.email = ? AND i.used = 0 ORDER BY i.created_at, i.token",
-          [email],
-        )
-        .all<InviteRow & { workspace_name: string }>();
+      const { results } = await readDated((dated) =>
+        systemScope(c.env.DB, "invites addressed to the caller")
+          .raw(
+            "SELECT i.token AS token, i.workspace_id AS workspace_id, i.role AS role, i.email AS email, i.created_by AS created_by, " +
+              "i.created_at AS created_at, i.expires_at AS expires_at, w.name AS workspace_name " +
+              "FROM mw_invites i JOIN mw_workspaces w ON i.workspace_id = w.id WHERE i.email = ? AND i.used = 0 " +
+              `AND ${grantedSql("i", dated)} ORDER BY i.created_at, i.token`,
+            [email],
+          )
+          .all<InviteRow & { workspace_name: string }>(),
+      );
       return c.json({
         invites: results
           .filter((row) => !isExpired(row.expires_at))
@@ -667,7 +690,8 @@ export function createWorkspaceRoutes(options: WorkspaceRoutesOptions = {}): Hon
     }
   });
 
-  // List a workspace's pending (unused) invites, expired ones included with their `expiresAt`: admin or owner only.
+  // List a workspace's pending (unused) invites: admin or owner only. Expired ones are included with their `expiresAt`, and
+  // ones their maker can no longer grant with `revoked: true`.
   router.get("/workspaces/:id/invites", async (c) => {
     const user = c.get("user");
     const uid = callerId(user);
@@ -677,12 +701,15 @@ export function createWorkspaceRoutes(options: WorkspaceRoutesOptions = {}): Hon
       const membership = await membershipOf(c.env.DB, workspaceId, uid, "invite list permission check");
       if (!membership) return c.json(err("NOT_FOUND", "Workspace not found"), 404);
       if (ROLE_RANK[membership.role] < ROLE_RANK.admin) return c.json(err("FORBIDDEN", "Only owner or admin can list invites"), 403);
-      const { results } = await systemScope(c.env.DB, "invite list")
-        .raw(
-          "SELECT token, workspace_id, role, email, created_by, created_at, expires_at FROM mw_invites WHERE workspace_id = ? AND used = 0 ORDER BY created_at DESC, token",
-          [workspaceId],
-        )
-        .all<InviteRow>();
+      const { results } = await readDated((dated) =>
+        systemScope(c.env.DB, "invite list")
+          .raw(
+            `SELECT token, workspace_id, role, email, created_by, created_at, expires_at, ${grantedSql("mw_invites", dated)} AS granted ` +
+              "FROM mw_invites WHERE workspace_id = ? AND used = 0 ORDER BY created_at DESC, token",
+            [workspaceId],
+          )
+          .all<InviteRow & { granted: number }>(),
+      );
       return c.json({
         invites: results.map((row) => ({
           token: row.token,
@@ -693,6 +720,7 @@ export function createWorkspaceRoutes(options: WorkspaceRoutesOptions = {}): Hon
           createdAt: row.created_at,
           expiresAt: row.expires_at ?? null,
           expired: isExpired(row.expires_at),
+          revoked: !row.granted,
         })),
       });
     } catch (error) {
