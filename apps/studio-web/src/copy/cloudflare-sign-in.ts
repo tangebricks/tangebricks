@@ -50,6 +50,7 @@ export const CLOUDFLARE_SIGN_IN_COPY = {
   accountsLabel: "Account",
   search: "Search accounts",
   searchHelper: (shown: number, all: number) => `${shown} of ${all} accounts shown`,
+  firstOnly: (max: number) => `Studio lists the first ${max} accounts. To use another one, stop, sign in again and let Studio into fewer accounts.`,
   noMatch: "No account has this name or id.",
   chooseFirst: "Choose an account first.",
   connect: "Connect this account",

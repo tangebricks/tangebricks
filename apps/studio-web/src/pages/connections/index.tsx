@@ -10,6 +10,7 @@ import {
   OPEN_CONNECT_CLOUDFLARE_EVENT,
   clearConnectCloudflareRequest,
   connectCloudflareRequested,
+  connectCloudflareReturnTo,
   useDisconnectCloudflare,
   useRecheckCloudflareToken,
 } from "../../data/cloudflare-account.ts";
@@ -548,6 +549,7 @@ export function ConnectionsPage() {
           projectId={projectId}
           orgId={orgId}
           replacing={cloudflareSheet.replacing}
+          returnTo={connectCloudflareReturnTo()}
           onClose={() => {
             clearConnectCloudflareRequest();
             setCloudflareSheet(null);

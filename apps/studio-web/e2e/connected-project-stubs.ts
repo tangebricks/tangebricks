@@ -1,6 +1,7 @@
 // Story 2.14: the e2e backend's stand-ins for a connected project's outside world. A made-up app at
 // https://shop.example answers its status endpoint, and Cloudflare's Analytics Engine SQL API answers with fixed rows;
 // nothing here reaches a real app or Cloudflare. Host resolution is an offline table, so the egress guard still runs.
+import { answerCloudflareAccounts } from "./cloudflare-stand-in.ts";
 import type { StudioApiAppOptions } from "../../studio-api/src/index.ts";
 
 export const E2E_CONNECTED_STATUS_KEY = "e2e-made-up-status-key-5be0c1d2";
@@ -37,6 +38,8 @@ async function statusFetch(request: Request): Promise<Response> {
 }
 
 async function cloudflareFetch(request: Request): Promise<Response> {
+  const accounts = answerCloudflareAccounts(request);
+  if (accounts) return accounts;
   if (!/\/accounts\/[0-9a-f]{32}\/analytics_engine\/sql$/.test(new URL(request.url).pathname)) {
     return Response.json({ success: false, errors: [{ code: 7003, message: "not stubbed in e2e" }] }, { status: 404 });
   }
@@ -45,7 +48,7 @@ async function cloudflareFetch(request: Request): Promise<Response> {
 
 export const e2eConnectedProjectOptions: StudioApiAppOptions = {
   // In the e2e backend (PX_DEPLOY_CLIENT=fake) the deploy routes use the in-memory fake; only the Analytics Engine
-  // query reaches this fetch.
+  // query, and a sign-in's list of accounts (story 16.6), reach this fetch.
   deploy: { fetch: cloudflareFetch },
   connectedProjects: { fetch: statusFetch, resolveHost: async (host) => (host.endsWith(".example") ? ["93.184.216.34"] : []), timeoutMs: 2_000 },
 };

@@ -1,7 +1,13 @@
 import { useLocation, useRouter } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { discardPendingCloudflareToken } from "../data/cloudflare-account.ts";
-import { closeCloudflareConnect, connectCloudflareHere, resumeCloudflareSignIn, useCloudflareConnect } from "../data/cloudflare-sign-in.ts";
+import {
+  closeCloudflareConnect,
+  connectCloudflareHere,
+  forgetCloudflareSignIn,
+  resumeCloudflareSignIn,
+  useCloudflareConnect,
+} from "../data/cloudflare-sign-in.ts";
 import type { UnfinishedCloudflareSignIn } from "../data/cloudflare-sign-in.ts";
 import { ChooseCloudflareAccountSheet } from "../pages/connections/choose-cloudflare-account.tsx";
 import { ConnectCloudflareSheet } from "../pages/connections/connect-cloudflare-sheet.tsx";
@@ -54,6 +60,21 @@ export function CloudflareConnectHost() {
     else if (home.current !== pathname) endNow.current();
   }, [view, pathname]);
 
+  // A sheet that opened by itself after Cloudflare's return has no button to give focus back to: the page's title gets it.
+  const open = view !== null;
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (wasOpen.current && !open) {
+      requestAnimationFrame(() => {
+        const title = document.querySelector<HTMLElement>("main h1, main h2");
+        if (!title || (document.activeElement !== null && document.activeElement !== document.body)) return;
+        title.tabIndex = -1;
+        title.focus({ preventScroll: true });
+      });
+    }
+    wasOpen.current = open;
+  }, [open]);
+
   if (!signedIn) return null;
   if (!view) return repair !== null ? <EnvironmentRepairDialog projectId={repair} onClose={() => setRepair(null)} /> : null;
 
@@ -101,6 +122,7 @@ export function CloudflareConnectHost() {
       }}
       onConnected={() => {
         connected.current = true;
+        forgetCloudflareSignIn();
       }}
       onClose={end}
       onRepair={openRepair}

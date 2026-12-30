@@ -8,7 +8,6 @@ import { CONNECTIONS_COPY } from "../../copy/connections.ts";
 import { describeError } from "../../copy/errors.ts";
 import type { DescribedError } from "../../copy/errors.ts";
 import {
-  connectCloudflareReturnTo,
   discardPendingCloudflareToken,
   recordCloudflareFunnelStep,
   useCloudflareTemplateUrl,
@@ -60,12 +59,14 @@ export interface ConnectCloudflareSheetProps {
   replacing: CloudflareReplacing | null;
   /** Why a sign-in at Cloudflare came back without an account to choose. */
   returned?: { code: string | null; accessLeft: boolean };
+  /** Where a sign-in at Cloudflare brings the person back to; the page they are on when absent. */
+  returnTo?: string | null;
   onClose: () => void;
   /** Closes the sheet and opens the repair, when connecting is refused because of deploy settings of another organization. */
   onRepair: () => void;
 }
 
-export function ConnectCloudflareSheet({ projectId, orgId, replacing, returned, onClose, onRepair }: ConnectCloudflareSheetProps) {
+export function ConnectCloudflareSheet({ projectId, orgId, replacing, returned, returnTo = null, onClose, onRepair }: ConnectCloudflareSheetProps) {
   const copy = CONNECTIONS_COPY.cloudflareSheet;
   const gate = useCan("manage_connections");
   const templateUrl = useCloudflareTemplateUrl(orgId);
@@ -91,6 +92,8 @@ export function ConnectCloudflareSheet({ projectId, orgId, replacing, returned, 
   const offered = useCloudflareSignInOffered(orgId);
   const [byToken, setByToken] = useState(false);
   const [leaving, setLeaving] = useState(false);
+  const switched = useRef(false);
+  const otherWay = useRef<HTMLButtonElement>(null);
   const way = offered.isPending && orgId ? "loading" : offered.data === true && !byToken ? "sign-in" : "token";
   const [pendingRef, setPendingRef] = useState<string | null>(null);
   const [connected, setConnected] = useState<string | null>(null);
@@ -123,7 +126,7 @@ export function ConnectCloudflareSheet({ projectId, orgId, replacing, returned, 
     setLeaving(true);
     setFailure(null);
     try {
-      const url = await startCloudflareSignIn({ projectId, orgId, replacing }, connectCloudflareReturnTo() ?? router.state.location.href);
+      const url = await startCloudflareSignIn({ projectId, orgId, replacing }, returnTo ?? router.state.location.href);
       if (mounted.current) await router.navigate({ href: url });
     } catch (error) {
       if (!mounted.current) return;
@@ -221,7 +224,13 @@ export function ConnectCloudflareSheet({ projectId, orgId, replacing, returned, 
     setRows(null);
     setFailure(null);
     setByToken(toToken);
+    switched.current = true;
   };
+  // The button that was pressed is gone: its counterpart gets the focus.
+  useEffect(() => {
+    if (switched.current) otherWay.current?.focus();
+    switched.current = false;
+  }, [byToken]);
 
   const close = () => {
     forgetPending();
@@ -374,7 +383,15 @@ export function ConnectCloudflareSheet({ projectId, orgId, replacing, returned, 
                   ))}
                 </ul>
               </div>
-              <Button variant="ghost" data-testid="cf-use-token-button" disabled={leaving} disabledReason="" onClick={() => switchWay(true)}>
+              <Button
+                ref={otherWay}
+                variant="ghost"
+                className="-ml-3"
+                data-testid="cf-use-token-button"
+                disabled={leaving}
+                disabledReason=""
+                onClick={() => switchWay(true)}
+              >
                 {signInCopy.useToken}
               </Button>
             </div>
@@ -384,8 +401,9 @@ export function ConnectCloudflareSheet({ projectId, orgId, replacing, returned, 
           <>
             {offered.data === true && !connected ? (
               <Button
+                ref={otherWay}
                 variant="ghost"
-                className="self-start"
+                className="-ml-3 self-start"
                 data-testid="cf-use-sign-in-button"
                 disabled={busy}
                 disabledReason=""

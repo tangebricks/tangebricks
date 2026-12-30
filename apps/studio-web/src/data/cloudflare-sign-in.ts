@@ -81,6 +81,11 @@ export function closeCloudflareConnect(): void {
   useCloudflareConnect.setState({ view: null });
 }
 
+/** The account is connected: a reload must not look for an unfinished sign-in any more. */
+export function forgetCloudflareSignIn(): void {
+  writeJourney(null);
+}
+
 /** After a reload: the sign-in whose account is not chosen yet. */
 export function resumeCloudflareSignIn(): void {
   const journey = readJourney();

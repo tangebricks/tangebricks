@@ -26,6 +26,8 @@ import { EnvironmentRepairButton } from "./environment-repair.tsx";
 
 /** From this many accounts on, the list can be searched. */
 const SEARCH_FROM = 8;
+/** Studio's API lists no more than these. */
+const MAX_ACCOUNTS = 200;
 
 export interface ChooseCloudflareAccountSheetProps {
   tokenRef: string;
@@ -260,6 +262,7 @@ export function ChooseCloudflareAccountSheet({
                 />
               </Field>
             ) : null}
+            {accounts.length >= MAX_ACCOUNTS ? <p className="type-body text-text-secondary">{copy.firstOnly(MAX_ACCOUNTS)}</p> : null}
             {shown.length > 0 ? (
               <RadioGroup
                 label={copy.accountsLabel}
