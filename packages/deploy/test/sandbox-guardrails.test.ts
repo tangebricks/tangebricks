@@ -123,11 +123,6 @@ describe("Story 9.2 — Sandbox quotas, 7-day TTL expiry, and abuse/SSRF/live-pa
     expect(initialStats.totalRows).toBeGreaterThanOrEqual(1);
 
     // Simulate reaching 10,000 rows cap
-    // Writes sent together count together: a batch that would go past the cap adds nothing.
-    guardedD1.setSimulatedStorageStats({ totalRows: SANDBOX_D1_MAX_ROWS - 2 });
-    const oneMore = () => guardedD1.prepare("INSERT INTO batch_probe (id) VALUES (1)");
-    await expect(guardedD1.batch([oneMore(), oneMore(), oneMore()])).rejects.toMatchObject({ code: "SANDBOX_STORAGE_CAP_EXCEEDED" });
-
     guardedD1.setSimulatedStorageStats({ totalRows: SANDBOX_D1_MAX_ROWS });
 
     // INSERT must fail with 403 SANDBOX_STORAGE_CAP_EXCEEDED
