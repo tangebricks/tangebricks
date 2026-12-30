@@ -120,6 +120,17 @@ const NOT_WORKSPACE_SCOPED: ReadonlyArray<{ method: string; path: RegExp; reason
     reason: "multi-workspace's own routes: creating/listing take no workspace; the workspace-scoped writes check suspension in the handler",
   },
   {
+    method: "GET",
+    path: /^\/\.well-known\/oauth-(protected-resource\/mcp|authorization-server)$/,
+    reason: "mcp-oauth's metadata (story 14.10): the app's own addresses; no workspace",
+  },
+  {
+    method: "*",
+    path: /^\/api\/mcp-oauth\/(register|authorize|token|revoke|connected|connections(\/:id)?)$/,
+    reason:
+      "mcp-oauth (story 14.10): a client or a person across workspaces, so no workspace context. Consent offers and accepts only active workspaces, and codes, refreshes and /mcp check suspension in the handler; a connection can still be seen and ended (mcp-oauth attack suites)",
+  },
+  {
     method: "*",
     path: /^\/api\/platform\/.+$/,
     reason: "platform-admin (story 2.6): operators act across workspaces (that is how a workspace is suspended and unsuspended); PX_PLATFORM_OPERATORS only",

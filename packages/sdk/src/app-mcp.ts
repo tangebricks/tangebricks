@@ -85,6 +85,10 @@ export interface AppMcpCaller {
   actorId: string;
   /** Whether the key's scopes allow a request with this HTTP method. */
   allowsMethod(method: string): boolean;
+  /** Story 14.10: the person who connected the app, for an OAuth caller; its audit rows name them. */
+  userId?: string;
+  /** What the MCP request limit counts, when not the key id: a person's connections to one workspace share one limit. */
+  limitKey?: string;
 }
 
 export type AppMcpAuthResult =
@@ -92,6 +96,19 @@ export type AppMcpAuthResult =
 
 /** Authenticates the bearer token of a request. `c` is the request's Hono context. */
 export type AppMcpAuthenticator = (token: string, c: never) => Promise<AppMcpAuthResult>;
+
+/**
+ * Story 14.10: OAuth sign-in for the endpoint, from a brick that declares `worker.mcpOAuth`. Without it nothing here
+ * changes: API keys only, and the plain 401.
+ */
+export interface AppMcpOAuth {
+  /** True for a bearer value only this can authenticate (its own token prefix); any other goes to the API-key authenticator. */
+  handles(token: string): boolean;
+  /** `audit` is the handler's own recorder, for a connection that turns out to have ended. */
+  authenticate(token: string, c: never, audit?: AppMcpAuditRecorder): Promise<AppMcpAuthResult>;
+  /** The `WWW-Authenticate` value: with `insufficientScope` for a token that may not write, else for a missing or refused one. */
+  challenge(request: Request, reason: "none" | "invalid" | "insufficientScope"): string;
+}
 
 /** The audit surface the handler writes through (audit-trail's `auditRecorder` has this shape). */
 export interface AppMcpAuditRecorder {
@@ -114,6 +131,8 @@ export interface AppMcpContext {
 export interface AppMcpOptions {
   tools: AppMcpToolSet | readonly AppMcpTool[];
   authenticate: AppMcpAuthenticator;
+  /** Story 14.10: OAuth access tokens beside the API keys. */
+  oauth?: AppMcpOAuth;
   audit: AppMcpAuditRecorder;
   /** Re-enters the app with a request (the assembled entry passes its own `app.fetch`). */
   dispatch: (request: Request, env: unknown, executionCtx: unknown) => Response | Promise<Response>;
@@ -325,12 +344,13 @@ export function createAppMcpHandler(options: AppMcpOptions) {
       const bearer = /^Bearer\s+(\S+)\s*$/i.exec(request.headers.get("authorization") ?? "")?.[1];
       if (bearer === undefined)
         return reply(401, rpcError(null, ERR.invalidRequest, "Send an API key as Authorization: Bearer <key>; cookies are not accepted here"), {
-          "www-authenticate": 'Bearer realm="mcp"',
+          "www-authenticate": options.oauth?.challenge(request, "none") ?? 'Bearer realm="mcp"',
         });
-      const auth = await options.authenticate(bearer, c as never);
+      const oauth = options.oauth?.handles(bearer) ? options.oauth : undefined;
+      const auth = oauth ? await oauth.authenticate(bearer, c as never, options.audit) : await options.authenticate(bearer, c as never);
       if (!auth.ok)
         return reply(auth.status, rpcError(null, auth.status === 429 ? ERR.internal : ERR.invalidRequest, auth.message, { code: auth.code }), {
-          ...(auth.status === 401 ? { "www-authenticate": 'Bearer realm="mcp"' } : {}),
+          ...(auth.status === 401 ? { "www-authenticate": options.oauth?.challenge(request, "invalid") ?? 'Bearer realm="mcp"' } : {}),
           ...(auth.retryAfter ? { "retry-after": String(auth.retryAfter) } : {}),
         });
       const caller = auth.caller;
@@ -340,7 +360,7 @@ export function createAppMcpHandler(options: AppMcpOptions) {
       try {
         if (!db || typeof db.prepare !== "function") throw new Error("no database binding");
         const { limit, windowSeconds } = effectiveRateLimit(APP_MCP_RATE_LIMIT, env[RATE_LIMITS_ENV]);
-        const key = await rateLimitStorageKey(APP_MCP_RATE_LIMIT.bucket, `apikey:${caller.keyId}`);
+        const key = await rateLimitStorageKey(APP_MCP_RATE_LIMIT.bucket, caller.limitKey ?? `apikey:${caller.keyId}`);
         const hit = await hitRateLimit(db, key, limit, windowSeconds, options.now ? options.now() : Date.now());
         if (!hit.allowed)
           return reply(429, rpcError(null, ERR.internal, "Too many MCP requests for this key", { code: "RATE_LIMITED", retryAfter: hit.retryAfter }), {
@@ -487,6 +507,14 @@ export function createAppMcpHandler(options: AppMcpOptions) {
           // A write the key's scopes do not allow is still sent, so the app refuses it exactly as over HTTP; the attempt
           // row says why it will be refused.
           const overScope = !caller.allowsMethod(tool.method);
+          // Story 14.10: an OAuth client is told which scope is missing (403 insufficient_scope), so it can ask the person for it.
+          if (overScope && oauth) {
+            if (!(await audit(db!, caller, tool.name, { phase: "refused", reason: "over-scope", method: tool.method, path: tool.path })))
+              return auditUnavailable();
+            return reply(403, rpcError(id, ERR.invalidRequest, "This connection may only read", { code: "INSUFFICIENT_SCOPE" }), {
+              "www-authenticate": oauth.challenge(request, "insufficientScope"),
+            });
+          }
           if (
             !(await audit(db!, caller, tool.name, { phase: "attempt", method: tool.method, path: tool.path, ...(overScope ? { reason: "over-scope" } : {}) }))
           )
@@ -560,7 +588,7 @@ export function createAppMcpHandler(options: AppMcpOptions) {
         action: APP_MCP_AUDIT_ACTION,
         targetType: "mcp_tool",
         targetId: toolName,
-        metadata: { tool: toolName, keyId: caller.keyId, ...metadata },
+        metadata: { tool: toolName, keyId: caller.keyId, ...(caller.userId ? { userId: caller.userId } : {}), ...metadata },
       });
       return true;
     } catch (error) {

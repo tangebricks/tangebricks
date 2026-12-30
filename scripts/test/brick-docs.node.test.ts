@@ -191,13 +191,16 @@ describe("brick reference pages (story 4.6)", () => {
     expect(mapped.unowned.sort()).toEqual(["GET /healthz", "GET /openapi.json", "GET /readyz"]);
     const total = [...mapped.routes.values()].reduce((n, l) => n + l.length, 0);
     expect(total + mapped.unowned.length).toBe(inputs.fuzz.routes!.length);
+    // Story 14.10: the only brick routes outside /api, mounted for the brick that declares worker.mcpOAuth
+    const metadata = ["/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource/mcp"];
     for (const [id, routes] of mapped.routes) {
       expect(inputs.manifests.has(id)).toBe(true);
-      for (const r of routes) expect(r.route.startsWith("/api/")).toBe(true);
+      const outside = routes.map((r) => r.route).filter((r) => !r.startsWith("/api/"));
+      expect(outside.sort(), id).toEqual(id === "mcp-oauth" ? metadata : []);
     }
     const na = [...mapped.notAttacked.values()].reduce((n, l) => n + l.length, 0);
     // the not-attacked entries outside /api (health, OpenAPI, the MCP endpoint) belong to the platform, not a brick
-    expect(na).toBe(inputs.fuzz.notAttacked!.filter((n) => n.route.startsWith("/api/")).length);
+    expect(na).toBe(inputs.fuzz.notAttacked!.filter((n) => n.route.startsWith("/api/") || metadata.includes(n.route)).length);
     // a declared route (httpRoutes), a prefix route, a prefix two bricks share, an entity route and an unpublished brick
     expect(ownerOfRoute("/api/auth/sign-in/email", inputs.manifests)).toBe("core-auth");
     expect(ownerOfRoute("/api/audit/events", inputs.manifests)).toBe("audit-trail");

@@ -137,6 +137,7 @@ const AUTH_ROUTE_BY_PREFIX: Record<string, { method?: string; path: string; body
   tabular: { path: "/api/tabular/views" },
   threads: { path: "/api/threads?targetType=doc&targetId=1" },
   onboarding: { path: "/api/onboarding/flows" },
+  "mcp-oauth": { path: "/api/mcp-oauth/connections" },
   me: { path: "/api/me/profile" },
   users: { path: "/api/users/alice/profile" },
   vectors: { path: "/api/vectors/indexes" },
@@ -163,6 +164,8 @@ function getUnauthenticatedProbe(brickId: string, entityName?: string): { method
       return { method: "GET", path: "/api/auth/me" };
     case "identity-federation":
       return { method: "POST", path: "/api/sso/scim/v2/Users" };
+    case "mcp-oauth":
+      return { method: "GET", path: "/api/mcp-oauth/connections" };
     case "in-app-notifications":
       return { method: "GET", path: "/api/notifications" };
     case "user-profile":

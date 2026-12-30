@@ -16,10 +16,10 @@ describe("story 4.2: the repository's publish list", () => {
   const names = list.map((p) => p.name);
   const tiers = readBrickTiers(root);
 
-  test("44 packages: every production and beta brick, the five roots and the internal packages they need", () => {
+  test("45 packages: every production and beta brick, the five roots and the internal packages they need", () => {
     const bricks = tiers.filter((t) => t.tier === "production" || t.tier === "beta").map((t) => `@tangebricks/${t.id}`);
-    expect(bricks).toHaveLength(34);
-    expect(names).toHaveLength(44);
+    expect(bricks).toHaveLength(35);
+    expect(names).toHaveLength(45);
     expect(names).toEqual(expect.arrayContaining(bricks));
     const others = names.filter((n) => !bricks.includes(n)).sort();
     expect(others).toEqual(

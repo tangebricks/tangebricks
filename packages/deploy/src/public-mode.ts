@@ -23,3 +23,11 @@ export function resolvePublicMode(identity: string, requested: boolean | undefin
     );
   return requested ?? real;
 }
+
+/**
+ * Story 14.10: whether an assembled entry (src/index.ts) offers OAuth sign-in for its /mcp, so that the gate has to let its
+ * two metadata documents through. Both ways to build a deploy (bundleWorker and the kit's compose) ask this.
+ */
+export function offersMcpOAuth(entrySource: string): boolean {
+  return entrySource.includes('app.get("/.well-known/oauth-protected-resource/mcp"');
+}

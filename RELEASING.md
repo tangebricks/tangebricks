@@ -6,7 +6,7 @@ owner's tag push. Only the owner pushes release tags, approves publishes and cha
 
 ## What is published
 
-The 44 packages on the publish list (`scripts/lib/publish-list.ts`): every production- and beta-tier brick, and the
+The 45 packages on the publish list (`scripts/lib/publish-list.ts`): every production- and beta-tier brick, and the
 packages under `packages/` that apps and people use (sdk, telemetry, cli, create, mcp-server) with the ones they need
 at run time (assembler, blueprint, runtime, core-nodes, gateway-adapters).
 
@@ -95,11 +95,11 @@ uses a short-lived token, once:
    `${NODE_AUTH_TOKEN}` and never holds the token itself.
 2. **Push the first tag** (`git push origin v0.6.0-rc.1`) and approve the `npm-publish` deployment. Check that every
    package is on npm at its version, with provenance.
-3. **Within 2 days, set up trusted publishing** on all 44 packages, logged in to npm as the owner with 2FA (npm 11.15.0
+3. **Within 2 days, set up trusted publishing** on all 45 packages, logged in to npm as the owner with 2FA (npm 11.15.0
    or later):
 
    ```sh
-   pnpm npm:trust            # prints the 44 commands, runs nothing
+   pnpm npm:trust            # prints the 45 commands, runs nothing
    pnpm npm:trust -- --apply # runs them 2 s apart, then checks each with npm trust list
    ```
 
@@ -110,7 +110,9 @@ uses a short-lived token, once:
 5. **Lock the packages down.** In each package's settings on npmjs.com, set publishing access to "Require two-factor
    authentication and disallow tokens". From then on, only the release workflow can publish them.
 
-Every later tag publishes through trusted publishing only.
+Every later tag publishes through trusted publishing only, except for a package that is not on npm yet, such as a new
+brick: trusted publishing cannot be set up for it before it exists. Before that tag the owner repeats steps 1 to 5 for the
+new package alone (`pnpm npm:trust -- --only <package> --apply` in step 3).
 
 ### Trusted publishing expires unless a publish validates it
 

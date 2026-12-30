@@ -65,6 +65,8 @@ Not attacked:
 | GET | `/api/onboarding/flows/:key/analytics` | ID_GUESS | no B row id fits every path param after seeding |
 | ALL | `/api/onboarding` | * | middleware (apiKeyIdentity), not an endpoint |
 | ALL | `/api/onboarding/*` | * | middleware (apiKeyIdentity), not an endpoint |
+| ALL | `/api/onboarding` | * | middleware (mcpOAuthIdentity), not an endpoint |
+| ALL | `/api/onboarding/*` | * | middleware (mcpOAuthIdentity), not an endpoint |
 | ALL | `/api/onboarding` | * | middleware (workspaceMiddleware), not an endpoint |
 | ALL | `/api/onboarding` | * | middleware (notSuspended_workspace_context), not an endpoint |
 | ALL | `/api/onboarding/*` | * | middleware (workspaceMiddleware), not an endpoint |

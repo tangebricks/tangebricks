@@ -1,7 +1,7 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod";
 import { withD1Retry } from "@tangebricks/sdk";
-import type { AccountDeletionGuard, TransactionalEmailSender } from "@tangebricks/sdk";
+import type { AccountDeletionGuard, ConnectedAppsEnder, TransactionalEmailSender } from "@tangebricks/sdk";
 import { accountDeletedEmail, createBetterAuth, emailChangedEmail, normalizeAuthHeaders, sendAuthEmail } from "./auth.ts";
 import { requireAuth, type AuthAppEnv } from "./middleware.ts";
 import { deviceLabel } from "./device-label.ts";
@@ -21,6 +21,7 @@ export interface AccountRoutesOptions {
   passwords: boolean;
   mailer?: TransactionalEmailSender;
   accountDeletionGuard?: AccountDeletionGuard;
+  connectedApps?: ConnectedAppsEnder;
   /** The Worker's waitUntil for a request, when it has one. */
   backgroundOf: (c: Context<AuthAppEnv>) => ((task: Promise<unknown>) => void) | undefined;
 }
@@ -90,7 +91,10 @@ export function registerAccountRoutes(router: Hono<AuthAppEnv>, options: Account
   router.post("/auth/sessions/revoke-others", requireAuth, async (c) => {
     const current = currentSession(c);
     if (!current) return noSession(c);
-    const [sessions] = await c.env.DB.batch(endAccessStatements(c.env.DB, current.userId, current.id));
+    const [sessions] = await c.env.DB.batch([
+      ...endAccessStatements(c.env.DB, current.userId, current.id),
+      ...(options.connectedApps?.allButStatements(c.env.DB, current.userId, current.id) ?? []),
+    ]);
     return c.json({ ok: true, revoked: Number(sessions?.meta?.changes ?? 0) });
   });
 
@@ -99,19 +103,24 @@ export function registerAccountRoutes(router: Hono<AuthAppEnv>, options: Account
     const current = currentSession(c);
     if (!current) return noSession(c);
     const id = c.req.param("id");
-    const res = await c.env.DB.prepare('DELETE FROM "session" WHERE "id" = ? AND "userId" = ?').bind(id, current.userId).run();
-    if (Number(res.meta?.changes ?? 0) === 0) return c.json({ error: { code: "NOT_FOUND", message: "session not found" } }, 404);
+    // Story 14.10: ending another session also ends the apps connected in it; signing this one out does not.
+    const [res] = await c.env.DB.batch([
+      c.env.DB.prepare('DELETE FROM "session" WHERE "id" = ? AND "userId" = ?').bind(id, current.userId),
+      ...(id === current.id ? [] : (options.connectedApps?.sessionStatements(c.env.DB, current.userId, id) ?? [])),
+    ]);
+    if (Number(res?.meta?.changes ?? 0) === 0) return c.json({ error: { code: "NOT_FOUND", message: "session not found" } }, 404);
     if (id === current.id) await clearSessionCookie(c);
     return c.json({ ok: true });
   });
 
   /** Calls one of Better Auth's email-change endpoints inside this Worker (they are not offered over HTTP). */
-  const callEmailChange = async (c: Context<AuthAppEnv>, userId: string, endpoint: "request-email-change" | "change-email", body: unknown) => {
+  const callEmailChange = async (c: Context<AuthAppEnv>, { userId, id }: CurrentSession, endpoint: "request-email-change" | "change-email", body: unknown) => {
     const background = options.backgroundOf(c);
     const auth = createBetterAuth(c.env, c.req.url, options.sessionDuration, c.req.raw.headers, {
       passwords: options.passwords,
       mailer: options.mailer!,
       emailChangeFor: userId,
+      emailChangeSession: id,
       ...(background ? { background } : {}),
     });
     const { headers } = normalizeAuthHeaders(c.req.raw.headers);
@@ -132,7 +141,7 @@ export function registerAccountRoutes(router: Hono<AuthAppEnv>, options: Account
     if (parsed.data.newEmail.toLowerCase() === current.email.toLowerCase()) {
       return c.json({ error: { code: "EMAIL_UNCHANGED", message: "that is already your email" } }, 400);
     }
-    const res = await callEmailChange(c, current.userId, "request-email-change", { newEmail: parsed.data.newEmail });
+    const res = await callEmailChange(c, current, "request-email-change", { newEmail: parsed.data.newEmail });
     if (res.status === 429) return c.json({ error: { code: "RATE_LIMITED", message: "too many requests: try again later" } }, 429);
     if (!res.ok) return c.json({ error: { code: "EMAIL_CHANGE_FAILED", message: "the email change could not be started" } }, 400);
     return c.json({ ok: true });
@@ -155,7 +164,7 @@ export function registerAccountRoutes(router: Hono<AuthAppEnv>, options: Account
     // Before the emailed code is looked at, so a wrong app code does not use that one up.
     const refused = await secondFactorCodeRefusal(c, options, { id: current.userId, email: current.email }, body, "changing your email");
     if (refused) return refused;
-    const res = await callEmailChange(c, current.userId, "change-email", { newEmail: parsed.data.newEmail, otp: parsed.data.code });
+    const res = await callEmailChange(c, current, "change-email", { newEmail: parsed.data.newEmail, otp: parsed.data.code });
     if (!res.ok) {
       if (res.status === 429) return c.json({ error: { code: "RATE_LIMITED", message: "too many requests: try again later" } }, 429);
       const refused = (await res.json().catch(() => ({}))) as { code?: string };
@@ -165,6 +174,7 @@ export function registerAccountRoutes(router: Hono<AuthAppEnv>, options: Account
       // An error after the write (a lost connection, say) must not skip what follows a change: ask the database.
       const row = await c.env.DB.prepare('SELECT "email" FROM "user" WHERE "id" = ?').bind(current.userId).first<{ email: string }>();
       if (row?.email !== parsed.data.newEmail.toLowerCase()) {
+        if (res.status === 401) return noSession(c); // Story 14.39: this session was ended meanwhile.
         if (res.status >= 500) return c.json({ error: { code: "EMAIL_CHANGE_FAILED", message: "the email was not changed: try again" } }, 500);
         return c.json({ error: { code: "EMAIL_CHANGE_FAILED", message: "the email was not changed: that address may already have an account" } }, 409);
       }

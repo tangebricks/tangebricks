@@ -3,6 +3,15 @@
 `@tangebricks/sdk` stays at 0.0.0: it is consumed from this repository or as a packed tarball, and not yet from the public npm
 registry. Notable changes are listed here.
 
+## Story 14.10 — OAuth sign-in at an app's `/mcp`
+
+- `createAppMcpHandler` takes an optional `oauth` (type `AppMcpOAuth`): a second authenticator for its own tokens, beside the
+  API keys, and the `WWW-Authenticate` answer. Without it the endpoint behaves exactly as before. The mcp-oauth brick offers it.
+- `applyCorsHeaders` and `createHttpGuard` leave a response alone that says `Cross-Origin-Resource-Policy: same-origin`: no other
+  origin may read it, whether or not `PX_ALLOWED_ORIGINS` lists that origin.
+- `AppMcpCaller` may carry `userId` (named in the audit rows) and `limitKey` (what the request limit counts).
+- Type `ConnectedAppsEnder`: how an identity brick ends the apps connected in the sessions it revokes.
+
 ## Story 14.22 — which membership a row was made in
 
 - `madeDuringMembershipSql(madeAt, joinedAt)`: SQL that is 1 when a row was made during the membership with that `joined_at`,

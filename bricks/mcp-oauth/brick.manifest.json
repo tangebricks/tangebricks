@@ -1,0 +1,270 @@
+{
+  "manifestVersion": 2,
+  "kind": "brick",
+  "id": "mcp-oauth",
+  "version": "1.0.0",
+  "trust": "first-party",
+  "provides": [
+    "connected-apps"
+  ],
+  "requires": [
+    "session-context",
+    "workspace-context",
+    "api-key-auth",
+    "audit-logging"
+  ],
+  "migrations": [
+    "migrations/0001_mcp_oauth.sql"
+  ],
+  "routePrefixes": [
+    "mcp-oauth"
+  ],
+  "rateLimits": [
+    {
+      "method": "POST",
+      "path": "/mcp-oauth/register",
+      "bucket": "mcp-oauth-register-ip",
+      "limit": 600,
+      "windowSeconds": 600,
+      "key": "ip",
+      "failClosed": true
+    },
+    {
+      "method": "GET",
+      "path": "/mcp-oauth/authorize",
+      "bucket": "mcp-oauth-authorize-user",
+      "limit": 300,
+      "windowSeconds": 600,
+      "key": "user",
+      "failClosed": true
+    },
+    {
+      "method": "POST",
+      "path": "/mcp-oauth/authorize",
+      "bucket": "mcp-oauth-consent-user",
+      "limit": 20,
+      "windowSeconds": 3600,
+      "key": "user",
+      "failClosed": true
+    }
+  ],
+  "npmDependencies": {
+    "hono": "4.13.26"
+  },
+  "settings": {
+    "signInPath": {
+      "type": "string",
+      "pattern": "^/([A-Za-z0-9_-][A-Za-z0-9_/-]*)?$",
+      "example": "/login",
+      "maxLength": 200,
+      "default": "/"
+    }
+  },
+  "ui": {
+    "displayName": "OAuth Sign-in for MCP Clients",
+    "category": "developer",
+    "summary": "People connect MCP clients to the app's own MCP server by signing in.",
+    "keywords": [
+      "oauth",
+      "mcp",
+      "agents",
+      "consent",
+      "connected-apps",
+      "sign-in",
+      "integrations"
+    ],
+    "maturity": "beta",
+    "behaviourTest": "test/mcp-oauth.test.ts",
+    "maturityReason": "Tested with the official MCP client library against an assembled app in workerd; not yet with other clients or on a live deployment"
+  },
+  "secrets": [
+    {
+      "name": "MCP_OAUTH_SECRET",
+      "generate": "random-32-bytes"
+    }
+  ],
+  "workspaceData": {
+    "tables": [
+      {
+        "table": "mcpo_grants"
+      }
+    ]
+  },
+  "permissionExempt": [
+    {
+      "method": "POST",
+      "path": "/mcp-oauth/authorize",
+      "reason": "auth endpoint: the signed-in person's own answer on the consent page, after a step-up",
+      "guard": "fromOwnPage",
+      "kind": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/mcp-oauth/register",
+      "reason": "auth endpoint: a client registers itself before any person or workspace is known; nothing is stored",
+      "guard": "isAllowedRedirectUri",
+      "kind": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/mcp-oauth/token",
+      "reason": "auth endpoint: exchanges a single-use code or refresh token, which is what authorises it",
+      "guard": "exchange",
+      "kind": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/mcp-oauth/revoke",
+      "reason": "auth endpoint: ends the connection the presented token belongs to",
+      "guard": "revokeByToken",
+      "kind": "auth"
+    },
+    {
+      "method": "DELETE",
+      "path": "/mcp-oauth/connections/:id",
+      "reason": "auth endpoint: ends one of the caller's own connections, whichever workspace it is for",
+      "guard": "signedIn",
+      "kind": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/mcp-oauth/connected",
+      "reason": "auth endpoint: ends one of the caller's own connections from the page of connected apps",
+      "guard": "fromOwnPage",
+      "kind": "auth"
+    }
+  ],
+  "httpRoutes": [
+    {
+      "method": "GET",
+      "path": "/mcp-oauth/authorize",
+      "operationId": "show_mcp_consent",
+      "summary": "The consent page for an MCP client",
+      "tool": false
+    },
+    {
+      "method": "POST",
+      "path": "/mcp-oauth/authorize",
+      "operationId": "answer_mcp_consent",
+      "summary": "A person's answer on the consent page",
+      "exempt": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/mcp-oauth/register",
+      "operationId": "register_mcp_client",
+      "summary": "Register an MCP client",
+      "exempt": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/mcp-oauth/token",
+      "operationId": "exchange_mcp_token",
+      "summary": "Exchange a code or refresh token",
+      "exempt": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/mcp-oauth/revoke",
+      "operationId": "revoke_mcp_token",
+      "summary": "End a connection by its token",
+      "exempt": "auth"
+    },
+    {
+      "method": "GET",
+      "path": "/mcp-oauth/connections",
+      "operationId": "list_mcp_connections",
+      "summary": "List the caller's own connected apps",
+      "tool": false
+    },
+    {
+      "method": "DELETE",
+      "path": "/mcp-oauth/connections/:id",
+      "operationId": "end_mcp_connection",
+      "summary": "End one of the caller's own connections",
+      "exempt": "auth"
+    },
+    {
+      "method": "GET",
+      "path": "/mcp-oauth/connected",
+      "operationId": "show_connected_apps",
+      "summary": "The page of the caller's connected apps",
+      "tool": false
+    },
+    {
+      "method": "POST",
+      "path": "/mcp-oauth/connected",
+      "operationId": "end_connected_app",
+      "summary": "End a connection from that page",
+      "exempt": "auth"
+    }
+  ],
+  "worker": {
+    "package": "@tangebricks/mcp-oauth",
+    "identityAlternative": {
+      "export": "mcpOAuthIdentity"
+    },
+    "mcpOAuth": {
+      "export": "mcpOAuth"
+    },
+    "routes": [
+      {
+        "factory": "createMcpOAuthRoutes",
+        "mountAt": "/api",
+        "options": {
+          "audit": {
+            "$capability": "audit-logging.auditRecorder"
+          },
+          "signInPath": {
+            "$setting": "signInPath"
+          }
+        }
+      }
+    ],
+    "capabilityExports": {
+      "connected-apps": [
+        "connectedAppsEnder"
+      ]
+    }
+  },
+  "privacy": {
+    "tables": {
+      "mcpo_grants": {
+        "subject": "user",
+        "userColumn": "user_id",
+        "erase": "delete",
+        "export": true,
+        "exportOmit": [
+          {
+            "column": "session_id",
+            "reason": "A sign-in value of the connection, of no use to its reader"
+          },
+          {
+            "column": "client_hash",
+            "reason": "A sign-in value of the connection, of no use to its reader"
+          },
+          {
+            "column": "security_stamp",
+            "reason": "A sign-in value of the connection, of no use to its reader"
+          },
+          {
+            "column": "code_challenge",
+            "reason": "A sign-in value of the connection, of no use to its reader"
+          },
+          {
+            "column": "code_hash",
+            "reason": "A sign-in value of the connection, of no use to its reader"
+          },
+          {
+            "column": "access_hash",
+            "reason": "A sign-in value of the connection, of no use to its reader"
+          },
+          {
+            "column": "refresh_hash",
+            "reason": "A sign-in value of the connection, of no use to its reader"
+          }
+        ]
+      }
+    }
+  }
+}

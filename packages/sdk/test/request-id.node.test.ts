@@ -119,6 +119,9 @@ describe("request IDs (story 4.28)", () => {
 
   test("browser callers on an allowed origin can read the header", async () => {
     const req = new Request("https://app.example/api/x", { headers: { origin: "https://ui.example" } });
+    // Story 14.10: a response that is for its own origin only gets no CORS headers, whoever is allowed.
+    const own = applyCorsHeaders(req, new Response("{}", { headers: { "cross-origin-resource-policy": "same-origin" } }), ["https://ui.example"]);
+    expect([own.headers.get("access-control-allow-origin"), own.headers.get("access-control-expose-headers")]).toEqual([null, null]);
     const res = applyCorsHeaders(req, new Response("{}", { headers: { "x-request-id": "abcd1234" } }), ["https://ui.example"]);
     const exposed = (res.headers.get("access-control-expose-headers") ?? "").split(",").map((h) => h.trim());
     expect(exposed).toContain("x-request-id");

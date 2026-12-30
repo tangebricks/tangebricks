@@ -123,6 +123,7 @@
     "studio:templates:check": "node scripts/check-templates.ts",
     "beta:funnel-report": "node scripts/beta-funnel-report.ts",
     "trial-web:e2e": "playwright test -c apps/trial-web/playwright.config.ts",
+    "deploy:e2e": "playwright test -c packages/deploy/playwright.config.ts",
     "studio:a11y": "playwright test apps/studio-web/e2e/accessibility.spec.ts apps/studio-web/e2e/keyboard-navigation.spec.ts",
     "studio:parity-scorecard": "node scripts/parity-scorecard.ts",
     "beta:readiness": "node scripts/beta-readiness.ts"

@@ -200,6 +200,7 @@ export type {
   TransactionalEmailSender,
 } from "./outbound-delivery.ts";
 export type { AccountDeletionGuard } from "./account-deletion.ts";
+export type { ConnectedAppsEnder } from "./connected-apps.ts";
 export { CREDIT_DECIMALS, MILLI_PER_CREDIT, formatMilli, fromMilli, parseMilli, toMilli, toMilliRounded } from "./credits.ts";
 export type { CreditRounding, ToMilliOptions } from "./credits.ts";
 export {
@@ -272,6 +273,7 @@ export type {
   AppMcpAuditRecorder,
   AppMcpAuthResult,
   AppMcpAuthenticator,
+  AppMcpOAuth,
   AppMcpCaller,
   AppMcpContext,
   AppMcpOptions,
