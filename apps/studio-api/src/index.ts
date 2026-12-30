@@ -88,6 +88,7 @@ import { createEnvironmentRepairRoutes } from "./routes/environment-repair.ts";
 import { verifyDeployTokenForRoute } from "./deploy-token-verification.ts";
 import { createCloudflareTokenConnectRoutes } from "./routes/cloudflare-token-connect.ts";
 import { getBlueprintStub } from "./blueprint-stub.ts";
+import { AuthorSchema, resolveEffectiveAuthor } from "./request-author.ts";
 import { resolveConnectionRequests } from "./connection-requests.ts";
 import {
   projectWorkerSecretBindings,
@@ -752,13 +753,6 @@ export type {
   StudioOrgRoleInput,
 };
 
-const AuthorSchema = z.strictObject({
-  type: z.enum(["human", "agent"]),
-  id: z.string().min(1).max(128),
-  client: z.string().min(1).max(128).optional(),
-  onBehalfOf: z.string().min(1).max(128).optional(),
-});
-
 const ApplyOpsBodySchema = z.strictObject({
   baseRevision: z.number().int().min(0).optional(),
   author: AuthorSchema.optional(),
@@ -1171,14 +1165,6 @@ export function resetStudioDeployTestState(options?: { createSandboxD1?: (sandbo
   resetStudioFakeControlPlanes();
   studioProjectAssembleCounts.clear();
   studioMemorySandboxPlatform = new SandboxDispatchPlatform(options?.createSandboxD1 ? { createD1: options.createSandboxD1 } : undefined);
-}
-
-/**
- * The author of a write is always the verified caller: the session user, or the MCP token (on behalf of its user).
- * A body `author` or an `x-mcp-client-*` header can never set it (story 0.15).
- */
-function resolveEffectiveAuthor(caller: StudioCaller): AuthorAttribution {
-  return caller.author;
 }
 
 /** AD-V8 / AD-S10: true when the project has a live production deployment, so a direct edit would reach production. */
