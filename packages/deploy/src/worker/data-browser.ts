@@ -80,6 +80,22 @@ export const IMMUTABLE_LEDGER_TABLES = new Set<string>([
 const SECRET_COLUMN_PATTERN =
   /^(password|password_hash|hashed_password|secret|secret_token|access_token|refresh_token|api_key|private_key|client_secret|webhook_secret|signing_secret|ciphertext|ciphertext_b64|wrapped_dek|dek_iv|token_hash|session_token|encrypted_.*|.*_secret|.*_password|.*_password_hash|.*_token)$/i;
 
+/**
+ * Columns of the bricks' own tables that hold a credential, or one's hash, or (received headers) may hold one, under a name an app's own table may use for
+ * something else. A test reads every brick's tables and fails for one that is missing here.
+ */
+const CREDENTIAL_COLUMNS: ReadonlyMap<string, readonly string[]> = new Map([
+  ["int_oauth_states", ["state", "code_verifier"]],
+  ["key_api_keys", ["key_hash"]],
+  ["mcpo_grants", ["client_hash", "security_stamp", "code_hash", "access_hash", "refresh_hash"]],
+  ["msg_channels", ["credentials_ciphertext", "verify_code_hash"]],
+  ["mw_invites", ["token"]],
+  ["oauth_auth_codes", ["code"]],
+  ["oauth_clients", ["client_secret_hash"]],
+  ["sso_auth_requests", ["state", "nonce", "code_verifier"]],
+  ["wh_deliveries", ["headers_json"]],
+]);
+
 const SAFE_SQL_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 export interface DataBrowserColumnMetadata {
@@ -303,6 +319,7 @@ export async function discoverBrowsableTables(
 
     const visibleColumns: DataBrowserColumnMetadata[] = rawCols
       .filter((col) => SAFE_SQL_IDENTIFIER.test(col.name) && !isSecretColumnName(col.name, secretColSet))
+      .filter((col) => !CREDENTIAL_COLUMNS.get(lowerSql)?.includes(col.name.toLowerCase()))
       .map((col) => {
         const isPk = Number(col.pk) > 0 || col.name === "id";
         const isSystemCol = isPk || col.name === "workspace_id" || col.name === "created_at" || col.name === "updated_at";

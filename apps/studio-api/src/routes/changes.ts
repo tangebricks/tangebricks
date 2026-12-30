@@ -24,7 +24,7 @@ import {
 import type { ImportPreview, ImportRequest, SpecFetchDeps } from "../integration-import.ts";
 import { liveProductionForDescription, projectHasLiveProduction } from "../live-production.ts";
 import { phoneAcceptRefusal } from "../phone-decisions.ts";
-import { changeAuditStatus } from "../recorded-after.ts";
+import { changeAuditStatus, recordedAfter } from "../recorded-after.ts";
 import { AuthorSchema, resolveEffectiveAuthor } from "../request-author.ts";
 import { recordStudioOnboardingEvent } from "../security/token-vault.ts";
 
@@ -218,13 +218,15 @@ export function createChangeRoutes({ catalog, appOptions }: ChangeRoutesOptions)
     });
 
     const resultBody = (await response.json()) as Record<string, unknown>;
-    if (response.status === 200 && effectiveMode !== "propose") {
-      // A secret sealed create-only (story 10.4) resolves its app's pending connection requests when it is bound.
-      const boundRefs = parsedBody.data.ops.flatMap((op) => {
-        const o = op as { type?: unknown; ref?: unknown };
-        return o.type === "bind_secret_ref" && typeof o.ref === "string" ? [o.ref] : [];
-      });
-      if (boundRefs.length > 0) {
+    // The change is made: a log write that fails does not make the answer an error (recorded-after.ts).
+    const afterEdit = [
+      async () => {
+        // A secret sealed create-only (story 10.4) resolves its app's pending connection requests when it is bound.
+        const boundRefs = parsedBody.data.ops.flatMap((op) => {
+          const o = op as { type?: unknown; ref?: unknown };
+          return o.type === "bind_secret_ref" && typeof o.ref === "string" ? [o.ref] : [];
+        });
+        if (boundRefs.length === 0) return;
         const apps = await c.env.STUDIO_DB.prepare(
           `SELECT DISTINCT app_or_brick FROM studio_secret_vault WHERE project_id = ? AND ref IN (${boundRefs.map(() => "?").join(", ")})`,
         )
@@ -236,34 +238,37 @@ export function createChangeRoutes({ catalog, appOptions }: ChangeRoutesOptions)
           (apps.results ?? []).map((r) => r.app_or_brick),
           new Date().toISOString(),
         );
-      }
-      await recordStudioOnboardingEvent(c.env.STUDIO_DB, {
+      },
+      () =>
+        recordStudioOnboardingEvent(c.env.STUDIO_DB, {
+          orgId: authz.orgId,
+          projectId: project,
+          actorId: effectiveAuthor.id,
+          step: "first_blueprint_edit",
+          metadata: {
+            revision: (resultBody.revision as number | undefined) ?? null,
+            opCount: parsedBody.data.ops.length,
+          },
+          onlyOncePerProject: true,
+        }),
+    ];
+    const recorded = await recordedAfter(...(response.status === 200 && effectiveMode !== "propose" ? afterEdit : []), () =>
+      recordStudioAuditLog(c.env.STUDIO_DB, {
         orgId: authz.orgId,
         projectId: project,
+        actorType: effectiveAuthor.type,
         actorId: effectiveAuthor.id,
-        step: "first_blueprint_edit",
-        metadata: {
+        action: effectiveMode === "propose" ? "project.proposal.create" : "project.ops",
+        status: changeAuditStatus(response.status),
+        details: {
+          httpStatus: response.status,
           revision: (resultBody.revision as number | undefined) ?? null,
-          opCount: parsedBody.data.ops.length,
+          ...(resultBody.proposalId ? { proposalId: resultBody.proposalId as string } : {}),
+          ...(effectiveAuthor.client ? { client: effectiveAuthor.client } : {}),
         },
-        onlyOncePerProject: true,
-      });
-    }
-    await recordStudioAuditLog(c.env.STUDIO_DB, {
-      orgId: authz.orgId,
-      projectId: project,
-      actorType: effectiveAuthor.type,
-      actorId: effectiveAuthor.id,
-      action: effectiveMode === "propose" ? "project.proposal.create" : "project.ops",
-      status: changeAuditStatus(response.status),
-      details: {
-        httpStatus: response.status,
-        revision: (resultBody.revision as number | undefined) ?? null,
-        ...(resultBody.proposalId ? { proposalId: resultBody.proposalId as string } : {}),
-        ...(effectiveAuthor.client ? { client: effectiveAuthor.client } : {}),
-      },
-    });
-    return c.json(resultBody, response.status as 200 | 403 | 409 | 422);
+      }),
+    );
+    return c.json({ ...resultBody, ...recorded }, response.status as 200 | 403 | 409 | 422);
   });
 
   // Story 6.13: import your own API. Both routes run the same import service (integration-import.ts) as the MCP
@@ -394,13 +399,15 @@ export function createChangeRoutes({ catalog, appOptions }: ChangeRoutesOptions)
         body: JSON.stringify(payload),
       });
       const resultBody = (await response.json()) as Record<string, unknown>;
-      await audit(response.status === 200 ? "succeeded" : "validation_failed", {
-        app: body.app,
-        specHash: built.preview.specHash,
-        ...sourceDetail,
-        httpStatus: response.status,
-        proposalId: (resultBody.proposalId as string | undefined) ?? null,
-      });
+      const recorded = await recordedAfter(() =>
+        audit(response.status === 200 ? "succeeded" : "validation_failed", {
+          app: body.app,
+          specHash: built.preview.specHash,
+          ...sourceDetail,
+          httpStatus: response.status,
+          proposalId: (resultBody.proposalId as string | undefined) ?? null,
+        }),
+      );
       if (response.status !== 200) return c.json(resultBody, response.status as 409 | 422);
       return c.json(
         {
@@ -410,6 +417,7 @@ export function createChangeRoutes({ catalog, appOptions }: ChangeRoutesOptions)
           revision: resultBody.revision,
           proposal: resultBody.proposal,
           preview: built.preview,
+          ...recorded,
         },
         200,
       );
@@ -574,21 +582,23 @@ export function createChangeRoutes({ catalog, appOptions }: ChangeRoutesOptions)
     });
 
     const resultBody = (await response.json()) as Record<string, unknown>;
-    await recordStudioAuditLog(c.env.STUDIO_DB, {
-      orgId: authz.orgId,
-      projectId: project,
-      actorType: effectiveAuthor.type,
-      actorId: effectiveAuthor.id,
-      action: "project.proposal.create",
-      status: changeAuditStatus(response.status),
-      details: {
-        httpStatus: response.status,
-        proposalId: (resultBody.proposalId as string | undefined) ?? null,
-        baseRevision: (resultBody.revision as number | undefined) ?? null,
-        ...(effectiveAuthor.client ? { client: effectiveAuthor.client } : {}),
-      },
-    });
-    return c.json(resultBody, response.status as 200 | 403 | 409 | 422);
+    const recorded = await recordedAfter(() =>
+      recordStudioAuditLog(c.env.STUDIO_DB, {
+        orgId: authz.orgId,
+        projectId: project,
+        actorType: effectiveAuthor.type,
+        actorId: effectiveAuthor.id,
+        action: "project.proposal.create",
+        status: changeAuditStatus(response.status),
+        details: {
+          httpStatus: response.status,
+          proposalId: (resultBody.proposalId as string | undefined) ?? null,
+          baseRevision: (resultBody.revision as number | undefined) ?? null,
+          ...(effectiveAuthor.client ? { client: effectiveAuthor.client } : {}),
+        },
+      }),
+    );
+    return c.json({ ...resultBody, ...recorded }, response.status as 200 | 403 | 409 | 422);
   });
 
   router.post("/api/projects/:project/proposals/:proposalId/accept", async (c) => {
@@ -712,23 +722,25 @@ export function createChangeRoutes({ catalog, appOptions }: ChangeRoutesOptions)
 
     const resultBody = (await response.json()) as Record<string, unknown>;
     const proposalObj = resultBody.proposal as ProposalRecord | undefined;
-    await recordStudioAuditLog(c.env.STUDIO_DB, {
-      orgId: authz.orgId,
-      projectId: project,
-      actorType: effectiveReviewer.type,
-      actorId: effectiveReviewer.id,
-      action: proposalObj?.status === "partially_accepted" ? "project.proposal.partially_accept" : "project.proposal.accept",
-      status: changeAuditStatus(response.status),
-      details: {
-        httpStatus: response.status,
-        proposalId,
-        revision: (resultBody.revision as number | undefined) ?? null,
-        proposalStatus: proposalObj?.status ?? null,
-        acceptedOpIds: proposalObj?.acceptedOpIds ?? null,
-        ...(effectiveReviewer.client ? { client: effectiveReviewer.client } : {}),
-      },
-    });
-    return c.json(resultBody, response.status as 200 | 403 | 404 | 409 | 422);
+    const recorded = await recordedAfter(() =>
+      recordStudioAuditLog(c.env.STUDIO_DB, {
+        orgId: authz.orgId,
+        projectId: project,
+        actorType: effectiveReviewer.type,
+        actorId: effectiveReviewer.id,
+        action: proposalObj?.status === "partially_accepted" ? "project.proposal.partially_accept" : "project.proposal.accept",
+        status: changeAuditStatus(response.status),
+        details: {
+          httpStatus: response.status,
+          proposalId,
+          revision: (resultBody.revision as number | undefined) ?? null,
+          proposalStatus: proposalObj?.status ?? null,
+          acceptedOpIds: proposalObj?.acceptedOpIds ?? null,
+          ...(effectiveReviewer.client ? { client: effectiveReviewer.client } : {}),
+        },
+      }),
+    );
+    return c.json({ ...resultBody, ...recorded }, response.status as 200 | 403 | 404 | 409 | 422);
   });
 
   router.post("/api/projects/:project/proposals/:proposalId/reject", async (c) => {
@@ -841,21 +853,23 @@ export function createChangeRoutes({ catalog, appOptions }: ChangeRoutesOptions)
     });
 
     const resultBody = (await response.json()) as Record<string, unknown>;
-    await recordStudioAuditLog(c.env.STUDIO_DB, {
-      orgId: authz.orgId,
-      projectId: project,
-      actorType: effectiveReviewer.type,
-      actorId: effectiveReviewer.id,
-      action: "project.proposal.reject",
-      status: response.status === 200 ? "succeeded" : "conflict",
-      details: {
-        httpStatus: response.status,
-        proposalId,
-        reason: parsedBody.data.reason ?? null,
-        ...(effectiveReviewer.client ? { client: effectiveReviewer.client } : {}),
-      },
-    });
-    return c.json(resultBody, response.status as 200 | 403 | 404 | 409 | 422);
+    const recorded = await recordedAfter(() =>
+      recordStudioAuditLog(c.env.STUDIO_DB, {
+        orgId: authz.orgId,
+        projectId: project,
+        actorType: effectiveReviewer.type,
+        actorId: effectiveReviewer.id,
+        action: "project.proposal.reject",
+        status: response.status === 200 ? "succeeded" : "conflict",
+        details: {
+          httpStatus: response.status,
+          proposalId,
+          reason: parsedBody.data.reason ?? null,
+          ...(effectiveReviewer.client ? { client: effectiveReviewer.client } : {}),
+        },
+      }),
+    );
+    return c.json({ ...resultBody, ...recorded }, response.status as 200 | 403 | 404 | 409 | 422);
   });
 
   return router;

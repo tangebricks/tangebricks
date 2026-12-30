@@ -1197,6 +1197,8 @@ POST /api/projects/:project/environments/:envName/data/seed
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", body.orgId ?? c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
     refuses 403 if refusedTables.length > 0
+    refuses 403 if ledgerTable
+    calls recordStudioAuditLog
 GET /api/projects/:project/environments/:envName/logs
     runs m1 m2 m3
     calls handleStudioLogsRead

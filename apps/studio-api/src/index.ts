@@ -137,6 +137,7 @@ import {
   applyPreviewDataSchema,
   describeProjectEnvironmentData,
   projectDataStoreNotConfigured,
+  projectStateUnavailable,
   projectTestStoreStatus,
   resolveProjectDataStore,
   resolveRunDataDb,
@@ -5953,6 +5954,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const access = await authorizeSandboxAppRead(c);
     if (!access.ok) return access.response;
     const description = await describeProjectEnvironmentData(c.env, access.project, dataSchemas);
+    if (!description.stateRead) throw projectStateUnavailable();
     return c.json({ ok: true, tables: sandboxReadableEntities(description) }, 200);
   });
 
@@ -5963,6 +5965,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
     const entity = c.req.param("entity");
     const description = await describeProjectEnvironmentData(c.env, project, dataSchemas);
+    if (!description.stateRead) throw projectStateUnavailable();
     const readable = sandboxReadableEntities(description).find((r) => r.entity === entity);
     if (!readable) {
       return c.json({ error: { code: "TABLE_NOT_FOUND", message: `The app declares no data table named "${entity}".` } }, 404);
