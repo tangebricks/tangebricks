@@ -1,6 +1,6 @@
 import { NotConfiguredError } from "@tangebricks/sdk";
 import type { GatewayOrder, PaymentGateway, SubscriptionWebhookVerification, WebhookVerification } from "@tangebricks/sdk";
-import { readStripeStartNotice, readStripeSubscriptionEvent, stripeEventIsLive } from "./stripe-subscription-events.ts";
+import { readStripeStartNotice, readStripeSubscriptionChange, readStripeSubscriptionEvent, stripeEventIsLive } from "./stripe-subscription-events.ts";
 import { WEBHOOK_TOLERANCE_MS, constantTimeEqual, hmacSha256, toHex } from "./webhook-signature.ts";
 
 /**
@@ -154,6 +154,8 @@ export function createStripeGatewayCore(options: StripeCoreOptions): PaymentGate
       }
       const notice = readStripeStartNotice(rawBody);
       if (notice) return { kind: "start", notice };
+      const changed = readStripeSubscriptionChange(rawBody);
+      if (changed) return { kind: "changed", subscriptionId: changed };
       const event = readStripeSubscriptionEvent(rawBody);
       return event ? { kind: "subscription", event } : { kind: "ignored" };
     },

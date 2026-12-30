@@ -26,11 +26,15 @@ describe("project purge in the in-process Studio environment", () => {
 
     // A project's blueprint whose projects row is gone (its org was deleted).
     const stub = env.BLUEPRINT_DO.get(env.BLUEPRINT_DO.idFromName("old-slug"));
+    await env.STUDIO_DB.prepare(
+      "INSERT INTO projects (project_id, org_id, current_revision, semantic_hash, updated_at) VALUES ('old-slug', 'org_gone', 0, 'h', '2026-01-01')",
+    ).run();
     const init = await stub.fetch("http://blueprint-do/init?project=old-slug", {
       method: "POST",
       body: JSON.stringify({ project: "old-slug", orgId: "org_gone" }),
     });
     expect(init.status).toBe(200);
+    await env.STUDIO_DB.prepare("DELETE FROM projects WHERE project_id = 'old-slug'").run();
     await purgeProjectState(env, "old-slug");
     const dump = (await (await stub.fetch("http://blueprint-do/sqlite-dump?project=old-slug")).json()) as Record<string, unknown[]>;
     expect(dump.project_meta).toEqual([]);

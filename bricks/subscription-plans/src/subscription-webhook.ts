@@ -1,9 +1,10 @@
 import { NotConfiguredError, systemScope } from "@tangebricks/sdk";
 import type { D1Like, PaymentGateway, SubscriptionWebhookVerification } from "@tangebricks/sdk";
-import { applyPendingEvents, applySubscriptionEvent } from "./past-due.ts";
+import { applyPendingEvents, applySubscriptionEvent, findLink } from "./past-due.ts";
 import type { ApplyOptions } from "./past-due.ts";
 import { readBillingFacts } from "./plan-state.ts";
 import { listUnconfirmed } from "./subscription-followup.ts";
+import { receiveSubscriptionChange } from "./subscription-manage.ts";
 import { receiveStartNotice } from "./subscription-start.ts";
 
 /** Story 14.11 (beta): the recurring subscription half of `POST /plans/webhook`, and the payments it could not apply. */
@@ -20,6 +21,7 @@ export async function receiveSubscriptionEvent(
   rawBody: string,
   headers: Headers,
   options: ApplyOptions,
+  recurring = false,
 ): Promise<SubscriptionWebhookAnswer> {
   try {
     const verified: SubscriptionWebhookVerification = await gateway.verifySubscriptionWebhook!(rawBody, headers);
@@ -29,6 +31,10 @@ export async function receiveSubscriptionEvent(
     }
     if (verified.kind === "ignored") return { status: 200, body: { received: true, status: "ignored" } };
     if (verified.kind === "start") return { status: 200, body: { received: true, status: await receiveStartNotice(db, verified.notice, options) } };
+    if (verified.kind === "changed") {
+      const status = await receiveSubscriptionChange(db, gateway.subscriptions, await findLink(db, verified.subscriptionId), recurring, options);
+      return { status: 200, body: { received: true, status } };
+    }
     const result = await applySubscriptionEvent(db, verified.event, options);
     if (result.status === "busy" || result.status === "not_kept") {
       console.error(JSON.stringify({ brick: "subscription-plans", event: "provider_event_not_taken", reason: result.status }));

@@ -72,6 +72,16 @@ export function readStripeStartNotice(rawBody: string): SubscriptionStartNotice 
   return { type, startId, sessionId, subscriptionId: idOf(session.subscription), customerId: idOf(session.customer), live: event.livemode !== false };
 }
 
+/** Story 14.12 (beta): the subscription a `customer.subscription.updated` event is about. Its content is not used: events may arrive in any order. */
+export function readStripeSubscriptionChange(rawBody: string): string | null {
+  try {
+    const event = object(JSON.parse(rawBody));
+    return event.type === "customer.subscription.updated" ? idOf(object(object(event.data).object).id) : null;
+  } catch {
+    return null;
+  }
+}
+
 export function readStripeSubscriptionEvent(rawBody: string): SubscriptionEvent | null {
   let event: Json;
   try {

@@ -31,6 +31,8 @@ export interface ProviderLinkRow {
   dunning_next_at: string | null;
   paid_since: string | null;
   resumed_after: string | null;
+  /** Story 14.12: when the provider is set to end it, as it said last. */
+  ends_at: string | null;
   revision: number;
 }
 
@@ -132,6 +134,19 @@ export function baseOf(row: ManagedSubscriptionRow | null): ManagedSubscriptionR
 
 /** A member canceled this subscription here, and nothing new was paid since. */
 export const isStopped = (link: ProviderLinkRow): boolean => link.stopped_period !== null && link.stopped_period === link.paid_through;
+/** The provider is set to end this subscription by the end of what is paid, so no renewal is expected. */
+const isEnding = (link: ProviderLinkRow): boolean =>
+  link.ends_at !== null && link.paid_through !== null && Date.parse(link.ends_at) <= Date.parse(link.paid_through);
+const graceEnd = (paidThrough: string, graceDays: number) => new Date(Date.parse(paidThrough) + graceDays * DAY_MS).toISOString();
+/** The facts once the provider said when it will end the subscription (null: it goes on). `resumed`: a member took back a cancel made here. */
+export function withPlannedEnd<T extends ProviderLinkRow>(link: T, endsAt: string | null, graceDays: number, resumed: boolean): T {
+  const next = { ...link, ends_at: endsAt };
+  if (resumed && link.stopped_at !== null) Object.assign(next, { stopped_period: null, stopped_at: null, stopped_now: 0, resumed_after: link.stopped_at });
+  if (next.paid_through === null) return next;
+  if (isStopped(next) || isEnding(next)) next.access_ends_at = next.paid_through;
+  else if (isStopped(link) || isEnding(link)) next.access_ends_at = graceEnd(next.paid_through, graceDays);
+  return next;
+}
 /** The facts of a link that a member cancels now; `PlanService.stopLinks` writes the same. */
 export const stoppedLink = <T extends ProviderLinkRow>(link: T, immediately: boolean, nowMs: number): T => ({
   ...link,
@@ -157,14 +172,15 @@ export const isUnpaid = (link: ProviderLinkRow): boolean =>
 function linkRow(link: ProviderLinkRow, paidThrough: string): ManagedSubscriptionRow {
   const stopped = isStopped(link);
   const unpaid = isUnpaid(link);
+  const ending = isEnding(link);
   return {
     ...NO_LINK,
     plan_id: link.paid_plan_id ?? link.plan_id,
     status: stopped && link.stopped_now === 1 ? "canceled" : unpaid ? "past_due" : "active",
     current_period_end: paidThrough,
-    cancel_at_period_end: stopped && link.stopped_now === 0 ? 1 : 0,
+    cancel_at_period_end: (stopped && link.stopped_now === 0) || (ending && !stopped) ? 1 : 0,
     provider_subscription_id: link.provider_subscription_id,
-    grace_ends_at: stopped || link.canceled_at ? paidThrough : link.access_ends_at,
+    grace_ends_at: stopped || ending || link.canceled_at ? paidThrough : link.access_ends_at,
     past_due_since: unpaid ? link.failed_since : null,
   };
 }
@@ -340,10 +356,11 @@ export interface Charge {
   at: string;
 }
 
-/** Every payment that was accepted and every failure of one subscription. */
+/** Every payment that was accepted, every failure and every recorded end of one subscription. `byOwner`: nobody but the app's owner said so. */
 export interface ChargeHistory {
   paid: Charge[];
   failed: Charge[];
+  ended: Array<{ at: string; byOwner: boolean }>;
 }
 
 /**
@@ -376,8 +393,17 @@ function paidSince(paid: Charge[], paidThrough: string, resumedAfter: string | n
 export function factsAfter(link: PricedLink, event: SubscriptionEvent, history: ChargeHistory, graceDays: number, nowMs: number): PricedLink {
   let next = { ...link };
   if (event.type === "canceled" && (next.canceled_at === null || event.occurredAt < next.canceled_at)) next.canceled_at = event.occurredAt;
+  const charge = event.period && { start: event.period.start, end: event.period.end, at: event.occurredAt };
+  const paid = charge && event.type === "paid" ? [...history.paid, charge] : history.paid;
   if (event.type === "paid") {
     const end = event.period!.end;
+    // A payment made after the end that only the app's owner recorded: the provider goes on charging, so it has not ended.
+    if (history.ended.some((e) => e.byOwner && e.at === next.canceled_at)) {
+      const stands = history.ended.filter((e) => !(e.byOwner && paid.some((p) => p.at > e.at)));
+      next.canceled_at = stands.reduce<string | null>((first, e) => (first === null || e.at < first ? e.at : first), null);
+    }
+    // A new period was paid for after the planned end: the end was taken back, and that was not heard of.
+    if (next.ends_at !== null && Date.parse(event.period!.start) >= Date.parse(next.ends_at)) next.ends_at = null;
     // The first payment on changed terms replaces what was paid on the old ones, even when it ends sooner (a yearly plan
     // changed to a dearer monthly one): one subscription has one plan at the provider.
     const otherPlan = next.paid_plan_id !== link.plan_id && Date.parse(end) > nowMs;
@@ -392,12 +418,10 @@ export function factsAfter(link: PricedLink, event: SubscriptionEvent, history: 
     }
   }
   if (next.paid_through !== null) {
-    if (next.canceled_at || isStopped(next)) next.access_ends_at = next.paid_through;
-    else if (next.paid_through !== link.paid_through || isStopped(link))
-      next.access_ends_at = new Date(Date.parse(next.paid_through) + graceDays * DAY_MS).toISOString();
+    if (next.canceled_at || isStopped(next) || isEnding(next)) next.access_ends_at = next.paid_through;
+    else if (next.paid_through !== link.paid_through || isStopped(link) || isEnding(link) || link.canceled_at)
+      next.access_ends_at = graceEnd(next.paid_through, graceDays);
   }
-  const charge = event.period && { start: event.period.start, end: event.period.end, at: event.occurredAt };
-  const paid = charge && event.type === "paid" ? [...history.paid, charge] : history.paid;
   const failed = charge && event.type === "payment_failed" ? [...history.failed, charge] : history.failed;
   if (event.type === "paid" && next.paid_through !== null) next.paid_since = paidSince(paid, next.paid_through, next.resumed_after, graceDays);
   const open = failed.filter((f) => (next.paid_through === null || f.end > next.paid_through) && !paid.some((p) => settles(p, f)));

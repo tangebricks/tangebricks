@@ -20,6 +20,7 @@ import migration0002 from "../migrations/0002_plan_credits.sql?raw";
 import migration0003 from "../migrations/0003_plan_orders.sql?raw";
 import migration0004 from "../migrations/0004_past_due.sql?raw";
 import migration0005 from "../migrations/0005_provider_subscription_starts.sql?raw";
+import migration0006 from "../migrations/0006_provider_subscription_ends.sql?raw";
 import manifest from "../brick.manifest.json" with { type: "json" };
 import {
   CHECKOUT_PENDING_MS,
@@ -77,6 +78,7 @@ async function reset(): Promise<void> {
     migration0003,
     migration0004,
     migration0005,
+    migration0006,
   ])
     await applyMigration(db, sql);
   for (const id of [WS, WS_OTHER]) {
