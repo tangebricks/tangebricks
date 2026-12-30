@@ -2,9 +2,10 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { z } from "zod";
 import { allowedOriginsFromEnv, createHttpGuard, isOriginAllowed, withD1Retry } from "@tangebricks/sdk";
-import type { AccountDeletionGuard, TransactionalEmailSender } from "@tangebricks/sdk";
+import type { AccountDeletionGuard, ConnectedAppsEnder, TransactionalEmailSender } from "@tangebricks/sdk";
 import { PASSKEY_MANAGE_PATHS, createBetterAuth, normalizeAuthHeaders, passkeyRelyingParty } from "./auth.ts";
 import type { AuthEnv } from "./auth.ts";
+import { registerNativeRevocation } from "./connected-apps.ts";
 import { passkey as passkeyPlugin } from "@better-auth/passkey";
 import { authSubpath, blockedAuthPath, passwordsDisabledBody, resolveAuthProfile } from "./profile.ts";
 import { requireAuth, type AuthAppEnv } from "./middleware.ts";
@@ -44,6 +45,8 @@ export interface AuthRoutesOptions {
    * that is the last owner of a workspace, and removes the user's memberships with the account.
    */
   accountDeletionGuard?: AccountDeletionGuard;
+  /** Story 14.10: the `connected-apps` capability (mcp-oauth provides it): revoking sessions also ends the apps they connected. */
+  connectedApps?: ConnectedAppsEnder;
   /**
    * Story 14.21: only for an app that calls GitHub's or Google's API for its users: which of the two, with which scopes. Its
    * tokens are then stored, encrypted; read one on the server with `providerAccessToken`. Left out, no token is stored.
@@ -437,10 +440,13 @@ export function createAuthRoutes(options: AuthRoutesOptions = {}): Hono<AuthAppE
     backgroundOf: waitUntilOf,
     ...(options.mailer ? { mailer: options.mailer } : {}),
     ...(options.accountDeletionGuard ? { accountDeletionGuard: options.accountDeletionGuard } : {}),
+    ...(options.connectedApps ? { connectedApps: options.connectedApps } : {}),
   });
 
   // Story 14.8: the second step of a sign-in, and a user's own two-factor settings.
   registerTwoFactorRoutes(router, { sessionDuration, passwords, backgroundOf: waitUntilOf, ...(options.mailer ? { mailer: options.mailer } : {}) });
+
+  if (options.connectedApps) registerNativeRevocation(router, options.connectedApps, authSubpath);
 
   // Better Auth's own endpoints (sign-in/up, OAuth, password reset, session management). Their answers, errors included,
   // keep Better Auth's shape (`{ code, message }`), which its client library reads; the routes above are this brick's.

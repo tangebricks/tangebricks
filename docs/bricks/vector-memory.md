@@ -55,6 +55,8 @@ Not attacked:
 | :-- | :-- | :-- | :-- |
 | ALL | `/api/vectors` | * | middleware (apiKeyIdentity), not an endpoint |
 | ALL | `/api/vectors/*` | * | middleware (apiKeyIdentity), not an endpoint |
+| ALL | `/api/vectors` | * | middleware (mcpOAuthIdentity), not an endpoint |
+| ALL | `/api/vectors/*` | * | middleware (mcpOAuthIdentity), not an endpoint |
 | ALL | `/api/vectors` | * | middleware (workspaceMiddleware), not an endpoint |
 | ALL | `/api/vectors` | * | middleware (notSuspended_workspace_context), not an endpoint |
 | ALL | `/api/vectors/*` | * | middleware (workspaceMiddleware), not an endpoint |

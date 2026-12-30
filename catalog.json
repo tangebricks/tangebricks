@@ -1,5 +1,5 @@
 {
-  "catalogVersion": "e32a3e8853c2071b3992e0d2a9ec058abf6becd95fbb36607099022ef89a491c",
+  "catalogVersion": "9e9356a81541f601e6b6f1d34f00f65c56e52e3e3d2b1bb00c112e8a21b42cbc",
   "bricks": {
     "agent-sandbox": {
       "manifest": {
@@ -1397,6 +1397,10 @@
                 },
                 "accountDeletionGuard": {
                   "$capability": "account-deletion-guard.accountDeletionGuard",
+                  "requiredWhen": "provided"
+                },
+                "connectedApps": {
+                  "$capability": "connected-apps.connectedAppsEnder",
                   "requiredWhen": "provided"
                 }
               },
@@ -3683,6 +3687,287 @@
       "changelog": {
         "2.0.0": "atomic payouts, permissions and 404s (issue #154)\n\n### Breaking\n\n- `POST /marketplace/splits` and `POST /marketplace/payouts` need an idempotency key (the `Idempotency-Key` header or\n  `idempotencyKey` in the body, 1 to 128 characters). A retry answers 200 with the first result; the same key with other\n  values is 409 `IDEMPOTENCY_KEY_REUSED`. Without a key the answer is 400 `IDEMPOTENCY_KEY_REQUIRED`.\n- Setting a contract, recording a split and requesting a payout need `marketplace-splits/contracts.manage`,\n  `splits.record` and `payouts.request` (owner and admin by default). A plain member gets 403.\n- A vendor with no contract and no split in the workspace is 404 `VENDOR_NOT_FOUND` on the contract, balance and payout\n  routes. Before, contract and balance lookups answered 200 with defaults.\n- Every error has the shape `{ error: { code, message } }`. Before, `error` was a plain string.\n- `processSplit` and `requestPayout` take one input object with an `idempotencyKey`, and `processSplit` returns a result.\n- The columns `split_transactions.status` and `split_payouts.payout_method` are now `escrow_state` and `method`. The API\n  keeps the old names.\n\n### Fixed\n\n- Parallel payouts can no longer pay more than the balance. Each payout is one database batch, and the database refuses\n  a balance below zero.\n- A payout smaller than a split leaves the rest available.\n- Setting an existing contract again returns that contract's own id, and two at once no longer fail.\n\n### Upgrading\n\nMigration 0002 opens each vendor's balance, per currency, at everything released to them less everything paid out. This\ngives back what smaller payouts used up and takes off what parallel payouts paid twice. Check before upgrading:\n\n- If you already made up a lost remainder outside the app, it will show as available again.\n- A vendor who was paid more than was ever released opens at 0. The excess is not collected from later splits. To find\n  these vendors, compare the sum of `split_payouts` wi […]",
         "1.0.0": "initial versioned release"
+      }
+    },
+    "mcp-oauth": {
+      "manifest": {
+        "manifestVersion": 2,
+        "kind": "brick",
+        "id": "mcp-oauth",
+        "version": "1.0.0",
+        "trust": "first-party",
+        "isolation": "none",
+        "provides": [
+          "connected-apps"
+        ],
+        "requires": [
+          "session-context",
+          "workspace-context",
+          "api-key-auth",
+          "audit-logging"
+        ],
+        "migrations": [
+          "migrations/0001_mcp_oauth.sql"
+        ],
+        "routePrefixes": [
+          "mcp-oauth"
+        ],
+        "npmDependencies": {
+          "hono": "4.13.26"
+        },
+        "settings": {
+          "signInPath": {
+            "type": "string",
+            "pattern": "^/([A-Za-z0-9_-][A-Za-z0-9_/-]*)?$",
+            "example": "/login",
+            "maxLength": 200,
+            "default": "/"
+          }
+        },
+        "nodes": [],
+        "ui": {
+          "displayName": "OAuth Sign-in for MCP Clients",
+          "category": "developer",
+          "summary": "People connect MCP clients to the app's own MCP server by signing in.",
+          "maturity": "beta",
+          "maturityReason": "Tested with the official MCP client library against an assembled app in workerd; not yet with other clients or on a live deployment",
+          "behaviourTest": "test/mcp-oauth.test.ts",
+          "keywords": [
+            "oauth",
+            "mcp",
+            "agents",
+            "consent",
+            "connected-apps",
+            "sign-in",
+            "integrations"
+          ]
+        },
+        "secrets": [
+          {
+            "name": "MCP_OAUTH_SECRET",
+            "generate": "random-32-bytes"
+          }
+        ],
+        "rateLimits": [
+          {
+            "method": "POST",
+            "path": "/mcp-oauth/register",
+            "bucket": "mcp-oauth-register-ip",
+            "limit": 600,
+            "windowSeconds": 600,
+            "key": "ip",
+            "failClosed": true
+          },
+          {
+            "method": "GET",
+            "path": "/mcp-oauth/authorize",
+            "bucket": "mcp-oauth-authorize-user",
+            "limit": 300,
+            "windowSeconds": 600,
+            "key": "user",
+            "failClosed": true
+          },
+          {
+            "method": "POST",
+            "path": "/mcp-oauth/authorize",
+            "bucket": "mcp-oauth-consent-user",
+            "limit": 20,
+            "windowSeconds": 3600,
+            "key": "user",
+            "failClosed": true
+          }
+        ],
+        "privacy": {
+          "tables": {
+            "mcpo_grants": {
+              "subject": "user",
+              "userColumn": "user_id",
+              "erase": "delete",
+              "export": true,
+              "exportOmit": [
+                {
+                  "column": "session_id",
+                  "reason": "A sign-in value of the connection, of no use to its reader"
+                },
+                {
+                  "column": "client_hash",
+                  "reason": "A sign-in value of the connection, of no use to its reader"
+                },
+                {
+                  "column": "security_stamp",
+                  "reason": "A sign-in value of the connection, of no use to its reader"
+                },
+                {
+                  "column": "code_challenge",
+                  "reason": "A sign-in value of the connection, of no use to its reader"
+                },
+                {
+                  "column": "code_hash",
+                  "reason": "A sign-in value of the connection, of no use to its reader"
+                },
+                {
+                  "column": "access_hash",
+                  "reason": "A sign-in value of the connection, of no use to its reader"
+                },
+                {
+                  "column": "refresh_hash",
+                  "reason": "A sign-in value of the connection, of no use to its reader"
+                }
+              ]
+            }
+          }
+        },
+        "workspaceData": {
+          "tables": [
+            {
+              "table": "mcpo_grants"
+            }
+          ]
+        },
+        "permissionExempt": [
+          {
+            "method": "POST",
+            "path": "/mcp-oauth/authorize",
+            "reason": "auth endpoint: the signed-in person's own answer on the consent page, after a step-up",
+            "guard": "fromOwnPage",
+            "kind": "auth"
+          },
+          {
+            "method": "POST",
+            "path": "/mcp-oauth/register",
+            "reason": "auth endpoint: a client registers itself before any person or workspace is known; nothing is stored",
+            "guard": "isAllowedRedirectUri",
+            "kind": "auth"
+          },
+          {
+            "method": "POST",
+            "path": "/mcp-oauth/token",
+            "reason": "auth endpoint: exchanges a single-use code or refresh token, which is what authorises it",
+            "guard": "exchange",
+            "kind": "auth"
+          },
+          {
+            "method": "POST",
+            "path": "/mcp-oauth/revoke",
+            "reason": "auth endpoint: ends the connection the presented token belongs to",
+            "guard": "revokeByToken",
+            "kind": "auth"
+          },
+          {
+            "method": "DELETE",
+            "path": "/mcp-oauth/connections/:id",
+            "reason": "auth endpoint: ends one of the caller's own connections, whichever workspace it is for",
+            "guard": "signedIn",
+            "kind": "auth"
+          },
+          {
+            "method": "POST",
+            "path": "/mcp-oauth/connected",
+            "reason": "auth endpoint: ends one of the caller's own connections from the page of connected apps",
+            "guard": "fromOwnPage",
+            "kind": "auth"
+          }
+        ],
+        "httpRoutes": [
+          {
+            "method": "GET",
+            "path": "/mcp-oauth/authorize",
+            "operationId": "show_mcp_consent",
+            "summary": "The consent page for an MCP client",
+            "tool": false
+          },
+          {
+            "method": "POST",
+            "path": "/mcp-oauth/authorize",
+            "operationId": "answer_mcp_consent",
+            "summary": "A person's answer on the consent page",
+            "exempt": "auth"
+          },
+          {
+            "method": "POST",
+            "path": "/mcp-oauth/register",
+            "operationId": "register_mcp_client",
+            "summary": "Register an MCP client",
+            "exempt": "auth"
+          },
+          {
+            "method": "POST",
+            "path": "/mcp-oauth/token",
+            "operationId": "exchange_mcp_token",
+            "summary": "Exchange a code or refresh token",
+            "exempt": "auth"
+          },
+          {
+            "method": "POST",
+            "path": "/mcp-oauth/revoke",
+            "operationId": "revoke_mcp_token",
+            "summary": "End a connection by its token",
+            "exempt": "auth"
+          },
+          {
+            "method": "GET",
+            "path": "/mcp-oauth/connections",
+            "operationId": "list_mcp_connections",
+            "summary": "List the caller's own connected apps",
+            "tool": false
+          },
+          {
+            "method": "DELETE",
+            "path": "/mcp-oauth/connections/:id",
+            "operationId": "end_mcp_connection",
+            "summary": "End one of the caller's own connections",
+            "exempt": "auth"
+          },
+          {
+            "method": "GET",
+            "path": "/mcp-oauth/connected",
+            "operationId": "show_connected_apps",
+            "summary": "The page of the caller's connected apps",
+            "tool": false
+          },
+          {
+            "method": "POST",
+            "path": "/mcp-oauth/connected",
+            "operationId": "end_connected_app",
+            "summary": "End a connection from that page",
+            "exempt": "auth"
+          }
+        ],
+        "worker": {
+          "package": "@tangebricks/mcp-oauth",
+          "identityAlternative": {
+            "export": "mcpOAuthIdentity"
+          },
+          "mcpOAuth": {
+            "export": "mcpOAuth"
+          },
+          "capabilityExports": {
+            "connected-apps": [
+              "connectedAppsEnder"
+            ]
+          },
+          "routes": [
+            {
+              "factory": "createMcpOAuthRoutes",
+              "mountAt": "/api",
+              "options": {
+                "audit": {
+                  "$capability": "audit-logging.auditRecorder"
+                },
+                "signInPath": {
+                  "$setting": "signInPath"
+                }
+              },
+              "guardPaths": []
+            }
+          ]
+        }
+      },
+      "files": {
+        "migrations/0001_mcp_oauth.sql": "-- mcp-oauth 0001: one row per app a person connected to the app's /mcp in one workspace (a grant).\n-- Times are Unix milliseconds. Codes and tokens are stored as SHA-256 hashes only; a grant has at most one live code, one\n-- access token and one refresh token, so a refresh stores nothing new. The row goes with the person's account.\nCREATE TABLE IF NOT EXISTS mcpo_grants (\n  id TEXT PRIMARY KEY CHECK (length(id) = 37),\n  workspace_id TEXT NOT NULL,\n  user_id TEXT NOT NULL REFERENCES \"user\" (\"id\") ON DELETE CASCADE,\n  session_id TEXT NOT NULL,\n  client_hash TEXT NOT NULL CHECK (length(client_hash) = 64),\n  client_name TEXT NOT NULL CHECK (length(client_name) BETWEEN 1 AND 128),\n  redirect_uri TEXT NOT NULL CHECK (length(redirect_uri) <= 512),\n  scope TEXT NOT NULL CHECK (scope IN ('read', 'read write')),\n  role_cap TEXT NOT NULL CHECK (role_cap IN ('member', 'admin')),\n  resource TEXT NOT NULL,\n  security_stamp TEXT NOT NULL CHECK (length(security_stamp) = 64),\n  code_challenge TEXT NOT NULL CHECK (length(code_challenge) = 43),\n  code_hash TEXT UNIQUE,\n  code_expires_at INTEGER NOT NULL,\n  access_hash TEXT UNIQUE,\n  access_expires_at INTEGER,\n  refresh_hash TEXT UNIQUE,\n  refresh_expires_at INTEGER,\n  expires_at INTEGER NOT NULL,\n  created_at INTEGER NOT NULL,\n  last_used_at INTEGER\n);\n\nCREATE INDEX IF NOT EXISTS mcpo_grants_user_idx ON mcpo_grants(user_id, session_id);\nCREATE INDEX IF NOT EXISTS mcpo_grants_workspace_idx ON mcpo_grants(workspace_id);\n"
+      },
+      "changelog": {
+        "1.0.0": "OAuth sign-in for an app's MCP server, beta (story 14.10)\n\n- New brick. People connect an MCP client to the app's `/mcp` by signing in and allowing it, without an API key."
       }
     },
     "metered-usage": {
