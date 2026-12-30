@@ -273,9 +273,9 @@
       "session": "ten bricks and the invoices table in four calls",
       "toolCalls": 4,
       "conversationTokens": 3808,
-      "firstPartySourceTokens": 164854,
+      "firstPartySourceTokens": 169492,
       "filesBuilt": 0,
-      "ratioPercent": 2.3
+      "ratioPercent": 2.2
     },
     "smallerProject": {
       "session": "workspaces and invoices without the wallet",
@@ -302,8 +302,8 @@
     }
   },
   "provenance": {
-    "generatedAt": "2026-12-30T09:50:29.344Z",
-    "gitSha": "93e330a283b5cd5894db4b6c043252efabb16bbc",
+    "generatedAt": "2026-12-30T11:43:52.320Z",
+    "gitSha": "a682e16564737f8b696a75ea0a51df01130f43cf",
     "gitDirty": false,
     "generator": "reporters/evidence-reporter.ts",
     "inputKind": "measured"
