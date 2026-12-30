@@ -26,6 +26,7 @@ interface GrantRow {
   security_stamp: string;
   code_challenge: string;
   code_hash: string | null;
+  code_expires_at: number;
   access_expires_at: number | null;
   refresh_hash: string | null;
   refresh_expires_at: number | null;
@@ -285,7 +286,8 @@ export async function exchange(
           .first<{ scope: GrantScope; access_expires_at: number }>();
   if (!done) {
     // Expired, lost a race for the same value, or a genuine code with a wrong verifier, client or address: all end it.
-    return invalidGrant(await endGrant(db, id, "failed_exchange"));
+    const until = Math.min(row.expires_at, input.kind === "code" ? row.code_expires_at : Number(row.refresh_expires_at));
+    return invalidGrant(await endGrant(db, id, until <= now ? "expired" : "failed_exchange"));
   }
   const expiresIn = Math.max(1, Math.floor((done.access_expires_at - now) / 1000));
   return { ok: true, tokens: { accessToken: access.value, refreshToken: refresh.value, expiresIn, scope: done.scope } };

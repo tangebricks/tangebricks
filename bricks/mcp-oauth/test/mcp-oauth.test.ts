@@ -70,7 +70,7 @@ describe("clients", () => {
     expect(cleanClientName("  My   Tool v2.1 (verified) ")).toBe("My Tool v2.1 verified");
     expect(cleanClientName("<b>x</b>\u202e\u0000https://a.example")).toBe("b x b https a.example");
     expect([...cleanClientName("\u{20000}".repeat(100))].length).toBe(64);
-    for (const none of [undefined, 7, "", "<>", "\u200b"]) expect(cleanClientName(none)).toBe(UNNAMED_CLIENT);
+    for (const none of [undefined, 7, "", "<>", "\u200b", "\u1160", "\u115f\u3164", "\uffa0"]) expect(cleanClientName(none)).toBe(UNNAMED_CLIENT);
   });
 
   it("a MAC for one use is worthless for another", async () => {

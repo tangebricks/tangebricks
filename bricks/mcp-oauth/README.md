@@ -41,10 +41,12 @@ sign in again. After "Allow", a page of the app goes on to the client by itself,
 | The workspace is suspended, or requires two-factor the person has not set up | refused until that changes; the client keeps its tokens |
 | An ordinary sign-out | stays |
 
+A connection ended by such a change is refused from its next use on; until then it is still in the list.
+
 Two refreshes at the same moment with the same token count as a copy, so a client must not run them in parallel.
 
 The audit trail records `mcp.app_connected` and `mcp.app_disconnected`. When the person did not end it themselves, the second
-one has a `reason`: `code_used_again`, `refresh_token_used_again`, `failed_exchange`, `no_longer_allowed` (found at its next
+one has a `reason`: `code_used_again`, `refresh_token_used_again`, `failed_exchange`, `expired`, `no_longer_allowed` (found at its next
 use) or `ended_by_client`. Connections that end together with a revoked session, an account or a workspace get no row of their own.
 
 ## Request limits
@@ -52,10 +54,10 @@ use) or `ended_by_client`. Connections that end together with a revoked session,
 | Bucket | Counts | Limit |
 |---|---|---|
 | `mcp-oauth-register-ip` | registrations, per address | 600 in 10 minutes |
-| `mcp-oauth-authorize-user`, `mcp-oauth-consent-user` | the consent page opened, and answered, per person | 300 in 10 minutes, 20 an hour |
+| `mcp-oauth-authorize-user`, `mcp-oauth-consent-user` | the consent page opened, and answered, per person (per address while signed out) | 300 in 10 minutes, 20 an hour |
 | `mcp-oauth-unknown-ip` | token and revoke requests without a client id, code or token of this app, per address | 300 in 10 minutes |
-| `mcp-oauth-exchange-connection` | codes, and refreshes, per connection | 60 in 10 minutes |
-| `mcp-oauth-revoke-token` | requests to end a connection, per token | 20 in 10 minutes |
+| `mcp-oauth-exchange-connection` | codes, and refreshes, per connection and client | 60 in 10 minutes |
+| `mcp-oauth-revoke-token` | requests to end a connection, per token and client | 20 in 10 minutes |
 | `mcp-oauth-access-ip` | `/mcp` requests with a made-up token, per address | 600 a minute |
 | `mcp-oauth-access-token` | `/mcp` requests, per token | 600 a minute |
 | `mcp-key` | `/mcp` requests, per person and workspace | 120 a minute |
@@ -74,8 +76,7 @@ is high: one new user a second from one address. People behind one address do sh
   scheme (`cursor://`, for example) cannot connect: use an API key there.
 - A redirect address has a plain host name and none of the parameters `code`, `state`, `iss` or `error`.
 - The app must be reached over https. Over plain http, except on this computer, the metadata answers 400.
-- A client that runs inside a web page of another origin can use the endpoints only when `PX_ALLOWED_ORIGINS` lists that origin.
-  The consent page and the page of connected apps are never readable or answerable from another origin, listed or not.
+- A client that runs inside a web page of another origin cannot connect: the metadata sends no CORS headers. The consent page and the page of connected apps are never readable or answerable from another origin, listed or not.
 - A client that opens the consent page in a pop-up gets no `window.opener` back: the page cuts that link on purpose.
 - A browser that still holds a revoked session gets core-auth's plain 401 instead of the consent page until it signs in again.
 - Nobody is emailed when an app is connected.

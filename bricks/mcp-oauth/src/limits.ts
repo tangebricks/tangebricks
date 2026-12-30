@@ -11,7 +11,8 @@ import type { D1Like } from "@tangebricks/sdk";
 
 // A hosted MCP client calls for all its users from a few addresses, and an office shares one. So an address is only counted
 // for requests that carry nothing this app issued; those are refused by a MAC check, without a lookup. A genuine code or
-// token is counted by the connection or token it is, so nobody else's requests can use that up. The numbers can be changed per
+// token is counted by the connection or token it is, and by the client that sends it, so nobody else's requests use that up,
+// not even those of somebody who has stolen it. The numbers can be changed per
 // bucket with PX_RATE_LIMITS. The limits of registration and of the consent page are in the manifest (`rateLimits`).
 
 interface Limit {
@@ -22,9 +23,9 @@ interface Limit {
 
 /** /token and /revoke, per address: no client id, code or token of this app. */
 export const UNKNOWN_LIMIT: Limit = { bucket: "mcp-oauth-unknown-ip", limit: 300, windowSeconds: 600 };
-/** /token, per connection and kind. A client needs one code, then a refresh an hour or at each start. */
+/** /token, per connection, kind and client. A client needs one code, then a refresh an hour or at each start. */
 export const EXCHANGE_LIMIT: Limit = { bucket: "mcp-oauth-exchange-connection", limit: 60, windowSeconds: 600 };
-/** /revoke, per token. */
+/** /revoke, per token and client. */
 export const REVOKE_LIMIT: Limit = { bucket: "mcp-oauth-revoke-token", limit: 20, windowSeconds: 600 };
 /** /mcp, per address: a token this app did not issue. */
 export const UNKNOWN_ACCESS_LIMIT: Limit = { bucket: "mcp-oauth-access-ip", limit: 600, windowSeconds: 60 };

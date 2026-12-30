@@ -191,6 +191,9 @@ test("a browser that does not move on by itself still has the link", async ({ pa
   });
   await page.getByRole("button", { name: "Allow" }).click();
   await expect(page.getByRole("heading", { name: "Going back to the app" })).toBeVisible();
+  // Not at once: used while the page is already leaving, it would send the code twice.
+  await expect(page.getByRole("link", { name: "Continue" })).toBeHidden();
+  await expect(page.getByRole("link", { name: "Continue" })).toBeVisible({ timeout: 10_000 });
   await looksRight(page, "going-back");
   expect(seen).toEqual([]);
   await page.getByRole("link", { name: "Continue" }).click();

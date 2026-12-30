@@ -67,6 +67,8 @@ export function cleanClientName(value: unknown): string {
   const kept = value
     .slice(0, 1000)
     .normalize("NFKC")
+    // Letters that show nothing (Hangul fillers) would leave the name empty to the eye.
+    .replace(/\p{Default_Ignorable_Code_Point}/gu, "")
     .replace(/[^\p{L}\p{N} .,_&'+-]/gu, " ")
     .replace(/ +/g, " ")
     .trim();

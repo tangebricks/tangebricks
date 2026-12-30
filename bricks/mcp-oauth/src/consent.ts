@@ -108,14 +108,16 @@ function consentPage(who: SignedIn, asked: AuthorizeRequest, spaces: Array<{ id:
   );
 }
 
-/** Takes the person, and the code, to the client. The registered address stays as it was written; the answer is added to it. */
+/** Takes the person, and the code, to the client. The registered address stays as it was written; the answer is added to it.
+ * The link appears after some seconds: used while the page is already leaving, it would send the code twice, and a code used
+ * twice ends the connection. */
 function returnPage(asked: AuthorizeRequest, code: string, issuer: string): Response {
   const answer = new URLSearchParams({ code, ...(asked.state === undefined ? {} : { state: asked.state }), iss: issuer });
   const target = `${asked.redirectUri}${asked.redirectUri.includes("?") ? "&" : "?"}${answer}`;
   return page(
     "Going back to the app",
     html`<p>You allowed <bdi>${asked.client.name}</bdi>. Taking you to <strong>${new URL(asked.redirectUri).host}</strong> to finish.</p>
-      <p><a href="${target}" rel="noreferrer">Continue</a> if nothing happens.</p>`,
+      <p class="later"><a href="${target}" rel="noreferrer">Continue</a> if nothing happens.</p>`,
     200,
     target,
   );

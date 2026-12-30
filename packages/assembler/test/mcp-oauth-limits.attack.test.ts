@@ -19,6 +19,7 @@ import {
   openConsent,
   pkce,
   postForm,
+  recordedEndings,
   redeem,
   refresh,
   run,
@@ -112,6 +113,21 @@ describe("limits: bounded, and nobody can use up another person's", () => {
     expect((await token({ grant_type: "refresh_token", client_id: b.clientId, refresh_token: b.refresh })).status).toBe(200);
     expect((await post("/api/mcp-oauth/revoke", { client_id: b.clientId, token: b.refresh }, vars)).status).toBe(200);
     expect(await count("id = ?", b.id)).toBe(0);
+  });
+
+  test("a thief with another client cannot keep the real one from refreshing or from ending the connection", async () => {
+    const a = await connect(alice, wsA);
+    const thief = await newClient({ client_name: "Thief" });
+    const vars = withLimits({ "mcp-oauth-exchange-connection": 1, "mcp-oauth-revoke-token": 1 });
+    const refreshAs = (id: string, value: string) => post("/api/mcp-oauth/token", { grant_type: "refresh_token", client_id: id, refresh_token: value }, vars);
+    for (const status of [400, 429]) expect((await refreshAs(thief, a.refresh)).status).toBe(status);
+    const next = await refreshAs(a.clientId, a.refresh);
+    expect(next.status).toBe(200);
+    const { refresh_token: token } = (await next.json()) as { refresh_token: string };
+    for (const status of [200, 429]) expect((await post("/api/mcp-oauth/revoke", { client_id: thief, token }, vars)).status).toBe(status);
+    expect(await count("id = ?", a.id)).toBe(1);
+    expect((await post("/api/mcp-oauth/revoke", { client_id: a.clientId, token }, vars)).status).toBe(200);
+    expect(await count("id = ?", a.id)).toBe(0);
   });
 
   test("a spent code cannot use up the refreshes of its connection", async () => {
@@ -226,6 +242,7 @@ describe("single checks", () => {
     expect(Math.round((left - Date.now()) / 86_400_000)).toBe(30);
     await run("UPDATE mcpo_grants SET refresh_expires_at = ?", Date.now() - 1);
     expect((await refresh(c.refresh, c.clientId)).json.error).toBe("invalid_grant");
+    expect(await recordedEndings()).toEqual([[c.id, "expired"]]);
     expect(await count()).toBe(0);
   });
 
@@ -236,6 +253,16 @@ describe("single checks", () => {
     const back = (await leavesTo(await answer(alice, { ...hiddenFields(await page.text()), workspace: wsA, access: "read", decision: "allow" })))!;
     expect(back.href.startsWith(`${uri}&code=mcpac_`)).toBe(true);
     expect([back.searchParams.get("state"), back.searchParams.get("iss")]).toEqual(['a&b="c', ORIGIN]);
+  });
+
+  test("a code is only put off while the workspace is suspended", async () => {
+    const id = await newClient();
+    const { verifier, challenge } = await pkce();
+    const code = await codeFrom(await consent(alice, wsA, id, challenge));
+    await run("UPDATE mw_workspaces SET suspended = 1 WHERE id = ?", wsA);
+    expect((await redeem(code, id, verifier)).json.error).toBe("invalid_request");
+    await run("UPDATE mw_workspaces SET suspended = 0 WHERE id = ?", wsA);
+    expect((await redeem(code, id, verifier)).status).toBe(200);
   });
 
   test("the metadata is not given over plain http", async () => {

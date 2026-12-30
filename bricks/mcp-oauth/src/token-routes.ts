@@ -83,7 +83,7 @@ export function registerTokenRoutes(router: Hono<McpOAuthEnv>, options: McpOAuth
       );
     const id = await grantIdOf(secret, kind, value);
     if (!id) return refuseUnknown(c, () => oauthError(c, 400, "invalid_grant", "This code or token is not valid: connect the app again"));
-    const counted = await countRequest(c.env, EXCHANGE_LIMIT, `${kind}:${id}`);
+    const counted = await countRequest(c.env, EXCHANGE_LIMIT, `${kind}:${id}:${clientId}`);
     if (!counted.ok) return tooMany(c, counted);
 
     const resource = resourceOf(c.req.raw);
@@ -124,7 +124,7 @@ export function registerTokenRoutes(router: Hono<McpOAuthEnv>, options: McpOAuth
     for (const kind of ["refresh", "access"] as const) {
       const id = await grantIdOf(secret, kind, token);
       if (!id) continue;
-      const counted = await countRequest(c.env, REVOKE_LIMIT, token);
+      const counted = await countRequest(c.env, REVOKE_LIMIT, `${token}:${clientId}`);
       if (!counted.ok) return tooMany(c, counted);
       await recordEnding(options.audit, c.env.DB, await revokeByToken(c.env.DB, kind, id, token, clientId));
       return done();
