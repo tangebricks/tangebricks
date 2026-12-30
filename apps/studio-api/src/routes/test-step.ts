@@ -4,7 +4,7 @@ import type { Executors } from "@tangebricks/sdk";
 import type { Catalog } from "@tangebricks/assembler";
 import { PROJECT_SLUG_PATTERN } from "@tangebricks/blueprint";
 import { getBlueprintStub } from "../blueprint-stub.ts";
-import { projectSecrets, signingSecretNotConfigured } from "../project-signing.ts";
+import { heldProject, projectSecrets, signingSecretNotConfigured } from "../project-signing.ts";
 import { resolveProjectPreviewWorkspace } from "../project-workspace.ts";
 import { authorizeProjectAccess, recordStudioAuditLog, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
@@ -91,6 +91,7 @@ export function createTestStepRoutes({ catalog, appOptions, dataSchemas }: TestS
     if (!authz.ok) {
       return c.json({ error: authz.error }, authz.status);
     }
+    const held = await heldProject(db, project, authz.orgId); // story 14.42: the step keeps to it
 
     const stub = getBlueprintStub(c.env, project);
     const stateRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
@@ -148,11 +149,11 @@ export function createTestStepRoutes({ catalog, appOptions, dataSchemas }: TestS
       }
     }
 
-    const stored = await storedConnectionsFor(c.env, project, targetEnv, secretValues); // story 14.29
+    const stored = await storedConnectionsFor(c.env, held, targetEnv, secretValues); // story 14.29
 
     // Story 17: brick executors write the app's tables; never into STUDIO_DB. Story 11.25: Test Step is always a test,
     // so it writes to the project's test store, never to the preview sandbox.
-    const rehearseDataDb = await resolveRunDataDb(c.env, db, project, authz.orgId, "test", dataSchemas);
+    const rehearseDataDb = await resolveRunDataDb(c.env, db, held, "test", dataSchemas);
     if (!rehearseDataDb) {
       return projectDataStoreNotConfigured(project, "test");
     }
@@ -165,7 +166,7 @@ export function createTestStepRoutes({ catalog, appOptions, dataSchemas }: TestS
     });
     if (!rehearsalWorkspace.ok) return rehearsalWorkspace.response;
     // Without Studio's root secret nothing can be signed: 503, as the other signing routes answer.
-    const signing = await projectSecrets(c.env, project, authz.orgId);
+    const signing = await projectSecrets(c.env, project, held);
     if (!signing) return signingSecretNotConfigured();
     const rehearsalEnv: Record<string, unknown> = {
       DB: rehearseDataDb.d1,
@@ -265,6 +266,7 @@ export function createTestStepRoutes({ catalog, appOptions, dataSchemas }: TestS
     } catch (error) {
       return c.json(executorsNotConfiguredBody(error), 503);
     }
+    await held.check(); // everything read above was this project's
     const previewRes = await handleStepRehearsalRequest(previewReq, {
       ...projectRuntime(projectState.state, { registry: runtimeRegistry, executors: runtimeExecutors }),
       db: await signing.telemetryDb(),
@@ -302,8 +304,8 @@ export function createTestStepRoutes({ catalog, appOptions, dataSchemas }: TestS
 
     // Broadcast rehearsal telemetry event to BlueprintDO so connected Studio sessions also see the rehearsal event
     const projectScope = { projectId: project };
-    const stepEvents = await listStepEventsForRun(db, resultBody.runId, projectScope);
-    const runRecord = (await listRunRecords(db, projectScope, { workflowId, limit: 5 })).find((r) => r.runId === resultBody.runId);
+    const stepEvents = await listStepEventsForRun(await held.telemetryDb(), resultBody.runId, projectScope);
+    const runRecord = (await listRunRecords(await held.telemetryDb(), projectScope, { workflowId, limit: 5 })).find((r) => r.runId === resultBody.runId);
     await stub.fetch(`http://blueprint-do/telemetry?project=${encodeURIComponent(project)}`, {
       method: "POST",
       headers: { "content-type": "application/json" },

@@ -5,7 +5,7 @@ import type { Executors } from "@tangebricks/sdk";
 import type { Catalog } from "@tangebricks/assembler";
 import { PROJECT_SLUG_PATTERN } from "@tangebricks/blueprint";
 import { getBlueprintStub } from "../blueprint-stub.ts";
-import { projectSecrets, signingSecretNotConfigured } from "../project-signing.ts";
+import { heldProject, projectSecrets, signingSecretNotConfigured } from "../project-signing.ts";
 import { studioTelemetryScope } from "../telemetry-scope.ts";
 import { resolveProjectPreviewWorkspace } from "../project-workspace.ts";
 import { authorizeProjectAccess, refuseNonPlatformOperator, recordStudioAuditLog, resolveStudioCaller } from "../auth.ts";
@@ -81,6 +81,7 @@ export function createRunRoutes({ catalog, appOptions, dataSchemas, app }: RunRo
     if (!authz.ok) {
       return c.json({ error: authz.error }, authz.status);
     }
+    const held = await heldProject(db, project, authz.orgId); // story 14.42: the run keeps to it
 
     const targetEnv = typeof rawBody.env === "string" && (rawBody.env === "preview" || rawBody.env === "production") ? rawBody.env : "preview";
 
@@ -178,12 +179,12 @@ export function createRunRoutes({ catalog, appOptions, dataSchemas, app }: RunRo
       }
     }
 
-    const stored = await storedConnectionsFor(c.env, project, targetEnv, secretValues); // story 14.29
+    const stored = await storedConnectionsFor(c.env, held, targetEnv, secretValues); // story 14.29
 
     // Story 17: brick executors write the app's tables; never into STUDIO_DB. Story 11.25: a test run always writes to the
     // project's own test store (created on the first one), never to the preview sandbox; a real run to the preview's.
     const dataKind = testMode ? "test" : targetEnv;
-    const runDataDb = await resolveRunDataDb(c.env, db, project, authz.orgId, dataKind, dataSchemas);
+    const runDataDb = await resolveRunDataDb(c.env, db, held, dataKind, dataSchemas);
     if (!runDataDb) {
       return projectDataStoreNotConfigured(project, dataKind);
     }
@@ -199,7 +200,7 @@ export function createRunRoutes({ catalog, appOptions, dataSchemas, app }: RunRo
     });
     if (!runWorkspace.ok) return runWorkspace.response;
     // Without Studio's root secret nothing can be signed: 503, as the other signing routes answer.
-    const signing = await projectSecrets(c.env, project, authz.orgId);
+    const signing = await projectSecrets(c.env, project, held);
     if (!signing) return signingSecretNotConfigured();
     const runEnv: Record<string, unknown> = {
       DB: runDataDb.d1,
@@ -288,6 +289,7 @@ export function createRunRoutes({ catalog, appOptions, dataSchemas, app }: RunRo
     } catch (error) {
       return c.json(executorsNotConfiguredBody(error), 503);
     }
+    await held.check(); // everything read above was this project's
     const workerRes = await handleWorkflowRunRequest(workerReq, {
       ...projectRuntime(projectState.state, { registry: runtimeRegistry, executors: runtimeExecutors }),
       db: await signing.telemetryDb(),
@@ -659,6 +661,8 @@ export function createRerunRoutes({ catalog, appOptions, dataSchemas, app }: Run
       return c.json({ error: authz.error }, authz.status);
     }
 
+    const held = await heldProject(db, project, authz.orgId);
+
     // The source run must be this project's: another project's run id is 404 RUN_NOT_FOUND and nothing starts.
     const projectScope = { projectId: project };
     let sourceRun = await getRunRecord(db, sourceRunId, projectScope);
@@ -777,9 +781,9 @@ export function createRerunRoutes({ catalog, appOptions, dataSchemas, app }: Run
 
     const connectionSteps = connectionStepsOf(rawBody);
     if (!connectionSteps) return invalidConnectionSteps();
-    const stored = await storedConnectionsFor(c.env, project, targetEnv, secretValues);
+    const stored = await storedConnectionsFor(c.env, held, targetEnv, secretValues);
     // Story 17: brick executors write the app's tables; never into STUDIO_DB.
-    const rerunDataDb = await resolveRunDataDb(c.env, db, project, authz.orgId, targetEnv, dataSchemas);
+    const rerunDataDb = await resolveRunDataDb(c.env, db, held, targetEnv, dataSchemas);
     if (!rerunDataDb) {
       return projectDataStoreNotConfigured(project, targetEnv);
     }
@@ -797,7 +801,7 @@ export function createRerunRoutes({ catalog, appOptions, dataSchemas, app }: Run
       }
     }
     // Without Studio's root secret nothing can be signed: 503, as the other signing routes answer.
-    const signing = await projectSecrets(c.env, project, authz.orgId);
+    const signing = await projectSecrets(c.env, project, held);
     if (!signing) return signingSecretNotConfigured();
     // Story 1.17: the project's own bindings (derived secrets only, never the root), applied last.
     Object.assign(runEnv, stored.bindings, signing.bindings);
@@ -846,6 +850,7 @@ export function createRerunRoutes({ catalog, appOptions, dataSchemas, app }: Run
     } catch (error) {
       return c.json(executorsNotConfiguredBody(error), 503);
     }
+    await held.check(); // everything read above was this project's
     const workerRes = await handleWorkflowRerunRequest(workerReq, {
       ...projectRuntime(targetStatePayload.state, { registry: runtimeRegistry, executors: runtimeExecutors }),
       db: await signing.telemetryDb(),

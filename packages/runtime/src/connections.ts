@@ -929,8 +929,9 @@ export async function resolveCaseAConnection(
       throw new Error(`CONNECTION_EXPIRED: Connection "${row.ref}" for app "${row.app}" is expired and has no refresh token`);
     }
 
-    // Connection refs are per project, so an in-flight refresh is shared only within the same project.
-    const refreshKey = `px_connections:${row.project_id}:${row.ref}`;
+    // An in-flight refresh is shared only by runs that read the same stored credential (its IV is its own): never with another
+    // project's, also not with a later project of the same name.
+    const refreshKey = `px_connections:${row.project_id}:${row.ref}:${row.iv_b64}`;
     const existingPromise = activeRefreshPromises.get(refreshKey);
     if (existingPromise) {
       const shared = await existingPromise;

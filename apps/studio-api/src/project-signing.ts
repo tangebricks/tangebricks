@@ -73,12 +73,12 @@ export interface ProjectSecrets extends HeldProject {
 /**
  * The secrets of `orgId`'s project (story 1.17); null when Studio has no root secret. The root secret itself never goes on the
  * wire or into a Worker. When the name is not `orgId`'s any more this answers 404: a request that began before the name
- * changed hands never gets the secrets of the project that has it now.
+ * changed hands never gets the secrets of the project that has it now. A request that already holds the project gives that.
  */
-export async function projectSecrets(env: SigningEnv, project: string, orgId: string): Promise<ProjectSecrets | null> {
+export async function projectSecrets(env: SigningEnv, project: string, of: string | HeldProject): Promise<ProjectSecrets | null> {
   const root = rootSecretOf(env);
   if (root === null) return null;
-  return secretsFor(env.STUDIO_DB, root, project, await heldProjectId(env.STUDIO_DB, project, orgId));
+  return secretsFor(env.STUDIO_DB, root, project, typeof of === "string" ? await heldProjectId(env.STUDIO_DB, project, of) : of);
 }
 
 async function heldProjectId(db: D1Like, project: string, orgId: string): Promise<ProjectId> {
@@ -161,7 +161,7 @@ export async function reporterOf(
   return known ? heldProjectOf(env.STUDIO_DB, project, id) : null;
 }
 
-/** The project of a request that `orgId` was authorized for, to write reports of; 404 when the name is not its any more. */
+/** The project of a request that `orgId` was authorized for, to run or to write reports of; 404 when the name is not its any more. */
 export async function heldProject(db: D1Like, project: string, orgId: string): Promise<HeldProject> {
   return heldProjectOf(db, project, await heldProjectId(db, project, orgId));
 }

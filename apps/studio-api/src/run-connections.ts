@@ -6,6 +6,7 @@ import { ensureConnectionsTable, unsealConnectionCredentials } from "@tangebrick
 import { collectSecretStringsFromValue } from "@tangebricks/telemetry";
 import type { OAuthClientLookup } from "@tangebricks/runtime";
 import type { StudioApiEnv } from "./blueprint-do.ts";
+import type { HeldProject } from "./held-project.ts";
 import { projectOAuthClients } from "./oauth-clients.ts";
 
 const MAX_CONNECTION_STEPS = 1_000;
@@ -142,15 +143,15 @@ export function addCredentialValues(credentials: Record<string, unknown>, into: 
 /**
  * Makes the project's stored connections ready for one run: adds every stored value to `secretValues`, and answers the host
  * bindings a run opens them with (put these on last, so no secret of the same name replaces one) and the runtime's options.
- * The caller names the database the run reads them from.
+ * The run reads them from the project's own database (HeldProject), as this does.
  */
 export async function storedConnectionsFor(
   env: StudioApiEnv,
-  project: string,
+  held: HeldProject,
   targetEnv: string,
   secretValues: Set<string>,
 ): Promise<{ bindings: Record<string, unknown>; options: { separateProduction: true; oauthClients: OAuthClientLookup } }> {
-  const db = env.STUDIO_DB;
+  const { db, project } = held;
   const connKey = env.PX_CONN_KEY ?? env.PX_VAULT_KEY ?? env.BETTER_AUTH_SECRET;
   await ensureConnectionsTable(db);
   await correctProductionConnections(db, project);
@@ -172,6 +173,6 @@ export async function storedConnectionsFor(
       ...(connKey ? { PX_CONN_KEY: connKey } : {}),
       ...(env.__OAUTH_FETCHER ? { __OAUTH_FETCHER: env.__OAUTH_FETCHER } : {}),
     },
-    options: { separateProduction: true, oauthClients: projectOAuthClients(env, project) },
+    options: { separateProduction: true, oauthClients: projectOAuthClients(env, held) },
   };
 }

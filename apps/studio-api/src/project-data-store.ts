@@ -9,11 +9,14 @@ import { getBlueprintStub } from "./blueprint-stub.ts";
 import { studioSandboxPlatformFor } from "./studio-sandbox-platform.ts";
 import { DurableSandboxPlatform, TEST_STORE_SANDBOX_ID } from "./sandbox-do.ts";
 import type { ProjectDataStoreKind, SandboxDoNamespace, TestStoreStatus } from "./sandbox-do.ts";
+import { projectGone } from "./held-project.ts";
+import type { HeldProject } from "./held-project.ts";
 import { ProjectDataSchemaError, ProjectDataStoreError, applyCreateOnlySchema } from "./project-data-schema.ts";
 import { migrationKey } from "../../../packages/deploy/src/migration-key.ts";
 import type { ProjectStatePayload, StudioApiEnv } from "./blueprint-do.ts";
 import { SandboxGuardrailError } from "../../../packages/deploy/src/target.ts";
 import type { DeployEnvName } from "../../../packages/deploy/src/target.ts";
+import type { SandboxPlatform } from "../../../packages/deploy/src/sandbox-dispatcher.ts";
 
 // Story 17: a generated app's entity and brick tables never live in STUDIO_DB. Describing the project's data
 // (declared entities, secret columns, entity table names, schema DDL) reads only the blueprint; applying the schema
@@ -212,8 +215,8 @@ export async function applyPreviewDataSchema(
   project: string,
   sandboxId: string,
   description: ProjectEnvironmentDataDescription,
+  platform: SandboxPlatform = studioSandboxPlatformFor(env, project),
 ): Promise<number> {
-  const platform = studioSandboxPlatformFor(env, project);
   if (!description.migrations) {
     // No build, so its deploy ran no app migrations: only the create-only entries (entity tables, bricks' first
     // tables) are applied. They keep no ledger because running them again changes nothing, and every CREATE a later
@@ -248,6 +251,7 @@ async function ensureProjectTestStore(
   env: StudioApiEnv,
   project: string,
   dataSchemas: ProjectDataSchemas,
+  uniqueId?: string,
 ): Promise<{ sandboxId: string; d1: D1Like; rawD1: D1Like; created: boolean } | null> {
   const namespace = env.SANDBOX_DO as unknown as SandboxDoNamespace | undefined;
   if (!namespace) return null;
@@ -256,9 +260,10 @@ async function ensureProjectTestStore(
   try {
     // A blueprint that could not be read gives no schema (null), never an empty one: the store is used as it is, not
     // rebuilt empty.
-    store = await new DurableSandboxPlatform(namespace, project).ensureTestStore(description.stateRead ? description.schemaSql : null);
+    store = await new DurableSandboxPlatform(namespace, project).ensureTestStore(description.stateRead ? description.schemaSql : null, uniqueId);
   } catch (error) {
     const code = (error as { code?: unknown }).code;
+    if (code === "PROJECT_GONE") throw projectGone(project);
     if (code === "DATA_SCHEMA_APPLY_FAILED") throw new ProjectDataSchemaError((error as Error).message);
     if (code === "TEST_STORE_ID_TAKEN") throw new ProjectDataStoreError(code, 409, (error as Error).message);
     if (code === "PROJECT_STATE_UNAVAILABLE") throw new ProjectDataStoreError(code, 503, (error as Error).message);
@@ -280,7 +285,8 @@ export async function projectTestStoreStatus(env: StudioApiEnv, project: string)
 /**
  * The project's own data store of one kind (story 11.25): `test` is the project's test store, where test runs write
  * (created on demand); `preview` is the active sandbox's database. Production, or a preview with no active sandbox, has
- * no data store Studio can reach, so callers answer 503 (projectDataStoreNotConfigured).
+ * no data store Studio can reach, so callers answer 503 (projectDataStoreNotConfigured). With `uniqueId` a test store is
+ * created or rebuilt for that project only.
  */
 export async function resolveProjectDataStore(
   env: StudioApiEnv,
@@ -289,9 +295,10 @@ export async function resolveProjectDataStore(
   orgId: string,
   kind: ProjectDataStoreKind | DeployEnvName,
   dataSchemas: ProjectDataSchemas,
-): Promise<{ kind: ProjectDataStoreKind; sandboxId: string; d1: D1Like; rawD1: D1Like } | null> {
+  uniqueId?: string,
+): Promise<{ kind: ProjectDataStoreKind; sandboxId: string; d1: D1Like; rawD1: D1Like; platform?: SandboxPlatform } | null> {
   if (kind === "test") {
-    const store = await ensureProjectTestStore(env, project, dataSchemas);
+    const store = await ensureProjectTestStore(env, project, dataSchemas, uniqueId);
     return store ? { kind: "test", sandboxId: store.sandboxId, d1: store.d1, rawD1: store.rawD1 } : null;
   }
   if (kind !== "preview") return null;
@@ -313,6 +320,7 @@ export async function resolveProjectDataStore(
     sandboxId: activeSbx.sandbox_id,
     d1: sbxDb.d1Binding,
     rawD1: sbxDb.rawD1,
+    platform: sbxDb.platform,
   };
 }
 
@@ -320,18 +328,28 @@ export async function resolveProjectDataStore(
  * The database a workflow run's brick executors write to: always the project's own data store of that kind, with its
  * schema applied (the test store applies its own when it is created). Never STUDIO_DB and never a shared database
  * (story 11.25: the `env.DB` shortcut is gone); null means answer 503 (projectDataStoreNotConfigured).
+ *
+ * A store is found by the project's name, but the database answered here is this one store and no other (DurableSandboxPlatform):
+ * the check after it was found says that it is the held project's, and then it stays so for the whole run (story 14.42).
  */
 export async function resolveRunDataDb(
   env: StudioApiEnv,
   db: D1Like,
-  project: string,
-  orgId: string,
+  held: HeldProject,
   kind: ProjectDataStoreKind | DeployEnvName,
   dataSchemas: ProjectDataSchemas,
 ): Promise<{ kind: ProjectDataStoreKind; d1: D1Like } | null> {
-  const store = await resolveProjectDataStore(env, db, project, orgId, kind, dataSchemas);
+  const { project } = held;
+  const store = await resolveProjectDataStore(env, db, project, held.orgId, kind, dataSchemas, held.uniqueId);
+  await held.check();
   if (!store) return null;
-  if (store.kind === "preview") await applyPreviewDataSchema(env, project, store.sandboxId, await describeProjectEnvironmentData(env, project, dataSchemas));
+  if (store.kind === "preview") {
+    const description = await describeProjectEnvironmentData(env, project, dataSchemas);
+    await applyPreviewDataSchema(env, project, store.sandboxId, description, store.platform).catch(async (error: unknown) => {
+      await held.check();
+      throw error;
+    });
+  }
   return { kind: store.kind, d1: store.d1 };
 }
 
