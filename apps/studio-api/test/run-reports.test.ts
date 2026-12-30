@@ -3,6 +3,7 @@ import { TELEMETRY_SIGNATURE_HEADER, signTelemetryWebhook } from "@tangebricks/t
 import { env } from "cloudflare:workers";
 import { app, ensureStudioD1Schema } from "../src/index.ts";
 import type { StudioApiEnv } from "../src/index.ts";
+import { getBlueprintStub } from "../src/blueprint-stub.ts";
 import { claimProject } from "../src/project-claim.ts";
 import { projectSecrets, secretsToCallApp } from "../src/project-signing.ts";
 import { ensureTestProjectToken } from "./project-token.ts";
@@ -215,6 +216,20 @@ describe("run reports and a project that changes hands", () => {
         globalThis.fetch = realFetch;
       }
     }
+  });
+
+  test("log lines are shown live only for the organization that has the project", async () => {
+    const name = newName("live");
+    await ensureTestProjectToken(studioEnv, name);
+    const send = (orgId: string) =>
+      getBlueprintStub(studioEnv, name).fetch(`http://blueprint-do/log-broadcast?project=${name}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ envName: "preview", orgId, entries: [{ message: "said" }] }),
+      });
+    const { org_id } = (await db.prepare("SELECT org_id FROM projects WHERE project_id = ?").bind(name).first<{ org_id: string }>())!;
+    expect((await send(org_id)).status).toBe(200);
+    expect((await send("org_other")).ok).toBe(false);
   });
 
   test("the secrets of a project are given for its own organization only", async () => {

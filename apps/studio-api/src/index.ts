@@ -3286,6 +3286,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       env: rehearsalEnv,
       // Story 11.25: stored connections are Studio's (STUDIO_DB), not rows of the project's data store.
       ...stored.options,
+      connectionDb: await signing.telemetryDb(),
       ...(connections ? { connections } : {}),
       pxEnv: targetEnv,
       telemetrySecret,
@@ -3618,6 +3619,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       env: runEnv,
       // Story 11.25: stored connections are Studio's (STUDIO_DB), not rows of the project's data store.
       ...stored.options,
+      connectionDb: await signing.telemetryDb(),
       connectionSteps,
       ...(connections ? { connections } : {}),
       pxEnv: targetEnv,
@@ -4350,6 +4352,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       telemetryProjectId: project,
       env: runEnv,
       ...stored.options,
+      connectionDb: await signing.telemetryDb(),
       connectionSteps,
       pxEnv: targetEnv,
       telemetrySecret,

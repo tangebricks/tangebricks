@@ -233,6 +233,7 @@ const handleStudioLogsIngest = async (c: import("hono").Context<{ Bindings: Stud
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         envName,
+        orgId: reporter.orgId,
         entries: insertedEntries,
       }),
     });

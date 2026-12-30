@@ -3732,7 +3732,10 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
         envName?: string;
         entry?: unknown;
         entries?: unknown[];
+        orgId?: string;
       };
+      const refused = body.orgId === undefined ? null : await this.refuseWrite({ project, orgId: body.orgId });
+      if (refused) return refused;
       const entries = Array.isArray(body.entries) ? body.entries : body.entry ? [body.entry] : [];
       const envName = typeof body.envName === "string" ? body.envName : "preview";
       const sockets = this.ctx.getWebSockets(project);

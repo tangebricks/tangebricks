@@ -10,7 +10,7 @@ export interface HeldProject {
   orgId: string;
   /** Answers the request 404 when the name is not this project's any more. */
   check(): Promise<void>;
-  /** STUDIO_DB for whatever writes the project's runs, step events and logs. */
+  /** STUDIO_DB for whatever writes the project's runs, step events and logs: with `INSERT INTO`, not inside a batch. */
   telemetryDb(): Promise<D1Like>;
 }
 
