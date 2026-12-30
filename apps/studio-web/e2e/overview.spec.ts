@@ -331,7 +331,7 @@ test.describe("Story 8.8: Overview for a project with content", () => {
     await expect(page.getByTestId("overview-next-action")).toHaveText("Review 1 item");
     const seen = await page.evaluate(() => (window as unknown as { __nextActions: string[] }).__nextActions);
     expect(seen.filter((v) => v !== "loading")).toEqual(["review"]);
-    await page.unroute(`**/api/projects/${PROJECT}/approvals*`);
-    await page.unroute(`**/api/projects/${PROJECT}/proposals*`);
+    // The page may be asking again; `unroute` would send that request on by itself, and the slow answer above would then fail.
+    await page.unrouteAll({ behavior: "wait" });
   });
 });
