@@ -5,8 +5,11 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    # @playwright/test comes on its own: it fails CI until the browser jobs' image in ci.yml is raised by hand.
     groups:
       minor-and-patch:
+        exclude-patterns:
+          - "@playwright/test"
         update-types:
           - "minor"
           - "patch"
