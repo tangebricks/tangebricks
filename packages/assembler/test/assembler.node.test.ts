@@ -497,8 +497,8 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       // Story 6.9: credit-wallet's paid marker (0005) moves the later migrations up by one again.
       "migrations/0008_credit-wallet__0005_paid_credits.sql": "dd51da4991adad01138a667695e176e46b951cdc9b54aa11a72f8deda4c7036e",
       "migrations/0009_shell__px_rate_limits.sql": "6828c5012c0036c30563305d8200214fbdccf995ed59506bcaf9464195d63e3a",
-      // Story 15.11: openapi.json describes answers, errors and placeholders; every other file is as before.
-      "openapi.json": "2bfb459b59253ee765b490248edbd9cc9cd07cb2457efd9daaf9227185ab2c0d",
+      // Story 15.11: openapi.json describes answers, errors, placeholders and the workspace header; every other file is as before.
+      "openapi.json": "508fc32cab671855ee763e486e747bc1472711ffd19bff3c3cf81238eb39ba80",
       // Story 6.15: the packages were renamed from @poc/* to @tangebricks/*, so the files that name them (package.json, the entry,
       // the privacy manifest and wrangler.jsonc, by their imports, dependencies and "Assembled by" headers) changed.
       "package.json": "8ea6dfadea468e07f497e0a14cf83e1eb915b95b1a06b6f2a1043f93b7f09400",
@@ -540,8 +540,8 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       "migrations/0008_credit-wallet__0005_paid_credits.sql": "dd51da4991adad01138a667695e176e46b951cdc9b54aa11a72f8deda4c7036e",
       "migrations/0009_entity__invoices.sql": "43c67676212cbfd376e0479b1fe3e955c054eb127b09e84ad0922012e1a445ff",
       "migrations/0010_shell__px_rate_limits.sql": "6828c5012c0036c30563305d8200214fbdccf995ed59506bcaf9464195d63e3a",
-      // Story 15.11: openapi.json describes answers, errors and placeholders; every other file is as before.
-      "openapi.json": "b1dd08bfe36ab00ed39e36c33c1efeaa35b80a284a6b8f4a69e07be358ea3da2",
+      // Story 15.11: openapi.json describes answers, errors, placeholders and the workspace header; every other file is as before.
+      "openapi.json": "a5233371c3bb711aeed4eb953fdae1f16b33c32442ef6d21eced519d958a41c9",
       // Story 6.15: the package rename changed package.json, the entry, the privacy manifest and wrangler.jsonc, as above.
       "package.json": "845157bdb349ab51fbb01ecc7428aaf5d1741500697ef0839c62b1b33c57f41e",
       // Story 2.11: credit-wallet 1.2.0 changes project.json and the entry (BUILD_SHA), as above.
@@ -583,8 +583,8 @@ describe("triggers emission and byte-identical baseline when no triggers are dec
       "migrations/0006_cron-alarms__0001_cron_alarms.sql": "95631dcb80615aee290bfe058373b28e21881d6409b339709670e034ae062926",
       "migrations/0007_cron-alarms__0002_catch_up.sql": "4d7aa86c89511f06dbf65e841ce31bb7f84d825da41d3317bb84a21921f52011",
       "migrations/0008_shell__px_schedules.sql": "5876bb9226cf588bb29d757b10c46b24ed970f60e1d0964964b734285e11e752",
-      // Story 15.11: openapi.json describes answers, errors and placeholders; every other file is as before.
-      "openapi.json": "ef887ab7b854b51cf70e4385c0ae1bfc5e70cc06ec9b55cbc6963ef5c2c3a3cd",
+      // Story 15.11: openapi.json describes answers, errors, placeholders and the workspace header; every other file is as before.
+      "openapi.json": "1b202b6bf8372cbcc6f142b3ec55cf89fa65ae7c865d491a9d1ca76ff6841cbf",
       // Story 6.15: the @poc/* to @tangebricks/* package rename changed package.json, the entry, the privacy manifest and
       // wrangler.jsonc (their imports, dependencies and "Assembled by" headers).
       "package.json": "6b111efa51bd88fbe97d89325d5988005446160b3ee5354624f2e772336ca4c4",
