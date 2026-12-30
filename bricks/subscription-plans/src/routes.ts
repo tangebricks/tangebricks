@@ -5,13 +5,14 @@ import {
   NotConfiguredError,
   isPaymentCurrency,
   isProviderRefusal,
+  providerUnknown,
   paymentNotifyUrl,
   platformOperatorRefusal,
   readBoundedText,
   requirePermission,
 } from "@tangebricks/sdk";
 import type { PaymentGateway, WebhookVerification } from "@tangebricks/sdk";
-import { PlanService, SubscriptionManagedError } from "./plans.ts";
+import { CancelTargetError, PlanService, SubscriptionManagedError } from "./plans.ts";
 import { createPlanEntitlementMiddleware } from "./middleware.ts";
 import type { PlanEnv } from "./middleware.ts";
 import type { CreditPeriod, PlanAuditRecorder, PlanCreditCharger, PlanCreditsConfig } from "./credits.ts";
@@ -23,7 +24,8 @@ import type { CheckoutRefusal } from "./payments.ts";
 import { PLAN_PERMISSIONS } from "./permissions.ts";
 import { graceDaysOf } from "./past-due.ts";
 import { askProvider } from "./subscription-check.ts";
-import { settleStart, startSubscription } from "./subscription-start.ts";
+import { cancelAtProvider, portalCustomer, resumeAtProvider } from "./subscription-manage.ts";
+import { closeOpenStart, settleStart, startSubscription } from "./subscription-start.ts";
 import { listUnappliedPayments, paidNotInForce, receiveSubscriptionEvent, unappliedPayment } from "./subscription-webhook.ts";
 
 export interface PlanRouteOptions {
@@ -89,18 +91,28 @@ export const CheckoutSchema = z.object({
     .optional(),
 });
 
+const ReturnPath = z
+  .string()
+  .max(500)
+  .regex(/^\/(?![/\\])[^\\\s]*$/)
+  .default("/");
+
 export const StartSubscriptionSchema = z.object({
   planId: z.string().min(1).max(64),
   // Where the provider's page sends the customer afterwards: a path of this app, never another site.
-  returnPath: z
-    .string()
-    .max(500)
-    .regex(/^\/(?![/\\])[^\\\s]*$/)
-    .default("/"),
+  returnPath: ReturnPath,
 });
+
+export const PortalSchema = z.object({ returnPath: ReturnPath });
+/** One of the workspace's own linked subscriptions, when another than the one in force is meant. */
+const SubscriptionId = z.string().min(1).max(128).optional();
+export const ResumeSchema = z.object({ subscriptionId: SubscriptionId });
 
 export const CancelPlanSchema = z.object({
   immediately: z.boolean().default(false),
+  subscriptionId: SubscriptionId,
+  // The plan paid once that is meant, when a subscription is paid for beside it.
+  paidOncePlanId: z.string().min(1).max(64).optional(),
 });
 
 export const CreatePlanSchema = z.object({
@@ -148,7 +160,10 @@ export function createPlanRoutes(options: PlanRouteOptions = {}): Hono<PlanEnv> 
   const gatewayFor = (c: Ctx, forOrder?: { customerPhone: string | undefined }): PaymentGateway | undefined => {
     if (options.gateway) return options.gateway;
     if (!options.gatewayResolver || !configuredProvider) return undefined;
-    const webhookPath = new URL(c.req.url).pathname.replace(/\/(?:subscriptions\/(?:checkout|start|change|cancel)|plans\/webhook)$/, "/plans/webhook");
+    const webhookPath = new URL(c.req.url).pathname.replace(
+      /\/(?:subscriptions\/(?:checkout|start\/close|start|change|cancel|resume|portal)|plans\/webhook)$/,
+      "/plans/webhook",
+    );
     const notifyUrl = paymentNotifyUrl(c.req.url, webhookPath, options.publicOrigin);
     // Only a new order sends the notify URL; without a usable one no order is created.
     if (forOrder && notifyUrl === null) throw Object.assign(new Error("no public https origin to notify"), { code: "NOTIFY_URL_UNAVAILABLE" });
@@ -193,6 +208,40 @@ export function createPlanRoutes(options: PlanRouteOptions = {}): Hono<PlanEnv> 
         console.error(JSON.stringify({ brick: "subscription-plans", event: "subscription_not_checked", workspaceId }));
       return null;
     }
+  };
+
+  /** Ends subscriptions at the provider. Null once the provider has confirmed each; else the answer, which is never a success. */
+  const endThere = async (c: Ctx, workspaceId: string, managed: SubscriptionManagedError, immediately: boolean): Promise<Response | null> => {
+    let gateway: PaymentGateway["subscriptions"];
+    try {
+      gateway = gatewayFor(c)?.subscriptions;
+    } catch (error) {
+      if (!(error instanceof NotConfiguredError)) throw error;
+    }
+    if (!gateway) return cancelElsewhere(c);
+    const { subscriptions } = managed;
+    const result = await cancelAtProvider(c.env.DB, gateway, planService(c.env.DB), workspaceId, { subscriptions, immediately }, { graceDays, credits });
+    if (result === "unknown") return cancelElsewhere(c, subscriptions);
+    return result === "done" ? null : notConfirmed(c, subscriptions);
+  };
+  /** The gateway for a route that exists only with the setting on, or the answer when there is none. */
+  const recurringGateway = (c: Ctx): { gateway: NonNullable<PaymentGateway["subscriptions"]> } | { answer: Response } => {
+    if (!options.recurringSubscriptions) return { answer: fail(c, 404, "NOT_FOUND", "Not found") };
+    try {
+      const gateway = paymentsConfigured && options.paymentEnvironment === "sandbox" ? gatewayFor(c)?.subscriptions : undefined;
+      if (gateway) return { gateway };
+    } catch (error) {
+      if (!(error instanceof NotConfiguredError)) throw error;
+    }
+    return { answer: recurringUnavailable(c) };
+  };
+  /** Where the provider's page sends the customer: only the app's own origin. */
+  const returnUrlOf = (c: Ctx, returnPath: string): { url: string } | { answer: Response } => {
+    const home = paymentNotifyUrl(c.req.url, "/", options.publicOrigin);
+    if (!home)
+      return { answer: fail(c, 503, "NOTIFY_URL_UNAVAILABLE", "The app has no public https address for the payment provider to use: set publicOrigin") };
+    const url = new URL(returnPath, home);
+    return url.origin === new URL(home).origin ? { url: url.toString() } : { answer: fail(c, 400, "VALIDATION_ERROR", "Invalid returnPath") };
   };
 
   // Story 3.7: the declared plans exist with their configured price before anything reads a plan. A failed write is
@@ -281,7 +330,14 @@ export function createPlanRoutes(options: PlanRouteOptions = {}): Hono<PlanEnv> 
       return fail(c, 401, "INVALID_SIGNATURE", "Invalid webhook signature");
     }
     if (verified.kind === "ignored" && gateway.verifySubscriptionWebhook) {
-      const answer = await receiveSubscriptionEvent(c.env.DB, gateway, rawBody, c.req.raw.headers, { graceDays, credits });
+      const answer = await receiveSubscriptionEvent(
+        c.env.DB,
+        gateway,
+        rawBody,
+        c.req.raw.headers,
+        { graceDays, credits },
+        options.recurringSubscriptions === true,
+      );
       return answer.status === 200 ? c.json(answer.body, 200) : fail(c, answer.status, answer.code, answer.message);
     }
     // Correctly signed but not about an order, or another brick's order on the same provider account: acknowledged.
@@ -369,9 +425,13 @@ export function createPlanRoutes(options: PlanRouteOptions = {}): Hono<PlanEnv> 
       if (unsettled) return unsettled;
     }
     let changed = await service.changePlan(workspace.id, parsed.data.planId).catch(managedAtProvider);
-    if (changed === "managed" && (await askAgain(c, workspace.id)))
+    if (changed instanceof SubscriptionManagedError) {
+      // A switch to a free plan gives up the paid ones at once, as it always did, so they are ended at the provider first.
+      const refusal = await endThere(c, workspace.id, changed, true);
+      if (refusal) return refusal;
       changed = await service.changePlan(workspace.id, parsed.data.planId).catch(managedAtProvider);
-    if (changed === "managed") return cancelAtProvider(c);
+      if (changed instanceof SubscriptionManagedError) return notConfirmed(c, changed.subscriptions);
+    }
     if (!changed.ok) {
       // `code` stays at the top level too, for callers written before the shared error shape (story 3.2).
       return fail(c, changed.status, changed.code, changed.error, { code: changed.code });
@@ -419,7 +479,7 @@ export function createPlanRoutes(options: PlanRouteOptions = {}): Hono<PlanEnv> 
     const refusal = () => checkoutRefusal(c.env.DB, ctx.workspaceId, plan, options.recurringSubscriptions === true);
     let refusedAs = await refusal();
     if (refusedAs && (await askAgain(c, ctx.workspaceId))) refusedAs = await refusal();
-    if (refusedAs) return besideSubscription(c, refusedAs);
+    if (refusedAs) return besideSubscription(c, refusedAs, options.recurringSubscriptions === true);
     // A renewal of the plan the workspace holds is allowed (it extends the period); a second checkout while one for the
     // same plan is pending and recent is not.
     if (await hasPendingCheckout(c.env.DB, ctx.workspaceId, plan.id)) {
@@ -453,7 +513,7 @@ export function createPlanRoutes(options: PlanRouteOptions = {}): Hono<PlanEnv> 
       const code = (error as { code?: unknown } | null)?.code;
       if (code === "NOT_CONFIGURED" || error instanceof NotConfiguredError) return notConfigured(c);
       if (code === "START_PENDING") return startPending(c);
-      if (code === "PLAN_MANAGED_BY_PROVIDER" || code === "SUBSCRIPTION_UNPAID") return besideSubscription(c, code);
+      if (code === "PLAN_MANAGED_BY_PROVIDER" || code === "SUBSCRIPTION_UNPAID") return besideSubscription(c, code, options.recurringSubscriptions === true);
       if (code === "CUSTOMER_DETAILS_REQUIRED") return fail(c, 400, "CUSTOMER_DETAILS_REQUIRED", "customerPhone is required by the payment provider");
       // The provider's own text (and anything secret in it) never reaches the client.
       console.error("POST /subscriptions/checkout: payment gateway error:", error instanceof Error ? error.name : "error");
@@ -470,13 +530,7 @@ export function createPlanRoutes(options: PlanRouteOptions = {}): Hono<PlanEnv> 
     // The verified workspace and caller only: never a workspace or user the body names.
     const ctx = c.get("ctx");
     if (!ctx) return noWorkspace(c);
-    const unavailable = () =>
-      fail(
-        c,
-        503,
-        "NOT_CONFIGURED",
-        'NOT_CONFIGURED: recurring subscriptions need Stripe, a payment currency and the "sandbox" environment with a test-mode key; nothing was started.',
-      );
+    const unavailable = () => recurringUnavailable(c);
     if (!paymentsConfigured || options.paymentEnvironment !== "sandbox") return unavailable();
 
     const parsed = StartSubscriptionSchema.safeParse(await c.req.json().catch(() => null));
@@ -485,18 +539,15 @@ export function createPlanRoutes(options: PlanRouteOptions = {}): Hono<PlanEnv> 
     if (!plan) return fail(c, 404, "PLAN_NOT_FOUND", `There is no plan "${parsed.data.planId.trim().toLowerCase()}".`);
     if (plan.price_cents <= 0 || plan.billing_interval === "one_time")
       return fail(c, 400, "PLAN_NOT_RECURRING", `Plan "${plan.id}" has no monthly or yearly price, so there is nothing to subscribe to.`);
-    const home = paymentNotifyUrl(c.req.url, "/", options.publicOrigin);
-    const returnUrl = home ? new URL(parsed.data.returnPath, home) : null;
-    if (!home || !returnUrl)
-      return fail(c, 503, "NOTIFY_URL_UNAVAILABLE", "The app has no public https address for the payment provider to use: set publicOrigin");
-    if (returnUrl.origin !== new URL(home).origin) return fail(c, 400, "VALIDATION_ERROR", "Invalid planId or returnPath");
+    const back = returnUrlOf(c, parsed.data.returnPath);
+    if ("answer" in back) return back.answer;
     try {
       const gateway = gatewayFor(c)?.subscriptions;
       if (!gateway) return unavailable();
       const result = await startSubscription(
         c.env.DB,
         gateway,
-        { workspaceId: ctx.workspaceId, userId: ctx.userId, plan, currency: options.currency!, returnUrl: returnUrl.toString() },
+        { workspaceId: ctx.workspaceId, userId: ctx.userId, plan, currency: options.currency!, returnUrl: back.url },
         { graceDays, credits },
       );
       if (result.status === "refused") return fail(c, 409, result.code, result.message);
@@ -510,6 +561,82 @@ export function createPlanRoutes(options: PlanRouteOptions = {}): Hono<PlanEnv> 
       console.error(JSON.stringify({ brick: "subscription-plans", event: "subscription_start_failed", refused: isProviderRefusal(error) }));
     }
     return fail(c, 502, "GATEWAY_ERROR", "The payment provider did not answer as expected. Nothing was charged by this; try again.");
+  });
+
+  // Story 14.12 (beta, test mode): close the provider's payment page before its hour is over, to choose another plan.
+  app.post("/subscriptions/start/close", async (c) => {
+    const denied = await requirePermission(c, PLAN_PERMISSIONS, "subscriptions.change");
+    if (denied) return denied;
+    const found = recurringGateway(c);
+    if ("answer" in found) return found.answer;
+    const workspace = verifiedWorkspace(c);
+    if (!workspace) return noWorkspace(c);
+    const result = await closeOpenStart(c.env.DB, found.gateway, workspace.id, { graceDays, credits });
+    if (result === "closed") return c.json({ closed: true }, 200);
+    if (result === "linked")
+      return fail(c, 409, "ALREADY_SUBSCRIBED", "The page had been completed, so the subscription was started. Cancel it if it is not wanted.");
+    return fail(
+      c,
+      502,
+      "GATEWAY_ERROR",
+      "The payment provider did not confirm that the page is closed, so it may still take a payment. Try again; that is safe.",
+    );
+  });
+
+  // Story 14.12 (beta, test mode): take back a cancel at the period's end, while the period runs. The renewals go on.
+  app.post("/subscriptions/resume", async (c) => {
+    const denied = await requirePermission(c, PLAN_PERMISSIONS, "subscriptions.change");
+    if (denied) return denied;
+    const found = recurringGateway(c);
+    if ("answer" in found) return found.answer;
+    const workspace = verifiedWorkspace(c);
+    if (!workspace) return noWorkspace(c);
+    const parsed = ResumeSchema.safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) return fail(c, 400, "VALIDATION_ERROR", "Invalid subscriptionId");
+    const result = await resumeAtProvider(c.env.DB, found.gateway, workspace.id, parsed.data.subscriptionId, { graceDays, credits });
+    if (result === "done") return c.json({ success: true, subscription: await planService(c.env.DB).getSubscription(workspace.id) }, 200);
+    if (result === "nothing") return fail(c, 404, "NO_SUBSCRIPTION", "This workspace has no recurring subscription that can be resumed.");
+    if (result === "ended") return fail(c, 409, "SUBSCRIPTION_ENDED", "This subscription has ended at the payment provider. Start a new one.");
+    if (result === "unknown") return fail(c, 409, "SUBSCRIPTION_UNKNOWN", "The payment provider does not have this subscription. Ask the app's owner.");
+    return fail(
+      c,
+      502,
+      "RESUME_NOT_CONFIRMED",
+      "The payment provider did not confirm that the subscription goes on, so it is not certain yet. Try again; that is safe.",
+    );
+  });
+
+  // Story 14.12 (beta, test mode): a short-lived link to the provider's page for the card and the invoices, for the workspace's
+  // own customer. The way back for one whose renewal failed.
+  app.post("/subscriptions/portal", async (c) => {
+    const denied = await requirePermission(c, PLAN_PERMISSIONS, "subscriptions.change");
+    if (denied) return denied;
+    const found = recurringGateway(c);
+    if ("answer" in found) return found.answer;
+    const workspace = verifiedWorkspace(c);
+    if (!workspace) return noWorkspace(c);
+    const parsed = PortalSchema.safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) return fail(c, 400, "VALIDATION_ERROR", "Invalid returnPath");
+    const back = returnUrlOf(c, parsed.data.returnPath);
+    if ("answer" in back) return back.answer;
+    const customerId = await portalCustomer(c.env.DB, workspace.id);
+    const none = () => fail(c, 404, "NO_SUBSCRIPTION", "This workspace has no customer at the payment provider yet.");
+    if (!customerId) return none();
+    const notReady = (reason: string) => {
+      console.error(JSON.stringify({ brick: "subscription-plans", event: "portal_not_ready", reason }));
+      return fail(c, 503, "PORTAL_NOT_READY", "The payment provider's customer portal is not set up for this app. Ask the app's owner.");
+    };
+    try {
+      const { url, planChanges } = await found.gateway.createPortalLink({ customerId, returnUrl: back.url, attemptId: crypto.randomUUID() });
+      if (planChanges) return notReady("plan_changes_are_on");
+      c.header("cache-control", "no-store");
+      return c.json({ url }, 201);
+    } catch (error) {
+      if (providerUnknown(error) === "customer") return none();
+      if (isProviderRefusal(error)) return notReady("refused");
+      console.error(JSON.stringify({ brick: "subscription-plans", event: "portal_failed" }));
+      return fail(c, 502, "GATEWAY_ERROR", "The payment provider did not answer as expected. Try again.");
+    }
   });
 
   // Cancel subscription. Owner/admin by default (story 0.6; story 3.4: `subscriptions.cancel`).
@@ -529,26 +656,41 @@ export function createPlanRoutes(options: PlanRouteOptions = {}): Hono<PlanEnv> 
 
     const parsed = CancelPlanSchema.safeParse(body);
     const immediately = parsed.success ? parsed.data.immediately : false;
+    const named = parsed.success ? parsed.data.subscriptionId : undefined;
+    // A body that cannot be read cancels the plan in force at its end, as before; but never when another subscription was meant.
+    const said = body as { subscriptionId?: unknown; paidOncePlanId?: unknown } | null;
+    const planId = parsed.success ? parsed.data.paidOncePlanId?.trim().toLowerCase() : undefined;
+    if ((!parsed.success && (said?.subscriptionId !== undefined || said?.paidOncePlanId !== undefined)) || (named !== undefined && planId !== undefined))
+      return fail(c, 400, "VALIDATION_ERROR", "Invalid subscriptionId, paidOncePlanId or immediately");
 
     const service = planService(c.env.DB);
     const unsettled = await unsettledStart(c, workspace.id);
     if (unsettled) return unsettled;
-    let done = await service.cancel(workspace.id, immediately).catch(managedAtProvider);
-    if (done === "managed") {
-      const meant = (await service.getSubscription(workspace.id)).provider_subscription_id ?? null;
-      const answer = await askAgain(c, workspace.id);
-      if (!answer || (meant ? answer.live.includes(meant) : answer.live.length > 0)) return cancelAtProvider(c);
-      // It has ended at the provider. What is left of its paid period is canceled here; a plan that took over is not what was meant.
-      const now = (await service.getSubscription(workspace.id)).provider_subscription_id ?? null;
-      done =
-        meant === null || now !== meant
-          ? { canceled: true, goesOn: answer.live.length > 0 }
-          : await service.cancel(workspace.id, immediately).catch(managedAtProvider);
-      if (done === "managed") return cancelAtProvider(c);
+    if (named !== undefined && !(await service.hasLink(workspace.id, named)))
+      return fail(c, 404, "NO_SUBSCRIPTION", "This workspace has no such subscription.");
+    let done: Awaited<ReturnType<PlanService["cancel"]>> | SubscriptionManagedError;
+    try {
+      done = await service.cancel(workspace.id, immediately, named, { strict: true, ...(planId === undefined ? {} : { planId }) }).catch(managedAtProvider);
+    } catch (error) {
+      if (!(error instanceof CancelTargetError)) throw error;
+      return fail(
+        c,
+        409,
+        error.code,
+        error.code === "PLAN_NOT_IN_FORCE"
+          ? "This plan is not one that was paid once and is in force now, so nothing was canceled."
+          : "This workspace pays for more than one plan. Say which one ends now: subscriptionId for a recurring subscription, paidOncePlanId for a plan paid once. Nothing was canceled.",
+        error.subscriptions.length > 0 ? { subscriptions: error.subscriptions } : {},
+      );
+    }
+    if (done instanceof SubscriptionManagedError) {
+      const refusal = await endThere(c, workspace.id, done, immediately);
+      if (refusal) return refusal;
+      done = { canceled: true, goesOn: await service.goesOnBeside(workspace.id, done.subscriptions) };
     }
     // Story 3.2: the answer also carries the subscription as it now stands.
     // Story 14.12: said when another subscription, which this did not end, goes on being charged for at the provider.
-    const goesOn = done.goesOn ? { other_subscription_goes_on: true } : {};
+    const goesOn = done.goesOn.length > 0 ? { other_subscription_goes_on: true, other_subscriptions: done.goesOn } : {};
     return c.json({ success: done.canceled, subscription: await service.getSubscription(workspace.id), ...goesOn }, 200);
   });
 
@@ -560,10 +702,10 @@ const startPending = (c: Ctx) =>
     c,
     409,
     "START_PENDING",
-    "A recurring subscription is being started for this workspace, so nothing was changed or sold. Finish it, or try again when its page has expired.",
+    "A recurring subscription is being started for this workspace, so nothing was changed or sold. Finish it, close its page (POST /subscriptions/start/close), or try again when it has expired.",
   );
 
-const besideSubscription = (c: Ctx, code: CheckoutRefusal) =>
+const besideSubscription = (c: Ctx, code: CheckoutRefusal, recurring: boolean) =>
   fail(
     c,
     409,
@@ -571,19 +713,41 @@ const besideSubscription = (c: Ctx, code: CheckoutRefusal) =>
     code === "PLAN_MANAGED_BY_PROVIDER"
       ? "A recurring subscription at the payment provider already pays for this plan or a higher one, so nothing was charged."
       : "This workspace has a recurring subscription that has not ended at the payment provider and has no confirmed payment for now. The provider may still charge for it, so nothing was sold. " +
-          "If its payment failed, pay the open invoice the provider sent: the plan comes back then. Otherwise ask the app's owner to cancel it at the provider, and try again.",
+          (recurring
+            ? "If its payment failed, change the card or pay the open invoice (POST /subscriptions/portal, or the invoice the provider sent): the plan comes back then. Otherwise cancel it first (POST /subscriptions/cancel), and try again."
+            : "If its payment failed, pay the open invoice the provider sent: the plan comes back then. Otherwise ask the app's owner to cancel it at the provider, and try again."),
   );
 
-function managedAtProvider(error: unknown): "managed" {
-  if (error instanceof SubscriptionManagedError) return "managed";
+function managedAtProvider(error: unknown): SubscriptionManagedError {
+  if (error instanceof SubscriptionManagedError) return error;
   throw error;
 }
-const cancelAtProvider = (c: Ctx) =>
+const recurringUnavailable = (c: Ctx) =>
+  fail(
+    c,
+    503,
+    "NOT_CONFIGURED",
+    'NOT_CONFIGURED: recurring subscriptions need Stripe, a payment currency and the "sandbox" environment with a test-mode key; nothing was started or changed.',
+  );
+/** Nothing is certain: neither that it was canceled nor that it goes on. The ids let a repeat mean the same subscription. */
+const notConfirmed = (c: Ctx, subscriptions: readonly string[]) =>
+  fail(
+    c,
+    502,
+    "CANCEL_NOT_CONFIRMED",
+    "The payment provider did not confirm that the subscription is canceled, so it is not certain yet and it may go on charging. Try again; that is safe.",
+    { unconfirmed_subscriptions: subscriptions },
+  );
+/** No test-mode gateway is configured, or the provider does not have the subscription, so it cannot be ended from here. */
+const cancelElsewhere = (c: Ctx, tried: readonly string[] = []) =>
   fail(
     c,
     409,
     "CANCEL_AT_PROVIDER",
-    "The payment provider goes on charging for this subscription until it is canceled there. Cancel it at the payment provider; nothing was changed here.",
+    tried.length > 1
+      ? "The payment provider does not have one of these subscriptions, so it could not be canceled from here; others may have been, and then the plan may be another one now. Ask the app's owner."
+      : "The payment provider goes on charging for this subscription until it is canceled there. Cancel it at the payment provider; nothing was changed here.",
+    tried.length > 1 ? { unconfirmed_subscriptions: tried } : {},
   );
 
 /** The workspace the workspace middleware verified (`ctx`), or none. */

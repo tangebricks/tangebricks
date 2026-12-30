@@ -68,10 +68,11 @@ recurring subscription and keeps the workspace's plan in step:
 **Starting one** is there for Stripe's test mode only, behind the setting `recurringSubscriptions` (off by default). It was written
 from Stripe's documentation and has not been run against Stripe yet; a live key is refused.
 
-**What is not there yet:** the app does not cancel a subscription at Stripe and has no customer portal link. While Stripe charges
-for a subscription the app started, a cancel or a switch to a free plan in the app is refused with 409: cancel it at Stripe. For one
-your own code linked, with the setting off, both change the plan in the app only, while Stripe goes on charging: cancel at Stripe
-too. A payment with a coupon, tax or proration is not
+**Canceling, resuming and the customer portal** come with the same setting, and were not run against Stripe either. A cancel is a success only once Stripe has
+confirmed it. For a subscription your own code linked, with the setting off, a cancel and a switch to a free plan change the plan in
+the app only, while Stripe goes on charging: cancel at Stripe too.
+
+**What is not there yet:** changing the plan of a running subscription. A payment with a coupon, tax or proration is not
 applied to the plan; platform operators see it at `GET /plans/unapplied-payments` until your code settles it. Cashfree subscriptions are not supported.
 
 How to turn it on, and what your customer sees at each step:

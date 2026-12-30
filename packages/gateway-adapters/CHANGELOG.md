@@ -6,6 +6,8 @@
 
 - With a test-mode key the configured Stripe gateway has `subscriptions`: a customer for a workspace, a hosted page that starts a
   subscription, its state, and the state of a subscription. An error says when Stripe definitely does not have what was named. Written from the documentation of API version 2026-12-16.endive, not yet run against Stripe.
+- `subscriptions` also ends a subscription at the period's end or at once, resumes it, closes an open page and makes a customer portal link.
+  The state of a subscription says when it is set to end. `customer.subscription.updated` is read as "something changed".
 - `verifySubscriptionWebhook` reads `checkout.session.completed` and `checkout.session.expired` for subscriptions, and ignores every
   subscription event whose `livemode` is not the key's. `verifyWebhook` is unchanged.
 
