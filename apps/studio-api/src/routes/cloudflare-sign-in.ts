@@ -35,6 +35,8 @@ type SessionCaller = Extract<StudioCaller, { kind: "session" }>;
 const CALLBACK_PATH = "/api/cloudflare/sign-in/callback";
 const STATE_MS = 10 * 60 * 1000;
 const MAX_ACCOUNTS = 200;
+/** For the whole list: what follows it must still be done when the page was closed meanwhile. */
+const LIST_TIMEOUT_MS = 8_000;
 
 const StartBody = z.object({ projectId: z.string().max(128).optional(), replaceTokenRef: z.string().max(128).optional() });
 const ChooseBody = z.object({ accountId: z.string().regex(/^[0-9a-f]{32}$/i) });
@@ -69,10 +71,14 @@ async function hashOf(state: string): Promise<string> {
 /** The accounts the person let Studio into, or null when Cloudflare did not list them. */
 async function listAccounts(send: (request: Request) => Promise<Response>, accessToken: string): Promise<AccountChoice["accounts"] | null> {
   const accounts: AccountChoice["accounts"] = [];
+  const signal = AbortSignal.timeout(LIST_TIMEOUT_MS);
   try {
     for (let page = 1; accounts.length < MAX_ACCOUNTS; page += 1) {
       const res = await send(
-        new Request(`${API_BASE}/accounts?page=${page}&per_page=50`, { headers: { authorization: `Bearer ${accessToken}`, accept: "application/json" } }),
+        new Request(`${API_BASE}/accounts?page=${page}&per_page=50`, {
+          signal,
+          headers: { authorization: `Bearer ${accessToken}`, accept: "application/json" },
+        }),
       );
       const body = (await res.json()) as { result?: unknown; result_info?: { total_pages?: number } };
       if (!res.ok || !Array.isArray(body.result)) return null;
@@ -255,7 +261,8 @@ export function createCloudflareSignInRoutes(appOptions: { readonly deploy?: Stu
       if (!tokens.ok) {
         const why = tokens.clientRefused ? "CLOUDFLARE_SIGN_IN_CLIENT_REFUSED" : "CLOUDFLARE_SIGN_IN_FAILED";
         await auditSignIn(c, caller, orgId, "failed", { code: why });
-        return failed(why);
+        // Without a clear refusal, Cloudflare may have given access that never arrived.
+        return back({ signInError: why, ...(tokens.ended || tokens.clientRefused ? {} : { accessLeft: "1" }) });
       }
       // From here on Studio holds access: whatever stops the sign-in gives it back.
       const giveUp = async (why: string) => {
@@ -329,7 +336,7 @@ export function createCloudflareSignInRoutes(appOptions: { readonly deploy?: Stu
     }
     // One choice at a time: the account a sign-in is checked for is the one it is connected with.
     const now = Date.now();
-    const checkedUntil = now + CHECK_MS;
+    let checkedUntil = now + CHECK_MS;
     const taken = await db
       .prepare(
         `UPDATE deploy_tokens SET account_id = ?, account_name = ?, oauth_choice_json = json_set(oauth_choice_json, '$.checkedUntil', ?)
@@ -372,7 +379,16 @@ export function createCloudflareSignInRoutes(appOptions: { readonly deploy?: Stu
       const refusedNow = await refusedMeanwhile(c, orgId, choice.projectId);
       if (refusedNow) return c.json({ error: refusedNow.error }, refusedNow.status);
       // A check that took too long is not the one that counts any more: another account may have been chosen.
-      if (Date.now() >= checkedUntil) return c.json(BEING_CHECKED, 409);
+      const until = Date.now() + CHECK_MS;
+      const stillTaken = await db
+        .prepare(
+          `UPDATE deploy_tokens SET oauth_choice_json = json_set(oauth_choice_json, '$.checkedUntil', ?)
+           WHERE token_ref = ? AND org_id = ? AND pending_at IS NOT NULL AND json_extract(oauth_choice_json, '$.checkedUntil') = ?`,
+        )
+        .bind(until, tokenRef, orgId, checkedUntil)
+        .run();
+      if (changedRows(stillTaken) === 0) return c.json(BEING_CHECKED, 409);
+      checkedUntil = until;
       await markDeployTokenVerificationStatus(db, tokenRef, "active", undefined, { ok: true, status: "active", isGlobalApiKey: false, missingPermissions: [] });
       const metadata = await getDeployTokenMetadata(db, tokenRef, orgId);
       const connected = metadata

@@ -450,6 +450,17 @@ describe("connecting Cloudflare by signing in", () => {
     await checkedUntil(Date.now() + 60_000);
     expect((await choose(s.owner.session)).status).toBe(409);
     await checkedUntil(Date.now() - 1);
+    // Another account is chosen while this one is checked (its time was over): this check connects nothing.
+    s.cf.state.refuse = (path) => {
+      if (path.includes("/queues")) taken = checkedUntil(Date.now() + 60_000);
+      return false;
+    };
+    let taken: Promise<unknown> | undefined;
+    expect((await choose(s.owner.session)).status).toBe(409);
+    expect(await taken).toBeTruthy();
+    s.cf.state.refuse = () => false;
+    expect(await s.row(signIn!)).toMatchObject({ account_id: TWO, pending_at: expect.any(String) });
+    await checkedUntil(Date.now() - 1);
     expect((await choose(s.owner.session)).status).toBe(201);
     expect((await s.row(signIn!))!.account_id).toBe(ONE);
   });

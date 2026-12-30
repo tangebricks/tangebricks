@@ -86,7 +86,7 @@ async function revokeReplacedToken(env: StudioApiEnv, tokenRef: string, orgId: s
       const meta = await getDeployTokenMetadata(db, tokenRef, orgId);
       if (!meta || (meta.pending && meta.createdBy !== actorId)) return { tokenRef, code: "TOKEN_NOT_FOUND" };
       // A sign-in marked as ended may still have to be ended at Cloudflare, when an earlier attempt stopped halfway.
-      if (meta.status !== "revoked" || meta.signedIn) {
+      if (meta.status !== "revoked" || (meta.signedIn && !meta.revokedAt)) {
         const ended = await disconnectDeployToken(env, meta, { orgId, actor: actorId, deployId: "replace" });
         if (ended?.revokedAtCloudflare === false) return { tokenRef, code: "CLOUDFLARE_NOT_TOLD" };
       }

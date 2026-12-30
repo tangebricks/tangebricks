@@ -137,9 +137,10 @@ interface SignInRow {
   dek_iv: string | null;
   kek_version: number;
   oauth_client_id: string | null;
+  oauth_lock: string | null;
   oauth_expires_at: string | null;
 }
-const SIGN_IN_COLUMNS = "org_id, account_id, status, ciphertext, iv, wrapped_dek, dek_iv, kek_version, oauth_client_id, oauth_expires_at";
+const SIGN_IN_COLUMNS = "org_id, account_id, status, ciphertext, iv, wrapped_dek, dek_iv, kek_version, oauth_client_id, oauth_lock, oauth_expires_at";
 
 async function openTokens(env: StudioApiEnv, tokenRef: string, row: SignInRow): Promise<CloudflareTokens | null> {
   if (row.ciphertext === null || row.iv === null || row.wrapped_dek === null || row.dek_iv === null) return null;
@@ -240,7 +241,7 @@ async function renew(env: StudioApiEnv, tokenRef: string, row: SignInRow, refres
     else {
       await db
         .prepare("UPDATE deploy_tokens SET oauth_lock = ?, oauth_lock_until = NULL WHERE token_ref = ? AND oauth_lock = ?")
-        .bind(renewed.clientRefused ? null : UNSURE, tokenRef, lock)
+        .bind(renewed.clientRefused ? (row.oauth_lock === UNSURE ? UNSURE : null) : UNSURE, tokenRef, lock)
         .run();
     }
     return renewed;
@@ -394,10 +395,10 @@ async function disconnectSignIn(
   const row = await db
     .prepare(
       `UPDATE deploy_tokens SET status = 'revoked' WHERE token_ref = ? AND org_id = ? AND auth_kind = 'oauth' AND ciphertext IS NOT NULL
-       ${onlyPending ? "AND pending_at IS NOT NULL" : ""} RETURNING ${SIGN_IN_COLUMNS}, oauth_lock`,
+       ${onlyPending ? "AND pending_at IS NOT NULL" : ""} RETURNING ${SIGN_IN_COLUMNS}`,
     )
     .bind(tokenRef, options.orgId)
-    .first<SignInRow & { oauth_lock: string | null }>();
+    .first<SignInRow>();
   if (!row && onlyPending) return null;
   const tokens = row ? await openTokens(env, tokenRef, row).catch(() => null) : null;
   const told = tokens !== null && (await revokeAtCloudflare(env, tokens));
