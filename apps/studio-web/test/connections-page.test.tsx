@@ -102,6 +102,9 @@ interface Server {
   /** What reauthorize answers as the sign-in address (null: none). */
   reauthorizeUrl?: string | null;
   sent: Array<{ method: string; path: string; body: unknown }>;
+  /** The apps the organization has an OAuth client for (story 14.41), and whether this person may change them. */
+  clients: Set<string>;
+  managesClients: boolean;
 }
 let server: Server;
 const fetchBefore = globalThis.fetch;
@@ -119,6 +122,25 @@ function installServer() {
     const body = init?.body ? JSON.parse(String(init.body)) : null;
     server.sent.push({ method, path, body });
     const base = `/api/projects/${PROJECT}`;
+    const callback = (app: string) => `https://studio.test/api/connections/oauth/${app}/callback`;
+    if (path === "/api/orgs/org_1/oauth-clients") {
+      return json({
+        orgId: "org_1",
+        canManage: server.managesClients,
+        apps: ["discord", "github", "google", "slack", "stripe"].map((app) => ({
+          app,
+          configured: server.clients.has(app),
+          callbackUrl: callback(app),
+          ...(server.clients.has(app) && server.managesClients ? { clientId: `id-of-${app}` } : {}),
+        })),
+      });
+    }
+    const oauthClient = path.match(/^\/api\/orgs\/org_1\/oauth-clients\/([^/]+)$/);
+    if (oauthClient) {
+      if (method === "DELETE") server.clients.delete(oauthClient[1]!);
+      else server.clients.add(oauthClient[1]!);
+      return json({ app: oauthClient[1] });
+    }
     if (path === `${base}/environments`) {
       if (server.refuse.environments) return refusal(server.refuse.environments, "REQUEST_FAILED");
       return json({ project: PROJECT, orgId: "org_1", activeToken: server.activeToken, environments: [], sandbox: null });
@@ -155,6 +177,7 @@ function installServer() {
     if (oauthStart && method === "POST") {
       if (server.refuse.start) return refusal(server.refuse.start, "REQUEST_FAILED");
       const app = oauthStart[1]!;
+      if (!server.clients.has(app)) return refusal(409, "OAUTH_CLIENT_MISSING");
       const ref = body?.ref ?? `sec_${app}_oauth`;
       return json({
         ok: true,
@@ -248,6 +271,8 @@ beforeEach(() => {
     requests: [],
     activeToken: null,
     refuse: {},
+    clients: new Set(["discord", "github", "google", "slack", "stripe"]),
+    managesClients: true,
     sent: [],
   };
   installServer();
@@ -412,7 +437,7 @@ describe("the Connections page", () => {
     renderPage();
     fireEvent.click(await screen.findByTestId("connect-app-button"));
     const sheet = await screen.findByTestId("connect-app-sheet");
-    for (const app of ["discord", "github", "google", "slack", "stripe"]) expect(within(sheet).getByTestId(`connect-app-${app}`)).toBeTruthy();
+    for (const app of ["discord", "github", "google", "slack", "stripe"]) expect(await within(sheet).findByTestId(`connect-app-${app}`)).toBeTruthy();
 
     fireEvent.click(screen.getByTestId("connect-app-slack"));
     const link = (await screen.findByTestId("oauth-continue-link")) as HTMLAnchorElement;
@@ -492,6 +517,78 @@ describe("the Connections page", () => {
     fireEvent.click(screen.getByTestId("connection-request-connect-req_slack_1"));
     await screen.findByTestId("oauth-continue-link");
     expect(server.sent.find((r) => r.path.endsWith("/oauth/slack/start"))!.body).toMatchObject({ ref: "sec_slack", orgId: "org_1" });
+  });
+
+  it("offers no sign-in without a client: an owner adds one, and the secret leaves the form", async () => {
+    server.clients.clear();
+    renderPage();
+    fireEvent.click(await screen.findByTestId("connect-app-button"));
+    fireEvent.click(await screen.findByTestId("connect-app-client-github"));
+    expect(screen.queryByTestId("connect-app-github")).toBeNull();
+    const form = await screen.findByTestId("oauth-client-form");
+    expect(form.textContent).toContain("https://studio.test/api/connections/oauth/github/callback");
+    fireEvent.click(screen.getByTestId("oauth-client-save"));
+    expect(form.textContent).toContain("Paste the client secret.");
+    fireEvent.change(screen.getByTestId("oauth-client-id"), { target: { value: " my-id " } });
+    const secret = screen.getByTestId("oauth-client-secret") as HTMLInputElement;
+    expect(secret.type).toBe("password");
+    fireEvent.change(secret, { target: { value: "my-secret" } });
+    fireEvent.click(screen.getByTestId("oauth-client-save"));
+    expect(secret.value).toBe("");
+    fireEvent.click(await screen.findByTestId("connect-app-github"));
+    await screen.findByTestId("oauth-continue-link");
+    expect(server.sent.filter((r) => r.method === "PUT")).toEqual([
+      { method: "PUT", path: "/api/orgs/org_1/oauth-clients/github", body: { clientId: "my-id", clientSecret: "my-secret" } },
+    ]);
+  });
+
+  it("replaces a client, and deletes it only after a second click", async () => {
+    renderPage();
+    fireEvent.click(await screen.findByTestId("connect-app-button"));
+    fireEvent.click(await screen.findByTestId("connect-app-client-slack"));
+    expect((screen.getByTestId("oauth-client-id") as HTMLInputElement).value).toBe("id-of-slack");
+    fireEvent.click(screen.getByTestId("oauth-client-delete"));
+    expect(screen.getByTestId("oauth-client-delete-warning").textContent).toContain("any project of this organization");
+    expect(server.sent.some((r) => r.method === "DELETE")).toBe(false);
+    fireEvent.click(screen.getByTestId("oauth-client-delete"));
+    await waitFor(() => expect(screen.queryByTestId("oauth-client-form")).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId("connect-app-slack")).toBeNull());
+    expect(server.clients.has("slack")).toBe(false);
+  });
+
+  it("tells a builder who can add the client, and takes them to saving a key; an agent's request goes on after a client is saved", async () => {
+    server.clients.clear();
+    server.managesClients = false;
+    server.requests = [
+      {
+        requestId: "req_1",
+        app: "slack",
+        reason: "",
+        scopes: [],
+        suggestedRef: "sec_asked",
+        connectUrl: "",
+        status: "pending",
+        requestedBy: "agent:a",
+        createdAt: iso(1),
+      },
+    ];
+    const page = renderPage();
+    fireEvent.click(await screen.findByTestId("connection-request-connect-req_1"));
+    const form = await screen.findByTestId("oauth-client-form");
+    expect(form.textContent).toContain("An owner or admin of this organization can add them");
+    expect(screen.queryByTestId("oauth-client-secret")).toBeNull();
+    fireEvent.click(screen.getByTestId("oauth-client-save-key"));
+    expect(((await screen.findByTestId("secret-app-input")) as HTMLInputElement).value).toBe("slack");
+    page.unmount();
+
+    server.managesClients = true;
+    renderPage();
+    fireEvent.click(await screen.findByTestId("connection-request-connect-req_1"));
+    fireEvent.change(await screen.findByTestId("oauth-client-id"), { target: { value: "id" } });
+    fireEvent.change(screen.getByTestId("oauth-client-secret"), { target: { value: "secret" } });
+    fireEvent.click(screen.getByTestId("oauth-client-save"));
+    await screen.findByTestId("oauth-continue-link");
+    expect(server.sent.filter((r) => r.path.endsWith("/oauth/slack/start")).at(-1)!.body).toMatchObject({ ref: "sec_asked" });
   });
 
   it("tests, re-authorizes and deletes an app connection", async () => {

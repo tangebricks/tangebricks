@@ -195,6 +195,37 @@ export const CONNECTIONS_COPY = {
     deleteFailed: "The connection wasn't deleted",
   },
 
+  /** Story 14.41: the client id and secret signing in to an app needs. */
+  oauthClient: {
+    needed: "Needs a client from the app",
+    setUp: "Set up",
+    howTo: "What it needs",
+    change: "Change client",
+    loading: "Loading the apps",
+    addTitle: (app: string) => `Set up signing in to ${app}`,
+    changeTitle: (app: string) => `The client for ${app}`,
+    body: (app: string) =>
+      `Register an OAuth app with ${app}, with the callback address below. Then paste the client id and secret it gives you. Every project in this organization signs in to ${app} with them.`,
+    askOwner: (app: string) =>
+      `Signing in to ${app} needs a client id and secret from ${app}. An owner or admin of this organization can add them here. Until then, you can save a key.`,
+    callback: "Callback address",
+    callbackHelper: (app: string) => `Copy it exactly. ${app} sends people back only to an address it knows.`,
+    clientId: "Client id",
+    clientIdMissing: "Paste the client id.",
+    clientSecret: "Client secret",
+    clientSecretHelper: "Saved once and never shown again.",
+    clientSecretMissing: "Paste the client secret.",
+    save: "Save client",
+    replace: "Replace client",
+    saveFailed: "The client wasn't saved",
+    delete: "Delete client",
+    deleteConfirm: "Yes, delete client",
+    deleteTitle: (app: string) => `Delete the client for ${app}?`,
+    deleteBody: "Nobody can sign in with it any more, in any project of this organization. Connections made with it stop working when their sign-in runs out.",
+    deleteFailed: "The client wasn't deleted",
+    saveKey: "Save a key instead",
+  },
+
   connectSheet: {
     title: "Connect an app",
     reauthorizeTitle: (app: string) => `Sign in to ${app} again`,

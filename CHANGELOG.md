@@ -196,6 +196,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Studio: sign in to an app with your own OAuth client.** An owner or admin adds the client id and secret the app gave them,
+  once for the organization, under Connections, Connect an app. Studio shows the callback address to register, signs in with
+  that client, and renews the access with it. The secret is sealed, never shown again, and sent only to the app's own token
+  address. Before, Studio had no client to sign in with, so no real app could accept it. An app without a client now offers
+  saving a key instead and says who can add one, and an agent that asks for a connection is told the same. It has not been
+  tried with a real app yet. A sign-in is not copied to a deployed app. See
+  [Connect an app](docs/connect-an-app.md).
 - **Past-due plans, dunning emails and plan gates, in beta and for test mode only** (part of #173). subscription-plans
   4.4.0 follows a recurring Stripe subscription through its signed events: a failed renewal makes the plan `past_due`, the
   customer keeps it for `pastDueGraceDays` (3 by default), and then the workspace goes to the default plan. `dunningEmails`

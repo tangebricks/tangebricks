@@ -49,6 +49,12 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
   OAUTH_TOKEN_MISSING: { sentence: "GitHub didn't confirm the sign-in.", fix: "Start the sign-in again." },
   OAUTH_OTHER_PERSON: { sentence: "Someone else started this sign-in.", fix: "Start your own from the Connections page." },
   OAUTH_APP_NOT_CONFIGURED: { sentence: "Studio can't sign in to this app yet.", fix: "Pick another app, or save its key as a secret." },
+  OAUTH_CLIENT_MISSING: {
+    sentence: "Signing in to this app needs a client id and secret from the app.",
+    fix: "An owner or admin can add them under Connect an app, or save a key instead.",
+  },
+  OAUTH_CLIENT_CHANGED: { sentence: "The app's client was changed after this sign-in began.", fix: "Start the sign-in again from the Connections page." },
+  OAUTH_CLIENT_NOT_FOUND: { sentence: "This app has no saved client.", fix: "Load the page again." },
   OAUTH_REDIRECT_URI_INVALID: { sentence: "The sign-in must come back to Studio itself.", fix: "Start the sign-in again from the Connections page." },
   OAUTH_LOCAL_CODE_REFUSED: { sentence: "That sign-in code works only in a test Studio.", fix: "Start the sign-in again and finish it at the app." },
 
