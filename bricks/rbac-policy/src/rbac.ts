@@ -15,6 +15,17 @@ export interface RoleRecord {
   created_at: string;
 }
 
+/** SQL: the assignment `a` is of someone who is a member now, with the membership `m`. */
+const OF_A_MEMBER = "m.workspace_id = a.workspace_id AND m.user_id = a.user_id";
+
+/**
+ * SQL: the assignment `a` was made during the membership `m`: its `member_since` is that membership's `joined_at`, or, for an
+ * assignment older than migration 0003, it was made at or after it. `unknown` is the answer where an app's own view gives no
+ * time to compare. Compared as text, the form `member_since` is stored in.
+ */
+const assignedDuringMembership = (unknown: 0 | 1): string =>
+  `COALESCE(a.member_since = CAST(m.joined_at AS TEXT), julianday(a.assigned_at) >= julianday(m.joined_at), ${unknown})`;
+
 export class RbacService {
   private readonly db: D1Like;
 
@@ -195,58 +206,41 @@ export class RbacService {
   }
 
   /**
-   * Computes all permissions a user has within a workspace across all assigned roles.
+   * The "resource:action" permissions the user's custom roles give in the workspace now, for an app's own checks (`can`,
+   * `requirePermission`, `missingGrants`). The same rule as `memberGrants`, except where the app's own tables cannot tell
+   * memberships apart: with no readable `joined_at` a role counts while the user is a member, and in an app without
+   * `mw_members` every assigned role counts.
    */
   async getUserPermissions(workspaceId: string, userId: string): Promise<Set<string>> {
-    interface PermRow {
-      resource: string;
-      action: string;
+    try {
+      return await this.grants(workspaceId, userId, `${OF_A_MEMBER} AND ${assignedDuringMembership(1)}`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (/no such column: (m\.)?joined_at\b/i.test(message)) return this.grants(workspaceId, userId, OF_A_MEMBER);
+      if (/no such table: (main\.)?mw_members\b/i.test(message)) return this.grants(workspaceId, userId, "");
+      throw error;
     }
-
-    const assignments = await scoped(this.db, workspaceId).select<{ role_id: string }>("rbac_role_assignments", "user_id = ?", [userId]);
-
-    if (assignments.length === 0) {
-      return new Set();
-    }
-
-    const roleIds = assignments.map((a) => a.role_id);
-    const placeholders = roleIds.map(() => "?").join(",");
-    const rows = (
-      await this.db
-        .prepare(
-          `
-      SELECT DISTINCT resource, action
-      FROM rbac_permissions
-      WHERE role_id IN (${placeholders})
-    `,
-        )
-        .bind(...roleIds)
-        .all<PermRow>()
-    ).results;
-
-    const set = new Set<string>();
-    for (const r of rows) {
-      set.add(`${r.resource.toLowerCase()}:${r.action.toLowerCase()}`);
-    }
-    return set;
   }
 
   /**
    * Story 3.4: the "resource:action" grants of the user's roles in the workspace that count for brick permissions: only
    * while the user is a member (multi-workspace's `mw_members`), and only from assignments made during the current
-   * membership (`member_since` equal to its `joined_at`; for an assignment older than migration 0003, `assigned_at` at
-   * or after it). Removing a member and inviting them again therefore drops every grant they had.
+   * membership. Removing a member and inviting them again therefore drops every grant they had. Rejects in an app without
+   * `mw_members` or its `joined_at`.
    */
   async memberGrants(workspaceId: string, userId: string): Promise<Set<string>> {
+    return this.grants(workspaceId, userId, `${OF_A_MEMBER} AND ${assignedDuringMembership(0)}`);
+  }
+
+  /** The grants of the user's roles whose assignment (`a`) passes `rule`, one of this module's own SQL conditions. */
+  private async grants(workspaceId: string, userId: string, rule: string): Promise<Set<string>> {
     const rows = (
       await this.db
         .prepare(
           "SELECT DISTINCT p.resource AS resource, p.action AS action FROM rbac_role_assignments a " +
-            "JOIN mw_members m ON m.workspace_id = a.workspace_id AND m.user_id = a.user_id " +
             "JOIN rbac_roles r ON r.id = a.role_id AND r.workspace_id = a.workspace_id " +
-            "JOIN rbac_permissions p ON p.role_id = a.role_id " +
-            "WHERE a.workspace_id = ? AND a.user_id = ? " +
-            "AND (a.member_since = m.joined_at OR (a.member_since IS NULL AND julianday(a.assigned_at) >= julianday(m.joined_at)))",
+            `JOIN rbac_permissions p ON p.role_id = a.role_id ${rule && "JOIN mw_members m "}` +
+            `WHERE a.workspace_id = ? AND a.user_id = ? ${rule && `AND ${rule}`}`,
         )
         .bind(workspaceId, userId)
         .all<{ resource: string; action: string }>()
@@ -289,7 +283,8 @@ export class RbacService {
   }
 
   /**
-   * Dynamic authorization check: checks whether a user has permission to perform an action on a resource.
+   * Dynamic authorization check: checks whether a user has permission to perform an action on a resource, through a custom
+   * role that counts now (`getUserPermissions`).
    * Supports:
    * - Exact match: "documents:read"
    * - Action wildcard: "documents:*" (allows any action on documents)

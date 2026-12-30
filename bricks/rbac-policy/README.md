@@ -4,8 +4,9 @@ Custom roles and permissions inside a workspace. A role is a named set of `resou
 either side); roles are assigned to members. `requirePermission(resource, action)` guards a route: the workspace owner
 always passes, anyone else needs a role that grants the permission, or gets 403 `{ error: { code: "PERMISSION_DENIED",
 message: "Permission denied" }, required: "resource:action" }`. `rbacMiddleware` puts `c.get("rbac").can(resource,
-action)` on the request for checks inside a handler. Every error answer is `{ error: { code, message } }`, with any
-detail (`required`, `missing`, `invalid`) beside `error`.
+action)` on the request for checks inside a handler. A role counts while the person is a member, in the membership it was
+assigned in: someone who leaves and joins again needs it assigned again. Every error answer is `{ error: { code, message } }`,
+with any detail (`required`, `missing`, `invalid`) beside `error`.
 
 Exports: `createRbacRoutes`, `rbacMiddleware`, `requirePermission`, `RbacService` and the types. The routes manage roles
 and assignments under `/roles` and `/policies`; `createRbacRoutes({ customRoles, knownPermissions })` turns custom roles
@@ -76,7 +77,7 @@ default roles, or when all of these hold:
   `subscription-plans/subscriptions`, action `change`). Wildcards (`*:*`, `x:*`, `*:x`) and grants without the brick's
   name never count for a brick's permission; they keep working for your own `requirePermission(resource, action)`;
 - the caller is still a member, in the membership the role was assigned in. Removing a member and inviting them again
-  drops every grant they had, until a role is assigned again.
+  drops every grant they had, until a role is assigned again. Your own `requirePermission` and `can` follow this rule too.
 
 So a "billing" role granting `subscription-plans/subscriptions:change` lets a plain member switch the plan; revoking it
 takes that away again. The grants are read once per request; if they cannot be read the request is refused with 503

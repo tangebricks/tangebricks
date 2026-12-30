@@ -31,8 +31,11 @@ function identityOf(query: { model?: unknown; where?: Array<{ field: string; val
   return typeof providerId === "string" && typeof accountId === "string" && providerId !== "credential" ? { providerId, accountId } : null;
 }
 
-/** Wraps the database of ONE request's Better Auth instance: it remembers which provider account signs in. */
-export function linkedOnce(database: Database): Database {
+/**
+ * Wraps the database of ONE request's Better Auth instance: it remembers which provider account signs in, and reports each
+ * user the request looks up (`onUser`) with the email they had then.
+ */
+export function linkedOnce(database: Database, onUser?: (user: { id: string; email: string }) => void): Database {
   return (options) => {
     let signingIn: Identity | null = null;
 
@@ -57,6 +60,12 @@ export function linkedOnce(database: Database): Database {
 
       return {
         ...inner,
+        findOne: async (query: Parameters<Adapter["findOne"]>[0]) => {
+          const row = await inner.findOne(query);
+          const { id, email } = (query.model === "user" && row ? row : {}) as Row;
+          if (typeof id === "string" && typeof email === "string") onUser?.({ id, email });
+          return row as never;
+        },
         findMany: (query: Parameters<typeof identityOf>[0]) => {
           signingIn = identityOf(query) ?? signingIn;
           return inner.findMany(query);

@@ -220,6 +220,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   removed or deletes their account, the keys they made end for good. After the upgrade, keys made before their creator's
   current membership answer 401; `GET /api/api-keys` shows them as `stopped_reason: "membership_ended"`, so replace those.
   Other keys go on. Guide: [public-api-keys](docs/bricks/public-api-keys.md).
+- **A custom role follows the membership it was given in, in your own checks too** (rbac-policy 4.0.0, a major). Brick
+  permissions already worked this way; now `requirePermission(resource, action)`, `can` and `/api/policies/check` do. Someone
+  who left a workspace and joined again needs their custom roles assigned again. Members who stayed notice nothing, and there
+  is no migration. If your app keeps its members behind SQL views, check `joined_at` first: see
+  [the guide](docs/adopting-existing-tables.md).
+- **A sign-in belongs to the email it was started for** (core-auth 3.0.0). One that is under way while the account's email
+  changes fails, and the user signs in with the new email. Passkeys go on.
 - **An open invite belongs to its maker's current membership** (multi-workspace 2.2.0). If the person who made one left the
   workspace and joined again since, it answers `INVITE_REVOKED`: make a new one. `GET /api/workspaces/:id/invites` marks such
   invites `revoked: true`. Other invites go on, and there is no migration. If your app

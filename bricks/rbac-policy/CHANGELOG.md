@@ -1,6 +1,21 @@
 # Changelog
 
-## 3.2.0 — the permission resolver outside a request (story 14.11)
+## 4.0.0 — a custom role follows the membership it was given in (stories 14.11 and 14.36)
+
+### Breaking
+
+- `requirePermission`, `c.get("rbac").can`, `GET /policies/check?resource=&action=` and `RbacService`'s `can`,
+  `getUserPermissions` and `missingGrants` now count a custom role as brick permissions have since 3.0.0: while the person
+  is a member of the workspace, in the membership the role was assigned in.
+  - What you may notice: someone who left a workspace and joined again needs their custom roles assigned again
+    (`POST /roles/assign`). A role your own code assigned to a user before they joined, or to an id that is not a member,
+    does not count; assign it after they join. Members who stayed keep every role, also when their workspace role
+    changes. No migration, and no assignment is deleted.
+  - An app that keeps its members behind SQL views: check that `joined_at` is as
+    [the guide](../../docs/adopting-existing-tables.md) asks before you upgrade; a value that changes while someone stays
+    ends their roles. Without a readable `joined_at`, your own checks count a role while the person is a member. An app
+    without `mw_members` goes on as before.
+- One of these checks now takes one database query; it took two.
 
 ### Added
 
