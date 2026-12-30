@@ -5,7 +5,7 @@ import type { D1Like } from "@tangebricks/sdk";
 // them) to its test store, inside the test store's Durable Object. Each schema entry runs once per store and is recorded
 // there by its content hash, so a migration that is not idempotent (a column rename, a data update) never runs twice; a
 // failure is an error with a code, never swallowed. A preview store is migrated through its sandbox platform's ledger
-// instead (index.ts), the one its deploys write.
+// instead (project-data-store.ts), the one its deploys write.
 
 /** The table in a project data store that records which schema entries have been applied. */
 export const SCHEMA_APPLIED_TABLE = "_px_schema_applied";
