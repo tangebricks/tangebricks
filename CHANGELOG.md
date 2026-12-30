@@ -23,6 +23,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Studio keeps no GitHub token, and links a GitHub account to one user.** Studio signs people in with GitHub and never
+  used the token it got, so it no longer stores one. The first request after you deploy the new Studio clears stored
+  tokens and merges a user's duplicate GitHub links; nobody is signed out. `/api/auth/get-access-token`,
+  `/api/auth/refresh-token` and `/api/auth/account-info` answer 404, scopes a client adds to a sign-in are ignored, and a
+  return address whose path starts with `//` is refused. Two first sign-ins at the same moment both work.
+  - If you run Studio with GitHub sign-in: deploy as usual. To end the tokens GitHub gave out before, use "Revoke all user
+    tokens" in the settings of your GitHub OAuth app; sign-ins to Studio go on. D1 Time Travel keeps the old rows until its
+    retention ends.
+  - Where two different users have one GitHub account, Studio changes nothing: it signs in neither, as before. This lists
+    them: `SELECT "accountId", group_concat("userId") FROM "account" WHERE "providerId" = 'github' GROUP BY "accountId"
+    HAVING count(*) > 1`. Delete the row that is wrong.
 - **Studio: connecting a Cloudflare token checks the project it names.** The project must exist and belong to the
   organization you connect for, both when a token is saved and when a Re-check finishes connecting it. Anything else is
   refused before the token is checked. An organization with no project yet gets its environments when it opens its first.
