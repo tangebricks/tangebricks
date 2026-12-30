@@ -103,7 +103,7 @@ const LEFT = "(SELECT org_id FROM studio_person_closings WHERE person = ?1)";
 
 /**
  * Where the person's address may be in a text of an organization: Cloudflare names an account after its owner's address. Only
- * rows of theirs, or of organizations they were in: nobody else's text is touched, whatever address somebody signs up with.
+ * rows of theirs, or of organizations they were in or connected an account for: nobody else's text is touched, whatever address somebody signs up with.
  */
 const TEXTS_WITH_ADDRESSES = [
   {
@@ -116,7 +116,12 @@ const TEXTS_WITH_ADDRESSES = [
   { table: "studio_beta_cohort_partners", column: "org_name", theirs: `org_id IN ${LEFT}` },
   { table: "onboarding_funnel_events", column: "metadata_json", json: true, theirs: `(org_id IN ${LEFT} OR actor_id = ?1)` },
   { table: "studio_onboarding_events", column: "metadata_json", json: true, theirs: `(org_id IN ${LEFT} OR actor_id = ?1)` },
-  { table: "studio_approval_requests", column: "summary_json", json: true, theirs: `org_id IN ${LEFT}` },
+  {
+    table: "studio_approval_requests",
+    column: "summary_json",
+    json: true,
+    theirs: `(org_id IN ${LEFT} OR org_id IN (SELECT org_id FROM deploy_tokens WHERE created_by = ?1))`,
+  },
 ];
 
 /** Where the address is in `text`, as a whole: not as a part of a longer one. */
@@ -200,7 +205,7 @@ function deletePersonStatements(db: D1Like, caller: Person, at: string, nowMs: n
     // Studio made the name of a personal organization from the person's.
     gone(
       `UPDATE studio_orgs SET name = 'Shared organization', slug = 'org-' || lower(hex(randomblob(6)))
-       WHERE id IN ${LEFT} AND (id = 'org_personal_' || ?1 OR id GLOB 'org_personal_' || ?1 || '_*') AND name GLOB '*''s Org'`,
+       WHERE (id = 'org_personal_' || ?1 OR id GLOB 'org_personal_' || ?1 || '_*') AND name GLOB '*''s Org'`,
     ),
     ...TEXTS_WITH_ADDRESSES.map(({ table, column, theirs, json }) => {
       const { found, without } = addressIn(json ? jsonText(column, "accountName") : column);

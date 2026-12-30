@@ -180,6 +180,6 @@ A signed-in person deletes their own account with `POST /api/me/delete` and `{"p
 - Apps in their own Cloudflare account keep running. The answer lists the environments of the deleted organizations under `environmentsKept`.
 - A suspended person can't delete their account, and nobody can whose own organization is suspended: undo the suspension first. While a deploy or rollback runs in an organization that would go too, the answer is 409.
 - A 202 with `"finished": false` means that contents of deleted projects, or a connection, must still be removed, or that a live connection of theirs may still be open. The account itself is gone, so the person can't go on with it: your `POST /api/admin/deletions/finish` does, or the [daily clean-up](running-a-studio.md#daily-clean-up). Without either, they can stay.
-- The same address can sign up again and gets a new, empty account. In an invite-only Studio it needs a new invitation.
+- The same address can sign up again and gets a new, empty account. With usage limits on, organizations its earlier account made and that go on still take up places. Turn on `PX_VERIFIED_EMAIL` with usage limits: otherwise somebody can sign up with an address that is not theirs and use up its places. In an invite-only Studio it needs a new invitation.
 
 Email goes through Cloudflare. The bot check sends the visitor's network address to Cloudflare Turnstile.

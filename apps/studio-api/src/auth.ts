@@ -603,11 +603,19 @@ export async function studioAuditLogStatements(db: D1Like, entry: StudioAuditLog
 
   const param = (n: number) => `?${when.binds.length + n + 1}`;
   // Story 16.8: the log of a deleted organization holds no email address, also when this is written after the deletion. Nor does
-  // an entry about an invitation that is gone, because the person with that address deleted their account.
+  // an entry about an invitation that is gone, or a Cloudflare account whose name was changed, because the person with that
+  // address deleted their account.
   const inviteId = typeof mergedMetadata.inviteId === "string" ? mergedMetadata.inviteId : null;
-  const inviteGone = inviteId === null ? "" : ` OR NOT EXISTS (SELECT 1 FROM studio_org_invites WHERE id = ${param(14)})`;
+  const { tokenRef, accountName } = mergedMetadata;
+  const account = inviteId === null && typeof tokenRef === "string" && typeof accountName === "string" ? [tokenRef, accountName] : null;
+  const addressGone =
+    inviteId !== null
+      ? ` OR NOT EXISTS (SELECT 1 FROM studio_org_invites WHERE id = ${param(14)})`
+      : account !== null
+        ? ` OR EXISTS (SELECT 1 FROM deploy_tokens WHERE token_ref = ${param(14)} AND account_name IS NOT ${param(15)})`
+        : "";
   const withoutAddress = (n: number) =>
-    `CASE WHEN EXISTS (SELECT 1 FROM studio_deletions WHERE kind = 'organization' AND id = ${param(2)})${inviteGone} THEN ${jsonWithoutAddress(param(n))} ELSE ${param(n)} END`;
+    `CASE WHEN EXISTS (SELECT 1 FROM studio_deletions WHERE kind = 'organization' AND id = ${param(2)})${addressGone} THEN ${jsonWithoutAddress(param(n))} ELSE ${param(n)} END`;
   return [
     db.prepare(AUDIT_LOG_NO_UPDATE_DDL),
     db.prepare(
@@ -635,7 +643,7 @@ export async function studioAuditLogStatements(db: D1Like, entry: StudioAuditLog
         detailsJson,
         ipHash,
         nowIso,
-        ...(inviteId === null ? [] : [inviteId]),
+        ...(inviteId !== null ? [inviteId] : (account ?? [])),
       ),
     db
       .prepare(

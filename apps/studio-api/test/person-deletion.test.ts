@@ -327,13 +327,13 @@ describe("a request that was under way", () => {
 });
 
 describe("the name of a Cloudflare account, which is mostly the address of its owner", () => {
-  const connect = async (who: Person, org: { id: string; project: string }, accountName: string) => {
+  const connect = async (who: Person, org: { id: string; project: string }, accountName: string, using = studioEnv) => {
     const metadata = await sealDeployToken(
       db,
       { orgId: org.id, plaintextToken: `cf-${crypto.randomUUID()}`, accountId: crypto.randomUUID(), accountName, createdBy: who.id, pending: true },
       studioEnv,
     );
-    const connected = await completeTokenConnection(studioEnv, {
+    const connected = await completeTokenConnection(using, {
       orgId: org.id,
       actor: { type: "human", id: who.id },
       metadata,
@@ -389,6 +389,26 @@ describe("the name of a Cloudflare account, which is mostly the address of its o
       }
     }
     expect(await holds("studio_orgs", other.id)).toContain(`team john@${id}.com`);
+  });
+
+  test("stays out of the log when it was being connected, and out of an organization they had left", async () => {
+    const [leaver, friend] = [await person("connects"), await person("connects-friend")];
+    const team = await organization(friend);
+    await join(friend, team.id, leaver, "owner");
+    const meanwhile = before(/INSERT INTO studio_audit_logs/, async () => expect((await leaver.leave()).status).toBe(200));
+    await connect(friend, team, `${leaver.email}'s Account`, meanwhile);
+    for (const table of ["studio_audit_logs", "studio_audit_log", "deploy_tokens"]) expect(await tablesWith(leaver.email), table).not.toContain(table);
+
+    const earlier = await person("left-before");
+    const { orgs } = (await earlier.send("GET", "/api/orgs")).body as { orgs: Array<{ id: string; name: string }> };
+    const personal = orgs.find((org) => org.id.startsWith("org_personal_"))!;
+    await join(earlier, personal.id, friend, "owner");
+    await join(friend, team.id, earlier, "owner");
+    await connect(earlier, team, `${earlier.email}'s Account`);
+    for (const org of [team.id, personal.id]) expect((await friend.send("DELETE", `/api/orgs/${org}/members/${earlier.id}`)).status).toBe(200);
+    expect((await earlier.leave()).status).toBe(200);
+    expect(await tablesWith(earlier.email)).toEqual([]);
+    expect(await tablesWith(earlier.name)).toEqual([]);
   });
 });
 
