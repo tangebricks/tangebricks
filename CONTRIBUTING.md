@@ -105,7 +105,8 @@ How the checks fit together:
   in that commit's CHANGELOG.md and the README does not label it stale. See [Cutting a release](#cutting-a-release).
 - **Refreshing evidence.** `pnpm evidence:refresh` never touches `evidence/deployed/`. On pull requests from this
   repository, CI runs it for you and commits the result
-  ([evidence provenance](docs/evidence-provenance.md#refreshed-by-ci-on-pull-requests)).
+  ([evidence provenance](docs/evidence-provenance.md#refreshed-by-ci-on-pull-requests)). When only generated files
+  conflict with `main`, `pnpm merge:main` merges it and settles them.
 
 ### Live deploy and teardown
 
