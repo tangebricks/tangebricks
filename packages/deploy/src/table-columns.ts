@@ -55,9 +55,9 @@ function clauses(body: string): string[] {
 
 function columnOf(definition: string): [string, TableColumn] | null {
   if (/^(CONSTRAINT\s|PRIMARY\s+KEY|FOREIGN\s+KEY|UNIQUE\s*\(|CHECK\s*\()/i.test(definition)) return null;
-  const name = COLUMN.exec(definition)?.[1];
+  const name = definition.match(COLUMN)?.[1];
   if (!name) return null;
-  const type = /^\s*(\w*)/.exec(definition.slice(name.length))![1]!;
+  const type = definition.slice(name.length).match(/^\s*(\w*)/)![1]!;
   const stores = /INT|REAL|FLOA|DOUB|NUM|DEC|BOOL/i.test(type) ? "number" : /CHAR|CLOB|TEXT/i.test(type) ? "text" : undefined;
   let rest = definition.slice(name.length).replace(/'[^']*'/g, "''");
   while (/\([^()]*\)/.test(rest)) rest = rest.replace(/\([^()]*\)/g, " ");
@@ -65,8 +65,8 @@ function columnOf(definition: string): [string, TableColumn] | null {
 }
 
 /** The columns of one CREATE TABLE statement, or null when it can't be read. */
-export function columnsOfCreate(statement: string): Map<string, TableColumn> | null {
-  const create = CREATE.exec(withoutComments(statement));
+function columnsOfCreate(statement: string): Map<string, TableColumn> | null {
+  const create = withoutComments(statement).match(CREATE);
   if (!create) return null;
   const columns = new Map(
     clauses(create[3]!)
@@ -82,21 +82,21 @@ export function columnsOfCreate(statement: string): Map<string, TableColumn> | n
  */
 function runStatement(tables: TableColumns, raw: string): string | null {
   const statement = withoutComments(raw);
-  const create = CREATE.exec(statement);
+  const create = statement.match(CREATE);
   if (create) {
     const table = plain(create[2]!);
     if (tables.has(table)) return create[1] ? null : `table ${table} already exists`;
     tables.set(table, columnsOfCreate(statement) ?? new Map());
     return null;
   }
-  const other = CREATE_OTHER.exec(statement);
+  const other = statement.match(CREATE_OTHER);
   if (other) {
     if (!tables.has(plain(other[1]!))) tables.set(plain(other[1]!), new Map());
     return null;
   }
-  const dropTable = DROP_TABLE.exec(statement);
+  const dropTable = statement.match(DROP_TABLE);
   if (dropTable) return tables.delete(plain(dropTable[2]!)) || dropTable[1] ? null : `no such table: ${plain(dropTable[2]!)}`;
-  const alter = ALTER.exec(statement);
+  const alter = statement.match(ALTER);
   if (!alter) return null;
   const table = plain(alter[1]!);
   const change = alter[2]!.trim();
@@ -106,7 +106,7 @@ function runStatement(tables: TableColumns, raw: string): string | null {
   const columns = tables.get(table);
   if (!columns) return `no such table: ${table}`;
 
-  const renameTable = RENAME_TABLE.exec(change);
+  const renameTable = change.match(RENAME_TABLE);
   if (renameTable) {
     const to = plain(renameTable[1]!);
     if (tables.has(to)) return `there is already another table or index with this name: ${to}`;
@@ -115,7 +115,7 @@ function runStatement(tables: TableColumns, raw: string): string | null {
     return null;
   }
   if (columns.size === 0) return null;
-  const renameColumn = RENAME_COLUMN.exec(change);
+  const renameColumn = change.match(RENAME_COLUMN);
   if (renameColumn) {
     const column = columns.get(plain(renameColumn[1]!));
     if (!column) return `no such column: ${renameColumn[1]}`;
@@ -123,7 +123,7 @@ function runStatement(tables: TableColumns, raw: string): string | null {
     columns.set(plain(renameColumn[2]!), column);
     return null;
   }
-  const add = ADD_COLUMN.exec(change);
+  const add = change.match(ADD_COLUMN);
   if (add) {
     const [name, column] = columnOf(add[1]!) ?? [plain(add[2]!), { mustBeGiven: false }];
     if (syntaxError(add[2]!)) return syntaxError(add[2]!);
@@ -131,7 +131,7 @@ function runStatement(tables: TableColumns, raw: string): string | null {
     columns.set(name, column);
     return null;
   }
-  const drop = DROP_COLUMN.exec(change);
+  const drop = change.match(DROP_COLUMN);
   if (drop) return syntaxError(drop[1]!) ?? (columns.delete(plain(drop[1]!)) ? null : `no such column: ${drop[1]}`);
   return `near "${change.split(/\s/)[0]}": syntax error`;
 }

@@ -57,7 +57,9 @@ describe("a move from the sandbox after the blueprint was edited", () => {
     expect((await p.ship("preview")).status).toBe(200); // Preview is ahead of the sandbox, with a column the sandbox lacks
     await p.edit({ type: "update_entity", entity: notes("draft_only") }, { type: "remove_workflow", workflowId: "wf-first" });
 
-    const moved = await p.call(`/api/projects/${p.project}/sandbox/promote-to-byoc`, { deployProduction: true });
+    // Going back to the sandbox's fields deletes "body" on Preview, so it is confirmed by name (story 14.44).
+    const confirmed = { confirmDestructive: true, confirmedMigrationNames: ["9002_drop_column__notes_body.sql"] };
+    const moved = await p.call(`/api/projects/${p.project}/sandbox/promote-to-byoc`, { deployProduction: true, ...confirmed });
     expect(moved.status, JSON.stringify(moved.body?.error)).toBe(200);
     for (const envName of ["preview", "production"]) {
       const { rev, buildHash, state } = await p.recorded(envName);
