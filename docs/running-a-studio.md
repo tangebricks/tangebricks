@@ -34,7 +34,8 @@ It then runs each day at 03:17 UTC. To turn it off again, set `"crons": []` and 
 | Who made an organization, project or sandbox that is gone | The next day |
 | Counters of the request limits | Two days after they began |
 | Sessions, and the marks of a sign-in or a sign-in at another service that was not finished | A day after their end |
-| The sealed copy of a Cloudflare token whose connection was never finished | Once it is an hour old, for up to 20 organizations a day |
+| Connections to Cloudflare that nobody finished: the sealed token, and the sign-in at Cloudflare too | Once they are an hour old, for up to 20 organizations a day |
+| Sign-ins with Cloudflare that were begun and not used | At their end |
 | Browsers that no longer take notifications, by the date they gave, and marks of what was sent | At their end, and after a day |
 | The claim of a deploy that was cut off, unless it may have changed the app | A day after its end |
 | What is left of a deleted project when its delete failed before | It is tried again, five projects a day |

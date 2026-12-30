@@ -409,12 +409,12 @@ async function disconnectSignIn(
   return { ...revoked, ...(row ? { revokedAtCloudflare: told && row.oauth_lock === null } : {}) };
 }
 
-/** Ends the sign-ins of an organization that nobody finished within an hour, here and at Cloudflare. */
-export async function endUnfinishedSignIns(env: StudioApiEnv, orgId: string, nowMs = Date.now()): Promise<void> {
+/** Ends the sign-ins of an organization that nobody finished within an hour, here and at Cloudflare: the oldest `limit`, or all. */
+export async function endUnfinishedSignIns(env: StudioApiEnv, orgId: string, nowMs = Date.now(), limit = -1): Promise<void> {
   const rows = await env.STUDIO_DB.prepare(
-    "SELECT token_ref FROM deploy_tokens WHERE org_id = ? AND auth_kind = 'oauth' AND pending_at IS NOT NULL AND pending_at <= ? AND ciphertext IS NOT NULL",
+    "SELECT token_ref FROM deploy_tokens WHERE org_id = ? AND auth_kind = 'oauth' AND pending_at IS NOT NULL AND pending_at <= ? AND ciphertext IS NOT NULL ORDER BY pending_at LIMIT ?",
   )
-    .bind(orgId, new Date(nowMs - 60 * 60 * 1000).toISOString())
+    .bind(orgId, new Date(nowMs - 60 * 60 * 1000).toISOString(), limit)
     .all<{ token_ref: string }>();
   for (const { token_ref } of rows.results ?? []) {
     await disconnectDeployToken(env, { tokenRef: token_ref, signedIn: true }, { orgId, actor: "system", deployId: "pending_expired", onlyPending: true });

@@ -38,6 +38,7 @@ const TABLES = [
   '"verification"',
   '"user"',
   "studio_oauth_states",
+  "cloudflare_sign_ins",
   "environment_deploy_claims",
   "studio_push_sends",
   "studio_push_subscriptions",
@@ -201,9 +202,50 @@ describe("daily clean-up", () => {
     await pend(refs[1]!, -2 * HOUR);
     await pend(refs[2]!, -HOUR / 2); // somebody is connecting it now
     const report = await dailyCleanUp(env, NOW);
-    expect(report.deleted.pendingCloudflareTokens).toBe(2);
+    expect(report.deleted.unfinishedConnections).toBe(2);
     const sealed = await db.prepare("SELECT org_id AS v FROM deploy_tokens WHERE ciphertext IS NOT NULL ORDER BY 1").all<{ v: string }>();
     expect(sealed.results!.map((r) => r.v)).toEqual(["org-3", "org-4"]);
+  });
+
+  it("ends Cloudflare sign-ins nobody finished, tells Cloudflare, and leaves one somebody is finishing", async () => {
+    const told: string[] = [];
+    const cloudflare = (async (_url: unknown, init?: RequestInit) => {
+      told.push(new URLSearchParams(String(init?.body)).get("token") ?? "");
+      return new Response("{}");
+    }) as unknown as typeof fetch;
+    const signIns = { ...env, PX_CLOUDFLARE_OAUTH_CLIENT_ID: "id", PX_CLOUDFLARE_OAUTH_CLIENT_SECRET: "secret", __OAUTH_FETCHER: cloudflare } as StudioApiEnv;
+    const begin = async (name: string, ms: number) => {
+      const plaintextToken = JSON.stringify({ accessToken: `access-${name}`, refreshToken: `refresh-${name}` });
+      const { tokenRef } = await sealDeployToken(
+        db,
+        { orgId: "org-1", accountId: `acc-${name}`, accountName: "A", plaintextToken, scopes: [], createdBy: "u" },
+        env,
+      );
+      await db.prepare("UPDATE deploy_tokens SET pending_at = ?, auth_kind = 'oauth', oauth_client_id = 'id' WHERE token_ref = ?").bind(at(ms), tokenRef).run();
+      return tokenRef;
+    };
+    for (let i = 0; i < 6; i++) await begin(`old${i}`, -2 * HOUR - i);
+    const current = await begin("now", -HOUR / 2);
+    const state = (state_hash: string, ms: number) => ({
+      state_hash,
+      org_id: "org-1",
+      user_id: "u",
+      session_id: "s",
+      code_verifier: "v",
+      redirect_uri: "x",
+      client_id: "id",
+      expires_at: at(ms),
+    });
+    await put("cloudflare_sign_ins", [state("over", -1), state("valid", 1)]);
+
+    const first = await dailyCleanUp(signIns, NOW);
+    expect(await left("cloudflare_sign_ins", "state_hash")).toEqual(["valid"]);
+    expect(first).toEqual({ deleted: { cloudflareSignIns: 1, unfinishedConnections: 5 }, failed: [], unfinished: ["unfinishedConnections"] });
+    const second = await dailyCleanUp(signIns, NOW);
+    expect(second).toEqual({ deleted: { unfinishedConnections: 1 }, failed: [], unfinished: [] });
+    expect(told.sort()).toEqual([0, 1, 2, 3, 4, 5].map((i) => `refresh-old${i}`));
+    const sealed = await db.prepare("SELECT token_ref AS v FROM deploy_tokens WHERE ciphertext IS NOT NULL").all<{ v: string }>();
+    expect(sealed.results!.map((r) => r.v)).toEqual([current]);
   });
 
   it("finishes the delete of a project that failed before", async () => {

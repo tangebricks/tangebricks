@@ -10,15 +10,18 @@
 import type { D1Like } from "@tangebricks/sdk";
 import { ensureStudioD1Schema, type StudioApiEnv } from "./blueprint-do.ts";
 import { retryPendingProjectPurges } from "./project-purge.ts";
+import { endUnfinishedSignIns } from "./security/cloudflare-sign-in.ts";
 import { sweepExpiredPendingDeployTokens } from "./security/token-vault.ts";
 import { studioSandboxPlatformFor } from "./studio-sandbox-platform.ts";
 import { goneUses, oldDays } from "./usage-limits.ts";
 
-const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
 const ROWS_PER_STEP = 500;
 const ROUNDS = 20;
 /** Organizations whose unfinished Cloudflare connections are ended, and deleted projects that are tried again, in one run. */
 const ORGS_PER_RUN = 20;
+const SIGN_INS_PER_ORG = 5;
 const PURGES_PER_RUN = 5;
 
 interface Over {
@@ -43,6 +46,7 @@ function whatIsOver(nowMs: number): Record<string, Over> {
     sessions: { table: '"session"', where: ended, binds: [yesterday] },
     verifications: { table: '"verification"', where: ended, binds: [yesterday] },
     signInsElsewhere: { table: "studio_oauth_states", where: "expires_at < ?", binds: [yesterday] },
+    cloudflareSignIns: { table: "cloudflare_sign_ins", where: "expires_at < ?", binds: [now] },
     // A claim with changed_since says that what the app runs is not known: that stays true for as long as it takes.
     deployClaims: {
       table: "environment_deploy_claims",
@@ -62,15 +66,34 @@ async function deleteSome(db: D1Like, { table, where, binds }: Over): Promise<nu
   return Number(result.meta?.changes ?? 0);
 }
 
-/** Cloudflare tokens that somebody pasted and never finished connecting: their sealed copy goes. */
-async function endPendingTokens(db: D1Like, nowMs: number): Promise<{ orgs: number; ended: number }> {
+/**
+ * Connections to Cloudflare that nobody finished within an hour: the sealed copy of a pasted token goes, and a sign-in is
+ * ended at Cloudflare too. One organization that fails does not keep the others waiting.
+ */
+async function endUnfinishedConnections(env: StudioApiEnv, nowMs: number): Promise<{ ended: number; left: number; failed: boolean }> {
+  const db = env.STUDIO_DB;
+  const over = "pending_at IS NOT NULL AND ciphertext IS NOT NULL AND (status <> 'active' OR pending_at <= ?)";
+  const cutoff = new Date(nowMs - HOUR_MS).toISOString();
+  const count = async () => Number((await db.prepare(`SELECT COUNT(*) AS n FROM deploy_tokens WHERE ${over}`).bind(cutoff).first<{ n: number }>())?.n ?? 0);
+  const before = await count();
+  if (before === 0) return { ended: 0, left: 0, failed: false };
+  // In no fixed order, so that organizations that fail every day do not take all the places.
   const orgs = await db
-    .prepare("SELECT org_id FROM deploy_tokens WHERE pending_at IS NOT NULL AND ciphertext IS NOT NULL GROUP BY org_id ORDER BY MIN(pending_at) LIMIT ?")
-    .bind(ORGS_PER_RUN)
+    .prepare(`SELECT org_id FROM deploy_tokens WHERE ${over} GROUP BY org_id ORDER BY RANDOM() LIMIT ?`)
+    .bind(cutoff, ORGS_PER_RUN)
     .all<{ org_id: string }>();
-  let ended = 0;
-  for (const { org_id } of orgs.results ?? []) ended += (await sweepExpiredPendingDeployTokens(db, org_id, nowMs)).length;
-  return { orgs: orgs.results?.length ?? 0, ended };
+  let failed = false;
+  for (const { org_id } of orgs.results ?? []) {
+    try {
+      await sweepExpiredPendingDeployTokens(db, org_id, nowMs);
+      await endUnfinishedSignIns(env, org_id, nowMs, SIGN_INS_PER_ORG);
+    } catch (error) {
+      failed = true;
+      console.error("daily clean-up could not end a connection to Cloudflare:", error instanceof Error ? error.message : "unknown error");
+    }
+  }
+  const left = await count();
+  return { ended: Math.max(0, before - left), left, failed };
 }
 
 export interface CleanUpReport {
@@ -107,9 +130,10 @@ export async function dailyCleanUp(env: StudioApiEnv, nowMs = Date.now()): Promi
   }
   report.unfinished = open.map(([name]) => name);
 
-  await step("pendingCloudflareTokens", async () => {
-    const { orgs, ended } = await endPendingTokens(db, nowMs);
-    if (orgs >= ORGS_PER_RUN) report.unfinished.push("pendingCloudflareTokens");
+  await step("unfinishedConnections", async () => {
+    const { ended, left, failed } = await endUnfinishedConnections(env, nowMs);
+    if (failed) report.failed.push("unfinishedConnections");
+    else if (left > 0) report.unfinished.push("unfinishedConnections");
     return ended;
   });
   await step("deletedProjects", async () => {
