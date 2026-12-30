@@ -40,6 +40,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Studio: a promotion ships exactly what Preview runs.** When the draft was edited after the last deploy of Preview, promoting
+  shipped Preview's code but planned the draft's field changes, crons, secrets and workflows with it, so Production's database
+  could gain or lose a column for a revision that wasn't deployed. Everything now comes from the revision Preview's build was
+  made from. The same holds when you move the sandbox to your Cloudflare account.
+  - The Deploys page says when your draft is newer than Preview. If Studio can't read Preview's revision, it refuses and asks
+    you to deploy Preview again.
+  - The checks for Production look at what Preview runs as well: a project that switched from the stub identity to Better Auth
+    has to deploy Preview again before it can be promoted. Until now such a promotion shipped the build with the stub.
+  - An agent's approval to promote stays valid when only the draft changes. Approvals requested before this release have to be
+    requested again.
+  - Adding or removing a field of an entity that is already deployed still fails on a Cloudflare account; that is not fixed
+    here.
+  - A cron is removed from the app in Cloudflare when the last one is taken out of the project.
 - **A rerun uses the data its run started with.** A rerun that is sent no `triggerPayload` now uses the source run's. Where
   a step it runs reads that data and not all of it is kept (secret values are hidden, large data is shortened), or reads a hidden value of an earlier step by an expression, the rerun is
   refused (`TRIGGER_DATA_UNAVAILABLE`, `UPSTREAM_OUTPUT_UNAVAILABLE`) and nothing runs; send `triggerPayload`, or run the whole workflow. This holds in

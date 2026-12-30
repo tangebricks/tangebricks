@@ -149,23 +149,13 @@ test.describe("Story 5.3: Pre-deploy Plan & Diff Modal, Destructive-Migration Gu
     expect(blockerStyle.color).not.toBe("rgba(0, 0, 0, 0)");
     expect(await measureTells(page, "[data-slot=sheet]")).toEqual([]);
 
-    // "Switch to Better Auth" (core-auth) clears the stub identity blocker
+    // Story 14.43: "Switch to Better Auth" (core-auth) changes the draft. Production gets the build Preview runs, which still
+    // has the stub, so it stays blocked and the check says what to do.
     await page.getByTestId("deploy-plan-switch-identity").click();
-    await expect(stubBlocker).toHaveCount(0, { timeout: 15_000 });
-
-    // 6. Add the required core-auth secret inline from the checks. Production never generates BETTER_AUTH_SECRET (story
-    // 1.19), so the owner supplies it here; the GitHub OAuth secrets are optional and get no input.
-    for (const secName of ["BETTER_AUTH_SECRET"]) {
-      const input = page.getByTestId(`deploy-plan-secret-input-${secName}`);
-      await expect(input).toBeVisible();
-      await input.fill(`val_${secName.toLowerCase()}_e2e_123456`);
-      await page.getByTestId(`deploy-plan-secret-save-${secName}`).click();
-      await expect(page.getByTestId(`deploy-plan-check-secret-${secName}`)).toContainText("is set", { timeout: 15_000 });
-    }
-    for (const secName of ["GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET"]) {
-      await expect(page.getByTestId(`deploy-plan-secret-input-${secName}`)).toHaveCount(0);
-      await expect(page.getByTestId(`deploy-plan-check-secret-${secName}`)).toContainText("Optional");
-    }
+    await expect(stubBlocker).toContainText("Deploy Preview, then promote it.", { timeout: 15_000 });
+    await expect(page.getByTestId("deploy-plan-draft-ahead")).toBeVisible();
+    await expect(stubBlocker).toContainText("Blocked");
+    await expect(sheetDeploy).toBeDisabled();
     await page.getByTestId("deploy-plan-cancel").click();
     await expect(sheet).toHaveCount(0);
 
@@ -213,6 +203,20 @@ test.describe("Story 5.3: Pre-deploy Plan & Diff Modal, Destructive-Migration Gu
     expect(confirmedBody.confirmDestructive).toBe(true);
     expect(confirmedBody.confirmedMigrationNames).toContain("9901_drop_legacy_sessions.sql");
     await expect(sheet).toHaveAttribute("data-state", "deployed", { timeout: 60_000 });
+    await page.getByTestId("deploy-plan-cancel").click();
+    await expect(sheet).toHaveCount(0);
+
+    // 6. Preview now runs core-auth: Production is no longer blocked. The required secret is the one Studio generated for
+    // Preview (story 1.19); the GitHub OAuth secrets are optional and get no input.
+    await page.getByTestId("deploys-env-deploy-production").click();
+    await expect(sheet).toHaveAttribute("data-env", "production", { timeout: 15_000 });
+    await expect(sheet).toHaveAttribute("data-state", "ready", { timeout: 15_000 });
+    await expect(stubBlocker).toHaveCount(0);
+    await expect(page.getByTestId("deploy-plan-check-secret-BETTER_AUTH_SECRET")).toContainText("is set");
+    for (const secName of ["GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET"]) {
+      await expect(page.getByTestId(`deploy-plan-secret-input-${secName}`)).toHaveCount(0);
+      await expect(page.getByTestId(`deploy-plan-check-secret-${secName}`)).toContainText("Optional");
+    }
     await page.getByTestId("deploy-plan-cancel").click();
     await expect(sheet).toHaveCount(0);
 

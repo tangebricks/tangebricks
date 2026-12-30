@@ -359,7 +359,8 @@ async function applyInFull(run: ByocApplyRun): Promise<ProvisionerApplyResult> {
     await emitStep("worker_bundle", "worker_script", scriptName, "unchanged", "skipped", `Worker script ${scriptName} unchanged (${versionId})`);
   }
 
-  if (input.cronTriggers && input.cronTriggers.length > 0 && (resolvedPlan.cronTriggers.changed || !existingScript)) {
+  // Also when the last one was removed (story 14.43): Cloudflare keeps a Worker's schedules until they are replaced.
+  if (input.cronTriggers && (resolvedPlan.cronTriggers.changed || (!existingScript && input.cronTriggers.length > 0))) {
     await apiClient.putCronTriggers(target.accountId, token, scriptName, input.cronTriggers);
     await emitStep(
       "cron_triggers",
@@ -367,7 +368,7 @@ async function applyInFull(run: ByocApplyRun): Promise<ProvisionerApplyResult> {
       scriptName,
       "update",
       "succeeded",
-      `Configured ${input.cronTriggers.length} Cron Trigger(s) on ${scriptName}`,
+      input.cronTriggers.length > 0 ? `Configured ${input.cronTriggers.length} Cron Trigger(s) on ${scriptName}` : `Removed the Cron Triggers of ${scriptName}`,
     );
   }
 

@@ -380,7 +380,12 @@ function PlanSheet({ open, project, orgId, envName, section, returnFocus, onClos
           disabledReason: editGate.reason,
           testId: "deploy-plan-switch-identity",
         },
-        ...(switchIdentity.isError ? { meta: describeError(switchIdentity.error).text } : {}),
+        // Still blocked after the switch: the plan is of the build Preview runs, which has the old identity (story 14.43).
+        ...(switchIdentity.isError
+          ? { meta: describeError(switchIdentity.error).text }
+          : switchIdentity.isSuccess && data?.promotedFromEnv === "preview"
+            ? { meta: PLAN_SHEET_COPY.identitySwitched }
+            : {}),
       };
     }
     if (check.kind === "secret" && check.missing) {
@@ -673,6 +678,11 @@ function PlanSheet({ open, project, orgId, envName, section, returnFocus, onClos
               {envName === "production" && data.promotedFromEnv === "preview" ? (
                 <p data-testid="deploy-plan-reused-build" className="type-body text-text-secondary">
                   {PLAN_SHEET_COPY.reusedBuild(data.worker.nextBuildHash.slice(0, 12))}
+                </p>
+              ) : null}
+              {data.promotedFromEnv === "preview" && data.revision !== undefined && (data.headRevision ?? 0) > data.revision ? (
+                <p data-testid="deploy-plan-draft-ahead" className="type-body text-text-secondary">
+                  {PLAN_SHEET_COPY.draftAhead(data.revision, data.headRevision!)}
                 </p>
               ) : null}
               {data.accountPlan ? (

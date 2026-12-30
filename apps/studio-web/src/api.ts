@@ -1865,6 +1865,8 @@ export interface DeployPlanPayload {
   reusedCachedBuild?: boolean;
   /** Story 11.4: a Production plan of Preview's deployed build (what promoting ships). */
   promotedFromEnv?: "preview";
+  /** Story 14.43: the draft's revision; a promotion ships Preview's, which can be older. */
+  headRevision?: number;
   assembleCount?: number;
   liveWithoutRedeploy?: boolean;
   identity?: string;
