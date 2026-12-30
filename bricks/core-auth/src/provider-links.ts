@@ -1,5 +1,5 @@
-import { withD1Retry } from "@tangebricks/sdk";
 import type { D1Like, TransactionalEmailSender } from "@tangebricks/sdk";
+import { dropUnless } from "./end-access.ts";
 import { boundedText, configuredSocialProviders } from "./social-sign-in.ts";
 import type { SocialEnv } from "./social-sign-in.ts";
 
@@ -24,26 +24,19 @@ export async function otherEmailRefusal(db: D1Like, userId: string, email: strin
 /**
  * Run after a provider account was added. An email change removes the user's provider accounts in a batch after it wrote
  * the email, so one added meanwhile either goes with that batch or sees the new email here, and goes now. An account that
- * could not be checked goes too: the user can link again.
+ * could not be checked goes too: the user can link again. With `unproven` it stays only while nobody has proven the email.
  */
-export async function dropLinkOfOtherEmail(db: D1Like, account: { id: string; userId: string }, email: string): Promise<LinkRefusal | null> {
-  const drop = db
-    .prepare('DELETE FROM "account" WHERE "id" = ? AND NOT EXISTS (SELECT 1 FROM "user" WHERE "id" = ? AND lower("email") = ?)')
-    .bind(account.id, account.userId, email.toLowerCase());
-  const dropped = await withD1Retry(() => drop.run()).catch(async (error: unknown) => {
-    await db.prepare('DELETE FROM "account" WHERE "id" = ?').bind(account.id).run();
-    throw error;
+export async function dropLinkOfOtherEmail(
+  db: D1Like,
+  account: { id: string; userId: string },
+  email: string,
+  { unproven = false } = {},
+): Promise<LinkRefusal | null> {
+  const dropped = await dropUnless(db, "account", account.id, {
+    sql: `SELECT 1 FROM "user" WHERE "id" = ? AND lower("email") = ?${unproven ? ' AND "emailVerified" = 0' : ""}`,
+    values: [account.userId, email.toLowerCase()],
   });
-  return Number(dropped.meta?.changes ?? 0) > 0 ? { code: OTHER_EMAIL, message: "the provider's email is not this account's" } : null;
-}
-
-/** The same for a session a provider's sign-in just made: it goes when no account of that provider is linked any more. */
-export async function dropSessionOfRemovedLink(db: D1Like, session: { id: string; userId: string }, providerId: string): Promise<LinkRefusal | null> {
-  const drop = db
-    .prepare('DELETE FROM "session" WHERE "id" = ? AND NOT EXISTS (SELECT 1 FROM "account" WHERE "userId" = ? AND "providerId" = ?)')
-    .bind(session.id, session.userId, providerId);
-  const dropped = await withD1Retry(() => drop.run());
-  return Number(dropped.meta?.changes ?? 0) > 0 ? { code: "unable_to_link_account", message: "this provider was just removed from the account" } : null;
+  return dropped ? { code: OTHER_EMAIL, message: "the provider's email is not this account's" } : null;
 }
 
 /**

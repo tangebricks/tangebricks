@@ -18,6 +18,8 @@
     ends their roles. Without a readable `joined_at`, your own checks count a role while the person is a member. An app
     without `mw_members` goes on as before.
 - One of these checks now takes one database query; it took two.
+- `RbacService.assignRole` also works in an app without `mw_members`, or whose own view has no `joined_at`: it records no
+  membership, and your own checks count the role (story 14.39). It threw a database error there.
 - Brick permissions decide as before, with one exception for views that give `joined_at` as a number from a column without
   a type: a role assigned in the current membership now counts there. It never did.
 

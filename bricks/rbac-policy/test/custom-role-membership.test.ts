@@ -232,6 +232,28 @@ describe("an app that keeps its members in its own tables", () => {
     expect(statements).toHaveLength(2);
   });
 
+  it.each(["no workspace tables", "a view without joined_at"])("%s: assignRole assigns, once however often it is asked", async (what) => {
+    if (what === "no workspace tables") await run("DROP TABLE mw_members");
+    else {
+      await view(null);
+      await run("INSERT INTO app_people VALUES (?, ?, ?)", WS, ADA, "x");
+    }
+    const role = await billingRole();
+    for (let time = 0; time < 2; time++) expect(await new RbacService(db).assignRole(WS, ADA, role)).toBe(true);
+    expect(await answers()).toEqual(all(true));
+    const rows = await db.prepare("SELECT member_since FROM rbac_role_assignments").all();
+    expect(rows.results).toEqual([{ member_since: null }]);
+    expect(await new RbacService(db).assignRole("ws-beta", ADA, role)).toBe(false);
+  });
+
+  it("assignRole passes any other error on, and assigns nothing", async () => {
+    await view("since");
+    const role = await billingRole();
+    await run("DROP TABLE app_people");
+    await expect(new RbacService(db).assignRole(WS, ADA, role)).rejects.toThrow(/app_people/);
+    expect((await db.prepare("SELECT 1 FROM rbac_role_assignments").all()).results).toEqual([]);
+  });
+
   it("a member view that is broken refuses: an error is never read as 'no workspace tables'", async () => {
     await view("since");
     await assignedEarlier();
