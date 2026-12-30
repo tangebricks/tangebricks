@@ -6,6 +6,7 @@ import {
   accessEndsAt,
   baseCanceled,
   baseOf,
+  comparePlans,
   factsUnchanged,
   isStopped,
   planInForce,
@@ -387,7 +388,7 @@ export class PlanService {
     return (await this.paidSubscription(workspaceId)) !== null;
   }
 
-  private async paidSubscription(workspaceId: string): Promise<{ plan_id: string; price_cents: number } | null> {
+  private async paidSubscription(workspaceId: string): Promise<{ plan_id: string } | null> {
     const sub = await scoped(this.db, workspaceId).first<{
       plan_id: string;
       status: string;
@@ -399,15 +400,15 @@ export class PlanService {
     if (!Number.isFinite(periodEnd) || periodEnd <= Date.now()) return null;
     const plan = await this.getPlan(sub.plan_id);
     if (!plan || plan.price_cents <= 0) return null;
-    return { plan_id: plan.id, price_cents: plan.price_cents };
+    return { plan_id: plan.id };
   }
 
   /**
    * A caller-requested plan switch (story 0.9, audit risk 14). It never takes a payment:
    * - a zero-price plan grants nothing paid and stays switchable;
-   * - a priced plan needs a paid state, and may cost at most what the current paid plan costs (an upgrade needs a
-   *   payment, so it is refused with 402; story 3.7: `POST /subscriptions/checkout` starts one, and only the verified
-   *   webhook applies it);
+   * - a priced plan needs a paid state, the same interval as the current paid plan, and a price that is not higher
+   *   (`comparePlans`, story 14.25). Anything else needs a payment, so it is refused with 402; story 3.7:
+   *   `POST /subscriptions/checkout` starts one, and only the verified webhook applies it;
    * - a switch between paid plans keeps the current period end and cancel flag: changing plan never renews, and
    *   (story 3.7) grants no credits, which a priced plan only gets with a verified payment.
    */
@@ -477,23 +478,38 @@ export class PlanService {
         error: `Switching to plan "${target.id}" needs a payment. Start one with POST /subscriptions/checkout; the plan changes only when the payment provider confirms it. The plan was not changed.`,
       };
     }
-    if (target.price_cents > paid.price_cents) {
-      return {
-        ok: false,
-        status: 402,
-        code: "PAYMENT_REQUIRED",
-        error: `Upgrading to plan "${target.id}" costs more than the current plan and needs a payment. Start one with POST /subscriptions/checkout; the plan changes only when the payment provider confirms it. The plan was not changed.`,
-      };
-    }
     // Only while the row and the links are still what was read: a payment applied meanwhile is never overwritten.
     const facts = await readBillingFacts(this.db, workspaceId);
     if (!facts.row || facts.row.provider_subscription_id !== null || facts.row.plan_id !== paid.plan_id) {
       if (attempt >= WRITE_ATTEMPTS) throw new Error("the plan kept changing; try again");
       return this.changePlan(workspaceId, planIdRaw, attempt + 1);
     }
+    // Story 14.25: free only to a plan that is known not to be dearer. Both are compared as the owner sells them now, read in one
+    // query, so that a price changed meanwhile is never compared with an old one.
+    const prices = (
+      await this.db
+        .prepare("SELECT id, price_cents AS price, billing_interval AS interval FROM sub_plans WHERE id IN (?, ?)")
+        .bind(target.id, paid.plan_id)
+        .all<{ id: string; price: number; interval: string }>()
+    ).results;
+    const wanted = prices.find((plan) => plan.id === target.id);
+    const held = prices.find((plan) => plan.id === paid.plan_id);
+    if (!wanted || !held) throw new Error("the plan could not be read");
+    const against = comparePlans(wanted, held);
+    if (against === "dearer" || against === "unknown") {
+      return {
+        ok: false,
+        status: 402,
+        code: "PAYMENT_REQUIRED",
+        error:
+          against === "dearer"
+            ? `Upgrading to plan "${target.id}" costs more than the current plan and needs a payment. Start one with POST /subscriptions/checkout; the plan changes only when the payment provider confirms it. The plan was not changed.`
+            : `Plan "${target.id}" is not paid for over the same length of time as the current plan, so switching to it needs a payment. Start one with POST /subscriptions/checkout; the new plan starts at once when the payment provider confirms it, and the time left on the current plan is not carried over.${held.interval === "one_time" ? "" : " To use that time first, buy the new plan once the current one has ended."} The plan was not changed.`,
+      };
+    }
     // Story 14.11: a linked plan that is paid for and goes before the new choice takes over.
     const chosen = { ...facts.row, plan_id: target.id };
-    const row = planRowFrom({ ...facts, row: chosen, basePrice: target.price_cents, baseInterval: target.billing_interval }, Date.now()) ?? chosen;
+    const row = planRowFrom({ ...facts, row: chosen, basePrice: wanted.price, baseInterval: wanted.interval }, Date.now()) ?? chosen;
     // Story 1.20: the new plan's credits for this period are not granted yet (the ledger key still stops a repeat).
     const stored = await storeRow(this.db, workspaceId, row, Date.now(), factsUnchanged(workspaceId, facts), this.creditsOn).run();
     if (stored.meta.changes === 0) {
