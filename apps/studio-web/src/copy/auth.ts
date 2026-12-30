@@ -28,3 +28,33 @@ export const AUTH_COPY = {
   /** One text for every refusal: the reason could tell whether an address has an account here. */
   githubRefused: "GitHub may not have confirmed your email address. Try again, or sign in with your email and password.",
 } as const;
+
+/** Story 16.7: what a Studio that is run for others says while somebody joins it. */
+export const SIGN_UP_COPY = {
+  inviteLead: "This Studio is open to invited people. Give your address: you get a code if you are invited, and a place on the waiting list if not.",
+  codeLead: "We send a code to your address first.",
+  startSubmit: "Continue",
+  sentHeading: "Check your email",
+  /** The same words for everybody: the page may not tell whether an address is invited or has an account. */
+  sentInvite: (email: string) =>
+    `If ${email} is invited, a code is on its way: enter it below. If it is not, you are on the waiting list, and there is nothing more to do. We keep the address for 90 days.`,
+  sentCode: (email: string) => `We sent an email to ${email}. Enter the code from it below.`,
+  code: "Code from the email",
+  otherAddress: "Start again with a new code",
+  waitingTitle: "You are on the waiting list.",
+  waiting: "This Studio is open to invited people. We keep your address for 90 days. If you get an invitation, sign in again.",
+  stopped: "New accounts are stopped in this Studio for now. If you have an account, sign in the way you did before.",
+  botWait: "Finish the bot check above the button first.",
+  tooMany: "You asked too often. Wait an hour, then try again.",
+  signOut: "Sign out",
+  botFailedTitle: "The bot check did not finish.",
+  botFailed: "An ad blocker or your network may be blocking challenges.cloudflare.com. Try it again, or use another browser.",
+  botAgain: "Try the bot check again",
+  confirmHeading: "Confirm your email address",
+  confirmLead: (email: string) => `This Studio needs a confirmed address before you can change or deploy anything. We send a code to ${email}.`,
+  confirmSent: (email: string) => `We sent a code to ${email}. It works for 15 minutes.`,
+  confirmFailed: "That didn't work.",
+  sendCode: "Send the code",
+  newCode: "Send a new code",
+  confirmSubmit: "Confirm",
+} as const;

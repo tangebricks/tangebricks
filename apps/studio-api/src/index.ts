@@ -87,6 +87,7 @@ import { createPinRoutes, createTestStepRoutes } from "./routes/test-step.ts";
 import { createHealthRoutes } from "./routes/health.ts";
 import { createLogRoutes } from "./routes/logs.ts";
 import { createProjectRoutes } from "./routes/projects.ts";
+import { createSignUpRoutes } from "./routes/sign-up.ts";
 import { createProjectListRoutes } from "./routes/project-list.ts";
 import { moveApprovalOf, moveDestination, refuseChangedMove, stoppedAtProduction } from "./move-approval.ts";
 import { recordedAfter } from "./recorded-after.ts";
@@ -950,6 +951,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
   app.use("*", createHttpGuard({ exemptPaths: STUDIO_SIGNED_INGRESS_PATHS }));
 
   // AD-V8: a consumed approval whose action failed is given back (approval-gate.ts).
+  app.route("/", createSignUpRoutes()); // in front: it may refuse any change (an unconfirmed address, stopped deploys)
   app.route("/", createApprovalReleaseMiddleware());
 
   // Story 11.18: a sandbox deploy's running claim that the deploy never started is given back (sandbox-deploy-guard.ts).
