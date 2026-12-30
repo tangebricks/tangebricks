@@ -4,14 +4,17 @@
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 import { applyMigration } from "@tangebricks/sdk";
-import type { D1Like } from "@tangebricks/sdk";
-import { resolveCaseAConnection, unsealConnectionCredentials, upsertSealedConnection } from "@tangebricks/runtime";
+import type { D1Like, Executor } from "@tangebricks/sdk";
+import { leftOutNote, resolveCaseAConnection, unsealConnectionCredentials, upsertSealedConnection } from "@tangebricks/runtime";
 import approvalsSql from "../migrations/0006_approval_requests.sql?raw";
-import { app as studioApp } from "../src/index.ts";
+import { app as studioApp, createStudioApiApp } from "../src/index.ts";
 import type { StudioApiEnv } from "../src/index.ts";
 import { ensureStudioD1Schema } from "../src/blueprint-do.ts";
-import { matchSecretsFor, planWithSecretScopes, secretServes } from "../src/secret-scope.ts";
+import { matchSecretsFor, planWithSecretScopes, secretServes, secretsLeftOutOfRun } from "../src/secret-scope.ts";
+import { readHeldSecret, singleValueOf, writeSecret } from "../src/secret-writes.ts";
 import { decryptSecretValue } from "../src/secrets-vault.ts";
+import { placeholderExecutors } from "./placeholder-executors.ts";
+import { seedPreviewWorkspace } from "./preview-workspace-seed.ts";
 
 const rawEnv = env as unknown as StudioApiEnv;
 const db = rawEnv.STUDIO_DB as D1Like;
@@ -383,6 +386,192 @@ describe("a deploy gets only the secrets saved for its environment", () => {
     const res = await save(w, "sec_scope", "value_dddddddd", { envScope: "staging" });
     expect(res.status).toBe(422);
     expect(res.body.error.message).toContain("all, preview, production, sandbox");
+  });
+});
+
+describe("a change made meanwhile is never undone", () => {
+  const expired = { accessToken: "old_value_000000", refreshToken: "refresh_value_000000", tokenUrl: "https://provider.test/token" };
+  const refresh = (w: World, ref: string, meanwhile: () => Promise<unknown>) =>
+    resolveCaseAConnection(ref, {
+      db,
+      connKey: CONN_KEY,
+      projectId: w.project,
+      workspaceId: "ws_two",
+      oauthFetcher: async () => {
+        await meanwhile();
+        return Response.json({ access_token: "refreshed_value_1111", expires_in: 3600 });
+      },
+    });
+
+  it("a token refresh leaves a connection saved or deleted during it as it is", async () => {
+    const w = await world();
+    const shared = { workspaceId: "default", envName: "preview", authType: "oauth2", credentials: expired, expiresAt: 1 };
+    await bound(w, "sec_refresh", shared);
+    await expect(refresh(w, "sec_refresh", () => bound(w, "sec_refresh"))).rejects.toThrow(/was not found/);
+    expect(await held(w, "sec_refresh")).toMatchObject({ workspace_id: "ws_one", env_name: "production", auth_type: "bearer" });
+    expect((await credentials(w, "sec_refresh")).accessToken).toBe("old_value_000000");
+    await bound(w, "sec_refresh_gone", shared);
+    const gone = () => db.prepare("DELETE FROM px_connections WHERE project_id = ? AND ref = 'sec_refresh_gone'").bind(w.project).run();
+    await expect(refresh(w, "sec_refresh_gone", gone)).rejects.toThrow(/was not found/);
+    expect(await held(w, "sec_refresh_gone")).toBeNull();
+    await bound(w, "sec_refresh_ok", shared);
+    expect(await refresh(w, "sec_refresh_ok", async () => {})).toMatchObject({ accessToken: "refreshed_value_1111" });
+  });
+
+  it("a save made from an older read writes nothing", async () => {
+    const w = await world();
+    await bound(w, "sec_guard");
+    const seen = await readHeldSecret(db, w.project, "sec_guard");
+    await bound(w, "sec_guard", { workspaceId: "ws_two" });
+    const write = {
+      ref: "sec_guard",
+      app: "slack",
+      authType: "bearer",
+      label: "x",
+      envScope: "all",
+      workspaceId: "ws_one",
+      scopes: [],
+      credentials: { accessToken: "late_value_2222" },
+      vault: { kind: "api_key" as const, value: "late_value_2222", label: "x", app: "slack" },
+    };
+    const nowIso = new Date().toISOString();
+    expect(await writeSecret({ env: TEST_ENV, project: w.project, orgId: w.orgId, userId: "u", held: seen, write, nowIso })).toEqual({ ok: false });
+    expect(await held(w, "sec_guard")).toMatchObject({ workspace_id: "ws_two" });
+    expect(await vault(w, "sec_guard")).toBeNull();
+  });
+
+  const LOCAL = { ...TEST_ENV, PX_ENVIRONMENT: "test" };
+  const finish = (state: string) => call(`/api/connections/oauth/slack/callback?state=${encodeURIComponent(state)}&code=studio_local_code_1`, { env: LOCAL });
+
+  it("a sign-in saves the connection it started from, and is refused when that changed", async () => {
+    const w = await world();
+    await bound(w, "sec_signin", { authType: "oauth2", credentials: expired, scopes: ["custom:one"] });
+    const first = await at(w, "connections/oauth/slack/start", { ref: "sec_signin" });
+    expect(first.body.scopes).toEqual(["custom:one"]);
+    const done = await finish(first.body.state);
+    expect(done.status, done.text).toBe(200);
+    expect(await held(w, "sec_signin")).toMatchObject({ workspace_id: "ws_one", env_name: "production", auth_type: "oauth2" });
+    const second = await at(w, "connections/sec_signin/reauthorize");
+    expect(second.status, second.text).toBe(200);
+    await bound(w, "sec_signin", { workspaceId: "ws_two" });
+    const late = await finish(second.body.state);
+    expect([late.status, late.body.error?.code]).toEqual([409, "SECRET_CHANGED_MEANWHILE"]);
+    expect(await held(w, "sec_signin")).toMatchObject({ workspace_id: "ws_two", auth_type: "bearer" });
+  });
+
+  it("a ref deploys use can't become a sign-in, and an unknown environment is refused at the start", async () => {
+    const w = await world();
+    expect((await save(w, "sec_deployed", "value_eeeeeeee")).status).toBe(200);
+    const res = await at(w, "connections/oauth/slack/start", { ref: "sec_deployed" });
+    expect([res.status, res.body.error.code]).toEqual([409, "SECRET_NEEDS_ONE_VALUE"]);
+    const odd = await at(w, "connections/oauth/slack/start", { ref: "sec_new_one", envScope: "staging" });
+    expect(odd.status).toBe(422);
+    const spelled = await at(w, "connections/oauth/slack/start", { ref: "sec_new_one", envScope: "Production" });
+    expect((await finish(spelled.body.state)).status).toBe(200);
+    expect(await held(w, "sec_new_one")).toMatchObject({ env_name: "production" });
+  });
+});
+
+describe("spellings and old rows", () => {
+  it("a production scope saved with another spelling is production's", async () => {
+    const w = await world();
+    expect((await save(w, "sec_spelled", "value_ffffffff", { envScope: "production" })).status).toBe(200);
+    await db.prepare("UPDATE studio_secret_vault SET env_scope = ' Production' WHERE project_id = ?").bind(w.project).run();
+    await db.prepare("UPDATE px_connections SET env_name = 'preview' WHERE project_id = ?").bind(w.project).run();
+    expect(secretServes(" Production", "preview")).toBe(false);
+    expect((await save(w, "sec_spelled", "value_gggggggg")).status).toBe(200);
+    expect(await vault(w, "sec_spelled")).toMatchObject({ env_scope: "production" });
+    expect(await held(w, "sec_spelled")).toMatchObject({ env_name: "production" });
+  });
+
+  it("another spelling of the auth type, and reauthorizing with one value, are refused alike", async () => {
+    const w = await world();
+    await bound(w, "sec_dash", { authType: "api-key", credentials: { apiKey: "old_value_000000", secret: "other_value_000000" } });
+    const res = await at(w, "connections", { ref: "sec_dash", app: "slack", authType: "apiKey", value: "plain_key_4444" });
+    expect([res.status, res.body.error?.code]).toEqual([409, "CONNECTION_HAS_SEVERAL_VALUES"]);
+    await bound(w, "sec_signed", { authType: "oauth2", credentials: { accessToken: "old_value_000000", refreshToken: "refresh_value_000000" } });
+    const again = await at(w, "connections/sec_signed/reauthorize", { value: "plain_key_5555" });
+    expect([again.status, again.body.error?.code]).toEqual([409, "CONNECTION_USES_SIGN_IN"]);
+    expect((await credentials(w, "sec_signed")).refreshToken).toBe("refresh_value_000000");
+    await bound(w, "sec_unreadable", { authType: "basic", credentials: { username: "u", password: "p" } });
+    await db.prepare("UPDATE px_connections SET ciphertext_b64 = 'AAAA' WHERE project_id = ? AND ref = 'sec_unreadable'").bind(w.project).run();
+    expect((await save(w, "sec_unreadable", "plain_key_6666")).body.error?.code).toBe("CONNECTION_HAS_SEVERAL_VALUES");
+  });
+
+  it("credentials are one value only when nothing else is in them", () => {
+    expect(singleValueOf({ apiKey: "a", token: "a", headerName: "X-Key" })).toBe("a");
+    expect(singleValueOf({ apiKey: "a", clientSecret: "b" })).toBeNull();
+    expect(singleValueOf({ accessToken: "a", refreshToken: "b" })).toBeNull();
+  });
+});
+
+describe("runs inside Studio, promotion and rollback", () => {
+  /** A Studio whose debit step only looks up a connection saved for production. */
+  const lookups: string[] = [];
+  const probing = createStudioApiApp({
+    executors: new Map<string, Executor>([
+      ...placeholderExecutors,
+      [
+        "credit-wallet.debit",
+        async (ctx) => {
+          try {
+            await ctx.connection!("sec_prod_run");
+            lookups.push("given");
+          } catch (error) {
+            lookups.push(String(error));
+          }
+          return { ok: true };
+        },
+      ],
+    ]),
+  });
+
+  it("Test Step, a run and a rerun are not given a production connection, and Test Step says why", async () => {
+    const w = await world();
+    await ops(w, [
+      { type: "enable_brick", brickId: "credit-wallet", config: { creditsPerUnit: 1, minOrderAmount: 1 } },
+      {
+        type: "add_workflow",
+        workflow: {
+          id: "wf_probe",
+          name: "Probe",
+          trigger: "core.webhook",
+          nodes: [
+            { id: "n_start", type: "core.webhook", label: "Start", data: { path: "/probe", method: "post" } },
+            { id: "n_debit", type: "credit-wallet.debit", label: "Debit", data: { amount: 1 } },
+          ],
+          edges: [{ id: "e1", source: "n_start", target: "n_debit" }],
+        },
+      },
+    ]);
+    expect((await at(w, "sandbox/deploy")).status).toBe(200);
+    await seedPreviewWorkspace(db, w.project, "ws_run");
+    await bound(w, "sec_prod_run", { workspaceId: "default" });
+    const post = async (path: string, body: unknown, why: RegExp) => {
+      lookups.length = 0;
+      const res = await probing.fetch(
+        new Request(`https://example.test/api/projects/${w.project}/${path}`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${w.token}`, "x-org-id": w.orgId, "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+        TEST_ENV,
+      );
+      const text = await res.text();
+      expect(lookups, text).toEqual([expect.stringMatching(why)]);
+      return JSON.parse(text) as Record<string, any>;
+    };
+    await post("workflows/wf_probe/nodes/n_debit/test-step", { input: {}, workspaceId: "ws_run" }, /production only/);
+    const run = await post("workflows/wf_probe/runs", { workspaceId: "ws_run", runId: `run_${w.project}` }, /production only|was not found/);
+    expect(run).toBeTruthy();
+    await post(`runs/run_${w.project}/rerun`, { workspaceId: "ws_run", fromNodeId: "n_debit" }, /production only|was not found/);
+  });
+
+  it("a run is told which secret it was not given, by name and environment", () => {
+    const env = secretsLeftOutOfRun([{ ref: "sec_x", env_scope: "production" }], [{ ref: "sec_x", secretName: "API_KEY" }], "preview");
+    expect(leftOutNote(env, "API_KEY")).toBe(": it is saved for production only");
+    expect(leftOutNote({}, "API_KEY")).toBe("");
+    expect(secretsLeftOutOfRun([{ ref: "sec_x", env_scope: "all" }], [], "preview")).toEqual({});
   });
 });
 

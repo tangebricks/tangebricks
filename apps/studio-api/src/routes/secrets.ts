@@ -510,7 +510,7 @@ export function createSecretRoutes() {
       workspaceId: kept?.workspaceId ?? "default",
       scopes: kept?.scopes ?? [],
       credentials: next.credentials,
-      vault: { kind, value: data.value },
+      vault: { kind, value: data.value, label: data.label, app: appOrBrick },
     };
     const saved = await writeSecret({ env: c.env, project, orgId: authz.orgId, userId: resolved.caller.userId, held, write, nowIso });
     if (!saved.ok) return createOnly ? handleInUse() : c.json(changedMeanwhile(data.ref), 409);

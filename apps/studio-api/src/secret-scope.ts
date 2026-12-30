@@ -12,7 +12,12 @@ export const SecretScopeSchema = z
 
 export type SecretPlace = "preview" | "production" | "sandbox";
 
-const normal = (scope: string) => scope.trim().toLowerCase();
+/** A stored scope as Studio compares it: rows saved before scopes were checked can hold "Production". */
+export const normalScope = (scope: string) => scope.trim().toLowerCase();
+const normal = normalScope;
+
+/** The environment a connection's row is kept under: production's own, or the preview one every other scope uses. */
+export const connectionEnvOf = (scope: string): "production" | "preview" => (normal(scope) === "production" ? "production" : "preview");
 
 /**
  * Whether a secret saved for `scope` is given to `place`. The sandbox (and a run inside Studio, which works on the sandbox's
@@ -104,4 +109,19 @@ export function planWithSecretScopes(plan: ProvisionerPlanResult, envName: strin
     missingSecrets,
     blockers: first ? plan.blockers.map((b) => (b === first ? blocker : b)) : [...plan.blockers, blocker],
   };
+}
+
+/** What a Studio run is told about the secrets it was not given (see leftOutNote in the runtime): names and environments only. */
+export function secretsLeftOutOfRun(
+  rows: ReadonlyArray<{ ref: string; env_scope: string }>,
+  refs: ReadonlyArray<{ ref: string; secretName: string }>,
+  targetEnv: string,
+): { PX_SECRETS_LEFT_OUT?: string } {
+  const out: Record<string, string> = {};
+  for (const row of rows) {
+    if (secretServes(row.env_scope, runPlace(targetEnv), { promoted: true })) continue;
+    out[row.ref] = row.env_scope;
+    for (const r of refs) if (r.ref === row.ref) out[r.secretName] = row.env_scope;
+  }
+  return Object.keys(out).length > 0 ? { PX_SECRETS_LEFT_OUT: JSON.stringify(out) } : {};
 }

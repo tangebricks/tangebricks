@@ -43,6 +43,7 @@ import {
   sealWorkspaceCredentialsWithAad,
   unsealConnectionCredentials,
   unsealWorkspaceCredentialsWithAad,
+  leftOutNote,
   prepareSealedConnection,
   upsertSealedConnection,
 } from "./connections.ts";
@@ -84,6 +85,7 @@ export {
   sealWorkspaceCredentialsWithAad,
   unsealConnectionCredentials,
   unsealWorkspaceCredentialsWithAad,
+  leftOutNote,
   prepareSealedConnection,
   upsertSealedConnection,
   validateAndBuildTargetUrl,

@@ -151,6 +151,16 @@ export interface ResolveCaseAConnectionOptions {
   }) => void | Promise<void>;
 }
 
+/**
+ * Why a run was not given a secret, when the host says so: `PX_SECRETS_LEFT_OUT` is a JSON object of secret name to the
+ * environment it is saved for. Empty when it does not.
+ */
+export function leftOutNote(env: Readonly<Record<string, unknown>> | undefined, name: string): string {
+  if (typeof env?.PX_SECRETS_LEFT_OUT !== "string") return "";
+  const savedFor = (JSON.parse(env.PX_SECRETS_LEFT_OUT) as Record<string, string>)[name];
+  return savedFor ? `: it is saved for ${savedFor} only` : "";
+}
+
 const activeRefreshPromises = new Map<string, Promise<Record<string, unknown>>>();
 
 export function resetConnectionRefreshLocksForTest(): void {
@@ -826,8 +836,8 @@ export async function resolveCaseAConnection(
   if (isExpiringOrExpired) {
     if (!refreshToken) {
       await db
-        .prepare("UPDATE px_connections SET status = 'expired', updated_at = ? WHERE project_id = ? AND ref = ?")
-        .bind(new Date(nowMs).toISOString(), row.project_id, row.ref)
+        .prepare("UPDATE px_connections SET status = 'expired', updated_at = ? WHERE project_id = ? AND ref = ? AND iv_b64 = ?")
+        .bind(new Date(nowMs).toISOString(), row.project_id, row.ref, row.iv_b64)
         .run();
       await emitConnectionExpiredTelemetry(db, row, "OAuth2 token expired and no refresh_token is available", options);
       throw new Error(`CONNECTION_EXPIRED: Connection "${row.ref}" for app "${row.app}" is expired and has no refresh token`);
@@ -889,8 +899,8 @@ export async function resolveCaseAConnection(
         if (response.status === 400 || response.status === 401 || !response.ok) {
           const errCode = typeof parsedTokenBody.error === "string" ? parsedTokenBody.error : `http_${response.status}`;
           await db
-            .prepare("UPDATE px_connections SET status = 'expired', refresh_lock_until = NULL, updated_at = ? WHERE project_id = ? AND ref = ?")
-            .bind(new Date(nowMs).toISOString(), row.project_id, row.ref)
+            .prepare("UPDATE px_connections SET status = 'expired', refresh_lock_until = NULL, updated_at = ? WHERE project_id = ? AND ref = ? AND iv_b64 = ?")
+            .bind(new Date(nowMs).toISOString(), row.project_id, row.ref, row.iv_b64)
             .run();
           await emitConnectionExpiredTelemetry(db, row, `Token refresh failed with ${errCode} (HTTP ${response.status})`, options);
           throw new Error(`CONNECTION_EXPIRED: OAuth2 token refresh failed (${errCode}) for connection "${row.ref}"`);
@@ -915,7 +925,8 @@ export async function resolveCaseAConnection(
           collectSecretStringsFromValue(updatedCredentials, options.trackedSecrets);
         }
 
-        await upsertSealedConnection(
+        // Written only over the credential this refresh read: one saved meanwhile stays, and a deleted one stays deleted.
+        const write = await prepareSealedConnection(
           db,
           {
             ref: row.ref,
@@ -938,7 +949,16 @@ export async function resolveCaseAConnection(
             credentials: updatedCredentials,
           },
           options.connKey,
+          {
+            sql: "EXISTS (SELECT 1 FROM px_connections WHERE project_id = ? AND ref = ? AND iv_b64 = ?)",
+            values: [row.project_id, row.ref, row.iv_b64],
+          },
         );
+        const saved = await write.statement.run();
+        if (Number(saved.meta?.changes ?? 0) === 0) {
+          activeRefreshPromises.delete(refreshKey);
+          return resolveCaseAConnection(nameOrSelector, options);
+        }
 
         return {
           ...updatedCredentials,

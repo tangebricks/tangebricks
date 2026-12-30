@@ -653,6 +653,8 @@ POST /api/projects/:project/connections/:ref/reauthorize
     refuses authz.status if !authz.ok
     refuses next.status if !next.ok [when typeof rawBody.value === "string" || typeof rawBody.credentials === "object"]
     calls recordStudioAuditLog
+    guard signInRefusal(held, ref) -> exits if refusal with refusal.status
+    refuses refusal.status if refusal
 DELETE /api/projects/:project/connections/:ref
     runs m1 m2 m3
     csrf refused
@@ -1446,6 +1448,8 @@ handleOAuthStart
     refuses 403 if isAgentCaller
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", (typeof rawBody.orgId === "string" ? rawBody.orgId : undefined) ?? c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
+    guard signInRefusal(held, rawRef) -> exits if refusal with refusal.status
+    refuses refusal.status if refusal
 handleStudioDataBrowserWrite
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -1636,6 +1640,8 @@ sessionReviewerRefusal
     test caller.kind === "session" -> exits if caller.kind === "session" with its own answer
 settleApprovalLease
     calls releaseApproval
+signInRefusal
+    body c97003bd
 simulationHookRefusal
     body 4b3c5716
 studioMcpInitializeResult

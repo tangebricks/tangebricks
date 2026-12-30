@@ -14,7 +14,7 @@ import {
   upsertRunRecord,
 } from "@tangebricks/telemetry";
 import type { RunRecord, StepEvent } from "@tangebricks/telemetry";
-import { resolveCaseAConnection } from "./connections.ts";
+import { leftOutNote, resolveCaseAConnection } from "./connections.ts";
 import { DryRunInputError, NOT_RUN_REASON, createDryRunTracker, dryBrickActionExecutor, isDryRunOutput, withDryBrickActions } from "./dry-run.ts";
 import type { DryRunTracker } from "./dry-run.ts";
 import { isNotConfiguredExecutor } from "./not-configured-executor.ts";
@@ -301,7 +301,7 @@ export async function rehearseStep(rawRequest: StepRehearsalInput, options: Rehe
       }
       const value = options.env?.[name];
       if (typeof value !== "string") {
-        throw new Error(`secret "${name}" is declared by ${request.nodeType} but was not provided`);
+        throw new Error(`secret "${name}" is declared by ${request.nodeType} but was not provided${leftOutNote(options.env, name)}`);
       }
       if (value.trim().length >= 3) {
         trackedSecrets.add(value);

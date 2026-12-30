@@ -8,6 +8,7 @@ import { getBlueprintStub } from "./blueprint-stub.ts";
 import type { StudioApiEnv } from "./blueprint-do.ts";
 import { recordStudioAuditLog } from "./auth.ts";
 import type { StudioCaller } from "./auth.ts";
+import { connectionEnvOf, normalScope } from "./secret-scope.ts";
 import { encryptSecretValue } from "./secrets-vault.ts";
 
 interface HeldVault {
@@ -70,7 +71,7 @@ export async function readHeldSecret(db: D1Like, project: string, ref: string): 
           app: named?.app ?? vault!.app_or_brick,
           label: named?.label ?? vault!.label,
           authType: named?.auth_type ?? null,
-          envScope: vault?.env_scope ?? metadata?.env_scope ?? (connection?.env_name === "production" ? "production" : "all"),
+          envScope: normalScope(vault?.env_scope ?? metadata?.env_scope ?? (connection?.env_name === "production" ? "production" : "all")),
           workspaceId: connection?.workspace_id ?? "default",
           scopes: scopesOf((connection ?? metadata)?.scopes_json),
         }
@@ -78,6 +79,8 @@ export async function readHeldSecret(db: D1Like, project: string, ref: string): 
   return { vault, metadata, connection, kept };
 }
 
+/** An auth type apart from its spelling: "api-key", "api_key" and "apiKey" are one. */
+const plainAuthType = (authType: string) => authType.toLowerCase().replace(/[-_]/g, "");
 export const isWebhookAuthType = (authType: string) => /^(webhook|hmac)/i.test(authType);
 
 /** The fields that carry a connection's one value, and those that say how to send it. Anything else is a second value. */
@@ -112,13 +115,13 @@ export async function credentialsForNewValue(
   try {
     current = await unsealConnectionCredentials(held.connection.ciphertext_b64, held.connection.iv_b64, connKey);
   } catch {
-    // The stored credential can't be read any more: the new value is the repair.
+    // The stored credential can't be read any more: the new value is the repair, where one value is all there was.
+    if (plainAuthType(held.connection.auth_type) === "basic") {
+      return refused("CONNECTION_HAS_SEVERAL_VALUES", `"${ref}" needs a user name and a password. Save both together.`);
+    }
     return { ok: true, credentials: fresh };
   }
-  const known = new Set<string>([...VALUE_FIELDS, ...SETTING_FIELDS, ...DESCRIBING_FIELDS]);
-  const values = new Set(VALUE_FIELDS.map((f) => current[f]).filter((v) => typeof v === "string" && v));
-  const second = Object.keys(current).some((f) => !known.has(f) && current[f] !== undefined && current[f] !== null && current[f] !== "");
-  if (second || values.size > 1) {
+  if (singleValueOf(current) === null && Object.keys(current).some((f) => !DESCRIBING_FIELDS.has(f) && current[f])) {
     return refused("CONNECTION_HAS_SEVERAL_VALUES", `"${ref}" holds more than one value, so one key can't replace it. Save all of its credentials together.`);
   }
   if (isWebhookAuthType(authType) !== isWebhookAuthType(held.connection.auth_type)) return { ok: true, credentials: fresh };
@@ -147,13 +150,13 @@ export async function credentialsForConnection(
     if (!value && held.connection) {
       return { ok: false, status: 422, error: { code: "CREDENTIAL_REQUIRED", message: `Send the new value for "${ref}"; nothing was changed.` } };
     }
-    if (held.connection && held.connection.auth_type === authType) {
+    if (held.connection && plainAuthType(held.connection.auth_type) === plainAuthType(authType)) {
       const next = await credentialsForNewValue(held, ref, value!, authType, connKey);
       if (!next.ok) return next;
       credentials = next.credentials;
     } else {
       const v = value ?? "";
-      credentials = /^webhook-?secret$/i.test(authType)
+      credentials = isWebhookAuthType(authType)
         ? { webhookSecret: v, signingSecret: v, secret: v }
         : authType === "bearer" || authType === "oauth2"
           ? { accessToken: v, token: v }
@@ -165,11 +168,14 @@ export async function credentialsForConnection(
   if (single === null) {
     return refused("SECRET_NEEDS_ONE_VALUE", `Deploys use "${ref}" as one value, so it can't hold several. Save these credentials under another ref.`);
   }
-  return { ok: true, credentials, vault: { kind: held.vault.kind, value: single } };
+  return { ok: true, credentials, vault: { kind: held.vault.kind, value: single, label: held.vault.label, app: held.vault.app_or_brick } };
 }
 
-/** The one value of a credential, as deploys get it; null when it has none or several. */
+/** The one value of a credential, as deploys get it; null when it has none, several, or a field that is a second one. */
 export function singleValueOf(credentials: Record<string, unknown>): string | null {
+  const known = new Set<string>([...VALUE_FIELDS, ...SETTING_FIELDS, ...DESCRIBING_FIELDS]);
+  const filled = Object.keys(credentials).filter((f) => credentials[f] !== undefined && credentials[f] !== null && credentials[f] !== "");
+  if (filled.some((f) => !known.has(f))) return null;
   const values = new Set(VALUE_FIELDS.map((f) => credentials[f]).filter((v): v is string => typeof v === "string" && v.length > 0));
   return values.size === 1 ? [...values][0]! : null;
 }
@@ -184,8 +190,10 @@ export interface SecretWrite {
   scopes: string[];
   credentials: SealedConnectionCredentials;
   expiresAt?: string | null;
-  /** The value deploys get, with its kind; null writes no vault row (a connection no deploy uses). */
-  vault: { kind: HeldVault["kind"]; value: string } | null;
+  /** When the person signed in, for a connection made by signing in. */
+  authorizedAt?: string;
+  /** The value deploys get, with its kind and the names a deploy finds it by; null leaves the vault as it is. */
+  vault: { kind: HeldVault["kind"]; value: string; label: string; app: string } | null;
 }
 
 /**
@@ -214,7 +222,7 @@ export async function writeSecret(p: {
     {
       ref: write.ref,
       projectId: project,
-      envName: write.envScope === "production" ? "production" : "preview",
+      envName: connectionEnvOf(write.envScope),
       workspaceId: write.workspaceId,
       app: write.app,
       authType: write.authType,
@@ -251,8 +259,19 @@ export async function writeSecret(p: {
              status = 'valid', updated_at = excluded.updated_at`,
         )
         .bind(
-          `vault_${project}_${write.ref}`, orgId, project, write.ref, write.vault.kind, write.label, write.app, write.envScope,
-          sealed.ciphertextB64, sealed.ivB64, sealed.keyHint, userId, nowIso,
+          `vault_${project}_${write.ref}`,
+          orgId,
+          project,
+          write.ref,
+          write.vault.kind,
+          write.vault.label,
+          write.vault.app,
+          write.envScope,
+          sealed.ciphertextB64,
+          sealed.ivB64,
+          sealed.keyHint,
+          userId,
+          nowIso,
           ...written.values,
         ),
     );
@@ -262,21 +281,52 @@ export async function writeSecret(p: {
       .prepare(
         `INSERT INTO studio_connections_metadata (
            id, org_id, project_id, ref, app, auth_type, label, env_scope, scopes_json,
-           status, expires_at, last_checked_at, key_hint, created_by, updated_at
-         ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 'connected', ?, ?, ?, ?, ? WHERE ${written.sql}
+           status, expires_at, last_checked_at, key_hint, created_by, updated_at, authorized_at
+         ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 'connected', ?, ?, ?, ?, ?, ? WHERE ${written.sql}
          ON CONFLICT(project_id, ref) DO UPDATE SET
            app = excluded.app, auth_type = excluded.auth_type, label = excluded.label, env_scope = excluded.env_scope,
            scopes_json = excluded.scopes_json, status = 'connected', expires_at = excluded.expires_at,
-           last_checked_at = excluded.last_checked_at, key_hint = excluded.key_hint, updated_at = excluded.updated_at`,
+           last_checked_at = excluded.last_checked_at, key_hint = excluded.key_hint, updated_at = excluded.updated_at,
+           authorized_at = COALESCE(excluded.authorized_at, studio_connections_metadata.authorized_at)`,
       )
       .bind(
-        `conn_${project}_${write.ref}`, orgId, project, write.ref, write.app, write.authType, write.label, write.envScope,
-        JSON.stringify(write.scopes), write.expiresAt ?? null, nowIso, keyHint, userId, nowIso,
+        `conn_${project}_${write.ref}`,
+        orgId,
+        project,
+        write.ref,
+        write.app,
+        write.authType,
+        write.label,
+        write.envScope,
+        JSON.stringify(write.scopes),
+        write.expiresAt ?? null,
+        nowIso,
+        keyHint,
+        userId,
+        nowIso,
+        write.authorizedAt ?? null,
         ...written.values,
       ),
   );
   const [first] = await db.batch(statements);
   return Number(first?.meta?.changes ?? 0) > 0 ? { ok: true, keyHint } : { ok: false };
+}
+
+/**
+ * What a sign-in started from, kept at the end of its state: who may use the connection and where, or that there was none.
+ * A sign-in that comes back to anything else is refused, so it never undoes a change made while the person was away.
+ */
+export async function signInBasis(held: HeldSecret): Promise<string> {
+  const k = held.kept;
+  const text = k ? JSON.stringify([k.workspaceId, k.envScope, k.app, held.vault !== null]) : "new";
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+  return Array.from(digest.slice(0, 8), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** A ref deploys read as one value can't become a sign-in; one that already is both can still sign in again. */
+export function signInRefusal(held: HeldSecret, ref: string): WriteRefusal | null {
+  if (!held.vault || held.connection?.auth_type === "oauth2") return null;
+  return refused("SECRET_NEEDS_ONE_VALUE", `Deploys use "${ref}" as one value, so it can't be a sign-in. Connect the app under another ref.`);
 }
 
 export const changedMeanwhile = (ref: string) => ({

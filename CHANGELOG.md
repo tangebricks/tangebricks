@@ -26,7 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Studio: a new value for a secret or connection keeps the rest.** Its workspace, environment, scopes, auth type and
   header settings stay unless the request names them, and the audit row lists what a request changed. One key no longer
   replaces a connection made by signing in, or one that holds several values: Studio says so and the old one keeps
-  working. A value saved through Connections is also what the next deploy gets. If you gave a new value to a connection
+  working. A value saved through Connections is also what the next deploy gets. A sign-in or a token refresh that finishes
+  after someone changed or deleted the connection leaves it as it is now. If you gave a new value to a connection
   limited to one workspace, check its workspace and save it again with the one you want.
 - **Studio: a deploy gets only the secrets saved for its environment.** `envScope` (`all`, `preview`, `production` or
   `sandbox`) now holds for the preview, the sandbox and runs inside Studio too. Studio's own page saves secrets for every
