@@ -331,7 +331,7 @@ test.describe("Story 8.8: Overview for a project with content", () => {
     await expect(page.getByTestId("overview-next-action")).toHaveText("Review 1 item");
     const seen = await page.evaluate(() => (window as unknown as { __nextActions: string[] }).__nextActions);
     expect(seen.filter((v) => v !== "loading")).toEqual(["review"]);
-    await page.unroute(`**/api/projects/${PROJECT}/approvals*`);
-    await page.unroute(`**/api/projects/${PROJECT}/proposals*`);
+    // The page can have asked again: that slow answer is waited for, or it comes after its route is gone and fails the test.
+    await page.unrouteAll({ behavior: "wait" });
   });
 });
