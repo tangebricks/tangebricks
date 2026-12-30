@@ -41,7 +41,8 @@ sign in again. After "Allow", a page of the app goes on to the client by itself,
 | The workspace is suspended, or requires two-factor the person has not set up | refused until that changes; the client keeps its tokens |
 | An ordinary sign-out | stays |
 
-A connection ended by such a change is refused from its next use on; until then it is still in the list.
+After a change of password, email, two-factor or membership a connection is refused from its next use on. Until then it is
+still in the list and counts toward the 50.
 
 Two refreshes at the same moment with the same token count as a copy, so a client must not run them in parallel.
 

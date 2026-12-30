@@ -12,7 +12,7 @@ import type { D1Like } from "@tangebricks/sdk";
 // A hosted MCP client calls for all its users from a few addresses, and an office shares one. So an address is only counted
 // for requests that carry nothing this app issued; those are refused by a MAC check, without a lookup. A genuine code or
 // token is counted by the connection or token it is, and by the client that sends it, so nobody else's requests use that up,
-// not even those of somebody who has stolen it. The numbers can be changed per
+// not even those another client sends with a stolen one. The numbers can be changed per
 // bucket with PX_RATE_LIMITS. The limits of registration and of the consent page are in the manifest (`rateLimits`).
 
 interface Limit {
