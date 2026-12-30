@@ -89,7 +89,7 @@ export async function readStanding(db: D1Like, userId: string, workspaceId: stri
  * What of a stored password says that it is another one: its salt, which every newly set password gets and which core-auth
  * keeps when it only renews the format of the hash. A hash of a format not known here counts whole.
  */
-export function passwordMark(hash: string | null): string | null {
+function passwordMark(hash: string | null): string | null {
   if (hash === null) return null;
   const known = /^(?:([0-9a-f]{32}):[0-9a-f]+|v2\$scrypt\$[a-z0-9=,]+\$([0-9a-f]{32})\$[0-9a-f]+)$/.exec(hash);
   return known ? `salt:${known[1] ?? known[2]}` : hash;
@@ -99,7 +99,7 @@ export function passwordMark(hash: string | null): string | null {
  * One value over everything that must end a connection when it changes: the email and whether it is proven, the password,
  * two-factor (on, off, set up again) and when the person joined the workspace. Keyed, so it says nothing to a reader.
  */
-export async function securityStamp(secret: string, s: Standing): Promise<string> {
+async function securityStamp(secret: string, s: Standing): Promise<string> {
   const parts = [s.email, Boolean(s.email_verified), passwordMark(s.password), s.two_factor_at, s.two_factor_secret, s.joined_at];
   return hex(await mac(secret, "stamp", parts));
 }

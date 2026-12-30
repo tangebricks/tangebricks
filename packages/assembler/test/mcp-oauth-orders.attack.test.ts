@@ -1,9 +1,8 @@
 // Story 14.15: approving an app, redeeming its code and refreshing its tokens, against what ends a connection, in every order
 // of their database steps, through the real routes of the assembled app. And what one approval makes: one connection, recorded.
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
-import { ordersOf } from "../../../bricks/core-auth/test/support/orders.ts";
-import type { Step } from "../../../bricks/core-auth/test/support/orders.ts";
-import { hashPassword as realHash } from "../../../bricks/core-auth/src/password.ts";
+import { ordersOf } from "@tangebricks/harness/orders";
+import type { Step as StepOn } from "@tangebricks/harness/orders";
 import {
   ORIGIN,
   PASSWORD,
@@ -33,10 +32,15 @@ import {
 } from "./support/mcp-oauth-app.ts";
 import type { Json, Person } from "./support/mcp-oauth-app.ts";
 
+type Step = StepOn<typeof db>;
+
 // A real hash takes most of a second, and these tests store hundreds. The renewal of an old format is tested with real ones.
 const fast = vi.hoisted(() => ({ on: true }));
 vi.mock("../../../bricks/core-auth/src/password.ts", async (original) => {
-  const real = await original<typeof import("../../../bricks/core-auth/src/password.ts")>();
+  const real = (await original()) as {
+    hashPassword: (password: string, renewed?: string) => Promise<string>;
+    verifyPasswordHash: (stored: string, password: string) => Promise<unknown>;
+  };
   return {
     ...real,
     hashPassword: async (password: string, renewed?: string) => (fast.on ? `v2$test$${crypto.randomUUID()}$${password}` : real.hashPassword(password, renewed)),
@@ -252,8 +256,8 @@ describe("the change of the account and the end of its connections are one write
     await vi.waitFor(async () => expect(await stored()).toMatch(/^v2\$scrypt\$/), { timeout: 10_000 });
     expect((await stored()).split("$")[3]).toBe(salt);
     expect(await works(c.access)).toBe(200);
+    const renewed = await stored();
     await setOld();
-    const renewed = await realHash(PASSWORD, old);
     const held = holding(/^UPDATE mcpo_grants SET access_hash/, () => run(`UPDATE "account" SET "password" = ? WHERE "userId" = ?`, renewed, carol.id));
     const res = await form("/api/mcp-oauth/token", { grant_type: "refresh_token", refresh_token: c.refresh, client_id: c.clientId })(held.DB);
     expect([res.status, held.ran()]).toEqual([200, true]);

@@ -1,9 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { D1Like } from "@tangebricks/sdk";
 
 // Two requests run against each other in every order of their database steps, or one held at a chosen step (story 14.39).
 
-export type Step = (DB: D1Like) => Promise<{ status: number; text: string }>;
+export type Step<D> = (DB: D) => Promise<{ status: number; text: string }>;
 
 /** Where a request stops: before the nth of its steps that `counts`. */
 interface Stop {
@@ -19,9 +18,9 @@ export const WHOLE = { one: anyStep, two: null };
 export const HALVES = { one: aWrite, two: aWrite };
 
 /** The tools for the database `db`; `empty` is run before every order. */
-export function ordersOf(db: D1Like, empty: () => Promise<void>) {
+export function ordersOf<D extends object>(db: D, empty: () => Promise<void>) {
   /** The database, told before each step (a statement or a batch). */
-  function stepping(before: (sql: string) => Promise<void>, after: (sql: string) => Promise<void> = async () => {}): D1Like {
+  function stepping(before: (sql: string) => Promise<void>, after: (sql: string) => Promise<void> = async () => {}): D {
     const plain = (target: any, key: string | symbol) => (typeof target[key] === "function" ? target[key].bind(target) : target[key]);
     const raw = new WeakMap<object, object>();
     const watched = (statement: any, sql: string): any => {
@@ -53,7 +52,7 @@ export function ordersOf(db: D1Like, empty: () => Promise<void>) {
   }
 
   /** Holds a request once, right before (or after) the first statement that matches, while `meanwhile` runs. */
-  function holding(match: RegExp, meanwhile: () => Promise<unknown>, when: "before" | "after" = "before"): { DB: D1Like; ran: () => boolean } {
+  function holding(match: RegExp, meanwhile: () => Promise<unknown>, when: "before" | "after" = "before"): { DB: D; ran: () => boolean } {
     let ran = false;
     // Better Auth keeps a request's state in async storage: the other request must not find this one's.
     const outside = AsyncLocalStorage.snapshot();
@@ -69,7 +68,7 @@ export function ordersOf(db: D1Like, empty: () => Promise<void>) {
    * `one` runs until its stop, then `two` until its own (or its end), then `one` to its end and `two` to its end. Says whether
    * each has that stop.
    */
-  async function interleave(one: Step, two: Step, oneStop: Stop, twoStop: Stop | null) {
+  async function interleave(one: Step<D>, two: Step<D>, oneStop: Stop, twoStop: Stop | null) {
     const signal = () => {
       let give = () => {};
       const given = new Promise<void>((resolve) => (give = resolve));
@@ -95,7 +94,7 @@ export function ordersOf(db: D1Like, empty: () => Promise<void>) {
 
   /** Every such order of two requests, either one first. `prepare` starts from an empty database and gives both, and the check. */
   async function everyOrder(
-    prepare: () => Promise<{ one: Step; two: Step; check: (one: number, two: number) => Promise<void> }>,
+    prepare: () => Promise<{ one: Step<D>; two: Step<D>; check: (one: number, two: number) => Promise<void> }>,
     orderings: Array<{ one: Stop["counts"]; two: Stop["counts"] | null }> = [WHOLE],
   ): Promise<number> {
     let orders = 0;

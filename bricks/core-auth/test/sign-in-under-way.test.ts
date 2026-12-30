@@ -9,8 +9,8 @@ import migration3 from "../migrations/0003_two_factor.sql?raw";
 import migration4 from "../migrations/0004_one_account_per_provider_identity.sql?raw";
 import { createAuthRoutes, sessionMiddleware } from "../src/index.ts";
 import type { AuthEnv } from "../src/index.ts";
-import { HALVES, WHOLE, ordersOf } from "./support/orders.ts";
-import type { Step } from "./support/orders.ts";
+import { HALVES, WHOLE, ordersOf } from "@tangebricks/harness/orders";
+import type { Step as StepOn } from "@tangebricks/harness/orders";
 import { SoftwareAuthenticator } from "./support/software-authenticator.ts";
 
 // A real hash takes most of a second, and these tests store hundreds. Hashes in the older format are checked for real.
@@ -28,6 +28,7 @@ vi.mock("../src/password.ts", async (original) => {
 // of their database steps, or one is held at a chosen step.
 
 const db = env.DB as unknown as D1Like;
+type Step = StepOn<D1Like>;
 const ORIGIN = "https://app.example.test";
 const ADA = "ada@example.com";
 const NEW = "ada@home.example";
