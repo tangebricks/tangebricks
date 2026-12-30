@@ -40,6 +40,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Studio: Production only gets what Preview runs.** The plan of Production shows Preview's build, but `POST
+  .../environments/production/deploy` (also behind an agent's `deploy_apply`) put the project's draft live. It is now refused with
+  `PRODUCTION_SHIPS_PREVIEW` while the draft is not what Preview runs: deploy Preview, then promote it. A promotion with nothing
+  on Preview shipped the draft and was recorded as promoted from Preview; it is refused with `NOTHING_ON_PREVIEW`, and the
+  Production sheet says to deploy Preview first. A direct deploy
+  of a project that has nothing on Preview works as before.
+- **Studio: a decision on an approval request is answered as made** when only its log entry could not be written; the answer then
+  has `notRecorded: true`. Until now it was a 500.
+- **The MCP server's in-memory store makes a change whose op ids were used before for something else,** as Studio does. It
+  answered such a change as already made. Accepting a proposal there always makes its change.
+- **A sandbox checks its payment keys and its storage limit in more cases.** A live payment key is recognised in more written
+  forms, and the storage limit holds for every statement that writes rows.
+- **Hiding secrets in logs and telemetry is fast on long texts,** and a private key that was cut off before its last line is
+  hidden too.
 - **Studio: a promotion ships exactly what Preview runs.** When the draft was edited after the last deploy of Preview, promoting
   shipped Preview's code but planned the draft's field changes, crons, secrets and workflows with it, so Production's database
   could gain or lose a column for a revision that wasn't deployed. Everything now comes from the revision Preview's build was
@@ -271,6 +285,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `openapi.json`: a wrong field, path or query parameter does not compile. `npm run add-entity` and an upgrade write them
   again, `npm run client` does it by hand, and `npm run typecheck` fails when they are out of date. An older app gets it
   with `npx @tangebricks/cli@latest client`. See [Call your app's API with types](docs/typed-client.md).
+- **Sign-up controls for a Studio you run for other people** ([docs](docs/sign-up-controls.md)). Settings for invite-only sign-up with
+  a waiting list, a confirmed email address, and a Turnstile bot check; operator routes to invite people, and to stop new
+  accounts or new sandboxes and deploys at once. All of it is off by default: without the settings Studio works as before.
 - **Studio: sign in to an app with your own OAuth client.** An owner or admin adds the client id and secret the app gave them,
   once for the organization, under Connections, Connect an app. Studio shows the callback address to register, signs in with
   that client, and renews the access with it. The secret is sealed, never shown again, and sent only to the app's own token

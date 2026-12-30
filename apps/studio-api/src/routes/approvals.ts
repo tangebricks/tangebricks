@@ -7,6 +7,7 @@ import { authorizeProjectAccess, canMutateProject, recordStudioAuditLog, resolve
 import type { StudioApiEnv } from "../blueprint-do.ts";
 import { inboxTargetOf } from "../inbox-events.ts";
 import { phoneApproveRefusal } from "../phone-decisions.ts";
+import { recordedAfter } from "../recorded-after.ts";
 
 export function createApprovalRoutes() {
   const router = new Hono<{ Bindings: StudioApiEnv }>();
@@ -94,22 +95,25 @@ export function createApprovalRoutes() {
         },
         { inbox: inboxTargetOf(c) },
       );
-      await recordStudioAuditLog(c.env.STUDIO_DB, {
-        orgId: authz.orgId,
-        projectId: project,
-        actorType: caller.author.type,
-        actorId: caller.author.id,
-        action: auditAction,
-        status: decided.ok ? "succeeded" : "refused",
-        details: {
-          approvalId,
-          ...(decided.ok ? { gatedAction: decided.approval.action, env: decided.approval.env } : { code: decided.body.error.code }),
-        },
-      });
+      // The decision stands whatever its log entry does (recorded-after.ts).
+      const recorded = await recordedAfter(() =>
+        recordStudioAuditLog(c.env.STUDIO_DB, {
+          orgId: authz.orgId,
+          projectId: project,
+          actorType: caller.author.type,
+          actorId: caller.author.id,
+          action: auditAction,
+          status: decided.ok ? "succeeded" : "refused",
+          details: {
+            approvalId,
+            ...(decided.ok ? { gatedAction: decided.approval.action, env: decided.approval.env } : { code: decided.body.error.code }),
+          },
+        }),
+      );
       if (!decided.ok) {
         return Response.json(decided.body, { status: decided.status });
       }
-      return Response.json({ project, approval: decided.approval }, { status: 200 });
+      return Response.json({ project, approval: decided.approval, ...recorded }, { status: 200 });
     };
 
   router.post("/api/projects/:project/approvals/:approvalId/approve", handleApprovalDecision("approved"));

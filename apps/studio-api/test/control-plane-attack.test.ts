@@ -620,6 +620,7 @@ let rw: RouteWorld;
 /** Public routes: sign-in, the catalog, OAuth callbacks (state-bound) and the HMAC-signed telemetry webhook. */
 function isPublicRoute(method: string, path: string): boolean {
   if (path === "/api/auth" || path.startsWith("/api/auth/")) return true;
+  if (method === "POST" && path === "/api/sign-up/start") return true; // asks for a code before there is an account
   if (method === "GET" && (path === "/api/catalog" || path === "/api/templates")) return true;
   if (path === "/api/connections/oauth/:app/callback") return true;
   if (method === "POST" && path === "/api/projects/:project/telemetry/webhook") return true;
@@ -1498,8 +1499,8 @@ describe("control-plane attack suite: every studio-api route (story 16)", () => 
     expect(cases.get("READ_UNKNOWN")).toBe(projectRoutes.filter((r) => !isWrite(r.method)).length);
     expect(cases.get("ORG_B")).toBe(routes.filter((r) => isOrgRoute(r.path)).length);
     expect(cases.get("TOKEN_ORG_ROUTE")).toBe(routes.filter((r) => isOrgRoute(r.path)).length);
-    expect(cases.get("ADMIN_ROUTES")).toBe(4);
-    expect(cases.get("ADMIN_OPERATOR")).toBe(4);
+    expect(cases.get("ADMIN_ROUTES")).toBe(8);
+    expect(cases.get("ADMIN_OPERATOR")).toBe(8);
     for (const attack of ROUTE_MATRIX_ATTACKS) expect(cases.get(attack) ?? 0, attack).toBeGreaterThan(0);
     expect(problems, problems.join("\n")).toEqual([]);
   }, 900_000);

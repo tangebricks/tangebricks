@@ -655,6 +655,48 @@ export const STUDIO_ROUTE_PARITY_RULES: ReadonlyArray<UIRouteParityRule> = [
     rationale: "Story 11.16: the invited person declines an invite (human-only; tokens are refused)",
   },
   {
+    method: "POST",
+    path: "/api/sign-up/start",
+    category: "human_only_custody_or_transport",
+    rationale: "Joining Studio and confirming an email address are for a person (agent tokens are refused or have no part in it).",
+  },
+  {
+    method: "POST",
+    path: "/api/me/email/start",
+    category: "human_only_custody_or_transport",
+    rationale: "Joining Studio and confirming an email address are for a person (agent tokens are refused or have no part in it).",
+  },
+  {
+    method: "POST",
+    path: "/api/me/email/confirm",
+    category: "human_only_custody_or_transport",
+    rationale: "Joining Studio and confirming an email address are for a person (agent tokens are refused or have no part in it).",
+  },
+  {
+    method: "GET",
+    path: "/api/admin/sign-up",
+    category: "human_only_custody_or_transport",
+    rationale: "For operators as signed-in people (PX_PLATFORM_OPERATORS); every agent token is refused, so no tool may offer it.",
+  },
+  {
+    method: "POST",
+    path: "/api/admin/sign-up/invite",
+    category: "human_only_custody_or_transport",
+    rationale: "For operators as signed-in people (PX_PLATFORM_OPERATORS); every agent token is refused, so no tool may offer it.",
+  },
+  {
+    method: "POST",
+    path: "/api/admin/sign-up/remove",
+    category: "human_only_custody_or_transport",
+    rationale: "For operators as signed-in people (PX_PLATFORM_OPERATORS); every agent token is refused, so no tool may offer it.",
+  },
+  {
+    method: "PUT",
+    path: "/api/admin/switches/:name",
+    category: "human_only_custody_or_transport",
+    rationale: "For operators as signed-in people (PX_PLATFORM_OPERATORS); every agent token is refused, so no tool may offer it.",
+  },
+  {
     method: "GET",
     path: "/api/projects/:project/audit-logs",
     category: "mapped",

@@ -3,8 +3,10 @@ import { Outlet, createRootRoute, useLocation } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { createStudioQueryClient } from "../api.ts";
 import { useStudioBootstrap } from "../App.tsx";
+import { ConfirmEmail } from "../components/confirm-email.tsx";
 import { NotFoundPage } from "../pages/not-found/index.tsx";
 import { useSessionExpiry } from "../shell/session-expiry.ts";
+import { useStudioStore } from "../store.ts";
 
 // Client-only root (AD-1): the session check runs once here for every route, and the routes decide what to show.
 export const Route = createRootRoute({
@@ -21,9 +23,6 @@ function StudioRoot() {
   useStudioBootstrap({ benchmark, skip: gallery });
   // Story 13.6: a session that ends mid-use sends the person to sign in and back (not the benchmark's fake session).
   useSessionExpiry(queryClient, !benchmark);
-  return (
-    <QueryClientProvider client={queryClient}>
-      <Outlet />
-    </QueryClientProvider>
-  );
+  const confirmFirst = useStudioStore((s) => s.user?.confirmEmail === true);
+  return <QueryClientProvider client={queryClient}>{confirmFirst ? <ConfirmEmail /> : <Outlet />}</QueryClientProvider>;
 }

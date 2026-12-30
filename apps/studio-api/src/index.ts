@@ -87,6 +87,7 @@ import { createPinRoutes, createTestStepRoutes } from "./routes/test-step.ts";
 import { createHealthRoutes } from "./routes/health.ts";
 import { createLogRoutes } from "./routes/logs.ts";
 import { createProjectRoutes } from "./routes/projects.ts";
+import { createSignUpRoutes } from "./routes/sign-up.ts";
 import { createProjectListRoutes } from "./routes/project-list.ts";
 import { moveApprovalOf, moveDestination, refuseChangedMove, stoppedAtProduction } from "./move-approval.ts";
 import { recordedAfter } from "./recorded-after.ts";
@@ -164,9 +165,9 @@ import { planMustFit } from "./deploy/account-tables.ts";
 import type { Confirmed } from "./deploy/account-tables.ts";
 import { isDeployFallbackToken } from "./deploy/fallback-token.ts";
 import { buildEnvironmentPlanContext } from "./deploy/plan-context.ts";
+import { fromPreviewOnly, previewBuild, sameAsPreview } from "./deploy/ships-preview.ts";
 import { StudioDeployRefusal } from "./deploy/refusal.ts";
 export { StudioDeployRefusal };
-import { promotedFromPreview } from "./deploy/promoted-revision.ts";
 import { acknowledgedMajors, upgradeRefusalError, upgradeReviewFor, upgradeSummary } from "./deploy/upgrades.ts";
 import {
   CLOUDFLARE_API_TOKENS_DASHBOARD_URL,
@@ -950,6 +951,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
   app.use("*", createHttpGuard({ exemptPaths: STUDIO_SIGNED_INGRESS_PATHS }));
 
   // AD-V8: a consumed approval whose action failed is given back (approval-gate.ts).
+  app.route("/", createSignUpRoutes()); // in front: it may refuse any change (an unconfirmed address, stopped deploys)
   app.route("/", createApprovalReleaseMiddleware());
 
   // Story 11.18: a sandbox deploy's running claim that the deploy never started is given back (sandbox-deploy-guard.ts).
@@ -2481,11 +2483,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     // Story 11.4: Production is reached by promoting what Preview runs, so its plan is the promote's plan: Preview's
     // deployed build (its diff, majors, destructive migrations and notes), as POST promote ships it. With nothing on
     // Preview yet, the plan is of the head revision, as before.
-    const previewEnv =
-      envName === "production"
-        ? ((await listProjectDeployEnvironments(db, { orgId: authz.orgId, projectId: project })).find((e) => e.envName === "preview") ?? null)
-        : null;
-    const promoted = promotedFromPreview(previewEnv);
+    const promoted = envName === "production" ? await previewBuild(db, authz.orgId, project) : null;
     const ctx = await buildEnvironmentPlanContext(
       {
         env: c.env,
@@ -2722,7 +2720,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       });
       return c.json({ error: authz.error }, authz.status);
     }
-    const ctx = await buildEnvironmentPlanContext(
+    const planned = await buildEnvironmentPlanContext(
       {
         env: c.env,
         project,
@@ -2734,6 +2732,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       },
       deployContext,
     );
+    const ctx = envName === "production" ? sameAsPreview(await previewBuild(db, authz.orgId, project), planned) : planned;
 
     if (!ctx.ok) {
       await recordStudioAuditLog(db, {
@@ -3124,22 +3123,17 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       return c.json({ error: authz.error }, authz.status);
     }
 
-    const environments = await listProjectDeployEnvironments(db, {
-      orgId: authz.orgId,
-      projectId: project,
-    });
-    const previewEnv = environments.find((e) => e.envName === "preview") ?? null;
-
+    const promoted = await previewBuild(db, authz.orgId, project);
     const assembleCountBefore = getProjectAssembleCount(project);
     const customMigs = bodyData?.migrations ?? bodyData?.pendingMigrations;
 
-    const ctx = await buildEnvironmentPlanContext(
+    const planned = await buildEnvironmentPlanContext(
       {
         env: c.env,
         project,
         orgId: authz.orgId,
         envName,
-        promoted: promotedFromPreview(previewEnv),
+        promoted,
         allowPreviewScopedSecrets: true,
         customMigrationsInput: customMigs,
         persistCustomMigrations: false,
@@ -3147,6 +3141,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       },
       deployContext,
     );
+    const ctx = fromPreviewOnly(promoted, planned);
 
     if (!ctx.ok) {
       await recordStudioAuditLog(db, {

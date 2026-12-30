@@ -1,0 +1,5 @@
+-- Story 16.7: studio_sign_up_list, studio_sign_up_codes and studio_switches (sign-up controls for a Studio run for others).
+--
+-- This migration is intentionally a no-op, as 0011 to 0014 are. The tables are created by Studio's runtime schema step
+-- (apps/studio-api/src/sign-up-schema.ts) with CREATE ... IF NOT EXISTS, so a database the Worker reached first and one that
+-- `wrangler d1 migrations apply` reaches first end up the same. The file keeps the number so the sequence stays intact.

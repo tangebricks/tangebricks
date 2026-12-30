@@ -59,6 +59,8 @@ function plan(envName: "preview" | "production"): DeployPlanPayload {
     project: "acme-saas",
     envName,
     revision: 7,
+    // As Studio answers it: Production is planned from what Preview runs.
+    ...(envName === "production" ? { promotedFromEnv: "preview" as const } : {}),
     action: "update",
     worker: { scriptName: `px-acme-saas-${envName}`, currentBuildHash: "a".repeat(64), nextBuildHash: "b".repeat(64), changed: true },
     d1: { databaseName: `px-acme-saas-${envName}-db`, createDatabase: false, pendingMigrations: [], pendingMigrationSql: {}, destructiveWarnings: [] },

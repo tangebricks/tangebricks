@@ -1,6 +1,8 @@
 import type { DurableObject as CfDurableObject } from "cloudflare:workers";
 import { STUDIO_PREVIEW_WORKSPACE } from "./preview-workspace.ts";
 import { providerLinkStatements } from "./provider-link-schema.ts";
+import type { SignUpSettings } from "./sign-up-controls.ts";
+import { signUpStatements } from "./sign-up-schema.ts";
 import { addMissingColumns, isStudioSchemaCurrent, rememberStudioSchema } from "./studio-schema-check.ts";
 import type { AddedColumn } from "./studio-schema-check.ts";
 import { approvalInboxTitle, deliverInboxFrame, emitInboxEvent, inboxFrameOf } from "./inbox-events.ts";
@@ -8,7 +10,7 @@ import { agentConnectedFrameOf, deliverAgentFrame } from "./agent-events.ts";
 import type { InboxFrame, InboxSocketTarget } from "./inbox-events.ts";
 import { projectRemoved, refuseOtherHolder } from "./project-claim.ts";
 import { recordedAfter } from "./recorded-after.ts";
-import { wasCommittedAs } from "./repeated-ops.ts";
+import { wasCommittedAs } from "../../../packages/mcp-server/src/repeated-ops.ts";
 import { ACCESS_ENDED_CLOSE_CODE, SOCKET_ID_PATTERN, mayHoldSocket, openSockets, socketSessionTag, socketTokenTag, socketUserTag } from "./socket-access.ts";
 import { InboxPusher } from "./push/send.ts";
 import { catalog } from "@tangebricks/assembler/catalog";
@@ -84,7 +86,7 @@ import type { D1Like } from "@tangebricks/sdk";
 import { PX_TELEMETRY_MIGRATION_SQL, ensureTelemetryTables } from "@tangebricks/telemetry";
 import type { RunRecord, StepEvent, TelemetryWebhookPayload, TelemetryWsFrame } from "@tangebricks/telemetry";
 
-export interface StudioApiEnv {
+export interface StudioApiEnv extends SignUpSettings {
   BLUEPRINT_DO: DurableObjectNamespace;
   STUDIO_DB: D1Like;
   /** Deploy environment switch; "production" refuses placeholder executors (story 0.9). */
@@ -1170,6 +1172,7 @@ export async function ensureStudioD1Schema(db: D1Like): Promise<void> {
       "CREATE TABLE IF NOT EXISTS studio_push_sends (subscription_id TEXT NOT NULL, project_id TEXT NOT NULL, sent_at TEXT NOT NULL, PRIMARY KEY (subscription_id, project_id))",
     ),
     db.prepare("CREATE INDEX IF NOT EXISTS studio_push_sends_project_idx ON studio_push_sends(project_id, sent_at)"),
+    ...signUpStatements(db),
   ]);
   // Columns that older databases lack (studio-schema-check.ts); a failure is logged and tried again on the next request.
   if (!(await addMissingColumns(db, STUDIO_ADDED_COLUMNS))) complete = false;
@@ -2167,7 +2170,7 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
               opId,
             )
             .toArray();
-          if (rows[0] && wasCommittedAs(rows[0].ops_json, input.ops[index])) {
+          if (rows[0] && wasCommittedAs(JSON.parse(rows[0].ops_json) as unknown[], input.ops[index])) {
             committedRevisions.push(Number(rows[0].revision));
           } else {
             allAlreadyCommitted = false;
