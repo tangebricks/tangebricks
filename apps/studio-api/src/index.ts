@@ -76,7 +76,7 @@ import { createEnvironmentRepairRoutes } from "./routes/environment-repair.ts";
 import { verifyDeployTokenForRoute } from "./deploy-token-verification.ts";
 import { createCloudflareTokenConnectRoutes } from "./routes/cloudflare-token-connect.ts";
 import { getBlueprintStub } from "./blueprint-stub.ts";
-import { FIRST_WRITE_TOOLS, claimProject, refusalAsIssues } from "./project-claim.ts";
+import { FIRST_WRITE_TOOLS, claimProject, projectRemoved, refusalAsIssues } from "./project-claim.ts";
 import { createApprovalReleaseMiddleware, currentBlueprintRevision, gateDestructiveAction, revertApprovalSummary } from "./approval-gate.ts";
 import { AuthorSchema, resolveEffectiveAuthor } from "./request-author.ts";
 import { resolveConnectionRequests } from "./connection-requests.ts";
@@ -4459,12 +4459,13 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const unclaimed = authz.exists ? null : await claimProject(db, project, authz.orgId);
     if (unclaimed) return c.json({ error: unclaimed.error }, unclaimed.status);
 
-    await db
+    const requested = await db
       .prepare(
         `INSERT INTO studio_connection_requests (
            request_id, org_id, project_id, app, reason, scopes_json, suggested_ref,
            connect_url, status, requested_by, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_user_consent', ?, ?)`,
+         ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'pending_user_consent', ?, ?
+           WHERE EXISTS (SELECT 1 FROM projects WHERE project_id = ? AND org_id = ?)`,
       )
       .bind(
         requestId,
@@ -4477,8 +4478,11 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         connectUrl,
         resolved.caller.author.id,
         nowIso,
+        project,
+        authz.orgId,
       )
       .run();
+    if (requested.meta?.changes === 0) return c.json({ error: projectRemoved(project).error }, 404);
 
     await recordStudioAuditLog(db, {
       orgId: authz.orgId,

@@ -8,6 +8,8 @@
 // The value exists only here and in the sealed row. Nothing returns it: callers get names and refs, the audit row holds names
 // and refs, and the vault row's key hint is a fixed word rather than the value's last characters.
 
+import { HTTPException } from "hono/http-exception";
+import { holdsProject, projectRemoved } from "./project-claim.ts";
 import type { D1Like } from "@tangebricks/sdk";
 import { encryptSecretValue } from "./secrets-vault.ts";
 
@@ -89,7 +91,12 @@ export async function storeGeneratedSecrets(params: {
         params.orgId,
       )
       .run();
-    out.push({ name: secret.name, ref, brick: secret.requiredByBrick, created: (inserted.meta?.changes ?? 0) > 0 });
+    const created = (inserted.meta?.changes ?? 0) > 0;
+    if (!created && !(await holdsProject(params.db, params.project, params.orgId))) {
+      const { status, error } = projectRemoved(params.project);
+      throw new HTTPException(status, { res: Response.json({ ok: false, error }, { status }) });
+    }
+    out.push({ name: secret.name, ref, brick: secret.requiredByBrick, created });
   }
   return out;
 }

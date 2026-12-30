@@ -53,6 +53,11 @@ async function holderOf(db: D1Like, project: string): Promise<string | null> {
   return row?.org_id ?? null;
 }
 
+/** Whether `orgId` holds the project now. */
+export async function holdsProject(db: D1Like, project: string, orgId: string): Promise<boolean> {
+  return (await holderOf(db, project)) === orgId;
+}
+
 /**
  * Takes the free name `project` for `orgId`, or says why not. A row the organization already has is left as it is; of two
  * organizations at once, one gets the name and the other is refused.

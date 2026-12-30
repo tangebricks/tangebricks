@@ -81,6 +81,7 @@ const REFUSED: ReadonlyArray<[label: string, path: (p: string) => string, init: 
   ["MCP: missing arguments", () => "/api/mcp", (p) => mcpCall("apply_ops", { project: p })],
   ["MCP: a change that does not fit", () => "/api/mcp", (p) => mcpCall("apply_ops", { project: p, baseRevision: 0, ops: [badOp] })],
   ["MCP: an unknown brick", () => "/api/mcp", (p) => mcpCall("enable_brick", { project: p, bricks: ["no-such-brick"] })],
+  ["MCP: a connection request without a reason", () => "/api/mcp", (p) => mcpCall("request_connection", { project: p, provider: "slack", reason: "" })],
   ["MCP: deploy", () => "/api/mcp", (p) => mcpCall("deploy_apply", { project: p, env: "preview" })],
   ["proposal accept", (p) => `/api/projects/${p}/proposals/prop_none/accept`, () => post({})],
   ["proposal reject", (p) => `/api/projects/${p}/proposals/prop_none/reject`, () => post({})],
@@ -333,7 +334,7 @@ describe("two organizations and one name", () => {
         actorId: "u1",
         secrets: [{ name: "APP_SECRET", requiredByBrick: "core-auth" }],
       });
-    expect((await store(a.orgId)).map((s) => s.created)).toEqual([false]);
+    await expect(store(a.orgId)).rejects.toMatchObject({ status: 404 });
     expect(await studioEnv.STUDIO_DB.prepare("SELECT 1 AS x FROM studio_secret_vault WHERE project_id = ?").bind(name).first()).toBeNull();
     expect((await store(b.orgId)).map((s) => s.created)).toEqual([true]);
   });
