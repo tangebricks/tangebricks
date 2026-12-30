@@ -68,6 +68,14 @@ import { FIRST_WRITE_TOOLS, claimProject, projectRemoved, refusalAsIssues } from
 import { createApprovalReleaseMiddleware, currentBlueprintRevision, gateDestructiveAction, holdRevertTo, revertApprovalBinding } from "./approval-gate.ts";
 import { projectHasLiveProduction } from "./live-production.ts";
 import {
+  getProjectAssembleCount,
+  getStudioSandboxPlatform,
+  resetStudioDeployTestState,
+  studioMemorySandboxPlatform,
+  studioProjectAssembleCounts,
+  studioSandboxPlatformFor,
+} from "./studio-sandbox-platform.ts";
+import {
   projectWorkerSecretBindings,
   requireProjectSecret,
   requireTelemetrySecret,
@@ -114,7 +122,7 @@ import {
 import type { StudioAuditLogInput, StudioAuthSession, StudioAuthUser, StudioCaller, StudioMcpScope, StudioOrgRole, StudioOrgRoleInput } from "./auth.ts";
 import { BlueprintDO, STUDIO_API_MIGRATION_SQL, ensureStudioD1Schema, generateBatchSummary } from "./blueprint-do.ts";
 import { oneSchemaCheckPerRequest } from "./studio-schema-check.ts";
-import { DurableSandboxPlatform, SandboxDO, TEST_STORE_SANDBOX_ID, selectSandboxPlatform } from "./sandbox-do.ts";
+import { DurableSandboxPlatform, SandboxDO, TEST_STORE_SANDBOX_ID } from "./sandbox-do.ts";
 import type { ProjectDataStoreKind, SandboxDoNamespace, TestStoreStatus } from "./sandbox-do.ts";
 import { ProjectDataSchemaError, ProjectDataStoreError, applyCreateOnlySchema } from "./project-data-schema.ts";
 import { defaultSandboxIdFor } from "./project-purge.ts";
@@ -302,7 +310,6 @@ import {
   getStudioControlPlane,
   getStudioFakeControlPlane,
   getStudioVerificationClient,
-  resetStudioFakeControlPlanes,
   studioDeployClientMode,
   StudioDeployClientConfigError,
 } from "./deploy-client.ts";
@@ -320,6 +327,7 @@ export {
 };
 export type { StudioDeployClientEnv, StudioDeployOptions };
 export { requireTelemetrySecret, studioTelemetryScope };
+export { getProjectAssembleCount, getStudioSandboxPlatform, resetStudioDeployTestState, studioSandboxPlatformFor };
 import { SANDBOX_SAMPLE_ROW_LIMIT, sandboxSampleRows } from "./sandbox-sample.ts";
 import { handleDataBrowserRequest, isImmutableLedgerTable, workspaceHasBrowsableData } from "../../../packages/deploy/src/worker/data-browser.ts";
 import type {
@@ -805,23 +813,6 @@ const OAUTH_APP_NOT_CONFIGURED = (appSlug: string) => ({
   error: { code: "OAUTH_APP_NOT_CONFIGURED", message: `Studio has no OAuth sign-in for "${appSlug}"` },
 });
 
-const studioProjectAssembleCounts = new Map<string, number>();
-/** The in-memory hosted sandbox platform: tests and local harnesses only (PX_SANDBOX_PLATFORM=memory), see below. */
-let studioMemorySandboxPlatform = new SandboxDispatchPlatform();
-
-/** Test-only: the in-memory platform the suite runs on (PX_SANDBOX_PLATFORM=memory in vitest.workers.config.ts). */
-export function getStudioSandboxPlatform(): SandboxDispatchPlatform {
-  return studioMemorySandboxPlatform;
-}
-
-/**
- * Story 8.15: the hosted sandbox platform for a project. In a deployed Studio each project sandbox is its own Durable
- * Object (SANDBOX_DO), so every isolate reaches the same sandbox; the in-memory platform is for tests only.
- */
-export function studioSandboxPlatformFor(env: Pick<StudioApiEnv, "SANDBOX_DO" | "PX_SANDBOX_PLATFORM" | "PX_ENVIRONMENT">, project: string): SandboxPlatform {
-  return selectSandboxPlatform(env, project, () => studioMemorySandboxPlatform);
-}
-
 export interface StudioSandboxSummary {
   sandboxId: string;
   projectId: string;
@@ -1063,23 +1054,6 @@ async function loadProjectSandboxSummary(
       d1BytesUsed,
     },
   };
-}
-
-export function getProjectAssembleCount(project: string, revision?: number): number {
-  if (revision !== undefined) {
-    return studioProjectAssembleCounts.get(`${project}:r${revision}`) ?? 0;
-  }
-  return studioProjectAssembleCounts.get(project) ?? 0;
-}
-
-/**
- * Test-only reset. `createSandboxD1` lets a test stand a real D1 binding in for each sandbox database (the default is
- * the platform's lightweight in-memory D1).
- */
-export function resetStudioDeployTestState(options?: { createSandboxD1?: (sandboxId: string, dbName: string) => D1Like }): void {
-  resetStudioFakeControlPlanes();
-  studioProjectAssembleCounts.clear();
-  studioMemorySandboxPlatform = new SandboxDispatchPlatform(options?.createSandboxD1 ? { createD1: options.createSandboxD1 } : undefined);
 }
 
 function createOrgScopedBlueprintClient(env: StudioApiEnv, orgId: string, role: StudioOrgRole, create: boolean): BlueprintClient {
