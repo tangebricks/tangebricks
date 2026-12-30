@@ -84,8 +84,8 @@
   "dropOffRate": 0,
   "cp9TriggerFired": false,
   "provenance": {
-    "generatedAt": "2026-12-30T13:13:04.280Z",
-    "gitSha": "a6ff41231e9c60cfd6d0cda1389783288b70fdb4",
+    "generatedAt": "2026-12-30T14:01:16.029Z",
+    "gitSha": "a5bddf05cc24346c4c1c5d2bd9a689f09149c5c3",
     "gitDirty": false,
     "generator": "scripts/beta-funnel-report.ts",
     "inputKind": "measured"
