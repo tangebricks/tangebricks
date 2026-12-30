@@ -363,7 +363,7 @@ export function createSecretRoutes() {
 
     if (isAgentCaller) {
       await recordStudioAuditLog(db, {
-        // Story 16: the project's own org when the caller is a member of it, never a client-named one.
+        // Story 16: the project's own org, never a client-named one.
         orgId: await auditOrgOf(db, resolved.caller, project),
         projectId: project,
         actorType: "agent",

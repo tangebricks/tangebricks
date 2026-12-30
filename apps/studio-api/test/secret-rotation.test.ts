@@ -298,14 +298,15 @@ describe("nothing is reported as done that was not", () => {
     expect([await vault(w, "sec_gone"), await held(w, "sec_gone")]).toEqual([null, null]);
   });
 
-  it("a refused delete is in the audit log, in the project's own organization or in none", async () => {
+  it("a refused delete is in the audit log, in the project's own organization, short for someone outside it", async () => {
     const w = await world();
     const other = await world();
     const res = await call(`/api/projects/${w.project}/secrets/sec_any`, { token: other.token, orgId: other.orgId, method: "DELETE" });
     expect([403, 404]).toContain(res.status);
     const rows = await audits(w, "secret.delete");
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ status: "forbidden", orgId: "unassigned" });
+    expect(rows[0]).toMatchObject({ status: "forbidden", orgId: w.orgId });
+    expect(rows[0]!.details).toEqual({ code: "FORBIDDEN_ORG", outsider: true });
   });
 
   it("two saves of one ref at the same moment never mix: the rows agree, and the one not saved says so", async () => {

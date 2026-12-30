@@ -53,7 +53,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Studio: a stored Cloudflare token says only what was checked.** A token saved without a check (the Connected apps
   screen does this for an analytics token) no longer shows a check time or permissions nobody confirmed, and no deploy
   picks it by itself until a Re-check passes. A Re-check of an expired token asks Cloudflare again instead of failing, and
-  takes no other token in its body. Tokens saved before this version keep what was recorded for them. When the token a new one replaces can't be removed, Studio says so.
+  takes no other token in its body. A token with
+  a check time but no check result, as earlier versions could save, is not picked by itself either: run Re-check once. When the token a new one replaces can't be removed, Studio says so.
+- **Studio's "Continue with GitHub" works.** It starts the sign-in, comes back to the page you asked for, and says so when
+  you cancelled or GitHub refused. It shows only where Studio has `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`.
+- **Studio: an owner can repair environments recorded under another organization.** Connecting Cloudflare to such a project
+  answers 409 `ENVIRONMENT_ORG_CONFLICT`. `GET /api/projects/<project>/environment-repair` now says what a repair removes,
+  and a POST there with its `confirmWith` does it, with an audit row. The saved account, token and record of what is
+  deployed go; the project, its secrets and everything in Cloudflare stay. Connect Cloudflare again afterwards, and read
+  the plan: it is one for a first deploy.
+- **Studio records projects and deployments where they belong.** Creating a project answers 409 when its name was taken or
+  removed meanwhile. A project's deployment history and rollbacks use its own organization's deployments only. A deploy or
+  rollback whose environment was removed meanwhile answers 409 `DEPLOYMENT_NOT_RECORDED` instead of success. When a
+  Cloudflare token was connected but the log could not be written, the answer is still a success, with `notRecorded`.
+- **Studio's audit log keeps refusals of people outside the organization short.** Each shows who, the action and the reason,
+  and there is a daily limit; a row says when it was reached. Refusals of members are recorded as before.
 - **Two sign-ins with the same GitHub or Google account at the same moment both work.** They could leave the user with a
   provider sign-in that no longer worked; core-auth 3.0.0's migration repairs that.
 - **The reference app shows a form only when it is its turn.** "Enter your code" and others were on the page all the time.

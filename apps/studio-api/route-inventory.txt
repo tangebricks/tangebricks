@@ -52,6 +52,9 @@ POST /api/auth/logout
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     calls createStudioBetterAuth
+GET /api/auth/methods
+    runs m1 m2 m3
+    NO CHECK FOUND
 GET /api/auth/me
     runs m1 m2 m3
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
@@ -879,6 +882,7 @@ POST /api/orgs/:orgId/cloudflare-tokens/verify-and-save
     refuses refusal.status if refusal [when requestedProject]
     guard verifyDeployTokenForRoute(c.env, plaintextToken, parsed.data.accountId, appOptions.deploy) -> exits if !verified.ok with its own answer
     calls completeTokenConnection
+    calls discardedWhileChecked
 POST /api/orgs/:orgId/cloudflare-tokens/:tokenRef/recheck
     runs m1 m2 m3
     csrf refused
@@ -893,6 +897,7 @@ POST /api/orgs/:orgId/cloudflare-tokens/:tokenRef/recheck
     calls recordStudioAuditLog
     guard verifyDeployTokenForRoute(c.env, tokenToVerify, existingMeta.accountId, appOptions.deploy) -> exits if !recheckVerified.ok with its own answer
     calls completeTokenConnection
+    calls discardedWhileChecked
 POST /api/orgs/:orgId/connected-projects
     runs m1 m2 m3
     csrf refused
@@ -1077,6 +1082,7 @@ POST /api/projects/:project/environments/:envName/rollback
     guard refuseRollback(409, "RESTORE_POINT_UNVERIFIED", `Cloudflare did not confirm the D1 restore point taken at ${restorePoint.createdAt} (${why}); it may be past D1 Time Travel's retention. Nothing was changed${schema.codeOnlyAllowed ? "; roll back without restoreData to revert the code only (the data is kept)." : ", and the code-only rollback is refused as well; deploy a fix forward instead."}`) -> returned [when restorePoint]
     calls prepareRealWorkerUpload
     calls failRealDeploy
+    guard refuseUnrecordedDeployment(db, recordedRollback, { orgId: authz.orgId, project, envName, author: resolved.caller.author, deployId, action: "environment.rollback", applied: applyResult})
 GET /api/projects/:project/environments/:envName/data/workspaces
     runs m1 m2 m3
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
@@ -1240,6 +1246,14 @@ PATCH /api/projects/:project/settings/retention
     runs m1 m2 m3
     csrf refused
     calls handleUpdateProjectRetentionSettings
+GET /api/projects/:project/environment-repair
+    runs m1 m2 m3
+    guard authorizeOwner(c) -> exits if found instanceof Response with its own answer
+POST /api/projects/:project/environment-repair
+    runs m1 m2 m3
+    csrf refused
+    guard authorizeOwner(c) -> exits if found instanceof Response with its own answer
+    calls studioAuditLogStatements
 
 ## Functions of studio-api these reach that hold a check
 
@@ -1282,6 +1296,14 @@ authorizeOrgTokenCustody
     refuses its own answer if caller.kind === "mcp_token"
     test caller.kind === "mcp_token" -> exits if caller.kind === "mcp_token" with its own answer
     refuses its own answer if !hasConnectScope [when caller.kind === "mcp_token"]
+authorizeOwner
+    body 8e423c26
+    guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
+    refuses 401 if !resolved.ok
+    guard authorizeProjectAccess(db, caller, project, "read") -> no exit found on its result
+    test authz.role === "owner" -> exits if allowed with its own answer
+    test caller.kind === "session" -> exits if allowed with its own answer
+    calls recordStudioAuditLog
 authorizeProjectAccess
     body fed53174
     refuses its own answer if caller.kind === "mcp_token"
@@ -1361,11 +1383,14 @@ createStudioBetterAuth
     guard requireStudioSecret("BETTER_AUTH_SECRET", env.BETTER_AUTH_SECRET) -> no exit found on its result
 decideApprovalRequest
     refuses its own answer if current === "expired"
+discardedWhileChecked
+    calls recordStudioAuditLog
 ensurePersonalDefaultOrg
     sql "SELECT org_id FROM studio_org_members WHERE user_id = ? LIMIT 1" -> exits if existing with a return
 executeEnvironmentDeployment
     calls prepareRealWorkerUpload
     calls failRealDeploy
+    guard refuseUnrecordedDeployment(db, recordedDeploy, { orgId, project, envName, author: caller.author, deployId, action: "environment.deploy", applied: applyResult})
     calls recordStudioAuditLog
 explainMemberWriteMiss
     sql "SELECT role FROM studio_org_members WHERE org_id = ? AND user_id = ? LIMIT 1" -> exits if !caller || !roles.includes(caller.role) with its own answer
@@ -1519,6 +1544,8 @@ handleUpdateProjectRetentionSettings
     calls recordStudioAuditLog
 inviteCallerRoles
     test role === "owner" -> returned
+isOrgActor
+    sql "SELECT 1 AS n FROM studio_org_members WHERE org_id = ?1 AND user_id = ?2 UNION ALL SELECT 1 FROM studio_mcp_tokens WHERE org_id = ?1 AND id = ?2 LIMIT 1" -> no exit found on its result
 kitRefusal
     body 8ace9b3d
 mcpMethodNotAllowed
@@ -1572,9 +1599,10 @@ prunePushSubscriptions
 pushRateLimited
     body 075d9129
 recordStudioAuditLog
-    test entry.actorType === "agent" -> no exit found on its result
+    calls isOrgActor
+    calls studioAuditLogStatements
 refuseConnectingProject
-    body 94d8a483
+    body 7ea36d06
 refuseMcpTokenOnOrgRoute
     body e3ee697a
     test caller.kind !== "mcp_token" -> exits if caller.kind !== "mcp_token" with its own answer
@@ -1594,6 +1622,9 @@ refuseTokenOnMembersRoute
 refuseTokenOnMyInvites
     body 9f9c19b5
     test caller.kind === "session" -> returned
+refuseUnrecordedDeployment
+    body 95cb073b
+    calls recordStudioAuditLog
 releaseApproval
     calls recordStudioAuditLog
 removeMember
@@ -1644,6 +1675,8 @@ signInRefusal
     body c97003bd
 simulationHookRefusal
     body 4b3c5716
+studioAuditLogStatements
+    test entry.actorType === "agent" -> no exit found on its result
 studioMcpInitializeResult
     test caller.kind === "mcp_token" -> returned
 studioMcpToolList

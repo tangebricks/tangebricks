@@ -154,12 +154,17 @@ export function parseTokenScopes(raw: string): string[] {
     .filter(Boolean);
 }
 
+/** GitHub sign-in is configured only when both credentials are provided. */
+function githubSignIn(env: StudioApiEnv) {
+  const clientId = env.GITHUB_CLIENT_ID?.trim();
+  const clientSecret = env.GITHUB_CLIENT_SECRET?.trim();
+  return clientId && clientSecret ? { github: { clientId, clientSecret } } : {};
+}
+
 export function createStudioBetterAuth(env: StudioApiEnv, requestUrl?: string, sessionDurationSeconds = 86400, requestHeaders?: Headers) {
   const origin = requestUrl ? new URL(requestUrl).origin : "http://localhost";
   // No fallback: a missing signing secret must fail loudly, never sign sessions with a value written in source.
   const secret = requireStudioSecret("BETTER_AUTH_SECRET", env.BETTER_AUTH_SECRET);
-  const githubClientId = env.GITHUB_CLIENT_ID?.trim();
-  const githubClientSecret = env.GITHUB_CLIENT_SECRET?.trim();
   // Story 0.14: every session setting explicit (cookie flags, trusted origins from PX_ALLOWED_ORIGINS, rate limit),
   // and session tokens stored as sha256 digests.
   const hardening = hardenedBetterAuthOptions({
@@ -183,8 +188,9 @@ export function createStudioBetterAuth(env: StudioApiEnv, requestUrl?: string, s
       enabled: true,
       minPasswordLength: 8,
     },
-    // GitHub sign-in is configured only when both credentials are provided.
-    socialProviders: githubClientId && githubClientSecret ? { github: { clientId: githubClientId, clientSecret: githubClientSecret } } : {},
+    socialProviders: githubSignIn(env),
+    // Where a sign-in ends that cannot say which page it came from (its state is gone or too old).
+    onAPIError: { errorURL: "/sign-in" },
     plugins: [bearer(), ownScopesPlugin],
   });
 }
@@ -455,8 +461,76 @@ async function computeAuditIpHash(request?: Request | null, explicitIpHash?: str
   return `sha256:${digest.slice(0, 16)}`;
 }
 
+/** Refused callers from outside an organization: how many rows a day its log takes from one person, and from all together. */
+const OUTSIDER_AUDIT_ROWS_PER_DAY = { person: 3, all: 20 };
+
+/**
+ * Records `entry` in its organization's log. A refusal of someone who is not in that organization is recorded there too, so
+ * its people see who tried, but shortly: the action and the reason, once a day per person and action, and only
+ * OUTSIDER_AUDIT_ROWS_PER_DAY rows; one more row says when the last of them was used. Nothing the caller wrote goes along,
+ * only a project or an MCP token that is the organization's.
+ */
 export async function recordStudioAuditLog(db: D1Like, entry: StudioAuditLogInput): Promise<void> {
   await ensureStudioD1Schema(db);
+  if (entry.status !== "forbidden" || (await isOrgActor(db, entry.orgId, entry.actorId))) {
+    await db.batch(await studioAuditLogStatements(db, entry));
+    return;
+  }
+  const { orgId, actorType, actorId, action, status, ipHash, request } = entry;
+  const project = entry.projectId
+    ? await db.prepare("SELECT project_id FROM projects WHERE project_id = ? AND org_id = ?").bind(entry.projectId, orgId).first<{ project_id: string }>()
+    : null;
+  const { code, tokenId } = { ...entry.details, ...entry.metadata };
+  const ownToken = typeof tokenId === "string" && (await isOrgActor(db, orgId, tokenId)) ? tokenId : null;
+  const details = { ...(typeof code === "string" ? { code } : {}), ...(ownToken ? { tokenId: ownToken } : {}), outsider: true };
+  const today = `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`;
+  const outsiders = "SELECT COUNT(*) FROM studio_audit_logs WHERE org_id = ?1 AND ts >= ?2 AND json_extract(metadata_json, '$.outsider') = 1";
+  await db.batch([
+    ...(await studioAuditLogStatements(
+      db,
+      { orgId, projectId: project?.project_id ?? null, targetRef: ownToken, actorType, actorId, action, status, ipHash, request, details },
+      {
+        sql: `(?1 = 'unassigned' OR EXISTS (SELECT 1 FROM studio_orgs WHERE id = ?1))
+          AND (${outsiders}) < ?3 AND (${outsiders} AND actor_id = ?4) < ?5 AND (${outsiders} AND actor_id = ?4 AND action = ?6) = 0`,
+        binds: [orgId, today, OUTSIDER_AUDIT_ROWS_PER_DAY.all, actorId, OUTSIDER_AUDIT_ROWS_PER_DAY.person, action],
+      },
+    )),
+    ...(await studioAuditLogStatements(
+      db,
+      {
+        orgId,
+        actorType: "agent",
+        actorId: "studio",
+        action: OUTSIDER_LIMIT_ACTION,
+        status: "limited",
+        details: { message: "This log lists no more refusals of people outside the organization today." },
+      },
+      {
+        sql: `(${outsiders}) >= ?3 AND NOT EXISTS (SELECT 1 FROM studio_audit_logs WHERE org_id = ?1 AND ts >= ?2 AND action = ?4)`,
+        binds: [orgId, today, OUTSIDER_AUDIT_ROWS_PER_DAY.all, OUTSIDER_LIMIT_ACTION],
+      },
+    )),
+  ]);
+}
+
+const OUTSIDER_LIMIT_ACTION = "audit.outsiders_limited";
+
+/** Whether an id (of a user, or of an MCP token) is one of the organization's. */
+async function isOrgActor(db: D1Like, orgId: string, actorId: string): Promise<boolean> {
+  const row = await db
+    .prepare(
+      "SELECT 1 AS n FROM studio_org_members WHERE org_id = ?1 AND user_id = ?2 UNION ALL SELECT 1 FROM studio_mcp_tokens WHERE org_id = ?1 AND id = ?2 LIMIT 1",
+    )
+    .bind(orgId, actorId.replace(/^(user|agent):/, ""))
+    .first();
+  return row !== null;
+}
+
+/**
+ * The statements that record `entry`, for a batch that also makes the change it is about. With `when`, a condition over
+ * `binds` (numbered from ?1), the row is written only if it holds at that point of the batch.
+ */
+export async function studioAuditLogStatements(db: D1Like, entry: StudioAuditLogInput, when: { sql: string; binds: unknown[] } = { sql: "1", binds: [] }) {
   const id = `audit_${crypto.randomUUID()}`;
   const nowIso = new Date().toISOString();
   const actorPrefix = entry.actorType === "agent" ? "agent:" : "user:";
@@ -479,7 +553,7 @@ export async function recordStudioAuditLog(db: D1Like, entry: StudioAuditLogInpu
     (typeof mergedMetadata.targetRef === "string" && mergedMetadata.targetRef.trim() ? mergedMetadata.targetRef.trim() : (entry.projectId ?? entry.orgId));
   const ipHash = await computeAuditIpHash(entry.request, entry.ipHash);
 
-  await db.batch([
+  return [
     db.prepare(
       "CREATE TRIGGER IF NOT EXISTS trg_studio_audit_logs_no_update BEFORE UPDATE ON studio_audit_logs BEGIN SELECT RAISE(ABORT, 'AUDIT_LOG_IMMUTABLE: UPDATE and DELETE are forbidden on studio_audit_logs'); END",
     ),
@@ -488,18 +562,12 @@ export async function recordStudioAuditLog(db: D1Like, entry: StudioAuditLogInpu
     ),
     db
       .prepare(
-        `INSERT INTO studio_audit_log (
-          id, org_id, project_id, actor_type, actor_id, action, status, details_json, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(id, entry.orgId, entry.projectId ?? null, entry.actorType, entry.actorId, entry.action, entry.status, detailsJson, nowIso),
-    db
-      .prepare(
         `INSERT INTO studio_audit_logs (
           id, ts, org_id, project_id, actor_type, actor_id, actor, action, status, target_ref, metadata_json, details_json, ip_hash, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) SELECT ${Array.from({ length: 14 }, (_, n) => `?${when.binds.length + n + 1}`).join(", ")} WHERE ${when.sql}`,
       )
       .bind(
+        ...when.binds,
         id,
         nowIso,
         entry.orgId,
@@ -515,7 +583,13 @@ export async function recordStudioAuditLog(db: D1Like, entry: StudioAuditLogInpu
         ipHash,
         nowIso,
       ),
-  ]);
+    db
+      .prepare(
+        `INSERT INTO studio_audit_log (id, org_id, project_id, actor_type, actor_id, action, status, details_json, created_at)
+         SELECT id, org_id, project_id, actor_type, actor_id, action, status, details_json, created_at FROM studio_audit_logs WHERE id = ?`,
+      )
+      .bind(id),
+  ];
 }
 
 export async function queryStudioAuditLogs(
@@ -1730,6 +1804,9 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
     }
     return c.json({ ok: true });
   });
+
+  // Public: which providers the sign-in page offers. Their names only.
+  router.get("/api/auth/methods", (c) => c.json({ social: Object.keys(githubSignIn(c.env)) }));
 
   router.get("/api/auth/me", async (c) => {
     const resolved = await resolveStudioCaller(c.env, c.req.raw);
@@ -3470,18 +3547,18 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
       }
     }
 
-    await db
-      .prepare(
-        `INSERT INTO projects (project_id, org_id, current_revision, semantic_hash, updated_at)
-         VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(project_id) DO UPDATE SET
-           org_id = excluded.org_id,
-           current_revision = excluded.current_revision,
-           semantic_hash = excluded.semantic_hash,
-           updated_at = excluded.updated_at`,
-      )
-      .bind(projectSlug, orgId, initialRevision, initialHash, nowIso)
+    // The row is there (found above, or claimed by this request). Only this organization's own is set up.
+    const setUp = await db
+      .prepare("UPDATE projects SET current_revision = ?, semantic_hash = ?, updated_at = ? WHERE project_id = ? AND org_id = ?")
+      .bind(initialRevision, initialHash, nowIso, projectSlug, orgId)
       .run();
+    if (setUp.meta?.changes !== 1) {
+      const holder = await db.prepare("SELECT org_id FROM projects WHERE project_id = ? LIMIT 1").bind(projectSlug).first<{ org_id: string }>();
+      const error = holder
+        ? { code: "PROJECT_ALREADY_EXISTS", message: `Project "${projectSlug}" belongs to another organization` }
+        : { code: "PROJECT_NOT_CREATED", message: `Project "${projectSlug}" was removed while it was being created; create it again` };
+      return c.json({ error }, 409);
+    }
 
     let templateImport: Response | null = null;
     if (c.env.BLUEPRINT_DO) {

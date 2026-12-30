@@ -398,12 +398,12 @@ export async function writeSecretRefs(p: {
   return { ok: false, status: status >= 400 && status < 500 ? 422 : 502, error: { code: p.refusal.code, message: `${p.refusal.message}${reason}` } };
 }
 
-/** The organization a refused request is recorded in: the project's own when the caller is a member of it, never one the request names. */
+/**
+ * The organization a refused request is recorded in: the token's own, or the project's; never one the request names.
+ * recordStudioAuditLog keeps the row short when the caller is not in that organization.
+ */
 export async function auditOrgOf(db: D1Like, caller: StudioCaller, project: string): Promise<string> {
   if (caller.kind === "mcp_token") return caller.orgId;
-  const row = await db
-    .prepare(`SELECT p.org_id FROM projects p JOIN studio_org_members m ON m.org_id = p.org_id AND m.user_id = ? WHERE p.project_id = ? LIMIT 1`)
-    .bind(caller.userId, project)
-    .first<{ org_id: string }>();
+  const row = await db.prepare("SELECT org_id FROM projects WHERE project_id = ? LIMIT 1").bind(project).first<{ org_id: string }>();
   return row?.org_id ?? "unassigned";
 }

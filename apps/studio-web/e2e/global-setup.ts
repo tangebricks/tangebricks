@@ -18,6 +18,7 @@ import { createNodeSandboxDurableObjectNamespace } from "../../../scripts/lib/no
 import { generateVapidPair } from "../../../scripts/lib/vapid-pair.ts";
 import type { StudioApiEnv } from "../../studio-api/src/index.ts";
 import { e2eConnectedProjectOptions } from "./connected-project-stubs.ts";
+import { GITHUB_STAND_IN_ENV, answerForGitHub } from "./github-stand-in.ts";
 
 // Story 2.14: the app with stubs for a connected project's status endpoint and Cloudflare's Analytics Engine SQL API.
 const studioApp = createStudioApiApp(e2eConnectedProjectOptions);
@@ -610,6 +611,7 @@ export default async function globalSetup() {
   const studioWebRoot = resolve(import.meta.dirname, "..");
   const viteEntry = pathToFileURL(resolve(studioWebRoot, "node_modules/vite/dist/node/index.js")).href;
 
+  answerForGitHub();
   const studioDb = createSqliteD1();
   let studioEnv!: StudioApiEnv;
   const doNamespace = createNodeDurableObjectNamespace(() => studioEnv);
@@ -630,6 +632,7 @@ export default async function globalSetup() {
     // Story R53: the e2e backend deploys to the in-memory fake, chosen explicitly (refused in production).
     PX_DEPLOY_CLIENT: "fake",
     PX_ENVIRONMENT: "test",
+    ...GITHUB_STAND_IN_ENV,
     // Story 12.3: a VAPID pair made fresh per run (no private key is committed; nothing is really pushed here).
     ...(await e2eVapid()),
     // Test-only (story 0.21): every spec signs in as the same seeded users (alice, viewer) from one local IP, so the

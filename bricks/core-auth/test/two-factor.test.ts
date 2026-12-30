@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { Hono } from "hono";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { PX_RATE_LIMITS_DDL, applyMigration, secondFactorOf, unsealJson } from "@tangebricks/sdk";
 import type { D1Like } from "@tangebricks/sdk";
 import { accountDeletionGuard, createWorkspaceRoutes, workspaceMiddleware } from "@tangebricks/multi-workspace";
@@ -597,6 +597,9 @@ describe("the second step", () => {
   });
 
   test("the day's limit holds after the short window has passed, and codes tried when adding a passkey count", async () => {
+    // The day's window ends at midnight UTC, so the test runs at noon: a retry-after of today's last minutes would be short.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date().setUTCHours(12, 0, 0, 0) });
+    onTestFinished(() => void vi.useRealTimers());
     const user = await enrolled(); // one try
     const wrong = await wrongCode(user);
     const forgetShortWindow = () => db.prepare("DELETE FROM px_rate_limits WHERE key NOT LIKE '%auth-two-factor-account-day%'").run();

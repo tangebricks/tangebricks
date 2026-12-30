@@ -15,6 +15,7 @@ import approvalsSql from "../migrations/0006_approval_requests.sql?raw";
 import { app as studioApp } from "../src/index.ts";
 import type { StudioApiEnv } from "../src/index.ts";
 import { phoneAcceptRefusal, phoneApproveRefusal } from "../src/phone-decisions.ts";
+import { joinOrgDirectly } from "./org-member.ts";
 
 const rawEnv = env as unknown as StudioApiEnv;
 const studioDb = rawEnv.STUDIO_DB as D1Like;
@@ -238,6 +239,7 @@ describe("Story 12.5: an unknown risk fails closed on the phone path", () => {
 
   it("refuses a marked accept when the suggestion can't be read, has no risk, or the read throws; a missing one is left to the accept", async () => {
     const w = await world();
+    await joinOrgDirectly(studioDb, w.orgId, "usr_phone_check", "owner");
     const base = { db: studioDb, request: marked, orgId: w.orgId, project: w.project, actor, proposalId: "prop_unknown" };
     for (const blueprint of [
       blueprintAnswering(() => Response.json({ error: { code: "INTERNAL" } }, { status: 500 })),
@@ -255,6 +257,7 @@ describe("Story 12.5: an unknown risk fails closed on the phone path", () => {
 
   it("reads the suggestion as the Inbox listing does, with the live-production answer", async () => {
     const w = await world();
+    await joinOrgDirectly(studioDb, w.orgId, "usr_phone_check", "owner");
     const seen: string[] = [];
     const normal = blueprintAnswering(() => Response.json({ proposal: { risk: { level: "normal", reasons: [] } } }), seen);
     expect(
@@ -265,6 +268,7 @@ describe("Story 12.5: an unknown risk fails closed on the phone path", () => {
 
   it("refuses a marked approve when the request can't be read", async () => {
     const w = await world();
+    await joinOrgDirectly(studioDb, w.orgId, "usr_phone_check", "owner");
     const approvalId = await request(w, "normal");
     // The approval requests table can't be read; everything else (the audit log) works.
     const broken = new Proxy(studioDb as object, {
