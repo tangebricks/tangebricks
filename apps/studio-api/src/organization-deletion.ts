@@ -44,7 +44,7 @@ const OURS = "EXISTS (SELECT 1 FROM studio_deletions WHERE kind = 'organization'
 /** A row of deploy_tokens with which Studio may still have access at Cloudflare. */
 const LIVE_SIGN_IN = "(auth_kind IS 'oauth' AND ciphertext IS NOT NULL)";
 
-function deleteOrganizationStatements(db: D1Like, orgId: string, person: string, at: string, nowMs: number): D1Statement[] {
+export function deleteOrganizationStatements(db: D1Like, orgId: string, person: string, at: string, nowMs: number): D1Statement[] {
   const now = Object.entries(STORED_TABLES).filter(([, stored]) => stored.orgDelete === "now" && stored.org);
   const { sandbox, environment } = deployRunningSince(nowMs);
   const ours = (sql: string) => db.prepare(`${sql} AND ${OURS}`).bind(orgId, person, at);

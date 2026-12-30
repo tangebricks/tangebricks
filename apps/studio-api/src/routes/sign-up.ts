@@ -15,6 +15,7 @@ import * as controls from "../sign-up-controls.ts";
 import { studioSandboxPlatformFor } from "../studio-sandbox-platform.ts";
 import { usageOverview } from "../usage-limits.ts";
 import { createKeyRoutes } from "./root-keys.ts";
+import { createRestoreRoutes } from "./restore.ts";
 import { createSuspensionRoutes } from "./suspensions.ts";
 
 type Ctx = Context<{ Bindings: StudioApiEnv }>;
@@ -36,7 +37,7 @@ const DEPLOY_PATH = /^\/api\/projects\/[^/]+\/(sandbox\/(deploy|promote-to-byoc)
  * below, which check for an operator themselves: a Studio whose email fails must not keep its operator from the switches.
  */
 const WITHOUT_CONFIRMED_EMAIL =
-  /^\/api\/(auth\/|me\/email\/|sign-up\/|admin\/sign-up(\/|$)|admin\/switches\/|admin\/suspensions(\/|$)|admin\/keys(\/|$)|admin\/deletions\/)/;
+  /^\/api\/(auth\/|me\/email\/|sign-up\/|admin\/sign-up(\/|$)|admin\/switches\/|admin\/suspensions(\/|$)|admin\/keys(\/|$)|admin\/deletions\/|admin\/restore\/)/;
 /** Signing in to an app saves a credential, and it does so on GET too. */
 const CHANGES_ON_GET = /^\/api\/(projects\/[^/]+\/)?connections\/oauth\//;
 
@@ -229,6 +230,7 @@ export function createSignUpRoutes(): Hono<{ Bindings: StudioApiEnv }> {
   );
 
   router.route("/", createSuspensionRoutes());
+  router.route("/", createRestoreRoutes());
   router.route("/", createKeyRoutes());
 
   // Story 16.8: goes on with deletions that could not be finished at once, whoever began them.

@@ -18,6 +18,7 @@ Set these on the `studio-api` Worker.
 | `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` (a secret) | A Cloudflare Turnstile bot check on sign-up and the waiting list. Sign-in with GitHub has no bot check of its own. Set it for any Studio that strangers can reach: without it, one person with many network addresses can use up the daily request limit below. |
 | `PX_STUDIO_LIMITS` | How much one person, one organization and the whole Studio may use. See [Usage limits](#usage-limits). |
 | `PX_STUDIO_CONTACT` | How a suspended person reaches you: an email address, a link or a short sentence. Studio shows it as text. Not needed: without it Studio only says that the account is suspended. |
+| `PX_STUDIO_CLOSED` | Any text but `off` closes Studio for everybody but its operators, for example while you put its database back. See [Close Studio](bad-days.md#close-studio). |
 | `PX_PLATFORM_OPERATORS` | The user ids, separated by commas, of the people who may use the operator routes below. |
 
 A value of `PX_SIGN_UP_MODE` that Studio does not know counts as `invite-only`, so a typing mistake does not open your Studio.
@@ -48,6 +49,7 @@ You use these as a signed-in person in `PX_PLATFORM_OPERATORS`. An agent token c
 | `POST /api/admin/deletions/finish` | Goes on with deletions that could not be finished at once. See [When an organization is deleted](#when-an-organization-is-deleted). |
 | `POST /api/admin/sign-up/invite` with `{"email": "person@example.com"}` | Invites an address for 30 days, and emails it when Studio can send email (`emailed` in the answer says whether it did). |
 | `POST /api/admin/sign-up/remove` with `{"email": "person@example.com"}` | Takes an address off the waiting list, or withdraws its invitation. |
+| `GET /api/admin/restore/access-list`, and `POST` to `/api/admin/restore/end-access`, `/close-connections` and `/check` | For going back to an earlier moment of the database, and for signing everybody out. See [When something goes wrong](bad-days.md#go-back-to-an-earlier-moment). |
 | `GET /api/admin/suspensions` | Shows who and what is suspended, with the reason, and the last suspensions and undos. See [Suspend a person or an organization](#suspend-a-person-or-an-organization). |
 | `POST /api/admin/suspensions` with `{"person": {"email": "person@example.com"}, "reason": "Sends spam"}` | Suspends a person. `{"person": {"id": "..."}}` works too, and `{"organization": {"id": "..."}}` suspends an organization. |
 | `POST /api/admin/suspensions/undo` with the same `person` or `organization` | Ends the suspension. When the account or organization was deleted meanwhile, name it by its `id`. |

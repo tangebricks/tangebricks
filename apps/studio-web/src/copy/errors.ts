@@ -33,6 +33,17 @@ const SANDBOX_LIMIT: ErrorCopy = { sentence: "The sandbox hit one of its free li
 
 export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
   // A Studio that is run for others (story 16.7)
+  STUDIO_CLOSED: { sentence: "This Studio is closed for a short time while its operators work on it.", fix: "Your work is kept. Try again later." },
+  STUDIO_NOT_CLOSED: { sentence: "Studio has to be closed for this, and it is open.", fix: "Set PX_STUDIO_CLOSED first, as docs/bad-days.md says." },
+  INVALID_RESTORE_REQUEST: { sentence: "Studio couldn't read that request.", fix: "Send it as docs/bad-days.md shows it." },
+  END_ACCESS_NOT_CONFIRMED: {
+    sentence: "Nobody was signed out, because the request did not confirm it.",
+    fix: "Send the confirmation that docs/bad-days.md shows.",
+  },
+  ACCESS_LIST_DOUBTFUL: {
+    sentence: "That access list would remove most members, so nothing was done.",
+    fix: "Check whether the list was taken from a damaged database, as docs/bad-days.md says.",
+  },
   SIGN_UPS_STOPPED: { sentence: "New accounts are stopped in this Studio for now.", fix: "If you have an account, sign in. If not, try again later." },
   ADDRESS_NOT_ACCEPTED: {
     sentence: "This Studio takes no new account with this address.",
