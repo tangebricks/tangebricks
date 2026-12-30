@@ -12,6 +12,7 @@ import { ensureStudioD1Schema, type StudioApiEnv } from "./blueprint-do.ts";
 import { retryPendingProjectPurges } from "./project-purge.ts";
 import { endUnfinishedSignIns } from "./security/cloudflare-sign-in.ts";
 import { sweepExpiredPendingDeployTokens } from "./security/token-vault.ts";
+import { oldKeysSet, resealStoredValues } from "./root-keys.ts";
 import { studioSandboxPlatformFor } from "./studio-sandbox-platform.ts";
 import { goneUses, oldDays } from "./usage-limits.ts";
 
@@ -114,6 +115,8 @@ export interface CleanUpReport {
   failed: string[];
   /** Kinds that may have more than one run deletes: the rest goes the next day. */
   unfinished: string[];
+  /** Story 16.10: only while an older key is set (root-keys.ts): how many stored values were sealed with the new one, and how many are not yet. */
+  keys?: { moved: number; left: number; unreadable: number };
 }
 
 export async function dailyCleanUp(env: StudioApiEnv, nowMs = Date.now()): Promise<CleanUpReport> {
@@ -140,6 +143,16 @@ export async function dailyCleanUp(env: StudioApiEnv, nowMs = Date.now()): Promi
     open = more;
   }
   report.unfinished = open.map(([name]) => name);
+
+  // Before what may have to open a token to end it.
+  if (oldKeysSet(env).length > 0) {
+    await step("storedSecrets", async () => {
+      const { moved, left, unreadable } = await resealStoredValues(env);
+      report.keys = { moved, left, unreadable };
+      if (left > 0) report.unfinished.push("storedSecrets");
+      return 0;
+    });
+  }
 
   await step("deletedProjects", async () => {
     const failed: string[] = [];

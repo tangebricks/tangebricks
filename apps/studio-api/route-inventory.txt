@@ -103,6 +103,14 @@ POST /api/admin/suspensions/undo
     calls asOperator
     calls recorded
     calls applySuspension
+GET /api/admin/keys
+    runs m1 m2 m3 m4
+    calls asOperator
+POST /api/admin/keys/reseal
+    runs m1 m2 m3 m4
+    csrf refused
+    calls asOperator
+    calls studioAuditLogStatements
 POST /api/admin/deletions/finish
     runs m1 m2 m3 m4
     csrf refused

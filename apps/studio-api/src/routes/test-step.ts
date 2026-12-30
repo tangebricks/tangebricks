@@ -11,7 +11,7 @@ import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import { projectDataStoreNotConfigured, resolveProjectDataStore, resolveRunDataDb } from "../project-data-store.ts";
 import type { ProjectDataSchemas } from "../project-data-store.ts";
 import type { PinnedNodeOutput, ProjectStatePayload, StudioApiEnv } from "../blueprint-do.ts";
-import { decryptSecretValue } from "../secrets-vault.ts";
+import { openVaultValue } from "../root-keys.ts";
 import { runPlace, secretServes, secretsLeftOutOfRun } from "../secret-scope.ts";
 import { secretInFieldName, storedConnectionsFor } from "../run-connections.ts";
 import { stepsForRun } from "../step-connections.ts";
@@ -126,13 +126,12 @@ export function createTestStepRoutes({ catalog, appOptions, dataSchemas }: TestS
       .bind(project)
       .all<{ ref: string; ciphertext_b64: string; iv_b64: string; env_scope: string }>();
 
-    const vaultKeySecret = c.env.PX_VAULT_KEY ?? c.env.BETTER_AUTH_SECRET;
     const unsealedByRef = new Map<string, string>();
     const secretValues = new Set<string>();
 
     for (const row of vaultRows.results ?? []) {
       try {
-        const plaintext = await decryptSecretValue(row.ciphertext_b64, row.iv_b64, vaultKeySecret);
+        const plaintext = await openVaultValue(c.env, row.ciphertext_b64, row.iv_b64);
         if (secretServes(row.env_scope, runPlace(targetEnv), { promoted: true })) unsealedByRef.set(row.ref, plaintext); // story 14.27
         if (plaintext.trim().length >= 3) {
           secretValues.add(plaintext);
@@ -481,11 +480,10 @@ export function createPinRoutes() {
       .bind(project)
       .all<{ ref: string; ciphertext_b64: string; iv_b64: string }>();
 
-    const vaultKeySecret = c.env.PX_VAULT_KEY ?? c.env.BETTER_AUTH_SECRET;
     const secretValues = new Set<string>();
     for (const row of vaultRows.results ?? []) {
       try {
-        const plaintext = await decryptSecretValue(row.ciphertext_b64, row.iv_b64, vaultKeySecret);
+        const plaintext = await openVaultValue(c.env, row.ciphertext_b64, row.iv_b64);
         if (plaintext.trim().length >= 3) {
           secretValues.add(plaintext);
         }

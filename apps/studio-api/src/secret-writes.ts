@@ -3,7 +3,7 @@
 // written in one batch, and a new value keeps everything the request does not name.
 import { HTTPException } from "hono/http-exception";
 import type { D1Like } from "@tangebricks/sdk";
-import { prepareSealedConnection, unsealConnectionCredentials } from "@tangebricks/runtime";
+import { prepareSealedConnection } from "@tangebricks/runtime";
 import type { SealedConnectionCredentials } from "@tangebricks/runtime";
 import { getBlueprintStub } from "./blueprint-stub.ts";
 import type { StudioApiEnv } from "./blueprint-do.ts";
@@ -11,6 +11,7 @@ import { recordStudioAuditLog } from "./auth.ts";
 import type { StudioCaller } from "./auth.ts";
 import { holdsProject, projectRemoved } from "./project-claim.ts";
 import { connectionEnvOf, normalScope } from "./secret-scope.ts";
+import { connectionKeyOf, openConnection, vaultKeyOf } from "./root-keys.ts";
 import { encryptSecretValue } from "./secrets-vault.ts";
 
 interface HeldVault {
@@ -102,7 +103,7 @@ export async function credentialsForNewValue(
   ref: string,
   value: string,
   authType: string,
-  connKey: string | undefined,
+  env: StudioApiEnv,
 ): Promise<{ ok: true; credentials: SealedConnectionCredentials } | WriteRefusal> {
   const fresh: SealedConnectionCredentials = isWebhookAuthType(authType)
     ? { webhookSecret: value, signingSecret: value }
@@ -115,7 +116,7 @@ export async function credentialsForNewValue(
   }
   let current: SealedConnectionCredentials;
   try {
-    current = await unsealConnectionCredentials(held.connection.ciphertext_b64, held.connection.iv_b64, connKey);
+    current = await openConnection(env, held.connection);
   } catch {
     // The stored credential can't be read any more: the new value is the repair, where one value is all there was.
     if (plainAuthType(held.connection.auth_type) === "basic") {
@@ -142,7 +143,7 @@ const refused = (code: string, message: string): WriteRefusal => ({ ok: false, s
 export async function credentialsForConnection(
   held: HeldSecret,
   input: { ref: string; authType: string; value: string | undefined; credentials: Record<string, unknown> | undefined },
-  connKey: string | undefined,
+  env: StudioApiEnv,
 ): Promise<{ ok: true; credentials: SealedConnectionCredentials; vault: SecretWrite["vault"] } | WriteRefusal> {
   const { ref, authType, value } = input;
   let credentials: SealedConnectionCredentials;
@@ -153,7 +154,7 @@ export async function credentialsForConnection(
       return { ok: false, status: 422, error: { code: "CREDENTIAL_REQUIRED", message: `Send the new value for "${ref}"; nothing was changed.` } };
     }
     if (held.connection && plainAuthType(held.connection.auth_type) === plainAuthType(authType)) {
-      const next = await credentialsForNewValue(held, ref, value!, authType, connKey);
+      const next = await credentialsForNewValue(held, ref, value!, authType, env);
       if (!next.ok) return next;
       credentials = next.credentials;
     } else {
@@ -214,7 +215,6 @@ export async function writeSecret(p: {
 }): Promise<{ ok: true; keyHint: string } | { ok: false }> {
   const { env, project, orgId, userId, held, write, nowIso } = p;
   const db = env.STUDIO_DB;
-  const vaultKey = env.PX_VAULT_KEY ?? env.BETTER_AUTH_SECRET;
   const ivOf = (table: string) => `COALESCE((SELECT iv_b64 FROM ${table} WHERE project_id = ? AND ref = ?), '')`;
   const unchanged = {
     sql: `${ivOf("px_connections")} = ? AND ${ivOf("studio_secret_vault")} = ? AND (SELECT COUNT(*) FROM studio_connections_metadata WHERE project_id = ? AND ref = ?) = ?
@@ -249,7 +249,7 @@ export async function writeSecret(p: {
       expiresAt: write.expiresAt ?? null,
       lastCheckedAt: nowIso,
     },
-    env.PX_CONN_KEY ?? vaultKey,
+    connectionKeyOf(env),
     unchanged,
   );
   // The connection is the batch's first write; the others follow only when it was made.
@@ -260,7 +260,7 @@ export async function writeSecret(p: {
   const statements = [connection.statement];
   let keyHint = connection.record.keyHint;
   if (write.vault) {
-    const sealed = await encryptSecretValue(write.vault.value, vaultKey);
+    const sealed = await encryptSecretValue(write.vault.value, vaultKeyOf(env));
     keyHint = sealed.keyHint;
     statements.push(
       db

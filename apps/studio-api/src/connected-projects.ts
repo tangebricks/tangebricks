@@ -12,7 +12,9 @@
 import { z } from "zod";
 import { DEFAULT_STATUS_PATH, EgressForbiddenError, assertPublicUrl, createPublicUrlFetch } from "@tangebricks/sdk";
 import type { D1Like, HostResolver, ProjectStatusBody } from "@tangebricks/sdk";
-import { decryptSecretValue, encryptSecretValue } from "./secrets-vault.ts";
+import type { StudioApiEnv } from "./blueprint-do.ts";
+import { openStatusKey } from "./root-keys.ts";
+import { encryptSecretValue } from "./secrets-vault.ts";
 
 /** The traffic windows an overview may ask for. */
 const CONNECTED_PROJECT_WINDOWS = { "24h": 1, "7d": 7, "30d": 30 } as const;
@@ -243,8 +245,8 @@ export async function deleteConnectedProject(db: D1Like, orgId: string, id: stri
   return true;
 }
 
-export async function readStatusKey(row: ConnectedProjectRow, vaultKey: string | undefined): Promise<string> {
-  return decryptSecretValue(row.status_key_ciphertext, row.status_key_iv, vaultKey);
+export async function readStatusKey(row: ConnectedProjectRow, env: StudioApiEnv): Promise<string> {
+  return openStatusKey(env, row.status_key_ciphertext, row.status_key_iv);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

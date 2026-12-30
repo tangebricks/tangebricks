@@ -14,6 +14,7 @@ Cloudflare's part was read in its documentation on 2026-12-31 and changes often.
 | Let something outside ask [`/healthz`](#is-studio-up) | you hear within minutes that Studio is down |
 | Turn on [Issues with an automation](#errors) | you hear about new errors, once each |
 | Set a [budget alert and spending limits](#spending) | a bad day has a known price |
+| Put the text of every [key](#keys) in a password manager | you can replace a key without anybody losing a secret |
 
 ## Daily clean-up
 
@@ -41,6 +42,8 @@ It then runs each day at 03:17 UTC. To turn it off again, set `"crons": []` and 
 | What is left of a deleted project when its delete failed before | It is tried again, five projects a day |
 
 It never touches the audit logs, invitations to an organization and suspensions: those are kept on purpose.
+
+While you [replace a key](#replace-an-encryption-key), it also encrypts up to 1,000 saved values a day with the new one.
 
 It works in small steps. What is too much for one day goes the next, and running it twice does no harm. Each run writes one line, `{"event":"daily_clean_up", ...}`, with how many rows went. When a part fails, the others are still done and the run counts as failed, under **Cron Events** of the Worker in the Cloudflare dashboard.
 
@@ -82,6 +85,104 @@ The first tells you once for each issue, when it has happened that many times, a
 It counts exceptions, answers of 500 and above, and errors Studio writes to its log. Studio writes no email address, key or message of a person there on purpose. An error's own text can still hold more, for example the name of a project, so send alerts only to a place that your operators alone can read. The logs themselves hold the address of each request and are kept some days, so name them in your privacy notice.
 
 Try it before you rely on it: make an automation with the threshold 1, and run it by hand from an issue.
+
+## Keys
+
+Studio has a few keys of its own. Everything your people save, such as tokens, passwords and API keys, is stored encrypted with them.
+
+**Keep the text of each key in a password manager from the day you make it.** Cloudflare never shows a secret again. Without the text of the old key you cannot replace it: everybody would have to save their secrets again.
+
+| Key | What it is for |
+| --- | --- |
+| `PX_VAULT_KEY` | Encrypts saved secrets, the OAuth clients of organizations and the status keys of connected projects |
+| `PX_CONN_KEY` | Encrypts the connections of projects to other services |
+| `PX_TOKEN_KEK` | Encrypts the Cloudflare tokens and Cloudflare sign-ins |
+| `PX_TELEMETRY_SECRET` | Makes the secrets that Studio and each deployed app know each other by |
+| `BETTER_AUTH_SECRET` | Signs the sign-in cookies |
+| `VAPID_PRIVATE_KEY` | Signs notifications. See [Push keys](push-vapid-keys.md#rotation) |
+
+If `PX_CONN_KEY` was not set, connections were encrypted with `PX_VAULT_KEY`. If that was not set either, `BETTER_AUTH_SECRET` was used, for saved secrets too. When you set the own key later, nothing becomes unreadable, but the older values still need the other key until you do step 3 below.
+
+### Replace an encryption key
+
+This is for `PX_VAULT_KEY`, `PX_CONN_KEY` and `PX_TOKEN_KEK`. Studio keeps working, and nothing is lost at any point. Do one after the other, and finish one before you replace the same key again.
+
+1. Set the old key under a second name: the same name with `_OLD` at the end. Only then set the new key. The other way round, saved values cannot be read in the time between. In `apps/studio-api`:
+
+   ```sh
+   pnpm exec wrangler secret put PX_VAULT_KEY_OLD   # paste the text of the key you have now
+   pnpm exec wrangler secret put PX_VAULT_KEY       # paste a new one, for example from: openssl rand -base64 32
+   ```
+
+   From now on new values are encrypted with the new key, and old ones can be read with either. `PX_TOKEN_KEK_VERSION` can stay as it is.
+
+2. **Wait an hour.** A deploy or a run that began before the change knows only the old key. If its values are encrypted with the new one while it works, it fails and has to be started again. Then see what is left: `GET /api/admin/keys`, signed in as an operator (`PX_PLATFORM_OPERATORS`). It changes nothing. `notReplacedYet` names an `_OLD` key whose text is still what new values are encrypted with: the new key is not set yet.
+
+3. Encrypt the old values again with the new key: `POST /api/admin/keys/reseal`. One call does up to 1,000 values. Repeat it until `left` is 0. You can stop at any time and go on later, and calling it twice at once does no harm. The [daily clean-up](#daily-clean-up) does the same each day while an `_OLD` key is set, so do not begin just before it runs. Each call is in the operator log.
+
+4. **Do step 3 once more the next day.** Work that began before the change may have saved a value with the old key after you looked.
+
+5. When the answer names the `_OLD` key under `notNeeded`, take it away: `pnpm exec wrangler secret delete PX_VAULT_KEY_OLD`.
+
+The answer in full:
+
+| Field | Meaning |
+| --- | --- |
+| `moved` | Values this call encrypted again |
+| `left` | Values that still need an older key |
+| `stillNeeded` | The settings with those older keys. Do not change or delete them yet |
+| `notNeeded` | `_OLD` keys that are set and that nothing uses any more |
+| `unreadable` | Values that no key you have set can open. They were not changed. If you still have the key they were saved with, set it as the `_OLD` key. If not, their owners have to save them again |
+| `tables` | The same numbers for each table |
+
+Keep the text of the old key in your password manager for as long as you may go back to an older copy of the database (7 days on a free Cloudflare plan, 30 on a paid one): that copy still needs it. If you do go back, start again at step 1. Rolling the Worker back to a version from before the change brings its old keys back too, so deploy again instead.
+
+If a key is wrong or missing, Studio never deletes or changes a value because of it, and with the right key everything is there again. Until then:
+
+- a deploy to a Cloudflare account that needs a saved secret is refused with `SECRET_UNREADABLE`. A sandbox and a run go on without the secret, and the step that needs it fails;
+- a Cloudflare token gives `TOKEN_TAMPERED`, `KEK_VERSION_NOT_FOUND` or "Missing required secret PX_TOKEN_KEK";
+- Studio writes a line with `SECRET_UNREADABLE` to its log for saved secrets, connections and status keys.
+
+Tell people not to save their secrets again before you have looked for the key. A connection that somebody checked in the meantime shows an error until it is checked once more.
+
+### The other keys
+
+**`PX_TELEMETRY_SECRET`.** Each deployed app holds secrets that were made from it. When you replace it, apps keep working for the people who use them. But until an app is deployed again, Studio refuses the reports of its runs and cannot fetch them.
+
+To avoid that, set the old one as `PX_TELEMETRY_SECRET_OLD` first, as in step 1 above. Studio then accepts both. Ask your people to deploy each app again, in preview and in production. `appsToDeploy` in `GET /api/admin/keys` says how many environments may still hold the old secrets. An environment counts until Studio has a record that says otherwise, also after a deploy that failed halfway. An app left behind in a Cloudflare account that its project no longer uses is not counted, and Studio cannot deploy it again. The next deploy sends the app its new secrets by itself. When the number is 0, delete `PX_TELEMETRY_SECRET_OLD`.
+
+**`BETTER_AUTH_SECRET`.** There is no second key for it. When you replace it:
+
+- everybody signed in with a browser has to sign in again. A program that sends its session token in the `Authorization` header can go on until that session ends, a day at most. To end these at once too: `pnpm exec wrangler d1 execute studio-db --remote --command 'DELETE FROM "session"'`. Agent tokens are not affected;
+- codes sent by email in the last minutes stop working. People ask for a new one;
+- a suspended person whose account was deleted can make a new account with the same address. For somebody whose account still exists, suspend them once more after the change: that keeps their address out again;
+- **if `PX_VAULT_KEY` was not set, saved secrets were encrypted with it.** Look at `GET /api/admin/keys` first. If `stillNeeded` names `BETTER_AUTH_SECRET`, do step 3 before you replace it. If `PX_VAULT_KEY` is not set at all, set a new one now, and the old text of `BETTER_AUTH_SECRET` as `PX_VAULT_KEY_OLD`. Then go on with step 2.
+
+### When a key leaked
+
+An encryption key alone opens nothing: somebody also needs a copy of the database. Whoever had both has the secrets themselves, and no new key changes that.
+
+1. **Stop the leak first.** Take away the access it came from: a Cloudflare API token, a person's account, a file or a log. Otherwise the new key leaks too.
+2. **Replace the key**, as described above. Do it for every key that was in the same place. Do not leave out the old key to be faster: without it nobody's secrets can be read, and it protects nothing, because the values in a stolen copy stay as they are.
+3. **Decide whether the database may have been copied too.** Somebody who could read the key in your Cloudflare account could read the database as well. If you cannot rule it out, treat every value as known:
+   - `PX_TOKEN_KEK`: everybody makes a new Cloudflare token and deletes the old one at Cloudflare, or disconnects a Cloudflare sign-in and signs in again;
+   - `PX_CONN_KEY`: every connected service gets a new key, or its access is ended there and connected again;
+   - `PX_VAULT_KEY`: every saved secret is replaced at the service it is for, and saved again. Apps get the new values with their next deploy. The OAuth clients and the status keys too.
+
+   Only the owners can do this. Tell them what happened, what to replace and by when. In many countries you must also tell an authority within a few days.
+4. **`PX_TELEMETRY_SECRET`**: whoever has it may be able to act as Studio towards an app, which includes reading its data, and may send Studio false reports. A new key helps an app only from its next deploy, so have them all deployed again quickly, production first. While `PX_TELEMETRY_SECRET_OLD` is set, false reports are still taken. If that is worse for you than missing reports, do not set it, or delete it early.
+5. **`BETTER_AUTH_SECRET`**: replace it at once and end all sessions, as described above.
+6. Do the steps to the end: finish step 4 and 5 of "Replace an encryption key", so that the leaked key is nowhere in use.
+
+What replacing a key at once costs:
+
+| Key | Cost |
+| --- | --- |
+| An encryption key, with the old one as `_OLD` | Nothing stops. If you do not wait in step 2, a deploy or run that is under way may fail |
+| An encryption key, without the old one | Every value it encrypted is unreadable until you set the old one |
+| `PX_TELEMETRY_SECRET`, with the old one as `_OLD` | Nothing stops, but each app has to be deployed again |
+| `PX_TELEMETRY_SECRET`, without the old one | Studio gets no reports from an app until it is deployed again |
+| `BETTER_AUTH_SECRET` | Everybody signs in again |
 
 ## Spending
 

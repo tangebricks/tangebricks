@@ -6,6 +6,7 @@ import { recordStudioAuditLog } from "../auth.ts";
 import type { StudioCaller } from "../auth.ts";
 import type { ProjectStatePayload, StudioApiEnv } from "../blueprint-do.ts";
 import { storeGeneratedSecrets } from "../generated-secrets.ts";
+import { vaultKeyOf } from "../root-keys.ts";
 import type { DeployContext } from "./context.ts";
 import { buildEnvironmentPlanContext } from "./plan-context.ts";
 import { asShown } from "./shown-plan.ts";
@@ -53,7 +54,7 @@ export async function generateApprovedDeploySecrets(
   await appOptions.deploy?.beforeGeneratedSecretBind?.({ project: p.project, envName: p.envName });
   const stored = await storeGeneratedSecrets({
     db,
-    vaultKey: p.env.PX_VAULT_KEY ?? p.env.BETTER_AUTH_SECRET,
+    vaultKey: vaultKeyOf(p.env),
     orgId: p.orgId,
     project: p.project,
     actorId: p.caller.author.id,

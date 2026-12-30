@@ -437,7 +437,7 @@ export function createSecretRoutes() {
     // A create-only seal refuses a handle in use, a connection's included (a Connections key has no vault row).
     if (createOnly && kept) return handleInUse();
 
-    const next = await credentialsForNewValue(held, data.ref, data.value, authType, c.env.PX_CONN_KEY ?? c.env.PX_VAULT_KEY ?? c.env.BETTER_AUTH_SECRET);
+    const next = await credentialsForNewValue(held, data.ref, data.value, authType, c.env);
     if (!next.ok) {
       await recordStudioAuditLog(db, {
         request: c.req.raw,

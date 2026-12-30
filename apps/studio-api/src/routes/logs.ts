@@ -8,7 +8,7 @@ import { refusedWriteAs409 } from "../telemetry-scope.ts";
 import { authorizeProjectAccess, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
-import { decryptSecretValue } from "../secrets-vault.ts";
+import { openVaultValue } from "../root-keys.ts";
 import { DeployEnvNameSchema } from "../../../../packages/deploy/src/target.ts";
 import { LogLevelSchema, insertStructuredLog } from "@tangebricks/telemetry";
 import type { LogLevel, RawStructuredLogInput, StructuredLogEntry } from "@tangebricks/telemetry";
@@ -159,10 +159,9 @@ const handleStudioLogsIngest = async (c: import("hono").Context<{ Bindings: Stud
     .prepare("SELECT ref, ciphertext_b64, iv_b64 FROM studio_secret_vault WHERE project_id = ? AND status = 'valid'")
     .bind(project)
     .all<{ ref: string; ciphertext_b64: string; iv_b64: string }>();
-  const vaultKeySecret = c.env.PX_VAULT_KEY ?? c.env.BETTER_AUTH_SECRET;
   for (const row of vaultRows.results ?? []) {
     try {
-      const plain = await decryptSecretValue(row.ciphertext_b64, row.iv_b64, vaultKeySecret);
+      const plain = await openVaultValue(c.env, row.ciphertext_b64, row.iv_b64);
       if (plain.trim().length >= 3) {
         secretValues.add(plain);
       }
