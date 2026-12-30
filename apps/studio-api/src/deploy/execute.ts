@@ -15,6 +15,8 @@ import { planMustFit } from "./account-tables.ts";
 import type { Confirmed } from "./account-tables.ts";
 import { buildEnvironmentPlanContext } from "./plan-context.ts";
 import { StudioDeployRefusal } from "./refusal.ts";
+import { claimEnvironment } from "./environment-claim.ts";
+import type { EnvironmentClaim } from "./environment-claim.ts";
 import { createStudioTokenResolver, generateUuidV7, listProjectDeployEnvironments, recordStudioOnboardingEvent } from "../security/token-vault.ts";
 import { createByocProvisioner, deriveEnvironmentResourceNames } from "../../../../packages/deploy/src/target.ts";
 import { AppliedMigrationSet } from "../../../../packages/deploy/src/migration-key.ts";
@@ -23,35 +25,50 @@ import type { DeployEnvName, DeployPlanEnvironmentState } from "../../../../pack
 import { prepareRealWorkerUpload, workersDevOriginFor } from "./real-upload.ts";
 import { completeRealDeploy, failRealDeploy } from "./real-deploy.ts";
 
-export async function executeEnvironmentDeployment(
-  params: {
-    env: StudioApiEnv;
-    project: string;
-    orgId: string;
-    envName: DeployEnvName;
-    caller: StudioCaller;
-    ctx: Extract<Awaited<ReturnType<typeof buildEnvironmentPlanContext>>, { ok: true }>;
-    actionOverride?: "apply" | "promote";
-    promotedFromEnv?: DeployEnvName;
-    reusedCachedBuild?: boolean;
-    move?: Confirmed; // a sandbox moved here: what its body confirms
-  },
-  deployContext: DeployContext,
-) {
-  const { appOptions } = deployContext;
-  const { env, project, orgId, envName, caller, ctx } = params;
-  const shippedRevision = ctx.current.revision; // a promotion: the revision its build was made from, not the draft's
-  const db = env.STUDIO_DB;
-  // Story 6.4 review: after a data restore whose outcome could not be verified, nothing deploys until it is reconciled.
-  const unknownState = (ctx.deployedState as PersistedDeployedState).dataStateUnknown;
+interface Execution {
+  env: StudioApiEnv;
+  project: string;
+  orgId: string;
+  envName: DeployEnvName;
+  caller: StudioCaller;
+  ctx: Extract<Awaited<ReturnType<typeof buildEnvironmentPlanContext>>, { ok: true }>;
+  actionOverride?: "apply" | "promote";
+  promotedFromEnv?: DeployEnvName;
+  reusedCachedBuild?: boolean;
+  move?: Confirmed; // a sandbox moved here: what its body confirms
+}
+
+/** Story 14.45: holds the environment while the deploy runs. */
+export async function executeEnvironmentDeployment(params: Execution, deployContext: DeployContext) {
+  const { env, ctx, envName } = params;
+  refuseUnknownState(ctx.deployedState as PersistedDeployedState, envName);
+  const claim = await claimEnvironment(env.STUDIO_DB, ctx.envRecord, `dep_${generateUuidV7()}`, true);
+  try {
+    return await deployHeldEnvironment(params, claim, deployContext);
+  } finally {
+    await claim.release();
+  }
+}
+
+/** Story 6.4 review: after a data restore whose outcome could not be verified, nothing deploys until it is reconciled. */
+function refuseUnknownState(state: PersistedDeployedState, envName: DeployEnvName): void {
+  const unknownState = state.dataStateUnknown;
   if (unknownState)
     throw new StudioDeployRefusal(
       "ENVIRONMENT_STATE_UNKNOWN",
       `${envName}'s data state is unknown since ${unknownState.since} (${unknownState.reason}). Nothing was deployed. Open the rollback review for ${envName} (POST .../environments/${envName}/rollback with dryRun: true): it reads the database's migrations back and reconciles, then deploy again.`,
       409,
     );
-  const deployId = `dep_${generateUuidV7()}`;
-  const controlPlane = getStudioControlPlane(ctx.envRecord.target.accountId, env, appOptions.deploy);
+}
+
+async function deployHeldEnvironment(params: Execution, claim: EnvironmentClaim, deployContext: DeployContext) {
+  const { appOptions } = deployContext;
+  const { env, project, orgId, envName, caller, ctx } = params;
+  const shippedRevision = ctx.current.revision; // a promotion: the revision its build was made from, not the draft's
+  const db = env.STUDIO_DB;
+  const { deployId } = claim;
+  const recorded = claim.known(ctx.deployedState as PersistedDeployedState);
+  const controlPlane = getStudioControlPlane(ctx.envRecord.target.accountId, env, appOptions.deploy, claim.beforeWrite);
   const fakeControlPlane = asFakeControlPlane(controlPlane);
   const tokenResolver = createStudioTokenResolver(db, env);
   const stub = getBlueprintStub(env, project);
@@ -140,9 +157,11 @@ export async function executeEnvironmentDeployment(
   let stepsLogged: { notRecorded?: true } = {};
   let realSecretHashes: Record<string, string> | undefined;
   let realStudioVersionIds: string[] | undefined;
-  const previousSecretHashes = (ctx.deployedState as PersistedDeployedState).secretHashes;
   const changedSecrets =
-    realUpload && (await changedUploadSecrets(env.PX_TELEMETRY_SECRET!, project, ctx.envRecord.target.envName, realUpload.secrets, previousSecretHashes));
+    realUpload && (await changedUploadSecrets(env.PX_TELEMETRY_SECRET!, project, ctx.envRecord.target.envName, realUpload.secrets, recorded.secretHashes));
+  const uploadAgain = realUpload !== null && claim.uploadAgain(recorded, realUpload.bundleSha);
+  if (realUpload) await claim.willChange(env.PX_TELEMETRY_SECRET!, realUpload.secrets, recorded, true);
+  else await claim.beforeWrite(); // the fake does not say when it writes
   const runApply = () =>
     provisioner.apply({
       target: ctx.envRecord.target,
@@ -174,7 +193,8 @@ export async function executeEnvironmentDeployment(
             uploadSecrets: realUpload.secrets,
             changedUploadSecrets: changedSecrets ?? [], // story 11.26: a held secret whose value changed rides on the upload too
             workerBindings: realUpload.workerBindings,
-            trustedVersionIds: (ctx.deployedState as PersistedDeployedState).studioVersionIds ?? [],
+            trustedVersionIds: recorded.studioVersionIds ?? [],
+            uploadAgain,
           }
         : {}),
       ...(realUpload && realUpload.compatibilityFlags.length > 0 ? { compatibilityFlags: realUpload.compatibilityFlags } : {}),
@@ -224,7 +244,7 @@ export async function executeEnvironmentDeployment(
           tokenResolver,
           upload: realUpload,
           applied: await runApply(),
-          previous: ctx.deployedState as PersistedDeployedState,
+          previous: recorded,
         },
         deployContext,
       );
@@ -232,7 +252,7 @@ export async function executeEnvironmentDeployment(
       realSecretHashes = completed.secretHashes;
       realStudioVersionIds = completed.studioVersionIds;
     } catch (error) {
-      return failRealDeploy(error, {
+      return failRealDeploy(claim.stopped ?? error, {
         db,
         orgId,
         project,
@@ -271,6 +291,7 @@ export async function executeEnvironmentDeployment(
           : "Deployed";
 
   const nextDeployedState: PersistedDeployedState = {
+    ...claim.account(recorded),
     appliedMigrations: mergedAppliedMigrations,
     appliedMigrationSql: mergedAppliedMigrationSql,
     ...(ctx.deployedState.tablesRead ? { tablesRead: ctx.deployedState.tablesRead } : {}),
@@ -331,6 +352,7 @@ export async function executeEnvironmentDeployment(
     record: { revision: shippedRevision, buildHash: ctx.buildHash, codeHash: ctx.codeHash, graphHash: ctx.graphHash, state: nextDeployedState, at: nowIso },
     history: { action: applyResult.action, reusedCachedBuild, liveWithoutRedeploy: applyResult.liveWithoutRedeploy, noChanges: applyResult.noChanges },
     made: applyResult,
+    claim,
   });
 
   await stub

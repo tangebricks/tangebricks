@@ -77,6 +77,8 @@ export interface HttpControlPlaneOptions {
    * long-lived client would not see changes made elsewhere. Off by default.
    */
   keepReads?: boolean;
+  /** Called before every request that can change the account; when it throws, nothing is sent. */
+  beforeWrite?: () => Promise<void>;
 }
 
 export interface HttpCloudflareApiClient extends CloudflareApiClient, D1BatchWriter {
@@ -106,6 +108,7 @@ export function createHttpCloudflareApiClient(options: HttpControlPlaneOptions):
         fetch: options.fetch,
         ...(options.sleep ? { sleep: options.sleep } : {}),
         ...(options.now ? { now: options.now } : {}),
+        ...(options.beforeWrite ? { beforeWrite: options.beforeWrite } : {}),
         ...(options.base ? { base: options.base } : {}),
         ...(options.alsoHide ? { alsoHide: options.alsoHide } : {}),
         budget: budgetFor(accountId),

@@ -328,7 +328,12 @@ async function applyInFull(run: ByocApplyRun): Promise<ProvisionerApplyResult> {
 
   let versionId = existingScript?.versionId ?? "";
   let url = defaultUrl;
-  const scriptChanged = !existingScript || (existingScript.codeHash ?? existingScript.sha256) !== nextCodeHash || missingSecrets.length > 0 || droppedFlag;
+  const scriptChanged =
+    !existingScript ||
+    (existingScript.codeHash ?? existingScript.sha256) !== nextCodeHash ||
+    missingSecrets.length > 0 ||
+    droppedFlag ||
+    input.uploadAgain === true;
 
   // Story 4.8: the secrets the Worker does not hold yet ride on the upload (see ProvisionerApplyInput.uploadSecrets).
   const carriedSecrets = scriptChanged ? carriedUploadSecrets(input.uploadSecrets, heldSecrets, input.changedUploadSecrets) : [];
@@ -384,7 +389,8 @@ async function applyInFull(run: ByocApplyRun): Promise<ProvisionerApplyResult> {
 
   // Story 11.26: the graphs and schedule rows go in one write (deploy-writes.ts); the deploy-state record goes last, after
   // the step and the secrets (the order of the item-by-item writes before it).
-  const graphChanged = (existingDbState?.graphHash ?? existingScript?.graphHash ?? null) !== nextGraphHash;
+  // Written again after a deploy that did not end well: the graphs may be its own while the recorded hash is still the old one.
+  const graphChanged = input.uploadAgain === true || (existingDbState?.graphHash ?? existingScript?.graphHash ?? null) !== nextGraphHash;
   const graphEntries = Object.entries(input.graphs ?? {});
   const writeGraphs = graphEntries.length > 0 && (graphChanged || !existingDbState);
   const writeSchedules = Boolean(input.schedules && input.schedules.length > 0 && (graphChanged || !existingDbState));
@@ -522,7 +528,11 @@ async function applyToAccount(
     });
   const missingSecrets = Object.entries(input.uploadSecrets ?? {}).filter(([name]) => !heldSecrets.has(name));
   const accountCodeMatches =
-    !droppedFlag && missingSecrets.length === 0 && Boolean(existingScript?.codeHash) && existingScript!.codeHash === (input.codeHash ?? input.bundle.sha256);
+    !input.uploadAgain &&
+    !droppedFlag &&
+    missingSecrets.length === 0 &&
+    Boolean(existingScript?.codeHash) &&
+    existingScript!.codeHash === (input.codeHash ?? input.bundle.sha256);
   const run: ByocApplyRun = {
     apiClient,
     input,

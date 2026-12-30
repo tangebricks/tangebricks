@@ -330,6 +330,23 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
   SANDBOX_OUTBOUND_RATE_LIMITED: SANDBOX_LIMIT,
   SANDBOX_OUT_OF_DATE: { sentence: "The running sandbox doesn't have this table yet.", fix: "Deploy again to try the new table." },
   SANDBOX_APP_UNREADABLE: { sentence: "The sandbox app's answer couldn't be read.", fix: "Try again, or deploy again if it keeps happening." },
+  ENVIRONMENT_DEPLOY_RUNNING: {
+    sentence: "Another deploy or rollback of this environment is running, so this one didn't start.",
+    fix: "Wait for it to finish, then try again. One that was cut off stops counting after five minutes.",
+  },
+  ENVIRONMENT_PLAN_OUTDATED: {
+    sentence: "This environment changed after the plan was made, so nothing was deployed.",
+    fix: "Look at the new plan, then deploy.",
+  },
+  DEPLOY_TAKEN_OVER: {
+    sentence: "This deploy took too long and another one started meanwhile, so it wasn't recorded.",
+    fix: "Look at the environment, then deploy again if its app is not the one you want.",
+  },
+  DEPLOY_STATE_NOT_SAVED: { sentence: "Studio couldn't save that it was changing the app, so it stopped.", fix: "Deploy again." },
+  SECRET_NAME_RESERVED: {
+    sentence: "A secret has a name Studio sets in every app itself.",
+    fix: "Delete it in Connections, then save its value under another name.",
+  },
   SANDBOX_DEPLOY_RUNNING: { sentence: "A sandbox deploy of this project is already running.", fix: "Wait for it to finish, then try again." },
   SANDBOX_SSRF_BLOCKED: { sentence: "The sandbox can only call public https addresses.", fix: "Use a public https URL." },
   EGRESS_TIMEOUT: { sentence: "An outside service took too long to answer.", fix: "Try again, or check that the service is up." },

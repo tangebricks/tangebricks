@@ -320,15 +320,17 @@ function PlanSheet({ open, project, orgId, envName, section, returnFocus, onClos
             ? PLAN_SHEET_COPY.acknowledgeReason
             : !data || plan.isFetching
               ? PLAN_SHEET_COPY.loadingReason
-              : data.action === "noop"
-                ? PLAN_SHEET_COPY.noopReason
-                : envName === "production" && data.promotedFromEnv !== "preview"
-                  ? PLAN_SHEET_COPY.previewFirstReason
-                  : planBlocked(data)
-                    ? PLAN_SHEET_COPY.blockedReason
-                    : destructive && !destructiveConfirmed
-                      ? PLAN_SHEET_COPY.destructive.reason
-                      : null);
+              : data.deployRunning
+                ? PLAN_SHEET_COPY.mayRunReason
+                : data.action === "noop" && !data.lastDeployDidNotPass
+                  ? PLAN_SHEET_COPY.noopReason
+                  : envName === "production" && data.promotedFromEnv !== "preview"
+                    ? PLAN_SHEET_COPY.previewFirstReason
+                    : planBlocked(data)
+                      ? PLAN_SHEET_COPY.blockedReason
+                      : destructive && !destructiveConfirmed
+                        ? PLAN_SHEET_COPY.destructive.reason
+                        : null);
   const readyLine = data ? PLAN_SHEET_COPY.readyReason(env, data.revision ?? null) : "";
 
   const tokenItem: CheckListItem | null = token
@@ -668,7 +670,17 @@ function PlanSheet({ open, project, orgId, envName, section, returnFocus, onClos
               <PlanCounts label={PLAN_SHEET_COPY.countsLabel} creates={parts!.creates.length} changes={parts!.changes.length} removes={parts!.removes.length} />
             </div>
             <SheetSection title={PLAN_SHEET_COPY.checksTitle}>
-              {data.action === "noop" ? (
+              {data.lastDeployDidNotPass ? (
+                <div data-testid="deploy-plan-not-passed">
+                  <Callout variant="warn" title={PLAN_SHEET_COPY.notPassed(env)}>
+                    {PLAN_SHEET_COPY.notPassedBody}
+                  </Callout>
+                </div>
+              ) : data.deployRunning ? (
+                <div data-testid="deploy-plan-may-run">
+                  <Callout variant="info" title={PLAN_SHEET_COPY.mayRun(env)} />
+                </div>
+              ) : data.action === "noop" ? (
                 <div data-testid="deploy-plan-noop">
                   <Callout variant="info" title={PLAN_SHEET_COPY.noop(env, data.revision ?? data.deployedRev ?? 0)} />
                 </div>

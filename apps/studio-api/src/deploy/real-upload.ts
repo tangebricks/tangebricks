@@ -4,6 +4,7 @@ import { projectSecrets } from "../project-signing.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
 import { decryptSecretValue } from "../secrets-vault.ts";
 import { secretServes } from "../secret-scope.ts";
+import { RESERVED_SECRET_NAMES } from "../reserved-secret-names.ts";
 import { realUploadCompatibilityFlags } from "../generated-secrets.ts";
 import { composeOrRefuse, kitsForDeploy } from "../deploy-kits.ts";
 import type { ComposedUploadFields } from "../deploy-kits.ts";
@@ -153,6 +154,7 @@ export async function prepareRealWorkerUpload(
   const vaultKey = env.PX_VAULT_KEY ?? env.BETTER_AUTH_SECRET;
   for (const [name, value] of Object.entries(params.configuredSecretValues)) {
     if (!value.startsWith("sealed:")) continue;
+    if (RESERVED_SECRET_NAMES.has(name)) continue; // story 14.45: a plan refuses it; a rollback to before that keeps Studio's own
     const row = await env.STUDIO_DB.prepare(
       "SELECT ciphertext_b64, iv_b64, env_scope FROM studio_secret_vault WHERE project_id = ? AND ref = ? AND status = 'valid' LIMIT 1",
     )
