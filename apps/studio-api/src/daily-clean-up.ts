@@ -157,7 +157,7 @@ export async function dailyCleanUp(env: StudioApiEnv, nowMs = Date.now()): Promi
   await step("deletedProjects", async () => {
     const failed: string[] = [];
     const platform = { sandboxPlatformFor: (project: string) => studioSandboxPlatformFor(env, project) };
-    const purged = await retryPendingProjectPurges(env, platform, PURGES_PER_RUN, failed);
+    const purged = await retryPendingProjectPurges(env, platform, PURGES_PER_RUN, Infinity, failed);
     if (failed.length > 0) report.failed.push("deletedProjects");
     if (purged.length + failed.length >= PURGES_PER_RUN) report.unfinished.push("deletedProjects");
     return purged.length;

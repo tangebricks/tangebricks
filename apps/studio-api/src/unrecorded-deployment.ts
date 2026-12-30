@@ -1,6 +1,7 @@
 // Recording what a deploy, promotion or rollback did on the environment it was made in. The app in Cloudflare is changed
 // before this runs, so a record that cannot be written is never a plain failure: the answer and the audit log say what was
 // made, and in which account.
+import { OWNER_DELETED, isOwnerDeleted } from "./stored-data.ts";
 import { HTTPException } from "hono/http-exception";
 import type { D1Like } from "@tangebricks/sdk";
 import { keepCallerApprovalSpent } from "./approval-gate.ts";
@@ -294,6 +295,7 @@ export function recordDeploymentStep(
 
 /** The sandbox was deployed, but its row could not be saved: the answer says what is there. */
 export function sandboxNotSaved(cause: unknown, made: { deployId: string; sandboxId: string; workerUrl: string }): HTTPException {
+  if (isOwnerDeleted(cause)) return new HTTPException(410, { res: Response.json({ ok: false, error: OWNER_DELETED }, { status: 410 }) });
   console.error("a sandbox deploy could not be saved:", made.deployId, cause instanceof Error ? cause.message : cause);
   const error = {
     code: "DEPLOYMENT_SAVE_FAILED",

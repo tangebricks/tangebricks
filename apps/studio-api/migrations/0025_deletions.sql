@@ -1,0 +1,4 @@
+-- Story 16.8: studio_deletions (the ids of what was deleted) and the triggers that refuse a new row of it.
+--
+-- This migration is intentionally a no-op, as 0024 is: Studio's runtime schema step (apps/studio-api/src/stored-data.ts)
+-- creates them with CREATE ... IF NOT EXISTS. The file keeps the number so the sequence stays intact.

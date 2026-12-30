@@ -3,6 +3,7 @@ import { STUDIO_PREVIEW_WORKSPACE } from "./preview-workspace.ts";
 import { providerLinkStatements } from "./provider-link-schema.ts";
 import type { SignUpSettings } from "./sign-up-controls.ts";
 import { signUpStatements } from "./sign-up-schema.ts";
+import { ensureDeletionGuards } from "./stored-data.ts";
 import { namesBoundBy, reservedNameRefusal } from "./reserved-secret-names.ts";
 import { environmentClaimStatements } from "./deploy/environment-claim-schema.ts";
 import { addMissingColumns, isStudioSchemaCurrent, rememberStudioSchema } from "./studio-schema-check.ts";
@@ -1164,9 +1165,6 @@ export async function ensureStudioD1Schema(db: D1Like): Promise<void> {
     db.prepare("CREATE INDEX IF NOT EXISTS studio_audit_logs_org_idx ON studio_audit_logs(org_id, ts DESC)"),
     db.prepare("CREATE INDEX IF NOT EXISTS studio_audit_logs_project_idx ON studio_audit_logs(project_id, ts DESC)"),
     db.prepare(
-      "CREATE TRIGGER IF NOT EXISTS trg_studio_audit_logs_no_update BEFORE UPDATE ON studio_audit_logs BEGIN SELECT RAISE(ABORT, 'AUDIT_LOG_IMMUTABLE: UPDATE and DELETE are forbidden on studio_audit_logs'); END",
-    ),
-    db.prepare(
       "CREATE TRIGGER IF NOT EXISTS trg_studio_audit_logs_no_delete BEFORE DELETE ON studio_audit_logs BEGIN SELECT RAISE(ABORT, 'AUDIT_LOG_IMMUTABLE: UPDATE and DELETE are forbidden on studio_audit_logs'); END",
     ),
     db.prepare(
@@ -1224,9 +1222,9 @@ export async function ensureStudioD1Schema(db: D1Like): Promise<void> {
   // guarded step rewrites them to their digest once per isolate (a full scan, so not on every call); a legacy row that
   // appears later is rewritten on first use by the hashed-session adapter. Either way its holder stays signed in.
   await hashLegacySessionTokensOnce(db);
-  await db.prepare("CREATE INDEX IF NOT EXISTS studio_mcp_tokens_org_project_idx ON studio_mcp_tokens(org_id, project_id)").run();
   await ensureTelemetryTables(db);
   if (!(await backfillProjectPurgeMarkersOnce(db))) complete = false;
+  await ensureDeletionGuards(db); // Story 16.8: last, it puts a trigger on the tables above.
   // Story 16.2: remembered for this isolate only when nothing above was left undone.
   if (complete) await rememberStudioSchema(db);
 }
@@ -3091,7 +3089,14 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     const db = this.env.STUDIO_DB;
     if (!db) return null;
     this.ensureApprovalExpiryTables();
-    this.ctx.storage.sql.exec("INSERT OR IGNORE INTO approval_expiry_watch (project) VALUES (?)", project);
+    const seen = this.purges;
+    // Written only with an alarm. When a purge ran while the approvals were read, they are read again (story 16.8).
+    const wakeAt = async (atMs: number): Promise<number | null> => {
+      if (seen !== this.purges) return this.armApprovalExpiry(project, nowMs);
+      this.ctx.storage.sql.exec("INSERT OR IGNORE INTO approval_expiry_watch (project) VALUES (?)", project);
+      await this.scheduleAlarm(atMs);
+      return atMs;
+    };
     // Review fix 3: an open approval already past its expiry and not yet announced (one given back by releaseApproval
     // after its time ran out) is announced now.
     const due = await db
@@ -3102,13 +3107,11 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
       )
       .bind(project, new Date(nowMs).toISOString(), new Date(nowMs - APPROVAL_EXPIRY_GRACE_MS).toISOString())
       .all<{ id: string }>();
+    if (seen !== this.purges) return this.armApprovalExpiry(project, nowMs);
     const unsent = (due.results ?? []).some(
       (row) => this.ctx.storage.sql.exec("SELECT 1 FROM approval_expiry_sent WHERE approval_id = ? LIMIT 1", row.id).toArray().length === 0,
     );
-    if (unsent) {
-      await this.scheduleAlarm(nowMs);
-      return nowMs;
-    }
+    if (unsent) return wakeAt(nowMs);
     const next = await db
       .prepare(
         `SELECT MIN(expires_at) AS next FROM studio_approval_requests
@@ -3118,8 +3121,7 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
       .first<{ next: string | null }>();
     const nextMs = next?.next ? Date.parse(next.next) : Number.NaN;
     if (!Number.isFinite(nextMs)) return null;
-    await this.scheduleAlarm(nextMs);
-    return nextMs;
+    return wakeAt(nextMs);
   }
 
   /** Sets the alarm to `atMs` unless one is already set earlier (every duty re-checks its own time when it fires). */
@@ -3184,10 +3186,12 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
 
   /** The DO's alarm: runs every alarm duty (today: approval expiry, story 8.3). Each duty re-arms for its own next time. */
   async alarm(): Promise<void> {
+    const seen = this.purges;
     try {
       await this.sweepExpiredApprovals();
       await this.ctx.storage.delete(ALARM_FAILURES_KEY);
     } catch (error) {
+      if (seen !== this.purges && (await this.holdsNothing())) return; // Its project was deleted meanwhile: an empty object sets no alarm.
       console.error("approval expiry sweep failed:", error instanceof Error ? error.message : error);
       // Review fix 4: try again with a bounded backoff (1 min, 5 min, 15 min, then hourly) rather than lose the events.
       const failures = ((await this.ctx.storage.get<number>(ALARM_FAILURES_KEY)) ?? 0) + 1;

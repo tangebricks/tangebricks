@@ -11,6 +11,7 @@ import type { PersistedDeployedState } from "./deployed-state.ts";
 import { secretValueHashes } from "../deploy-secrets.ts";
 import { sha256Hex } from "@tangebricks/assembler";
 import { StudioDeployRefusal } from "./refusal.ts";
+import { OWNER_DELETED, isOwnerDeleted } from "../stored-data.ts";
 
 /** Longer than anything a deploy does between two writes: a first smoke check waits up to two minutes. */
 const LEASE_MS = 5 * 60_000;
@@ -225,6 +226,8 @@ export async function claimEnvironment(db: D1Like, environment: Environment, dep
       .bind(...keyOf(environment), deployId)
       .run()
       .catch((cause: unknown) => console.error("the claim of a deploy was not given back; it ends by itself:", deployId, text(cause)));
+    // Story 16.8: the project went between the plan and this. Nothing of the app was touched yet.
+    if (isOwnerDeleted(error)) throw new StudioDeployRefusal(OWNER_DELETED.code, OWNER_DELETED.message, 410);
     throw error;
   }
 }

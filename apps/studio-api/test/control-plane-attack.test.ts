@@ -1503,8 +1503,8 @@ describe("control-plane attack suite: every studio-api route (story 16)", () => 
     expect(cases.get("READ_UNKNOWN")).toBe(projectRoutes.filter((r) => !isWrite(r.method)).length);
     expect(cases.get("ORG_B")).toBe(routes.filter((r) => isOrgRoute(r.path)).length);
     expect(cases.get("TOKEN_ORG_ROUTE")).toBe(routes.filter((r) => isOrgRoute(r.path)).length);
-    expect(cases.get("ADMIN_ROUTES")).toBe(13);
-    expect(cases.get("ADMIN_OPERATOR")).toBe(13);
+    expect(cases.get("ADMIN_ROUTES")).toBe(14);
+    expect(cases.get("ADMIN_OPERATOR")).toBe(14);
     for (const attack of ROUTE_MATRIX_ATTACKS) expect(cases.get(attack) ?? 0, attack).toBeGreaterThan(0);
     expect(problems, problems.join("\n")).toEqual([]);
   }, 900_000);

@@ -138,7 +138,9 @@ export async function refreshSandboxes(env: StudioApiEnv, orgIds: readonly strin
     `WITH orgs AS (SELECT value AS id FROM json_each(?1))
      SELECT project_id, sandbox_id FROM studio_sandboxes WHERE org_id IN (SELECT id FROM orgs) AND status NOT IN ('expired', 'destroyed')
      UNION SELECT d.project_id, d.sandbox_id FROM sandbox_deploys d JOIN projects p ON p.project_id = d.project_id
-       WHERE p.org_id IN (SELECT id FROM orgs) AND d.status = 'running'`,
+       WHERE p.org_id IN (SELECT id FROM orgs) AND d.status = 'running'
+     UNION SELECT d.project_id, d.sandbox_id FROM sandbox_deploys d JOIN studio_project_purges g ON g.project_id = d.project_id
+       WHERE g.org_id IN (SELECT id FROM orgs)`,
   )
     .bind(JSON.stringify(orgIds))
     .all<{ project_id: string; sandbox_id: string }>();
