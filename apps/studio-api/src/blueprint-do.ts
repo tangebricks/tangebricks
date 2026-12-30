@@ -3057,7 +3057,14 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     const db = this.env.STUDIO_DB;
     if (!db) return null;
     this.ensureApprovalExpiryTables();
-    this.ctx.storage.sql.exec("INSERT OR IGNORE INTO approval_expiry_watch (project) VALUES (?)", project);
+    const emptied = this.emptied;
+    // Written only with an alarm, and not into an object that was emptied while the approvals were read (story 16.8).
+    const wakeAt = async (atMs: number): Promise<number | null> => {
+      if (emptied !== this.emptied) return null;
+      this.ctx.storage.sql.exec("INSERT OR IGNORE INTO approval_expiry_watch (project) VALUES (?)", project);
+      await this.scheduleAlarm(atMs);
+      return atMs;
+    };
     // Review fix 3: an open approval already past its expiry and not yet announced (one given back by releaseApproval
     // after its time ran out) is announced now.
     const due = await db
@@ -3068,13 +3075,11 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
       )
       .bind(project, new Date(nowMs).toISOString(), new Date(nowMs - APPROVAL_EXPIRY_GRACE_MS).toISOString())
       .all<{ id: string }>();
+    if (emptied !== this.emptied) return null;
     const unsent = (due.results ?? []).some(
       (row) => this.ctx.storage.sql.exec("SELECT 1 FROM approval_expiry_sent WHERE approval_id = ? LIMIT 1", row.id).toArray().length === 0,
     );
-    if (unsent) {
-      await this.scheduleAlarm(nowMs);
-      return nowMs;
-    }
+    if (unsent) return wakeAt(nowMs);
     const next = await db
       .prepare(
         `SELECT MIN(expires_at) AS next FROM studio_approval_requests
@@ -3084,8 +3089,7 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
       .first<{ next: string | null }>();
     const nextMs = next?.next ? Date.parse(next.next) : Number.NaN;
     if (!Number.isFinite(nextMs)) return null;
-    await this.scheduleAlarm(nextMs);
-    return nextMs;
+    return wakeAt(nextMs);
   }
 
   /** Sets the alarm to `atMs` unless one is already set earlier (every duty re-checks its own time when it fires). */
@@ -3150,10 +3154,12 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
 
   /** The DO's alarm: runs every alarm duty (today: approval expiry, story 8.3). Each duty re-arms for its own next time. */
   async alarm(): Promise<void> {
+    const emptied = this.emptied;
     try {
       await this.sweepExpiredApprovals();
       await this.ctx.storage.delete(ALARM_FAILURES_KEY);
     } catch (error) {
+      if (emptied !== this.emptied) return; // Its project was deleted meanwhile: an empty object sets no alarm.
       console.error("approval expiry sweep failed:", error instanceof Error ? error.message : error);
       // Review fix 4: try again with a bounded backoff (1 min, 5 min, 15 min, then hourly) rather than lose the events.
       const failures = ((await this.ctx.storage.get<number>(ALARM_FAILURES_KEY)) ?? 0) + 1;

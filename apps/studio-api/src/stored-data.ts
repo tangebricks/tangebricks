@@ -1,4 +1,4 @@
-import type { D1Like, D1Statement } from "@tangebricks/sdk";
+import type { D1Like } from "@tangebricks/sdk";
 
 // Story 16.8: every place where Studio keeps something about a person, an organization or a project, and what becomes of it
 // when that is deleted. test/stored-data.test.ts compares this list with the real database and with wrangler.jsonc, so a new
@@ -67,6 +67,7 @@ export const STORED_TABLES: Readonly<Record<string, StoredTable>> = {
   project_environments: ofProject("Where a project is deployed, and what is there", true),
   project_deployments: ofProject("Deploys", true),
   deployments: ofProject("Deploys", true),
+  environment_deploy_claims: ofProject("Which deploy runs, and the names of secrets a failed one may have changed", true),
   deployment_steps: ofProject("The steps of each deploy"),
   deploy_restore_points: { ...ofProject("Points to go back to"), madeLater: true },
   sandbox_deploys: ofProject("Deploys to a sandbox"),
@@ -113,6 +114,17 @@ export const STORED_OBJECTS: Readonly<Record<string, string>> = {
   SandboxDO: "A project's sandbox with its database, files and secrets, and its test data",
 };
 
+/** The answer to a request that was under way when its person, organization or project was deleted. */
+export const OWNER_DELETED = {
+  code: "OWNER_DELETED",
+  message: "This was deleted while your request was running, so your change was not saved.",
+} as const;
+
+/** Whether `error` comes from a trigger below, also when a Durable Object or the database client passed it on. */
+export function isOwnerDeleted(error: unknown): boolean {
+  return error instanceof Error && (error.message.includes("OWNER_DELETED:") || isOwnerDeleted(error.cause));
+}
+
 const quoted = (name: string) => `"${name}"`;
 /** Deleted, and not made again since: a project's name can be used again, and a personal organization always has the same id. */
 const deleted = (kind: "person" | "organization" | "project", id: string) => {
@@ -120,6 +132,21 @@ const deleted = (kind: "person" | "organization" | "project", id: string) => {
   const again = row ? ` AND NOT EXISTS (SELECT 1 FROM ${row} = ${id})` : "";
   return `(EXISTS (SELECT 1 FROM studio_deletions WHERE kind = '${kind}' AND id = ${id})${again})`;
 };
+
+/** Whether `project` was deleted and nothing has its name now. A database without the tables has deleted nothing. */
+export async function isProjectDeleted(db: D1Like, project: string): Promise<boolean> {
+  try {
+    return (
+      (await db
+        .prepare(`SELECT 1 AS n WHERE ${deleted("project", "?1")}`)
+        .bind(project)
+        .first()) !== null
+    );
+  } catch (error) {
+    if (/no such table/i.test(error instanceof Error ? error.message : "")) return false;
+    throw error;
+  }
+}
 
 /** One name for the trigger that keeps the audit log as it was written, wherever it is made. */
 export const AUDIT_LOG_NO_UPDATE_DDL = `CREATE TRIGGER IF NOT EXISTS trg_studio_audit_logs_only_address_goes BEFORE UPDATE ON studio_audit_logs
@@ -132,68 +159,34 @@ export const AUDIT_LOG_NO_UPDATE_DDL = `CREATE TRIGGER IF NOT EXISTS trg_studio_
 /**
  * The last part of Studio's schema step: the ids of what was deleted, and a trigger on each table above that refuses a new row
  * of it. A request that was under way when something was deleted leaves nothing behind that way, whatever it was doing, and no
- * request asks anything more.
+ * request asks anything more. It costs an insert one look in the index of studio_deletions for each owner its row names.
+ *
+ * A database that has the triggers is only asked for their names. A table that is not there gets its trigger when it is made:
+ * that changes the schema, so this step runs again. A trigger with another condition needs another name.
  */
 export async function ensureDeletionGuards(db: D1Like): Promise<void> {
-  const guards = Object.entries(STORED_TABLES).flatMap(([table, stored]) => {
-    if (stored.madeLater) return [];
-    const refused = [
-      ...(stored.org ? [deleted("organization", `NEW.${quoted(stored.org)}`)] : []),
-      ...(stored.person ? [deleted("person", `NEW.${quoted(stored.person)}`)] : []),
-      ...(stored.project ? [deleted("project", `NEW.${quoted(stored.project)}`)] : []),
-    ];
-    if (refused.length === 0) return [];
-    return [
-      `CREATE TRIGGER IF NOT EXISTS trg_not_deleted_${table} BEFORE INSERT ON ${quoted(table)} WHEN ${refused.join(" OR ")}
-       BEGIN SELECT RAISE(ABORT, 'OWNER_DELETED: the person, organization or project of this row was deleted'); END`,
-    ];
-  });
-  await db.batch(
+  const answers = await db.batch(
     [
       "CREATE INDEX IF NOT EXISTS studio_mcp_tokens_org_project_idx ON studio_mcp_tokens(org_id, project_id)",
       "CREATE TABLE IF NOT EXISTS studio_deletions (kind TEXT NOT NULL CHECK (kind IN ('person', 'organization', 'project')), id TEXT NOT NULL, at TEXT NOT NULL, by_person TEXT, PRIMARY KEY (kind, id))",
       "DROP TRIGGER IF EXISTS trg_studio_audit_logs_no_update",
       AUDIT_LOG_NO_UPDATE_DDL,
-      ...guards,
+      "SELECT name FROM sqlite_master WHERE type IN ('table', 'trigger')",
     ].map((sql) => db.prepare(sql)),
   );
-}
-
-/**
- * Everything of an organization that goes at once, for one batch: access to it ends with it. The caller purges its projects
- * next (their markers are in studio_project_purges). Written by table, so that a table added to the list above is included.
- */
-export function deleteOrganizationStatements(db: D1Like, orgId: string, byPerson: string, at: string): D1Statement[] {
-  const now = Object.entries(STORED_TABLES).filter(([, stored]) => stored.orgDelete === "now" && stored.org);
-  return [
-    db
-      .prepare("INSERT OR REPLACE INTO studio_deletions (kind, id, at, by_person) SELECT 'project', project_id, ?2, ?3 FROM projects WHERE org_id = ?1")
-      .bind(orgId, at, byPerson),
-    db.prepare("INSERT OR REPLACE INTO studio_deletions (kind, id, at, by_person) VALUES ('organization', ?1, ?2, ?3)").bind(orgId, at, byPerson),
-    db
-      .prepare(
-        `INSERT INTO studio_project_purges (project_id, org_id, requested_at) SELECT project_id, org_id, ?2 FROM projects WHERE org_id = ?1
-         ON CONFLICT(project_id) DO UPDATE SET org_id = excluded.org_id, requested_at = excluded.requested_at`,
-      )
-      .bind(orgId, at),
-    // These two find their rows through another table, so they go before it.
-    db.prepare("DELETE FROM connected_project_groups WHERE project_id IN (SELECT id FROM connected_projects WHERE org_id = ?)").bind(orgId),
-    db
-      .prepare(
-        `DELETE FROM studio_push_sends WHERE project_id IN (SELECT project_id FROM projects WHERE org_id = ?1)
-           OR subscription_id IN (SELECT id FROM studio_push_subscriptions WHERE org_id = ?1)`,
-      )
-      .bind(orgId),
-    ...now.map(([table, stored]) => db.prepare(`DELETE FROM ${quoted(table)} WHERE ${quoted(stored.org!)} = ?`).bind(orgId)),
-    db.prepare("DELETE FROM studio_limit_uses WHERE org = ? AND kind IN ('organization', 'project', 'sandbox')").bind(orgId),
-    ...["studio_audit_logs", "studio_audit_log"].map((table) =>
-      db
-        .prepare(
-          `UPDATE ${table} SET details_json = json_remove(details_json, '$.email')${table === "studio_audit_logs" ? ", metadata_json = json_remove(metadata_json, '$.email')" : ""}
-           WHERE org_id = ? AND (json_type(details_json, '$.email') IS NOT NULL${table === "studio_audit_logs" ? " OR json_type(metadata_json, '$.email') IS NOT NULL" : ""})`,
-        )
-        .bind(orgId),
-    ),
-    db.prepare("DELETE FROM studio_orgs WHERE id = ?").bind(orgId),
-  ];
+  const there = new Set(((answers.at(-1)?.results ?? []) as Array<{ name: string }>).map((row) => row.name));
+  const missing = Object.entries(STORED_TABLES).flatMap(([table, stored]) => {
+    const name = `trg_not_deleted_${table}`;
+    const refused = [
+      ...(stored.org ? [deleted("organization", `NEW.${quoted(stored.org)}`)] : []),
+      ...(stored.person ? [deleted("person", `NEW.${quoted(stored.person)}`)] : []),
+      ...(stored.project ? [deleted("project", `NEW.${quoted(stored.project)}`)] : []),
+    ];
+    if (stored.madeLater || refused.length === 0 || !there.has(table) || there.has(name)) return [];
+    return [
+      `CREATE TRIGGER IF NOT EXISTS ${name} BEFORE INSERT ON ${quoted(table)} WHEN ${refused.join(" OR ")}
+       BEGIN SELECT RAISE(ABORT, 'OWNER_DELETED: the person, organization or project of this row was deleted'); END`,
+    ];
+  });
+  if (missing.length > 0) await db.batch(missing.map((sql) => db.prepare(sql)));
 }

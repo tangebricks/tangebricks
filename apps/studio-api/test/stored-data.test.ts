@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, test } from "vitest";
 import { app as studioApp, ensureStudioD1Schema } from "../src/index.ts";
 import type { StudioApiEnv } from "../src/index.ts";
+import { splitStatements } from "@tangebricks/sdk";
 import { STORED_OBJECTS, STORED_TABLES } from "../src/stored-data.ts";
 import wranglerConfig from "../wrangler.jsonc?raw";
 
@@ -21,7 +22,7 @@ async function plant(table: string, values: Record<string, string>): Promise<voi
   for (const column of await columnsOf(table)) {
     if (column.name in values) row[column.name] = values[column.name];
     else if ((column.notnull && column.dflt_value === null) || (column.pk && !/int/i.test(column.type))) {
-      const allowed = new RegExp(`"?${column.name}"? IN \\('([^']+)'`).exec(sql)?.[1];
+      const allowed = new RegExp(`"?${column.name}"? IN \\(\\s*'([^']+)'`).exec(sql)?.[1];
       row[column.name] = allowed ?? (/int|real/i.test(column.type) ? 1 : `x-${crypto.randomUUID()}`);
     }
   }
@@ -102,12 +103,34 @@ describe("deleting an organization", () => {
         [org.id, slug],
         [kept.org.id, `stays-${slug}`],
       ] as const) {
-        await plant(table, { ...(stored.org ? { [stored.org]: orgId } : {}), ...(stored.project ? { [stored.project]: project } : {}) });
+        const running: Record<string, string> | undefined = (
+          { sandbox_deploys: { status: "running", started_at: "9999" }, environment_deploy_claims: { lease_until: "9999" } } as Record<
+            string,
+            Record<string, string>
+          >
+        )[table];
+        await plant(table, { ...running, ...(stored.org ? { [stored.org]: orgId } : {}), ...(stored.project ? { [stored.project]: project } : {}) });
       }
     }
 
+    // The planted deploys count as running, each kind by itself. Then nothing at all is deleted.
+    for (const ended of [
+      "UPDATE sandbox_deploys SET status = 'succeeded' WHERE project_id = ?",
+      "UPDATE environment_deploy_claims SET lease_until = '2020-01-01' WHERE project_id = ?",
+      "UPDATE deployment_steps SET created_at = '2020-01-01' WHERE project_id = ?",
+    ]) {
+      const refused = await owner.req(`/api/orgs/${org.id}`, "DELETE");
+      expect([refused.status, ((await refused.json()) as { error: { code: string } }).error.code]).toEqual([409, "ORG_DEPLOY_RUNNING"]);
+      for (const [table, stored] of tables) {
+        const [column, value] = stored.org ? [stored.org, org.id] : [stored.project!, slug];
+        expect(await rowsOf(table, column, value), table).not.toEqual([]);
+      }
+      expect(await rowsOf("studio_deletions", "id", org.id)).toEqual([]);
+      await db.prepare(ended).bind(slug).run();
+    }
+
     const deleted = await owner.req(`/api/orgs/${org.id}`, "DELETE");
-    expect(await deleted.json()).toMatchObject({ ok: true, pendingPurges: [] });
+    expect(await deleted.json()).toMatchObject({ ok: true, finished: true, deletedOrgId: org.id, deletedProjects: [slug], pendingPurges: [] });
 
     const left: string[] = [];
     for (const [table, stored] of tables) {
@@ -151,5 +174,53 @@ describe("deleting an organization", () => {
     expect(await rowsOf("studio_org_members", "org_id", orgId)).toHaveLength(1);
     expect((await person.req(`/api/orgs/${orgId}/projects`, "POST", { project: slug })).status).toBe(201);
     await plant("deployment_steps", { project_id: slug });
+  });
+});
+
+// Last: it takes the database apart.
+describe("a database that an older Studio made", () => {
+  test("gets the triggers, takes a row in every table, and refuses one of something deleted", async () => {
+    const things = async (type: string) =>
+      (
+        (
+          await db
+            .prepare("SELECT name FROM sqlite_master WHERE type = ? AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '\\_cf%' ESCAPE '\\'")
+            .bind(type)
+            .all<{ name: string }>()
+        ).results ?? []
+      ).map((row) => row.name);
+    const now = await things("trigger");
+    for (const type of ["trigger", "view", "table"]) for (const name of await things(type)) await db.prepare(`DROP ${type} "${name}"`).run();
+    const migrations = import.meta.glob("../migrations/*.sql", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+    const older = Object.keys(migrations)
+      .sort()
+      .filter((name) => !name.includes("/0025_"));
+    expect(older.length).toBeGreaterThan(20);
+    for (const name of older) for (const sql of splitStatements(migrations[name]!)) await db.prepare(sql).run();
+    expect(await things("trigger")).not.toContain("trg_not_deleted_projects");
+
+    // The telemetry tables are made once in an isolate, so here they are missing: the step goes on without them.
+    await ensureStudioD1Schema(db);
+    const tables = await things("table");
+    expect((await things("trigger")).sort()).toEqual(now.filter((name) => !name.startsWith("trg_not_deleted_") || tables.includes(name.slice(16))).sort());
+    await db.prepare("INSERT INTO studio_deletions (kind, id, at) VALUES ('organization', 'gone', '2026')").run();
+    for (const [table, stored] of Object.entries(STORED_TABLES)) {
+      if (stored.madeLater || !stored.org || !tables.includes(table)) continue;
+      await plant(table, { [stored.org]: "org_there" });
+      await expect(plant(table, { [stored.org]: "gone" }), table).rejects.toThrow(/OWNER_DELETED/);
+    }
+    // What the trigger costs an insert: rows read are paid for. Two owners in the row, two looks in an index.
+    const cost = async () => {
+      const sql =
+        "INSERT INTO environment_deploy_claims (deploy_id, account_id, project_id, org_id, env_name) VALUES (?1, ?1, 'project_there', 'org_there', 'preview')";
+      const { meta } = await db.prepare(sql).bind(crypto.randomUUID()).run();
+      return meta as { rows_read?: number; rows_written?: number };
+    };
+    const guarded = await cost();
+    await db.prepare("DROP TRIGGER trg_not_deleted_environment_deploy_claims").run();
+    const bare = await cost();
+    console.log("rows of an insert with and without the trigger:", JSON.stringify([guarded, bare]));
+    expect(guarded.rows_written).toBe(bare.rows_written);
+    expect(guarded.rows_read! - bare.rows_read!).toBeLessThanOrEqual(2);
   });
 });

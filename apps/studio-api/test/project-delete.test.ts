@@ -379,7 +379,11 @@ describe("Story 11.18: deleting a project", () => {
     expect((await del(w.owner.req, w.project)).status).toBe(200);
     const marker = `late${crypto.randomUUID().slice(0, 6)}`;
     const now = new Date().toISOString();
-    // A deploy that was running when the project went writes its rows afterwards.
+    // A deploy that was running when the project went writes its rows afterwards. A Studio of now refuses them (story 16.8);
+    // one from before kept no record of what it deleted, and its database may still have such rows.
+    const late = () => db.prepare("INSERT INTO deployment_steps (step_id, deploy_id, project_id) VALUES ('late', 'late', ?)").bind(w.project).run();
+    await expect(late()).rejects.toThrow(/OWNER_DELETED/);
+    await db.prepare("DELETE FROM studio_deletions WHERE kind = 'project' AND id = ?").bind(w.project).run();
     await db
       .prepare(
         `INSERT INTO studio_secret_vault (id, org_id, project_id, ref, kind, label, app_or_brick, ciphertext_b64, iv_b64, key_hint, created_by, updated_at)

@@ -18,7 +18,7 @@ import { instantiateStarterTemplateForProject } from "./templates.ts";
 import { emitAgentConnected } from "./agent-events.ts";
 import { recordProjectTemplate } from "./template-sample-data.ts";
 import { RESERVED_PROJECT_SLUGS, refuseProjectName, reservedProjectSlugError } from "./project-claim.ts";
-import { purgeDeletedProjects, purgeProjectState, recordProjectPurgeFailure, retryPendingProjectPurges } from "./project-purge.ts";
+import { purgeProjectState, recordProjectPurgeFailure } from "./project-purge.ts";
 import type { PurgeProjectStateOptions } from "./project-purge.ts";
 import { closeProjectSockets, closeSocketsOfEndedSessions } from "./socket-access.ts";
 import { insertWithinLimits, writeOrganization, writeProject } from "./usage-limits.ts";
@@ -32,7 +32,8 @@ import {
   suspendNewTokenStatement,
   suspendedNote,
 } from "./suspensions.ts";
-import { AUDIT_LOG_NO_UPDATE_DDL, deleteOrganizationStatements } from "./stored-data.ts";
+import { deleteOrganization } from "./organization-deletion.ts";
+import { AUDIT_LOG_NO_UPDATE_DDL } from "./stored-data.ts";
 import { SUSPENDED_ORGS_OF_SESSION, orgStoppedSql, orgSuspendedSql, personSuspendedSql, tokenSuspendedSql } from "./suspension-sql.ts";
 
 export type StudioOrgRole = "owner" | "admin" | "builder" | "viewer";
@@ -3711,69 +3712,16 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
       return c.json({ error: tokenRefusal }, 403);
     }
 
-    const orgId = c.req.param("orgId");
-    const db = c.env.STUDIO_DB;
-
-    const callerMember = await db
-      .prepare("SELECT role FROM studio_org_members WHERE org_id = ? AND user_id = ? LIMIT 1")
-      .bind(orgId, resolved.caller.userId)
-      .first<{ role: StudioOrgRole }>();
-
-    if (!callerMember) {
-      return c.json({ error: { code: "FORBIDDEN_ORG", message: "Caller is not a member of this organization" } }, 403);
-    }
-
-    if (callerMember.role !== "owner" || resolved.caller.kind !== "session") {
-      await recordStudioAuditLog(db, {
-        orgId,
-        actorType: resolved.caller.author.type,
-        actorId: resolved.caller.author.id,
-        action: "org.delete",
-        status: "forbidden",
-        targetRef: orgId,
-        details: { callerRole: callerMember.role },
-        request: c.req.raw,
-      });
-      return c.json(
-        {
-          error: {
-            code: "FORBIDDEN_ROLE",
-            message: "Only an organization owner can delete an organization",
-          },
-        },
-        403,
-      );
-    }
-
-    await ensureStudioD1Schema(db);
-    // Each project of the org gets a purge marker in the same batch that removes it (one statement, so a project created
-    // meanwhile cannot slip between), then its state is purged (project-purge.ts). A purge that fails keeps its marker:
-    // the slug is then claimed only through project create, which finishes the purge first.
-    const deletedAt = new Date().toISOString();
-    await db.batch(deleteOrganizationStatements(db, orgId, resolved.caller.userId, deletedAt));
-    const marked = await db
-      .prepare("SELECT project_id FROM studio_project_purges WHERE org_id = ? ORDER BY project_id")
-      .bind(orgId)
-      .all<{ project_id: string }>();
-    const deletedProjects = (marked.results ?? []).map((row) => row.project_id);
-    const pendingPurges = await purgeDeletedProjects(c.env, deletedProjects, orgId, purgeOptionsFor(c.env));
-    // studio-api has no scheduled handler: a few earlier purges that failed are retried here, fewest attempts first.
-    await retryPendingProjectPurges(c.env, purgeOptionsFor(c.env), 3).catch((error: unknown) => {
-      console.error("retry of pending project purges failed:", error instanceof Error ? error.message : error);
-    });
-
-    await recordStudioAuditLog(db, {
-      orgId,
-      actorType: resolved.caller.author.type,
-      actorId: resolved.caller.author.id,
-      action: "org.delete",
-      status: "succeeded",
-      targetRef: orgId,
-      details: { deletedOrgId: orgId, deletedProjects, pendingPurges },
+    await ensureStudioD1Schema(c.env.STUDIO_DB);
+    const { status, body } = await deleteOrganization({
+      env: c.env,
       request: c.req.raw,
+      caller: resolved.caller,
+      orgId: c.req.param("orgId"),
+      options: purgeOptionsFor(c.env),
+      onlyContinue: c.req.query("continue") === "1",
     });
-
-    return c.json({ ok: true, deletedOrgId: orgId, deletedProjects, pendingPurges }, 200);
+    return c.json(body, status);
   });
 
   const handleGetOrgAuditLogs = async (c: {

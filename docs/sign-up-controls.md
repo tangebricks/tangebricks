@@ -43,6 +43,7 @@ You use these as a signed-in person in `PX_PLATFORM_OPERATORS`. An agent token c
 | Route | What it does |
 | --- | --- |
 | `GET /api/admin/sign-up` | Shows the settings that are on, the switches, the waiting list, the open invitations, the last 100 operator actions, and the use against each usage limit (`usage`). |
+| `POST /api/admin/deletions/finish` | Goes on with deletions that could not be finished at once. See [When an organization is deleted](#when-an-organization-is-deleted). |
 | `POST /api/admin/sign-up/invite` with `{"email": "person@example.com"}` | Invites an address for 30 days, and emails it when Studio can send email (`emailed` in the answer says whether it did). |
 | `POST /api/admin/sign-up/remove` with `{"email": "person@example.com"}` | Takes an address off the waiting list, or withdraws its invitation. |
 | `GET /api/admin/suspensions` | Shows who and what is suspended, with the reason, and the last suspensions and undos. See [Suspend a person or an organization](#suspend-a-person-or-an-organization). |
@@ -136,16 +137,29 @@ Not limited here, because it costs you little: deploys to a person's own Cloudfl
 | --- | --- | --- |
 | Email address on the waiting list | `studio_sign_up_list` | 90 days after the person last asked, or until they have an account or you remove it |
 | Email address you invited | `studio_sign_up_list` | 30 days, or until the person has an account or you remove it |
-| Email address invited to an organization | `studio_org_invites`, and the audit log of that organization | For good. This is so with or without these settings. |
+| Email address invited to an organization | `studio_org_invites`, and the audit log of that organization | Until the organization is deleted, with or without these settings. Deleting it takes the address out of its audit log too. |
 | A code, made for every address somebody asks with: a keyed digest of the address and of the code, and how many wrong tries | `studio_sign_up_codes` | Until it is used, or 15 minutes |
 | Operator actions: who, what, when, and a digest of the network address | `studio_audit_logs` | For good. It never holds the invited address. |
 | Who threw a switch and when | `studio_switches` | Until it is undone |
+| What was deleted: the id of the organization or project, when, and the id of the person who deleted it. No name and no address. | `studio_deletions` | For good. It refuses what a request that was still running would write. |
+| What was done in an organization: who (by id), what, when, and a digest of the network address | `studio_audit_logs`, `studio_audit_log` | For good, also when the organization is deleted. Nobody can open it in Studio then. |
 | Who is suspended: the id of the person or organization, the reason, which operator, when, a keyed digest of the person's address, and the ids of agent tokens they made | `studio_suspensions` | Until it is undone, also when the account is deleted |
 | Suspensions and undos: who did it, about which id, the reason | `studio_audit_logs` | For good |
 | Counters for the request limits, by digest | `px_rate_limits` | A day or so after the window ends |
-| With usage limits: which person made an organization, project or sandbox, for which organization and when | `studio_limit_uses` | Until the next time an operator reads the list after it is gone |
-| With usage limits: which person deployed to a sandbox or invited somebody (not whom), for which organization and when | `studio_limit_uses` | Two days, then until the next counted action or until an operator reads the list |
+| With usage limits: which person made an organization, project or sandbox, for which organization and when | `studio_limit_uses` | Until the organization is deleted, or an operator reads the list after the project or sandbox is gone |
+| With usage limits: which person deployed to a sandbox or invited somebody (not whom), for which organization and when | `studio_limit_uses` | Two days, then until the next counted action or until an operator reads the list. Deleting the organization does not shorten this. |
 
 An entry whose time is over has no effect from that moment. It is deleted the next time somebody asks for a code or signs in while these settings are on, or an operator reads the list. If you turn the settings off, entries stay until their time is over and an operator reads the list. A Studio nobody uses deletes nothing by itself: call `GET /api/admin/sign-up` once a day if you promise people a date.
+
+### When an organization is deleted
+
+An owner deletes it with `DELETE /api/orgs/<id>`. At once, nobody can use it: its members, its agents, its live connections and its sandboxes. Members keep their accounts. Somebody who has no other organization gets their personal one. Everything in it is deleted, except what the table above says stays. A name of a project can be used again, and starts empty.
+
+- **Apps in the organization's own Cloudflare account keep running and are not deleted.** Studio deletes only its own copy of the tokens. Delete the apps, and the tokens, in Cloudflare if you don't want them any more. The answer lists the environments under `environmentsKept`.
+- While a deploy or rollback of one of its projects runs, the answer is 409 and nothing is deleted. Try again when it has ended.
+- The answer says how many other members lose access (`membersWithoutAccess`).
+- A 202 with `"finished": false` means that the contents of the projects under `pendingPurges` must still be removed. The person who deleted the organization sends the request again with `?continue=1`. That only finishes, and never deletes an organization made since.
+- As an operator you can finish it too. `openDeletions` in the answer of `GET /api/admin/sign-up` says how many deleted projects still have contents, and `POST /api/admin/deletions/finish` goes on with them. Send it again while it answers 202.
+- A suspended organization can't be deleted by its owner.
 
 Email goes through Cloudflare. The bot check sends the visitor's network address to Cloudflare Turnstile.

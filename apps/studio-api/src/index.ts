@@ -125,6 +125,7 @@ import {
 } from "./project-data-store.ts";
 import type { AssembledSchema, ProjectDataSchemas, ProjectEnvironmentDataDescription } from "./project-data-store.ts";
 import { defaultSandboxIdFor } from "./project-purge.ts";
+import { OWNER_DELETED, isOwnerDeleted } from "./stored-data.ts";
 import { claimEnvironment, heldBy, lastDeployOf, releaseEnvironmentClaim, withLiveMigrations, withMigrations } from "./deploy/environment-claim.ts";
 import { moveSandboxEnd, stillEndsAt } from "./sandbox-end.ts";
 import { claimSandboxDeploy, guardSandboxUpload, releaseUnstartedSandboxDeployClaim, sandboxDeployStarted } from "./sandbox-deploy-guard.ts";
@@ -929,6 +930,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     if (typeof (err as { getResponse?: unknown }).getResponse === "function") {
       return (err as unknown as { getResponse: () => Response }).getResponse();
     }
+    if (isOwnerDeleted(err)) return c.json({ error: OWNER_DELETED }, 410); // Story 16.8
     console.error(err);
     return c.text("Internal Server Error", 500);
   });
