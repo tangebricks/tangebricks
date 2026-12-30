@@ -21,7 +21,8 @@ const ROWS_PER_STEP = 500;
 const ROUNDS = 20;
 /** Organizations whose unfinished Cloudflare connections are ended, and deleted projects that are tried again, in one run. */
 const ORGS_PER_RUN = 20;
-const SIGN_INS_PER_ORG = 5;
+/** Each one waits for Cloudflare for up to 15 seconds, and a cron run may take 15 minutes. */
+const SIGN_INS_PER_RUN = 20;
 const PURGES_PER_RUN = 5;
 
 interface Over {
@@ -72,7 +73,7 @@ async function deleteSome(db: D1Like, { table, where, binds }: Over): Promise<nu
  */
 async function endUnfinishedConnections(env: StudioApiEnv, nowMs: number): Promise<{ ended: number; left: number; failed: boolean }> {
   const db = env.STUDIO_DB;
-  const over = "pending_at IS NOT NULL AND ciphertext IS NOT NULL AND (status <> 'active' OR pending_at <= ?)";
+  const over = "pending_at IS NOT NULL AND ciphertext IS NOT NULL AND (pending_at <= ? OR (status <> 'active' AND auth_kind IS NULL))";
   const cutoff = new Date(nowMs - HOUR_MS).toISOString();
   const count = async () => Number((await db.prepare(`SELECT COUNT(*) AS n FROM deploy_tokens WHERE ${over}`).bind(cutoff).first<{ n: number }>())?.n ?? 0);
   const before = await count();
@@ -83,14 +84,24 @@ async function endUnfinishedConnections(env: StudioApiEnv, nowMs: number): Promi
     .bind(cutoff, ORGS_PER_RUN)
     .all<{ org_id: string }>();
   let failed = false;
+  let places = SIGN_INS_PER_RUN;
+  let unconfirmed = 0;
   for (const { org_id } of orgs.results ?? []) {
     try {
       await sweepExpiredPendingDeployTokens(db, org_id, nowMs);
-      await endUnfinishedSignIns(env, org_id, nowMs, SIGN_INS_PER_ORG);
+      if (places <= 0) continue;
+      const signIns = await endUnfinishedSignIns(env, org_id, nowMs, places);
+      places -= signIns.ended;
+      unconfirmed += signIns.unconfirmed;
     } catch (error) {
       failed = true;
       console.error("daily clean-up could not end a connection to Cloudflare:", error instanceof Error ? error.message : "unknown error");
     }
+  }
+  if (unconfirmed > 0) {
+    // Studio has no copy of their tokens any more, so nothing tries again: somebody has to know.
+    failed = true;
+    console.error("daily clean-up: Cloudflare did not confirm the end of unfinished sign-ins:", unconfirmed);
   }
   const left = await count();
   return { ended: Math.max(0, before - left), left, failed };
@@ -130,12 +141,6 @@ export async function dailyCleanUp(env: StudioApiEnv, nowMs = Date.now()): Promi
   }
   report.unfinished = open.map(([name]) => name);
 
-  await step("unfinishedConnections", async () => {
-    const { ended, left, failed } = await endUnfinishedConnections(env, nowMs);
-    if (failed) report.failed.push("unfinishedConnections");
-    else if (left > 0) report.unfinished.push("unfinishedConnections");
-    return ended;
-  });
   await step("deletedProjects", async () => {
     const failed: string[] = [];
     const platform = { sandboxPlatformFor: (project: string) => studioSandboxPlatformFor(env, project) };
@@ -143,6 +148,13 @@ export async function dailyCleanUp(env: StudioApiEnv, nowMs = Date.now()): Promi
     if (failed.length > 0) report.failed.push("deletedProjects");
     if (purged.length + failed.length >= PURGES_PER_RUN) report.unfinished.push("deletedProjects");
     return purged.length;
+  });
+  // Last, because it may have to wait for Cloudflare.
+  await step("unfinishedConnections", async () => {
+    const { ended, left, failed } = await endUnfinishedConnections(env, nowMs);
+    if (failed) report.failed.push("unfinishedConnections");
+    if (left > 0) report.unfinished.push("unfinishedConnections");
+    return ended;
   });
   return report;
 }

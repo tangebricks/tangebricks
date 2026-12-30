@@ -224,7 +224,9 @@ describe("daily clean-up", () => {
       await db.prepare("UPDATE deploy_tokens SET pending_at = ?, auth_kind = 'oauth', oauth_client_id = 'id' WHERE token_ref = ?").bind(at(ms), tokenRef).run();
       return tokenRef;
     };
-    for (let i = 0; i < 6; i++) await begin(`old${i}`, -2 * HOUR - i);
+    for (let i = 0; i < 21; i++) await begin(`old${i}`, -2 * HOUR - i);
+    const connected = await begin("connected", -9 * DAY);
+    await db.prepare("UPDATE deploy_tokens SET pending_at = NULL WHERE token_ref = ?").bind(connected).run();
     const current = await begin("now", -HOUR / 2);
     const state = (state_hash: string, ms: number) => ({
       state_hash,
@@ -240,12 +242,19 @@ describe("daily clean-up", () => {
 
     const first = await dailyCleanUp(signIns, NOW);
     expect(await left("cloudflare_sign_ins", "state_hash")).toEqual(["valid"]);
-    expect(first).toEqual({ deleted: { cloudflareSignIns: 1, unfinishedConnections: 5 }, failed: [], unfinished: ["unfinishedConnections"] });
+    expect(first).toEqual({ deleted: { cloudflareSignIns: 1, unfinishedConnections: 20 }, failed: [], unfinished: ["unfinishedConnections"] });
     const second = await dailyCleanUp(signIns, NOW);
     expect(second).toEqual({ deleted: { unfinishedConnections: 1 }, failed: [], unfinished: [] });
-    expect(told.sort()).toEqual([0, 1, 2, 3, 4, 5].map((i) => `refresh-old${i}`));
-    const sealed = await db.prepare("SELECT token_ref AS v FROM deploy_tokens WHERE ciphertext IS NOT NULL").all<{ v: string }>();
-    expect(sealed.results!.map((r) => r.v)).toEqual([current]);
+    expect(told.sort()).toEqual(Array.from({ length: 21 }, (_, i) => `refresh-old${i}`).sort());
+    const sealed = await db.prepare("SELECT token_ref AS v FROM deploy_tokens WHERE ciphertext IS NOT NULL ORDER BY 1").all<{ v: string }>();
+    expect(sealed.results!.map((r) => r.v)).toEqual([connected, current].sort());
+
+    // Cloudflare does not confirm: Studio's copy is gone all the same, so the run says that it failed.
+    const said = vi.spyOn(console, "error").mockImplementation(() => {});
+    await begin("unheard", -2 * HOUR);
+    const down = { ...signIns, __OAUTH_FETCHER: (async () => new Response("", { status: 503 })) as unknown as typeof fetch };
+    expect(await dailyCleanUp(down, NOW)).toEqual({ deleted: { unfinishedConnections: 1 }, failed: ["unfinishedConnections"], unfinished: [] });
+    expect(said).toHaveBeenCalledWith("daily clean-up: Cloudflare did not confirm the end of unfinished sign-ins:", 1);
   });
 
   it("finishes the delete of a project that failed before", async () => {

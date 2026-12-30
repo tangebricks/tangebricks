@@ -34,7 +34,7 @@ It then runs each day at 03:17 UTC. To turn it off again, set `"crons": []` and 
 | Who made an organization, project or sandbox that is gone | The next day |
 | Counters of the request limits | Two days after they began |
 | Sessions, and the marks of a sign-in or a sign-in at another service that was not finished | A day after their end |
-| Connections to Cloudflare that nobody finished: the sealed token, and the sign-in at Cloudflare too | Once they are an hour old, for up to 20 organizations a day |
+| Connections to Cloudflare that nobody finished: the sealed token, and the sign-in at Cloudflare too | Once they are an hour old, for up to 20 organizations and 20 sign-ins a day |
 | Sign-ins with Cloudflare that were begun and not used | At their end |
 | Browsers that no longer take notifications, by the date they gave, and marks of what was sent | At their end, and after a day |
 | The claim of a deploy that was cut off, unless it may have changed the app | A day after its end |
@@ -43,6 +43,8 @@ It then runs each day at 03:17 UTC. To turn it off again, set `"crons": []` and 
 It never touches the audit logs, invitations to an organization and suspensions: those are kept on purpose.
 
 It works in small steps. What is too much for one day goes the next, and running it twice does no harm. Each run writes one line, `{"event":"daily_clean_up", ...}`, with how many rows went. When a part fails, the others are still done and the run counts as failed, under **Cron Events** of the Worker in the Cloudflare dashboard.
+
+If the log says that Cloudflare did not confirm the end of an unfinished sign-in, Studio has deleted its own copy but may still be allowed at Cloudflare. Only the person who began it can take that away, in their Cloudflare account.
 
 ## Is Studio up?
 
