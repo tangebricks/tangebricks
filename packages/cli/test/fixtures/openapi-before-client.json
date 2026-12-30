@@ -1,0 +1,597 @@
+{
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/notes": {
+      "x-px-brick": "dynamic-entities",
+      "get": {
+        "operationId": "list_notes",
+        "summary": "List notes",
+        "tags": [
+          "dynamic-entities",
+          "notes"
+        ],
+        "x-px-brick": "dynamic-entities",
+        "security": [
+          {
+            "BearerAuth": [],
+            "WorkspaceHeader": []
+          },
+          {
+            "SessionCookie": [],
+            "WorkspaceHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Workspace context identifier"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "List of notes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Notes"
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "create_notes",
+        "summary": "Create notes",
+        "tags": [
+          "dynamic-entities",
+          "notes"
+        ],
+        "x-px-brick": "dynamic-entities",
+        "security": [
+          {
+            "BearerAuth": [],
+            "WorkspaceHeader": []
+          },
+          {
+            "SessionCookie": [],
+            "WorkspaceHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Workspace context identifier"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotesCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created notes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Notes"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/notes/{id}": {
+      "x-px-brick": "dynamic-entities",
+      "get": {
+        "operationId": "get_notes",
+        "summary": "Get notes by ID",
+        "tags": [
+          "dynamic-entities",
+          "notes"
+        ],
+        "x-px-brick": "dynamic-entities",
+        "security": [
+          {
+            "BearerAuth": [],
+            "WorkspaceHeader": []
+          },
+          {
+            "SessionCookie": [],
+            "WorkspaceHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Workspace context identifier"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "notes record ID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "notes record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Notes"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Record not found"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "update_notes",
+        "summary": "Update notes",
+        "tags": [
+          "dynamic-entities",
+          "notes"
+        ],
+        "x-px-brick": "dynamic-entities",
+        "security": [
+          {
+            "BearerAuth": [],
+            "WorkspaceHeader": []
+          },
+          {
+            "SessionCookie": [],
+            "WorkspaceHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Workspace context identifier"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "notes record ID"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotesUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated notes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Notes"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Record not found"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_notes",
+        "summary": "Delete notes",
+        "tags": [
+          "dynamic-entities",
+          "notes"
+        ],
+        "x-px-brick": "dynamic-entities",
+        "security": [
+          {
+            "BearerAuth": [],
+            "WorkspaceHeader": []
+          },
+          {
+            "SessionCookie": [],
+            "WorkspaceHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Workspace-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Workspace context identifier"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "notes record ID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted notes"
+          },
+          "404": {
+            "description": "Record not found"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Notes": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "workspace_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "done": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "closed"
+            ]
+          },
+          "due": {
+            "type": "string",
+            "format": "date"
+          },
+          "price": {
+            "type": "object",
+            "description": "An amount in minor units (1999 for 19.99) and its currency",
+            "properties": {
+              "amount": {
+                "type": "integer"
+              },
+              "currency": {
+                "type": "string",
+                "enum": [
+                  "INR",
+                  "USD"
+                ]
+              }
+            },
+            "required": [
+              "amount",
+              "currency"
+            ],
+            "additionalProperties": false
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "workspace_id",
+          "title",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      "NotesCreate": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "done": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "closed"
+            ]
+          },
+          "due": {
+            "type": "string",
+            "format": "date"
+          },
+          "price": {
+            "type": "object",
+            "description": "An amount in minor units (1999 for 19.99) and its currency",
+            "properties": {
+              "amount": {
+                "type": "integer"
+              },
+              "currency": {
+                "type": "string",
+                "enum": [
+                  "INR",
+                  "USD"
+                ]
+              }
+            },
+            "required": [
+              "amount",
+              "currency"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "title"
+        ]
+      },
+      "NotesUpdate": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "done": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "closed"
+            ]
+          },
+          "due": {
+            "type": "string",
+            "format": "date"
+          },
+          "price": {
+            "type": "object",
+            "description": "An amount in minor units (1999 for 19.99) and its currency",
+            "properties": {
+              "amount": {
+                "type": "integer"
+              },
+              "currency": {
+                "type": "string",
+                "enum": [
+                  "INR",
+                  "USD"
+                ]
+              }
+            },
+            "required": [
+              "amount",
+              "currency"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "notes": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "workspace_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "done": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "closed"
+            ]
+          },
+          "due": {
+            "type": "string",
+            "format": "date"
+          },
+          "price": {
+            "type": "object",
+            "description": "An amount in minor units (1999 for 19.99) and its currency",
+            "properties": {
+              "amount": {
+                "type": "integer"
+              },
+              "currency": {
+                "type": "string",
+                "enum": [
+                  "INR",
+                  "USD"
+                ]
+              }
+            },
+            "required": [
+              "amount",
+              "currency"
+            ],
+            "additionalProperties": false
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "workspace_id",
+          "title",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      "notesCreate": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "done": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "closed"
+            ]
+          },
+          "due": {
+            "type": "string",
+            "format": "date"
+          },
+          "price": {
+            "type": "object",
+            "description": "An amount in minor units (1999 for 19.99) and its currency",
+            "properties": {
+              "amount": {
+                "type": "integer"
+              },
+              "currency": {
+                "type": "string",
+                "enum": [
+                  "INR",
+                  "USD"
+                ]
+              }
+            },
+            "required": [
+              "amount",
+              "currency"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "title"
+        ]
+      },
+      "notesUpdate": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "done": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "closed"
+            ]
+          },
+          "due": {
+            "type": "string",
+            "format": "date"
+          },
+          "price": {
+            "type": "object",
+            "description": "An amount in minor units (1999 for 19.99) and its currency",
+            "properties": {
+              "amount": {
+                "type": "integer"
+              },
+              "currency": {
+                "type": "string",
+                "enum": [
+                  "INR",
+                  "USD"
+                ]
+              }
+            },
+            "required": [
+              "amount",
+              "currency"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    }
+  }
+}

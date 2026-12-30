@@ -86,8 +86,10 @@ export interface UpgradePlan {
   misfits: string[];
   /** The app's own tables the wiring needs, as migrations it adds. */
   tables: string[];
-  /** Files that describe the app and are left behind (openapi.json, mcp-tools.json). */
+  /** Files that describe the app and are left behind (mcp-tools.json). */
   stale: string[];
+  /** Changed operations of openapi.json that the user changed too: left as they are. */
+  operations: string[];
   /** What is in the way of the moves this run leaves, and what waits for it. */
   blocked: Blocker[];
   waiting: string[];
@@ -158,8 +160,8 @@ export function needsAcknowledgement(from: string, kind: MoveKind): boolean {
 const HELD_KEYS = ["bindings", "secrets", "requires", "routePrefixes", "isolation", "nodes", "adapters"] as const;
 /** The keys whose change shows only in the generated sources, which app-wiring.ts brings to the new release. */
 const WIRED_KEYS = ["provides", "globalTables", "worker", "privacy", "workspaceData", "rateLimits"] as const;
-/** What a changed route leaves for the user: the command regenerates neither description of the app. */
-const ROUTES_CHANGED = "its routes (and so the app's OpenAPI operations and MCP tools) changed; openapi.json and mcp-tools.json are not regenerated";
+/** What a changed route leaves for the user: the command does not write the list of MCP tools. */
+const ROUTES_CHANGED = "its routes (and so the app's OpenAPI operations and MCP tools) changed; mcp-tools.json is not regenerated";
 
 const normal = (value: unknown) =>
   value === undefined || value === null || (Array.isArray(value) && value.length === 0) || (typeof value === "object" && Object.keys(value).length === 0)
@@ -550,6 +552,7 @@ export function planUpgrade(input: PlanInput): { ok: true; plan: UpgradePlan } |
       wiring: chosen.wiring.changes,
       tables: chosen.wiring.migrations.map((m) => m.key),
       stale: chosen.wiring.stale,
+      operations: chosen.wiring.operations,
       ...inTheWay,
       misfits: chosen.set.misfits,
       full,
@@ -636,12 +639,13 @@ function wiringPlanner(input: {
     return out;
   };
   return (bricks) => {
-    if (bricks.length === 0) return { ok: true, files: {}, changes: {}, migrations: [], stale: [], lock };
+    if (bricks.length === 0) return { ok: true, files: {}, changes: {}, migrations: [], stale: [], operations: [], lock };
     installed ??= readInstalled();
     if (typeof installed.missing === "string")
       return { ok: false, assembled: false, problems: [`the wiring cannot be worked out: ${installed.missing} could not be read`] };
     const files: Record<string, string> = { [UPGRADE_FILES.entry]: input.entryText };
-    for (const path of [...WIRED_FILES, "mcp-tools.json"]) if (existsSync(join(folder, path))) files[path] = readFileSync(join(folder, path), "utf8");
+    for (const path of [...WIRED_FILES, "openapi.json", "mcp-tools.json"])
+      if (existsSync(join(folder, path))) files[path] = readFileSync(join(folder, path), "utf8");
     const old = installed as Record<string, BrickRelease>;
     const moving = Object.fromEntries(
       bricks.map((m) => {
@@ -686,6 +690,14 @@ function chooseMoves(input: {
     const together = (without.length > 0 ? without : needy(bricks)).map((move) => ({ move, problems: failed.problems }));
     for (const { move, problems } of alone.length > 0 ? alone : together) unwired.set(move.name, [...move.wiring, ...problems]);
   };
+  /** Bricks that change only their routes: the description of the app follows, and nothing holds them back when it cannot. */
+  const describe = (bricks: readonly PackageMove[], wiring: Wired): Wired => {
+    if (!bricks.some((m) => m.followUps.includes(ROUTES_CHANGED))) return wiring;
+    const result = input.wire(bricks);
+    if (!result.ok) return { ...wiring, stale: ["openapi.json", "mcp-tools.json"] };
+    const text = result.files["openapi.json"];
+    return { ...wiring, files: text === undefined ? {} : { "openapi.json": text }, stale: result.stale, operations: result.operations };
+  };
   const wanted = () => input.moves.filter((m) => input.consent(m) && m.held.length === 0 && !unwired.has(m.name));
   // First every brick that is wanted, also one that will wait for another: what is in its way is then named at once.
   for (;;) {
@@ -699,7 +711,8 @@ function chooseMoves(input: {
     const set = installableSet(input.packages, input.pins, new Set(moves.map((m) => m.name)));
     const bricks = moves.filter((m) => set.moving.has(m.name) && m.brick !== undefined);
     const wiring = wire(bricks);
-    if (wiring.ok) return { set, wiring, wired: new Set(needy(bricks).length > 0 ? bricks.map((m) => m.brick!) : []), unwired };
+    if (wiring.ok && needy(bricks).length === 0) return { set, wiring: describe(bricks, wiring), wired: new Set(), unwired };
+    if (wiring.ok) return { set, wiring, wired: new Set(bricks.map((m) => m.brick!)), unwired };
     blame(bricks, wiring);
   }
 }

@@ -397,7 +397,8 @@ describe("the ejected app's readiness and settings", () => {
   test("type-checking is set up, the app is not stamped with a licence, and the README says the packages come from vendor/, not npm", () => {
     const pkg = JSON.parse(files["package.json"]!) as { license?: string; scripts: Record<string, string>; devDependencies: Record<string, string> };
     expect(pkg.license).toBeUndefined();
-    expect(pkg.scripts.typecheck).toBe("tsc --noEmit");
+    // Story 15.11: the types of the API client are checked against openapi.json first.
+    expect(pkg.scripts.typecheck).toBe("node scripts/api-client.mjs --check && tsc --noEmit");
     expect(pkg.devDependencies["@cloudflare/workers-types"]).toBe(WORKERS_TYPES_VERSION);
     expect(pkg.devDependencies.typescript).toMatch(/^\d+\.\d+\.\d+$/);
     expect(JSON.parse(files["tsconfig.json"]!)).toMatchObject({ compilerOptions: { types: ["@cloudflare/workers-types", "node"] } });

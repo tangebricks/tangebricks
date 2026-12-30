@@ -19,7 +19,8 @@ npm run dev
 2. writes `migrations/<next number>_entity__<name>.sql`, which creates it;
 3. lists that migration, with its sha256, in `MIGRATIONS` in `src/index.ts`, so `/readyz` waits until it has run;
 4. adds its routes and schemas to `openapi.json`;
-5. adds its privacy rule to `src/privacy.generated.ts` (its rows are exported with their workspace and deleted with it).
+5. writes the types of the [typed client](typed-client.md) again, in `client/api.types.ts`;
+6. adds its privacy rule to `src/privacy.generated.ts` (its rows are exported with their workspace and deleted with it).
 
 `npm run dev` applies the migration to the local database; `npm run deploy` applies it to the deployed one. Commit the
 changed files and the new migration together.
@@ -49,7 +50,7 @@ The command refuses, and changes no file, when:
 - a name or a field is not allowed (an unknown type, a field named `id`, a relation to a table the app does not have).
 
 It adds tables only. To change a table that exists (a new column, say), write a migration of your own, list it in
-`MIGRATIONS` as below, and update `src/entities.json` and `openapi.json` to match.
+`MIGRATIONS` as below, and update `src/entities.json` and `openapi.json` to match, then run `npm run client`.
 
 ## By hand
 
@@ -66,7 +67,7 @@ The same steps, for an app made before the command existed or one whose files yo
       `Get-FileHash -Algorithm SHA256` in PowerShell, lower-cased). Until it is there, `/readyz` does not know the
       migration; once it is, `/readyz` answers 503 until the migration has run.
 - [ ] Add the table's paths (`/api/notes` and `/api/notes/{id}`) and schemas (`Notes`, `NotesCreate`, `NotesUpdate`) to
-      `openapi.json`, following an existing table's.
+      `openapi.json`, following an existing table's, then run `npm run client`.
 - [ ] Add `{"table": "ent_notes", "subject": "workspace", "erase": "delete", "export": true}` to `PRIVACY_TABLES` in
       `src/privacy.generated.ts`.
 - [ ] Nothing else: the routes, the workspace guard, the API-key identity on its paths and the MCP tools follow

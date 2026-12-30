@@ -121,6 +121,12 @@ export function entityFieldJsonSchema(field: EntityField | { type: string }): Re
   }
 }
 
+/** The query parameters of a table's list route. */
+export const ENTITY_LIST_QUERY: ReadonlyArray<{ name: string; schema: Record<string, unknown>; description: string }> = [
+  { name: "limit", schema: { maximum: 100, minimum: 1, type: "integer" }, description: "How many records to answer (50 when left out)" },
+  { name: "offset", schema: { maximum: 1_000_000, minimum: 0, type: "integer" }, description: "How many records to skip, newest first" },
+];
+
 /** Where the entity routes are and which of them an API key reaches (decided at assembly from the guard paths). */
 export interface EntityToolsConfig {
   /** The mount of the entity routes, without a trailing slash ("/api"). */
@@ -163,7 +169,7 @@ export function entityMcpTools(entities: readonly Entity[], config: EntityToolsC
       summary: string,
       method: AppMcpTool["method"],
       path: string,
-      args: { id?: boolean; body?: Record<string, unknown> },
+      args: { id?: boolean; list?: boolean; body?: Record<string, unknown> },
     ): AppMcpTool => {
       const props: Record<string, unknown> = {};
       const req: string[] = [];
@@ -171,6 +177,7 @@ export function entityMcpTools(entities: readonly Entity[], config: EntityToolsC
         props.id = { ...idArg };
         req.push("id");
       }
+      if (args.list) for (const q of ENTITY_LIST_QUERY) props[q.name] = { ...q.schema, description: q.description };
       if (args.body) {
         props.body = { ...args.body, description: "The JSON request body" };
         req.push("body");
@@ -182,7 +189,7 @@ export function entityMcpTools(entities: readonly Entity[], config: EntityToolsC
         method,
         path,
         pathParams: args.id ? ["id"] : [],
-        queryParams: [],
+        queryParams: args.list ? ENTITY_LIST_QUERY.map((q) => q.name) : [],
         body: args.body ? "required" : "none",
         readOnly: method === "GET",
         ...(config.brick ? { brick: config.brick } : {}),
@@ -190,7 +197,7 @@ export function entityMcpTools(entities: readonly Entity[], config: EntityToolsC
       };
     };
     if (config.collection && !isDeniedMcpPath(collection)) {
-      tools.push(tool(`list_${entity.name}`, `List ${entity.name}`, "GET", collection, {}));
+      tools.push(tool(`list_${entity.name}`, `List ${entity.name}`, "GET", collection, { list: true }));
       tools.push(tool(`create_${entity.name}`, `Create ${entity.name}`, "POST", collection, { body: create }));
     }
     if (config.item && !isDeniedMcpPath(item)) {

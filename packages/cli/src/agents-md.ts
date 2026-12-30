@@ -86,8 +86,16 @@ const SCRIPTS: ReadonlyArray<[name: string, what: string]> = [
   ],
   ["build", "bundles the Worker into `dist/` without deploying."],
   ["add-entity", "adds a table (below)."],
+  ["client", "writes `client/api.types.ts` from `openapi.json`. Run it after every change to `openapi.json`: `npm run typecheck` fails until you do."],
   ["deploy", "deploys the app to Cloudflare. Ask the user first (rule 1)."],
 ];
+
+/** A table's list route, for the example; undefined when the app has no table. */
+function exampleRoute(files: Record<string, string>): string | undefined {
+  const paths = (JSON.parse(files["openapi.json"] ?? "{}") as { paths?: Record<string, { get?: { operationId?: string } }> }).paths ?? {};
+  const names = (JSON.parse(files["src/entities.json"] ?? "[]") as Array<{ name: string }>).map((entity) => `list_${entity.name}`);
+  return Object.keys(paths).find((path) => names.includes(paths[path]?.get?.operationId ?? ""));
+}
 
 /** The app's AGENTS.md. */
 export function agentsMd(input: AgentsMdInput): string {
@@ -146,6 +154,7 @@ export function agentsMd(input: AgentsMdInput): string {
   L.push("- `migrations/`: the D1 migrations, run in file-name order.");
   if (has("vitest.config.ts")) L.push("- `test/`: the app's tests (`test/app.test.ts` is the example to copy); `vitest.config.ts` runs them.");
   if (has("openapi.json")) L.push("- `openapi.json`: the description of the app's HTTP API.");
+  if (has("client/api.ts")) L.push("- `client/api.ts`: the typed client for that API (below). `client/api.types.ts` is generated: never edit it by hand.");
   if (mcp) L.push("- `mcp-tools.json`: the MCP tools derived from the bricks' routes.");
   L.push(
     "- `wrangler.jsonc`: the Worker's configuration (its bindings and its D1 database).",
@@ -242,6 +251,27 @@ export function agentsMd(input: AgentsMdInput): string {
     "",
     `The rules in full, with the checks the bricks pass: ${doc("docs/brick-authoring.md#routes")}`,
   );
+
+  if (has("client/api.ts"))
+    L.push(
+      "",
+      "## Calling the API",
+      "",
+      "Call the app's API with the client in `client/api.ts`, never with a `fetch` of your own: paths, input and answers are typed.",
+      "",
+      "```ts",
+      'import { createClient } from "./client/api";',
+      "",
+      "const api = createClient({ workspaceId });",
+      `const answer = await api.get("${exampleRoute(files) ?? "/api/<table>"}");`,
+      "if (!answer.ok) throw new Error(`${answer.error.code}: ${answer.error.message}`);",
+      "answer.data; // typed",
+      "```",
+      "",
+      "A route you add is not in `openapi.json`: describe it there (path, input, answers), then run `npm run client`. For a",
+      "route that is not described, `api.request<Answer>(method, path, { body })` says what you expect; check it against the",
+      `route's code. Never put an API key in code a browser runs. Guide: ${doc("docs/typed-client.md")}`,
+    );
 
   if (mcp)
     L.push(
