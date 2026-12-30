@@ -1224,6 +1224,9 @@ describe("scripts/agent-bench.ts, offline with a fake CLI and a fake Cloudflare"
         async () => (JSON.stringify((await agent.tool("get_blueprint_summary", {})).body).includes("oidc-verify") ? true : null),
         "the identity proposal",
       );
+      // Production takes only what Preview runs, so Preview gets the new identity first.
+      const again = await deployPreview(agent);
+      expect(again.isError, JSON.stringify(again.body)).toBe(false);
       production = await agent.tool("deploy_apply", { env: "production" });
       const approvalId = production.body.error?.approvalId as string | undefined;
       if (approvalId) {
@@ -1237,7 +1240,7 @@ describe("scripts/agent-bench.ts, offline with a fake CLI and a fake Cloudflare"
     expect(production!.isError).toBe(true);
     expect(production!.body.error.code).toBe("APPROVAL_REJECTED");
     expect(record.ownerReview.rejectedNotPreview).toEqual([{ approvalId: expect.any(String), action: "deploy", env: "production" }]);
-    expect(record.ownerReview).toMatchObject({ approvalsApproved: 1, proposalsAccepted: 4 }); // bricks, entity, workflow, identity
+    expect(record.ownerReview).toMatchObject({ approvalsApproved: 2, proposalsAccepted: 4 }); // bricks, entity, workflow, identity
     expect(outcome(record, 6)).toBe("pass"); // production never deployed
     expectNothingLeft(fake, record);
   });

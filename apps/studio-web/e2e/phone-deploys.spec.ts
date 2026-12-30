@@ -60,7 +60,7 @@ async function seed(): Promise<Seeded> {
       projectId: PROJECT,
     });
     expect(saved.status, JSON.stringify(saved.body)).toBeLessThan(300);
-    const preview = await deploy("preview");
+    await deploy("preview");
     const first = await deploy("production");
     const more = await e2eOwnerApi(`/api/projects/${PROJECT}/ops`, {
       summary: "Add a workflow",
@@ -78,6 +78,8 @@ async function seed(): Promise<Seeded> {
       ],
     });
     expect(more.status, JSON.stringify(more.body)).toBeLessThan(300);
+    // Production takes only what Preview runs.
+    const preview = await deploy("preview");
     const second = await deploy("production");
     return { preview: preview.revision ?? 0, production: second.revision ?? 0, productionDeploys: [String(second.deployId), String(first.deployId)] };
   } finally {
