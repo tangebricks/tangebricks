@@ -1587,18 +1587,21 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
    * its secrets: the derived access key, the project's derived control-plane and webhook secrets (story 1.17; never the root),
    * and any brick secret from the vault. Refuses, before anything is written, when it cannot build a Worker that would work.
    */
-  async function prepareRealWorkerUpload(params: {
-    env: StudioApiEnv;
-    project: string;
-    orgId: string;
-    envName: DeployEnvName;
-    buildHash: string;
-    target: DeployTarget;
-    configuredSecretValues: Record<string, string>;
-    /** Story 3.3: the Worker's own public origin (its workers.dev address), bound as PX_APP_BASE_URL for links in emails. */
-    appOrigin?: string;
-    kitHash?: string | undefined;
-  }): Promise<
+  async function prepareRealWorkerUpload(
+    params: {
+      env: StudioApiEnv;
+      project: string;
+      orgId: string;
+      envName: DeployEnvName;
+      buildHash: string;
+      target: DeployTarget;
+      configuredSecretValues: Record<string, string>;
+      /** Story 3.3: the Worker's own public origin (its workers.dev address), bound as PX_APP_BASE_URL for links in emails. */
+      appOrigin?: string;
+      kitHash?: string | undefined;
+    },
+    deployContext: DeployContext,
+  ): Promise<
     ComposedUploadFields & {
       bundleCode: string;
       /** sha256 of the whole uploaded Worker (gate and runtime included): the code hash the account and drift compare. */
@@ -1615,6 +1618,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       identity?: string;
     }
   > {
+    const { catalog, appOptions } = deployContext;
     const { env, project, envName } = params;
     const bundle = appOptions.deploy?.bundle;
     const kits = kitsForDeploy(env, appOptions.deploy); // story 11.2: compose from a kit, unless only a bundler is there
@@ -1777,7 +1781,13 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
   }
 
   /** The same keyed smoke check the CLI provisioner runs: /healthz with the gate's access key, a few tries. */
-  async function smokeCheckRealWorker(url: string, accessKey: string, firstDeploy: boolean): Promise<{ status: number; attempts: number }> {
+  async function smokeCheckRealWorker(
+    url: string,
+    accessKey: string,
+    firstDeploy: boolean,
+    deployContext: DeployContext,
+  ): Promise<{ status: number; attempts: number }> {
+    const { appOptions } = deployContext;
     const workerFetch = appOptions.deploy?.workerFetch ?? ((request: Request) => fetch(request));
     const sleep = appOptions.deploy?.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
     // A new workers.dev address can take a while to answer: up to ~120 s for a first deploy, ~20 s for a redeploy, with
@@ -1824,20 +1834,23 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
   /** The access key secret every Studio Worker gets; the smoke check answers with it (see completeRealDeploy). */
   const ACCESS_KEY_SECRET = "POC_ACCESS_KEY";
 
-  async function completeRealDeploy(p: {
-    env: StudioApiEnv;
-    project: string;
-    target: Extract<DeployTarget, { type: "byoc" }>;
-    deployId: string;
-    actorId: string;
-    controlPlane: CloudflareApiClient;
-    tokenResolver: ReturnType<typeof createStudioTokenResolver>;
-    upload: Awaited<ReturnType<typeof prepareRealWorkerUpload>>;
-    applied: Awaited<ReturnType<ReturnType<typeof createByocProvisioner>["apply"]>>;
-    previous: PersistedDeployedState;
-    /** A rollback never deletes a secret: what it did not put is left on the Worker and its hash carried forward. */
-    mode?: "deploy" | "rollback";
-  }) {
+  async function completeRealDeploy(
+    p: {
+      env: StudioApiEnv;
+      project: string;
+      target: Extract<DeployTarget, { type: "byoc" }>;
+      deployId: string;
+      actorId: string;
+      controlPlane: CloudflareApiClient;
+      tokenResolver: ReturnType<typeof createStudioTokenResolver>;
+      upload: Awaited<ReturnType<typeof prepareRealWorkerUpload>>;
+      applied: Awaited<ReturnType<ReturnType<typeof createByocProvisioner>["apply"]>>;
+      previous: PersistedDeployedState;
+      /** A rollback never deletes a secret: what it did not put is left on the Worker and its hash carried forward. */
+      mode?: "deploy" | "rollback";
+    },
+    deployContext: DeployContext,
+  ) {
     const { target, controlPlane, upload, applied } = p;
     const mode = p.mode ?? "deploy";
     const token = await p.tokenResolver(target.tokenRef, { actor: p.actorId, deployId: p.deployId, action: "secrets" });
@@ -1913,7 +1926,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       studioVersionIds = [...new Set([...made, ...studioVersionIds])].slice(0, 50);
     }
     let smoke: { status: number; attempts: number } | null = null;
-    if (applied.rebuiltWorker || secretsChanged) smoke = await smokeCheckRealWorker(url, upload.accessKey, !p.previous.workerUrl);
+    if (applied.rebuiltWorker || secretsChanged) smoke = await smokeCheckRealWorker(url, upload.accessKey, !p.previous.workerUrl, deployContext);
     // A rollback keeps the hashes of the secrets it did not touch (they are still bound to the Worker).
     const keptHashes = mode === "rollback" ? Object.fromEntries(Object.entries(previousHashes).filter(([name]) => !(name in upload.secrets))) : {};
     return {
@@ -1989,18 +2002,22 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     throw refusal;
   }
 
-  async function executeEnvironmentDeployment(params: {
-    env: StudioApiEnv;
-    project: string;
-    orgId: string;
-    envName: DeployEnvName;
-    caller: StudioCaller;
-    ctx: Extract<Awaited<ReturnType<typeof buildEnvironmentPlanContext>>, { ok: true }>;
-    actionOverride?: "apply" | "promote";
-    promotedFromEnv?: DeployEnvName;
-    reusedCachedBuild?: boolean;
-    move?: Confirmed; // a sandbox moved here: what its body confirms
-  }) {
+  async function executeEnvironmentDeployment(
+    params: {
+      env: StudioApiEnv;
+      project: string;
+      orgId: string;
+      envName: DeployEnvName;
+      caller: StudioCaller;
+      ctx: Extract<Awaited<ReturnType<typeof buildEnvironmentPlanContext>>, { ok: true }>;
+      actionOverride?: "apply" | "promote";
+      promotedFromEnv?: DeployEnvName;
+      reusedCachedBuild?: boolean;
+      move?: Confirmed; // a sandbox moved here: what its body confirms
+    },
+    deployContext: DeployContext,
+  ) {
+    const { appOptions } = deployContext;
     const { env, project, orgId, envName, caller, ctx } = params;
     const shippedRevision = ctx.current.revision; // a promotion: the revision its build was made from, not the draft's
     const db = env.STUDIO_DB;
@@ -2029,17 +2046,20 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           actorId: caller.author.id,
           deployId,
         });
-        realUpload = await prepareRealWorkerUpload({
-          env,
-          project,
-          orgId,
-          envName,
-          buildHash: ctx.buildHash,
-          target: ctx.envRecord.target,
-          configuredSecretValues: ctx.configuredSecretValues,
-          ...(appOrigin ? { appOrigin } : {}),
-          kitHash: await promotedKitHash(db, project, params.promotedFromEnv, ctx.buildHash), // story 11.2: the kit Preview ran
-        });
+        realUpload = await prepareRealWorkerUpload(
+          {
+            env,
+            project,
+            orgId,
+            envName,
+            buildHash: ctx.buildHash,
+            target: ctx.envRecord.target,
+            configuredSecretValues: ctx.configuredSecretValues,
+            ...(appOrigin ? { appOrigin } : {}),
+            kitHash: await promotedKitHash(db, project, params.promotedFromEnv, ctx.buildHash), // story 11.2: the kit Preview ran
+          },
+          deployContext,
+        );
       } catch (error) {
         return failRealDeploy(error, { db, orgId, project, envName, deployId, caller, controlPlane, steps: [], hideValues: [env.PX_TELEMETRY_SECRET ?? ""] });
       }
@@ -2172,18 +2192,21 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       applyResult = await runApply();
     } else {
       try {
-        const completed = await completeRealDeploy({
-          env,
-          project,
-          target: ctx.envRecord.target,
-          deployId,
-          actorId: caller.author.id,
-          controlPlane,
-          tokenResolver,
-          upload: realUpload,
-          applied: await runApply(),
-          previous: ctx.deployedState as PersistedDeployedState,
-        });
+        const completed = await completeRealDeploy(
+          {
+            env,
+            project,
+            target: ctx.envRecord.target,
+            deployId,
+            actorId: caller.author.id,
+            controlPlane,
+            tokenResolver,
+            upload: realUpload,
+            applied: await runApply(),
+            previous: ctx.deployedState as PersistedDeployedState,
+          },
+          deployContext,
+        );
         applyResult = completed.result;
         realSecretHashes = completed.secretHashes;
         realStudioVersionIds = completed.studioVersionIds;
@@ -2872,19 +2895,22 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     // deploy runs on the bound refs. Nothing below returns or logs a value.
     let deployCtx = ctx;
     if (generateSecrets.length > 0) {
-      const generated = await generateApprovedDeploySecrets({
-        env: c.env,
-        project,
-        orgId: authz.orgId,
-        envName,
-        request: c.req.raw,
-        role: authz.role,
-        caller: resolved.caller,
-        secrets: ctx.plan.secrets.filter((s) => s.status === "will_generate"),
-        customMigs,
-        ...(bodyData?.acknowledgeUpgrades ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades } : {}),
-        approved: { state: ctx.current.state, ...(await shownPlanOf(ctx)) },
-      });
+      const generated = await generateApprovedDeploySecrets(
+        {
+          env: c.env,
+          project,
+          orgId: authz.orgId,
+          envName,
+          request: c.req.raw,
+          role: authz.role,
+          caller: resolved.caller,
+          secrets: ctx.plan.secrets.filter((s) => s.status === "will_generate"),
+          customMigs,
+          ...(bodyData?.acknowledgeUpgrades ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades } : {}),
+          approved: { state: ctx.current.state, ...(await shownPlanOf(ctx)) },
+        },
+        deployContext,
+      );
       if (!generated.ok) return c.json({ ok: false, error: generated.error }, generated.status);
       deployCtx = generated.ctx;
     }
@@ -2902,15 +2928,18 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       });
     }
 
-    const result = await executeEnvironmentDeployment({
-      env: c.env,
-      project,
-      orgId: authz.orgId,
-      envName,
-      caller: resolved.caller,
-      ctx: deployCtx,
-      actionOverride: "apply",
-    });
+    const result = await executeEnvironmentDeployment(
+      {
+        env: c.env,
+        project,
+        orgId: authz.orgId,
+        envName,
+        caller: resolved.caller,
+        ctx: deployCtx,
+        actionOverride: "apply",
+      },
+      deployContext,
+    );
 
     return c.json(result, 200);
   });
@@ -2920,24 +2949,28 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
    * bytes, sealed in the vault; an existing row is reused), bound to their brick in the blueprint, and the plan is built
    * again on the bound refs. Returns names and refs only; the audit row holds the same.
    */
-  async function generateApprovedDeploySecrets(p: {
-    env: StudioApiEnv;
-    project: string;
-    orgId: string;
-    envName: DeployEnvName;
-    request: Request;
-    role: string;
-    caller: StudioCaller;
-    secrets: ReadonlyArray<{ name: string; requiredByBrick: string }>;
-    customMigs: Parameters<typeof buildEnvironmentPlanContext>[0]["customMigrationsInput"];
-    /** Story 6.1: the major upgrades the deploy acknowledged; the plan built again after the bind keeps them. */
-    acknowledgeUpgrades?: readonly string[];
-    /** What the approval (or the session's request) covered: the bind may move the revision by one, and nothing else. */
-    approved: { revision: number; state: ProjectStatePayload["state"]; accountId: string; migrations: string };
-  }): Promise<
+  async function generateApprovedDeploySecrets(
+    p: {
+      env: StudioApiEnv;
+      project: string;
+      orgId: string;
+      envName: DeployEnvName;
+      request: Request;
+      role: string;
+      caller: StudioCaller;
+      secrets: ReadonlyArray<{ name: string; requiredByBrick: string }>;
+      customMigs: Parameters<typeof buildEnvironmentPlanContext>[0]["customMigrationsInput"];
+      /** Story 6.1: the major upgrades the deploy acknowledged; the plan built again after the bind keeps them. */
+      acknowledgeUpgrades?: readonly string[];
+      /** What the approval (or the session's request) covered: the bind may move the revision by one, and nothing else. */
+      approved: { revision: number; state: ProjectStatePayload["state"]; accountId: string; migrations: string };
+    },
+    deployContext: DeployContext,
+  ): Promise<
     | { ok: true; ctx: Extract<Awaited<ReturnType<typeof buildEnvironmentPlanContext>>, { ok: true }> }
     | { ok: false; status: 409 | 422 | 500; error: { code: string; message: string; remediation?: string } }
   > {
+    const { appOptions } = deployContext;
     const db = p.env.STUDIO_DB;
     if (p.envName !== "preview") {
       return {
@@ -3248,17 +3281,20 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     );
     if (promoteGate) return promoteGate;
 
-    const result = await executeEnvironmentDeployment({
-      env: c.env,
-      project,
-      orgId: authz.orgId,
-      envName,
-      caller: resolved.caller,
-      ctx,
-      actionOverride: "promote",
-      promotedFromEnv: "preview",
-      reusedCachedBuild,
-    });
+    const result = await executeEnvironmentDeployment(
+      {
+        env: c.env,
+        project,
+        orgId: authz.orgId,
+        envName,
+        caller: resolved.caller,
+        ctx,
+        actionOverride: "promote",
+        promotedFromEnv: "preview",
+        reusedCachedBuild,
+      },
+      deployContext,
+    );
 
     return c.json(result, 200);
   });
@@ -4440,17 +4476,20 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const reusedCachedBuild = ctx.reusedCachedBuild || !assembleCalledDuringPromote;
 
     // Step 3: Deploy the exact same build artifact to ByocCloudflareTarget (preview, and optionally production)
-    const byocPreviewResult = await executeEnvironmentDeployment({
-      env: c.env,
-      project,
-      orgId: authz.orgId,
-      envName: "preview",
-      caller: resolved.caller,
-      ctx,
-      move: bodyData ?? {},
-      actionOverride: "apply",
-      reusedCachedBuild,
-    });
+    const byocPreviewResult = await executeEnvironmentDeployment(
+      {
+        env: c.env,
+        project,
+        orgId: authz.orgId,
+        envName: "preview",
+        caller: resolved.caller,
+        ctx,
+        move: bodyData ?? {},
+        actionOverride: "apply",
+        reusedCachedBuild,
+      },
+      deployContext,
+    );
 
     let byocProductionResult: Awaited<ReturnType<typeof executeEnvironmentDeployment>> | null = null;
     if (bodyData?.deployProduction) {
@@ -4477,18 +4516,21 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         if (!prodCtx.ok) return await stopped(prodCtx.error);
         const changedProduction = await refuseChangedMove(c.req.raw, move, "production", prodCtx);
         if (changedProduction) return await stopped(changedProduction);
-        byocProductionResult = await executeEnvironmentDeployment({
-          env: c.env,
-          project,
-          orgId: authz.orgId,
-          envName: "production",
-          caller: resolved.caller,
-          ctx: prodCtx,
-          move: bodyData ?? {},
-          actionOverride: "promote",
-          promotedFromEnv: "preview",
-          reusedCachedBuild: true,
-        });
+        byocProductionResult = await executeEnvironmentDeployment(
+          {
+            env: c.env,
+            project,
+            orgId: authz.orgId,
+            envName: "production",
+            caller: resolved.caller,
+            ctx: prodCtx,
+            move: bodyData ?? {},
+            actionOverride: "promote",
+            promotedFromEnv: "preview",
+            reusedCachedBuild: true,
+          },
+          deployContext,
+        );
       } catch (error) {
         return await stopped(error);
       }
@@ -5382,26 +5424,29 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       // bundle; the account's annotated hash is what it is compared with.
       const upload = fakeControlPlane
         ? null
-        : await prepareRealWorkerUpload({
-            env: c.env,
-            project,
-            orgId: authz.orgId,
-            envName,
-            buildHash: b.buildHash,
-            target: envRecord.target,
-            // Exactly the vault refs the last deploy resolved each brick secret from (recorded as secretRefs), never a guess by
-            // name; a ref no longer in the vault leaves that secret on the Worker untouched (a rollback never deletes a secret).
-            configuredSecretValues: (await secretsOfRollback(db, project, envName, b.previous.secretRefs)).given,
-            ...(b.state.kitHash ? { kitHash: b.state.kitHash } : {}), // story 11.2: compose with exactly the recorded kit
-            appOrigin: await workersDevOriginFor({
-              controlPlane,
-              target: envRecord.target,
+        : await prepareRealWorkerUpload(
+            {
+              env: c.env,
               project,
-              tokenResolver,
-              actorId: resolved.caller.author.id,
-              deployId: uploadDeployId,
-            }),
-          });
+              orgId: authz.orgId,
+              envName,
+              buildHash: b.buildHash,
+              target: envRecord.target,
+              // Exactly the vault refs the last deploy resolved each brick secret from (recorded as secretRefs), never a guess by
+              // name; a ref no longer in the vault leaves that secret on the Worker untouched (a rollback never deletes a secret).
+              configuredSecretValues: (await secretsOfRollback(db, project, envName, b.previous.secretRefs)).given,
+              ...(b.state.kitHash ? { kitHash: b.state.kitHash } : {}), // story 11.2: compose with exactly the recorded kit
+              appOrigin: await workersDevOriginFor({
+                controlPlane,
+                target: envRecord.target,
+                project,
+                tokenResolver,
+                actorId: resolved.caller.author.id,
+                deployId: uploadDeployId,
+              }),
+            },
+            deployContext,
+          );
       lastUpload = upload;
       const nextCodeHash = upload?.bundleSha ?? b.codeHash;
       const effectiveCurrentCodeHash = liveWorker?.sha256 || (fakeControlPlane ? b.live.codeHash : null) || null;
@@ -5471,19 +5516,22 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       });
       if (!upload) return { applyResult: applied, upload, secretHashes: undefined, studioVersionIds: undefined };
       // the same secret sync and keyed smoke check as a deploy, and the bookkeeping carried forward
-      const completed = await completeRealDeploy({
-        env: c.env,
-        project,
-        target: envRecord.target,
-        deployId: uploadDeployId,
-        actorId: resolved.caller.author.id,
-        controlPlane,
-        tokenResolver,
-        upload,
-        applied,
-        previous: b.previous,
-        mode: "rollback",
-      });
+      const completed = await completeRealDeploy(
+        {
+          env: c.env,
+          project,
+          target: envRecord.target,
+          deployId: uploadDeployId,
+          actorId: resolved.caller.author.id,
+          controlPlane,
+          tokenResolver,
+          upload,
+          applied,
+          previous: b.previous,
+          mode: "rollback",
+        },
+        deployContext,
+      );
       return { applyResult: completed.result, upload, secretHashes: completed.secretHashes, studioVersionIds: completed.studioVersionIds };
     };
 
