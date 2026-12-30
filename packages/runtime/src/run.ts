@@ -24,7 +24,7 @@ import {
   upsertRunRecord,
 } from "@tangebricks/telemetry";
 import type { RunRecord, StepEvent, StepStatus, StructuredLogEntry, TelemetryWebhookPayload } from "@tangebricks/telemetry";
-import { resolveCaseAConnection } from "./connections.ts";
+import { leftOutNote, resolveCaseAConnection } from "./connections.ts";
 import { resolveStepExpressions } from "./expressions.ts";
 import { collectConnectionsMapSecrets, getRegisteredTokenUrlsByApp } from "./integration-executor.ts";
 import { parseDurationMs, stepPolicyFor } from "./step-policy.ts";
@@ -178,6 +178,8 @@ export interface RunGraphOptions {
   connections?: Readonly<Record<string, Record<string, unknown>>>;
   /** Story 11.25: where stored connections are read when not `env.DB` (set by the host only). */
   connectionDb?: D1Like;
+  /** Story 14.27: the host's connection table serves several environments (see ResolveCaseAConnectionOptions). Set by the host only. */
+  separateProduction?: boolean;
   runStep?: RunStep;
   telemetry?: TelemetryRunOptions;
   /** Pinned node outputs keyed by nodeId (`usePinnedOutputs` / "Use pinned data"). */
@@ -737,7 +739,8 @@ export async function runGraph(
           const secret = (name: string): string => {
             if (!declared.includes(name)) throw new Error(`secret "${name}" is not declared by ${node.type}`);
             const value = options.env?.[name];
-            if (typeof value !== "string") throw new Error(`secret "${name}" is declared by ${node.type} but was not provided`);
+            if (typeof value !== "string")
+              throw new Error(`secret "${name}" is declared by ${node.type} but was not provided${leftOutNote(options.env, name)}`);
             if (value.trim().length >= 3) {
               trackedSecrets.add(value);
             }
@@ -810,6 +813,7 @@ export async function runGraph(
                     ? { projectId: telemetryCfg.project }
                     : {}),
                 envName: typeof options.env?.PX_ENV === "string" ? options.env.PX_ENV : "preview",
+                ...(options.separateProduction ? { separateProduction: true } : {}),
                 workspaceId,
                 defaultApp: inferredApp,
                 tokenUrlByApp: getRegisteredTokenUrlsByApp(),
@@ -1105,6 +1109,7 @@ export class RuntimeGraphWorkflow {
     payload?: unknown;
     env?: Readonly<Record<string, unknown>>;
     connections?: Readonly<Record<string, Record<string, unknown>>>;
+    separateProduction?: boolean;
     runStep?: RunStep;
     telemetry?: TelemetryRunOptions;
     pinnedOutputs?: Readonly<Record<string, unknown>>;
@@ -1117,6 +1122,7 @@ export class RuntimeGraphWorkflow {
   }): Promise<RunResult> {
     return runGraph(options.graph, this.registry, this.executors, {
       payload: options.payload,
+      ...(options.separateProduction ? { separateProduction: true } : {}),
       workspaceId: options.workspaceId,
       env: options.env,
       connections: options.connections,

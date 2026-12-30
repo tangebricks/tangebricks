@@ -2,6 +2,12 @@
 
 `@tangebricks/runtime` stays at 0.0.0. Notable changes are listed here.
 
+## Unreleased
+
+- `prepareSealedConnection` gives the write of `upsertSealedConnection` as a statement for the caller's own batch.
+- `separateProduction`, for a host whose connection table serves several environments: a run outside production is refused a
+  connection saved for production. Off by default, so an app's own runs are unchanged.
+
 ## Story 4.2 — built tarball
 
 - The packed tarball carries `dist/` (JavaScript and `.d.ts`, built by `pnpm pack`'s `prepack`) and its `exports`

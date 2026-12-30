@@ -118,6 +118,23 @@ describe("rollback and secrets on the real client", () => {
       const after = await call("POST", `/api/projects/${project}/environments/preview/deploy`, {}, session, orgId);
       expect(after.status, after.text).toBe(200);
       expect(fake.secretOf(script, "STRIPE_KEY")).toBe("sk_test_r53_0123456789abcdef");
+
+      // story 14.27: saved again for production only, neither a rollback nor a deploy gives preview the new value
+      const forProduction = { ref: "sec_stripe_key", label: "STRIPE_KEY", value: "made_up_production_value", envScope: "production" };
+      expect((await call("POST", `/api/projects/${project}/secrets`, forProduction, session, orgId)).status).toBe(200);
+      const again = await call(
+        "POST",
+        `/api/projects/${project}/environments/preview/rollback`,
+        { targetDeploymentId: v1.body.deployId, confirmDestructive: true },
+        session,
+        orgId,
+      );
+      expect(again.status, again.text).toBe(200);
+      expect(fake.secretOf(script, "STRIPE_KEY")).toBe("sk_test_r53_0123456789abcdef");
+      const refused = await call("POST", `/api/projects/${project}/environments/preview/deploy`, {}, session, orgId);
+      expect(refused.status).toBe(422);
+      expect(refused.text).toContain("STRIPE_KEY is saved as sec_stripe_key for production only");
+      expect(fake.secretOf(script, "STRIPE_KEY")).toBe("sk_test_r53_0123456789abcdef");
     } finally {
       studio.close();
     }
