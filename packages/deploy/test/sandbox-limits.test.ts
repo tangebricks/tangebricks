@@ -16,6 +16,9 @@ describe("a live payment key", () => {
     ["Bearer in front", `Bearer ${LIVE}`],
     ["bearer and an unseen character", `bearer \u2060${LIVE}`],
     ["a whole header", `Authorization: Bearer ${LIVE}`],
+    ["another scheme in front", `ApiKey ${LIVE}`],
+    ["a scheme twice", `Bearer Bearer ${LIVE}`],
+    ["Basic encoding", `Basic ${btoa(`${LIVE}:`)}`],
     ["quotes", `"${LIVE}"`],
     ["full-width letters", `\uff4c\uff49\uff56\uff45${LIVE.slice(4)}`],
   ])("of a payment app is refused with %s", (_how, value) => {
@@ -25,13 +28,23 @@ describe("a live payment key", () => {
   it.each([
     ["an unseen character inside", `sk_li\u200bve${SECRET.slice(7)}`],
     ["Bearer and an unseen character inside", `Bearer sk\u200b${SECRET.slice(2)}`],
+    ["Basic encoding", `Basic ${btoa(`${SECRET}:`)}`],
+    ["words in front and an unseen character inside", `the key is sk_li\u200bve${SECRET.slice(7)}`],
     ["a line break inside", `sk_live\n${SECRET.slice(7)}`],
   ])("with its own prefix is refused under any name with %s", (_how, value) => {
     expect(isLivePaymentCredential("anything", value).blocked).toBe(true);
   });
 
   it("test keys and other values pass", () => {
-    for (const value of [`Bearer ${["sk", "test", "0123456789"].join("_")}`, "Bearer delivery_0123456789", "\u200bplain text", "alive_0123"]) {
+    for (const value of [
+      `Bearer ${["sk", "test", "0123456789"].join("_")}`,
+      "Bearer delivery_0123456789",
+      "\u200bplain text",
+      "alive_0123",
+      "tokenlive_0123",
+      "Basic not-encoded!",
+      '{ "live_mode": false }',
+    ]) {
       expect(isLivePaymentCredential("conn:stripe:Payments", value).blocked, value).toBe(false);
     }
   });

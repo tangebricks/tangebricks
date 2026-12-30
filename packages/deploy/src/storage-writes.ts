@@ -24,7 +24,10 @@ function writesRows(statement: string): boolean {
   return /^(?:INSERT|UPDATE|REPLACE)\b/i.test(statement) || /^WITH\b.*\b(?:INSERT|UPDATE|REPLACE\s+INTO)\b/is.test(statement);
 }
 
-/** Whether any statement of `sql` inserts or updates rows. Reading, deleting and creating an empty table or a trigger don't. */
+/**
+ * Whether any statement of `sql` inserts or updates rows. Reading, deleting and creating an empty table or a
+ * trigger don't (a trigger with a `CASE ... END;` in it is taken for a write: refused, never missed).
+ */
 export function addsToStorage(sql: string): boolean {
   return outsideBrackets(sql.replace(QUOTED_OR_COMMENT, (text) => (/^[-/]/.test(text) ? " " : " q ")))
     .replace(/\bCREATE\s+(?:TEMP\w*\s+)?TRIGGER\b[\s\S]*?\bEND\s*(?:;|$)/gi, ";")

@@ -4,6 +4,8 @@ export interface ValuePattern {
   readonly pattern: RegExp;
   readonly fastCheck?: string;
   readonly replace?: (match: string, ...args: any[]) => string;
+  /** Hides every match itself, for a pattern whose regex alone is slow on a long text. */
+  readonly scrub?: (text: string) => string;
 }
 
 interface ValuePatternDef {
@@ -11,6 +13,8 @@ interface ValuePatternDef {
   readonly regex: RegExp;
   readonly fastCheck?: string;
   readonly replace?: (match: string, ...args: any[]) => string;
+  /** Hides every match itself, for a pattern whose regex alone is slow on a long text. */
+  readonly scrub?: (text: string) => string;
 }
 
 function definePattern(def: ValuePatternDef): ValuePattern {
@@ -22,7 +26,23 @@ function definePattern(def: ValuePatternDef): ValuePattern {
     },
     fastCheck: def.fastCheck,
     replace: def.replace,
+    scrub: def.scrub,
   };
+}
+
+const KEY_END = /-----END [A-Z ]*PRIVATE KEY-----/g;
+const WHOLE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g;
+/** A key without its END line: the characters a key is written with, also as JSON text, and never past the end of a JSON string. */
+const CUT_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[A-Za-z0-9+/=:,\s]|\\[nrt]|-(?!-))*/g;
+
+/**
+ * Story 14.15: whole keys are looked for only up to the last END line, so a text full of BEGIN lines is not read again from
+ * each of them. A key that was cut short loses what is left of it; the text around it (a JSON document, say) stays whole.
+ */
+function scrubPrivateKeys(text: string): string {
+  let end = 0;
+  for (const match of text.matchAll(KEY_END)) end = match.index + match[0].length;
+  return (text.slice(0, end).replace(WHOLE_KEY, "[REDACTED:pem]") + text.slice(end)).replace(CUT_KEY, "[REDACTED:pem]");
 }
 
 export const VALUE_PATTERNS: readonly ValuePattern[] = [
@@ -33,10 +53,10 @@ export const VALUE_PATTERNS: readonly ValuePattern[] = [
     fastCheck: "Bearer",
   }),
   // 2. JSON Web Tokens (three base64url segments starting with eyJ). A run of token characters is read once, from its
-  // start, and only when two dots follow as in a token: a long text is read in one pass (story 14.15).
+  // start, and only when a whole token's shape follows, so the time grows with the length of the text (story 14.15).
   definePattern({
     kind: "jwt",
-    regex: /(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.)([A-Za-z0-9_-]*?)\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*\b/g,
+    regex: /(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*\b)([A-Za-z0-9_-]*?)\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*\b/g,
     fastCheck: "eyJ",
     replace: (_match: string, before: string) => `${before}[REDACTED:jwt]`,
   }),
@@ -81,11 +101,11 @@ export const VALUE_PATTERNS: readonly ValuePattern[] = [
     regex: /\bAIza[0-9A-Za-z_-]{35}\b/g,
     fastCheck: "AIza",
   }),
-  // 10. PEM private key blocks (-----BEGIN ... PRIVATE KEY-----). One without its END line (a text that was cut short) goes
-  // up to the end of the text, so what is left of the key goes too, and a long text is read in one pass (story 14.15).
+  // 10. PEM private key blocks (-----BEGIN ... PRIVATE KEY-----), hidden by scrubPrivateKeys below
   definePattern({
     kind: "pem",
-    regex: /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
+    regex: /-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----)?/g,
+    scrub: scrubPrivateKeys,
     fastCheck: "-----BEGIN",
   }),
   // 11. URL query parameter secrets (?key=..., &token=..., etc.)
@@ -106,7 +126,9 @@ export function scrubValuePatterns(input: string, customPatterns?: Iterable<Valu
       continue;
     }
     const re = new RegExp(p.regex.source, p.regex.flags.includes("g") ? p.regex.flags : `${p.regex.flags}g`);
-    if (p.replace) {
+    if (p.scrub) {
+      out = p.scrub(out);
+    } else if (p.replace) {
       out = out.replace(re, p.replace);
     } else {
       out = out.replace(re, `[REDACTED:${p.kind}]`);

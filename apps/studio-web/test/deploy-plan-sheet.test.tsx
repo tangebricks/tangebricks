@@ -590,6 +590,9 @@ describe("Deploy plan sheet (story 11.3)", () => {
     renderSheet({ envName: "production" });
     await waitFor(() => expect(sheet().getAttribute("data-state")).toBe("ready"));
     expect(screen.queryByTestId("deploy-plan-reused-build")).toBeNull();
+    // Story 14.15: there is nothing to promote then, and the sheet says so before the button is used.
+    await waitFor(() => expect(screen.getByTestId("deploy-plan-reason").textContent).toContain("Nothing is on Preview yet. Deploy Preview first"));
+    expect(isDisabled(screen.getByTestId("deploy-plan-deploy"))).toBe(true);
   });
 
   it("Story 14.43: a promotion says that the draft is newer and is not part of it", async () => {

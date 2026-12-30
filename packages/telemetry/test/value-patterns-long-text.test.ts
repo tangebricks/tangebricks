@@ -12,6 +12,8 @@ describe("secret patterns on long texts", () => {
     ["half key headers", "-----BEGIN ".repeat(30_000)],
     ["token beginnings", "eyJ-".repeat(75_000)],
     ["token beginnings and dots", "eyJ-".repeat(75_000) + "." + "a.".repeat(20_000)],
+    ["key headers and dots", `${BEGIN}.`.repeat(12_000)],
+    ["tokens with a broken end", "eyJ-".repeat(75_000) + ".b.-"],
     ["dots", "a.".repeat(150_000)],
   ])("many %s take no time", (_what, text) => {
     const start = performance.now();
@@ -19,10 +21,15 @@ describe("secret patterns on long texts", () => {
     expect(performance.now() - start).toBeLessThan(500);
   });
 
-  it("a key without its last line is hidden to the end of the text, and a whole one only itself", () => {
+  it("a key without its last line loses what is left of it, and a whole one only itself", () => {
     expect(scrubValuePatterns(`a ${BEGIN}\nMIIEabc\n${END} b`)).toBe("a [REDACTED:pem] b");
     expect(scrubValuePatterns(`a ${BEGIN}\nMIIEabc\nMIIEdef`)).toBe("a [REDACTED:pem]");
     expect(scrubValuePatterns(`${BEGIN}\nA\n${END} b ${BEGIN}\nC\n${END} d`)).toBe("[REDACTED:pem] b [REDACTED:pem] d");
+  });
+
+  it("a cut key inside a JSON document leaves the document whole", () => {
+    const events = [{ message: `bad key: ${BEGIN}\nMIIEabc` }, { message: "the next one" }];
+    expect(JSON.parse(scrubValuePatterns(JSON.stringify(events)))).toEqual([{ message: "bad key: [REDACTED:pem]" }, { message: "the next one" }]);
   });
 
   it("a token is hidden wherever it stands, and what is before it stays", () => {

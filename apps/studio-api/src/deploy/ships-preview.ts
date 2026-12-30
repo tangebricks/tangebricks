@@ -36,7 +36,7 @@ export function sameAsPreview<Planned extends { ok: true; buildHash: string } | 
   planned: Planned,
 ): Planned | Refused {
   if (!planned.ok || !preview || planned.buildHash === preview.buildHash) return planned;
-  const remediation = "Deploy Preview, then promote it.";
+  const remediation = "Deploy Preview first, then Production.";
   return {
     ok: false,
     status: 409,

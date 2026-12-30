@@ -78,22 +78,30 @@ const LIVE_PAYMENT_KEY_PATTERNS: readonly RegExp[] = [
 
 const LIVE_PAYMENT_HOSTS: readonly string[] = ["api.cashfree.com", "payout.cashfree.com", "checkout.stripe.com"];
 
-/** Characters nobody sees: spaces of every kind, controls, and format characters such as a zero-width space. */
-const UNSEEN = /[\s\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]+/gu;
+/** Controls and format characters nobody sees, such as a zero-width space. Spaces and line breaks are looked at apart. */
+const UNSEEN = /(?![\t\n\v\f\r])[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
 
-/** The value as the payment provider would read it: without unseen characters, and without the scheme of an `Authorization` value. */
-function paymentKeyIn(value: string): string {
-  return value
-    .replace(UNSEEN, "")
-    .normalize("NFKC")
-    .replace(/^["'`]*(?:Authorization:)?(?:(?:Bearer|Basic|Token)[:=]?)?["'`]*/i, "");
+/** What a `Basic` value says when it is decoded, or nothing. */
+function basicCredentials(value: string): string {
+  const encoded = /\bBasic\s+([A-Za-z0-9+/_-]+)/i.exec(value)?.[1];
+  if (!encoded) return "";
+  try {
+    return atob(encoded.replace(/-/g, "+").replace(/_/g, "/"));
+  } catch {
+    return "";
+  }
+}
+
+/** The forms a payment key in this value can be read in: as written, without unseen characters, without spaces, decoded. */
+function readingsOf(value: string): string[] {
+  const visible = value.replace(UNSEEN, "").normalize("NFKC").trim();
+  return [value.trim(), visible, visible.replace(/\s+/g, ""), basicCredentials(visible)];
 }
 
 export function isLivePaymentCredential(secretNameOrRef: string, secretValue: string): { blocked: boolean; reason?: string } {
-  const trimmedVal = secretValue.trim();
-  const bareVal = paymentKeyIn(secretValue);
+  const readings = readingsOf(secretValue);
   for (const pattern of LIVE_PAYMENT_KEY_PATTERNS) {
-    if (pattern.test(trimmedVal) || pattern.test(bareVal)) {
+    if (readings.some((reading) => pattern.test(reading))) {
       return {
         blocked: true,
         reason: `Live payment credential detected in "${secretNameOrRef}". Hosted sandboxes only permit test/sandbox credentials (e.g. sk_test_*). Move to your Cloudflare account (BYOC) to use live payment keys.`,
@@ -101,10 +109,9 @@ export function isLivePaymentCredential(secretNameOrRef: string, secretValue: st
     }
   }
   const lowerName = secretNameOrRef.toLowerCase();
-  const lowerVal = bareVal.toLowerCase();
   if (
     (lowerName.includes("stripe") || lowerName.includes("cashfree") || lowerName.includes("payment")) &&
-    (lowerVal.startsWith("live_") || lowerVal.includes("_prod_"))
+    readings.some((reading) => /(?:^["'`]*|[\s:=])live_|_prod_/i.test(reading))
   ) {
     return {
       blocked: true,

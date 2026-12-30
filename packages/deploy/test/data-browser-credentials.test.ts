@@ -5,7 +5,7 @@ import { expect, test } from "vitest";
 import { catalog } from "@tangebricks/assembler/catalog";
 import { applyMigration } from "@tangebricks/sdk";
 import type { D1Like } from "@tangebricks/sdk";
-import { discoverBrowsableTables, isSecretColumnName } from "../src/worker/data-browser.ts";
+import { discoverBrowsableTables } from "../src/worker/data-browser.ts";
 
 const db = (env as unknown as { DB: D1Like }).DB;
 
@@ -39,14 +39,14 @@ test("no table of a brick shows a column that holds a credential", async () => {
   expect(shown.filter((name) => !HARMLESS.includes(name))).toEqual([]);
 });
 
-// A deployed app is not told which columns a brick marks as secret (nothing sets PX_SECRET_COLUMNS), so a mark is only as
-// good as the names its data browser hides by itself.
-test("a deployed app hides every column a brick marks as secret without being told", () => {
+// A deployed app is not told which columns a brick marks as secret (nothing sets PX_SECRET_COLUMNS), which is
+// right while no brick marks one: the first mark fails here, and the deploy then has to pass it on.
+test("no brick marks a column as secret, so a deployed app misses none", () => {
   const marked = Object.values(catalog.bricks).flatMap(({ manifest }) => [
     ...Object.entries((manifest as { config?: Record<string, { secret?: boolean }> }).config ?? {}).flatMap(([name, setting]) =>
       setting?.secret ? [name] : [],
     ),
     ...(manifest.nodes ?? []).flatMap((node) => (node as { secretFields?: string[] }).secretFields ?? []),
   ]);
-  expect(marked.filter((name) => !isSecretColumnName(name))).toEqual([]);
+  expect(marked).toEqual([]);
 });
