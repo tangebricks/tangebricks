@@ -388,7 +388,7 @@ export function createProjectHistoryRoutes({ catalog }: ProjectHistoryRoutesOpti
       );
     }
 
-    const authz = await authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "mutate", c.req.header("x-org-id"));
+    const authz = await authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "create", c.req.header("x-org-id"));
     if (!authz.ok) {
       await recordStudioAuditLog(c.env.STUDIO_DB, {
         orgId: authz.orgId,
@@ -541,6 +541,7 @@ export function createProjectHistoryRoutes({ catalog }: ProjectHistoryRoutesOpti
       project,
       orgId: authz.orgId,
       callerRole: authz.role,
+      create: !authz.exists,
       bundle: parsedBody.data.bundle,
       author: effectiveAuthor,
       ...(approved ?? (parsedBody.data.mode !== undefined ? { mode: parsedBody.data.mode } : {})),
