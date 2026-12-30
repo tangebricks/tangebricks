@@ -99,6 +99,22 @@ const base64Of = (text: string) => btoa(String.fromCharCode(...new TextEncoder()
 const SHORT_SECRET = /^(pin|otp|pass|pwd|passwd|passcode|passphrase|.*[-_](pin|otp|pass|pwd|passcode)|.*(Pin|Otp|Pass|Pwd|Passcode))$/;
 /** A value that is no plain word: only these are looked for in capitals and in small letters too. */
 const NOT_A_WORD = /\d|[a-z][A-Z]/;
+/**
+ * Whether a field's name is a secret value, or holds one of 8 characters or more that is no plain word: redaction hides values
+ * and leaves names. A stored word such as "customer" inside the name `customer_id` is no secret there.
+ */
+export function secretInFieldName(value: unknown, secrets: ReadonlySet<string>): boolean {
+  const telling = [...secrets].filter((secret) => secret.length >= 8);
+  const within = telling.filter((secret) => NOT_A_WORD.test(secret));
+  const walk = (current: unknown): boolean =>
+    typeof current === "object" &&
+    current !== null &&
+    Object.entries(current).some(
+      ([name, inner]) => (!Array.isArray(current) && (telling.includes(name) || within.some((s) => name.includes(s)))) || walk(inner),
+    );
+  return walk(value);
+}
+
 /** Above this many fields in one object, only a user name and password are joined: every pair would be too many. */
 const MAX_PAIRED_FIELDS = 12;
 

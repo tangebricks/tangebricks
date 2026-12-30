@@ -83,7 +83,7 @@ export function useRerunFromStep(stepId: string | null): RerunFromStepState {
       ? REPLAY_COPY.rerunPreviewOnly
       : !run
         ? REPLAY_COPY.rerunNoReplay
-        : (rerunDisabledReason(runGate, run.triggerType === "test", isRunningWorkflow) ??
+        : (rerunDisabledReason(runGate, run.triggerType === "test" || run.triggerType === "rehearsal", isRunningWorkflow) ??
           (!stepId ? REPLAY_COPY.rerunPick : !exists ? REPLAY_COPY.rerunMissingStep(historicalName(stepId)) : null));
   const sending =
     stepId && current && exists

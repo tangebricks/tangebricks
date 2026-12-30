@@ -23,7 +23,7 @@ import type { PruneTelemetryResult, RunHistorySummary, RunRecord, StepEvent } fr
 import { handleWorkflowRerunRequest, handleWorkflowRunRequest, isDryRunOutput } from "@tangebricks/runtime";
 import type { WorkflowRunResponse } from "@tangebricks/runtime";
 import { projectRuntime } from "../project-runtime.ts";
-import { executorsNotConfiguredBody, runtimeRegistry, signedExecutingRequest, studioExecutorsFor } from "../run-support.ts";
+import { executorsNotConfiguredBody, isShortened, runtimeRegistry, shortenedOutput, signedExecutingRequest, studioExecutorsFor } from "../run-support.ts";
 
 export interface RunRoutesOptions {
   readonly catalog: Catalog;
@@ -120,6 +120,7 @@ export function createRunRoutes({ catalog, appOptions, dataSchemas, app }: RunRo
         .prepare("SELECT deployed_state_json FROM project_environments WHERE project_id = ? AND env_name = ? AND org_id = ? LIMIT 1")
         .bind(project, targetEnv, authz.orgId)
         .first<{ deployed_state_json: string | null }>();
+      let deployedWorkflow: typeof workflow;
       if (envRow?.deployed_state_json) {
         try {
           const parsedDeployed = JSON.parse(envRow.deployed_state_json) as {
@@ -127,12 +128,21 @@ export function createRunRoutes({ catalog, appOptions, dataSchemas, app }: RunRo
           };
           const deployedGraphJson = parsedDeployed.graphs?.[workflowId];
           if (deployedGraphJson) {
-            workflow = JSON.parse(deployedGraphJson) as typeof workflow;
+            deployedWorkflow = JSON.parse(deployedGraphJson) as typeof workflow;
           }
         } catch {
-          // Fall back to current draft workflow
+          // Not readable: refused below, as one that is not there.
         }
       }
+      // The caller asked for the deployed workflow: the draft may do something else, so it is never run in its place.
+      if (!deployedWorkflow) {
+        await held.check();
+        return c.json(
+          { error: { code: "DEPLOYED_WORKFLOW_NOT_FOUND", message: `Workflow "${workflowId}" is not in what is deployed to ${targetEnv}. Nothing was run.` } },
+          409,
+        );
+      }
+      workflow = deployedWorkflow;
     }
 
     if (!workflow) {
@@ -256,6 +266,10 @@ export function createRunRoutes({ catalog, appOptions, dataSchemas, app }: RunRo
         }
       }
     }
+
+    // Leaving such a pin out would run its step for real, so nothing is run.
+    const shortenedPin = workflow.nodes.find((n) => isShortened(pinnedOutputsMap[n.id]))?.id;
+    if (shortenedPin !== undefined) return held.check().then(() => shortenedOutput(shortenedPin));
 
     const runRequestPayload = {
       runId,
@@ -701,14 +715,18 @@ export function createRerunRoutes({ catalog, appOptions, dataSchemas, app }: Run
       );
     }
 
-    // Story 9.2: a test run's brick steps were never sent, so its outputs are not real data to rerun from.
-    if (sourceRun.triggerType === "test") {
+    // Story 9.2: a test run's brick steps were never sent, so its outputs are not real data to rerun from. A step test
+    // ("rehearsal") is kept for the history and as input for the next step's test: it was never a run of the workflow.
+    if (sourceRun.triggerType === "test" || sourceRun.triggerType === "rehearsal") {
       await held.check();
       return c.json(
         {
           error: {
             code: "TEST_RUN_NOT_RERUNNABLE",
-            message: `Run "${sourceRunId}" was a test run: its brick steps were not sent, so it cannot be rerun from a step. Run the workflow instead.`,
+            message:
+              sourceRun.triggerType === "test"
+                ? `Run "${sourceRunId}" was a test run: its brick steps were not sent, so it cannot be rerun from a step. Run the workflow instead.`
+                : `Run "${sourceRunId}" was a test of one step, so it cannot be rerun. Run the workflow instead.`,
           },
         },
         409,
@@ -822,7 +840,7 @@ export function createRerunRoutes({ catalog, appOptions, dataSchemas, app }: Run
       workflowId: sourceRun.workflowId,
       revision: targetStatePayload.revision,
       triggerType: sourceRun.triggerType ?? "manual",
-      triggerPayload: rawBody.triggerPayload ?? {},
+      ...(rawBody.triggerPayload !== undefined ? { triggerPayload: rawBody.triggerPayload } : {}),
       workspaceId: sourceRun.workspaceId ?? STUDIO_PREVIEW_WORKSPACE,
       sourceRunId,
       fromNodeId,
