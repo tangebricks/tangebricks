@@ -76,8 +76,7 @@ export function createProjectRoutes(options: ProjectRoutesOptions = {}): Hono<{ 
       return c.json({ error: { code: "FORBIDDEN_TOKEN_CALLER", message: "Agents can't rename a project; a person renames it in Studio's Settings" } }, 403);
     }
 
-    // A rename never creates a project: a write through authorizeProjectAccess would claim a slug with no row, so a
-    // missing project is answered first (as a read of it is).
+    // A missing project is answered first (as a read of it is).
     const known = await db.prepare("SELECT org_id FROM projects WHERE project_id = ? LIMIT 1").bind(project).first<{ org_id: string }>();
     if (!known) {
       return c.json({ error: { code: "PROJECT_NOT_FOUND", message: `Project "${project}" not found` } }, 404);
@@ -179,7 +178,7 @@ export function createProjectRoutes(options: ProjectRoutesOptions = {}): Hono<{ 
       return c.json({ error: { code: "FORBIDDEN_TOKEN_CALLER", message: "Agents can't delete a project; a person deletes it in Studio's Settings" } }, 403);
     }
 
-    // Read mode: a missing project is a 404 here and is never claimed (a write through authorizeProjectAccess would).
+    // Read mode: a missing project is a 404 here.
     const authz = await authorizeProjectAccess(db, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id"));
     if (!authz.ok) {
       if (authz.status !== 404) await audit(authz.orgId, "forbidden", { code: authz.error.code, role: authz.role });

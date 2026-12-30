@@ -373,7 +373,7 @@ describe("a committed revision", () => {
     const swapEnv = (next?: StudioApiEnv) =>
       runInDurableObject(stub, (instance: any) => {
         const old = instance.env as StudioApiEnv;
-        instance.env = next ?? withFailingWrite(/INSERT INTO projects/);
+        instance.env = next ?? withFailingWrite(/UPDATE projects SET/);
         return old;
       });
     const realEnv = await swapEnv();

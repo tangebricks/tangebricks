@@ -21,6 +21,7 @@ import {
   writeSecretRefs,
 } from "../secret-writes.ts";
 import type { BlueprintWriteAnswer, SecretWrite } from "../secret-writes.ts";
+import { claimProject } from "../project-claim.ts";
 import { secretUsesOf } from "../secret-uses.ts";
 import { isLivePaymentCredential } from "../../../../packages/deploy/src/target.ts";
 
@@ -366,7 +367,7 @@ export function createSecretRoutes() {
       db,
       resolved.caller,
       project,
-      "mutate",
+      "create",
       (rawJson && typeof rawJson === "object" && typeof (rawJson as { orgId?: unknown }).orgId === "string"
         ? (rawJson as { orgId: string }).orgId
         : undefined) ?? c.req.header("x-org-id"),
@@ -475,6 +476,9 @@ export function createSecretRoutes() {
       credentials: next.credentials,
       vault: { kind, value: data.value, label: data.label, app: appOrBrick },
     };
+    // The first secret of a project that does not exist yet takes its name, once nothing is left to refuse.
+    const unclaimed = authz.exists ? null : await claimProject(db, project, authz.orgId);
+    if (unclaimed) return c.json({ error: unclaimed.error }, unclaimed.status);
     const saved = await writeSecret({ env: c.env, project, orgId: authz.orgId, userId: resolved.caller.userId, held, write, nowIso });
     if (!saved.ok) return createOnly ? handleInUse() : c.json(changedMeanwhile(data.ref), 409);
 

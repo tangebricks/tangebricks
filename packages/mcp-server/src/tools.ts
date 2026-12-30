@@ -1530,7 +1530,7 @@ const requestConnection: Tool = {
     const connectUrl = `${origin}/projects/${encodeURIComponent(args.project)}/connections/new?app=${encodeURIComponent(effectiveProvider)}&ref=${encodeURIComponent(effectiveRef)}`;
 
     if (studioRequest) {
-      await studioRequest(`/api/projects/${encodeURIComponent(args.project)}/connections/requests`, {
+      const saved = await studioRequest(`/api/projects/${encodeURIComponent(args.project)}/connections/requests`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -1539,7 +1539,13 @@ const requestConnection: Tool = {
           scopes: args.scopes ?? [],
           suggestedRef: effectiveRef,
         }),
-      }).catch(() => {});
+      }).catch(() => null);
+      if (!saved?.ok) {
+        const body = (await saved?.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null | undefined;
+        return refuse(
+          `${body?.error?.code ?? "CONNECTION_REQUEST_FAILED"}: ${body?.error?.message ?? "Studio did not save the connection request; try again"}`,
+        );
+      }
     } else if (db) {
       try {
         await db

@@ -8,6 +8,8 @@
 // The value exists only here and in the sealed row. Nothing returns it: callers get names and refs, the audit row holds names
 // and refs, and the vault row's key hint is a fixed word rather than the value's last characters.
 
+import { HTTPException } from "hono/http-exception";
+import { holdsProject, projectRemoved } from "./project-claim.ts";
 import type { D1Like } from "@tangebricks/sdk";
 import { encryptSecretValue } from "./secrets-vault.ts";
 
@@ -61,14 +63,16 @@ export async function storeGeneratedSecrets(params: {
       continue;
     }
     const sealed = await encryptSecretValue(generateSecretValue(), params.vaultKey);
-    // INSERT only where no row is: a row another request stored meanwhile is kept, never overwritten. Scoped to preview: a
+    // INSERT only where no row is: a row another request stored meanwhile is kept, never overwritten; and only while
+    // the project is the organization's (the bind that follows is refused otherwise). Scoped to preview: a
     // direct production plan never uses it (only a promotion from preview does).
     const inserted = await params.db
       .prepare(
         `INSERT INTO studio_secret_vault (
            id, org_id, project_id, ref, kind, label, app_or_brick, env_scope,
            ciphertext_b64, iv_b64, key_hint, status, created_by, updated_at
-         ) VALUES (?, ?, ?, ?, 'brick_secret', ?, ?, 'preview', ?, ?, ?, 'valid', ?, ?)
+         ) SELECT ?, ?, ?, ?, 'brick_secret', ?, ?, 'preview', ?, ?, ?, 'valid', ?, ?
+         WHERE EXISTS (SELECT 1 FROM projects WHERE project_id = ? AND org_id = ?)
          ON CONFLICT(project_id, ref) DO NOTHING`,
       )
       .bind(
@@ -83,9 +87,16 @@ export async function storeGeneratedSecrets(params: {
         GENERATED_SECRET_KEY_HINT,
         params.actorId,
         nowIso,
+        params.project,
+        params.orgId,
       )
       .run();
-    out.push({ name: secret.name, ref, brick: secret.requiredByBrick, created: (inserted.meta?.changes ?? 0) > 0 });
+    const created = (inserted.meta?.changes ?? 0) > 0;
+    if (!created && !(await holdsProject(params.db, params.project, params.orgId))) {
+      const { status, error } = projectRemoved(params.project);
+      throw new HTTPException(status, { res: Response.json({ ok: false, error }, { status }) });
+    }
+    out.push({ name: secret.name, ref, brick: secret.requiredByBrick, created });
   }
   return out;
 }
