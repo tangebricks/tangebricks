@@ -27,6 +27,7 @@ import type {
   IntegrationFetcher,
   ParseRetryDelayResult,
 } from "./integration-executor.ts";
+export { stepsReadBy } from "./rerun-trigger.ts";
 import { createHardenedFetch, isPrivateAddress } from "./egress.ts";
 import { markNotConfiguredExecutor } from "./not-configured-executor.ts";
 import type { EgressPolicy } from "./egress.ts";

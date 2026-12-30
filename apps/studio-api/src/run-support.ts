@@ -2,7 +2,7 @@
 import { isProductionEnvironment } from "@tangebricks/sdk";
 import type { Executors } from "@tangebricks/sdk";
 import { catalog as shippedCatalog } from "@tangebricks/assembler/catalog";
-import { signControlPlaneRequest } from "@tangebricks/telemetry";
+import { isTelemetryPreviewTruncated, signControlPlaneRequest } from "@tangebricks/telemetry";
 import { assertNoPlaceholderExecutors, buildExecutorsFromCatalog, buildRegistryFromCatalog } from "@tangebricks/runtime";
 
 /** A signed in-process request to one of the executing /__px routes, with a fresh one-time requestId (story 1.17). */
@@ -38,6 +38,23 @@ export function studioExecutorsFor(injected: Executors | undefined, env: { PX_EN
   assertNoPlaceholderExecutors(executors, environment);
   return executors;
 }
+
+/** Whether a value is what telemetry keeps of a large output: its beginning only, never real data for a step. */
+export const isShortened = (value: unknown): boolean => isTelemetryPreviewTruncated(JSON.stringify(value) ?? "").truncated;
+
+/** 422: a step would get a shortened output of `nodeId` as its input. Nothing ran. */
+export const shortenedOutput = (nodeId: string) =>
+  Response.json(
+    {
+      error: {
+        code: "UPSTREAM_OUTPUT_UNAVAILABLE",
+        nodeId,
+        reason: "output_truncated_16kb",
+        message: `The output kept of step "${nodeId}" is only its beginning, because it is large, so it can't be used as input. Nothing was run. Send the input, or pin a whole output on that step.`,
+      },
+    },
+    { status: 422 },
+  );
 
 export function executorsNotConfiguredBody(error: unknown) {
   return { error: { code: "NOT_CONFIGURED", message: error instanceof Error ? error.message : String(error) } };

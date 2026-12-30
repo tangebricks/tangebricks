@@ -130,8 +130,8 @@
   },
   "violations": [],
   "provenance": {
-    "generatedAt": "2026-12-30T14:15:36.969Z",
-    "gitSha": "89fbde9ea328974f4859dd8d9ce486959acb887a",
+    "generatedAt": "2026-12-30T14:50:46.308Z",
+    "gitSha": "f18a37513e39366b1940a4ec150e42baf55bb775",
     "gitDirty": false,
     "generator": "scripts/mcp-budget.ts",
     "inputKind": "measured"
