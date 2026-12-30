@@ -851,7 +851,7 @@ async function loadChangedProject(project: string): Promise<void> {
   const [detail, revisions] = await Promise.all([fetchProjectDetail(project).catch(() => null), fetchProjectRevisions(project).catch(() => null)]);
   const store = useStudioStore.getState();
   // A live change that arrived meanwhile is newer: it stays.
-  if (!detail?.state || store.activeProjectId !== project || detail.revision < store.currentRevision) return;
+  if (!detail?.state || store.activeProjectId !== project || (store.projectState && detail.revision < store.currentRevision)) return;
   store.setProjectData({
     project: detail.project,
     revision: detail.revision,
@@ -859,6 +859,37 @@ async function loadChangedProject(project: string): Promise<void> {
     readiness: detail.readiness,
     ...(revisions ? { revisions } : {}),
   });
+}
+
+/** The loads of a project's state under way, each with the newest revision a live change announced meanwhile. */
+const projectLoads = new Map<string, number>();
+const LOADS_FOR_ONE_CHANGE = 3;
+
+/**
+ * Story 14.33: runs a load of the project's state. Live changes the page could not apply meanwhile do not start loads of their
+ * own: when the state that came is older than one of them, or none came, it is loaded again, a few times at most.
+ */
+export async function trackProjectLoad(project: string, load: () => Promise<void>, announced = 0): Promise<void> {
+  if (projectLoads.has(project)) return load();
+  projectLoads.set(project, announced);
+  try {
+    await load();
+    for (let i = 1; i < LOADS_FOR_ONE_CHANGE; i++) {
+      const { activeProjectId, projectState, currentRevision } = useStudioStore.getState();
+      const newest = projectLoads.get(project)!;
+      if (activeProjectId !== project || newest === 0 || (projectState && currentRevision >= newest)) return;
+      await loadChangedProject(project);
+    }
+  } finally {
+    projectLoads.delete(project);
+  }
+}
+
+/** A live change that does not build on what the page shows: the page takes the server's state instead. */
+function loadAfterChange(project: string, revision: number): void {
+  const announced = projectLoads.get(project);
+  if (announced === undefined) void trackProjectLoad(project, () => loadChangedProject(project), revision);
+  else projectLoads.set(project, Math.max(announced, revision));
 }
 
 export const useStudioStore = create<StudioState>((set, get) => ({
@@ -2415,12 +2446,18 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   applyIncomingRevision: (envelope) => {
     const before = get();
+    const project = envelope.project ?? before.activeProjectId;
+    if (project !== before.activeProjectId && before.activeProjectId) return;
+    // Story 14.33: a change applies only to the revision it was made on, so the page never shows steps that are not the saved
+    // ones. One the page has already is left out; for any other the page takes the server's state.
+    if (before.projectState && envelope.revision <= before.currentRevision) return;
+    const buildsOn = envelope.parentRevision ?? envelope.revision - 1;
+    if (buildsOn !== before.currentRevision || (!before.projectState && buildsOn > 0)) {
+      if (project) loadAfterChange(project, envelope.revision);
+      return;
+    }
     const expiresAt = Date.now() + 4_000;
     set((state) => {
-      if (envelope.revision <= state.currentRevision && state.revisions.some((r) => r.revision === envelope.revision)) {
-        return state;
-      }
-
       const baseState = state.projectState ?? createEmptyBlueprint(envelope.project ?? state.activeProjectId ?? "my-saas-app");
       const computedInverseOps = computeStudioInverseOps(baseState, envelope.ops ?? [], state.catalog);
       const nextProjectState = applyStudioOps(baseState, envelope.ops ?? [], state.catalog);

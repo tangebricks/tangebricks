@@ -1,0 +1,240 @@
+// Story 14.33: a step that names a connection uses that one or fails, saying which is missing, before anything is sent. A
+// step that names none uses the app's connection, as before. The same for Test Step, a run and a deployed app (env.DB).
+import { env } from "cloudflare:workers";
+import { beforeEach, describe, expect, test } from "vitest";
+import type { D1Like } from "@tangebricks/sdk";
+import { buildExecutorsFromCatalog, buildRegistryFromCatalog, ensureConnectionsTable, rehearseStep, runGraph, upsertSealedConnection } from "../src/index.ts";
+import { sealWorkspaceCredentialsWithAad } from "../src/connections.ts";
+
+const db = (env as unknown as { DB: D1Like }).DB;
+const CONN_KEY = "named-connection-conn-key-2026";
+const WS = "ws_a";
+
+const operation = (operationId: string, extra: Record<string, unknown> = {}) => ({
+  operationId,
+  label: operationId,
+  method: "POST",
+  path: "/send",
+  params: [{ name: "connection_note", in: "query", required: false, schema: { type: "string" } }],
+  sideEffects: true,
+  ...extra,
+});
+const catalog = {
+  schemaVersion: 1,
+  bricks: {},
+  nodePacks: {},
+  integrations: {
+    acme: {
+      id: "acme",
+      dir: "integrations/acme",
+      manifest: {
+        id: "acme",
+        app: "acme",
+        version: "1.0.0",
+        specHash: "sha256:test",
+        ui: { displayName: "Acme", description: "Test app" },
+        auth: { type: "apiKey", headerName: "X-Key" },
+        baseUrl: "https://api.acme.com",
+        allowedHosts: ["api.acme.com"],
+        operations: [
+          operation("send"),
+          // Some providers have a parameter of their own called `connection` (which login database to use, say).
+          operation("create_user", { params: [{ name: "connection", in: "query", required: true, schema: { type: "string" } }] }),
+        ],
+      },
+    },
+  },
+} as never;
+const registry = buildRegistryFromCatalog(catalog);
+
+interface Sent {
+  key: string | null;
+  url: string;
+}
+let sent: Sent[] = [];
+const executors = buildExecutorsFromCatalog(catalog, {
+  integration: {
+    fetcher: async (input: string | URL | Request, init?: RequestInit) => {
+      sent.push({ key: new Headers(init?.headers).get("x-key"), url: String(input instanceof Request ? input.url : input) });
+      return Response.json({ ok: true });
+    },
+    resolveHost: async () => ["93.184.216.34"],
+  },
+} as never);
+
+type Data = Record<string, unknown>;
+interface Case {
+  type?: string;
+  payload?: Data;
+  connections?: Record<string, Data>;
+}
+
+/** One step, run three ways: a deployed app's run, a run with the host's own table, and Test Step. Each answers its error or null. */
+const WAYS = {
+  "a deployed app's run": (data: Data, c: Case = {}) => graphRun(data, c, { env: { DB: db, PX_CONN_KEY: CONN_KEY, PX_PROJECT_ID: "p1" } }),
+  "a run in Studio": (data: Data, c: Case = {}) => graphRun(data, c, { connectionDb: db, env: { PX_CONN_KEY: CONN_KEY, PX_PROJECT_ID: "p1" } }),
+  "Test Step": async (data: Data, c: Case = {}) => {
+    const res = await rehearseStep(
+      { workspaceId: WS, nodeId: "n_send", nodeType: c.type ?? "int:acme.send", config: data, input: c.payload ?? {}, payload: c.payload ?? {} } as never,
+      {
+        registry,
+        executors,
+        connectionDb: db,
+        env: { PX_CONN_KEY: CONN_KEY, PX_PROJECT_ID: "p1" },
+        ...(c.connections ? { connections: c.connections } : {}),
+      } as never,
+    );
+    return res.ok ? null : (res.error?.message ?? "failed");
+  },
+};
+
+async function graphRun(data: Data, c: Case, options: Record<string, unknown>): Promise<string | null> {
+  const res = await runGraph(
+    {
+      nodes: [
+        { id: "trig", type: "trigger.manual", data: {} },
+        { id: "n_send", type: c.type ?? "int:acme.send", data },
+      ],
+      edges: [{ id: "e1", source: "trig", target: "n_send" }],
+    },
+    registry,
+    executors,
+    { workspaceId: WS, runId: "run_named", payload: c.payload ?? {}, ...(c.connections ? { connections: c.connections } : {}), ...options } as never,
+  );
+  return res.failed.n_send ?? null;
+}
+
+const save = (ref: string, apiKey: string, more: { app?: string; workspaceId?: string; projectId?: string } = {}) =>
+  upsertSealedConnection(
+    db,
+    {
+      ref,
+      app: more.app ?? "acme",
+      workspaceId: more.workspaceId ?? "default",
+      projectId: more.projectId ?? "p1",
+      authType: "apiKey",
+      credentials: { apiKey },
+    },
+    CONN_KEY,
+  );
+
+beforeEach(async () => {
+  sent = [];
+  await ensureConnectionsTable(db);
+  await db.prepare("DELETE FROM px_connections").run();
+  await save("sec_other", "key-of-the-other-account");
+});
+
+describe.each(Object.entries(WAYS))("%s", (_way, step) => {
+  test.each<[string, Data]>([
+    ["by ref", { connectionRef: "sec_gone" }],
+    ["under `connection`", { connection: "sec_gone" }],
+    ["with the project: prefix", { connectionRef: "project:sec_gone" }],
+    ["as a reference", { connectionRef: { scope: "project", ref: "sec_gone" } }],
+    ["as a reference with its app", { connectionRef: { ref: "sec_gone", app: "acme" } }],
+    ["as an object with a name", { connectionRef: { id: "17", name: "sec_gone" } }],
+  ])("a missing connection named %s fails with its name, and nothing is sent", async (_how, data) => {
+    const error = await step(data);
+    expect(error).toMatch(/INTEGRATION_CONNECTION_MISSING/);
+    expect(error).toContain("sec_gone");
+    expect(error).toContain("n_send");
+    expect(sent).toEqual([]);
+  });
+
+  test("the named connection is used when it exists, whichever was saved last", async () => {
+    await save("sec_mine", "key-of-my-account");
+    await save("sec_other", "key-of-the-other-account");
+    for (const data of [{ connectionRef: "sec_mine" }, { connectionRef: { scope: "project", ref: "sec_mine", app: "acme" } }, { connection: "sec_mine" }]) {
+      expect(await step(data)).toBeNull();
+    }
+    expect(sent.map((s) => s.key)).toEqual(["key-of-my-account", "key-of-my-account", "key-of-my-account"]);
+  });
+
+  test("a step that names none, or only the app, uses the app's connection as before", async () => {
+    for (const data of [
+      {},
+      { connectionRef: "" },
+      { connectionRef: null },
+      { connectionRef: "acme" },
+      { connectionRef: " Acme " },
+      { connectionRef: { app: "acme" } },
+    ]) {
+      expect(await step(data), JSON.stringify(data)).toBeNull();
+    }
+    expect(new Set(sent.map((s) => s.key))).toEqual(new Set(["key-of-the-other-account"]));
+    expect(sent).toHaveLength(6);
+  });
+
+  test("a name that comes out empty fails instead of meaning the app's connection", async () => {
+    for (const connectionRef of ["{{trigger.output.account}}", "{{trigger.output.a}}{{trigger.output.b}}", { ref: "{{trigger.output.account}}" }]) {
+      expect(await step({ connectionRef })).toMatch(/INTEGRATION_CONNECTION_MISSING.*empty/);
+    }
+    expect(sent).toEqual([]);
+  });
+
+  test("a connection of another project or workspace is missing, not replaced", async () => {
+    await save("sec_theirs", "key-of-another-workspace", { workspaceId: "ws_b" });
+    await save("sec_far", "key-of-another-project", { projectId: "p2" });
+    expect(await step({ connectionRef: "sec_theirs" })).toMatch(/INTEGRATION_CONNECTION_MISSING.*sec_theirs/);
+    expect(await step({ connectionRef: "sec_far" })).toMatch(/INTEGRATION_CONNECTION_MISSING.*sec_far/);
+    expect(sent).toEqual([]);
+  });
+
+  test("a named connection that can't be opened is not replaced by another account", async () => {
+    await save("sec_mine", "key-of-my-account");
+    await db.prepare("UPDATE px_connections SET ciphertext_b64 = 'AAAA' WHERE ref = 'sec_mine'").run();
+    expect(await step({ connectionRef: "sec_mine" })).toContain("sec_mine");
+    expect(sent).toEqual([]);
+  });
+
+  test("data that reaches the step does not change the connection its settings name", async () => {
+    await save("sec_mine", "key-of-my-account");
+    expect(await step({ connectionRef: "sec_mine" }, { payload: { connectionRef: "sec_other", connection: "sec_other" } })).toBeNull();
+    expect(sent.map((s) => s.key)).toEqual(["key-of-my-account"]);
+  });
+
+  test("an operation's own parameter called `connection` is no connection name", async () => {
+    expect(await step({ connection: "Username-Password" }, { type: "int:acme.create_user" })).toBeNull();
+    expect(sent[0]!.key).toBe("key-of-the-other-account");
+    expect(sent[0]!.url).toContain("connection=Username-Password");
+  });
+
+  test("a workspace's connection: missing says so; a name it does not have is missing too", async () => {
+    await db.prepare("DROP TABLE IF EXISTS int_connections").run();
+    await db
+      .prepare(
+        "CREATE TABLE int_connections (id TEXT, workspace_id TEXT, provider TEXT, external_account_id TEXT, account_label TEXT, sealed_credentials TEXT, scopes TEXT, status TEXT, expires_at INTEGER, refresh_lock_until INTEGER, created_at TEXT, updated_at TEXT)",
+      )
+      .run();
+    expect(await step({ connectionRef: { scope: "workspace", app: "acme" } })).toMatch(/WORKSPACE_CONNECTION_NOT_FOUND/);
+    await db
+      .prepare("INSERT INTO int_connections VALUES ('ic_1', ?, 'acme', 'acct_1', 'Sales', ?, '[]', 'connected', NULL, NULL, '', '')")
+      .bind(WS, await sealWorkspaceCredentialsWithAad({ apiKey: "key-of-the-workspace" }, WS, CONN_KEY))
+      .run();
+    expect(await step({ connectionRef: { scope: "workspace", app: "acme", ref: "acct_2" } })).toMatch(/WORKSPACE_CONNECTION_NOT_FOUND.*acct_2/);
+    expect(sent).toEqual([]);
+    for (const ref of [undefined, "ic_1", "acct_1", "Sales", "acme"]) {
+      expect(await step({ connectionRef: { scope: "workspace", app: "acme", ...(ref ? { ref } : {}) } })).toBeNull();
+    }
+    expect(new Set(sent.map((s) => s.key))).toEqual(new Set(["key-of-the-workspace"]));
+  });
+
+  test("connections the host hands in follow the same rule", async () => {
+    const connections = { acme: { app: "acme", apiKey: "key-handed-in" }, sec_mine: { app: "acme", apiKey: "mine-handed-in" } };
+    expect(await step({ connectionRef: "sec_gone" }, { connections })).toContain("sec_gone");
+    expect(await step({ connectionRef: "__proto__" }, { connections })).toContain("INTEGRATION_CONNECTION_MISSING");
+    expect(sent).toEqual([]);
+    expect(await step({ connectionRef: "sec_mine" }, { connections })).toBeNull();
+    expect(await step({}, { connections })).toBeNull();
+    expect(sent.map((s) => s.key)).toEqual(["mine-handed-in", "key-handed-in"]);
+  });
+});
+
+test("Test Step says where to add the missing connection", async () => {
+  const res = await rehearseStep(
+    { workspaceId: WS, nodeId: "n_send", nodeType: "int:acme.send", config: { connectionRef: "sec_gone" }, input: {} } as never,
+    { registry, executors, connectionDb: db, env: { PX_CONN_KEY: CONN_KEY } } as never,
+  );
+  expect(res.error?.field).toBe("connectionRef");
+  expect(res.error?.whatToDo).toMatch(/Connections/);
+});

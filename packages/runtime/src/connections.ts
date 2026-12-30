@@ -161,6 +161,43 @@ export function leftOutNote(env: Readonly<Record<string, unknown>> | undefined, 
   return savedFor ? `: it is saved for ${savedFor} only` : "";
 }
 
+/**
+ * A connection the host handed to the run (`connections`), by the step's name or reference; undefined when it handed in none
+ * of that name. As with stored ones, a named connection is never replaced by the app's.
+ */
+export function handedInConnection(
+  connections: Readonly<Record<string, Record<string, unknown>>> | undefined,
+  nameOrSelector: string | ConnectionLookupSelector,
+  /** The run's own workspace: a selector's workspaceId is never used. */
+  workspaceId: string | undefined,
+): Record<string, unknown> | undefined {
+  if (!connections) return undefined;
+  let keys: string[];
+  if (typeof nameOrSelector === "string") keys = [nameOrSelector];
+  else {
+    const { scope, ref, app } = nameOrSelector;
+    const named = ref && ref !== app ? [ref, `project:${ref}`] : [];
+    if (named.length > 0) keys = named;
+    else if (!app) keys = [];
+    else keys = scope === "workspace" ? [`workspace:${workspaceId}:${app}`, `workspace:${app}`] : [app];
+  }
+  for (const key of keys) {
+    const candidate = Object.hasOwn(connections, key) ? connections[key] : undefined;
+    if (typeof candidate === "object" && candidate !== null) return candidate;
+  }
+  return undefined;
+}
+
+/** An app's own binding that holds a connection as an object, by its exact name. */
+export function envConnection(
+  env: Readonly<Record<string, unknown>> | undefined,
+  nameOrSelector: string | ConnectionLookupSelector,
+): Record<string, unknown> | undefined {
+  if (typeof nameOrSelector !== "string" || nameOrSelector === "__proto__") return undefined;
+  const candidate = env?.[nameOrSelector];
+  return typeof candidate === "object" && candidate !== null ? (candidate as Record<string, unknown>) : undefined;
+}
+
 const activeRefreshPromises = new Map<string, Promise<Record<string, unknown>>>();
 
 export function resetConnectionRefreshLocksForTest(): void {
@@ -409,9 +446,11 @@ function buildLookupCandidates(
     if (trimmed.startsWith("project:")) {
       candidates.push(trimmed.slice("project:".length));
     }
+    // Another account of the app stands in only for the app's own name, never for a connection that is named (story 14.33).
+    const namesApp = options.defaultApp === undefined || trimmed.toLowerCase() === options.defaultApp.toLowerCase();
     return {
       candidates,
-      targetApp: options.defaultApp,
+      ...(namesApp ? { targetApp: options.defaultApp ?? trimmed } : {}),
       targetWorkspaceId: defaultWs,
     };
   }
@@ -439,9 +478,12 @@ function buildLookupCandidates(
       candidates.push(ref);
       candidates.push(`project:${ref}`);
     }
-    if (app) {
+    // A named connection is that one: the app's other accounts are looked at only when none is named (story 14.33).
+    if (app && (!ref || ref.toLowerCase() === app.toLowerCase())) {
       candidates.push(app);
+      return { candidates, targetApp: app, targetWorkspaceId: wsId };
     }
+    return { candidates, targetWorkspaceId: wsId };
   }
 
   return {
@@ -482,14 +524,13 @@ async function findPxConnectionRow(
     if (byRef) return byRef;
   }
 
-  const appToSearch = targetApp ?? (candidates.length > 0 ? candidates[candidates.length - 1] : undefined);
-  if (appToSearch) {
+  if (targetApp) {
     for (const workspace of [targetWorkspaceId, SHARED_CONNECTION_WORKSPACE]) {
       const byApp = await db
         .prepare(
           `SELECT * FROM px_connections WHERE app = ?1 AND workspace_id = ?2${projectClause}${withoutProduction ? " AND env_name <> 'production'" : ""} ORDER BY updated_at DESC LIMIT 1`,
         )
-        .bind(...withProject(appToSearch, workspace))
+        .bind(...withProject(targetApp, workspace))
         .first<PxConnectionRow>();
       if (byApp) return byApp;
     }
@@ -605,7 +646,15 @@ interface IntConnectionD1Row {
   updated_at: string;
 }
 
-export async function resolveCaseBWorkspaceConnection(providerRaw: string, options: ResolveCaseAConnectionOptions): Promise<Record<string, unknown>> {
+/**
+ * The workspace's connection for a provider: there is one. A `name` it is asked for by (its id, account or label) must be that
+ * one's; another name is a connection the workspace does not have (story 14.33).
+ */
+export async function resolveCaseBWorkspaceConnection(
+  providerRaw: string,
+  options: ResolveCaseAConnectionOptions,
+  name?: string,
+): Promise<Record<string, unknown>> {
   const db = options.db;
   const provider = providerRaw.trim().toLowerCase();
   // Immutable RunContext.workspaceId: never trust caller-supplied selector/node/payload workspaceId
@@ -638,6 +687,10 @@ export async function resolveCaseBWorkspaceConnection(providerRaw: string, optio
 
   if (!row) {
     throw new Error(`WORKSPACE_CONNECTION_NOT_FOUND: No workspace connection found for provider "${provider}" in workspace "${workspaceId}"`);
+  }
+  const wanted = name?.trim() ?? "";
+  if (wanted && wanted.toLowerCase() !== provider && ![row.id, row.external_account_id, row.account_label].includes(wanted)) {
+    throw new Error(`WORKSPACE_CONNECTION_NOT_FOUND: The connection for provider "${provider}" in workspace "${workspaceId}" is not "${wanted}"`);
   }
 
   if (row.status === "revoked") {
@@ -798,7 +851,7 @@ export async function resolveCaseAConnection(
 ): Promise<Record<string, unknown>> {
   if (typeof nameOrSelector === "object" && nameOrSelector.scope === "workspace") {
     const provider = nameOrSelector.app ?? options.defaultApp ?? "";
-    return resolveCaseBWorkspaceConnection(provider, options);
+    return resolveCaseBWorkspaceConnection(provider, options, nameOrSelector.ref);
   }
   const db = options.db;
   if (!db) {

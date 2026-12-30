@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- **A workflow step that names a connection uses that one or fails.** Until now a step whose `connectionRef` (or
+  `connection`) named a connection that did not exist was sent through another account of the same app. It now fails with
+  `INTEGRATION_CONNECTION_MISSING`, which names the step and the connection, before anything is sent. This holds for Test
+  Step, runs in Studio and deployed apps, for bricks and steps that use `ctx.connection`, and for a name that an expression
+  leaves empty. A step that names no connection, or only its app, works as before.
+  - **Before you deploy with this release**, look at each app step (`int:...`) that has a `connectionRef`. In an app that keeps
+    its own connections in `px_connections`, a connection must be saved under exactly that name; or clear the setting to use
+    the app's connection. The project's readiness in Studio and `validate_blueprint` list each step whose connection is not
+    saved in Studio.
+  - A connection reference that came with the data of an earlier step no longer replaces the one in the step's settings.
+  - `{ "scope": "workspace", "app": ..., "ref": ... }` now fails when `ref` is not the id, account or label of the workspace's
+    connection.
+
 ### Removed
 
 - **The admin-console brick is retired; use [platform-admin](docs/bricks/platform-admin.md)** (#153). It was quarantined,
@@ -23,6 +38,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Studio: an app step uses the key picked in its settings.** Runs and Test Step used the account of the app that was saved
+  last instead. A key that was picked and later deleted now makes the step fail with its name, and readiness lists it.
+- **Studio: the page never shows steps that are not the saved ones after a live change.** A change by someone else is applied
+  only to the revision it was made on; after a gap the page loads the saved state again.
+- **Studio: more connection values are redacted from runs**: short secrets in nested fields (a PIN, a pass), user name and
+  password pairs under other field names, and copies in capitals. The audit row of a generated secret now keeps a hash of
+  the person's address, as other secret rows do.
 - **Studio: an approval says what its action does, and holds for the revision it was given for.** An agent's import is
   listed as "create" for a project with no blueprint yet and as "replace" for one that has a blueprint, also when the
   request names no `mode`; mode "create" over a blueprint is refused without asking anyone. If the blueprint changed after
