@@ -234,6 +234,17 @@
       "skipped": []
     },
     {
+      "id": "mcp-oauth",
+      "kind": "brick",
+      "behaviourTest": "bricks/mcp-oauth/test/mcp-oauth.test.ts",
+      "executed": true,
+      "passed": true,
+      "testsRun": 12,
+      "testsSkipped": 0,
+      "assertionCount": 89,
+      "skipped": []
+    },
+    {
       "id": "metered-usage",
       "kind": "brick",
       "behaviourTest": "bricks/metered-usage/test/metering.test.ts",
@@ -521,8 +532,8 @@
     }
   ],
   "provenance": {
-    "generatedAt": "2026-12-30T07:30:34.416Z",
-    "gitSha": "4cdd4186c344f76bf22fb016814e4eeee690ad85",
+    "generatedAt": "2026-12-30T08:08:04.163Z",
+    "gitSha": "c24b635635ecec6371523adefed2f893ca4bd68d",
     "gitDirty": false,
     "generator": "reporters/evidence-reporter.ts",
     "inputKind": "measured"
