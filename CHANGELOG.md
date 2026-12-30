@@ -43,8 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sign-in that was started can be used once. The new tab now shows a short page that says how it ended, instead of raw JSON,
   and it comes back to the address Studio is open at, also behind a development proxy.
 - **Studio: re-authorizing a connection follows the rules of saving it.** A new value or new credentials go through the same
-  checks, the check for live payment keys while a sandbox is active included. Signing in again asks for the connection's own
-  scopes, and the audit log says "started" until the sign-in is done.
+  checks, the check for live payment keys while a sandbox is active included. Signing in again asks for the scopes of the
+  last sign-in, or the app's usual ones, and the audit log says "started" until the sign-in is done.
 - **Studio: smaller fixes around connections.** Saving a connection closes an agent's request for the app however its name is
   capitalised, several requests at the same moment no longer fail, a test no longer overwrites the status of a value saved
   meanwhile, and an app's error text is no longer repeated in Studio's answer.

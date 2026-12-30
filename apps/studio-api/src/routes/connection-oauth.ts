@@ -26,6 +26,9 @@ import { auditOfWrite, changedMeanwhile, readHeldSecret, signInBasis, signInRefu
 import type { SecretWrite } from "../secret-writes.ts";
 import { ensureConnectionsTable } from "@tangebricks/runtime";
 
+/** A longer lifetime than a hundred years is no lifetime; the usual hour is taken instead. */
+const MAX_EXPIRES_IN_SEC = 100 * 365 * 24 * 3600;
+
 export interface ConnectionOAuthRoutesOptions {
   /** The app's catalog and its cache of assembled schemas: one per app, never module state. */
   readonly dataSchemas: ProjectDataSchemas;
@@ -237,8 +240,7 @@ export function createConnectionOAuthRoutes({ dataSchemas }: ConnectionOAuthRout
       );
     }
 
-    // Story 14.40: the state ends here whoever brings it. The address holds a code by now, and one that came back to the wrong
-    // browser must be of no use to anyone it is handed to.
+    // Story 14.40: the state ends here, however the sign-in goes on.
     const resolved = await resolveStudioCaller(c.env, c.req.raw);
     const signIn = await takeConnectionSignIn(db, stateParam, appSlug);
     if (!signIn) {
@@ -335,7 +337,10 @@ export function createConnectionOAuthRoutes({ dataSchemas }: ConnectionOAuthRout
         : typeof tokenPayload.refreshToken === "string"
           ? tokenPayload.refreshToken
           : undefined;
-    const expiresInSec = typeof tokenPayload.expires_in === "number" && Number.isFinite(tokenPayload.expires_in) ? tokenPayload.expires_in : 3600;
+    const expiresInSec =
+      typeof tokenPayload.expires_in === "number" && tokenPayload.expires_in >= 0 && tokenPayload.expires_in <= MAX_EXPIRES_IN_SEC
+        ? tokenPayload.expires_in
+        : 3600;
     const tokenType = typeof tokenPayload.token_type === "string" ? tokenPayload.token_type : "Bearer";
 
     if (!accessToken) {

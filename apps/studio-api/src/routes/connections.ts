@@ -682,7 +682,7 @@ export function createConnectionRoutes({ dataSchemas }: ConnectionRoutesOptions)
     if (refusal) return c.json({ error: refusal.error }, refusal.status);
     const unnamed = signInNameRefusal(held, ref);
     if (unnamed) return c.json(unnamed, 422);
-    const signInApp = appSlug.toLowerCase();
+    const signInApp = appSlug.trim().toLowerCase();
     const oauthCfg = getIntegrationOAuthConfig(signInApp);
     if (!oauthCfg) return c.json(OAUTH_APP_NOT_CONFIGURED(appSlug), 400);
     const scopes = signInScopes(held, oauthCfg.defaultScopes);
@@ -699,7 +699,7 @@ export function createConnectionRoutes({ dataSchemas }: ConnectionRoutesOptions)
       userId: resolved.caller.userId,
     });
 
-    // Begun, not done: the callback records the sign-in itself. The state stays out of the log, whose readers could use it.
+    // Begun, not done: the callback records the sign-in itself. The state is not logged.
     await recordStudioAuditLog(db, {
       orgId: authz.orgId,
       projectId: project,

@@ -1581,7 +1581,7 @@ isOrgActor
 kitRefusal
     body 8ace9b3d
 livePaymentRefusal
-    body 86234ac3
+    body 844c862a
 mcpMethodNotAllowed
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with its own answer
     refuses its own answer if !resolved.ok

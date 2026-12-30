@@ -25,7 +25,7 @@ const REFUSALS: Readonly<Record<string, readonly [title: string, text: string]>>
     "A project with a sandbox can only use test keys. Connect a test account, or move the app to your Cloudflare account.",
   ],
 };
-const FAILED = ["The app didn't confirm the sign-in", START_AGAIN] as const;
+const FAILED = ["The sign-in didn't finish", `Nothing was connected. ${START_AGAIN}`] as const;
 
 const STYLE = `body{margin:0;min-height:100vh;display:grid;place-items:center;font:16px/1.5 system-ui,sans-serif;background:#0b0b0c;color:#e7e7ea}
 main{max-width:30rem;padding:2rem}h1{font-size:1.25rem;margin:0 0 .5rem}p{margin:0;color:#b4b4bb}`;

@@ -67,11 +67,12 @@ export function getIntegrationOAuthConfig(appSlug: string): {
 /**
  * Studio's own OAuth callback URL for an app, on the origin the person's browser has Studio open at: only there does it send
  * the session cookie the callback asks for. That is the request's own origin, or, when a proxy in between rewrote the host,
- * the page's (the browser says the request went to its own origin, and that origin is one Studio accepts).
+ * the page's, if Studio accepts it. Sec-Fetch-Site says the page and the request share an origin; a browser leaves it out on
+ * plain http, and names the page of a GET only as its referrer.
  */
 export function studioOAuthCallbackUrl(request: Request, env: unknown, appSlug: string): string {
-  const page = request.headers.get("origin");
-  const proxied = request.headers.get("sec-fetch-site") === "same-origin" && isOriginAllowed(page, request.url, allowedOriginsFromEnv(env));
+  const page = request.headers.get("origin") ?? request.headers.get("referer");
+  const proxied = (request.headers.get("sec-fetch-site") ?? "same-origin") === "same-origin" && isOriginAllowed(page, request.url, allowedOriginsFromEnv(env));
   return `${new URL(proxied ? page! : request.url).origin}/api/connections/oauth/${encodeURIComponent(appSlug)}/callback`;
 }
 

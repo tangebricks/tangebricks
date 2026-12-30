@@ -280,6 +280,14 @@ describe("the page the provider sends the browser to", () => {
     expect(proxied.body.redirectUri).toBe(`http://localhost:5173${callback}`);
     const elsewhere = await start({ origin: "http://localhost:5173", "sec-fetch-site": "same-site" });
     expect(elsewhere.body.redirectUri).toBe(`http://127.0.0.1:8787${callback}`);
+    const plainHttp = await start({ origin: "http://localhost:5173" });
+    expect(plainHttp.body.redirectUri).toBe(`http://localhost:5173${callback}`);
+    const opened = await call(`/api/connections/oauth/slack/start?project=${w.project}`, {
+      host: "http://127.0.0.1:8787",
+      cookie: w.owner.cookie,
+      headers: { referer: "http://localhost:5173/p/x/connections", "sec-fetch-site": "same-origin" },
+    });
+    expect(opened.body.redirectUri).toBe(`http://localhost:5173${callback}`);
     const foreign = await start({ origin: "https://evil.example", "sec-fetch-site": "same-origin" });
     expect(foreign.body.redirectUri).toBe(`http://127.0.0.1:8787${callback}`);
   });
@@ -292,6 +300,19 @@ describe("the state of a sign-in", () => {
     const both = await Promise.all([back(state, w.owner), back(state, w.owner)]);
     expect(both.map((res) => res.status).sort()).toEqual([200, 400]);
     expect(provider.requests).toHaveLength(1);
+  });
+
+  it("ends after its ten minutes", async () => {
+    const w = await world();
+    const state = await begin(w, w.owner);
+    await db
+      .prepare("UPDATE studio_oauth_states SET expires_at = ? WHERE state = ?")
+      .bind(new Date(Date.now() - 1000).toISOString(), state)
+      .run();
+    const res = await back(state, w.owner);
+    expect([res.status, res.body.error?.code]).toEqual([400, "OAUTH_STATE_EXPIRED"]);
+    expect(provider.requests).toEqual([]);
+    expect(await saved(w)).toEqual([]);
   });
 
   it("another app's callback neither accepts it nor uses it up", async () => {
@@ -318,7 +339,7 @@ describe("the state of a sign-in", () => {
 
   it("signing in again without recorded scopes asks for the app's usual ones", async () => {
     const w = await world();
-    expect((await at(w, w.owner, "connections", { ref: "sec_slack", app: "Slack", authType: "bearer", value: "xoxb_typed_value_1" })).status).toBe(200);
+    expect((await at(w, w.owner, "connections", { ref: "sec_slack", app: " Slack ", authType: "bearer", value: "xoxb_typed_value_1" })).status).toBe(200);
     const usual = new URL((await at(w, w.owner, "connections/oauth/slack/start", { ref: "sec_other" })).body.authorizeUrl).searchParams.get("scope");
     const again = await at(w, w.owner, "connections/sec_slack/reauthorize");
     expect(again.status, again.text).toBe(200);
@@ -356,6 +377,10 @@ describe("what the provider answers", () => {
     expect(named.text).toContain("invalid_client");
     expect(named.text).not.toContain("secret-detail");
     expect(await saved(w)).toEqual([]);
+    provider.answer = () => tokens({ expires_in: 1e300 });
+    const odd = await back(await begin(w, w.owner), w.owner);
+    expect(odd.status, odd.text).toBe(200);
+    expect(Date.parse(odd.body.connection.expiresAt)).toBeLessThan(Date.now() + 3_700_000);
   });
 });
 
@@ -368,15 +393,31 @@ describe("a new value while re-authorizing follows the rules of saving", () => {
     }
     await sandbox(w);
     const before = await saved(w);
-    for (const body of [{ value: LIVE_KEY }, { credentials: { apiKey: LIVE_KEY } }, { value: "live_0123456789" }]) {
+    for (const body of [
+      { value: LIVE_KEY },
+      { credentials: { apiKey: LIVE_KEY } },
+      { value: "live_0123456789" },
+      { credentials: { apiKey: `\n${LIVE_KEY}` } },
+      { credentials: { nested: { key: "live_0123456789" } } },
+    ]) {
       const res = await at(w, w.owner, "connections/sec_pay/reauthorize", body);
       expect([res.status, res.body.error?.code]).toEqual([403, "SANDBOX_LIVE_PAYMENTS_BLOCKED"]);
+    }
+    for (const credentials of [{ apiKey: `\t${LIVE_KEY}` }, { apiKey: "live_0123456789" }]) {
+      expect((await at(w, w.owner, "connections", { ref: "sec_pay", app: "stripe", authType: "apiKey", credentials })).status).toBe(403);
     }
     provider.answer = () => tokens({ access_token: LIVE_KEY });
     const signedIn = await back(await begin(w, w.owner, "sec_pay_new", "stripe"), w.owner, { app: "stripe" });
     expect([signedIn.status, signedIn.body.error?.code]).toEqual([403, "SANDBOX_LIVE_PAYMENTS_BLOCKED"]);
     expect(await saved(w)).toEqual(before);
     expect((await at(w, w.owner, "connections/sec_pay/reauthorize", { value: test.replace("01", "99") })).status).toBe(200);
+  });
+
+  it("refuses a live payment key for a connection saved for the sandbox, with no sandbox active", async () => {
+    const w = await world();
+    const sandboxed = { ref: "sec_pay", app: "stripe", authType: "apiKey", envScope: "sandbox", value: LIVE_KEY.replace("live", "test") };
+    expect((await at(w, w.owner, "connections", sandboxed)).status).toBe(200);
+    expect((await at(w, w.owner, "connections/sec_pay/reauthorize", { value: LIVE_KEY })).status).toBe(403);
   });
 
   it("refuses the fields saving refuses", async () => {
@@ -445,5 +486,7 @@ describe("requests and tests of a connection", () => {
     expect([res.status, res.body.error?.code]).toEqual([409, "SECRET_CHANGED_MEANWHILE"]);
     const list = await call(`/api/projects/${w.project}/connections`, { cookie: w.owner.cookie });
     expect(list.body.connections).toMatchObject([{ ref: "sec_key", status: "connected" }]);
+    const metadata = await db.prepare("SELECT status FROM studio_connections_metadata WHERE project_id = ?").bind(w.project).first();
+    expect(metadata).toEqual({ status: "connected" });
   });
 });
