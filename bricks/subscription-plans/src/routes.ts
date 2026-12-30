@@ -20,7 +20,7 @@ import type { CreditPeriod, PlanAuditRecorder, PlanCreditCharger, PlanCreditsCon
 import { parsePlanCatalog, planCatalogEnsurer } from "./catalog.ts";
 import { WEBHOOK_SECRET_NAME } from "./payment-request.ts";
 import type { PaymentGatewayResolver } from "./payment-request.ts";
-import { PLAN_ORDER_ID, checkoutRefusal, confirmPlanOrder, createPlanOrder, hasPendingCheckout, openCheckouts, replacedPlan } from "./payments.ts";
+import { PLAN_ORDER_ID, besideCheckout, checkoutRefusal, confirmPlanOrder, createPlanOrder, hasPendingCheckout, replacedPlan } from "./payments.ts";
 import type { CheckoutRefusal } from "./payments.ts";
 import { PLAN_PERMISSIONS } from "./permissions.ts";
 import { graceDaysOf } from "./past-due.ts";
@@ -511,17 +511,19 @@ export function createPlanRoutes(options: PlanRouteOptions = {}): Hono<PlanEnv> 
       };
       // Said before the customer pays, never a refusal: the time left on another plan is not carried over.
       const replaces = await replacedPlan(c.env.DB, ctx.workspaceId, plan.id);
-      const goesOn = await service.goesOnBeside(ctx.workspaceId, []);
-      const open = await openCheckouts(c.env.DB, ctx.workspaceId, plan.id);
       const order = await createPlanOrder(c.env.DB, gateway, ctx.workspaceId, wanted, refusal);
+      // The order is stored and can be paid: a failed read only leaves this note out.
+      const beside = await besideCheckout(c.env.DB, ctx.workspaceId, plan.id).catch(() => {
+        console.error(JSON.stringify({ brick: "subscription-plans", event: "checkout_beside_not_read", workspaceId: ctx.workspaceId }));
+        return {};
+      });
       return c.json(
         {
           order: { orderId: order.orderId, planId: plan.id, amountMinor: plan.price_cents, currency, status: "pending" },
           order_id: order.orderId,
           payment_session_id: order.paymentSessionId,
           ...(replaces ? { replaces_plan: replaces } : {}),
-          ...(goesOn.length > 0 ? { other_subscriptions: goesOn } : {}),
-          ...(open.length > 0 ? { open_checkouts: open } : {}),
+          ...beside,
         },
         201,
       );

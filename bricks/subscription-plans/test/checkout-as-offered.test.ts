@@ -378,6 +378,11 @@ describe("a checkout that takes the place of another paid plan", () => {
     expect((await checkout("squad")).open_checkouts).toBeUndefined();
   });
 
+  it("of two checkouts at the same moment at least one names the other", async () => {
+    const both = await Promise.all([checkout("team"), checkout("life")]);
+    expect(both.flatMap((answer) => answer.open_checkouts ?? []).length).toBeGreaterThan(0);
+  });
+
   it("says nothing about a plan that has ended or was canceled at once", async () => {
     await pay((await checkout("life")).order_id);
     await service.cancelSubscription(WS, true);
@@ -405,9 +410,9 @@ describe("a checkout that takes the place of another paid plan", () => {
       .bind(paidThrough)
       .run();
     await service.createPlan("top", "Top", 99_000, "month");
-    expect(await checkout("top", { recurringSubscriptions: true })).toMatchObject({ replaces_plan: { plan_id: "team" }, other_subscriptions: ["sub_a"] });
+    expect(await checkout("top")).toMatchObject({ replaces_plan: { plan_id: "team" }, other_subscriptions: ["sub_a"] });
     await db.prepare("DELETE FROM sub_plan_orders").run();
     await db.prepare("UPDATE sub_provider_links SET canceled_at = '2026-01-02'").run();
-    expect((await checkout("top", { recurringSubscriptions: true })).other_subscriptions).toBeUndefined();
+    expect((await checkout("top")).other_subscriptions).toBeUndefined();
   });
 });
