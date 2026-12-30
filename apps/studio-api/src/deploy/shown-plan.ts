@@ -48,7 +48,7 @@ const CHANGED: Record<keyof ShownPlan, string> = {
  * A refusal when the request (its body as it came) says what was shown and that is not what would happen. A request that says
  * nothing passes: older clients send none, and an agent's is held to its approval. One that can't be read is refused.
  */
-export function refuseUnseen(body: unknown, now: ShownPlan, again: { what: string; how: string }): Refused | null {
+function refuseUnseen(body: unknown, now: ShownPlan, again: { what: string; how: string }): Refused | null {
   if (typeof body !== "object" || body === null || !("shown" in body)) return null;
   const shown = ShownPlanSchema.safeParse(body.shown);
   const changed = shown.success ? (Object.keys(CHANGED) as Array<keyof ShownPlan>).find((k) => shown.data[k] !== undefined && shown.data[k] !== now[k]) : null;
