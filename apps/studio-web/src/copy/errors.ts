@@ -100,6 +100,11 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
   PURGE_FAILED: { sentence: "The project's data couldn't be cleared.", fix: "Try again in a moment." },
   INVALID_PROJECT_SLUG: { sentence: "That project name isn't valid.", fix: "Use lowercase letters, numbers and dashes." },
   PROJECT_SLUG_RESERVED: { sentence: "That project name is reserved.", fix: "Choose another name." },
+  WORKFLOW_CHANGED_SINCE_LISTED: {
+    sentence: "The workflow changed, so nothing was run.",
+    fix: "Look at the steps again, then start the run again.",
+  },
+  BUILD_TOO_LARGE: { sentence: "The build is too large to save.", fix: "Turn off bricks the app does not use, then build again." },
   PROJECT_NOT_READY: { sentence: "The project still has issues to fix.", fix: "Open Needs attention on Overview and fix each one." },
   UNKNOWN_TEMPLATE: { sentence: "That template doesn't exist any more.", fix: "Pick another template." },
   NOT_CONFIGURED: { sentence: "This part of Studio isn't set up on this server.", fix: "Ask the person who runs this Studio to set it up." },

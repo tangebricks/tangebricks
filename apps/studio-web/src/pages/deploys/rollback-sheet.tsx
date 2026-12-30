@@ -305,6 +305,17 @@ export function RollbackSheet({ open, project, orgId, envName, target, current, 
               {COPY.current(version, rev, short(target.buildHash))}
             </dd>
           </dl>
+          {answerOk?.secretsLeft?.length ? (
+            <div data-testid="rollback-secrets-left">
+              <Callout variant="info" title={COPY.secretsLeft}>
+                <ul className="flex min-w-0 flex-col gap-1">
+                  {answerOk.secretsLeft.map((s) => (
+                    <li key={s.name}>{COPY.secretLeft(s.name, s.ref, s.savedFor)}</li>
+                  ))}
+                </ul>
+              </Callout>
+            </div>
+          ) : null}
           {dryRun.isPending ? (
             <div data-testid="rollback-plan-loading">
               <Loading label={COPY.loading}>

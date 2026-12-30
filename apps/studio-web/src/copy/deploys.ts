@@ -340,6 +340,12 @@ export const ROLLBACK_SHEET_COPY = {
   loading: "Running the dry run",
   dryRunTitle: "Dry run",
   dryRunLabel: "What this rollback changes",
+  // Story 14.29: a secret the rollback does not send keeps the value the app has.
+  secretsLeft: "Secrets this rollback leaves as they are",
+  secretLeft: (name: string, ref: string, savedFor: string | null) =>
+    savedFor
+      ? `${name}: ${ref} is saved for ${savedFor} only, so the app keeps the value it has.`
+      : `${name}: ${ref} is no longer saved, so the app keeps the value it has.`,
   now: "Live now",
   target: "Rolls back to",
   current: (version: string, rev: number, build: string) => `${version} · r${rev} (${build})`,

@@ -1848,7 +1848,8 @@ async function ensureStandaloneTelemetryBaseTables(db: D1Like): Promise<void> {
 
 const testWorkflow: Tool = {
   name: "test_workflow",
-  description: "Run workflow rehearsal in preview.",
+  description:
+    "Run workflow rehearsal in preview. HTTP requests really run. A step that uses a saved connection fails with CONNECTION_NOT_CONFIRMED in a whole-workflow test: test it alone with nodeId, which really sends.",
   input: z.strictObject({
     project: projectName,
     workflowId: z.string().min(1).max(64),

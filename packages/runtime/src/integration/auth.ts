@@ -92,7 +92,9 @@ export async function resolveConnectionForOperation(
         err instanceof Error &&
         (err.message.startsWith("CONNECTION_EXPIRED:") ||
           err.message.startsWith("WORKSPACE_CONNECTION_NOT_FOUND:") ||
-          err.message.startsWith("WORKSPACE_CREDENTIAL_INTEGRITY_ERROR:"))
+          err.message.startsWith("WORKSPACE_CREDENTIAL_INTEGRITY_ERROR:") ||
+          // The named connection exists and is kept for production: never another account of the same app in its place.
+          err.message.includes("is saved for production only"))
       ) {
         throw err;
       }
