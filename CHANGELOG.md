@@ -27,8 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   listed as "create" for a project with no blueprint yet and as "replace" for one that has a blueprint, also when the
   request names no `mode`; mode "create" over a blueprint is refused without asking anyone. If the blueprint changed after
   an approved revert or import was asked for, the answer is a conflict, nothing changes, and the agent asks again. An
-  import approval that was still open during the upgrade may have to be asked for again. Moving a sandbox to your
-  Cloudflare account now lists the destructive migrations the agent confirmed.
+  import approval that was still open during the upgrade may have to be asked for again. For moving a sandbox to
+  your Cloudflare account, an approval lists the migrations and covers their SQL, and an agent confirms destructive ones
+  by name.
 - **Studio: the live connection of an agent token closes when the token is revoked**, by hand or with the member it
   belongs to. Access is checked again as a connection opens. If a connection could not be closed, the answer says
   `socketsNotClosed`; revoke the token again to retry.

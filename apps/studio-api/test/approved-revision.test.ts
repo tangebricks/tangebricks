@@ -3,10 +3,11 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import type { D1Like } from "@tangebricks/sdk";
-import { refuseUnapprovedMigrations } from "../src/approval-gate.ts";
 import type { StudioCaller } from "../src/auth.ts";
 import { app as studioApp } from "../src/index.ts";
 import type { StudioApiEnv } from "../src/index.ts";
+import { moveApprovalOf, refuseChangedMove } from "../src/move-approval.ts";
+import type { MoveApproval } from "../src/move-approval.ts";
 import { STARTER_TEMPLATES } from "../src/templates.ts";
 
 const rawEnv = env as unknown as StudioApiEnv;
@@ -295,18 +296,46 @@ describe("a change that was made is answered as made", () => {
   });
 });
 
-describe("a move to a Cloudflare account", () => {
-  const plan = { d1: { destructiveWarnings: [{ migrationName: "0002_drop.sql" }] } };
+describe("the migrations of a move to a Cloudflare account", () => {
   const agent = { kind: "mcp_token" } as StudioCaller;
-  it("runs only the destructive migrations its approval listed", async () => {
-    for (const body of [null, {}, { confirmDestructive: true }, { confirmedMigrationNames: ["0002_drop.sql"] }]) {
-      const res = refuseUnapprovedMigrations(agent, plan, body);
-      expect(res?.status).toBe(422);
-      expect(await res?.json()).toMatchObject({ error: { requiredMigrationNames: ["0002_drop.sql"] } });
+  const plan = (sql: string, destructive = false) => ({
+    d1: {
+      pendingMigrations: ["9900_x.sql"],
+      pendingMigrationSql: { "9900_x.sql": sql },
+      destructiveWarnings: destructive ? [{ migrationName: "9900_x.sql" }] : [],
+    },
+  });
+  const planned =
+    (previewPlan: ReturnType<typeof plan>, productionPlan = previewPlan) =>
+    async (envName: string) =>
+      ({ ok: true, plan: envName === "preview" ? previewPlan : productionPlan }) as const;
+
+  it("asks nobody while a destructive one of either environment is not confirmed by name", async () => {
+    const plans = planned(plan("SELECT 1;"), plan("DROP TABLE a;", true));
+    for (const body of [{ confirmDestructive: true }, { confirmedMigrationNames: ["9900_x.sql"] }]) {
+      const refused = await moveApprovalOf(agent, { ...body, deployProduction: true }, plans);
+      expect((refused as Response).status).toBe(422);
     }
-    expect(refuseUnapprovedMigrations(agent, plan, { confirmDestructive: true, confirmedMigrationNames: ["0002_drop.sql"] })).toBeNull();
-    expect(refuseUnapprovedMigrations(agent, { d1: { destructiveWarnings: [] } }, null)).toBeNull();
-    expect(refuseUnapprovedMigrations({ kind: "session" } as StudioCaller, plan, null)).toBeNull();
+    const listed = (await moveApprovalOf(
+      agent,
+      { deployProduction: true, confirmDestructive: true, confirmedMigrationNames: ["9900_x.sql"] },
+      plans,
+    )) as MoveApproval;
+    expect(listed.summary).toMatchObject({ destructiveWarnings: 1, migrations: [{ destructive: false }, { destructive: true }] });
+  });
+
+  it("are approved by their SQL: another SQL under the same name is another plan and a conflict", async () => {
+    const approval = (await moveApprovalOf(agent, {}, planned(plan("UPDATE a SET b = 1;")))) as MoveApproval;
+    const other = (await moveApprovalOf(agent, {}, planned(plan("UPDATE a SET b = 2;")))) as MoveApproval;
+    expect(other.digests).not.toEqual(approval.digests);
+    const request = new Request("https://example.test/");
+    expect(await refuseChangedMove(request, approval, "preview", plan("UPDATE a SET b = 1;"))).toBeNull();
+    expect((await refuseChangedMove(request, approval, "preview", plan("UPDATE a SET b = 2;")))?.status).toBe(409);
+  });
+
+  it("do not hold a signed-in person", async () => {
+    const none = (await moveApprovalOf({ kind: "session" } as StudioCaller, {}, planned(plan("DROP TABLE a;", true)))) as MoveApproval;
+    expect(await refuseChangedMove(new Request("https://example.test/"), none, "preview", plan("DROP TABLE a;", true))).toBeNull();
   });
 });
 

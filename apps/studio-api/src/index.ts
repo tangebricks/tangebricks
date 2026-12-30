@@ -76,14 +76,7 @@ import { createEnvironmentRepairRoutes } from "./routes/environment-repair.ts";
 import { verifyDeployTokenForRoute } from "./deploy-token-verification.ts";
 import { createCloudflareTokenConnectRoutes } from "./routes/cloudflare-token-connect.ts";
 import { getBlueprintStub } from "./blueprint-stub.ts";
-import {
-  createApprovalReleaseMiddleware,
-  currentBlueprintRevision,
-  gateDestructiveAction,
-  holdRevertTo,
-  refuseUnapprovedMigrations,
-  revertApprovalBinding,
-} from "./approval-gate.ts";
+import { createApprovalReleaseMiddleware, currentBlueprintRevision, gateDestructiveAction, holdRevertTo, revertApprovalBinding } from "./approval-gate.ts";
 import { AuthorSchema, resolveEffectiveAuthor } from "./request-author.ts";
 import { resolveConnectionRequests } from "./connection-requests.ts";
 import {
@@ -104,6 +97,7 @@ import { createHealthRoutes } from "./routes/health.ts";
 import { createLogRoutes } from "./routes/logs.ts";
 import { createProjectRoutes } from "./routes/projects.ts";
 import { createProjectListRoutes } from "./routes/project-list.ts";
+import { moveApprovalOf, refuseChangedMove } from "./move-approval.ts";
 import { changeAuditStatus, recordedAfter } from "./recorded-after.ts";
 import { createProjectHistoryRoutes } from "./routes/project-history.ts";
 import { createProjectSettingsRoutes } from "./routes/project-settings.ts";
@@ -1391,7 +1385,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
     let message: Record<string, unknown>;
     try {
-      message = ((await c.req.raw.json()) ?? {}) as Record<string, unknown>;
+      message = (await c.req.raw.json()) as Record<string, unknown>;
+      if (message === null) throw new Error("null is no message");
     } catch {
       return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Invalid JSON" } }, { status: 400 });
     }
@@ -10033,6 +10028,17 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       : existingByocToken && isUsableDeployToken(existingByocToken)
         ? { accountId: existingByocToken.accountId, token: `ref:${existingByocToken.tokenRef}` }
         : { accountId: currentPreviewTarget?.accountId ?? "", token: `ref:${currentPreviewTarget?.tokenRef ?? ""}` };
+    const move = await moveApprovalOf(resolved.caller, bodyData, (planEnv) =>
+      buildEnvironmentPlanContext({
+        env: c.env,
+        project,
+        orgId: authz.orgId,
+        envName: planEnv,
+        preferredBuildHash: sandboxSummary.buildHash,
+        persistCustomMigrations: false,
+      }),
+    );
+    if (move instanceof Response) return move;
     const byocGate = await gateDestructiveAction(
       c,
       resolved.caller,
@@ -10051,6 +10057,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
             deployProduction: bodyData?.deployProduction === true,
             confirmDestructive: bodyData?.confirmDestructive === true,
             confirmedMigrationNames: [...(bodyData?.confirmedMigrationNames ?? [])].sort(),
+            migrations: move.digests,
           }),
         ),
         summary: {
@@ -10059,9 +10066,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           token: byocDestination.token.startsWith("ref:") ? byocDestination.token : "inline token (sha256 bound)",
           buildHash: sandboxSummary.buildHash,
           deployProduction: bodyData?.deployProduction === true,
-          confirmDestructive: bodyData?.confirmDestructive === true,
-          destructiveWarnings: bodyData?.confirmedMigrationNames?.length ?? 0,
-          confirmedMigrationNames: bodyData?.confirmedMigrationNames ?? [],
+          ...move.summary,
         },
       },
       bodyData?.approvalId,
@@ -10120,8 +10125,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     if (!ctx.ok) {
       return c.json({ error: ctx.error }, ctx.status);
     }
-    const unapproved = refuseUnapprovedMigrations(resolved.caller, ctx.plan, bodyData);
-    if (unapproved) return unapproved;
+    const changed = await refuseChangedMove(c.req.raw, move, "preview", ctx.plan);
+    if (changed) return changed;
 
     const assembleCountAfter = getProjectAssembleCount(project);
     const assembleCalledDuringPromote = assembleCountAfter > assembleCountBefore;
@@ -10154,8 +10159,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         persistCustomMigrations: false,
       });
       if (prodCtx.ok) {
-        const unapprovedInProduction = refuseUnapprovedMigrations(resolved.caller, prodCtx.plan, bodyData);
-        if (unapprovedInProduction) return unapprovedInProduction;
+        const changedProduction = await refuseChangedMove(c.req.raw, move, "production", prodCtx.plan);
+        if (changedProduction) return changedProduction;
         byocProductionResult = await executeEnvironmentDeployment({
           env: c.env,
           project,

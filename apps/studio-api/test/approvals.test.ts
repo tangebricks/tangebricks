@@ -706,7 +706,17 @@ describe("AD-V8: approval binding, release on failure, and the other gated route
     });
     expect(otherToken.status).toBe(409);
     expect(otherToken.body.error.code).toBe("APPROVAL_STALE");
-    const promoted = await call(`/api/projects/${w.project}/sandbox/promote-to-byoc`, { token: w.agent.token, body: { ...promoteBody, approvalId: id } });
+    // The approval covers the SQL of the saved migrations: with another one the plan is not the approved plan.
+    const savePlan = (sql: string) =>
+      call(`/api/projects/${w.project}/environments/preview/plan`, { token: w.agent.token, body: { migrations: [{ name: "9900_x.sql", sql }] } });
+    expect((await savePlan("CREATE TABLE IF NOT EXISTS x_one (id TEXT);")).status).toBe(200);
+    const changedSql = await call(`/api/projects/${w.project}/sandbox/promote-to-byoc`, { token: w.agent.token, body: { ...promoteBody, approvalId: id } });
+    expect([changedSql.status, changedSql.body.error.code]).toEqual([409, "APPROVAL_STALE"]);
+    const again = await call(`/api/projects/${w.project}/sandbox/promote-to-byoc`, { token: w.agent.token, body: promoteBody });
+    const againId = again.body.error.approvalId as string;
+    expect((await approvalRow(w, againId))?.summary.migrations).toContainEqual(expect.objectContaining({ name: "9900_x.sql", destructive: false }));
+    await approve(w, againId);
+    const promoted = await call(`/api/projects/${w.project}/sandbox/promote-to-byoc`, { token: w.agent.token, body: { ...promoteBody, approvalId: againId } });
     expect(promoted.status, JSON.stringify(promoted.body)).toBe(200);
   });
 

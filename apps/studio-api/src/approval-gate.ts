@@ -35,32 +35,6 @@ export function holdRevertTo(client: BlueprintClient, approvedRevision: number |
   return { ...client, revertToRevision: (input) => client.revertToRevision({ ...input, approvedRevision } as typeof input) };
 }
 
-/**
- * An approved move to a Cloudflare account runs only the destructive migrations its approval listed (the names the request
- * confirmed). Refuses an agent's request whose plan has another one; a person's request is not held to this.
- */
-export function refuseUnapprovedMigrations(
-  caller: StudioCaller,
-  plan: { d1: { destructiveWarnings: ReadonlyArray<{ migrationName: string }> } },
-  body: { confirmDestructive?: boolean | undefined; confirmedMigrationNames?: readonly string[] | undefined } | null | undefined,
-): Response | null {
-  if (caller.kind !== "mcp_token") return null;
-  const confirmed = new Set(body?.confirmDestructive === true ? body.confirmedMigrationNames : []);
-  const requiredMigrationNames = [...new Set(plan.d1.destructiveWarnings.map((w) => w.migrationName))].filter((name) => !confirmed.has(name));
-  if (requiredMigrationNames.length === 0) return null;
-  return Response.json(
-    {
-      ok: false,
-      error: {
-        code: "DESTRUCTIVE_MIGRATION_CONFIRMATION_REQUIRED",
-        message: `This would run destructive migrations the approval did not list: ${requiredMigrationNames.join(", ")}. Ask again with confirmDestructive: true and their names in confirmedMigrationNames.`,
-        requiredMigrationNames,
-      },
-    },
-    { status: 422 },
-  );
-}
-
 /** The project's committed blueprint revision (0 when it has none), for binding an approval. */
 export async function currentBlueprintRevision(env: StudioApiEnv, project: string): Promise<number> {
   const snapshot = await createDurableObjectBlueprintClient(env.BLUEPRINT_DO).getProject(project);
@@ -113,6 +87,11 @@ async function actionFailed(res: Response): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** The request's action has partly happened: its approval stays used even though the answer is an error. */
+export function keepApprovalSpent(request: Request): void {
+  approvalLeases.delete(request);
 }
 
 async function settleApprovalLease(env: StudioApiEnv, request: Request, failed: boolean, reason: string): Promise<void> {
