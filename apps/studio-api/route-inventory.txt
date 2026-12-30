@@ -27,7 +27,8 @@ m10 /api/projects/:project/sandbox/deploy: inline e047acdc
 m11 /api/projects/:project/sandbox/promote-to-byoc: inline e047acdc
     calls settleApprovalLease
 m12 /api/projects/:project/sandbox/deploy: releaseUnstartedSandboxDeployClaim
-m13 /api/auth/*: closeSocketsOfEndedSessions(async (env, request) => (await resolveStudioAuthSession(env, request)).user?.id ?? null)
+m13 /api/projects/:project/environments/:envName/rollback: releaseEnvironmentClaim
+m14 /api/auth/*: closeSocketsOfEndedSessions(async (env, request) => (await resolveStudioAuthSession(env, request)).user?.id ?? null)
     guard resolveStudioAuthSession(env, request) -> returned
 errors: inline 0c5ff096
 
@@ -82,14 +83,14 @@ PUT /api/admin/switches/:name
     calls asOperator
     calls recorded
 POST /api/auth/signup
-    runs m1 m2 m3 m4 m13
+    runs m1 m2 m3 m4 m14
     csrf refused
     guard rateLimit(STUDIO_AUTH_RATE_LIMITS.signupIp, studioDb)
     calls createStudioBetterAuth
     guard signUpRefusal
     calls ensurePersonalDefaultOrg
 POST /api/auth/login
-    runs m1 m2 m3 m4 m13
+    runs m1 m2 m3 m4 m14
     csrf refused
     guard rateLimit(STUDIO_AUTH_RATE_LIMITS.loginIp, studioDb)
     guard rateLimit(STUDIO_AUTH_RATE_LIMITS.loginAccount, studioDb)
@@ -97,31 +98,31 @@ POST /api/auth/login
     refuses 401 if !res.ok
     calls ensurePersonalDefaultOrg
 POST /api/auth/logout
-    runs m1 m2 m3 m4 m13
+    runs m1 m2 m3 m4 m14
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     calls createStudioBetterAuth
 GET /api/auth/methods
-    runs m1 m2 m3 m4 m13
+    runs m1 m2 m3 m4 m14
     NO CHECK FOUND
 GET /api/auth/me
-    runs m1 m2 m3 m4 m13
+    runs m1 m2 m3 m4 m14
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     test resolved.caller.kind === "mcp_token" -> exits if resolved.caller.kind === "mcp_token" with its own answer
     calls ensurePersonalDefaultOrg
 POST /api/auth/sign-in/email
-    runs m1 m2 m3 m4 m13
+    runs m1 m2 m3 m4 m14
     csrf refused
     guard rateLimit(STUDIO_AUTH_RATE_LIMITS.loginIp, studioDb)
     guard rateLimit(STUDIO_AUTH_RATE_LIMITS.loginAccount, studioDb)
 POST /api/auth/sign-up/email
-    runs m1 m2 m3 m4 m13
+    runs m1 m2 m3 m4 m14
     csrf refused
     guard rateLimit(STUDIO_AUTH_RATE_LIMITS.signupIp, studioDb)
 ALL /api/auth/*
-    runs m1 m2 m3 m4 m13
+    runs m1 m2 m3 m4 m14
     csrf refused
     calls createStudioBetterAuth
     calls ensurePersonalDefaultOrg
@@ -634,6 +635,8 @@ POST /api/projects/:project/secrets
     calls auditOrgOf
     guard authorizeProjectAccess(db, resolved.caller, project, "create", (rawJson && typeof rawJson === "object" && typeof (rawJson as { orgId?: unknown; }).orgId === "string" ? (rawJson as { orgId: string; }).orgId : undefined) ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
+    guard reservedNameRefusal([parsedBody.data.bindTarget?.secretName]) -> exits if reserved with reserved.status
+    refuses reserved.status if reserved
     guard livePaymentRefusal(db, project, { ref: data.ref, app: appOrBrick, label: data.label, envScope, credentials: {} }, data.value) -> exits if live with 403
     refuses 403 if live
     refuses next.status if !next.ok
@@ -703,6 +706,8 @@ POST /api/projects/:project/connections
     refuses 403 if isAgentCaller
     guard authorizeProjectAccess(db, resolved.caller, project, "create", (rawJson && typeof rawJson === "object" && typeof (rawJson as { orgId?: unknown; }).orgId === "string" ? (rawJson as { orgId: string; }).orgId : undefined) ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
+    guard reservedNameRefusal([data.bindTarget?.secretName]) -> exits if reserved with reserved.status
+    refuses reserved.status if reserved
     refuses next.status if !next.ok
     guard livePaymentRefusal(db, project, write, data.value) -> exits if live with 403
     refuses 403 if live
@@ -1157,7 +1162,7 @@ POST /api/projects/:project/environments/:envName/check-drift
     refuses authz.status if !authz.ok
     guard simulationHookRefusal(c.env, rawBody) -> exits if hookRefused with 400
 POST /api/projects/:project/environments/:envName/rollback
-    runs m1 m2 m3 m4 m9
+    runs m1 m2 m3 m4 m9 m13
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -1173,6 +1178,7 @@ POST /api/projects/:project/environments/:envName/rollback
     guard refuseRollback(422, "DATA_RESTORE_CONFIRMATION_REQUIRED", `${dataRestore.lossWindow} To restore the data, confirm by typing the environment's name ("${envName}") as confirmDataLoss. Nothing was changed.`, { lossWindow: dataRestore.lossWindow, takenAt: dataRestore.takenAt }) -> returned [when restorePoint && dataRestore.available && resolved.caller.kind === "session" && bodyData.confirmDataLoss !== envName]
     guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "rollback", env: envName, target: targetRow.deploy_id, blueprintRev: Number(currentSnapshot.revision ?? 0), planFingerprint: await sha256Hex(JSON.stringify({ from: rollbackFromDeploymentId ?? "none", accountId: envRecord.target.accountId, ...(restorePoint ? { restoreData: true, restorePointDeploymentId: restorePoint.deploymentId, bookmark: restorePoint.bookmark } : {}), ...(bodyData.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } : {})})), summary: { accountId: envRecord.target.accountId, accountName: envRecord.accountName, rollback: { kind: review.kind, dataKept: review.dataKept, summary: review.summary }, ...(restorePoint && dataRestore.available ? { restoreData: true, restorePointDeploymentId: restorePoint.deploymentId, dataRestore: { takenAt: dataRestore.takenAt, ago: dataRestore.ago, lossWindow: dataRestore.lossWindow, ...(dataRestore.retentionWarning ? { retentionWarning: dataRestore.retentionWarning } : {})}} : {}), migrationsSinceTarget: schema.migrationsSinceTarget.map((m) => m.name), targetDeploymentId: targetRow.deploy_id, rollbackFromDeploymentId, currentRevision: currentSnapshot.revision, targetRevision: targetSnapshot.revision, from: currentDeployRow ? { deploymentId: currentDeployRow.deploy_id, codeHash: currentDeployRow.code_hash, buildHash: currentDeployRow.build_hash } : null, to: { deploymentId: targetRow.deploy_id, codeHash: targetRow.code_hash, buildHash: targetRow.build_hash }, ...(bodyData.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades, acknowledgedMajors: acknowledgedMajors(liveLock.lock, targetLock.lock, bodyData.acknowledgeUpgrades)} : {})}}, bodyData.approvalId) -> exits if rollbackGate with its own answer
     guard refuseRollback(409, "RESTORE_POINT_UNVERIFIED", `Cloudflare did not confirm the D1 restore point taken at ${restorePoint.createdAt} (${why}); it may be past D1 Time Travel's retention. Nothing was changed${schema.codeOnlyAllowed ? "; roll back without restoreData to revert the code only (the data is kept)." : ", and the code-only rollback is refused as well; deploy a fix forward instead."}`) -> returned [when restorePoint]
+    guard claimEnvironment(db, envRecord, deployId, false) -> no exit found on its result
     calls prepareRealWorkerUpload
     calls failRealDeploy
     calls recordOnEnvironment
@@ -1479,6 +1485,8 @@ chooseSessionCreateOrg
     refuses its own answer if selected
     refuses its own answer if !memberships.some((m) => m.org_id === selected) [when selected]
     refuses its own answer if memberships.length === 0
+claimEnvironment
+    body dac6b075
 claimProject
     body db48dc72
     guard refuseProjectName(db, project, orgId) -> exits if refusal with its own answer
@@ -1506,6 +1514,12 @@ createStudioBetterAuth
     calls signUpGate
 decideApprovalRequest
     refuses its own answer if current === "expired"
+deployHeldEnvironment
+    calls prepareRealWorkerUpload
+    calls failRealDeploy
+    calls planMustFit
+    calls recordOnEnvironment
+    calls recordStudioAuditLog
 discardedWhileChecked
     calls recordStudioAuditLog
 ensurePersonalDefaultOrg
@@ -1513,11 +1527,9 @@ ensurePersonalDefaultOrg
 entityMigrations
     guard typeRefusal(entity.name, there, field) -> returned [when !onlyAdd]
 executeEnvironmentDeployment
-    calls prepareRealWorkerUpload
-    calls failRealDeploy
-    calls planMustFit
-    calls recordOnEnvironment
-    calls recordStudioAuditLog
+    guard refuseUnknownState(ctx.deployedState as PersistedDeployedState, envName)
+    guard claimEnvironment(env.STUDIO_DB, ctx.envRecord, `dep_${generateUuidV7()}`, true) -> no exit found on its result
+    calls deployHeldEnvironment
 explainMemberWriteMiss
     sql "SELECT role FROM studio_org_members WHERE org_id = ? AND user_id = ? LIMIT 1" -> exits if !caller || !roles.includes(caller.role) with its own answer
     refuses its own answer if !caller || !roles.includes(caller.role)
@@ -1781,6 +1793,8 @@ refuseTokenOnMyInvites
     test caller.kind === "session" -> returned
 refuseUnconfirmedDrops
     body a225ffec
+refuseUnknownState
+    body cf01d689
 refuseUnseen
     body 0986ecb9
 refuseUnseenMove
@@ -1807,6 +1821,8 @@ requireApproval
     refuses "APPROVAL_PENDING" if status === "pending"
 requireStudioSecret
     body c2bfd803
+reservedNameRefusal
+    body 6c29f87e
 resolveRunDataDb
     calls applyPreviewDataSchema
 resolveStudioAuthSession
