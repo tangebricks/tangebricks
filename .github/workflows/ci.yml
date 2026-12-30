@@ -196,9 +196,18 @@ jobs:
     needs: scope
     if: needs.scope.outputs.code == 'true'
     name: e2e (shard ${{ matrix.shard }}/4)
-    # Pinned: on the ubuntu-latest (26.04) runner image from 2026-12-07, Playwright's --with-deps install fails
-    # (fonts-freefont-ttf and other font packages have no install candidate).
-    runs-on: ubuntu-24.04
+    # Chromium, WebKit and their system packages come with Playwright's own image (Ubuntu 24.04), so nothing is fetched from
+    # the Ubuntu mirror: a slow one used to end this job before a test ran. A new @playwright/test needs the image of its
+    # version, here and in trial-web: tag and digest. scripts/check-playwright-image.ts fails until they match.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30 # an image download that hangs has no limit of its own
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
+      # The runner's own user, who owns the checkout; the host's shared memory, which Chromium needs more of than Docker gives.
+      options: --user 1001 --ipc=host
+    defaults:
+      run:
+        shell: bash # in a container the default is sh
     strategy:
       # Every shard runs to the end even if another fails; any failed shard fails the job.
       fail-fast: false
@@ -224,18 +233,8 @@ jobs:
       - name: Install dependencies (frozen lockfile)
         run: pnpm install --frozen-lockfile
 
-      # The download sometimes hangs without an error, and the job then waited for hours. Each try gets four minutes.
-      - name: Install Playwright Chromium and WebKit
-        timeout-minutes: 13
-        run: |
-          for try in 1 2 3; do
-            if timeout --kill-after=10 240 pnpm exec playwright install --with-deps chromium webkit; then exit 0; fi
-            echo "::warning::Playwright install failed or hung (try $try of 3)"
-            # The timeout does not reach the apt-get that sudo started; left running, it holds the lock and fails every later try.
-            sudo pkill -9 -x 'apt-get|dpkg' || true
-            sudo dpkg --configure -a || true
-          done
-          exit 1
+      - name: Check that the image is the installed Playwright's
+        run: node scripts/check-playwright-image.ts
 
       # The same files `pnpm ci:e2e` runs, one quarter per shard. The blob report (blob-report/report-N.zip) is what
       # e2e-report merges; list keeps the log readable.
@@ -253,7 +252,8 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-blob-report-${{ matrix.shard }}
+          # One name per attempt: a re-run does not replace the first attempt's report, and e2e-report takes the latest.
+          name: e2e-blob-report-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
           path: blob-report
           retention-days: 3
           if-no-files-found: error
@@ -264,9 +264,16 @@ jobs:
     needs: scope
     if: needs.scope.outputs.code == 'true'
     name: Try page (browser tests)
-    # Pinned: on the ubuntu-latest (26.04) runner image from 2026-12-07, Playwright's --with-deps install fails
-    # (fonts-freefont-ttf and other font packages have no install candidate).
-    runs-on: ubuntu-24.04
+    # Playwright's own image, as for e2e above.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
+      # The runner's own user, who owns the checkout; the host's shared memory, which Chromium needs more of than Docker gives.
+      options: --user 1001 --ipc=host
+    defaults:
+      run:
+        shell: bash # in a container the default is sh
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -287,23 +294,13 @@ jobs:
       - name: Install dependencies (frozen lockfile)
         run: pnpm install --frozen-lockfile
 
-      # The download sometimes hangs without an error, and the job then waited for hours. Each try gets four minutes.
-      - name: Install Playwright Chromium
-        timeout-minutes: 13
-        run: |
-          for try in 1 2 3; do
-            if timeout --kill-after=10 240 pnpm exec playwright install --with-deps chromium; then exit 0; fi
-            echo "::warning::Playwright install failed or hung (try $try of 3)"
-            # The timeout does not reach the apt-get that sudo started; left running, it holds the lock and fails every later try.
-            sudo pkill -9 -x 'apt-get|dpkg' || true
-            sudo dpkg --configure -a || true
-          done
-          exit 1
+      - name: Check that the image is the installed Playwright's
+        run: node scripts/check-playwright-image.ts
 
       - name: Run the Try page tests
         run: pnpm trial-web:e2e
 
-      # Story 14.10: the pages an assembled app serves itself (allowing an MCP client), here because Chromium is installed.
+      # Story 14.10: the pages an assembled app serves itself (allowing an MCP client), here because this job has Chromium.
       - name: Run the assembled app's own pages
         run: pnpm deploy:e2e
 
@@ -334,8 +331,17 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: e2e-blob-report-*
-          path: all-blob-reports
-          merge-multiple: true
+          path: blob-reports-by-attempt # a folder for each artifact
+
+      # A re-run of the failed jobs runs only some shards again, so each shard has its own latest attempt.
+      - name: Take each shard's latest attempt
+        run: |
+          mkdir all-blob-reports
+          for shard in 1 2 3 4; do
+            latest="$(ls -d blob-reports-by-attempt/e2e-blob-report-$shard-attempt-* | sort -V | tail -n 1)"
+            echo "shard $shard: $latest"
+            cp "$latest"/*.zip all-blob-reports/
+          done
 
       - name: Merge them into test-results/playwright-report.json
         run: |
