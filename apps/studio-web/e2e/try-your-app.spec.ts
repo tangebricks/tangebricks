@@ -274,7 +274,6 @@ test.describe("Story 8.11: Try your app", () => {
         label: "STRIPE_SECRET_KEY",
         appOrBrick: "stripe-billing",
         value: `sk_live_${"0".repeat(24)}`,
-        bindTarget: { targetKind: "brick", targetId: "stripe-billing", secretName: "STRIPE_SECRET_KEY" },
       },
     });
     expect(saved.status(), await saved.text()).toBe(200);

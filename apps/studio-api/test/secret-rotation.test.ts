@@ -515,7 +515,7 @@ describe("runs inside Studio, promotion and rollback", () => {
         "credit-wallet.debit",
         async (ctx) => {
           try {
-            await ctx.connection!("sec_prod_run");
+            await Promise.resolve(ctx.connection!("sec_prod_run"));
             lookups.push("given");
           } catch (error) {
             lookups.push(String(error));

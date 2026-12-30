@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { ProvisionerPlanResult } from "../../../packages/deploy/src/target.ts";
 
 /** The environments a secret can be saved for. "all" is every one of them, and what a new secret gets when none is named. */
-export const SECRET_SCOPES = ["all", "preview", "production", "sandbox"] as const;
+const SECRET_SCOPES = ["all", "preview", "production", "sandbox"] as const;
 
 export const SecretScopeSchema = z
   .string()
