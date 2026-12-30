@@ -4,14 +4,14 @@ import { readProjectLogs } from "../telemetry-reads.ts";
 import { PROJECT_SLUG_PATTERN } from "@tangebricks/blueprint";
 import { getBlueprintStub } from "../blueprint-stub.ts";
 import { heldProject, projectSecrets, signingSecretNotConfigured } from "../project-signing.ts";
-import { writeReport } from "../telemetry-scope.ts";
+import { refusedWriteAs409 } from "../telemetry-scope.ts";
 import { authorizeProjectAccess, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
 import { decryptSecretValue } from "../secrets-vault.ts";
 import { DeployEnvNameSchema } from "../../../../packages/deploy/src/target.ts";
 import { LogLevelSchema, insertStructuredLog } from "@tangebricks/telemetry";
-import type { LogLevel, RawStructuredLogInput, StructuredLogEntry, TelemetryIdClaim } from "@tangebricks/telemetry";
+import type { LogLevel, RawStructuredLogInput, StructuredLogEntry } from "@tangebricks/telemetry";
 
 // --- Story 6.3: Structured Logs & Errors Panel Routes ---
 
@@ -193,8 +193,8 @@ const handleStudioLogsIngest = async (c: import("hono").Context<{ Bindings: Stud
   }
 
   const reporter = await heldProject(db, project, authz.orgId);
-  const rows: TelemetryIdClaim[] = [];
-  const refused = await writeReport(db, project, reporter, rows, async () => {
+  const refused = await refusedWriteAs409(async () => {
+    const rowsDb = await reporter.telemetryDb();
     for (const item of rawEntries) {
       if (!item || typeof item !== "object") continue;
       const parsedLevel = LogLevelSchema.safeParse(item.level ?? "info");
@@ -219,9 +219,8 @@ const handleStudioLogsIngest = async (c: import("hono").Context<{ Bindings: Stud
         envName,
       };
 
-      const persisted = await insertStructuredLog(db, entryInput, { secretValues }, { projectId: project });
+      const persisted = await insertStructuredLog(rowsDb, entryInput, { secretValues }, { projectId: project });
       insertedEntries.push(persisted);
-      rows.push({ table: "px_logs", id: persisted.logId, workspaceId: persisted.workspaceId ?? null, projectId: project });
     }
   });
   if (refused) return refused;

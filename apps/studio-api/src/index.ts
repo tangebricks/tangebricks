@@ -68,7 +68,7 @@ import { FIRST_WRITE_TOOLS, claimProject, projectRemoved, refusalAsIssues } from
 import { createApprovalReleaseMiddleware, currentBlueprintRevision, gateDestructiveAction, holdRevertTo, revertApprovalBinding } from "./approval-gate.ts";
 import { projectHasLiveProduction } from "./live-production.ts";
 import { projectSecrets, requireTelemetrySecret, signingSecretNotConfigured } from "./project-signing.ts";
-import { projectOwnsWorkspace, refuseReportOfGoneProject, studioTelemetryScope } from "./telemetry-scope.ts";
+import { projectOwnsWorkspace, studioTelemetryScope } from "./telemetry-scope.ts";
 import { createConnectedProjectRoutes } from "./routes/connected-projects.ts";
 import { createChangeRoutes } from "./routes/changes.ts";
 import { createApprovalRoutes } from "./routes/approvals.ts";
@@ -3281,7 +3281,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
     const previewRes = await handleStepRehearsalRequest(previewReq, {
       ...projectRuntime(projectState.state, { registry: runtimeRegistry, executors: runtimeExecutors }),
-      db,
+      db: await signing.telemetryDb(),
       telemetryProjectId: project,
       env: rehearsalEnv,
       // Story 11.25: stored connections are Studio's (STUDIO_DB), not rows of the project's data store.
@@ -3308,8 +3308,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
 
     const resultBody = (await previewRes.json()) as StepRehearsalResult;
-    const gone = await refuseReportOfGoneProject(db, project, signing, { run: resultBody.runId });
-    if (gone) return gone;
+    await signing.check();
     if (previewRes.status !== 200) {
       return c.json(resultBody, previewRes.status as 400 | 401 | 403 | 422);
     }
@@ -3614,7 +3613,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
     const workerRes = await handleWorkflowRunRequest(workerReq, {
       ...projectRuntime(projectState.state, { registry: runtimeRegistry, executors: runtimeExecutors }),
-      db,
+      db: await signing.telemetryDb(),
       telemetryProjectId: project,
       env: runEnv,
       // Story 11.25: stored connections are Studio's (STUDIO_DB), not rows of the project's data store.
@@ -3643,8 +3642,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
 
     const resultBody = (await workerRes.json()) as WorkflowRunResponse;
-    const gone = await refuseReportOfGoneProject(db, project, signing, { run: resultBody.runId });
-    if (gone) return gone;
+    await signing.check();
     if (workerRes.status !== 200) {
       return c.json(resultBody, workerRes.status as 400 | 401 | 403 | 422);
     }
@@ -4348,7 +4346,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
     const workerRes = await handleWorkflowRerunRequest(workerReq, {
       ...projectRuntime(targetStatePayload.state, { registry: runtimeRegistry, executors: runtimeExecutors }),
-      db,
+      db: await signing.telemetryDb(),
       telemetryProjectId: project,
       env: runEnv,
       ...stored.options,
@@ -4374,8 +4372,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
 
     const resultBody = (await workerRes.json()) as Record<string, unknown>;
-    const gone = await refuseReportOfGoneProject(db, project, signing, { run: resultBody.runId });
-    if (gone) return gone;
+    await signing.check();
     if (workerRes.status !== 200) {
       return c.json(resultBody, workerRes.status as 400 | 401 | 404 | 422);
     }

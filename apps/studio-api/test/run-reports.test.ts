@@ -160,15 +160,29 @@ describe("run reports and a project that changes hands", () => {
     expect(await rowsOf(other)).toBe(0);
   });
 
-  test("a report that names one id for two workspaces is refused before anything is written", async () => {
-    const name = newName("twice");
-    await ensureTestProjectToken(studioEnv, name);
-    const { webhook } = await secretsOfProject(studioEnv, name);
-    const runId = newName("run");
-    const res = await report(name, { events: [event(runId), { ...event(runId), workspaceId: "ws_b" }] }, webhook);
-    expect(res.status, await res.clone().text()).toBe(409);
-    expect(await rowsOf(name)).toBe(0);
-    expect((await report(name, { events: [event(runId), event(runId)] }, webhook)).status, "the same event twice").toBe(200);
+  test("a log line that is stored in another form than it was sent leaves no row either", async () => {
+    for (const other of [
+      { logId: ` ${newName("log")} ` },
+      { workspaceId: " ws_x " },
+      { workspaceId: undefined, fields: { workspaceId: "ws_x" } },
+      { logId: "  " },
+    ]) {
+      const name = newName("form");
+      await ensureTestProjectToken(studioEnv, name);
+      const { webhook } = await secretsOfProject(studioEnv, name);
+      const line = (id: string) => ({ ...log(id), ...other });
+      const honest = await report(name, { events: [], logs: [line(name)] }, webhook);
+      expect(honest.status, await honest.clone().text()).toBe(200);
+      expect(await rowsOf(name)).toBe(1);
+      const res = await report(
+        name,
+        { events: [], logs: [line("late")] },
+        webhook,
+        before(/INTO px_logs/i, () => handOver(name)),
+      );
+      expect(res.status, await res.clone().text()).toBe(404);
+      expect(await rowsOf(name), JSON.stringify(other)).toBe(0);
+    }
   });
 
   test("a pull that ends, or fails half-way, after the name went to another organization leaves no rows", async () => {

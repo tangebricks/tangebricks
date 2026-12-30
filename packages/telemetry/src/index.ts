@@ -1236,6 +1236,12 @@ export async function ensureTelemetryTables(db: D1Like): Promise<void> {
 
 // --- Runs and step events ---------------------------------------------------------------------------------------------
 
+/** Tells ensureTelemetryTables that `db` is another object for the database of `base`, so what was done for `base` holds for it. */
+export async function shareTelemetryTables(db: D1Like, base: D1Like): Promise<void> {
+  await ensureTelemetryTables(base);
+  ensuredTelemetryDbs.add(db as object);
+}
+
 /** One id a telemetry payload is about to write, with the scope it would be written in. */
 export interface TelemetryIdClaim {
   table: "px_runs" | "px_step_events" | "px_logs";

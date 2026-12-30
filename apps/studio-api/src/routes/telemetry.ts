@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { PROJECT_SLUG_PATTERN } from "@tangebricks/blueprint";
 import { getBlueprintStub } from "../blueprint-stub.ts";
 import { heldProject, reporterOf, secretsToCallApp, signingSecretNotConfigured } from "../project-signing.ts";
-import { idCollisionResponse, idNamedTwice, studioTelemetryScope, writeReport } from "../telemetry-scope.ts";
+import { idCollisionResponse, refusedWriteAs409, studioTelemetryScope } from "../telemetry-scope.ts";
 import { authorizeProjectAccess, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
@@ -122,12 +122,13 @@ export function createTelemetryRoutes() {
       ...payload.events.map((ev) => ({ table: "px_step_events" as const, id: ev.eventId, workspaceId: ev.workspaceId, projectId: project })),
       ...(payload.logs ?? []).map((log) => ({ table: "px_logs" as const, id: log.logId, workspaceId: log.workspaceId ?? null, projectId: project })),
     ];
-    const webhookCollision = idNamedTwice(rows) ?? (await findTelemetryIdCollision(db, rows));
+    const webhookCollision = await findTelemetryIdCollision(db, rows);
     if (webhookCollision) return idCollisionResponse(webhookCollision);
-    const refused = await writeReport(db, project, reporter, rows, async () => {
-      if (payload.run) await upsertRunRecord(db, payload.run, stamp);
-      for (const ev of payload.events) persistedEvents.push(await insertStepEvent(db, ev, stamp));
-      for (const logItem of payload.logs ?? []) persistedLogs.push(await insertStructuredLog(db, logItem, {}, stamp));
+    const refused = await refusedWriteAs409(async () => {
+      const rowsDb = await reporter.telemetryDb();
+      if (payload.run) await upsertRunRecord(rowsDb, payload.run, stamp);
+      for (const ev of payload.events) persistedEvents.push(await insertStepEvent(rowsDb, ev, stamp));
+      for (const logItem of payload.logs ?? []) persistedLogs.push(await insertStructuredLog(rowsDb, logItem, {}, stamp));
     });
     if (refused) return refused;
 
@@ -364,9 +365,10 @@ export function createTelemetryRoutes() {
     const reconcileCollision = await findTelemetryIdCollision(db, rows);
     if (reconcileCollision) return idCollisionResponse(reconcileCollision);
     const persistedEvents: StepEvent[] = [];
-    const reconcileRefused = await writeReport(db, project, reporter, rows, async () => {
-      for (const run of pulledRuns) await upsertRunRecord(db, run, stamp);
-      for (const ev of pulledEvents) persistedEvents.push(await insertStepEvent(db, ev, stamp));
+    const reconcileRefused = await refusedWriteAs409(async () => {
+      const rowsDb = await reporter.telemetryDb();
+      for (const run of pulledRuns) await upsertRunRecord(rowsDb, run, stamp);
+      for (const ev of pulledEvents) persistedEvents.push(await insertStepEvent(rowsDb, ev, stamp));
     });
     if (reconcileRefused) return reconcileRefused;
 

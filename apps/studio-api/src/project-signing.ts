@@ -6,13 +6,13 @@
 //
 // An app that was deployed before projects had ids keeps working with the secrets it was given until its environment is
 // next deployed: the project's own record of that environment says which those are.
-import { HTTPException } from "hono/http-exception";
+import { heldProjectOf, projectGone } from "./held-project.ts";
+import type { HeldProject } from "./held-project.ts";
 import type { D1Like } from "@tangebricks/sdk";
 import { deriveProjectSecret } from "@tangebricks/telemetry";
 import { ensureStudioD1Schema } from "./blueprint-do.ts";
 import { deriveWorkerAccessKey } from "./deploy-client.ts";
 import { secretValueHashes } from "./deploy-secrets.ts";
-import { projectRemoved } from "./project-claim.ts";
 import { ENVIRONMENT_OF_PROJECT_ORG } from "./project-org.ts";
 import { firstRowOnCurrentSchema } from "./studio-schema-check.ts";
 
@@ -56,13 +56,6 @@ async function projectIdOf(db: D1Like, project: string): Promise<ProjectId | nul
 /** What a project's secrets are derived for. A project name has no colon, so this is never another project's name. */
 const signingName = (project: string, id: ProjectId) => `${project}:${id.uniqueId}`;
 
-/** A project as a request found it. */
-export interface HeldProject {
-  orgId: string;
-  /** Whether that same project still has the name; asked again once the rows of a run or report are written. */
-  stillThere(): Promise<boolean>;
-}
-
 export interface ProjectSecrets extends HeldProject {
   /** What Studio signs a request to the project's app with, and the app checks (its PX_TELEMETRY_SECRET). */
   controlPlane: string;
@@ -91,8 +84,7 @@ export async function projectSecrets(env: SigningEnv, project: string, orgId: st
 async function heldProjectId(db: D1Like, project: string, orgId: string): Promise<ProjectId> {
   const id = await projectIdOf(db, project);
   if (id?.orgId === orgId) return id;
-  const { status, error } = projectRemoved(project);
-  throw new HTTPException(status, { message: error.message, res: Response.json({ error }, { status }) });
+  throw projectGone(project);
 }
 
 async function secretsFor(db: D1Like, root: string, project: string, id: ProjectId): Promise<ProjectSecrets> {
@@ -100,7 +92,7 @@ async function secretsFor(db: D1Like, root: string, project: string, id: Project
   const controlPlane = await deriveProjectSecret(root, name, "control-plane");
   const webhook = await deriveProjectSecret(root, name, "telemetry-webhook");
   return {
-    ...held(db, project, id),
+    ...heldProjectOf(db, project, id),
     controlPlane,
     webhook,
     accessKey: (envName) => deriveWorkerAccessKey(root, name, envName),
@@ -166,19 +158,13 @@ export async function reporterOf(
   const known =
     (await signedWith(await deriveProjectSecret(root, signingName(project, id), "telemetry-webhook"))) ||
     (await secretFromName(env, { root, project, id, purpose: "telemetry-webhook", matches: signedWith })) !== null;
-  return known ? held(env.STUDIO_DB, project, id) : null;
+  return known ? heldProjectOf(env.STUDIO_DB, project, id) : null;
 }
 
-/** The project of a request that `orgId` was authorized for, to write reports of; null when the name is not its any more. */
-export async function heldProject(db: D1Like, project: string, orgId: string): Promise<HeldProject | null> {
-  const id = await projectIdOf(db, project);
-  return id?.orgId === orgId ? held(db, project, id) : null;
+/** The project of a request that `orgId` was authorized for, to write reports of; 404 when the name is not its any more. */
+export async function heldProject(db: D1Like, project: string, orgId: string): Promise<HeldProject> {
+  return heldProjectOf(db, project, await heldProjectId(db, project, orgId));
 }
-
-const held = (db: D1Like, project: string, id: ProjectId): HeldProject => ({
-  orgId: id.orgId,
-  stillThere: async () => (await projectIdOf(db, project))?.uniqueId === id.uniqueId,
-});
 
 export const signingSecretNotConfigured = () =>
   Response.json(
