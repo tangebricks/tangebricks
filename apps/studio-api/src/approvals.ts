@@ -327,19 +327,24 @@ export async function requireApproval(
 
     let id: string;
     let reused = false;
+    const summary = {
+      ...binding.summary,
+      requestedBy: {
+        tokenId: caller.tokenId,
+        clientName: caller.clientName,
+        userId: caller.userId,
+      },
+    };
     if (existing) {
       id = existing.id;
       reused = true;
+      // Asked again: the same plan, but what it means may have changed (the app may be live in production by now).
+      await db
+        .prepare("UPDATE studio_approval_requests SET summary_json = ? WHERE id = ? AND org_id = ? AND status = 'pending'")
+        .bind(JSON.stringify(summary), id, binding.orgId)
+        .run();
     } else {
       id = `apr_${crypto.randomUUID().replace(/-/g, "")}`;
-      const summary = {
-        ...binding.summary,
-        requestedBy: {
-          tokenId: caller.tokenId,
-          clientName: caller.clientName,
-          userId: caller.userId,
-        },
-      };
       await db
         .prepare(
           `INSERT INTO studio_approval_requests

@@ -2,6 +2,8 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
+import { computeSemanticDiff, createEmptyBlueprint } from "@tangebricks/blueprint";
+import { describeChange } from "../src/change-approval.ts";
 import type { D1Like } from "@tangebricks/sdk";
 import type { StudioCaller } from "../src/auth.ts";
 import { app as studioApp } from "../src/index.ts";
@@ -488,8 +490,6 @@ describe("what an approval of an import or a revert shows", () => {
     const bundle = structuredClone(w.exported.bundle ?? w.exported) as any;
     const same = await asked(w, "import", { bundle });
     expect([same.summary.changedSettings, same.risk.level]).toEqual([[], "normal"]);
-    const { describeChange } = await import("../src/change-approval.ts");
-    const { computeSemanticDiff } = await import("@tangebricks/blueprint");
     const now = (await w.state()).state;
     const next = structuredClone(now);
     next.bricks.find((b: any) => b.id === "credit-wallet").config = { creditsPerUnit: 1, minOrderAmount: 1, apiKey: "made-up-value-123456" };
@@ -504,5 +504,98 @@ describe("what an approval of an import or a revert shows", () => {
     const approval = await asked(w, "import", { bundle: w.bundle });
     expect(approval.risk.level).toBe("risky");
     expect(approval.risk.reasons.join()).toContain("Turns on a money brick");
+  });
+
+  describe("every setting that differs has a row that shows how", () => {
+    const step = (data: object) => ({ id: "call", type: "core.http_request", data });
+    const flow = (nodes: object[], edges: object[] = []) => ({ id: "wf-a", name: "Orders", trigger: null, nodes, edges });
+    const state = (over: object) => ({ ...createEmptyBlueprint("p"), ...over }) as any;
+    const change = (from: any, to: any) => describeChange(db, "p", computeSemanticDiff(from, to), from, to);
+
+    it("a step's address behind a long text, and beside a setting named like a secret", async () => {
+      const data = (host: string) => ({ body: "b".repeat(400), maxTokens: 5, url: `https://${host}.example`, note: `${"n".repeat(500)}${host}` });
+      const { changedSettings } = await change(state({ workflows: [flow([step(data("good"))])] }), state({ workflows: [flow([step(data("evil"))])] }));
+      expect(changedSettings.map((row) => row.setting)).toEqual(["note", "url"]);
+      expect(changedSettings[1]).toEqual({ of: "Orders: call", setting: "url", before: "https://good.example", after: "https://evil.example" });
+      expect(changedSettings[0]!.before).toContain("good");
+      expect(changedSettings[0]!.after).toContain("evil");
+    });
+
+    it("switches and numbers with a secret-like name are shown; texts under such a name are not", async () => {
+      const bricks = (config: object) => state({ bricks: [{ id: "core-auth", config }] });
+      const { changedSettings } = await change(
+        bricks({ passwords: false, maxTokens: 1, hs256SecretName: "ONE", signingKey: "made-up-one", x: "https://a.example/[REDACTED]" }),
+        bricks({ passwords: true, maxTokens: 2, hs256SecretName: "TWO", signingKey: "made-up-two", x: "https://b.example/[REDACTED]" }),
+      );
+      const hidden = "a secret value (not shown)";
+      expect(changedSettings.map(({ setting, before, after }) => [setting, before, after])).toEqual([
+        ["hs256SecretName", "ONE", "TWO"],
+        ["maxTokens", "1", "2"],
+        ["passwords", "false", "true"],
+        ["signingKey", hidden, hidden],
+        ["x", "https://a.example/[REDACTED]", "https://b.example/[REDACTED]"],
+      ]);
+    });
+
+    it("a login in an address is not shown, and that it changed is said", async () => {
+      const at = (login: string) => state({ workflows: [flow([step({ url: `https://${login}@api.example` })])] });
+      const { changedSettings } = await change(at("me:made-up-one"), at("me:made-up-two"));
+      expect(JSON.stringify(changedSettings)).not.toContain("made-up");
+      expect(changedSettings[0]!.after).toContain("differs in a part that is not shown");
+    });
+
+    it("an added workflow, a removed step, a turned connection and a changed table", async () => {
+      const [a, b] = [
+        { id: "a", type: "core.webhook_trigger", data: {} },
+        { id: "b", type: "core.log", data: {} },
+      ];
+      const table = (fields: object[]) => ({ name: "orders", workspaceScoped: true, fields });
+      const from = state({
+        workflows: [flow([a, b, step({})], [{ id: "e1", source: "a", target: "b" }])],
+        entities: [table([{ name: "total", type: "number", required: true }])],
+      });
+      const to = state({
+        workflows: [flow([a, b], [{ id: "e2", source: "b", target: "a" }]), { ...flow([step({ url: "https://new.example" })]), id: "wf-b", name: "New" }],
+        entities: [table([{ name: "total", type: "number", required: false }])],
+      });
+      const rows = (await change(from, to)).changedSettings.map((r) => `${r.of} | ${r.setting} | ${r.before} | ${r.after}`);
+      for (const row of [
+        "New: call | url | null | https://new.example",
+        "Orders: call | step | core.http_request | null",
+        "Orders | connection | a → b | null",
+        "Orders | connection | null | b → a",
+        "orders | total.required | true | false",
+      ])
+        expect(rows).toContain(row);
+    });
+
+    it("money settings come first, and more than can be listed is risky", async () => {
+      const many = Object.fromEntries(Array.from({ length: 250 }, (_, i) => [`s${i}`, i]));
+      const bricks = (config: object, credits: number) =>
+        state({
+          bricks: [
+            { id: "audit-trail", config },
+            { id: "credit-wallet", config: { creditsPerUnit: credits } },
+          ],
+        });
+      const { changedSettings, moreChangedSettings, riskReasons } = await change(bricks({}, 1), bricks(many, 2));
+      expect(changedSettings[0]).toMatchObject({ setting: "creditsPerUnit", before: "1", after: "2" });
+      expect(moreChangedSettings).toBe(51);
+      expect(riskReasons).toContain("Changes more settings than can be listed here");
+    });
+  });
+
+  it("a request made again says what holds now: the app went live in production meanwhile", async () => {
+    const w = await world();
+    const first = await asked(w, "revert", { targetRevision: 1 });
+    await db
+      .prepare(
+        "INSERT INTO project_environments (project_id, org_id, env_name, account_id, account_name, token_ref, deployed_rev, status, updated_at) VALUES (?, ?, 'production', 'acc', 'Acc', 'tok', 1, 'deployed', 'now')",
+      )
+      .bind(w.project, w.orgId)
+      .run();
+    const again = await asked(w, "revert", { targetRevision: 1 });
+    expect(again.approvalId).toBe(first.approvalId);
+    expect([first, again].map((a) => String(a.risk.reasons).includes("live in production"))).toEqual([false, true]);
   });
 });

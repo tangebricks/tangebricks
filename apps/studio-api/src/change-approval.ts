@@ -1,8 +1,9 @@
 // What an approval of an import or a revert tells the person who decides: each setting before and after, and the risk,
-// found with the rules a proposal is rated by. Values of secrets are never part of it.
-import { classifyProposalRisk } from "@tangebricks/blueprint";
-import type { BlueprintState, SemanticDiff } from "@tangebricks/blueprint";
-import { REDACTED_PLACEHOLDER, redactTelemetryPayload } from "@tangebricks/telemetry";
+// found with the rules a proposal is rated by. A setting that differs always has a row, also when its value is a secret
+// (never shown), too long to show in full, or part of a step or workflow the change adds.
+import { MONEY_AFFECTING_BRICKS, classifyProposalRisk, isMoneyNodeType } from "@tangebricks/blueprint";
+import type { BlueprintState, Entity, SemanticDiff, WorkflowEdge, WorkflowNode } from "@tangebricks/blueprint";
+import { redactTelemetryString } from "@tangebricks/telemetry";
 import type { D1Like } from "@tangebricks/sdk";
 import { ENVIRONMENT_OF_PROJECT_ORG } from "./project-org.ts";
 
@@ -14,50 +15,106 @@ export interface ChangedSetting {
   after: string | null;
 }
 
-const MAX_SETTINGS = 60;
+const MAX_SETTINGS = 200;
 const MAX_VALUE_LENGTH = 300;
+/** How much of a long value is shown before the first character that differs. */
+const LEAD = 40;
 const HIDDEN = "a secret value (not shown)";
 
-type Values = Readonly<Record<string, unknown>>;
+/** A setting that holds a secret by its name. One that names a secret (`secretName`, `tokenField`) does not hold it. */
+const SECRET_NAME = /secret|token|passw|passphrase|api_?-?key|(private|signing|access|encryption)_?-?key|credential|authorization|cookie|^pin$/i;
+const NAMES_A_SECRET = /(name|ref|field|header|id|kind|type)$/i;
 
-/** A value as text. One too long to show in full says so, and how long it is. */
-function shown(value: unknown): string | null {
-  if (value === undefined) return null;
-  const text = (typeof value === "string" ? value : JSON.stringify(value)) ?? "null";
-  return text.length > MAX_VALUE_LENGTH ? `${text.slice(0, MAX_VALUE_LENGTH)}… (cut, ${text.length} characters in all)` : text;
+type Values = Readonly<Record<string, unknown>>;
+const isObject = (value: unknown): value is object => typeof value === "object" && value !== null;
+
+/** Every single value inside `value`, by its path: a change deep in a step's data is a row of its own. */
+function flat(value: unknown, path: string[] = [], out = new Map<string, { path: string[]; value: unknown }>()) {
+  const entries = isObject(value) ? Object.entries(value).filter(([, inner]) => inner !== undefined) : [];
+  if (entries.length === 0) {
+    if (path.length > 0) out.set(JSON.stringify(path), { path, value });
+  } else for (const [key, inner] of entries) flat(inner, [...path, key], out);
+  return out;
+}
+
+function textOf(leaf: { path: string[]; value: unknown } | undefined): string | null {
+  if (!leaf) return null;
+  if (typeof leaf.value !== "string") return JSON.stringify(leaf.value) ?? "null";
+  if (leaf.value !== "" && leaf.path.some((key) => SECRET_NAME.test(key) && !NAMES_A_SECRET.test(key))) return HIDDEN;
+  return redactTelemetryString(leaf.value).replace(/(\/\/)[^/@\s]+@/g, "$1[REDACTED]@");
+}
+
+/** A long value from just before the first character that differs, so what changed is in the part that is shown. */
+function cut(text: string | null, from: number): string | null {
+  if (text === null || text.length <= MAX_VALUE_LENGTH) return text;
+  const start = Math.max(0, from - LEAD);
+  const end = start + MAX_VALUE_LENGTH;
+  return `${start > 0 ? "…" : ""}${text.slice(start, end)}${end < text.length ? "…" : ""} (part of ${text.length} characters)`;
 }
 
 function changedSettings(of: string, before: Values = {}, after: Values = {}): ChangedSetting[] {
-  const safe = [before, after].map((values) => redactTelemetryPayload(values) as Values);
-  const side = (index: 0 | 1, key: string) => {
-    const text = shown(safe[index]?.[key]);
-    return text?.includes(REDACTED_PLACEHOLDER) ? HIDDEN : text;
-  };
-  return [...new Set([...Object.keys(before), ...Object.keys(after)])]
-    .filter((key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]))
-    .sort()
-    .map((key) => ({ of, setting: key, before: side(0, key), after: side(1, key) }));
+  const [was, will] = [flat(before), flat(after)];
+  return [...new Set([...was.keys(), ...will.keys()])].sort().flatMap((key) => {
+    const [a, b] = [was.get(key), will.get(key)];
+    if (a && b && JSON.stringify(a.value) === JSON.stringify(b.value)) return [];
+    const [textA, textB] = [textOf(a), textOf(b)];
+    let from = 0;
+    while (textA && textB && from < textA.length && textA[from] === textB[from]) from += 1;
+    const same = textA === textB && textA !== HIDDEN;
+    return [
+      {
+        of,
+        setting: (a ?? b)!.path.join("."),
+        before: cut(textA, from),
+        after: same ? `${cut(textB, from)} (it differs in a part that is not shown)` : cut(textB, from),
+      },
+    ];
+  });
 }
 
-/** A step's own settings and what else it is: its name, kind and place are not settings. */
-const stepValues = (node: object): Values => {
-  const { id: _id, position: _position, config, params, ...rest } = node as Record<string, unknown>;
-  return { ...rest, ...((config ?? {}) as Values), ...((params ?? {}) as Values) };
+const stepValues = (node: WorkflowNode): Values => ({ type: node.type, label: node.label, ...node.data });
+const edgeEnds = (edge: WorkflowEdge) => {
+  const end = (id: string, handle: string | undefined) => (handle ? `${id} (${handle})` : id);
+  return `${end(edge.source, edge.sourceHandle)} → ${end(edge.target, edge.targetHandle)}`;
+};
+const tableValues = (entity: Entity | undefined): Values => {
+  if (!entity) return {};
+  const { name: _name, fields, ...rest } = entity;
+  return { ...rest, ...Object.fromEntries(fields.map(({ name, ...field }) => [name, field])) };
 };
 
+/** Every changed setting, those that decide about money first. */
 function settingsOf(diff: SemanticDiff, from: BlueprintState | null, to: BlueprintState): ChangedSetting[] {
   const workflow = (state: BlueprintState | null, id: string) => state?.workflows?.find((w) => w.id === id);
-  return [
-    ...diff.bricks.added.flatMap((b) => changedSettings(b.id, {}, b.config)),
-    ...diff.bricks.updated.flatMap((b) => changedSettings(b.id, b.before.config, b.after.config)),
-    ...diff.workflows.updated.flatMap((w) => {
-      const [before, after] = [workflow(from, w.id), workflow(to, w.id)];
-      return [
-        ...changedSettings(w.name, { name: before?.name, trigger: before?.trigger }, { name: after?.name, trigger: after?.trigger }),
-        ...w.nodesUpdated.flatMap((n) => changedSettings(`${w.name}: ${n.id}`, stepValues(n.before), stepValues(n.after))),
-      ];
-    }),
+  const table = (state: BlueprintState | null, name: string) => state?.entities?.find((e) => e.name === name);
+  const first: ChangedSetting[] = [];
+  const rest: ChangedSetting[] = [];
+  const add = (money: boolean, rows: ChangedSetting[]) => (money ? first : rest).push(...rows);
+  const isMoneyBrick = (id: string) => (MONEY_AFFECTING_BRICKS as readonly string[]).includes(id);
+
+  for (const b of diff.bricks.added) add(isMoneyBrick(b.id), changedSettings(b.id, {}, b.config));
+  for (const b of diff.bricks.updated) add(isMoneyBrick(b.id), changedSettings(b.id, b.before.config, b.after.config));
+  const changedWorkflows = [
+    ...diff.workflows.added.map((w) => ({ ...w, nodesAdded: w.nodes, nodesRemoved: [], nodesUpdated: [], edgesAdded: w.edges, edgesRemoved: [] })),
+    ...diff.workflows.updated,
   ];
+  for (const w of changedWorkflows) {
+    const [before, after] = [workflow(from, w.id), workflow(to, w.id)];
+    const money = [before, after].some((side) => side?.nodes.some((n) => isMoneyNodeType(n.type)));
+    const step = (id: string) => `${w.name}: ${id}`;
+    add(money, [
+      ...changedSettings(w.name, { name: before?.name, trigger: before?.trigger }, { name: after?.name, trigger: after?.trigger }),
+      ...w.nodesAdded.flatMap((n) => changedSettings(step(n.id), {}, stepValues(n))),
+      ...w.nodesUpdated.flatMap((n) => changedSettings(step(n.id), stepValues(n.before), stepValues(n.after))),
+      ...w.nodesRemoved.map((n) => ({ of: step(n.id), setting: "step", before: n.type, after: null })),
+      ...w.edgesRemoved.map((e) => ({ of: w.name, setting: "connection", before: edgeEnds(e), after: null })),
+      ...w.edgesAdded.map((e) => ({ of: w.name, setting: "connection", before: null, after: edgeEnds(e) })),
+    ]);
+  }
+  for (const { name } of [...diff.entities.added, ...diff.entities.updated])
+    add(false, changedSettings(name, tableValues(table(from, name)), tableValues(table(to, name))));
+  for (const s of diff.secretRefs.updated) add(isMoneyBrick(s.before.targetId) || isMoneyBrick(s.after.targetId), changedSettings(s.ref, s.before, s.after));
+  return [...first, ...rest];
 }
 
 /** The change as the ops an agent would have proposed for it: only what differs, so the same rules find the same risks. */
@@ -97,7 +154,8 @@ function opsOf(diff: SemanticDiff, from: BlueprintState | null, to: BlueprintSta
     ...(diff.assets ? [{ type: "set_assets", assets: to.assets ?? {} }] : []),
     ...(diff.integrations?.added ?? []).map((i) => ({ type: "set_integration", app: i.app, integration: i })),
     ...(diff.integrations?.removed ?? []).map((i) => ({ type: "set_integration", app: i.app, integration: null })),
-    ...(versionBefore !== versionAfter ? [{ type: "set_metadata", metadata: { catalogVersion: versionAfter ?? null } }] : []),
+    // A first import sets the version; there is nothing to upgrade.
+    ...(from && versionBefore !== versionAfter ? [{ type: "set_metadata", metadata: { catalogVersion: versionAfter ?? null } }] : []),
   ];
 }
 
@@ -131,6 +189,6 @@ export async function describeChange(
   return {
     changedSettings: settings.slice(0, MAX_SETTINGS),
     ...(settings.length > MAX_SETTINGS ? { moreChangedSettings: settings.length - MAX_SETTINGS } : {}),
-    riskReasons: reasons,
+    riskReasons: [...reasons, ...(settings.length > MAX_SETTINGS ? ["Changes more settings than can be listed here"] : [])],
   };
 }

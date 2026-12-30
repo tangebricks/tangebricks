@@ -23,8 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Studio: an approval of an import or a revert shows the settings it changes.** The Inbox lists each brick and workflow
-  setting before and after (a secret's value is never shown), and rates the request by the rules a suggestion is rated by,
+- **Studio: an approval of an import or a revert shows the settings it changes.** The Inbox lists each brick, workflow
+  step and table setting before and after (a value under a secret's name is never shown), and rates the request by the rules a suggestion is rated by,
   money settings included. Before, every import was shown as normal risk.
 - **Studio: a deploy, rollback, sandbox deploy or move that worked is answered as done**, also when a step or a log line of
   it could not be saved. The answer says `notRecorded`, and the deploy and rollback sheets say it too. A move whose sandbox

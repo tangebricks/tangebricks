@@ -300,6 +300,35 @@ describe("an ended sign-in's live connection", () => {
     kept.close();
   });
 
+  it("closes the others when the password changes with them ended", async () => {
+    const w = await world();
+    const second = await signIn(w.owner.email);
+    const first = await open(w.owner.token, w.project);
+    const body = { currentPassword: "OwnerPassword123!", newPassword: "AnotherPassword123!", revokeOtherSessions: true };
+    expect((await call("/api/auth/change-password", second, { body })).status).toBe(200);
+    await vi.waitFor(() => expect(first.code()).toBe(4403));
+  });
+
+  it.each([1, 2])("signing out works and closes it, also when the list of sign-ins can't be read (time %i)", async (failing) => {
+    const w = await world();
+    const socket = await open(w.owner.token, w.project);
+    let reads = 0;
+    const db = new Proxy(rawEnv.STUDIO_DB as any, {
+      get(target, key) {
+        if (key === "prepare")
+          return (sql: string) => {
+            const lost = sql.startsWith('SELECT "id" FROM "session" WHERE "userId"') && (reads += 1) === failing;
+            return target.prepare(lost ? "SELECT nothing FROM no_such_table WHERE x = ?" : sql);
+          };
+        return typeof target[key] === "function" ? target[key].bind(target) : target[key];
+      },
+    });
+    expect((await call("/api/auth/logout", w.owner.token, { body: {} }, { ...TEST_ENV, STUDIO_DB: db })).status).toBe(200);
+    expect(reads).toBe(2);
+    await vi.waitFor(() => expect(socket.code()).toBe(4403));
+    expect((await upgrade(w.owner.token, w.project)).status).toBe(401);
+  });
+
   it("gets nothing more once the sign-in has expired", async () => {
     const w = await world();
     const socket = await open(w.owner.token, w.project);

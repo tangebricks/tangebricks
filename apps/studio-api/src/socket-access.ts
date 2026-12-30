@@ -87,17 +87,26 @@ export function openSockets(ctx: { getWebSockets(tag?: string): WebSocket[] }, t
  */
 export function closeSocketsOfEndedSessions(userIdOf: (env: StudioApiEnv, request: Request) => Promise<string | null>) {
   return async (c: { env: StudioApiEnv; req: { raw: Request; method: string } }, next: () => Promise<void>): Promise<void> => {
-    const userId = c.req.method === "GET" ? null : await userIdOf(c.env, c.req.raw);
+    const userId = c.req.method === "GET" ? null : await userIdOf(c.env, c.req.raw).catch(() => null);
     if (userId === null) return next();
     const db = c.env.STUDIO_DB;
-    const sessions = async () =>
-      ((await db.prepare('SELECT "id" FROM "session" WHERE "userId" = ?').bind(userId).all<{ id: string }>()).results ?? []).map((s) => s.id);
+    // Null when they can't be read. That never stops the request; it only means more sockets are closed than ended, and
+    // Studio opens those again by itself.
+    const sessions = async () => {
+      const rows = await db
+        .prepare('SELECT "id" FROM "session" WHERE "userId" = ?')
+        .bind(userId)
+        .all<{ id: string }>()
+        .catch(() => null);
+      return rows ? (rows.results ?? []).map((s) => s.id) : null;
+    };
     const before = await sessions();
     await next();
     try {
-      const left = new Set(await sessions());
-      const sessionIds = before.filter((id) => !left.has(id));
-      if (sessionIds.length === 0) return;
+      const after = await sessions();
+      const left = new Set(after ?? []);
+      const sessionIds = before?.filter((id) => !left.has(id));
+      if (sessionIds?.length === 0) return;
       const projects = await db
         .prepare("SELECT p.project_id FROM projects p JOIN studio_org_members m ON m.org_id = p.org_id WHERE m.user_id = ?")
         .bind(userId)
@@ -105,7 +114,7 @@ export function closeSocketsOfEndedSessions(userIdOf: (env: StudioApiEnv, reques
       await closeProjectSockets(
         c.env,
         (projects.results ?? []).map((row) => row.project_id),
-        { sessionIds },
+        sessionIds ? { sessionIds } : { userId },
       );
     } catch (error) {
       console.error("sockets of an ended sign-in not closed:", error instanceof Error ? error.message : error);
