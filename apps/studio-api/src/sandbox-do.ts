@@ -23,7 +23,7 @@ import type {
   SandboxWorkerRecord,
 } from "../../../packages/deploy/src/sandbox-dispatcher.ts";
 import { applyProjectDataSchema, projectDataSchemaHash } from "./project-data-schema.ts";
-import { shownSandboxEnd } from "./sandbox-end.ts";
+import { DEPLOY_ALIVE_MS, shownSandbox } from "./sandbox-end.ts";
 import { SANDBOX_HOST_SUFFIX } from "../../../packages/deploy/src/sandbox-host.ts";
 
 // Story 8.15: the hosted sandbox lives in a Durable Object, one per project sandbox, so every request of every Studio
@@ -717,18 +717,19 @@ export class SandboxDO extends DurableObjectBase<unknown> implements SandboxDoRp
 
   /**
    * A sandbox last deployed to before deploys moved the end here has its later end in Studio's row only. When its own end
-   * has come, it takes the one its page shows.
+   * has come, it takes the one its page shows. Answers whether a deploy to it runs, which may be about to move the end.
    */
-  private async takeShownEnd(nowMs: number): Promise<void> {
+  private async takeShownEnd(nowMs: number): Promise<boolean> {
     const worker = this.platform.listActiveSandboxes()[0];
-    if (!worker || nowMs < Date.parse(worker.expiresAt)) return;
-    const shown = await shownSandboxEnd(this.env, worker);
+    if (!worker || nowMs < Date.parse(worker.expiresAt)) return false;
+    const { end: shown, deploying } = await shownSandbox(this.env, worker);
     this.askedShownEnd = true;
     // Read again: a deploy or a teardown may have come between.
     const own = this.platform.listActiveSandboxes()[0]?.expiresAt;
-    if (shown === null || own === undefined || Date.parse(shown) <= Date.parse(own)) return;
+    if (shown === null || own === undefined || Date.parse(shown) <= Date.parse(own)) return deploying;
     this.platform.setSandboxEnd(worker.sandboxId, shown);
     await this.persist(worker.sandboxId);
+    return deploying;
   }
 
   /**
@@ -755,10 +756,11 @@ export class SandboxDO extends DurableObjectBase<unknown> implements SandboxDoRp
     await this.ctx.blockConcurrencyWhile(async () => {
       const now = Date.now();
       try {
-        await this.takeShownEnd(now);
+        const deploying = await this.takeShownEnd(now);
         const worker = this.platform.listActiveSandboxes()[0];
         const due = worker ? Date.parse(worker.expiresAt) + SANDBOX_EXPIRED_GRACE_MS : 0;
         if (now < due) await this.ctx.storage.setAlarm(Math.min(due, sandboxExpiryAlarmAt(now)));
+        else if (deploying) await this.ctx.storage.setAlarm(now + DEPLOY_ALIVE_MS);
         else await this.wipe();
       } catch (error) {
         console.error("a sandbox's end could not be read; asked again in an hour:", error instanceof Error ? error.message : error);

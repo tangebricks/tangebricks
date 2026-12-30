@@ -44,7 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   when the deploy changes nothing. Until now only the date on the page moved: the sandbox stopped answering 7 days after it was
   first made and was deleted with its data a day later, however often it was deployed to. A sandbox that is still there
   keeps to the date its page shows. Nothing but a deploy that worked moves the end. A deploy within a day after the end brings the sandbox
-  back with its data. The usage limits of a Studio for other people count a sandbox as running until that same end.
+  back with its data, unless the clean-up job deleted it first. The usage limits of a Studio for other people count a sandbox as running until that same end.
 - **Studio: what you confirm is what goes live.** A deploy, a promotion to Production and a move from the sandbox now send what
   the sheet showed. When something else would go live by then, for example because somebody deployed Preview again, nothing goes
   live, the answer is `PLAN_OUTDATED` (409), and you look at the new plan first. A plan answers `shown`: the build, the revision,

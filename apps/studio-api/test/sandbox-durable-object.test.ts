@@ -880,7 +880,7 @@ describe("Story 14.15: a sandbox ends when Studio says it does", () => {
     expect(await s.platform.getSandbox(s.sandboxId)).not.toBeNull();
   });
 
-  it("nothing but a finished deploy moves the end", async () => {
+  it("nothing but a finished deploy moves the end its page shows, and the sandbox is never gone before it", async () => {
     const s = await deployed();
     await s.made(3 * DAY);
     await s.showEnd((await s.inside()).end!);
@@ -925,7 +925,7 @@ describe("Story 14.15: a sandbox ends when Studio says it does", () => {
     expect(await platform.getSandbox(sandboxId)).toBeNull();
   });
 
-  it("the clean-up job leaves a sandbox that a deploy is giving a new end", async () => {
+  it("neither the clean-up job nor the alarm deletes a sandbox that a deploy is giving a new end", async () => {
     const s = await deployed();
     const ended = new Date(Date.now() - 60_000).toISOString();
     await s.showEnd(ended);
@@ -935,6 +935,11 @@ describe("Story 14.15: a sandbox ends when Studio says it does", () => {
     await running("running");
     expect((await prune()).prunedSandboxIds).not.toContain(s.sandboxId);
     expect(await s.platform.getSandbox(s.sandboxId)).not.toBeNull();
+    // Nor does the sandbox's own alarm delete it then; it looks again when the deploy must be over.
+    await s.made(8.5 * DAY);
+    expect(await runDurableObjectAlarm(s.stub)).toBe(true);
+    expect(await s.platform.getSandbox(s.sandboxId)).not.toBeNull();
+    expect((await s.inside()).alarm).toBeGreaterThan(Date.now());
     await running("succeeded");
     expect((await prune()).prunedSandboxIds).toContain(s.sandboxId);
   });

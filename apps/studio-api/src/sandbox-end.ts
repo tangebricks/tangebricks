@@ -33,33 +33,37 @@ class SandboxGoneError extends Error {
   }
 }
 
-/** The end Studio shows for a running sandbox, or null: it shows none. */
-export async function shownSandboxEnd(env: unknown, sandbox: { projectId: string; sandboxId: string }): Promise<string | null> {
+/** What Studio's row says of a sandbox, for its Durable Object: the end it shows (null: it shows none), and whether a deploy runs. */
+export async function shownSandbox(env: unknown, sandbox: { projectId: string; sandboxId: string }): Promise<{ end: string | null; deploying: boolean }> {
   const db = (env as { STUDIO_DB?: D1Like } | undefined)?.STUDIO_DB;
-  if (!db) return null;
+  if (!db) return { end: null, deploying: false };
   try {
     const row = await db
-      .prepare("SELECT expires_at FROM studio_sandboxes WHERE sandbox_id = ? AND project_id = ? AND status = 'active'")
-      .bind(sandbox.sandboxId, sandbox.projectId)
-      .first<{ expires_at: string }>();
-    return row && Number.isFinite(Date.parse(row.expires_at)) ? row.expires_at : null;
+      .prepare(
+        `SELECT (SELECT expires_at FROM studio_sandboxes WHERE sandbox_id = ?1 AND project_id = ?2 AND status = 'active') AS expires_at, ${deployRuns("?2", "?3")} AS deploying`,
+      )
+      .bind(sandbox.sandboxId, sandbox.projectId, deployAliveSince())
+      .first<{ expires_at: string | null; deploying: number }>();
+    const end = row?.expires_at ?? null;
+    return { end: end !== null && Number.isFinite(Date.parse(end)) ? end : null, deploying: Boolean(row?.deploying) };
   } catch (error) {
-    if (/no such table/i.test(error instanceof Error ? error.message : String(error))) return null;
+    if (/no such table/i.test(error instanceof Error ? error.message : String(error))) return { end: null, deploying: false };
     throw error;
   }
 }
 
 /** A sandbox deploy that has run for longer than this has died. */
-const DEPLOY_ALIVE_MS = 10 * 60_000;
+export const DEPLOY_ALIVE_MS = 10 * 60_000;
+const deployAliveSince = () => new Date(Date.now() - DEPLOY_ALIVE_MS).toISOString();
+/** SQL: a sandbox deploy of the project runs. */
+const deployRuns = (project: string, since: string) =>
+  `EXISTS (SELECT 1 FROM sandbox_deploys WHERE project_id = ${project} AND status = 'running' AND deploy_id LIKE 'sbxdep\\_%' ESCAPE '\\' AND started_at > ${since})`;
 
 /** Whether the clean-up job may still delete the sandbox it listed: not when a deploy moved its end meanwhile, or is about to. */
 export async function stillEndsAt(db: D1Like, sandbox: { sandbox_id: string; project_id: string; expires_at: string }): Promise<boolean> {
   const row = await db
-    .prepare(
-      `SELECT 1 AS hit FROM studio_sandboxes WHERE sandbox_id = ?1 AND status = 'active' AND expires_at = ?2
-         AND NOT EXISTS (SELECT 1 FROM sandbox_deploys WHERE project_id = ?3 AND status = 'running' AND deploy_id LIKE 'sbxdep\\_%' ESCAPE '\\' AND started_at > ?4)`,
-    )
-    .bind(sandbox.sandbox_id, sandbox.expires_at, sandbox.project_id, new Date(Date.now() - DEPLOY_ALIVE_MS).toISOString())
+    .prepare(`SELECT 1 AS hit FROM studio_sandboxes WHERE sandbox_id = ?1 AND status = 'active' AND expires_at = ?2 AND NOT ${deployRuns("?3", "?4")}`)
+    .bind(sandbox.sandbox_id, sandbox.expires_at, sandbox.project_id, deployAliveSince())
     .first();
   return row !== null;
 }
