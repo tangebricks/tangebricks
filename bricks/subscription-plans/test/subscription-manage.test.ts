@@ -17,6 +17,8 @@ interface Answer {
   status?: string;
   subscription?: { plan_id: string; status: string; cancel_at_period_end: boolean; grace_ends_at?: string };
   other_subscription_goes_on?: boolean;
+  other_subscriptions?: string[];
+  subscriptions?: string[];
   unconfirmed_subscriptions?: string[];
 }
 async function post(path: string, body: object = {}, how: { ws?: string; role?: string; options?: Partial<PlanRouteOptions> } = {}) {
@@ -214,6 +216,68 @@ describe("which subscription is meant", () => {
       code: "CANCEL_AT_PROVIDER",
     });
     expect(await planOf()).toBe("pro/active");
+  });
+});
+
+describe("found by the review", () => {
+  it("a cancel at once beside another paid plan has to say which, so a repeat never ends the other", async () => {
+    await subscribed();
+    await new PlanService(db).subscribe("ws_a", "life", 3650);
+    expect(await planOf()).toBe("pro/active");
+    expect(await cancel(now)).toMatchObject({ status: 409, code: "CANCEL_TARGET_NEEDED", json: { subscriptions: ["sub_a"] } });
+    expect(provider.calls).toEqual([]);
+    expect(await cancel({ ...now, paidOncePlanId: "life" })).toMatchObject({ status: 409, code: "PLAN_NOT_IN_FORCE" });
+    for (let i = 0; i < 2; i += 1)
+      expect(await cancel({ ...now, subscriptionId: "sub_a" })).toMatchObject({ status: 200, json: { subscription: { plan_id: "life", status: "active" } } });
+    expect(await cancel({ ...now, paidOncePlanId: "life" })).toMatchObject({ status: 200, json: { subscription: { status: "canceled" } } });
+    expect((await cancel({ paidOncePlanId: 7 })).status).toBe(400);
+  });
+
+  it("one that goes on unpaid beside the plan in force can be found and canceled", async () => {
+    await subscribed();
+    await link("ws_a", "b");
+    provider.add("sub_b", "cus_b");
+    expect(await cancel(now)).toMatchObject({ status: 409, json: { subscriptions: expect.arrayContaining(["sub_a", "sub_b"]) } });
+    const done = await cancel({ ...now, subscriptionId: "sub_a" });
+    expect(done).toMatchObject({ status: 200, json: { other_subscriptions: ["sub_b"] } });
+    expect(await cancel({ subscriptionId: "sub_b" })).toMatchObject({ status: 200 });
+    expect(provider.subs.get("sub_b")!.ended).not.toBeNull();
+  });
+
+  it("a named plan paid once ends, and a repeat does not end the subscription beside it", async () => {
+    await new PlanService(db).subscribe("ws_a", "life", 3650);
+    await subscribed("a", "ws_a", 0.01);
+    expect(await cancel({ ...now, paidOncePlanId: "life" })).toMatchObject({ status: 200 });
+    expect(await cancel({ ...now, paidOncePlanId: "life" })).toMatchObject({ status: 409, code: "PLAN_NOT_IN_FORCE" });
+    expect(provider.subs.get("sub_a")!.ended).toBeNull();
+  });
+
+  it("a resume without an id never restarts another subscription than the one in force", async () => {
+    await subscribed();
+    await subscribed("b", "ws_a", 0.01);
+    await cancel({ subscriptionId: "sub_b" });
+    await deliver(events, "canceled", 0, 0);
+    expect(await resume()).toMatchObject({ status: 409, code: "SUBSCRIPTION_ENDED" });
+    expect(provider.subs.get("sub_b")!.endsAt).not.toBeNull();
+    expect(await resume({ subscriptionId: "sub_b" })).toMatchObject({ status: 200 });
+  });
+
+  it("a refused checkout names only ways that exist with the setting off", async () => {
+    await link();
+    const options = { recurringSubscriptions: false };
+    const res = await post("/subscriptions/checkout", { planId: "life" }, { options });
+    expect(res).toMatchObject({ status: 409, code: "SUBSCRIPTION_UNPAID" });
+    expect(res.text).not.toContain("/subscriptions/portal");
+    expect((await post("/subscriptions/checkout", { planId: "life" })).text).toContain("/subscriptions/portal");
+  });
+
+  it("a switch that ended one subscription and could not end another says so", async () => {
+    await subscribed();
+    await subscribed("b");
+    provider.subs.delete("sub_a");
+    const res = await post("/subscriptions/change", { planId: "free" });
+    expect(res).toMatchObject({ status: 409, code: "CANCEL_AT_PROVIDER", json: { unconfirmed_subscriptions: ["sub_a", "sub_b"] } });
+    expect(res.text).not.toContain("nothing was changed");
   });
 });
 

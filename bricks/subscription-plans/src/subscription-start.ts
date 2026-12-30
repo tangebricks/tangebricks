@@ -431,20 +431,22 @@ export async function receiveStartNotice(db: D1Like, notice: SubscriptionStartNo
 export const subscriptionDeletionGuard: WorkspaceDeletionGuard = {
   async refusal(db, workspaceId) {
     const now = new Date().toISOString();
-    const live = await db
-      .prepare(
-        "SELECT MIN(EXISTS (SELECT 1 FROM sub_subscription_starts c WHERE c.workspace_id = ? AND c.customer_id = l.customer_id)) AS started_here FROM sub_provider_links l WHERE l.workspace_id = ? AND l.canceled_at IS NULL HAVING COUNT(*) > 0",
-      )
-      .bind(workspaceId, workspaceId)
-      .first<{ started_here: number }>();
+    const live = await db.prepare("SELECT 1 AS n FROM sub_provider_links WHERE workspace_id = ? AND canceled_at IS NULL LIMIT 1").bind(workspaceId).first();
     if (live) {
       await db
         .prepare("UPDATE sub_provider_links SET check_at = COALESCE(check_at, ?) WHERE workspace_id = ? AND canceled_at IS NULL")
         .bind(now, workspaceId)
         .run();
+      // One that the app's own code linked may be canceled here in the app only, so there the provider is named.
+      const elsewhere = await db
+        .prepare(
+          "SELECT 1 AS n FROM sub_provider_links l WHERE l.workspace_id = ? AND l.canceled_at IS NULL AND NOT EXISTS (SELECT 1 FROM sub_subscription_starts c WHERE c.workspace_id = ? AND c.customer_id = l.customer_id) LIMIT 1",
+        )
+        .bind(workspaceId, workspaceId)
+        .first();
       return {
         code: "SUBSCRIPTION_ACTIVE",
-        message: live.started_here
+        message: !elsewhere
           ? "This workspace has a recurring subscription, which would go on charging. Cancel it at once first (POST /subscriptions/cancel with immediately: true), which gives up what is left of the paid period, or wait until a canceled one has ended. The workspace was not deleted."
           : "This workspace has a recurring subscription at the payment provider, which would go on charging. It has to be canceled at the provider first; the workspace was not deleted. If it has been canceled there and this does not change in a few minutes, the app missed it: ask the app's owner.",
       };

@@ -263,6 +263,7 @@ describe("canceling, resuming, closing a page and the portal at Stripe", () => {
     };
     expect(await forms({ cancel_at: T })).toEqual([{ cancel_at: "" }]);
     expect(await forms({})).toEqual([]);
+    expect(await forms({ cancel_at: T + 1 })).toEqual([]); // a later period: the owner's own end
   });
 
   const PORTAL = {

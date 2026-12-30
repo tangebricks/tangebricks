@@ -7,6 +7,7 @@ import {
   baseCanceled,
   baseOf,
   factsUnchanged,
+  isStopped,
   planInForce,
   planRowFrom,
   readBillingFacts,
@@ -61,6 +62,22 @@ export class SubscriptionManagedError extends Error {
     super("CANCEL_AT_PROVIDER: the payment provider goes on charging for this subscription until it is canceled there");
     this.name = "SubscriptionManagedError";
     this.subscriptions = subscriptions;
+  }
+}
+
+/**
+ * Story 14.12: a cancel that takes effect now does not say which of several paid plans it means. Refused, because the same request sent
+ * twice would end the first one and then the next. `NOT_IN_FORCE`: the plan paid once that was named is not in force (any more).
+ */
+export class CancelTargetError extends Error {
+  readonly code: "CANCEL_TARGET_NEEDED" | "PLAN_NOT_IN_FORCE";
+  /** The subscriptions that can be named. */
+  readonly subscriptions: readonly string[];
+  constructor(code: "CANCEL_TARGET_NEEDED" | "PLAN_NOT_IN_FORCE", subscriptions: readonly string[] = []) {
+    super(`${code}: nothing was canceled`);
+    this.name = "CancelTargetError";
+    this.subscriptions = subscriptions;
+    this.code = code;
   }
 }
 
@@ -284,6 +301,19 @@ export class PlanService {
     return facts.links.filter((link) => link.canceled_at === null && (this.recurring || link.started_here === 1));
   }
 
+  /** Whether a cancel would end the plan in force now, and a repeat of it then another plan that is paid for or goes on. */
+  private meansSeveral(facts: BillingFacts, live: BillingFacts["links"], immediately: boolean, nowMs: number): boolean {
+    const row = facts.row;
+    if (!row || !(this.recurring || facts.links.some((link) => link.started_here === 1))) return false;
+    if (!planInForce(row, row.provider_subscription_id ? 1 : facts.basePrice, nowMs) || (row.provider_subscription_id === null && facts.basePrice <= 0))
+      return false;
+    if (!immediately && Date.parse(row.current_period_end) > nowMs) return false;
+    const later = (iso: string | null) => iso !== null && Date.parse(iso) > nowMs;
+    const others = facts.links.filter((link) => link.provider_subscription_id !== row.provider_subscription_id);
+    const runs = others.some((link) => later(link.paid_through) && !(isStopped(link) && link.stopped_now === 1));
+    return runs || others.some((link) => live.includes(link)) || (row.base_plan_id !== null && later(row.base_period_end));
+  }
+
   /** The ids of `liveLinks`, in one query. */
   private async liveLinkIds(workspaceId: string): Promise<string[]> {
     const live = await this.db
@@ -304,9 +334,9 @@ export class PlanService {
     return link !== null;
   }
 
-  /** Story 14.12: whether the provider goes on charging for a subscription that is not one of `these`. */
-  async goesOnBeside(workspaceId: string, these: readonly string[]): Promise<boolean> {
-    return (await this.liveLinkIds(workspaceId)).some((id) => !these.includes(id));
+  /** Story 14.12: the subscriptions the provider goes on charging for that are not among `these`. */
+  async goesOnBeside(workspaceId: string, these: readonly string[]): Promise<string[]> {
+    return (await this.liveLinkIds(workspaceId)).filter((id) => !these.includes(id));
   }
 
   /**
@@ -538,20 +568,35 @@ export class PlanService {
   }
 
   /**
-   * `cancelSubscription`, and whether the provider goes on charging for another subscription than the one that was meant. `only`
-   * (story 14.12): the linked subscription that is meant, whichever plan is in force.
+   * `cancelSubscription`, and the subscriptions the provider goes on charging for beside the one that was meant. `only`
+   * (story 14.12): the linked subscription that is meant, whichever plan is in force. `planId`: the plan paid once that is meant.
+   * `strict`: one of them has to be named when several could be meant one after the other (CancelTargetError).
    */
-  async cancel(workspaceId: string, immediately: boolean, only?: string): Promise<{ canceled: boolean; goesOn: boolean }> {
+  async cancel(
+    workspaceId: string,
+    immediately: boolean,
+    only?: string,
+    how: { planId?: string; strict?: boolean } = {},
+  ): Promise<{ canceled: boolean; goesOn: string[] }> {
     let asked: ManagedSubscriptionRow | null = null;
     for (let attempt = 1; attempt <= WRITE_ATTEMPTS; attempt += 1) {
       const nowMs = this.clock();
       const facts = await readBillingFacts(this.db, workspaceId);
-      if (!facts.row) return { canceled: false, goesOn: false };
+      if (!facts.row) return { canceled: false, goesOn: [] };
       asked ??= facts.row;
       const target: string | null = only ?? asked.provider_subscription_id;
-      if (only !== undefined && !facts.links.some((link) => link.provider_subscription_id === only)) return { canceled: false, goesOn: false };
+      if (only !== undefined && !facts.links.some((link) => link.provider_subscription_id === only)) return { canceled: false, goesOn: [] };
       const live = this.liveLinks(facts);
-      const goesOn = live.some((link) => link.provider_subscription_id !== target);
+      if (how.planId !== undefined && !(target === null && asked.plan_id === how.planId && facts.basePrice > 0 && planInForce(asked, facts.basePrice, nowMs)))
+        throw new CancelTargetError("PLAN_NOT_IN_FORCE");
+      if (how.strict && only === undefined && how.planId === undefined && this.meansSeveral(facts, live, immediately, nowMs))
+        throw new CancelTargetError(
+          "CANCEL_TARGET_NEEDED",
+          facts.links
+            .filter((link) => link.canceled_at === null || link.provider_subscription_id === facts.row?.provider_subscription_id)
+            .map((link) => link.provider_subscription_id),
+        );
+      const goesOn = live.map((link) => link.provider_subscription_id).filter((id) => id !== target);
       const heldInForce = facts.basePrice > 0 && planInForce(facts.row, facts.basePrice, nowMs);
       const meant = target === null ? (heldInForce ? [] : live) : live.filter((link) => link.provider_subscription_id === target);
       if (meant.length > 0) throw new SubscriptionManagedError(meant.map((link) => link.provider_subscription_id));

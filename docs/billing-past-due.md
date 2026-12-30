@@ -229,9 +229,15 @@ is answered only when Stripe has just said so. The answer to the first call is n
   send one of the `unconfirmed_subscriptions` as `subscriptionId`, so that it means the same one whatever happened since.
 - **409 `CANCEL_AT_PROVIDER`** is left for two cases: no test-mode gateway is configured, or Stripe does not have the subscription.
 - `subscriptionId` names one of the workspace's own subscriptions, for one that is paid for beside the plan in force. Any other is 404.
+  `paidOncePlanId` names a plan that was paid once and is in force; 409 `PLAN_NOT_IN_FORCE` when it is not.
+- **409 `CANCEL_TARGET_NEEDED`**: the cancel would take effect now, and the workspace has another plan that is paid for or goes on. One of the
+  two has to be named (`subscriptions` lists the ids), because the same request sent twice would end the first and then the other. Only in a workspace whose
+  subscription was started here, or with the setting on.
+- After `endProviderSubscription` a cancel is a success without asking Stripe: the app's owner has said that it is over.
 
 `POST /subscriptions/resume` `{ subscriptionId? }`, permission `subscriptions.change`, takes a cancel at the period's end back while the period
-runs. 409 `SUBSCRIPTION_ENDED` when it is too late, 502 `RESUME_NOT_CONFIRMED` when it is not certain.
+runs. An end that you set at Stripe for a later period stays, unless a member canceled meanwhile: a cancel replaces it. Without an id it means the subscription in force, else the only one, but not one beside another
+plan in force. 409 `SUBSCRIPTION_ENDED` when it is too late, 502 `RESUME_NOT_CONFIRMED` when it is not certain.
 
 **Idempotency keys.** Stripe repeats its saved answer for a key for at least a day, a saved error too. With one key for each subscription, a
 second cancel after a resume on the same day would do nothing and look like a success. So each of these calls has a new random id of the app's in
@@ -273,7 +279,7 @@ the first is wrong, a resume answers 502 and nothing is claimed.
   event arrives; it is on the `never_paid` list until then.
 - **A payment page that is open in a tab stays payable** for its 60 minutes, also when another plan was paid for meanwhile. The app does not hand it out again.
 - **A payment less than a minute before a cancel in the app** can count as made after it, because the clocks differ, and then
-  the plan goes on for the period that was paid. This concerns only subscriptions your own code linked.
+  the plan goes on for the period that was paid. For one that was ended at Stripe no renewal follows.
 - **A subscription set to end still blocks another one.** Until its period is over, resume it, or cancel it at once and give up the rest.
 - **Set to end at Stripe before it was linked here**: the event finds no link and is ignored. The plan is shown without the planned end until something is asked again.
 - **Canceled in the hour in which Stripe prepares a renewal**: what the app has seen as paid is over, so it ends at once.

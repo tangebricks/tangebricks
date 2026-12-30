@@ -2,7 +2,7 @@ import { providerUnknown } from "@tangebricks/sdk";
 import type { D1Like, SubscriptionGateway, SubscriptionState } from "@tangebricks/sdk";
 import { auditPlanEvent } from "./credits.ts";
 import type { ApplyOptions } from "./past-due.ts";
-import { factsUnchanged, planRowFrom, readBillingFacts, sameRow, storeRow, withPlannedEnd } from "./plan-state.ts";
+import { factsUnchanged, planInForce, planRowFrom, readBillingFacts, sameRow, storeRow, withPlannedEnd } from "./plan-state.ts";
 import type { PlanService } from "./plans.ts";
 import { recordEnd } from "./subscription-check.ts";
 
@@ -24,7 +24,7 @@ export type ManageResult = "done" | "unconfirmed" | "unknown";
  * Throws, with nothing stored, when it cannot be asked. The answer is stored only if nothing about the workspace's
  * subscriptions was stored since before the question; else it is asked again. So of two questions at once, the older answer never stays.
  */
-export async function syncSubscription(
+async function syncSubscription(
   db: D1Like,
   gateway: SubscriptionGateway,
   workspaceId: string,
@@ -44,7 +44,7 @@ export async function syncSubscription(
       if (!(await recordEnd(db, link, "asked", state.endedAt ?? new Date(nowMs).toISOString(), options))) throw new Error("the subscription kept changing");
       return state;
     }
-    const next = withPlannedEnd(link, state.endsAt, options.graceDays, resumed && state.endsAt === null);
+    const next = withPlannedEnd(link, state.endsAt, options.graceDays, resumed && state.renews);
     const row = planRowFrom({ ...facts, links: facts.links.map((l) => (l === link ? next : l)) }, nowMs);
     const stores = row !== null && !sameRow(row, facts.row);
     const moved = row?.provider_subscription_id !== facts.row?.provider_subscription_id;
@@ -137,17 +137,21 @@ export async function resumeAtProvider(
   named: string | undefined,
   options: ApplyOptions,
 ): Promise<ManageResult | "ended" | "nothing"> {
-  const { links, row } = await readBillingFacts(db, workspaceId);
+  const { links, row, basePrice } = await readBillingFacts(db, workspaceId);
   const live = links.filter((link) => link.canceled_at === null);
   const wanted = named ?? row?.provider_subscription_id;
-  const link = live.find((l) => l.provider_subscription_id === wanted) ?? (named === undefined && live.length === 1 ? live[0] : undefined);
+  // The only one, but never beside a plan that is in force: that one would be meant.
+  const free = named === undefined && !row?.provider_subscription_id && !(row && basePrice > 0 && planInForce(row, basePrice, options.nowMs));
+  const link = wanted ? links.find((l) => l.provider_subscription_id === wanted) : free && live.length === 1 ? live[0] : undefined;
   if (!link) return "nothing";
+  if (link.canceled_at !== null) return "ended";
   const subscriptionId = link.provider_subscription_id;
   try {
     await gateway.resume({ subscriptionId, attemptId: crypto.randomUUID() }).catch(() => undefined);
     const state = await syncSubscription(db, gateway, workspaceId, subscriptionId, options, true);
     if (state.ended) return "ended";
-    return state.endsAt === null ? "done" : failed("subscription_resume_not_confirmed", workspaceId, null);
+    // An end in a later period is not what a member canceled; the app's owner set it at the provider, and it stays.
+    return state.renews ? "done" : failed("subscription_resume_not_confirmed", workspaceId, null);
   } catch (error) {
     return failed("subscription_resume_not_confirmed", workspaceId, error);
   }

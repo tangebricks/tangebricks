@@ -42,6 +42,13 @@ function periodEndOf(subscription: Record<string, unknown>): string | null {
   }, null);
 }
 
+/** Set to end by a date in the period that runs now. */
+function endsInPeriod(subscription: Record<string, unknown>): boolean {
+  const cancelAt = isoOf(subscription.cancel_at);
+  const periodEnd = periodEndOf(subscription);
+  return cancelAt !== null && periodEnd !== null && cancelAt <= periodEnd;
+}
+
 export function createStripeSubscriptions(options: StripeSubscriptionsOptions): SubscriptionGateway {
   const send = async (
     what: string,
@@ -145,7 +152,7 @@ export function createStripeSubscriptions(options: StripeSubscriptionsOptions): 
         endedAt: isoOf(found.ended_at),
         endsAt,
         // An end can also be a date, as another page of Stripe's or the dashboard sets it. One in a later period stops no renewal yet.
-        renews: !ended && !atPeriodEnd && !(cancelAt !== null && periodEnd !== null && cancelAt <= periodEnd),
+        renews: !ended && !atPeriodEnd && !endsInPeriod(found),
       };
     },
 
@@ -161,7 +168,7 @@ export function createStripeSubscriptions(options: StripeSubscriptionsOptions): 
     async resume({ subscriptionId, attemptId }) {
       const found = await testSubscription("resume", subscriptionId);
       const form: Record<string, string> | null =
-        found.cancel_at_period_end === true ? { cancel_at_period_end: "false" } : found.cancel_at ? { cancel_at: "" } : null;
+        found.cancel_at_period_end === true ? { cancel_at_period_end: "false" } : endsInPeriod(found) ? { cancel_at: "" } : null;
       if (form) await change("resume", subscriptionId, form, `subresume:${subscriptionId}:${attemptId}`);
     },
 

@@ -2,7 +2,7 @@
 import type { Catalog } from "./src/schemas.ts";
 
 export const catalog: Catalog = {
-  "catalogVersion": "b13089ae9840102ac76fa2be754d98af42054eb58c181d0cd784e32185eff378",
+  "catalogVersion": "568b919ff0ff0efc8e1b0de23ee4834804e77293896cb6973c33220e92308c8a",
   "bricks": {
     "agent-sandbox": {
       "manifest": {
@@ -6486,6 +6486,11 @@ export const catalog: Catalog = {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 128
+                  },
+                  "paidOncePlanId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
                   }
                 }
               }

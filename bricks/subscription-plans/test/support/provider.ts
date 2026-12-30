@@ -3,7 +3,7 @@
 import type { PaymentGateway, SubscriptionGateway, SubscriptionStartInput, SubscriptionStartState } from "@tangebricks/sdk";
 import { at } from "./billing.ts";
 
-export const providerFailure = (more: object = {}) => Object.assign(new Error("PROVIDER_ERROR: provider text"), { code: "PROVIDER_ERROR", ...more });
+const providerFailure = (more: object = {}) => Object.assign(new Error("PROVIDER_ERROR: provider text"), { code: "PROVIDER_ERROR", ...more });
 const never = () => Promise.reject(providerFailure());
 
 /** The calls that change something, at a provider that carries out none of them. */

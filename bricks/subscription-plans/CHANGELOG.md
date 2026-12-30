@@ -20,7 +20,7 @@ For test mode only. An app that links or starts no subscription behaves as befor
   through Stripe's payment page, in test mode only. While the provider charges for it, its workspace cannot be deleted (needs multi-workspace 2.2.0).
   An app that offers its routes as MCP tools lists one more, `start_recurring_subscription`; it answers 404 while the setting is off.
 - `POST /subscriptions/cancel` and a switch to a free plan end such a subscription at the provider first, and are a success only once the provider
-  has confirmed it (502 `CANCEL_NOT_CONFIRMED` otherwise). `subscriptionId` names one that is not in force. New routes, 404 while the setting is off:
+  has confirmed it (502 `CANCEL_NOT_CONFIRMED` otherwise). `subscriptionId` names one that is not in force, `paidOncePlanId` a plan paid once; both were ignored in the body before. With several paid plans, a cancel at once has to name one (409 `CANCEL_TARGET_NEEDED`). New routes, 404 while the setting is off:
   `POST /subscriptions/resume`, `POST /subscriptions/start/close` and `POST /subscriptions/portal`. `customer.subscription.updated` is read.
 - With that setting on, a schedule asks Stripe about a started subscription whose notice never came. Before anything is refused
   because a subscription has not ended, Stripe is asked too, so a missed event locks nobody in. A plan is not sold beside a
