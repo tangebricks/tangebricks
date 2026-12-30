@@ -23,6 +23,7 @@ import type {
   SandboxWorkerRecord,
 } from "../../../packages/deploy/src/sandbox-dispatcher.ts";
 import { applyProjectDataSchema, projectDataSchemaHash } from "./project-data-schema.ts";
+import { DEPLOY_ALIVE_MS, shownSandbox } from "./sandbox-end.ts";
 import { SANDBOX_HOST_SUFFIX } from "../../../packages/deploy/src/sandbox-host.ts";
 
 // Story 8.15: the hosted sandbox lives in a Durable Object, one per project sandbox, so every request of every Studio
@@ -51,8 +52,8 @@ const STATE_CHUNK_CHARS = 400_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
- * When a new sandbox's DO deletes it: its 7-day TTL plus a day's grace, on the DO's own real clock. A caller's clock
- * (pinned, or far in the future) never moves it (review 8.15, finding 1).
+ * When the DO deletes a sandbox made or deployed to now: its 7-day TTL plus a day's grace, on the DO's own real clock. A
+ * caller's clock (pinned, or far in the future) never moves it (review 8.15, finding 1).
  */
 function sandboxExpiryAlarmAt(realNowMs: number): number {
   return realNowMs + SANDBOX_TTL_MS + SANDBOX_EXPIRED_GRACE_MS;
@@ -229,6 +230,7 @@ export type SandboxDoOp =
   | { op: "putWorker"; input: Omit<SandboxPutWorkerInput, "customHandler"> }
   | { op: "putSecret"; dispatchNamespace: string; sandboxId: string; secretName: string; secretValue: string }
   | { op: "updateWorkerHashes"; dispatchNamespace: string; sandboxId: string; hashes: { buildHash?: string; codeHash?: string; graphHash?: string } }
+  | { op: "setSandboxEnd"; sandboxId: string; expiresAt: string }
   | { op: "setDatabaseGraphHash"; sandboxId: string; graphHash: string }
   | { op: "destroySandbox"; dispatchNamespace: string; sandboxId: string }
   /**
@@ -575,6 +577,8 @@ export class SandboxDO extends DurableObjectBase<unknown> implements SandboxDoRp
       case "ensureDatabase": {
         const db = await p.ensureDatabase(op.sandboxId, nowMs);
         await this.persist(op.sandboxId);
+        // Also when the deploy fails before its Worker is there: what it made never stays for good.
+        if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(sandboxExpiryAlarmAt(Date.now()));
         return plainDatabase(db);
       }
       case "applyMigration":
@@ -600,7 +604,7 @@ export class SandboxDO extends DurableObjectBase<unknown> implements SandboxDoRp
         const isNew = p.getWorker(op.input.dispatchNamespace, op.input.sandboxId) === null;
         const record = await p.putWorker(op.input, nowMs);
         await this.persist(op.input.sandboxId);
-        // A new sandbox's deletion is set from the real clock; a redeploy keeps the first one (the TTL is not renewed).
+        // A new sandbox's deletion is set from the real clock; the end of a redeploy moves it (setSandboxEnd).
         // A new sandbox also replaces a torn-down one's leftover-count cleanup.
         if (isNew || (await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(sandboxExpiryAlarmAt(Date.now()));
         return plainWorker(record);
@@ -614,6 +618,12 @@ export class SandboxDO extends DurableObjectBase<unknown> implements SandboxDoRp
       case "updateWorkerHashes":
         p.updateWorkerHashes(op.dispatchNamespace, op.sandboxId, op.hashes);
         await this.persist(op.sandboxId);
+        return null;
+      case "setSandboxEnd":
+        this.refuseOnTestStore("take a deploy");
+        p.setSandboxEnd(op.sandboxId, op.expiresAt);
+        await this.persist(op.sandboxId);
+        await this.ctx.storage.setAlarm(sandboxExpiryAlarmAt(Date.now()));
         return null;
       case "setDatabaseGraphHash":
         p.setDatabaseGraphHash(op.sandboxId, op.graphHash);
@@ -686,6 +696,11 @@ export class SandboxDO extends DurableObjectBase<unknown> implements SandboxDoRp
       return new SandboxGuardrailError("SANDBOX_NOT_FOUND", 404, "A test store serves no app.").toResponse();
     }
     try {
+      if (!this.askedShownEnd) {
+        await this.takeShownEnd(nowMs).catch((error: unknown) => {
+          console.error("a sandbox's end could not be read:", error instanceof Error ? error.message : error);
+        });
+      }
       return await this.platform.dispatchRequest(request, { now: nowMs, ...(dispatchNamespace ? { dispatchNamespace } : {}) });
     } catch (error) {
       if (error instanceof SandboxGuardrailError) return error.toResponse();
@@ -695,6 +710,26 @@ export class SandboxDO extends DurableObjectBase<unknown> implements SandboxDoRp
       const sandboxId = extractSandboxIdFromRequest(request);
       if (sandboxId) await this.persistDailyCounts(sandboxId, nowMs);
     }
+  }
+
+  /** Asked once while this object is awake; a finished deploy writes both ends anyway. */
+  private askedShownEnd = false;
+
+  /**
+   * A sandbox last deployed to before deploys moved the end here has its later end in Studio's row only. When its own end
+   * has come, it takes the one its page shows. Answers whether a deploy to it runs, which may be about to move the end.
+   */
+  private async takeShownEnd(nowMs: number): Promise<boolean> {
+    const worker = this.platform.listActiveSandboxes()[0];
+    if (!worker || nowMs < Date.parse(worker.expiresAt)) return false;
+    const { end: shown, deploying } = await shownSandbox(this.env, worker);
+    this.askedShownEnd = true;
+    // Read again: a deploy or a teardown may have come between.
+    const own = this.platform.listActiveSandboxes()[0]?.expiresAt;
+    if (shown === null || own === undefined || Date.parse(shown) <= Date.parse(own)) return deploying;
+    this.platform.setSandboxEnd(worker.sandboxId, shown);
+    await this.persist(worker.sandboxId);
+    return deploying;
   }
 
   /**
@@ -713,8 +748,25 @@ export class SandboxDO extends DurableObjectBase<unknown> implements SandboxDoRp
         return;
       }
       console.log(JSON.stringify({ event: "test_store.expired", project: meta?.project ?? null, idleMs: TEST_STORE_IDLE_MS }));
+      await this.wipe();
+      return;
     }
-    await this.wipe();
+    // One step, so no deploy moves the end between the look and the deletion. The callback never throws (that would reset the
+    // object).
+    await this.ctx.blockConcurrencyWhile(async () => {
+      const now = Date.now();
+      try {
+        const deploying = await this.takeShownEnd(now);
+        const worker = this.platform.listActiveSandboxes()[0];
+        const due = worker ? Date.parse(worker.expiresAt) + SANDBOX_EXPIRED_GRACE_MS : 0;
+        if (now < due) await this.ctx.storage.setAlarm(Math.min(due, sandboxExpiryAlarmAt(now)));
+        else if (deploying) await this.ctx.storage.setAlarm(now + DEPLOY_ALIVE_MS);
+        else await this.wipe();
+      } catch (error) {
+        console.error("a sandbox's end could not be read; asked again in an hour:", error instanceof Error ? error.message : error);
+        await this.ctx.storage.setAlarm(now + 60 * 60 * 1000);
+      }
+    });
   }
 }
 
@@ -905,6 +957,10 @@ export class DurableSandboxPlatform implements SandboxPlatform {
 
   async updateWorkerHashes(dispatchNamespace: string, sandboxId: string, hashes: { buildHash?: string; codeHash?: string; graphHash?: string }): Promise<void> {
     await this.call(sandboxId, { op: "updateWorkerHashes", dispatchNamespace, sandboxId, hashes });
+  }
+
+  async setSandboxEnd(sandboxId: string, expiresAt: string): Promise<void> {
+    await this.call(sandboxId, { op: "setSandboxEnd", sandboxId, expiresAt });
   }
 
   async setDatabaseGraphHash(sandboxId: string, graphHash: string): Promise<void> {

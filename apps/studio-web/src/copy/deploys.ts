@@ -30,7 +30,7 @@ export const DEPLOYS_COPY = {
   purpose: {
     production: "What your users use.",
     preview: "Where you try changes before production.",
-    sandbox: "A free trial run, on Studio's account for 7 days.",
+    sandbox: "A free trial run on Studio's account. It ends 7 days after the last deploy.",
   },
   noRevision: "None",
   revisionLabel: "Revision",

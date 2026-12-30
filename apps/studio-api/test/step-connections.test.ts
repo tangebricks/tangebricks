@@ -191,6 +191,9 @@ describe("the connection an app step uses in Studio", () => {
       expect.stringMatching(/"wf_msg" node "n_send" has the same id/),
       expect.stringMatching(/"wf_two" node "n_send" has the same id/),
     ]);
+    // The step added later does not send with the key chosen for the first one.
+    await call(`/api/projects/${w.project}/workflows/wf_two/nodes/n_send/test-step`, w, { workspaceId: "ws_run", input: {} });
+    expect(sent.splice(0)).toEqual([expect.stringContaining("other-account-0001")]);
     // Named in the settings, as choosing the key again there does, it is used and needs nothing more.
     await ops(w, [{ type: "update_node", workflowId: "wf_msg", nodeId: "n_send", data: { ...message, connectionRef: "sec_bound" } }]);
     expect((await needsOf(w)).map((n) => n.message)).toEqual([expect.stringMatching(/"wf_two"/)]);

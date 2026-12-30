@@ -73,7 +73,7 @@ A mistake never switches a limit off. If Studio cannot read a value, or a name i
 | `invitationsPerPersonPerDay` | 10 | Addresses the person invited to organizations |
 | `invitationsPerOrganizationPerDay` | 20 | The same, for the organization |
 
-The numbers are a careful start for a Studio that is free to use. A sandbox costs you most: it runs in your Cloudflare account for up to 7 days, with its own database (at most 25 MB) and up to 10,000 requests a day. So 100 new ones a day is about 700 at a time at most. Start low, look at `usage` each week, and raise what stops real people.
+The numbers are a careful start for a Studio that is free to use. A sandbox costs you most: it runs in your Cloudflare account until 7 days after the last deploy to it, with its own database (at most 25 MB) and up to 10,000 requests a day. So 100 new ones a day is about 700 at a time when nobody deploys again. A sandbox somebody keeps deploying to keeps running, and keeps its place in `sandboxesPerPerson` and `sandboxesPerOrganization`: those two numbers bound how many can stay. Start low, look at `usage` each week, and raise what stops real people.
 
 How they work:
 
@@ -82,7 +82,7 @@ How they work:
 - The limits hold for the pages, the API and agents alike.
 - Each refusal says which limit it is, how many there are, and what the person can do.
 - A first deploy that fails can leave a sandbox behind that does not count as running. It still counts for the day, and ends after about a week.
-- What was made before you set the limits counts for its organization. It does not count for a person, because Studio did not write down who made it. A sandbox from before the limits can be left out of the counts until its next deploy or the one after.
+- What was made before you set the limits counts for its organization. It does not count for a person, because Studio did not write down who made it.
 
 Not limited here, because it costs you little: deploys to a person's own Cloudflare account, builds without a deploy, the test data of a project (one small database, gone 3 days after its last use), and connected projects. The switch `deploys` stops all deploys.
 

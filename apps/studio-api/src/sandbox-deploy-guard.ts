@@ -1,7 +1,7 @@
 import type { ProvisionerStepStartListener } from "../../../packages/deploy/src/target.ts";
 import type { StudioApiEnv } from "./blueprint-do.ts";
 import { defaultSandboxIdFor, purgeProjectState } from "./project-purge.ts";
-import { forgetSandboxDeploy, insertWithinLimits, sandboxConditions, sandboxMade, sandboxRef, studioLimits } from "./usage-limits.ts";
+import { forgetSandboxDeploy, insertWithinLimits, sandboxConditions, sandboxRef, studioLimits } from "./usage-limits.ts";
 import type { LimitRefusal } from "./usage-limits.ts";
 
 // Story 11.18 (security review round, finding M1): a sandbox deploy and a project delete must not overlap.
@@ -22,7 +22,7 @@ import type { LimitRefusal } from "./usage-limits.ts";
  */
 const SANDBOX_DEPLOY_RUNNING_MS = 120_000;
 
-const claims = new WeakMap<Request, { deployId: string; started: boolean; sandbox: string }>();
+const claims = new WeakMap<Request, { deployId: string; started: boolean }>();
 
 /** `sandboxId` and `dispatchNamespace`, with usage limits: the sandbox the claim is for, which the deploy then takes. */
 export type SandboxDeployClaim =
@@ -94,7 +94,7 @@ export async function claimSandboxDeploy(
   });
   const mine = await db.prepare("SELECT 1 AS hit FROM sandbox_deploys WHERE deploy_id = ? LIMIT 1").bind(claim.deployId).first<{ hit: number }>();
   if (mine) {
-    claims.set(request, { deployId: claim.deployId, started: false, sandbox: sandboxRef(claim.project, sandboxId) });
+    claims.set(request, { deployId: claim.deployId, started: false });
     return { ok: true, ...(limited ? { sandboxId, dispatchNamespace } : {}) };
   }
   const other = await db
@@ -146,9 +146,7 @@ export async function releaseUnstartedSandboxDeployClaim(c: { env: StudioApiEnv;
     const db = c.env.STUDIO_DB;
     if (claim && !claim.started) {
       const unclaim = db.prepare("DELETE FROM sandbox_deploys WHERE deploy_id = ? AND status = 'running'").bind(claim.deployId);
-      await (studioLimits(c.env) ? db.batch([unclaim, ...forgetSandboxDeploy(db, claim)]) : unclaim.run()).catch(failed);
-    } else if (claim && studioLimits(c.env)) {
-      await db.batch(sandboxMade(db, claim)).catch(failed);
+      await (studioLimits(c.env) ? db.batch([unclaim, forgetSandboxDeploy(db, claim.deployId)]) : unclaim.run()).catch(failed);
     }
   }
 }
