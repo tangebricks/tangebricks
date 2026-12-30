@@ -304,6 +304,8 @@ describe("connecting Cloudflare by signing in", () => {
     };
     await expect(currentAccess(s.env, ref)).rejects.toMatchObject({ code: "CLOUDFLARE_SIGN_IN_UNAVAILABLE" });
     s.cf.state.onRenewed = async () => {};
+    // Disconnected now, Studio would not be sure that the access it never got has ended.
+    expect((await s.row(ref))!.oauth_lock).toBe("unsure");
     await expect(currentAccess(s.env, ref)).rejects.toMatchObject({ code: "CLOUDFLARE_ACCESS_ENDED" });
     expect(await s.row(ref)).toMatchObject({ status: "revoked", ciphertext: null });
     await expect(s.standIn(ref)).rejects.toMatchObject({ code: "TOKEN_REVOKED" });
@@ -369,8 +371,87 @@ describe("connecting Cloudflare by signing in", () => {
       toKek: next,
       orgId: s.orgId,
     });
-    expect(rotated.rotatedTokenRefs).toEqual([]);
-    expect((await currentAccess(s.env, second)).accessToken).toMatch(/^ACCESS-/);
+    // It looks again, and takes the new tokens too.
+    expect(rotated.rotatedTokenRefs).toEqual([second]);
+    expect((await currentAccess({ ...after, PX_TOKEN_KEK_MAP: {} }, second)).accessToken).toMatch(/^ACCESS-/);
+  });
+
+  it("the answer to a save was lost, but it was saved: the new access is kept", async () => {
+    const s = await studio();
+    const ref = await s.connect();
+    await s.age(ref, 0);
+    const db = rawEnv.STUDIO_DB;
+    let lost = false;
+    const flaky = {
+      ...s.env,
+      STUDIO_DB: {
+        prepare: (sql: string) => {
+          if (lost || !sql.includes("SET ciphertext = ?")) return db.prepare(sql);
+          lost = true;
+          return {
+            bind: (...values: unknown[]) => ({
+              run: async () => (
+                await db
+                  .prepare(sql)
+                  .bind(...values)
+                  .run(),
+                Promise.reject(new Error("no answer"))
+              ),
+            }),
+          };
+        },
+      } as unknown as StudioApiEnv["STUDIO_DB"],
+    };
+    const access = await currentAccess(flaky, ref);
+    expect(lost).toBe(true);
+    expect((await currentAccess(s.env, ref)).accessToken).toBe(access.accessToken);
+    expect(s.cf.state.grants.size).toBe(1);
+  });
+
+  it("a disconnect whose row could not be written still tells Cloudflare; one after a lost renewal does not claim it is certain", async () => {
+    const s = await studio();
+    const ref = await s.connect();
+    await rawEnv.STUDIO_DB.prepare("UPDATE deploy_tokens SET status = 'revoked' WHERE token_ref = ?").bind(ref).run(); // stopped halfway
+    const done = await s.call("DELETE", `/api/orgs/${s.orgId}/cloudflare-tokens/${ref}`, s.owner.session);
+    expect(await done.json()).toMatchObject({ ok: true, revokedAtCloudflare: true });
+    expect(s.cf.state.grants.size).toBe(0);
+
+    const second = await s.connect();
+    await rawEnv.STUDIO_DB.prepare("UPDATE deploy_tokens SET oauth_lock = 'unsure' WHERE token_ref = ?").bind(second).run();
+    const unsure = await s.call("DELETE", `/api/orgs/${s.orgId}/cloudflare-tokens/${second}`, s.owner.session);
+    expect(await unsure.json()).toMatchObject({ ok: true, revokedAtCloudflare: false });
+  });
+
+  it("a person removed from the account: renewed once, then asked to connect again", async () => {
+    const s = await studio();
+    const ref = await s.connect();
+    const client = s.control();
+    const token = await s.standIn(ref);
+    s.cf.state.refuse = () => true;
+    for (let i = 0; i < 3; i += 1) await expect(client.getScript(ONE, token, "app")).rejects.toMatchObject({ code: "CLOUDFLARE_ACCESS_ENDED" });
+    expect(s.cf.state.renewals).toBe(1);
+  });
+
+  it("the account is chosen in the session that began, and a check that stopped halfway blocks it for minutes only", async () => {
+    const s = await studio();
+    const { signIn } = await s.callback(await s.start());
+    const again = (await (await s.call("POST", "/api/auth/login", "none", { email: s.owner.email, password: "Password12345!" })).json()) as { token: string };
+    const choose = (session: string) => s.call("POST", `/api/cloudflare/sign-in/${signIn}/account`, session, { accountId: ONE });
+    expect((await choose(again.token)).status).toBe(404);
+    expect((await s.call("GET", `/api/cloudflare/sign-in/${signIn}`, again.token)).status).toBe(404);
+    const seen = await (await s.call("GET", `/api/cloudflare/sign-in/${signIn}`, s.owner.session)).json();
+    expect(Object.keys(seen as object).sort()).toEqual(["accounts", "orgId", "projectId", "replaceTokenRef", "tokenRef"]);
+    const checkedUntil = (at: number) =>
+      rawEnv.STUDIO_DB.prepare(
+        "UPDATE deploy_tokens SET account_id = ?, oauth_choice_json = json_set(oauth_choice_json, '$.checkedUntil', ?) WHERE token_ref = ?",
+      )
+        .bind(TWO, at, signIn)
+        .run();
+    await checkedUntil(Date.now() + 60_000);
+    expect((await choose(s.owner.session)).status).toBe(409);
+    await checkedUntil(Date.now() - 1);
+    expect((await choose(s.owner.session)).status).toBe(201);
+    expect((await s.row(signIn!))!.account_id).toBe(ONE);
   });
 
   it("a sign-in nobody finished ends after an hour, here and at Cloudflare", async () => {

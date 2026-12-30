@@ -38,9 +38,26 @@ const SENTENCES: Readonly<Record<CloudflareSignInErrorCode, string>> = {
   CLOUDFLARE_OTHER_ACCOUNT: "This Cloudflare sign-in was connected for another account.",
 };
 
+const { waitUntil } = (await import("cloudflare:workers").catch(() => ({}))) as { waitUntil?: (promise: Promise<unknown>) => void };
+
+/**
+ * Work that must end once it began: Cloudflare gives new tokens once, so they are saved or given back also when the page
+ * that asked is closed. (The Worker would otherwise stop with it.)
+ */
+export function toTheEnd<T>(work: Promise<T>): Promise<T> {
+  try {
+    waitUntil?.(work.catch(() => undefined));
+  } catch {
+    // Not in a request (a test, Node): nothing stops the work there.
+  }
+  return work;
+}
+
 /** Why a request was not sent, or not sent again. The Cloudflare client passes it on as it is (see RequestGuardError). */
 export class CloudflareSignInError extends RequestGuardError {
   override readonly code: CloudflareSignInErrorCode;
+  /** The sign-in itself is good, but Cloudflare does not let it into its account: the person may have been removed from it. */
+  accountRefused = false;
   constructor(code: CloudflareSignInErrorCode) {
     super(SENTENCES[code]);
     this.name = "CloudflareSignInError";
@@ -200,39 +217,64 @@ export async function currentAccess(env: StudioApiEnv, tokenRef: string, refused
       continue;
     }
 
-    const renewed = await askCloudflareForTokens(env, { grant_type: "refresh_token", refresh_token: tokens.refreshToken });
+    const renewed = await toTheEnd(renew(env, tokenRef, row, tokens.refreshToken, lock));
     if (!renewed.ok) {
-      if (renewed.ended) {
-        await endHere(db, tokenRef, row.org_id, lock);
-        throw new CloudflareSignInError("CLOUDFLARE_ACCESS_ENDED");
-      }
-      await db.prepare("UPDATE deploy_tokens SET oauth_lock = NULL, oauth_lock_until = NULL WHERE token_ref = ? AND oauth_lock = ?").bind(tokenRef, lock).run();
+      if (renewed.ended) throw new CloudflareSignInError("CLOUDFLARE_ACCESS_ENDED");
       if (stillUsable) return current;
       throw new CloudflareSignInError(renewed.clientRefused ? "CLOUDFLARE_SIGN_IN_OFF" : "CLOUDFLARE_SIGN_IN_UNAVAILABLE");
     }
 
-    const next: CloudflareTokens = { accessToken: renewed.accessToken, refreshToken: renewed.refreshToken || tokens.refreshToken };
-    const sealed = await sealTokenText(JSON.stringify(next), env);
-    const save = async () =>
-      db
-        .prepare(
-          `UPDATE deploy_tokens SET ciphertext = ?, iv = ?, wrapped_dek = ?, dek_iv = ?, kek_version = ?, oauth_expires_at = ?, oauth_lock = NULL, oauth_lock_until = NULL
-           WHERE token_ref = ? AND oauth_lock = ? AND status = 'active'`,
-        )
-        .bind(sealed.ciphertext, sealed.iv, sealed.wrappedDek, sealed.dekIv, sealed.kekVersion, renewed.expiresAt, tokenRef, lock)
-        .run();
-    // The old refresh token is spent: a write that fails once is tried again before the sign-in is lost.
-    const saved = await save()
-      .catch(save)
-      .catch(() => null);
-    if (saved === null || changedRows(saved) === 0) {
-      // Disconnected while Cloudflare answered, or it could not be saved: what it just gave must not stay alive. In the
-      // second case the next use finds the old refresh token spent and ends the sign-in here too.
-      await revokeAtCloudflare(env, next);
-      throw new CloudflareSignInError("CLOUDFLARE_ACCESS_ENDED");
-    }
-    return { accessToken: next.accessToken, expiresAt: Date.parse(renewed.expiresAt), accountId: row.account_id };
+    return { accessToken: renewed.accessToken, expiresAt: renewed.expiresAt, accountId: row.account_id };
   }
+}
+
+/** A renewal's lock when Cloudflare gave no clear answer: it may have made new tokens that Studio never got. */
+const UNSURE = "unsure";
+
+/** One renewal under its lock, from the question to Cloudflare to the saved row. */
+async function renew(env: StudioApiEnv, tokenRef: string, row: SignInRow, refreshToken: string, lock: string) {
+  const db = env.STUDIO_DB;
+  const renewed = await askCloudflareForTokens(env, { grant_type: "refresh_token", refresh_token: refreshToken });
+  if (!renewed.ok) {
+    if (renewed.ended) await endHere(db, tokenRef, row.org_id, lock);
+    else {
+      await db
+        .prepare("UPDATE deploy_tokens SET oauth_lock = ?, oauth_lock_until = NULL WHERE token_ref = ? AND oauth_lock = ?")
+        .bind(renewed.clientRefused ? null : UNSURE, tokenRef, lock)
+        .run();
+    }
+    return renewed;
+  }
+  const next: CloudflareTokens = { accessToken: renewed.accessToken, refreshToken: renewed.refreshToken || refreshToken };
+  const sealed = await sealTokenText(JSON.stringify(next), env);
+  const save = async () =>
+    db
+      .prepare(
+        `UPDATE deploy_tokens SET ciphertext = ?, iv = ?, wrapped_dek = ?, dek_iv = ?, kek_version = ?, oauth_expires_at = ?, oauth_lock = NULL, oauth_lock_until = NULL
+           WHERE token_ref = ? AND oauth_lock = ? AND status = 'active'`,
+      )
+      .bind(sealed.ciphertext, sealed.iv, sealed.wrappedDek, sealed.dekIv, sealed.kekVersion, renewed.expiresAt, tokenRef, lock)
+      .run();
+  // The old refresh token is spent: a write that fails once is tried again before the sign-in is lost.
+  const saved = await save()
+    .catch(save)
+    .catch(() => null);
+  const isSaved = async () => {
+    if (saved !== null && changedRows(saved) > 0) return true;
+    // The first write may have been made and only its answer lost.
+    const now = await db
+      .prepare("SELECT status, ciphertext FROM deploy_tokens WHERE token_ref = ?")
+      .bind(tokenRef)
+      .first<{ status: string; ciphertext: string | null }>();
+    return now?.status === "active" && now.ciphertext === sealed.ciphertext;
+  };
+  if (!(await isSaved().catch(() => false))) {
+    // Disconnected while Cloudflare answered, or it could not be saved: what it just gave must not stay alive. In the
+    // second case the next use finds the old refresh token spent and ends the sign-in here too.
+    await revokeAtCloudflare(env, next);
+    return { ok: false as const, ended: true, clientRefused: false };
+  }
+  return { ok: true as const, accessToken: next.accessToken, expiresAt: Date.parse(renewed.expiresAt) };
 }
 
 type SendRequest = (request: Request) => Promise<Response>;
@@ -255,6 +297,8 @@ async function mayBeRefusedToken(response: Response): Promise<boolean> {
  */
 export function cloudflareFetch(env: StudioApiEnv | undefined, send: SendRequest): SendRequest {
   const known = new Map<string, CurrentAccess>();
+  /** Sign-ins whose new access token was refused as well: renewing again would not help. */
+  const hopeless = new Set<string>();
   const access = async (tokenRef: string, refused?: string) => {
     const held = known.get(tokenRef);
     if (held && refused === undefined && held.expiresAt - Date.now() > STILL_USABLE_MS) return held;
@@ -286,15 +330,23 @@ export function cloudflareFetch(env: StudioApiEnv | undefined, send: SendRequest
       known.delete(tokenRef);
       const latest = await access(tokenRef);
       const unchanged = latest.accessToken === used.accessToken;
-      if (unchanged && response.status !== 401) {
-        // The token still opens the account itself: this one right is missing, and a renewal would not add it.
-        const probe = await send(new Request(accountUrl, { headers: { authorization: `Bearer ${used.accessToken}`, accept: "application/json" } })).catch(
-          () => null,
-        );
-        if (!probe || probe.ok || !(await mayBeRefusedToken(probe))) return withoutToken(response, used.accessToken);
+      const accountRefused = async () => {
+        const headers = { authorization: `Bearer ${used.accessToken}`, accept: "application/json" };
+        const probe = await send(new Request(accountUrl, { headers })).catch(() => null);
+        return probe !== null && !probe.ok && (await mayBeRefusedToken(probe));
+      };
+      // The token still opens the account itself: this one right is missing, and a renewal would not add it.
+      if (unchanged && response.status !== 401 && !(await accountRefused())) return withoutToken(response, used.accessToken);
+      if (!hopeless.has(tokenRef)) {
+        used = unchanged ? await access(tokenRef, used.accessToken) : latest;
+        response = await sendAs(used.accessToken);
       }
-      used = unchanged ? await access(tokenRef, used.accessToken) : latest;
-      response = await sendAs(used.accessToken);
+      if ((await mayBeRefusedToken(response)) && (await accountRefused())) {
+        hopeless.add(tokenRef);
+        const error = new CloudflareSignInError("CLOUDFLARE_ACCESS_ENDED");
+        error.accountRefused = true;
+        throw error;
+      }
     }
     return withoutToken(response, used.accessToken);
   };
@@ -316,8 +368,9 @@ export interface DisconnectedDeployToken extends RevokeDeployTokenResult {
 }
 
 /**
- * Disconnects a deploy token of either kind: a sign-in also ends at Cloudflare. It always ends here first; when Cloudflare
- * does not confirm, the answer says so. Null with `onlyPending` when the token is no longer pending.
+ * Disconnects a deploy token of either kind: a sign-in also ends at Cloudflare. It always ends here first; when it is not
+ * certain that it ended at Cloudflare, the answer says so. Its tokens are deleted last, so what stopped halfway can be done
+ * again. Null with `onlyPending` when the token is no longer pending.
  */
 export async function disconnectDeployToken(
   env: StudioApiEnv,
@@ -327,19 +380,32 @@ export async function disconnectDeployToken(
   const db = env.STUDIO_DB;
   const { onlyPending, ...revoke } = options;
   if (!meta.signedIn) return revokeDeployToken(db, meta.tokenRef, revoke);
+  return toTheEnd(disconnectSignIn(env, meta.tokenRef, revoke, onlyPending === true));
+}
+
+async function disconnectSignIn(
+  env: StudioApiEnv,
+  tokenRef: string,
+  options: { orgId: string; actor: string; deployId?: string },
+  onlyPending: boolean,
+): Promise<DisconnectedDeployToken | null> {
+  const db = env.STUDIO_DB;
   // Marked before it is read: a renewal in flight can then no longer save, and ends what it got itself.
   const row = await db
     .prepare(
       `UPDATE deploy_tokens SET status = 'revoked' WHERE token_ref = ? AND org_id = ? AND auth_kind = 'oauth' AND ciphertext IS NOT NULL
-       ${onlyPending ? "AND pending_at IS NOT NULL" : ""} RETURNING ${SIGN_IN_COLUMNS}`,
+       ${onlyPending ? "AND pending_at IS NOT NULL" : ""} RETURNING ${SIGN_IN_COLUMNS}, oauth_lock`,
     )
-    .bind(meta.tokenRef, options.orgId)
-    .first<SignInRow>();
+    .bind(tokenRef, options.orgId)
+    .first<SignInRow & { oauth_lock: string | null }>();
   if (!row && onlyPending) return null;
-  const tokens = row ? await openTokens(env, meta.tokenRef, row).catch(() => null) : null;
-  const revoked = await revokeDeployToken(db, meta.tokenRef, revoke);
+  const tokens = row ? await openTokens(env, tokenRef, row).catch(() => null) : null;
+  const told = tokens !== null && (await revokeAtCloudflare(env, tokens));
+  const end = () => revokeDeployToken(db, tokenRef, options);
+  const revoked = await end().catch(end);
+  // With a lock, Cloudflare may have made tokens that are not in the row: a renewal runs now, or its answer was lost.
   // Without a row its tokens were gone already: Cloudflare ended the sign-in, or it was disconnected before.
-  return { ...revoked, ...(row ? { revokedAtCloudflare: tokens !== null && (await revokeAtCloudflare(env, tokens)) } : {}) };
+  return { ...revoked, ...(row ? { revokedAtCloudflare: told && row.oauth_lock === null } : {}) };
 }
 
 /** Ends the sign-ins of an organization that nobody finished within an hour, here and at Cloudflare. */

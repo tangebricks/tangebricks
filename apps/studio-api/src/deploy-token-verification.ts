@@ -5,6 +5,7 @@ import type { HttpCloudflareApiClient } from "../../../packages/deploy/src/http-
 import { CloudflareApiError } from "../../../packages/deploy/src/provisioner/cloudflare.ts";
 import { RequestGuardError } from "../../../packages/deploy/src/provisioner/cloudflare.ts";
 import type { StudioApiEnv } from "./blueprint-do.ts";
+import { CloudflareSignInError } from "./security/cloudflare-sign-in.ts";
 import { looksLikeSignInStandIn } from "./security/cloudflare-stand-in.ts";
 import { asFakeControlPlane, getStudioVerificationClient } from "./deploy-client.ts";
 import type { StudioDeployOptions } from "./deploy-client.ts";
@@ -99,7 +100,8 @@ export async function verifySignInForRoute(
         try {
           await reads[right]();
         } catch (error) {
-          if (!(error instanceof CloudflareApiError) || ![400, 401, 403, 404].includes(error.status)) throw error;
+          const notAllowed = error instanceof CloudflareApiError ? [400, 401, 403, 404].includes(error.status) : false;
+          if (!notAllowed && !(error instanceof CloudflareSignInError && error.accountRefused)) throw error;
           refused.add(right);
         }
       }

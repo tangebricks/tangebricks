@@ -614,13 +614,14 @@ export async function revokePendingDeployToken(
 /**
  * Story 11.21: drops the sealed copy of pending tokens that are no longer active (a Re-check found them invalid, expired
  * or revoked at Cloudflare). Such a token can never connect and no use may decrypt a pending token, so the blob is dead.
+ * Not that of a Cloudflare sign-in (story 16.6): it is still needed to end the access at Cloudflare.
  */
 async function wipeDeadPendingCiphertext(db: D1Like, where: { tokenRef: string } | { orgId: string }): Promise<void> {
   const [column, value] = "tokenRef" in where ? ["token_ref", where.tokenRef] : ["org_id", where.orgId];
   await db
     .prepare(
       `UPDATE deploy_tokens SET ciphertext = NULL, iv = NULL, wrapped_dek = NULL, dek_iv = NULL
-       WHERE ${column} = ? AND pending_at IS NOT NULL AND status <> 'active' AND ciphertext IS NOT NULL`,
+       WHERE ${column} = ? AND pending_at IS NOT NULL AND status <> 'active' AND ciphertext IS NOT NULL AND auth_kind IS NULL`,
     )
     .bind(value)
     .run();
@@ -826,6 +827,7 @@ export async function rotateDeployTokenKek(
     toKek: string;
     orgId?: string;
   },
+  passesLeft = 3,
 ): Promise<RotateKekResult> {
   await ensureStudioD1Schema(db);
 
@@ -852,6 +854,7 @@ export async function rotateDeployTokenKek(
   const oldKekKey = await deriveKekCryptoKey(options.fromKek);
   const newKekKey = await deriveKekCryptoKey(options.toKek);
   const rotatedTokenRefs: string[] = [];
+  let changedMeanwhile = false;
 
   for (const row of rows.results ?? []) {
     if (!row.wrapped_dek || !row.dek_iv) continue;
@@ -881,7 +884,9 @@ export async function rotateDeployTokenKek(
       .run();
 
     if (changedRows(rewrapped) > 0) rotatedTokenRefs.push(row.token_ref);
+    else changedMeanwhile = true;
   }
+  if (changedMeanwhile && passesLeft > 0) rotatedTokenRefs.push(...(await rotateDeployTokenKek(db, options, passesLeft - 1)).rotatedTokenRefs);
 
   return {
     fromKekVersion: options.fromKekVersion,

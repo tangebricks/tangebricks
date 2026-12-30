@@ -1030,7 +1030,7 @@ GET /api/cloudflare/sign-in/:tokenRef
     runs m1 m2 m3 m4
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
-    test resolved.caller.kind === "session" -> exits if !pending with 404
+    calls unfinishedSignIn
     guard cloudflareConnectRefusal(db, resolved.caller, pending.orgId, pending.choice.projectId) -> exits if refused with refused.status
     refuses refused.status if refused
 POST /api/cloudflare/sign-in/:tokenRef/account
@@ -1038,7 +1038,7 @@ POST /api/cloudflare/sign-in/:tokenRef/account
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
-    test caller.kind === "session" -> exits if !pending with 404
+    calls unfinishedSignIn
     guard cloudflareConnectRefusal(db, caller, orgId, choice.projectId) -> exits if refused with refused.status
     refuses refused.status if refused
     calls auditSignIn
@@ -1982,6 +1982,8 @@ studioMcpToolList
     test caller.kind === "mcp_token" -> returned
 typeRefusal
     body 76b81fa4
+unfinishedSignIn
+    test caller.kind !== "session" -> exits if caller.kind !== "session" with its own answer
 upsertPushSubscription
     calls prunePushSubscriptions
 verifyDeployTokenForRoute
@@ -1989,7 +1991,7 @@ verifyDeployTokenForRoute
     guard verifyCloudflareToken(token, account || undefined, { client }) -> returned
     calls notVerified
 verifySignInForRoute
-    body f8059a9c
+    body 8675fde2
     calls notVerified
 writeMcpTokenScopes
     test write.callerRole !== "owner" -> exits if ownerGuard && row.user_role === "owner" with its own answer

@@ -24,6 +24,7 @@ import {
   cloudflareSignInClient,
   endUnfinishedSignIns,
   revokeAtCloudflare,
+  toTheEnd,
 } from "../security/cloudflare-sign-in.ts";
 import { decryptToken, getDeployTokenMetadata, markDeployTokenVerificationStatus, sealDeployToken, changedRows } from "../security/token-vault.ts";
 import { completeTokenConnection } from "./cloudflare-token-connect.ts";
@@ -50,9 +51,14 @@ interface AccountChoice {
   accounts: Array<{ id: string; name: string }>;
   projectId: string | null;
   replaceTokenRef: string | null;
+  /** The session the sign-in was begun in: only it goes on with it. */
+  sessionId: string;
 }
+/** How long one check of an account may take before another choice is taken. */
+const CHECK_MS = 5 * 60 * 1000;
 
 const NOT_FOUND: Refusal = { error: { code: "CLOUDFLARE_SIGN_IN_NOT_FOUND", message: "There is no such unfinished Cloudflare sign-in of yours" } };
+const BEING_CHECKED: Refusal = { error: { code: "CLOUDFLARE_ACCOUNT_BEING_CHECKED", message: "An account is being checked for this sign-in already" } };
 const NOT_SET_UP: Refusal = { error: { code: "CLOUDFLARE_SIGN_IN_NOT_SET_UP", message: "This Studio has no Cloudflare sign-in. Connect with an API token." } };
 
 async function hashOf(state: string): Promise<string> {
@@ -82,17 +88,20 @@ async function listAccounts(send: (request: Request) => Promise<Response>, acces
   }
 }
 
-/** The unfinished sign-in with its choice, for the person who made it only. */
-async function unfinishedSignIn(db: D1Like, tokenRef: string, userId: string) {
+/** The unfinished sign-in with its choice, for the person who made it only, in the same session. */
+async function unfinishedSignIn(db: D1Like, tokenRef: string, caller: StudioCaller) {
+  if (caller.kind !== "session") return null;
   const row = await db
     .prepare(
       `SELECT org_id, scopes, oauth_choice_json FROM deploy_tokens
        WHERE token_ref = ? AND created_by = ? AND auth_kind = 'oauth' AND pending_at IS NOT NULL AND pending_at > ? AND status = 'active'`,
     )
-    .bind(tokenRef, userId, new Date(Date.now() - 60 * 60 * 1000).toISOString())
+    .bind(tokenRef, caller.author.id, new Date(Date.now() - 60 * 60 * 1000).toISOString())
     .first<{ org_id: string; scopes: string; oauth_choice_json: string | null }>();
   if (!row?.oauth_choice_json) return null;
-  return { orgId: row.org_id, scopes: JSON.parse(row.scopes) as string[], choice: JSON.parse(row.oauth_choice_json) as AccountChoice };
+  const { sessionId, accounts, projectId, replaceTokenRef } = JSON.parse(row.oauth_choice_json) as AccountChoice;
+  if (sessionId !== caller.sessionId) return null;
+  return { orgId: row.org_id, scopes: JSON.parse(row.scopes) as string[], choice: { accounts, projectId, replaceTokenRef } };
 }
 
 export function createCloudflareSignInRoutes(appOptions: { readonly deploy?: StudioDeployOptions }) {
@@ -235,50 +244,55 @@ export function createCloudflareSignInRoutes(appOptions: { readonly deploy?: Stu
     const code = c.req.query("code") ?? "";
     if (!code) return failed(c.req.query("error") === "access_denied" ? "CLOUDFLARE_SIGN_IN_CANCELLED" : "CLOUDFLARE_SIGN_IN_FAILED");
 
-    const tokens = await askCloudflareForTokens(c.env, {
-      grant_type: "authorization_code",
-      code,
-      redirect_uri: signIn.redirect_uri,
-      code_verifier: signIn.code_verifier,
-    });
-    if (!tokens.ok) {
-      const why = tokens.clientRefused ? "CLOUDFLARE_SIGN_IN_CLIENT_REFUSED" : "CLOUDFLARE_SIGN_IN_FAILED";
-      await auditSignIn(c, caller, orgId, "failed", { code: why });
-      return failed(why);
-    }
-    // From here on Studio holds access: whatever stops the sign-in gives it back.
-    const giveUp = async (why: string) => {
-      await revokeAtCloudflare(c.env, tokens);
-      await auditSignIn(c, caller, orgId, "failed", { code: why });
-      return failed(why);
+    // From here to the saved row (or the access given back) it goes on also when the person closes the page.
+    const finish = async () => {
+      const tokens = await askCloudflareForTokens(c.env, {
+        grant_type: "authorization_code",
+        code,
+        redirect_uri: signIn.redirect_uri,
+        code_verifier: signIn.code_verifier,
+      });
+      if (!tokens.ok) {
+        const why = tokens.clientRefused ? "CLOUDFLARE_SIGN_IN_CLIENT_REFUSED" : "CLOUDFLARE_SIGN_IN_FAILED";
+        await auditSignIn(c, caller, orgId, "failed", { code: why });
+        return failed(why);
+      }
+      // From here on Studio holds access: whatever stops the sign-in gives it back.
+      const giveUp = async (why: string) => {
+        const revokedAtCloudflare = await revokeAtCloudflare(c.env, tokens);
+        await auditSignIn(c, caller, orgId, "failed", { code: why, revokedAtCloudflare });
+        // The page then says how to take the access away at Cloudflare.
+        return back({ signInError: why, ...(revokedAtCloudflare ? {} : { accessLeft: "1" }) });
+      };
+      try {
+        if (!tokens.refreshToken) return await giveUp("CLOUDFLARE_SIGN_IN_CLIENT_REFUSED");
+        // In the explicit test mode, Cloudflare is reachable only through an injected fetch: never the real API by default.
+        const reachable = studioDeployClientMode(c.env) !== "fake" || appOptions.deploy?.fetch !== undefined;
+        const accounts = reachable ? await listAccounts(send, tokens.accessToken) : null;
+        if (!accounts) return await giveUp("CLOUDFLARE_SIGN_IN_FAILED");
+        if (accounts.length === 0) return await giveUp("CLOUDFLARE_SIGN_IN_NO_ACCOUNT");
+        const refusedNow = await refusedMeanwhile(c, orgId, signIn.project_id);
+        if (refusedNow) return await giveUp(refusedNow.error.code);
+        const choice: AccountChoice = { accounts, projectId: signIn.project_id, replaceTokenRef: signIn.replace_token_ref, sessionId: signIn.session_id };
+        const saved = await sealDeployToken(
+          db,
+          {
+            orgId,
+            createdBy: caller.author.id,
+            plaintextToken: JSON.stringify({ accessToken: tokens.accessToken, refreshToken: tokens.refreshToken }),
+            scopes: (tokens.scopes ?? [...CLOUDFLARE_SIGN_IN_SCOPES]).flatMap((scope) => RIGHT_OF_SCOPE[scope] ?? []),
+            pending: true,
+            signIn: { clientId: signIn.client_id, expiresAt: tokens.expiresAt, choiceJson: JSON.stringify(choice) },
+          },
+          c.env,
+        );
+        return back({ signIn: saved.tokenRef });
+      } catch (error) {
+        console.error("saving a Cloudflare sign-in failed:", error instanceof Error ? error.name : "unknown");
+        return await giveUp("CLOUDFLARE_SIGN_IN_FAILED");
+      }
     };
-    try {
-      if (!tokens.refreshToken) return await giveUp("CLOUDFLARE_SIGN_IN_CLIENT_REFUSED");
-      // In the explicit test mode, Cloudflare is reachable only through an injected fetch: never the real API by default.
-      const reachable = studioDeployClientMode(c.env) !== "fake" || appOptions.deploy?.fetch !== undefined;
-      const accounts = reachable ? await listAccounts(send, tokens.accessToken) : null;
-      if (!accounts) return await giveUp("CLOUDFLARE_SIGN_IN_FAILED");
-      if (accounts.length === 0) return await giveUp("CLOUDFLARE_SIGN_IN_NO_ACCOUNT");
-      const refusedNow = await refusedMeanwhile(c, orgId, signIn.project_id);
-      if (refusedNow) return await giveUp(refusedNow.error.code);
-      const choice: AccountChoice = { accounts, projectId: signIn.project_id, replaceTokenRef: signIn.replace_token_ref };
-      const saved = await sealDeployToken(
-        db,
-        {
-          orgId,
-          createdBy: caller.author.id,
-          plaintextToken: JSON.stringify({ accessToken: tokens.accessToken, refreshToken: tokens.refreshToken }),
-          scopes: (tokens.scopes ?? [...CLOUDFLARE_SIGN_IN_SCOPES]).flatMap((scope) => RIGHT_OF_SCOPE[scope] ?? []),
-          pending: true,
-          signIn: { clientId: signIn.client_id, expiresAt: tokens.expiresAt, choiceJson: JSON.stringify(choice) },
-        },
-        c.env,
-      );
-      return back({ signIn: saved.tokenRef });
-    } catch (error) {
-      console.error("saving a Cloudflare sign-in failed:", error instanceof Error ? error.name : "unknown");
-      return await giveUp("CLOUDFLARE_SIGN_IN_FAILED");
-    }
+    return toTheEnd(finish());
   });
 
   router.get("/api/cloudflare/sign-in/:tokenRef", async (c) => {
@@ -286,7 +300,7 @@ export function createCloudflareSignInRoutes(appOptions: { readonly deploy?: Stu
     if (!resolved.ok) return c.json({ error: resolved.error }, 401);
     const db = c.env.STUDIO_DB;
     await ensureStudioD1Schema(db);
-    const pending = resolved.caller.kind === "session" ? await unfinishedSignIn(db, c.req.param("tokenRef"), resolved.caller.author.id) : null;
+    const pending = await unfinishedSignIn(db, c.req.param("tokenRef"), resolved.caller);
     if (!pending) return c.json(NOT_FOUND, 404);
     const refused = await cloudflareConnectRefusal(db, resolved.caller, pending.orgId, pending.choice.projectId);
     if (refused) return c.json({ error: refused.error }, refused.status);
@@ -300,7 +314,7 @@ export function createCloudflareSignInRoutes(appOptions: { readonly deploy?: Stu
     const tokenRef = c.req.param("tokenRef");
     const db = c.env.STUDIO_DB;
     await ensureStudioD1Schema(db);
-    const pending = caller.kind === "session" ? await unfinishedSignIn(db, tokenRef, caller.author.id) : null;
+    const pending = await unfinishedSignIn(db, tokenRef, caller);
     if (!pending) return c.json(NOT_FOUND, 404);
     const { orgId, choice } = pending;
     const refused = await cloudflareConnectRefusal(db, caller, orgId, choice.projectId);
@@ -314,15 +328,26 @@ export function createCloudflareSignInRoutes(appOptions: { readonly deploy?: Stu
       return c.json({ error: { code: "CLOUDFLARE_ACCOUNT_NOT_OFFERED", message: "Choose one of the accounts you let Studio into at Cloudflare" } }, 400);
     }
     // One choice at a time: the account a sign-in is checked for is the one it is connected with.
+    const now = Date.now();
+    const checkedUntil = now + CHECK_MS;
     const taken = await db
-      .prepare("UPDATE deploy_tokens SET account_id = ?, account_name = ? WHERE token_ref = ? AND org_id = ? AND account_id = '' AND pending_at IS NOT NULL")
-      .bind(account.id, account.name, tokenRef, orgId)
+      .prepare(
+        `UPDATE deploy_tokens SET account_id = ?, account_name = ?, oauth_choice_json = json_set(oauth_choice_json, '$.checkedUntil', ?)
+         WHERE token_ref = ? AND org_id = ? AND pending_at IS NOT NULL AND COALESCE(json_extract(oauth_choice_json, '$.checkedUntil'), 0) < ?`,
+      )
+      .bind(account.id, account.name, checkedUntil, tokenRef, orgId, now)
       .run();
     if (changedRows(taken) === 0) {
-      return c.json({ error: { code: "CLOUDFLARE_ACCOUNT_BEING_CHECKED", message: "An account is being checked for this sign-in already" } }, 409);
+      return c.json(BEING_CHECKED, 409);
     }
     const chooseAgain = () =>
-      db.prepare("UPDATE deploy_tokens SET account_id = '' WHERE token_ref = ? AND org_id = ? AND pending_at IS NOT NULL").bind(tokenRef, orgId).run();
+      db
+        .prepare(
+          `UPDATE deploy_tokens SET account_id = '', oauth_choice_json = json_remove(oauth_choice_json, '$.checkedUntil')
+           WHERE token_ref = ? AND org_id = ? AND pending_at IS NOT NULL AND json_extract(oauth_choice_json, '$.checkedUntil') = ?`,
+        )
+        .bind(tokenRef, orgId, checkedUntil)
+        .run();
     try {
       const standIn = await decryptToken(db, tokenRef, { actor: caller.author.id, deployId: "sign_in", action: "verify" }, c.env, { allowPending: true });
       const verified = await verifySignInForRoute(c.env, standIn, { ...account, rights: pending.scopes }, appOptions.deploy);
@@ -346,6 +371,8 @@ export function createCloudflareSignInRoutes(appOptions: { readonly deploy?: Stu
       }
       const refusedNow = await refusedMeanwhile(c, orgId, choice.projectId);
       if (refusedNow) return c.json({ error: refusedNow.error }, refusedNow.status);
+      // A check that took too long is not the one that counts any more: another account may have been chosen.
+      if (Date.now() >= checkedUntil) return c.json(BEING_CHECKED, 409);
       await markDeployTokenVerificationStatus(db, tokenRef, "active", undefined, { ok: true, status: "active", isGlobalApiKey: false, missingPermissions: [] });
       const metadata = await getDeployTokenMetadata(db, tokenRef, orgId);
       const connected = metadata
