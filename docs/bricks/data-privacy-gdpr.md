@@ -60,8 +60,6 @@ Not attacked:
 | :-- | :-- | :-- | :-- |
 | ALL | `/api/privacy` | * | middleware (apiKeyIdentity), not an endpoint |
 | ALL | `/api/privacy/*` | * | middleware (apiKeyIdentity), not an endpoint |
-| ALL | `/api/privacy` | * | middleware (mcpOAuthIdentity), not an endpoint |
-| ALL | `/api/privacy/*` | * | middleware (mcpOAuthIdentity), not an endpoint |
 | ALL | `/api/privacy` | * | middleware (workspaceMiddleware), not an endpoint |
 | ALL | `/api/privacy` | * | middleware (notSuspended_workspace_context), not an endpoint |
 | ALL | `/api/privacy/*` | * | middleware (workspaceMiddleware), not an endpoint |

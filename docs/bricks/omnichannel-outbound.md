@@ -81,8 +81,6 @@ Not attacked:
 | POST | `/api/message-outbox` | UNAUTH | omnichannel-outbound's outbox read (story 3.3) has its own gate (the deployment's access key or a platform operator) and answers anyone else with the app's 404, like a path that does not exist |
 | ALL | `/api/messages` | * | middleware (apiKeyIdentity), not an endpoint |
 | ALL | `/api/messages/*` | * | middleware (apiKeyIdentity), not an endpoint |
-| ALL | `/api/messages` | * | middleware (mcpOAuthIdentity), not an endpoint |
-| ALL | `/api/messages/*` | * | middleware (mcpOAuthIdentity), not an endpoint |
 | ALL | `/api/messages` | * | middleware (workspaceMiddleware), not an endpoint |
 | ALL | `/api/messages` | * | middleware (notSuspended_workspace_context), not an endpoint |
 | ALL | `/api/messages/*` | * | middleware (workspaceMiddleware), not an endpoint |

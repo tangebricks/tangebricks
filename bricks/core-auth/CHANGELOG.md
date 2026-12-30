@@ -74,6 +74,9 @@ reference app's page does. An app that offers the email change or account deleti
 - A two-factor code confirmed while the user's email is being changed no longer gives a session. The second step now ends
   together with the sign-in it finishes, so the same holds for a password reset and for `POST
   /auth/sessions/revoke-others`.
+- A sign-in belongs to the email it was started for. When the account's email changes before it finishes, it answers as a
+  failed sign-in, with or without two-factor, and the user signs in with the new email (story 14.36). Passkeys are not tied
+  to an email and go on. A sign-in without a passkey or a provider takes one more database statement.
 - `/auth/login`, `/auth/register`, `/auth/logout` and `/auth/magic-link/confirm` copy each session cookie as its own
   `Set-Cookie` line. When Better Auth set two (a sign-in with `rememberMe: false`), they were joined and a browser lost the second.
 - The step-up in front of passkey changes could be skipped with a stolen session: a session cookie written in an unusual

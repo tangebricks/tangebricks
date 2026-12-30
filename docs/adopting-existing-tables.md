@@ -36,8 +36,9 @@ text or as Unix seconds or milliseconds in a number (not in text); local time wi
 invite's `created_at` is compared with it (5 seconds apart still counts as the same membership), so give that in UTC in
 one of these forms too. Keep that format: after a change of it, keys and grants made before no longer match. If the app
 has no such time, return null rather than leave the column out: accepting an invite writes it. A view without
-`joined_at`, or with null, cannot tell memberships apart: keys and invites then follow the current membership only, and
-rbac-policy counts no role grants.
+`joined_at`, or with null, cannot tell memberships apart: keys, invites and your own rbac-policy checks
+(`requirePermission(resource, action)`, `can`) then follow the current membership only, and a custom role grants no brick
+permission.
 
 Rules for the triggers:
 

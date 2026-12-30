@@ -158,6 +158,8 @@ export interface PendingSecondFactor {
   returnTo?: string;
   /** The provider the first step was made with, if it was one. */
   provider?: string;
+  /** The user's email as the first step found it. */
+  email?: string;
 }
 
 const challengeId = async (token: string): Promise<string> => `${CHALLENGE_PREFIX}${await sha256HexString(token)}`;
@@ -172,17 +174,19 @@ export async function createChallenge(db: D1Like, pending: PendingSecondFactor):
   const now = Date.now();
   const at = new Date(now).toISOString();
   const expiresAt = new Date(now + TWO_FACTOR_CHALLENGE_SECONDS * 1000).toISOString();
-  // Story 14.9: nothing is stored for a provider that was unlinked meanwhile (an email change does that), so its challenge
-  // answers as an expired one.
+  // Story 14.9: nothing is stored for a provider that was unlinked meanwhile (an email change does that), nor for an email the
+  // user no longer has (story 14.36), so its challenge answers as an expired one.
   const provider = pending.provider ?? null;
+  const email = pending.email ?? null;
   await db.batch([
     db.prepare(`DELETE FROM "verification" WHERE "value" = ? AND "identifier" LIKE '${CHALLENGE_PREFIX}%' AND "expiresAt" < ?`).bind(pending.userId, at),
     db
       .prepare(
         'INSERT INTO "verification" ("id", "identifier", "value", "expiresAt", "createdAt", "updatedAt") SELECT ?, ?, ?, ?, ?, ? ' +
-          'WHERE ? IS NULL OR EXISTS (SELECT 1 FROM "account" WHERE "userId" = ? AND "providerId" = ?)',
+          'WHERE (? IS NULL OR EXISTS (SELECT 1 FROM "account" WHERE "userId" = ? AND "providerId" = ?)) ' +
+          'AND (? IS NULL OR EXISTS (SELECT 1 FROM "user" WHERE "id" = ? AND "email" = ?))',
       )
-      .bind(crypto.randomUUID(), await challengeId(token), pending.userId, expiresAt, at, at, provider, pending.userId, provider),
+      .bind(crypto.randomUUID(), await challengeId(token), pending.userId, expiresAt, at, at, provider, pending.userId, provider, email, pending.userId, email),
   ]);
   return { token, expiresAt };
 }

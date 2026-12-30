@@ -60,8 +60,6 @@ Not attacked:
 | :-- | :-- | :-- | :-- |
 | ALL | `/api/armor` | * | middleware (apiKeyIdentity), not an endpoint |
 | ALL | `/api/armor/*` | * | middleware (apiKeyIdentity), not an endpoint |
-| ALL | `/api/armor` | * | middleware (mcpOAuthIdentity), not an endpoint |
-| ALL | `/api/armor/*` | * | middleware (mcpOAuthIdentity), not an endpoint |
 | ALL | `/api/armor` | * | middleware (workspaceMiddleware), not an endpoint |
 | ALL | `/api/armor` | * | middleware (notSuspended_workspace_context), not an endpoint |
 | ALL | `/api/armor/*` | * | middleware (workspaceMiddleware), not an endpoint |
