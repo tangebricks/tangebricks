@@ -1625,8 +1625,8 @@ memberOf
     sql "SELECT role FROM studio_org_members WHERE org_id = ? AND user_id = ? LIMIT 1" -> exits if !member with its own answer
     refuses its own answer if !member
 moveApprovalOf
-    refuses { status: built.status } if !built.ok
     test caller.kind !== "mcp_token" -> exits if caller.kind !== "mcp_token" with its own answer
+    refuses { status: built.status } if !built.ok
 normalizeOrgRole
     test role === "editor" -> exits if role === "editor" with its own answer
 personOf
@@ -1661,7 +1661,7 @@ recordStudioAuditLog
     calls isOrgActor
     calls studioAuditLogStatements
 refuseChangedMove
-    body c24606fa
+    body e04f2d8e
 refuseConnectingProject
     body 7ea36d06
 refuseMcpTokenOnOrgRoute

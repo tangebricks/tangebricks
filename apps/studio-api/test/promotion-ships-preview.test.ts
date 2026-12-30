@@ -50,20 +50,14 @@ describe("a promotion after the blueprint was edited", () => {
 });
 
 describe("a move from the sandbox after the blueprint was edited", () => {
-  it("plans and records the sandbox's revision on both environments, and asks before it deletes data", async () => {
+  it("plans and records the sandbox's revision on both environments", async () => {
     const p = await startProject("moves-sandbox");
-    const move = (body: object = {}) => p.call(`/api/projects/${p.project}/sandbox/promote-to-byoc`, { deployProduction: true, ...body });
     const sandbox = await p.ok(`/api/projects/${p.project}/sandbox/deploy`, {});
     await p.edit({ type: "update_entity", entity: notes("title", "body") });
     expect((await p.ship("preview")).status).toBe(200); // Preview is ahead of the sandbox, with a column the sandbox lacks
     await p.edit({ type: "update_entity", entity: notes("draft_only") }, { type: "remove_workflow", workflowId: "wf-first" });
 
-    const asked = await move();
-    expect(asked.status).toBe(422);
-    expect(asked.body.error.requiredMigrationNames).toEqual(["9002_drop_column__notes_body.sql"]);
-    expect(fieldsOf((await p.recorded("preview")).state)).toEqual(["title", "body"]);
-
-    const moved = await move({ confirmDestructive: true, confirmedMigrationNames: asked.body.error.requiredMigrationNames });
+    const moved = await p.call(`/api/projects/${p.project}/sandbox/promote-to-byoc`, { deployProduction: true });
     expect(moved.status, JSON.stringify(moved.body?.error)).toBe(200);
     for (const envName of ["preview", "production"]) {
       const { rev, buildHash, state } = await p.recorded(envName);

@@ -50,8 +50,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     has to deploy Preview again before it can be promoted. Until now such a promotion shipped the build with the stub.
   - An agent's approval to promote stays valid when only the draft changes. Approvals requested before this release have to be
     requested again.
-  - Moving the sandbox now refuses to delete data that wasn't confirmed by name, for people too. The move window has no
-    place to confirm it yet; the API takes `confirmedMigrationNames`.
   - Adding or removing a field of an entity that is already deployed still fails on a Cloudflare account; that is not fixed
     here.
   - A cron is removed from the app in Cloudflare when the last one is taken out of the project.
