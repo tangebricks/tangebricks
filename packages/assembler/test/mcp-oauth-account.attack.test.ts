@@ -1,12 +1,12 @@
 // Story 14.10: what a person does to their account ends the apps they connected, through core-auth's and Better Auth's real
 // routes on the assembled app (mcp-oauth.attack.test.ts changes the rows directly), and the step-up with a real second factor.
 import { beforeEach, expect, test } from "vitest";
-import { totpCode, totpStep } from "../../../bricks/core-auth/src/totp.ts";
 import {
   ORIGIN,
   PASSWORD,
   answer,
   as,
+  authenticatorCode,
   authorizeParams,
   connect,
   count,
@@ -45,7 +45,7 @@ const post = async (who: Person, path: string, body: unknown = {}) => {
 };
 async function twoFactorOn(who: Person): Promise<string> {
   const { secret } = await post(who, "/api/auth/two-factor/setup");
-  await post(who, "/api/auth/two-factor/enable", { code: await totpCode(secret, totpStep(Date.now())) });
+  await post(who, "/api/auth/two-factor/enable", { code: await authenticatorCode(secret) });
   return secret as string;
 }
 
@@ -80,7 +80,7 @@ test("two-factor turned on, and turned off, ends what was connected before", asy
   const during = await connect(alice, wsA);
   expect(await works(during.access)).toBe(200);
   // The code of the current step is used up by turning it on; a code of the next step is accepted a little early.
-  await post(alice, "/api/auth/two-factor/disable", { code: await totpCode(secret, totpStep(Date.now()) + 1) });
+  await post(alice, "/api/auth/two-factor/disable", { code: await authenticatorCode(secret, 1) });
   await over(during);
 });
 
@@ -103,7 +103,7 @@ test("a person with two-factor needs the second factor from the last 10 minutes 
   const verified = await send("/api/auth/two-factor/verify", {
     method: "POST",
     headers: { "content-type": "application/json", origin: ORIGIN },
-    body: JSON.stringify({ challenge, code: await totpCode(secret, totpStep(Date.now()) + 1) }),
+    body: JSON.stringify({ challenge, code: await authenticatorCode(secret, 1) }),
   });
   expect(verified.status, await verified.clone().text()).toBe(200);
   const cookie = verified.headers

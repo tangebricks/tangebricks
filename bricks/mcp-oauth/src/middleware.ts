@@ -9,8 +9,8 @@ import { isSecureAddress, issuerOf, resourceOf } from "./http.ts";
 import type { McpOAuthEnv } from "./http.ts";
 import { ACCESS_LIMIT, UNKNOWN_ACCESS_LIMIT, addressOf, countRequest } from "./limits.ts";
 
-export const PROTECTED_RESOURCE_PATH = "/.well-known/oauth-protected-resource/mcp";
-export const MCP_OAUTH_SCOPES = ["read", "write"] as const;
+const PROTECTED_RESOURCE_PATH = "/.well-known/oauth-protected-resource/mcp";
+const MCP_OAUTH_SCOPES = ["read", "write"] as const;
 
 const isSafe = (method: string) => ["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase());
 

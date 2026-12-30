@@ -14,7 +14,7 @@ export const db = env.DB as unknown as D1Like;
 export const testEnv = { ...(env as unknown as Record<string, unknown>), MCP_OAUTH_SECRET: "test-only-mcp-oauth-secret-0123456789abcdef" };
 
 const entry = import.meta.glob("../../../../out/mcp-oauth/src/index.ts") as Record<string, () => Promise<{ default: App }>>;
-export const app = (await Object.values(entry)[0]?.())?.default as App;
+const app = (await Object.values(entry)[0]?.())?.default as App;
 const sql = import.meta.glob("../../../../out/mcp-oauth/migrations/*.sql", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 
 export type Json = Record<string, any>;
@@ -173,7 +173,7 @@ export async function consent(
   return answer(who, { ...hiddenFields(text), workspace: ws, access, decision: "allow" });
 }
 
-export const token = async (form: Record<string, string>) => {
+const token = async (form: Record<string, string>) => {
   const res = await postForm("/api/mcp-oauth/token", form);
   return { status: res.status, json: (await res.json()) as Json };
 };
@@ -237,3 +237,14 @@ export async function mcp(
 export const callTool = (bearer: string, name: string, args: Json = {}) => mcp(bearer, "tools/call", { name, arguments: args });
 /** The HTTP status /mcp answers to a harmless request with this token: 200 while the connection works. */
 export const works = async (bearer: string) => (await mcp(bearer, "tools/list")).status;
+
+/** What an authenticator app shows for this secret (RFC 6238), now or some 30-second steps ahead. */
+export async function authenticatorCode(secret: string, ahead = 0): Promise<string> {
+  const bits = [...secret].map((ch) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(ch).toString(2).padStart(5, "0")).join("");
+  const bytes = Uint8Array.from(bits.match(/.{8}/g)!, (byte) => parseInt(byte, 2));
+  const key = await crypto.subtle.importKey("raw", bytes, { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
+  const counter = new DataView(new ArrayBuffer(8));
+  counter.setBigUint64(0, BigInt(Math.floor(Date.now() / 30_000) + ahead));
+  const mac = new DataView(await crypto.subtle.sign("HMAC", key, counter.buffer));
+  return String((mac.getUint32(mac.getUint8(19) & 15) & 0x7fffffff) % 1_000_000).padStart(6, "0");
+}

@@ -1,7 +1,7 @@
 const encoder = new TextEncoder();
 
 /** The name of the brick's own secret; it signs client ids, codes, refresh tokens, consent forms and security stamps. */
-export const MCP_OAUTH_SECRET_NAME = "MCP_OAUTH_SECRET";
+const MCP_OAUTH_SECRET_NAME = "MCP_OAUTH_SECRET";
 
 /** The brick's secret, or null when it is missing or too short to protect anything. */
 export function oauthSecret(env: unknown): string | null {

@@ -10,7 +10,7 @@ import type { McpOAuthEnv, McpOAuthRouteOptions, SignedIn } from "./http.ts";
 import { html, message, page } from "./page.ts";
 import type { Markup } from "./page.ts";
 
-export const CONSENT_SIGN_IN_SECONDS = 600;
+const CONSENT_SIGN_IN_SECONDS = 600;
 const PARAMETERS = ["response_type", "client_id", "redirect_uri", "scope", "state", "code_challenge", "code_challenge_method", "resource"] as const;
 
 interface AuthorizeRequest {

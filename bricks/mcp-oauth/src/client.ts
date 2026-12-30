@@ -5,7 +5,7 @@ import { base64url, fromBase64url, mac, macMatches } from "./crypto.ts";
 
 export const MAX_CLIENT_ID_CHARS = 2000;
 export const MAX_REDIRECT_URIS = 5;
-export const MAX_REDIRECT_URI_CHARS = 512;
+const MAX_REDIRECT_URI_CHARS = 512;
 export const UNNAMED_CLIENT = "An app without a name";
 
 export interface OAuthClient {

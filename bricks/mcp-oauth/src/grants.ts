@@ -11,9 +11,9 @@ export const MAX_GRANTS_PER_USER = 50;
 export const ACCESS_TOKEN_PREFIX = "mcpat_";
 
 export type GrantScope = "read" | "read write";
-export type GrantRole = "member" | "admin";
+type GrantRole = "member" | "admin";
 
-export interface GrantRow {
+interface GrantRow {
   id: string;
   workspace_id: string;
   user_id: string;
@@ -207,7 +207,7 @@ export async function createGrant(db: D1Like, secret: string, g: NewGrant, now: 
   return made ? code.value : null;
 }
 
-export interface IssuedTokens {
+interface IssuedTokens {
   accessToken: string;
   refreshToken: string;
   expiresIn: number;
