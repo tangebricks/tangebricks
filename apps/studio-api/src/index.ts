@@ -3308,7 +3308,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
 
     const resultBody = (await previewRes.json()) as StepRehearsalResult;
-    const gone = await refuseReportOfGoneProject(db, project, signing, { wholeRuns: [resultBody.runId] });
+    const gone = await refuseReportOfGoneProject(db, project, signing, { run: resultBody.runId });
     if (gone) return gone;
     if (previewRes.status !== 200) {
       return c.json(resultBody, previewRes.status as 400 | 401 | 403 | 422);
@@ -3643,7 +3643,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
 
     const resultBody = (await workerRes.json()) as WorkflowRunResponse;
-    const gone = await refuseReportOfGoneProject(db, project, signing, { wholeRuns: [resultBody.runId] });
+    const gone = await refuseReportOfGoneProject(db, project, signing, { run: resultBody.runId });
     if (gone) return gone;
     if (workerRes.status !== 200) {
       return c.json(resultBody, workerRes.status as 400 | 401 | 403 | 422);
@@ -4374,7 +4374,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
 
     const resultBody = (await workerRes.json()) as Record<string, unknown>;
-    const gone = await refuseReportOfGoneProject(db, project, signing, { wholeRuns: [resultBody.runId] });
+    const gone = await refuseReportOfGoneProject(db, project, signing, { run: resultBody.runId });
     if (gone) return gone;
     if (workerRes.status !== 200) {
       return c.json(resultBody, workerRes.status as 400 | 401 | 404 | 422);

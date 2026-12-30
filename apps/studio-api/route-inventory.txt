@@ -690,7 +690,7 @@ POST /api/projects/:project/telemetry/webhook
     csrf NOT CHECKED
     guard verifyTelemetryWebhook(rawBody, signatureHeader, secret) -> returned
     refuses 401 if !reporter
-    guard refuseReportOfGoneProject(db, project, reporter, { runs: payload.run ? [payload.run.runId] : [], events: persistedEvents.map((ev) => ev.eventId), logs: persistedLogs.map((log) => log.logId)}) -> exits if gone with its own answer
+    calls writeReport
 GET /api/projects/:project/telemetry/events
     runs m1 m2 m3
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
@@ -704,7 +704,7 @@ POST /api/projects/:project/telemetry/reconcile
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
-    guard refuseReportOfGoneProject(db, project, reporter, { runs: pulledRuns.map((run) => run.runId), events: persistedEvents.map((ev) => ev.eventId)}) -> exits if gone with its own answer
+    calls writeReport
 POST /api/projects/:project/workflows/:workflowId/nodes/:nodeId/test-step
     runs m1 m2 m3
     csrf refused
@@ -713,7 +713,7 @@ POST /api/projects/:project/workflows/:workflowId/nodes/:nodeId/test-step
     refuses 403 if targetEnv === "production"
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", requestedOrgId) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
-    guard refuseReportOfGoneProject(db, project, signing, { wholeRuns: [resultBody.runId] }) -> exits if gone with its own answer
+    guard refuseReportOfGoneProject(db, project, signing, { run: resultBody.runId }) -> exits if gone with its own answer
     refuses previewRes.status as 400 | 401 | 403 | 422 if previewRes.status !== 200
     calls recordStudioAuditLog
 POST /api/projects/:project/workflows/:workflowId/runs
@@ -772,7 +772,7 @@ POST /api/projects/:project/runs/:runId/rerun
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", typeof rawBody.orgId === "string" ? rawBody.orgId : (c.req.query("orgId") ?? c.req.header("x-org-id"))) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
-    guard refuseReportOfGoneProject(db, project, signing, { wholeRuns: [resultBody.runId] }) -> exits if gone with its own answer
+    guard refuseReportOfGoneProject(db, project, signing, { run: resultBody.runId }) -> exits if gone with its own answer
     refuses workerRes.status as 400 | 401 | 404 | 422 if workerRes.status !== 200
     calls recordStudioAuditLog
 POST /api/orgs/:orgId/cloudflare-tokens
@@ -1450,7 +1450,7 @@ handleExecuteWorkflowRun
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", requestedOrgId) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
     refuses 403 if testMode && targetEnv === "production"
-    guard refuseReportOfGoneProject(db, project, signing, { wholeRuns: [resultBody.runId] }) -> exits if gone with its own answer
+    guard refuseReportOfGoneProject(db, project, signing, { run: resultBody.runId }) -> exits if gone with its own answer
     refuses workerRes.status as 400 | 401 | 403 | 422 if workerRes.status !== 200
     calls recordStudioAuditLog
 handleGetOrgAuditLogs
@@ -1525,7 +1525,7 @@ handleStudioLogsIngest
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", (typeof rawBody.orgId === "string" ? rawBody.orgId : undefined) ?? c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
-    guard refuseReportOfGoneProject(db, project, reporter, { logs: insertedEntries.map((entry) => entry.logId) }) -> exits if gone with its own answer
+    calls writeReport
 handleStudioLogsRead
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -1631,7 +1631,7 @@ refuseOtherOrgProject
 refuseProjectName
     body b42dd004
 refuseReportOfGoneProject
-    body 79cb299e
+    body cb0d08e3
 refuseRollbackTargetIfNotSucceeded
     body d0a72b47
     guard rollbackTargetRefusal(target) -> exits if !refusal with its own answer
@@ -1722,5 +1722,7 @@ writeOrgInvite
     guard callerStillAllowedSql(roles) -> returned
     guard callerStillAllowedSql(owners) -> returned
     guard callerStillAllowedSql(roles) -> exits if inserted.meta.changes > 0 with its own answer
+writeReport
+    guard refuseReportOfGoneProject(db, project, reporter, { rows }) -> returned
 writeSecretRefs
     calls recordStudioAuditLog

@@ -4,14 +4,14 @@ import { readProjectLogs } from "../telemetry-reads.ts";
 import { PROJECT_SLUG_PATTERN } from "@tangebricks/blueprint";
 import { getBlueprintStub } from "../blueprint-stub.ts";
 import { heldProject, projectSecrets, signingSecretNotConfigured } from "../project-signing.ts";
-import { refuseReportOfGoneProject } from "../telemetry-scope.ts";
+import { writeReport } from "../telemetry-scope.ts";
 import { authorizeProjectAccess, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
 import { decryptSecretValue } from "../secrets-vault.ts";
 import { DeployEnvNameSchema } from "../../../../packages/deploy/src/target.ts";
 import { LogLevelSchema, insertStructuredLog } from "@tangebricks/telemetry";
-import type { LogLevel, RawStructuredLogInput, StructuredLogEntry } from "@tangebricks/telemetry";
+import type { LogLevel, RawStructuredLogInput, StructuredLogEntry, TelemetryIdClaim } from "@tangebricks/telemetry";
 
 // --- Story 6.3: Structured Logs & Errors Panel Routes ---
 
@@ -193,35 +193,38 @@ const handleStudioLogsIngest = async (c: import("hono").Context<{ Bindings: Stud
   }
 
   const reporter = await heldProject(db, project, authz.orgId);
-  for (const item of rawEntries) {
-    if (!item || typeof item !== "object") continue;
-    const parsedLevel = LogLevelSchema.safeParse(item.level ?? "info");
-    const level: LogLevel = parsedLevel.success ? parsedLevel.data : "info";
-    const message = typeof item.message === "string" ? item.message : "";
-    if (!message.trim()) continue;
+  const rows: TelemetryIdClaim[] = [];
+  const refused = await writeReport(db, project, reporter, rows, async () => {
+    for (const item of rawEntries) {
+      if (!item || typeof item !== "object") continue;
+      const parsedLevel = LogLevelSchema.safeParse(item.level ?? "info");
+      const level: LogLevel = parsedLevel.success ? parsedLevel.data : "info";
+      const message = typeof item.message === "string" ? item.message : "";
+      if (!message.trim()) continue;
 
-    const entryInput: RawStructuredLogInput = {
-      ...(typeof item.logId === "string" ? { logId: item.logId } : {}),
-      ...(typeof item.ts === "string" ? { ts: item.ts } : {}),
-      level,
-      message,
-      runId: typeof item.runId === "string" ? item.runId : null,
-      workflowId: typeof item.workflowId === "string" ? item.workflowId : null,
-      revision: typeof item.revision === "number" ? item.revision : null,
-      nodeId: typeof item.nodeId === "string" ? item.nodeId : null,
-      brickId: typeof item.brickId === "string" ? item.brickId : null,
-      workspaceId: typeof item.workspaceId === "string" ? item.workspaceId : null,
-      requestId: typeof item.requestId === "string" ? item.requestId : null,
-      fields: typeof item.fields === "object" && item.fields !== null && !Array.isArray(item.fields) ? (item.fields as Record<string, unknown>) : {},
-      errorStack: typeof item.errorStack === "string" ? item.errorStack : null,
-      envName,
-    };
+      const entryInput: RawStructuredLogInput = {
+        ...(typeof item.logId === "string" ? { logId: item.logId } : {}),
+        ...(typeof item.ts === "string" ? { ts: item.ts } : {}),
+        level,
+        message,
+        runId: typeof item.runId === "string" ? item.runId : null,
+        workflowId: typeof item.workflowId === "string" ? item.workflowId : null,
+        revision: typeof item.revision === "number" ? item.revision : null,
+        nodeId: typeof item.nodeId === "string" ? item.nodeId : null,
+        brickId: typeof item.brickId === "string" ? item.brickId : null,
+        workspaceId: typeof item.workspaceId === "string" ? item.workspaceId : null,
+        requestId: typeof item.requestId === "string" ? item.requestId : null,
+        fields: typeof item.fields === "object" && item.fields !== null && !Array.isArray(item.fields) ? (item.fields as Record<string, unknown>) : {},
+        errorStack: typeof item.errorStack === "string" ? item.errorStack : null,
+        envName,
+      };
 
-    const persisted = await insertStructuredLog(db, entryInput, { secretValues }, { projectId: project });
-    insertedEntries.push(persisted);
-  }
-  const gone = await refuseReportOfGoneProject(db, project, reporter, { logs: insertedEntries.map((entry) => entry.logId) });
-  if (gone) return gone;
+      const persisted = await insertStructuredLog(db, entryInput, { secretValues }, { projectId: project });
+      insertedEntries.push(persisted);
+      rows.push({ table: "px_logs", id: persisted.logId, workspaceId: persisted.workspaceId ?? null, projectId: project });
+    }
+  });
+  if (refused) return refused;
 
   let broadcastedCount = 0;
   if (insertedEntries.length > 0) {

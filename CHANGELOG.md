@@ -50,7 +50,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **After the upgrade, deploy every environment once, production too.** An app keeps working and reporting until then with
     the secrets it has; the deploy replaces them, also when nothing else changed. If you or a script use an app's access
     key, it changes with that deploy.
-  - Do the same after you restore Studio's own database to a point before the upgrade.
+  - Do the same after you restore Studio's own database to an earlier point.
   - A script that made these secrets from the root secret and the project's name gets them from `projectSecrets`
     (apps/studio-api/src/project-signing.ts) instead. A run report for a project that Studio does not have is refused.
     Studio takes reports only from the apps it deployed itself.

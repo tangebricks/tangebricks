@@ -3,7 +3,7 @@
 import { STUDIO_PREVIEW_WORKSPACE } from "./preview-workspace.ts";
 import type { D1Like } from "@tangebricks/sdk";
 import { TelemetryWriteRefusedError, ensureTelemetryTables } from "@tangebricks/telemetry";
-import type { TelemetryScope } from "@tangebricks/telemetry";
+import type { TelemetryIdClaim, TelemetryScope } from "@tangebricks/telemetry";
 import { projectRemoved } from "./project-claim.ts";
 import type { HeldProject } from "./project-signing.ts";
 
@@ -42,6 +42,19 @@ export const idCollisionResponse = (claim: { table: string; id: string }) =>
     { status: 409 },
   );
 
+const ID_COLUMN = { px_runs: "run_id", px_step_events: "event_id", px_logs: "log_id" } as const;
+
+/** The same id named twice in one payload for different workspaces, or null: the second would be refused half-way. */
+export function idNamedTwice(claims: readonly TelemetryIdClaim[]): TelemetryIdClaim | null {
+  const seen = new Map<string, string | null>();
+  for (const claim of claims) {
+    const key = `${claim.table} ${claim.id}`;
+    if (seen.has(key) && seen.get(key) !== claim.workspaceId) return claim;
+    seen.set(key, claim.workspaceId);
+  }
+  return null;
+}
+
 /**
  * Story 14.37: asked once the rows of a report are written. A project deleted while they were being written may have been
  * emptied before the last of them, and its name may be another project's by now: the rows are taken out again and the report
@@ -51,26 +64,43 @@ export async function refuseReportOfGoneProject(
   db: D1Like,
   project: string,
   reporter: HeldProject | null,
-  written: {
-    runs?: readonly string[];
-    events?: readonly string[];
-    logs?: readonly string[];
-    /** Runs made by Studio itself: all their rows. */ wholeRuns?: readonly unknown[];
-  },
+  written: { rows: readonly TelemetryIdClaim[] } | { /** A run made by Studio itself: all its rows. */ run: unknown },
 ): Promise<Response | null> {
   if (await reporter?.stillThere()) return null;
-  const whole = (written.wholeRuns ?? []).filter((id) => typeof id === "string");
-  const remove = (table: string, column: string, ids: readonly string[]) =>
-    ids.map((id) => db.prepare(`DELETE FROM ${table} WHERE project_id = ? AND ${column} = ?`).bind(project, id));
-  const removals = [
-    ...["px_runs", "px_step_events", "px_logs"].flatMap((table) => remove(table, "run_id", whole)),
-    ...remove("px_runs", "run_id", written.runs ?? []),
-    ...remove("px_step_events", "event_id", written.events ?? []),
-    ...remove("px_logs", "log_id", written.logs ?? []),
-  ];
+  const removals =
+    "rows" in written
+      ? written.rows.map(({ table, id, workspaceId }) =>
+          db.prepare(`DELETE FROM ${table} WHERE project_id = ? AND ${ID_COLUMN[table]} = ? AND workspace_id IS ?`).bind(project, id, workspaceId),
+        )
+      : typeof written.run === "string"
+        ? Object.keys(ID_COLUMN).map((table) => db.prepare(`DELETE FROM ${table} WHERE project_id = ? AND run_id = ?`).bind(project, written.run))
+        : [];
   if (removals.length > 0) await db.batch(removals);
   const { status, error } = projectRemoved(project);
   return Response.json({ error }, { status });
+}
+
+/**
+ * Writes a report's rows and then asks the above, also when a write failed after others were stored. `rows` is read after the
+ * writes, so a row may be added to it as it is written. Null when the rows are the project's to keep.
+ */
+export async function writeReport(
+  db: D1Like,
+  project: string,
+  reporter: HeldProject | null,
+  rows: readonly TelemetryIdClaim[],
+  write: () => Promise<void>,
+): Promise<Response | null> {
+  const check = () => refuseReportOfGoneProject(db, project, reporter, { rows });
+  let refused: Response | null;
+  try {
+    refused = await refusedWriteAs409(write);
+  } catch (error) {
+    const gone = await check();
+    if (gone) return gone;
+    throw error;
+  }
+  return (await check()) ?? refused;
 }
 
 /** Runs a group of telemetry writes, answering 409 for a refused write instead of letting it become a 500. */

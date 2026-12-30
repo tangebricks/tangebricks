@@ -3,14 +3,13 @@ import { Hono } from "hono";
 import { PROJECT_SLUG_PATTERN } from "@tangebricks/blueprint";
 import { getBlueprintStub } from "../blueprint-stub.ts";
 import { heldProject, reporterOf, secretsToCallApp, signingSecretNotConfigured } from "../project-signing.ts";
-import { idCollisionResponse, refuseReportOfGoneProject, refusedWriteAs409, studioTelemetryScope } from "../telemetry-scope.ts";
+import { idCollisionResponse, idNamedTwice, studioTelemetryScope, writeReport } from "../telemetry-scope.ts";
 import { authorizeProjectAccess, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
 import {
   TELEMETRY_SIGNATURE_HEADER,
   TelemetryWebhookPayloadSchema,
-  TelemetryWriteRefusedError,
   ensureTelemetryTables,
   findTelemetryIdCollision,
   insertStepEvent,
@@ -118,39 +117,19 @@ export function createTelemetryRoutes() {
     const persistedEvents: StepEvent[] = [];
     const persistedLogs: StructuredLogEntry[] = [];
     // Refuse the whole payload, before writing any of it, when one of its ids is held by another workspace or project.
-    const webhookCollision = await findTelemetryIdCollision(db, [
+    const rows = [
       ...(payload.run ? [{ table: "px_runs" as const, id: payload.run.runId, workspaceId: payload.run.workspaceId, projectId: project }] : []),
       ...payload.events.map((ev) => ({ table: "px_step_events" as const, id: ev.eventId, workspaceId: ev.workspaceId, projectId: project })),
       ...(payload.logs ?? []).map((log) => ({ table: "px_logs" as const, id: log.logId, workspaceId: log.workspaceId ?? null, projectId: project })),
-    ]);
+    ];
+    const webhookCollision = idNamedTwice(rows) ?? (await findTelemetryIdCollision(db, rows));
     if (webhookCollision) return idCollisionResponse(webhookCollision);
-    try {
-      if (payload.run) {
-        await upsertRunRecord(db, payload.run, stamp);
-      }
-      for (const ev of payload.events) {
-        const saved = await insertStepEvent(db, ev, stamp);
-        persistedEvents.push(saved);
-      }
-      for (const logItem of payload.logs ?? []) {
-        const savedLog = await insertStructuredLog(db, logItem, {}, stamp);
-        persistedLogs.push(savedLog);
-      }
-    } catch (error) {
-      if (error instanceof TelemetryWriteRefusedError) {
-        return c.json(
-          { error: { code: error.kind === "ID_COLLISION" ? "ID_COLLISION" : "TELEMETRY_WRITE_REFUSED", message: error.message } },
-          error.kind === "ID_COLLISION" ? 409 : 400,
-        );
-      }
-      throw error;
-    }
-    const gone = await refuseReportOfGoneProject(db, project, reporter, {
-      runs: payload.run ? [payload.run.runId] : [],
-      events: persistedEvents.map((ev) => ev.eventId),
-      logs: persistedLogs.map((log) => log.logId),
+    const refused = await writeReport(db, project, reporter, rows, async () => {
+      if (payload.run) await upsertRunRecord(db, payload.run, stamp);
+      for (const ev of payload.events) persistedEvents.push(await insertStepEvent(db, ev, stamp));
+      for (const logItem of payload.logs ?? []) persistedLogs.push(await insertStructuredLog(db, logItem, {}, stamp));
     });
-    if (gone) return gone;
+    if (refused) return refused;
 
     const stub = getBlueprintStub(c.env, project);
     const doRes = await stub.fetch(`http://blueprint-do/telemetry?project=${encodeURIComponent(project)}`, {
@@ -378,26 +357,18 @@ export function createTelemetryRoutes() {
     const stamp = { projectId: project };
     const pulledRuns = (pulled.runs ?? []).filter((run) => run?.workspaceId === workspaceId);
     const pulledEvents = (pulled.events ?? []).filter((ev) => ev?.workspaceId === workspaceId);
-    const reconcileCollision = await findTelemetryIdCollision(db, [
+    const rows = [
       ...pulledRuns.map((run) => ({ table: "px_runs" as const, id: run.runId, workspaceId, projectId: project })),
       ...pulledEvents.map((ev) => ({ table: "px_step_events" as const, id: ev.eventId, workspaceId, projectId: project })),
-    ]);
+    ];
+    const reconcileCollision = await findTelemetryIdCollision(db, rows);
     if (reconcileCollision) return idCollisionResponse(reconcileCollision);
     const persistedEvents: StepEvent[] = [];
-    const reconcileRefused = await refusedWriteAs409(async () => {
-      for (const run of pulledRuns) {
-        await upsertRunRecord(db, run, stamp);
-      }
-      for (const ev of pulledEvents) {
-        persistedEvents.push(await insertStepEvent(db, ev, stamp));
-      }
+    const reconcileRefused = await writeReport(db, project, reporter, rows, async () => {
+      for (const run of pulledRuns) await upsertRunRecord(db, run, stamp);
+      for (const ev of pulledEvents) persistedEvents.push(await insertStepEvent(db, ev, stamp));
     });
     if (reconcileRefused) return reconcileRefused;
-    const gone = await refuseReportOfGoneProject(db, project, reporter, {
-      runs: pulledRuns.map((run) => run.runId),
-      events: persistedEvents.map((ev) => ev.eventId),
-    });
-    if (gone) return gone;
 
     const stub = getBlueprintStub(c.env, project);
     await stub.fetch(`http://blueprint-do/telemetry?project=${encodeURIComponent(project)}`, {

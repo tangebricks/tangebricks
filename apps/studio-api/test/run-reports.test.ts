@@ -125,33 +125,81 @@ describe("run reports and a project that changes hands", () => {
     }
   });
 
-  test("a pull that ends after the name went to another organization leaves no rows", async () => {
-    const name = newName("pull");
-    const { headers, orgId } = await ensureTestProjectToken(studioEnv, name);
-    await db
-      .prepare(
-        `INSERT INTO deployments (deploy_id, project_id, org_id, env_name, revision, build_hash, code_hash, graph_hash, action, worker_url, version_id, database_id, actor_id, state_json, created_at)
-         VALUES (?, ?, ?, 'preview', 1, 'b', 'c', 'g', 'deploy', 'https://app.example.test', 'v', 'd', 'u', '{}', 'now')`,
-      )
-      .bind(newName("dep"), name, orgId)
-      .run();
+  test("a report or a batch of logs that fails half-way after the name went to another organization leaves no rows", async () => {
+    const name = newName("half");
+    await ensureTestProjectToken(studioEnv, name);
+    const { webhook } = await secretsOfProject(studioEnv, name);
     const runId = newName("run");
-    const realFetch = globalThis.fetch;
-    globalThis.fetch = (async () => {
+    // The new project has a line under the id of the report's last one, so the report's last write is refused.
+    const taken = before(/INTO px_step_events/i, async () => {
       await handOver(name);
-      return Response.json({ runs: [run(runId)], events: [event(runId)] });
-    }) as typeof fetch;
-    try {
-      const body = JSON.stringify({ workspaceId: `ws_${runId}` });
-      const res = await app.request(
-        `/api/projects/${name}/telemetry/reconcile`,
-        { method: "POST", headers: { ...headers, "content-type": "application/json" }, body },
-        studioEnv,
-      );
-      expect(res.status, await res.clone().text()).toBe(404);
-      expect(await rowsOf(name)).toBe(0);
-    } finally {
-      globalThis.fetch = realFetch;
+      await db
+        .prepare(
+          "INSERT INTO px_logs (log_id, ts, level, message, workspace_id, fields_json, project_id) VALUES (?, 'now', 'info', 'theirs', 'ws_next', '{}', ?)",
+        )
+        .bind(`log_${runId}`, name)
+        .run();
+    });
+    const res = await report(name, { run: run(runId), events: [event(runId)], logs: [log(runId)] }, webhook, taken);
+    expect(res.status, await res.clone().text()).toBe(404);
+    expect(await rowsOf(name), "only the new project's own line").toBe(1);
+
+    const other = newName("half");
+    const second = await ensureTestProjectToken(studioEnv, other);
+    const line = (workspaceId: string) => ({ logId: `log_${other}`, message: "said", workspaceId });
+    const logs = await app.request(
+      `/api/projects/${other}/environments/preview/logs`,
+      {
+        method: "POST",
+        headers: { ...second.headers, "content-type": "application/json", origin: "http://localhost" },
+        body: JSON.stringify({ entries: [line("ws_a"), line("ws_b")] }),
+      },
+      before(/INTO px_logs/i, () => handOver(other)),
+    );
+    expect(logs.status, await logs.clone().text()).toBe(404);
+    expect(await rowsOf(other)).toBe(0);
+  });
+
+  test("a report that names one id for two workspaces is refused before anything is written", async () => {
+    const name = newName("twice");
+    await ensureTestProjectToken(studioEnv, name);
+    const { webhook } = await secretsOfProject(studioEnv, name);
+    const runId = newName("run");
+    const res = await report(name, { events: [event(runId), { ...event(runId), workspaceId: "ws_b" }] }, webhook);
+    expect(res.status, await res.clone().text()).toBe(409);
+    expect(await rowsOf(name)).toBe(0);
+    expect((await report(name, { events: [event(runId), event(runId)] }, webhook)).status, "the same event twice").toBe(200);
+  });
+
+  test("a pull that ends, or fails half-way, after the name went to another organization leaves no rows", async () => {
+    for (const bad of [false, true]) {
+      const name = newName("pull");
+      const { headers, orgId } = await ensureTestProjectToken(studioEnv, name);
+      await db
+        .prepare(
+          `INSERT INTO deployments (deploy_id, project_id, org_id, env_name, revision, build_hash, code_hash, graph_hash, action, worker_url, version_id, database_id, actor_id, state_json, created_at)
+         VALUES (?, ?, ?, 'preview', 1, 'b', 'c', 'g', 'deploy', 'https://app.example.test', 'v', 'd', 'u', '{}', 'now')`,
+        )
+        .bind(newName("dep"), name, orgId)
+        .run();
+      const runId = newName("run");
+      const realFetch = globalThis.fetch;
+      globalThis.fetch = (async () => {
+        await handOver(name);
+        return Response.json({ runs: [run(runId)], events: [event(runId), ...(bad ? [{ ...event(runId, 2), status: "unheard-of" }] : [])] });
+      }) as typeof fetch;
+      try {
+        const body = JSON.stringify({ workspaceId: `ws_${runId}` });
+        const res = await app.request(
+          `/api/projects/${name}/telemetry/reconcile`,
+          { method: "POST", headers: { ...headers, "content-type": "application/json" }, body },
+          studioEnv,
+        );
+        expect(res.status, await res.clone().text()).toBe(404);
+        expect(await rowsOf(name)).toBe(0);
+      } finally {
+        globalThis.fetch = realFetch;
+      }
     }
   });
 
