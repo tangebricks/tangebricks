@@ -9,8 +9,11 @@ import type { StudioApiEnv } from "../src/index.ts";
 import { promotedKitHash } from "../src/deploy-kits.ts";
 import { FUNNEL_METADATA_MAX_BYTES } from "../src/security/funnel-metadata.ts";
 import {
+  connectPendingDeployToken,
+  listPendingDeployTokenRefs,
   listProjectDeployEnvironments,
   markDeployTokenVerificationStatus,
+  revokePendingDeployToken,
   sealDeployToken,
   upsertProjectDeployEnvironments,
 } from "../src/security/token-vault.ts";
@@ -117,6 +120,16 @@ async function pendingRef(w: World, who: { token: string }): Promise<string> {
 /** Records the rows of B's project under A. */
 async function mismatch(w: World): Promise<void> {
   await db.prepare("UPDATE project_environments SET org_id = ? WHERE project_id = ?").bind(w.orgA, w.project).run();
+}
+
+/** An active token of the organization, sealed directly. */
+async function usableToken(orgId: string): Promise<string> {
+  const sealed = await sealDeployToken(
+    db,
+    { orgId, accountId: ACCOUNT_A, accountName: "A", plaintextToken: GOOD_TOKEN, scopes: [], createdBy: "test" },
+    studioEnv,
+  );
+  return sealed.tokenRef;
 }
 
 beforeAll(async () => {
@@ -239,7 +252,7 @@ describe("the write keeps the organization of a row", () => {
       projectIds: [w.project, w.ownProject, `nobody-${tag()}`],
       accountId: ACCOUNT_A,
       accountName: "A",
-      tokenRef: "tok_a",
+      tokenRef: await usableToken(w.orgA),
     });
     expect(written.map((e) => [e.projectId, e.envName])).toEqual([
       [w.ownProject, "preview"],
@@ -257,7 +270,7 @@ describe("the write keeps the organization of a row", () => {
       projectIds: [w.project],
       accountId: ACCOUNT_B,
       accountName: "B",
-      tokenRef: "tok_b",
+      tokenRef: await usableToken(w.orgB),
     });
     expect(written).toEqual([]);
     expect(await envRows(w.project)).toEqual(before);
@@ -278,7 +291,7 @@ describe("the write keeps the organization of a row", () => {
       projectIds: projects,
       accountId: ACCOUNT_A,
       accountName: "A",
-      tokenRef: "tok_a",
+      tokenRef: await usableToken(w.orgA),
     });
     expect(written).toHaveLength(60);
   });
@@ -424,7 +437,7 @@ describe("bodies, replaced tokens and event metadata", () => {
     return { ...studioEnv, STUDIO_DB: failing } as StudioApiEnv;
   }
 
-  /** STUDIO_DB that runs `meanwhile` once, right before a statement that matches is sent (alone or in a batch). */
+  /** STUDIO_DB that runs `meanwhile` once, right before a statement that matches is run (one sent alone, not in a batch). */
   function dbMeanwhile(statement: RegExp, meanwhile: () => Promise<unknown>): StudioApiEnv {
     let fired = false;
     let armed = false;
@@ -480,6 +493,47 @@ describe("bodies, replaced tokens and event metadata", () => {
     expect((await funnelRows(w.orgA)).filter((r) => r.step === "verification_succeeded").map((r) => r.project_id)).toEqual([null]);
   });
 
+  test("a token removed during its check is not connected, on a save and on a Re-check", async () => {
+    const w = await world();
+    const path = `/api/orgs/${w.orgA}/cloudflare-tokens`;
+    const removed = () =>
+      dbMeanwhile(/SET last_check_json/, async () => {
+        for (const ref of await listPendingDeployTokenRefs(db, w.orgA, w.a.owner.id)) await revokePendingDeployToken(db, ref, { orgId: w.orgA, actor: "test" });
+      });
+    const save = await call(`${path}/verify-and-save`, { token: w.a.owner.token, body: { token: GOOD_TOKEN, accountId: ACCOUNT_A }, env: removed() });
+    expect([save.status, save.body.error?.code]).toEqual([409, "PENDING_TOKEN_DISCARDED"]);
+    const ref = await pendingRef(w, w.a.owner);
+    const recheck = await call(`${path}/${ref}/recheck`, { token: w.a.owner.token, body: {}, env: removed() });
+    expect([recheck.status, recheck.body.error?.code]).toEqual([409, "PENDING_TOKEN_DISCARDED"]);
+    expect(await envRows(w.ownProject)).toEqual([]);
+  });
+
+  test("a second save does not revoke a token that another tab connected meanwhile", async () => {
+    const w = await world();
+    const first = await pendingRef(w, w.a.owner);
+    const connect = () => connectPendingDeployToken(db, { orgId: w.orgA, projectIds: [w.ownProject], accountId: ACCOUNT_A, accountName: "A", tokenRef: first });
+    const second = await call(`/api/orgs/${w.orgA}/cloudflare-tokens/verify-and-save`, {
+      token: w.a.owner.token,
+      body: { token: PENDING_TOKEN, accountId: ACCOUNT_A, keepPending: true },
+      env: dbMeanwhile(/UPDATE deploy_tokens\s+SET status = 'revoked'/, connect),
+    });
+    expect(second.status, second.text).toBe(422);
+    const row = (await tokenRows(w.orgA)).find((t) => t.token_ref === first)!;
+    expect([row.status, row.pending_at]).toEqual(["active", null]);
+    expect((await envRows(w.ownProject)).map((r) => r.token_ref)).toEqual([first, first]);
+  });
+
+  test("environments are never written with a token that is pending or revoked", async () => {
+    const w = await world();
+    const ref = await pendingRef(w, w.a.owner);
+    const write = () =>
+      upsertProjectDeployEnvironments(db, { orgId: w.orgA, projectIds: [w.ownProject], accountId: ACCOUNT_A, accountName: "A", tokenRef: ref });
+    expect(await write()).toEqual([]);
+    await revokePendingDeployToken(db, ref, { orgId: w.orgA, actor: "test" });
+    expect(await write()).toEqual([]);
+    expect(await envRows(w.ownProject)).toEqual([]);
+  });
+
   test("a deploy records its result only on a row of its own organization", async () => {
     const w = await world();
     const saved = await call(`/api/orgs/${w.orgA}/cloudflare-tokens/verify-and-save`, {
@@ -510,14 +564,27 @@ describe("bodies, replaced tokens and event metadata", () => {
 
   test("a failed write connects nothing: a save leaves no usable token, and a Re-check can be run again", async () => {
     const w = await world();
-    const failing = () => dbFails(1, /INSERT INTO project_environments/);
+    // The write fails inside the batch, after the statement that connects the token.
+    const trigger = `fail_${tag()}`;
+    const whileWritesFail = async (run: () => Promise<Answer>) => {
+      await db
+        .prepare(
+          `CREATE TRIGGER ${trigger} BEFORE INSERT ON project_environments WHEN NEW.project_id = '${w.ownProject}' BEGIN SELECT RAISE(ABORT, 'write failed'); END`,
+        )
+        .run();
+      try {
+        return await run();
+      } finally {
+        await db.prepare(`DROP TRIGGER ${trigger}`).run();
+      }
+    };
     const path = `/api/orgs/${w.orgA}/cloudflare-tokens`;
-    const save = await call(`${path}/verify-and-save`, { token: w.a.owner.token, body: { token: GOOD_TOKEN, accountId: ACCOUNT_A }, env: failing() });
+    const save = await whileWritesFail(() => call(`${path}/verify-and-save`, { token: w.a.owner.token, body: { token: GOOD_TOKEN, accountId: ACCOUNT_A } }));
     expect(save.status).toBe(500);
     expect((await call(path, { token: w.a.owner.token })).body.tokens).toEqual([]);
     const ref = await pendingRef(w, w.a.owner);
-    const recheck = (useEnv?: StudioApiEnv) => call(`${path}/${ref}/recheck`, { token: w.a.owner.token, body: { projectId: w.ownProject }, env: useEnv });
-    expect((await recheck(failing())).status).toBe(500);
+    const recheck = () => call(`${path}/${ref}/recheck`, { token: w.a.owner.token, body: { projectId: w.ownProject } });
+    expect((await whileWritesFail(recheck)).status).toBe(500);
     expect(await envRows(w.ownProject)).toEqual([]);
     const again = await recheck();
     expect([again.status, again.body.environments?.length]).toEqual([200, 2]);

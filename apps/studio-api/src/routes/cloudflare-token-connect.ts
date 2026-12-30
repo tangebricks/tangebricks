@@ -22,6 +22,7 @@ import {
   markDeployTokenVerificationStatus,
   recordOnboardingFunnelEvent,
   revokeDeployToken,
+  revokePendingDeployToken,
   sealDeployToken,
   sweepExpiredPendingDeployTokens,
 } from "../security/token-vault.ts";
@@ -150,7 +151,7 @@ async function completeTokenConnection(
       tokenRef: metadata.tokenRef,
       accountId: metadata.accountId,
       accountName: metadata.accountName,
-      environments: ["preview", "production"],
+      environments: [...new Set(environments.map((e) => e.envName))],
     },
   });
 
@@ -293,7 +294,8 @@ export function createCloudflareTokenConnectRoutes(appOptions: CloudflareTokenCo
       if (parsed.data.keepPending === true && errorCode === "MISSING_REQUIRED_PERMISSIONS" && verification.accountId) {
         await sweepExpiredPendingDeployTokens(db, orgId);
         for (const stale of await listPendingDeployTokenRefs(db, orgId, resolved.caller.author.id)) {
-          await revokeDeployToken(db, stale, { orgId, actor: resolved.caller.author.id, deployId: "pending_replaced" }).catch(() => {});
+          // Only while it is still pending: another tab may be connecting it right now.
+          await revokePendingDeployToken(db, stale, { orgId, actor: resolved.caller.author.id, deployId: "pending_replaced" }).catch(() => {});
         }
         const pending = await sealDeployToken(
           db,

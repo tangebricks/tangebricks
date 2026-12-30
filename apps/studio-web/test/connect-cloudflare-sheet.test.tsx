@@ -270,7 +270,7 @@ describe("Connect Cloudflare sheet (story 11.11)", () => {
     fireEvent.click(within(sheet).getByTestId("cf-verify-submit-button"));
     if (via === "recheck") fireEvent.click(await within(sheet).findByTestId("cf-recheck-button"));
     const connected = await within(sheet).findByTestId("cf-connected");
-    expect(connected.textContent).toContain("still use their earlier deploy settings: acme-old");
+    expect(connected.textContent).toContain("were not connected: acme-old");
     expect(connected.textContent).not.toContain("Preview and Production deploy with it now");
     expect(connected.textContent).toContain("couldn't remove the token this one replaces");
   });

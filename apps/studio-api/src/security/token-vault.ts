@@ -1348,9 +1348,9 @@ export interface ProjectDeployTarget {
 /**
  * The one statement that connects the projects' Preview and Production, so either all of them are written or none. It
  * writes only projects that exist and belong to `orgId`, and a saved row only when it is recorded under `orgId` too. It
- * answers the rows it wrote. `connectedTokenOnly`: and only while the token is active and not pending.
+ * writes only while the token is the organization's, active and not pending, and answers the rows it wrote.
  */
-function environmentsStatement(db: D1Like, input: ProjectDeployTarget, nowIso: string, connectedTokenOnly: boolean) {
+function environmentsStatement(db: D1Like, input: ProjectDeployTarget, nowIso: string) {
   return db
     .prepare(
       `INSERT INTO project_environments (
@@ -1359,7 +1359,7 @@ function environmentsStatement(db: D1Like, input: ProjectDeployTarget, nowIso: s
       SELECT p.project_id, p.org_id, e.value, 'byoc', ?1, ?2, ?3, 'connected', ?4
       FROM projects p, json_each('["preview","production"]') e
       WHERE p.org_id = ?5 AND p.project_id IN (SELECT value FROM json_each(?6))
-        ${connectedTokenOnly ? "AND EXISTS (SELECT 1 FROM deploy_tokens t WHERE t.token_ref = ?3 AND t.org_id = ?5 AND t.status = 'active' AND t.pending_at IS NULL)" : ""}
+        AND EXISTS (SELECT 1 FROM deploy_tokens t WHERE t.token_ref = ?3 AND t.org_id = ?5 AND t.status = 'active' AND t.pending_at IS NULL)
       ON CONFLICT(project_id, env_name) DO UPDATE SET
         target_type = 'byoc',
         account_id = excluded.account_id,
@@ -1401,7 +1401,7 @@ function writtenEnvironments(input: ProjectDeployTarget, nowIso: string, rows: u
 export async function upsertProjectDeployEnvironments(db: D1Like, input: ProjectDeployTarget): Promise<ProjectEnvironmentTargetRecord[]> {
   await ensureStudioD1Schema(db);
   const nowIso = new Date().toISOString();
-  const result = await environmentsStatement(db, input, nowIso, false).all();
+  const result = await environmentsStatement(db, input, nowIso).all();
   return writtenEnvironments(input, nowIso, result.results);
 }
 
@@ -1420,7 +1420,7 @@ export async function connectPendingDeployToken(db: D1Like, input: ProjectDeploy
         "UPDATE deploy_tokens SET pending_at = NULL WHERE token_ref = ? AND org_id = ? AND pending_at IS NOT NULL AND status = 'active' AND ciphertext IS NOT NULL",
       )
       .bind(input.tokenRef, input.orgId),
-    environmentsStatement(db, input, nowIso, true),
+    environmentsStatement(db, input, nowIso),
   ]);
   return changedRows(cleared) > 0 ? writtenEnvironments(input, nowIso, (environments as { results?: unknown[] }).results) : null;
 }
