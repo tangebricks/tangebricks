@@ -1712,7 +1712,7 @@ refuseTokenOnMyInvites
     body 9f9c19b5
     test caller.kind === "session" -> returned
 refuseUnconfirmedDrops
-    body 8628428a
+    body a225ffec
 refuseUsedNames
     body 3a472ba2
 releaseApproval

@@ -225,7 +225,7 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
     tellsMore: true,
   },
   MOVE_DELETES_DATA: {
-    sentence: "This move would delete fields or entities, with their values, so it was stopped.",
+    sentence: "This move would delete fields or tables, with their values, so it was stopped.",
     fix: "Deploy from the Deploys page instead: it shows what is deleted and asks you to confirm.",
   },
   CUSTOM_MIGRATION_NAME_USED: {

@@ -83,7 +83,7 @@ function refuseUnconfirmedDrops(move: Confirmed, plan: PlannedOnRecord, live: Cl
   const { envName } = plan.envRecord;
   throw new StudioDeployRefusal(
     "MOVE_DELETES_DATA",
-    `This would delete fields or entities, with their values, from the database of ${envName}. Nothing was deployed to ${envName}. Deploy from the Deploys page instead: it shows what is deleted and asks you to confirm.`,
+    `This would delete fields or tables, with their values, from the database of ${envName}. Nothing was deployed to ${envName}. Deploy from the Deploys page instead: it shows what is deleted and asks you to confirm.`,
     422,
     { requiredMigrationNames: drops },
   );
