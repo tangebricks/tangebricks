@@ -202,6 +202,9 @@ jobs:
           for try in 1 2 3; do
             if timeout --kill-after=10 240 pnpm exec playwright install --with-deps chromium webkit; then exit 0; fi
             echo "::warning::Playwright install failed or hung (try $try of 3)"
+            # The timeout does not reach the apt-get that sudo started; left running, it holds the lock and fails every later try.
+            sudo pkill -9 -x 'apt-get|dpkg' || true
+            sudo dpkg --configure -a || true
           done
           exit 1
 
@@ -262,6 +265,9 @@ jobs:
           for try in 1 2 3; do
             if timeout --kill-after=10 240 pnpm exec playwright install --with-deps chromium; then exit 0; fi
             echo "::warning::Playwright install failed or hung (try $try of 3)"
+            # The timeout does not reach the apt-get that sudo started; left running, it holds the lock and fails every later try.
+            sudo pkill -9 -x 'apt-get|dpkg' || true
+            sudo dpkg --configure -a || true
           done
           exit 1
 

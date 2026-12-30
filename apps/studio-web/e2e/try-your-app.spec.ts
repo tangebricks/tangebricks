@@ -146,11 +146,13 @@ test.describe("Story 8.11: Try your app", () => {
     const project = await emptyProject();
     // Hold the socket's deploy frames from the second step's end on (by what they say: a socket that opened late misses the first), and the deploy's answer, so the page sits mid-deploy.
     let holding = true;
+    let connected = false;
     const held: Array<() => void> = [];
     await page.routeWebSocket(/\/api\/projects\/[^/]+\/ws/, (ws) => {
       const server = ws.connectToServer();
       ws.onMessage((message) => server.send(message));
       server.onMessage((message) => {
+        if (typeof message === "string" && message.includes('"type":"connected"')) connected = true;
         const isDeploy = typeof message === "string" && message.includes('"type":"deploy"');
         if (isDeploy && holding) {
           const { event, stepOrder = 0 } = JSON.parse(message) as { event: string; stepOrder?: number };
@@ -174,6 +176,8 @@ test.describe("Story 8.11: Try your app", () => {
     await signIn(page, `/p/${project}/overview`);
     await pickTemplate(page, "B2B Workspace App");
     await expect(page.getByTestId("overview-status")).toHaveAttribute("data-next-action", "try", { timeout: 15_000 });
+    // A page reads the deploy again when its socket opens; after Try is clicked, that would show the finished one.
+    await expect.poll(() => connected).toBe(true);
     await page.getByTestId("overview-next-action").click();
 
     // Mid-deploy: the build is done, the next step is running, from the real frames.
