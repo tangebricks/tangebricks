@@ -35,6 +35,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `socketsNotClosed`; revoke the token again to retry.
 - **Studio: a revert or import that was made is answered as made** when only its log entry could not be written; the answer
   then has `notRecorded: true`. A refused one is in the audit log as `forbidden`, and the body `null` is a client error.
+- **Studio: a full run or rerun uses the project's saved connections, as Test Step does.** Until now such a step failed in
+  a run although its own test worked. The page first lists the steps that reach outside Studio, for Test as well, and only
+  those steps may use a connection; the audit log names them. Through the API, name them in `connectionSteps`: a step you
+  leave out fails with `CONNECTION_NOT_CONFIRMED` instead. The page's run is refused when the workflow changed after its
+  steps were listed. An agent's whole-workflow test names no steps, so it tests such a step alone. A connection saved for
+  production is not used, and connection values are redacted from the run's answer, steps and logs. Deployed apps run as
+  before.
+- **Studio: smaller fixes around saved secrets and builds.** A rollback's dry run and answer name each secret it leaves as
+  the app has it, and why. Connections shows every step that uses a connection when two workflows have a step of the same
+  id. The audit log keeps a hash of the address a secret was changed from. A build that finishes after its project was
+  deleted is not saved, and one too large to keep is refused with `BUILD_TOO_LARGE` and what to do.
 - **Studio: Esc closes the open menu, not the settings behind it.** Esc pressed right after opening "Data from earlier
   steps", a list or a menu in a step's or brick's settings closed the settings, or asked to discard your edits. It now
   closes only what you opened.

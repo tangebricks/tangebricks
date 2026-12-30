@@ -92,7 +92,7 @@ export function useRerunFromStep(stepId: string | null): RerunFromStepState {
 
   const start = async () => {
     if (!run || !stepId || reason) return null;
-    const res = await rerunFromNode(run.runId, stepId, true);
+    const res = await rerunFromNode(run.runId, stepId, true, sending, current ? { nodes: current.nodes, edges: current.edges } : undefined);
     if (res.ok) {
       invalidateRuns(queryClient, project);
       return null;
@@ -175,7 +175,11 @@ export function RerunFromStep({ stepId, testId, errorTestId, reasonPlacement = "
       ) : null}
       {problem?.key === key ? (
         <div data-testid={errorTestId}>
-          <ErrorState sentence={problem.text} {...(problem.details ? { details: problem.details } : {})} onRetry={() => void start()} />
+          <ErrorState
+            sentence={problem.text}
+            {...(problem.details ? { details: problem.details } : {})}
+            onRetry={() => (sending.length > 0 ? setConfirming(key) : void start())}
+          />
         </div>
       ) : null}
     </div>

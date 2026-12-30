@@ -769,6 +769,7 @@ POST /api/projects/:project/runs/:runId/rerun
     guard requireProjectSecret(c.env, project, "control-plane") -> no exit found on its result
     guard requireProjectSecret(c.env, project, "telemetry-webhook") -> exits if !workerRes with 500
     refuses workerRes.status as 400 | 401 | 404 | 422 if workerRes.status !== 200
+    calls recordStudioAuditLog
 POST /api/orgs/:orgId/cloudflare-tokens
     runs m1 m2 m3
     csrf refused

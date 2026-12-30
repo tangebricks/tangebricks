@@ -753,6 +753,10 @@ export interface TriggerWorkflowRunInput {
   usePinnedOutputs?: boolean;
   /** Story 9.2: "test" runs the workflow as a test (brick actions are not sent); absent or "run" is a real run. */
   mode?: "run" | "test";
+  /** Story 14.29: the steps that may use a saved connection: the ones the page listed before the run. Any other is refused one. */
+  connectionSteps?: string[];
+  /** Story 14.29: the workflow whose steps the page listed; the server runs nothing when the one that would run is different. */
+  listedWorkflow?: Pick<WorkflowDefinition, "nodes" | "edges">;
 }
 
 export async function triggerWorkflowRun(project: string, workflowId: string, body: TriggerWorkflowRunInput = {}): Promise<WorkflowRunApiResponse> {
@@ -1008,6 +1012,9 @@ export async function rerunWorkflowFromNode(
     fromNodeId: string;
     useCurrentDraftRev?: boolean;
     env?: "preview" | "production";
+    /** Story 14.29: the steps that may use a saved connection (see TriggerWorkflowRunInput). */
+    connectionSteps?: string[];
+    listedWorkflow?: Pick<WorkflowDefinition, "nodes" | "edges">;
   },
 ): Promise<WorkflowRunApiResponse> {
   const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/runs/${encodeURIComponent(runId)}/rerun`, {
@@ -2169,6 +2176,8 @@ export type RollbackExecutionResponse =
       plan: DeployPlanPayload;
       /** Story 6.4: code only (data kept) or with the data restore, its loss window, and whether older code fits the schema. */
       rollback?: RollbackReviewPayload;
+      /** Story 14.29: the secrets the rollback does not send, so the app keeps the value it has; `savedFor` null: no longer saved. */
+      secretsLeft?: Array<{ name: string; ref: string; savedFor: string | null }>;
       /** Story 6.4: set when the data was restored (the bookmark it went back to). */
       restoreData?: { restored?: boolean; fromDeploymentId: string; bookmark?: string; takenAt?: string; lossWindow?: string };
       deployment?: EnvironmentDeploymentRecordPayload;

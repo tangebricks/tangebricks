@@ -32,7 +32,7 @@ export interface SecretsSectionProps {
   gate: Permission;
   now: number;
   /** A step's name, for its chip. */
-  stepLabel: (nodeId: string) => string;
+  stepLabel: (nodeId: string, workflowId?: string) => string;
   /** The ref being tested, if one is. */
   testing: string | null;
   rowErrors: Record<string, DescribedError>;
@@ -171,7 +171,7 @@ function SecretRow({
         ) : (
           secret.usedBy.map((target) => (
             <Button
-              key={`${target.targetKind}:${target.targetId}:${target.secretName}`}
+              key={`${target.targetKind}:${target.workflowId ?? ""}:${target.targetId}:${target.secretName}`}
               size="dense"
               variant="ghost"
               data-testid={`secret-used-by-target-${secret.ref}-${target.targetId}`}
@@ -179,7 +179,7 @@ function SecretRow({
               tooltip={target.secretName}
               onClick={() => onOpenTarget(target)}
             >
-              {target.targetKind === "brick" ? copy.brickChip(target.targetId) : copy.stepChip(stepLabel(target.targetId))}
+              {target.targetKind === "brick" ? copy.brickChip(target.targetId) : copy.stepChip(stepLabel(target.targetId, target.workflowId))}
             </Button>
           ))
         )}
