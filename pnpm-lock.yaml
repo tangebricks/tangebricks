@@ -451,6 +451,9 @@ importers:
       '@tangebricks/platform-admin':
         specifier: workspace:*
         version: link:../platform-admin
+      '@tangebricks/public-api-keys':
+        specifier: workspace:*
+        version: link:../public-api-keys
       '@tangebricks/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk

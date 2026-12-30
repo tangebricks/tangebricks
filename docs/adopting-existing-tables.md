@@ -28,6 +28,14 @@ them is up to the view.
 the email column can serve it. If the app's table may hold mixed-case addresses, have the view return `lower(...)` of
 the column instead: correct, but then the lookup cannot use that index.
 
+`mw_members.joined_at` also tells one membership of a person from a later one: role grants (rbac-policy) and API keys
+(public-api-keys 4.0.0) end with the membership they were made in. So it must be set when the person joins, never change while
+they stay (not on a role change or an edit of the row either), and differ when they join again: keep milliseconds, not only
+the day. Give it in UTC, as SQLite or ISO-8601 text or as Unix seconds or milliseconds in a number (not in text); local time
+without an offset is read as UTC. Keep that format: after a change of it, keys and grants made before no longer match. A view
+without it, or with null, cannot tell memberships apart: keys then follow the current membership only, and rbac-policy counts
+no role grants.
+
 Rules for the triggers:
 
 - **INSERT.** The brick inserts without `created_at`, `joined_at`, `suspended` or `suspended_reason` (a view has no
