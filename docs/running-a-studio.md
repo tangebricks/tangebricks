@@ -116,7 +116,7 @@ This is for `PX_VAULT_KEY`, `PX_CONN_KEY` and `PX_TOKEN_KEK`. Studio keeps worki
 
    From now on new values are encrypted with the new key, and old ones can be read with either. `PX_TOKEN_KEK_VERSION` can stay as it is.
 
-2. **Wait an hour.** A deploy or a run that began before the change knows only the old key. If its values are encrypted with the new one while it works, it fails and has to be started again. Then see what is left: `GET /api/admin/keys`, signed in as an operator (`PX_PLATFORM_OPERATORS`). It changes nothing. `notReplacedYet` names a key whose `_OLD` text is the same as its current one: the new key is not set yet.
+2. **Wait an hour.** A deploy or a run that began before the change knows only the old key. If its values are encrypted with the new one while it works, it fails and has to be started again. Then see what is left: `GET /api/admin/keys`, signed in as an operator (`PX_PLATFORM_OPERATORS`). It changes nothing. `notReplacedYet` names an `_OLD` key whose text is still what new values are encrypted with: the new key is not set yet.
 
 3. Encrypt the old values again with the new key: `POST /api/admin/keys/reseal`. One call does up to 1,000 values. Repeat it until `left` is 0. You can stop at any time and go on later, and calling it twice at once does no harm. The [daily clean-up](#daily-clean-up) does the same each day while an `_OLD` key is set, so do not begin just before it runs. Each call is in the operator log.
 
@@ -137,7 +137,13 @@ The answer in full:
 
 Keep the text of the old key in your password manager for as long as you may go back to an older copy of the database (7 days on a free Cloudflare plan, 30 on a paid one): that copy still needs it. If you do go back, start again at step 1. Rolling the Worker back to a version from before the change brings its old keys back too, so deploy again instead.
 
-If a key is wrong or missing, Studio never deletes or changes a value because of it, and with the right key everything is there again. Until then a deploy that needs the value is refused with `SECRET_UNREADABLE`, a run goes on without it and fails at the step that needs it, and Studio writes `SECRET_UNREADABLE` to its log. Tell people not to save their secrets again before you have looked for the key. A connection that somebody checked in the meantime shows an error until it is checked once more.
+If a key is wrong or missing, Studio never deletes or changes a value because of it, and with the right key everything is there again. Until then:
+
+- a deploy to a Cloudflare account that needs a saved secret is refused with `SECRET_UNREADABLE`. A sandbox and a run go on without the secret, and the step that needs it fails;
+- a Cloudflare token gives `TOKEN_TAMPERED`, `KEK_VERSION_NOT_FOUND` or "Missing required secret PX_TOKEN_KEK";
+- Studio writes a line with `SECRET_UNREADABLE` to its log for saved secrets, connections and status keys.
+
+Tell people not to save their secrets again before you have looked for the key. A connection that somebody checked in the meantime shows an error until it is checked once more.
 
 ### The other keys
 

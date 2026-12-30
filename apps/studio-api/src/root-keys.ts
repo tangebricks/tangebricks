@@ -64,9 +64,26 @@ export const connectionKeyOf = (env: Env): string | undefined => connectionKeys(
 
 export const SECRET_UNREADABLE = "SECRET_UNREADABLE";
 
+/** Kinds of values this copy of the Worker has reported: one line each is enough to be seen. */
+const reported = new Set<string>();
+
+/** Some callers go on without the value, so the log has to say it: whoever runs this Studio may have a key to set. */
+function reportUnreadable(what: string): void {
+  if (reported.has(what)) return;
+  reported.add(what);
+  console.error(`${SECRET_UNREADABLE}: a ${what} could not be opened with any key Studio has`);
+}
+
 /** Opens with the current key, then with each older one; `setting` names the older one that did it. */
-async function openWith<T>({ current, older }: RootKeys, open: (key: string | undefined) => Promise<T>): Promise<{ value: T; setting: string | null }> {
-  if (!current?.trim()) return { value: await open(current), setting: null }; // says which setting is missing
+async function openWith<T>(
+  what: string,
+  { current, older }: RootKeys,
+  open: (key: string | undefined) => Promise<T>,
+): Promise<{ value: T; setting: string | null }> {
+  if (!current?.trim()) {
+    reportUnreadable(what);
+    return { value: await open(current), setting: null }; // throws, naming the setting that is missing
+  }
   for (const { setting, key } of [{ setting: null, key: current }, ...older]) {
     try {
       return { value: await open(key), setting };
@@ -74,19 +91,18 @@ async function openWith<T>({ current, older }: RootKeys, open: (key: string | un
       // Not this key.
     }
   }
-  // Some callers go on without the value, so the log has to say it: whoever runs this Studio may have a key to set.
-  console.error(`${SECRET_UNREADABLE}: a stored value could not be opened with any key Studio has`);
+  reportUnreadable(what);
   throw new Error(`${SECRET_UNREADABLE}: Studio has no key that opens this stored value. The value was not changed.`);
 }
 
 export const openVaultValue = async (env: Env, ciphertextB64: string, ivB64: string): Promise<string> =>
-  (await openWith(vaultKeys(env), (key) => decryptSecretValue(ciphertextB64, ivB64, key))).value;
+  (await openWith("saved secret", vaultKeys(env), (key) => decryptSecretValue(ciphertextB64, ivB64, key))).value;
 
 export const openStatusKey = async (env: Env, ciphertextB64: string, ivB64: string): Promise<string> =>
-  (await openWith(statusKeys(env), (key) => decryptSecretValue(ciphertextB64, ivB64, key))).value;
+  (await openWith("status key", statusKeys(env), (key) => decryptSecretValue(ciphertextB64, ivB64, key))).value;
 
 const openConnectionWithSetting = (env: Env, row: { ciphertext_b64: string; iv_b64: string }) =>
-  openWith(connectionKeys(env), (key) => unsealConnectionCredentials(row.ciphertext_b64, row.iv_b64, key));
+  openWith("connection", connectionKeys(env), (key) => unsealConnectionCredentials(row.ciphertext_b64, row.iv_b64, key));
 
 export const openConnection = async (env: Env, row: { ciphertext_b64: string; iv_b64: string }) => (await openConnectionWithSetting(env, row)).value;
 
@@ -279,6 +295,11 @@ const OLD_SETTINGS = ["PX_VAULT_KEY_OLD", "PX_CONN_KEY_OLD", "PX_TOKEN_KEK_OLD"]
 /** The older keys that are set beside the current ones. */
 export const oldKeysSet = (env: Env): string[] => OLD_SETTINGS.filter((name) => env[name]?.trim());
 
-/** Of those, the ones with the same text as the current key: that key was not replaced yet. */
-export const oldKeysInUse = (env: Env): string[] =>
-  OLD_SETTINGS.filter((name) => env[name]?.trim() && env[name].trim() === env[name.replace(/_OLD$/, "") as "PX_VAULT_KEY"]?.trim());
+/**
+ * Of those, the ones with the same text as the key that seals now, which may be a fallback key: it was not replaced yet, so
+ * its text must not go.
+ */
+export function oldKeysInUse(env: Env): string[] {
+  const sealsNow = { PX_VAULT_KEY_OLD: vaultKeyOf(env), PX_CONN_KEY_OLD: connectionKeyOf(env), PX_TOKEN_KEK_OLD: tokenKeys(env).current };
+  return OLD_SETTINGS.filter((name) => env[name]?.trim() && env[name].trim() === sealsNow[name]?.trim());
+}

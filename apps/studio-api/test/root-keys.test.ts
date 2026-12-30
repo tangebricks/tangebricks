@@ -404,6 +404,10 @@ describe("the operator's routes", () => {
     // Between the two commands: the old key has its second name, and is still the current one.
     const between = await call({ ...BEFORE, ...OLD, PX_PLATFORM_OPERATORS: operator.id }, operator.token, "GET", "/api/admin/keys");
     expect(between.body).toMatchObject({ left: 0, notNeeded: [], notReplacedYet: Object.keys(OLD) });
+    // The same where a fallback key seals: its text has the second name, and the own key is not set yet.
+    const fallback = { ...raw, BETTER_AUTH_SECRET: KEYS.auth, PX_VAULT_KEY_OLD: KEYS.auth, PX_PLATFORM_OPERATORS: operator.id } as StudioApiEnv;
+    const early = await call(fallback, operator.token, "GET", "/api/admin/keys");
+    expect(early.body).toMatchObject({ notNeeded: [], notReplacedYet: ["PX_VAULT_KEY_OLD"] });
     const counted = await call(env, operator.token, "GET", "/api/admin/keys");
     expect(counted.body).toMatchObject({ moved: 0, left: ALL, notNeeded: [] });
     expect(await everything()).toBe(was);
