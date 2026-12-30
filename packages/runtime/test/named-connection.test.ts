@@ -299,3 +299,25 @@ test("Test Step says where to add the missing connection", async () => {
   expect(res.error?.field).toBe("connectionRef");
   expect(res.error?.whatToDo).toMatch(/Connections/);
 });
+
+test("an OAuth client the host can't open is what the step says, and no other account of the app stands in", async () => {
+  await save("acme_other", "key_other");
+  await upsertSealedConnection(
+    db,
+    {
+      ref: "acme",
+      app: "acme",
+      projectId: "p1",
+      authType: "oauth2",
+      expiresAt: 1000,
+      credentials: { accessToken: "old_access", refreshToken: "old_refresh", oauthClientId: "client-1" },
+    },
+    CONN_KEY,
+  );
+  const oauthClients = async () => {
+    throw new Error("OAUTH_CLIENT_UNREADABLE: save it again");
+  };
+  const options = { connectionDb: db, env: { PX_CONN_KEY: CONN_KEY, PX_PROJECT_ID: "p1" }, oauthClients };
+  for (const connectionRef of ["acme", "Acme"]) expect(await graphRun({ connectionRef }, {}, options)).toMatch(/OAUTH_CLIENT_UNREADABLE/);
+  expect(sent).toEqual([]);
+});

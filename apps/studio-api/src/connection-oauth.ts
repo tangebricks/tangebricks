@@ -208,7 +208,7 @@ export async function exchangeSignInCode(
   fetcher: typeof fetch,
   tokenUrl: string,
   form: URLSearchParams,
-): Promise<{ ok: true; tokens: Record<string, unknown> } | { ok: false; reason: string; clientRefused: boolean }> {
+): Promise<{ ok: true; tokens: Record<string, unknown> } | { ok: false; reason: string; clientRefused: boolean; providerCode?: string }> {
   let status = "";
   let body: unknown = null;
   let ok = false;
@@ -234,10 +234,12 @@ export async function exchangeSignInCode(
   // The standard's code for an unknown id or a wrong secret, and the names GitHub and Slack have for it.
   const clientRefused =
     typeof named === "string" && ["invalid_client", "incorrect_client_credentials", "invalid_client_id", "bad_client_secret"].includes(named);
+  const providerCode = typeof named === "string" && /^[a-z_]{1,40}$/.test(named) ? named : undefined;
   return {
     ok: false,
     clientRefused,
-    reason: `OAuth2 token exchange failed${status}${typeof named === "string" && /^[a-z_]{1,40}$/.test(named) ? `: ${named}` : ""}`,
+    reason: `OAuth2 token exchange failed${status}${providerCode ? `: ${providerCode}` : ""}`,
+    ...(providerCode ? { providerCode } : {}),
   };
 }
 

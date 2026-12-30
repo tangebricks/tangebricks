@@ -1,5 +1,5 @@
 import { KeyIcon, TrashIcon } from "@phosphor-icons/react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { CONNECTIONS_COPY } from "../../copy/connections.ts";
 import { describeError } from "../../copy/errors.ts";
 import { useDeleteOAuthClient, useSaveOAuthClient } from "../../data/oauth-clients.ts";
@@ -36,6 +36,7 @@ export function OAuthClientForm({ orgId, name, client, canManage, starting, onBa
   const [clientSecret, setClientSecret] = useState("");
   const [tried, setTried] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const deleteButton = useRef<HTMLButtonElement>(null);
   const busy = save.isPending || remove.isPending;
   const failure = save.error
     ? { title: copy.saveFailed, error: describeError(save.error) }
@@ -120,6 +121,7 @@ export function OAuthClientForm({ orgId, name, client, canManage, starting, onBa
           {canManage && client.configured ? (
             <Button
               variant="ghost"
+              ref={deleteButton}
               data-testid="oauth-client-delete"
               icon={TrashIcon}
               loading={remove.isPending}
@@ -135,7 +137,15 @@ export function OAuthClientForm({ orgId, name, client, canManage, starting, onBa
             </Button>
           ) : null}
           {confirming ? (
-            <Button variant="ghost" data-testid="oauth-client-keep" onClick={() => setConfirming(false)}>
+            <Button
+              variant="ghost"
+              data-testid="oauth-client-keep"
+              onClick={() => {
+                // This button goes away: the focus goes back to where it came from.
+                deleteButton.current?.focus();
+                setConfirming(false);
+              }}
+            >
               {copy.keep}
             </Button>
           ) : null}

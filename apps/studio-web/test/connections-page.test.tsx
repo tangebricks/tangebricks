@@ -552,6 +552,7 @@ describe("the Connections page", () => {
     expect(server.sent.some((r) => r.method === "DELETE")).toBe(false);
     fireEvent.click(screen.getByTestId("oauth-client-keep"));
     expect(screen.queryByTestId("oauth-client-delete-warning")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId("oauth-client-delete"));
     fireEvent.click(screen.getByTestId("oauth-client-delete"));
     fireEvent.click(screen.getByTestId("oauth-client-delete"));
     await waitFor(() => expect(screen.queryByTestId("oauth-client-form")).toBeNull());

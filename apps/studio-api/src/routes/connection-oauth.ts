@@ -338,7 +338,16 @@ export function createConnectionOAuthRoutes({ dataSchemas }: ConnectionOAuthRout
       form.set("client_secret", client.clientSecret);
       const exchanged = await exchangeSignInCode(oauthFetcher, client.tokenUrl, form);
       if (!exchanged.ok)
-        return c.json({ error: { code: exchanged.clientRefused ? "OAUTH_CLIENT_REFUSED" : "OAUTH_TOKEN_EXCHANGE_FAILED", message: exchanged.reason } }, 400);
+        return c.json(
+          {
+            error: {
+              code: exchanged.clientRefused ? "OAUTH_CLIENT_REFUSED" : "OAUTH_TOKEN_EXCHANGE_FAILED",
+              message: exchanged.reason,
+              ...(exchanged.providerCode ? { providerCode: exchanged.providerCode } : {}),
+            },
+          },
+          400,
+        );
       tokenPayload = exchanged.tokens;
     }
 

@@ -7,5 +7,6 @@ export const TEST_CLIENT = { clientId: "client-of-the-tests", clientSecret: "cli
 
 export async function giveOAuthClient(env: StudioApiEnv, orgId: string, app = "slack", client = TEST_CLIENT): Promise<void> {
   await ensureStudioD1Schema(env.STUDIO_DB);
-  await saveOAuthClient(env, { orgId, app, ...client, userId: "test-owner", nowIso: new Date().toISOString() });
+  const saved = await saveOAuthClient(env, { orgId, app, ...client, userId: "test-owner", nowIso: new Date().toISOString() });
+  if (!saved) throw new Error(`no organization ${orgId} to save a client for`);
 }

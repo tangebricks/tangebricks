@@ -56,13 +56,15 @@ export const opensAPage = (request: Request) => request.method === "GET" && (req
 
 /** The callback's JSON answer as that page, with the same status. */
 export async function connectionSignInPage(app: string, answer: Response): Promise<Response> {
-  const { error } = (await answer.json().catch(() => ({}))) as { error?: { code?: string } };
+  const { error } = (await answer.json().catch(() => ({}))) as { error?: { code?: string; providerCode?: string } };
   const [title, text] = answer.ok
     ? [`${appName(app)} is connected`, "You can close this tab and go back to Studio."]
     : ((Object.hasOwn(REFUSALS, error?.code ?? "") ? REFUSALS[error!.code!] : undefined) ?? FAILED);
+  // The standard error code only (letters and underscores), so a person can look it up or report it.
+  const said = error?.providerCode ? ` ${appName(app)} answered: ${error.providerCode}.` : "";
   const nonce = crypto.randomUUID();
   return new Response(
-    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escaped(title)}</title><style nonce="${nonce}">${STYLE}</style></head><body><main><h1>${escaped(title)}</h1><p>${escaped(text)}</p></main></body></html>`,
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escaped(title)}</title><style nonce="${nonce}">${STYLE}</style></head><body><main><h1>${escaped(title)}</h1><p>${escaped(text + said)}</p></main></body></html>`,
     {
       status: answer.status,
       headers: {

@@ -342,6 +342,7 @@ describe("what the review found", () => {
     await save(w, { ...CLIENT, clientSecret: "not-the-right-secret" });
     const wrong = await call(approve((await start(w)).body.authorizeUrl), { cookie: w.cookie, headers: html });
     expect(wrong.text).toContain("Change client");
+    expect(wrong.text).toContain("answered: invalid_client.");
     const back = approve((await start(w)).body.authorizeUrl);
     await save(w, OTHER);
     expect((await call(back, { cookie: w.cookie, headers: html })).text).toContain("replaced or removed while you were signing in");
@@ -453,6 +454,35 @@ describe("renewing it in a Studio run", () => {
       await expect(inARun(w)).rejects.toThrow(/CONNECTION_EXPIRED.*replaced or removed; sign in again/);
       expect(provider.requests).toHaveLength(0);
       expect(await statusOf(w)).toBe("expired");
+    }
+  });
+
+  it("a client this Studio can't open leaves the connection as it is, and an empty error in an answer is none", async () => {
+    const w = await connected();
+    const { cipher } = (await db
+      .prepare("SELECT ciphertext_b64 AS cipher FROM studio_oauth_clients WHERE org_id = ?")
+      .bind(w.orgId)
+      .first<{ cipher: string }>())!;
+    const store = (value: string) => db.prepare("UPDATE studio_oauth_clients SET ciphertext_b64 = ? WHERE org_id = ?").bind(value, w.orgId).run();
+    await store(btoa("not the sealed secret"));
+    await expect(inARun(w)).rejects.toThrow(/^OAUTH_CLIENT_UNREADABLE/);
+    expect(await statusOf(w)).toBe("connected");
+    await store(cipher);
+    provider.grant = { error: "" };
+    expect((await inARun(w)).status).toBe("connected");
+  });
+
+  it("a personal organization that holds a client is kept when its owner joins another", async () => {
+    const host = await world();
+    for (const holds of [false, true]) {
+      const { id, cookie } = await person("personal");
+      const orgId = `org_personal_${id}`;
+      if (holds) await saveOAuthClient(TEST_ENV, { orgId, app: "google", ...CLIENT, userId: id, nowIso: new Date().toISOString() });
+      const { email } = (await db.prepare(`SELECT email FROM "user" WHERE id = ?`).bind(id).first<{ email: string }>())!;
+      const invited = await call(`/api/orgs/${host.orgId}/members`, { cookie: host.cookie, body: { email, role: "builder" } });
+      const accepted = await call(`/api/me/invites/${invited.body.invite?.id}/accept`, { cookie, body: { expectedRole: "builder" } });
+      expect(accepted.status, invited.text + accepted.text).toBe(200);
+      expect((await db.prepare("SELECT id FROM studio_orgs WHERE id = ?").bind(orgId).first()) !== null).toBe(holds);
     }
   });
 
