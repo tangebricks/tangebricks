@@ -18,13 +18,13 @@ ignoredBuiltDependencies:
 # Security floors for transitive dependencies flagged by OSV-Scanner (2026-11-24):
 # undici < 7.30.1 (via miniflare) and follow-redirects < 1.16.2 (via axios).
 # ws < 8.23.0 (via miniflare), GHSA-37g9-w4hg-h9qr (2026-12-02).
-# minimatch 11.0.0-11.0.9 (via verdaccio, story 4.1), GHSA-c859-jr93-m5j4, GHSA-cf2h-pxjq-68xw, GHSA-hqmv-qgp3-jx75 (2026-12-02), GHSA-3924-r96c-gp9w (2026-12-07).
+# minimatch 11.0.0-11.0.24 (via verdaccio, story 4.1), GHSA-c859-jr93-m5j4, GHSA-cf2h-pxjq-68xw, GHSA-hqmv-qgp3-jx75 (2026-12-02), GHSA-3924-r96c-gp9w (2026-12-07), GHSA-p9q2-3w37-w9wr (2026-12-30).
 # parse5 7.0.0-8.1.0 (via jsdom), GHSA-wp8c-jm64-5g84 (2026-12-29).
 overrides:
   "undici@>=7.0.0 <7.30.1": "7.30.1"
   "follow-redirects@<1.16.2": "1.16.2"
   "ws@>=8.0.0 <8.23.0": "8.23.0"
-  "minimatch@>=11.0.0 <11.0.10": "11.0.10"
+  "minimatch@>=11.0.0 <11.0.25": "11.0.25"
   "parse5@>=7.0.0 <8.1.1": "8.1.1"
 
 # A local fix to the Workers test pool: an oversized fetchWarmModules reply is replaced with null instead of crashing
