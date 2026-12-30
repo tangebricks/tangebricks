@@ -35,6 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `socketsNotClosed`; revoke the token again to retry.
 - **Studio: a revert or import that was made is answered as made** when only its log entry could not be written; the answer
   then has `notRecorded: true`. A refused one is in the audit log as `forbidden`, and the body `null` is a client error.
+- **Studio: Esc closes the open menu, not the settings behind it.** Esc pressed right after opening "Data from earlier
+  steps", a list or a menu in a step's or brick's settings closed the settings, or asked to discard your edits. It now
+  closes only what you opened.
 - **Studio: a new value for a secret or connection keeps the rest.** Its workspace, environment, scopes, auth type and
   header settings stay unless the request names them, and the audit row lists what a request changed. One key no longer
   replaces a connection made by signing in, or one that holds several values: Studio says so and the old one keeps
