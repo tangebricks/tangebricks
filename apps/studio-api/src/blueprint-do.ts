@@ -6,6 +6,7 @@ import type { AddedColumn } from "./studio-schema-check.ts";
 import { approvalInboxTitle, deliverInboxFrame, emitInboxEvent, inboxFrameOf } from "./inbox-events.ts";
 import { agentConnectedFrameOf, deliverAgentFrame } from "./agent-events.ts";
 import type { InboxFrame, InboxSocketTarget } from "./inbox-events.ts";
+import { projectRemoved, refuseOtherHolder } from "./project-claim.ts";
 import { recordedAfter } from "./recorded-after.ts";
 import { SOCKET_ID_PATTERN, mayHoldSocket, socketTokenTag, socketUserTag } from "./socket-access.ts";
 import { InboxPusher } from "./push/send.ts";
@@ -147,6 +148,10 @@ export interface ApplyOpsInput {
   proposalId?: string;
   /** AD-9: whether the project is live in production, for the risk stored on a new proposal (studio-api sets it). */
   liveProduction?: boolean;
+  /** The project had no row when the caller was authorised: this write may take its name (project-claim.ts). */
+  create?: boolean;
+  /** Checks the change and keeps nothing of it. */
+  dryRun?: boolean;
 }
 
 export interface AcceptProposalInput {
@@ -186,6 +191,9 @@ export interface ImportBundleInput {
   author: AuthorAttribution;
   /** Absent: create or replace, whichever the project's state makes it. */
   mode?: "create" | "replace";
+  /** As in ApplyOpsInput. */
+  create?: boolean;
+  dryRun?: boolean;
   /** The revision an approval was given for: on any other one the import is a conflict. */
   approvedRevision?: number;
 }
@@ -323,6 +331,11 @@ export type ApplyBatchOutcome =
       ok: false;
       status: 409;
       error: ConflictErrorPayload;
+    }
+  | {
+      ok: false;
+      status: 404;
+      error: { code: string; message: string };
     }
   | {
       ok: false;
@@ -1444,6 +1457,56 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     this.ensureTables();
   }
 
+  /** How often this object was asked to empty itself: a holder looked up before that is looked up again. */
+  private purges = 0;
+
+  /** Whether this object's state was written for `orgId`. A purge wipes the record, so it never outlives its project. */
+  private isHeldBy(orgId: string): boolean {
+    this.ensureTables();
+    return this.ctx.storage.sql.exec<{ org_id: string | null }>("SELECT org_id FROM project_meta LIMIT 1").toArray()[0]?.org_id === orgId;
+  }
+
+  /**
+   * Why a write for `input.orgId` may not happen, as a response, or null. The projects row says who holds the project; it is
+   * read only when this object's own record does not name the caller's organization (a first write, or after a purge). The
+   * caller writes right after a null, with nothing in between, so the answer still holds.
+   */
+  private async refuseWrite(
+    input: { project: string; orgId?: string; create?: boolean },
+    check: () => Promise<ApplyBatchOutcome> = () => Promise.resolve({ ok: true } as ApplyBatchOutcome),
+  ): Promise<Response | null> {
+    const { orgId, project } = input;
+    const db = this.env.STUDIO_DB;
+    if (!db || orgId === undefined) return null;
+    let seen: number;
+    do {
+      seen = this.purges;
+      if (this.isHeldBy(orgId)) return null;
+      await ensureStudioD1Schema(db);
+      const refused = await refuseOtherHolder(db, { project, orgId, create: input.create === true }, async () => {
+        const tried = await check();
+        return tried.ok ? null : tried;
+      });
+      if (refused) return Response.json({ error: refused.error }, { status: refused.status });
+    } while (seen !== this.purges);
+    return null;
+  }
+
+  /** What `change` would answer, with everything it wrote taken back. */
+  private tryOut<T>(change: () => T): T {
+    const undo = new Error("tried out");
+    const tried: T[] = [];
+    try {
+      this.ctx.storage.transactionSync(() => {
+        tried.push(change());
+        throw undo;
+      });
+    } catch (error) {
+      if (error !== undo) throw error;
+    }
+    return tried[0]!;
+  }
+
   public initProject(project: string, orgId?: string): ProjectStatePayload {
     this.ensureTables();
     const empty = createEmptyBlueprint(project);
@@ -2036,7 +2099,7 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     const restoreRefusal = this.refuseUnstoredRestore(input.ops);
     if (restoreRefusal) return restoreRefusal;
 
-    const txResult = this.ctx.storage.transactionSync((): ApplyBatchOutcome & { updatedAt?: string; committedOps?: Op[] } => {
+    const change = (): ApplyBatchOutcome & { updatedAt?: string; committedOps?: Op[] } => {
       // 1. Check idempotent retry: if every op in the batch has an opId already recorded in committed_ops
       const incomingOpIds = input.ops.map((raw) =>
         raw && typeof raw === "object" && typeof (raw as { opId?: unknown }).opId === "string" ? (raw as { opId: string }).opId.trim() : "",
@@ -2273,7 +2336,7 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
 
       const nowIso = new Date().toISOString();
       const summary = input.summary && input.summary.trim().length > 0 ? input.summary.trim() : generateBatchSummary(parsedIncomingOps);
-      const resolvedOrgId = (input.orgId && input.orgId !== "org_default" ? input.orgId : meta?.org_id) ?? input.orgId ?? null;
+      const resolvedOrgId = input.orgId ?? meta?.org_id ?? null;
 
       if (input.mode === "propose") {
         const proposedState = applied.state;
@@ -2445,7 +2508,9 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
           mode: "apply",
         },
       };
-    });
+    };
+    if (input.dryRun) return this.tryOut(change);
+    const txResult = this.ctx.storage.transactionSync(change);
 
     if (!txResult.ok) {
       return txResult;
@@ -2464,22 +2529,20 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
       const timestamp = txResult.updatedAt ?? new Date().toISOString();
       const db = this.env.STUDIO_DB;
       if (db) {
-        const orgId = (txResult.data as { orgId?: string }).orgId ?? input.orgId ?? "org_default";
+        const orgId = input.orgId ?? (txResult.data as { orgId?: string }).orgId ?? "org_default";
+        const { project, revision, semanticHash: hash } = txResult.data;
+        let gone = false;
         // The revision is committed above, so the row of the project list never fails it; the next change writes it again.
         const { notRecorded } = await recordedAfter(async () => {
           await ensureStudioD1Schema(db);
-          await db
-            .prepare(
-              `INSERT INTO projects (project_id, org_id, current_revision, semantic_hash, updated_at)
-             VALUES (?, ?, ?, ?, ?)
-             ON CONFLICT(project_id) DO UPDATE SET
-               current_revision = excluded.current_revision,
-               semantic_hash = excluded.semantic_hash,
-               updated_at = excluded.updated_at`,
-            )
-            .bind(txResult.data.project, orgId, txResult.data.revision, txResult.data.semanticHash, timestamp)
+          const recorded = await db
+            .prepare("UPDATE projects SET current_revision = ?, semantic_hash = ?, updated_at = ? WHERE project_id = ? AND org_id = ?")
+            .bind(revision, hash, timestamp, project, orgId)
             .run();
+          gone = input.orgId !== undefined && recorded.meta?.changes === 0;
         });
+        // The project went while this was written. Its purge takes the revision with it, so it is not answered as saved.
+        if (gone) return projectRemoved(project) as Extract<ApplyBatchOutcome, { status: 404 }>;
         if (notRecorded) txResult.data = { ...txResult.data, notRecorded };
       }
 
@@ -3032,6 +3095,8 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
         orgId?: string;
       };
       const targetProject = body.project ?? project;
+      const refused = await this.refuseWrite({ ...body, project: targetProject });
+      if (refused) return refused;
       const initialized = this.initProject(targetProject, body.orgId);
       return Response.json(initialized, { status: 200 });
     }
@@ -3040,6 +3105,7 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     // alarm included, and its sockets are closed. Refused while the slug belongs to a project other than the fresh claim
     // of `claimedByOrgId`. The check and the wipe run with no other request in between (see project-purge.ts).
     if (request.method === "POST" && url.pathname === "/purge") {
+      this.purges += 1;
       this.socketCloses += 1;
       const body = (await request.json().catch(() => ({}))) as { project?: string; claimedByOrgId?: string | null };
       const targetProject = body.project ?? project;
@@ -3197,6 +3263,8 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
       if (role === "viewer") {
         return Response.json({ error: { code: "FORBIDDEN_ROLE", message: "Viewer role cannot mutate project" } }, { status: 403 });
       }
+      const refused = await this.refuseWrite(body, () => this.applyBatch({ ...body, mode: "propose", dryRun: true }));
+      if (refused) return refused;
       const result = await this.applyBatch({ ...body, mode: "propose" });
       if (!result.ok) {
         return Response.json({ error: result.error }, { status: result.status });
@@ -3210,6 +3278,8 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
       if (role === "viewer") {
         return Response.json({ error: { code: "FORBIDDEN_ROLE", message: "Viewer role cannot mutate project" } }, { status: 403 });
       }
+      const refused = await this.refuseWrite({ project: body.project, ...(body.orgId !== undefined ? { orgId: body.orgId } : {}) });
+      if (refused) return refused;
       const result = await this.acceptProposal(body);
       if (!result.ok) {
         return Response.json({ error: result.error }, { status: result.status });
@@ -3223,6 +3293,8 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
       if (role === "viewer") {
         return Response.json({ error: { code: "FORBIDDEN_ROLE", message: "Viewer role cannot mutate project" } }, { status: 403 });
       }
+      const refused = await this.refuseWrite({ project: body.project, ...(body.orgId !== undefined ? { orgId: body.orgId } : {}) });
+      if (refused) return refused;
       const result = await this.rejectProposal(body);
       if (!result.ok) {
         return Response.json({ error: result.error }, { status: result.status });
@@ -3236,6 +3308,8 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
       if (role === "viewer") {
         return Response.json({ error: { code: "FORBIDDEN_ROLE", message: "Viewer role cannot mutate project" } }, { status: 403 });
       }
+      const refused = await this.refuseWrite(body, () => this.applyBatch({ ...body, dryRun: true }));
+      if (refused) return refused;
       const result = await this.applyBatch(body);
       if (!result.ok) {
         return Response.json({ error: result.error }, { status: result.status });
@@ -3249,6 +3323,8 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
       if (role === "viewer") {
         return Response.json({ error: { code: "FORBIDDEN_ROLE", message: "Viewer role cannot mutate project" } }, { status: 403 });
       }
+      const refused = await this.refuseWrite({ project: body.project, ...(body.orgId !== undefined ? { orgId: body.orgId } : {}) });
+      if (refused) return refused;
       const result = await this.revertToRevision(body);
       if (!result.ok) {
         return Response.json({ error: result.error }, { status: result.status });
@@ -3294,6 +3370,8 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
       if (role === "viewer") {
         return Response.json({ error: { code: "FORBIDDEN_ROLE", message: "Viewer role cannot mutate project" } }, { status: 403 });
       }
+      const refused = await this.refuseWrite(body, () => this.importBundle({ ...body, dryRun: true }));
+      if (refused) return refused;
       const result = await this.importBundle(body);
       if (!result.ok) {
         return Response.json({ error: result.error }, { status: result.status });
@@ -3475,8 +3553,10 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     }
 
     if (request.method === "POST" && url.pathname === "/telemetry") {
-      const body = (await request.json()) as TelemetryWebhookPayload & { project?: string };
+      const body = (await request.json()) as TelemetryWebhookPayload & { project?: string; orgId?: string };
       const targetProject = body.project ?? project;
+      const refused = await this.refuseWrite({ project: targetProject, ...(body.orgId !== undefined ? { orgId: body.orgId } : {}) });
+      if (refused) return refused;
       const result = this.ingestTelemetry(targetProject, body);
       return Response.json(result, { status: 200 });
     }
@@ -3510,12 +3590,15 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     if (request.method === "PUT" && url.pathname === "/pins") {
       const body = (await request.json()) as {
         project?: string;
+        orgId?: string;
         workflowId: string;
         nodeId: string;
         output: unknown;
         sourceRunId?: string | null;
         pinnedAt?: string;
       };
+      const refused = await this.refuseWrite({ project: body.project ?? project, ...(body.orgId !== undefined ? { orgId: body.orgId } : {}) });
+      if (refused) return refused;
       const pin = this.setPinnedOutput(body.workflowId, body.nodeId, {
         output: body.output,
         sourceRunId: body.sourceRunId ?? null,
@@ -3537,6 +3620,9 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     if (request.method === "DELETE" && url.pathname === "/pins") {
       const workflowId = url.searchParams.get("workflowId") ?? "";
       const nodeId = url.searchParams.get("nodeId") ?? "";
+      const orgId = url.searchParams.get("orgId");
+      const refused = await this.refuseWrite({ project, ...(orgId !== null ? { orgId } : {}) });
+      if (refused) return refused;
       if (workflowId && nodeId) {
         this.deletePinnedOutput(workflowId, nodeId);
       }
@@ -4078,6 +4164,7 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
         author: input.author,
         summary: "Import blueprint bundle",
         ops,
+        ...(input.dryRun ? { dryRun: true } : {}),
       },
       { builtHere: true },
     );
