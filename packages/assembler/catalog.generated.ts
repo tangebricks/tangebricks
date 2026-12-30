@@ -2,7 +2,7 @@
 import type { Catalog } from "./src/schemas.ts";
 
 export const catalog: Catalog = {
-  "catalogVersion": "de22f1fa9eaa7243faf559f0e0af6dbf4dac14297cfccebc22523354e24d4be2",
+  "catalogVersion": "62ce83a98d8a87b90997be0fa75a96878103a6e4a767e0067875e9b8da47a104",
   "bricks": {
     "agent-sandbox": {
       "manifest": {
@@ -4252,6 +4252,10 @@ export const catalog: Catalog = {
                 "deletionGuard": {
                   "$capability": "workspace-deletion-guard.subscriptionDeletionGuard",
                   "requiredWhen": "provided"
+                },
+                "twoFactorRuleImpact": {
+                  "$capability": "two-factor-rule-impact.apiKeyRuleImpact",
+                  "requiredWhen": "provided"
                 }
               },
               "guardPaths": []
@@ -5253,11 +5257,12 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "public-api-keys",
-        "version": "3.2.2",
+        "version": "4.0.0",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
-          "api-key-auth"
+          "api-key-auth",
+          "two-factor-rule-impact"
         ],
         "requires": [
           "workspace-context"
@@ -5265,7 +5270,8 @@ export const catalog: Catalog = {
         "migrations": [
           "migrations/0001_public_api_keys.sql",
           "migrations/0002_key_role_and_creator.sql",
-          "migrations/0003_key_idempotency.sql"
+          "migrations/0003_key_idempotency.sql",
+          "migrations/0004_key_membership.sql"
         ],
         "routePrefixes": [
           "api-keys"
@@ -5417,6 +5423,11 @@ export const catalog: Catalog = {
               "admin"
             ]
           },
+          "capabilityExports": {
+            "two-factor-rule-impact": [
+              "apiKeyRuleImpact"
+            ]
+          },
           "routes": [
             {
               "factory": "createApiKeyRoutes",
@@ -5434,7 +5445,8 @@ export const catalog: Catalog = {
       "files": {
         "migrations/0001_public_api_keys.sql": "-- public-api-keys 0001: API keys, hash storage, scopes and revocation.\n-- Hardened: 64-hex SHA-256 hashes, prefix bounds, composite indexes to prevent tenant leaks.\n-- Prefixed with key_ to prevent collisions.\n\nCREATE TABLE IF NOT EXISTS key_api_keys (\n  id TEXT PRIMARY KEY,\n  workspace_id TEXT NOT NULL,\n  key_prefix TEXT NOT NULL CHECK (length(key_prefix) BETWEEN 8 AND 24),\n  key_hash TEXT NOT NULL UNIQUE CHECK (length(key_hash) = 64),\n  name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 100),\n  scopes_json TEXT NOT NULL DEFAULT '[\"*\"]' CHECK (length(scopes_json) <= 4096),\n  revoked INTEGER NOT NULL DEFAULT 0 CHECK (revoked IN (0, 1)),\n  last_used_at TEXT,\n  expires_at TEXT,\n  created_at TEXT NOT NULL DEFAULT (datetime('now'))\n);\n\nCREATE INDEX IF NOT EXISTS key_api_keys_lookup_idx ON key_api_keys(key_prefix, revoked);\nCREATE INDEX IF NOT EXISTS key_api_keys_hash_idx ON key_api_keys(key_hash, revoked);\nCREATE INDEX IF NOT EXISTS key_api_keys_workspace_idx ON key_api_keys(workspace_id);\n",
         "migrations/0002_key_role_and_creator.sql": "-- public-api-keys 0002 (story 1.11): a key carries a workspace role and the user who created it.\n-- role: the most a key may do in its workspace. Never 'owner'. Keys made before this migration become 'member'.\n-- created_by: the creating user. At authentication the creator must still be a member at or above the key's role,\n-- otherwise the key is refused. Keys made before this migration have no creator and are therefore refused.\n-- last_used_at already exists (0001). The key_hash index is created again only if it is missing.\nALTER TABLE key_api_keys ADD COLUMN role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('member', 'admin'));\nALTER TABLE key_api_keys ADD COLUMN created_by TEXT;\nCREATE INDEX IF NOT EXISTS key_api_keys_hash_idx ON key_api_keys(key_hash, revoked);\n",
-        "migrations/0003_key_idempotency.sql": "-- public-api-keys 0003 (story 3.2): a key created with an Idempotency-Key is created once.\n-- idempotency_key: the key the creating request sent; unique within the workspace (another workspace's same key is a\n-- different request). idempotency_request: a SHA-256 of the request's name, scopes, role and expiry, so a retry with\n-- different content is told apart from a true retry. Keys made before this migration, or without the header, have neither.\nALTER TABLE key_api_keys ADD COLUMN idempotency_key TEXT CHECK (idempotency_key IS NULL OR length(idempotency_key) BETWEEN 1 AND 200);\nALTER TABLE key_api_keys ADD COLUMN idempotency_request TEXT CHECK (idempotency_request IS NULL OR length(idempotency_request) = 64);\nCREATE UNIQUE INDEX IF NOT EXISTS key_api_keys_idempotency_idx ON key_api_keys(workspace_id, idempotency_key) WHERE idempotency_key IS NOT NULL;\n"
+        "migrations/0003_key_idempotency.sql": "-- public-api-keys 0003 (story 3.2): a key created with an Idempotency-Key is created once.\n-- idempotency_key: the key the creating request sent; unique within the workspace (another workspace's same key is a\n-- different request). idempotency_request: a SHA-256 of the request's name, scopes, role and expiry, so a retry with\n-- different content is told apart from a true retry. Keys made before this migration, or without the header, have neither.\nALTER TABLE key_api_keys ADD COLUMN idempotency_key TEXT CHECK (idempotency_key IS NULL OR length(idempotency_key) BETWEEN 1 AND 200);\nALTER TABLE key_api_keys ADD COLUMN idempotency_request TEXT CHECK (idempotency_request IS NULL OR length(idempotency_request) = 64);\nCREATE UNIQUE INDEX IF NOT EXISTS key_api_keys_idempotency_idx ON key_api_keys(workspace_id, idempotency_key) WHERE idempotency_key IS NOT NULL;\n",
+        "migrations/0004_key_membership.sql": "-- public-api-keys 0004 (story 14.32): a key ends with its creator's membership. Only adds.\n-- member_since: the creator's mw_members.joined_at when the key was made (the way rbac-policy ties a role to a membership).\n-- The key works only while the creator still has that same membership, so it stays ended if they join again later. Keys\n-- made before this migration have none: they work when they were made during the creator's current membership.\nALTER TABLE key_api_keys ADD COLUMN member_since TEXT;\n"
       }
     },
     "queue-jobs": {

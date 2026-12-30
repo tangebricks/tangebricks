@@ -51,6 +51,7 @@
     "@tangebricks/multi-workspace": "workspace:*",
     "@tangebricks/omnichannel-outbound": "workspace:*",
     "@tangebricks/platform-admin": "workspace:*",
+    "@tangebricks/public-api-keys": "workspace:*",
     "@tangebricks/sdk": "workspace:*",
     "vitest": "5.1.1"
   }

@@ -1,4 +1,4 @@
-import { systemScope } from "@tangebricks/sdk";
+import { readWithTwoFactorRule, systemScope, twoFactorRuleCovers } from "@tangebricks/sdk";
 import type { D1Like, D1Statement } from "@tangebricks/sdk";
 import { base64url, hex, mac, macMatches, randomToken, sha256, sha256Hex } from "./crypto.ts";
 import type { EndReason, EndedGrant } from "./endings.ts";
@@ -59,18 +59,8 @@ const JOINS = (user: string, workspace: string) => `
   LEFT JOIN "user" u ON u."id" = ${user} LEFT JOIN "two_factor" tf ON tf."userId" = u."id"
   LEFT JOIN mw_members m ON m.user_id = ${user} AND m.workspace_id = ${workspace} LEFT JOIN mw_workspaces w ON w.id = m.workspace_id`;
 
-/** Reads with the workspace's two-factor rule; without it where the registry has no such column, so no rule can exist. */
-async function withRule<T>(read: (rule: boolean) => Promise<T>): Promise<T> {
-  try {
-    return await read(true);
-  } catch (error) {
-    if (/no such column: \S*two_factor_rule/i.test(error instanceof Error ? error.message : String(error))) return read(false);
-    throw error;
-  }
-}
-
 async function findGrant(db: D1Like, column: "id" | "access_hash", value: string): Promise<(GrantRow & Standing) | null> {
-  return withRule((rule) =>
+  return readWithTwoFactorRule((rule) =>
     sys(db)
       .raw(`SELECT g.*, ${STANDING(rule)} FROM mcpo_grants g ${JOINS("g.user_id", "g.workspace_id")} WHERE g.${column} = ?`, [value])
       .first<GrantRow & Standing>(),
@@ -78,7 +68,7 @@ async function findGrant(db: D1Like, column: "id" | "access_hash", value: string
 }
 
 export async function readStanding(db: D1Like, userId: string, workspaceId: string): Promise<Standing | null> {
-  return withRule((rule) =>
+  return readWithTwoFactorRule((rule) =>
     sys(db)
       .raw(`SELECT ${STANDING(rule)} FROM (SELECT ? AS uid, ? AS wid) q ${JOINS("q.uid", "q.wid")}`, [userId, workspaceId])
       .first<Standing>(),
@@ -106,9 +96,7 @@ export function judgeStanding(s: Standing): Judgement {
   const member = s.role === "owner" || s.role === "admin" || s.role === "member";
   if (s.email === null || !member || s.workspace === null) return { ok: false, ends: true, code: "NOT_A_MEMBER", message: "This connection has ended" };
   if (s.suspended !== 0) return { ok: false, ends: false, code: "WORKSPACE_SUSPENDED", message: "Workspace suspended" };
-  const rule = s.two_factor_rule ?? "off";
-  const covered = rule !== "off" && !(rule === "admins" && s.role === "member");
-  if (covered && !s.two_factor_at)
+  if (twoFactorRuleCovers(s.two_factor_rule, s.role!) && !s.two_factor_at)
     return { ok: false, ends: false, code: "TWO_FACTOR_SETUP_REQUIRED", message: "This workspace requires two-factor sign-in: turn it on, then connect again" };
   return { ok: true, role: cappedRole(s.role) };
 }
@@ -165,7 +153,8 @@ export interface NewGrant {
   role: GrantRole;
   resource: string;
   stamp: string;
-  joinedAt: string;
+  /** As the registry gives it; null where an app's own member view has none. */
+  joinedAt: string | null;
   challenge: string;
 }
 
@@ -189,7 +178,7 @@ export async function createGrant(db: D1Like, secret: string, g: NewGrant, now: 
          security_stamp, code_challenge, code_hash, code_expires_at, expires_at, created_at)
        SELECT ?, m.workspace_id, m.user_id, s."id", ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
        FROM mw_members m JOIN "session" s ON s."userId" = m.user_id
-       WHERE m.workspace_id = ? AND m.user_id = ? AND m.joined_at = ? AND s."id" = ? AND s."expiresAt" > ?
+       WHERE m.workspace_id = ? AND m.user_id = ? AND m.joined_at IS ? AND s."id" = ? AND s."expiresAt" > ?
          AND (SELECT COUNT(*) FROM mcpo_grants WHERE user_id = m.user_id) < ?
        RETURNING id`,
       [

@@ -1,5 +1,5 @@
 {
-  "catalogVersion": "de22f1fa9eaa7243faf559f0e0af6dbf4dac14297cfccebc22523354e24d4be2",
+  "catalogVersion": "62ce83a98d8a87b90997be0fa75a96878103a6e4a767e0067875e9b8da47a104",
   "bricks": {
     "agent-sandbox": {
       "manifest": {
@@ -4384,6 +4384,10 @@
                 "deletionGuard": {
                   "$capability": "workspace-deletion-guard.subscriptionDeletionGuard",
                   "requiredWhen": "provided"
+                },
+                "twoFactorRuleImpact": {
+                  "$capability": "two-factor-rule-impact.apiKeyRuleImpact",
+                  "requiredWhen": "provided"
                 }
               },
               "guardPaths": []
@@ -4397,7 +4401,7 @@
         "migrations/0003_two_factor_rule.sql": "-- multi-workspace 0003 (story 14.8): a workspace may require two-factor sign-in of its members. Only adds.\n--\n-- 'admins': owners and admins must have it on to use the workspace; 'everyone': every member; 'off' (the default): nobody.\n\nALTER TABLE mw_workspaces ADD COLUMN two_factor_rule TEXT NOT NULL DEFAULT 'off' CHECK (two_factor_rule IN ('off', 'admins', 'everyone'));\n"
       },
       "changelog": {
-        "2.2.0": "a workspace can require two-factor sign-in (story 14.8)\n\n### Added\n\n- `PUT /workspaces/:id/two-factor` `{ rule }` (`off`, `admins` or `everyone`; the owner only, permission\n  `workspace.set_two_factor`) and `GET /workspaces/:id/two-factor`. A member the rule covers who has no second factor gets\n  403 `TWO_FACTOR_SETUP_REQUIRED` from the workspace middleware and from the routes under `/workspaces/:id`. Needs\n  core-auth 3.0.0.\n- Migration `0003_two_factor_rule.sql`: the column `mw_workspaces.two_factor_rule`, `off` by default, so existing\n  workspaces behave as before.\n- `deletionGuard` on `createWorkspaceRoutes` (story 14.12), wired when a brick provides `workspace-deletion-guard`: `DELETE\n  /workspaces/:id` answers 409 with its reason, and deletes nothing, while something outside the app depends on the\n  workspace. subscription-plans refuses while a payment provider still charges for a subscription.",
+        "2.2.0": "a workspace can require two-factor sign-in (story 14.8)\n\n### Added\n\n- `PUT /workspaces/:id/two-factor` `{ rule }` (`off`, `admins` or `everyone`; the owner only, permission\n  `workspace.set_two_factor`) and `GET /workspaces/:id/two-factor`. A member the rule covers who has no second factor gets\n  403 `TWO_FACTOR_SETUP_REQUIRED` from the workspace middleware and from the routes under `/workspaces/:id`. Needs\n  core-auth 3.0.0. The rule holds for API keys too with public-api-keys 4.0.0. A change that would stop keys answers 409\n  `API_KEYS_WOULD_STOP` with `apiKeys` (id, name, creator) and changes nothing until the request adds `stopApiKeys: true`\n  (option `twoFactorRuleImpact`, wired when a brick provides `two-factor-rule-impact`).\n- Migration `0003_two_factor_rule.sql`: the column `mw_workspaces.two_factor_rule`, `off` by default, so existing\n  workspaces behave as before.\n- `deletionGuard` on `createWorkspaceRoutes` (story 14.12), wired when a brick provides `workspace-deletion-guard`: `DELETE\n  /workspaces/:id` answers 409 with its reason, and deletes nothing, while something outside the app depends on the\n  workspace. subscription-plans refuses while a payment provider still charges for a subscription.",
         "2.1.0": "a guard for account deletion (story 14.7)\n\n### Added\n\n- `accountDeletionGuard` (capability `account-deletion-guard`), which core-auth 2.8.0 takes: when a user deletes their\n  account, their memberships go in the same batch, and the last owner of a workspace is refused with `LAST_OWNER`.",
         "2.0.2": "hono 4.13.26\n\n### Security\n\n- hono 4.13.26 (from 4.13.20), which fixes GHSA-fchq-xxfc-3c5m. The flaw is in Hono's AWS Lambda adapters, which this\n  brick does not use; no code change. In an existing app, `npx @tangebricks/cli@latest upgrade --apply` raises\n  the app's own `hono` in `package.json` with it.",
         "2.0.1": "source comment tidied (story 4.12)\n\n### Changed\n\n- The `requireNotSuspended` comment in `src/middleware.ts` no longer refers to another product; no behaviour change.\n- NOTICE names the current copyright holders.",
@@ -5431,11 +5435,12 @@
         "manifestVersion": 2,
         "kind": "brick",
         "id": "public-api-keys",
-        "version": "3.2.2",
+        "version": "4.0.0",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
-          "api-key-auth"
+          "api-key-auth",
+          "two-factor-rule-impact"
         ],
         "requires": [
           "workspace-context"
@@ -5443,7 +5448,8 @@
         "migrations": [
           "migrations/0001_public_api_keys.sql",
           "migrations/0002_key_role_and_creator.sql",
-          "migrations/0003_key_idempotency.sql"
+          "migrations/0003_key_idempotency.sql",
+          "migrations/0004_key_membership.sql"
         ],
         "routePrefixes": [
           "api-keys"
@@ -5595,6 +5601,11 @@
               "admin"
             ]
           },
+          "capabilityExports": {
+            "two-factor-rule-impact": [
+              "apiKeyRuleImpact"
+            ]
+          },
           "routes": [
             {
               "factory": "createApiKeyRoutes",
@@ -5612,9 +5623,11 @@
       "files": {
         "migrations/0001_public_api_keys.sql": "-- public-api-keys 0001: API keys, hash storage, scopes and revocation.\n-- Hardened: 64-hex SHA-256 hashes, prefix bounds, composite indexes to prevent tenant leaks.\n-- Prefixed with key_ to prevent collisions.\n\nCREATE TABLE IF NOT EXISTS key_api_keys (\n  id TEXT PRIMARY KEY,\n  workspace_id TEXT NOT NULL,\n  key_prefix TEXT NOT NULL CHECK (length(key_prefix) BETWEEN 8 AND 24),\n  key_hash TEXT NOT NULL UNIQUE CHECK (length(key_hash) = 64),\n  name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 100),\n  scopes_json TEXT NOT NULL DEFAULT '[\"*\"]' CHECK (length(scopes_json) <= 4096),\n  revoked INTEGER NOT NULL DEFAULT 0 CHECK (revoked IN (0, 1)),\n  last_used_at TEXT,\n  expires_at TEXT,\n  created_at TEXT NOT NULL DEFAULT (datetime('now'))\n);\n\nCREATE INDEX IF NOT EXISTS key_api_keys_lookup_idx ON key_api_keys(key_prefix, revoked);\nCREATE INDEX IF NOT EXISTS key_api_keys_hash_idx ON key_api_keys(key_hash, revoked);\nCREATE INDEX IF NOT EXISTS key_api_keys_workspace_idx ON key_api_keys(workspace_id);\n",
         "migrations/0002_key_role_and_creator.sql": "-- public-api-keys 0002 (story 1.11): a key carries a workspace role and the user who created it.\n-- role: the most a key may do in its workspace. Never 'owner'. Keys made before this migration become 'member'.\n-- created_by: the creating user. At authentication the creator must still be a member at or above the key's role,\n-- otherwise the key is refused. Keys made before this migration have no creator and are therefore refused.\n-- last_used_at already exists (0001). The key_hash index is created again only if it is missing.\nALTER TABLE key_api_keys ADD COLUMN role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('member', 'admin'));\nALTER TABLE key_api_keys ADD COLUMN created_by TEXT;\nCREATE INDEX IF NOT EXISTS key_api_keys_hash_idx ON key_api_keys(key_hash, revoked);\n",
-        "migrations/0003_key_idempotency.sql": "-- public-api-keys 0003 (story 3.2): a key created with an Idempotency-Key is created once.\n-- idempotency_key: the key the creating request sent; unique within the workspace (another workspace's same key is a\n-- different request). idempotency_request: a SHA-256 of the request's name, scopes, role and expiry, so a retry with\n-- different content is told apart from a true retry. Keys made before this migration, or without the header, have neither.\nALTER TABLE key_api_keys ADD COLUMN idempotency_key TEXT CHECK (idempotency_key IS NULL OR length(idempotency_key) BETWEEN 1 AND 200);\nALTER TABLE key_api_keys ADD COLUMN idempotency_request TEXT CHECK (idempotency_request IS NULL OR length(idempotency_request) = 64);\nCREATE UNIQUE INDEX IF NOT EXISTS key_api_keys_idempotency_idx ON key_api_keys(workspace_id, idempotency_key) WHERE idempotency_key IS NOT NULL;\n"
+        "migrations/0003_key_idempotency.sql": "-- public-api-keys 0003 (story 3.2): a key created with an Idempotency-Key is created once.\n-- idempotency_key: the key the creating request sent; unique within the workspace (another workspace's same key is a\n-- different request). idempotency_request: a SHA-256 of the request's name, scopes, role and expiry, so a retry with\n-- different content is told apart from a true retry. Keys made before this migration, or without the header, have neither.\nALTER TABLE key_api_keys ADD COLUMN idempotency_key TEXT CHECK (idempotency_key IS NULL OR length(idempotency_key) BETWEEN 1 AND 200);\nALTER TABLE key_api_keys ADD COLUMN idempotency_request TEXT CHECK (idempotency_request IS NULL OR length(idempotency_request) = 64);\nCREATE UNIQUE INDEX IF NOT EXISTS key_api_keys_idempotency_idx ON key_api_keys(workspace_id, idempotency_key) WHERE idempotency_key IS NOT NULL;\n",
+        "migrations/0004_key_membership.sql": "-- public-api-keys 0004 (story 14.32): a key ends with its creator's membership. Only adds.\n-- member_since: the creator's mw_members.joined_at when the key was made (the way rbac-policy ties a role to a membership).\n-- The key works only while the creator still has that same membership, so it stays ended if they join again later. Keys\n-- made before this migration have none: they work when they were made during the creator's current membership.\nALTER TABLE key_api_keys ADD COLUMN member_since TEXT;\n"
       },
       "changelog": {
+        "4.0.0": "a key gives no more than its creator has now (story 14.32)\n\n### Breaking\n\n- A key ends with its creator's membership of the workspace: when they leave, are removed or delete their account, their\n  keys end for good; if they join again later they make new ones. Their role still counts as before: below the key's role the\n  key stops, and it works again when they have that role again.\n  - Existing keys: one made during its creator's current membership goes on; one made before it answers 401\n    `INVALID_API_KEY` after the upgrade. `GET /api-keys` shows those with `stopped_reason: \"membership_ended\"`; create new\n    keys for the integrations that use them.\n  - An app that keeps its members behind SQL views: check that `joined_at` is as\n    [the guide](../../docs/adopting-existing-tables.md) asks before you upgrade. Local time without an offset, or a value that\n    changes while someone stays, ends keys that should go on.\n- Where multi-workspace's two-factor rule covers the creator of a key and they have not turned it on, the key answers 403\n  `API_KEY_CREATOR_TWO_FACTOR_REQUIRED`, on `/mcp` too. It works again when they turn it on. Workspaces without the rule\n  notice nothing. Creating a key follows the rule as well (`TWO_FACTOR_SETUP_REQUIRED`).\n- `ApiKeyService.createKey` refuses a creator who is not a member of the workspace (403 `FORBIDDEN`). Such a key never worked.\n\n### Added\n\n- `stopped_reason` on a listed key: `membership_ended`, `creator_role`, `creator_two_factor` or `null`.\n- `ApiKeyService.checkKey`, which says why a key is refused. `authenticate` and `validateKey` answer `null` for every\n  refused key, as before.\n- `apiKeyRuleImpact` (capability `two-factor-rule-impact`): the keys another two-factor rule would stop. multi-workspace\n  2.2.0 names them before it changes the rule.\n- Migration `0004_key_membership.sql`: the column `key_api_keys.member_since`. It must run before the new code, as a deploy does.\n\n### Changed\n\n- A request with a key asks the da […]",
         "3.2.2": "hono 4.13.26\n\n### Security\n\n- hono 4.13.26 (from 4.13.20), which fixes GHSA-fchq-xxfc-3c5m. The flaw is in Hono's AWS Lambda adapters, which this\n  brick does not use; no code change. In an existing app, `npx @tangebricks/cli@latest upgrade --apply` raises\n  the app's own `hono` in `package.json` with it.",
         "3.2.1": "rate-limited key requests answer in the promised error shape (PR #244)\n\n### Fixed\n\n- A key request refused by the rate limiter now answers 429 with `{ \"error\": { \"code\": \"RATE_LIMITED\", \"message\":\n  \"Too many requests\" } }`, the shape this brick promises since 2.0.0, instead of the shared limiter's flat shape. The\n  `Retry-After` and `RateLimit-*` headers are kept.\n\n### Changed\n\n- NOTICE names the current copyright holders.",
         "3.2.0": "routes declared one by one (story 6.11)\n\n### Added\n\n- Declares its routes one by one in the manifest (`httpRoutes`), with their permissions and the `CreateKeySchema` body\n  (now exported from the package). Key management is never an MCP tool: this brick authenticates MCP callers, and an\n  API key can never manage keys. `worker.mcpAuthenticator.keyRoles: [\"member\", \"admin\"]` names the roles a key can\n  carry, so a route whose permission neither role holds by default is never offered as a tool. No behaviour change.",

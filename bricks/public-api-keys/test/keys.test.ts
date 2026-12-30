@@ -5,6 +5,8 @@ import { PX_RATE_LIMITS_DDL, applyMigration } from "@tangebricks/sdk";
 import type { D1Like, RequestContext } from "@tangebricks/sdk";
 import migration from "../migrations/0001_public_api_keys.sql?raw";
 import roleAndCreator from "../migrations/0002_key_role_and_creator.sql?raw";
+import idempotency from "../migrations/0003_key_idempotency.sql?raw";
+import keyMembership from "../migrations/0004_key_membership.sql?raw";
 import { createApiKeyRoutes, ApiKeyService, apiKeyIdentity, apiKeyMcpAuthenticator, apiKeyMiddleware, requireScope } from "../src/index.ts";
 import type { ApiKeyEnv } from "../src/middleware.ts";
 
@@ -24,6 +26,8 @@ async function resetDb(): Promise<void> {
   for (const table of ["key_api_keys", "mw_members", "mw_workspaces", "px_rate_limits"]) await db.prepare(`DROP TABLE IF EXISTS ${table}`).run();
   await applyMigration(db, migration);
   await applyMigration(db, roleAndCreator);
+  await applyMigration(db, idempotency);
+  await applyMigration(db, keyMembership);
   await applyMigration(db, MEMBERSHIP_DDL);
   await applyMigration(db, PX_RATE_LIMITS_DDL);
   for (const ws of [WS_A, WS_B]) {

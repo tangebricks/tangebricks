@@ -2,7 +2,7 @@
 
 # Public API Key Infrastructure
 
-`@tangebricks/public-api-keys` · version 3.2.2 · production tier · developer
+`@tangebricks/public-api-keys` · version 4.0.0 · production tier · developer
 
 > Workspace SHA-256 API keys with scopes and revocation.
 
@@ -36,6 +36,7 @@ No secrets.
 - `0001_public_api_keys.sql`
 - `0002_key_role_and_creator.sql`
 - `0003_key_idempotency.sql`
+- `0004_key_membership.sql`
 
 ## Conformance
 

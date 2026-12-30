@@ -192,7 +192,7 @@ export function registerConsentRoutes(router: Hono<McpOAuthEnv>, options: Requir
         role: judged.role,
         resource: resourceOf(c.req.raw),
         stamp: await securityStamp(secret, standing),
-        joinedAt: standing.joined_at!,
+        joinedAt: standing.joined_at,
         challenge: asked.challenge,
       },
       Date.now(),
