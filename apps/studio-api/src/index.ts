@@ -3,7 +3,7 @@ import type { Context } from "hono";
 import { STUDIO_PREVIEW_WORKSPACE } from "./preview-workspace.ts";
 import { entityAddColumnStatements } from "./entity-evolution.ts";
 import { z } from "zod";
-import { createHttpGuard, isProductionEnvironment, tableName as entityTableName } from "@tangebricks/sdk";
+import { createHttpGuard, tableName as entityTableName } from "@tangebricks/sdk";
 import type { D1Like, Executors } from "@tangebricks/sdk";
 import {
   DEFAULT_CATALOG_VERSION,
@@ -315,6 +315,7 @@ export { getStudioControlPlane, getStudioFakeControlPlane, getStudioVerification
 export type { StudioDeployClientEnv, StudioDeployOptions };
 export { requireTelemetrySecret, studioTelemetryScope };
 export { getIntegrationOAuthConfig } from "./connection-oauth.ts";
+export { defaultStudioRuntimeExecutors, studioExecutorsFor } from "./run-support.ts";
 export { getProjectAssembleCount, getStudioSandboxPlatform, resetStudioDeployTestState, studioSandboxPlatformFor };
 import { SANDBOX_SAMPLE_ROW_LIMIT, sandboxSampleRows } from "./sandbox-sample.ts";
 import type {
@@ -350,13 +351,9 @@ import {
   pruneExpiredTelemetryRuns,
   queryRunHistory,
   redactTelemetryPayload,
-  signControlPlaneRequest,
 } from "@tangebricks/telemetry";
 import type { CloudflareAnalyticsSnapshot, PruneTelemetryResult, RunHistorySummary, RunRecord, StepEvent } from "@tangebricks/telemetry";
 import {
-  assertNoPlaceholderExecutors,
-  buildExecutorsFromCatalog,
-  buildRegistryFromCatalog,
   handleStepRehearsalRequest,
   handleWorkflowRerunRequest,
   handleWorkflowRunRequest,
@@ -365,46 +362,9 @@ import {
 } from "@tangebricks/runtime";
 import type { StepRehearsalResult, WorkflowRunResponse } from "@tangebricks/runtime";
 import { projectRuntime } from "./project-runtime.ts";
+import { executorsNotConfiguredBody, runtimeRegistry, signedExecutingRequest, studioExecutorsFor } from "./run-support.ts";
 import type { SpecFetchDeps } from "./integration-import.ts";
 import { SandboxDeployReporter, loadSandboxLastDeploy } from "./sandbox-deploy-steps.ts";
-
-/** A signed in-process request to one of the executing /__px routes, with a fresh one-time requestId (story 1.17). */
-async function signedExecutingRequest(path: string, payload: Record<string, unknown>, controlPlaneSecret: string): Promise<Request> {
-  const url = `http://preview-worker.local${path}`;
-  const body = JSON.stringify({ requestId: crypto.randomUUID(), ...payload });
-  return new Request(url, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      ...(await signControlPlaneRequest(controlPlaneSecret, "POST", path, body)),
-    },
-    body,
-  });
-}
-
-const runtimeRegistry = buildRegistryFromCatalog(shippedCatalog);
-/**
- * Story 0.9 (R-B): the default executors carry no placeholder brick executors.
- * A brick action node with no real executor fails NOT_CONFIGURED. Tests that
- * want fakes pass them through `createStudioApiApp({ executors })`.
- */
-export const defaultStudioRuntimeExecutors: Executors = buildExecutorsFromCatalog(shippedCatalog);
-const productionStudioRuntimeExecutors: Executors = buildExecutorsFromCatalog(shippedCatalog, { environment: "production" });
-
-/**
- * The executors for one request. The default map is built with the request's `PX_ENVIRONMENT`, and any map
- * (including one passed to `createStudioApiApp`) is refused when it holds a placeholder in production.
- */
-export function studioExecutorsFor(injected: Executors | undefined, env: { PX_ENVIRONMENT?: string }): Executors {
-  const environment = env.PX_ENVIRONMENT;
-  const executors = injected ?? (isProductionEnvironment(environment) ? productionStudioRuntimeExecutors : defaultStudioRuntimeExecutors);
-  assertNoPlaceholderExecutors(executors, environment);
-  return executors;
-}
-
-function executorsNotConfiguredBody(error: unknown) {
-  return { error: { code: "NOT_CONFIGURED", message: error instanceof Error ? error.message : String(error) } };
-}
 
 export interface StudioApiAppOptions {
   /** Executors for workflow runs, rehearsals and reruns. Tests inject fakes here; the default has none. */
