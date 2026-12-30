@@ -63,7 +63,7 @@
   "ui": {
     "displayName": "OAuth Sign-in for MCP Clients",
     "category": "developer",
-    "summary": "People connect MCP clients to the app's own MCP server by signing in, without an API key.",
+    "summary": "People connect MCP clients to the app's own MCP server by signing in.",
     "keywords": [
       "oauth",
       "mcp",

@@ -62,6 +62,7 @@ const JOINS = (user: string, workspace: string) => `
 
 async function findGrant(db: D1Like, column: "id" | "access_hash", value: string): Promise<(GrantRow & Standing) | null> {
   return readWithTwoFactorRule((rule) =>
+    // tenant-lint: allow a connection is found by its id from a signed token or by its token's hash; the row says which workspace it belongs to
     sys(db)
       .raw(`SELECT g.*, ${STANDING(rule)} FROM mcpo_grants g ${JOINS("g.user_id", "g.workspace_id")} WHERE g.${column} = ?`, [value])
       .first<GrantRow & Standing>(),
@@ -112,15 +113,16 @@ async function judgeGrant(secret: string, row: GrantRow & Standing): Promise<Jud
 }
 
 /** Ends a connection; null when something else ended it first, so that an ending is recorded once. */
-async function endGrant(db: D1Like, id: string, reason: EndReason): Promise<EndedGrant | null> {
+async function endGrant(db: D1Like, { id, workspace_id }: GrantRow, reason: EndReason): Promise<EndedGrant | null> {
   const row = await sys(db)
-    .raw("DELETE FROM mcpo_grants WHERE id = ? RETURNING workspace_id, user_id", [id])
+    .raw("DELETE FROM mcpo_grants WHERE id = ? AND workspace_id = ? RETURNING workspace_id, user_id", [id, workspace_id])
     .first<{ workspace_id: string; user_id: string }>();
   return row ? { id, workspaceId: row.workspace_id, userId: row.user_id, reason } : null;
 }
 
 /** Ends one of the person's own connections; null when they have none with this id. */
 export async function endOwnGrant(db: D1Like, userId: string, id: string): Promise<{ workspace_id: string } | null> {
+  // tenant-lint: allow a person ends their own connection, whichever workspace it is in; bound to their user_id
   return sys(db).raw("DELETE FROM mcpo_grants WHERE id = ? AND user_id = ? RETURNING workspace_id", [id, userId]).first<{ workspace_id: string }>();
 }
 
@@ -166,6 +168,7 @@ export const newGrantId = () => `mcpg_${hex(crypto.getRandomValues(new Uint8Arra
  * person is the same member as when judged, and they have fewer than MAX_GRANTS_PER_USER connections. Null otherwise.
  */
 export async function createGrant(db: D1Like, secret: string, g: NewGrant, now: number): Promise<string | null> {
+  // tenant-lint: allow clears the person's own ended connections in every workspace, as the limit counts them all; bound to their user_id
   await sys(db)
     .raw(
       "DELETE FROM mcpo_grants WHERE user_id = ? AND (expires_at <= ? OR (refresh_hash IS NULL AND code_expires_at <= ?) OR (refresh_hash IS NOT NULL AND refresh_expires_at <= ?))",
@@ -173,6 +176,7 @@ export async function createGrant(db: D1Like, secret: string, g: NewGrant, now: 
     )
     .run();
   const code = await mint(secret, "code", g.id);
+  // tenant-lint: allow the row is made for the named workspace and member; only the count of the limit looks at all of the person's own connections
   const made = await sys(db)
     .raw(
       `INSERT INTO mcpo_grants (id, workspace_id, user_id, session_id, client_hash, client_name, redirect_uri, scope, role_cap, resource,
@@ -245,8 +249,8 @@ export async function exchange(
   const clientHash = await sha256Hex(input.clientId);
   const challenge = input.kind === "code" ? base64url(await sha256(input.verifier)) : "";
   if (input.kind === "code" && presented !== row.code_hash)
-    return invalidGrant(clientHash === row.client_hash && challenge === row.code_challenge ? await endGrant(db, id, "code_used_again") : null);
-  if (input.kind === "refresh" && presented !== row.refresh_hash) return invalidGrant(await endGrant(db, id, "refresh_token_used_again"));
+    return invalidGrant(clientHash === row.client_hash && challenge === row.code_challenge ? await endGrant(db, row, "code_used_again") : null);
+  if (input.kind === "refresh" && presented !== row.refresh_hash) return invalidGrant(await endGrant(db, row, "refresh_token_used_again"));
   if (input.kind === "refresh") {
     if (clientHash !== row.client_hash) return invalidGrant();
     const asked = (input.scope ?? row.scope).split(" ").filter(Boolean);
@@ -258,26 +262,26 @@ export async function exchange(
     // Paused, not over. The token endpoint has no code for that (RFC 6749 section 5.2). `invalid_grant` would make a client
     // throw its tokens away, and `unauthorized_client` its registration too, so the general one is used, with the reason in words.
     if (!judged.ends) return { ok: false, error: "invalid_request", description: judged.message };
-    return invalidGrant(await endGrant(db, id, "no_longer_allowed"));
+    return invalidGrant(await endGrant(db, row, "no_longer_allowed"));
   }
 
   const access = await mint(secret, "access", id);
   const refresh = await mint(secret, "refresh", id);
   const set = "access_hash = ?, access_expires_at = MIN(?, expires_at), refresh_hash = ?, refresh_expires_at = MIN(?, expires_at), last_used_at = ?";
   const values = [access.hash, now + ACCESS_TTL_MS, refresh.hash, now + REFRESH_TTL_MS, now];
-  const where = "id = ? AND client_hash = ? AND resource = ? AND security_stamp = ? AND expires_at > ?";
-  const bound = [id, clientHash, resource, row.security_stamp, now];
+  const where = "client_hash = ? AND resource = ? AND security_stamp = ? AND expires_at > ?";
+  const bound = [id, row.workspace_id, clientHash, resource, row.security_stamp, now];
   const returning = "RETURNING scope, access_expires_at";
   const done =
     input.kind === "code"
       ? await sys(db)
           .raw(
-            `UPDATE mcpo_grants SET ${set}, code_hash = NULL WHERE ${where} AND code_hash = ? AND code_expires_at > ? AND code_challenge = ? AND redirect_uri = COALESCE(?, redirect_uri) ${returning}`,
+            `UPDATE mcpo_grants SET ${set}, code_hash = NULL WHERE id = ? AND workspace_id = ? AND ${where} AND code_hash = ? AND code_expires_at > ? AND code_challenge = ? AND redirect_uri = COALESCE(?, redirect_uri) ${returning}`,
             [...values, ...bound, presented, now, challenge, input.redirectUri ?? null],
           )
           .first<{ scope: GrantScope; access_expires_at: number }>()
       : await sys(db)
-          .raw(`UPDATE mcpo_grants SET ${set} WHERE ${where} AND refresh_hash = ? AND refresh_expires_at > ? ${returning}`, [
+          .raw(`UPDATE mcpo_grants SET ${set} WHERE id = ? AND workspace_id = ? AND ${where} AND refresh_hash = ? AND refresh_expires_at > ? ${returning}`, [
             ...values,
             ...bound,
             presented,
@@ -287,7 +291,7 @@ export async function exchange(
   if (!done) {
     // Expired, lost a race for the same value, or a genuine code with a wrong verifier, client or address: all end it.
     const until = Math.min(row.expires_at, input.kind === "code" ? row.code_expires_at : Number(row.refresh_expires_at));
-    return invalidGrant(await endGrant(db, id, until <= now ? "expired" : "failed_exchange"));
+    return invalidGrant(await endGrant(db, row, until <= now ? "expired" : "failed_exchange"));
   }
   const expiresIn = Math.max(1, Math.floor((done.access_expires_at - now) / 1000));
   return { ok: true, tokens: { accessToken: access.value, refreshToken: refresh.value, expiresIn, scope: done.scope } };
@@ -307,13 +311,18 @@ export async function authenticateAccessToken(db: D1Like, secret: string, token:
   const judged = await judgeGrant(secret, row);
   if (judged.ok) return { ok: true, grant: row, role: judged.role };
   if (!judged.ends) return { ok: false, status: 403, code: judged.code, message: judged.message };
-  return { ...invalidToken, ended: await endGrant(db, row.id, "no_longer_allowed") };
+  return { ...invalidToken, ended: await endGrant(db, row, "no_longer_allowed") };
 }
 
 /** Records the use, at most once a minute. Best effort. */
-export async function touchGrant(db: D1Like, id: string, now: number): Promise<void> {
+export async function touchGrant(db: D1Like, grant: GrantRow, now: number): Promise<void> {
   await sys(db)
-    .raw("UPDATE mcpo_grants SET last_used_at = ? WHERE id = ? AND COALESCE(last_used_at, 0) < ?", [now, id, now - 60_000])
+    .raw("UPDATE mcpo_grants SET last_used_at = ? WHERE id = ? AND workspace_id = ? AND COALESCE(last_used_at, 0) < ?", [
+      now,
+      grant.id,
+      grant.workspace_id,
+      now - 60_000,
+    ])
     .run();
 }
 
@@ -322,6 +331,7 @@ export async function touchGrant(db: D1Like, id: string, now: number): Promise<v
  * does an access token that has been replaced.
  */
 export async function revokeByToken(db: D1Like, kind: "refresh" | "access", id: string, token: string, clientId: string): Promise<EndedGrant | null> {
+  // tenant-lint: allow a client ends its connection by a signed token, before a workspace is known; bound to the id in it and to the client
   const row = await sys(db)
     .raw(`DELETE FROM mcpo_grants WHERE id = ? AND client_hash = ?${kind === "access" ? " AND access_hash = ?" : ""} RETURNING workspace_id, user_id`, [
       id,
@@ -345,6 +355,7 @@ export interface Connection {
 
 /** The person's own live connections, newest first. */
 export async function listConnections(db: D1Like, userId: string, now: number): Promise<Connection[]> {
+  // tenant-lint: allow lists the person's own connections across their workspaces; bound to their user_id
   const rows = await sys(db)
     .raw(
       `SELECT g.*, w.name AS workspace_name FROM mcpo_grants g LEFT JOIN mw_workspaces w ON w.id = g.workspace_id
@@ -366,6 +377,7 @@ export async function listConnections(db: D1Like, userId: string, now: number): 
 
 /** The workspaces a person may connect an app to, by name. */
 export async function listWorkspacesOf(db: D1Like, userId: string): Promise<Array<{ id: string; name: string; role: string }>> {
+  // tenant-lint: allow lists the person's own memberships before a workspace is chosen; bound to their user_id
   const rows = await sys(db)
     .raw(
       "SELECT w.id AS id, w.name AS name, m.role AS role FROM mw_members m JOIN mw_workspaces w ON w.id = m.workspace_id WHERE m.user_id = ? AND w.suspended = 0 ORDER BY w.name, w.id LIMIT 200",
@@ -378,5 +390,6 @@ export async function listWorkspacesOf(db: D1Like, userId: string): Promise<Arra
 /** core-auth runs these in its own batch when it ends sessions (capability `connected-apps`). */
 export function endGrantsStatements(db: D1Like, userId: string, session: { only: string } | { allBut: string }): D1Statement[] {
   const [op, id] = "only" in session ? ["=", session.only] : ["<>", session.allBut];
+  // tenant-lint: allow ends the connections made in the person's revoked sessions, in every workspace; bound to their user_id
   return [db.prepare(`DELETE FROM mcpo_grants WHERE user_id = ? AND session_id ${op} ?`).bind(userId, id)];
 }

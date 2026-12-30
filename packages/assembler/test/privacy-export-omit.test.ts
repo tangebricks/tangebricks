@@ -17,7 +17,15 @@ const privacy = await Object.values(privacyLoaders)[0]?.();
 const sql = import.meta.glob("../../../out/max-compatible/migrations/*.sql", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 const db = env.DB as unknown as D1Like;
 const COST = 987654321;
-const OMITTED = [{ table: "ai_generation_logs", column: "cost_micro", reason: expect.stringContaining("not about you or your workspace") }];
+const OMITTED = [
+  // Story 14.10: what a connected app's tokens and codes are checked against.
+  ...["session_id", "client_hash", "security_stamp", "code_challenge", "code_hash", "access_hash", "refresh_hash"].map((column) => ({
+    table: "mcpo_grants",
+    column,
+    reason: expect.stringContaining("sign-in value"),
+  })),
+  { table: "ai_generation_logs", column: "cost_micro", reason: expect.stringContaining("not about you or your workspace") },
+];
 
 let ws = "";
 beforeEach(async () => {

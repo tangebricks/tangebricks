@@ -52,6 +52,8 @@ runBrickConformance({
     { method: "DELETE", path: `/mcp-oauth/connections/mcpg_${"a".repeat(32)}` },
   ],
   writeRequests: [],
+  // The host's optional overrides of the request limits, read by the SDK's limiter.
+  allowedBindings: ["PX_RATE_LIMITS"],
   errorRequests: [
     { method: "GET", path: "/mcp-oauth/connections" },
     { method: "DELETE", path: "/mcp-oauth/connections/mcpg_missing" },

@@ -81,7 +81,7 @@ export const mcpOAuth: AppMcpOAuth & { metadata(request: Request): Response } = 
       return { ok: false, status: found.status, code: found.code, message: found.message };
     }
     const { grant } = found;
-    const touched = touchGrant(c.env.DB, grant.id, Date.now()).catch((error: unknown) => console.error("mcp-oauth last_used_at:", error));
+    const touched = touchGrant(c.env.DB, grant, Date.now()).catch((error: unknown) => console.error("mcp-oauth last_used_at:", error));
     try {
       c.executionCtx.waitUntil(touched);
     } catch {
