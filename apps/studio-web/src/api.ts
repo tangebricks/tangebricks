@@ -1225,6 +1225,8 @@ export async function fetchProjectEnvironments(
   orgId: string;
   activeToken: CloudflareTokenMetadataSummary | null;
   environments: ProjectDeployEnvironmentRecord[];
+  /** Story 14.30: saved environments recorded under another organization, which Studio does not use; absent when none. */
+  environmentsToRepair?: Array<"preview" | "production">;
   sandbox?: StudioSandboxSummaryPayload | null;
 }> {
   const qs = orgId ? `?orgId=${encodeURIComponent(orgId)}` : "";
@@ -1240,8 +1242,41 @@ export async function fetchProjectEnvironments(
     orgId: string;
     activeToken: CloudflareTokenMetadataSummary | null;
     environments: ProjectDeployEnvironmentRecord[];
+    environmentsToRepair?: Array<"preview" | "production">;
     sandbox?: StudioSandboxSummaryPayload | null;
   };
+}
+
+/** Story 14.30: the saved environments a repair would remove (`GET .../environment-repair`), and what goes and stays. */
+export type EnvironmentRepairReview = {
+  project: string;
+  needed: boolean;
+  environments: Array<"preview" | "production">;
+  lost: string[];
+  kept: string[];
+};
+
+export async function fetchEnvironmentRepair(project: string, signal?: AbortSignal): Promise<EnvironmentRepairReview> {
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/environment-repair`, { credentials: "include", ...(signal ? { signal } : {}) });
+  const data = await readJsonOrThrow<Partial<EnvironmentRepairReview>>(res, "Failed to load what the repair removes");
+  return {
+    project,
+    needed: data.needed === true,
+    environments: data.environments ?? [],
+    lost: data.lost ?? [],
+    kept: data.kept ?? [],
+  };
+}
+
+/** Removes exactly `environments`, the ones the review named; refused when others need it by now. */
+export async function repairEnvironments(project: string, environments: ReadonlyArray<"preview" | "production">): Promise<{ removed: string[] }> {
+  const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/environment-repair`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify({ confirm: true, environments }),
+  });
+  return readJsonOrThrow<{ removed: string[] }>(res, "The settings weren't removed");
 }
 
 /** Story 11.1: an environment's deploy history (`GET .../environments/:env/deployments`), newest first. */

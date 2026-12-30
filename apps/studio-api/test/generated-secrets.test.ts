@@ -306,6 +306,18 @@ describe("story 1.19: generated secrets on an approved preview deploy", () => {
     expect((await auditText(w.project)).includes(value)).toBe(false);
   });
 
+  it("an environment connected to another account between the approval gate and the deploy is not deployed", async () => {
+    const w = await world();
+    studioApp = hookedApp;
+    betweenGateAndBind = async () => {
+      betweenGateAndBind = null;
+      await studioDb.prepare("UPDATE project_environments SET account_id = '0f0e0d0c0b0a09080706050403020100' WHERE project_id = ?").bind(w.project).run();
+    };
+    const { retried } = await approvedAgentDeploy(w);
+    expect(retried.json.error?.code, retried.text).toBe("ENVIRONMENT_CHANGED");
+    expect(await deployCount(w.project, "preview")).toBe(0);
+  });
+
   it("an op that lands between the approval gate and the deploy is never deployed under that approval: APPROVAL_STALE, nothing deployed", async () => {
     const w = await world();
     studioApp = hookedApp;

@@ -26,6 +26,7 @@ import { bindOptions, oauthApps } from "./bind-options.ts";
 import { CloudflareAccountSection } from "./cloudflare-account.tsx";
 import { ConnectionsConfirm } from "./confirm-dialog.tsx";
 import { ConnectCloudflareSheet } from "./connect-cloudflare-sheet.tsx";
+import { EnvironmentRepairDialog, EnvironmentRepairNotice } from "./environment-repair.tsx";
 import { ConnectAppSheet } from "./connect-app-sheet.tsx";
 import type { ConnectStep } from "./connect-app-sheet.tsx";
 import { appName as catalogAppName } from "./secret-face.ts";
@@ -104,6 +105,13 @@ export function ConnectionsPage() {
   // Story 11.11: the Connect Cloudflare sheet; `replacing` is the token Replace token replaces.
   const [cloudflareSheet, setCloudflareSheet] = useState<{ replacing: CloudflareTokenMetadataSummary | null } | null>(null);
 
+  // Story 14.30: the repair of deploy settings recorded under another organization. A dialog never opens on a sheet, so
+  // the sheet's way into it waits until the sheet is gone.
+  const [repair, setRepair] = useState<"closed" | "after-sheet" | "open">("closed");
+  useEffect(() => {
+    if (repair === "after-sheet" && !cloudflareSheet) setRepair("open");
+  }, [repair, cloudflareSheet]);
+
   // The shell's "Connect my Cloudflare account" choice opens the sheet here; the role helper is asked first (AD-13).
   useEffect(() => {
     const onOpen = () => {
@@ -119,6 +127,7 @@ export function ConnectionsPage() {
     setSecretSheet(null);
     setConnectStep(null);
     setConfirming(null);
+    setRepair("closed");
     setCloudflareSheet(connectCloudflareRequested(projectId) && allowedNow("manage_connections") ? { replacing: null } : null);
     setSecretErrors({});
     setConnectionErrors({});
@@ -334,6 +343,7 @@ export function ConnectionsPage() {
         </div>
       ) : null}
 
+      <EnvironmentRepairNotice environments={environments.data?.environmentsToRepair ?? []} onOpen={() => setRepair("open")} />
       <CloudflareAccountSection
         read={{
           token: environments.data?.activeToken ?? null,
@@ -488,8 +498,10 @@ export function ConnectionsPage() {
             clearConnectCloudflareRequest();
             setCloudflareSheet(null);
           }}
+          onRepair={() => setRepair("after-sheet")}
         />
       ) : null}
+      {repair === "open" ? <EnvironmentRepairDialog key={projectId} projectId={projectId} onClose={() => setRepair("closed")} /> : null}
     </div>
   );
 }

@@ -2,6 +2,7 @@ import { keepPreviousData, useIsMutating, useMutation, useMutationState, useQuer
 import type { MutationState } from "@tanstack/react-query";
 import { DeployPlanError, StudioApiError, executeEnvironmentDeploy, fetchEnvironmentDeployPlan, promoteEnvironmentDeployment } from "../api.ts";
 import type { DeployExecutionResponse, DeployPlanPayload } from "../api.ts";
+import { changedWithoutRecord } from "../copy/errors.ts";
 import { ENVIRONMENTS_UPDATED_EVENT } from "./environments.ts";
 import { environmentUpgradesKey } from "./upgrades.ts";
 
@@ -138,7 +139,7 @@ export function useDeployEnvironment(projectId: string | null, envName: PlanEnvi
       }
     },
     onSuccess: (result) => {
-      if (!result.ok) return;
+      if (!result.ok && !changedWithoutRecord(result.error.code)) return;
       window.dispatchEvent(new CustomEvent(ENVIRONMENTS_UPDATED_EVENT));
       if (!projectId) return;
       void client.invalidateQueries({ queryKey: deployPlanKey(projectId) });

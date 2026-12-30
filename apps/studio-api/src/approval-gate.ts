@@ -63,6 +63,7 @@ export async function gateDestructiveAction(
         caller,
         inbox,
       });
+      leasedRequests.set(caller, c.req.raw);
     }
     return null;
   }
@@ -78,6 +79,9 @@ const approvalLeases = new WeakMap<
   { orgId: string; projectId: string; approvalId: string; consumedAt: string; caller: StudioCaller; inbox: InboxDoTarget }
 >();
 
+/** The request each caller with a consumed approval came with. */
+const leasedRequests = new WeakMap<StudioCaller, Request>();
+
 /** True when a gated action's answer is a failure: an error status, `ok: false`, or a failed deployment. */
 async function actionFailed(res: Response): Promise<boolean> {
   if (res.status >= 400) return true;
@@ -92,6 +96,12 @@ async function actionFailed(res: Response): Promise<boolean> {
 /** The request's action has partly happened: its approval stays used even though the answer is an error. */
 export function keepApprovalSpent(request: Request): void {
   approvalLeases.delete(request);
+}
+
+/** The same, where only the caller of the request is known: each request resolves its own caller. */
+export function keepCallerApprovalSpent(caller: StudioCaller): void {
+  const request = leasedRequests.get(caller);
+  if (request) keepApprovalSpent(request);
 }
 
 async function settleApprovalLease(env: StudioApiEnv, request: Request, failed: boolean, reason: string): Promise<void> {

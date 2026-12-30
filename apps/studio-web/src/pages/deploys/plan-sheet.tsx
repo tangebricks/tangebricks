@@ -16,7 +16,7 @@ import { UpgradeAcknowledgement, majorUpgradesOf, mergeAcknowledgements } from "
 import type { MajorUpgrade } from "../../components/UpgradeAcknowledgement.tsx";
 import { UpgradeReview } from "../../components/UpgradeReview.tsx";
 import { PLAN_SHEET_COPY, environmentName } from "../../copy/deploys.ts";
-import { describeError, errorCopy } from "../../copy/errors.ts";
+import { describeError, describeFailedStep, errorCopy } from "../../copy/errors.ts";
 import { readinessCopy, subjectOfIssue } from "../../copy/readiness.ts";
 import { useCloudflareTokens, useRecheckCloudflareToken } from "../../data/cloudflare-tokens.ts";
 import { deployPlanKey, useDeployEnvironment, useDeployInFlight, useDeployPlan, useLatestDeploy } from "../../data/deploy-plan.ts";
@@ -407,17 +407,13 @@ function PlanSheet({ open, project, orgId, envName, section, returnFocus, onClos
       : failed
         ? (() => {
             const err = ownError ?? { code: refusal?.code, message: refusal?.message };
-            const described = describeError(err);
-            const copy = errorCopy((err as { code?: string }).code ?? null);
             return [
               {
                 id: "deploy",
                 title: PLAN_SHEET_COPY.progress.failedTitle(env),
-                sentence: copy.known ? copy.sentence : described.text,
                 state: "failed" as const,
-                why: copy.fix ?? described.text,
                 fix: { label: PLAN_SHEET_COPY.planAgain, onClick: planAgain },
-                ...(described.details ? { details: described.details } : {}),
+                ...describeFailedStep(err),
               },
             ];
           })()
@@ -764,17 +760,13 @@ function SandboxSheet({ open, project, orgId, onClose, onFix, onConnectCloudflar
       ? [{ id: "sandbox", title: PLAN_SHEET_COPY.title(env), sentence: PLAN_SHEET_COPY.sandbox.doneSentence(done.revision), state: "done" }]
       : start.isError
         ? (() => {
-            const described = describeError(start.error);
-            const copy = errorCopy((start.error as { code?: string }).code ?? null);
             return [
               {
                 id: "sandbox",
                 title: PLAN_SHEET_COPY.title(env),
-                sentence: copy.known ? copy.sentence : described.text,
                 state: "failed" as const,
-                why: copy.fix ?? described.text,
                 fix: { label: PLAN_SHEET_COPY.planAgain, onClick: () => start.reset() },
-                ...(described.details ? { details: described.details } : {}),
+                ...describeFailedStep(start.error),
               },
             ];
           })()

@@ -1425,10 +1425,25 @@ export async function connectPendingDeployToken(db: D1Like, input: ProjectDeploy
   return changedRows(cleared) > 0 ? writtenEnvironments(input, nowIso, (environments as { results?: unknown[] }).results) : null;
 }
 
-/** The saved environments, by organization, by project or both. A row not recorded under its project's organization is never returned. */
-export async function listProjectDeployEnvironments(db: D1Like, filter: { orgId?: string; projectId?: string }): Promise<ProjectEnvironmentTargetRecord[]> {
-  await ensureStudioD1Schema(db);
+type SavedEnvironmentRow = {
+  project_id: string;
+  org_id: string;
+  env_name: "preview" | "production";
+  target_type: "byoc";
+  account_id: string;
+  account_name: string;
+  token_ref: string;
+  deployed_rev: number | null;
+  build_hash: string | null;
+  code_hash: string | null;
+  graph_hash: string | null;
+  deployed_state_json: string | null;
+  status: string;
+  updated_at: string;
+};
 
+/** The read of the saved environments, for a batch with others; `savedEnvironments` turns its rows into records. */
+export function savedEnvironmentsStatement(db: D1Like, filter: { orgId?: string; projectId?: string }) {
   const clauses: string[] = [ENVIRONMENT_OF_PROJECT_ORG];
   const binds: string[] = [];
 
@@ -1441,7 +1456,7 @@ export async function listProjectDeployEnvironments(db: D1Like, filter: { orgId?
     binds.push(filter.projectId);
   }
 
-  const rows = await db
+  return db
     .prepare(
       `SELECT
         project_id, org_id, env_name, target_type, account_id, account_name, token_ref,
@@ -1450,25 +1465,11 @@ export async function listProjectDeployEnvironments(db: D1Like, filter: { orgId?
       WHERE ${clauses.join(" AND ")}
       ORDER BY project_id ASC, env_name ASC`,
     )
-    .bind(...binds)
-    .all<{
-      project_id: string;
-      org_id: string;
-      env_name: "preview" | "production";
-      target_type: "byoc";
-      account_id: string;
-      account_name: string;
-      token_ref: string;
-      deployed_rev: number | null;
-      build_hash: string | null;
-      code_hash: string | null;
-      graph_hash: string | null;
-      deployed_state_json: string | null;
-      status: string;
-      updated_at: string;
-    }>();
+    .bind(...binds);
+}
 
-  return (rows.results ?? []).map((r) => {
+export function savedEnvironments(rows: SavedEnvironmentRow[]): ProjectEnvironmentTargetRecord[] {
+  return rows.map((r) => {
     let deployedState: Record<string, unknown> | null = null;
     if (r.deployed_state_json) {
       try {
@@ -1497,6 +1498,12 @@ export async function listProjectDeployEnvironments(db: D1Like, filter: { orgId?
       updatedAt: r.updated_at,
     };
   });
+}
+
+/** The saved environments, by organization, by project or both. A row not recorded under its project's organization is never returned. */
+export async function listProjectDeployEnvironments(db: D1Like, filter: { orgId?: string; projectId?: string }): Promise<ProjectEnvironmentTargetRecord[]> {
+  await ensureStudioD1Schema(db);
+  return savedEnvironments((await savedEnvironmentsStatement(db, filter).all<SavedEnvironmentRow>()).results ?? []);
 }
 
 /**
