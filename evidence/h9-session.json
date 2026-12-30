@@ -10,7 +10,7 @@
     "toolCalls": 4,
     "conversationTokens": 3482,
     "modelVisibleTokens": 3074,
-    "firstPartySourceTokens": 66959,
+    "firstPartySourceTokens": 67376,
     "generatedFilesOnlyTokens": 12622,
     "ratioPercent": 5.2,
     "ratioAgainstGeneratedFilesOnlyPercent": 27.6,
@@ -77,7 +77,7 @@
       },
       {
         "path": "bricks/multi-workspace/src/routes.ts",
-        "tokens": 10306
+        "tokens": 10723
       },
       {
         "path": "bricks/multi-workspace/src/two-factor-rule.ts",
@@ -266,14 +266,14 @@
       "session": "the whole invoices project with filtered list_bricks ({ query: 'workspace' })",
       "toolCalls": 4,
       "conversationTokens": 3394,
-      "firstPartySourceTokens": 66959,
-      "ratioPercent": 5.1
+      "firstPartySourceTokens": 67376,
+      "ratioPercent": 5
     },
     "tenBricks": {
       "session": "ten bricks and the invoices table in four calls",
       "toolCalls": 4,
       "conversationTokens": 3808,
-      "firstPartySourceTokens": 162483,
+      "firstPartySourceTokens": 163017,
       "filesBuilt": 0,
       "ratioPercent": 2.3
     },
@@ -281,8 +281,8 @@
       "session": "workspaces and invoices without the wallet",
       "toolCalls": 4,
       "conversationTokens": 2956,
-      "firstPartySourceTokens": 27267,
-      "ratioPercent": 10.8
+      "firstPartySourceTokens": 27684,
+      "ratioPercent": 10.7
     },
     "eightTables": {
       "session": "three bricks and eight tables: in four calls with lists, and one item per call",
@@ -298,12 +298,12 @@
       "toolCalls": 6,
       "conversationTokens": 3604,
       "toolListTokens": 1930,
-      "ratioPercent": 5.4
+      "ratioPercent": 5.3
     }
   },
   "provenance": {
-    "generatedAt": "2026-12-30T06:57:40.358Z",
-    "gitSha": "44eb14004b0942967987398c49436fe96dec1ce3",
+    "generatedAt": "2026-12-30T06:59:51.354Z",
+    "gitSha": "0be1580254ab1cd9b9e0005a10561e1fd7d90dc2",
     "gitDirty": false,
     "generator": "reporters/evidence-reporter.ts",
     "inputKind": "measured"

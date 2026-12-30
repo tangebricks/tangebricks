@@ -24,6 +24,20 @@ export async function findWorkspaceMembership(db: D1Like, workspaceId: string, u
   return { role: row.role, suspended: Boolean(row.suspended) };
 }
 
+/** The moment in a time column as a Julian day. An app's own view may give Unix seconds or milliseconds instead of text. */
+const momentSql = (column: string): string =>
+  `CASE WHEN typeof(${column}) NOT IN ('integer', 'real') OR ${column} < 5373485 THEN julianday(${column}) ` +
+  `WHEN ${column} < 100000000000 THEN julianday(${column}, 'unixepoch') ELSE julianday(${column} / 1000.0, 'unixepoch') END`;
+
+/**
+ * SQL that is 1 when a row made at `madeAt` was made after the membership with `joinedAt` (`mw_members.joined_at`) began, so
+ * during it: a person who left and joined again has a later one. 5 seconds are allowed, since the Worker's clock may have
+ * written one time and the database's the other. Also 1 where either time is missing or cannot be read: memberships cannot be
+ * told apart there. Both arguments are column names from the caller's own code, never input.
+ */
+export const madeDuringMembershipSql = (madeAt: string, joinedAt: string): string =>
+  `COALESCE(${momentSql(madeAt)} + 5.0 / 86400 >= ${momentSql(joinedAt)}, 1)`;
+
 /** A member of a workspace and the address their account has. */
 export interface WorkspaceContact {
   userId: string;

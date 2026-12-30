@@ -3,6 +3,11 @@
 `@tangebricks/sdk` stays at 0.0.0: it is consumed from this repository or as a packed tarball, and not yet from the public npm
 registry. Notable changes are listed here.
 
+## Story 14.22 — which membership a row was made in
+
+- `madeDuringMembershipSql(madeAt, joinedAt)`: SQL that is 1 when a row was made during the membership with that `joined_at`,
+  reading SQLite or ISO-8601 text and Unix seconds or milliseconds. multi-workspace 2.2.0 and public-api-keys 4.0.0 use it.
+
 ## Story 14.11 — recurring subscription events, beta
 
 - Types `SubscriptionEvent` and `SubscriptionWebhookVerification`, and the optional `PaymentGateway` method
