@@ -62,8 +62,8 @@ type Row = Record<string, any>;
 const read = async (db: D1Like, sql: string): Promise<Row[]> => (await db.prepare(sql).all<Row>()).results ?? [];
 
 const MEMBERS = "SELECT org_id, user_id, role FROM studio_org_members";
-const SIGN_INS = `SELECT "id" AS id, CAST("updatedAt" AS TEXT) AS changed, "password" IS NOT NULL AS has_password FROM "account"`;
-const CLOUDFLARE = "SELECT token_ref FROM deploy_tokens WHERE status <> 'revoked'";
+const SIGN_INS = `SELECT "id" AS id, "userId" AS person, CAST("updatedAt" AS TEXT) AS changed, "password" IS NOT NULL AS has_password FROM "account"`;
+const CLOUDFLARE = "SELECT token_ref, org_id, account_id FROM deploy_tokens WHERE status <> 'revoked'";
 const PROJECTS = "SELECT project_id, org_id, unique_id FROM projects";
 const ENVIRONMENTS = `SELECT project_id, env_name, account_id,
     COALESCE(deployed_rev, '') || ' ' || COALESCE(build_hash, '') || ' ' || COALESCE(code_hash, '') || ' ' || updated_at AS deployed,
@@ -128,9 +128,9 @@ const DELETION = ["kind", "id", "at", "by_person", "cloudflare_not_confirmed"];
 export interface Differences {
   membersRemoved: Array<{ organization: string; person: string }>;
   rolesChanged: number;
-  signInsRemoved: number;
+  signInsRemoved: Array<{ person: string; id: string }>;
   passwordsPutBack: number;
-  cloudflareDisconnected: number;
+  cloudflareDisconnected: Array<{ organization: string; account: string }>;
   suspendedAgain: number;
   organizationsDeleted: string[];
   /** Deleted accounts that were back. */
@@ -202,9 +202,9 @@ export async function compareWithList(env: StudioApiEnv, list: AccessList, now: 
   const tooShort = signInRows.some(
     (a) => Number(a.has_password) === 1 && listedSignIns.has(a.id) && listedSignIns.get(a.id) !== a.changed && !hasNewPassword.has(a.id),
   );
-  const cloudflare = await ids(CLOUDFLARE);
+  const cloudflare = await read(db, CLOUDFLARE);
   const listedCloudflare = new Set(list.cloudflare);
-  const disconnected = [...cloudflare].filter((t) => !listedCloudflare.has(t));
+  const disconnected = cloudflare.filter((t) => !listedCloudflare.has(t.token_ref));
 
   const suspensions = await read(db, "SELECT kind, id FROM studio_suspensions");
   // PX_PLATFORM_OPERATORS decides about operators, as in the suspension routes.
@@ -230,7 +230,7 @@ export async function compareWithList(env: StudioApiEnv, list: AccessList, now: 
   const deployed = new Map((await read(db, ENVIRONMENTS)).map((e) => [key(e.project_id, e.env_name, e.account_id), e]));
   const deployedSince = list.environments.flatMap(([project, environment, account, what, secrets]) => {
     const row = deployed.get(key(project, environment, account));
-    return row && row.deployed !== what && listedProjects.has(project) && !usedAgainNames.has(project)
+    return row && row.deployed !== what && listedProjects.has(project) && projectsHere.has(project) && !usedAgainNames.has(project)
       ? [{ project, environment, account, secrets: [...new Set([...(JSON.parse(row.secrets) as string[]), ...secrets])] }]
       : [];
   });
@@ -254,13 +254,16 @@ export async function compareWithList(env: StudioApiEnv, list: AccessList, now: 
     ...inParts(passwords, (json) => [
       db.prepare(`UPDATE "account" SET "password" = ${part(1)} FROM json_each(?1) AS j WHERE "account"."id" = ${part(0)}`).bind(json),
     ]),
-    ...inParts(disconnected, (json) => [
-      db
-        .prepare(
-          `UPDATE deploy_tokens SET status = 'revoked', ciphertext = NULL, iv = NULL, wrapped_dek = NULL, dek_iv = NULL, revoked_at = ?2 WHERE token_ref IN (${LISTED})`,
-        )
-        .bind(json, now),
-    ]),
+    ...inParts(
+      disconnected.map((t) => t.token_ref as string),
+      (json) => [
+        db
+          .prepare(
+            `UPDATE deploy_tokens SET status = 'revoked', ciphertext = NULL, iv = NULL, wrapped_dek = NULL, dek_iv = NULL, revoked_at = ?2 WHERE token_ref IN (${LISTED})`,
+          )
+          .bind(json, now),
+      ],
+    ),
     ...inParts(toSuspend, (json) => [
       db.prepare(`INSERT OR REPLACE INTO studio_suspensions (${SUSPENSION.join(", ")}) SELECT ${fields(SUSPENSION)} FROM json_each(?1)`).bind(json),
     ]),
@@ -305,21 +308,30 @@ export async function compareWithList(env: StudioApiEnv, list: AccessList, now: 
     ),
   ];
 
+  // What goes with a deleted organization or person is right anyway, and is gone when the same request is sent again.
+  const goesAnyway = new Set(deletedPeople);
+  const stays = (org: unknown, person: unknown) => !deletedOrgs.has(org as string) && !goesAnyway.has(person as string);
+  const membersOnly = members.filter((m) => stays(m.org_id, m.user_id) && !personal(m.org_id, m.user_id));
+  const removedOnly = removed.filter(([org, person]) => stays(org, person));
+  const signInRowsOnly = signInRows.filter((a) => stays(null, a.person));
+  const signInsOnly = signInRowsOnly.filter((a) => !listedSignIns.has(a.id));
+  const cloudflareOnly = cloudflare.filter((t) => stays(t.org_id, null));
+  const disconnectedOnly = disconnected.filter((t) => stays(t.org_id, null));
+  const some = (less: number, all: number) => less * 2 > all;
+
   return {
     doubtful:
-      removed.length * 2 > members.filter((m) => !personal(m.org_id, m.user_id)).length ||
-      signInsRemoved.length * 2 > signIns.size ||
-      disconnected.length * 2 > cloudflare.size,
-    removals: removed.length + signInsRemoved.length + disconnected.length,
+      some(removedOnly.length, membersOnly.length) || some(signInsOnly.length, signInRowsOnly.length) || some(disconnectedOnly.length, cloudflareOnly.length),
+    removals: removedOnly.length + signInsOnly.length + disconnectedOnly.length,
     tooShort,
     replaced: usedAgain.map((p) => ({ project: p.project_id as string, organization: p.org_id as string })),
     statements,
     found: {
       membersRemoved: removed.map(([organization, person]) => ({ organization: organization as string, person: person as string })),
       rolesChanged: changed.length,
-      signInsRemoved: signInsRemoved.length,
+      signInsRemoved: signInRows.filter((a) => !listedSignIns.has(a.id)).map((a) => ({ person: a.person as string, id: a.id as string })),
       passwordsPutBack: passwords.length,
-      cloudflareDisconnected: disconnected.length,
+      cloudflareDisconnected: disconnected.map((t) => ({ organization: t.org_id as string, account: t.account_id as string })),
       suspendedAgain: toSuspend.filter((s) => !suspendedNow.has(key(s.kind, s.id))).length,
       organizationsDeleted: [...deletedOrgs].filter((org) => orgs.has(org)),
       peopleDeleted: deletedPeople,
@@ -375,5 +387,13 @@ export async function deletePersonAgain(env: StudioApiEnv, list: AccessList, per
   const row = await db.prepare(`SELECT "email" AS email FROM "user" WHERE "id" = ?`).bind(personId).first<{ email: string }>();
   if (!row) return;
   const { at, statement } = tombstoneAgain(db, list, "person", personId);
-  await db.batch([statement, ...personGoesStatements(db, personId, at, await addressDigest(env, row.email, "used"))]);
+  // Their own organization may have been dropped before that, unused and without a trace (`personal` above).
+  const own = db
+    .prepare(
+      `INSERT OR REPLACE INTO studio_deletions (kind, id, at, by_person) SELECT 'organization', o.id, ?2, ?1 FROM studio_orgs o
+       WHERE (o.id = 'org_personal_' || ?1 OR o.id GLOB 'org_personal_' || ?1 || '_*') AND o.id NOT IN (SELECT json_extract(value, '$[0]') FROM json_each(?3))
+         AND NOT EXISTS (SELECT 1 FROM studio_org_members m WHERE m.org_id = o.id AND m.user_id <> ?1)`,
+    )
+    .bind(personId, at, JSON.stringify(list.members.filter(([org]) => org.startsWith(`org_personal_${personId}`))));
+  await db.batch([statement, own, ...personGoesStatements(db, personId, at, await addressDigest(env, row.email, "used"))]);
 }

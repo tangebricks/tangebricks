@@ -124,7 +124,7 @@ With the list as you saved it, it never gives access to somebody who did not hav
 | --- | --- |
 | `suspendedOnlyInRestored` | You had ended these suspensions. End them again |
 | `membersToInviteAgain` | They joined since. Ask an owner to invite them again. If their account is new too, they sign up again |
-| `organizationsWithoutOwner` | Nobody can manage them. Ask their members who the owner is |
+| `organizationsWithoutOwner` | Nobody can manage them. The saved list says under `members` who was an owner. [Make that person one](#an-organization-without-an-owner) |
 | `projectsMadeSince` | See below |
 | `organizationsMadeSince` | They are gone, and their projects can't be opened. Their people make them again. See [What cannot be brought back](#what-cannot-be-brought-back) |
 
@@ -137,6 +137,14 @@ pnpm exec wrangler d1 execute studio-db --remote --command "INSERT INTO projects
 ```
 
 Do this only when the organization is still there, so not for one under `organizationsMadeSince`. Its people then save their secrets, connect their services and deploy again.
+
+### An organization without an owner
+
+Take the organization and the person from the list you saved: only somebody who is `owner` there. The person needs an account in the database.
+
+```sh
+pnpm exec wrangler d1 execute studio-db --remote --command "INSERT INTO studio_org_members (org_id, user_id, role, created_at) VALUES ('<organization>', '<person>', 'owner', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) ON CONFLICT DO UPDATE SET role = 'owner'"
+```
 
 ### What is not as it was
 
@@ -158,7 +166,7 @@ The contents of a project (its blueprint, versions and proposals) and its sandbo
 ### When the list is wrong
 
 - **The accident deleted memberships, ways to sign in or Cloudflare connections.** Then the list has the hole too, and would take them away again. `would` in step 5 shows it. Studio asks once more when it is more than half (`ACCESS_LIST_DOUBTFUL`): add `removals` with the number it names only when that is right. If the list is wrong, send `end-access` without it.
-- **`ACCESS_LIST_NOT_FITTING`:** the list is older than a day, or you went back further than the moment you gave for it. Undo with the previous bookmark, take a new list, and go back again.
+- **`ACCESS_LIST_NOT_FITTING`:** the list is older than a day, or you went back further than the moment you gave for it. Undo with the previous bookmark, take a new list, and go back again. If a new list for the right moment is refused too, send `end-access` without it.
 - **You could not take a list.** Send `end-access` without it.
 - **The database has been put back already.** Undo it with the previous bookmark, take the list, and go back again. It is worth it.
 

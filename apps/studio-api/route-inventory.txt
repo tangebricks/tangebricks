@@ -1680,6 +1680,7 @@ deletePerson
     calls whyNot
     calls finishPerson
 deletePersonAgain
+    sql `INSERT OR REPLACE INTO studio_deletions (kind, id, at, by_person) SELECT 'organization', o.id, ?2, ?1 FROM studio_orgs o WHERE (o.id = 'org_personal_' || ?1 OR o.id GLOB 'org_personal_' || ?1 || '_*') AND o.id NOT IN (SELECT json_extract(value, '$[0]') FROM json_each(?3)) AND NOT EXISTS (SELECT 1 FROM studio_org_members m WHERE m.org_id = o.id AND m.user_id <> ?1)` -> no exit found on its result
     calls personGoesStatements
 deletePersonStatements
     calls personGoesStatements

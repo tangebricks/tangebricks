@@ -29,7 +29,8 @@ const LIST_AGE_MS = 24 * 3_600_000;
 const EndAccessSchema = z.strictObject({ confirm: z.string().optional(), list: AccessListSchema.optional(), removals: z.number().int().optional() });
 const PROJECTS_PER_CLOSE = 200;
 /** Not ended by a row: a live connection stays open while its project sleeps, also when Studio is deployed again. */
-const THEN = "Sign in again, then send POST /api/admin/restore/close-connections until it says finished: live connections are still open.";
+const THEN =
+  "Sign in again. After a restore, put back the projects made since that somebody needs. Then send POST /api/admin/restore/close-connections until it says finished: live connections are still open.";
 
 const CheckSchema = z.strictObject({ after: z.string().max(500).nullish() });
 
@@ -78,7 +79,7 @@ export function createRestoreRoutes(): Hono<{ Bindings: StudioApiEnv }> {
         return c.json({ error: { code: "ACCESS_LIST_NOT_FITTING", message } }, 409);
       }
       if (doubtful && removals !== expected) {
-        const message = `The list would remove ${found.membersRemoved.length} memberships, ${found.signInsRemoved} ways to sign in and ${found.cloudflareDisconnected} Cloudflare connections: more than half of one of them. If the accident deleted them, the list is wrong: read "When the list is wrong" in docs/bad-days.md. If it is right, add "removals": ${removals}. Nothing was done.`;
+        const message = `The list would remove ${found.membersRemoved.length} memberships, ${found.signInsRemoved.length} ways to sign in and ${found.cloudflareDisconnected.length} Cloudflare connections: more than half of one of them. If the accident deleted them, the list is wrong: read "When the list is wrong" in docs/bad-days.md. If it is right, add "removals": ${removals}. Nothing was done.`;
         return c.json({ error: { code: "ACCESS_LIST_DOUBTFUL", message, removals } }, 409);
       }
       // First, because the caller is signed out at the end: with many of them the same request is sent again. In this order: an
@@ -95,13 +96,26 @@ export function createRestoreRoutes(): Hono<{ Bindings: StudioApiEnv }> {
         const message = `${left} of what had been deleted is left, and access is not ended yet. Keep this answer, and send the same request again.`;
         return c.json({ finished: false, message, ...found }, 202);
       }
-      const { look: _look, organizationsDeleted, peopleDeleted, projectNamesUsedAgain, projectsDeleted, deployedSince, membersRemoved, ...counts } = found;
+      const {
+        look: _look,
+        organizationsDeleted,
+        peopleDeleted,
+        projectNamesUsedAgain,
+        projectsDeleted,
+        deployedSince,
+        membersRemoved,
+        signInsRemoved,
+        cloudflareDisconnected,
+        ...counts
+      } = found;
       const details = {
         withList: true,
         finished: true,
         takenAt: list.takenAt,
         ...counts,
         membersRemoved: membersRemoved.length,
+        signInsRemoved: signInsRemoved.length,
+        cloudflareDisconnected: cloudflareDisconnected.length,
         organizationsDeleted: organizationsDeleted.length,
         peopleDeleted: peopleDeleted.length,
         projectNamesUsedAgain: projectNamesUsedAgain.length,

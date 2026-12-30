@@ -166,7 +166,7 @@ afterEach(async () => {
 describe("the drill: back to an earlier moment", () => {
   it("keeps out everybody who had lost access, and names what does not fit", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    const [alice, bob, carol, dave, eve, gina, hugo, ida] = [
+    const [alice, bob, carol, dave, eve, gina, hugo, ida, jan] = [
       await person("alice"),
       await person("bob"),
       await person("carol"),
@@ -175,6 +175,7 @@ describe("the drill: back to an earlier moment", () => {
       await person("gina"),
       await person("hugo"),
       await person("ida"),
+      await person("jan"),
     ];
     const u = crypto.randomUUID().slice(0, 6);
     const name = (what: string) => `${what}-${u}`;
@@ -239,6 +240,10 @@ describe("the drill: back to an earlier moment", () => {
     await ok(gina.token, "DELETE", `/api/orgs/${gone}`);
     await ok(ida.token, "DELETE", `/api/orgs/${hugos}/members/${hugo.id}`);
     await ok(hugo.token, "POST", "/api/me/delete", { password: PASSWORD });
+    // Jan's own organization is dropped, unused, when they join another; then they go too.
+    await join(main, { ...alice, token: aliceAgain }, jan, "viewer");
+    expect(await one("SELECT 1 AS n FROM studio_orgs WHERE id = ?", `org_personal_${jan.id}`)).toBeNull();
+    await ok(jan.token, "POST", "/api/me/delete", { password: PASSWORD });
     for (const p of ["dropped", "reused"]) await ok(aliceAgain, "DELETE", `/api/projects/${name(p)}`, { confirmProject: name(p) });
     const newer = await organization(eve, name("newer"));
     await project(eve, newer, name("reused"));
@@ -296,7 +301,8 @@ describe("the drill: back to an earlier moment", () => {
     // A look first: nothing is done, and more than half (here the one Cloudflare connection) has to be confirmed.
     const send = (body: object) => call(operator.token, "POST", "/api/admin/restore/end-access", { list, ...body });
     const look = await send({});
-    expect([look.status, look.body.would.peopleDeleted]).toEqual([422, [hugo.id]]);
+    expect([look.status, look.body.would.peopleDeleted.sort()]).toEqual([422, [hugo.id, jan.id].sort()]);
+    expect(look.body.would.cloudflareDisconnected).toEqual([{ organization: main, account: "acc-1" }]);
     const doubt = await send({ confirm: "end all access" });
     expect(doubt.body.error.code).toBe("ACCESS_LIST_DOUBTFUL");
     // A list for a later moment than the one restored to, and an old one, are refused.
@@ -315,13 +321,12 @@ describe("the drill: back to an earlier moment", () => {
       rolesChanged: 1,
       suspendedAgain: 1,
       organizationsDeleted: [gone],
-      peopleDeleted: [hugo.id],
       projectsDeleted: [name("dropped")],
       deployedSince: [{ project: name("edited"), environment: "preview" }],
     });
     const removedMembers = ended.membersRemoved.map((m: { organization: string; person: string }) => `${m.organization} ${m.person}`);
     expect(removedMembers).toEqual(expect.arrayContaining([`${main} ${bob.id}`, `${hugos} ${hugo.id}`]));
-    expect(ended.cloudflareDisconnected).toBe(1);
+    expect(await one("SELECT 1 AS n FROM studio_orgs WHERE id = ?", `org_personal_${jan.id}`)).toBeNull();
     expect(ended.projectNamesUsedAgain.sort()).toEqual([name("reused"), name("taken")]);
     expect(ended.look.projectsMadeSince.map((p: { project: string }) => p.project).sort()).toEqual([name("born"), name("reused"), name("taken")]);
     expect(ended.look.organizationsMadeSince).toContain(newer);
@@ -494,6 +499,24 @@ describe("ending all access", () => {
       "STUDIO_NOT_CLOSED",
     );
     expect((await one('SELECT COUNT(*) AS n FROM "session"'))!.n).toBe(before + 6);
+  });
+
+  it("goes on with the same request when many organizations had been deleted", async () => {
+    close(true);
+    const list = await ok(operator.token, "GET", "/api/admin/restore/access-list?since=2026-01-01T00:00:00Z");
+    const orgs = Array.from({ length: 14 }, (_, i) => `org_many_${i}_${crypto.randomUUID().slice(0, 6)}`);
+    for (const org of orgs) {
+      await db.prepare("INSERT INTO studio_orgs (id, name, slug, created_at) VALUES (?1, ?1, ?1, '2026-01-01')").bind(org).run();
+      await db.prepare("INSERT INTO studio_org_members (org_id, user_id, role, created_at) VALUES (?, 'somebody', 'owner', '2026-01-01')").bind(org).run();
+      list.deletions.push({ kind: "organization", id: org, at: "2026-06-01T00:00:00.000Z", by_person: "somebody", cloudflare_not_confirmed: 0 });
+    }
+    const send = () => call(operator.token, "POST", "/api/admin/restore/end-access", { confirm: "end all access", list });
+    const first = await send();
+    expect([first.status, first.body.finished]).toEqual([202, false]);
+    const second = await send();
+    expect([second.status, second.body.finished], second.text).toEqual([200, true]);
+    expect((await one("SELECT COUNT(*) AS n FROM studio_orgs WHERE id LIKE 'org_many_%'"))!.n).toBe(0);
+    operator = { ...operator, token: (await signIn(operator)).body.token };
   });
 
   it("never suspends an operator, and lets one sign in again", async () => {
