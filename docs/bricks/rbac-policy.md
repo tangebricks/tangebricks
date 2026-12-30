@@ -2,11 +2,11 @@
 
 # RBAC & ABAC Policy Engine
 
-`@tangebricks/rbac-policy` · version 3.2.0 · production tier · identity
+`@tangebricks/rbac-policy` · version 4.0.0 · production tier · identity
 
 > Workspace role-based access control and permissions.
 
-Custom roles and permissions inside a workspace. A role is a named set of `resource:action` permissions (`*` allowed on either side); roles are assigned to members. `requirePermission(resource, action)` guards a route: the workspace owner always passes, anyone else needs a role that grants the permission, or gets 403 `{ error: { code: "PERMISSION_DENIED", message: "Permission denied" }, required: "resource:action" }`. `rbacMiddleware` puts `c.get("rbac").can(resource, action)` on the request for checks inside a handler. Every error answer is `{ error: { code, message } }`, with any detail (`required`, `missing`, `invalid`) beside `error`.
+Custom roles and permissions inside a workspace. A role is a named set of `resource:action` permissions (`*` allowed on either side); roles are assigned to members. `requirePermission(resource, action)` guards a route: the workspace owner always passes, anyone else needs a role that grants the permission, or gets 403 `{ error: { code: "PERMISSION_DENIED", message: "Permission denied" }, required: "resource:action" }`. `rbacMiddleware` puts `c.get("rbac").can(resource, action)` on the request for checks inside a handler. A role counts while the person is a member, in the membership it was assigned in: someone who leaves and joins again needs it assigned again. Every error answer is `{ error: { code, message } }`, with any detail (`required`, `missing`, `invalid`) beside `error`.
 
 More in the brick's [README](../../bricks/rbac-policy/README.md).
 

@@ -36,10 +36,11 @@ named in the path gets 404, so a workspace's existence never leaks. Writes on a 
   case, can accept (403 `INVITE_EMAIL_MISMATCH`), and it shows in that caller's `/workspaces/invites/mine`.
   `expiresInSeconds` (optional, 60 seconds to 90 days) sets `expiresAt` (ISO-8601, UTC); past it, accept answers 410
   `INVITE_EXPIRED`. Without them an invite is open to anyone with the token and never expires. An invite whose inviter
-  is no longer a member at or above its role is revoked (403 `INVITE_REVOKED`), and it belongs to the membership it was made
-  in: when the inviter leaves and joins again, they make a new one. `GET /workspaces/:id/invites` marks such invites
-  `revoked: true`. Accept never changes an existing
-  member's role (409 `ALREADY_MEMBER`).
+  is no longer a member at or above its role is revoked (403 `INVITE_REVOKED`). So when an admin becomes a member, their
+  open `admin` invites are revoked and their `member` ones go on; delete those with the route above if they should not. An
+  invite also belongs to the membership it was made in: when the inviter leaves and joins again, they make a new one.
+  `GET /workspaces/:id/invites` marks such invites `revoked: true`. Accept never changes an existing member's role (409
+  `ALREADY_MEMBER`).
 - **Roles.** `PATCH /workspaces/:id/members/:userId` needs a caller ranking strictly above both the member's current
   role and the new one. So an owner moves members and admins between `member` and `admin`, and an admin cannot promote
   anyone. Nobody makes or unmakes an owner here, so the last owner is always kept, and nobody changes their own role.

@@ -2,7 +2,7 @@
 import type { Catalog } from "./src/schemas.ts";
 
 export const catalog: Catalog = {
-  "catalogVersion": "806de5f54682db6e349663538a174793f7bbb29915d408365e35dd428182fa4c",
+  "catalogVersion": "e32a3e8853c2071b3992e0d2a9ec058abf6becd95fbb36607099022ef89a491c",
   "bricks": {
     "agent-sandbox": {
       "manifest": {
@@ -5262,7 +5262,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "rbac-policy",
-        "version": "3.2.0",
+        "version": "4.0.0",
         "trust": "first-party",
         "isolation": "none",
         "provides": [
