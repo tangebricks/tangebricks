@@ -140,7 +140,7 @@ For a subscription your own code linked, with the setting off, both change the p
 subscription, and a new payment of it puts the plan back. A cancel applies to the plan that is in force when it is asked: if a
 payment for another plan lands at that moment, that other plan is not canceled, and when it replaced the one that was meant the answer is
 `success: false` with the plan as it is now. `success: true` is answered only once the cancel is stored. When another subscription, which
-the cancel was not about, goes on at the provider, the answer also has `other_subscription_goes_on: true`.
+the cancel was not about, goes on at the provider, the answer also has `other_subscription_goes_on: true` and their ids in `other_subscriptions`.
 
 A one-off paid period (`POST /subscriptions/checkout`) has no link and no grace period, and ends as it always did. When a
 linked subscription was canceled and its paid period still runs, the same plan can be bought, and the new period starts after it.

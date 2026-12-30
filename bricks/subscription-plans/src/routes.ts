@@ -745,7 +745,7 @@ const cancelElsewhere = (c: Ctx, tried: readonly string[] = []) =>
     409,
     "CANCEL_AT_PROVIDER",
     tried.length > 1
-      ? "The payment provider does not have one of these subscriptions, so it could not be canceled from here; others may have been, and then the plan is another one now. Ask the app's owner."
+      ? "The payment provider does not have one of these subscriptions, so it could not be canceled from here; others may have been, and then the plan may be another one now. Ask the app's owner."
       : "The payment provider goes on charging for this subscription until it is canceled there. Cancel it at the payment provider; nothing was changed here.",
     tried.length > 1 ? { unconfirmed_subscriptions: tried } : {},
   );
