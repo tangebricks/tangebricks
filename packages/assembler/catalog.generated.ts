@@ -2,7 +2,7 @@
 import type { Catalog } from "./src/schemas.ts";
 
 export const catalog: Catalog = {
-  "catalogVersion": "50dd97e29d66ae487095fb5c5a0377eccd3eeb3515c70eccdaf4feb9ac552751",
+  "catalogVersion": "b13089ae9840102ac76fa2be754d98af42054eb58c181d0cd784e32185eff378",
   "bricks": {
     "agent-sandbox": {
       "manifest": {
@@ -5825,7 +5825,8 @@ export const catalog: Catalog = {
           "migrations/0002_plan_credits.sql",
           "migrations/0003_plan_orders.sql",
           "migrations/0004_past_due.sql",
-          "migrations/0005_provider_subscription_starts.sql"
+          "migrations/0005_provider_subscription_starts.sql",
+          "migrations/0006_provider_subscription_ends.sql"
         ],
         "routePrefixes": [
           "plans",
@@ -6100,6 +6101,30 @@ export const catalog: Catalog = {
             "method": "POST",
             "path": "/subscriptions/start",
             "bucket": "plans-start",
+            "limit": 10,
+            "windowSeconds": 60,
+            "key": "workspace"
+          },
+          {
+            "method": "POST",
+            "path": "/subscriptions/start/close",
+            "bucket": "plans-start-close",
+            "limit": 10,
+            "windowSeconds": 60,
+            "key": "workspace"
+          },
+          {
+            "method": "POST",
+            "path": "/subscriptions/resume",
+            "bucket": "plans-resume",
+            "limit": 10,
+            "windowSeconds": 60,
+            "key": "workspace"
+          },
+          {
+            "method": "POST",
+            "path": "/subscriptions/portal",
+            "bucket": "plans-portal",
             "limit": 10,
             "windowSeconds": 60,
             "key": "workspace"
@@ -6390,6 +6415,59 @@ export const catalog: Catalog = {
           },
           {
             "method": "POST",
+            "path": "/subscriptions/start/close",
+            "operationId": "close_recurring_subscription_page",
+            "summary": "Close the open payment page of a recurring subscription (beta, test mode)",
+            "permission": "subscriptions.change",
+            "tool": false
+          },
+          {
+            "method": "POST",
+            "path": "/subscriptions/resume",
+            "operationId": "resume_subscription",
+            "summary": "Take back a cancel at the end of the period (beta, test mode)",
+            "permission": "subscriptions.change",
+            "tool": false,
+            "body": {
+              "from": "ResumeSchema",
+              "required": false,
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "subscriptionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  }
+                }
+              }
+            }
+          },
+          {
+            "method": "POST",
+            "path": "/subscriptions/portal",
+            "operationId": "open_billing_portal",
+            "summary": "Get a link to the payment provider's page for the card and the invoices (beta, test mode)",
+            "permission": "subscriptions.change",
+            "tool": false,
+            "body": {
+              "from": "PortalSchema",
+              "required": false,
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "returnPath": {
+                    "default": "/",
+                    "type": "string",
+                    "maxLength": 500,
+                    "pattern": "^\\/(?![/\\\\])[^\\\\\\s]*$"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "method": "POST",
             "path": "/subscriptions/cancel",
             "operationId": "cancel_subscription",
             "summary": "Cancel the workspace's subscription",
@@ -6403,6 +6481,11 @@ export const catalog: Catalog = {
                   "immediately": {
                     "default": false,
                     "type": "boolean"
+                  },
+                  "subscriptionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
                   }
                 }
               }
@@ -6524,7 +6607,8 @@ export const catalog: Catalog = {
         "migrations/0002_plan_credits.sql": "-- subscription-plans 0002 (story 1.20): plan credits.\n-- credits_granted_period is the last credit period (0, 1, 2, ... whole months or years since the subscription's\n-- created_at) whose plan credits were granted. It only spares the per-minute sweep from rescanning a workspace; the\n-- credit ledger's per-workspace idempotency key (plan-credits:<plan_id>:<period>) is what makes a grant happen once.\nALTER TABLE sub_subscriptions ADD COLUMN credits_granted_period INTEGER CHECK (credits_granted_period IS NULL OR credits_granted_period >= 0);\n-- credits_retry_after: when the sweep may try again after a failed grant (ISO 8601 UTC); NULL when nothing failed.\nALTER TABLE sub_subscriptions ADD COLUMN credits_retry_after TEXT;\n\nCREATE INDEX IF NOT EXISTS sub_subscriptions_credits_idx ON sub_subscriptions(status, credits_granted_period);\n",
         "migrations/0003_plan_orders.sql": "-- subscription-plans 0003 (story 3.7): paid plan changes wait for a verified payment.\n-- One row per checkout a workspace starts for a priced plan. The plan, the amount (the plan's price in the currency's\n-- minor unit when the checkout started, which is what the provider charges) and the currency are stored when the\n-- provider order is created; the verified webhook is checked against this row, never against the request.\n-- status moves once: 'pending' to 'applied' (the UPDATE that claims it writes apply_token, and the subscription change\n-- in the same batch only happens if that token is the row's), or 'pending' to 'mismatch' (the provider's paid order\n-- differs from this row; terminal, audited, nothing changes).\n-- refilled is 1 once the plan's credits for the paid period are granted (or there are none to grant);\n-- refill_retry_after is when the sweep may try a failed grant again.\n-- user_id is nullable: a user's erasure anonymizes it and keeps the money record.\nCREATE TABLE IF NOT EXISTS sub_plan_orders (\n  order_id TEXT PRIMARY KEY CHECK (length(order_id) BETWEEN 1 AND 64),\n  workspace_id TEXT NOT NULL,\n  user_id TEXT,\n  plan_id TEXT NOT NULL,\n  amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),\n  currency TEXT NOT NULL CHECK (length(currency) = 3),\n  provider_ref TEXT,\n  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'applied', 'mismatch')),\n  apply_token TEXT,\n  refilled INTEGER NOT NULL DEFAULT 0 CHECK (refilled IN (0, 1)),\n  refill_retry_after TEXT,\n  created_at TEXT NOT NULL DEFAULT (datetime('now')),\n  applied_at TEXT\n);\n\nCREATE INDEX IF NOT EXISTS sub_plan_orders_workspace_idx ON sub_plan_orders(workspace_id, plan_id, status, created_at);\nCREATE INDEX IF NOT EXISTS sub_plan_orders_refill_idx ON sub_plan_orders(status, refilled, refill_retry_after);\n",
         "migrations/0004_past_due.sql": "-- subscription-plans 0004 (story 14.11): past-due plans and dunning emails. Adds only; an existing row keeps NULLs and\n-- behaves as before.\n-- provider_subscription_id: the linked provider subscription that manages this row; NULL for a free or one-off plan.\n-- grace_ends_at: when access ends if nothing more is paid (paid through plus the grace period); NULL: at the period end.\n-- past_due_since: the provider's time of the first failed charge for the unpaid period.\n-- base_*: a plan paid once that is still running underneath the linked one, which the row goes back to; NULL when there is none.\nALTER TABLE sub_subscriptions ADD COLUMN provider_subscription_id TEXT;\nALTER TABLE sub_subscriptions ADD COLUMN grace_ends_at TEXT;\nALTER TABLE sub_subscriptions ADD COLUMN past_due_since TEXT;\nALTER TABLE sub_subscriptions ADD COLUMN base_plan_id TEXT;\nALTER TABLE sub_subscriptions ADD COLUMN base_period_end TEXT;\nALTER TABLE sub_subscriptions ADD COLUMN base_cancel_at_period_end INTEGER;\n\n-- What is known about one provider subscription. The workspace's plan row is worked out from these facts, of all its links.\n-- paid_through moves back only with the first payment on changed terms; canceled_at is the earliest time the provider gave.\n-- plan_id, amount_minor and currency are the terms the next payment must match; paid_plan_id is what paid_through was paid for.\n-- access_ends_at: when a plan paid through that period ends (with the grace period, or without once canceled).\n-- failed_period: the end of the latest unpaid period a charge failed for; failed_since: the first failure after paid_through.\n-- stopped_period: the paid_through a member canceled here, at stopped_at (stopped_now = 1: at once). A new payment clears all\n-- three; one that was made before stopped_at and arrives after it is covered by the cancel.\n-- revision guards each change: a writer that read an older revision changes nothing and reads again.\nCREATE TABLE IF NOT EXISTS sub_provider_links (\n  provider_subscription_id TEXT PRIMARY KEY CHECK (length(provider_subscription_id) BETWEEN 1 AND 128),\n  workspace_id TEXT NOT NULL,\n  customer_id TEXT NOT NULL CHECK (length(customer_id) BETWEEN 1 AND 128),\n  plan_id TEXT NOT NULL,\n  amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),\n  currency TEXT NOT NULL CHECK (length(currency) = 3),\n  paid_plan_id TEXT,\n  paid_through TEXT,\n  access_ends_at TEXT,\n  canceled_at TEXT,\n  failed_period TEXT,\n  failed_since TEXT,\n  stopped_period TEXT,\n  stopped_at TEXT,\n  stopped_now INTEGER NOT NULL DEFAULT 0 CHECK (stopped_now IN (0, 1)),\n  dunning_next_at TEXT,\n  revision INTEGER NOT NULL DEFAULT 0,\n  created_at TEXT NOT NULL\n);\nCREATE INDEX IF NOT EXISTS sub_provider_links_workspace_idx ON sub_provider_links(workspace_id, paid_through);\nCREATE INDEX IF NOT EXISTS sub_provider_links_customer_idx ON sub_provider_links(customer_id);\nCREATE INDEX IF NOT EXISTS sub_provider_links_dunning_idx ON sub_provider_links(dunning_next_at);\n\n-- Every provider event acted on, once by its id. outcome 'refused:<field>' is a payment that was received and not applied,\n-- because that field is not the linked one, and 'settled:<field>' one the app's owner has dealt with; amount_minor and\n-- currency are what the provider said was paid. period_start and period_end: the period the event is about.\nCREATE TABLE IF NOT EXISTS sub_provider_events (\n  event_id TEXT PRIMARY KEY CHECK (length(event_id) BETWEEN 1 AND 255),\n  workspace_id TEXT NOT NULL,\n  provider_subscription_id TEXT NOT NULL,\n  type TEXT NOT NULL CHECK (type IN ('paid', 'payment_failed', 'canceled')),\n  outcome TEXT NOT NULL,\n  occurred_at TEXT NOT NULL,\n  period_start TEXT,\n  period_end TEXT,\n  amount_minor INTEGER,\n  currency TEXT,\n  apply_token TEXT NOT NULL,\n  created_at TEXT NOT NULL\n);\nCREATE INDEX IF NOT EXISTS sub_provider_events_workspace_idx ON sub_provider_events(workspace_id, created_at);\nCREATE INDEX IF NOT EXISTS sub_provider_events_subscription_idx ON sub_provider_events(provider_subscription_id, type, period_end);\nCREATE INDEX IF NOT EXISTS sub_provider_events_refused_idx ON sub_provider_events(occurred_at) WHERE outcome LIKE 'refused:%';\n\n-- Signed events for a subscription that is not linked yet: applied when it is, dropped after seven days, and never more\n-- than a fixed number of rows (src/pending-events.ts). No workspace is known for them.\nCREATE TABLE IF NOT EXISTS sub_pending_provider_events (\n  event_id TEXT PRIMARY KEY CHECK (length(event_id) BETWEEN 1 AND 255),\n  provider_subscription_id TEXT NOT NULL,\n  event_json TEXT NOT NULL CHECK (length(event_json) <= 2000),\n  received_at TEXT NOT NULL\n);\nCREATE INDEX IF NOT EXISTS sub_pending_provider_events_subscription_idx ON sub_pending_provider_events(provider_subscription_id);\nCREATE INDEX IF NOT EXISTS sub_pending_provider_events_received_idx ON sub_pending_provider_events(received_at);\n\n-- One row per dunning step and recipient, written before the send. No address is stored.\nCREATE TABLE IF NOT EXISTS sub_dunning_emails (\n  workspace_id TEXT NOT NULL,\n  provider_subscription_id TEXT NOT NULL,\n  unpaid_from TEXT NOT NULL,\n  step TEXT NOT NULL CHECK (step IN ('payment_failed', 'reminder', 'final_notice', 'plan_ended')),\n  user_id TEXT NOT NULL,\n  status TEXT NOT NULL CHECK (status IN ('claimed', 'sent', 'failed', 'unknown')),\n  attempts INTEGER NOT NULL DEFAULT 1,\n  claimed_at TEXT NOT NULL,\n  PRIMARY KEY (workspace_id, provider_subscription_id, unpaid_from, step, user_id)\n);\n",
-        "migrations/0005_provider_subscription_starts.sql": "-- subscription-plans 0005 (story 14.12): which of several paid plans came first, and starting a recurring subscription.\n-- Adds only; an existing row keeps NULLs, which count as \"first\".\n-- base_since: when the plan held without a link was paid for or assigned: the row's own plan, or the one kept underneath a\n-- linked one (base_plan_id).\n-- paid_since: the first payment of the run of payments that has kept the subscription paid for without a break.\n-- resumed_after: when a cancel made here, which a later payment lifted, had been made: a run never starts before it.\nALTER TABLE sub_subscriptions ADD COLUMN base_since TEXT;\nALTER TABLE sub_provider_links ADD COLUMN paid_since TEXT;\nALTER TABLE sub_provider_links ADD COLUMN resumed_after TEXT;\n-- check_at (here and on a start): when the schedule asks the provider about it next; NULL: not at all. On a link it is set\n-- when a workspace could not be deleted because of it. It is no fact about the plan, so it does not count as a revision.\nALTER TABLE sub_provider_links ADD COLUMN check_at TEXT;\nCREATE INDEX IF NOT EXISTS sub_provider_links_check_idx ON sub_provider_links(check_at) WHERE check_at IS NOT NULL;\n\n-- The customer this app made at the provider for a workspace. One each, for good, so a customer never pays for two workspaces.\nCREATE TABLE IF NOT EXISTS sub_provider_customers (\n  workspace_id TEXT PRIMARY KEY,\n  customer_id TEXT NOT NULL UNIQUE CHECK (length(customer_id) BETWEEN 1 AND 128),\n  created_at TEXT NOT NULL\n);\n\n-- One start of a recurring subscription: everything the call to the provider needs, so that a repeat is the same call. The\n-- plan, amount and currency are what the subscription is linked with; nothing from the request or the event is.\n-- status: 'open' until the provider said that it was completed ('linked'), or that it expired or was refused ('closed').\n-- closed_reason: why it is 'closed'. 'expired', 'refused' and 'never_made' are what is known. 'not_known' (the provider has no such\n-- page, so the key may be another account's) and 'not_asked' (no test-mode gateway is left) are assumptions, shown to the\n-- app's owner until settled ('owner').\n-- expires_at: when the provider's page stops taking a payment. user_id is nullable for a user's erasure.\nCREATE TABLE IF NOT EXISTS sub_subscription_starts (\n  start_id TEXT PRIMARY KEY CHECK (length(start_id) BETWEEN 1 AND 64),\n  workspace_id TEXT NOT NULL,\n  user_id TEXT,\n  plan_id TEXT NOT NULL,\n  plan_name TEXT NOT NULL,\n  amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),\n  currency TEXT NOT NULL CHECK (length(currency) = 3),\n  billing_interval TEXT NOT NULL CHECK (billing_interval IN ('month', 'year')),\n  customer_id TEXT NOT NULL,\n  return_url TEXT NOT NULL,\n  provider_session_id TEXT,\n  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'linked', 'closed')),\n  closed_reason TEXT CHECK (closed_reason IN ('expired', 'refused', 'never_made', 'not_known', 'not_asked', 'owner')),\n  expires_at TEXT NOT NULL,\n  check_at TEXT,\n  created_at TEXT NOT NULL\n);\nCREATE INDEX IF NOT EXISTS sub_subscription_starts_workspace_idx ON sub_subscription_starts(workspace_id, customer_id);\nCREATE INDEX IF NOT EXISTS sub_subscription_starts_check_idx ON sub_subscription_starts(check_at) WHERE status = 'open';\n-- One open start at a time for each workspace, whoever asks and however many at once.\nCREATE UNIQUE INDEX IF NOT EXISTS sub_subscription_starts_open_idx ON sub_subscription_starts(workspace_id) WHERE status = 'open';\n"
+        "migrations/0005_provider_subscription_starts.sql": "-- subscription-plans 0005 (story 14.12): which of several paid plans came first, and starting a recurring subscription.\n-- Adds only; an existing row keeps NULLs, which count as \"first\".\n-- base_since: when the plan held without a link was paid for or assigned: the row's own plan, or the one kept underneath a\n-- linked one (base_plan_id).\n-- paid_since: the first payment of the run of payments that has kept the subscription paid for without a break.\n-- resumed_after: when a cancel made here, which a later payment lifted, had been made: a run never starts before it.\nALTER TABLE sub_subscriptions ADD COLUMN base_since TEXT;\nALTER TABLE sub_provider_links ADD COLUMN paid_since TEXT;\nALTER TABLE sub_provider_links ADD COLUMN resumed_after TEXT;\n-- check_at (here and on a start): when the schedule asks the provider about it next; NULL: not at all. On a link it is set\n-- when a workspace could not be deleted because of it. It is no fact about the plan, so it does not count as a revision.\nALTER TABLE sub_provider_links ADD COLUMN check_at TEXT;\nCREATE INDEX IF NOT EXISTS sub_provider_links_check_idx ON sub_provider_links(check_at) WHERE check_at IS NOT NULL;\n\n-- The customer this app made at the provider for a workspace. One each, for good, so a customer never pays for two workspaces.\nCREATE TABLE IF NOT EXISTS sub_provider_customers (\n  workspace_id TEXT PRIMARY KEY,\n  customer_id TEXT NOT NULL UNIQUE CHECK (length(customer_id) BETWEEN 1 AND 128),\n  created_at TEXT NOT NULL\n);\n\n-- One start of a recurring subscription: everything the call to the provider needs, so that a repeat is the same call. The\n-- plan, amount and currency are what the subscription is linked with; nothing from the request or the event is.\n-- status: 'open' until the provider said that it was completed ('linked'), or that it expired or was refused ('closed').\n-- closed_reason: why it is 'closed'. 'expired', 'refused' and 'never_made' are what is known. 'not_known' (the provider has no such\n-- page, so the key may be another account's) and 'not_asked' (no test-mode gateway is left) are assumptions, shown to the\n-- app's owner until settled ('owner').\n-- expires_at: when the provider's page stops taking a payment. user_id is nullable for a user's erasure.\nCREATE TABLE IF NOT EXISTS sub_subscription_starts (\n  start_id TEXT PRIMARY KEY CHECK (length(start_id) BETWEEN 1 AND 64),\n  workspace_id TEXT NOT NULL,\n  user_id TEXT,\n  plan_id TEXT NOT NULL,\n  plan_name TEXT NOT NULL,\n  amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),\n  currency TEXT NOT NULL CHECK (length(currency) = 3),\n  billing_interval TEXT NOT NULL CHECK (billing_interval IN ('month', 'year')),\n  customer_id TEXT NOT NULL,\n  return_url TEXT NOT NULL,\n  provider_session_id TEXT,\n  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'linked', 'closed')),\n  closed_reason TEXT CHECK (closed_reason IN ('expired', 'refused', 'never_made', 'not_known', 'not_asked', 'owner')),\n  expires_at TEXT NOT NULL,\n  check_at TEXT,\n  created_at TEXT NOT NULL\n);\nCREATE INDEX IF NOT EXISTS sub_subscription_starts_workspace_idx ON sub_subscription_starts(workspace_id, customer_id);\nCREATE INDEX IF NOT EXISTS sub_subscription_starts_check_idx ON sub_subscription_starts(check_at) WHERE status = 'open';\n-- One open start at a time for each workspace, whoever asks and however many at once.\nCREATE UNIQUE INDEX IF NOT EXISTS sub_subscription_starts_open_idx ON sub_subscription_starts(workspace_id) WHERE status = 'open';\n",
+        "migrations/0006_provider_subscription_ends.sql": "-- subscription-plans 0006 (story 14.12): canceling and resuming a recurring subscription at the provider. Adds only.\n-- ends_at: when the provider said, the last time it was asked, that it will end the subscription; NULL: it goes on. It is not\n-- canceled_at, which is an end that has come. A resume clears it, and so does a payment for a period that starts after it.\nALTER TABLE sub_provider_links ADD COLUMN ends_at TEXT;\n"
       }
     },
     "tabular-engine": {

@@ -60,7 +60,9 @@ export type SubscriptionWebhookVerification =
   | { kind: "ignored" }
   | { kind: "subscription"; event: SubscriptionEvent }
   /** Story 14.12 (beta): about the provider's page where a subscription is started. */
-  | { kind: "start"; notice: SubscriptionStartNotice };
+  | { kind: "start"; notice: SubscriptionStartNotice }
+  /** Story 14.12 (beta): something about a subscription changed. The event may be an old one, so the brick asks what is so now. */
+  | { kind: "changed"; subscriptionId: string };
 
 export interface PaymentGateway {
   /**

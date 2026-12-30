@@ -1,9 +1,8 @@
 # Past-due plans, dunning emails and plan gates (beta)
 
 **Beta, and test mode only.** This is the design note for [#173](https://github.com/tangebricks/tangebricks/issues/173).
-Starting a recurring subscription at Stripe is built, behind the setting `recurringSubscriptions` (off by default), and was
-written from Stripe's documentation: it has not been run against Stripe yet. Canceling and resuming one from the app, and a
-customer portal link, are not built yet: a subscription is canceled at Stripe.
+Starting, canceling and resuming a recurring subscription at Stripe and a link to its customer portal are built, behind the setting
+`recurringSubscriptions` (off by default). All of it was written from Stripe's documentation: **nothing has been run against Stripe yet.**
 
 ## Who owns what
 
@@ -24,7 +23,10 @@ are kept for each:
 
 - **paid through**: the latest end of a period the provider says was paid, and the plan it was paid for. It moves back only
   with the first payment on changed terms (see `changeLinkedTerms` below).
-- **canceled**: the provider ended the subscription. It never becomes uncanceled; a new subscription has a new id.
+- **canceled**: the provider ended the subscription. It never becomes uncanceled; a new subscription has a new id. The one
+  exception is an end that only the app's owner recorded (`endProviderSubscription`), when a payment made after it shows that it was a mistake.
+- **ends at**: when the provider is set to end it, as it said the last time it was asked. Once that is by the end of what is paid,
+  no renewal is expected: the plan is shown as set to cancel, and has no grace period.
 - **failed period**: the latest unpaid period a charge failed for, and the first failure for what is unpaid. Only a payment
   that reaches that period clears it, so a late payment for an older one does not. A failure that was cleared stays cleared
   when the terms change and *paid through* moves back, and the first payment on changed terms clears a failure on the old
@@ -131,8 +133,8 @@ period is paid again for another plan, both payments were taken, so each plan's 
 
 **Switching and canceling.** While a provider subscription pays for a plan, a switch to another priced plan is refused with 409
 `PLAN_MANAGED_BY_PROVIDER`: the provider would go on charging for the linked plan. For a subscription this app started, and for
-every linked one while `recurringSubscriptions` is on, a switch to a free plan and `POST /subscriptions/cancel` answer 409
-`CANCEL_AT_PROVIDER` and change nothing, until the provider has ended it. `PlanService` throws `SubscriptionManagedError` there.
+every linked one while `recurringSubscriptions` is on, `POST /subscriptions/cancel` and a switch to a free plan end it at the
+provider first ("Canceling, resuming and the customer portal", below). `PlanService` cannot call the provider: it throws `SubscriptionManagedError`, which names the subscriptions.
 
 For a subscription your own code linked, with the setting off, both change the plan here only. That does not stop the provider's
 subscription, and a new payment of it puts the plan back. A cancel applies to the plan that is in force when it is asked: if a
@@ -145,8 +147,8 @@ linked subscription was canceled and its paid period still runs, the same plan c
 While a subscription has not ended at the provider and no payment of it was seen yet, nothing is sold beside it (409
 `SUBSCRIPTION_UNPAID`): its first payment may be on its way. The same holds once its access is over because a renewal was not
 paid, for one this app started, and for every linked one while `recurringSubscriptions` is on. The provider may try that
-charge again, and it would be for the time that was sold here. A customer who only wants to pay again pays the open invoice the
-provider sent, and the plan comes back; or the subscription is canceled at the provider, and then any plan can be bought.
+charge again, and it would be for the time that was sold here. A customer who only wants to pay again changes the card or pays the
+open invoice (`POST /subscriptions/portal`), and the plan comes back; or cancels the subscription, and then any plan can be bought.
 
 Another plan can be bought then if it is a dearer one with the same interval; otherwise after that period, or once the
 canceled plan was given up with an immediate cancel. A dearer one-off plan beside a subscription that goes on comes into force at once,
@@ -167,7 +169,8 @@ else, a live key included, is 503 `NOT_CONFIGURED`. With the setting off the rou
   currency, because a payment is applied only when it is exactly the plan's price.
 - **One open start for each workspace.** It is stored before Stripe is called, with everything the call needs. A second click, or a
   repeat after a lost answer, leads to the same page. The page takes a payment for 60 minutes; another plan is refused
-  (`START_PENDING`) until then. A plan that is repriced in that hour is still sold at the price on the page.
+  (`START_PENDING`) until then, or until `POST /subscriptions/start/close` closed the page at Stripe. A page that was completed at
+  that moment is linked, and the answer is 409 `ALREADY_SUBSCRIBED`; when Stripe did not confirm it, 502, and the start stays open. A plan that is repriced in that hour is still sold at the price on the page.
 - **After those 60 minutes** Stripe is asked about the page before anything is started, sold, canceled or switched to a free plan,
   and a schedule (`subscription-starts`, only with the setting on) asks too, five starts a run. So a completed page whose notice never came is linked, does not lead
   to a second subscription, and does not make a cancel look like a success.
@@ -187,19 +190,21 @@ else, a live key included, is 503 `NOT_CONFIGURED`. With the setting off the rou
   because its page was never handed out.
 
 Starting changes no plan. In Stripe, send these events to `POST /plans/webhook`: `checkout.session.completed`,
-`checkout.session.expired`, `invoice.paid`, `invoice.payment_failed` and `customer.subscription.deleted`. The first links the subscription,
+`checkout.session.expired`, `invoice.paid`, `invoice.payment_failed`, `customer.subscription.updated` and `customer.subscription.deleted`. The first links the subscription,
 and only if it names a start of this app with the start's own page and customer; the terms are the stored ones, never the
 event's. A payment that arrives before it is kept and applied then. A subscription event of the other mode (live or test) is ignored and logged.
 A notice that is not about a start of this app is answered 200 and logged as `subscription_start_ignored`, with no id.
 
 **Deleting a workspace** is refused with 409 while one of its subscriptions has not ended at the provider
 (`SUBSCRIPTION_ACTIVE`), and while it is not known whether a started one was paid (`SUBSCRIPTION_STARTING`), however long that
-takes, because the provider would go on charging. With `recurringSubscriptions` on, a refusal has the schedule ask Stripe
+takes, because the provider would go on charging. A start closed as `not_known` or `not_asked` counts as not known: the app's owner
+settles it with `closeSubscriptionStart`. The refusal names the way: cancel it at once, or close the page. The deletion does
+not cancel by itself: that would give up a paid plan unasked, and a deletion that fails afterwards could not give it back. With `recurringSubscriptions` on, a refusal has the schedule ask Stripe
 within minutes. With it off no schedule runs: a cancel in the app asks about a start, and about a subscription this app started. One your own code linked is
-then canceled in the app without asking, so if its end was missed, use `endProviderSubscription`. multi-workspace asks through the capability `workspace-deletion-guard`. The last owner of a workspace cannot delete
+then canceled in the app only, so cancel it at the provider too; if its end was missed, use `endProviderSubscription`. multi-workspace asks through the capability `workspace-deletion-guard`. The last owner of a workspace cannot delete
 their account before the workspace, so an account's deletion leaves no charge behind either.
 
-**When the event that ended a subscription was missed**, nobody is locked in. Before a cancel, a switch to a free plan, a checkout or a new start is
+**When the event that ended a subscription was missed**, nobody is locked in. Before a checkout or a new start is
 refused because of a subscription, Stripe is asked about it (five at most), and `canceled` or `incomplete_expired` is recorded as the event
 would have been. An `unpaid` or `paused` one has not ended. If Stripe cannot be asked, or does not have it, the refusal stands
 and the app's owner has `endProviderSubscription` (below).
@@ -207,6 +212,54 @@ and the app's owner has `endProviderSubscription` (below).
 **What the app's owner sees.** `GET /plans/unapplied-payments` lists `unconfirmed_starts` (`waiting`, `not_known` or `not_asked`) and `never_paid`:
 subscriptions linked over an hour ago without a payment seen, also for 30 days after they ended. For one of those the customer may have been charged and has no plan: look it up
 at Stripe and send its `invoice.paid` event again (from the dashboard for 15 days, with the CLI for 30).
+
+## Canceling, resuming and the customer portal (beta, test mode)
+
+**The rule for all of it:** Stripe is told, and then asked. Only what it answers to the question is stored and said, so "canceled"
+is answered only when Stripe has just said so. The answer to the first call is not used: it can be lost, or be the saved answer to an earlier one.
+
+`POST /subscriptions/cancel` `{ immediately?, subscriptionId? }`, permission `subscriptions.cancel`:
+
+- **At the period's end** (the default): the renewals stop. What was paid for stays until its end, with no grace period after it.
+- **At once** (`immediately: true`): the subscription ends at Stripe and the plan here, as for a plan that was paid once. Nothing is
+  refunded. A switch to a free plan does the same for all of the workspace's subscriptions, five at most in one request.
+- **Where no paid period runs** (never paid, or the renewal failed), it ends at once either way: there is nothing left to wait for, and
+  Stripe would go on trying to collect the open invoice. That cannot be resumed.
+- **502 `CANCEL_NOT_CONFIRMED`**: Stripe was not reached, or did not confirm it. It may be canceled or not. A repeat is safe;
+  send one of the `unconfirmed_subscriptions` as `subscriptionId`, so that it means the same one whatever happened since.
+- **409 `CANCEL_AT_PROVIDER`** is left for two cases: no test-mode gateway is configured, or Stripe does not have the subscription.
+- `subscriptionId` names one of the workspace's own subscriptions, for one that is paid for beside the plan in force. Any other is 404.
+
+`POST /subscriptions/resume` `{ subscriptionId? }`, permission `subscriptions.change`, takes a cancel at the period's end back while the period
+runs. 409 `SUBSCRIPTION_ENDED` when it is too late, 502 `RESUME_NOT_CONFIRMED` when it is not certain.
+
+**Idempotency keys.** Stripe repeats its saved answer for a key for at least a day, a saved error too. With one key for each subscription, a
+second cancel after a resume on the same day would do nothing and look like a success. So each of these calls has a new random id of the app's in
+its key. Repeating them is harmless without the same key, because each one sets a state. Starting a subscription is different, and keeps one key for each start.
+
+**A change made at Stripe**, by you or in the portal, comes as `customer.subscription.updated`. Its content is not read, because Stripe
+promises no order: Stripe is asked what is so now. An older answer never replaces a newer one. If Stripe cannot be asked, the event is refused, so it comes again. If
+it never arrives, the next cancel, resume or payment puts it right. It is ignored for a subscription your own code linked while the
+setting is off, and for one that is not linked yet.
+
+`POST /subscriptions/portal` `{ returnPath? }`, permission `subscriptions.change`, answers `{ url }`: a short-lived link to Stripe's page for the
+workspace's own customer, to change the card and see the invoices. It is the way back after a failed renewal: the plan returns when Stripe
+says that the invoice was paid. `returnPath` is a path of your app.
+
+**What you configure at Stripe** (test mode, Settings, Billing, Customer portal):
+
+- Save the portal's settings once. Without a saved configuration Stripe is expected to refuse, and the app answers 503 `PORTAL_NOT_READY`.
+- **Leave "Switch plan" off** (it is off by default). The app does not follow a plan changed there: the changed amount would be refused. So each link is
+  checked, and with it on the app answers 503 `PORTAL_NOT_READY` and logs `portal_not_ready`, instead of handing the link out. A link
+  that was handed out before you switched it on is not taken back.
+- Leave "Payment methods" and "Invoice history" on. Canceling in the portal may be on or off: the app follows it.
+- Send `customer.subscription.updated` to the webhook as well.
+
+These three routes answer 404 while the setting is off, and are not offered as MCP tools. A cancel of a subscription this app started works with it off too.
+
+**Not verified against Stripe:** everything here. Two points are not stated in its documentation either: that an empty `cancel_at` clears
+an end set as a date (used for a resume of such a one), and that an open invoice can be paid from the portal's invoice list. If
+the first is wrong, a resume answers 502 and nothing is claimed.
 
 ## Known limits
 
@@ -221,6 +274,9 @@ at Stripe and send its `invoice.paid` event again (from the dashboard for 15 day
 - **A payment page that is open in a tab stays payable** for its 60 minutes, also when another plan was paid for meanwhile. The app does not hand it out again.
 - **A payment less than a minute before a cancel in the app** can count as made after it, because the clocks differ, and then
   the plan goes on for the period that was paid. This concerns only subscriptions your own code linked.
+- **A subscription set to end still blocks another one.** Until its period is over, resume it, or cancel it at once and give up the rest.
+- **Set to end at Stripe before it was linked here**: the event finds no link and is ignored. The plan is shown without the planned end until something is asked again.
+- **Canceled in the hour in which Stripe prepares a renewal**: what the app has seen as paid is over, so it ends at once.
 - **Canceled at once, then again at the period's end**: the immediate cancel stays. There is nothing left to give back.
 - **An invoice that replaces another one and starts with the new period** needs a plan change or proration at the provider. A
   subscription started here has neither. Switch plan changes off in Stripe's customer portal settings: the changed amount would be
@@ -274,7 +330,8 @@ it is given.
 
 - `endProviderSubscription(db, workspaceId, subscriptionId, { graceDays, credits })`: marks a subscription as ended when Stripe cannot be
   asked. Look at the provider first: if it goes on there, the customer is charged for it beside what is bought next. What was paid for stays until its
-  period ends. Audited as `subscription.provider_marked_ended`.
+  period ends. Audited as `subscription.provider_marked_ended`. If a payment made after that arrives, it was a mistake: the subscription counts as
+  going on again, so a cancel and a deletion do not pass it over. Logged as `provider_end_contradicted`, and audited. An old invoice paid by hand looks the same; then mark it again.
 - `closeSubscriptionStart(db, workspaceId, startId, { credits })`: settles a start on the operator's list that nobody can confirm, once its page has
   ended. Audited as `subscription.start_settled`.
 

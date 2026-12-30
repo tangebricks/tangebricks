@@ -17,16 +17,18 @@ For test mode only. An app that links or starts no subscription behaves as befor
   for longest stays (story 14.12). `GET /subscriptions/current` lists the other as `paid_not_in_force`, and a checkout for a plan
   that would not come into force is refused. Without a linked subscription nothing is compared, and nothing changes.
 - `POST /subscriptions/start` (story 14.12) with the setting `recurringSubscriptions`, off by default: starts a recurring subscription
-  through Stripe's payment page, in test mode only. While the provider charges for it, a cancel or a switch to a free plan in the
-  app answers 409 `CANCEL_AT_PROVIDER`, and its workspace cannot be deleted (needs multi-workspace 2.2.0).
+  through Stripe's payment page, in test mode only. While the provider charges for it, its workspace cannot be deleted (needs multi-workspace 2.2.0).
   An app that offers its routes as MCP tools lists one more, `start_recurring_subscription`; it answers 404 while the setting is off.
+- `POST /subscriptions/cancel` and a switch to a free plan end such a subscription at the provider first, and are a success only once the provider
+  has confirmed it (502 `CANCEL_NOT_CONFIRMED` otherwise). `subscriptionId` names one that is not in force. New routes, 404 while the setting is off:
+  `POST /subscriptions/resume`, `POST /subscriptions/start/close` and `POST /subscriptions/portal`. `customer.subscription.updated` is read.
 - With that setting on, a schedule asks Stripe about a started subscription whose notice never came. Before anything is refused
   because a subscription has not ended, Stripe is asked too, so a missed event locks nobody in. A plan is not sold beside a
   subscription whose payment is missing (409 `SUBSCRIPTION_UNPAID`). `GET /plans/unapplied-payments` also lists `unconfirmed_starts` and `never_paid`.
 - A cancel is stored in one guarded write, for the plan that was in force when it was asked, and answers success only once it
   is stored.
 - `linkProviderSubscription`, `changeLinkedTerms`, `settleUnappliedPayment`, `endProviderSubscription` and
-  `closeSubscriptionStart`, for host code. Migrations 0004 and 0005 only
+  `closeSubscriptionStart`, for host code. Migrations 0004, 0005 and 0006 only
   add columns and tables.
 
 ### Fixed

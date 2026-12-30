@@ -32,8 +32,23 @@ async function unknownOf(response: Response, asked: boolean): Promise<"asked" | 
   return param === "customer" ? "customer" : null;
 }
 
+/** The end of the period that runs now: on the items in current API versions, on the subscription in older ones. */
+function periodEndOf(subscription: Record<string, unknown>): string | null {
+  const { data } = object(subscription.items);
+  const ends = [...(Array.isArray(data) ? data.map((item) => object(item).current_period_end) : []), subscription.current_period_end];
+  return ends.reduce<string | null>((last, end) => {
+    const iso = isoOf(end);
+    return iso !== null && (last === null || iso > last) ? iso : last;
+  }, null);
+}
+
 export function createStripeSubscriptions(options: StripeSubscriptionsOptions): SubscriptionGateway {
-  const send = async (what: string, path: string, post?: { form: Record<string, string>; idempotencyKey: string }): Promise<Record<string, unknown>> => {
+  const send = async (
+    what: string,
+    path: string,
+    post?: { form: Record<string, string>; idempotencyKey: string },
+    method: "GET" | "DELETE" = "GET",
+  ): Promise<Record<string, unknown>> => {
     const headers: Record<string, string> = {
       authorization: `Bearer ${options.secretKey}`,
       accept: "application/json",
@@ -42,7 +57,7 @@ export function createStripeSubscriptions(options: StripeSubscriptionsOptions): 
     let response: Response;
     try {
       response = await options.fetch(`${options.baseUrl}${path}`, {
-        method: post ? "POST" : "GET",
+        method: post ? "POST" : method,
         headers: post ? { ...headers, "content-type": "application/x-www-form-urlencoded", "idempotency-key": post.idempotencyKey } : headers,
         ...(post ? { body: new URLSearchParams(post.form).toString() } : {}),
       });
@@ -68,6 +83,15 @@ export function createStripeSubscriptions(options: StripeSubscriptionsOptions): 
     const page = status === "open" && typeof url === "string" && url.startsWith("https://") ? url : null;
     return { sessionId, status, url: page, subscriptionId: idOf(session.subscription), customerId: idOf(session.customer) };
   };
+
+  const testSubscription = async (what: string, subscriptionId: string) => {
+    const found = await send(what, `/subscriptions/${encodeURIComponent(subscriptionId)}`);
+    if (idOf(found.id) !== subscriptionId || found.livemode !== false || typeof found.status !== "string")
+      throw options.providerError(`PROVIDER_ERROR: Stripe ${what} answered no test-mode subscription`, 200);
+    return found;
+  };
+  const change = (what: string, subscriptionId: string, form: Record<string, string>, idempotencyKey: string) =>
+    send(what, `/subscriptions/${encodeURIComponent(subscriptionId)}`, { form, idempotencyKey });
 
   return {
     async createCustomer({ workspaceId, replaces }) {
@@ -106,17 +130,62 @@ export function createStripeSubscriptions(options: StripeSubscriptionsOptions): 
     fetchStart: async (sessionId) => stateOf("fetchStart", await send("fetchStart", `/checkout/sessions/${encodeURIComponent(sessionId)}`)),
 
     async fetchSubscription(subscriptionId): Promise<SubscriptionState> {
-      const found = await send("fetchSubscription", `/subscriptions/${encodeURIComponent(subscriptionId)}`);
-      const { status } = found;
-      if (idOf(found.id) !== subscriptionId || found.livemode !== false || typeof status !== "string")
-        throw options.providerError("PROVIDER_ERROR: Stripe fetchSubscription answered no test-mode subscription", 200);
+      const found = await testSubscription("fetchSubscription", subscriptionId);
+      // The two states a subscription never leaves. An `unpaid` or `paused` one can still charge again.
+      const ended = found.status === "canceled" || found.status === "incomplete_expired";
+      const periodEnd = periodEndOf(found);
+      const cancelAt = isoOf(found.cancel_at);
+      const atPeriodEnd = found.cancel_at_period_end === true;
+      const endsAt = ended ? null : (cancelAt ?? (atPeriodEnd ? periodEnd : null));
+      if (!ended && atPeriodEnd && endsAt === null) throw options.providerError("PROVIDER_ERROR: Stripe fetchSubscription answered no end of the period", 200);
       return {
         subscriptionId,
         customerId: idOf(found.customer),
-        // The two states a subscription never leaves. An `unpaid` or `paused` one can still charge again.
-        ended: status === "canceled" || status === "incomplete_expired",
+        ended,
         endedAt: isoOf(found.ended_at),
+        endsAt,
+        // An end can also be a date, as another page of Stripe's or the dashboard sets it. One in a later period stops no renewal yet.
+        renews: !ended && !atPeriodEnd && !(cancelAt !== null && periodEnd !== null && cancelAt <= periodEnd),
       };
+    },
+
+    async endAtPeriodEnd({ subscriptionId, attemptId }) {
+      await change("endAtPeriodEnd", subscriptionId, { cancel_at_period_end: "true" }, `subend:${subscriptionId}:${attemptId}`);
+    },
+
+    // Stripe takes no key for a DELETE. Its defaults neither refund nor bill anything.
+    async endNow(subscriptionId) {
+      await send("endNow", `/subscriptions/${encodeURIComponent(subscriptionId)}`, undefined, "DELETE");
+    },
+
+    async resume({ subscriptionId, attemptId }) {
+      const found = await testSubscription("resume", subscriptionId);
+      const form: Record<string, string> | null =
+        found.cancel_at_period_end === true ? { cancel_at_period_end: "false" } : found.cancel_at ? { cancel_at: "" } : null;
+      if (form) await change("resume", subscriptionId, form, `subresume:${subscriptionId}:${attemptId}`);
+    },
+
+    async expireStart({ sessionId, attemptId }) {
+      await send("expireStart", `/checkout/sessions/${encodeURIComponent(sessionId)}/expire`, {
+        form: {},
+        idempotencyKey: `subexpire:${sessionId}:${attemptId}`,
+      });
+    },
+
+    async createPortalLink({ customerId, returnUrl, attemptId }) {
+      const form = { customer: customerId, return_url: returnUrl, "expand[]": "configuration" };
+      const session = await send("createPortalLink", "/billing_portal/sessions", { form, idempotencyKey: `subportal:${attemptId}` });
+      const planChanges = object(object(object(session.configuration).features).subscription_update).enabled;
+      const { url } = session;
+      if (
+        typeof url !== "string" ||
+        !url.startsWith("https://") ||
+        session.livemode !== false ||
+        idOf(session.customer) !== customerId ||
+        typeof planChanges !== "boolean"
+      )
+        throw options.providerError("PROVIDER_ERROR: Stripe createPortalLink answered no test-mode portal of this customer", 200);
+      return { url, planChanges };
     },
   };
 }

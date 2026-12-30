@@ -184,8 +184,12 @@ async function customerOf(db: D1Like, gateway: SubscriptionGateway, workspaceId:
   return stored.customer_id;
 }
 
-/** Repeats, or makes, the one call this row stands for, and keeps the page's id. */
-async function callFor(db: D1Like, gateway: SubscriptionGateway, row: StartRow): Promise<SubscriptionStartState> {
+/**
+ * Repeats, or makes, the one call this row stands for, and keeps the page's id. Null when the start was closed meanwhile, for
+ * example because the same call, made twice at once, was refused the other time: then nobody may get the page, because another start
+ * can be made beside it. A start whose page's id is stored is not closed by a refusal any more.
+ */
+async function callFor(db: D1Like, gateway: SubscriptionGateway, row: StartRow): Promise<SubscriptionStartState | null> {
   const state = await gateway.startSubscription({
     startId: row.start_id,
     customerId: row.customer_id,
@@ -196,11 +200,58 @@ async function callFor(db: D1Like, gateway: SubscriptionGateway, row: StartRow):
     returnUrl: row.return_url,
     expiresAt: row.expires_at,
   });
-  await db
-    .prepare("UPDATE sub_subscription_starts SET provider_session_id = ? WHERE start_id = ? AND workspace_id = ? AND provider_session_id IS NULL")
+  const kept = await db
+    .prepare(
+      "UPDATE sub_subscription_starts SET provider_session_id = COALESCE(provider_session_id, ?) WHERE start_id = ? AND workspace_id = ? AND status = 'open'",
+    )
     .bind(state.sessionId, row.start_id, row.workspace_id)
     .run();
-  return state;
+  return kept.meta.changes > 0 ? state : null;
+}
+
+/**
+ * Closes the open start before its hour is over, so that another plan can be chosen. The provider closes the page, and is asked
+ * afterwards: one that was completed at that moment is linked. "closed" also when none is open, so a repeat is safe.
+ * "unconfirmed": the page may still be paid, so the start stays open.
+ */
+export async function closeOpenStart(
+  db: D1Like,
+  gateway: SubscriptionGateway,
+  workspaceId: string,
+  options: ApplyOptions,
+): Promise<"closed" | "linked" | "unconfirmed"> {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const open = await openStart(db, workspaceId);
+    if (!open) return "closed";
+    const sessionId = open.provider_session_id;
+    if (sessionId === null) {
+      // Nobody has the page's address, and callFor gives it to nobody once the start is closed.
+      const closed = await db
+        .prepare(
+          "UPDATE sub_subscription_starts SET status = 'closed', closed_reason = 'never_made' WHERE start_id = ? AND workspace_id = ? AND status = 'open' AND provider_session_id IS NULL",
+        )
+        .bind(open.start_id, workspaceId)
+        .run();
+      if (closed.meta.changes > 0) return "closed";
+      continue;
+    }
+    try {
+      // What this call answers is not used: it may be lost, and a page that is over cannot be closed again.
+      await gateway.expireStart({ sessionId, attemptId: crypto.randomUUID() }).catch(() => undefined);
+      const state = await gateway.fetchStart(sessionId);
+      if (state.status === "expired") {
+        await closeStart(db, open, "expired");
+        return "closed";
+      }
+      if (state.status === "complete" && state.subscriptionId && (await linkStart(db, open, { ...state, subscriptionId: state.subscriptionId }, options)))
+        return "linked";
+    } catch {
+      // Not known, so it stays open.
+    }
+    console.error(JSON.stringify({ brick: "subscription-plans", event: "subscription_start_not_closed", workspaceId }));
+    return "unconfirmed";
+  }
+  return "unconfirmed";
 }
 
 /** Starts a subscription, or goes on with the open start. Throws what the gateway throws. */
@@ -215,7 +266,7 @@ export async function startSubscription(db: D1Like, gateway: SubscriptionGateway
       const pending: StartResult = {
         status: "refused",
         code: "START_PENDING",
-        message: `A subscription to the plan "${open.plan_id}" is being started. Finish it, or try again ${isRunning(open) ? `after ${open.expires_at}` : "in a few minutes"}.`,
+        message: `A subscription to the plan "${open.plan_id}" is being started. Finish it, or ${isRunning(open) ? `close its page first (POST /subscriptions/start/close), or try again after ${open.expires_at}` : "try again in a few minutes"}.`,
       };
       if (!isRunning(open)) {
         const settled = await settleEnded(db, gateway, open, options);
@@ -224,7 +275,9 @@ export async function startSubscription(db: D1Like, gateway: SubscriptionGateway
       }
       if (open.plan_id !== plan.id) return pending;
       // A repeated call answers what the first one did, so the page itself is asked.
-      const state = await gateway.fetchStart(open.provider_session_id ?? (await callFor(db, gateway, open)).sessionId);
+      const sessionId = open.provider_session_id ?? (await callFor(db, gateway, open))?.sessionId;
+      if (!sessionId) continue;
+      const state = await gateway.fetchStart(sessionId);
       if (state.status === "expired") {
         await closeStart(db, open, "expired");
         continue;
@@ -294,6 +347,7 @@ export async function startSubscription(db: D1Like, gateway: SubscriptionGateway
     if (stored.meta.changes === 0) continue;
     try {
       const state = await callFor(db, gateway, row);
+      if (!state) continue;
       return state.url ? { status: "started", url: state.url, planId: plan.id, expiresAt: row.expires_at } : { status: "gateway_error" };
     } catch (error) {
       // Only this first call can be known to have made nothing. After any other failure a page may exist: the row stays open.
@@ -368,14 +422,21 @@ export async function receiveStartNotice(db: D1Like, notice: SubscriptionStartNo
 
 /**
  * The `workspace-deletion-guard` (story 14.12): a workspace whose subscription the provider still charges for, or may be about
- * to, is not deleted, because the charges would go on without a word. It can be deleted once the provider has ended it. The
+ * to, is not deleted, because the charges would go on without a word. It can be deleted once the provider has ended it, which a
+ * cancel at once in the app does for one that was started here. It is not canceled by the deletion itself: a member who may delete
+ * the workspace would then give up a paid plan without being asked, and a deletion that failed after that could not give it back. The
  * guard cannot ask the provider itself, so a refusal puts the question to the schedule (subscription-followup.ts). It never
  * gives way by time alone while it is not known whether a page was paid.
  */
 export const subscriptionDeletionGuard: WorkspaceDeletionGuard = {
   async refusal(db, workspaceId) {
     const now = new Date().toISOString();
-    const live = await db.prepare("SELECT 1 AS n FROM sub_provider_links WHERE workspace_id = ? AND canceled_at IS NULL LIMIT 1").bind(workspaceId).first();
+    const live = await db
+      .prepare(
+        "SELECT MIN(EXISTS (SELECT 1 FROM sub_subscription_starts c WHERE c.workspace_id = ? AND c.customer_id = l.customer_id)) AS started_here FROM sub_provider_links l WHERE l.workspace_id = ? AND l.canceled_at IS NULL HAVING COUNT(*) > 0",
+      )
+      .bind(workspaceId, workspaceId)
+      .first<{ started_here: number }>();
     if (live) {
       await db
         .prepare("UPDATE sub_provider_links SET check_at = COALESCE(check_at, ?) WHERE workspace_id = ? AND canceled_at IS NULL")
@@ -383,17 +444,25 @@ export const subscriptionDeletionGuard: WorkspaceDeletionGuard = {
         .run();
       return {
         code: "SUBSCRIPTION_ACTIVE",
-        message:
-          "This workspace has a recurring subscription at the payment provider, which would go on charging. It has to be canceled at the provider first; the workspace was not deleted. If it has been canceled there and this does not change in a few minutes, the app missed it: ask the app's owner.",
+        message: live.started_here
+          ? "This workspace has a recurring subscription, which would go on charging. Cancel it at once first (POST /subscriptions/cancel with immediately: true), which gives up what is left of the paid period, or wait until a canceled one has ended. The workspace was not deleted."
+          : "This workspace has a recurring subscription at the payment provider, which would go on charging. It has to be canceled at the provider first; the workspace was not deleted. If it has been canceled there and this does not change in a few minutes, the app missed it: ask the app's owner.",
       };
     }
     const open = await db
       .prepare(
-        "SELECT expires_at FROM sub_subscription_starts WHERE workspace_id = ? AND status = 'open' AND (provider_session_id IS NOT NULL OR expires_at > ?) LIMIT 1",
+        "SELECT status, expires_at FROM sub_subscription_starts WHERE workspace_id = ? AND ((status = 'open' AND (provider_session_id IS NOT NULL OR expires_at > ?)) OR (status = 'closed' AND closed_reason IN ('not_known', 'not_asked'))) ORDER BY status DESC LIMIT 1",
       )
       .bind(workspaceId, now)
-      .first<{ expires_at: string }>();
+      .first<{ status: string; expires_at: string }>();
     if (!open) return null;
+    // Closed so that everything else could go on, not because it is known that nobody paid. With the workspace the only trace would go.
+    if (open.status === "closed")
+      return {
+        code: "SUBSCRIPTION_STARTING",
+        message:
+          "A recurring subscription was started for this workspace, and the payment provider could not say whether it was paid. The app's owner has to look at it and settle it first; the workspace was not deleted.",
+      };
     // However long the schedule would have waited after a failed try.
     await db
       .prepare("UPDATE sub_subscription_starts SET check_at = MIN(COALESCE(check_at, ?), ?) WHERE workspace_id = ? AND status = 'open' AND expires_at <= ?")
@@ -401,7 +470,7 @@ export const subscriptionDeletionGuard: WorkspaceDeletionGuard = {
       .run();
     const when =
       open.expires_at > now
-        ? `Finish it, or try again after ${open.expires_at}, when its page has expired`
+        ? `Close its page (POST /subscriptions/start/close), or try again after ${open.expires_at}, when it has expired`
         : "Try again in a few minutes, or cancel the subscription in the app, which asks the payment provider at once";
     return {
       code: "SUBSCRIPTION_STARTING",
