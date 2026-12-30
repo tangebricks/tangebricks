@@ -617,6 +617,13 @@ describe("what an approval of an import or a revert shows", () => {
       expect((await change(at("2.0.0"), at("1.0.0"))).changedMetadata).toEqual(["catalogVersion (2.0.0 to 1.0.0)"]);
     });
 
+    it("a very long text is described quickly", async () => {
+      const at = (value: string) => state({ workflows: [flow([step({ value })])] });
+      const started = performance.now();
+      for (const part of ["https:", "//", "  ", "a@", "//\u200b"]) expect((await change(at("x"), at(part.repeat(100_000)))).changedSettings).toHaveLength(1);
+      expect(performance.now() - started).toBeLessThan(5_000);
+    });
+
     it("a secret bound to one more brick, and a table field named like a secret", async () => {
       const ref = { ref: "sec_abc", targetKind: "brick", targetId: "checkout-gateway", secretName: "API_KEY" };
       const table = (type: string) => ({ name: "keys", workspaceScoped: true, fields: [{ name: "api_token", type, required: true }] });

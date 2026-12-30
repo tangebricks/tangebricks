@@ -71,7 +71,11 @@ function show(leaf: Leaf | undefined, holdsSecrets: boolean): Shown {
   }
   if (secret && value !== "") return { text: HIDDEN, whole: false };
   // Only what stands before the host is a login: "https://a.example?@b.example" goes to a.example.
-  const safe = redactTelemetryString(value).replace(/(\/\/|\b(?:https?|wss?|ftp):)[^/?#\\\s]+@/gi, "$1[REDACTED]@");
+  // Matched up to the end of the host first, so a long text is read once.
+  const safe = redactTelemetryString(value).replace(/(\/\/|\b(?:https?|wss?|ftp):)([^/?#\\\s]+)/gi, (_all, start: string, rest: string) => {
+    const login = rest.lastIndexOf("@");
+    return login === -1 ? `${start}${rest}` : `${start}[REDACTED]${rest.slice(login)}`;
+  });
   // A text that reads like a number, a switch, nothing or a note of ours is quoted.
   const text = /^(null|true|false|-?\d.*|[[{"].*|a secret value.*|not set|empty|)$/s.test(safe) ? JSON.stringify(safe) : safe;
   return { text: visible(text), whole: safe === value };
