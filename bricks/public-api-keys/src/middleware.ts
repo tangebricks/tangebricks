@@ -3,7 +3,7 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { AppMcpAuthenticator, D1Like, RequestContext } from "@tangebricks/sdk";
 import { API_KEY_AUTHENTICATION, API_KEY_USER_PREFIX, isApiKeyRequest, isAppMcpSubrequest, rateLimit } from "@tangebricks/sdk";
 import { ApiKeyService, scopesAllowMethod } from "./keys.ts";
-import type { ApiKeyRecord } from "./keys.ts";
+import type { ApiKeyRecord, KeyCheck } from "./keys.ts";
 
 export interface ApiKeyEnv {
   Bindings: { DB: D1Like };
@@ -25,6 +25,12 @@ export function apiError(c: Context, status: ContentfulStatusCode, code: string,
 }
 
 const invalidApiKey = (c: Context) => apiError(c, 401, "INVALID_API_KEY", "Invalid, expired, or revoked API key");
+
+/** Story 14.32: the answer to a valid key whose creator does not meet the workspace's two-factor rule. */
+const TWO_FACTOR_REQUIRED = {
+  code: "API_KEY_CREATOR_TWO_FACTOR_REQUIRED",
+  message: "This workspace requires two-factor sign-in, and the person who created this API key has not turned it on. The key works again once they do.",
+} as const;
 
 /** The limiter every request carrying a key header passes first, per client IP (bad keys never reach D1 unthrottled). */
 export const API_KEY_AUTH_RATE_LIMIT = { bucket: "api-key-auth-ip", limit: 600, windowSeconds: 60, key: "ip" } as const;
@@ -53,7 +59,8 @@ function presentedKey(c: Context<ApiKeyEnv>): KeyHeader {
  * Rate-limits, then authenticates the presented key and sets the caller: the `authenticatedBy` marker, `user`
  * (`apikey:<keyId>`), the verified, frozen `ctx` for the key's workspace and role, `workspace`, and `apiKey` for
  * `requireScope`. Records the use without delaying the request. Returns the response to send instead of going on:
- * 429 when rate-limited, 401 `INVALID_API_KEY` for a bad key, 503 `API_KEY_AUTH_UNAVAILABLE` when the lookup fails, and
+ * 429 when rate-limited, 401 `INVALID_API_KEY` for a bad key, 403 `API_KEY_CREATOR_TWO_FACTOR_REQUIRED` while the
+ * workspace's two-factor rule stops it, 503 `API_KEY_AUTH_UNAVAILABLE` when the lookup fails, and
  * 403 `API_KEY_SCOPE` when a `read` key makes a request that is not GET, HEAD or OPTIONS.
  */
 async function authenticateKey(c: Context<ApiKeyEnv>, presented: KeyHeader & { kind: "key" | "invalid" }): Promise<Response | undefined> {
@@ -82,14 +89,14 @@ async function authenticateKey(c: Context<ApiKeyEnv>, presented: KeyHeader & { k
   if (presented.kind === "invalid") return invalidApiKey(c);
 
   const service = new ApiKeyService(c.env.DB);
-  let found: Awaited<ReturnType<ApiKeyService["authenticate"]>>;
+  let found: KeyCheck;
   try {
-    found = await service.authenticate(presented.value);
+    found = await service.checkKey(presented.value);
   } catch (error) {
     console.error("api key authentication unavailable:", error);
     return apiError(c, 503, "API_KEY_AUTH_UNAVAILABLE", "API key authentication unavailable");
   }
-  if (!found) return invalidApiKey(c);
+  if (!found.ok) return found.reason === "invalid" ? invalidApiKey(c) : apiError(c, 403, TWO_FACTOR_REQUIRED.code, TWO_FACTOR_REQUIRED.message);
   const { key, workspaceSuspended } = found;
 
   const userId = `${API_KEY_USER_PREFIX}${key.id}`;
@@ -163,7 +170,7 @@ export function requireScope(scope: string): MiddlewareHandler<ApiKeyEnv> {
 /**
  * Story 3.8: authenticates the bearer key of a request to the app's MCP endpoint (`/mcp`, sdk `createAppMcpHandler`).
  * The same checks as `apiKeyIdentity`: the per-IP key limiter first (429), then the key's hash, revocation, expiry and the
- * creator re-check (401 `INVALID_API_KEY`), 503 `API_KEY_AUTH_UNAVAILABLE` when the lookup fails. It only identifies the
+ * creator re-check (401 `INVALID_API_KEY`, or 403 while the two-factor rule stops it), 503 `API_KEY_AUTH_UNAVAILABLE` when the lookup fails. It only identifies the
  * key: each tool call is sent back into the app with the same header, where `apiKeyIdentity`, the workspace guard and
  * the route's own checks run as for any request. `allowsMethod` is the key's scope rule (`scopesAllowMethod`).
  */
@@ -177,14 +184,15 @@ export const apiKeyMcpAuthenticator: AppMcpAuthenticator = async (token, c) => {
     const retry = Number(limited?.headers.get("retry-after") ?? 0);
     return { ok: false, status: 429, code: "RATE_LIMITED", message: "Too many requests", ...(retry > 0 ? { retryAfter: retry } : {}) };
   }
-  let found: Awaited<ReturnType<ApiKeyService["authenticate"]>>;
+  let found: KeyCheck;
   try {
-    found = await new ApiKeyService(ctx.env.DB).authenticate(token);
+    found = await new ApiKeyService(ctx.env.DB).checkKey(token);
   } catch (error) {
     console.error("api key authentication unavailable:", error);
     return { ok: false, status: 503, code: "API_KEY_AUTH_UNAVAILABLE", message: "API key authentication unavailable" };
   }
-  if (!found) return { ok: false, status: 401, code: "INVALID_API_KEY", message: "Invalid, expired, or revoked API key" };
+  if (!found.ok && found.reason === "creator_two_factor") return { ok: false, status: 403, ...TWO_FACTOR_REQUIRED };
+  if (!found.ok) return { ok: false, status: 401, code: "INVALID_API_KEY", message: "Invalid, expired, or revoked API key" };
   const { key } = found;
   return {
     ok: true,

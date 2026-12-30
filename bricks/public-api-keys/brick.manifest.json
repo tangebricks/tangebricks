@@ -2,10 +2,11 @@
   "manifestVersion": 2,
   "kind": "brick",
   "id": "public-api-keys",
-  "version": "3.2.2",
+  "version": "4.0.0",
   "trust": "first-party",
   "provides": [
-    "api-key-auth"
+    "api-key-auth",
+    "two-factor-rule-impact"
   ],
   "requires": [
     "workspace-context"
@@ -13,7 +14,8 @@
   "migrations": [
     "migrations/0001_public_api_keys.sql",
     "migrations/0002_key_role_and_creator.sql",
-    "migrations/0003_key_idempotency.sql"
+    "migrations/0003_key_idempotency.sql",
+    "migrations/0004_key_membership.sql"
   ],
   "routePrefixes": [
     "api-keys"
@@ -135,6 +137,9 @@
   ],
   "worker": {
     "package": "@tangebricks/public-api-keys",
+    "capabilityExports": {
+      "two-factor-rule-impact": ["apiKeyRuleImpact"]
+    },
     "identityAlternative": {
       "export": "apiKeyIdentity"
     },

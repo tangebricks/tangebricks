@@ -93,7 +93,8 @@ stays behind the access key, like every other path.
 
 - **Authentication:** `Authorization: Bearer <key>` only. A cookie is never read; no bearer is 401 (`WWW-Authenticate:
   Bearer`). The key is checked as on every API route (hash, revocation, expiry, its creator still a member at or above
-  the key's role), behind the same per-IP key limiter. That limiter counts the MCP request once: the tool call the
+  the key's role in the membership the key was made in, and the workspace's two-factor rule: 403
+  `API_KEY_CREATOR_TWO_FACTOR_REQUIRED`), behind the same per-IP key limiter. That limiter counts the MCP request once: the tool call the
   handler sends back into the app is marked in-process (not by a header, so it cannot be forged) and is not counted again.
 - **Listing:** `tools/list` shows only the tools whose HTTP method the key's scopes allow: a `["read"]` key sees no write
   tool.
