@@ -4,7 +4,7 @@ import type { EnvironmentDeploymentRecordPayload } from "../../api.ts";
 import { UpgradeAcknowledgement, majorUpgradesOf, mergeAcknowledgements } from "../../components/UpgradeAcknowledgement.tsx";
 import type { MajorUpgrade } from "../../components/UpgradeAcknowledgement.tsx";
 import { ROLLBACK_SHEET_COPY as COPY, environmentName } from "../../copy/deploys.ts";
-import { describeError, errorCopy } from "../../copy/errors.ts";
+import { changedWithoutRecord, describeError, describeFailedStep, errorCopy } from "../../copy/errors.ts";
 import { describeRestoreWindow } from "../../copy/restore.ts";
 import { useCan } from "../../data/permissions.ts";
 import { useLatestRollback, useRollbackDryRun, useRollbackEnvironment, useRollbackInFlight } from "../../data/rollback.ts";
@@ -198,8 +198,7 @@ export function RollbackSheet({ open, project, orgId, envName, target, current, 
       : failed
         ? (() => {
             const err = ownError ?? { code: refusal?.error.code, message: refusal?.error.message };
-            const described = describeError(err);
-            const copy = errorCopy((err as { code?: string }).code ?? null);
+            const step = describeFailedStep(err);
             // The code went back but the data restore failed or is unknown: said as what happened, not a plain failure.
             const partial =
               refusal?.error.codeRolledBack === true
@@ -211,11 +210,11 @@ export function RollbackSheet({ open, project, orgId, envName, target, current, 
               {
                 id: "rollback",
                 title: COPY.failedTitle(env),
-                sentence: partial ?? (copy.known ? copy.sentence : described.text),
                 state: "failed" as const,
-                why: copy.fix ?? described.text,
                 fix: { label: COPY.planAgain, onClick: runAgain },
-                ...(described.details ? { details: described.details } : {}),
+                ...step,
+                sentence: partial ?? step.sentence,
+                ...(changedWithoutRecord(refusal?.error.code) ? { why: COPY.notRecordedFix } : {}),
               },
             ];
           })()
