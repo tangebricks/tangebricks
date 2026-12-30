@@ -131,8 +131,12 @@ jobs:
           gh workflow run security.yml --ref "$HEAD_REF"
           echo "::warning::EVIDENCE_PUSH_TOKEN is not set: approve the held pull request runs in the merge box, or add the secret."
 
+      # Only when CI is waiting: when the evidence was fresh, the pull request's own run is already the full one. Asked of
+      # the commit itself, since a refresh that failed late has already written new files here.
       - name: Start CI on the branch (the refresh failed, so no commit of it will)
         if: failure() && steps.push.outputs.pushed != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run ci.yml --ref "$HEAD_REF"
+        run: |
+          git reset -q --hard "$HEAD_SHA"
+          if [ "$(node scripts/evidence-inputs-stale.ts)" = "waiting" ]; then gh workflow run ci.yml --ref "$HEAD_REF"; fi

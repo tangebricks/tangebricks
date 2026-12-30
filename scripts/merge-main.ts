@@ -14,12 +14,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WHAT_WORKS_END, WHAT_WORKS_START } from "./generate-readme.ts";
-import { FINALIZE_STEPS } from "./lib/refresh-evidence-core.ts";
+import { FINALIZE_STEPS, isRefreshable } from "./lib/refresh-evidence-core.ts";
 
 /** Written by scripts only: what the evidence-refresh workflow commits, README.md apart (one section of it is generated). */
 const GENERATED = [
   /^PROOF\.md$/,
-  /^evidence\/(?!deployed\/|quarantine\/)[^/]+\.json$/,
   /^docs\/bricks\//,
   /^docs\/llms\.txt$/,
   /^catalog\.json$/,
@@ -27,9 +26,9 @@ const GENERATED = [
   /^packages\/assembler\/catalog\.generated\.ts$/,
 ];
 
-/** Only a script writes this file, and a merge may take main's copy. A `.baseline.json` is changed on purpose, so not one. */
+/** Only a script writes this file, so a merge may take main's copy. In evidence/, exactly what evidence:refresh writes. */
 export function isGenerated(path: string): boolean {
-  return !path.endsWith(".baseline.json") && GENERATED.some((g) => g.test(path));
+  return path.startsWith("evidence/") ? isRefreshable(path.slice("evidence/".length)) : GENERATED.some((g) => g.test(path));
 }
 
 function git(root: string, ...args: string[]): string {
@@ -71,10 +70,11 @@ function mergeReadme(root: string): boolean {
 export function settleGenerated(root: string): string[] {
   const left: string[] = [];
   for (const path of git(root, "diff", "--name-only", "--diff-filter=U", "-z").split("\0").filter(Boolean)) {
-    // Stage 3 is main's copy. None: main deleted the file, which a person should see.
-    const inMain = git(root, "ls-files", "-u", "--", path).includes(" 3\t");
-    if (path === "README.md" && inMain && mergeReadme(root)) git(root, "add", "--", path);
-    else if (isGenerated(path) && inMain) {
+    // Stage 2 is the branch's copy, stage 3 main's. Without either, one side deleted the file: a person decides.
+    const stages = git(root, "ls-files", "-u", "--", path);
+    const inBoth = stages.includes(" 2\t") && stages.includes(" 3\t");
+    if (path === "README.md" && inBoth && mergeReadme(root)) git(root, "add", "--", path);
+    else if (isGenerated(path) && inBoth) {
       git(root, "checkout", "--theirs", "--", path);
       git(root, "add", "--", path);
     } else left.push(path);
@@ -103,7 +103,13 @@ export function mergeMain(root: string, generators: readonly string[] = GENERATO
     for (const path of left) console.error(`  ${path}`);
     return 1;
   }
-  for (const step of generators) execFileSync(process.execPath, [step], { cwd: root, stdio: "inherit" });
+  for (const step of generators) {
+    if (spawnSync(process.execPath, [step], { cwd: root, stdio: "inherit" }).status === 0) continue;
+    console.error(
+      `merge:main: ${step} failed on the merged code. The merge is still open: fix it, then \`git add\` and \`git commit -s\`, or \`git merge --abort\``,
+    );
+    return 1;
+  }
   git(root, "add", "--update");
   git(root, "commit", "--quiet", "--signoff", "-m", "Merge main");
   console.log("merge:main: merged. CI measures the evidence again if the merged code needs it.");

@@ -568,7 +568,7 @@ jobs:
         run: |
           [ "${{ needs.scope.result }}" = "success" ] || { echo "the prose-only check ended: ${{ needs.scope.result }}"; exit 1; }
           if [ "${{ needs.scope.outputs.code }}" = "false" ]; then echo "prose-only pull request: the gate jobs were skipped"; exit 0; fi
-          if [ "${{ needs.scope.outputs.code }}" = "waiting" ]; then echo "::error::stale evidence: the Evidence refresh workflow's commit gets the full run"; exit 1; fi
+          if [ "${{ needs.scope.outputs.code }}" = "waiting" ]; then echo "::error::stale evidence: the Evidence refresh workflow's commit gets the full run. If none comes, re-run that workflow, or start this one by hand on the branch"; exit 1; fi
           for r in "${{ needs.vitest.result }}" "${{ needs.e2e.result }}" "${{ needs.e2e-report.result }}" "${{ needs.trial-web.result }}" "${{ needs.gates.result }}" "${{ needs.proof.result }}" "${{ needs.coverage.result }}" "${{ needs.eject.result }}" "${{ needs.registry.result }}" "${{ needs.create.result }}"; do
             [ "$r" = "success" ] || { echo "a required job ended: $r"; exit 1; }
           done

@@ -84,6 +84,21 @@ describe("pnpm merge:main", () => {
     expect(read(root, "README.md")).toContain("<<<<<<<");
   });
 
+  it("leaves a generated file that one side deleted to a person", () => {
+    const root = diverged({ "evidence/old.json": "0\n", "a.ts": "0\n" }, { "a.ts": "mine\n" }, { "evidence/old.json": "main\n" });
+    git(root, "rm", "-q", "evidence/old.json");
+    git(root, "commit", "-q", "-m", "retire it");
+    expect(mergeMain(root, [])).toBe(1);
+    expect(git(root, "diff", "--name-only", "--diff-filter=U").trim()).toBe("evidence/old.json");
+    expect(git(root, "log", "-1", "--format=%s").trim()).toBe("retire it");
+  });
+
+  it("commits nothing when a generator fails on the merged code", () => {
+    const root = diverged({ "a.ts": "0\n" }, { "gen.mjs": "process.exit(3);\n" }, { "c.ts": "1\n" });
+    expect(mergeMain(root, ["gen.mjs"])).toBe(1);
+    expect(git(root, "log", "-1", "--format=%s").trim()).toBe("mine");
+  });
+
   it("refuses uncommitted changes", () => {
     const root = diverged({ "a.ts": "0\n" }, { "b.ts": "1\n" }, { "c.ts": "1\n" });
     writeFileSync(join(root, "a.ts"), "edited\n");
