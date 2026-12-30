@@ -158,6 +158,29 @@ describe("the connection an app step uses in Studio", () => {
     expect(sent).toEqual([]);
   });
 
+  it("a key bound to an id that two workflows have is not used for either, and readiness asks for the choice", async () => {
+    const w = await world();
+    await deploySandbox(w);
+    await saveAccount(w, "sec_bound", "bound-account-0001");
+    await saveAccount(w, "sec_other", "other-account-0001");
+    await bind(w, "sec_bound");
+    const nodes = [
+      { id: "n_two", type: "core.webhook", label: "Start", data: { path: "/two", method: "post" } },
+      { id: "n_send", type: STEP, label: "Send", data: message },
+    ];
+    const edges = [{ id: "e2", source: "n_two", target: "n_send" }];
+    await ops(w, [{ type: "add_workflow", workflow: { id: "wf_two", name: "Two", trigger: "core.webhook", nodes, edges } }]);
+    expect((await needsOf(w)).map((n) => n.message)).toEqual([
+      expect.stringMatching(/"wf_msg" node "n_send" has the same id/),
+      expect.stringMatching(/"wf_two" node "n_send" has the same id/),
+    ]);
+    // Named in the settings, as choosing the key again there does, it is used and needs nothing more.
+    await ops(w, [{ type: "update_node", workflowId: "wf_msg", nodeId: "n_send", data: { ...message, connectionRef: "sec_bound" } }]);
+    expect((await needsOf(w)).map((n) => n.message)).toEqual([expect.stringMatching(/"wf_two"/)]);
+    expect(await threeWays(w)).toEqual([null, null, null]);
+    expect(sent.every((s) => s.includes("bound-account-0001"))).toBe(true);
+  });
+
   it("readiness gives the reason for a connection that is saved and can't be used", async () => {
     const w = await world({ connectionRef: "sec_named" });
     await deploySandbox(w);

@@ -39,8 +39,7 @@ export function stepConnectionName(step: Omit<Step, "id">, catalog?: Pick<Catalo
   if (typeof value === "object" && value !== null) {
     const ref = value as Record<string, unknown>;
     if (ref.scope === "workspace") return null;
-    const names = text(ref.ref) ? [text(ref.ref)] : [text(ref.id), text(ref.name)];
-    name = names.find((n) => n && !isAppName(n)) ?? "";
+    name = text(ref.ref) || text(ref.id) || text(ref.name);
   }
   if (!name || name.includes("{{") || isAppName(name)) return null;
   return name.replace(/^project:/, "");
@@ -58,8 +57,29 @@ export function stepBinding<S extends { ref: string; targetKind: string; targetI
   return own.find((s) => PICKED_KEY_NAMES.includes(s.secretName)) ?? own[0];
 }
 
-/** The key bound to an app step (Studio's step settings bind one), when the step's settings say nothing about its connection. */
-export function boundStepConnection(state: Pick<BlueprintState, "secretRefs">, step: Step, catalog?: Pick<Catalog, "integrations">): string | null {
+type StepIds = ReadonlyArray<{ id: string; nodes?: ReadonlyArray<{ id: string }> }>;
+
+/** Whether more than one workflow has a step of this id. A key is bound by the id alone, so whose key it is can't be told. */
+export function isSharedStepId(workflows: StepIds | undefined, stepId: string): boolean {
+  return (workflows ?? []).filter((wf) => wf.nodes?.some((n) => n.id === stepId)).length > 1;
+}
+
+/**
+ * The key bound to an app step (Studio's step settings bind one), when the step's settings say nothing about its connection.
+ * Null for a step whose id another workflow has too: the key can be the other step's.
+ */
+export function boundStepConnection(
+  state: { secretRefs: BlueprintState["secretRefs"]; workflows?: StepIds },
+  step: Step,
+  catalog?: Pick<Catalog, "integrations">,
+): string | null {
   if (!appOfStep(step.type) || connectionSetting(step, catalog) !== undefined) return null;
+  if (isSharedStepId(state.workflows, step.id)) return null;
   return stepBinding(state.secretRefs, step.id)?.ref ?? null;
+}
+
+/** The key a step uses, as its settings show it: for an app step the connection it names before a bound one. */
+export function stepKey(state: Parameters<typeof boundStepConnection>[0], step: Step, catalog?: Pick<Catalog, "integrations">): string | null {
+  if (!appOfStep(step.type)) return stepBinding(state.secretRefs, step.id)?.ref ?? null;
+  return stepConnectionName(step, catalog) ?? boundStepConnection(state, step, catalog);
 }

@@ -2,7 +2,7 @@
 // (secretRefs), not written into its data, so a run is told of it here: without that, a step would use whichever account of
 // the app was saved last. The same names tell the readiness list which steps ask for a connection that is not saved.
 import type { Catalog } from "@tangebricks/assembler";
-import { boundStepConnection, catalogForState, stepConnectionName } from "@tangebricks/blueprint";
+import { boundStepConnection, catalogForState, isSharedStepId, stepConnectionName } from "@tangebricks/blueprint";
 import type { BlueprintState } from "@tangebricks/blueprint";
 import type { D1Like } from "@tangebricks/sdk";
 import { ensureStudioD1Schema } from "./blueprint-do.ts";
@@ -13,7 +13,11 @@ type StepLike = { id: string; type: string; data?: unknown };
 const dataOf = (step: StepLike) => (step.data as Record<string, unknown> | undefined) ?? {};
 const catalogOf = (state: State, catalog: Catalog) => catalogForState(catalog, state ?? {});
 const boundTo = (state: State, step: StepLike, catalog: Catalog) =>
-  boundStepConnection({ secretRefs: state?.secretRefs ?? [] }, { id: step.id, type: step.type, data: dataOf(step) }, catalog);
+  boundStepConnection(
+    { secretRefs: state?.secretRefs ?? [], workflows: state?.workflows ?? [] },
+    { id: step.id, type: step.type, data: dataOf(step) },
+    catalog,
+  );
 
 /** A run's steps as the runtime gets them: an app step's bound key is the connection it names. */
 export function stepsForRun(
@@ -64,14 +68,27 @@ export async function needsWithSavedConnections<N extends Need>(
 ): Promise<Array<N | Need>> {
   const known = catalogOf(state, catalog);
   const steps: NamedStep[] = [];
+  const shared: Need[] = [];
   for (const wf of state?.workflows ?? []) {
     for (const step of wf.nodes ?? []) {
       const ref = stepConnectionName({ type: step.type, data: dataOf(step) }, known) ?? boundTo(state, step, known);
       const app = /^int:([^.]+)\./.exec(step.type)?.[1] ?? null;
-      if (ref) steps.push({ ref, path: `workflows.${wf.id}.nodes.${step.id}.data.connectionRef`, workflowId: wf.id, stepId: step.id, app });
+      const path = `workflows.${wf.id}.nodes.${step.id}.data.connectionRef`;
+      // Its settings name none, and a key is bound to an id that another workflow's step has too: whose it is can't be told.
+      const alone = { secretRefs: state?.secretRefs ?? [] };
+      const unclear = !ref && isSharedStepId(state?.workflows, step.id) && boundStepConnection(alone, { ...step, data: dataOf(step) }, known);
+      if (unclear) {
+        shared.push({
+          code: "UNBOUND_CONNECTION",
+          path,
+          message: `workflow "${wf.id}" node "${step.id}" has the same id as a step of another workflow, so the key bound to that id is not used`,
+          suggestedFix: "Choose the connection again in the step's settings",
+        });
+      }
+      if (ref) steps.push({ ref, path, workflowId: wf.id, stepId: step.id, app });
     }
   }
-  if (steps.length === 0) return [...needs];
+  if (steps.length === 0) return [...needs, ...shared];
   await ensureStudioD1Schema(db);
   const [vault, metadata, live] = await db.batch([
     db.prepare("SELECT ref FROM studio_secret_vault WHERE project_id = ? AND status = 'valid'").bind(project),
@@ -95,5 +112,5 @@ export async function needsWithSavedConnections<N extends Need>(
       },
     ];
   });
-  return [...kept, ...failing];
+  return [...kept, ...failing, ...shared];
 }

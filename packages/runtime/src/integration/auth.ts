@@ -54,7 +54,10 @@ export async function resolveConnectionForOperation(
   let lastError: unknown;
   for (const name of names) {
     try {
-      const candidate = await ctx.connection<Record<string, unknown>>(name);
+      const candidate = await ctx.connection<Record<string, unknown>>(
+        // Exactly that one, or the app's name below: the app's last saved account comes after both.
+        choice.kind === "app" && choice.own && name === choice.given ? { scope: "project", ref: name, app: manifest.app } : name,
+      );
       if (isPlainObject(candidate)) {
         resolvedConn = candidate;
         break;

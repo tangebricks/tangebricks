@@ -159,14 +159,15 @@ describe("a live change and the revision it builds on", () => {
   });
 
   test("the late answer to the person's own save does not take the page back", async () => {
-    const saved = Promise.withResolvers<Response>();
+    let answerSave!: (response: Response) => void;
+    const saved = new Promise<Response>((resolve) => (answerSave = resolve));
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => saved.promise),
+      vi.fn(async () => saved),
     );
     const own = useStudioStore.getState().commitOps([{ opId: "mine", type: "add_node", workflowId: "wf", node: step("mine") }], "Mine");
     apply(change(6, "mine"), change(7, "theirs"));
-    saved.resolve(json({ ok: true, project: PROJECT, revision: 6, parentRevision: 5, state: withSteps("a", "mine"), readiness: { ready: true, needs: [] } }));
+    answerSave(json({ ok: true, project: PROJECT, revision: 6, parentRevision: 5, state: withSteps("a", "mine"), readiness: { ready: true, needs: [] } }));
     expect((await own).ok).toBe(true);
     expect(page()).toEqual({ revision: 7, steps: ["a", "mine", "theirs"], listed: 7 });
   });

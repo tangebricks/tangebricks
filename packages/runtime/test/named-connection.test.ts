@@ -140,7 +140,8 @@ describe.each(Object.entries(WAYS))("%s", (_way, step) => {
     ["with the project: prefix", { connectionRef: "project:sec_gone" }],
     ["as a reference", { connectionRef: { scope: "project", ref: "sec_gone" } }],
     ["as a reference with its app", { connectionRef: { ref: "sec_gone", app: "acme" } }],
-    ["as an object with a name", { connectionRef: { id: "17", name: "sec_gone" } }],
+    ["as an object with a name", { connectionRef: { name: "sec_gone" } }],
+    ["as an object with an id and a name", { connectionRef: { id: "sec_gone", name: "Sales" } }],
   ])("a missing connection named %s fails with its name, and nothing is sent", async (_how, data) => {
     const error = await step(data);
     expect(error).toMatch(/INTEGRATION_CONNECTION_MISSING/);
@@ -209,6 +210,14 @@ describe.each(Object.entries(WAYS))("%s", (_way, step) => {
     expect(await step({ connectionRef: { id: "sec_mine", name: "Acme" } })).toBeNull();
     expect(sent.map((s) => s.key)).toEqual(["key-of-my-account"]);
     expect(await step({ connectionRef: { id: "sec_gone", name: "Acme" } })).toContain("sec_gone");
+    expect(await step({ connectionRef: { id: "sec_gone", name: "sec_other" } })).toContain("sec_gone");
+    expect(sent).toHaveLength(1);
+    await save("acme", "key-saved-as-acme");
+    expect(await step({ connectionRef: { id: "acme", name: "Sales" } })).toBeNull();
+    // The app's name in other letters: the one saved as the app before the one saved last.
+    await save("sec_last", "key-saved-last");
+    for (const connectionRef of ["Acme", "project:Acme"]) expect(await step({ connectionRef })).toBeNull();
+    expect(sent.slice(1).map((s) => s.key)).toEqual(["key-saved-as-acme", "key-saved-as-acme", "key-saved-as-acme"]);
   });
 
   test("a connection of another project or workspace is missing, not replaced", async () => {

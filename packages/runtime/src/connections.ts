@@ -202,8 +202,9 @@ export function envConnection(
   env: Readonly<Record<string, unknown>> | undefined,
   nameOrSelector: string | ConnectionLookupSelector,
 ): Record<string, unknown> | undefined {
-  if (typeof nameOrSelector !== "string" || nameOrSelector === "__proto__") return undefined;
-  const candidate = env?.[nameOrSelector];
+  const name = typeof nameOrSelector === "string" ? nameOrSelector : nameOrSelector.scope === "workspace" ? undefined : nameOrSelector.ref;
+  if (!env || !name || !Object.hasOwn(env, name)) return undefined;
+  const candidate = env[name];
   if (typeof candidate !== "object" || candidate === null) return undefined;
   const connection = candidate as Record<string, unknown>;
   return BINDING_METHODS.some((method) => typeof connection[method] === "function") ? undefined : connection;
@@ -491,7 +492,7 @@ function buildLookupCandidates(
       candidates.push(`project:${ref}`);
     }
     // A named connection is that one: the app's other accounts are looked at only when none is named (story 14.33).
-    if (app && (!ref || ref.toLowerCase() === app.toLowerCase())) {
+    if (app && (!ref || ref === app)) {
       candidates.push(app);
       return { candidates, targetApp: app, targetWorkspaceId: wsId };
     }

@@ -240,6 +240,8 @@ export function saveOps(
   stamp: number,
   /** The handle a typed secret value was sealed under (stepSecretHandle), when the draft holds one. */
   sealedHandle = "",
+  /** Another workflow has a step of this id (isSharedStepId): a key bound to the id is not used, so the settings name it. */
+  sharedId = false,
 ): Array<Record<string, unknown>> {
   const ops: Array<Record<string, unknown>> = [
     {
@@ -257,9 +259,10 @@ export function saveOps(
     // Story 14.33: a connection the step's settings name wins over a bound key, so the picked key takes its place there. Not
     // the place of a workspace's own connection: each workspace would send through the one key.
     const [update] = ops as [{ data: Record<string, unknown> }];
-    const named = update.data.connectionRef as { scope?: unknown } | string | null | undefined;
+    const named = (update.data.connectionRef || update.data.connection) as { scope?: unknown } | string | null | undefined;
     const workspaces = typeof named === "object" && named?.scope === "workspace";
-    if (node.type.startsWith("int:") && named && !workspaces && !("connectionRef" in draft.data)) update.data = { ...update.data, connectionRef: ref };
+    const typed = "connectionRef" in draft.data || "connection" in draft.data;
+    if (node.type.startsWith("int:") && (named || sharedId) && !workspaces && !typed) update.data = { ...update.data, connectionRef: ref };
     ops.push({
       opId: `bind-node-sec-${node.id}-${stamp}`,
       type: "bind_secret_ref",

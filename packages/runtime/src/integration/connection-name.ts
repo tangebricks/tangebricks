@@ -60,14 +60,14 @@ function mismatch(refApp: string, app: string): Error {
 function choiceOf(names: string[], app: string): ConnectionChoice {
   const others = names.filter((name) => !isAppName(name, app));
   if (others.length > 0) return { kind: "project", names: others };
-  const spelled = names.find((name) => name !== app);
+  const spelled = names.map((name) => name.replace(/^project:/, "")).find((name) => name !== app);
   return { kind: "app", ...(spelled ? { given: spelled, own: true } : {}) };
 }
 
 function referenceChoice(value: Fields, app: string, field: string, expression: "whole" | "part" | undefined): ConnectionChoice {
   const refApp = text(value.app);
   if (refApp && refApp !== app) throw mismatch(refApp, app);
-  const names = [...new Set((text(value.ref) ? [value.ref] : [value.id, value.name]).map(text).filter(Boolean))];
+  const names = [...new Set([text(value.ref) || text(value.id) || text(value.name)].filter(Boolean))];
   const unreadable =
     NAME_FIELDS.some((name) => !isBlank(value[name]) && !text(value[name])) ||
     (Object.keys(value).length > 0 && !Object.keys(value).some((key) => REFERENCE_FIELDS.includes(key)));

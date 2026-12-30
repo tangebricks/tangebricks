@@ -133,6 +133,11 @@ describe("Step settings (story 9.3)", () => {
     expect(picked(app("sec_old"), { connectionRef: "sec_typed" })).toBe("sec_typed");
     expect(picked(app(undefined))).toBeUndefined();
     expect(picked(app({ scope: "workspace", app: "slack" }))).toEqual({ scope: "workspace", app: "slack" });
+    const { connectionRef: _none, ...rest } = app(undefined).data as Record<string, unknown>;
+    expect(picked({ ...app(undefined), data: { ...rest, connection: "sec_old" } } as never)).toBe("sec_bearer");
+    // Another workflow has a step of this id: the key bound to the id is not used, so the settings name it.
+    const shared = saveOps({ ...draft, data: {}, secret: { kind: "saved", handle: "sec_bearer" } }, app(undefined), {}, "", 1, "", true);
+    expect(shared[0]!.data).toMatchObject({ connectionRef: "sec_bearer" });
     // The same secret as bound already: no binding op.
     expect(saveOps({ ...draft, secret: { kind: "saved", handle: "sec_bearer" } }, node, defs, "sec_bearer", 1)).toHaveLength(1);
     // Clearing the table removes it from the data.

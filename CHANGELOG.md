@@ -39,7 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Studio: an app step uses the key picked in its settings** (a deployed app does not get that choice: set `connectionRef` for
-  it). Picking a key also replaces a connection the step named before. Runs and Test Step used the account of the app that was saved
+  it). Picking a key also replaces a connection the step named before. When two workflows have a step of the same id, a key
+  bound to that id is not used and the readiness list asks for the choice again; new steps get an id no other step has. Runs and Test Step used the account of the app that was saved
   last instead. A key that was picked and later deleted now makes the step fail with its name, and readiness lists it.
 - **Studio: a live change no longer makes the page show steps that are not the saved ones.** A change by someone else is applied
   only to the revision it was made on; after a gap the page loads the saved state again.
