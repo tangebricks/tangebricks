@@ -3881,7 +3881,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         409,
       );
     }
-    const dispatchNamespace = bodyData?.dispatchNamespace ?? existingActiveSandbox?.dispatch_namespace ?? "px-sandboxes";
+    const dispatchNamespace = claim.dispatchNamespace ?? bodyData?.dispatchNamespace ?? existingActiveSandbox?.dispatch_namespace ?? "px-sandboxes";
     const createdAt = existingActiveSandbox?.created_at ?? nowIso;
     const expiresAt = callerExpiresAt ?? new Date(nowMs + SANDBOX_TTL_MS).toISOString();
 

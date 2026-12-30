@@ -45,17 +45,23 @@ const liveSandboxes = (t: Times) =>
    UNION SELECT d.project_id, d.sandbox_id, p.org_id FROM sandbox_deploys d JOIN projects p ON p.project_id = d.project_id WHERE ${deploying(t)}`;
 
 /** Conditions about one sandbox of a project, for the claim of a deploy (sandbox-deploy-guard.ts). */
-export function sandboxConditions(project: string, sandboxId: string, dispatchNamespace: string | undefined, nowMs: number) {
+export function sandboxConditions(project: string, sandboxId: string, dispatchNamespace: string, person: string, nowMs: number) {
   const t = timesAt(nowMs);
   const binds = [sandboxId, project];
+  const placed = `EXISTS (SELECT 1 FROM sandbox_deploys d WHERE d.sandbox_id = ? AND d.project_id = ? AND ${deploying(t)})`;
   const row = `SELECT 1 FROM studio_sandboxes s WHERE s.sandbox_id = ? AND s.project_id = ? AND ${runs(t)}`;
   return {
     /** It runs. */
     running: { sql: `EXISTS (${row})`, binds },
     /** It runs in the namespace of this deploy, so nothing new is made. In another one it would be made again. */
-    kept: { sql: `EXISTS (${row} AND s.dispatch_namespace = COALESCE(?, s.dispatch_namespace))`, binds: [...binds, dispatchNamespace ?? null] },
+    kept: { sql: `EXISTS (${row} AND s.dispatch_namespace = ?)`, binds: [...binds, dispatchNamespace] },
     /** It has its place already: an earlier deploy of it that never ended is counted. */
-    placed: { sql: `EXISTS (SELECT 1 FROM sandbox_deploys d WHERE d.sandbox_id = ? AND d.project_id = ? AND ${deploying(t)})`, binds },
+    placed: { sql: placed, binds },
+    /** The same, and the place is this person's: nobody takes over the place of somebody else. */
+    placedByPerson: {
+      sql: `(${placed} AND EXISTS (SELECT 1 FROM studio_limit_uses o WHERE o.kind = 'sandbox' AND o.ref = ? AND o.person = ?))`,
+      binds: [...binds, sandboxRef(project, sandboxId), person],
+    },
     /** Another project has a sandbox of that id, or is making one. */
     taken: {
       sql: `(EXISTS (SELECT 1 FROM studio_sandboxes s WHERE s.sandbox_id = ? AND s.project_id <> ?)
@@ -334,11 +340,21 @@ export const forgetSandboxDeploy = (db: D1Like, claim: { deployId: string; sandb
   db.prepare("DELETE FROM studio_limit_uses WHERE kind IN ('sandbox_deploy', 'new_sandbox') AND ref = ?").bind(claim.deployId),
 ];
 
-/** The week of a sandbox starts when it is made, also when it is made again in another namespace. */
-export const sandboxMade = (db: D1Like, claim: { deployId: string; sandbox: string }): D1Statement =>
+/**
+ * The week of a sandbox starts when it is made, also when it is made again in another namespace. One from before the limits
+ * is remembered by the time of its row, for nobody.
+ */
+export const sandboxMade = (db: D1Like, claim: { deployId: string; sandbox: string }): D1Statement[] => [
   db
     .prepare(`UPDATE studio_limit_uses SET at = ${CLAIMED_AT} WHERE kind = 'sandbox' AND ref = ?1 AND ${CLAIMED_AT} IS NOT NULL`)
-    .bind(claim.sandbox, claim.deployId);
+    .bind(claim.sandbox, claim.deployId),
+  db
+    .prepare(
+      `INSERT INTO studio_limit_uses (kind, ref, person, org, at)
+       SELECT 'sandbox', ?, '', org_id, created_at FROM studio_sandboxes WHERE project_id = ? AND sandbox_id = ? ON CONFLICT(kind, ref) DO NOTHING`,
+    )
+    .bind(claim.sandbox, ...claim.sandbox.split("/")),
+];
 
 /** The counts of a day that is over have no use any more. */
 const forgetOldDays = (db: D1Like, nowMs: number): D1Statement =>
