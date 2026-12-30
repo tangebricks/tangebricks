@@ -461,6 +461,30 @@ export const STUDIO_ROUTE_PARITY_RULES: ReadonlyArray<UIRouteParityRule> = [
     rationale: "AD-S12/AD-S17: OAuth2 PKCE S256 redirect start is human-only in Studio Connections Center",
   },
   {
+    method: "POST",
+    path: "/api/orgs/:orgId/cloudflare-sign-in/start",
+    category: "human_only_custody_or_transport",
+    rationale: "Story 16.6: a person signs in at Cloudflare to connect an account; agents are refused",
+  },
+  {
+    method: "GET",
+    path: "/api/cloudflare/sign-in/callback",
+    category: "human_only_custody_or_transport",
+    rationale: "Story 16.6: Cloudflare's answer, taken only in the browser session that began the sign-in",
+  },
+  {
+    method: "GET",
+    path: "/api/cloudflare/sign-in/:tokenRef",
+    category: "human_only_custody_or_transport",
+    rationale: "Story 16.6: the accounts to choose from, for the person who signed in only",
+  },
+  {
+    method: "POST",
+    path: "/api/cloudflare/sign-in/:tokenRef/account",
+    category: "human_only_custody_or_transport",
+    rationale: "Story 16.6: the person who signed in chooses the account; agents are refused",
+  },
+  {
     method: "GET",
     path: "/api/orgs/:orgId/oauth-clients",
     category: "human_only_custody_or_transport",

@@ -1,6 +1,7 @@
 // Issue #218: an organization's stored Cloudflare tokens, moved from index.ts: save, list, audit log, revoke, the token
 // template link and the connect funnel. Verifying a token before it is saved, and Re-check: cloudflare-token-connect.ts.
 import { Hono } from "hono";
+import { cloudflareSignInClient, disconnectDeployToken } from "../security/cloudflare-sign-in.ts";
 import { z } from "zod";
 import { authorizeOrgTokenCustody } from "../org-token-custody.ts";
 import { recordStudioAuditLog, resolveStudioCaller } from "../auth.ts";
@@ -15,7 +16,6 @@ import {
   listOnboardingFunnelEvents,
   listOrgDeployTokens,
   recordOnboardingFunnelEvent,
-  revokeDeployToken,
   revokePendingDeployToken,
   sealDeployToken,
   sweepExpiredPendingDeployTokens,
@@ -144,7 +144,7 @@ export function createCloudflareTokenRoutes() {
 
     await sweepExpiredPendingDeployTokens(db, orgId);
     const tokens = await listOrgDeployTokens(db, orgId);
-    return c.json({ orgId, tokens }, 200);
+    return c.json({ orgId, tokens, ...(cloudflareSignInClient(c.env) ? { signIn: true } : {}) }, 200);
   });
 
   router.get("/api/orgs/:orgId/cloudflare-tokens/:tokenRef/audit", async (c) => {
@@ -200,7 +200,10 @@ export function createCloudflareTokenRoutes() {
     // revoked only while it is still pending, so a token whose Re-check connected it a moment earlier (the sheet closed
     // while it ran) is kept, and nothing else (its environments) is touched.
     if (c.req.query("pending") === "only") {
-      const revokedPending = await revokePendingDeployToken(db, tokenRef, { orgId, actor: resolved.caller.author.id, deployId: "pending_discarded" });
+      const discard = { orgId, actor: resolved.caller.author.id, deployId: "pending_discarded" };
+      const revokedPending = deleteMeta?.signedIn
+        ? await disconnectDeployToken(c.env, deleteMeta, { ...discard, onlyPending: true })
+        : await revokePendingDeployToken(db, tokenRef, discard);
       if (!revokedPending) return c.json({ ok: true, tokenRef, kept: true }, 200);
       await recordStudioAuditLog(db, {
         orgId,
@@ -214,11 +217,11 @@ export function createCloudflareTokenRoutes() {
     }
 
     try {
-      const revoked = await revokeDeployToken(db, tokenRef, {
+      const revoked = (await disconnectDeployToken(c.env, deleteMeta ?? { tokenRef }, {
         orgId,
         actor: resolved.caller.author.id,
         deployId: "revoke",
-      });
+      }))!;
 
       await db
         .prepare(
@@ -243,6 +246,7 @@ export function createCloudflareTokenRoutes() {
         details: {
           tokenRef: revoked.tokenRef,
           revokedAt: revoked.revokedAt,
+          ...(revoked.revokedAtCloudflare === undefined ? {} : { revokedAtCloudflare: revoked.revokedAtCloudflare }),
         },
       });
 

@@ -112,7 +112,7 @@ export type { RegisteredMockToken } from "./target/mock-control-plane.ts";
 export { ByocCloudflareTarget, createByocProvisioner } from "./target/byoc.ts";
 export { HostedSandboxTarget, createHostedSandboxProvisioner } from "./target/hosted-sandbox.ts";
 export type { HostedSandboxProvisioner, HostedSandboxProvisionerOptions } from "./target/hosted-sandbox.ts";
-export { inactiveTokenReport, verifyCloudflareToken } from "./target/token-verify.ts";
+export { inactiveTokenReport, signInReport, verifyCloudflareToken } from "./target/token-verify.ts";
 export { analyzeSqlMigrations, computeDeployPlan, validateDeployPlan } from "./target/plan.ts";
 export type { AnalyzeMigrationsInput, AnalyzeMigrationsOptions } from "./target/plan.ts";
 export { computeRollbackPlan } from "./target/rollback-plan.ts";

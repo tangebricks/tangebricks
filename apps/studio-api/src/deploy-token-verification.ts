@@ -1,6 +1,8 @@
 // Issue #218: the check of a customer's Cloudflare token that the token routes and the sandbox promotion share.
-import { verifyCloudflareToken } from "../../../packages/deploy/src/target.ts";
+import { REQUIRED_CLOUDFLARE_PERMISSIONS, signInReport, verifyCloudflareToken } from "../../../packages/deploy/src/target.ts";
 import type { CloudflareApiClient } from "../../../packages/deploy/src/target.ts";
+import type { HttpCloudflareApiClient } from "../../../packages/deploy/src/http-control-plane.ts";
+import { CloudflareApiError } from "../../../packages/deploy/src/provisioner/cloudflare.ts";
 import { RequestGuardError } from "../../../packages/deploy/src/provisioner/cloudflare.ts";
 import type { StudioApiEnv } from "./blueprint-do.ts";
 import { asFakeControlPlane, getStudioVerificationClient } from "./deploy-client.ts";
@@ -46,20 +48,64 @@ export async function verifyDeployTokenForRoute(
   try {
     return { ok: true, report: await verifyCloudflareToken(token, account || undefined, { client }) };
   } catch (error) {
-    if (error instanceof RequestGuardError) {
-      return { ok: false, response: Response.json({ error: { code: "GUARD_REFUSED", message: error.message } }, { status: 403 }) };
+    return { ok: false, response: notVerified(error) };
+  }
+}
+
+/** Why Cloudflare's word on a token could not be had: a request that was not sent, or no usable answer. */
+function notVerified(error: unknown): Response {
+  if (error instanceof RequestGuardError) return Response.json({ error: { code: error.code, message: error.message } }, { status: 403 });
+  return Response.json(
+    {
+      error: {
+        code: "CLOUDFLARE_UNREACHABLE",
+        message: `Could not verify the token with Cloudflare: ${error instanceof Error ? error.message : String(error)}`,
+      },
+    },
+    { status: 502 },
+  );
+}
+
+/**
+ * Story 16.6: the same check for a Cloudflare sign-in (its stand-in). Cloudflare's token check knows API tokens only, so
+ * this one goes by the rights Cloudflare granted, and by a harmless read with each: the person's own role in the account may
+ * allow less than they granted.
+ */
+export async function verifySignInForRoute(
+  env: StudioApiEnv,
+  standIn: string,
+  account: { id: string; name: string; rights: readonly string[] },
+  deployOptions: StudioDeployOptions | undefined,
+): Promise<{ ok: true; report: Awaited<ReturnType<typeof verifyCloudflareToken>> } | { ok: false; response: Response }> {
+  try {
+    const client = getStudioVerificationClient(env, deployOptions);
+    const refused = new Set<string>();
+    if (!asFakeControlPlane(client)) {
+      const rest = (client as HttpCloudflareApiClient).restClient(account.id, standIn);
+      const reads: Record<(typeof REQUIRED_CLOUDFLARE_PERMISSIONS)[number], () => Promise<unknown>> = {
+        "Account Settings: Read": () => rest.getAccount(),
+        "Workers Scripts: Edit": () => rest.listScripts(),
+        "D1: Edit": () => rest.listDatabases(),
+        "Queues: Edit": () => rest.listQueues(),
+      };
+      for (const right of REQUIRED_CLOUDFLARE_PERMISSIONS) {
+        if (!account.rights.includes(right)) continue;
+        try {
+          await reads[right]();
+        } catch (error) {
+          if (!(error instanceof CloudflareApiError) || ![400, 401, 403, 404].includes(error.status)) throw error;
+          refused.add(right);
+        }
+      }
     }
     return {
-      ok: false,
-      response: Response.json(
-        {
-          error: {
-            code: "CLOUDFLARE_UNREACHABLE",
-            message: `Could not verify the token with Cloudflare: ${error instanceof Error ? error.message : String(error)}`,
-          },
-        },
-        { status: 502 },
+      ok: true,
+      report: signInReport(
+        account,
+        REQUIRED_CLOUDFLARE_PERMISSIONS.filter((right) => !account.rights.includes(right) || refused.has(right)),
       ),
     };
+  } catch (error) {
+    return { ok: false, response: notVerified(error) };
   }
 }

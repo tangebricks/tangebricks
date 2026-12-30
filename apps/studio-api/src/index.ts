@@ -54,6 +54,7 @@ import {
 import { createEnvironmentRepairRoutes, readEnvironmentsAndRepair } from "./routes/environment-repair.ts";
 import { verifyDeployTokenForRoute } from "./deploy-token-verification.ts";
 import { createCloudflareTokenConnectRoutes } from "./routes/cloudflare-token-connect.ts";
+import { createCloudflareSignInRoutes } from "./routes/cloudflare-sign-in.ts";
 import { getBlueprintStub } from "./blueprint-stub.ts";
 import { FIRST_WRITE_TOOLS, refusalAsIssues } from "./project-claim.ts";
 import { createApprovalReleaseMiddleware, gateDestructiveAction, holdRevertTo, keepApprovalSpent, revertApprovalBinding } from "./approval-gate.ts";
@@ -1402,6 +1403,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
   // Connecting a Cloudflare token: verify and save, and Re-check (routes/cloudflare-token-connect.ts).
   app.route("/", createCloudflareTokenConnectRoutes(appOptions));
+  app.route("/", createCloudflareSignInRoutes(appOptions));
 
   // Story 2.14: connected projects (routes/connected-projects.ts).
   app.route("/", createConnectedProjectRoutes(appOptions));

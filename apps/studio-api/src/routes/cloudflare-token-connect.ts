@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { D1Like } from "@tangebricks/sdk";
 import { authorizeOrgTokenCustody } from "../org-token-custody.ts";
-import { verifyDeployTokenForRoute } from "../deploy-token-verification.ts";
+import { verifyDeployTokenForRoute, verifySignInForRoute } from "../deploy-token-verification.ts";
 import { recordStudioAuditLog, resolveStudioCaller } from "../auth.ts";
 import { refuseConnectingProject } from "../project-org.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
@@ -21,12 +21,12 @@ import {
   listPendingDeployTokenRefs,
   markDeployTokenVerificationStatus,
   recordOnboardingFunnelEvent,
-  revokeDeployToken,
   revokePendingDeployToken,
   sealDeployToken,
   sweepExpiredPendingDeployTokens,
 } from "../security/token-vault.ts";
 import type { DeployTokenStatus } from "../security/token-vault.ts";
+import { disconnectDeployToken } from "../security/cloudflare-sign-in.ts";
 import { inactiveTokenReport } from "../../../../packages/deploy/src/target.ts";
 
 export interface CloudflareTokenConnectRoutesOptions {
@@ -78,13 +78,17 @@ async function optionalJsonBody(request: { text(): Promise<string> }): Promise<u
  * audit log: the old token then still works, and its owner has to disconnect it. Another member's pending token is that
  * member's own (as in the revoke route), so it reads as not found.
  */
-async function revokeReplacedToken(db: D1Like, tokenRef: string, orgId: string, actorId: string): Promise<{ tokenRef: string; code: string } | null> {
+async function revokeReplacedToken(env: StudioApiEnv, tokenRef: string, orgId: string, actorId: string): Promise<{ tokenRef: string; code: string } | null> {
+  const db = env.STUDIO_DB;
   let code = "REVOKE_FAILED";
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       const meta = await getDeployTokenMetadata(db, tokenRef, orgId);
       if (!meta || (meta.pending && meta.createdBy !== actorId)) return { tokenRef, code: "TOKEN_NOT_FOUND" };
-      if (meta.status !== "revoked") await revokeDeployToken(db, tokenRef, { orgId, actor: actorId, deployId: "replace" });
+      if (meta.status !== "revoked") {
+        const ended = await disconnectDeployToken(env, meta, { orgId, actor: actorId, deployId: "replace" });
+        if (ended?.revokedAtCloudflare === false) return { tokenRef, code: "CLOUDFLARE_NOT_TOLD" };
+      }
       return null;
     } catch (error) {
       code = error instanceof DeployTokenVaultError ? error.code : "REVOKE_FAILED";
@@ -102,8 +106,8 @@ async function revokeReplacedToken(db: D1Like, tokenRef: string, orgId: string, 
  * not (both) written, and `replacedTokenNotRevoked` a replaced token that was not revoked. Null when the token was
  * revoked meanwhile: nothing was connected.
  */
-async function completeTokenConnection(
-  db: D1Like,
+export async function completeTokenConnection(
+  env: StudioApiEnv,
   input: {
     orgId: string;
     actor: { type: Parameters<typeof recordStudioAuditLog>[1]["actorType"]; id: string };
@@ -113,6 +117,7 @@ async function completeTokenConnection(
   },
 ) {
   const { orgId, metadata, requestedProject } = input;
+  const db = env.STUDIO_DB;
   const orgProjectRows = await db.prepare("SELECT project_id FROM projects WHERE org_id = ? ORDER BY project_id ASC").bind(orgId).all<{ project_id: string }>();
 
   const projectSet = new Set<string>();
@@ -134,7 +139,7 @@ async function completeTokenConnection(
   const notConnected = [...projectSet].filter((project) => environments.filter((e) => e.projectId === project).length < 2);
 
   const replacedTokenNotRevoked =
-    input.replaceTokenRef && input.replaceTokenRef !== metadata.tokenRef ? await revokeReplacedToken(db, input.replaceTokenRef, orgId, input.actor.id) : null;
+    input.replaceTokenRef && input.replaceTokenRef !== metadata.tokenRef ? await revokeReplacedToken(env, input.replaceTokenRef, orgId, input.actor.id) : null;
   const problems = {
     ...(notConnected.length > 0 ? { notConnected } : {}),
     ...(replacedTokenNotRevoked ? { replacedTokenNotRevoked } : {}),
@@ -383,7 +388,7 @@ export function createCloudflareTokenConnectRoutes(appOptions: CloudflareTokenCo
       isGlobalApiKey: verification.isGlobalApiKey,
       missingPermissions: [],
     });
-    const connected = await completeTokenConnection(db, {
+    const connected = await completeTokenConnection(c.env, {
       orgId,
       actor: resolved.caller.author,
       metadata,
@@ -434,8 +439,9 @@ export function createCloudflareTokenConnectRoutes(appOptions: CloudflareTokenCo
 
     await sweepExpiredPendingDeployTokens(db, orgId);
     const existingMeta = await getDeployTokenMetadata(db, tokenRef, orgId);
-    // Story 11.11: a pending token is its creator's own until its Re-check passes: another editor cannot recheck it.
-    if (!existingMeta || (existingMeta.pending && existingMeta.createdBy !== resolved.caller.author.id)) {
+    // Story 11.11: a pending token is its creator's own until its Re-check passes: another editor cannot recheck it. An
+    // unfinished Cloudflare sign-in has no account to check yet (routes/cloudflare-sign-in.ts).
+    if (!existingMeta || (existingMeta.pending && existingMeta.signedIn) || (existingMeta.pending && existingMeta.createdBy !== resolved.caller.author.id)) {
       return c.json(
         {
           error: {
@@ -536,7 +542,14 @@ export function createCloudflareTokenConnectRoutes(appOptions: CloudflareTokenCo
       }
     }
 
-    const recheckVerified = await verifyDeployTokenForRoute(c.env, tokenToVerify, existingMeta.accountId, appOptions.deploy);
+    const recheckVerified = existingMeta.signedIn
+      ? await verifySignInForRoute(
+          c.env,
+          tokenToVerify,
+          { id: existingMeta.accountId, name: existingMeta.accountName, rights: existingMeta.scopes },
+          appOptions.deploy,
+        )
+      : await verifyDeployTokenForRoute(c.env, tokenToVerify, existingMeta.accountId, appOptions.deploy);
     if (!recheckVerified.ok) return recheckVerified.response;
     const verification = recheckVerified.report;
 
@@ -559,7 +572,7 @@ export function createCloudflareTokenConnectRoutes(appOptions: CloudflareTokenCo
 
     // Story 11.11: a pending token whose check passed is connected now, as a first save that passed would be.
     if (existingMeta.pending && verification.ok && verification.accountId === existingMeta.accountId) {
-      const connected = await completeTokenConnection(db, {
+      const connected = await completeTokenConnection(c.env, {
         orgId,
         actor: resolved.caller.author,
         metadata: existingMeta,

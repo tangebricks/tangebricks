@@ -3,7 +3,9 @@ import type { CloudflareApiClient } from "../../../packages/deploy/src/target.ts
 import { createHttpCloudflareApiClient } from "../../../packages/deploy/src/http-control-plane.ts";
 import type { HttpCloudflareApiClient } from "../../../packages/deploy/src/http-control-plane.ts";
 import type { RequestBudget } from "../../../packages/deploy/src/provisioner/cloudflare.ts";
+import type { StudioApiEnv } from "./blueprint-do.ts";
 import type { StudioKitConfig } from "./deploy-kits.ts";
+import { cloudflareFetch } from "./security/cloudflare-sign-in.ts";
 
 // Which Cloudflare client Studio's deploy routes talk to (story R53 / 1.2).
 //
@@ -124,9 +126,10 @@ export function resetStudioFakeControlPlanes(): void {
 }
 
 /** A new real client for one request or deploy: nothing it records or holds outlives the caller. */
-function httpControlPlane(deps: StudioDeployOptions | undefined): HttpCloudflareApiClient {
+function httpControlPlane(env: StudioDeployClientEnv | undefined, deps: StudioDeployOptions | undefined): HttpCloudflareApiClient {
   return createHttpCloudflareApiClient({
-    fetch: deps?.fetch ?? ((request) => fetch(request)),
+    // Story 16.6: with a Cloudflare sign-in, each request gets the access token that is current when it is sent.
+    fetch: cloudflareFetch(env as StudioApiEnv | undefined, deps?.fetch ?? ((request) => fetch(request))),
     ...(deps?.sleep ? { sleep: deps.sleep } : {}),
     ...(deps?.now ? { now: deps.now } : {}),
     ...(deps?.budgetFor ? { budgetFor: deps.budgetFor } : {}),
@@ -137,7 +140,7 @@ function httpControlPlane(deps: StudioDeployOptions | undefined): HttpCloudflare
 /** The control plane Studio's deploy routes use for an account: the HTTP client, or the fake in an explicit test mode. */
 export function getStudioControlPlane(accountId: string, env?: StudioDeployClientEnv, deps?: StudioDeployOptions): CloudflareApiClient {
   if (studioDeployClientMode(env) === "fake") return getStudioFakeControlPlane(accountId, env);
-  return httpControlPlane(deps);
+  return httpControlPlane(env, deps);
 }
 
 /**
@@ -146,7 +149,7 @@ export function getStudioControlPlane(accountId: string, env?: StudioDeployClien
  */
 export function getStudioVerificationClient(env?: StudioDeployClientEnv, deps?: StudioDeployOptions): CloudflareApiClient {
   if (studioDeployClientMode(env) === "fake") return new MockCloudflareControlPlane();
-  return httpControlPlane(deps);
+  return httpControlPlane(env, deps);
 }
 
 /** The fake, when Studio runs in fake mode; null for the real client. For the test-only simulation hooks. */
