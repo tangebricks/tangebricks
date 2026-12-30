@@ -117,6 +117,18 @@ describe("the rollback sheet (story 11.5)", () => {
     }
   });
 
+  it("names each secret the rollback leaves as the app has it, before the confirm", async () => {
+    const secretsLeft = [
+      { name: "MAIL_KEY", ref: "sec_mail", savedFor: "production" },
+      { name: "SMS_KEY", ref: "sec_sms", savedFor: null },
+    ];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => json({ ...dryRun(), secretsLeft }));
+    render(sheet(newClient()));
+    const left = await screen.findByTestId("rollback-secrets-left");
+    expect(left.textContent).toContain("MAIL_KEY: sec_mail is saved for production only");
+    expect(left.textContent).toContain("SMS_KEY: sec_sms is no longer saved");
+  });
+
   it("shows the dry run before the confirm, then rolls the code back only, with the data kept", async () => {
     const sent: Array<Record<string, unknown>> = [];
     let releaseDry: () => void = () => {};
