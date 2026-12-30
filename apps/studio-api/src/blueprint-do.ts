@@ -1483,6 +1483,8 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
 
   /** How often this object was asked to empty itself: a holder looked up before that is looked up again. */
   private purges = 0;
+  /** The `projects.unique_id` this object's state was last found to belong to; null after a purge. */
+  private uniqueId: string | null = null;
 
   /** Whether this object's state was written for `orgId`. A purge wipes the record, so it never outlives its project. */
   private isHeldBy(orgId: string): boolean {
@@ -1513,6 +1515,28 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
       });
       if (refused) return Response.json({ error: refused.error }, { status: refused.status });
     } while (seen !== this.purges);
+    return null;
+  }
+
+  /**
+   * Story 14.42: why something of the project `uniqueId` may not be written or shown here, or null: another project, also one of
+   * the same organization, has the name now. The projects row is read once, and again after a purge. As with refuseWrite, the
+   * caller writes right after a null.
+   */
+  private async refuseLaterProject(project: string, uniqueId: string | undefined): Promise<Response | null> {
+    const db = this.env.STUDIO_DB;
+    if (!db || uniqueId === undefined) return null;
+    let seen: number;
+    do {
+      seen = this.purges;
+      if (this.uniqueId === uniqueId) return null;
+      const row = await db.prepare("SELECT unique_id FROM projects WHERE project_id = ?").bind(project).first<{ unique_id: string | null }>();
+      if (row?.unique_id !== uniqueId) {
+        const { status, error } = projectRemoved(project);
+        return Response.json({ error }, { status });
+      }
+    } while (seen !== this.purges);
+    this.uniqueId = uniqueId;
     return null;
   }
 
@@ -3150,6 +3174,7 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     // of `claimedByOrgId`. The check and the wipe run with no other request in between (see project-purge.ts).
     if (request.method === "POST" && url.pathname === "/purge") {
       this.purges += 1;
+      this.uniqueId = null;
       this.socketCloses += 1;
       const body = (await request.json().catch(() => ({}))) as { project?: string; claimedByOrgId?: string | null };
       const targetProject = body.project ?? project;
@@ -3602,9 +3627,11 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     }
 
     if (request.method === "POST" && url.pathname === "/telemetry") {
-      const body = (await request.json()) as TelemetryWebhookPayload & { project?: string; orgId?: string };
+      const body = (await request.json()) as TelemetryWebhookPayload & { project?: string; orgId?: string; uniqueId?: string };
       const targetProject = body.project ?? project;
-      const refused = await this.refuseWrite({ project: targetProject, ...(body.orgId !== undefined ? { orgId: body.orgId } : {}) });
+      const refused =
+        (await this.refuseWrite({ project: targetProject, ...(body.orgId !== undefined ? { orgId: body.orgId } : {}) })) ??
+        (await this.refuseLaterProject(targetProject, body.uniqueId));
       if (refused) return refused;
       const result = this.ingestTelemetry(targetProject, body);
       return Response.json(result, { status: 200 });
@@ -3640,13 +3667,16 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
       const body = (await request.json()) as {
         project?: string;
         orgId?: string;
+        uniqueId?: string;
         workflowId: string;
         nodeId: string;
         output: unknown;
         sourceRunId?: string | null;
         pinnedAt?: string;
       };
-      const refused = await this.refuseWrite({ project: body.project ?? project, ...(body.orgId !== undefined ? { orgId: body.orgId } : {}) });
+      const refused =
+        (await this.refuseWrite({ project: body.project ?? project, ...(body.orgId !== undefined ? { orgId: body.orgId } : {}) })) ??
+        (await this.refuseLaterProject(body.project ?? project, body.uniqueId));
       if (refused) return refused;
       const pin = this.setPinnedOutput(body.workflowId, body.nodeId, {
         output: body.output,
@@ -3670,7 +3700,9 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
       const workflowId = url.searchParams.get("workflowId") ?? "";
       const nodeId = url.searchParams.get("nodeId") ?? "";
       const orgId = url.searchParams.get("orgId");
-      const refused = await this.refuseWrite({ project, ...(orgId !== null ? { orgId } : {}) });
+      const refused =
+        (await this.refuseWrite({ project, ...(orgId !== null ? { orgId } : {}) })) ??
+        (await this.refuseLaterProject(project, url.searchParams.get("uniqueId") ?? undefined));
       if (refused) return refused;
       if (workflowId && nodeId) {
         this.deletePinnedOutput(workflowId, nodeId);
@@ -3778,8 +3810,10 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
         entry?: unknown;
         entries?: unknown[];
         orgId?: string;
+        uniqueId?: string;
       };
-      const refused = body.orgId === undefined ? null : await this.refuseWrite({ project, orgId: body.orgId });
+      const refused =
+        (body.orgId === undefined ? null : await this.refuseWrite({ project, orgId: body.orgId })) ?? (await this.refuseLaterProject(project, body.uniqueId));
       if (refused) return refused;
       const entries = Array.isArray(body.entries) ? body.entries : body.entry ? [body.entry] : [];
       const envName = typeof body.envName === "string" ? body.envName : "preview";
