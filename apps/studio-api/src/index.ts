@@ -68,7 +68,7 @@ import { FIRST_WRITE_TOOLS, claimProject, projectRemoved, refusalAsIssues } from
 import { createApprovalReleaseMiddleware, currentBlueprintRevision, gateDestructiveAction, holdRevertTo, revertApprovalBinding } from "./approval-gate.ts";
 import { projectHasLiveProduction } from "./live-production.ts";
 import { projectSecrets, requireTelemetrySecret, signingSecretNotConfigured } from "./project-signing.ts";
-import { projectOwnsWorkspace, studioTelemetryScope } from "./telemetry-scope.ts";
+import { projectOwnsWorkspace, refuseReportOfGoneProject, studioTelemetryScope } from "./telemetry-scope.ts";
 import { createConnectedProjectRoutes } from "./routes/connected-projects.ts";
 import { createChangeRoutes } from "./routes/changes.ts";
 import { createApprovalRoutes } from "./routes/approvals.ts";
@@ -3308,6 +3308,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
 
     const resultBody = (await previewRes.json()) as StepRehearsalResult;
+    const gone = await refuseReportOfGoneProject(db, project, signing, { wholeRuns: [resultBody.runId] });
+    if (gone) return gone;
     if (previewRes.status !== 200) {
       return c.json(resultBody, previewRes.status as 400 | 401 | 403 | 422);
     }
@@ -3641,6 +3643,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
 
     const resultBody = (await workerRes.json()) as WorkflowRunResponse;
+    const gone = await refuseReportOfGoneProject(db, project, signing, { wholeRuns: [resultBody.runId] });
+    if (gone) return gone;
     if (workerRes.status !== 200) {
       return c.json(resultBody, workerRes.status as 400 | 401 | 403 | 422);
     }
@@ -4370,6 +4374,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
 
     const resultBody = (await workerRes.json()) as Record<string, unknown>;
+    const gone = await refuseReportOfGoneProject(db, project, signing, { wholeRuns: [resultBody.runId] });
+    if (gone) return gone;
     if (workerRes.status !== 200) {
       return c.json(resultBody, workerRes.status as 400 | 401 | 404 | 422);
     }

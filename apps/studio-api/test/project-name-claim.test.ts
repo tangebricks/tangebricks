@@ -440,14 +440,17 @@ describe("two organizations and one name", () => {
         .run();
     await make();
     const stub = studioEnv.BLUEPRINT_DO.get(studioEnv.BLUEPRINT_DO.idFromName(name));
-    for (const moment of ["before", "after"] as const) {
+    for (const moment of ["before", "after", "refused"] as const) {
       const status = await runInDurableObject(stub, async (instance) => {
         const object = instance as unknown as { env: StudioApiEnv; fetch: (request: Request) => Promise<Response> };
         const realEnv = object.env;
+        const purge = (claimedByOrgId: string | null) => object.fetch(new Request("http://blueprint-do/purge", post({ project: name, claimedByOrgId })));
         const remake = async () => {
+          // An emptying that is refused, because the project is there, takes nothing with it.
+          if (moment === "refused") return void expect((await purge(null)).status).toBe(409);
           await db.prepare("DELETE FROM projects WHERE project_id = ?").bind(name).run();
           await make();
-          await object.fetch(new Request("http://blueprint-do/purge", post({ project: name, claimedByOrgId: "org_first" })));
+          expect((await purge("org_first")).status).toBe(200);
         };
         let remade = false;
         const once = async () => {
@@ -481,7 +484,7 @@ describe("two organizations and one name", () => {
           object.env = realEnv;
         }
       });
-      expect(status, moment).toBe(404);
+      expect(status, moment).toBe(moment === "refused" ? 200 : 404);
     }
   });
 });

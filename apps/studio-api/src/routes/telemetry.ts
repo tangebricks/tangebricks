@@ -2,7 +2,7 @@
 import { Hono } from "hono";
 import { PROJECT_SLUG_PATTERN } from "@tangebricks/blueprint";
 import { getBlueprintStub } from "../blueprint-stub.ts";
-import { reporterOf, reporterOfOrg, secretsToCallApp, signingSecretNotConfigured } from "../project-signing.ts";
+import { heldProject, reporterOf, secretsToCallApp, signingSecretNotConfigured } from "../project-signing.ts";
 import { idCollisionResponse, refuseReportOfGoneProject, refusedWriteAs409, studioTelemetryScope } from "../telemetry-scope.ts";
 import { authorizeProjectAccess, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
@@ -340,7 +340,7 @@ export function createTelemetryRoutes() {
     }
     const workerUrl = target.worker_url;
 
-    const reporter = await reporterOfOrg(db, project, authz.orgId);
+    const reporter = await heldProject(db, project, authz.orgId);
     const signWith = await secretsToCallApp(c.env, project, authz.orgId, targetEnv);
     if (signWith.length === 0) {
       return signingSecretNotConfigured();

@@ -5,8 +5,10 @@ import { app, ensureStudioD1Schema } from "../src/index.ts";
 import type { StudioApiEnv } from "../src/index.ts";
 import { claimProject } from "../src/project-claim.ts";
 import { projectSecrets, secretsToCallApp } from "../src/project-signing.ts";
+import { ensureTestProjectToken } from "./project-token.ts";
+import { activateTestSandbox } from "./sandbox-data-store.ts";
 import { before } from "./before-statement.ts";
-import { signInTestHuman } from "./human-session.ts";
+import { postOpsWithReview, signInTestHuman } from "./human-session.ts";
 import { secretsOfProject } from "./project-secrets.ts";
 
 // Story 14.37: whose project a run report is stored under. The deployed app's side is in scripts/test/studio-run-reports.node.test.ts.
@@ -69,6 +71,89 @@ describe("run reports and a project that changes hands", () => {
       expect(await rowsOf(name)).toBe(0);
     });
   }
+
+  /** The project deleted, its reports emptied, and the name given to another organization's new project. */
+  const handOver = async (name: string) => {
+    await db.prepare("DELETE FROM projects WHERE project_id = ?").bind(name).run();
+    for (const table of ["px_runs", "px_step_events", "px_logs"]) await db.prepare(`DELETE FROM ${table} WHERE project_id = ?`).bind(name).run();
+    await db
+      .prepare("INSERT INTO projects (project_id, org_id, current_revision, semantic_hash, updated_at) VALUES (?, 'org_next', 0, 'h', 'now')")
+      .bind(name)
+      .run();
+  };
+
+  test("a run, a rerun, a tested step and logs that end after the name went to another organization leave no rows", async () => {
+    const name = newName("inside");
+    const { headers, orgId } = await ensureTestProjectToken(studioEnv, name);
+    await activateTestSandbox(db, { project: name, orgId });
+    const mine = await db.prepare("SELECT unique_id FROM projects WHERE project_id = ?").bind(name).first<{ unique_id: string | null }>();
+    const post = (path: string, body: unknown, on: StudioApiEnv = studioEnv) =>
+      app.request(
+        `/api/projects/${name}${path}`,
+        { method: "POST", headers: { ...headers, "content-type": "application/json", origin: "http://localhost" }, body: JSON.stringify(body) },
+        on,
+      );
+    const node = { id: "n_start", type: "core.webhook", position: { x: 0, y: 0 }, data: { method: "post" } };
+    const added = await postOpsWithReview(studioEnv, name, headers, {
+      ops: [{ opId: "op_wf", type: "add_workflow", workflow: { id: "wf", name: "Wf", nodes: [node], edges: [] } }],
+    });
+    expect(added.status, await added.clone().text()).toBe(200);
+    const ran = await post("/workflows/wf/runs", { payload: {} });
+    expect(ran.status, await ran.clone().text()).toBe(200);
+    const { runId } = (await ran.json()) as { runId: string };
+    expect(await rowsOf(name)).toBeGreaterThan(0);
+
+    for (const [path, body, table] of [
+      [`/runs/${runId}/rerun`, { fromNodeId: "n_start" }, /INTO px_step_events/i],
+      ["/workflows/wf/runs", { payload: {} }, /INTO px_step_events/i],
+      ["/workflows/wf/nodes/n_start/test-step", { input: {} }, /INTO px_step_events/i],
+      ["/environments/preview/logs", { entries: [{ message: "said", workspaceId: "ws_a" }] }, /INTO px_logs/i],
+    ] as const) {
+      let went = false;
+      const res = await post(
+        path,
+        body,
+        before(table, async () => handOver(name).then(() => void (went = true))),
+      );
+      expect(went, path).toBe(true);
+      expect(res.status, `${path}: ${await res.clone().text()}`).toBe(404);
+      expect(await rowsOf(name), path).toBe(0);
+      await db
+        .prepare("UPDATE projects SET org_id = ?, unique_id = ? WHERE project_id = ?")
+        .bind(orgId, mine?.unique_id ?? null, name)
+        .run();
+    }
+  });
+
+  test("a pull that ends after the name went to another organization leaves no rows", async () => {
+    const name = newName("pull");
+    const { headers, orgId } = await ensureTestProjectToken(studioEnv, name);
+    await db
+      .prepare(
+        `INSERT INTO deployments (deploy_id, project_id, org_id, env_name, revision, build_hash, code_hash, graph_hash, action, worker_url, version_id, database_id, actor_id, state_json, created_at)
+         VALUES (?, ?, ?, 'preview', 1, 'b', 'c', 'g', 'deploy', 'https://app.example.test', 'v', 'd', 'u', '{}', 'now')`,
+      )
+      .bind(newName("dep"), name, orgId)
+      .run();
+    const runId = newName("run");
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      await handOver(name);
+      return Response.json({ runs: [run(runId)], events: [event(runId)] });
+    }) as typeof fetch;
+    try {
+      const body = JSON.stringify({ workspaceId: `ws_${runId}` });
+      const res = await app.request(
+        `/api/projects/${name}/telemetry/reconcile`,
+        { method: "POST", headers: { ...headers, "content-type": "application/json" }, body },
+        studioEnv,
+      );
+      expect(res.status, await res.clone().text()).toBe(404);
+      expect(await rowsOf(name)).toBe(0);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
 
   test("the secrets of a project are given for its own organization only", async () => {
     await ensureStudioD1Schema(db);

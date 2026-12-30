@@ -3,7 +3,8 @@ import { Hono } from "hono";
 import { readProjectLogs } from "../telemetry-reads.ts";
 import { PROJECT_SLUG_PATTERN } from "@tangebricks/blueprint";
 import { getBlueprintStub } from "../blueprint-stub.ts";
-import { projectSecrets, signingSecretNotConfigured } from "../project-signing.ts";
+import { heldProject, projectSecrets, signingSecretNotConfigured } from "../project-signing.ts";
+import { refuseReportOfGoneProject } from "../telemetry-scope.ts";
 import { authorizeProjectAccess, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
@@ -191,6 +192,7 @@ const handleStudioLogsIngest = async (c: import("hono").Context<{ Bindings: Stud
     return c.json({ error: { code: "WORKSPACE_ID_REQUIRED", message: "Every log entry must name its workspaceId; nothing was written." } }, 400);
   }
 
+  const reporter = await heldProject(db, project, authz.orgId);
   for (const item of rawEntries) {
     if (!item || typeof item !== "object") continue;
     const parsedLevel = LogLevelSchema.safeParse(item.level ?? "info");
@@ -218,6 +220,8 @@ const handleStudioLogsIngest = async (c: import("hono").Context<{ Bindings: Stud
     const persisted = await insertStructuredLog(db, entryInput, { secretValues }, { projectId: project });
     insertedEntries.push(persisted);
   }
+  const gone = await refuseReportOfGoneProject(db, project, reporter, { logs: insertedEntries.map((entry) => entry.logId) });
+  if (gone) return gone;
 
   let broadcastedCount = 0;
   if (insertedEntries.length > 0) {

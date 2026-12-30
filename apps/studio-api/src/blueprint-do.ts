@@ -1444,7 +1444,11 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     return (await this.ctx.storage.getAlarm()) === null;
   }
 
+  /** How often this object was emptied: an edit committed before that is gone. */
+  private emptied = 0;
+
   public async purgeAllState(): Promise<void> {
+    this.emptied += 1;
     for (const ws of this.ctx.getWebSockets()) {
       try {
         ws.close(1000, "project deleted");
@@ -2533,12 +2537,12 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
       if (db) {
         const orgId = input.orgId ?? (txResult.data as { orgId?: string }).orgId ?? "org_default";
         const { project, revision, semanticHash: hash } = txResult.data;
-        const purges = this.purges;
+        const emptied = this.emptied;
         let gone = false;
         // The revision is committed above, so the row of the project list never fails it; the next change writes it again.
         const { notRecorded } = await recordedAfter(async () => {
           await ensureStudioD1Schema(db);
-          if (this.purges !== purges) return;
+          if (this.emptied !== emptied) return;
           const recorded = await db
             .prepare("UPDATE projects SET current_revision = ?, semantic_hash = ?, updated_at = ? WHERE project_id = ? AND org_id = ?")
             .bind(revision, hash, timestamp, project, orgId)
@@ -2547,7 +2551,7 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
         });
         // The project went while this was written, or went and was made again. Its purge takes the revision with it, so it is
         // not answered as saved.
-        if (gone || this.purges !== purges) return projectRemoved(project) as Extract<ApplyBatchOutcome, { status: 404 }>;
+        if (gone || this.emptied !== emptied) return projectRemoved(project) as Extract<ApplyBatchOutcome, { status: 404 }>;
         if (notRecorded) txResult.data = { ...txResult.data, notRecorded };
       }
 

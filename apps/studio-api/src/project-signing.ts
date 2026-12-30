@@ -4,9 +4,8 @@
 // id of its own when its row is made (`projects.unique_id`), and every secret comes from the root secret, the name and that id.
 // The id goes with the row; a new display name or another Cloudflare account does not change it.
 //
-// An app deployed by an older Studio holds a secret made from the name only. It is accepted until that environment is next
-// deployed, promoted to or rolled back, and only while both are true: the project was made by a Studio that gave no ids, and
-// the project's own record of the environment says that this is the secret it holds.
+// An app that was deployed before projects had ids keeps working with the secrets it was given until its environment is
+// next deployed: the project's own record of that environment says which those are.
 import { HTTPException } from "hono/http-exception";
 import type { D1Like } from "@tangebricks/sdk";
 import { deriveProjectSecret } from "@tangebricks/telemetry";
@@ -57,7 +56,14 @@ async function projectIdOf(db: D1Like, project: string): Promise<ProjectId | nul
 /** What a project's secrets are derived for. A project name has no colon, so this is never another project's name. */
 const signingName = (project: string, id: ProjectId) => `${project}:${id.uniqueId}`;
 
-export interface ProjectSecrets {
+/** A project as a request found it. */
+export interface HeldProject {
+  orgId: string;
+  /** Whether that same project still has the name; asked again once the rows of a run or report are written. */
+  stillThere(): Promise<boolean>;
+}
+
+export interface ProjectSecrets extends HeldProject {
   /** What Studio signs a request to the project's app with, and the app checks (its PX_TELEMETRY_SECRET). */
   controlPlane: string;
   /** What the app signs its run reports with. */
@@ -79,7 +85,7 @@ export interface ProjectSecrets {
 export async function projectSecrets(env: SigningEnv, project: string, orgId: string): Promise<ProjectSecrets | null> {
   const root = rootSecretOf(env);
   if (root === null) return null;
-  return secretsFor(root, project, await heldProjectId(env.STUDIO_DB, project, orgId));
+  return secretsFor(env.STUDIO_DB, root, project, await heldProjectId(env.STUDIO_DB, project, orgId));
 }
 
 async function heldProjectId(db: D1Like, project: string, orgId: string): Promise<ProjectId> {
@@ -89,11 +95,12 @@ async function heldProjectId(db: D1Like, project: string, orgId: string): Promis
   throw new HTTPException(status, { message: error.message, res: Response.json({ error }, { status }) });
 }
 
-async function secretsFor(root: string, project: string, id: ProjectId): Promise<ProjectSecrets> {
+async function secretsFor(db: D1Like, root: string, project: string, id: ProjectId): Promise<ProjectSecrets> {
   const name = signingName(project, id);
   const controlPlane = await deriveProjectSecret(root, name, "control-plane");
   const webhook = await deriveProjectSecret(root, name, "telemetry-webhook");
   return {
+    ...held(db, project, id),
     controlPlane,
     webhook,
     accessKey: (envName) => deriveWorkerAccessKey(root, name, envName),
@@ -140,13 +147,7 @@ export async function secretsToCallApp(env: SigningEnv, project: string, orgId: 
   if (root === null) return [];
   const id = await heldProjectId(env.STUDIO_DB, project, orgId);
   const older = await secretFromName(env, { root, project, id, purpose: "control-plane", envName });
-  return [(await secretsFor(root, project, id)).controlPlane, ...(older ? [older] : [])];
-}
-
-export interface Reporter {
-  orgId: string;
-  /** Whether the project that sent the report still has the name; asked again once its rows are written. */
-  stillThere(): Promise<boolean>;
+  return [(await secretsFor(env.STUDIO_DB, root, project, id)).controlPlane, ...(older ? [older] : [])];
 }
 
 /**
@@ -157,7 +158,7 @@ export async function reporterOf(
   env: SigningEnv,
   project: string,
   signedWith: (secret: string) => Promise<boolean>,
-): Promise<Reporter | null | "not-configured"> {
+): Promise<HeldProject | null | "not-configured"> {
   const root = rootSecretOf(env);
   if (root === null) return "not-configured";
   const id = await projectIdOf(env.STUDIO_DB, project);
@@ -165,16 +166,16 @@ export async function reporterOf(
   const known =
     (await signedWith(await deriveProjectSecret(root, signingName(project, id), "telemetry-webhook"))) ||
     (await secretFromName(env, { root, project, id, purpose: "telemetry-webhook", matches: signedWith })) !== null;
-  return known ? reporterFor(env.STUDIO_DB, project, id) : null;
+  return known ? held(env.STUDIO_DB, project, id) : null;
 }
 
 /** The project of a request that `orgId` was authorized for, to write reports of; null when the name is not its any more. */
-export async function reporterOfOrg(db: D1Like, project: string, orgId: string): Promise<Reporter | null> {
+export async function heldProject(db: D1Like, project: string, orgId: string): Promise<HeldProject | null> {
   const id = await projectIdOf(db, project);
-  return id?.orgId === orgId ? reporterFor(db, project, id) : null;
+  return id?.orgId === orgId ? held(db, project, id) : null;
 }
 
-const reporterFor = (db: D1Like, project: string, id: ProjectId): Reporter => ({
+const held = (db: D1Like, project: string, id: ProjectId): HeldProject => ({
   orgId: id.orgId,
   stillThere: async () => (await projectIdOf(db, project))?.uniqueId === id.uniqueId,
 });
