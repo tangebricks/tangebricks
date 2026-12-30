@@ -1,7 +1,7 @@
 import { isProviderRefusal, providerUnknown, systemScope } from "@tangebricks/sdk";
 import type { D1Like, SubscriptionGateway, SubscriptionStartNotice, SubscriptionStartState, WorkspaceDeletionGuard } from "@tangebricks/sdk";
 import { auditPlanEvent } from "./credits.ts";
-import { linkProviderSubscription } from "./past-due.ts";
+import { applyPendingEvents, linkProviderSubscription } from "./past-due.ts";
 import type { ApplyOptions } from "./past-due.ts";
 import { CHECKOUT_PENDING_MS, sqliteTime } from "./payments.ts";
 import { factsUnchanged, planInForce, planRowFrom, readBillingFacts } from "./plan-state.ts";
@@ -64,12 +64,14 @@ const ALREADY: StartResult = {
 const openStart = (db: D1Like, workspaceId: string) =>
   db.prepare("SELECT * FROM sub_subscription_starts WHERE workspace_id = ? AND status = 'open'").bind(workspaceId).first<StartRow>();
 
-/** True when it was open, and this call closed it. */
+/** True when it was open, and this call closed it. A refused call closes nothing when a repeat of it got a page meanwhile. */
 const closeStart = async (db: D1Like, row: StartRow, reason: ClosedReason): Promise<boolean> =>
   (
     await db
-      .prepare("UPDATE sub_subscription_starts SET status = 'closed', closed_reason = ? WHERE start_id = ? AND workspace_id = ? AND status = 'open'")
-      .bind(reason, row.start_id, row.workspace_id)
+      .prepare(
+        "UPDATE sub_subscription_starts SET status = 'closed', closed_reason = ? WHERE start_id = ? AND workspace_id = ? AND status = 'open' AND (? <> 'refused' OR provider_session_id IS NULL)",
+      )
+      .bind(reason, row.start_id, row.workspace_id, reason)
       .run()
   ).meta.changes > 0;
 
@@ -232,7 +234,10 @@ export async function startSubscription(db: D1Like, gateway: SubscriptionGateway
           return { status: "gateway_error" };
         return ALREADY;
       }
-      return state.url ? { status: "started", url: state.url, planId: plan.id, expiresAt: open.expires_at } : { status: "gateway_error" };
+      if (!state.url) return { status: "gateway_error" };
+      // Something may have been paid for, or linked, since the page was made. Then it is not handed out again.
+      const since = await blocked(db, workspaceId, await readBillingFacts(db, workspaceId), nowMs);
+      return since ?? { status: "started", url: state.url, planId: plan.id, expiresAt: open.expires_at };
     }
 
     const facts = await readBillingFacts(db, workspaceId);
@@ -321,7 +326,15 @@ async function linkStart(
     amountMinor: row.amount_minor,
     currency: row.currency,
   };
-  if (!(await linkProviderSubscription(db, row.workspace_id, terms, options))) return false;
+  if (!(await linkProviderSubscription(db, row.workspace_id, terms, options))) {
+    // Linked before, by a call that stopped here, and its terms were changed since: still this start's.
+    const known = await db
+      .prepare("SELECT 1 AS n FROM sub_provider_links WHERE provider_subscription_id = ? AND workspace_id = ? AND customer_id = ?")
+      .bind(done.subscriptionId, row.workspace_id, row.customer_id)
+      .first();
+    if (!known) return false;
+    await applyPendingEvents(db, done.subscriptionId, options);
+  }
   await db
     .prepare("UPDATE sub_subscription_starts SET status = 'linked', closed_reason = NULL, provider_session_id = ? WHERE start_id = ? AND workspace_id = ?")
     .bind(done.sessionId, row.start_id, row.workspace_id)
@@ -371,7 +384,7 @@ export const subscriptionDeletionGuard: WorkspaceDeletionGuard = {
       return {
         code: "SUBSCRIPTION_ACTIVE",
         message:
-          "This workspace has a recurring subscription at the payment provider, which would go on charging. It has to be canceled at the provider first; the workspace was not deleted. If it has been canceled there, try again in a few minutes: the app is asking the provider. Canceling the subscription in the app asks at once.",
+          "This workspace has a recurring subscription at the payment provider, which would go on charging. It has to be canceled at the provider first; the workspace was not deleted. If it has been canceled there and this does not change in a few minutes, the app missed it: ask the app's owner.",
       };
     }
     const open = await db
@@ -381,10 +394,15 @@ export const subscriptionDeletionGuard: WorkspaceDeletionGuard = {
       .bind(workspaceId, now)
       .first<{ expires_at: string }>();
     if (!open) return null;
+    // However long the schedule would have waited after a failed try.
+    await db
+      .prepare("UPDATE sub_subscription_starts SET check_at = MIN(COALESCE(check_at, ?), ?) WHERE workspace_id = ? AND status = 'open' AND expires_at <= ?")
+      .bind(now, now, workspaceId, now)
+      .run();
     const when =
       open.expires_at > now
         ? `Finish it, or try again after ${open.expires_at}, when its page has expired`
-        : "The app is asking the payment provider; try again in a few minutes. Canceling the subscription in the app asks at once";
+        : "Try again in a few minutes, or cancel the subscription in the app, which asks the payment provider at once";
     return {
       code: "SUBSCRIPTION_STARTING",
       message: `A recurring subscription was started for this workspace, and it is not known yet whether it was paid. ${when}. The workspace was not deleted.`,

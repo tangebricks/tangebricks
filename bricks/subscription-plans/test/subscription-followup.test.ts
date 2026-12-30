@@ -367,6 +367,65 @@ describe("a completed page whose notice never came", () => {
   });
 });
 
+describe("found by the review", () => {
+  it("a repeated start does not hand out its page once something else was paid for or linked", async () => {
+    await start();
+    await new PlanService(db).subscribe("ws_a", "life", 3650);
+    expect(await start()).toMatchObject({ status: 409, code: "PLAN_STILL_PAID" });
+    await link("ws_a", "b");
+    expect(await start()).toMatchObject({ status: 409, code: "ALREADY_SUBSCRIBED" });
+  });
+
+  it("a subscription that ended without a payment seen stays on the owner's list for 30 days", async () => {
+    await subscribed();
+    await db.prepare("UPDATE sub_provider_links SET created_at = ?").bind(at(-40)).run();
+    await deliver(events, "canceled", 0, 0, { happened: -1, ...firstPayment });
+    expect((await listUnappliedPayments(db)).never_paid).toMatchObject([{ provider_subscription_id: "sub_a", ended_at: at(-1) }]);
+    expect((await listUnappliedPayments(db, Date.parse(at(30)))).never_paid).toEqual([]);
+  });
+
+  it("a refused deletion has a start asked about at once, however long the schedule would wait", async () => {
+    await start();
+    session!.status = "expired";
+    await ago(2);
+    await db.prepare("UPDATE sub_subscription_starts SET check_at = ?").bind(at(1)).run();
+    expect(await sweep()).toMatchObject({ settled: 0 });
+    expect(await refusal()).toBe("SUBSCRIPTION_STARTING");
+    expect(await sweep()).toMatchObject({ settled: 1 });
+    expect(await refusal()).toBeUndefined();
+  });
+
+  it("a cancel says so when another subscription goes on", async () => {
+    await subscribed();
+    await paid(events, -1, 29, firstPayment);
+    await link("ws_a", "b");
+    ended.set("sub_a", at(-0.1));
+    expect(await cancel()).toMatchObject({ status: 200, json: { success: true, other_subscription_goes_on: true } });
+    await db.prepare("DELETE FROM sub_subscriptions").run();
+    await new PlanService(db).subscribe("ws_a", "life", 3650);
+    expect(await cancel()).toMatchObject({ status: 200, json: { success: true, other_subscription_goes_on: true } });
+  });
+
+  it("a start is settled when the call stopped after the link, and the terms were changed since", async () => {
+    await start();
+    complete();
+    await link("ws_a", "a", OPTIONS);
+    await db.prepare("UPDATE sub_provider_links SET customer_id = 'cus_ws_a', plan_id = 'year', amount_minor = 40000").run();
+    await ago(0.01);
+    expect(await sweep()).toMatchObject({ settled: 1 });
+    expect(await startNow()).toBe("linked");
+  });
+
+  it("a refused call does not close a start whose page a repeat got meanwhile", async () => {
+    vi.spyOn(subscriptions, "startSubscription").mockImplementation(async () => {
+      await db.prepare("UPDATE sub_subscription_starts SET provider_session_id = 'cs_repeat'").run();
+      throw error({ refused: true });
+    });
+    expect(await start()).toMatchObject({ status: 502 });
+    expect(await startNow()).toBe("open");
+  });
+});
+
 it("a workspace without a subscription causes no provider call and only one query more for a cancel", async () => {
   const spy = vi.spyOn(db, "prepare");
   expect(await cancel()).toMatchObject({ status: 200 });

@@ -22,6 +22,8 @@ const RETRY_MIN_MS = 5 * 60_000;
 const RETRY_MAX_MS = 86_400_000;
 /** A subscription this old without a payment is shown to the owner: the first payment comes with the page's completion. */
 const FIRST_PAYMENT_MS = 60 * 60_000;
+/** An ended one is shown this long: Stripe can send an event again for 30 days. */
+const ENDED_SHOWN_MS = 30 * 86_400_000;
 
 export interface StartSweepOptions {
   recurringSubscriptions?: boolean;
@@ -161,6 +163,8 @@ export interface NeverPaid {
   provider_subscription_id: string;
   plan_id: string;
   linked_at: string;
+  /** When it ended at the provider: a customer who paid and got nothing may well have canceled. */
+  ended_at: string | null;
 }
 
 /** For platform operators: up to 100 starts that may have been paid without this app knowing, and 100 subscriptions no payment was seen of. */
@@ -175,8 +179,8 @@ export async function listUnconfirmed(db: D1Like, nowMs: number): Promise<{ unco
   const links = await systemScope(db, "a platform operator lists the subscriptions that were never paid, in every workspace")
     .raw(
       // tenant-lint: allow a platform operator lists the subscriptions that were never paid, in every workspace
-      "SELECT workspace_id, provider_subscription_id, plan_id, created_at AS linked_at FROM sub_provider_links WHERE paid_through IS NULL AND canceled_at IS NULL AND created_at <= ? ORDER BY created_at DESC LIMIT 100",
-      [new Date(nowMs - FIRST_PAYMENT_MS).toISOString()],
+      "SELECT workspace_id, provider_subscription_id, plan_id, created_at AS linked_at, canceled_at AS ended_at FROM sub_provider_links WHERE paid_through IS NULL AND created_at <= ? AND (canceled_at IS NULL OR canceled_at > ?) ORDER BY created_at DESC LIMIT 100",
+      [new Date(nowMs - FIRST_PAYMENT_MS).toISOString(), new Date(nowMs - ENDED_SHOWN_MS).toISOString()],
     )
     .all<NeverPaid>();
   return { unconfirmed_starts: starts.results, never_paid: links.results };

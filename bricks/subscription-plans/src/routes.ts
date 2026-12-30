@@ -533,18 +533,23 @@ export function createPlanRoutes(options: PlanRouteOptions = {}): Hono<PlanEnv> 
     const service = planService(c.env.DB);
     const unsettled = await unsettledStart(c, workspace.id);
     if (unsettled) return unsettled;
-    let success = await service.cancelSubscription(workspace.id, immediately).catch(managedAtProvider);
-    if (success === "managed") {
+    let done = await service.cancel(workspace.id, immediately).catch(managedAtProvider);
+    if (done === "managed") {
       const meant = (await service.getSubscription(workspace.id)).provider_subscription_id ?? null;
       const answer = await askAgain(c, workspace.id);
       if (!answer || (meant ? answer.live.includes(meant) : answer.live.length > 0)) return cancelAtProvider(c);
       // It has ended at the provider. What is left of its paid period is canceled here; a plan that took over is not what was meant.
       const now = (await service.getSubscription(workspace.id)).provider_subscription_id ?? null;
-      success = meant === null || now !== meant || (await service.cancelSubscription(workspace.id, immediately).catch(managedAtProvider));
-      if (success === "managed") return cancelAtProvider(c);
+      done =
+        meant === null || now !== meant
+          ? { canceled: true, goesOn: answer.live.length > 0 }
+          : await service.cancel(workspace.id, immediately).catch(managedAtProvider);
+      if (done === "managed") return cancelAtProvider(c);
     }
     // Story 3.2: the answer also carries the subscription as it now stands.
-    return c.json({ success, subscription: await service.getSubscription(workspace.id) }, 200);
+    // Story 14.12: said when another subscription, which this did not end, goes on being charged for at the provider.
+    const goesOn = done.goesOn ? { other_subscription_goes_on: true } : {};
+    return c.json({ success: done.canceled, subscription: await service.getSubscription(workspace.id), ...goesOn }, 200);
   });
 
   return app;

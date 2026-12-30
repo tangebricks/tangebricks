@@ -137,7 +137,8 @@ every linked one while `recurringSubscriptions` is on, a switch to a free plan a
 For a subscription your own code linked, with the setting off, both change the plan here only. That does not stop the provider's
 subscription, and a new payment of it puts the plan back. A cancel applies to the plan that is in force when it is asked: if a
 payment for another plan lands at that moment, that other plan is not canceled, and when it replaced the one that was meant the answer is
-`success: false` with the plan as it is now. `success: true` is answered only once the cancel is stored.
+`success: false` with the plan as it is now. `success: true` is answered only once the cancel is stored. When another subscription, which
+the cancel was not about, goes on at the provider, the answer also has `other_subscription_goes_on: true`.
 
 A one-off paid period (`POST /subscriptions/checkout`) has no link and no grace period, and ends as it always did. When a
 linked subscription was canceled and its paid period still runs, the same plan can be bought, and the new period starts after it.
@@ -193,7 +194,9 @@ A notice that is not about a start of this app is answered 200 and logged as `su
 
 **Deleting a workspace** is refused with 409 while one of its subscriptions has not ended at the provider
 (`SUBSCRIPTION_ACTIVE`), and while it is not known whether a started one was paid (`SUBSCRIPTION_STARTING`), however long that
-takes, because the provider would go on charging. A refusal has the schedule ask Stripe within minutes. multi-workspace asks through the capability `workspace-deletion-guard`. The last owner of a workspace cannot delete
+takes, because the provider would go on charging. With `recurringSubscriptions` on, a refusal has the schedule ask Stripe
+within minutes. With it off no schedule runs: a cancel in the app asks about a start, and about a subscription this app started. One your own code linked is
+then canceled in the app without asking, so if its end was missed, use `endProviderSubscription`. multi-workspace asks through the capability `workspace-deletion-guard`. The last owner of a workspace cannot delete
 their account before the workspace, so an account's deletion leaves no charge behind either.
 
 **When the event that ended a subscription was missed**, nobody is locked in. Before a cancel, a switch to a free plan, a checkout or a new start is
@@ -202,7 +205,7 @@ would have been. An `unpaid` or `paused` one has not ended. If Stripe cannot be 
 and the app's owner has `endProviderSubscription` (below).
 
 **What the app's owner sees.** `GET /plans/unapplied-payments` lists `unconfirmed_starts` (`waiting`, `not_known` or `not_asked`) and `never_paid`:
-subscriptions linked over an hour ago without a payment seen. For one of those the customer may have been charged and has no plan: look it up
+subscriptions linked over an hour ago without a payment seen, also for 30 days after they ended. For one of those the customer may have been charged and has no plan: look it up
 at Stripe and send its `invoice.paid` event again (from the dashboard for 15 days, with the CLI for 30).
 
 ## Known limits
@@ -215,6 +218,7 @@ at Stripe and send its `invoice.paid` event again (from the dashboard for 15 day
   looks the same. Its workspace waits for `endProviderSubscription`.
 - **The page and the subscription are asked about, not the payment.** A subscription found by asking has no plan until its `invoice.paid`
   event arrives; it is on the `never_paid` list until then.
+- **A payment page that is open in a tab stays payable** for its 60 minutes, also when another plan was paid for meanwhile. The app does not hand it out again.
 - **A payment less than a minute before a cancel in the app** can count as made after it, because the clocks differ, and then
   the plan goes on for the period that was paid. This concerns only subscriptions your own code linked.
 - **Canceled at once, then again at the period's end**: the immediate cancel stays. There is nothing left to give back.

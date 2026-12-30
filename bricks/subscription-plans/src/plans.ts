@@ -514,19 +514,25 @@ export class PlanService {
    * it could not be stored.
    */
   async cancelSubscription(workspaceId: string, immediately = false): Promise<boolean> {
+    return (await this.cancel(workspaceId, immediately)).canceled;
+  }
+
+  /** `cancelSubscription`, and whether the provider goes on charging for another subscription than the one that was meant. */
+  async cancel(workspaceId: string, immediately: boolean): Promise<{ canceled: boolean; goesOn: boolean }> {
     let asked: ManagedSubscriptionRow | null = null;
     for (let attempt = 1; attempt <= WRITE_ATTEMPTS; attempt += 1) {
       const nowMs = this.clock();
       const facts = await readBillingFacts(this.db, workspaceId);
-      if (!facts.row) return false;
+      if (!facts.row) return { canceled: false, goesOn: false };
       asked ??= facts.row;
       const target = asked.provider_subscription_id;
       const live = this.liveLinks(facts);
+      const goesOn = live.some((link) => link.provider_subscription_id !== target);
       const heldInForce = facts.basePrice > 0 && planInForce(facts.row, facts.basePrice, nowMs);
       if (target === null ? live.length > 0 && !heldInForce : live.some((link) => link.provider_subscription_id === target))
         throw new SubscriptionManagedError();
       const holds = target === null ? baseOf(facts.row)?.plan_id : facts.links.find((link) => link.provider_subscription_id === target)?.paid_plan_id;
-      if (holds !== asked.plan_id) return false;
+      if (holds !== asked.plan_id) return { canceled: false, goesOn };
       const canceled = target === null ? baseCanceled(facts.row, immediately) : facts.row;
       const links = facts.links.map((link) => (link.provider_subscription_id === target ? stoppedLink(link, immediately, nowMs) : link));
       const row = planRowFrom({ ...facts, links, row: canceled }, nowMs) ?? canceled;
@@ -537,7 +543,7 @@ export class PlanService {
       if (((await this.db.batch(statements))[0]?.meta.changes ?? 0) === 0) continue;
       // Only the default tier is left to move to, when what was canceled had ended already; the next read would do the same.
       if (facts.links.length > 0) await this.settle(workspaceId, row);
-      return true;
+      return { canceled: true, goesOn };
     }
     throw new Error("the plan kept changing; try again");
   }
