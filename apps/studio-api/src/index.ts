@@ -85,6 +85,7 @@ import { createOpenApiRoutes } from "./routes/openapi.ts";
 import { createOnboardingRoutes } from "./routes/onboarding.ts";
 import { createTelemetryRoutes } from "./routes/telemetry.ts";
 import { createPinRoutes, createTestStepRoutes } from "./routes/test-step.ts";
+import { createHealthzRoutes } from "./routes/healthz.ts";
 import { createHealthRoutes } from "./routes/health.ts";
 import { createLogRoutes } from "./routes/logs.ts";
 import { createProjectRoutes } from "./routes/projects.ts";
@@ -934,6 +935,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     console.error(err);
     return c.text("Internal Server Error", 500);
   });
+
+  app.route("/", createHealthzRoutes()); // before everything that needs a session or the tables
 
   app.use("*", oneSchemaCheckPerRequest);
 

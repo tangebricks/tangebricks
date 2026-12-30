@@ -11,6 +11,9 @@
   // Story 12.3: push's VAPID private key is only ever a secret (`pnpm exec wrangler secret put VAPID_PRIVATE_KEY`), never
   // a value in this file. The public key and VAPID_SUBJECT are plain vars set per deploy (docs/push-vapid-keys.md);
   // unset, push is off and the rest of the API serves.
+  // Story 16.10: for a Studio you run for other people (docs/running-a-studio.md). Off here: a Studio for yourself needs neither.
+  // "triggers": { "crons": ["17 3 * * *"] },
+  // "observability": { "enabled": true, "issues": { "enabled": true } },
   // Story 11.2: the deploy kits, in Studio's own static assets (laid out by `pnpm kit:build -- --assets ./kit-assets`, which
   // the dev and deploy scripts run first; it also writes the pin of this Studio's own kit). Read only through the KITS
   // binding: every request runs the Worker first, so no kit is served at a public path. A fresh clone has an empty folder:

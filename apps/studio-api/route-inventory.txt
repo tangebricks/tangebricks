@@ -42,6 +42,9 @@ STUDIO_AUTH_RATE_LIMITS { loginIp: { bucket: "auth-login-ip", limit: 20, windowS
 
 ## Routes
 
+GET /healthz
+    runs m1
+    NO CHECK FOUND
 POST /api/sign-up/start
     runs m1 m2 m3 m4
     csrf refused
