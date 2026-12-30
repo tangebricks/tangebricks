@@ -40,6 +40,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Studio: a promotion ships exactly what Preview runs.** When the draft was edited after the last deploy of Preview, promoting
+  shipped Preview's code but planned the draft's field changes, crons, secrets and workflows with it, so Production's database
+  could gain or lose a column for a revision that wasn't deployed. Everything now comes from the revision Preview's build was
+  made from. The same holds when you move the sandbox to your Cloudflare account.
+  - The Deploys page says when your draft is newer than Preview. If Studio can't read Preview's revision, it refuses and asks
+    you to deploy Preview again.
+  - An agent's approval to promote stays valid when only the draft changes. Approvals requested before this release have to be
+    requested again.
+  - Moving the sandbox now refuses to delete data that wasn't confirmed by name, for people too. The move window has no
+    place to confirm it yet; the API takes `confirmedMigrationNames`.
+  - Adding or removing a field of an entity that is already deployed still fails on a Cloudflare account; that is not fixed
+    here.
+  - A cron is removed from the app in Cloudflare when the last one is taken out of the project.
 - **Studio: accepting a suggestion always makes its change.** Op ids are chosen by the caller, so a later change can use the
   same ones. An edit or suggestion whose op ids were all used before is answered as already made only when its content is the
   same too, and an accepted suggestion is recorded together with its change.

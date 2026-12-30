@@ -675,6 +675,11 @@ function PlanSheet({ open, project, orgId, envName, section, returnFocus, onClos
                   {PLAN_SHEET_COPY.reusedBuild(data.worker.nextBuildHash.slice(0, 12))}
                 </p>
               ) : null}
+              {data.promotedFromEnv === "preview" && data.revision !== undefined && (data.headRevision ?? 0) > data.revision ? (
+                <p data-testid="deploy-plan-draft-ahead" className="type-body text-text-secondary">
+                  {PLAN_SHEET_COPY.draftAhead(data.revision, data.headRevision!)}
+                </p>
+              ) : null}
               {data.accountPlan ? (
                 <div data-testid="deploy-plan-account-plan">
                   <Callout variant="info" title={data.accountPlan.summary}>

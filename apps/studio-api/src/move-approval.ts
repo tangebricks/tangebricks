@@ -1,5 +1,6 @@
 // What an approval of an agent's move from the sandbox to a Cloudflare account covers in the databases: every migration of
-// the preview's plan and, if asked for, production's, by name and SQL. A person's request is not held to it.
+// the preview's plan and, if asked for, production's, by name and SQL. A move that deletes data names it and is
+// confirmed, whoever asks.
 import { sha256Hex } from "@tangebricks/assembler";
 import type { D1Like } from "@tangebricks/sdk";
 import { keepApprovalSpent } from "./approval-gate.ts";
@@ -17,7 +18,7 @@ interface MovePlan {
 type BuiltPlan = { ok: true; plan: MovePlan } | { ok: false; error: unknown; status: number };
 
 export interface MoveApproval {
-  /** Per environment, a hash of its migrations; bound in the approval's fingerprint. Empty for a person. */
+  /** Per environment, a hash of its migrations; bound in the approval's fingerprint. */
   digests: Partial<Record<MoveEnv, string>>;
   /** The Cloudflare account the move goes to, once it is known: for a person's request too. */
   accountId?: string;
@@ -77,7 +78,6 @@ export async function moveApprovalOf(
     { deployProduction?: boolean | undefined; confirmDestructive?: boolean | undefined; confirmedMigrationNames?: readonly string[] | undefined } | undefined,
   planFor: (envName: MoveEnv) => Promise<BuiltPlan>,
 ): Promise<MoveApproval | Response> {
-  if (caller.kind !== "mcp_token") return { digests: {}, summary: {} };
   const digests: MoveApproval["digests"] = {};
   const migrations = new Map<string, ApprovalMigrationSummary>();
   for (const envName of body?.deployProduction ? (["preview", "production"] as const) : (["preview"] as const)) {
@@ -100,14 +100,15 @@ export async function moveApprovalOf(
         ok: false,
         error: {
           code: "DESTRUCTIVE_MIGRATION_CONFIRMATION_REQUIRED",
-          message:
-            "This move runs destructive SQL migrations that permanently drop data. Set confirmDestructive: true and include their names in confirmedMigrationNames.",
+          message: `This move runs destructive SQL migrations that permanently drop data (${destructive.join(", ")}). Set confirmDestructive: true and include their names in confirmedMigrationNames.`,
           requiredMigrationNames: destructive,
         },
       },
       { status: 422 },
     );
   }
+  // A person is held to the plan their confirmation was checked against; only an agent's approval shows a summary.
+  if (caller.kind !== "mcp_token") return { digests, summary: {} };
   return { digests, summary: { migrations: all, destructiveWarnings: destructive.length, confirmDestructive: body?.confirmDestructive === true } };
 }
 
@@ -133,7 +134,10 @@ export async function refuseChangedMove(
   return Response.json(
     {
       ok: false,
-      error: { code: "CONFLICT", message: `The ${envName} migrations changed after this was approved. ${envName} was not deployed; ask for a new approval.` },
+      error: {
+        code: "CONFLICT",
+        message: `The ${envName} migrations changed after this was approved or confirmed. ${envName} was not deployed; look at the change and move again (an agent needs a new approval).`,
+      },
     },
     { status: 409 },
   );

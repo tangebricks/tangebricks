@@ -57,14 +57,7 @@ import { verifyDeployTokenForRoute } from "./deploy-token-verification.ts";
 import { createCloudflareTokenConnectRoutes } from "./routes/cloudflare-token-connect.ts";
 import { getBlueprintStub } from "./blueprint-stub.ts";
 import { FIRST_WRITE_TOOLS, refusalAsIssues } from "./project-claim.ts";
-import {
-  createApprovalReleaseMiddleware,
-  currentBlueprintRevision,
-  gateDestructiveAction,
-  holdRevertTo,
-  keepApprovalSpent,
-  revertApprovalBinding,
-} from "./approval-gate.ts";
+import { createApprovalReleaseMiddleware, gateDestructiveAction, holdRevertTo, keepApprovalSpent, revertApprovalBinding } from "./approval-gate.ts";
 import { projectHasLiveProduction } from "./live-production.ts";
 import { projectSecrets, requireTelemetrySecret } from "./project-signing.ts";
 import {
@@ -169,6 +162,7 @@ import type { PersistedDeployedState } from "./deploy/deployed-state.ts";
 import { computeCurrentBlueprintArtifactHashes, enrichEnvironmentWithDriftAndHistory, loadEnvironmentDeploymentHistory } from "./deploy/environment-status.ts";
 import { isDeployFallbackToken } from "./deploy/fallback-token.ts";
 import { buildEnvironmentPlanContext } from "./deploy/plan-context.ts";
+import { promotedFromPreview } from "./deploy/promoted-revision.ts";
 import { acknowledgedMajors, upgradeRefusalError, upgradeReviewFor, upgradeSummary } from "./deploy/upgrades.ts";
 import {
   CLOUDFLARE_API_TOKENS_DASHBOARD_URL,
@@ -2014,14 +2008,9 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     actionOverride?: "apply" | "promote";
     promotedFromEnv?: DeployEnvName;
     reusedCachedBuild?: boolean;
-    /**
-     * The revision the shipped build was made from, when it isn't the head's: a promote ships Preview's build, so it
-     * records (and answers) Preview's revision, and drift then shows Production behind the head.
-     */
-    shippedRevision?: number;
   }) {
     const { env, project, orgId, envName, caller, ctx } = params;
-    const shippedRevision = params.shippedRevision ?? ctx.current.revision;
+    const shippedRevision = ctx.current.revision; // a promotion: the revision its build was made from, not the draft's
     const db = env.STUDIO_DB;
     // Story 6.4 review: after a data restore whose outcome could not be verified, nothing deploys until it is reconciled.
     const unknownState = (ctx.deployedState as PersistedDeployedState).dataStateUnknown;
@@ -2413,7 +2402,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       project,
       updatedEnvRecord,
       {
-        currentRev: ctx.current.revision,
+        currentRev: ctx.headRevision,
         buildHash: ctx.buildHash,
         codeHash: ctx.codeHash,
         graphHash: ctx.graphHash,
@@ -2506,14 +2495,14 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       envName === "production"
         ? ((await listProjectDeployEnvironments(db, { orgId: authz.orgId, projectId: project })).find((e) => e.envName === "preview") ?? null)
         : null;
-    const previewBuildHash = previewEnv?.buildHash ?? undefined;
+    const promoted = promotedFromPreview(previewEnv);
     const ctx = await buildEnvironmentPlanContext(
       {
         env: c.env,
         project,
         orgId: authz.orgId,
         envName,
-        ...(previewBuildHash ? { preferredBuildHash: previewBuildHash, allowPreviewScopedSecrets: true } : {}),
+        ...(promoted ? { promoted, allowPreviewScopedSecrets: true } : {}),
         customMigrationsInput: customMigs,
         persistCustomMigrations: Boolean(customMigs && customMigs.length > 0),
         ...(bodyData?.acknowledgeUpgrades ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades } : {}),
@@ -2573,14 +2562,14 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         orgId: authz.orgId,
         envName,
         // Story 11.4: a plan of Preview's build is of the revision that build was made from (what ships), not the head's.
-        revision:
-          previewBuildHash && ctx.buildHash === previewBuildHash && typeof previewEnv?.deployedRev === "number" ? previewEnv.deployedRev : ctx.current.revision,
+        revision: ctx.current.revision,
+        headRevision: ctx.headRevision,
         deployedRev: ctx.envRecord.deployedRev,
         codeHash: ctx.codeHash,
         graphHash: ctx.graphHash,
         reusedCachedBuild: ctx.reusedCachedBuild,
         // Story 11.4: this plan is of Preview's deployed build (what promoting ships), not a build of the head revision.
-        ...(previewBuildHash && ctx.buildHash === previewBuildHash ? { promotedFromEnv: "preview" as const } : {}),
+        ...(promoted ? { promotedFromEnv: "preview" as const } : {}),
         assembleCount: ctx.assembleCount,
         liveWithoutRedeploy: ctx.plan.action === "hot_apply_graphs",
         identity: ctx.current.state.identity,
@@ -3150,9 +3139,6 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       projectId: project,
     });
     const previewEnv = environments.find((e) => e.envName === "preview") ?? null;
-    const preferredBuildHash = previewEnv?.buildHash ?? undefined;
-    // What ships is Preview's build, made from Preview's revision: that is the revision Production records and answers.
-    const shippedRevision = preferredBuildHash && typeof previewEnv?.deployedRev === "number" ? previewEnv.deployedRev : undefined;
 
     const assembleCountBefore = getProjectAssembleCount(project);
     const customMigs = bodyData?.migrations ?? bodyData?.pendingMigrations;
@@ -3163,7 +3149,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         project,
         orgId: authz.orgId,
         envName,
-        preferredBuildHash,
+        promoted: promotedFromPreview(previewEnv),
         allowPreviewScopedSecrets: true,
         customMigrationsInput: customMigs,
         persistCustomMigrations: false,
@@ -3283,7 +3269,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           accountName: ctx.envRecord.accountName,
           planAction: ctx.plan.action,
           promotedFromEnv: "preview",
-          revision: shippedRevision ?? ctx.current.revision,
+          revision: ctx.current.revision,
           deployedRev: ctx.envRecord.deployedRev,
           buildHash: ctx.buildHash,
           pendingMigrations: ctx.plan.d1.pendingMigrations,
@@ -3312,7 +3298,6 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       ctx,
       actionOverride: "promote",
       promotedFromEnv: "preview",
-      ...(shippedRevision !== undefined && ctx.buildHash === preferredBuildHash ? { shippedRevision } : {}),
       reusedCachedBuild,
     });
 
@@ -4318,6 +4303,9 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       );
     }
 
+    // Story 14.43: what moves is the sandbox's build, planned from the revision it was made from, not from the draft.
+    const promoted = { from: "sandbox" as const, buildHash: sandboxSummary.buildHash, revision: sandboxSummary.deployedRev };
+
     // Step 1: If a plaintext Cloudflare API token was supplied inline, verify it (sealed after the approval gate below)
     const inlineToken = (bodyData?.token ?? bodyData?.apiToken ?? "").trim();
     let inlineVerification: Extract<Awaited<ReturnType<typeof verifyDeployTokenForRoute>>, { ok: true }>["report"] | null = null;
@@ -4377,7 +4365,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           project,
           orgId: authz.orgId,
           envName: planEnv,
-          preferredBuildHash: sandboxSummary.buildHash,
+          promoted,
           persistCustomMigrations: false,
           destination: moveDestination(authz.orgId, inlineVerification, existingByocToken),
         },
@@ -4403,7 +4391,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         action: "promote_to_byoc",
         env: bodyData?.deployProduction ? "production" : "preview",
         target: byocDestination.accountId,
-        blueprintRev: await currentBlueprintRevision(c.env, project),
+        blueprintRev: sandboxSummary.deployedRev,
         planFingerprint: await sha256Hex(
           JSON.stringify({
             accountId: byocDestination.accountId,
@@ -4474,7 +4462,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         project,
         orgId: authz.orgId,
         envName: "preview",
-        preferredBuildHash: sandboxSummary.buildHash,
+        promoted,
         persistCustomMigrations: false,
       },
       deployContext,
@@ -4491,9 +4479,6 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const reusedCachedBuild = ctx.reusedCachedBuild || !assembleCalledDuringPromote;
 
     // Step 3: Deploy the exact same build artifact to ByocCloudflareTarget (preview, and optionally production)
-    // What ships is the sandbox's build, made from the sandbox's revision: the records say that revision, not the head's
-    // (only when that build was found; otherwise the head was assembled and is what ships).
-    const sandboxRevision = (shipped: string) => (shipped === sandboxSummary.buildHash ? { shippedRevision: sandboxSummary.deployedRev } : {});
     const byocPreviewResult = await executeEnvironmentDeployment({
       env: c.env,
       project,
@@ -4503,7 +4488,6 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       ctx,
       actionOverride: "apply",
       reusedCachedBuild,
-      ...sandboxRevision(ctx.buildHash),
     });
 
     let byocProductionResult: Awaited<ReturnType<typeof executeEnvironmentDeployment>> | null = null;
@@ -4523,7 +4507,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
             project,
             orgId: authz.orgId,
             envName: "production",
-            preferredBuildHash: sandboxSummary.buildHash,
+            promoted,
             persistCustomMigrations: false,
           },
           deployContext,
@@ -4541,7 +4525,6 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           actionOverride: "promote",
           promotedFromEnv: "preview",
           reusedCachedBuild: true,
-          ...sandboxRevision(prodCtx.buildHash),
         });
       } catch (error) {
         return await stopped(error);
@@ -5481,7 +5464,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         },
         migrations: [],
         queues: b.state.queues ?? [],
-        cronTriggers: b.state.cronTriggers ?? [],
+        ...(b.state.cronTriggers ? { cronTriggers: b.state.cronTriggers } : {}), // a record without them leaves the schedules alone
         workflows: upload?.workflows ?? b.state.workflows ?? [],
         graphs: b.state.graphs ?? {},
         schedules: b.state.cronTriggers ?? [],

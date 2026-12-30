@@ -1,5 +1,5 @@
 // Issue #218: what a plan, deploy or promotion to one environment would change, moved from index.ts.
-import { entityAddColumnStatements } from "../entity-evolution.ts";
+import { entityAddColumnStatements, neverInTable } from "../entity-evolution.ts";
 import {
   DEFAULT_CATALOG_VERSION,
   assemble,
@@ -41,6 +41,8 @@ import type { DeployContext } from "./context.ts";
 import { deployedLockHistory, deployedLockOf, deployedLockUnreadable } from "./deployed-locks.ts";
 import type { PersistedDeployedState } from "./deployed-state.ts";
 import { isDeployFallbackToken } from "./fallback-token.ts";
+import { promotedRevision } from "./promoted-revision.ts";
+import type { PromotedBuild } from "./promoted-revision.ts";
 import { upgradeRefusalError } from "./upgrades.ts";
 
 export async function buildEnvironmentPlanContext(
@@ -49,7 +51,8 @@ export async function buildEnvironmentPlanContext(
     project: string;
     orgId: string;
     envName: DeployEnvName;
-    preferredBuildHash?: string;
+    /** Story 14.43: ship this build, which already runs on Preview or in the sandbox, planned from the revision it was made from. */
+    promoted?: PromotedBuild | null | undefined;
     /** Story 1.19: a promotion from preview may use secrets Studio generated for preview; a direct production plan may not. */
     allowPreviewScopedSecrets?: boolean;
     customMigrationsInput?: Array<{
@@ -71,7 +74,10 @@ export async function buildEnvironmentPlanContext(
       plan: ProvisionerPlanResult;
       envRecord: ProjectEnvironmentTargetRecord;
       tokenMeta: DeployTokenMetadata;
+      /** The revision that ships: the draft's, or for a promotion the one the promoted build was made from. */
       current: ProjectStatePayload;
+      /** The draft's revision, which can be newer than the one that ships. */
+      headRevision: number;
       buildHash: string;
       codeHash: string;
       graphHash: string;
@@ -175,7 +181,10 @@ export async function buildEnvironmentPlanContext(
 
   const stub = getBlueprintStub(env, project);
   const stateRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
-  const current = (await stateRes.json()) as ProjectStatePayload;
+  const head = (await stateRes.json()) as ProjectStatePayload;
+  const shipped = params.promoted ? await promotedRevision(db, stub, project, params.promoted, head) : { ok: true as const, current: head };
+  if (!shipped.ok) return shipped;
+  const { current } = shipped;
 
   const deployedState: PersistedDeployedState = (envRecord.deployedState as PersistedDeployedState | null) ?? {};
   // Story 6.1: the lock of the build live here now; the new build is assembled and checked against it. A fresh
@@ -193,7 +202,7 @@ export async function buildEnvironmentPlanContext(
   let nextLock: ProjectLock | null = null;
 
   // Check content-addressed builds cache first so promoting or re-planning never re-runs assemble()
-  const cachedRow = params.preferredBuildHash
+  const cachedRow = params.promoted
     ? await db
         .prepare(
           `SELECT build_hash, code_hash, graph_hash, bundle_code, files_json, assemble_count
@@ -201,7 +210,7 @@ export async function buildEnvironmentPlanContext(
            WHERE build_hash = ? AND project_id = ?
            LIMIT 1`,
         )
-        .bind(params.preferredBuildHash, project)
+        .bind(params.promoted.buildHash, project)
         .first<{
           build_hash: string;
           code_hash: string;
@@ -353,6 +362,8 @@ export async function buildEnvironmentPlanContext(
       for (const prevField of prevEnt.fields) {
         const currField = currFieldMap.get(prevField.name);
         if (!currField) {
+          if (neverInTable({ names: deployedState.appliedMigrations ?? [], sql: deployedState.appliedMigrationSql ?? {} }, currEnt.name, prevField.name))
+            continue;
           const dropColSql = `ALTER TABLE ${currEnt.name} DROP COLUMN ${prevField.name};`;
           const migName = `9002_drop_column__${currEnt.name}_${prevField.name}.sql`;
           evolutionMigrations.push({
@@ -421,7 +432,7 @@ export async function buildEnvironmentPlanContext(
   }
   const allMigrations = [...migrationMap.values()];
 
-  // Collect queues, cronTriggers, workflows from current blueprint state
+  // Collect queues, cronTriggers, workflows from the blueprint that ships
   const queues: string[] = [];
   const cronTriggers: string[] = [];
   const secretRequirements: DeployPlanSecretRequirement[] = [];
@@ -589,6 +600,7 @@ export async function buildEnvironmentPlanContext(
     envRecord,
     tokenMeta,
     current,
+    headRevision: head.revision,
     buildHash,
     codeHash,
     graphHash,
