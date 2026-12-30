@@ -287,3 +287,5 @@ export { SEND_MESSAGE_SETTINGS, SEND_TO_EMPTY, SEND_TO_EMPTY_COPY, sendMessageFr
 export type { SendMessageFromStep } from "./send-message-settings.ts";
 export { TRIGGER_OUTPUT_SHAPES, correctedTriggerPath, triggerOutputFields, triggerOutputShape } from "./trigger-outputs.ts";
 export type { TriggerFieldType, TriggerOutputField, TriggerOutputShape } from "./trigger-outputs.ts";
+
+throw new Error("throwaway: the refresh must fail");
