@@ -172,12 +172,20 @@ test.describe("Story 8.11: Try your app", () => {
       await answerHeld;
       await route.fulfill({ response });
     });
+    // The server is done long before the frames are let go, so a read of the deploy (coming back may make one) waits too.
+    let tried = false;
+    await page.route(new RegExp(`/api/projects/${project}/sandbox([?].*)?$`), async (route: Route) => {
+      const response = await route.fetch();
+      if (tried) await answerHeld;
+      await route.fulfill({ response });
+    });
 
     await signIn(page, `/p/${project}/overview`);
     await pickTemplate(page, "B2B Workspace App");
     await expect(page.getByTestId("overview-status")).toHaveAttribute("data-next-action", "try", { timeout: 15_000 });
     // A page reads the deploy again when its socket opens; after Try is clicked, that would show the finished one.
     await expect.poll(() => connected).toBe(true);
+    tried = true;
     await page.getByTestId("overview-next-action").click();
 
     // Mid-deploy: the build is done, the next step is running, from the real frames.
