@@ -9,6 +9,7 @@ import type { D1Like, Executor } from "@tangebricks/sdk";
 import { upsertSealedConnection } from "@tangebricks/runtime";
 import approvalsSql from "../migrations/0006_approval_requests.sql?raw";
 import { app as studioApp, createStudioApiApp } from "../src/index.ts";
+import { giveOAuthClient } from "./oauth-client.ts";
 import type { StudioApiEnv } from "../src/index.ts";
 import { ensureStudioD1Schema } from "../src/blueprint-do.ts";
 import { secretsLeftNote, secretsOfRollback } from "../src/secret-scope.ts";
@@ -68,6 +69,7 @@ async function world(options: { deployable?: boolean } = {}): Promise<World> {
   expect(signUp.status, signUp.text).toBe(201);
   const token = signUp.body.token as string;
   const orgId = (await call("/api/orgs", { token, body: { name: "Run Org", slug: `rc-${suffix}` } })).body.id as string;
+  await giveOAuthClient(TEST_ENV, orgId);
   const project = `rc-${suffix}`;
   expect((await call(`/api/orgs/${orgId}/projects`, { token, body: { project } })).status).toBe(201);
   if (options.deployable) {

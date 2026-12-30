@@ -105,6 +105,7 @@ import { createBuildRoutes } from "./routes/build.ts";
 import { createCloudflareTokenRoutes } from "./routes/cloudflare-tokens.ts";
 import { createConnectionOAuthRoutes } from "./routes/connection-oauth.ts";
 import { createConnectionRoutes } from "./routes/connections.ts";
+import { createOAuthClientRoutes } from "./routes/oauth-clients.ts";
 import { createOpenApiRoutes } from "./routes/openapi.ts";
 import { createOnboardingRoutes } from "./routes/onboarding.ts";
 import { createTelemetryRoutes } from "./routes/telemetry.ts";
@@ -1502,6 +1503,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
   // The OAuth sign-in of a connection: start and callback (routes/connection-oauth.ts).
   app.route("/", createConnectionOAuthRoutes({ dataSchemas }));
+  app.route("/", createOAuthClientRoutes()); // the organization's OAuth clients that sign-in uses
 
   // A project's connections: list, save, test, sign in again, delete, and requests for one (routes/connections.ts).
   app.route("/", createConnectionRoutes({ dataSchemas }));

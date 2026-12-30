@@ -121,8 +121,22 @@ export interface ConnectionMetadataRecord {
   updatedAt: string;
 }
 
+/** An OAuth client as a refresh uses it. The address comes with it: its secret is sent to no other. */
+export interface OAuthClient {
+  clientId: string;
+  clientSecret: string;
+  tokenUrl: string;
+}
+/** The host's client for an app, if it still is the one of this id. */
+export type OAuthClientLookup = (app: string, clientId: string) => Promise<OAuthClient | null>;
+
 export interface ResolveCaseAConnectionOptions {
   db?: D1Like;
+  /**
+   * Where a connection made with a client the host keeps (`oauthClientId` in its credentials) gets it from. The connection
+   * holds the id only, and a step never sees the secret.
+   */
+  oauthClients?: OAuthClientLookup;
   /** Studio only (story 1.4): the project stamp for the connection.expired log line. */
   telemetryWrite?: { projectId?: string | null };
   connKey?: string;
@@ -924,6 +938,22 @@ export async function resolveCaseAConnection(
 
     const refreshTask = (async (): Promise<Record<string, unknown>> => {
       try {
+        const madeWith = typeof decrypted.oauthClientId === "string" ? decrypted.oauthClientId : "";
+        const client = madeWith ? ((await options.oauthClients?.(row.app, madeWith)) ?? null) : null;
+        if (madeWith && !client) {
+          await db
+            .prepare("UPDATE px_connections SET status = 'expired', updated_at = ? WHERE project_id = ? AND ref = ? AND iv_b64 = ?")
+            .bind(new Date(nowMs).toISOString(), row.project_id, row.ref, row.iv_b64)
+            .run();
+          const reason = "the OAuth client it was signed in with was replaced or removed; sign in again";
+          await emitConnectionExpiredTelemetry(db, row, reason, options);
+          throw new Error(`CONNECTION_EXPIRED: Connection "${row.ref}" for app "${row.app}" can't be renewed: ${reason}`);
+        }
+        if (client && options.trackedSecrets) {
+          options.trackedSecrets.add(client.clientSecret);
+          // As it stands in the request's body.
+          options.trackedSecrets.add(new URLSearchParams([["", client.clientSecret]]).toString().slice(1));
+        }
         const lockUntil = nowMs + REFRESH_LOCK_DURATION_MS;
         await db
           .prepare(
@@ -933,6 +963,7 @@ export async function resolveCaseAConnection(
           .run();
 
         const tokenUrl =
+          client?.tokenUrl ||
           (typeof decrypted.tokenUrl === "string" && decrypted.tokenUrl.trim()) ||
           options.tokenUrlByApp?.[row.app] ||
           `https://oauth.${row.app}.com/oauth/token`;
@@ -940,10 +971,14 @@ export async function resolveCaseAConnection(
         const form = new URLSearchParams();
         form.set("grant_type", "refresh_token");
         form.set("refresh_token", refreshToken);
-        if (typeof decrypted.clientId === "string" && decrypted.clientId.trim()) {
+        if (client) {
+          form.set("client_id", client.clientId);
+          form.set("client_secret", client.clientSecret);
+        }
+        if (!client && typeof decrypted.clientId === "string" && decrypted.clientId.trim()) {
           form.set("client_id", decrypted.clientId.trim());
         }
-        if (typeof decrypted.clientSecret === "string" && decrypted.clientSecret.trim()) {
+        if (!client && typeof decrypted.clientSecret === "string" && decrypted.clientSecret.trim()) {
           form.set("client_secret", decrypted.clientSecret.trim());
         }
 
@@ -955,6 +990,7 @@ export async function resolveCaseAConnection(
             accept: "application/json",
           },
           body: form.toString(),
+          ...(client ? { redirect: "manual" as const } : {}),
         });
 
         const rawText = await response.text();
@@ -968,7 +1004,8 @@ export async function resolveCaseAConnection(
           parsedTokenBody = {};
         }
 
-        if (response.status === 400 || response.status === 401 || !response.ok) {
+        // Some providers answer an error with HTTP 200.
+        if (!response.ok || typeof parsedTokenBody.error === "string") {
           const errCode = typeof parsedTokenBody.error === "string" ? parsedTokenBody.error : `http_${response.status}`;
           await db
             .prepare("UPDATE px_connections SET status = 'expired', refresh_lock_until = NULL, updated_at = ? WHERE project_id = ? AND ref = ? AND iv_b64 = ?")

@@ -50,6 +50,7 @@ export const EXCLUDED_DATA_BROWSER_TABLES = new Set<string>([
   "studio_onboarding_events",
   "studio_connections_metadata",
   "studio_oauth_states",
+  "studio_oauth_clients",
   "studio_connection_requests",
   "mcp_files",
   "mcp_builds",

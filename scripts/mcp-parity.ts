@@ -461,6 +461,24 @@ export const STUDIO_ROUTE_PARITY_RULES: ReadonlyArray<UIRouteParityRule> = [
     rationale: "AD-S12/AD-S17: OAuth2 PKCE S256 redirect start is human-only in Studio Connections Center",
   },
   {
+    method: "GET",
+    path: "/api/orgs/:orgId/oauth-clients",
+    category: "human_only_custody_or_transport",
+    rationale: "Story 14.41: an organization's OAuth clients are listed for its signed-in members only (tokens are refused)",
+  },
+  {
+    method: "PUT",
+    path: "/api/orgs/:orgId/oauth-clients/:app",
+    category: "human_only_custody_or_transport",
+    rationale: "Story 14.41: an OAuth client's id and secret are saved by an owner or admin only",
+  },
+  {
+    method: "DELETE",
+    path: "/api/orgs/:orgId/oauth-clients/:app",
+    category: "human_only_custody_or_transport",
+    rationale: "Story 14.41: an OAuth client is deleted by an owner or admin only",
+  },
+  {
     method: "POST",
     path: "/api/projects/:project/connections/oauth/:app/start",
     category: "human_only_custody_or_transport",

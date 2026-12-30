@@ -4,7 +4,9 @@
 import type { D1Like } from "@tangebricks/sdk";
 import { ensureConnectionsTable, unsealConnectionCredentials } from "@tangebricks/runtime";
 import { collectSecretStringsFromValue } from "@tangebricks/telemetry";
+import type { OAuthClientLookup } from "@tangebricks/runtime";
 import type { StudioApiEnv } from "./blueprint-do.ts";
+import { projectOAuthClients } from "./oauth-clients.ts";
 
 const MAX_CONNECTION_STEPS = 1_000;
 
@@ -146,7 +148,7 @@ export async function storedConnectionsFor(
   project: string,
   targetEnv: string,
   secretValues: Set<string>,
-): Promise<{ bindings: Record<string, unknown>; options: { connectionDb: D1Like; separateProduction: true } }> {
+): Promise<{ bindings: Record<string, unknown>; options: { connectionDb: D1Like; separateProduction: true; oauthClients: OAuthClientLookup } }> {
   const db = env.STUDIO_DB;
   const connKey = env.PX_CONN_KEY ?? env.PX_VAULT_KEY ?? env.BETTER_AUTH_SECRET;
   await ensureConnectionsTable(db);
@@ -169,6 +171,6 @@ export async function storedConnectionsFor(
       ...(connKey ? { PX_CONN_KEY: connKey } : {}),
       ...(env.__OAUTH_FETCHER ? { __OAUTH_FETCHER: env.__OAUTH_FETCHER } : {}),
     },
-    options: { connectionDb: db, separateProduction: true },
+    options: { connectionDb: db, separateProduction: true, oauthClients: projectOAuthClients(env, project) },
   };
 }

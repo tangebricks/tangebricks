@@ -1581,9 +1581,10 @@ function personalOrgCleanupStatements(db: D1Like, userId: string, extra = "", ex
            AND NOT EXISTS (SELECT 1 FROM studio_org_invites WHERE org_id = ? AND status = 'pending')
            AND ${holds("projects")} AND ${holds("studio_mcp_tokens")} AND ${holds("studio_secret_vault")}
            AND ${holds("deploy_tokens")} AND ${holds("studio_connections_metadata")} AND ${holds("connected_projects")}
+           AND ${holds("studio_oauth_clients")}
            ${extra}`,
       )
-      .bind(orgId, orgId, userId, orgId, orgId, orgId, orgId, orgId, orgId, orgId, ...extraBinds),
+      .bind(orgId, orgId, userId, orgId, orgId, orgId, orgId, orgId, orgId, orgId, orgId, ...extraBinds),
     db.prepare("DELETE FROM studio_org_members WHERE org_id = ? AND NOT EXISTS (SELECT 1 FROM studio_orgs WHERE id = ?)").bind(orgId, orgId),
   ];
 }
@@ -3664,6 +3665,7 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
         )
         .bind(deletedAt, orgId),
       db.prepare("DELETE FROM studio_org_members WHERE org_id = ?").bind(orgId),
+      db.prepare("DELETE FROM studio_oauth_clients WHERE org_id = ?").bind(orgId),
       db.prepare("DELETE FROM studio_mcp_tokens WHERE org_id = ?").bind(orgId),
       // Story 12.2: the org's push subscriptions go with it.
       db.prepare("DELETE FROM studio_push_subscriptions WHERE org_id = ?").bind(orgId),
