@@ -16,6 +16,8 @@ type BuiltPlan = { ok: true; plan: MovePlan } | { ok: false; error: unknown; sta
 export interface MoveApproval {
   /** Per environment, a hash of its migrations; bound in the approval's fingerprint. Empty for a person. */
   digests: Partial<Record<MoveEnv, string>>;
+  /** The Cloudflare account the move goes to, once it is known: for a person's request too. */
+  accountId?: string;
   summary: { migrations?: ApprovalMigrationSummary[]; destructiveWarnings?: number; confirmDestructive?: boolean };
 }
 
@@ -106,8 +108,21 @@ export async function moveApprovalOf(
   return { digests, summary: { migrations: all, destructiveWarnings: destructive.length, confirmDestructive: body?.confirmDestructive === true } };
 }
 
-/** Right before an environment is deployed: a conflict when its migrations are no longer those that were approved. */
-export async function refuseChangedMove(request: Request, approval: MoveApproval, envName: MoveEnv, plan: MovePlan): Promise<Response | null> {
+/**
+ * Right before an environment is deployed: a conflict when it is connected to another account than the one the move goes
+ * to, or when its migrations are no longer those that were approved.
+ */
+export async function refuseChangedMove(
+  request: Request,
+  approval: MoveApproval,
+  envName: MoveEnv,
+  { plan, envRecord }: { plan: MovePlan; envRecord: ProjectEnvironmentTargetRecord },
+): Promise<Response | null> {
+  if (approval.accountId && approval.accountId !== envRecord.target.accountId) {
+    if (envName === "production") keepApprovalSpent(request);
+    const message = `${envName} was connected to another Cloudflare account while this move ran, so it was not deployed. Look at the project's account, then move again.`;
+    return Response.json({ ok: false, error: { code: "CONFLICT", message } }, { status: 409 });
+  }
   const approved = approval.digests[envName];
   if (approved === undefined || approved === (await migrationsOf(plan)).digest) return null;
   // Production comes after the preview was deployed: the approval has been used.
