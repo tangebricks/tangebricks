@@ -92,7 +92,7 @@ export async function applyCreateOnlySchema(db: D1Like, schemaSql: readonly stri
  * Applies the schema entries the store has not recorded yet, in order. Each entry runs as one batch (one transaction)
  * with its own record, so an entry that fails part way leaves nothing of itself behind and is tried whole next time; the
  * first failure throws ProjectDataSchemaError. Used for the test store only (story 11.25): a preview store's schema
- * ledger is its sandbox platform's, which its deploys write (applyPreviewDataSchema in index.ts), so no preview store
+ * ledger is its sandbox platform's, which its deploys write (applyPreviewDataSchema in project-data-store.ts), so no preview store
  * ever has two.
  */
 export async function applyProjectDataSchema(db: D1Like, schemaSql: readonly string[]): Promise<{ applied: number }> {
