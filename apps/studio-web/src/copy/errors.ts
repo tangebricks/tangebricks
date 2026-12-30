@@ -507,6 +507,11 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
     sentence: "A deploy or rollback in this organization is running. Nothing was deleted.",
     fix: "Wait for it to finish, then delete the organization. One that was cut off stops counting after five minutes.",
   },
+  EXPORT_SIGN_IN_AGAIN: {
+    sentence: "Studio asks you to sign in again before it gives out this file.",
+    fix: "Sign out and in again, then download it within ten minutes.",
+  },
+  EXPORT_PART_UNKNOWN: { sentence: "There is no such part of the file.", fix: "Download the whole file." },
   OWNER_DELETED: { sentence: "This was deleted while Studio worked on it, so your change was not saved.", fix: "Reload to see what is still there." },
   DEPLOY_RUNNING: { sentence: "A deploy of this project is running. Nothing was deleted.", fix: "Wait for the deploy to finish, then delete the project." },
   PROJECT_DELETE_CONFIRMATION_REQUIRED: { sentence: "The slug you typed doesn't match. Nothing was deleted.", fix: "Type the project's slug exactly." },

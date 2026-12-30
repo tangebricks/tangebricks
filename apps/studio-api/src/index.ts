@@ -893,7 +893,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const path = new URL(c.req.url).pathname;
     if (!(path.startsWith("/api/") || path === "/mcp")) return;
     const type = c.res.headers.get("content-type") ?? "";
-    if (!type.includes("application/json")) return;
+    if (!type.includes("application/json") || c.res.headers.has("content-disposition")) return; // Story 16.8: a download is written while it is read
     const text = await c.res.clone().text();
     if (!text.includes("secretHashes")) return;
     let body: unknown;

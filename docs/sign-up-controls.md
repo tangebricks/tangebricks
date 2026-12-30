@@ -132,8 +132,11 @@ Not limited here, because it costs you little: deploys to a person's own Cloudfl
 | `sign-up-start-all` | 1000 a day for the whole Studio |
 | `confirm-email-account` | 5 an hour for one account, to confirm its address |
 | `confirm-email-ip` | 10 an hour from one network address, to confirm the address of an account |
+| `export` | 30 an hour for one person, to [download what Studio keeps](export-your-data.md) |
 
 ## What is stored about people
+
+People download what Studio keeps about them themselves: [Export your data](export-your-data.md) says what is in the file.
 
 | What | Where | How long |
 | --- | --- | --- |

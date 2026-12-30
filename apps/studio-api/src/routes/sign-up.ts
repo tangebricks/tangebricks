@@ -15,6 +15,7 @@ import * as controls from "../sign-up-controls.ts";
 import { studioSandboxPlatformFor } from "../studio-sandbox-platform.ts";
 import { usageOverview } from "../usage-limits.ts";
 import { createKeyRoutes } from "./root-keys.ts";
+import { createDataExportRoutes } from "./data-export.ts";
 import { createSuspensionRoutes } from "./suspensions.ts";
 
 type Ctx = Context<{ Bindings: StudioApiEnv }>;
@@ -230,6 +231,7 @@ export function createSignUpRoutes(): Hono<{ Bindings: StudioApiEnv }> {
 
   router.route("/", createSuspensionRoutes());
   router.route("/", createKeyRoutes());
+  router.route("/", createDataExportRoutes());
 
   // Story 16.8: goes on with deletions that could not be finished at once, whoever began them.
   router.post("/api/admin/deletions/finish", (c) =>
