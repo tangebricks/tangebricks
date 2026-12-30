@@ -1411,6 +1411,7 @@ export interface ProjectDeployTarget {
  * writes only projects that exist and belong to `orgId`, and a saved row only when it is recorded under `orgId` too. It
  * writes only while the token is the organization's, active and not pending, and answers the rows it wrote.
  */
+/** A state that an older Studio saved does not say of which account it is: that is written into it when the account changes (14.45). */
 function environmentsStatement(db: D1Like, input: ProjectDeployTarget, nowIso: string) {
   return db
     .prepare(
@@ -1423,6 +1424,11 @@ function environmentsStatement(db: D1Like, input: ProjectDeployTarget, nowIso: s
         AND EXISTS (SELECT 1 FROM deploy_tokens t WHERE t.token_ref = ?3 AND t.org_id = ?5 AND t.status = 'active' AND t.pending_at IS NULL)
       ON CONFLICT(project_id, env_name) DO UPDATE SET
         target_type = 'byoc',
+        deployed_state_json = CASE
+          WHEN project_environments.account_id <> excluded.account_id AND project_environments.deployed_rev IS NOT NULL
+            AND json_extract(project_environments.deployed_state_json, '$.accountId') IS NULL
+          THEN json_set(project_environments.deployed_state_json, '$.accountId', project_environments.account_id)
+          ELSE project_environments.deployed_state_json END,
         account_id = excluded.account_id,
         account_name = excluded.account_name,
         token_ref = excluded.token_ref,

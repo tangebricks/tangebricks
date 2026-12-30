@@ -205,6 +205,8 @@ export interface ClientOptions {
   budget?: RequestBudget;
   /** Called with every call record as it is made (a per-deploy recorder), besides this client's own log. */
   onCall?: (record: CallRecord) => void;
+  /** Called before every request that can change the account (not a GET, not a query that only reads). When it throws, nothing is sent. */
+  beforeWrite?: () => Promise<void>;
 }
 
 /** Results per page asked of Cloudflare's list endpoints. The page / per_page parameters are not yet checked against the live API for /workers/scripts, /queues and /workflows. */
@@ -408,6 +410,7 @@ export function createClient(options: ClientOptions): Client {
     for (;;) {
       attempt += 1;
       await budget.take(); // waits for budget instead of failing; a retry takes a token like any other attempt
+      if (spec.method !== "GET" && spec.sqlKind !== "select") await options.beforeWrite?.();
       const t0 = now();
       const record = (status: number | null, outcome: Outcome, extra: Partial<CallRecord> = {}) => {
         const entry: CallRecord = {

@@ -126,21 +126,34 @@ export function resetStudioFakeControlPlanes(): void {
 }
 
 /** A new real client for one request or deploy: nothing it records or holds outlives the caller. */
-function httpControlPlane(env: StudioDeployClientEnv | undefined, deps: StudioDeployOptions | undefined): HttpCloudflareApiClient {
+function httpControlPlane(
+  env: StudioDeployClientEnv | undefined,
+  deps: StudioDeployOptions | undefined,
+  beforeWrite?: () => Promise<void>,
+): HttpCloudflareApiClient {
   return createHttpCloudflareApiClient({
     // Story 16.6: with a Cloudflare sign-in, each request gets the access token that is current when it is sent.
     fetch: cloudflareFetch(env as StudioApiEnv | undefined, deps?.fetch ?? ((request) => fetch(request))),
     ...(deps?.sleep ? { sleep: deps.sleep } : {}),
     ...(deps?.now ? { now: deps.now } : {}),
     ...(deps?.budgetFor ? { budgetFor: deps.budgetFor } : {}),
+    ...(beforeWrite ? { beforeWrite } : {}),
     keepReads: true, // story 11.26: one client per request (a deploy, a rollback, a drift check)
   });
 }
 
-/** The control plane Studio's deploy routes use for an account: the HTTP client, or the fake in an explicit test mode. */
-export function getStudioControlPlane(accountId: string, env?: StudioDeployClientEnv, deps?: StudioDeployOptions): CloudflareApiClient {
+/**
+ * The control plane Studio's deploy routes use for an account: the HTTP client, or the fake in an explicit test mode.
+ * `beforeWrite` runs before each request of the HTTP client that can change the account; when it throws, nothing is sent.
+ */
+export function getStudioControlPlane(
+  accountId: string,
+  env?: StudioDeployClientEnv,
+  deps?: StudioDeployOptions,
+  beforeWrite?: () => Promise<void>,
+): CloudflareApiClient {
   if (studioDeployClientMode(env) === "fake") return getStudioFakeControlPlane(accountId, env);
-  return httpControlPlane(env, deps);
+  return httpControlPlane(env, deps, beforeWrite);
 }
 
 /**

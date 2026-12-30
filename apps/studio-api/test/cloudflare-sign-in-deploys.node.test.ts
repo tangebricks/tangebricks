@@ -366,6 +366,25 @@ describe("an account connected by signing in, through Studio's whole paths", { t
     expect(s.cf.writes().filter((r) => r.good).length).toBeGreaterThan(0);
     expect(answer.body.error.partial ?? answer.body.partial, answer.text.slice(0, 800)).toBeTruthy();
     await s.askedToConnectAgain(answer, ref);
+
+    // The environment is free again at once: with a new sign-in the next deploy finishes what this one began.
+    s.cf.state.before = null;
+    await s.signIn(ref);
+    const next = await s.at("preview", "deploy");
+    expect(next.status, next.text.slice(0, 800)).toBe(200);
+    expect(s.cf.inner.codeOf(`px-${s.project}-preview`)).toContain(s.project);
+
+    // A rollback after such a deploy first reads the database: without access it says that, not that Cloudflare is silent.
+    const entity = { name: "notes", workspaceScoped: true, fields: [{ name: "title", type: "text", required: false }] };
+    await s.edit("notes", { type: "enable_brick", brickId: "dynamic-entities", config: {} }, { type: "add_entity", entity });
+    s.cf.state.before = ({ method, path }) => {
+      if (method !== "GET" && path.includes("/workers/scripts")) s.cf.takeAway();
+    };
+    expect((await s.at("preview", "deploy")).body.error.code).toBe("CLOUDFLARE_ACCESS_ENDED");
+    s.cf.state.before = null;
+    const third = await s.signIn();
+    s.cf.takeAway();
+    await s.askedToConnectAgain(await s.at("preview", "rollback", { targetDeploymentId: next.body.deployId }), third);
   });
 
   test("plan and drift check after the access was taken away still answer, and say so", async () => {

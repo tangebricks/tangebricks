@@ -45,6 +45,7 @@ const PROJECT_STATE_TABLES: ReadonlyArray<{ table: string; column: string }> = [
   { table: "deployments", column: "project_id" },
   { table: "deployment_steps", column: "project_id" },
   { table: "deploy_restore_points", column: "project_id" },
+  { table: "environment_deploy_claims", column: "project_id" },
   { table: "sandbox_deploys", column: "project_id" },
   { table: "studio_sandboxes", column: "project_id" },
   { table: "studio_secret_vault", column: "project_id" },
@@ -264,6 +265,7 @@ const LEFTOVER_STATE_TABLES: readonly string[] = [
   "deployments",
   "deployment_steps",
   "deploy_restore_points",
+  "environment_deploy_claims",
 ];
 
 /**
@@ -294,7 +296,7 @@ export async function hasLeftoverProjectState(db: D1Like, project: string, orgId
 
 /**
  * Story 11.18: how recent a deploy's last sign of life must be for it to count as running. A sandbox deploy is recorded
- * as running (story 8.11's 120 s rule); an environment deploy writes a deployment_steps row as each step finishes and
+ * as running (story 8.11's 120 s rule); an environment deploy or rollback holds its environment (story 14.45) and writes a deployment_steps row as each step finishes and
  * its deployments row only at the end, so one with steps and no deployments row whose newest step is this recent is
  * still running (or stopped a moment ago). An environment deploy that failed part-way looks the same, so it holds off a
  * delete for up to ENV_DEPLOY_RUNNING_MS (accepted: a failed deploy writes no record that it ended).
@@ -308,6 +310,7 @@ const ENV_DEPLOY_RUNNING_MS = 5 * 60_000;
  * the batch would fail with "no such table" and nothing would be deleted (the check is never skipped).
  */
 const NO_DEPLOY_RUNNING = `NOT EXISTS (SELECT 1 FROM sandbox_deploys WHERE project_id = ?1 AND status = 'running' AND started_at > ?2)
+  AND NOT EXISTS (SELECT 1 FROM environment_deploy_claims WHERE project_id = ?1 AND lease_until > strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   AND NOT EXISTS (
     SELECT 1 FROM deployment_steps s
     WHERE s.project_id = ?1 AND s.created_at > ?3

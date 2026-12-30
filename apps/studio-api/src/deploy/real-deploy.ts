@@ -242,6 +242,9 @@ export async function failRealDeploy(
     status: "failed",
     targetRef: `${p.project}:${p.envName}`,
     details: { code: refusal.code, message: refusal.message, ...partial },
-  }).catch(() => {});
+  }).catch((cause: unknown) => {
+    // The kind of the failure only: its text could hold what was being saved.
+    console.error("a failed deploy could not be logged:", p.deployId, refusal.code, cause instanceof Error ? cause.name : typeof cause);
+  });
   throw refusal;
 }

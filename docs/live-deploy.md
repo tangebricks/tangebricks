@@ -418,6 +418,15 @@ exercised against the live API are marked in `packages/deploy/src/provisioner/cl
   sha256 in the uploaded code hash, so a changed page redeploys and an unchanged one does not.
 - After an upload or a secret change it runs the same keyed smoke check as the CLI provisioner (`/healthz` with the access
   key). A Worker that does not answer fails the deploy with 502 `SMOKE_CHECK_FAILED`.
+- After a deploy or rollback that changed the app and did not end well, the next one uploads the Worker again, gives every
+  secret that may differ its chosen value, removes the ones no longer chosen and runs the smoke check, also when the plan has
+  nothing new. The plan's answer has `lastDeployDidNotPass` until then.
+- One deploy or rollback of an environment runs at a time; a second one is refused with 409 `ENVIRONMENT_DEPLOY_RUNNING`. One
+  that was cut off stops counting after five minutes. A deploy planned before another one ended answers 409
+  `ENVIRONMENT_PLAN_OUTDATED`, and one that another deploy overtook stops and is not recorded (409 `DEPLOY_TAKEN_OVER`).
+- A secret of the project can't have a name Studio sets itself: `POC_ACCESS_KEY`, `PX_TELEMETRY_SECRET`,
+  `PX_TELEMETRY_WEBHOOK_SECRET`, `PX_ENVIRONMENT`, `PX_PROJECT_ID`, `PX_APP_BASE_URL`, `GRAPH_RUNNER`, `DB` and `ASSETS`. A
+  project that has one from before gets the plan blocker `SECRET_NAME_RESERVED` until it is removed.
 - A Cloudflare failure is answered as a structured error with Cloudflare's code: 422 `NO_WORKERS_DEV_SUBDOMAIN`, 502
   `CLOUDFLARE_ERROR` or `CLOUDFLARE_UNREACHABLE`. The audit log records the steps done and every write call made before it.
 - Each request or deploy gets its own client, so its call log and the token it holds end with the request. The request budget
