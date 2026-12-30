@@ -851,7 +851,7 @@ async function loadChangedProject(project: string): Promise<void> {
   const [detail, revisions] = await Promise.all([fetchProjectDetail(project).catch(() => null), fetchProjectRevisions(project).catch(() => null)]);
   const store = useStudioStore.getState();
   // A live change that arrived meanwhile is newer: it stays.
-  if (!detail?.state || store.activeProjectId !== project || detail.revision < store.currentRevision) return;
+  if (!detail?.state || store.activeProjectId !== project || (store.projectState && detail.revision < store.currentRevision)) return;
   store.setProjectData({
     project: detail.project,
     revision: detail.revision,
@@ -860,6 +860,58 @@ async function loadChangedProject(project: string): Promise<void> {
     ...(revisions ? { revisions } : {}),
   });
 }
+
+/** The loads of a project's state under way, each with the newest revision a live change announced meanwhile. */
+const projectLoads = new Map<string, number>();
+/** Loads in a row that bring nothing newer before the page waits for the next change; and how long one may take. */
+const LOADS_WITHOUT_PROGRESS = 3;
+const LOAD_TIMEOUT_MS = 20_000;
+
+/** Waits for a load, but not for ever: one that never answers must not keep later changes from being loaded. */
+async function inTime(load: Promise<void>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([load, new Promise<void>((resolve) => (timer = setTimeout(resolve, LOAD_TIMEOUT_MS)))]);
+  clearTimeout(timer);
+}
+
+/**
+ * Story 14.33: runs a load of the project's state. Live changes the page could not apply meanwhile do not start loads of their
+ * own: when the state that came is older than one of them, or none came, it is loaded again.
+ */
+export async function trackProjectLoad(project: string, load: () => Promise<void>, announced = 0): Promise<void> {
+  if (projectLoads.has(project)) return load();
+  projectLoads.set(project, announced);
+  try {
+    let idle = 0;
+    let shown = useStudioStore.getState().currentRevision;
+    for (let next = load; ; next = () => loadChangedProject(project)) {
+      await inTime(next());
+      const { activeProjectId, projectState, currentRevision } = useStudioStore.getState();
+      const newest = projectLoads.get(project)!;
+      if (activeProjectId !== project || newest === 0 || (projectState && currentRevision >= newest)) return;
+      idle = currentRevision > shown ? 0 : idle + 1;
+      if (idle >= LOADS_WITHOUT_PROGRESS) return;
+      shown = currentRevision;
+    }
+  } finally {
+    projectLoads.delete(project);
+  }
+}
+
+/** A live change that does not build on what the page shows: the page takes the server's state instead. */
+function loadAfterChange(project: string, revision: number): void {
+  const announced = projectLoads.get(project);
+  if (announced === undefined) void trackProjectLoad(project, () => loadChangedProject(project), revision);
+  else projectLoads.set(project, Math.max(announced, revision));
+}
+
+type Shown = Pick<StudioState, "currentRevision" | "projectState" | "readiness">;
+
+/** What the page shows after its own save: the save's answer, or what it has when a newer change was applied meanwhile. */
+const newerOf = (prev: StudioState, saved: Shown): Shown =>
+  prev.projectState && saved.currentRevision < prev.currentRevision
+    ? { currentRevision: prev.currentRevision, projectState: prev.projectState, readiness: prev.readiness }
+    : saved;
 
 export const useStudioStore = create<StudioState>((set, get) => ({
   ...BASE_STATE,
@@ -2107,14 +2159,13 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           ops: [],
         };
         const nextRevisions = [newRev, ...prev.revisions.filter((r) => r.revision !== newRev.revision)].sort((a, b) => b.revision - a.revision);
+        const shown = newerOf(prev, { currentRevision: result.revision, projectState: result.state, readiness: nextReadiness });
         return {
           isMutating: false,
           mutationError: null,
-          currentRevision: result.revision,
-          projectState: result.state,
-          readiness: nextReadiness,
+          ...shown,
           revisions: nextRevisions,
-          secrets: reconcileSecretsWithBlueprint(prev.secrets, result.state),
+          secrets: reconcileSecretsWithBlueprint(prev.secrets, shown.projectState),
           liveAnnouncement: `Reverted to revision r${parentRev} (new revision r${result.revision})`,
         };
       });
@@ -2170,13 +2221,12 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           rawList.push(nextEntry);
         }
 
+        const shown = newerOf(prev, { currentRevision: nextRevision, projectState: nextProjectState, readiness: nextReadiness });
         return {
           isMutating: false,
           mutationError: null,
-          currentRevision: nextRevision,
-          projectState: nextProjectState,
-          readiness: nextReadiness,
-          secrets: reconcileSecretsWithBlueprint(rawList, nextProjectState),
+          ...shown,
+          secrets: reconcileSecretsWithBlueprint(rawList, shown.projectState),
           liveAnnouncement: `Saved secret ${result.secret.ref}`,
         };
       });
@@ -2208,13 +2258,12 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         const nextRevision = result.revision ?? prev.currentRevision;
         const nextReadiness = result.readiness ?? (nextProjectState ? computeStudioReadiness(nextProjectState, prev.catalog) : prev.readiness);
         const remaining = prev.secrets.filter((s) => s.ref !== ref);
+        const shown = newerOf(prev, { currentRevision: nextRevision, projectState: nextProjectState, readiness: nextReadiness });
         return {
           isMutating: false,
           mutationError: null,
-          currentRevision: nextRevision,
-          projectState: nextProjectState,
-          readiness: nextReadiness,
-          secrets: reconcileSecretsWithBlueprint(remaining, nextProjectState),
+          ...shown,
+          secrets: reconcileSecretsWithBlueprint(remaining, shown.projectState),
           liveAnnouncement: `Deleted secret ${ref}`,
         };
       });
@@ -2292,17 +2341,16 @@ export const useStudioStore = create<StudioState>((set, get) => ({
               ].slice(-MAX_UNDO_STACK_DEPTH);
         const nextRedoStack = options?.nextRedoStack ? options.nextRedoStack : options?.isUndoRedo ? prev.redoStack : [];
 
+        const shown = newerOf(prev, { currentRevision: result.revision, projectState: result.state, readiness: nextReadiness });
         return {
           isMutating: false,
           mutationError: null,
-          currentRevision: result.revision,
-          projectState: result.state,
-          readiness: nextReadiness,
+          ...shown,
           revisions: nextRevisions,
           undoStack: nextUndoStack,
           redoStack: nextRedoStack,
           dirtyTarget: null,
-          secrets: reconcileSecretsWithBlueprint(prev.secrets, result.state),
+          secrets: reconcileSecretsWithBlueprint(prev.secrets, shown.projectState),
           liveAnnouncement: `Saved revision r${result.revision}: ${newRev.summary}`,
         };
       });
@@ -2415,12 +2463,18 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   applyIncomingRevision: (envelope) => {
     const before = get();
+    const project = envelope.project ?? before.activeProjectId;
+    if (project !== before.activeProjectId && before.activeProjectId) return;
+    // Story 14.33: a change applies only to the revision it was made on, so the page never shows steps that are not the saved
+    // ones. One the page has already is left out; for any other the page takes the server's state.
+    if (before.projectState && envelope.revision <= before.currentRevision) return;
+    const buildsOn = envelope.parentRevision ?? envelope.revision - 1;
+    if (buildsOn !== before.currentRevision || (!before.projectState && buildsOn > 0)) {
+      if (project) loadAfterChange(project, envelope.revision);
+      return;
+    }
     const expiresAt = Date.now() + 4_000;
     set((state) => {
-      if (envelope.revision <= state.currentRevision && state.revisions.some((r) => r.revision === envelope.revision)) {
-        return state;
-      }
-
       const baseState = state.projectState ?? createEmptyBlueprint(envelope.project ?? state.activeProjectId ?? "my-saas-app");
       const computedInverseOps = computeStudioInverseOps(baseState, envelope.ops ?? [], state.catalog);
       const nextProjectState = applyStudioOps(baseState, envelope.ops ?? [], state.catalog);

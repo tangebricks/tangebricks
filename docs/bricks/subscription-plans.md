@@ -65,6 +65,7 @@ More in the brick's [README](../../bricks/subscription-plans/README.md).
 - `0004_past_due.sql`
 - `0005_provider_subscription_starts.sql`
 - `0006_provider_subscription_ends.sql`
+- `0007_plan_order_offer.sql`
 
 ## Conformance
 

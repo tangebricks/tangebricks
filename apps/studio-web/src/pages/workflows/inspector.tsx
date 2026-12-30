@@ -1,3 +1,4 @@
+import { isSharedStepId, stepKey } from "@tangebricks/blueprint";
 import { TrashIcon } from "@phosphor-icons/react";
 import { useBlocker, useRouter } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -161,8 +162,7 @@ function StepInspector({ workflow, node, draft, onDraftChange, onDiscard, onClos
   const ports = useMemo(() => getEffectiveNodePorts(preview, catalog, entities, integrations), [preview, catalog, entities, integrations]);
   const face = stepFace(node, def.role, ports, palette.get(node.type));
 
-  const boundSecret =
-    projectState?.secretRefs.find((sr) => (sr.targetKind === "connection" || (sr.targetKind as string) === "node") && sr.targetId === node.id)?.ref ?? "";
+  const boundSecret = (projectState && stepKey(projectState, node, { integrations })) ?? "";
   const changed = draft ? changedKeys(draft, node, defs, boundSecret) : [];
   const value = (field: SettingField) => (draft && field.key in draft.data ? draft.data[field.key] : currentSettingValue(field, node.data));
   const nameError = draft?.label !== undefined && draft.label.trim() === "" ? INSPECTOR_COPY.errors.name : undefined;
@@ -212,7 +212,7 @@ function StepInspector({ workflow, node, draft, onDraftChange, onDiscard, onClos
       if (!sealed.ok) return;
       sealedHandle = sealed.ref;
     }
-    const ops = saveOps(draft, base.node, defs, boundSecret, Date.now(), sealedHandle);
+    const ops = saveOps(draft, base.node, defs, boundSecret, Date.now(), sealedHandle, isSharedStepId(projectState?.workflows, node.id));
     const res = await commitOps(ops, INSPECTOR_COPY.saveSummary(name), { baseRevision: base.revision });
     // Saved: the edits are in (the conflict card, if a live update raised one meanwhile, has nothing left to keep).
     if (res.ok) onDiscard();
@@ -661,6 +661,7 @@ export function useWorkflowInspector(workflow: WorkflowDefinition | null): {
   const catalog = useStudioStore((s) => s.catalog);
   const integrations = useStudioStore((s) => s.projectState?.integrations);
   const secretRefs = useStudioStore((s) => s.projectState?.secretRefs);
+  const workflows = useStudioStore((s) => s.projectState?.workflows);
   const replaying = useStudioStore((s) => Boolean(s.activeReplayRun));
   // Story 9.8 review: the fields are read-only from the moment the URL names a replay, not only once it has loaded.
   const replayLock = useStudioStore((s) => replayLocked(s));
@@ -688,10 +689,10 @@ export function useWorkflowInspector(workflow: WorkflowDefinition | null): {
       if (!d || !n) return 0;
       const def = getCatalogNodeDefinition(n.type, catalog, integrations);
       const defs = Object.fromEntries(stepSettingFields(n.type, def.config, mergedData(d, n, {})).map((f) => [f.key, f.def]));
-      const bound = secretRefs?.find((sr) => (sr.targetKind === "connection" || (sr.targetKind as string) === "node") && sr.targetId === n.id)?.ref ?? "";
+      const bound = stepKey({ secretRefs: secretRefs ?? [], workflows: workflows ?? [] }, n, { integrations }) ?? "";
       return changedKeys(d, n, defs, bound).length;
     },
-    [catalog, integrations, secretRefs],
+    [catalog, integrations, secretRefs, workflows],
   );
   const pendingCount = pending(draft, draftNode);
   const dirty = pendingCount > 0;

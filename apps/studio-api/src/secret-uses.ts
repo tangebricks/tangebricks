@@ -1,4 +1,5 @@
 // What uses each secret and connection of a project: the bricks and steps bound to it, and the steps whose settings name it.
+import { stepConnectionName } from "@tangebricks/blueprint";
 import type { ProjectStatePayload } from "./blueprint-do.ts";
 
 export interface SecretUse {
@@ -24,7 +25,7 @@ export function secretUsesOf(state: ProjectStatePayload["state"] | null | undefi
   for (const wf of state?.workflows ?? []) {
     for (const node of wf.nodes ?? []) {
       const data = (node.data as Record<string, unknown> | undefined) ?? {};
-      const ref = named(data.connectionRef) ?? named(data.connection);
+      const ref = named(data.connectionRef) ?? stepConnectionName({ type: node.type, data }) ?? named(data.connection);
       if (!ref) continue;
       const list = of(ref);
       // A binding names the step without its workflow: the first step of that id is that use, any other is one more.

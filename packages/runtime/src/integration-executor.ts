@@ -192,7 +192,7 @@ export function createIntegrationOperationExecutor(
     for (const p of operation.params ?? []) bindArg(p.name, p.sensitive);
     for (const f of operation.body?.fields ?? []) bindArg(f.name, f.sensitive);
 
-    const conn = await resolveConnectionForOperation(ctx, manifest, trackedSecrets);
+    const conn = await resolveConnectionForOperation(ctx, manifest, trackedSecrets, operation);
     const followPages = readFollowPagesInput(ctx, operation);
     const pageUrl = readPageUrlInput(ctx, operation);
 

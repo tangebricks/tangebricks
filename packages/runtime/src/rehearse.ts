@@ -14,7 +14,8 @@ import {
   upsertRunRecord,
 } from "@tangebricks/telemetry";
 import type { RunRecord, StepEvent } from "@tangebricks/telemetry";
-import { leftOutNote, resolveCaseAConnection } from "./connections.ts";
+import { envConnection, handedInConnection, leftOutNote, resolveCaseAConnection } from "./connections.ts";
+import { noteConnectionExpressions } from "./integration/connection-name.ts";
 import { DryRunInputError, NOT_RUN_REASON, createDryRunTracker, dryBrickActionExecutor, isDryRunOutput, withDryBrickActions } from "./dry-run.ts";
 import type { DryRunTracker } from "./dry-run.ts";
 import { isNotConfiguredExecutor } from "./not-configured-executor.ts";
@@ -134,6 +135,7 @@ function generateRehearsalRunId(): string {
 
 /** How a run refuses a stored connection to a step the host did not allow one (RunGraphOptions.connectionSteps). */
 const CONNECTION_NOT_CONFIRMED = "CONNECTION_NOT_CONFIRMED";
+const CONNECTION_MISSING = "INTEGRATION_CONNECTION_MISSING";
 
 function buildStructuredRehearsalError(nodeId: string, nodeType: string, redactedMessage: string, redactedStack: string): StructuredRehearsalError {
   const whatHappened = `Step "${nodeId}" (${nodeType}) failed during rehearsal.`;
@@ -141,7 +143,10 @@ function buildStructuredRehearsalError(nodeId: string, nodeType: string, redacte
   let whatToDo = "Inspect the node configuration in the Params tab and verify the JSON test input structure before retrying.";
   let field: string | null = null;
 
-  if (/secret\s+"([^"]+)"/i.test(redactedMessage)) {
+  if (redactedMessage.includes(CONNECTION_MISSING)) {
+    field = "connectionRef";
+    whatToDo = "Add the connection in Connections under the name the step uses, or choose another one in the step's settings, then test again.";
+  } else if (/secret\s+"([^"]+)"/i.test(redactedMessage)) {
     const match = redactedMessage.match(/secret\s+"([^"]+)"/i);
     field = match?.[1] ?? null;
     whatToDo = "Bind or configure the required secret in the Connections & Secrets drawer, then re-run Test Step.";
@@ -286,6 +291,7 @@ export async function rehearseStep(rawRequest: StepRehearsalInput, options: Rehe
   const { inputs, payload } = normalizeRehearsalInputs(request.input, declaredPortIds);
 
   const resolvedData = resolveStepExpressions(request.config, request.upstreamSteps ?? {}, payload) as Record<string, unknown>;
+  noteConnectionExpressions(request.config, resolvedData);
 
   const startedAt = new Date().toISOString();
   const startMs = Date.now();
@@ -348,27 +354,10 @@ export async function rehearseStep(rawRequest: StepRehearsalInput, options: Rehe
         options.connectionDb ??
         (typeof options.env?.DB === "object" && options.env.DB !== null && "prepare" in options.env.DB ? (options.env.DB as D1Like) : undefined) ??
         db;
-      if (typeof nameOrSelector === "string") {
-        const candidate = options.connections?.[nameOrSelector] ?? options.env?.[nameOrSelector];
-        if (candidate !== undefined && candidate !== null && typeof candidate === "object") {
-          collectConnectionSecretValues(candidate as Record<string, unknown>, trackedSecrets);
-          return candidate as T;
-        }
-      } else if (options.connections) {
-        // The request's workspace only: a selector's own workspaceId is never used.
-        const wsId = request.workspaceId;
-        const keysToTry = [
-          ...(nameOrSelector.scope === "workspace" && nameOrSelector.app ? [`workspace:${wsId}:${nameOrSelector.app}`, `workspace:${nameOrSelector.app}`] : []),
-          ...(nameOrSelector.ref ? [nameOrSelector.ref, `project:${nameOrSelector.ref}`] : []),
-          ...(nameOrSelector.app ? [nameOrSelector.app] : []),
-        ];
-        for (const k of keysToTry) {
-          const candidate = options.connections[k];
-          if (candidate !== undefined && candidate !== null && typeof candidate === "object") {
-            collectConnectionSecretValues(candidate as Record<string, unknown>, trackedSecrets);
-            return candidate as T;
-          }
-        }
+      const handedIn = handedInConnection(options.connections, nameOrSelector, request.workspaceId) ?? envConnection(options.env, nameOrSelector);
+      if (handedIn) {
+        collectConnectionSecretValues(handedIn, trackedSecrets);
+        return handedIn as T;
       }
       if (connectionDb) {
         const inferredApp = request.nodeType.startsWith("int:") ? request.nodeType.slice("int:".length).split(".")[0] : undefined;
@@ -908,9 +897,10 @@ function sentForRealIn(
     .filter((n) => {
       const out = runResult.outputs[n.id];
       if (out) return out.fromPinned !== true && !request.reusedNodeIds?.includes(n.id);
-      // An app operation asks for its connection before it calls the app: refused one, it reached nothing.
+      // An app operation asks for its connection before it calls the app: refused one, or without the one it names, it reached nothing.
       const isAppOperation = n.type === "integration.operation" || n.type.startsWith("int:");
-      if (isAppOperation && runResult.failed[n.id]?.includes(CONNECTION_NOT_CONFIRMED)) return false;
+      const failure = runResult.failed[n.id];
+      if (isAppOperation && (failure?.includes(CONNECTION_NOT_CONFIRMED) || failure?.startsWith(CONNECTION_MISSING))) return false;
       return Object.hasOwn(runResult.failed, n.id);
     })
     .map((n) => n.id);

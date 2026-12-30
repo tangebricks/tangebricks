@@ -4,6 +4,7 @@
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 import { applyMigration } from "@tangebricks/sdk";
+import { redactTelemetryString } from "@tangebricks/telemetry";
 import type { D1Like, Executor } from "@tangebricks/sdk";
 import { upsertSealedConnection } from "@tangebricks/runtime";
 import approvalsSql from "../migrations/0006_approval_requests.sql?raw";
@@ -245,6 +246,37 @@ describe("a run in Studio and the project's stored connections", () => {
     for (const word of ["slack", "basic", "default"]) expect(values).not.toContain(word);
   });
 
+  it("redacts short secrets in nested fields, copies in capitals and pairs under any field names, and leaves ordinary words", () => {
+    const values = new Set<string>();
+    addCredentialValues(
+      {
+        app: "acme",
+        accountSid: "AC0001",
+        authToken: "Tok-9f8e7d",
+        login: {
+          user: "jo",
+          pass: "p4s",
+          accountPin: "4821",
+          region: "eu-1",
+          branch: "main",
+          year: "2026",
+          currencyCode: "USD",
+          sortKey: "date",
+          passwd: "abc1",
+        },
+        team: "Marketing",
+      },
+      values,
+    );
+    for (const value of ["AC0001", "p4s", "4821", "abc1", "TOK-9F8E7D", "tok-9f8e7d", btoa("AC0001:Tok-9f8e7d"), btoa("Tok-9f8e7d:"), btoa("jo:p4s")]) {
+      expect(values, value).toContain(value);
+    }
+    const text = redactTelemetryString(`echo TOK-9F8E7D pin 4821 basic ${btoa("AC0001:Tok-9f8e7d")} on main in eu-1, 2026, acme, USD, date, marketing`, {
+      secretValues: values,
+    });
+    expect(text).toBe("echo [REDACTED] pin [REDACTED] basic [REDACTED] on main in eu-1, 2026, acme, USD, date, marketing");
+  });
+
   it("another project's or another workspace's connection is not found, by name or by app", async () => {
     const w = await runnable();
     await keep((await world()).project, { ref: "sec_run" });
@@ -372,6 +404,33 @@ describe("leftovers of secret rotation", () => {
     expect(rows).toHaveLength(3);
     expect(rows[0]).toBe(rows[2]);
     expect(rows[0]).not.toBe(rows[1]);
+  });
+
+  it("so do the rows of a binding, a removed binding, and an app sign-in", async () => {
+    const w = await world();
+    const headers = { "cf-connecting-ip": "203.0.113.7" };
+    const hashOf = async (action: string) =>
+      (
+        await db.prepare("SELECT ip_hash FROM studio_audit_logs WHERE project_id = ? AND action = ?").bind(w.project, action).all<{ ip_hash: string }>()
+      ).results!.map((r) => r.ip_hash);
+    const save = (path: string, body: Record<string, unknown>) => call(`/api/projects/${w.project}/${path}`, { ...w, headers, body });
+    const own = { ref: "sec_own", label: "Key", value: "value_123456" };
+    expect((await save("secrets", own)).status).toBe(200);
+    const [address] = await hashOf("secret.upsert");
+    // A binding is recorded here when it is refused; one that is made is a revision of the blueprint.
+    const bindTarget = { targetKind: "brick", targetId: "no-such-brick", secretName: "KEY" };
+    expect((await save("secrets", { ...own, bindTarget })).body.error.code).toBe("SECRET_SAVED_NOT_BOUND");
+    expect((await save("connections", { ...own, ref: "sec_app", app: "slack", authType: "apiKey", bindTarget })).body.error.code).toBe(
+      "SECRET_SAVED_NOT_BOUND",
+    );
+    expect(await hashOf("secret.bind")).toEqual([address, address]);
+    const start = await save("connections/oauth/slack/start", { ref: "sec_signin" });
+    const back = await call(`/api/connections/oauth/slack/callback?state=${encodeURIComponent(start.body.state as string)}&code=studio_local_code_a1`, {
+      ...w,
+      headers,
+    });
+    expect(back.status, back.text).toBe(200);
+    expect(await hashOf("connection.oauth_connected")).toEqual([address]);
   });
 
   it("a rollback names each secret it leaves, before and in its sentence", async () => {
