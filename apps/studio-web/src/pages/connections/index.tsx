@@ -501,7 +501,7 @@ export function ConnectionsPage() {
           onRepair={() => setRepair("after-sheet")}
         />
       ) : null}
-      {repair === "open" ? <EnvironmentRepairDialog projectId={projectId} onClose={() => setRepair("closed")} /> : null}
+      {repair === "open" ? <EnvironmentRepairDialog key={projectId} projectId={projectId} onClose={() => setRepair("closed")} /> : null}
     </div>
   );
 }

@@ -135,3 +135,26 @@ export async function refuseChangedMove(
     { status: 409 },
   );
 }
+
+/**
+ * A move that stopped before production, after the preview was deployed: the answer says where the preview is and why
+ * production is not. The sandbox stays, and an approval that allowed the move stays used.
+ */
+export function stoppedAtProduction(
+  request: Request,
+  preview: { deployId: string; environment: ProjectEnvironmentTargetRecord; deployment: { url: string } },
+  reason: unknown,
+): Response {
+  keepApprovalSpent(request);
+  const { accountId } = preview.environment.target;
+  const { code, message } = (reason ?? {}) as { code?: string; message?: string };
+  const error = {
+    code: "MOVE_STOPPED_AT_PRODUCTION",
+    message: `Preview was deployed to the Cloudflare account ${preview.environment.accountName} (${accountId}): ${preview.deployment.url}. Production was not deployed: ${message ?? code ?? "its plan could not be made."} The sandbox was kept.`,
+    reason: code ?? null,
+    previewDeployId: preview.deployId,
+    accountId,
+    workerUrl: preview.deployment.url,
+  };
+  return Response.json({ ok: false, error }, { status: 409 });
+}

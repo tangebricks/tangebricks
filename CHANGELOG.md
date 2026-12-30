@@ -102,12 +102,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   answer is 409 `DEPLOYMENT_ACCOUNT_CHANGED` (or `DEPLOYMENT_NOT_RECORDED` when the environment is gone), and it and the
   audit log name what was made and where: the account, the app's address, the Worker, the database, the queues and any
   data restored. An approval used for it stays used. A move goes only to the account it named. A rollback review whose
-  environment changed meanwhile answers 409 `ENVIRONMENT_CHANGED`.
+  environment changed meanwhile answers 409 `ENVIRONMENT_CHANGED`. The environment and its history are now written
+  together; if that fails after the app was changed, the answer is 500 `DEPLOYMENT_SAVE_FAILED` with the same facts.
+- **A move from the sandbox that stops before production says so.** It answers 409 `MOVE_STOPPED_AT_PRODUCTION` with where
+  the preview is and why production was not deployed, and it keeps the sandbox.
+- **An approval of a deploy, promotion or rollback names its Cloudflare account and holds for that account only.** Approvals
+  still waiting, or given and not used, when you update must be asked for again.
 - **Studio's Connections page can remove deploy settings recorded under another organization.** It says when a project has
   them, and an owner reads what is lost and what stays before confirming. Until now this was only in the API.
 - **D1 restore points say which organization they belong to.** Older ones get it from the deployment history or the audit
-  log. One whose organization is not on record is no longer offered for a rollback with `restoreData`; its bookmark can
-  still be restored by hand, as `docs/runbooks/d1-restore.md` says.
+  log. When the first one after the target has no organization on record, a rollback with `restoreData` is refused and no
+  later one is used in its place; its bookmark can still be restored by hand, as `docs/runbooks/d1-restore.md` says.
 - **Studio's audit log keeps refusals of people outside the organization short.** Each shows who, the action and the reason,
   and there is a daily limit; a row says when it was reached. Refusals of members are recorded as before.
 - **Two sign-ins with the same GitHub or Google account at the same moment both work.** They could leave the user with a

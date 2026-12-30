@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { describeError, describeFailedStep } from "../src/copy/errors.ts";
 import { ConnectionsPage } from "../src/pages/connections/index.tsx";
@@ -19,7 +19,10 @@ interface Server {
   /** The answer of the next POST, when it is a refusal. */
   refusal?: Response;
   /** What needs the repair after that refusal. */
-  after?: string[];
+  after?: string[] | "fails";
+  /** The next POST removes the settings, and its answer is lost. */
+  lost?: boolean;
+  reviewFails?: boolean;
   asked: number;
   sent: unknown[];
 }
@@ -34,14 +37,17 @@ function open(role: StudioOrgRole, over: Partial<Server> = {}): Server {
         const { refusal } = server;
         if (refusal) {
           delete server.refusal;
-          server.toRepair = server.after ?? server.toRepair;
+          if (server.after === "fails") server.reviewFails = true;
+          else server.toRepair = server.after ?? server.toRepair;
           return refusal;
         }
         const removed = server.toRepair;
         server.toRepair = [];
+        if (server.lost) throw new TypeError("Failed to fetch");
         return json({ ok: true, project: "acme-billing", removed });
       }
       server.asked += 1;
+      if (server.reviewFails) return json({ error: { code: "INTERNAL_ERROR", message: "No" } }, 500);
       const environments = server.toRepair;
       return json({ project: "acme-billing", needed: environments.length > 0, environments, lost: LOST, kept: KEPT });
     }
@@ -136,6 +142,36 @@ describe("Repair of saved deploy settings (story 14.30)", () => {
     expect(screen.queryByRole("dialog", { name: "Connect Cloudflare" })).toBeNull();
   });
 
+  it("an answer that never arrived is not called a refusal", async () => {
+    const server = open("owner", { lost: true });
+    fireEvent.click(await screen.findByTestId("environment-repair-open"));
+    const box = await dialog();
+    fireEvent.click(await within(box).findByTestId("environment-repair-confirm"));
+    const alert = await within(box).findByRole("alert");
+    expect(alert.textContent).toContain("may be removed already");
+    expect(alert.textContent).not.toContain("weren't removed");
+    await waitFor(() => expect(box.textContent).toContain("There is nothing to remove"));
+    expect(server.sent).toHaveLength(1);
+  });
+
+  it("nothing can be confirmed when what it removes could not be loaded again", async () => {
+    open("owner", { refusal: json({ error: { code: "REPAIR_CHANGED", message: "Look again" } }, 409), after: "fails" });
+    fireEvent.click(await screen.findByTestId("environment-repair-open"));
+    const box = await dialog();
+    fireEvent.click(await within(box).findByTestId("environment-repair-confirm"));
+    await waitFor(() => expect(within(box).queryByTestId("environment-repair-confirm")).toBeNull());
+    expect(within(box).queryByTestId("environment-repair-lost")).toBeNull();
+  });
+
+  it("another project does not show the last one's answer", async () => {
+    open("owner", { refusal: json({ error: { code: "REPAIR_CHANGED", message: "Look again" } }, 409) });
+    fireEvent.click(await screen.findByTestId("environment-repair-open"));
+    fireEvent.click(await within(await dialog()).findByTestId("environment-repair-confirm"));
+    await within(await dialog()).findByRole("alert");
+    act(() => useStudioStore.setState({ activeProjectId: "acme-other" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  });
+
   it("no notice when nothing needs it", async () => {
     open("owner", { toRepair: [] });
     await screen.findByTestId("connect-cloudflare-button");
@@ -146,7 +182,7 @@ describe("Repair of saved deploy settings (story 14.30)", () => {
 describe("A deploy that was not recorded", () => {
   it("shows what was made and where, not only in Details", () => {
     const message = "The app was changed in the Cloudflare account Acme (acc). What is there: Worker px-a-preview.";
-    for (const code of ["DEPLOYMENT_ACCOUNT_CHANGED", "DEPLOYMENT_NOT_RECORDED"]) {
+    for (const code of ["DEPLOYMENT_ACCOUNT_CHANGED", "DEPLOYMENT_NOT_RECORDED", "DEPLOYMENT_SAVE_FAILED"]) {
       expect(describeFailedStep({ code, message }).sentence).toBe(message);
       expect(describeError({ code, message }).text).toContain(message);
       expect(describeFailedStep({ code }).sentence).toContain("The app was changed on Cloudflare");

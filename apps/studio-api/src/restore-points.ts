@@ -42,7 +42,7 @@ async function ensureRestorePointTable(db: D1Like): Promise<void> {
 
 /**
  * Gives a project's restore points without an organization the one that is on record for the same deploy: its row in the
- * deployment history, or the audit row of a deploy that failed. One with neither stays without, and is not read.
+ * deployment history, or the audit row of a deploy that failed. One with neither stays without, and is not restored.
  */
 async function fillOrganizations(db: D1Like, project: string): Promise<void> {
   const missing = await db.prepare("SELECT 1 AS hit FROM deploy_restore_points WHERE project_id = ? AND org_id IS NULL LIMIT 1").bind(project).first();
@@ -77,28 +77,36 @@ export async function recordRestorePoint(
 
 /**
  * The restore point for a data rollback to `target`: the first bookmark this environment took, after the target
- * deployment, before applying a migration (from any deploy of `orgId`, including one that failed after migrating). Null
- * when none.
+ * deployment, before applying a migration (from any deploy, including one that failed after migrating). Null when none.
+ *
+ * Only the first one is the database as the target left it. So when that one is not provably `orgId`'s, the answer is
+ * "unproven" and never the next one, which was taken after another migration. The only ones passed over are those known to
+ * be another organization's on another database: they say nothing about this one.
  */
 export async function findRestorePoint(
   db: D1Like,
-  environment: { orgId: string; project: string; envName: string },
+  environment: { orgId: string; project: string; envName: string; databaseId: string | null },
   target: { deploy_id: string; created_at: string },
-): Promise<RestorePoint | null> {
-  const { orgId, project, envName } = environment;
+): Promise<RestorePoint | "unproven" | null> {
+  const { orgId, project, envName, databaseId } = environment;
   await ensureRestorePointTable(db);
   await fillOrganizations(db, project);
   const row = await db
     .prepare(
-      `SELECT deploy_id, database_id, bookmark, created_at
+      `SELECT deploy_id, database_id, bookmark, created_at,
+         (org_id IS ?
+           AND EXISTS (SELECT 1 FROM projects WHERE projects.project_id = deploy_restore_points.project_id AND projects.org_id = deploy_restore_points.org_id)
+           AND NOT EXISTS (SELECT 1 FROM deployments WHERE deployments.deploy_id = deploy_restore_points.deploy_id AND NOT ${DEPLOYMENT_OF_PROJECT_ORG})
+         ) AS proven
        FROM deploy_restore_points
-       WHERE project_id = ? AND org_id = ? AND env_name = ? AND deploy_id != ? AND created_at >= ?
-         AND EXISTS (SELECT 1 FROM projects WHERE projects.project_id = deploy_restore_points.project_id AND projects.org_id = deploy_restore_points.org_id)
-         AND NOT EXISTS (SELECT 1 FROM deployments WHERE deployments.deploy_id = deploy_restore_points.deploy_id AND NOT ${DEPLOYMENT_OF_PROJECT_ORG})
+       WHERE project_id = ? AND env_name = ? AND deploy_id != ? AND created_at >= ?
+         AND NOT (org_id IS NOT NULL AND org_id != ? AND database_id IS NOT ?)
        ORDER BY created_at ASC, rowid ASC
        LIMIT 1`,
     )
-    .bind(project, orgId, envName, target.deploy_id, target.created_at)
-    .first<{ deploy_id: string; database_id: string; bookmark: string; created_at: string }>();
-  return row ? { deploymentId: row.deploy_id, createdAt: row.created_at, bookmark: row.bookmark, databaseId: row.database_id } : null;
+    .bind(orgId, project, envName, target.deploy_id, target.created_at, orgId, databaseId)
+    .first<{ deploy_id: string; database_id: string; bookmark: string; created_at: string; proven: number }>();
+  if (!row) return null;
+  if (row.proven !== 1) return "unproven";
+  return { deploymentId: row.deploy_id, createdAt: row.created_at, bookmark: row.bookmark, databaseId: row.database_id };
 }

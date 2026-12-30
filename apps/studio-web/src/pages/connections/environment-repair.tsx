@@ -1,5 +1,5 @@
 import { CONNECTIONS_COPY } from "../../copy/connections.ts";
-import { describeError } from "../../copy/errors.ts";
+import { describeError, errorCodeOf } from "../../copy/errors.ts";
 import { environmentName } from "../../copy/deploys.ts";
 import { useEnvironmentRepair, useRepairEnvironments } from "../../data/environment-repair.ts";
 import { useCan } from "../../data/permissions.ts";
@@ -59,7 +59,7 @@ export function EnvironmentRepairDialog({ projectId, onClose }: { projectId: str
   const gate = useCan("repair_environments");
   const review = useEnvironmentRepair(projectId, gate.allowed);
   const repair = useRepairEnvironments(projectId);
-  const found = review.data?.needed ? review.data : null;
+  const found = review.data?.needed && !review.isError ? review.data : null;
   const failure = repair.isError ? describeError(repair.error) : null;
   const loadFailure = review.isError ? describeError(review.error) : null;
   // A review that is being asked again is not confirmed: what it names may have changed.
@@ -119,7 +119,7 @@ export function EnvironmentRepairDialog({ projectId, onClose }: { projectId: str
             {...(loadFailure.details ? { details: loadFailure.details } : {})}
           />
         ) : null}
-        {review.data && !review.data.needed ? <p className="type-body text-text-secondary">{COPY.notNeeded}</p> : null}
+        {review.data && !review.data.needed && !review.isError ? <p className="type-body text-text-secondary">{COPY.notNeeded}</p> : null}
         {found ? (
           <>
             <Consequences testId="environment-repair-lost" title={COPY.lost} items={found.lost} />
@@ -128,7 +128,11 @@ export function EnvironmentRepairDialog({ projectId, onClose }: { projectId: str
         ) : null}
         {failure ? (
           <div role="alert">
-            <Callout variant="danger" title={COPY.failed} {...(failure.details ? { details: failure.details } : {})}>
+            <Callout
+              variant="danger"
+              title={errorCodeOf(repair.error) === "REQUEST_FAILED" ? COPY.unknown : COPY.failed}
+              {...(failure.details ? { details: failure.details } : {})}
+            >
               {failure.text}
             </Callout>
           </div>

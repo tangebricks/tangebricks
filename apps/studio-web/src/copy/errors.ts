@@ -282,6 +282,16 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
     fix: "Deploy again to put this version in the account connected now. Delete what you don't need in the other one.",
     tellsMore: true,
   },
+  DEPLOYMENT_SAVE_FAILED: {
+    sentence: "The app was changed on Cloudflare, but Studio couldn't save that.",
+    fix: "Deploy again, so Studio shows what is live.",
+    tellsMore: true,
+  },
+  MOVE_STOPPED_AT_PRODUCTION: {
+    sentence: "Preview was deployed to your Cloudflare account. Production was not, and the sandbox was kept.",
+    fix: "Fix what stopped Production, then move again.",
+    tellsMore: true,
+  },
   ENVIRONMENT_CHANGED: {
     sentence: "This environment was removed or connected to another Cloudflare account meanwhile. Nothing was changed.",
     fix: "Look at the environment again, then retry.",
@@ -544,7 +554,7 @@ export function errorText(code: string | null | undefined, options: CopyOptions 
 }
 
 /** The code an error carries: a client error class's `code`, or a body's `{ error: { code } }`. */
-function errorCodeOf(error: unknown): string | null {
+export function errorCodeOf(error: unknown): string | null {
   if (typeof error !== "object" || error === null) return null;
   const direct = (error as { code?: unknown }).code;
   if (typeof direct === "string" && direct.length > 0) return direct;
@@ -583,6 +593,11 @@ export function describeError(error: unknown): DescribedError {
   if (code && extra && copy.tellsMore) return { text: copy.fix ? `${extra} ${copy.fix}` : extra, serverMessage: extra, details: code };
   if (code) return { text: errorText(code, { withDetails: true }), serverMessage: extra, details: extra ? `${code}: ${extra}` : code };
   return { text: extra ?? errorText(null), serverMessage: null, details: null };
+}
+
+/** The app was changed on Cloudflare and Studio has no record of it: what the pages show may be old. */
+export function changedWithoutRecord(code: string | null | undefined): boolean {
+  return code === "DEPLOYMENT_ACCOUNT_CHANGED" || code === "DEPLOYMENT_NOT_RECORDED" || code === "DEPLOYMENT_SAVE_FAILED";
 }
 
 /** A failed step of a deploy, promotion or rollback: what happened, why or what to do, and the "Details". */

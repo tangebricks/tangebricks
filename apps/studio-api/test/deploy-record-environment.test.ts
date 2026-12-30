@@ -6,6 +6,7 @@ import { app } from "../src/index.ts";
 import type { StudioApiEnv } from "../src/index.ts";
 import { getStudioFakeControlPlane } from "../src/deploy-client.ts";
 import { sealDeployToken, upsertProjectDeployEnvironments } from "../src/security/token-vault.ts";
+import { before } from "./before-statement.ts";
 
 const studioEnv = env as unknown as StudioApiEnv;
 const db = studioEnv.STUDIO_DB as D1Like;
@@ -34,35 +35,6 @@ const all = async (sql: string, ...binds: unknown[]) =>
       .bind(...binds)
       .all<Record<string, any>>()
   ).results ?? [];
-
-/** The Studio with `then` run just before the first statement whose SQL matches is run. */
-function before(match: RegExp, then: () => Promise<unknown>, skip = 0): StudioApiEnv {
-  let left = skip;
-  let done = false;
-  const wrap = (statement: any): any =>
-    new Proxy(statement, {
-      get(target, key) {
-        const value = target[key];
-        if (typeof value !== "function") return value;
-        if (key === "bind") return (...args: unknown[]) => wrap(target.bind(...args));
-        return async (...args: unknown[]) => {
-          if (!done && ["run", "all", "first"].includes(String(key)) && left-- === 0) {
-            done = true;
-            await then();
-          }
-          return value.apply(target, args);
-        };
-      },
-    });
-  const wrapped = new Proxy(db as any, {
-    get(target, key) {
-      if (key === "prepare") return (sql: string) => (match.test(sql) ? wrap(target.prepare(sql)) : target.prepare(sql));
-      const value = target[key];
-      return typeof value === "function" ? value.bind(target) : value;
-    },
-  });
-  return { ...studioEnv, STUDIO_DB: wrapped };
-}
 
 /** A project with one brick, connected to a first Cloudflare account and deployed to preview twice. */
 async function world() {
@@ -119,7 +91,24 @@ async function world() {
   const history = () =>
     all("SELECT deploy_id FROM deployments WHERE project_id = ? UNION ALL SELECT deploy_id FROM project_deployments WHERE project_id = ?", project, project);
   const audits = (action: string) => all("SELECT * FROM studio_audit_logs WHERE org_id = ? AND action = ? ORDER BY rowid", orgId, action);
-  return { owner, orgId, project, path, connect, deploy, one, two, first: first!, records, history, audits };
+  const agent = async () => {
+    const issued = await call(`/api/orgs/${orgId}/mcp-tokens`, owner, {
+      clientName: "agent",
+      projectId: project,
+      scopes: ["read", "edit", "deploy", "connect"],
+    });
+    const token = issued.body.token as string;
+    /** The id of an approval for this request, given by the owner. */
+    const approved = async (url: string, body: object) => {
+      const asked = await call(url, token, body);
+      const approvalId = asked.body.error?.approvalId as string;
+      expect(approvalId, asked.text).toBeTruthy();
+      expect((await call(`${path}/approvals/${approvalId}/approve`, owner, {})).status).toBe(200);
+      return approvalId;
+    };
+    return { token, approved };
+  };
+  return { owner, orgId, project, path, connect, deploy, one, two, first: first!, records, history, audits, agent };
 }
 
 describe("an environment connected to another account while a deploy runs", () => {
@@ -173,25 +162,34 @@ describe("an environment connected to another account while a deploy runs", () =
 
   test("an agent's approval stays used: the app was changed", async () => {
     const w = await world();
-    const issued = await call(`/api/orgs/${w.orgId}/mcp-tokens`, w.owner, {
-      clientName: "agent",
-      projectId: w.project,
-      scopes: ["read", "edit", "deploy", "connect"],
-    });
+    const agent = await w.agent();
     const url = `${w.path}/environments/production/promote`;
-    const asked = await call(url, issued.body.token, {});
-    const approvalId = asked.body.error?.approvalId as string;
-    expect(approvalId, asked.text).toBeTruthy();
-    expect((await call(`${w.path}/approvals/${approvalId}/approve`, w.owner, {})).status).toBe(200);
+    const approvalId = await agent.approved(url, {});
     const res = await call(
       url,
-      issued.body.token,
+      agent.token,
       { approvalId },
       before(NEW_RECORD, () => w.connect(OTHER_ACCOUNT)),
     );
     expect(res.body.error?.code, res.text).toBe("DEPLOYMENT_ACCOUNT_CHANGED");
     expect(await all("SELECT status FROM studio_approval_requests WHERE id = ?", approvalId)).toEqual([{ status: "consumed" }]);
   });
+});
+
+test.each([
+  ["deploy", "preview"],
+  ["promote", "production"],
+  ["rollback", "preview"],
+] as const)("an approval for %s holds for the account it was given for", async (kind, envName) => {
+  const w = await world();
+  const agent = await w.agent();
+  const url = `${w.path}/environments/${envName}/${kind}`;
+  const body = kind === "rollback" ? { targetDeploymentId: w.one.body.deployId } : {};
+  const approvalId = await agent.approved(url, body);
+  await db.prepare("UPDATE project_environments SET account_id = ? WHERE project_id = ?").bind(OTHER_ACCOUNT, w.project).run();
+  const res = await call(url, agent.token, { ...body, approvalId });
+  expect(res.status, res.text).toBe(409);
+  expect(getStudioFakeControlPlane(OTHER_ACCOUNT, studioEnv).inspectWorker(OTHER_ACCOUNT, `px-${w.project}-${envName}`)).toBeFalsy();
 });
 
 describe("a move from the sandbox to an account", () => {
@@ -220,15 +218,81 @@ describe("a move from the sandbox to an account", () => {
     expect(await all("SELECT status FROM studio_sandboxes WHERE project_id = ? AND destroyed_at IS NULL", w.project)).toHaveLength(1);
   });
 
+  test("production that cannot be planned: the move says so, and the sandbox stays", async () => {
+    const w = await world();
+    expect((await call(`${w.path}/sandbox/deploy`, w.owner, {})).status).toBe(200);
+    const remove = () => db.prepare("DELETE FROM project_environments WHERE project_id = ? AND env_name = 'production'").bind(w.project).run();
+    const res = await move(w, before(NEW_RECORD, remove, 0, true));
+    expect([res.status, res.body.error?.code], res.text).toEqual([409, "MOVE_STOPPED_AT_PRODUCTION"]);
+    expect(await all("SELECT status FROM studio_sandboxes WHERE project_id = ? AND destroyed_at IS NULL", w.project)).toHaveLength(1);
+  });
+
   test("production goes only to the account the move named", async () => {
     const w = await world();
     expect((await call(`${w.path}/sandbox/deploy`, w.owner, {})).status).toBe(200);
     const res = await move(
       w,
-      before(/INSERT INTO deployments \(/, () => w.connect(OTHER_ACCOUNT)),
+      before(NEW_RECORD, () => w.connect(OTHER_ACCOUNT), 0, true),
     );
-    expect([res.status, res.body.error?.code], res.text).toEqual([409, "CONFLICT"]);
+    expect([res.status, res.body.error?.code, res.body.error?.reason], res.text).toEqual([409, "MOVE_STOPPED_AT_PRODUCTION", "CONFLICT"]);
+    expect(res.body.error.message).toContain(MOVED_TO);
+    expect(res.body.error.message).toContain(res.body.error.workerUrl);
     expect(getStudioFakeControlPlane(OTHER_ACCOUNT, studioEnv).inspectWorker(OTHER_ACCOUNT, `px-${w.project}-production`)).toBeFalsy();
+  });
+});
+
+describe("a record that cannot be written", () => {
+  const broken = async () => {
+    throw new Error("D1_ERROR: made up");
+  };
+
+  test("the answer and the log say what was made, nothing is half written, and an approval stays used", async () => {
+    const w = await world();
+    const [saved, history] = [await w.records("production"), await w.history()];
+    const agent = await w.agent();
+    const url = `${w.path}/environments/production/promote`;
+    const approvalId = await agent.approved(url, {});
+    const res = await call(url, agent.token, { approvalId }, before(NEW_RECORD, broken));
+    expect([res.status, res.body.error?.code], res.text).toEqual([500, "DEPLOYMENT_SAVE_FAILED"]);
+    for (const said of [res.body.error.workerUrl, `px-${w.project}-production`, w.first.account_id]) expect(res.body.error.message).toContain(said);
+    expect(res.text).not.toContain("made up");
+    expect(await w.records("production")).toEqual(saved);
+    expect(await w.history()).toEqual(history);
+    expect(JSON.parse((await w.audits("environment.promote")).at(-1)!.details_json)).toMatchObject({
+      code: "DEPLOYMENT_SAVE_FAILED",
+      worker: res.body.error.worker,
+    });
+    expect(await all("SELECT status FROM studio_approval_requests WHERE id = ?", approvalId)).toEqual([{ status: "consumed" }]);
+  });
+
+  test("the history is written with the environment or not at all", async () => {
+    const w = await world();
+    const [saved, history] = [await w.records("preview"), await w.history()];
+    await db
+      .prepare(`CREATE TRIGGER no_history_${tag()} BEFORE INSERT ON deployments WHEN NEW.project_id = '${w.project}' BEGIN SELECT RAISE(ABORT, 'no'); END`)
+      .run();
+    expect((await w.deploy()).body.error?.code).toBe("DEPLOYMENT_SAVE_FAILED");
+    expect(await w.records("preview")).toEqual(saved);
+    expect(await w.history()).toEqual(history);
+  });
+
+  test("when only the answer of the write was lost, the deploy is recorded and succeeds", async () => {
+    const w = await world();
+    const lost = new Proxy(db as any, {
+      get(target, key) {
+        if (key === "batch")
+          return async (statements: unknown[]) => {
+            const answer = await target.batch(statements);
+            if (statements.length === 3) throw new Error("connection lost");
+            return answer;
+          };
+        const value = target[key];
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const res = await w.deploy({}, { ...studioEnv, STUDIO_DB: lost });
+    expect(res.status, res.text).toBe(200);
+    expect((await w.history()).filter((h) => h.deploy_id === res.body.deployId)).toHaveLength(2);
   });
 });
 
@@ -294,6 +358,27 @@ describe("the data of a rollback", () => {
       expect((await w.records("preview"))[0]!.deployed_state_json).toBe(saved);
       const row = (await w.audits("environment.rollback.restore_data")).at(-1)!;
       expect(JSON.parse(row.details_json)).toMatchObject({ notRecorded: true, accountId: w.first.account_id });
+    } finally {
+      delete w.cp.restoreD1;
+    }
+  });
+
+  test("code put back that cannot be saved is still reported as put back", async () => {
+    const w = await migrated(DROPS);
+    w.cp.restoreD1 = async () => {
+      throw new Error("time travel unavailable");
+    };
+    try {
+      const res = await w.rollback(
+        RESTORE,
+        before(STATE_ONLY, async () => {
+          throw new Error("D1_ERROR: made up");
+        }),
+      );
+      expect([res.status, res.body.error?.code, res.body.error?.codeRolledBack], res.text).toEqual([502, "DATA_RESTORE_FAILED", false]);
+      expect(res.body.error.message).toContain("couldn't save");
+      expect((await w.records("preview"))[0]!.build_hash).toBeTruthy();
+      expect(await w.audits("environment.rollback")).toEqual([]);
     } finally {
       delete w.cp.restoreD1;
     }

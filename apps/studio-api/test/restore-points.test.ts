@@ -16,7 +16,10 @@ const run = (sql: string, ...binds: unknown[]) =>
     .run();
 let project = "";
 const point = (deployId: string) => ({ project, envName: "preview", deployId, databaseId: `db-${deployId}`, bookmark: `bm-${deployId}` });
-const find = async (orgId: string) => (await findRestorePoint(db, { orgId, project, envName: "preview" }, TARGET))?.deploymentId ?? null;
+const find = async (orgId: string, databaseId = "db-now") => {
+  const found = await findRestorePoint(db, { orgId, project, envName: "preview", databaseId }, TARGET);
+  return found && found !== "unproven" ? found.deploymentId : found;
+};
 
 /** The table as it was made before it had an organization, with these deploys' points in it. */
 async function oldTable(...deployIds: string[]) {
@@ -49,14 +52,14 @@ describe("restore points", () => {
     await recordRestorePoint(db, { orgId: "org_other", ...point("dep_theirs") });
     expect(await find("org_own")).toBeNull();
     // Nor by the organization that took it, once the project is another's.
-    expect(await find("org_other")).toBeNull();
+    expect(await find("org_other")).toBe("unproven");
     await recordRestorePoint(db, { orgId: "org_own", ...point("dep_own") });
     expect(await find("org_own")).toBe("dep_own");
   });
 
   test("an old one gets the organization of its deploy: from the history, or from the log of a failed deploy", async () => {
     const [history, log, theirs, unknown] = ["history", "log", "theirs", "unknown"].map((name) => `dep_${name}_${project}`) as [string, string, string, string];
-    await oldTable(unknown, theirs, log, history);
+    await oldTable(theirs, log, history, unknown);
     await run(
       `INSERT INTO deployments (deploy_id, project_id, org_id, env_name, revision, build_hash, code_hash, graph_hash, action, status, worker_url, version_id, database_id, actor_id, state_json, created_at)
        VALUES (?, ?, 'org_own', 'preview', 1, 'b', 'c', 'g', 'deploy', 'succeeded', 'u', 'v', 'd', 'u', '{}', '2026-02-01')`,
@@ -68,16 +71,26 @@ describe("restore points", () => {
     expect(await find("org_own")).toBe(log);
     const rows = await db.prepare("SELECT deploy_id, org_id FROM deploy_restore_points WHERE project_id = ?").bind(project).all();
     expect(rows.results).toEqual([
-      { deploy_id: unknown, org_id: null },
       { deploy_id: theirs, org_id: "org_other" },
       { deploy_id: log, org_id: "org_own" },
       { deploy_id: history, org_id: "org_own" },
+      { deploy_id: unknown, org_id: null },
     ]);
   });
 
   test("one whose organization is not known is not used", async () => {
     await oldTable("dep_unknown");
-    expect(await find("org_own")).toBeNull();
+    expect(await find("org_own")).toBe("unproven");
+  });
+
+  test.each([
+    ["an unknown one", undefined],
+    ["another organization's", "org_other"],
+  ])("a later one is never used in place of the first: %s comes first on the same database", async (_name, orgId) => {
+    await oldTable("dep_first");
+    if (orgId) await failed(orgId, "dep_first");
+    await recordRestorePoint(db, { orgId: "org_own", ...point("dep_later"), databaseId: "db-dep_first" });
+    expect(await find("org_own", "db-dep_first")).toBe("unproven");
   });
 
   test("an old table gets the column once, also when two requests come together", async () => {

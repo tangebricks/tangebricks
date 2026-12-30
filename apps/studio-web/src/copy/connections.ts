@@ -73,6 +73,7 @@ export const CONNECTIONS_COPY = {
     confirm: "Remove settings",
     removing: "Wait until the settings are removed.",
     failed: "The settings weren't removed",
+    unknown: "Studio's answer didn't arrive, so the settings may be removed already",
     done: "The saved deploy settings were removed. Check the Cloudflare account, then read the plan before you deploy.",
     close: "Close",
   },

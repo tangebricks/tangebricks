@@ -72,7 +72,7 @@ import { inboxTargetOf } from "./inbox-events.ts";
 import { authorizeOrgTokenCustody } from "./org-token-custody.ts";
 import { DEPLOYMENT_OF_PROJECT_ORG, refuseConnectingProject } from "./project-org.ts";
 import { findRestorePoint, recordRestorePoint } from "./restore-points.ts";
-import { environmentChangedMeanwhile, recordOnEnvironment, saveDeployedState, unsavedRevert } from "./unrecorded-deployment.ts";
+import { environmentChangedMeanwhile, recordOnEnvironment, saveDeployedState, saveRevert } from "./unrecorded-deployment.ts";
 import { createEnvironmentRepairRoutes, readEnvironmentsAndRepair } from "./routes/environment-repair.ts";
 import { verifyDeployTokenForRoute } from "./deploy-token-verification.ts";
 import { createCloudflareTokenConnectRoutes } from "./routes/cloudflare-token-connect.ts";
@@ -99,7 +99,7 @@ import { createHealthRoutes } from "./routes/health.ts";
 import { createLogRoutes } from "./routes/logs.ts";
 import { createProjectRoutes } from "./routes/projects.ts";
 import { createProjectListRoutes } from "./routes/project-list.ts";
-import { moveApprovalOf, moveDestination, plannedEnvironment, refuseChangedMove } from "./move-approval.ts";
+import { moveApprovalOf, moveDestination, plannedEnvironment, refuseChangedMove, stoppedAtProduction } from "./move-approval.ts";
 import { changeAuditStatus, recordedAfter } from "./recorded-after.ts";
 import { createProjectHistoryRoutes } from "./routes/project-history.ts";
 import { createProjectSettingsRoutes } from "./routes/project-settings.ts";
@@ -6399,7 +6399,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       }
     | {
         ok: false;
-        status: 404 | 422;
+        status: 404 | 409 | 422;
         error: {
           code: string;
           message: string;
@@ -6690,7 +6690,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           ...deployedState,
           pendingCustomMigrations,
         };
-        await saveDeployedState(db, envRecord, nextDeployedState);
+        if (!(await saveDeployedState(db, envRecord, nextDeployedState))) return { ...environmentChangedMeanwhile(params.envName), status: 409 };
       }
     }
 
@@ -7832,64 +7832,9 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       deployId,
       action: params.actionOverride === "promote" ? "environment.promote" : "environment.deploy",
       record: { revision: shippedRevision, buildHash: ctx.buildHash, codeHash: ctx.codeHash, graphHash: ctx.graphHash, state: nextDeployedState, at: nowIso },
+      history: { action: applyResult.action, reusedCachedBuild, liveWithoutRedeploy: applyResult.liveWithoutRedeploy, noChanges: applyResult.noChanges },
       made: applyResult,
     });
-
-    await db
-      .prepare(
-        `INSERT INTO project_deployments (
-           deploy_id, project_id, org_id, env_name, revision, build_hash, code_hash, graph_hash,
-           action, worker_url, version_id, database_id, actor_id, state_json, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        deployId,
-        project,
-        orgId,
-        envName,
-        shippedRevision,
-        ctx.buildHash,
-        ctx.codeHash,
-        ctx.graphHash,
-        applyResult.action,
-        applyResult.url,
-        applyResult.versionId,
-        applyResult.databaseId,
-        caller.author.id,
-        JSON.stringify(nextDeployedState),
-        nowIso,
-      )
-      .run();
-
-    await db
-      .prepare(
-        `INSERT INTO deployments (
-           deploy_id, project_id, org_id, env_name, revision, build_hash, code_hash, graph_hash,
-           action, status, reused_cached_build, live_without_redeploy, no_changes,
-           worker_url, version_id, database_id, actor_id, state_json, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'succeeded', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        deployId,
-        project,
-        orgId,
-        envName,
-        shippedRevision,
-        ctx.buildHash,
-        ctx.codeHash,
-        ctx.graphHash,
-        applyResult.action,
-        reusedCachedBuild ? 1 : 0,
-        applyResult.liveWithoutRedeploy ? 1 : 0,
-        applyResult.noChanges ? 1 : 0,
-        applyResult.url,
-        applyResult.versionId,
-        applyResult.databaseId,
-        caller.author.id,
-        JSON.stringify(nextDeployedState),
-        nowIso,
-      )
-      .run();
 
     await stub
       .fetch(`http://blueprint-do/deploy-broadcast?project=${encodeURIComponent(project)}`, {
@@ -8431,17 +8376,16 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           migrations: deployMigrations,
           ...(bodyData?.confirmDestructive !== undefined ? { confirmDestructive: bodyData.confirmDestructive } : {}),
           ...(bodyData?.confirmedMigrationNames ? { confirmedMigrationNames: bodyData.confirmedMigrationNames } : {}),
-          ...(generateSecrets.length > 0 || bodyData?.acknowledgeUpgrades?.length
-            ? {
-                extra: {
-                  ...(generateSecrets.length > 0 ? { generateSecrets } : {}),
-                  // Story 6.1: the major upgrades this deploy acknowledges are part of what is approved.
-                  ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } : {}),
-                },
-              }
-            : {}),
+          extra: {
+            accountId: ctx.envRecord.target.accountId,
+            ...(generateSecrets.length > 0 ? { generateSecrets } : {}),
+            // Story 6.1: the major upgrades this deploy acknowledges are part of what is approved.
+            ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } : {}),
+          },
         }),
         summary: {
+          accountId: ctx.envRecord.target.accountId,
+          accountName: ctx.envRecord.accountName,
           planAction: ctx.plan.action,
           revision: ctx.current.revision,
           deployedRev: ctx.envRecord.deployedRev,
@@ -8823,9 +8767,14 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           migrations: promoteMigrations,
           ...(bodyData?.confirmDestructive !== undefined ? { confirmDestructive: bodyData.confirmDestructive } : {}),
           ...(bodyData?.confirmedMigrationNames ? { confirmedMigrationNames: bodyData.confirmedMigrationNames } : {}),
-          ...(bodyData?.acknowledgeUpgrades?.length ? { extra: { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } } : {}),
+          extra: {
+            accountId: ctx.envRecord.target.accountId,
+            ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } : {}),
+          },
         }),
         summary: {
+          accountId: ctx.envRecord.target.accountId,
+          accountName: ctx.envRecord.accountName,
           planAction: ctx.plan.action,
           promotedFromEnv: "preview",
           revision: shippedRevision ?? ctx.current.revision,
@@ -10042,22 +9991,22 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         preferredBuildHash: sandboxSummary.buildHash,
         persistCustomMigrations: false,
       });
-      if (prodCtx.ok) {
-        const changedProduction = await refuseChangedMove(c.req.raw, move, "production", prodCtx);
-        if (changedProduction) return changedProduction;
-        byocProductionResult = await executeEnvironmentDeployment({
-          env: c.env,
-          project,
-          orgId: authz.orgId,
-          envName: "production",
-          caller: resolved.caller,
-          ctx: prodCtx,
-          actionOverride: "promote",
-          promotedFromEnv: "preview",
-          reusedCachedBuild: true,
-          ...sandboxRevision(prodCtx.buildHash),
-        });
-      }
+      const stopped = (reason: unknown) => stoppedAtProduction(c.req.raw, { ...byocPreviewResult, environment: ctx.envRecord }, reason);
+      if (!prodCtx.ok) return stopped(prodCtx.error);
+      const changedProduction = await refuseChangedMove(c.req.raw, move, "production", prodCtx);
+      if (changedProduction) return stopped(((await changedProduction.json()) as { error: unknown }).error);
+      byocProductionResult = await executeEnvironmentDeployment({
+        env: c.env,
+        project,
+        orgId: authz.orgId,
+        envName: "production",
+        caller: resolved.caller,
+        ctx: prodCtx,
+        actionOverride: "promote",
+        promotedFromEnv: "preview",
+        reusedCachedBuild: true,
+        ...sandboxRevision(prodCtx.buildHash),
+      });
     }
 
     // Step 5: Retire and destroy the ephemeral HostedSandboxTarget resources
@@ -10315,7 +10264,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     | { available: false; code: "NO_RESTORE_POINT" | "RESTORE_POINT_EXPIRED"; reason: string };
 
   function dataRestoreOptionOf(
-    point: { deploymentId: string; createdAt: string; databaseId: string } | null,
+    point: Awaited<ReturnType<typeof findRestorePoint>>,
     envName: string,
     targetDeploymentId: string,
     currentDatabaseId: string | null,
@@ -10326,6 +10275,12 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         available: false,
         code: "NO_RESTORE_POINT",
         reason: `No D1 restore point exists after deployment ${targetDeploymentId}: no later deployment of ${envName} applied a migration to an existing database, so there is no snapshot to go back to.`,
+      };
+    if (point === "unproven")
+      return {
+        available: false,
+        code: "NO_RESTORE_POINT",
+        reason: `The first D1 restore point after deployment ${targetDeploymentId} can't be shown to belong to this organization, and a later one would hold other data, so there is no snapshot to go back to.`,
       };
     // Story 6.4 review: a bookmark of another database (the environment's database was recreated since) restores nothing
     // the environment uses.
@@ -10715,13 +10670,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     // Story 6.4: the code goes back by default and the data is kept. Restoring the data is opt-in: the bookmark taken
     // before the migrations of the deployment being undone, with its loss window stated before anything runs.
     const restoreData = bodyData.restoreData === true;
-    const dataRestore = dataRestoreOptionOf(
-      await findRestorePoint(db, { orgId: authz.orgId, project, envName }, targetRow),
-      envName,
-      targetRow.deploy_id,
-      currentDeployedState.databaseId ?? null,
-      Date.now(),
-    );
+    const foundPoint = await findRestorePoint(db, { orgId: authz.orgId, project, envName, databaseId: currentDeployedState.databaseId ?? null }, targetRow);
+    const dataRestore = dataRestoreOptionOf(foundPoint, envName, targetRow.deploy_id, currentDeployedState.databaseId ?? null, Date.now());
     const review = rollbackReviewOf(restoreData, schema, dataRestore);
     const { left: secretsLeft } = await secretsOfRollback(db, project, envName, currentDeployedState.secretRefs);
     const refuseRollback = async (status: 409 | 422, code: string, message: string, extra: Record<string, unknown> = {}) => {
@@ -10762,7 +10712,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         `${dataRestore.reason} Nothing was changed; ${schema.codeOnlyAllowed ? "roll back without restoreData to revert the code only (the data is kept)." : `the code-only rollback is refused as well: ${schema.note}`}`,
       );
     }
-    const restorePoint = restoreData && dataRestore.available ? await findRestorePoint(db, { orgId: authz.orgId, project, envName }, targetRow) : null;
+    const restorePoint = restoreData && dataRestore.available && foundPoint !== "unproven" ? foundPoint : null;
 
     if (bodyData.dryRun === true) {
       return c.json(
@@ -10826,12 +10776,15 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         planFingerprint: await sha256Hex(
           JSON.stringify({
             from: rollbackFromDeploymentId ?? "none",
+            accountId: envRecord.target.accountId,
             // A data restore is another plan: an approval for the code rollback alone does not cover it.
             ...(restorePoint ? { restoreData: true, restorePointDeploymentId: restorePoint.deploymentId, bookmark: restorePoint.bookmark } : {}),
             ...(bodyData.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } : {}),
           }),
         ),
         summary: {
+          accountId: envRecord.target.accountId,
+          accountName: envRecord.accountName,
           // Story 6.4: what the owner approves, in plain words: code only (data kept), or the data restore and its loss window.
           rollback: { kind: review.kind, dataKept: review.dataKept, summary: review.summary },
           ...(restorePoint && dataRestore.available
@@ -11189,7 +11142,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           ...(reverted.studioVersionIds ? { studioVersionIds: reverted.studioVersionIds } : {}),
           ...(reverted.upload ? { liveCodeHash: reverted.upload.bundleSha } : {}),
         };
-        const unsaved = unsavedRevert(envRecord, await saveDeployedState(db, envRecord, revertedState), reverted.applyResult);
+        const unsaved = await saveRevert(db, envRecord, revertedState, reverted.applyResult);
         await recordStudioAuditLog(db, {
           orgId: authz.orgId,
           projectId: project,
@@ -11209,7 +11162,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
             message: restoreFailure,
             ...unsaved.details,
           },
-        });
+        }).catch((cause: unknown) => console.error("code put back was not logged:", revertId, cause));
         return c.json(
           {
             ok: false,
@@ -11294,64 +11247,26 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         state: nextDeployedState,
         at: nowIso,
       },
+      history: {
+        action: "rollback",
+        reusedCachedBuild: true,
+        liveWithoutRedeploy: applyResult.liveWithoutRedeploy,
+        noChanges: false,
+        rollbackFrom: rollbackFromDeploymentId,
+      },
       made: applyResult,
       ...(restorePoint && restoreOutcome
-        ? { data: { outcome: restoreOutcome, point: restorePoint, previousBookmark: restoredData?.previousBookmark ?? null, failure: restoreFailure } }
+        ? {
+            data: {
+              outcome: restoreOutcome,
+              point: restorePoint,
+              previousBookmark: restoredData?.previousBookmark ?? null,
+              failure: restoreFailure,
+              revertFailure,
+            },
+          }
         : {}),
     });
-
-    await db
-      .prepare(
-        `INSERT INTO project_deployments (
-             deploy_id, project_id, org_id, env_name, revision, build_hash, code_hash, graph_hash,
-             action, worker_url, version_id, database_id, actor_id, state_json, created_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'rollback', ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        deployId,
-        project,
-        authz.orgId,
-        envName,
-        targetRevision,
-        targetRow.build_hash,
-        targetRow.code_hash,
-        targetRow.graph_hash,
-        applyResult.url,
-        applyResult.versionId,
-        applyResult.databaseId,
-        resolved.caller.author.id,
-        JSON.stringify(nextDeployedState),
-        nowIso,
-      )
-      .run();
-
-    await db
-      .prepare(
-        `INSERT INTO deployments (
-             deploy_id, project_id, org_id, env_name, revision, build_hash, code_hash, graph_hash,
-             action, status, reused_cached_build, live_without_redeploy, no_changes, rollback_from_deploy_id,
-             worker_url, version_id, database_id, actor_id, state_json, created_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'rollback', 'succeeded', 1, ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        deployId,
-        project,
-        authz.orgId,
-        envName,
-        targetRevision,
-        targetRow.build_hash,
-        targetRow.code_hash,
-        targetRow.graph_hash,
-        applyResult.liveWithoutRedeploy ? 1 : 0,
-        rollbackFromDeploymentId,
-        applyResult.url,
-        applyResult.versionId,
-        applyResult.databaseId,
-        resolved.caller.author.id,
-        JSON.stringify(nextDeployedState),
-        nowIso,
-      )
-      .run();
 
     await stub
       .fetch(`http://blueprint-do/deploy-broadcast?project=${encodeURIComponent(project)}`, {
