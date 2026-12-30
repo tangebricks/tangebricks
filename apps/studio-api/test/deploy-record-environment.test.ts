@@ -187,8 +187,18 @@ test.each([
   const body = kind === "rollback" ? { targetDeploymentId: w.one.body.deployId } : {};
   const approvalId = await agent.approved(url, body);
   await db.prepare("UPDATE project_environments SET account_id = ? WHERE project_id = ?").bind(OTHER_ACCOUNT, w.project).run();
+  // The other account has the same database, so that only the approval stands in the way of a rollback.
+  if (kind === "rollback") {
+    const name = `px-${w.project}-${envName}-db`;
+    const [here, there] = [w.first.account_id as string, OTHER_ACCOUNT].map((id) => getStudioFakeControlPlane(id, studioEnv));
+    const { appliedMigrations } = here!.inspectDatabase(w.first.account_id, name)!;
+    there!.registerToken({ token: "cf_valid_t", accountId: OTHER_ACCOUNT });
+    const { uuid } = await there!.ensureDatabase(OTHER_ACCOUNT, "cf_valid_t", name);
+    for (const m of appliedMigrations) await there!.applyDatabaseMigration(OTHER_ACCOUNT, "cf_valid_t", uuid, { ...m, sql: "SELECT 1" });
+  }
   const res = await call(url, agent.token, { ...body, approvalId });
   expect(res.status, res.text).toBe(409);
+  expect(res.body.error.code).toMatch(/^APPROVAL_/);
   expect(getStudioFakeControlPlane(OTHER_ACCOUNT, studioEnv).inspectWorker(OTHER_ACCOUNT, `px-${w.project}-${envName}`)).toBeFalsy();
 });
 

@@ -4013,12 +4013,12 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       return plainToken;
     };
     /** Story 6.4 review: the migrations the environment's database itself records (read-only), or null when unreadable. */
-    const readDatabaseMigrations = async (action: string) => (await readLedger(action))?.map((m) => m.name) ?? null;
-    const readLedger = async (action: string) => {
+    const readDatabaseMigrations = async (action: string) => (await readDatabase(action))?.found?.appliedMigrations.map((m) => m.name) ?? null;
+    const readDatabase = async (action: string) => {
       try {
         if (!controlPlane.getDatabase) return null;
-        const state = await controlPlane.getDatabase(envRecord.target.accountId, await rollbackToken(action), resourceNames.databaseName);
-        return state?.appliedMigrations ?? null;
+        const found = await controlPlane.getDatabase(envRecord.target.accountId, await rollbackToken(action), resourceNames.databaseName);
+        return { found };
       } catch {
         return null;
       }
@@ -4055,7 +4055,10 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
 
     // Story 14.45: a deploy that did not end well may have run migrations that are not on record.
-    const read = () => readLedger("reconcile_d1_state");
+    const read = async () => {
+      const answer = await readDatabase("reconcile_d1_state");
+      return answer && (answer.found?.appliedMigrations ?? []); // an account without the database has run none
+    };
     const live = await withLiveMigrations(db, envRecord, currentDeployedState, targetState.appliedMigrationSql, read);
     if (!live) {
       const message = `The database of ${envName} may differ from what Studio has on record, and it could not be read. Nothing was changed; retry once Cloudflare answers.`;

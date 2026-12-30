@@ -429,6 +429,11 @@ describe("an environment connected to another account", { timeout: 120_000 }, ()
     await save(there2);
     const review = await s.ok(s.rollback(1, { dryRun: true }));
     expect(JSON.stringify(review)).not.toContain("0900_there.sql");
+    // An account without the database has run none of the target's migrations.
+    const none = { success: true, errors: [], messages: [], result: [] };
+    s.fake.fail({ when: (method, path) => method === "GET" && path.endsWith("/d1/database"), respond: { status: 200, body: none } });
+    expect(code(await s.rollback())).toBe("ROLLBACK_TARGET_NEEDS_MIGRATIONS");
+    s.fake.clearFaults();
     await save(state);
     await s.ok(s.deploy());
     expect([s.fake.secretOf(WORKER, "KEPT_KEY"), s.fake.secretOf(WORKER, "NEW_KEY")]).toEqual(["kept-there", undefined]);
