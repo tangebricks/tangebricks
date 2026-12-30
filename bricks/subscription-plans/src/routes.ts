@@ -15,11 +15,12 @@ import type { PaymentGateway, WebhookVerification } from "@tangebricks/sdk";
 import { CancelTargetError, PlanService, SubscriptionManagedError } from "./plans.ts";
 import { createPlanEntitlementMiddleware } from "./middleware.ts";
 import type { PlanEnv } from "./middleware.ts";
+import { paidPlanCredits } from "./credits.ts";
 import type { CreditPeriod, PlanAuditRecorder, PlanCreditCharger, PlanCreditsConfig } from "./credits.ts";
 import { parsePlanCatalog, planCatalogEnsurer } from "./catalog.ts";
 import { WEBHOOK_SECRET_NAME } from "./payment-request.ts";
 import type { PaymentGatewayResolver } from "./payment-request.ts";
-import { PLAN_ORDER_ID, checkoutRefusal, confirmPlanOrder, createPlanOrder, hasPendingCheckout } from "./payments.ts";
+import { PLAN_ORDER_ID, checkoutRefusal, confirmPlanOrder, createPlanOrder, hasPendingCheckout, replacedPlan } from "./payments.ts";
 import type { CheckoutRefusal } from "./payments.ts";
 import { PLAN_PERMISSIONS } from "./permissions.ts";
 import { graceDaysOf } from "./past-due.ts";
@@ -302,9 +303,9 @@ export function createPlanRoutes(options: PlanRouteOptions = {}): Hono<PlanEnv> 
   // Story 3.7: the payment provider's notification for a plan order. The provider calls it, so it has no user and no
   // workspace and is outside the workspace guard (the manifest guards /subscriptions only); the signature over the raw
   // body is its authentication. A verified webhook only names an order: the order is re-fetched from the provider and
-  // must match the stored one (id, amount, currency, customer), and the stored amount must still be the plan's price.
-  // Only then is the plan switched and its credits granted, once. Answers: 200 applied, already processed, not paid
-  // yet or not ours; 401 bad signature; 409 mismatch; 502 the provider could not be asked (so it retries).
+  // must match the stored one (id, amount, currency, customer). Only then is the plan switched
+  // and its credits granted, once, as they were stored with the order (story 14.38). Answers: 200 applied, already
+  // processed, a mismatch or not ours; 401 bad signature; 409 not paid yet; 502 the provider could not be asked (both retried).
   app.post("/plans/webhook", async (c) => {
     if (!paymentsConfigured) return notConfigured(c);
     // Bounded before any HMAC: a declared or actual body over 64 KiB is refused.
@@ -499,13 +500,24 @@ export function createPlanRoutes(options: PlanRouteOptions = {}): Hono<PlanEnv> 
     if (!gateway) return notConfigured(c);
     const currency = options.currency!;
     try {
-      const wanted = { userId: ctx.userId, planId: plan.id, amountMinor: plan.price_cents, currency };
+      // The amount, the interval and the credits are stored as they are offered now (story 14.38).
+      const wanted = {
+        userId: ctx.userId,
+        planId: plan.id,
+        amountMinor: plan.price_cents,
+        currency,
+        billingInterval: plan.billing_interval,
+        credits: paidPlanCredits(credits, plan.id),
+      };
+      // Said before the customer pays, never a refusal: the time left on another plan is not carried over.
+      const replaces = await replacedPlan(c.env.DB, ctx.workspaceId, plan.id);
       const order = await createPlanOrder(c.env.DB, gateway, ctx.workspaceId, wanted, refusal);
       return c.json(
         {
           order: { orderId: order.orderId, planId: plan.id, amountMinor: plan.price_cents, currency, status: "pending" },
           order_id: order.orderId,
           payment_session_id: order.paymentSessionId,
+          ...(replaces ? { replaces_plan: replaces } : {}),
         },
         201,
       );

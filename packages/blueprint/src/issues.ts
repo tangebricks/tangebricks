@@ -7,6 +7,7 @@ import { buildCatalogNodeRegistry, relationSuggestedFix, retiredBrickFix } from 
 import type { BlueprintValidationError } from "./apply.ts";
 import { computeReadiness } from "./readiness.ts";
 import type { ReadinessNeed } from "./readiness.ts";
+import { stepConnectionName } from "./step-connection.ts";
 import { toSdkEntity } from "./schema.ts";
 import type { BlueprintState, Workflow, WorkflowEdge, WorkflowNode } from "./schema.ts";
 
@@ -853,8 +854,8 @@ export function collectBlueprintActionableIssues(state: BlueprintState, ctx: Iss
       }
 
       // Check connectionRef on node data if boundConnectionIds is provided
-      const connRef = node.data?.connectionRef;
-      if (typeof connRef === "string" && connRef.trim().length > 0 && ctx.boundConnectionIds) {
+      const connRef = stepConnectionName(node, ctx.catalog);
+      if (connRef && ctx.boundConnectionIds) {
         if (!ctx.boundConnectionIds.includes(connRef)) {
           const validConn = ctx.availableConnectionIds?.[0] ?? ctx.boundConnectionIds[0] ?? "conn_default";
           pushUnique({

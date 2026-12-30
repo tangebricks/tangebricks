@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- **A workflow step that names a connection uses that one or fails.** Until now a step whose `connectionRef` (or
+  `connection`) named a connection that did not exist was sent through another account of the same app. It now fails with
+  `INTEGRATION_CONNECTION_MISSING`, which names the step and the connection, before anything is sent. This holds for Test
+  Step, runs in Studio and deployed apps, for bricks and steps that use `ctx.connection`, and for a name that an expression
+  leaves empty. A step that names no connection, or only its app, works as before.
+  - **Before you deploy with this release**, look at each app step (`int:...`) that has a `connectionRef`. In an app that keeps
+    its own connections in `px_connections`, a connection must be saved under exactly that name; or clear the setting to use
+    the app's connection. The project's readiness in Studio and `validate_blueprint` list each step whose connection is not
+    saved in Studio.
+  - A connection reference that came with the data of an earlier step no longer replaces the one in the step's settings.
+  - `{ "scope": "workspace", "app": ..., "ref": ... }` now fails when `ref` is not the id, account or label of the workspace's
+    connection.
+
 ### Removed
 
 - **The admin-console brick is retired; use [platform-admin](docs/bricks/platform-admin.md)** (#153). It was quarantined,
@@ -23,6 +38,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Studio: an app step uses the key picked in its settings** (a deployed app does not get that choice: set `connectionRef` for
+  it). Picking a key also replaces a connection the step named before. When two workflows have a step of the same id, a key
+  bound to that id is not used and the readiness list asks for the choice again; new steps get an id no other step has.
+  Runs and Test Step used the account of the app that was saved last instead. A key that was picked and later deleted now
+  makes the step fail with its name, and readiness lists it.
+- **Studio: a live change no longer makes the page show steps that are not the saved ones.** A change by someone else is applied
+  only to the revision it was made on; after a gap the page loads the saved state again.
+- **Studio: more connection values are redacted from runs**: short secrets kept as text in nested fields (a PIN, a pass), user name and
+  password pairs under other field names, and copies in capitals. The audit row of a generated secret now keeps a hash of
+  the person's address, as other secret rows do.
 - **Studio: a refused request leaves no project.** A project that does not exist is now created only by project create or by
   a first write that is really made: an edit, a proposal, an import, a secret, a connection or a request for one. A request that is refused,
   or whose change does not pass its checks, creates nothing, and every other request about a project that does not exist
@@ -239,6 +264,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A checkout buys the plan as it was offered** (subscription-plans 5.0.0). If a plan's interval was changed while a checkout was
+  open, the payment gave the new interval at the old amount: 900 for a month became a year, and a paid year could become a
+  month. The order now keeps the interval and the plan credits it was started with. Open checkouts from before the upgrade
+  still complete. Migration 0007 only adds columns and an index. The checkout also answers `replaces_plan` when the payment
+  would end another paid plan early: show it to your customer. Guide: [subscription-plans](docs/bricks/subscription-plans.md).
 - **A free switch between paid plans stays within one interval** (subscription-plans 5.0.0, a major). `POST
   /subscriptions/change` compared the bare prices, so a customer on a plan of 9000 a year could switch for free to one of 4900 a
   month for the rest of the year. A switch from a paid plan to a priced one with another interval (monthly, yearly, paid once) now

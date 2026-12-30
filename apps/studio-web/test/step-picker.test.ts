@@ -6,6 +6,7 @@ import {
   appOfStep,
   firstPickable,
   newStepId,
+  takenStepIds,
   newStepPosition,
   stepPickerGroupOf,
   stepPickerGroups,
@@ -68,6 +69,9 @@ describe("adding a step (story 9.6)", () => {
     expect(newStepId(workflow, "core.format_template")).toBe("node-format-template-3");
     expect(newStepId({ nodes: [...workflow.nodes, { id: "node-math-3", type: "core.math", data: {} }] }, "core.math")).toBe("node-math-4");
     expect(newStepId(workflow, "int:slack.post_message")).toBe("node-int-slack-post-message-3");
+    // Story 14.33: nor an id of another workflow's step, or one a removed step's key is still bound to.
+    const project = { workflows: [{ nodes: [{ id: "node-if-3", type: "core.if", data: {} }] }], secretRefs: [{ targetId: "node-if-4" }] };
+    expect(newStepId(workflow, "core.if", takenStepIds(project))).toBe("node-if-5");
   });
 
   it("places it a row below its output, and sideways past other steps", () => {
