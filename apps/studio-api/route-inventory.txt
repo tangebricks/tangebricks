@@ -327,6 +327,8 @@ POST /api/orgs/:orgId/mcp-tokens
     refuses 403 if projectRow.org_id !== orgId
     refuses limited.status if limited
     calls studioAuditLogStatements
+    sql "UPDATE studio_mcp_tokens SET revoked_at = ?1 WHERE id = ?2 AND NOT EXISTS (SELECT 1 FROM studio_org_members WHERE org_id = ?3 AND user_id = ?4)" -> exits if (written.at(-1)?.meta.changes ?? 0) > 0 with 403
+    refuses 403 if (written.at(-1)?.meta.changes ?? 0) > 0
 DELETE /api/orgs/:orgId/mcp-tokens/:tokenId
     runs m1 m2 m3 m4
     csrf refused

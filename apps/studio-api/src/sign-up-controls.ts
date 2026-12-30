@@ -7,7 +7,7 @@
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { sha256Hex } from "@tangebricks/assembler";
 import type { D1Like } from "@tangebricks/sdk";
-import { studioLimits } from "./usage-limits.ts";
+import { COUNTED_AFTER_DELETION, studioLimits } from "./usage-limits.ts";
 import type { UsageLimitSettings } from "./usage-limits.ts";
 import { accountSuspended, addressDigest, addressRefused } from "./suspensions.ts";
 import type { SuspensionSettings } from "./suspensions.ts";
@@ -256,13 +256,13 @@ export function signUpGate(env: Env, origin: string) {
           user: {
             create: {
               before: mayCreate,
-              // The list has no use for the address any more. What an account with this address used today, before it was
+              // The list has no use for the address any more. What an account with this address used, before it was
               // deleted, counts for the new one (person-deletion.ts).
               after: async (user: { id: string; email: string }) => {
                 if (studioLimits(env))
                   await db
-                    .prepare("UPDATE studio_limit_uses SET person = ? WHERE person = ?")
-                    .bind(user.id, await addressDigest(env, user.email, "used-today"))
+                    .prepare(`UPDATE studio_limit_uses SET person = ? WHERE kind IN ${COUNTED_AFTER_DELETION} AND person = ?`)
+                    .bind(user.id, await addressDigest(env, user.email, "used"))
                     .run();
                 if (verifiedEmailRequired(env)) await db.prepare("DELETE FROM studio_sign_up_list WHERE email = ?").bind(normalizeEmail(user.email)).run();
               },

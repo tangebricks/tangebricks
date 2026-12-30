@@ -19,7 +19,6 @@ import {
   APPS_NOTE,
   BUDGET,
   LIVE_SIGN_IN,
-  LOGS_WITH_ADDRESSES,
   NOT_CONFIRMED_NOTE,
   addressesOutOf,
   deleteOrganizationsStatements,
@@ -30,9 +29,11 @@ import {
 import type { DeletionBudget, PurgeOptions } from "./organization-deletion.ts";
 import { finishPeople, openPartsOf } from "./person-leftovers.ts";
 import { deployRunningSince, noDeployRunning } from "./project-purge.ts";
+import { LOGS_WITH_ADDRESSES, jsonText, loggedAccount, loggedEmail } from "./stored-data.ts";
 import { closeProjectSockets } from "./socket-access.ts";
 import { accountSuspended, addressDigest, organizationsOf, refreshSandboxes } from "./suspensions.ts";
 import { orgSuspendedSql, personSuspendedSql } from "./suspension-sql.ts";
+import { COUNTED_AFTER_DELETION } from "./usage-limits.ts";
 
 const PROOF_RATE_LIMIT = { bucket: "delete-account", limit: 10, windowSeconds: 3600, key: "user" } satisfies RateLimitRule;
 /** Without a password: how old the sign-in may be that stands for it. */
@@ -97,15 +98,39 @@ const ALONE_IN = `SELECT m.org_id FROM studio_org_members m WHERE m.user_id = ?1
 const ONLY_OWNER_OF = `SELECT m.org_id FROM studio_org_members m WHERE m.user_id = ?1 AND m.role = 'owner' AND EXISTS (${OTHERS}) AND NOT EXISTS (${OTHERS} AND x.role = 'owner')`;
 const deployRunningIn = (org: string) => `EXISTS (SELECT 1 FROM projects p WHERE p.org_id = ${org} AND NOT (${noDeployRunning("p.project_id", "?2", "?3")}))`;
 
-/** Where the text of an organization may hold the person's address: Cloudflare names an account after the address of its owner. */
-const TEXTS_WITH_ADDRESSES = [
-  ["deploy_tokens", "account_name"],
-  ["project_environments", "account_name"],
-  ["studio_orgs", "name"],
-  ["studio_beta_cohort_partners", "org_name"],
-] as const;
+/** Organizations they were in that go on. */
+const LEFT = "(SELECT org_id FROM studio_person_closings WHERE person = ?1)";
 
-function deletePersonStatements(db: D1Like, caller: Person, at: string, nowMs: number, forToday: string): D1Statement[] {
+/**
+ * Where the person's address may be in a text of an organization: Cloudflare names an account after its owner's address. Only
+ * rows of theirs, or of organizations they were in: nobody else's text is touched, whatever address somebody signs up with.
+ */
+const TEXTS_WITH_ADDRESSES = [
+  {
+    table: "project_environments",
+    column: "account_name",
+    theirs: `(org_id IN ${LEFT} OR token_ref IN (SELECT token_ref FROM deploy_tokens WHERE created_by = ?1))`,
+  },
+  { table: "deploy_tokens", column: "account_name", theirs: `(org_id IN ${LEFT} OR created_by = ?1)` },
+  { table: "studio_orgs", column: "name", theirs: `id IN ${LEFT}` },
+  { table: "studio_beta_cohort_partners", column: "org_name", theirs: `org_id IN ${LEFT}` },
+  { table: "onboarding_funnel_events", column: "metadata_json", json: true, theirs: `(org_id IN ${LEFT} OR actor_id = ?1)` },
+  { table: "studio_onboarding_events", column: "metadata_json", json: true, theirs: `(org_id IN ${LEFT} OR actor_id = ?1)` },
+  { table: "studio_approval_requests", column: "summary_json", json: true, theirs: `org_id IN ${LEFT}` },
+];
+
+/** Where the address is in `text`, as a whole: not as a part of a longer one. */
+function addressIn(text: string) {
+  const at = `instr(lower(${text}), ${ADDRESS})`;
+  const rest = `substr(${text}, ${at} + length(${ADDRESS}))`;
+  return {
+    found: `(${at} > 0 AND (${at} = 1 OR substr(${text}, ${at} - 1, 1) NOT GLOB '[a-zA-Z0-9._%+''-]')
+      AND ${rest} NOT GLOB '[a-zA-Z0-9]*' AND ${rest} NOT GLOB '[.-][a-zA-Z0-9]*')`,
+    without: `(substr(${text}, 1, ${at} - 1) || '(deleted account)' || ${rest})`,
+  };
+}
+
+function deletePersonStatements(db: D1Like, caller: Person, at: string, nowMs: number, countsAs: string): D1Statement[] {
   const { sandbox, environment } = deployRunningSince(nowMs);
   const gone = (sql: string) => db.prepare(`${sql} AND ${GONE}`).bind(caller.userId, at);
   const log = `org_id IN (SELECT org_id FROM studio_person_closings WHERE person = ?1 UNION SELECT id FROM studio_deletions WHERE by_person = ?1 AND at = ?2 AND kind = 'organization')`;
@@ -172,18 +197,30 @@ function deletePersonStatements(db: D1Like, caller: Person, at: string, nowMs: n
     // Their address, wherever it is, and last of all the person.
     gone(`DELETE FROM studio_org_invites WHERE (email = ${ADDRESS} OR responded_by = ?1)`),
     gone(`UPDATE studio_beta_cohort_partners SET owner_email = '' WHERE (owner_user_id = ?1 OR lower(owner_email) = ${ADDRESS})`),
-    ...TEXTS_WITH_ADDRESSES.map(([table, column]) => {
-      const found = `instr(lower(${column}), ${ADDRESS})`;
-      return gone(
-        `UPDATE ${table} SET ${column} = substr(${column}, 1, ${found} - 1) || '(deleted account)' || substr(${column}, ${found} + length(${ADDRESS})) WHERE ${found} > 0`,
-      );
+    // Studio made the name of a personal organization from the person's.
+    gone(
+      `UPDATE studio_orgs SET name = 'Shared organization', slug = 'org-' || lower(hex(randomblob(6)))
+       WHERE id IN ${LEFT} AND (id = 'org_personal_' || ?1 OR id GLOB 'org_personal_' || ?1 || '_*') AND name GLOB '*''s Org'`,
+    ),
+    ...TEXTS_WITH_ADDRESSES.map(({ table, column, theirs, json }) => {
+      const { found, without } = addressIn(json ? jsonText(column, "accountName") : column);
+      return gone(`UPDATE ${table} SET ${column} = ${json ? `json_set(${column}, '$.accountName', ${without})` : without} WHERE ${theirs} AND ${found}`);
     }),
-    ...Object.entries(LOGS_WITH_ADDRESSES).map(([table, columns]) => gone(addressesOutOf(table, columns, "1", (email) => `lower(${email}) = ${ADDRESS}`))),
+    ...Object.entries(LOGS_WITH_ADDRESSES).flatMap(([table, columns]) => [
+      gone(addressesOutOf(table, columns, `${loggedEmail(columns[0])} = ${ADDRESS}`)),
+      gone(
+        addressesOutOf(
+          table,
+          columns,
+          `${loggedAccount(columns[0])} AND (actor_id = ?1 OR org_id IN ${LEFT}) AND ${addressIn(jsonText(columns[0], "accountName")).found}`,
+        ),
+      ),
+    ]),
     gone(`DELETE FROM studio_sign_up_list WHERE email = ${ADDRESS}`),
     db
-      .prepare(`UPDATE studio_limit_uses SET person = ?3 WHERE person = ?1 AND kind IN ('sandbox_deploy', 'new_sandbox', 'invitation') AND ${GONE}`)
-      .bind(caller.userId, at, forToday),
-    gone(`DELETE FROM "verification" WHERE (instr("value", ?1) > 0 OR instr(lower("value"), ${ADDRESS}) > 0)`),
+      .prepare(`UPDATE studio_limit_uses SET person = ?3 WHERE person = ?1 AND kind IN ${COUNTED_AFTER_DELETION} AND ${GONE}`)
+      .bind(caller.userId, at, countsAs),
+    gone(`DELETE FROM "verification" WHERE (instr("value", ?1) > 0 OR instr(lower("value"), '"' || ${ADDRESS} || '"') > 0)`),
     gone(`DELETE FROM "session" WHERE "userId" = ?1`),
     gone(`DELETE FROM "account" WHERE "userId" = ?1`),
     gone(`DELETE FROM "user" WHERE "id" = ?1`),
@@ -244,12 +281,10 @@ export async function deletePerson(deletion: PersonDeletion): Promise<Answer> {
   const nowMs = Date.now();
   const at = new Date(nowMs).toISOString();
   let failure: unknown = null;
-  const results = await db
-    .batch(deletePersonStatements(db, caller, at, nowMs, await addressDigest(env, caller.email, "used-today")))
-    .catch((error: unknown) => {
-      failure = error;
-      return null;
-    });
+  const results = await db.batch(deletePersonStatements(db, caller, at, nowMs, await addressDigest(env, caller.email, "used"))).catch((error: unknown) => {
+    failure = error;
+    return null;
+  });
   // Asked again, because the answer of a batch that went through can get lost.
   const done = await db.prepare("SELECT 1 AS n FROM studio_deletions WHERE kind = 'person' AND id = ? AND at = ?").bind(caller.userId, at).first();
   if (!done) {
@@ -309,7 +344,7 @@ async function finishPerson({ env, caller, options, budget = BUDGET }: PersonDel
     }
     return sum;
   };
-  const [purged, ended, own] = await Promise.allSettled([purge(), endAll(), finishPeople(env, 1000, caller.userId)]);
+  const [purged, ended, own] = await Promise.allSettled([purge(), endAll(), finishPeople(env, 1000, until, caller.userId)]);
   for (const part of [purged, ended, own]) if (part.status === "rejected") console.error("the deletion of an account is not finished:", errorText(part.reason));
   const contents = purged.status === "fulfilled" ? purged.value : null;
   const signIns = ended.status === "fulfilled" ? ended.value : null;

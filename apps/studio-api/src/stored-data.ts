@@ -35,6 +35,10 @@ type OfPerson = Pick<StoredTable, "personDelete" | "personWhy">;
 const PERSON_GOES: OfPerson = { personDelete: "now" };
 const personStays = (personWhy: string): OfPerson => ({ personDelete: "kept", personWhy });
 /** As when a member is removed: the organization needs it, and nothing maps the random id to a person any more. */
+/** Like ONLY_THEIR_ID, for rows with the name of a Cloudflare account. */
+const WITHOUT_ADDRESS = personStays(
+  "The organization goes on using it. It names the person only by a random id, and an address in the name of a Cloudflare account is taken out.",
+);
 const ONLY_THEIR_ID = personStays("The organization goes on using it. It names the person only by a random id, which says nothing after the deletion.");
 const NAMES_NOBODY: OfPerson = { personDelete: "none" };
 const goesBy = (personWhy: string): OfPerson => ({ personDelete: "now", personWhy });
@@ -76,7 +80,7 @@ export const STORED_TABLES: Readonly<Record<string, StoredTable>> = {
   ),
 
   studio_orgs: {
-    ...personStays("The name of an organization that goes on. An address in it is taken out."),
+    ...personStays("The name of an organization that goes on. An address in it is taken out, and the person's name where Studio made it from that."),
     holds: "An organization's name",
     orgDelete: "now",
     why: "Its own id is the key",
@@ -91,7 +95,7 @@ export const STORED_TABLES: Readonly<Record<string, StoredTable>> = {
   studio_oauth_clients: ofOrg("The organization's own OAuth clients, encrypted", ONLY_THEIR_ID, { person: "updated_by" }),
   studio_push_subscriptions: ofOrg("Devices that get notifications", PERSON_GOES, { person: "user_id" }),
   // The tokens of a sign-in stay, revoked, until Cloudflare was told that it ended (organization-deletion.ts).
-  deploy_tokens: ofOrg("Cloudflare tokens, and the tokens and accounts of a sign-in with Cloudflare, encrypted", ONLY_THEIR_ID, { person: "created_by" }),
+  deploy_tokens: ofOrg("Cloudflare tokens, and the tokens and accounts of a sign-in with Cloudflare, encrypted", WITHOUT_ADDRESS, { person: "created_by" }),
   cloudflare_sign_ins: ofOrg("A sign-in with Cloudflare that has begun", PERSON_GOES, { person: "user_id", project: "project_id" }),
   deploy_token_audit_log: ofOrg("Each use of a Cloudflare token", ONLY_THEIR_ID),
   connected_projects: ofOrg("Apps connected by address, and their status key, encrypted", ONLY_THEIR_ID, { person: "created_by" }),
@@ -108,8 +112,8 @@ export const STORED_TABLES: Readonly<Record<string, StoredTable>> = {
     personStays("The organization's place in the beta. The address is taken out."),
     { person: "owner_user_id" },
   ),
-  onboarding_funnel_events: ofOrg("Steps of connecting Cloudflare", ONLY_THEIR_ID, { person: "actor_id", project: "project_id" }),
-  studio_onboarding_events: ofOrg("First steps in Studio", ONLY_THEIR_ID, { person: "actor_id", project: "project_id" }),
+  onboarding_funnel_events: ofOrg("Steps of connecting Cloudflare", WITHOUT_ADDRESS, { person: "actor_id", project: "project_id" }),
+  studio_onboarding_events: ofOrg("First steps in Studio", WITHOUT_ADDRESS, { person: "actor_id", project: "project_id" }),
   studio_secret_vault: ofOrg("Secrets, encrypted", ONLY_THEIR_ID, { person: "created_by", project: "project_id" }),
   studio_oauth_states: ofOrg("A connection that is being signed in to", PERSON_GOES, { person: "created_by", project: "project_id" }),
 
@@ -139,7 +143,7 @@ export const STORED_TABLES: Readonly<Record<string, StoredTable>> = {
   studio_connection_requests: ofProject("Connections an agent asked for", ONLY_THEIR_ID, true),
   px_connections: ofProject("The keys of connections, encrypted", NAMES_NOBODY),
   project_retention_settings: ofProject("How long runs are kept", ONLY_THEIR_ID, true),
-  studio_approval_requests: ofProject("Approvals that were asked for and given", ONLY_THEIR_ID, true),
+  studio_approval_requests: ofProject("Approvals that were asked for and given", WITHOUT_ADDRESS, true),
   data_browser_audit_log: ofProject("Changes made in the data browser, with the row before and after", ONLY_THEIR_ID, true),
   px_runs: ofProject("Runs", NAMES_NOBODY),
   px_step_events: ofProject("Steps of runs", NAMES_NOBODY),
@@ -162,7 +166,7 @@ export const STORED_TABLES: Readonly<Record<string, StoredTable>> = {
   },
   studio_limit_uses: {
     ...personStays(
-      "What an organization that goes on has used. What the person used today waits under a digest of their address for a new account, so that deleting and signing up again does not get round a limit.",
+      "What an organization that goes on has used. What the person used today, and that they made an organization that goes on, is counted under a digest of their address for a new account, so that deleting and signing up again does not get round a limit.",
     ),
     holds: "Which person made or used what, for the usage limits",
     org: "org",
@@ -238,11 +242,26 @@ export async function isProjectDeleted(db: D1Like, project: string): Promise<boo
   }
 }
 
-/** A row that is not JSON stays as it is; json_remove would fail, and with it the whole deletion. */
-export const jsonWithoutAddress = (column: string) => `CASE WHEN json_valid(${column}) THEN json_remove(${column}, '$.email') ELSE ${column} END`;
+/**
+ * Without the two keys that may hold an email address: `email`, and `accountName`, because Cloudflare names an account after
+ * its owner's address. A row that is not JSON stays as it is; json_remove would fail, and with it the whole deletion.
+ */
+export const jsonWithoutAddress = (column: string) =>
+  `CASE WHEN json_valid(${column}) THEN json_remove(${column}, '$.email', '$.accountName') ELSE ${column} END`;
+export const jsonText = (column: string, key: "email" | "accountName") => `CASE WHEN json_valid(${column}) THEN json_extract(${column}, '$.${key}') END`;
+
+/** The JSON columns of the two logs. The first one holds what the others hold. */
+export const LOGS_WITH_ADDRESSES = { studio_audit_logs: ["metadata_json", "details_json"], studio_audit_log: ["details_json"] } as const;
+/** The rows of a log with an address in them. Written like this in a query too, they are found without reading the whole log. */
+export const loggedEmail = (column: string) => `lower(${jsonText(column, "email")})`;
+export const loggedAccount = (column: string) => `instr(${jsonText(column, "accountName")}, '@') > 0`;
+const LOG_INDEXES = Object.entries(LOGS_WITH_ADDRESSES).flatMap(([table, [column]]) => [
+  `CREATE INDEX IF NOT EXISTS ${table}_email_idx ON ${table}(${loggedEmail(column)}) WHERE ${loggedEmail(column)} IS NOT NULL`,
+  `CREATE INDEX IF NOT EXISTS ${table}_account_idx ON ${table}(org_id) WHERE ${loggedAccount(column)}`,
+]);
 
 /** One name for the trigger that keeps the audit log as it was written, wherever it is made. */
-export const AUDIT_LOG_NO_UPDATE_DDL = `CREATE TRIGGER IF NOT EXISTS trg_studio_audit_logs_only_address_goes BEFORE UPDATE ON studio_audit_logs
+export const AUDIT_LOG_NO_UPDATE_DDL = `CREATE TRIGGER IF NOT EXISTS trg_studio_audit_logs_only_addresses_go BEFORE UPDATE ON studio_audit_logs
   WHEN NOT (${["rowid", "id", "ts", "org_id", "project_id", "actor_type", "actor_id", "actor", "action", "status", "target_ref", "ip_hash", "created_at"]
     .map((column) => `NEW.${column} IS OLD.${column}`)
     .join(" AND ")}
@@ -265,6 +284,8 @@ export async function ensureDeletionGuards(db: D1Like): Promise<void> {
       "CREATE INDEX IF NOT EXISTS studio_deletions_by_person_idx ON studio_deletions(by_person, at)",
       "CREATE TABLE IF NOT EXISTS studio_person_closings (person TEXT NOT NULL, org_id TEXT NOT NULL, token_ids TEXT NOT NULL DEFAULT '[]', PRIMARY KEY (person, org_id))",
       "DROP TRIGGER IF EXISTS trg_studio_audit_logs_no_update",
+      "DROP TRIGGER IF EXISTS trg_studio_audit_logs_only_address_goes",
+      ...LOG_INDEXES,
       AUDIT_LOG_NO_UPDATE_DDL,
       "SELECT name FROM sqlite_master WHERE type IN ('table', 'trigger')",
     ].map((sql) => db.prepare(sql)),

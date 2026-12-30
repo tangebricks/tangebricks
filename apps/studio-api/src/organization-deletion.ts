@@ -19,7 +19,7 @@ import type { PurgeProjectStateOptions } from "./project-purge.ts";
 import { endSignInAtCloudflare, toTheEnd } from "./security/cloudflare-sign-in.ts";
 import { OPEN_PERSON_PARTS, finishPeople } from "./person-leftovers.ts";
 import { closeProjectSockets } from "./socket-access.ts";
-import { STORED_TABLES, jsonWithoutAddress } from "./stored-data.ts";
+import { LOGS_WITH_ADDRESSES, STORED_TABLES, jsonWithoutAddress } from "./stored-data.ts";
 import { orgSuspendedSql, personSuspendedSql } from "./suspension-sql.ts";
 import { accountSuspended, organizationSuspended, refreshSandboxes } from "./suspensions.ts";
 
@@ -48,11 +48,10 @@ const GOING = "(SELECT id FROM studio_deletions WHERE by_person = ?1 AND at = ?2
 /** A row of deploy_tokens with which Studio may still have access at Cloudflare. */
 export const LIVE_SIGN_IN = "(auth_kind IS 'oauth' AND ciphertext IS NOT NULL)";
 
-/** Takes the key `email` out of the JSON `columns` of the rows for which `isOne` holds, about the text it gets. */
-export const addressesOutOf = (table: string, columns: readonly string[], where: string, isOne = (email: string) => `${email} IS NOT NULL`) =>
+/** Takes the addresses out of the JSON `columns` of the rows `where`. */
+export const addressesOutOf = (table: string, columns: readonly string[], where: string) =>
   `UPDATE ${table} SET ${columns.map((column) => `${column} = ${jsonWithoutAddress(column)}`).join(", ")}
-   WHERE ${where} AND (${columns.map((column) => isOne(`CASE WHEN json_valid(${column}) THEN json_extract(${column}, '$.email') END`)).join(" OR ")})`;
-export const LOGS_WITH_ADDRESSES = { studio_audit_logs: ["details_json", "metadata_json"], studio_audit_log: ["details_json"] } as const;
+   WHERE ${where} AND (${columns.map((column) => `${column} IS NOT ${jsonWithoutAddress(column)}`).join(" OR ")})`;
 
 /** Tombstone of the caller's organization. Also binds the times of deployRunningSince. */
 const deleteOneStatement = (db: D1Like, orgId: string, person: string, at: string, nowMs: number): D1Statement => {
@@ -317,7 +316,7 @@ export interface FinishedDeletions {
   otherFailed: boolean;
 }
 
-/** How many organizations and people with something open are looked at in one round, for each project the budget allows. */
+/** How many projects are made to stop answering in one round, for each one whose contents the budget allows to remove. */
 const LOOK_AT = 10;
 
 /** For an operator, and for the daily clean-up: goes on with deletions that are not finished, whoever began them. */
@@ -347,7 +346,7 @@ export async function finishOpenDeletions(env: StudioApiEnv, options: PurgeOptio
     if (left > 0) throw new Error(`${left} sign-ins could not be ended`);
   };
   const ofPeople = async () => {
-    const { notConfirmed, failed: notDone } = await finishPeople(env, atMost);
+    const { notConfirmed, failed: notDone } = await finishPeople(env, budget.projects, until);
     cloudflareNotConfirmed += notConfirmed;
     if (notDone > 0) throw new Error(`${notDone} parts of deleted accounts could not be finished`);
   };

@@ -64,7 +64,7 @@ export const AUTH_WHILE_SUSPENDED = /^\/api\/auth\/(login|logout|signup|sign-in\
 export const addressDigest = (
   env: { BETTER_AUTH_SECRET?: string },
   email: string,
-  use: "suspended-address" | "used-today" = "suspended-address",
+  use: "suspended-address" | "used" = "suspended-address",
 ): Promise<string> => {
   if (!env.BETTER_AUTH_SECRET) throw new Error("Missing required secret BETTER_AUTH_SECRET");
   return sha256Hex(JSON.stringify([use, env.BETTER_AUTH_SECRET, email.trim().toLowerCase()]));

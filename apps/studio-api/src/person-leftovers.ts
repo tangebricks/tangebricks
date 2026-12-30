@@ -52,8 +52,13 @@ async function endUnfinished(env: StudioApiEnv, { token_ref, org_id }: { token_r
   ]);
 }
 
-/** Goes on with up to `atMost` of each kind, of `person` or of anybody. `failed`: how many could not be done now. */
-export async function finishPeople(env: StudioApiEnv, atMost: number, person: string | null = null): Promise<{ failed: number; notConfirmed: number }> {
+/** Goes on with up to `atMost` of each kind until the time is over, of `person` or of anybody. `failed`: how many could not be done now. */
+export async function finishPeople(
+  env: StudioApiEnv,
+  atMost: number,
+  until: number,
+  person: string | null = null,
+): Promise<{ failed: number; notConfirmed: number }> {
   const db = env.STUDIO_DB;
   // In no fixed order, so that some that fail every time do not take all the places.
   const [closings, unfinished] = await db.batch([
@@ -71,7 +76,10 @@ export async function finishPeople(env: StudioApiEnv, atMost: number, person: st
     failed += 1;
     console.error("a part of a deleted account was not finished:", error instanceof Error ? error.message : error);
   };
-  for (const row of (closings?.results ?? []) as Array<Parameters<typeof closeConnections>[1]>) await closeConnections(env, row).catch(note);
+  for (const row of (closings?.results ?? []) as Array<Parameters<typeof closeConnections>[1]>) {
+    if (Date.now() >= until) break;
+    await closeConnections(env, row).catch(note);
+  }
   for (const answer of await ended) if (answer.status === "rejected") note(answer.reason);
   const people = person === null ? [...new Set(signIns.map((row) => row.created_by))] : [person];
   const counted = await db

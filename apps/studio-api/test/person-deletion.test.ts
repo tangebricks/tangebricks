@@ -5,6 +5,7 @@ import { dailyCleanUp } from "../src/daily-clean-up.ts";
 import { claimEnvironment } from "../src/deploy/environment-claim.ts";
 import { app as studioApp, ensureStudioD1Schema } from "../src/index.ts";
 import type { StudioApiEnv } from "../src/index.ts";
+import { completeTokenConnection } from "../src/routes/cloudflare-token-connect.ts";
 import { sealDeployToken } from "../src/security/token-vault.ts";
 import { before } from "./before-statement.ts";
 
@@ -325,6 +326,120 @@ describe("a request that was under way", () => {
   });
 });
 
+describe("the name of a Cloudflare account, which is mostly the address of its owner", () => {
+  const connect = async (who: Person, org: { id: string; project: string }, accountName: string) => {
+    const metadata = await sealDeployToken(
+      db,
+      { orgId: org.id, plaintextToken: `cf-${crypto.randomUUID()}`, accountId: crypto.randomUUID(), accountName, createdBy: who.id, pending: true },
+      studioEnv,
+    );
+    const connected = await completeTokenConnection(studioEnv, {
+      orgId: org.id,
+      actor: { type: "human", id: who.id },
+      metadata,
+      requestedProject: org.project,
+      replaceTokenRef: undefined,
+    });
+    expect(connected).not.toBeNull();
+    await db
+      .prepare(
+        "INSERT OR REPLACE INTO studio_approval_requests (id, requested_by_token, org_id, project_id, action, env, target, blueprint_rev, plan_fingerprint, status, summary_json, created_at, expires_at) VALUES (?, 'mcp_x', ?, ?, 'deploy', 'preview', 'byoc', 1, 'x', 'approved', ?, '2026', '2026')",
+      )
+      .bind(crypto.randomUUID(), org.id, org.project, JSON.stringify({ accountName, planAction: "update" }))
+      .run();
+  };
+
+  test("holds the address nowhere afterwards, and a longer address of somebody else stays as it is", async () => {
+    const [friend, stranger] = [await person("names"), await person("names-stranger")];
+    const id = crypto.randomUUID().slice(0, 8);
+    const leaver = await person("n", `n@${id}.co`);
+    const longer = `john@${id}.com's Account, not n@${id}.community`;
+    const own = await organization(leaver);
+    const team = await organization(friend);
+    const other = await organization(stranger, `Team john@${id}.com`);
+    await join(friend, team.id, leaver, "owner");
+    await connect(leaver, own, `N@${id}.co's Account`);
+    await connect(leaver, team, `N@${id}.co's Account`);
+    await connect(friend, team, longer);
+    await connect(stranger, other, `n@${id}.co's Account`);
+    const holds = async (sql: string, org: string) =>
+      JSON.stringify(
+        (
+          await db
+            .prepare(`SELECT * FROM ${sql} WHERE ${sql === "studio_orgs" ? "id" : "org_id"} = ?`)
+            .bind(org)
+            .all()
+        ).results,
+      ).toLowerCase();
+    for (const table of ["studio_audit_logs", "studio_audit_log", "onboarding_funnel_events", "deploy_tokens"])
+      expect(await holds(table, team.id), table).toContain(`"n@${id}.co'`);
+    expect((await leaver.leave()).body).toMatchObject({ finished: true });
+    for (const table of [
+      "studio_audit_logs",
+      "studio_audit_log",
+      "onboarding_funnel_events",
+      "deploy_tokens",
+      "studio_approval_requests",
+      "studio_onboarding_events",
+    ]) {
+      for (const org of [own, team]) expect(await holds(table, org.id), table).not.toContain(`"n@${id}.co'`);
+      if (table !== "studio_onboarding_events") {
+        expect(await holds(table, team.id), table).toContain(longer.toLowerCase());
+        expect(await holds(table, other.id), `${table} of others`).toContain(`n@${id}.co's account`);
+      }
+    }
+    expect(await holds("studio_orgs", other.id)).toContain(`team john@${id}.com`);
+  });
+});
+
+test("a personal organization that goes on no longer has the person's name", async () => {
+  const [leaver, friend] = [await person("personal"), await person("personal-friend")];
+  const { orgs } = (await leaver.send("GET", "/api/orgs")).body;
+  expect(orgs[0].name).toContain(leaver.name);
+  await join(leaver, orgs[0].id, friend, "owner");
+  expect((await leaver.leave()).status).toBe(200);
+  expect((await friend.send("GET", `/api/orgs/${orgs[0].id}`)).body.org).toMatchObject({ name: "Shared organization" });
+  expect(await tablesWith(leaver.name)).toEqual([]);
+  expect(await tablesWith(leaver.name.replaceAll(" ", "-"))).toEqual([]);
+});
+
+describe("something about somebody else that was under way", () => {
+  test("a token for a colleague is refused when its maker deletes their account meanwhile", async () => {
+    for (const moment of [/INSERT INTO studio_mcp_tokens/, /INSERT INTO studio_audit_logs/]) {
+      const [leaver, friend] = [await person("maker"), await person("maker-friend")];
+      const team = await organization(friend);
+      await join(friend, team.id, leaver, "owner");
+      const made = await leaver.send(
+        "POST",
+        `/api/orgs/${team.id}/mcp-tokens`,
+        { projectId: team.project, clientName: "Agent", scopes: ["read"], userId: friend.id },
+        before(moment, async () => expect((await leaver.leave()).status).toBe(200)),
+      );
+      expect(codeOf(made), String(moment)).toEqual([403, "FORBIDDEN_ORG"]);
+      expect(await one("SELECT COUNT(*) AS n FROM studio_mcp_tokens WHERE org_id = ? AND revoked_at IS NULL", team.id)).toEqual({ n: 0 });
+    }
+  });
+
+  test("an invitation to them leaves no address in the log", async () => {
+    const [leaver, friend] = [await person("asked"), await person("asks")];
+    const team = await organization(friend);
+    const meanwhile = before(/INSERT INTO studio_audit_logs/, async () => expect((await leaver.leave()).status).toBe(200));
+    expect((await friend.send("POST", `/api/orgs/${team.id}/members`, { email: leaver.email, role: "viewer" }, meanwhile)).status).toBe(202);
+    expect(await tablesWith(leaver.email)).toEqual([]);
+    expect((await friend.send("POST", `/api/orgs/${team.id}/members`, { email: "stays@example.test", role: "viewer" })).status).toBe(202);
+    expect(await tablesWith("stays@example.test")).toContain("studio_audit_logs");
+  });
+});
+
+test("the addresses in the logs are found without reading the logs", async () => {
+  const { loggedAccount, loggedEmail, LOGS_WITH_ADDRESSES } = await import("../src/stored-data.ts");
+  for (const [table, [column]] of Object.entries(LOGS_WITH_ADDRESSES))
+    for (const where of [`${loggedEmail(column)} = (SELECT lower("email") FROM "user" WHERE "id" = 'x')`, loggedAccount(column)]) {
+      const plan = await db.prepare(`EXPLAIN QUERY PLAN UPDATE ${table} SET ${column} = ${column} WHERE ${where}`).all<{ detail: string }>();
+      expect(plan.results![0]!.detail).toMatch(/_idx/);
+    }
+});
+
 describe("a deletion that could not be finished at once", () => {
   test("ends the access all the same, and the daily clean-up does the rest", async () => {
     const [leaver, friend] = [await person("unfinished"), await person("unfinished-friend")];
@@ -407,4 +522,14 @@ test("signing up again does not give back what was used today", async () => {
   expect(await one("SELECT 1 AS n FROM studio_limit_uses WHERE kind = 'invitation' AND person = ?", leaver.id)).toBeNull();
   expect(await invite(await person("limit-again", leaver.email, limited))).toBe(429);
   expect(await invite(await person("limit-other", undefined, limited))).toBe(202);
+});
+
+test("signing up again does not free the place of an organization that goes on", async () => {
+  const limited = { ...studioEnv, PX_STUDIO_LIMITS: JSON.stringify({ organizationsPerPerson: 1 }) } as StudioApiEnv;
+  const [leaver, friend] = [await person("places", undefined, limited), await person("places-friend")];
+  const { org } = (await leaver.send("POST", "/api/orgs", { name: "Goes on" })).body;
+  await join(leaver, org.id, friend, "owner");
+  expect((await leaver.leave()).status).toBe(200);
+  const again = await person("places-again", leaver.email, limited);
+  expect((await again.send("POST", "/api/orgs", { name: "One more" })).status).toBeGreaterThanOrEqual(400);
 });

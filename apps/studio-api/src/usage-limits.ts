@@ -332,6 +332,11 @@ interface Over {
   where: string;
   binds: unknown[];
 }
+/**
+ * What a person used that still counts for a new account with their address: the counts of a day, and an organization they made,
+ * which counts for its maker also after they left it.
+ */
+export const COUNTED_AFTER_DELETION = "('organization', 'sandbox_deploy', 'new_sandbox', 'invitation')";
 /** The counts of a day that is over have no use any more. */
 export const oldDays = (nowMs: number): Over => ({
   where: "kind IN ('sandbox_deploy', 'new_sandbox', 'invitation') AND at < ?",
