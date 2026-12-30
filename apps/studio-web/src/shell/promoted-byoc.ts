@@ -11,6 +11,8 @@ export interface PromotedByocFacts {
   oldSandboxDestroyed: boolean | null;
   /** null: the answer did not say. */
   assembleCalledDuringPromote: boolean | null;
+  /** The move worked, but not everything Studio keeps about it could be saved. */
+  notRecorded?: true;
 }
 
 const said = (value: unknown): boolean | null => (typeof value === "boolean" ? value : null);
@@ -22,6 +24,7 @@ export function promotedByocFacts(answer: {
   byocDeploy?: { url?: string | undefined } | null | undefined;
   oldSandboxDestroyed?: unknown;
   assembleCalledDuringPromote?: unknown;
+  notRecorded?: unknown;
 }): PromotedByocFacts {
   return {
     buildHash: answer.buildHash,
@@ -30,6 +33,7 @@ export function promotedByocFacts(answer: {
     url: answer.byocDeploy?.url ?? "",
     oldSandboxDestroyed: said(answer.oldSandboxDestroyed),
     assembleCalledDuringPromote: said(answer.assembleCalledDuringPromote),
+    ...(answer.notRecorded === true ? { notRecorded: true as const } : {}),
   };
 }
 

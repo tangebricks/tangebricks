@@ -332,6 +332,10 @@ export const DEPLOYS_UPGRADES_COPY = {
   review: (env: string) => `Review ${env} upgrades`,
 } as const;
 
+/** A deploy or rollback that worked, while part of what Studio notes about it (its steps, its log line) could not be saved. */
+export const DONE_NOT_RECORDED =
+  "Studio couldn't save every record of this, so History or the steps may miss an entry. The change itself is done; you don't need to run it again.";
+
 /** Story 11.5: the rollback sheet (EXPERIENCE.md Deploys, rollback sheet). */
 export const ROLLBACK_SHEET_COPY = {
   title: (env: string) => `Roll back ${env}`,

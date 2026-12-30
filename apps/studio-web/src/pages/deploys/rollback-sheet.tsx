@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { EnvironmentDeploymentRecordPayload } from "../../api.ts";
 import { UpgradeAcknowledgement, majorUpgradesOf, mergeAcknowledgements } from "../../components/UpgradeAcknowledgement.tsx";
 import type { MajorUpgrade } from "../../components/UpgradeAcknowledgement.tsx";
-import { ROLLBACK_SHEET_COPY as COPY, environmentName } from "../../copy/deploys.ts";
+import { ROLLBACK_SHEET_COPY as COPY, environmentName, DONE_NOT_RECORDED } from "../../copy/deploys.ts";
 import { changedWithoutRecord, describeError, describeFailedStep, errorCopy } from "../../copy/errors.ts";
 import { describeRestoreWindow } from "../../copy/restore.ts";
 import { useCan } from "../../data/permissions.ts";
@@ -189,6 +189,7 @@ export function RollbackSheet({ open, project, orgId, envName, target, current, 
             sentence: [
               COPY.doneSentence(done.revision ?? rev),
               done.deployId && done.rollbackFromDeploymentId ? COPY.recorded(done.deployId, done.rollbackFromDeploymentId) : null,
+              done.notRecorded ? DONE_NOT_RECORDED : null,
             ]
               .filter(Boolean)
               .join(" "),

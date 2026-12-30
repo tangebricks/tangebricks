@@ -5,6 +5,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DONE_NOT_RECORDED } from "../src/copy/deploys.ts";
 import type { EnvironmentDeploymentRecordPayload, RollbackReviewPayload } from "../src/api.ts";
 import { rollbackBlockedReason } from "../src/pages/deploys/rollback-face.ts";
 import { RollbackSheet } from "../src/pages/deploys/rollback-sheet.tsx";
@@ -162,6 +163,17 @@ describe("the rollback sheet (story 11.5)", () => {
     expect(screen.getByTestId("rollback-success-data").textContent).toBe("Code only: the data was kept.");
     expect(sent.filter((b) => !b.dryRun)).toEqual([{ targetDeploymentId: "dep_v1", orgId: "org_1", expectedCurrentDeploymentId: "dep_v2" }]);
     expect(screen.getByTestId("cancel-rollback-button").textContent).toBe("Close");
+  });
+
+  it("a rollback that worked but was not fully recorded says so, and says not to run it again", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) =>
+      json((JSON.parse(String(init?.body ?? "{}")) as { dryRun?: boolean }).dryRun ? dryRun() : { ...rolledBack(), notRecorded: true }),
+    );
+    render(sheet(newClient()));
+    await screen.findByTestId("rollback-worker-diff-card");
+    fireEvent.click(screen.getByTestId("confirm-rollback-button"));
+    await waitFor(() => expect(screen.getByTestId("rollback-success-banner").textContent).toContain("Rolled back to r1."));
+    expect(document.body.textContent).toContain(DONE_NOT_RECORDED);
   });
 
   it("Restore data too stays disabled until the environment's name is typed, then sends the confirmation", async () => {
