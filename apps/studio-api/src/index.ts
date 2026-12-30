@@ -87,6 +87,7 @@ import { refuseConnectingProject } from "./project-org.ts";
 import { verifyDeployTokenForRoute } from "./deploy-token-verification.ts";
 import { createCloudflareTokenConnectRoutes } from "./routes/cloudflare-token-connect.ts";
 import { getBlueprintStub } from "./blueprint-stub.ts";
+import { resolveConnectionRequests } from "./connection-requests.ts";
 import {
   projectWorkerSecretBindings,
   requireProjectSecret,
@@ -782,18 +783,6 @@ const ImportBodySchema = z.strictObject({
   orgId: z.string().min(1).max(128).optional(),
   templateId: z.string().min(1).max(80).optional(),
 });
-
-/** Marks the project's pending connection requests for these apps connected. */
-async function resolveConnectionRequests(db: D1Like, project: string, apps: readonly string[], nowIso: string): Promise<void> {
-  for (const app of new Set(apps)) {
-    await db
-      .prepare(
-        "UPDATE studio_connection_requests SET status = 'connected', resolved_at = ? WHERE project_id = ? AND app = ? AND status = 'pending_user_consent'",
-      )
-      .bind(nowIso, project, app)
-      .run();
-  }
-}
 
 const UpsertSecretBodySchema = z.strictObject({
   ref: z.string().min(1).max(128),
