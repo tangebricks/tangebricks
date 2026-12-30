@@ -2,6 +2,7 @@ import { DownloadSimpleIcon, LockSimpleIcon } from "@phosphor-icons/react";
 import { useEffect, useMemo, useState } from "react";
 import { StudioApiError, downloadProjectOpenApiSpec, getProjectOpenApiUrl } from "../../api.ts";
 import type { CloudflareTokenMetadataSummary, UpsertSecretInput } from "../../api.ts";
+import { CLOUDFLARE_SIGN_IN_COPY } from "../../copy/cloudflare-sign-in.ts";
 import { CONNECTIONS_COPY } from "../../copy/connections.ts";
 import { describeError } from "../../copy/errors.ts";
 import type { DescribedError } from "../../copy/errors.ts";
@@ -12,6 +13,7 @@ import {
   useDisconnectCloudflare,
   useRecheckCloudflareToken,
 } from "../../data/cloudflare-account.ts";
+import { useCloudflareSignInOffered } from "../../data/cloudflare-tokens.ts";
 import { useAppConnections, useDeleteConnection, useReauthorizeConnection, useStartOAuth, useTestConnection } from "../../data/connections.ts";
 import { useEnvironments } from "../../data/environments.ts";
 import { useOAuthClients } from "../../data/oauth-clients.ts";
@@ -22,6 +24,7 @@ import type { StudioConnectionRequest, StudioSecretMetadata, StudioSecretUsedByT
 import { Button } from "../../ui/button.tsx";
 import { Callout } from "../../ui/callout.tsx";
 import { PageHeader } from "../../ui/page-header.tsx";
+import { CloudflareAuthorizationsLink } from "./access-left.tsx";
 import { AppConnectionsSection } from "./app-connections.tsx";
 import { bindOptions, oauthApps } from "./bind-options.ts";
 import { CloudflareAccountSection } from "./cloudflare-account.tsx";
@@ -110,6 +113,11 @@ export function ConnectionsPage() {
   const [checking, setChecking] = useState(false);
   // Story 11.11: the Connect Cloudflare sheet; `replacing` is the token Replace token replaces.
   const [cloudflareSheet, setCloudflareSheet] = useState<{ replacing: CloudflareTokenMetadataSummary | null } | null>(null);
+
+  // Story 16.6: the project on whose page a disconnect was not confirmed by Cloudflare.
+  const [accessLeft, setAccessLeft] = useState<string | null>(null);
+  // The sheet then knows at once whether this Studio offers to sign in.
+  useCloudflareSignInOffered(orgId, connectGate.allowed);
 
   // Story 14.30: the repair of deploy settings recorded under another organization. A dialog never opens on a sheet, so
   // the sheet's way into it waits until the sheet is gone.
@@ -309,7 +317,14 @@ export function ConnectionsPage() {
     } else if (confirming.kind === "connection") {
       if (allowedNow("manage_connections")) deleteConnection.mutate(confirming.connection.ref, close);
     } else if (allowedNow("manage_connections")) {
-      disconnect.mutate(confirming.token.tokenRef, close);
+      const { token } = confirming;
+      disconnect.mutate(token.tokenRef, {
+        onSuccess: (answer) => {
+          setConfirming(null);
+          // Said unless Cloudflare confirmed it: a second try after a lost answer does not know either.
+          setAccessLeft(token.signedIn && answer.revokedAtCloudflare !== true ? projectId : null);
+        },
+      });
     }
   };
 
@@ -373,13 +388,16 @@ export function ConnectionsPage() {
         now={now}
         rechecking={recheck.isPending}
         recheckFailure={described(recheck.error)}
+        accessLeft={accessLeft === projectId}
         onConnect={() => {
+          clearConnectCloudflareRequest();
           if (allowedNow("manage_connections")) setCloudflareSheet({ replacing: null });
         }}
         onRecheck={(token) => {
           if (allowedNow("manage_connections")) recheck.mutate(token.tokenRef);
         }}
         onReplace={(token) => {
+          clearConnectCloudflareRequest();
           if (allowedNow("manage_connections")) setCloudflareSheet({ replacing: token });
         }}
         onDisconnect={(token) => askToConfirm({ kind: "cloudflare", token })}
@@ -514,6 +532,11 @@ export function ConnectionsPage() {
             </ul>
           </div>
         ) : null}
+        {confirming?.kind === "cloudflare" && confirming.token.signedIn && disconnect.isError ? (
+          <p className="type-body text-text-secondary">
+            {CLOUDFLARE_SIGN_IN_COPY.leftUnsure} <CloudflareAuthorizationsLink />
+          </p>
+        ) : null}
         {confirming?.kind === "cloudflare" ? (
           <CloudflareDisconnectImpact projects={orgProjects.filter((p) => p.orgId === confirming.token.orgId).map((p) => p.project)} />
         ) : null}
@@ -580,7 +603,7 @@ function confirmText(
   if (confirming?.kind === "cloudflare") {
     return {
       title: CONNECTIONS_COPY.cloudflare.disconnectTitle(confirming.token.accountName),
-      consequence: CONNECTIONS_COPY.cloudflare.disconnectBody,
+      consequence: confirming.token.signedIn ? CLOUDFLARE_SIGN_IN_COPY.disconnectBody : CONNECTIONS_COPY.cloudflare.disconnectBody,
       confirmLabel: CONNECTIONS_COPY.cloudflare.disconnectConfirm,
       failedTitle: CONNECTIONS_COPY.cloudflare.disconnectFailed,
     };

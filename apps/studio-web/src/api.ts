@@ -1095,7 +1095,10 @@ export interface CloudflareTokenMetadataSummary {
   orgId: string;
   accountId: string;
   accountName: string;
+  /** Empty for an account connected by signing in at Cloudflare. */
   tokenLast4: string;
+  /** Story 16.6: connected by signing in at Cloudflare, not with a pasted token. */
+  signedIn?: true;
   scopes: string[];
   status: "active" | "revoked" | "expired";
   createdAt: string;
@@ -1188,6 +1191,8 @@ export interface ProjectDeployEnvironmentRecord {
   deployedBy?: string | null;
   rollbackFromDeploymentId?: string | null;
   driftReport?: DriftReportPayload;
+  /** Whether Studio could read the account for the report; `code` when its access to the account is the reason it could not. */
+  drift?: { status: "checked" } | { status: "unknown"; error: string; code?: string };
   deployments?: EnvironmentDeploymentRecordPayload[];
   status: string;
   updatedAt: string;
@@ -1664,12 +1669,15 @@ export async function postCloudflareFunnelEvent(
 export interface CloudflareConnectLeftovers {
   notConnected: string[];
   oldTokenKept: boolean;
+  /** Story 16.6: the replaced sign-in is gone from Studio, but Cloudflare did not confirm that its access ended. */
+  oldAccessLeft: boolean;
 }
 
 export function connectLeftovers(answer: { notConnected?: unknown; replacedTokenNotRevoked?: { code?: string } | null }): CloudflareConnectLeftovers {
   return {
     notConnected: Array.isArray(answer.notConnected) ? answer.notConnected.map(String) : [],
-    oldTokenKept: Boolean(answer.replacedTokenNotRevoked) && answer.replacedTokenNotRevoked?.code !== "TOKEN_NOT_FOUND",
+    oldTokenKept: Boolean(answer.replacedTokenNotRevoked) && !["TOKEN_NOT_FOUND", "CLOUDFLARE_NOT_TOLD"].includes(answer.replacedTokenNotRevoked?.code ?? ""),
+    oldAccessLeft: answer.replacedTokenNotRevoked?.code === "CLOUDFLARE_NOT_TOLD",
   };
 }
 
@@ -1805,6 +1813,8 @@ export async function disconnectCloudflareToken(
   revokedAt: string;
   cloudflareDashboardUrl: string;
   workersKeepRunningMessage?: string;
+  /** Story 16.6: for a sign-in, whether Cloudflare confirmed that its access ended. */
+  revokedAtCloudflare?: boolean;
 }> {
   const res = await studioFetch(
     `/api/orgs/${encodeURIComponent(orgId)}/cloudflare-tokens/${encodeURIComponent(tokenRef)}${options.onlyIfPending ? "?pending=only" : ""}`,
@@ -1821,6 +1831,7 @@ export async function disconnectCloudflareToken(
     revokedAt: string;
     cloudflareDashboardUrl: string;
     workersKeepRunningMessage?: string;
+    revokedAtCloudflare?: boolean;
   };
 }
 
@@ -3272,9 +3283,11 @@ async function readJsonOrThrow<T>(res: Response, fallback: string): Promise<T> {
 
 const orgPath = (orgId: string) => `/api/orgs/${encodeURIComponent(orgId)}`;
 
-export async function fetchOrgCloudflareTokens(orgId: string): Promise<CloudflareTokenMetadataSummary[]> {
+/** The organization's saved tokens, and whether this Studio offers to sign in at Cloudflare (story 16.6). */
+export async function fetchOrgCloudflareTokens(orgId: string): Promise<{ tokens: CloudflareTokenMetadataSummary[]; signIn: boolean }> {
   const res = await studioFetch(`${orgPath(orgId)}/cloudflare-tokens`, { credentials: "include" });
-  return (await readJsonOrThrow<{ tokens: CloudflareTokenMetadataSummary[] }>(res, "Failed to load Cloudflare tokens")).tokens ?? [];
+  const data = await readJsonOrThrow<{ tokens?: CloudflareTokenMetadataSummary[]; signIn?: boolean }>(res, "Failed to load Cloudflare tokens");
+  return { tokens: data.tokens ?? [], signIn: data.signIn === true };
 }
 
 /**

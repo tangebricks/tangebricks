@@ -5,6 +5,7 @@ import { createStudioQueryClient } from "../api.ts";
 import { useStudioBootstrap } from "../App.tsx";
 import { ConfirmEmail } from "../components/confirm-email.tsx";
 import { Suspended, useSuspendedOrgsNotice } from "../components/suspended.tsx";
+import { CloudflareConnectHost } from "../shell/cloudflare-connect.tsx";
 import { NotFoundPage } from "../pages/not-found/index.tsx";
 import { nothingLeft } from "../session.ts";
 import { useSessionExpiry } from "../shell/session-expiry.ts";
@@ -28,5 +29,18 @@ function StudioRoot() {
   const confirmFirst = useStudioStore((s) => s.user?.confirmEmail === true);
   const suspended = useStudioStore((s) => nothingLeft(s.user, s.orgs));
   useSuspendedOrgsNotice();
-  return <QueryClientProvider client={queryClient}>{confirmFirst ? <ConfirmEmail /> : suspended ? <Suspended /> : <Outlet />}</QueryClientProvider>;
+  return (
+    <QueryClientProvider client={queryClient}>
+      {confirmFirst ? (
+        <ConfirmEmail />
+      ) : suspended ? (
+        <Suspended />
+      ) : (
+        <>
+          <Outlet />
+          {gallery ? null : <CloudflareConnectHost />}
+        </>
+      )}
+    </QueryClientProvider>
+  );
 }

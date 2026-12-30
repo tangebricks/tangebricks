@@ -26,10 +26,11 @@ export const OPEN_CONNECT_CLOUDFLARE_EVENT = "studio:open-cf-wizard";
 // (React's StrictMode) still opens the sheet; one no page took within 10 s is dropped, so a later visit to Connections
 // doesn't open the sheet by surprise.
 const CONNECT_REQUEST_MS = 10_000;
-let connectRequest: { at: number; project: string | null } | null = null;
+let connectRequest: { at: number; project: string | null; returnTo: string | null } | null = null;
 
-export function openConnectCloudflare(project: string | null = null): void {
-  connectRequest = { at: Date.now(), project };
+/** `returnTo`: the page the person was on, where a sign-in at Cloudflare brings them back to (story 16.6). */
+export function openConnectCloudflare(project: string | null = null, returnTo: string | null = null): void {
+  connectRequest = { at: Date.now(), project, returnTo };
   window.dispatchEvent(new CustomEvent(OPEN_CONNECT_CLOUDFLARE_EVENT));
 }
 
@@ -37,6 +38,11 @@ export function openConnectCloudflare(project: string | null = null): void {
 export function connectCloudflareRequested(project: string | null): boolean {
   if (!connectRequest || Date.now() - connectRequest.at >= CONNECT_REQUEST_MS) return false;
   return connectRequest.project === null || connectRequest.project === project;
+}
+
+/** Story 16.6: the page the open sheet was asked for from, when it was another page. */
+export function connectCloudflareReturnTo(): string | null {
+  return connectRequest?.returnTo ?? null;
 }
 
 /** The sheet the request opened has closed: the request is done. */
@@ -50,7 +56,8 @@ function asApiError(error: unknown, fallback: string): unknown {
   return new StudioApiError(0, "REQUEST_FAILED", error instanceof Error ? error.message : fallback);
 }
 
-function useEnvironmentsRefresh(projectId: string | null) {
+/** What to do once a connection changed: the environments and the shell's deploy state load again. */
+export function useCloudflareChanged(projectId: string | null) {
   const client = useQueryClient();
   return useCallback(() => {
     if (projectId) void client.invalidateQueries({ queryKey: environmentsKey(projectId) });
@@ -60,7 +67,7 @@ function useEnvironmentsRefresh(projectId: string | null) {
 
 /** Asks Cloudflare again whether the saved token still works. */
 export function useRecheckCloudflareToken(projectId: string | null, orgId: string | null) {
-  const refresh = useEnvironmentsRefresh(projectId);
+  const refresh = useCloudflareChanged(projectId);
   return useMutation({
     mutationFn: async (tokenRef: string) => {
       try {
@@ -103,7 +110,7 @@ export type VerifyCloudflareAnswer = Awaited<ReturnType<typeof verifyAndSaveClou
  * that only lacks a permission is kept pending on the server (`pendingTokenRef`) for the sheet's Re-check.
  */
 export function useVerifyCloudflareToken(projectId: string | null, orgId: string | null) {
-  const refresh = useEnvironmentsRefresh(projectId);
+  const refresh = useCloudflareChanged(projectId);
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
   const verify = useCallback(
@@ -135,7 +142,7 @@ export function useVerifyCloudflareToken(projectId: string | null, orgId: string
 
 /** Story 11.11: the sheet's Re-check of the token it saved pending: Studio checks the stored token, nothing is sent. */
 export function useRecheckPendingCloudflareToken(projectId: string | null, orgId: string | null) {
-  const refresh = useEnvironmentsRefresh(projectId);
+  const refresh = useCloudflareChanged(projectId);
   return useMutation({
     mutationFn: async ({ tokenRef, replaceTokenRef }: { tokenRef: string; replaceTokenRef?: string }) => {
       try {
@@ -160,7 +167,7 @@ export function discardPendingCloudflareToken(orgId: string | null, tokenRef: st
 
 /** Deletes Studio's copy of the token; what is deployed keeps running in the account. */
 export function useDisconnectCloudflare(projectId: string | null, orgId: string | null) {
-  const refresh = useEnvironmentsRefresh(projectId);
+  const refresh = useCloudflareChanged(projectId);
   return useMutation({
     mutationFn: async (tokenRef: string) => {
       try {

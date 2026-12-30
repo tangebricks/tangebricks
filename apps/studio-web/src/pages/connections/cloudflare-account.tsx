@@ -1,5 +1,6 @@
 import { ArrowsClockwiseIcon, CloudIcon, PlugsConnectedIcon } from "@phosphor-icons/react";
 import type { CloudflareTokenMetadataSummary } from "../../api.ts";
+import { CLOUDFLARE_SIGN_IN_COPY } from "../../copy/cloudflare-sign-in.ts";
 import { CONNECTIONS_COPY } from "../../copy/connections.ts";
 import type { DescribedError } from "../../copy/errors.ts";
 import type { Permission } from "../../data/permissions.ts";
@@ -9,6 +10,7 @@ import { Card } from "../../ui/card.tsx";
 import { ErrorState } from "../../ui/error-state.tsx";
 import { Tag } from "../../ui/tag.tsx";
 import { relativeAge } from "../../copy/time.ts";
+import { CloudflareAccessLeft } from "./access-left.tsx";
 import { cloudflareFace } from "./secret-face.ts";
 
 // Story 11.10 (EXPERIENCE.md Connections): the Cloudflare account the project deploys to, from the environments answer's
@@ -32,6 +34,8 @@ export interface CloudflareAccountSectionProps {
   now: number;
   rechecking: boolean;
   recheckFailure: DescribedError | null;
+  /** The last disconnect ended the access in Studio, but Cloudflare did not confirm it. */
+  accessLeft: boolean;
   onConnect: () => void;
   onRecheck: (token: CloudflareTokenMetadataSummary) => void;
   onReplace: (token: CloudflareTokenMetadataSummary) => void;
@@ -44,6 +48,7 @@ export function CloudflareAccountSection({
   now,
   rechecking,
   recheckFailure,
+  accessLeft,
   onConnect,
   onRecheck,
   onReplace,
@@ -105,7 +110,7 @@ export function CloudflareAccountSection({
                 {copy.recheck}
               </Button>
               <Button data-testid="cloudflare-replace-token-button" onClick={() => onReplace(token)}>
-                {copy.replace}
+                {token.signedIn ? CLOUDFLARE_SIGN_IN_COPY.again : copy.replace}
               </Button>
               <Button variant="ghost" data-testid="cloudflare-disconnect-button" onClick={() => onDisconnect(token)}>
                 {copy.disconnect}
@@ -133,9 +138,11 @@ export function CloudflareAccountSection({
             </dd>
           </div>
           <div className="flex min-w-0 flex-col gap-1">
-            <dt className="type-caption text-text-muted">{copy.token}</dt>
-            <dd className="flex min-w-0 flex-wrap items-baseline gap-x-3 type-mono text-text-primary">
-              <span data-testid="cloudflare-connected-token-hint">{`••••${token.tokenLast4}`}</span>
+            <dt className="type-caption text-text-muted">{token.signedIn ? CLOUDFLARE_SIGN_IN_COPY.method : copy.token}</dt>
+            <dd className="flex min-w-0 flex-wrap items-baseline gap-x-3 text-text-primary">
+              <span data-testid="cloudflare-connected-token-hint" className={token.signedIn ? "type-body" : "type-mono"}>
+                {token.signedIn ? CLOUDFLARE_SIGN_IN_COPY.signedIn : `••••${token.tokenLast4}`}
+              </span>
               {checked ? <span className="type-caption text-text-secondary tabular-nums">{CONNECTIONS_COPY.checked(checked)}</span> : null}
             </dd>
           </div>
@@ -152,7 +159,9 @@ export function CloudflareAccountSection({
                     ? copy.lastCheckPassed
                     : token.lastCheck.missingPermissions.length > 0
                       ? copy.lastCheckMissing(token.lastCheck.missingPermissions)
-                      : copy.lastCheckFailed}
+                      : token.signedIn
+                        ? CLOUDFLARE_SIGN_IN_COPY.lastCheckFailed
+                        : copy.lastCheckFailed}
                 </Tag>
                 <span className="type-caption text-text-secondary tabular-nums">{relativeAge(token.lastCheck.at, now)}</span>
               </dd>
@@ -160,9 +169,14 @@ export function CloudflareAccountSection({
           ) : null}
         </dl>
       ) : null}
+      {accessLeft && !token ? <CloudflareAccessLeft>{CLOUDFLARE_SIGN_IN_COPY.leftAfterDisconnect}</CloudflareAccessLeft> : null}
       {recheckFailure ? (
         <div role="alert" data-testid="cloudflare-recheck-error">
-          <Callout variant="danger" title={copy.recheckFailed} {...(recheckFailure.details ? { details: recheckFailure.details } : {})}>
+          <Callout
+            variant="danger"
+            title={token?.signedIn ? CLOUDFLARE_SIGN_IN_COPY.recheckFailed : copy.recheckFailed}
+            {...(recheckFailure.details ? { details: recheckFailure.details } : {})}
+          >
             {recheckFailure.text}
           </Callout>
         </div>

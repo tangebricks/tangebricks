@@ -319,6 +319,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Connect Cloudflare by signing in, instead of pasting a token.** A person signs in at Cloudflare, comes back to the page
+  they were on and chooses the account to deploy to. Studio checks the account's rights before it connects anything, renews
+  the access by itself, and tells Cloudflare when the account is disconnected. When a deploy, a rollback or a drift check
+  finds that the access ended, Studio offers **Connect again**, which replaces the old connection in every project of the
+  organization. It is off until the person who runs the Studio registers an OAuth client at Cloudflare and sets
+  `PX_CLOUDFLARE_OAUTH_CLIENT_ID` and `PX_CLOUDFLARE_OAUTH_CLIENT_SECRET`; without them nothing changes, and pasting a token
+  works as before. It was tested against a stand-in, not yet against the real Cloudflare. See
+  [Let people connect Cloudflare by signing in](docs/connect-cloudflare-sign-in.md).
 - **A created app has a typed client for its own API** (#174). `client/api.ts` is a small `fetch` client with no dependency,
   for a browser, a Worker or a script, with a session cookie or an API key. Its types are made from the app's
   `openapi.json`: a wrong field, path or query parameter does not compile. `npm run add-entity` and an upgrade write them

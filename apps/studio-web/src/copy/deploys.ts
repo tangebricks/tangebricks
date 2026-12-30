@@ -105,6 +105,11 @@ export function environmentName(env: "production" | "preview" | "sandbox"): stri
   return ENVIRONMENT_NAMES[env];
 }
 
+/** How a deploy reaches the account: a pasted token by its last characters, or a sign-in at Cloudflare, which has none (story 16.6). */
+function connectionName(account: string, last4: string): string {
+  return last4 ? `The Cloudflare token for ${account} (ending ${last4})` : `The Cloudflare sign-in for ${account}`;
+}
+
 // Story 11.3 (EXPERIENCE.md Deploys, deploy plan sheet; Voice and Tone; epic decision 2026-12-09 on 'Token permissions
 // 4/4'): the deploy plan sheet. Every check it words comes from an API answer; codes go through copy/errors.ts and
 // copy/readiness.ts, never on their own.
@@ -174,16 +179,16 @@ export const PLAN_SHEET_COPY = {
   identitySwitched: "Your project now uses Better Auth. Deploy Preview, then promote it.",
   openFix: "Open it",
   token: {
-    line: (account: string, last4: string) => `The Cloudflare token for ${account} (ending ${last4}) works.`,
-    neverChecked: (account: string, last4: string) => `The Cloudflare token for ${account} (ending ${last4}) hasn't been checked yet.`,
-    expired: (account: string, last4: string) => `The Cloudflare token for ${account} (ending ${last4}) has expired. Connect a new one in Connections.`,
-    revoked: (account: string, last4: string) => `The Cloudflare token for ${account} (ending ${last4}) no longer works. Connect a new one in Connections.`,
+    line: (account: string, last4: string) => `${connectionName(account, last4)} works.`,
+    neverChecked: (account: string, last4: string) => `${connectionName(account, last4)} hasn't been checked yet.`,
+    expired: (account: string, last4: string) => `${connectionName(account, last4)} has expired. Connect a new one in Connections.`,
+    revoked: (account: string, last4: string) => `${connectionName(account, last4)} no longer works. Connect a new one in Connections.`,
     lastChecked: (age: string) => `Last checked ${age}`,
     lastGood: (age: string) => `Last worked ${age}`,
     noPermissions: (account: string, last4: string, labels: string[]) =>
       labels.length > 0
-        ? `The Cloudflare token for ${account} (ending ${last4}) doesn't have the ${labels.length === 1 ? "permission" : "permissions"} Studio needs: ${labels.join(", ")}. Connect a token with ${itOrThem(labels.length)} in Connections.`
-        : `The Cloudflare token for ${account} (ending ${last4}) doesn't have the permissions Studio needs. Connect a token with them in Connections.`,
+        ? `${connectionName(account, last4)} doesn't have the ${labels.length === 1 ? "permission" : "permissions"} Studio needs: ${labels.join(", ")}. ${last4 ? `Connect a token with ${itOrThem(labels.length)} in Connections.` : `Get ${itOrThem(labels.length)} in that account, then connect again in Connections.`}`
+        : `${connectionName(account, last4)} doesn't have the permissions Studio needs. ${last4 ? "Connect a token with them in Connections." : "Get them in that account, then connect again in Connections."}`,
     globalKey: (account: string, last4: string) =>
       `The Cloudflare key for ${account} (ending ${last4}) is a Global API Key, which Studio doesn't deploy with. Connect a scoped API token in Connections.`,
     notListed: "Studio can't find the Cloudflare token this environment deploys with. Connect your account again in Connections.",
