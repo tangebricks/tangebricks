@@ -146,6 +146,25 @@ async function studio(options: { client?: boolean; env?: Partial<StudioApiEnv>; 
   return { cf, app, env: studioEnv, call, person, owner, orgId, start, callback, connect, row, age, standIn, control };
 }
 
+/** Every statement like `which` fails until the returned function is called. */
+function breakDb(on: StudioApiEnv, which: RegExp): () => void {
+  const real = on.STUDIO_DB;
+  on.STUDIO_DB = new Proxy(real, {
+    get(db, key) {
+      if (key === "prepare")
+        return (sql: string) => {
+          if (which.test(sql)) throw new Error("no answer");
+          return db.prepare(sql);
+        };
+      const value = db[key as keyof typeof db] as unknown;
+      return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(db) : value;
+    },
+  });
+  return () => {
+    on.STUDIO_DB = real;
+  };
+}
+
 describe("connecting Cloudflare by signing in", () => {
   it("without the operator's client there is no sign-in and the token list is as before", async () => {
     const s = await studio({ client: false });
@@ -588,31 +607,61 @@ describe("connecting Cloudflare by signing in", () => {
     const answer = (await done.json()) as { message: string };
     expect(answer).toMatchObject({ finished: true, cloudflareNotConfirmed: 1 });
     expect(answer.message).toContain("Cloudflare did not confirm");
+    // Its first answer may have been lost: the same request says it again.
+    const again = await (await s.call("DELETE", `/api/orgs/${s.orgId}`, s.owner.session)).json();
+    expect(again).toMatchObject({ finished: true, cloudflareNotConfirmed: 1 });
     expect(await rawEnv.STUDIO_DB.prepare("SELECT 1 AS n FROM deploy_tokens WHERE org_id = ?").bind(s.orgId).first()).toBeNull();
   });
 
   it("a deletion that stopped before Cloudflare was told is not finished; until then the tokens open nothing, and the next try tells it", async () => {
     const s = await studio();
     const ref = await s.connect();
-    const real = s.env.STUDIO_DB;
-    s.env.STUDIO_DB = new Proxy(real, {
-      get(db, key) {
-        if (key === "prepare")
-          return (sql: string) => {
-            if (/UPDATE deploy_tokens SET status = 'revoked' WHERE token_ref/.test(sql)) throw new Error("no answer");
-            return db.prepare(sql);
-          };
-        const value = db[key as keyof typeof db] as unknown;
-        return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(db) : value;
-      },
-    });
+    const heal = breakDb(s.env, /UPDATE deploy_tokens SET status = 'revoked' WHERE token_ref/);
     const half = await s.call("DELETE", `/api/orgs/${s.orgId}`, s.owner.session);
     expect([half.status, ((await half.json()) as { finished: boolean }).finished]).toEqual([202, false]);
-    s.env.STUDIO_DB = real;
+    heal();
     expect(s.cf.state.grants.size).toBe(1);
     await expect(currentAccess(s.env, ref)).rejects.toMatchObject({ code: "CLOUDFLARE_ACCESS_ENDED" });
     const done = await s.call("DELETE", `/api/orgs/${s.orgId}`, s.owner.session);
     expect([done.status, s.cf.state.grants.size, await s.row(ref)]).toEqual([200, 0, null]);
+  });
+
+  it("what Cloudflare did not confirm is said also when the purge fails, and when an operator finishes the deletion", async () => {
+    const s = await studio();
+    await s.connect();
+    s.cf.state.revokeFails = true;
+    let heal = breakDb(s.env, /FROM studio_project_purges WHERE org_id/);
+    const half = await s.call("DELETE", `/api/orgs/${s.orgId}`, s.owner.session);
+    expect([half.status, await half.json()]).toMatchObject([202, { finished: false, cloudflareNotConfirmed: 1 }]);
+    heal();
+
+    const t = await studio();
+    await t.connect();
+    t.cf.state.revokeFails = true;
+    heal = breakDb(t.env, /UPDATE deploy_tokens SET status = 'revoked' WHERE token_ref/);
+    expect((await t.call("DELETE", `/api/orgs/${t.orgId}`, t.owner.session)).status).toBe(202);
+    heal();
+    const { user } = (await (await t.call("GET", "/api/auth/me", t.owner.session)).json()) as { user: { id: string } };
+    t.env.PX_PLATFORM_OPERATORS = user.id;
+    const finished = await t.call("POST", "/api/admin/deletions/finish", t.owner.session, {});
+    expect(await finished.json()).toEqual({ finished: true, left: 0, cloudflareNotConfirmed: 1 });
+    const again = await (await t.call("DELETE", `/api/orgs/${t.orgId}`, t.owner.session)).json();
+    expect(again).toMatchObject({ finished: true, cloudflareNotConfirmed: 1 });
+  });
+
+  it("a sign-in that is disconnected at the same moment leaves no row, and is not called confirmed", async () => {
+    const s = await studio();
+    const ref = await s.connect();
+    const heal = breakDb(s.env, /UPDATE deploy_tokens SET status = 'revoked' WHERE token_ref/);
+    expect((await s.call("DELETE", `/api/orgs/${s.orgId}`, s.owner.session)).status).toBe(202);
+    heal();
+    // What the disconnect writes last.
+    await rawEnv.STUDIO_DB.prepare("UPDATE deploy_tokens SET ciphertext = NULL, iv = NULL, wrapped_dek = NULL, dek_iv = NULL WHERE token_ref = ?")
+      .bind(ref)
+      .run();
+    const done = await s.call("DELETE", `/api/orgs/${s.orgId}`, s.owner.session);
+    expect(await done.json()).toMatchObject({ finished: true, cloudflareNotConfirmed: 1 });
+    expect(await s.row(ref)).toBeNull();
   });
 
   it("the organization is deleted while Cloudflare answers a sign-in: the access is given back", async () => {

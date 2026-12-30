@@ -101,7 +101,11 @@ export const STORED_TABLES: Readonly<Record<string, StoredTable>> = {
     orgDelete: "kept",
     why: "Each row goes when its project's contents are removed",
   },
-  studio_deletions: { holds: "The ids of what was deleted, and nothing else about it", orgDelete: "kept", why: "Refuses a write that was under way" },
+  studio_deletions: {
+    holds: "The ids of what was deleted, and how many Cloudflare sign-ins were not confirmed as ended",
+    orgDelete: "kept",
+    why: "Refuses a write that was under way",
+  },
 
   studio_sign_up_list: notOfOrg("Email addresses that wait or are invited to this Studio", "Kept for the times in docs/sign-up-controls.md"),
   studio_sign_up_codes: notOfOrg("Digests of sign-up codes", "15 minutes"),
@@ -172,7 +176,7 @@ export async function ensureDeletionGuards(db: D1Like): Promise<void> {
   const answers = await db.batch(
     [
       "CREATE INDEX IF NOT EXISTS studio_mcp_tokens_org_project_idx ON studio_mcp_tokens(org_id, project_id)",
-      "CREATE TABLE IF NOT EXISTS studio_deletions (kind TEXT NOT NULL CHECK (kind IN ('person', 'organization', 'project')), id TEXT NOT NULL, at TEXT NOT NULL, by_person TEXT, PRIMARY KEY (kind, id))",
+      "CREATE TABLE IF NOT EXISTS studio_deletions (kind TEXT NOT NULL CHECK (kind IN ('person', 'organization', 'project')), id TEXT NOT NULL, at TEXT NOT NULL, by_person TEXT, cloudflare_not_confirmed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (kind, id))",
       "DROP TRIGGER IF EXISTS trg_studio_audit_logs_no_update",
       AUDIT_LOG_NO_UPDATE_DDL,
       "SELECT name FROM sqlite_master WHERE type IN ('table', 'trigger')",

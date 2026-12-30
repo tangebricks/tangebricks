@@ -231,9 +231,9 @@ export function createSignUpRoutes(): Hono<{ Bindings: StudioApiEnv }> {
   // Story 16.8: goes on with deletions that could not be finished at once, whoever began them.
   router.post("/api/admin/deletions/finish", (c) =>
     asOperator(c, async (caller) => {
-      const { left } = await finishOpenDeletions(c.env, { sandboxPlatformFor: (project) => studioSandboxPlatformFor(c.env, project) });
-      await recorded(c, caller, "operator.finish_deletions", [], { details: { left } });
-      return c.json({ finished: left === 0, left }, left === 0 ? 200 : 202);
+      const { left, cloudflareNotConfirmed } = await finishOpenDeletions(c.env, { sandboxPlatformFor: (project) => studioSandboxPlatformFor(c.env, project) });
+      await recorded(c, caller, "operator.finish_deletions", [], { details: { left, cloudflareNotConfirmed } });
+      return c.json({ finished: left === 0, left, cloudflareNotConfirmed }, left === 0 ? 200 : 202);
     }),
   );
   return router;

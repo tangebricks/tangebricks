@@ -109,7 +109,9 @@ describe("deleting an organization", () => {
             Record<string, string>
           >
         )[table];
-        await plant(table, { ...running, ...(stored.org ? { [stored.org]: orgId } : {}), ...(stored.project ? { [stored.project]: project } : {}) });
+        // A pasted token has its text and no kind.
+        const token: Record<string, string> = table === "deploy_tokens" ? { ciphertext: "sealed" } : {};
+        await plant(table, { ...running, ...token, ...(stored.org ? { [stored.org]: orgId } : {}), ...(stored.project ? { [stored.project]: project } : {}) });
       }
     }
 

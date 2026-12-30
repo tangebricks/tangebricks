@@ -370,8 +370,17 @@ describe("the objects of a deleted project", () => {
       )
       .bind(`sbxdep_${crypto.randomUUID()}`, org.project)
       .run();
+    // Another project has a sandbox with the same id by now: that one is not this project's, and keeps its row.
+    const other = await organization(owner);
+    await db
+      .prepare(
+        "INSERT INTO studio_sandboxes (sandbox_id, project_id, org_id, build_hash, code_hash, graph_hash, preview_url, created_at, expires_at) VALUES ('my-own-id', ?, ?, 'b', 'c', 'g', 'u', '2026', '2099')",
+      )
+      .bind(other.project, other.id)
+      .run();
     expect((await owner.send("DELETE", `/api/orgs/${org.id}`)).body).toMatchObject({ finished: true });
     expect(await storageOf(sandboxes.get(sandboxes.idFromName(sandboxDurableObjectName(org.project, "my-own-id"))))).toEqual(EMPTY);
+    expect(await db.prepare("SELECT status FROM studio_sandboxes WHERE sandbox_id = 'my-own-id'").first()).toEqual({ status: "active" });
   });
 
   test("a sandbox that can't be stopped is said to answer still, and an operator stops it", async () => {

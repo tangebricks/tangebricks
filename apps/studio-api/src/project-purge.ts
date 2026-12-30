@@ -119,22 +119,19 @@ export async function purgeProjectState(env: StudioApiEnv, project: string, opti
   // Approval requests go before the Blueprint DO: its expiry alarm reads them, so none is left for a later alarm.
   await deleteGuardedRows(db, "studio_approval_requests", "project_id", project, claimedByOrgId);
 
-  // Sandboxes: every one recorded for the project, also by a deploy that failed before the sandbox had a row, and the default id unless another project holds it.
+  // Sandboxes: every one recorded for the project, also by a deploy that failed before the sandbox had a row, and the default id.
+  // `held`: another project has a sandbox with this id. The in-memory platform knows only the id, so it is not asked then.
   const sandboxRows = await db
     .prepare(
-      `SELECT sandbox_id, dispatch_namespace FROM studio_sandboxes WHERE project_id = ?1
-       UNION ALL SELECT DISTINCT sandbox_id, NULL FROM sandbox_deploys d WHERE project_id = ?1 AND sandbox_id IS NOT NULL
-         AND NOT EXISTS (SELECT 1 FROM studio_sandboxes s WHERE s.sandbox_id = d.sandbox_id)`,
+      `WITH ids AS (
+         SELECT sandbox_id AS id FROM studio_sandboxes WHERE project_id = ?1
+         UNION SELECT sandbox_id FROM sandbox_deploys WHERE project_id = ?1 AND sandbox_id IS NOT NULL
+         UNION SELECT ?2)
+       SELECT ids.id AS sandbox_id, s.dispatch_namespace, (s.project_id IS NOT NULL AND s.project_id <> ?1) AS held
+       FROM ids LEFT JOIN studio_sandboxes s ON s.sandbox_id = ids.id`,
     )
-    .bind(project)
-    .all<{ sandbox_id: string; dispatch_namespace: string | null }>();
-  const sandboxes = new Map<string, string>();
-  for (const row of sandboxRows.results ?? []) sandboxes.set(row.sandbox_id, row.dispatch_namespace || "px-sandboxes");
-  const defaultId = defaultSandboxIdFor(project);
-  if (!sandboxes.has(defaultId)) {
-    const owner = await db.prepare("SELECT project_id FROM studio_sandboxes WHERE sandbox_id = ? LIMIT 1").bind(defaultId).first<{ project_id: string }>();
-    if (!owner) sandboxes.set(defaultId, "px-sandboxes");
-  }
+    .bind(project, defaultSandboxIdFor(project))
+    .all<{ sandbox_id: string; dispatch_namespace: string | null; held: number }>();
   const sandboxNamespace = env.SANDBOX_DO as unknown as SandboxDoNamespace | undefined;
   // Story 11.25: the project's test store lives only in a sandbox DO (no studio_sandboxes row, no in-memory twin).
   if (sandboxNamespace) {
@@ -145,11 +142,11 @@ export async function purgeProjectState(env: StudioApiEnv, project: string, opti
       throw new Error(`The test store of project ${project} was not purged: ${result.error.message}`);
     }
   }
-  for (const [sandboxId, dispatchNamespace] of sandboxes) {
-    if (options.sandboxPlatformFor) {
+  for (const { sandbox_id: sandboxId, dispatch_namespace: dispatchNamespace, held } of sandboxRows.results ?? []) {
+    if (options.sandboxPlatformFor && !held) {
       // The in-memory platform has no guard of its own: the slug is checked again right before.
       await assertPurgeable(db, project, claimedByOrgId);
-      await options.sandboxPlatformFor(project).destroySandbox(dispatchNamespace, sandboxId);
+      await options.sandboxPlatformFor(project).destroySandbox(dispatchNamespace || "px-sandboxes", sandboxId);
     }
     // The sandbox DO is named by project and sandbox, so it is this project's whichever platform is selected. Like the
     // Blueprint DO, it checks that the slug is still free and wipes itself in one step.
