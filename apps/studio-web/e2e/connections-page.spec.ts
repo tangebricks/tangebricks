@@ -116,9 +116,19 @@ test.describe("Connections page (story 11.10)", () => {
     await expect(page.getByTestId("oauth-still-waiting")).toContainText("Slack isn't connected yet");
     await expect(page.getByTestId("app-connection-row-sec_slack_oauth")).toHaveCount(0);
 
-    // The provider sends the person back: the callback fixture exchanges the local code.
-    const callback = await page.request.get(`/api/connections/oauth/slack/callback?state=${encodeURIComponent(state)}&code=studio_local_code_e2e_1110`);
-    expect(callback.status(), await callback.text()).toBe(200);
+    // Slack stands in as a page of another site that sends the browser back, so only a real return trip carries the session.
+    await page.context().route("https://slack.com/**", (route) => {
+      const asked = new URL(route.request().url());
+      const back = new URL(asked.searchParams.get("redirect_uri") ?? "");
+      back.searchParams.set("state", asked.searchParams.get("state") ?? "");
+      back.searchParams.set("code", "studio_local_code_e2e_1110");
+      return route.fulfill({ contentType: "text/html", body: `<script>location.href = ${JSON.stringify(back.toString())}</script>` });
+    });
+    const opened = page.context().waitForEvent("page");
+    await link.click();
+    const tab = await opened;
+    await expect(tab.getByRole("heading")).toHaveText("Slack is connected");
+    await tab.close();
 
     await page.getByTestId("oauth-check-again").click();
     await expect(page.getByTestId("oauth-connected")).toContainText("Slack is connected");

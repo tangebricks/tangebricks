@@ -6,6 +6,7 @@ import { isValidSecretRefHandle, PROJECT_SLUG_PATTERN } from "@tangebricks/bluep
 import { ensureConnectionsTable } from "@tangebricks/runtime";
 import { getBlueprintStub } from "../blueprint-stub.ts";
 import { resolveConnectionRequests } from "../connection-requests.ts";
+import { livePaymentRefusal } from "../live-payment-check.ts";
 import { authorizeProjectAccess, recordStudioAuditLog, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { ProjectStatePayload, StudioApiEnv } from "../blueprint-do.ts";
@@ -23,7 +24,6 @@ import {
 import type { BlueprintWriteAnswer, SecretWrite } from "../secret-writes.ts";
 import { claimProject } from "../project-claim.ts";
 import { secretUsesOf } from "../secret-uses.ts";
-import { isLivePaymentCredential } from "../../../../packages/deploy/src/target.ts";
 
 // A field left out keeps what the ref already has; a new ref gets the usual one (an API key for app "custom", every environment).
 const UpsertSecretBodySchema = z.strictObject({
@@ -424,25 +424,8 @@ export function createSecretRoutes() {
     const isWebhook = kind === "webhook_secret";
     const authType = kept?.authType && isWebhookAuthType(kept.authType) === isWebhook ? kept.authType : isWebhook ? "webhook-secret" : "api-key";
 
-    const activeSandboxForSecret = await db
-      .prepare("SELECT sandbox_id FROM studio_sandboxes WHERE project_id = ? AND status = 'active' LIMIT 1")
-      .bind(project)
-      .first<{ sandbox_id: string }>();
-
-    if (activeSandboxForSecret || envScope === "sandbox") {
-      const livePaymentCheck = isLivePaymentCredential(`${data.ref}:${data.label}:${appOrBrick}`, data.value);
-      if (livePaymentCheck.blocked) {
-        return c.json(
-          {
-            error: {
-              code: "SANDBOX_LIVE_PAYMENTS_BLOCKED",
-              message: livePaymentCheck.reason ?? "Live payment credentials (sk_live_*, Cashfree production keys) are blocked in hosted sandboxes.",
-            },
-          },
-          403,
-        );
-      }
-    }
+    const live = await livePaymentRefusal(db, project, { ref: data.ref, app: appOrBrick, label: data.label, envScope, credentials: {} }, data.value);
+    if (live) return c.json(live, 403);
 
     const nowIso = new Date().toISOString();
     const createOnly = data.createOnly === true;
