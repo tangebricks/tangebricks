@@ -106,7 +106,7 @@ describe("the promote sheet (story 13.1)", () => {
     await waitFor(() => expect(screen.getByTestId("promote-sheet").getAttribute("data-state")).toBe("failed"));
     expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body))).toEqual({ orgId: "org_1", shown: { buildHash: "sha256:sandbox", revision: 4 } });
     expect(onOutdated).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId("promote-sheet").textContent).toContain("so nothing was changed");
+    expect(screen.getByTestId("promote-sheet").textContent).toContain("so nothing went live");
   });
 
   it("Story 14.15: moves nothing while there is no sandbox to show", () => {

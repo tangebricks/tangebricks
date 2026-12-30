@@ -16,8 +16,7 @@ export async function previewBuild(db: D1Like, orgId: string, projectId: string)
   return promotedFromPreview((await listProjectDeployEnvironments(db, { orgId, projectId })).find((e) => e.envName === "preview"));
 }
 
-const shipsPreview = (what: string): Refused => {
-  const remediation = "Deploy Preview first, then Production.";
+const shipsPreview = (what: string, remediation = "Deploy Preview first, then Production."): Refused => {
   const message = `Production gets what Preview runs, and ${what} is not what Preview runs. Nothing was deployed. ${remediation}`;
   return { ok: false, status: 409, error: { code: "PRODUCTION_SHIPS_PREVIEW", message, remediation } };
 };
@@ -29,7 +28,10 @@ export function fromPreviewOnly<Planned extends { ok: true; current: { revision:
   rev?: number,
 ): Planned | Refused {
   if (!planned.ok) return planned;
-  if (preview) return rev === undefined || rev === planned.current.revision ? planned : shipsPreview(`revision ${rev}`);
+  if (preview)
+    return rev === undefined || rev === planned.current.revision
+      ? planned
+      : shipsPreview(`revision ${rev}`, `Preview runs revision ${planned.current.revision}: name that one, or deploy Preview first.`);
   const remediation = "Deploy Preview first, then promote it.";
   return {
     ok: false,

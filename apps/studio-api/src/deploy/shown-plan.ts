@@ -59,7 +59,7 @@ function refuseUnseen(body: unknown, now: ShownPlan, again: { what: string; how:
   const changed = shown.success ? (Object.keys(CHANGED) as Array<keyof ShownPlan>).find((k) => shown.data[k] !== undefined && shown.data[k] !== now[k]) : null;
   if (changed === undefined) return null;
   const why = changed === null ? "the request does not say what was shown in a way Studio can read" : CHANGED[changed];
-  const message = `This is not what ${again.what}: ${why}. Nothing was changed. ${again.how}`;
+  const message = `This is not what ${again.what}: ${why}. Nothing went live. ${again.how}`;
   return { ok: false, status: 409, error: { code: "PLAN_OUTDATED", message, remediation: again.how } };
 }
 

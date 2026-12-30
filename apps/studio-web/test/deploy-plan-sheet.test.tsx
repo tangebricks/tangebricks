@@ -431,7 +431,7 @@ describe("Deploy plan sheet (story 11.3)", () => {
     fireEvent.click(screen.getByTestId("deploy-plan-deploy"));
     await waitFor(() => expect(sheet().getAttribute("data-state")).toBe("failed"));
     const progress = screen.getByTestId("deploy-plan-progress");
-    expect(progress.textContent).toContain("Something else would go live now than what you were shown, so nothing was changed.");
+    expect(progress.textContent).toContain("Something else would go live now than what you were shown, so nothing went live.");
     expect(isDisabled(screen.getByTestId("deploy-plan-deploy"))).toBe(true);
     fireEvent.click(within(progress).getByRole("button", { name: "Plan again" }));
     await waitFor(() => expect(isDisabled(screen.getByTestId("deploy-plan-deploy"))).toBe(false));
@@ -463,6 +463,29 @@ describe("Deploy plan sheet (story 11.3)", () => {
       fireEvent.click(within(screen.getByTestId("deploy-plan-progress")).getByRole("button", { name: "Plan again" }));
       await waitFor(() => expect(isDisabled(screen.getByTestId("deploy-plan-deploy"))).toBe(false));
     }
+  });
+
+  it("Story 14.15: the data confirm holds for the migrations it was given for, not for others of the same name", async () => {
+    signIn("owner");
+    let migrations = "m1";
+    const warning = { migrationName: "0003_drop.sql", kind: "DROP_TABLE", statement: "DROP TABLE old", message: "m" };
+    const d1 = { databaseName: "d", createDatabase: false, pendingMigrations: ["0003_drop.sql"], pendingMigrationSql: {}, destructiveWarnings: [warning] };
+    route("POST", "/api/projects/acme/environments/preview/plan", () => ({
+      status: 200,
+      body: planBody({ secrets: [], blockers: [], d1, shown: { buildHash: "b", migrations } }),
+    }));
+    route("POST", "/api/projects/acme/environments/preview/deploy", { ok: false, error: { code: "PLAN_OUTDATED", message: "x" } }, 409);
+    renderSheet();
+    const box = "destructive-migration-confirm-checkbox";
+    fireEvent.click(await screen.findByTestId(box));
+    await waitFor(() => expect(isDisabled(screen.getByTestId("deploy-plan-deploy"))).toBe(false));
+    fireEvent.click(screen.getByTestId("deploy-plan-deploy"));
+    await waitFor(() => expect(sheet().getAttribute("data-state")).toBe("failed"));
+    migrations = "m2";
+    fireEvent.click(within(screen.getByTestId("deploy-plan-progress")).getByRole("button", { name: "Plan again" }));
+    await waitFor(() => expect(screen.queryByTestId("deploy-plan-progress")).toBeNull());
+    await waitFor(() => expect(isDisabled(screen.getByTestId("deploy-plan-deploy"))).toBe(true));
+    expect(screen.getByTestId("deploy-plan-reason").textContent).toBe(PLAN_SHEET_COPY.destructive.reason);
   });
 
   it("Story 14.15: Production says which secret it gets from Preview", async () => {

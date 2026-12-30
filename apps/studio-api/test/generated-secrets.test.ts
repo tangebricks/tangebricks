@@ -491,6 +491,9 @@ describe("story 1.19: generated secrets on an approved preview deploy", () => {
     expect(first.json.error?.code, first.text).toBe("APPROVAL_REQUIRED");
     expect(first.json.error.message).toContain("Production also gets the secrets kept for Preview: BETTER_AUTH_SECRET.");
     expect(await deployCount(w.project, "production")).toBe(0);
+    // Naming the revision Preview runs is the same request.
+    const named = await tool(w.agent.token, "deploy_apply", { ...ask, rev: plan.json.revision });
+    expect(named.json.error?.code, named.text).toBe("APPROVAL_REQUIRED");
     const approvalId = first.json.error.approvalId as string;
     const approved = await call(`/api/projects/${w.project}/approvals/${approvalId}/approve`, { token: w.owner.token, body: {} });
     expect(approved.body.approval).toMatchObject({ action: "promote", env: "production", summary: { secretsFromPreview: ["BETTER_AUTH_SECRET"] } });
@@ -516,6 +519,7 @@ describe("story 1.19: generated secrets on an approved preview deploy", () => {
     const rev = (deployed.body.revision as number) + 1;
     const other = await tool(w.agent.token, "deploy_apply", { project: w.project, env: "production", rev });
     expect(other.json.error?.code, other.text).toBe("PRODUCTION_SHIPS_PREVIEW");
+    expect(other.json.error.message).toContain(`Preview runs revision ${rev - 1}`);
   });
 
   it("an agent's production deploy with nothing on Preview is of the draft, as its plan says, and gets no secret of Preview", async () => {

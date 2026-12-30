@@ -253,7 +253,9 @@ function PlanSheet({ open, project, orgId, envName, section, returnFocus, onClos
   const refusedRequest = deploy.variables ?? adopted?.variables ?? null;
 
   const destructive = destructiveStep(data, refusal);
-  const destructiveKey = destructive ? destructive.migrationNames.join("|") : null;
+  // Of these migrations as this plan has them: another plan can delete other data with a migration of the same name.
+  const confirmKey = (names: readonly string[], migrations: string | undefined) => [...names, migrations ?? ""].join("|");
+  const destructiveKey = destructive ? confirmKey(destructive.migrationNames, data?.shown?.migrations) : null;
   const destructiveConfirmed = destructive !== null && confirmedFor === destructiveKey;
   // A sheet that follows a deploy started elsewhere shows that deploy's data confirm, so the box says what was sent.
   const adoptedConfirm = adopted?.variables?.confirmedMigrationNames ?? null;
@@ -261,7 +263,7 @@ function PlanSheet({ open, project, orgId, envName, section, returnFocus, onClos
   useEffect(() => {
     if (!adopted || seededFor.current === adopted.submittedAt) return;
     seededFor.current = adopted.submittedAt;
-    if (adoptedConfirm && adoptedConfirm.length > 0) setConfirmedFor([...adoptedConfirm].join("|"));
+    if (adoptedConfirm && adoptedConfirm.length > 0) setConfirmedFor(confirmKey(adoptedConfirm, adopted.variables?.shown?.migrations));
   }, [adopted?.submittedAt, adoptedConfirm]);
 
   const checks = data ? planChecks(data, project, projectState) : [];
@@ -437,8 +439,6 @@ function PlanSheet({ open, project, orgId, envName, section, returnFocus, onClos
     const carried = result && !result.ok ? (result.plan ?? null) : null;
     deploy.reset();
     setFollowed(null);
-    // The new plan can delete other data with a migration of the same name.
-    setConfirmedFor(null);
     // A carried plan that doesn't say what it shows can't be held to it, so one that does is asked for.
     if (carried && (carried.shown || !data?.shown)) queryClient.setQueryData(deployPlanKey(project, envName, planAcks), carried);
     else void plan.refetch();

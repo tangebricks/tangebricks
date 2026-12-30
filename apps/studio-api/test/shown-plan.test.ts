@@ -17,7 +17,7 @@ async function refused(p: Project, act: () => ReturnType<Project["send"]>, why: 
   const answer = await act();
   expect([answer.status, answer.body.error?.code], JSON.stringify(answer.body)).toEqual([409, "PLAN_OUTDATED"]);
   expect(answer.body.error.message).toMatch(why);
-  expect(answer.body.error.message).toContain("Nothing was changed.");
+  expect(answer.body.error.message).toContain("Nothing went live.");
   expect(await written(p)).toEqual(before);
 }
 

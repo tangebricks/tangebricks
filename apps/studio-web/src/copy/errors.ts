@@ -211,7 +211,7 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
     fix: "Deploy Preview (or the sandbox) again, then promote it.",
   },
   PLAN_OUTDATED: {
-    sentence: "Something else would go live now than what you were shown, so nothing was changed.",
+    sentence: "Something else would go live now than what you were shown, so nothing went live.",
     fix: "Look at what would go live now, then confirm again.",
   },
   NOTHING_ON_PREVIEW: { sentence: "Nothing is on Preview yet, so there's nothing to promote.", fix: "Deploy Preview first, then promote it." },
