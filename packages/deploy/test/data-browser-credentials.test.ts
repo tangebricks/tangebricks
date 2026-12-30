@@ -38,3 +38,15 @@ test("no table of a brick shows a column that holds a credential", async () => {
   expect(tables).toBeGreaterThan(60);
   expect(shown.filter((name) => !HARMLESS.includes(name))).toEqual([]);
 });
+
+// A deployed app is not told which columns a brick marks as secret (nothing sets PX_SECRET_COLUMNS), which is
+// right while no brick marks one: the first mark fails here, and the deploy then has to pass it on.
+test("no brick marks a column as secret, so a deployed app misses none", () => {
+  const marked = Object.values(catalog.bricks).flatMap(({ manifest }) => [
+    ...Object.entries((manifest as { config?: Record<string, { secret?: boolean }> }).config ?? {}).flatMap(([name, setting]) =>
+      setting?.secret ? [name] : [],
+    ),
+    ...(manifest.nodes ?? []).flatMap((node) => (node as { secretFields?: string[] }).secretFields ?? []),
+  ]);
+  expect(marked).toEqual([]);
+});

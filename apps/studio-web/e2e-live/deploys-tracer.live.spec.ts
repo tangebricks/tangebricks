@@ -88,7 +88,7 @@ test("the deploys page on the deployed Studio: Production by URL, cards with rev
     accountName: "Deploys tracer account",
     projectId: project,
   });
-  const preview = (await post(`/api/projects/${project}/environments/preview/deploy`, {})) as { revision?: number };
+  await post(`/api/projects/${project}/environments/preview/deploy`, {});
   const first = (await post(`/api/projects/${project}/environments/production/deploy`, {})) as { revision?: number };
   await post(`/api/projects/${project}/ops`, {
     summary: "Add a workflow",
@@ -105,6 +105,8 @@ test("the deploys page on the deployed Studio: Production by URL, cards with rev
       },
     ],
   });
+  // Production takes only what Preview runs (story 14.15).
+  const preview = (await post(`/api/projects/${project}/environments/preview/deploy`, {})) as { revision?: number };
   const second = (await post(`/api/projects/${project}/environments/production/deploy`, {})) as { revision?: number };
   expect(second.revision).toBeGreaterThan(first.revision ?? 0);
 

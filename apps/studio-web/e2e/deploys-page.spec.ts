@@ -86,7 +86,7 @@ test.describe("Deploys page (story 11.1)", () => {
     await expect(page.getByTestId("sidebar-item-deploys")).toHaveAttribute("aria-current", "page");
     await checkPage(page);
 
-    // Deploy the project to Preview, then (one revision later) to Production, through the API.
+    // Two revisions, each on Preview and then on Production (Production takes only what Preview runs), then one more edit.
     await seedDeployable(project);
     const orgs = (await e2eOwnerApi("/api/orgs", undefined, "GET")).body as { orgs?: Array<{ id: string; slug?: string }> };
     const acme = orgs.orgs?.find((o) => o.slug === "acme") ?? orgs.orgs?.[0];
@@ -97,7 +97,7 @@ test.describe("Deploys page (story 11.1)", () => {
       projectId: project,
     });
     expect(saved.status, JSON.stringify(saved.body)).toBeLessThan(300);
-    const preview = await deploy(project, "preview");
+    await deploy(project, "preview");
     const first = await deploy(project, "production");
     const more = await e2eOwnerApi(`/api/projects/${project}/ops`, {
       summary: "Add a workflow",
@@ -115,8 +115,14 @@ test.describe("Deploys page (story 11.1)", () => {
       ],
     });
     expect(more.status, JSON.stringify(more.body)).toBeLessThan(300);
+    const preview = await deploy(project, "preview");
     const second = await deploy(project, "production");
     expect(second.revision).toBeGreaterThan(first.revision ?? 0);
+    const later = await e2eOwnerApi(`/api/projects/${project}/ops`, {
+      summary: "Rename the app",
+      ops: [{ opId: "d-name", type: "set_metadata", metadata: { displayName: "Not live yet" } }],
+    });
+    expect(later.status, JSON.stringify(later.body)).toBeLessThan(300);
 
     // Production by URL: three cards with their revisions, and Production's history from the API, newest first.
     await page.goto(`/p/${project}/deploys?env=production`);
@@ -141,7 +147,7 @@ test.describe("Deploys page (story 11.1)", () => {
     await page.getByTestId("deploys-env-card-preview").getByRole("button", { name: "Preview", exact: true }).click();
     await expect.poll(() => new URL(page.url()).search).toBe("");
     await expect(history).toHaveAttribute("data-env", "preview");
-    await expect(rows).toHaveCount(1);
+    await expect(rows).toHaveCount(2);
     await page.getByTestId("deploys-env-card-production").getByRole("button", { name: "Production", exact: true }).click();
     await expect.poll(() => new URL(page.url()).searchParams.get("env")).toBe("production");
 

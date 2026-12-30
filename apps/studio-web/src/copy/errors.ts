@@ -210,6 +210,11 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
     sentence: "Studio couldn't read the revision this build was made from, so nothing was deployed.",
     fix: "Deploy Preview (or the sandbox) again, then promote it.",
   },
+  NOTHING_ON_PREVIEW: { sentence: "Nothing is on Preview yet, so there's nothing to promote.", fix: "Deploy Preview first, then promote it." },
+  PRODUCTION_SHIPS_PREVIEW: {
+    sentence: "Production gets what Preview runs, and your draft is not what Preview runs, so nothing was deployed.",
+    fix: "Deploy Preview, then promote it.",
+  },
   DATABASE_NOT_AS_RECORDED: {
     sentence: "The database is not as Studio had it on record. Nothing was deployed.",
     fix: "Plan again, look at what will change, then deploy.",

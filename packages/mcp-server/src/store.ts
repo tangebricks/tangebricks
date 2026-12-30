@@ -15,6 +15,7 @@ import {
 } from "@tangebricks/blueprint";
 import type { BlueprintState, BlueprintValidationError, Op, ProposalRecord, ProposalStatus, ReadinessResult, SemanticDiff } from "@tangebricks/blueprint";
 import type { D1Like } from "@tangebricks/sdk";
+import { wasCommittedAs } from "./repeated-ops.ts";
 
 export type SettingValue = number | string | boolean;
 
@@ -340,6 +341,8 @@ export function createInMemoryBlueprintClient(catalog: Catalog, maxProjects = MA
   const newProposalId = sources.newProposalId ?? (() => `prop_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`);
   const nowIso = sources.nowIso ?? (() => new Date().toISOString());
   const projects = new Map<string, InMemoryProjectRecord>();
+  /** The ops of accepted proposals: always a change of their own, never a retry (as `builtHere` in the DO). */
+  const acceptedOps = new WeakSet<object>();
   // AD-V8: proposals are stored like the DO's `proposals` table, keyed by project, in creation order.
   const proposals = new Map<string, Map<string, ProposalRecord>>();
 
@@ -495,12 +498,12 @@ export function createInMemoryBlueprintClient(catalog: Catalog, maxProjects = MA
         raw && typeof raw === "object" && typeof (raw as { opId?: unknown }).opId === "string" ? (raw as { opId: string }).opId.trim() : "",
       );
 
-      if (existingRec && incomingOpIds.every((id) => id.length > 0)) {
+      if (existingRec && !acceptedOps.has(input.ops) && incomingOpIds.every((id) => id.length > 0)) {
         const committedRevisions: number[] = [];
         let allCommitted = true;
-        for (const opId of incomingOpIds) {
+        for (const [index, opId] of incomingOpIds.entries()) {
           const rev = existingRec.committedOps.get(opId);
-          if (rev !== undefined) {
+          if (rev !== undefined && wasCommittedAs(existingRec.revisions.get(rev)?.ops ?? [], input.ops[index])) {
             committedRevisions.push(rev);
           } else {
             allCommitted = false;
@@ -860,6 +863,7 @@ export function createInMemoryBlueprintClient(catalog: Catalog, maxProjects = MA
       const commitSummary = evaluated.isPartial
         ? `${proposal.summary} (${evaluated.selectedOps.length}/${proposal.ops.length} ops accepted)`
         : proposal.summary;
+      acceptedOps.add(evaluated.selectedOps);
       const committed = await this.applyOps({
         project: input.project,
         baseRevision: currentRevision,
