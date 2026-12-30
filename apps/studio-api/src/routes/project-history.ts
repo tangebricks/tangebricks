@@ -7,10 +7,11 @@ import type { Catalog } from "@tangebricks/assembler";
 import { PROJECT_SLUG_PATTERN, computeSemanticDiff, createEmptyBlueprint, parseBlueprintBundle } from "@tangebricks/blueprint";
 import { createDurableObjectBlueprintClient, summarizeSemanticDiff } from "@tangebricks/mcp-server";
 import { allowedOriginsFromEnv, checkWebSocketOrigin } from "@tangebricks/sdk";
-import { currentBlueprintRevision, gateDestructiveAction, revertApprovalSummary } from "../approval-gate.ts";
+import { gateDestructiveAction, revertApprovalBinding } from "../approval-gate.ts";
 import { authorizeProjectAccess, recordStudioAuditLog, resolveStudioCaller } from "../auth.ts";
 import type { ImportBundleInput, RevertInput, StudioApiEnv } from "../blueprint-do.ts";
 import { getBlueprintStub } from "../blueprint-stub.ts";
+import { changeAuditStatus, recordedAfter } from "../recorded-after.ts";
 import { AuthorSchema, resolveEffectiveAuthor } from "../request-author.ts";
 import { recordStudioOnboardingEvent } from "../security/token-vault.ts";
 import { recordProjectTemplate } from "../template-sample-data.ts";
@@ -32,6 +33,19 @@ const ImportBodySchema = z.strictObject({
   orgId: z.string().min(1).max(128).optional(),
   templateId: z.string().min(1).max(80).optional(),
 });
+
+/** What an import changes beside the diff's parts: the metadata fields, and the catalog version by value. */
+function importedMetadataSummary(from: object = {}, to: object = {}): Record<string, unknown> {
+  const [before, after] = [from as Record<string, unknown>, to as Record<string, unknown>];
+  const changed = [...new Set([...Object.keys(before), ...Object.keys(after)])]
+    .filter((key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]))
+    .sort();
+  if (changed.length === 0) return {};
+  const version = (value: unknown) => (typeof value === "string" ? value : "none");
+  return {
+    changedMetadata: changed.map((key) => (key === "catalogVersion" ? `catalogVersion (${version(before[key])} to ${version(after[key])})` : key)),
+  };
+}
 
 export interface ProjectHistoryRoutesOptions {
   readonly catalog: Catalog;
@@ -255,6 +269,7 @@ export function createProjectHistoryRoutes({ catalog }: ProjectHistoryRoutesOpti
     }
 
     // AD-V8: an MCP token's revert needs a Studio approval bound to this target and the current revision.
+    const revertBinding = await revertApprovalBinding(c.env, project, parsedBody.data.targetRevision);
     const revertGate = await gateDestructiveAction(
       c,
       resolved.caller,
@@ -263,8 +278,7 @@ export function createProjectHistoryRoutes({ catalog }: ProjectHistoryRoutesOpti
         projectId: project,
         action: "revert",
         target: String(parsedBody.data.targetRevision),
-        blueprintRev: await currentBlueprintRevision(c.env, project),
-        summary: await revertApprovalSummary(c.env, project, parsedBody.data.targetRevision),
+        ...revertBinding,
       },
       parsedBody.data.approvalId,
     );
@@ -278,6 +292,8 @@ export function createProjectHistoryRoutes({ catalog }: ProjectHistoryRoutesOpti
       callerRole: authz.role,
       targetRevision: parsedBody.data.targetRevision,
       ...(parsedBody.data.baseRevision !== undefined ? { baseRevision: parsedBody.data.baseRevision } : {}),
+      // An approval holds for the revision it was given for; the blueprint object checks it as it writes.
+      ...(resolved.caller.kind === "mcp_token" ? { approvedRevision: revertBinding.blueprintRev } : {}),
       author: effectiveAuthor,
     };
 
@@ -291,20 +307,22 @@ export function createProjectHistoryRoutes({ catalog }: ProjectHistoryRoutesOpti
     });
 
     const resultBody = (await response.json()) as Record<string, unknown>;
-    await recordStudioAuditLog(c.env.STUDIO_DB, {
-      orgId: authz.orgId,
-      projectId: project,
-      actorType: effectiveAuthor.type,
-      actorId: effectiveAuthor.id,
-      action: "project.revert",
-      status: response.status === 200 ? "succeeded" : response.status === 409 ? "conflict" : "validation_failed",
-      details: {
-        httpStatus: response.status,
-        targetRevision: parsedBody.data.targetRevision,
-        revision: (resultBody.revision as number | undefined) ?? null,
-      },
-    });
-    return c.json(resultBody, response.status as 200 | 403 | 409 | 422);
+    const recorded = await recordedAfter(() =>
+      recordStudioAuditLog(c.env.STUDIO_DB, {
+        orgId: authz.orgId,
+        projectId: project,
+        actorType: effectiveAuthor.type,
+        actorId: effectiveAuthor.id,
+        action: "project.revert",
+        status: changeAuditStatus(response.status),
+        details: {
+          httpStatus: response.status,
+          targetRevision: parsedBody.data.targetRevision,
+          revision: (resultBody.revision as number | undefined) ?? null,
+        },
+      }),
+    );
+    return c.json({ ...resultBody, ...recorded }, response.status as 200 | 403 | 409 | 422);
   });
 
   router.get("/api/projects/:project/export", async (c) => {
@@ -454,39 +472,67 @@ export function createProjectHistoryRoutes({ catalog }: ProjectHistoryRoutesOpti
     }
 
     // AD-V8: an import replaces the whole blueprint (money settings included), so an MCP token's import needs a Studio
-    // approval bound to the revision and a sha256 of the imported bundle. A bundle that does not parse is left to the
-    // import's own 422 and creates no request. Session users are not gated.
+    // approval bound to the revision and a sha256 of the imported bundle. Session users are not gated.
+    // What the import does follows from the project: with no blueprint yet it creates one, else it replaces it. That is
+    // what the approver reads, and with the approved revision it is what the blueprint object holds the write to. An
+    // import that can't run (a bundle that does not parse, mode "create" over a blueprint) is answered here and asks nobody.
+    let approved: { mode: "create" | "replace"; approvedRevision: number } | null = null;
     if (resolved.caller.kind === "mcp_token") {
+      const refuse = async (status: 409 | 422, error: Record<string, unknown>) => {
+        await recordStudioAuditLog(c.env.STUDIO_DB, {
+          orgId: authz.orgId,
+          projectId: project,
+          actorType: resolved.caller.author.type,
+          actorId: resolved.caller.author.id,
+          action: "project.import",
+          status: changeAuditStatus(status),
+          details: { httpStatus: status, revision: null },
+        });
+        return c.json({ error }, status);
+      };
       const parsedBundle = parseBlueprintBundle(parsedBody.data.bundle, { targetProject: project, catalog });
-      if (parsedBundle.ok) {
-        const currentSnapshot = await createDurableObjectBlueprintClient(c.env.BLUEPRINT_DO).getProject(project);
-        const importGate = await gateDestructiveAction(
-          c,
-          resolved.caller,
-          {
-            orgId: authz.orgId,
-            projectId: project,
-            action: "import",
-            target: parsedBody.data.mode ?? "create",
-            blueprintRev: currentSnapshot?.revision ?? 0,
-            // Story 8.12 review: a named template is part of what is approved (it decides the sandbox's sample rows).
-            planFingerprint: await sha256Hex(
-              JSON.stringify(
-                parsedBody.data.templateId !== undefined ? { bundle: parsedBody.data.bundle, templateId: parsedBody.data.templateId } : parsedBody.data.bundle,
-              ),
-            ),
-            summary: {
-              mode: parsedBody.data.mode ?? "create",
-              ...(parsedBody.data.templateId !== undefined ? { templateId: parsedBody.data.templateId } : {}),
-              fromRevision: currentSnapshot?.revision ?? 0,
-              importedSemanticHash: parsedBundle.semanticHash,
-              diff: summarizeSemanticDiff(computeSemanticDiff(currentSnapshot?.state ?? createEmptyBlueprint(project), parsedBundle.state)),
-            },
-          },
-          parsedBody.data.approvalId,
-        );
-        if (importGate) return importGate;
+      if (!parsedBundle.ok) return refuse(422, { code: "VALIDATION_FAILED", issues: parsedBundle.errors });
+      const currentSnapshot = await createDurableObjectBlueprintClient(c.env.BLUEPRINT_DO).getProject(project);
+      const approvedRevision = currentSnapshot?.revision ?? 0;
+      if (parsedBody.data.mode === "create" && approvedRevision > 0) {
+        return refuse(409, {
+          code: "CONFLICT",
+          message: `Project "${project}" already exists at revision ${approvedRevision}; use mode="replace" to overwrite`,
+          baseRevision: 0,
+          currentRevision: approvedRevision,
+          conflicts: [],
+          currentState: currentSnapshot?.state ?? null,
+          interveningOps: [],
+        });
       }
+      approved = { mode: approvedRevision > 0 ? "replace" : "create", approvedRevision };
+      const importGate = await gateDestructiveAction(
+        c,
+        resolved.caller,
+        {
+          orgId: authz.orgId,
+          projectId: project,
+          action: "import",
+          target: approved.mode,
+          blueprintRev: approvedRevision,
+          // Story 8.12 review: a named template is part of what is approved (it decides the sandbox's sample rows).
+          planFingerprint: await sha256Hex(
+            JSON.stringify(
+              parsedBody.data.templateId !== undefined ? { bundle: parsedBody.data.bundle, templateId: parsedBody.data.templateId } : parsedBody.data.bundle,
+            ),
+          ),
+          summary: {
+            mode: approved.mode,
+            ...(parsedBody.data.templateId !== undefined ? { templateId: parsedBody.data.templateId } : {}),
+            fromRevision: approvedRevision,
+            ...importedMetadataSummary(currentSnapshot?.state.metadata, parsedBundle.state.metadata),
+            importedSemanticHash: parsedBundle.semanticHash,
+            diff: summarizeSemanticDiff(computeSemanticDiff(currentSnapshot?.state ?? createEmptyBlueprint(project), parsedBundle.state)),
+          },
+        },
+        parsedBody.data.approvalId,
+      );
+      if (importGate) return importGate;
     }
 
     const effectiveAuthor = resolveEffectiveAuthor(resolved.caller);
@@ -498,7 +544,7 @@ export function createProjectHistoryRoutes({ catalog }: ProjectHistoryRoutesOpti
       create: !authz.exists,
       bundle: parsedBody.data.bundle,
       author: effectiveAuthor,
-      ...(parsedBody.data.mode !== undefined ? { mode: parsedBody.data.mode } : {}),
+      ...(approved ?? (parsedBody.data.mode !== undefined ? { mode: parsedBody.data.mode } : {})),
     };
 
     const response = await stub.fetch("http://blueprint-do/import", {
@@ -511,6 +557,7 @@ export function createProjectHistoryRoutes({ catalog }: ProjectHistoryRoutesOpti
     });
 
     const resultBody = (await response.json()) as Record<string, unknown>;
+    const writes: Array<() => Promise<unknown>> = [];
     if (response.status === 200) {
       const bundleRec =
         typeof parsedBody.data.bundle === "object" && parsedBody.data.bundle !== null ? (parsedBody.data.bundle as Record<string, unknown>) : {};
@@ -533,42 +580,48 @@ export function createProjectHistoryRoutes({ catalog }: ProjectHistoryRoutesOpti
         const sameBlueprint = imported.ok && reference.ok && imported.semanticHash === reference.semanticHash;
         if (sameBlueprint || sourceTemplate?.id === candidate.id) recordedTemplate = candidate.id;
       }
-      await recordProjectTemplate(
-        c.env.STUDIO_DB,
-        project,
-        authz.orgId,
-        recordedTemplate,
-        typeof resultBody.revision === "number" ? resultBody.revision : null,
-        new Date().toISOString(),
-      ).catch((error: unknown) => console.error("project template not recorded:", error instanceof Error ? error.message : error));
-      await recordStudioOnboardingEvent(c.env.STUDIO_DB, {
-        orgId: authz.orgId,
-        projectId: project,
-        actorId: effectiveAuthor.id,
-        step: "project_created",
-        templateId: matchedTemplate?.id ?? null,
-        source: matchedTemplate ? "template" : "import",
-        metadata: {
+      writes.push(() =>
+        recordProjectTemplate(
+          c.env.STUDIO_DB,
+          project,
+          authz.orgId,
+          recordedTemplate,
+          typeof resultBody.revision === "number" ? resultBody.revision : null,
+          new Date().toISOString(),
+        ),
+      );
+      writes.push(() =>
+        recordStudioOnboardingEvent(c.env.STUDIO_DB, {
+          orgId: authz.orgId,
+          projectId: project,
+          actorId: effectiveAuthor.id,
+          step: "project_created",
           templateId: matchedTemplate?.id ?? null,
           source: matchedTemplate ? "template" : "import",
+          metadata: {
+            templateId: matchedTemplate?.id ?? null,
+            source: matchedTemplate ? "template" : "import",
+            revision: (resultBody.revision as number | undefined) ?? null,
+          },
+          onlyOncePerProject: true,
+        }),
+      );
+    }
+    writes.push(() =>
+      recordStudioAuditLog(c.env.STUDIO_DB, {
+        orgId: authz.orgId,
+        projectId: project,
+        actorType: effectiveAuthor.type,
+        actorId: effectiveAuthor.id,
+        action: "project.import",
+        status: changeAuditStatus(response.status),
+        details: {
+          httpStatus: response.status,
           revision: (resultBody.revision as number | undefined) ?? null,
         },
-        onlyOncePerProject: true,
-      });
-    }
-    await recordStudioAuditLog(c.env.STUDIO_DB, {
-      orgId: authz.orgId,
-      projectId: project,
-      actorType: effectiveAuthor.type,
-      actorId: effectiveAuthor.id,
-      action: "project.import",
-      status: response.status === 200 ? "succeeded" : response.status === 409 ? "conflict" : "validation_failed",
-      details: {
-        httpStatus: response.status,
-        revision: (resultBody.revision as number | undefined) ?? null,
-      },
-    });
-    return c.json(resultBody, response.status as 200 | 403 | 409 | 422);
+      }),
+    );
+    return c.json({ ...resultBody, ...(await recordedAfter(...writes)) }, response.status as 200 | 403 | 409 | 422);
   });
 
   router.get("/api/projects/:project/snapshots", async (c) => {
@@ -666,6 +719,7 @@ export function createProjectHistoryRoutes({ catalog }: ProjectHistoryRoutesOpti
     // Story 11.15: the socket is tagged with the verified caller (for a token, the member it acts for), so removing that
     // member from the org closes it.
     targetUrl.searchParams.set("userId", resolved.caller.userId);
+    if (resolved.caller.kind === "mcp_token") targetUrl.searchParams.set("tokenId", resolved.caller.tokenId);
     if (sinceRevision !== undefined) {
       targetUrl.searchParams.set("sinceRevision", sinceRevision);
     }

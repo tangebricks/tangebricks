@@ -28,6 +28,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or whose change does not pass its checks, creates nothing, and every other request about a project that does not exist
   answers 404. A write also checks that the project still belongs to your organization when it is saved; if it was removed
   meanwhile, the answer says so.
+- **Studio: an approval says what its action does, and holds for the revision it was given for.** An agent's import is
+  listed as "create" for a project with no blueprint yet and as "replace" for one that has a blueprint, also when the
+  request names no `mode`; mode "create" over a blueprint is refused without asking anyone. If the blueprint changed after
+  an approved revert or import was asked for, the answer is a conflict, nothing changes, and the agent asks again. An
+  import approval that was still open during the upgrade may have to be asked for again. For moving a sandbox to
+  your Cloudflare account, an approval lists the migrations and covers their SQL, and an agent confirms destructive ones
+  by name.
+- **Studio: the live connection of an agent token closes when the token is revoked**, by hand or with the member it
+  belongs to. Access is checked again as a connection opens. If a connection could not be closed, the answer says
+  `socketsNotClosed`; revoke the token again to retry.
+- **Studio: a revert or import that was made is answered as made** when only its log entry could not be written; the answer
+  then has `notRecorded: true`. A refused one is in the audit log as `forbidden`, and the body `null` is a client error.
 - **Studio: a full run or rerun uses the project's saved connections, as Test Step does.** Until now such a step failed in
   a run although its own test worked. The page first lists the steps that reach outside Studio, for Test as well, and only
   those steps may use a connection; the audit log names them. Through the API, name them in `connectionSteps`: a step you

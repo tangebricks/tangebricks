@@ -427,7 +427,8 @@ POST /api/projects/:project/revert
     guard authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "mutate", c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
     calls recordStudioAuditLog
-    guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "revert", target: String(parsedBody.data.targetRevision), blueprintRev: await currentBlueprintRevision(c.env, project), summary: await revertApprovalSummary(c.env, project, parsedBody.data.targetRevision)}, parsedBody.data.approvalId) -> exits if revertGate with its own answer
+    guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "revert", target: String(parsedBody.data.targetRevision), ...revertBinding}, parsedBody.data.approvalId) -> exits if revertGate with its own answer
+    test resolved.caller.kind === "mcp_token" -> no exit found on its result
 GET /api/projects/:project/export
     runs m1 m2 m3
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
@@ -442,8 +443,8 @@ POST /api/projects/:project/import
     guard authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "create", c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
     calls recordStudioAuditLog
-    test resolved.caller.kind === "mcp_token" -> exits if resolved.caller.kind === "mcp_token" with its own answer
-    guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "import", target: parsedBody.data.mode ?? "create", blueprintRev: currentSnapshot?.revision ?? 0, planFingerprint: await sha256Hex(JSON.stringify(parsedBody.data.templateId !== undefined ? { bundle: parsedBody.data.bundle, templateId: parsedBody.data.templateId } : parsedBody.data.bundle)), summary: { mode: parsedBody.data.mode ?? "create", ...(parsedBody.data.templateId !== undefined ? { templateId: parsedBody.data.templateId } : {}), fromRevision: currentSnapshot?.revision ?? 0, importedSemanticHash: parsedBundle.semanticHash, diff: summarizeSemanticDiff(computeSemanticDiff(currentSnapshot?.state ?? createEmptyBlueprint(project), parsedBundle.state))}}, parsedBody.data.approvalId) -> exits if importGate with its own answer [when resolved.caller.kind === "mcp_token" && parsedBundle.ok]
+    test resolved.caller.kind === "mcp_token" -> exits if resolved.caller.kind === "mcp_token" with { code: "VALIDATION_FAILED", issues: parsedBundle.errors }
+    guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "import", target: approved.mode, blueprintRev: approvedRevision, planFingerprint: await sha256Hex(JSON.stringify(parsedBody.data.templateId !== undefined ? { bundle: parsedBody.data.bundle, templateId: parsedBody.data.templateId } : parsedBody.data.bundle)), summary: { mode: approved.mode, ...(parsedBody.data.templateId !== undefined ? { templateId: parsedBody.data.templateId } : {}), fromRevision: approvedRevision, ...importedMetadataSummary(currentSnapshot?.state.metadata, parsedBundle.state.metadata), importedSemanticHash: parsedBundle.semanticHash, diff: summarizeSemanticDiff(computeSemanticDiff(currentSnapshot?.state ?? createEmptyBlueprint(project), parsedBundle.state))}}, parsedBody.data.approvalId) -> exits if importGate with its own answer [when resolved.caller.kind === "mcp_token"]
 GET /api/projects/:project/snapshots
     runs m1 m2 m3
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
@@ -457,6 +458,7 @@ GET /api/projects/:project/ws
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
+    test resolved.caller.kind === "mcp_token"
 POST /api/projects/:project/ops
     runs m1 m2 m3
     csrf refused
@@ -1058,9 +1060,12 @@ POST /api/projects/:project/sandbox/promote-to-byoc
     guard verifyDeployTokenForRoute(c.env, inlineToken, bodyData?.accountId, appOptions.deploy) -> exits if !inlineVerified.ok with its own answer [when inlineToken]
     guard refuseConnectingProject(db, authz.orgId, project) -> exits if connectRefusal with connectRefusal.status
     refuses connectRefusal.status if connectRefusal
-    guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "promote_to_byoc", env: bodyData?.deployProduction ? "production" : "preview", target: byocDestination.accountId, blueprintRev: await currentBlueprintRevision(c.env, project), planFingerprint: await sha256Hex(JSON.stringify({ accountId: byocDestination.accountId, token: byocDestination.token, buildHash: sandboxSummary.buildHash, deployProduction: bodyData?.deployProduction === true, confirmDestructive: bodyData?.confirmDestructive === true, confirmedMigrationNames: [...(bodyData?.confirmedMigrationNames ?? [])].sort()})), summary: { accountId: byocDestination.accountId, accountName: inlineVerification?.accountName ?? existingByocToken?.accountName ?? null, token: byocDestination.token.startsWith("ref:") ? byocDestination.token : "inline token (sha256 bound)", buildHash: sandboxSummary.buildHash, deployProduction: bodyData?.deployProduction === true}}, bodyData?.approvalId) -> exits if byocGate with its own answer
+    calls moveApprovalOf
+    guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "promote_to_byoc", env: bodyData?.deployProduction ? "production" : "preview", target: byocDestination.accountId, blueprintRev: await currentBlueprintRevision(c.env, project), planFingerprint: await sha256Hex(JSON.stringify({ accountId: byocDestination.accountId, token: byocDestination.token, buildHash: sandboxSummary.buildHash, deployProduction: bodyData?.deployProduction === true, confirmDestructive: bodyData?.confirmDestructive === true, confirmedMigrationNames: [...(bodyData?.confirmedMigrationNames ?? [])].sort(), migrations: move.digests})), summary: { accountId: byocDestination.accountId, accountName: inlineVerification?.accountName ?? existingByocToken?.accountName ?? null, token: byocDestination.token.startsWith("ref:") ? byocDestination.token : "inline token (sha256 bound)", buildHash: sandboxSummary.buildHash, deployProduction: bodyData?.deployProduction === true, ...move.summary}}, bodyData?.approvalId) -> exits if byocGate with its own answer
     refuses ctx.status if !ctx.ok
+    guard refuseChangedMove(c.req.raw, move, "preview", ctx.plan) -> exits if changed with its own answer
     calls executeEnvironmentDeployment
+    guard refuseChangedMove(c.req.raw, move, "production", prodCtx.plan) -> exits if changedProduction with its own answer [when bodyData?.deployProduction && prodCtx.ok]
     calls recordStudioAuditLog
 POST /api/projects/:project/environments/:envName/check-drift
     runs m1 m2 m3
@@ -1542,7 +1547,7 @@ handleStudioMcp
     refuses { status: authz.status } if !authz.ok [when method === "tools/call" && targetProject !== undefined]
     calls recordStudioAuditLog
     test caller.kind === "mcp_token" -> exits if tool === revertToRevisionTool && caller.kind === "mcp_token" && targetProject !== undefined && authzOrgId !== null with its own answer [when method === "tools/call"]
-    guard requireApproval(c.env.STUDIO_DB, caller, { orgId: authzOrgId, projectId: targetProject, action: "revert", target: String(revertArgs.targetRevision), blueprintRev: await currentBlueprintRevision(c.env, targetProject), summary: await revertApprovalSummary(c.env, targetProject, revertArgs.targetRevision)}, revertArgs.approvalId, { inbox: inboxTargetOf(c) }) -> exits if !gate.ok with its own answer [when method === "tools/call" && tool === revertToRevisionTool && caller.kind === "mcp_token" && targetProject !== undefined && authzOrgId !== null]
+    guard requireApproval(c.env.STUDIO_DB, caller, { orgId: authzOrgId, projectId: targetProject, action: "revert", target: String(revertArgs.targetRevision), ...revertBinding}, revertArgs.approvalId, { inbox: inboxTargetOf(c) }) -> exits if !gate.ok with its own answer [when method === "tools/call" && tool === revertToRevisionTool && caller.kind === "mcp_token" && targetProject !== undefined && authzOrgId !== null]
     test caller.kind !== "session" -> no exit found on its result [when method === "tools/call"]
     calls releaseApproval
     refuses { status: 403 } if error instanceof ProjectOutOfScopeError [when method === "tools/call"]
@@ -1576,6 +1581,9 @@ memberOf
     calls personOf
     sql "SELECT role FROM studio_org_members WHERE org_id = ? AND user_id = ? LIMIT 1" -> exits if !member with its own answer
     refuses its own answer if !member
+moveApprovalOf
+    test caller.kind !== "mcp_token" -> exits if caller.kind !== "mcp_token" with its own answer
+    refuses { status: built.status } if !built.ok
 normalizeOrgRole
     test role === "editor" -> exits if role === "editor" with its own answer
 personOf
@@ -1611,6 +1619,8 @@ pushRateLimited
 recordStudioAuditLog
     calls isOrgActor
     calls studioAuditLogStatements
+refuseChangedMove
+    body 2c0f6607
 refuseConnectingProject
     body 7ea36d06
 refuseMcpTokenOnOrgRoute

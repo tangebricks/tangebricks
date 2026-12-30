@@ -7,6 +7,8 @@ import { approvalInboxTitle, deliverInboxFrame, emitInboxEvent, inboxFrameOf } f
 import { agentConnectedFrameOf, deliverAgentFrame } from "./agent-events.ts";
 import type { InboxFrame, InboxSocketTarget } from "./inbox-events.ts";
 import { projectRemoved, refuseOtherHolder } from "./project-claim.ts";
+import { recordedAfter } from "./recorded-after.ts";
+import { SOCKET_ID_PATTERN, mayHoldSocket, socketTokenTag, socketUserTag } from "./socket-access.ts";
 import { InboxPusher } from "./push/send.ts";
 import { catalog } from "@tangebricks/assembler/catalog";
 
@@ -176,6 +178,8 @@ export interface RevertInput {
   callerRole?: string;
   targetRevision: number;
   baseRevision?: number;
+  /** The revision an approval was given for: on any other one the revert is a conflict. */
+  approvedRevision?: number;
   author: AuthorAttribution;
 }
 
@@ -185,10 +189,34 @@ export interface ImportBundleInput {
   callerRole?: string;
   bundle: unknown;
   author: AuthorAttribution;
+  /** Absent: create or replace, whichever the project's state makes it. */
   mode?: "create" | "replace";
   /** As in ApplyOpsInput. */
   create?: boolean;
   dryRun?: boolean;
+  /** The revision an approval was given for: on any other one the import is a conflict. */
+  approvedRevision?: number;
+}
+
+/** The conflict of an approved change whose project has moved on since, or null. */
+function approvedRevisionConflict(
+  approvedRevision: number | undefined,
+  current: { revision: number; state: BlueprintState },
+): Extract<ApplyBatchOutcome, { status: 409 }> | null {
+  if (approvedRevision === undefined || approvedRevision === current.revision) return null;
+  return {
+    ok: false,
+    status: 409,
+    error: {
+      code: "CONFLICT",
+      message: `This was approved for revision ${approvedRevision} and the project is now at revision ${current.revision}. Nothing was changed; ask for a new approval.`,
+      baseRevision: approvedRevision,
+      currentRevision: current.revision,
+      conflicts: [],
+      currentState: current.state,
+      interveningOps: [],
+    },
+  };
 }
 
 export interface RevisionSummary {
@@ -288,6 +316,8 @@ export type ApplyBatchOutcome =
         state: BlueprintState;
         semanticHash: string;
         readiness: ReadinessResult;
+        /** The change is committed, but its row in the project list could not be written. */
+        notRecorded?: true;
         mode?: "apply" | "propose";
         status?: ProposalStatus;
         proposalId?: string;
@@ -928,15 +958,8 @@ function isDuplicateColumnError(error: unknown): boolean {
   return /duplicate column/i.test(message);
 }
 
-/** Story 11.15: a user id as studio-api writes it (Better Auth ids and seeded test ids); the socket tag is built from it. */
-const SOCKET_USER_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
-
-/** Story 11.15: the close code a removed member's open socket gets (application range, "forbidden"). */
+/** Story 11.15: the close code a socket gets when its member is removed or its token revoked (application range, "forbidden"). */
 export const MEMBER_REMOVED_CLOSE_CODE = 4403;
-
-function socketUserTag(userId: string): string {
-  return `user:${userId}`;
-}
 
 /**
  * Columns added after their table first shipped, for databases made before them (their migrations are no-ops, see 0011).
@@ -1401,6 +1424,9 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     this.proposalColumnsReady = proposalColumnsReady;
     this.tablesInitialized = proposalColumnsReady;
   }
+
+  /** How often sockets were closed because an access ended; a socket being opened meanwhile checks its access again. */
+  private socketCloses = 0;
 
   /** Deletes all of this object's storage (every table and key) and its alarm, closes its sockets, and starts empty. */
   /** Whether this object holds nothing at all: no row in any of its tables, no open socket and no alarm. */
@@ -1884,6 +1910,9 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     const currentRevision = meta ? Number(meta.current_revision) : 0;
     const currentState = meta ? (JSON.parse(meta.current_state) as BlueprintState) : createEmptyBlueprint(input.project);
 
+    // Nothing is awaited from here to the commit in applyBatch, so no other change lands in between.
+    const moved = approvedRevisionConflict(input.approvedRevision, { revision: currentRevision, state: currentState });
+    if (moved) return moved;
     if (input.baseRevision !== undefined && input.baseRevision !== currentRevision) {
       return {
         ok: false,
@@ -1969,15 +1998,18 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
       }
     }
 
-    return this.applyBatch({
-      project: input.project,
-      ...(input.orgId !== undefined ? { orgId: input.orgId } : {}),
-      ...(input.callerRole !== undefined ? { callerRole: input.callerRole } : {}),
-      baseRevision: currentRevision,
-      author: input.author,
-      summary: `Revert to revision ${input.targetRevision}`,
-      ops: revertOpsPastRetired(revertOps, currentState, catalog),
-    });
+    return this.applyBatch(
+      {
+        project: input.project,
+        ...(input.orgId !== undefined ? { orgId: input.orgId } : {}),
+        ...(input.callerRole !== undefined ? { callerRole: input.callerRole } : {}),
+        baseRevision: currentRevision,
+        author: input.author,
+        summary: `Revert to revision ${input.targetRevision}`,
+        ops: revertOpsPastRetired(revertOps, currentState, catalog),
+      },
+      { builtHere: true },
+    );
   }
 
   public getSnapshots(): SnapshotRecord[] {
@@ -2030,7 +2062,11 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     };
   }
 
-  public async applyBatch(rawInput: ApplyOpsInput): Promise<ApplyBatchOutcome> {
+  /**
+   * `builtHere`: this object made the ops for the current revision (a revert, an import), so they are always a new change.
+   * Only a caller's ops can be a retry of a change already committed under the same op ids.
+   */
+  public async applyBatch(rawInput: ApplyOpsInput, { builtHere = false }: { builtHere?: boolean } = {}): Promise<ApplyBatchOutcome> {
     this.ensureTables();
     // Story 6.13: an imported API applied directly by a human records that human as the one who acknowledged its losses.
     // A proposal's accept commits on behalf of the reviewer (onBehalfOf) and has already stamped the reviewer: not here.
@@ -2069,7 +2105,7 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
         raw && typeof raw === "object" && typeof (raw as { opId?: unknown }).opId === "string" ? (raw as { opId: string }).opId.trim() : "",
       );
 
-      if (incomingOpIds.every((id) => id.length > 0)) {
+      if (!builtHere && incomingOpIds.every((id) => id.length > 0)) {
         const committedRevisions: number[] = [];
         let allAlreadyCommitted = true;
         for (const opId of incomingOpIds) {
@@ -2493,15 +2529,21 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
       const timestamp = txResult.updatedAt ?? new Date().toISOString();
       const db = this.env.STUDIO_DB;
       if (db) {
-        await ensureStudioD1Schema(db);
         const orgId = input.orgId ?? (txResult.data as { orgId?: string }).orgId ?? "org_default";
         const { project, revision, semanticHash: hash } = txResult.data;
-        const recorded = await db
-          .prepare("UPDATE projects SET current_revision = ?, semantic_hash = ?, updated_at = ? WHERE project_id = ? AND org_id = ?")
-          .bind(revision, hash, timestamp, project, orgId)
-          .run();
+        let gone = false;
+        // The revision is committed above, so the row of the project list never fails it; the next change writes it again.
+        const { notRecorded } = await recordedAfter(async () => {
+          await ensureStudioD1Schema(db);
+          const recorded = await db
+            .prepare("UPDATE projects SET current_revision = ?, semantic_hash = ?, updated_at = ? WHERE project_id = ? AND org_id = ?")
+            .bind(revision, hash, timestamp, project, orgId)
+            .run();
+          gone = input.orgId !== undefined && recorded.meta?.changes === 0;
+        });
         // The project went while this was written. Its purge takes the revision with it, so it is not answered as saved.
-        if (input.orgId !== undefined && recorded.meta?.changes === 0) return projectRemoved(project) as Extract<ApplyBatchOutcome, { status: 404 }>;
+        if (gone) return projectRemoved(project) as Extract<ApplyBatchOutcome, { status: 404 }>;
+        if (notRecorded) txResult.data = { ...txResult.data, notRecorded };
       }
 
       this.broadcastRevision({
@@ -3064,6 +3106,7 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     // of `claimedByOrgId`. The check and the wipe run with no other request in between (see project-purge.ts).
     if (request.method === "POST" && url.pathname === "/purge") {
       this.purges += 1;
+      this.socketCloses += 1;
       const body = (await request.json().catch(() => ({}))) as { project?: string; claimedByOrgId?: string | null };
       const targetProject = body.project ?? project;
       // A fresh slug (the usual case at project create) has nothing here to purge: answered at once, with no lock and no
@@ -3415,14 +3458,37 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
         sinceRevision = parsedSince;
       }
 
+      // Story 11.15: the socket is also tagged with the person it was opened for (studio-api passes the verified caller's
+      // user id) and with their MCP token if one opened it, so losing either can close it. Tags survive hibernation.
+      const idParam = (name: string) => {
+        const value = url.searchParams.get(name);
+        return value !== null && SOCKET_ID_PATTERN.test(value) ? value : null;
+      };
+      const holder = { userId: idParam("userId"), tokenId: idParam("tokenId") };
+      // Checked here again: the access may have ended since studio-api let the request in. A close that ran during the
+      // check could not see this socket yet, so the check is then made again; nothing is awaited between it and the accept.
+      if (holder.userId !== null || holder.tokenId !== null) {
+        let seenCloses: number;
+        do {
+          seenCloses = this.socketCloses;
+          if (!(await mayHoldSocket(this.env.STUDIO_DB, project, holder))) {
+            return Response.json({ error: { code: "FORBIDDEN_PROJECT", message: "Access denied: this access to the project has ended" } }, { status: 403 });
+          }
+        } while (seenCloses !== this.socketCloses);
+      }
+
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair) as [WebSocket, WebSocket];
-      // Story 11.15: the socket is also tagged with the person it was opened for (studio-api passes the verified caller's
-      // user id), so removing that person from the org can close it. Tags survive hibernation.
-      const socketUserId = url.searchParams.get("userId");
-      const userTagged = socketUserId !== null && SOCKET_USER_ID_PATTERN.test(socketUserId);
-      this.ctx.acceptWebSocket(server, userTagged ? [project, socketUserTag(socketUserId)] : [project]);
-      server.serializeAttachment(userTagged ? { project, userId: socketUserId } : { project });
+      this.ctx.acceptWebSocket(server, [
+        project,
+        ...(holder.userId !== null ? [socketUserTag(holder.userId)] : []),
+        ...(holder.tokenId !== null ? [socketTokenTag(holder.tokenId)] : []),
+      ]);
+      server.serializeAttachment({
+        project,
+        ...(holder.userId !== null ? { userId: holder.userId } : {}),
+        ...(holder.tokenId !== null ? { tokenId: holder.tokenId } : {}),
+      });
 
       const current = this.getProjectState(project);
       server.send(
@@ -3572,17 +3638,24 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
       );
     }
 
-    // Story 11.15: the person was removed from the project's org, so every socket opened for them closes now.
-    if (request.method === "POST" && url.pathname === "/close-user-sockets") {
-      const body = (await request.json().catch(() => ({}))) as { userId?: unknown };
-      const userId = typeof body.userId === "string" ? body.userId : "";
-      if (!SOCKET_USER_ID_PATTERN.test(userId)) {
-        return Response.json({ error: { code: "VALIDATION_FAILED", message: "Expected a user id" } }, { status: 400 });
+    // Story 11.15: a person was removed from the project's org, or MCP tokens were revoked: every socket opened for them
+    // closes now. Counted first, so a socket whose access is being checked right now is checked again.
+    if (request.method === "POST" && url.pathname === "/close-sockets") {
+      const body = ((await request.json().catch(() => null)) ?? {}) as { userId?: unknown; tokenIds?: unknown; all?: unknown };
+      const isId = (value: unknown): value is string => typeof value === "string" && SOCKET_ID_PATTERN.test(value);
+      const tokenIds = Array.isArray(body.tokenIds) ? body.tokenIds : [];
+      if ((body.all !== true && !(body.userId === undefined ? tokenIds.length > 0 : isId(body.userId))) || !tokenIds.every(isId)) {
+        return Response.json({ error: { code: "VALIDATION_FAILED", message: "Expected a user id or token ids" } }, { status: 400 });
       }
+      this.socketCloses += 1;
+      const closing = new Map<WebSocket, string>();
+      if (body.all === true) for (const ws of this.ctx.getWebSockets()) closing.set(ws, "project deleted");
+      for (const tokenId of tokenIds) for (const ws of this.ctx.getWebSockets(socketTokenTag(tokenId))) closing.set(ws, "token revoked");
+      if (isId(body.userId)) for (const ws of this.ctx.getWebSockets(socketUserTag(body.userId))) closing.set(ws, "membership removed");
       let closedCount = 0;
-      for (const ws of this.ctx.getWebSockets(socketUserTag(userId))) {
+      for (const [ws, reason] of closing) {
         try {
-          ws.close(MEMBER_REMOVED_CLOSE_CODE, "membership removed");
+          ws.close(MEMBER_REMOVED_CLOSE_CODE, reason);
           closedCount += 1;
         } catch {
           // Already closed.
@@ -4060,6 +4133,9 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     }
 
     const current = this.getProjectState(input.project);
+    // As in revertToRevision: nothing is awaited from here to the commit.
+    const moved = approvedRevisionConflict(input.approvedRevision, current);
+    if (moved) return moved;
     if (input.mode === "create" && current.revision > 0) {
       return {
         ok: false,
@@ -4079,15 +4155,18 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     const nextRevision = current.revision + 1;
     const ops = buildImportOps(parsed.state, current.revision > 0 ? current.state : undefined, `import-r${nextRevision}`);
 
-    return this.applyBatch({
-      project: input.project,
-      ...(input.orgId !== undefined ? { orgId: input.orgId } : {}),
-      ...(input.callerRole !== undefined ? { callerRole: input.callerRole } : {}),
-      baseRevision: current.revision,
-      author: input.author,
-      summary: "Import blueprint bundle",
-      ops,
-      ...(input.dryRun ? { dryRun: true } : {}),
-    });
+    return this.applyBatch(
+      {
+        project: input.project,
+        ...(input.orgId !== undefined ? { orgId: input.orgId } : {}),
+        ...(input.callerRole !== undefined ? { callerRole: input.callerRole } : {}),
+        baseRevision: current.revision,
+        author: input.author,
+        summary: "Import blueprint bundle",
+        ops,
+        ...(input.dryRun ? { dryRun: true } : {}),
+      },
+      { builtHere: true },
+    );
   }
 }
