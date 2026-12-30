@@ -240,6 +240,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A free switch between paid plans stays within one interval** (subscription-plans 5.0.0, a major). `POST
+  /subscriptions/change` compared the bare prices, so a customer on a plan of 9000 a year could switch for free to one of 4900 a
+  month for the rest of the year. A switch from a paid plan to a priced one with another interval (monthly, yearly, paid once) now
+  answers 402 `PAYMENT_REQUIRED`, whichever is cheaper. Free switches to an equal or cheaper plan with the same interval and to
+  a free plan go on, and switches already made stay. If your app offers a change between intervals, send the customer to
+  `POST /subscriptions/checkout`. Guide: [subscription-plans](docs/bricks/subscription-plans.md).
 - **An API key ends with its creator's membership** (public-api-keys 4.0.0, a major). When someone leaves a workspace, is
   removed or deletes their account, the keys they made end for good. After the upgrade, keys made before their creator's
   current membership answer 401; `GET /api/api-keys` shows them as `stopped_reason: "membership_ended"`, so replace those.
