@@ -1,3 +1,5 @@
+import type { SubscriptionGateway, SubscriptionStartNotice } from "./payment-subscriptions.ts";
+
 /**
  * The provider-neutral payment gateway contract (story 2.3). A brick that takes payments (credit-wallet,
  * checkout-gateway) depends on this shape only; each provider (Cashfree, Stripe, ...) is an adapter outside the
@@ -53,7 +55,12 @@ export interface SubscriptionEvent {
   currency?: string;
 }
 
-export type SubscriptionWebhookVerification = { kind: "invalid" } | { kind: "ignored" } | { kind: "subscription"; event: SubscriptionEvent };
+export type SubscriptionWebhookVerification =
+  | { kind: "invalid" }
+  | { kind: "ignored" }
+  | { kind: "subscription"; event: SubscriptionEvent }
+  /** Story 14.12 (beta): about the provider's page where a subscription is started. */
+  | { kind: "start"; notice: SubscriptionStartNotice };
 
 export interface PaymentGateway {
   /**
@@ -75,6 +82,8 @@ export interface PaymentGateway {
    * other correctly signed event. Without it the brick handles no subscription events.
    */
   verifySubscriptionWebhook?(rawBody: string, headers: Headers): Promise<SubscriptionWebhookVerification>;
+  /** Story 14.12 (beta), optional: starts recurring subscriptions. Only an adapter in the provider's test mode has it. */
+  subscriptions?: SubscriptionGateway;
 }
 
 /** The order as the brick stored it: what a provider's answer has to match before anything is credited. */

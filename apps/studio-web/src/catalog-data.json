@@ -1,5 +1,5 @@
 {
-  "catalogVersion": "e9779c5f7a6093d467e3b78e30c7827bc251ee22c946437e009b02a7c0233494",
+  "catalogVersion": "33067d6a75922ab0e1d3a6d6873cbf91aa3c26f0139dd6ab7cd6dd8ddf687835",
   "bricks": {
     "agent-sandbox": {
       "manifestVersion": 2,
@@ -4028,6 +4028,10 @@
             "options": {
               "workspaceDataPurge": {
                 "$workspaceData": "purgeWorkspaceData"
+              },
+              "deletionGuard": {
+                "$capability": "workspace-deletion-guard.subscriptionDeletionGuard",
+                "requiredWhen": "provided"
               }
             },
             "guardPaths": []
@@ -5905,7 +5909,8 @@
       "trust": "first-party",
       "isolation": "none",
       "provides": [
-        "plan-entitlements"
+        "plan-entitlements",
+        "workspace-deletion-guard"
       ],
       "requires": [
         "workspace-context"
@@ -5914,7 +5919,8 @@
         "migrations/0001_subscription_plans.sql",
         "migrations/0002_plan_credits.sql",
         "migrations/0003_plan_orders.sql",
-        "migrations/0004_past_due.sql"
+        "migrations/0004_past_due.sql",
+        "migrations/0005_provider_subscription_starts.sql"
       ],
       "routePrefixes": [
         "plans",
@@ -5991,6 +5997,10 @@
           "default": 3
         },
         "dunningEmails": {
+          "type": "boolean",
+          "default": false
+        },
+        "recurringSubscriptions": {
           "type": "boolean",
           "default": false
         }
@@ -6126,6 +6136,14 @@
         },
         {
           "method": "POST",
+          "path": "/subscriptions/start",
+          "bucket": "plans-start",
+          "limit": 10,
+          "windowSeconds": 60,
+          "key": "workspace"
+        },
+        {
+          "method": "POST",
           "path": "/plans/webhook",
           "bucket": "plans-webhook",
           "limit": 300,
@@ -6164,6 +6182,20 @@
             "userColumn": "user_id",
             "erase": "delete",
             "export": true
+          },
+          "sub_subscription_starts": {
+            "subject": "user",
+            "userColumn": "user_id",
+            "erase": "anonymize",
+            "anonymize": [
+              "user_id"
+            ],
+            "export": true
+          },
+          "sub_provider_customers": {
+            "subject": "workspace",
+            "erase": "delete",
+            "export": true
           }
         }
       },
@@ -6184,6 +6216,12 @@
           },
           {
             "table": "sub_dunning_emails"
+          },
+          {
+            "table": "sub_subscription_starts"
+          },
+          {
+            "table": "sub_provider_customers"
           }
         ]
       },
@@ -6360,6 +6398,36 @@
         },
         {
           "method": "POST",
+          "path": "/subscriptions/start",
+          "operationId": "start_recurring_subscription",
+          "summary": "Start a recurring subscription at the payment provider (beta, test mode)",
+          "permission": "subscriptions.change",
+          "body": {
+            "from": "StartSubscriptionSchema",
+            "required": true,
+            "schema": {
+              "type": "object",
+              "properties": {
+                "planId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "returnPath": {
+                  "default": "/",
+                  "type": "string",
+                  "maxLength": 500,
+                  "pattern": "^\\/(?![/\\\\])[^\\\\\\s]*$"
+                }
+              },
+              "required": [
+                "planId"
+              ]
+            }
+          }
+        },
+        {
+          "method": "POST",
           "path": "/subscriptions/cancel",
           "operationId": "cancel_subscription",
           "summary": "Cancel the workspace's subscription",
@@ -6384,6 +6452,9 @@
         "capabilityExports": {
           "plan-entitlements": [
             "planLookup"
+          ],
+          "workspace-deletion-guard": [
+            "subscriptionDeletionGuard"
           ]
         },
         "routes": [
@@ -6467,6 +6538,13 @@
                 "requiredWhen": {
                   "setting": "pastDueGraceDays",
                   "notEquals": 3
+                }
+              },
+              "recurringSubscriptions": {
+                "$setting": "recurringSubscriptions",
+                "requiredWhen": {
+                  "setting": "recurringSubscriptions",
+                  "notEquals": false
                 }
               }
             },

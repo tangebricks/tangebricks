@@ -1,0 +1,50 @@
+/**
+ * Story 14.12 (beta): starting a recurring subscription at a payment provider, in neutral terms. An adapter that can do it
+ * sets `PaymentGateway.subscriptions`; the brick decides who may start one, for which plan and price, and what it means.
+ */
+export interface SubscriptionStartInput {
+  /** The brick's own random id. A repeat with the same id has to carry the same values, and starts nothing new. */
+  startId: string;
+  /** The provider's customer, from `createCustomer`. */
+  customerId: string;
+  planName: string;
+  /** In the currency's minor unit, for each interval. */
+  amountMinor: number;
+  currency: string;
+  interval: "month" | "year";
+  /** Where the provider's page sends the customer, paid or not. It proves nothing. */
+  returnUrl: string;
+  /** ISO 8601. After it the page takes no payment. */
+  expiresAt: string;
+}
+
+/** What the provider says about one start now. */
+export interface SubscriptionStartState {
+  sessionId: string;
+  status: "open" | "complete" | "expired";
+  /** The provider's page, while it is open. */
+  url: string | null;
+  subscriptionId: string | null;
+  customerId: string | null;
+}
+
+/** A signed notice about a start: the customer completed the provider's page, or it expired. */
+export interface SubscriptionStartNotice {
+  type: "completed" | "expired";
+  /** The reference the start carried. A visitor may be able to choose it elsewhere at the provider, so it proves nothing alone. */
+  startId: string;
+  sessionId: string;
+  subscriptionId: string | null;
+  customerId: string | null;
+  live: boolean;
+}
+
+export interface SubscriptionGateway {
+  /** The provider's customer for a workspace. A repeat within a day answers the same one. */
+  createCustomer(input: { workspaceId: string }): Promise<{ customerId: string }>;
+  startSubscription(input: SubscriptionStartInput): Promise<SubscriptionStartState>;
+  fetchStart(sessionId: string): Promise<SubscriptionStartState>;
+}
+
+/** An adapter's error when the provider refused the call for good, so nothing was made. Any other error may follow a call that was carried out. */
+export const isProviderRefusal = (error: unknown): boolean => (error as { refused?: unknown } | null)?.refused === true;

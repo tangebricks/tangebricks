@@ -8,6 +8,7 @@ import m0001 from "../migrations/0001_subscription_plans.sql?raw";
 import m0002 from "../migrations/0002_plan_credits.sql?raw";
 import m0003 from "../migrations/0003_plan_orders.sql?raw";
 import m0004 from "../migrations/0004_past_due.sql?raw";
+import m0005 from "../migrations/0005_provider_subscription_starts.sql?raw";
 import { createPlanRoutes, PlanService } from "../src/index.ts";
 
 // The routes read the workspace from the verified context only; conformanceContext stands in for the identity and
@@ -125,11 +126,13 @@ describe("subscription-plans: racing writes and replays", () => {
 
   beforeEach(async () => {
     await db.prepare("DROP TABLE IF EXISTS sub_subscriptions").run();
+    await db.prepare("DROP TABLE IF EXISTS sub_provider_links").run();
     await db.prepare("DROP TABLE IF EXISTS sub_plans").run();
     await applyMigration(db, m0001);
     await applyMigration(db, m0002);
     await applyMigration(db, m0003);
     await applyMigration(db, m0004);
+    await applyMigration(db, m0005);
   });
 
   const call = async (path: string, body?: unknown, headers: Record<string, string> = {}) =>

@@ -11,6 +11,7 @@ import m0001 from "../../migrations/0001_subscription_plans.sql?raw";
 import m0002 from "../../migrations/0002_plan_credits.sql?raw";
 import m0003 from "../../migrations/0003_plan_orders.sql?raw";
 import m0004 from "../../migrations/0004_past_due.sql?raw";
+import m0005 from "../../migrations/0005_provider_subscription_starts.sql?raw";
 import { PlanService, createPlanRoutes, linkProviderSubscription, runDunningSweep } from "../../src/index.ts";
 import type { ApplyOptions, DunningOptions, PlanEnv, PlanRouteOptions } from "../../src/index.ts";
 
@@ -23,6 +24,8 @@ export const at = (days: number) => new Date(BASE + days * DAY).toISOString();
 
 export async function reset(): Promise<void> {
   const tables = [
+    "sub_subscription_starts",
+    "sub_provider_customers",
     "sub_dunning_emails",
     "sub_pending_provider_events",
     "sub_provider_events",
@@ -33,7 +36,7 @@ export async function reset(): Promise<void> {
   ];
   const others = ["mw_invites", "mw_members", "mw_workspaces", "session", "account", "verification", "user"];
   for (const t of [...tables, ...others]) await db.prepare(`DROP TABLE IF EXISTS "${t}"`).run();
-  for (const sql of [auth0001, mw0001, m0001, m0002, m0003, m0004]) await applyMigration(db, sql);
+  for (const sql of [auth0001, mw0001, m0001, m0002, m0003, m0004, m0005]) await applyMigration(db, sql);
   const plans = new PlanService(db);
   await plans.createPlan("free", "Free", 0, "month", { max_projects: 1 });
   await plans.createPlan("basic", "Basic", 900, "month");

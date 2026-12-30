@@ -3,6 +3,7 @@ import type { BaseFetcher, HostResolver, PaymentGateway } from "@tangebricks/sdk
 import { createCashfreePaymentGateway } from "./cashfree-payment-gateway.ts";
 import { createStripeGatewayCore } from "./stripe-core.ts";
 import type { StripeCall } from "./stripe-core.ts";
+import { createStripeSubscriptions } from "./stripe-subscriptions.ts";
 
 /**
  * Story 3.6: a real payment gateway chosen by configuration, for an assembled app. A brick's settings name the provider
@@ -160,10 +161,9 @@ export const resolvePaymentGateway: PaymentGatewayResolver = (request) => {
     }
     return { status: response.status, body };
   };
-  return createStripeGatewayCore({
-    call,
-    webhookSecret,
-    providerError: (message, status) => Object.assign(new NotConfiguredError(message.replace(/^PROVIDER_ERROR: /, ""), "PROVIDER_ERROR"), { status }),
-    ...(request.now ? { now: request.now } : {}),
-  });
+  const providerError = (message: string, status: number) =>
+    Object.assign(new NotConfiguredError(message.replace(/^PROVIDER_ERROR: /, ""), "PROVIDER_ERROR"), { status });
+  const core = createStripeGatewayCore({ call, webhookSecret, providerError, live: mode === "live", ...(request.now ? { now: request.now } : {}) });
+  // Story 14.12 (beta): recurring subscriptions are started with a test-mode key only.
+  return mode === "test" ? { ...core, subscriptions: createStripeSubscriptions({ baseUrl: STRIPE_API_BASE, secretKey, fetch: guarded, providerError }) } : core;
 };

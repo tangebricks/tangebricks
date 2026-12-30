@@ -7,6 +7,7 @@ import m0001 from "../migrations/0001_subscription_plans.sql?raw";
 import m0002 from "../migrations/0002_plan_credits.sql?raw";
 import m0003 from "../migrations/0003_plan_orders.sql?raw";
 import m0004 from "../migrations/0004_past_due.sql?raw";
+import m0005 from "../migrations/0005_provider_subscription_starts.sql?raw";
 import { PlanService, applySubscriptionEvent, linkProviderSubscription, planLookup } from "../src/index.ts";
 
 const db = env.DB as unknown as D1Like;
@@ -47,7 +48,7 @@ beforeEach(async () => {
     "sub_plans",
   ])
     await db.prepare(`DROP TABLE IF EXISTS ${t}`).run();
-  for (const sql of [m0001, m0002, m0003, m0004]) await applyMigration(db, sql);
+  for (const sql of [m0001, m0002, m0003, m0004, m0005]) await applyMigration(db, sql);
   await service.createPlan("free", "Free", 0, "month");
   await service.createPlan("pro", "Pro", 4900, "month", { deep_ai: true });
   const terms = { subscriptionId: "sub_a", customerId: "cus_a", planId: "pro", amountMinor: 4900, currency: "INR" };

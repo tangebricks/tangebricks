@@ -1,4 +1,4 @@
-import type { SubscriptionEvent } from "@tangebricks/sdk";
+import type { SubscriptionEvent, SubscriptionStartNotice } from "@tangebricks/sdk";
 
 /**
  * Story 14.11 (beta): Stripe's recurring subscription events in the sdk's neutral shape. Call it only after the
@@ -13,9 +13,9 @@ import type { SubscriptionEvent } from "@tangebricks/sdk";
  */
 type Json = Record<string, unknown>;
 
-const object = (value: unknown): Json => (value && typeof value === "object" && !Array.isArray(value) ? (value as Json) : {});
+export const object = (value: unknown): Json => (value && typeof value === "object" && !Array.isArray(value) ? (value as Json) : {});
 /** An id, whether the field holds it or the expanded object. */
-const idOf = (value: unknown): string | null => {
+export const idOf = (value: unknown): string | null => {
   const id = typeof value === "string" ? value : object(value).id;
   return typeof id === "string" && id.length > 0 && id.length <= 128 ? id : null;
 };
@@ -42,6 +42,34 @@ function linePeriod(invoice: Json): { start: string; end: string } | null {
     found = { start, end };
   }
   return found;
+}
+
+/**
+ * Story 14.12 (beta): the signed event's own mode, true for live. Null when it does not say, which no real event does.
+ */
+export function stripeEventIsLive(rawBody: string): boolean | null {
+  try {
+    const live = object(JSON.parse(rawBody)).livemode;
+    return typeof live === "boolean" ? live : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Story 14.12 (beta): a Checkout page for a subscription that was completed or expired. Null for anything else, also a page for one payment. */
+export function readStripeStartNotice(rawBody: string): SubscriptionStartNotice | null {
+  let event: Json;
+  try {
+    event = object(JSON.parse(rawBody));
+  } catch {
+    return null;
+  }
+  const type = event.type === "checkout.session.completed" ? "completed" : event.type === "checkout.session.expired" ? "expired" : null;
+  const session = object(object(event.data).object);
+  const sessionId = idOf(session.id);
+  const startId = session.client_reference_id;
+  if (!type || session.mode !== "subscription" || !sessionId || typeof startId !== "string" || startId.length === 0 || startId.length > 200) return null;
+  return { type, startId, sessionId, subscriptionId: idOf(session.subscription), customerId: idOf(session.customer), live: event.livemode !== false };
 }
 
 export function readStripeSubscriptionEvent(rawBody: string): SubscriptionEvent | null {

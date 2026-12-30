@@ -1,7 +1,6 @@
 import type { D1Like, SubscriptionEvent } from "@tangebricks/sdk";
 import { auditPlanEvent } from "./credits.ts";
 import type { PlanCreditsConfig } from "./credits.ts";
-import { comparablePriceSql } from "./plan-price.ts";
 
 /**
  * Story 14.11 (beta): a workspace's plan row, worked out from stored facts (docs/billing-past-due.md): what is known about
@@ -30,6 +29,8 @@ export interface ProviderLinkRow {
   stopped_at: string | null;
   stopped_now: number;
   dunning_next_at: string | null;
+  paid_since: string | null;
+  resumed_after: string | null;
   revision: number;
 }
 
@@ -44,6 +45,7 @@ export interface ManagedSubscriptionRow {
   base_plan_id: string | null;
   base_period_end: string | null;
   base_cancel_at_period_end: number | null;
+  base_since: string | null;
 }
 
 export interface AccessFields {
@@ -69,14 +71,21 @@ export function planInForce(sub: AccessFields, priceMinor: number, nowMs: number
   return (priceMinor <= 0 && !sub.provider_subscription_id) || accessEndsAt(sub) > nowMs;
 }
 
-/** A link with the comparable price (plan-price.ts) of the plan it paid for, and of the plan its terms name now (-1 when there is no such plan). */
-type PricedLink = ProviderLinkRow & { price: number; terms_price: number };
+/** A link with the price and interval of the plan it paid for, and of the plan its terms name now (-1 and null when there is no such plan). */
+export type PricedLink = ProviderLinkRow & {
+  price: number;
+  billing_interval: string | null;
+  terms_price: number;
+  terms_interval: string | null;
+  started_here: number;
+};
 
 export interface BillingFacts {
   links: PricedLink[];
   row: ManagedSubscriptionRow | null;
-  /** The comparable price of the plan held without a link: the row's own plan, or the one kept underneath a linked one. */
+  /** The price and interval of the plan held without a link: the row's own plan, or the one kept underneath a linked one. */
   basePrice: number;
+  baseInterval: string | null;
 }
 
 const ROW_COLUMNS = [
@@ -90,6 +99,7 @@ const ROW_COLUMNS = [
   "base_plan_id",
   "base_period_end",
   "base_cancel_at_period_end",
+  "base_since",
 ] as const;
 const rowValues = (row: ManagedSubscriptionRow) => ROW_COLUMNS.map((column) => row[column]);
 const NO_LINK = {
@@ -99,21 +109,25 @@ const NO_LINK = {
   base_plan_id: null,
   base_period_end: null,
   base_cancel_at_period_end: null,
+  base_since: null,
 };
 
-/** A plan row that no provider subscription manages. */
-export const unlinkedRow = (planId: string, periodEnd: string, cancelAtPeriodEnd = 0): ManagedSubscriptionRow => ({
+/** A plan row that no provider subscription manages. `since`: when it was paid for or assigned (null for a free one). */
+export const unlinkedRow = (planId: string, periodEnd: string, since: string | null = null, cancelAtPeriodEnd = 0): ManagedSubscriptionRow => ({
   plan_id: planId,
   status: "active",
   current_period_end: periodEnd,
   cancel_at_period_end: cancelAtPeriodEnd,
   ...NO_LINK,
+  base_since: since,
 });
 
 /** The plan the workspace holds without a link: its row, or what the row keeps underneath a linked plan. */
 export function baseOf(row: ManagedSubscriptionRow | null): ManagedSubscriptionRow | null {
   if (!row || row.provider_subscription_id === null) return row;
-  return row.base_plan_id && row.base_period_end ? unlinkedRow(row.base_plan_id, row.base_period_end, row.base_cancel_at_period_end ?? 0) : null;
+  return row.base_plan_id && row.base_period_end
+    ? unlinkedRow(row.base_plan_id, row.base_period_end, row.base_since, row.base_cancel_at_period_end ?? 0)
+    : null;
 }
 
 /** A member canceled this subscription here, and nothing new was paid since. */
@@ -131,7 +145,9 @@ export const stoppedLink = <T extends ProviderLinkRow>(link: T, immediately: boo
 export function baseCanceled(row: ManagedSubscriptionRow, immediately: boolean): ManagedSubscriptionRow {
   if (row.provider_subscription_id === null) return immediately ? { ...row, status: "canceled" } : { ...row, cancel_at_period_end: 1 };
   if (row.base_plan_id === null) return row;
-  return immediately ? { ...row, base_plan_id: null, base_period_end: null, base_cancel_at_period_end: null } : { ...row, base_cancel_at_period_end: 1 };
+  return immediately
+    ? { ...row, base_plan_id: null, base_period_end: null, base_cancel_at_period_end: null, base_since: null }
+    : { ...row, base_cancel_at_period_end: 1 };
 }
 /** The renewal is unpaid, and somebody is expected to pay it. */
 export const isUnpaid = (link: ProviderLinkRow): boolean =>
@@ -153,11 +169,34 @@ function linkRow(link: ProviderLinkRow, paidThrough: string): ManagedSubscriptio
   };
 }
 
+/** One of several plans that are paid for at the same time. `since` null: it was there before that was recorded, so first. */
+interface PaidPlan {
+  price: number;
+  interval: string | null;
+  since: string | null;
+  row: ManagedSubscriptionRow;
+}
+
+/**
+ * Story 14.12: which of several paid plans is in force. A plan gives way only to a dearer one with the same interval. Prices
+ * of different intervals say nothing about which plan is the higher one (a year can be discounted, a plan paid once can cost
+ * anything), so there the one that has been paid for longest without a break stays, and the other takes over when it ends.
+ */
+function firstOf(plans: PaidPlan[]): ManagedSubscriptionRow | undefined {
+  const undominated = plans.filter((plan) => !plans.some((other) => other.interval === plan.interval && other.price > plan.price));
+  const order = (a: PaidPlan, b: PaidPlan) => {
+    const [x, y] = [a.since ?? "", b.since ?? ""];
+    if (x !== y) return x < y ? -1 : 1;
+    return (a.row.provider_subscription_id ?? "") < (b.row.provider_subscription_id ?? "") ? -1 : 1;
+  };
+  return undominated.sort(order)[0]?.row;
+}
+
 /**
  * The plan row the facts lead to at `nowMs`. Pure.
  *
- * 1. Of the plans that are paid for now, the one that costs more over the same time (then the later end). A linked plan whose renewal is
- *    neither paid nor failed yet still counts until its grace period ends.
+ * 1. Of the plans that are paid for now, the one `firstOf` names. A linked plan whose renewal is neither paid nor failed yet
+ *    still counts until its grace period ends.
  * 2. Else, of the linked plans whose renewal failed, the same choice among those inside their grace period.
  * 3. Else the plan the row is about, brought up to date: it has ended, or it is a free or canceled one.
  */
@@ -165,30 +204,37 @@ export function planRowFrom(facts: BillingFacts, nowMs: number): ManagedSubscrip
   const later = (iso: string | null) => iso !== null && Date.parse(iso) > nowMs;
   const held = baseOf(facts.row);
   const base = held && facts.basePrice > 0 && planInForce(held, facts.basePrice, nowMs) ? held : null;
-  const paid: Array<{ price: number; row: ManagedSubscriptionRow }> = base ? [{ price: facts.basePrice, row: base }] : [];
-  const grace: typeof paid = [];
+  const paid: PaidPlan[] = base ? [{ price: facts.basePrice, interval: facts.baseInterval, since: base.base_since, row: base }] : [];
+  const grace: PaidPlan[] = [];
   let current: ManagedSubscriptionRow | null = null;
   for (const link of facts.links) {
     if (link.paid_through === null) continue;
     const row = linkRow(link, link.paid_through);
     if (link.provider_subscription_id === facts.row?.provider_subscription_id) current = row;
     if (!planInForce(row, link.price, nowMs)) continue;
-    (later(link.paid_through) || row.status !== "past_due" ? paid : grace).push({ price: link.price, row });
+    (later(link.paid_through) || row.status !== "past_due" ? paid : grace).push({
+      price: link.price,
+      interval: link.billing_interval,
+      since: link.paid_since,
+      row,
+    });
   }
-  const order = (a: (typeof paid)[number], b: (typeof paid)[number]) =>
-    b.price - a.price ||
-    Date.parse(b.row.current_period_end) - Date.parse(a.row.current_period_end) ||
-    ((a.row.provider_subscription_id ?? "") < (b.row.provider_subscription_id ?? "") ? -1 : 1);
-  const row = paid.sort(order)[0]?.row ?? grace.sort(order)[0]?.row ?? current ?? held;
+  const row = firstOf(paid) ?? firstOf(grace) ?? current ?? held;
   if (!row || row.provider_subscription_id === null || !base) return row;
-  return { ...row, base_plan_id: base.plan_id, base_period_end: base.current_period_end, base_cancel_at_period_end: base.cancel_at_period_end };
+  return {
+    ...row,
+    base_plan_id: base.plan_id,
+    base_period_end: base.current_period_end,
+    base_cancel_at_period_end: base.cancel_at_period_end,
+    base_since: base.base_since,
+  };
 }
 
 export async function readBillingFacts(db: D1Like, workspaceId: string): Promise<BillingFacts> {
   const links = (
     await db
       .prepare(
-        `SELECT l.*, COALESCE(${comparablePriceSql("p")}, -1) AS price, COALESCE(${comparablePriceSql("t")}, -1) AS terms_price FROM sub_provider_links l ` +
+        "SELECT l.*, COALESCE(p.price_cents, -1) AS price, p.billing_interval, COALESCE(t.price_cents, -1) AS terms_price, t.billing_interval AS terms_interval, EXISTS (SELECT 1 FROM sub_provider_customers c WHERE c.workspace_id = l.workspace_id AND c.customer_id = l.customer_id) AS started_here FROM sub_provider_links l " +
           "LEFT JOIN sub_plans p ON p.id = l.paid_plan_id LEFT JOIN sub_plans t ON t.id = l.plan_id WHERE l.workspace_id = ?",
       )
       .bind(workspaceId)
@@ -196,14 +242,14 @@ export async function readBillingFacts(db: D1Like, workspaceId: string): Promise
   ).results;
   const stored = await db
     .prepare(
-      `SELECT ${ROW_COLUMNS.map((column) => `s.${column}`).join(", ")}, ${comparablePriceSql("p")} AS base_price FROM sub_subscriptions s ` +
+      `SELECT ${ROW_COLUMNS.map((column) => `s.${column}`).join(", ")}, p.price_cents AS base_price, p.billing_interval AS base_interval FROM sub_subscriptions s ` +
         "LEFT JOIN sub_plans p ON p.id = CASE WHEN s.provider_subscription_id IS NULL THEN s.plan_id ELSE s.base_plan_id END WHERE s.workspace_id = ?",
     )
     .bind(workspaceId)
-    .first<ManagedSubscriptionRow & { base_price: number | null }>();
-  if (!stored) return { links, row: null, basePrice: 0 };
-  const { base_price: basePrice, ...row } = stored;
-  return { links, row, basePrice: basePrice ?? 0 };
+    .first<ManagedSubscriptionRow & { base_price: number | null; base_interval: string | null }>();
+  if (!stored) return { links, row: null, basePrice: 0, baseInterval: null };
+  const { base_price: basePrice, base_interval: baseInterval, ...row } = stored;
+  return { links, row, basePrice: basePrice ?? 0, baseInterval };
 }
 
 export interface SqlCondition {
@@ -311,6 +357,21 @@ const settles = (paid: Charge, failed: Charge): boolean =>
   (paid.start !== null && failed.start !== null && paid.start > failed.start) ||
   (paid.at > failed.at && (paid.end >= failed.end || paid.start === failed.start));
 
+/**
+ * Since when the subscription has been paid for without a break: the time of the first payment of the run that leads to
+ * `paidThrough`. A payment made after access from the one before it had ended starts a new run, and so does the one that
+ * lifted a cancel made here (`resumedAfter`), because another plan may have taken over in between. Payments only, by the
+ * provider's own times, so the order of arrival does not matter.
+ */
+function paidSince(paid: Charge[], paidThrough: string, resumedAfter: string | null, graceDays: number): string | null {
+  const run = paid
+    .filter((charge) => resumedAfter === null || Date.parse(charge.at) + CLOCK_MARGIN_MS >= Date.parse(resumedAfter))
+    .sort((a, b) => (a.at < b.at ? 1 : -1));
+  let since = run.reduce<string | null>((first, charge) => (charge.end === paidThrough && (first === null || charge.at < first) ? charge.at : first), null);
+  for (const charge of run) if (since !== null && charge.at < since && Date.parse(charge.end) + graceDays * DAY_MS >= Date.parse(since)) since = charge.at;
+  return since;
+}
+
 /** The facts one matching event leads to, given the charges stored for the subscription before it. Pure. */
 export function factsAfter(link: PricedLink, event: SubscriptionEvent, history: ChargeHistory, graceDays: number, nowMs: number): PricedLink {
   let next = { ...link };
@@ -321,13 +382,13 @@ export function factsAfter(link: PricedLink, event: SubscriptionEvent, history: 
     // changed to a dearer monthly one): one subscription has one plan at the provider.
     const otherPlan = next.paid_plan_id !== link.plan_id && Date.parse(end) > nowMs;
     if (next.paid_through === null || end > next.paid_through || otherPlan) {
-      next = { ...next, paid_through: end, paid_plan_id: link.plan_id, price: link.terms_price };
+      next = { ...next, paid_through: end, paid_plan_id: link.plan_id, price: link.terms_price, billing_interval: link.terms_interval };
       // It buys something new, so a cancel made before it is over. One made after it covers it too, however late it arrives.
       if (link.stopped_at !== null)
         next =
           Date.parse(event.occurredAt) + CLOCK_MARGIN_MS < Date.parse(link.stopped_at)
             ? { ...next, stopped_period: end }
-            : { ...next, stopped_period: null, stopped_at: null, stopped_now: 0 };
+            : { ...next, stopped_period: null, stopped_at: null, stopped_now: 0, resumed_after: link.stopped_at };
     }
   }
   if (next.paid_through !== null) {
@@ -338,6 +399,7 @@ export function factsAfter(link: PricedLink, event: SubscriptionEvent, history: 
   const charge = event.period && { start: event.period.start, end: event.period.end, at: event.occurredAt };
   const paid = charge && event.type === "paid" ? [...history.paid, charge] : history.paid;
   const failed = charge && event.type === "payment_failed" ? [...history.failed, charge] : history.failed;
+  if (event.type === "paid" && next.paid_through !== null) next.paid_since = paidSince(paid, next.paid_through, next.resumed_after, graceDays);
   const open = failed.filter((f) => (next.paid_through === null || f.end > next.paid_through) && !paid.some((p) => settles(p, f)));
   next.failed_period = open.reduce<string | null>((last, f) => (last === null || f.end > last ? f.end : last), null);
   next.failed_since = open.reduce<string | null>((first, f) => (first === null || f.at < first ? f.at : first), null);

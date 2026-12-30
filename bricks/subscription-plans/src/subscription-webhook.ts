@@ -3,6 +3,7 @@ import type { D1Like, PaymentGateway, SubscriptionWebhookVerification } from "@t
 import { applyPendingEvents, applySubscriptionEvent } from "./past-due.ts";
 import type { ApplyOptions } from "./past-due.ts";
 import { readBillingFacts } from "./plan-state.ts";
+import { receiveStartNotice } from "./subscription-start.ts";
 
 /** Story 14.11 (beta): the recurring subscription half of `POST /plans/webhook`, and the payments it could not apply. */
 export type SubscriptionWebhookAnswer = { status: 200; body: { received: true; status: string } } | { status: 401 | 500 | 503; code: string; message: string };
@@ -26,6 +27,7 @@ export async function receiveSubscriptionEvent(
       return { status: 401, code: "INVALID_SIGNATURE", message: "Invalid webhook signature" };
     }
     if (verified.kind === "ignored") return { status: 200, body: { received: true, status: "ignored" } };
+    if (verified.kind === "start") return { status: 200, body: { received: true, status: await receiveStartNotice(db, verified.notice, options) } };
     const result = await applySubscriptionEvent(db, verified.event, options);
     if (result.status === "busy" || result.status === "not_kept") {
       console.error(JSON.stringify({ brick: "subscription-plans", event: "provider_event_not_taken", reason: result.status }));

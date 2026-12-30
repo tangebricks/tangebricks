@@ -1,6 +1,6 @@
 import { NotConfiguredError } from "@tangebricks/sdk";
 import type { GatewayOrder, PaymentGateway, SubscriptionWebhookVerification, WebhookVerification } from "@tangebricks/sdk";
-import { readStripeSubscriptionEvent } from "./stripe-subscription-events.ts";
+import { readStripeStartNotice, readStripeSubscriptionEvent, stripeEventIsLive } from "./stripe-subscription-events.ts";
 import { WEBHOOK_TOLERANCE_MS, constantTimeEqual, hmacSha256, toHex } from "./webhook-signature.ts";
 
 /**
@@ -21,6 +21,8 @@ export interface StripeCoreOptions {
   /** Builds the error a provider failure throws (no provider text, no secret). */
   providerError: (message: string, status: number) => Error;
   now?: (() => number) | undefined;
+  /** Story 14.12: whether the key is a live one. A subscription event of the other mode is ignored. Not known: not checked. */
+  live?: boolean | undefined;
 }
 
 /**
@@ -146,6 +148,12 @@ export function createStripeGatewayCore(options: StripeCoreOptions): PaymentGate
 
     async verifySubscriptionWebhook(rawBody, incoming): Promise<SubscriptionWebhookVerification> {
       if (!(await signatureHolds(rawBody, incoming))) return { kind: "invalid" };
+      if (options.live !== undefined && stripeEventIsLive(rawBody) !== options.live) {
+        console.warn(JSON.stringify({ adapter: "stripe", event: "webhook_of_other_mode_ignored" }));
+        return { kind: "ignored" };
+      }
+      const notice = readStripeStartNotice(rawBody);
+      if (notice) return { kind: "start", notice };
       const event = readStripeSubscriptionEvent(rawBody);
       return event ? { kind: "subscription", event } : { kind: "ignored" };
     },

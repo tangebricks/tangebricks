@@ -258,7 +258,7 @@ export async function applySubscriptionEvent(db: D1Like, event: SubscriptionEven
         ),
       db
         .prepare(
-          "UPDATE sub_provider_links SET paid_plan_id = ?, paid_through = ?, access_ends_at = ?, canceled_at = ?, failed_period = ?, failed_since = ?, stopped_period = ?, stopped_at = ?, stopped_now = ?, dunning_next_at = ?, revision = revision + 1 " +
+          "UPDATE sub_provider_links SET paid_plan_id = ?, paid_through = ?, access_ends_at = ?, canceled_at = ?, failed_period = ?, failed_since = ?, stopped_period = ?, stopped_at = ?, stopped_now = ?, dunning_next_at = ?, paid_since = ?, resumed_after = ?, revision = revision + 1 " +
             `WHERE provider_subscription_id = ? AND workspace_id = ? AND ${claimed}`,
         )
         .bind(
@@ -272,6 +272,8 @@ export async function applySubscriptionEvent(db: D1Like, event: SubscriptionEven
           after.stopped_at,
           after.stopped_now,
           after.dunning_next_at,
+          after.paid_since,
+          after.resumed_after,
           link.provider_subscription_id,
           link.workspace_id,
           event.eventId,

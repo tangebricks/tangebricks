@@ -15,8 +15,7 @@ import {
   storeRow,
   unlinkedRow,
 } from "./plan-state.ts";
-import type { ManagedSubscriptionRow, SqlCondition } from "./plan-state.ts";
-import { comparablePrice } from "./plan-price.ts";
+import type { BillingFacts, ManagedSubscriptionRow, SqlCondition } from "./plan-state.ts";
 
 /** How often a write is tried again when another one was first. */
 const WRITE_ATTEMPTS = 20;
@@ -49,6 +48,18 @@ export interface SubscriptionRecord {
   updated_at: string;
 }
 
+/**
+ * Story 14.12: a linked subscription cannot be ended in the app only, because the provider would go on charging. Thrown while the
+ * provider has not ended it, for one this app started, and for any while `recurringSubscriptions` is on.
+ */
+export class SubscriptionManagedError extends Error {
+  readonly code = "CANCEL_AT_PROVIDER" as const;
+  constructor() {
+    super("CANCEL_AT_PROVIDER: the payment provider goes on charging for this subscription until it is canceled there");
+    this.name = "SubscriptionManagedError";
+  }
+}
+
 export class PlanService {
   /**
    * `credits` (story 1.20): the plan credit settings and credit-wallet's charger. With them, reading or creating a
@@ -58,9 +69,14 @@ export class PlanService {
   private readonly defaultTier: string;
   private readonly credits: PlanCreditsConfig;
   private readonly clock: () => number;
+  private readonly recurring: boolean;
 
-  /** `clock` (story 14.11): what "now" is for the end of a plan; a schedule passes the time it was due. */
-  constructor(db: D1Like, defaultTier = "free", credits: PlanCreditsConfig = {}, clock: () => number = Date.now) {
+  /**
+   * `clock` (story 14.11): what "now" is for the end of a plan; a schedule passes the time it was due. `recurring` (story
+   * 14.12): the `recurringSubscriptions` setting is on.
+   */
+  constructor(db: D1Like, defaultTier = "free", credits: PlanCreditsConfig = {}, clock: () => number = Date.now, recurring = false) {
+    this.recurring = recurring;
     this.db = db;
     this.defaultTier = defaultTier;
     this.credits = credits;
@@ -259,6 +275,11 @@ export class PlanService {
     return settlePlanRow(this.db, workspaceId, seen, { nowMs: this.clock(), defaultPlanId: () => this.defaultPlanId(), credits: this.credits });
   }
 
+  /** The subscriptions the provider still charges for and that only the provider can end. */
+  private liveLinks(facts: BillingFacts) {
+    return facts.links.filter((link) => link.canceled_at === null && (this.recurring || link.started_here === 1));
+  }
+
   /**
    * Story 14.11: records on the workspace's links that a member ended them here: one that is named, else all. It holds until
    * something new is paid for (plan-state.ts). There is no renewal to wait for, so access ends with the paid period.
@@ -408,9 +429,9 @@ export class PlanService {
       if (attempt >= WRITE_ATTEMPTS) throw new Error("the plan kept changing; try again");
       return this.changePlan(workspaceId, planIdRaw, attempt + 1);
     }
-    // Story 14.11: a linked plan that is paid for and costs more than the new choice takes over.
+    // Story 14.11: a linked plan that is paid for and goes before the new choice takes over.
     const chosen = { ...facts.row, plan_id: target.id };
-    const row = planRowFrom({ ...facts, row: chosen, basePrice: comparablePrice(target) }, Date.now()) ?? chosen;
+    const row = planRowFrom({ ...facts, row: chosen, basePrice: target.price_cents, baseInterval: target.billing_interval }, Date.now()) ?? chosen;
     // Story 1.20: the new plan's credits for this period are not granted yet (the ledger key still stops a repeat).
     const stored = await storeRow(this.db, workspaceId, row, Date.now(), factsUnchanged(workspaceId, facts), this.creditsOn).run();
     if (stored.meta.changes === 0) {
@@ -422,8 +443,8 @@ export class PlanService {
 
   /**
    * Assigns or upgrades a workspace to a plan. Story 14.11: a free plan also stops the workspace's linked plans here, until a
-   * later payment of one. A priced one does not: a linked plan that is paid for and costs more stays in force, and takes
-   * over again when this one ends.
+   * later payment of one. A priced one does not: a linked plan that is paid for goes on beside it, and one
+   * of the two is in force (plan-state.ts).
    */
   async subscribe(workspaceId: string, planIdRaw: string, durationDays = 30): Promise<SubscriptionRecord> {
     const planId = planIdRaw.toLowerCase().trim();
@@ -435,11 +456,18 @@ export class PlanService {
 
     const periodEnd = new Date(Date.now() + durationDays * 86400 * 1000).toISOString();
     const now = new Date().toISOString();
-    const assigned = unlinkedRow(plan.id, periodEnd);
+    let assigned = unlinkedRow(plan.id, periodEnd);
     let row = assigned;
     for (let attempt = 1; ; attempt += 1) {
       const facts = await readBillingFacts(this.db, workspaceId);
-      if (plan.price_cents > 0) row = planRowFrom({ ...facts, row: assigned, basePrice: comparablePrice(plan) }, Date.now()) ?? assigned;
+      if (plan.price_cents <= 0 && this.liveLinks(facts).length > 0) throw new SubscriptionManagedError();
+      const held = baseOf(facts.row);
+      // Assigning the plan it has already goes on from there, for the question which of several paid plans came first.
+      const renews = held?.plan_id === plan.id && planInForce(held, facts.basePrice);
+      if (plan.price_cents > 0) assigned = { ...assigned, base_since: renews ? held.base_since : now };
+      row = assigned;
+      if (plan.price_cents > 0)
+        row = planRowFrom({ ...facts, row: assigned, basePrice: plan.price_cents, baseInterval: plan.billing_interval }, Date.now()) ?? assigned;
       const statements = [storeRow(this.db, workspaceId, row, Date.now(), factsUnchanged(workspaceId, facts), this.creditsOn)];
       // Holds only if the statement before it stored the row and no link changed since they were read.
       if (plan.price_cents <= 0 && facts.links.length > 0)
@@ -480,6 +508,10 @@ export class PlanService {
       if (!facts.row) return false;
       asked ??= facts.row;
       const target = asked.provider_subscription_id;
+      const live = this.liveLinks(facts);
+      const heldInForce = facts.basePrice > 0 && planInForce(facts.row, facts.basePrice, nowMs);
+      if (target === null ? live.length > 0 && !heldInForce : live.some((link) => link.provider_subscription_id === target))
+        throw new SubscriptionManagedError();
       const holds = target === null ? baseOf(facts.row)?.plan_id : facts.links.find((link) => link.provider_subscription_id === target)?.paid_plan_id;
       if (holds !== asked.plan_id) return false;
       const canceled = target === null ? baseCanceled(facts.row, immediately) : facts.row;

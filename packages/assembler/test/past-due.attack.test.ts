@@ -36,6 +36,7 @@ async function event(
     id: `evt_${++n}`,
     type,
     created: NOW,
+    livemode: false,
     data: {
       object: {
         customer: `cus_${how.customer ?? sub}`,
