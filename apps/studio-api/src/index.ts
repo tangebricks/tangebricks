@@ -125,6 +125,7 @@ import {
 } from "./project-data-store.ts";
 import type { AssembledSchema, ProjectDataSchemas, ProjectEnvironmentDataDescription } from "./project-data-store.ts";
 import { defaultSandboxIdFor } from "./project-purge.ts";
+import { claimEnvironment, heldBy, lastDeployOf, releaseEnvironmentClaim, withLiveMigrations, withMigrations } from "./deploy/environment-claim.ts";
 import { moveSandboxEnd, stillEndsAt } from "./sandbox-end.ts";
 import { claimSandboxDeploy, guardSandboxUpload, releaseUnstartedSandboxDeployClaim, sandboxDeployStarted } from "./sandbox-deploy-guard.ts";
 import type { SandboxPlatform } from "../../../packages/deploy/src/sandbox-dispatcher.ts";
@@ -944,6 +945,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
   // Story 11.18: a sandbox deploy's running claim that the deploy never started is given back (sandbox-deploy-guard.ts).
   app.use("/api/projects/:project/sandbox/deploy", releaseUnstartedSandboxDeployClaim);
+  app.use("/api/projects/:project/environments/:envName/rollback", releaseEnvironmentClaim);
 
   // Mount Better Auth (/api/auth/*) and Organizations / Members / MCP Tokens (/api/orgs/*)
   app.route("/", createStudioAuthAndOrgRoutes({ sandboxPlatformFor: studioSandboxPlatformFor }));
@@ -1675,6 +1677,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     return c.json(
       {
         ...ctx.plan,
+        ...(await lastDeployOf(db, ctx.envRecord)),
         ...(accountPlan ? { accountPlan } : {}),
         project,
         orgId: authz.orgId,
@@ -4003,7 +4006,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
 
     const deployId = `dep_${generateUuidV7()}`;
-    const controlPlane = getStudioControlPlane(envRecord.target.accountId, c.env, appOptions.deploy);
+    let beforeWrite = async () => {}; // replaced once this rollback holds the environment: nothing is written before
+    const controlPlane = getStudioControlPlane(envRecord.target.accountId, c.env, appOptions.deploy, () => beforeWrite());
     const fakeControlPlane = asFakeControlPlane(controlPlane);
     const tokenResolver = createStudioTokenResolver(db, c.env);
     const resourceNames = deriveEnvironmentResourceNames(project, envRecord.target);
@@ -4013,11 +4017,12 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       return plainToken;
     };
     /** Story 6.4 review: the migrations the environment's database itself records (read-only), or null when unreadable. */
-    const readDatabaseMigrations = async (action: string): Promise<string[] | null> => {
+    const readDatabaseMigrations = async (action: string) => (await readDatabase(action))?.found?.appliedMigrations.map((m) => m.name) ?? null;
+    const readDatabase = async (action: string) => {
       try {
         if (!controlPlane.getDatabase) return null;
-        const state = await controlPlane.getDatabase(envRecord.target.accountId, await rollbackToken(action), resourceNames.databaseName);
-        return state ? state.appliedMigrations.map((m) => m.name) : null;
+        const found = await controlPlane.getDatabase(envRecord.target.accountId, await rollbackToken(action), resourceNames.databaseName);
+        return { found };
       } catch {
         return null;
       }
@@ -4038,13 +4043,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           },
           409,
         );
-      const knownSql = { ...targetState.appliedMigrationSql, ...currentDeployedState.appliedMigrationSql };
       const { dataStateUnknown: _unknown, ...known } = currentDeployedState;
-      currentDeployedState = {
-        ...known,
-        appliedMigrations: onDatabase,
-        appliedMigrationSql: Object.fromEntries(onDatabase.filter((n) => knownSql[n] !== undefined).map((n) => [n, knownSql[n]!])),
-      };
+      currentDeployedState = withMigrations(known, onDatabase, targetState.appliedMigrationSql);
       if (!(await saveDeployedState(db, envRecord, currentDeployedState))) return c.json(environmentChangedMeanwhile(envName), 409);
       await recordStudioAuditLog(db, {
         orgId: authz.orgId,
@@ -4057,6 +4057,18 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         details: { envName, appliedMigrations: onDatabase },
       });
     }
+
+    // Story 14.45: a deploy that did not end well may have run migrations that are not on record.
+    const read = async () => {
+      const answer = await readDatabase("reconcile_d1_state");
+      return answer && (answer.found?.appliedMigrations ?? []); // an account without the database has run none
+    };
+    const live = await withLiveMigrations(db, envRecord, currentDeployedState, targetState.appliedMigrationSql, read);
+    if (!live) {
+      const message = `The database of ${envName} may differ from what Studio has on record, and it could not be read. Nothing was changed; retry once Cloudflare answers.`;
+      return c.json({ ok: false, error: { code: "ENVIRONMENT_STATE_UNKNOWN", message } }, 409);
+    }
+    currentDeployedState = live;
 
     // Resolve cached build artifact by build_hash without ever running assemble()
     const cachedBuild = await db
@@ -4346,6 +4358,9 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       }
     }
 
+    const claim = heldBy(c.req.raw, await claimEnvironment(db, envRecord, deployId, false));
+    beforeWrite = claim.beforeWrite;
+
     // Real path: every failure (bundling, reading, uploading, the secret sync, the smoke check) is a structured answer
     // with the audit row, through failRealDeploy, as for a deploy.
     const rollbackSteps: Array<{ stepName: string; action: string; resourceName: string }> = [];
@@ -4413,6 +4428,10 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       // Read last, so what is undone is what was reviewed (and, for an agent, approved).
       const newer = uploadDeployId === deployId && (await liveDeploymentChanged(db, { project, orgId: authz.orgId, envName }, rollbackFromDeploymentId));
       if (newer) throw new StudioDeployRefusal("ROLLBACK_LIVE_CHANGED", newer, 409);
+      const previous = claim.known(b.previous);
+      const uploadAgain = upload !== null && claim.uploadAgain(previous, upload.bundleSha);
+      if (upload) await claim.willChange(c.env.PX_TELEMETRY_SECRET!, upload.secrets, previous, false);
+      else await claim.beforeWrite(); // the fake does not say when it writes
       const applied = await provisioner.apply({
         target: envRecord.target,
         project,
@@ -4437,7 +4456,9 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         schedules: b.state.cronTriggers ?? [],
         // Real path: secrets are synced after the upload by completeRealDeploy, as for a deploy (the ones the Worker lacks ride on the upload).
         secrets: {},
-        ...(upload ? { uploadSecrets: upload.secrets, workerBindings: upload.workerBindings, trustedVersionIds: b.previous.studioVersionIds ?? [] } : {}),
+        ...(upload
+          ? { uploadSecrets: upload.secrets, workerBindings: upload.workerBindings, trustedVersionIds: previous.studioVersionIds ?? [], uploadAgain }
+          : {}),
         ...(upload
           ? {
               changedUploadSecrets: await changedUploadSecrets(
@@ -4445,11 +4466,12 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
                 project,
                 envRecord.target.envName,
                 upload.secrets,
-                b.previous.secretHashes,
+                previous.secretHashes,
               ),
             }
           : {}),
         ...(upload && upload.compatibilityFlags.length > 0 ? { compatibilityFlags: upload.compatibilityFlags } : {}),
+        ...(uploadDeployId === deployId ? { onDatabaseRead: (live) => claim.refuseOtherMigrations(currentDeployedState, live) } : {}),
         // Real path: what is deployed is read from the account, as for a deploy.
         envState: upload
           ? { deployedRev: envRecord.deployedRev }
@@ -4486,7 +4508,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           tokenResolver,
           upload,
           applied,
-          previous: b.previous,
+          previous,
           mode: "rollback",
         },
         deployContext,
@@ -4521,7 +4543,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     } catch (error) {
       if (fakeControlPlane) throw error;
       const upload = lastUpload as Awaited<ReturnType<typeof prepareRealWorkerUpload>> | null;
-      return failRealDeploy(error, {
+      return failRealDeploy(claim.stopped ?? error, {
         db,
         orgId: authz.orgId,
         project,
@@ -4615,13 +4637,14 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         // the environment stays on the deployment it had; only the bookkeeping of the new upload is carried
         const revertedState: PersistedDeployedState = {
           ...currentDeployedState,
+          ...claim.account(currentDeployedState),
           workerUrl: reverted.applyResult.url,
           versionId: reverted.applyResult.versionId,
           ...(reverted.secretHashes ? { secretHashes: reverted.secretHashes } : {}),
           ...(reverted.studioVersionIds ? { studioVersionIds: reverted.studioVersionIds } : {}),
           ...(reverted.upload ? { liveCodeHash: reverted.upload.bundleSha } : {}),
         };
-        const unsaved = await saveRevert(db, envRecord, revertedState, reverted.applyResult);
+        const unsaved = await saveRevert(db, envRecord, revertedState, reverted.applyResult, claim);
         await recordStudioAuditLog(db, {
           orgId: authz.orgId,
           projectId: project,
@@ -4682,6 +4705,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     // run them again); a data restore put the database back to before them, so the target's are on record.
     const migrationsOnRecord = restoredData ? targetState : currentDeployedState;
     const nextDeployedState: PersistedDeployedState = {
+      ...claim.account(currentDeployedState),
       appliedMigrations: migrationsOnRecord.appliedMigrations ?? [],
       appliedMigrationSql: migrationsOnRecord.appliedMigrationSql ?? {},
       ...(migrationsOnRecord.tablesRead ? { tablesRead: migrationsOnRecord.tablesRead } : {}),
@@ -4737,6 +4761,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         rollbackFrom: rollbackFromDeploymentId,
       },
       made: applyResult,
+      claim,
       ...(restorePoint && restoreOutcome
         ? {
             data: {

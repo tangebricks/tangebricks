@@ -40,6 +40,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Studio: a deploy after a failed one tells the truth.** When a deploy or rollback stopped after it had changed the app, the
+  next deploy could find nothing new and answer that all was well, without asking the app. It now sends the app and its secrets once
+  more and checks that the app answers, before it is recorded and before Preview can be promoted. The plan says that the last deploy
+  didn't finish and offers Deploy, and its answer has `lastDeployDidNotPass`. A deploy that really has nothing to do is as quick as before.
+- **Studio: an app gets the secrets that were chosen for it.** After a failed deploy, a secret put back to its earlier value is
+  sent again, and a secret that only the failed deploy had added is removed when it is no longer chosen. **If a deploy failed before
+  you updated and you changed a secret since,** save that secret with a new value and deploy, so that the app surely has it; a
+  secret that only that deploy had added has to be removed from the Worker in Cloudflare. An environment connected to another
+  Cloudflare account and back gets its chosen secrets again too.
+- **Studio: a rollback after a failed deploy looks at the database first.** The failed deploy may have changed it, so the review
+  says what the older version would find there. Workflows that a failed deploy had already stored are put back as well.
+- **Studio: one deploy or rollback of an environment at a time.** A second one is refused (`ENVIRONMENT_DEPLOY_RUNNING`, 409) with
+  nothing changed. One that was cut off stops counting after five minutes. A deploy planned before another one ended is refused too
+  (`ENVIRONMENT_PLAN_OUTDATED`).
+- **Studio: a secret can't take a name that Studio sets in every app.** These are `POC_ACCESS_KEY`, `PX_TELEMETRY_SECRET`,
+  `PX_TELEMETRY_WEBHOOK_SECRET`, `PX_ENVIRONMENT`, `PX_PROJECT_ID`, `PX_APP_BASE_URL`, `GRAPH_RUNNER`, `DB` and `ASSETS`. **If your
+  project has such a secret,** its plan names it and nothing is deployed until you remove it: delete the secret in Connections, then
+  save its value under another name if your app needs it.
 - **Studio: a sandbox ends when its page says it does.** Each deploy to a sandbox now moves its end to 7 days from then, also
   when the deploy changes nothing. Until now only the date on the page moved: the sandbox stopped answering 7 days after it was
   first made and was deleted with its data a day later, however often it was deployed to. A sandbox that is still there

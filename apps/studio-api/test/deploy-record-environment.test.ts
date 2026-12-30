@@ -187,8 +187,18 @@ test.each([
   const body = kind === "rollback" ? { targetDeploymentId: w.one.body.deployId } : {};
   const approvalId = await agent.approved(url, body);
   await db.prepare("UPDATE project_environments SET account_id = ? WHERE project_id = ?").bind(OTHER_ACCOUNT, w.project).run();
+  // The other account has the same database, so that only the approval stands in the way of a rollback.
+  if (kind === "rollback") {
+    const name = `px-${w.project}-${envName}-db`;
+    const [here, there] = [w.first.account_id as string, OTHER_ACCOUNT].map((id) => getStudioFakeControlPlane(id, studioEnv));
+    const { appliedMigrations } = here!.inspectDatabase(w.first.account_id, name)!;
+    there!.registerToken({ token: "cf_valid_t", accountId: OTHER_ACCOUNT });
+    const { uuid } = await there!.ensureDatabase(OTHER_ACCOUNT, "cf_valid_t", name);
+    for (const m of appliedMigrations) await there!.applyDatabaseMigration(OTHER_ACCOUNT, "cf_valid_t", uuid, { ...m, sql: "SELECT 1" });
+  }
   const res = await call(url, agent.token, { ...body, approvalId });
   expect(res.status, res.text).toBe(409);
+  expect(res.body.error.code).toMatch(/^APPROVAL_/);
   expect(getStudioFakeControlPlane(OTHER_ACCOUNT, studioEnv).inspectWorker(OTHER_ACCOUNT, `px-${w.project}-${envName}`)).toBeFalsy();
 });
 
@@ -265,6 +275,9 @@ describe("a move from the sandbox to an account", () => {
   });
 });
 
+/** The write that records a deploy: its environment, two history rows and the end of its claim. */
+const isRecord = (statements: unknown[]) => statements.length === 4;
+
 describe("a record that cannot be written", () => {
   const broken = async () => {
     throw new Error("D1_ERROR: made up");
@@ -324,7 +337,7 @@ describe("a record that cannot be written", () => {
         if (key === "batch")
           return async (statements: unknown[]) => {
             const answer = await target.batch(statements);
-            if (statements.length === 3) throw new Error("connection lost");
+            if (isRecord(statements)) throw new Error("connection lost");
             return answer;
           };
         if (key === "prepare")
@@ -349,7 +362,7 @@ describe("a record that cannot be written", () => {
         if (key === "batch")
           return async (statements: unknown[]) => {
             const answer = await target.batch(statements);
-            if (statements.length === 3) throw new Error("connection lost");
+            if (isRecord(statements)) throw new Error("connection lost");
             return answer;
           };
         const value = target[key];
@@ -552,11 +565,9 @@ describe("a rollback goes back from the deployment it was reviewed against", () 
     const body = { targetDeploymentId: w.one.body.deployId };
     const approvalId = who === "an agent" ? await agent.approved(url, body) : undefined;
     let landed: string | undefined;
-    // Which deployment is live is read when the rollback is planned, and once more right before the upload.
-    const settings = before(
-      /SELECT deploy_id FROM deployments\s+WHERE project_id = \? AND env_name = \? AND org_id/,
-      async () => void (landed = (await w.deploy()).body.deployId),
-    );
+    // Which deployment is live is read when the rollback is planned, and once more when it holds the environment: from then on
+    // no deploy can start (story 14.45), so the last moment one can land is right before.
+    const settings = before(/INSERT INTO environment_deploy_claims/, async () => void (landed = (await w.deploy()).body.deployId));
     const res = await call(url, approvalId ? agent.token : w.owner, { ...body, ...(approvalId ? { approvalId } : {}) }, settings);
     expect(landed).toBeTruthy();
     expect([res.status, res.body.error?.code], res.text).toEqual([409, "ROLLBACK_LIVE_CHANGED"]);

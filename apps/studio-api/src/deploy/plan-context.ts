@@ -40,6 +40,7 @@ import type { DeployContext } from "./context.ts";
 import { deployedLockHistory, deployedLockOf, deployedLockUnreadable } from "./deployed-locks.ts";
 import type { PersistedDeployedState } from "./deployed-state.ts";
 import type { PlannedOnRecord } from "./account-tables.ts";
+import { planWithReservedNames } from "../reserved-secret-names.ts";
 import { customMigrations } from "./custom-migrations.ts";
 import { entityMigrations } from "./entity-migrations.ts";
 import { isDeployFallbackToken } from "./fallback-token.ts";
@@ -515,7 +516,10 @@ export async function buildEnvironmentPlanContext(
     },
     envState,
   );
-  const plan = planWithPreviewSecrets(planWithSecretScopes(computedPlan, envName, elsewhere), envName, matched);
+  const plan = planWithReservedNames(
+    planWithPreviewSecrets(planWithSecretScopes(computedPlan, envName, elsewhere), envName, matched),
+    current.state.secretRefs ?? [],
+  );
 
   const preflight = {
     tokenPermissions: {
