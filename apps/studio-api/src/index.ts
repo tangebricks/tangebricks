@@ -56,13 +56,27 @@ import { inboxTargetOf } from "./inbox-events.ts";
 import { authorizeOrgTokenCustody } from "./org-token-custody.ts";
 import { DEPLOYMENT_OF_PROJECT_ORG, refuseConnectingProject } from "./project-org.ts";
 import { findRestorePoint, recordRestorePoint } from "./restore-points.ts";
-import { environmentChangedMeanwhile, recordOnEnvironment, saveDeployedState, saveRevert } from "./unrecorded-deployment.ts";
+import {
+  environmentChangedMeanwhile,
+  recordDeploymentStep,
+  recordOnEnvironment,
+  sandboxNotSaved,
+  saveDeployedState,
+  saveRevert,
+} from "./unrecorded-deployment.ts";
 import { createEnvironmentRepairRoutes, readEnvironmentsAndRepair } from "./routes/environment-repair.ts";
 import { verifyDeployTokenForRoute } from "./deploy-token-verification.ts";
 import { createCloudflareTokenConnectRoutes } from "./routes/cloudflare-token-connect.ts";
 import { getBlueprintStub } from "./blueprint-stub.ts";
 import { FIRST_WRITE_TOOLS, refusalAsIssues } from "./project-claim.ts";
-import { createApprovalReleaseMiddleware, currentBlueprintRevision, gateDestructiveAction, holdRevertTo, revertApprovalBinding } from "./approval-gate.ts";
+import {
+  createApprovalReleaseMiddleware,
+  currentBlueprintRevision,
+  gateDestructiveAction,
+  holdRevertTo,
+  keepApprovalSpent,
+  revertApprovalBinding,
+} from "./approval-gate.ts";
 import { projectHasLiveProduction } from "./live-production.ts";
 import {
   getProjectAssembleCount,
@@ -303,7 +317,7 @@ import {
 import type { StudioDeployClientEnv, StudioDeployOptions } from "./deploy-client.ts";
 import { simulationHookRefusal } from "./security/simulation-hooks.ts";
 import { rollbackReusedCachedBuild } from "./rollback-build.ts";
-import { SUCCEEDED_DEPLOYMENT_STATUS, refuseRollbackTargetIfNotSucceeded } from "./rollback-target.ts";
+import { SUCCEEDED_DEPLOYMENT_STATUS, liveDeploymentChanged, refuseRollbackTargetIfNotSucceeded } from "./rollback-target.ts";
 export {
   deriveWorkerAccessKey,
   getStudioControlPlane,
@@ -4583,6 +4597,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
 
     const doneSteps: Array<{ stepName: string; action: string; resourceName: string }> = [];
+    let stepsLogged: { notRecorded?: true } = {};
     let realSecretHashes: Record<string, string> | undefined;
     let realStudioVersionIds: string[] | undefined;
     const previousSecretHashes = (ctx.deployedState as PersistedDeployedState).secretHashes;
@@ -4629,29 +4644,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         onPreMigrationBookmark: async ({ databaseId, bookmark }) => recordRestorePoint(db, { orgId, project, envName, deployId, databaseId, bookmark }),
         onStep: async (step) => {
           doneSteps.push({ stepName: step.stepName, action: step.action, resourceName: step.resourceName });
-          const stepId = `dstep_${generateUuidV7()}`;
-          await db
-            .prepare(
-              `INSERT INTO deployment_steps (
-               step_id, deploy_id, project_id, env_name, step_order, step_name,
-               resource_kind, resource_name, action, status, summary, created_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            )
-            .bind(
-              stepId,
-              deployId,
-              project,
-              envName,
-              step.stepOrder,
-              step.stepName,
-              step.resourceKind,
-              step.resourceName,
-              step.action,
-              step.status,
-              step.summary,
-              step.timestamp,
-            )
-            .run();
+          const at = { stepId: `dstep_${generateUuidV7()}`, deployId, project, envName };
+          stepsLogged = { ...stepsLogged, ...(await recordDeploymentStep(db, at, step)) };
 
           await stub
             .fetch(`http://blueprint-do/deploy-broadcast?project=${encodeURIComponent(project)}`, {
@@ -4911,6 +4905,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
     return {
       ok: true as const,
+      ...stepsLogged,
       ...logged,
       deployId,
       project,
@@ -6517,6 +6512,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           sandboxTarget,
         );
 
+        keepApprovalSpent(c.req.raw); // the sandbox was changed, whatever happens from here on
         // Story 17: the project's schema is applied to the sandbox D1 only, never to STUDIO_DB.
         const liveProvisionedSandbox = await sandboxPlatform.getDatabaseBindings(sandboxId);
         if (liveProvisionedSandbox) {
@@ -6575,13 +6571,16 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
          WHERE studio_sandboxes.project_id = excluded.project_id`,
           )
           .bind(sandboxId, project, authz.orgId, dispatchNamespace, buildHash, codeHash, graphHash, current.revision, applyResult.url, createdAt, expiresAt)
-          .run();
+          .run()
+          .catch((cause: unknown) => {
+            throw sandboxNotSaved(cause, { deployId, sandboxId, workerUrl: applyResult.url });
+          });
 
-        await recordStudioOnboardingEvent(db, {
+        const event = {
           orgId: authz.orgId,
           projectId: project,
           actorId: resolved.caller.author.id,
-          step: "first_preview_deploy_succeeded",
+          step: "first_preview_deploy_succeeded" as const,
           metadata: {
             deployId,
             sandboxId,
@@ -6592,9 +6591,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           },
           createdAt: nowIso,
           onlyOncePerProject: true,
-        });
-
-        await recordStudioAuditLog(db, {
+        };
+        const row = {
           orgId: authz.orgId,
           projectId: project,
           actorType: resolved.caller.author.type,
@@ -6615,12 +6613,20 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
             reusedCachedBuild,
           },
           request: c.req.raw,
-        });
+        };
+        const logged = await recordedAfter(
+          () => recordStudioOnboardingEvent(db, event),
+          () => recordStudioAuditLog(db, row),
+        );
 
-        const summary = await loadProjectSandboxSummary(db, project, () => studioSandboxPlatformFor(c.env, project), nowMs);
+        const summary = await loadProjectSandboxSummary(db, project, () => studioSandboxPlatformFor(c.env, project), nowMs).catch((cause: unknown) => {
+          console.error("a deployed sandbox could not be read back:", deployId, cause instanceof Error ? cause.message : cause);
+          return null;
+        });
 
         response = {
           ok: true,
+          ...logged,
           deployId,
           project,
           orgId: authz.orgId,
@@ -6993,23 +6999,19 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const sandboxDriver = new HostedSandboxTarget({
       platform: studioSandboxPlatformFor(c.env, project),
     });
-    await sandboxDriver.destroy({
-      type: "platform-sandbox",
-      sandboxId: sandboxSummary.sandboxId,
-      dispatchNamespace: sandboxSummary.dispatchNamespace,
-      expiresAt: sandboxSummary.expiresAt,
+    // The app runs in the account by now: a sandbox that cannot be removed stays until it expires, and the answer says so.
+    let sandboxDestroyed = false;
+    const { sandboxId, dispatchNamespace, expiresAt } = sandboxSummary;
+    const cleanedUp = await recordedAfter(async () => {
+      await sandboxDriver.destroy({ type: "platform-sandbox", sandboxId, dispatchNamespace, expiresAt });
+      sandboxDestroyed = true;
+      await db
+        .prepare("UPDATE studio_sandboxes SET status = 'promoted', destroyed_at = ? WHERE sandbox_id = ? AND project_id = ?")
+        .bind(nowIso, sandboxId, project)
+        .run();
     });
 
-    await db
-      .prepare(
-        `UPDATE studio_sandboxes
-         SET status = 'promoted', destroyed_at = ?
-         WHERE sandbox_id = ? AND project_id = ?`,
-      )
-      .bind(nowIso, sandboxSummary.sandboxId, project)
-      .run();
-
-    await recordStudioAuditLog(db, {
+    const moveRow = {
       orgId: authz.orgId,
       projectId: project,
       actorType: resolved.caller.author.type,
@@ -7024,10 +7026,16 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         buildHashMatched: byocPreviewResult.buildHash === sandboxSummary.buildHash,
         reusedCachedBuild,
         assembleCalledDuringPromote,
-        sandboxDestroyed: true,
+        sandboxDestroyed,
       },
       request: c.req.raw,
-    });
+    };
+    const { notRecorded } = {
+      ...byocPreviewResult,
+      ...(byocProductionResult?.notRecorded ? { notRecorded: true as const } : {}),
+      ...cleanedUp,
+      ...(await recordedAfter(() => recordStudioAuditLog(db, moveRow))),
+    };
 
     const updatedEnvironments = await listProjectDeployEnvironments(db, {
       orgId: authz.orgId,
@@ -7037,6 +7045,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     return c.json(
       {
         ok: true,
+        ...(notRecorded ? { notRecorded } : {}),
         project,
         orgId: authz.orgId,
         sandboxId: sandboxSummary.sandboxId,
@@ -7048,8 +7057,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         buildHashMatched: byocPreviewResult.buildHash === sandboxSummary.buildHash,
         reusedCachedBuild,
         assembleCalledDuringPromote,
-        sandboxDestroyed: true,
-        oldSandboxDestroyed: true,
+        sandboxDestroyed,
+        oldSandboxDestroyed: sandboxDestroyed,
         byocDeployment: byocPreviewResult,
         byocDeploy: byocPreviewResult.deployment,
         ...(byocProductionResult ? { byocProductionDeployment: byocProductionResult } : {}),
@@ -7839,6 +7848,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     // Real path: every failure (bundling, reading, uploading, the secret sync, the smoke check) is a structured answer
     // with the audit row, through failRealDeploy, as for a deploy.
     const rollbackSteps: Array<{ stepName: string; action: string; resourceName: string }> = [];
+    let stepsLogged: { notRecorded?: true } = {};
     let lastUpload: Awaited<ReturnType<typeof prepareRealWorkerUpload>> | null = null;
     /**
      * Uploads one build as the environment's code (the rollback's target, or, story 6.4 review, the build it replaced when a
@@ -7895,6 +7905,9 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       const nextCodeHash = upload?.bundleSha ?? b.codeHash;
       const effectiveCurrentCodeHash = liveWorker?.sha256 || (fakeControlPlane ? b.live.codeHash : null) || null;
 
+      // Read last, so what is undone is what was reviewed (and, for an agent, approved).
+      const newer = uploadDeployId === deployId && (await liveDeploymentChanged(db, { project, orgId: authz.orgId, envName }, rollbackFromDeploymentId));
+      if (newer) throw new StudioDeployRefusal("ROLLBACK_LIVE_CHANGED", newer, 409);
       const applied = await provisioner.apply({
         target: envRecord.target,
         project,
@@ -7951,29 +7964,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
             },
         onStep: async (step) => {
           steps.push({ stepName: step.stepName, action: step.action, resourceName: step.resourceName });
-          const stepId = `dstep_${generateUuidV7()}`;
-          await db
-            .prepare(
-              `INSERT INTO deployment_steps (
-                 step_id, deploy_id, project_id, env_name, step_order, step_name,
-                 resource_kind, resource_name, action, status, summary, created_at
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            )
-            .bind(
-              stepId,
-              uploadDeployId,
-              project,
-              envName,
-              step.stepOrder,
-              step.stepName,
-              step.resourceKind,
-              step.resourceName,
-              step.action,
-              step.status,
-              step.summary,
-              step.timestamp,
-            )
-            .run();
+          const at = { stepId: `dstep_${generateUuidV7()}`, deployId: uploadDeployId, project, envName };
+          stepsLogged = { ...stepsLogged, ...(await recordDeploymentStep(db, at, step)) };
         },
       });
       if (!upload) return { applyResult: applied, upload, secretHashes: undefined, studioVersionIds: undefined };
@@ -8392,6 +8384,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     return c.json(
       {
         ok: true,
+        ...stepsLogged,
         ...logged,
         deployId,
         rollbackFromDeploymentId,

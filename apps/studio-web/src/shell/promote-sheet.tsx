@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { promoteSandboxToByoc } from "../api.ts";
+import { DONE_NOT_RECORDED } from "../copy/deploys.ts";
 import { PROMOTE_COPY } from "../copy/promote.ts";
 import { describeError } from "../copy/errors.ts";
 import type { DescribedError } from "../copy/errors.ts";
@@ -115,6 +116,7 @@ export function PromoteSheet({ project, orgId, onClose, onPromoted }: PromoteShe
               <span data-testid="promote-result">
                 {claim === "reused" ? `${copy.reused} ` : claim === "rebuilt" ? `${copy.rebuilt} ` : ""}
                 {copy.removed[removed]}
+                {moved.notRecorded ? ` ${DONE_NOT_RECORDED}` : ""}
               </span>
             </Callout>
             <SheetSection title={copy.buildTitle}>

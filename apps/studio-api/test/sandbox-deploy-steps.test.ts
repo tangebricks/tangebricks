@@ -576,23 +576,27 @@ describe("Story 8.10: the sandbox deploy reports its real steps with times", () 
     }
   });
 
-  it("fix 5: deploy_finished is sent only after the audit write; when that throws, deploy_failed is sent, as the 500 says", async () => {
-    const w = await world("audit-fail");
+  // Once the sandbox was deployed, a log write that fails no longer fails the deploy: the last frame says what the answer says.
+  it.each([
+    { lost: "audit row", table: "studio_audit_log", when: "NEW.action = 'sandbox.deploy' AND ", status: 200, frame: "deploy_finished", other: "deploy_failed" },
+    { lost: "sandbox row", table: "studio_sandboxes", when: "", status: 500, frame: "deploy_failed", other: "deploy_finished" },
+  ])("fix 5: without its $lost, the deploy answers $status and sends $frame", async ({ table, when, status, frame, other }) => {
+    const w = await world(status === 200 ? "audit-fail" : "row-fail");
     await studioDb
       .prepare(
-        `CREATE TRIGGER IF NOT EXISTS trg_test_810_no_audit BEFORE INSERT ON studio_audit_log WHEN NEW.action = 'sandbox.deploy' AND NEW.project_id = '${w.project}' BEGIN SELECT RAISE(ABORT, 'test: audit refused'); END`,
+        `CREATE TRIGGER IF NOT EXISTS trg_test_810_no_audit BEFORE INSERT ON ${table} WHEN ${when}NEW.project_id = '${w.project}' BEGIN SELECT RAISE(ABORT, 'test: audit refused'); END`,
       )
       .run();
     try {
       const socket = await openSocket(w);
-      const failed = await call(`/api/projects/${w.project}/sandbox/deploy`, { token: w.token, headers: { "x-org-id": w.orgId }, body: {} });
-      expect(failed.status).toBe(500);
+      const answer = await call(`/api/projects/${w.project}/sandbox/deploy`, { token: w.token, headers: { "x-org-id": w.orgId }, body: {} });
+      expect([answer.status, answer.body.notRecorded]).toEqual([status, status === 200 ? true : undefined]);
       socket.close();
       const events = socket.deployFrames().map((f) => f.event);
-      expect(events.at(-1)).toBe("deploy_failed");
-      expect(events).not.toContain("deploy_finished");
+      expect(events.at(-1)).toBe(frame);
+      expect(events).not.toContain(other);
       const last = (await call(`/api/projects/${w.project}/sandbox`, { token: w.token, headers: { "x-org-id": w.orgId } })).body.lastDeploy;
-      expect(last).toMatchObject({ status: "failed", finishedAt: null, errorCode: "DEPLOY_FAILED" });
+      expect(last).toMatchObject(status === 200 ? { status: "succeeded" } : { status: "failed", finishedAt: null, errorCode: "DEPLOY_FAILED" });
     } finally {
       await studioDb.prepare("DROP TRIGGER IF EXISTS trg_test_810_no_audit").run();
     }

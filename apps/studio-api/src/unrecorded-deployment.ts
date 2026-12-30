@@ -7,6 +7,7 @@ import { keepCallerApprovalSpent } from "./approval-gate.ts";
 import { recordStudioAuditLog } from "./auth.ts";
 import type { StudioCaller } from "./auth.ts";
 import { ENVIRONMENT_OF_PROJECT_ORG } from "./project-org.ts";
+import { recordedAfter } from "./recorded-after.ts";
 import type { ProjectEnvironmentTargetRecord } from "./security/token-vault.ts";
 
 /** The environment as it was read before the work began: its project, organization, name and account. */
@@ -228,4 +229,50 @@ export async function recordOnEnvironment(db: D1Like, p: Recorded): Promise<void
   );
   const status = failed ? 500 : 409;
   throw new HTTPException(status, { res: Response.json({ ok: false, error }, { status }) });
+}
+
+/**
+ * Lists one step of a deploy or rollback. The step has been done in Cloudflare by now, so a row that cannot be written
+ * does not stop the work half way: it is logged, and the answer says `notRecorded`.
+ */
+export function recordDeploymentStep(
+  db: D1Like,
+  at: { stepId: string; deployId: string; project: string; envName: string },
+  step: { stepOrder: number; stepName: string; resourceKind: string; resourceName: string; action: string; status: string; summary: string; timestamp: string },
+): Promise<{ notRecorded?: true }> {
+  return recordedAfter(() =>
+    db
+      .prepare(
+        `INSERT INTO deployment_steps (
+           step_id, deploy_id, project_id, env_name, step_order, step_name,
+           resource_kind, resource_name, action, status, summary, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        at.stepId,
+        at.deployId,
+        at.project,
+        at.envName,
+        step.stepOrder,
+        step.stepName,
+        step.resourceKind,
+        step.resourceName,
+        step.action,
+        step.status,
+        step.summary,
+        step.timestamp,
+      )
+      .run(),
+  );
+}
+
+/** The sandbox was deployed, but its row could not be saved: the answer says what is there. */
+export function sandboxNotSaved(cause: unknown, made: { deployId: string; sandboxId: string; workerUrl: string }): HTTPException {
+  console.error("a sandbox deploy could not be saved:", made.deployId, cause instanceof Error ? cause.message : cause);
+  const error = {
+    code: "DEPLOYMENT_SAVE_FAILED",
+    message: `The sandbox was deployed (${made.workerUrl}), but Studio couldn't save it, so Studio still shows what was there before. Deploy the sandbox again. Deploy id: ${made.deployId}.`,
+    ...made,
+  };
+  return new HTTPException(500, { res: Response.json({ ok: false, error }, { status: 500 }) });
 }
