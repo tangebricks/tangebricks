@@ -51,29 +51,37 @@ test("an owner reads what is lost, removes the settings, and the notice is gone"
     });
   });
 
-  await page.goto(`/p/${project}/connections`);
   const notice = page.getByTestId("environment-repair-notice");
-  await expect(notice).toContainText("Preview and Production", { timeout: 15_000 });
-  await page.addStyleTag({ content: "*, *::before, *::after { transition: none !important; animation: none !important; }" });
-  expect(await measureTells(page, "[data-testid=view-connections]")).toEqual([]);
-  await notice.getByTestId("environment-repair-open").click();
   const dialog = page.getByRole("dialog", { name: "Remove the saved deploy settings?" });
-  await expect(dialog.getByTestId("environment-repair-lost")).toContainText("planned as a first deploy");
-  await expect(dialog).toContainText("This can't be undone.");
+  /** Opens the dialog from the notice; it and its buttons stay inside the window. */
+  const review = async (viewport: { width: number; height: number }) => {
+    await expect(notice).toContainText("Preview and Production", { timeout: 15_000 });
+    await page.addStyleTag({ content: "*, *::before, *::after { transition: none !important; animation: none !important; }" });
+    await notice.getByTestId("environment-repair-open").click();
+    await expect(dialog.getByTestId("environment-repair-lost")).toContainText("planned as a first deploy");
+    await expect(dialog).toContainText("This can't be undone.");
+    const box = (await dialog.boundingBox())!;
+    expect(box.x >= 0 && box.y >= 0 && box.x + box.width <= viewport.width && box.y + box.height <= viewport.height, JSON.stringify(box)).toBe(true);
+  };
+
+  // A phone shows this page in the desktop view a person can choose there.
+  const phone = { width: 390, height: 844 };
+  await page.setViewportSize(phone);
+  await page.goto(`/p/${project}/connections`);
+  await page.getByTestId("phone-use-desktop").click();
+  await review(phone);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(sent).toEqual([]);
+
+  const desktop = { width: 1440, height: 900 };
+  await page.setViewportSize(desktop);
+  await page.goto(`/p/${project}/connections`);
+  await expect(notice).toBeVisible({ timeout: 15_000 });
+  expect(await measureTells(page, "[data-testid=view-connections]")).toEqual([]);
+  await review(desktop);
   const axe = await new AxeBuilder({ page }).include("[data-slot=dialog]").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
   expect(axe.violations.filter((v) => v.impact === "critical" || v.impact === "serious").map((v) => v.id)).toEqual([]);
-  // A narrow window too: the whole dialog stays on the screen, with its buttons.
-  for (const [name, viewport] of [
-    ["narrow", { width: 390, height: 844 }],
-    ["wide", { width: 1440, height: 900 }],
-  ] as const) {
-    await page.setViewportSize(viewport);
-    if (name === "narrow" && !(await dialog.isVisible())) continue; // the phone frame has no Connections page
-    const box = (await dialog.boundingBox())!;
-    expect(box.x >= 0 && box.y >= 0 && box.x + box.width <= viewport.width && box.y + box.height <= viewport.height, `${name}: ${JSON.stringify(box)}`).toBe(
-      true,
-    );
-  }
   await dialog.getByTestId("environment-repair-confirm").click();
   await expect(dialog).toHaveCount(0);
   expect(sent).toEqual([{ confirm: true, environments: ["preview", "production"] }]);
