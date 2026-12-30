@@ -24,6 +24,8 @@ import {
 } from "./phone-guard.ts";
 
 const test = studioTest();
+// The longest file: its tests may run in different workers. beforeAll then runs for each, so each has its own user and project.
+test.describe.configure({ mode: "parallel" });
 
 /** A user of its own, in a fresh org, with one project holding a brick, a table, a workflow and two revisions. */
 async function signUpWithProject(request: APIRequestContext): Promise<{ project: string; orgId: string }> {

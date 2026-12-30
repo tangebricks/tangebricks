@@ -7,6 +7,7 @@
 // integration gets no picker and keeps the integration; Connect your coding agent opens the Agents page's connect sheet; focus follows the page;
 // the template's toast stays until dismissed.
 import AxeBuilder from "@axe-core/playwright";
+import { WEB } from "./addresses.ts";
 import { expect, studioTest } from "./studio-test.ts";
 import type { Page, Route } from "@playwright/test";
 import { IMPORTED_RECORD } from "./import-api-stubs.ts";
