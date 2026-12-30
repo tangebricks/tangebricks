@@ -197,6 +197,7 @@ function planFacts(approval: ApprovalRequestRecord): Array<{ label: string; valu
   if (typeof s.planAction === "string") facts.push({ label: "Plan", value: s.planAction });
   if (typeof s.promotedFromEnv === "string") facts.push({ label: "From", value: envLabel(s.promotedFromEnv) });
   if (typeof s.mode === "string" && approval.action === "import") facts.push({ label: "Import", value: s.mode });
+  if (Array.isArray(s.changedMetadata) && s.changedMetadata.length > 0) facts.push({ label: "Also changes", value: s.changedMetadata.map(String).join(", ") });
   const rollbackKind = asRecord(s.rollback).kind;
   if (rollbackKind === "code") facts.push({ label: "Data", value: "Kept (code only)" });
   else if (rollbackKind === "code_and_data") facts.push({ label: "Data", value: "Restored to a snapshot" });

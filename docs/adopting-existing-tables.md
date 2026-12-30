@@ -28,13 +28,16 @@ them is up to the view.
 the email column can serve it. If the app's table may hold mixed-case addresses, have the view return `lower(...)` of
 the column instead: correct, but then the lookup cannot use that index.
 
-`mw_members.joined_at` also tells one membership of a person from a later one: role grants (rbac-policy) and API keys
-(public-api-keys 4.0.0) end with the membership they were made in. So it must be set when the person joins, never change while
-they stay (not on a role change or an edit of the row either), and differ when they join again: keep milliseconds, not only
-the day. Give it in UTC, as SQLite or ISO-8601 text or as Unix seconds or milliseconds in a number (not in text); local time
-without an offset is read as UTC. Keep that format: after a change of it, keys and grants made before no longer match. A view
-without it, or with null, cannot tell memberships apart: keys then follow the current membership only, and rbac-policy counts
-no role grants.
+`mw_members.joined_at` also tells one membership of a person from a later one: role grants (rbac-policy), API keys
+(public-api-keys 4.0.0) and open invites (multi-workspace 2.2.0) end with the membership they were made in. So
+`joined_at` must be set when the person joins, never change while they stay (not on a role change or an edit of the row
+either), and differ when they join again: keep milliseconds, not only the day. Give it in UTC, as SQLite or ISO-8601
+text or as Unix seconds or milliseconds in a number (not in text); local time without an offset is read as UTC. An
+invite's `created_at` is compared with it (5 seconds apart still counts as the same membership), so give that in UTC in
+one of these forms too. Keep that format: after a change of it, keys and grants made before no longer match. If the app
+has no such time, return null rather than leave the column out: accepting an invite writes it. A view without
+`joined_at`, or with null, cannot tell memberships apart: keys and invites then follow the current membership only, and
+rbac-policy counts no role grants.
 
 Rules for the triggers:
 

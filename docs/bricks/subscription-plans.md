@@ -27,6 +27,9 @@ More in the brick's [README](../../bricks/subscription-plans/README.md).
 | POST | `/api/subscriptions/change` | Switch the workspace to another plan |
 | POST | `/api/subscriptions/checkout` | Start paying for a priced plan |
 | POST | `/api/subscriptions/start` | Start a recurring subscription at the payment provider (beta, test mode) |
+| POST | `/api/subscriptions/start/close` | Close the open payment page of a recurring subscription (beta, test mode) |
+| POST | `/api/subscriptions/resume` | Take back a cancel at the end of the period (beta, test mode) |
+| POST | `/api/subscriptions/portal` | Get a link to the payment provider's page for the card and the invoices (beta, test mode) |
 | POST | `/api/subscriptions/cancel` | Cancel the workspace's subscription |
 
 ## Settings
@@ -61,6 +64,7 @@ More in the brick's [README](../../bricks/subscription-plans/README.md).
 - `0003_plan_orders.sql`
 - `0004_past_due.sql`
 - `0005_provider_subscription_starts.sql`
+- `0006_provider_subscription_ends.sql`
 
 ## Conformance
 

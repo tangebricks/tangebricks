@@ -159,6 +159,7 @@ export {
   WORKSPACE_REGISTRY_TABLE,
   findWorkspaceMembership,
   listWorkspaceContacts,
+  madeDuringMembershipSql,
   findWorkspaceRecord,
   findWorkspaceState,
   hasWorkspaceRegistry,

@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { computeSemanticDiff } from "@tangebricks/blueprint";
 import { createDurableObjectBlueprintClient, summarizeSemanticDiff } from "@tangebricks/mcp-server";
 import { releaseApproval, requireApproval } from "./approvals.ts";
+import type { BlueprintClient } from "@tangebricks/mcp-server";
 import type { ApprovalBinding } from "./approvals.ts";
 import type { StudioCaller } from "./auth.ts";
 import type { StudioApiEnv } from "./blueprint-do.ts";
@@ -11,19 +12,27 @@ import { inboxTargetOf } from "./inbox-events.ts";
 import type { InboxDoTarget } from "./inbox-events.ts";
 
 /**
- * AD-V8: what a revert would change, for the reviewer: the semantic diff from the current revision to the target, by
- * name (bricks, entities, workflows, secret refs added, removed or changed).
+ * AD-V8: what an approval of a revert is bound to and shows: the current revision, and the semantic diff from it to the
+ * target by name (bricks, entities, workflows, secret refs added, removed or changed). Both come from one read.
  */
-export async function revertApprovalSummary(env: StudioApiEnv, project: string, targetRevision: number): Promise<Record<string, unknown>> {
+export async function revertApprovalBinding(
+  env: StudioApiEnv,
+  project: string,
+  targetRevision: number,
+): Promise<{ blueprintRev: number; summary: Record<string, unknown> }> {
   const client = createDurableObjectBlueprintClient(env.BLUEPRINT_DO);
   const current = await client.getProject(project);
   const target = await client.getProject(project, targetRevision);
-  if (!current || !target) return { targetRevision, fromRevision: current?.revision ?? 0 };
-  return {
-    targetRevision,
-    fromRevision: current.revision,
-    diff: summarizeSemanticDiff(computeSemanticDiff(current.state, target.state)),
-  };
+  const blueprintRev = current?.revision ?? 0;
+  if (!current || !target) return { blueprintRev, summary: { targetRevision, fromRevision: blueprintRev } };
+  const diff = summarizeSemanticDiff(computeSemanticDiff(current.state, target.state));
+  return { blueprintRev, summary: { targetRevision, fromRevision: blueprintRev, diff } };
+}
+
+/** `client` with its revert held to the revision an approval was given for; the blueprint object checks it as it writes. */
+export function holdRevertTo(client: BlueprintClient, approvedRevision: number | null): BlueprintClient {
+  if (approvedRevision === null) return client;
+  return { ...client, revertToRevision: (input) => client.revertToRevision({ ...input, approvedRevision } as typeof input) };
 }
 
 /** The project's committed blueprint revision (0 when it has none), for binding an approval. */
@@ -78,6 +87,11 @@ async function actionFailed(res: Response): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** The request's action has partly happened: its approval stays used even though the answer is an error. */
+export function keepApprovalSpent(request: Request): void {
+  approvalLeases.delete(request);
 }
 
 async function settleApprovalLease(env: StudioApiEnv, request: Request, failed: boolean, reason: string): Promise<void> {

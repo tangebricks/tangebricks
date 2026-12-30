@@ -18,6 +18,7 @@ import { emitAgentConnected } from "./agent-events.ts";
 import { recordProjectTemplate } from "./template-sample-data.ts";
 import { hasLeftoverProjectState, purgeDeletedProjects, purgeProjectState, recordProjectPurgeFailure, retryPendingProjectPurges } from "./project-purge.ts";
 import type { PurgeProjectStateOptions } from "./project-purge.ts";
+import { closeProjectSockets } from "./socket-access.ts";
 
 export type StudioOrgRole = "owner" | "admin" | "builder" | "viewer";
 export type StudioOrgRoleInput = StudioOrgRole | "editor";
@@ -1162,36 +1163,23 @@ async function explainMemberWriteMiss(db: D1Like, write: MemberWrite, roles: rea
 }
 
 /**
- * Story 11.15: closes the open project sockets of a member just removed from the org, in each of the org's projects (a
- * socket is tagged with its person when accepted). Runs after the removal has committed; a failure is logged and never
- * fails the removal. Returns how many sockets closed.
+ * Story 11.15: closes the open project sockets of a member just removed from the org, and of the tokens revoked with them,
+ * in each of the org's projects. Runs after the removal has committed; a failure is logged and never fails the removal.
  */
-async function closeRemovedMemberSockets(env: StudioApiEnv, orgId: string, userId: string): Promise<number> {
-  if (!env.BLUEPRINT_DO) return 0;
-  const namespace = env.BLUEPRINT_DO;
+async function closeRemovedMemberSockets(
+  env: StudioApiEnv,
+  orgId: string,
+  userId: string,
+  tokenIds: readonly string[],
+): Promise<{ closed: number; failed: boolean }> {
   try {
     const rows = await env.STUDIO_DB.prepare("SELECT project_id FROM projects WHERE org_id = ?").bind(orgId).all<{ project_id: string }>();
-    const results = await Promise.allSettled(
-      (rows.results ?? []).map(async ({ project_id: project }) => {
-        const stub = namespace.get(namespace.idFromName(project));
-        const res = await stub.fetch(`http://blueprint-do/close-user-sockets?project=${encodeURIComponent(project)}`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ userId }),
-        });
-        if (!res.ok) throw new Error(`project ${project}: status ${res.status}`);
-        return Number(((await res.json()) as { closedCount?: unknown }).closedCount ?? 0);
-      }),
-    );
-    let closed = 0;
-    for (const result of results) {
-      if (result.status === "fulfilled") closed += result.value;
-      else console.error("Removed member's sockets not closed:", result.reason instanceof Error ? result.reason.message : result.reason);
-    }
-    return closed;
+    const projects = (rows.results ?? []).map((row) => row.project_id);
+    const { closed, failedProjects } = await closeProjectSockets(env, projects, { userId, tokenIds });
+    return { closed, failed: failedProjects > 0 };
   } catch (error) {
     console.error("Removed member's sockets not closed:", error instanceof Error ? error.message : error);
-    return 0;
+    return { closed: 0, failed: true };
   }
 }
 
@@ -2853,8 +2841,11 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
     }
 
     // The removal has committed; now the member's open project sockets close (failures are logged, never fail this).
-    const closedSocketCount = await closeRemovedMemberSockets(c.env, orgId, targetUserId);
+    // So do those of the tokens revoked with them, also the ones that act for someone else.
     const { revokedTokenIds } = removal;
+    const sockets = await closeRemovedMemberSockets(c.env, orgId, targetUserId, revokedTokenIds);
+    const closedSocketCount = sockets.closed;
+    const socketsNotClosed = sockets.failed ? { socketsNotClosed: true } : {};
     await recordStudioAuditLog(db, {
       orgId,
       actorType: resolved.caller.author.type,
@@ -2862,11 +2853,11 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
       action: "org.member.remove",
       status: "succeeded",
       targetRef: targetUserId,
-      details: { targetUserId, role: target.role, self: targetUserId === resolved.caller.userId, revokedTokenIds, closedSocketCount },
+      details: { targetUserId, role: target.role, self: targetUserId === resolved.caller.userId, revokedTokenIds, closedSocketCount, ...socketsNotClosed },
       request: c.req.raw,
     });
 
-    return c.json({ ok: true, userId: targetUserId, role: target.role, revokedTokenIds, closedSocketCount }, 200);
+    return c.json({ ok: true, userId: targetUserId, role: target.role, revokedTokenIds, closedSocketCount, ...socketsNotClosed }, 200);
   });
 
   router.post("/api/orgs/:orgId/mcp-tokens", async (c) => {
@@ -3139,6 +3130,10 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
       }
       return c.json({ error: { code: result.code, message: result.message } }, result.status);
     }
+    // The revoke has committed; now the token's open project sockets close. Also when it was revoked before, so that
+    // sending the revoke again closes what a failed close left open.
+    const sockets = await closeProjectSockets(c.env, target.project_id ? [target.project_id] : [], { tokenIds: [tokenId] });
+    const socketResult = { closedSocketCount: sockets.closed, ...(sockets.failedProjects > 0 ? { socketsNotClosed: true } : {}) };
     // Already revoked: the stored time, and no second "succeeded" entry.
     if (!result.already) {
       await recordStudioAuditLog(db, {
@@ -3149,12 +3144,12 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
         action: "org.mcp_token.revoke",
         status: "succeeded",
         targetRef: tokenId,
-        details: { tokenId, revokedAt: result.revokedAt },
+        details: { tokenId, revokedAt: result.revokedAt, ...socketResult },
         request: c.req.raw,
       });
     }
 
-    return c.json({ ok: true, id: tokenId, revokedAt: result.revokedAt }, 200);
+    return c.json({ ok: true, id: tokenId, revokedAt: result.revokedAt, ...socketResult }, 200);
   });
 
   // Story 11.12: the org's MCP tokens for the Agents page (owner or admin, signed in). Never the token or its hash.

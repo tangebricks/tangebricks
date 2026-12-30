@@ -7,6 +7,7 @@ import migration1 from "../migrations/0001_core_auth.sql?raw";
 import migration2 from "../migrations/0002_passkeys.sql?raw";
 import migration3 from "../migrations/0003_two_factor.sql?raw";
 import migration4 from "../migrations/0004_one_account_per_provider_identity.sql?raw";
+import { endAccessStatements } from "../src/end-access.ts";
 import { createAuthRoutes, providerAccessToken, sessionMiddleware } from "../src/index.ts";
 import type { AuthEnv, ProviderTokenOptions } from "../src/index.ts";
 
@@ -176,8 +177,8 @@ describe("provider tokens", () => {
     for (let visit = 0; visit < 2; visit++) {
       expect((await signIn(browser, provider)).location).toBe("/home");
       expect(await accounts()).toMatchObject([{ providerId: provider, accessToken: null, refreshToken: null, idToken: null, accessTokenExpiresAt: null }]);
-      // As a release before this one left it.
-      await db.prepare(`UPDATE "account" SET "accessToken" = 'gho_old', "refreshToken" = 'old', "idToken" = 'old'`).run();
+      // As a release before this one left it. No random id has a dash or an underscore, so none looks like one of these.
+      await db.prepare(`UPDATE "account" SET "accessToken" = 'gho_old', "refreshToken" = 'old-refresh', "idToken" = 'old-id'`).run();
     }
     const [{ id }] = (await accounts()) as [AccountRow];
     for (const app of [plain, keeping]) {
@@ -185,7 +186,7 @@ describe("provider tokens", () => {
       expect((await browser.send("POST", "/api/auth//get-access-token/", { accountId: id }, app)).status).toBe(404);
       expect((await browser.send("POST", "/api/auth/refresh-token", { accountId: id }, app)).status).toBe(404);
       expect((await browser.send("GET", `/api/auth/account-info?accountId=${id}`, undefined, app)).status).toBe(404);
-      expect((await browser.send("GET", "/api/auth/list-accounts", undefined, app)).text).not.toMatch(/gho_|old|token/i);
+      expect((await browser.send("GET", "/api/auth/list-accounts", undefined, app)).text).not.toMatch(/gho_|old-|token"/i);
     }
     expect(await providerAccessToken(ENV, {}, (await browser.userId())!, provider)).toBeNull();
   });
@@ -224,7 +225,7 @@ describe("provider tokens", () => {
     expect(row.idToken).toBeNull();
     expect(row.accessToken).toBeTruthy();
     expect(row.refreshToken).toBeTruthy();
-    expect(JSON.stringify(row)).not.toMatch(/ya29|1\/\/clear/);
+    expect(JSON.stringify(row)).not.toMatch(/ya29\.|1\/\/clear/);
     expect((await providerAccessToken(ENV, BOTH_KEPT, userId, "google"))?.accessToken).toBe("ya29.clear");
     expect(await providerAccessToken(ENV, BOTH_KEPT, "someone-else", "google")).toBeNull();
     expect(await providerAccessToken(ENV, BOTH_KEPT, userId, "github")).toBeNull();
@@ -244,7 +245,7 @@ describe("provider tokens", () => {
     expect((await providerAccessToken(ENV, BOTH_KEPT, userId, "google"))?.accessToken).toBe("ya29.second");
     const [refreshed] = (await accounts()) as [AccountRow];
     expect(refreshed.idToken).toBeNull();
-    expect(JSON.stringify(refreshed)).not.toMatch(/ya29|1\/\/clear/);
+    expect(JSON.stringify(refreshed)).not.toMatch(/ya29\.|1\/\/clear/);
     // Run out with nothing to refresh it.
     await db.prepare(`UPDATE "account" SET "accessTokenExpiresAt" = '2020-01-01T00:00:00.000Z', "refreshToken" = NULL`).run();
     expect(await providerAccessToken(ENV, BOTH_KEPT, userId, "google")).toBeNull();
@@ -375,26 +376,69 @@ describe("one provider account, one user", () => {
   });
 });
 
-test("a two-factor code confirmed while the email changes gives no session", async () => {
+const CODES = ["ABCDEFGHIJKLMNOP", "PONMLKJIHGFEDCBA"] as const;
+/** A user with two-factor on whose emailed code was right: what is left is the second step. */
+async function halfSignedIn(browser: Browser) {
   await applyMigration(db, PX_RATE_LIMITS_DDL);
   await addUser("u1", ADA);
-  const code = "ABCDEFGHIJKLMNOP";
+  const digests = await Promise.all(CODES.map((code) => sha256HexString(`core-auth-recovery-v1:u1:${code}`)));
   await db
     .prepare(`INSERT INTO "two_factor" ("userId", "secret", "recoveryCodes", "enabledAt", "createdAt") VALUES ('u1', 'x', ?, '2026', '2026')`)
-    .bind(await sha256HexString(`core-auth-recovery-v1:u1:${code}`))
+    .bind(digests.join(" "))
     .run();
-  const browser = new Browser();
   await browser.send("POST", "/api/auth/email-otp/send-verification-otp", { email: ADA, type: "sign-in" });
   const first = await browser.send("POST", "/api/auth/sign-in/email-otp", { email: ADA, otp: /\d{6}/.exec(sent.at(-1)!.text)![0] });
   expect(first.status).toBe(403);
+  return first.json.twoFactor.challenge as string;
+}
+
+test("a two-factor code confirmed while the email changes gives no session", async () => {
+  const browser = new Browser();
+  const challenge = await halfSignedIn(browser);
   // The whole change, its clean-up included, between the code's check and the new session.
   const held = holding(/insert into "session"/i, async () => {
     await db.prepare(`UPDATE "user" SET "email" = 'ada@home.example'`).run();
     await db.prepare('DELETE FROM "session"').run();
   });
-  const res = await browser.send("POST", "/api/auth/two-factor/verify", { challenge: first.json.twoFactor.challenge, code }, plain, held);
+  const res = await browser.send("POST", "/api/auth/two-factor/verify", { challenge, code: CODES[0] }, plain, held);
   expect([res.status, res.json.error?.code]).toEqual([401, "CHALLENGE_EXPIRED"]);
   expect(await count("session")).toBe(0);
+});
+
+test.each(["an email change", "a password reset"])("a sign-in waiting for its second step that %s ends gives no session, at whatever moment", async (what) => {
+  const browser = new Browser();
+  const challenge = await halfSignedIn(browser);
+  // The email is written before the code is sent, and what ends the user's access runs just before the new session.
+  if (what === "an email change") await db.prepare(`UPDATE "user" SET "email" = 'ada@home.example'`).run();
+  const held = holding(/insert into "session"/i, () => db.batch(endAccessStatements(db, "u1", "") as never));
+  const res = await browser.send("POST", "/api/auth/two-factor/verify", { challenge, code: CODES[0] }, plain, held);
+  expect([res.status, res.json.error?.code]).toEqual([401, "CHALLENGE_EXPIRED"]);
+  expect([await count("session"), await browser.userId()]).toEqual([0, null]);
+});
+
+test("a second step that fails half-way leaves no session, and another code finishes the sign-in", async () => {
+  const challenge = await halfSignedIn(new Browser());
+  let batches = 0;
+  const failing = new Proxy(db as any, {
+    get: (target, key) => {
+      if (key === "batch") return async () => (batches++, Promise.reject(new Error("D1_ERROR: internal error")));
+      return typeof target[key] === "function" ? target[key].bind(target) : target[key];
+    },
+  });
+  const verify = (code: string, DB = db) => new Browser().send("POST", "/api/auth/two-factor/verify", { challenge, code }, plain, { ...ENV, DB });
+  expect((await verify(CODES[0], failing)).status).toBeGreaterThanOrEqual(400);
+  expect([batches, await count("session")]).toEqual([1, 0]);
+  expect((await verify(CODES[1])).status).toBe(200);
+  expect(await count("session")).toBe(1);
+});
+
+test("one waiting sign-in gives one session, also with two right codes at the same moment", async () => {
+  const challenge = await halfSignedIn(new Browser());
+  const held = holding(/insert into "session"/i, meeting(2));
+  const verify = (code: string) => new Browser().send("POST", "/api/auth/two-factor/verify", { challenge, code }, plain, held);
+  const answers = await Promise.all(CODES.map(verify));
+  expect(answers.map((res) => res.status).sort()).toEqual([200, 401]);
+  expect(await count("session")).toBe(1);
 });
 
 describe("migration 0004", () => {

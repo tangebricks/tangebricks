@@ -23,6 +23,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Studio: an approval says what its action does, and holds for the revision it was given for.** An agent's import is
+  listed as "create" for a project with no blueprint yet and as "replace" for one that has a blueprint, also when the
+  request names no `mode`; mode "create" over a blueprint is refused without asking anyone. If the blueprint changed after
+  an approved revert or import was asked for, the answer is a conflict, nothing changes, and the agent asks again. An
+  import approval that was still open during the upgrade may have to be asked for again. For moving a sandbox to
+  your Cloudflare account, an approval lists the migrations and covers their SQL, and an agent confirms destructive ones
+  by name.
+- **Studio: the live connection of an agent token closes when the token is revoked**, by hand or with the member it
+  belongs to. Access is checked again as a connection opens. If a connection could not be closed, the answer says
+  `socketsNotClosed`; revoke the token again to retry.
+- **Studio: a revert or import that was made is answered as made** when only its log entry could not be written; the answer
+  then has `notRecorded: true`. A refused one is in the audit log as `forbidden`, and the body `null` is a client error.
 - **Studio: a full run or rerun uses the project's saved connections, as Test Step does.** Until now such a step failed in
   a run although its own test worked. The page first lists the steps that reach outside Studio, for Test as well, and only
   those steps may use a connection; the audit log names them. Through the API, name them in `connectionSteps`: a step you
@@ -126,8 +138,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [Payments (beta)](docs/payments-beta.md) and [the design note](docs/billing-past-due.md).
 - **Start a recurring subscription through Stripe, in beta and for test mode only** (part of #173). The setting
   `recurringSubscriptions` of subscription-plans, off by default, adds `POST /subscriptions/start`. It was written from Stripe's
-  documentation and has not been run against Stripe yet; a live key is refused. Canceling from the app is not built yet, so
-  while Stripe charges for one, a cancel in the app and deleting the workspace are refused with a reason. The route is also in
+  documentation and has not been run against Stripe yet; a live key is refused. A cancel (at the period's end or at once) is carried
+  out at Stripe and is a success only once Stripe has confirmed it; it can be resumed, an open payment page can be closed, and there is a link to Stripe's
+  customer portal. A workspace is not deleted while Stripe charges for one. The start route is also in
   the list of an app that offers its routes as MCP tools, and answers 404 while the setting is off.
 - **An app can send its unhandled errors to Sentry or a similar service** (#175). Set one function with
   `requestIds({ reportError })` in `src/index.ts`. It gets the request ID, route pattern, status and error name after the
@@ -207,6 +220,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   removed or deletes their account, the keys they made end for good. After the upgrade, keys made before their creator's
   current membership answer 401; `GET /api/api-keys` shows them as `stopped_reason: "membership_ended"`, so replace those.
   Other keys go on. Guide: [public-api-keys](docs/bricks/public-api-keys.md).
+- **An open invite belongs to its maker's current membership** (multi-workspace 2.2.0). If the person who made one left the
+  workspace and joined again since, it answers `INVITE_REVOKED`: make a new one. `GET /api/workspaces/:id/invites` marks such
+  invites `revoked: true`. Other invites go on, and there is no migration. If your app
+  keeps its members behind SQL views, check their times first: see [the guide](docs/adopting-existing-tables.md).
 - **The repository's GitHub Actions workflows are locked down.** Every action is pinned to a commit SHA, each job gets
   only the token permissions it needs (`id-token: write` only in the job that publishes to npm, which no longer uses a
   shared cache), and the evidence workflow no longer pastes a branch name into a script. CI fails on a high-severity

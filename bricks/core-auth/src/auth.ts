@@ -96,9 +96,10 @@ export interface AuthEmailOptions {
   onSecondFactorRequired?: (pending: PendingSecondFactor) => void;
   /**
    * Story 14.8: the user who just passed the second factor in this request. Only core-auth's verify route sets it; it
-   * mounts the server-only `completeSecondFactor` call and lets that user's session be made, while `email` is still theirs.
+   * mounts the server-only `completeSecondFactor` call and lets that user's session be made, while `email` is still theirs
+   * and `endWaiting` still finds the waiting sign-in it finishes.
    */
-  secondFactorPassedBy?: { id: string; email: string };
+  secondFactorPassedBy?: { id: string; email: string; endWaiting: (sessionId: string) => Promise<boolean> };
   /** Story 14.21: the providers whose tokens are stored, encrypted. None by default. */
   providerTokens?: ProviderTokenOptions | undefined;
 }
@@ -136,7 +137,7 @@ async function signInDestination(ctx: SigningInContext | null | undefined): Prom
 }
 
 /** Makes the session of the user who passed the second factor. Server-only: it has no HTTP route. */
-function completeSecondFactorPlugin(db: D1Like, { id: userId, email: provenEmail }: { id: string; email: string }) {
+function completeSecondFactorPlugin(db: D1Like, { id: userId, email: provenEmail, endWaiting }: NonNullable<AuthEmailOptions["secondFactorPassedBy"]>) {
   return {
     id: "core-auth-two-factor",
     endpoints: {
@@ -151,7 +152,18 @@ function completeSecondFactorPlugin(db: D1Like, { id: userId, email: provenEmail
           .prepare('DELETE FROM "session" WHERE "id" = ? AND NOT EXISTS (SELECT 1 FROM "user" WHERE "id" = ? AND "email" = ?)')
           .bind(session.id, userId, provenEmail)
           .run();
-        if (Number(ended.meta?.changes ?? 0) > 0) throw new APIError("UNAUTHORIZED", { code: "SIGN_IN_FAILED", message: "sign in again" });
+        // What ends a user's access (`endAccessStatements`) ends their waiting sign-ins in the same batch, so this session goes
+        // with it too, or finds its waiting sign-in gone (story 14.22). After an error nobody gets this session: it goes.
+        const mine = Number(ended.meta?.changes ?? 0) === 0;
+        const finished =
+          mine &&
+          (await endWaiting(session.id).catch(async (error: unknown) => {
+            await db.prepare('DELETE FROM "session" WHERE "id" = ?').bind(session.id).run();
+            throw error;
+          }));
+        if (!finished) {
+          throw new APIError("UNAUTHORIZED", { code: "SIGN_IN_FAILED", message: "sign in again" });
+        }
         await setSessionCookie(ctx, { session, user }, !remember);
         return ctx.json({ token: session.token, expiresAt: session.expiresAt, user: { id: user.id, email: user.email, name: user.name } });
       }),

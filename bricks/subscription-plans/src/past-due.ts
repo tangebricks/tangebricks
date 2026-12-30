@@ -17,6 +17,8 @@ import type { Charge, ChargeHistory, ProviderLinkRow } from "./plan-state.ts";
 /** No plan's paid period is longer than this; a longer one is refused, whoever signed it. */
 const MAX_PERIOD_MS = 400 * 86_400_000;
 const ATTEMPTS = 5;
+/** How the id of an end begins that the app's owner recorded, not the provider (subscription-check.ts). */
+export const OWNER_END = "owner:";
 export const MAX_GRACE_DAYS = 60;
 /** The manifest's default for `pastDueGraceDays`. */
 export const DEFAULT_GRACE_DAYS = 3;
@@ -153,7 +155,7 @@ export async function applyPendingEvents(db: D1Like, subscriptionId: string, opt
 }
 
 /** A link by the provider's id alone: a signed event names no workspace, the link says which one it is. */
-async function findLink(db: D1Like, subscriptionId: string): Promise<ProviderLinkRow | null> {
+export async function findLink(db: D1Like, subscriptionId: string): Promise<ProviderLinkRow | null> {
   return (
     systemScope(db, "a signed provider event names a subscription; its link says which workspace it belongs to")
       // tenant-lint: allow a signed provider event names a subscription by its id; the row says which workspace it belongs to
@@ -162,18 +164,22 @@ async function findLink(db: D1Like, subscriptionId: string): Promise<ProviderLin
   );
 }
 
-/** The charges recorded for a subscription. A payment that was refused, or settled after that, paid for nothing. */
+/** The charges and ends recorded for a subscription. A payment that was refused, or settled after that, paid for nothing. */
 async function chargesOf(db: D1Like, link: ProviderLinkRow): Promise<ChargeHistory> {
   const rows = (
     await db
       .prepare(
-        "SELECT type, period_start AS start, period_end AS end, occurred_at AS at FROM sub_provider_events " +
-          "WHERE provider_subscription_id = ? AND workspace_id = ? AND type IN ('paid', 'payment_failed') AND outcome IN ('applied', 'recorded')",
+        "SELECT event_id, type, period_start AS start, period_end AS end, occurred_at AS at FROM sub_provider_events " +
+          "WHERE provider_subscription_id = ? AND workspace_id = ? AND type IN ('paid', 'payment_failed', 'canceled') AND outcome IN ('applied', 'recorded')",
       )
       .bind(link.provider_subscription_id, link.workspace_id)
-      .all<Charge & { type: string }>()
+      .all<Charge & { type: string; event_id: string }>()
   ).results;
-  return { paid: rows.filter((r) => r.type === "paid"), failed: rows.filter((r) => r.type === "payment_failed") };
+  return {
+    paid: rows.filter((r) => r.type === "paid"),
+    failed: rows.filter((r) => r.type === "payment_failed"),
+    ended: rows.filter((r) => r.type === "canceled").map((r) => ({ at: r.at, byOwner: r.event_id.startsWith(OWNER_END) })),
+  };
 }
 
 export type SubscriptionEventResult =
@@ -258,7 +264,7 @@ export async function applySubscriptionEvent(db: D1Like, event: SubscriptionEven
         ),
       db
         .prepare(
-          "UPDATE sub_provider_links SET paid_plan_id = ?, paid_through = ?, access_ends_at = ?, canceled_at = ?, failed_period = ?, failed_since = ?, stopped_period = ?, stopped_at = ?, stopped_now = ?, dunning_next_at = ?, paid_since = ?, resumed_after = ?, revision = revision + 1 " +
+          "UPDATE sub_provider_links SET paid_plan_id = ?, paid_through = ?, access_ends_at = ?, canceled_at = ?, failed_period = ?, failed_since = ?, stopped_period = ?, stopped_at = ?, stopped_now = ?, dunning_next_at = ?, paid_since = ?, resumed_after = ?, ends_at = ?, revision = revision + 1 " +
             `WHERE provider_subscription_id = ? AND workspace_id = ? AND ${claimed}`,
         )
         .bind(
@@ -274,6 +280,7 @@ export async function applySubscriptionEvent(db: D1Like, event: SubscriptionEven
           after.dunning_next_at,
           after.paid_since,
           after.resumed_after,
+          after.ends_at,
           link.provider_subscription_id,
           link.workspace_id,
           event.eventId,
@@ -317,6 +324,19 @@ export async function applySubscriptionEvent(db: D1Like, event: SubscriptionEven
     await dropPendingEvent(db, event.eventId);
     if (order) await grantPeriodCredits(db, options.credits, order, nowMs);
 
+    if (before.canceled_at !== null && after.canceled_at === null) {
+      console.error(JSON.stringify({ brick: "subscription-plans", event: "provider_end_contradicted", workspaceId: link.workspace_id }));
+      const what = { planId: before.plan_id, markedEndedAt: before.canceled_at, paidAt: event.occurredAt };
+      await auditPlanEvent(
+        db,
+        options.credits,
+        link.workspace_id,
+        "subscription.provider_end_contradicted",
+        before.plan_id,
+        what,
+        `provider-end-contradicted:${event.eventId}`,
+      );
+    }
     if (!news) return { status: "recorded", workspaceId: link.workspace_id };
     await auditPlanEvent(
       db,

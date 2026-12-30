@@ -12,6 +12,11 @@ registry. Notable changes are listed here.
 - `AppMcpCaller` may carry `userId` (named in the audit rows) and `limitKey` (what the request limit counts).
 - Type `ConnectedAppsEnder`: how an identity brick ends the apps connected in the sessions it revokes.
 
+## Story 14.22 — which membership a row was made in
+
+- `madeDuringMembershipSql(madeAt, joinedAt)`: SQL that is 1 when a row was made during the membership with that `joined_at`,
+  reading SQLite or ISO-8601 text and Unix seconds or milliseconds. multi-workspace 2.2.0 and public-api-keys 4.0.0 use it.
+
 ## Story 14.11 — recurring subscription events, beta
 
 - Types `SubscriptionEvent` and `SubscriptionWebhookVerification`, and the optional `PaymentGateway` method

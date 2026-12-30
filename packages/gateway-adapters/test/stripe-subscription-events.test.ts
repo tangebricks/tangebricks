@@ -94,4 +94,10 @@ describe("Stripe subscription events", () => {
     expect(await read(event("invoice.payment_succeeded", invoice()))).toEqual({ kind: "ignored" });
     expect(await read(event("invoice.payment_failed", invoice({ billing_reason: "manual" })))).toEqual({ kind: "ignored" });
   });
+
+  it("a changed subscription is only named: what the event says about it may be old", async () => {
+    const changed = { id: "sub_1", customer: "cus_1", cancel_at_period_end: true };
+    expect(await read(event("customer.subscription.updated", changed))).toEqual({ kind: "changed", subscriptionId: "sub_1" });
+    expect(await read(event("customer.subscription.updated", {}))).toEqual({ kind: "ignored" });
+  });
 });

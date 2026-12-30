@@ -15,6 +15,19 @@
 - `deletionGuard` on `createWorkspaceRoutes` (story 14.12), wired when a brick provides `workspace-deletion-guard`: `DELETE
   /workspaces/:id` answers 409 with its reason, and deletes nothing, while something outside the app depends on the
   workspace. subscription-plans refuses while a payment provider still charges for a subscription.
+- `revoked` on each invite of `GET /workspaces/:id/invites` (story 14.22): true when accepting it would answer 403
+  `INVITE_REVOKED`.
+
+### Changed
+
+- An invite belongs to its maker's current membership (story 14.22), and accepting it checks that together with the claim.
+  Nothing changes for an invite whose maker has stayed a member.
+  - What you may notice: an open invite made before its maker left and joined again answers 403 `INVITE_REVOKED`. It is
+    `revoked: true` in the list; make a new one. No migration, and no invite is deleted.
+  - `GET /workspaces/invites/mine` leaves out invites that can no longer be accepted.
+  - An app that keeps its members or invites behind SQL views: `joined_at` and `created_at` are compared, so check that both
+    are as [the guide](../../docs/adopting-existing-tables.md) asks. Local time without an
+    offset ends invites that should go on. Where one is null or cannot be read, invites go on as before.
 
 ## 2.1.0 — a guard for account deletion (story 14.7)
 

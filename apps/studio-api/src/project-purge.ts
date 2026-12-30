@@ -1,4 +1,5 @@
 import type { D1Like } from "@tangebricks/sdk";
+import { closeProjectSockets } from "./socket-access.ts";
 import type { StudioApiEnv } from "./blueprint-do.ts";
 import { TEST_STORE_SANDBOX_ID, sandboxDurableObjectName } from "./sandbox-do.ts";
 import type { SandboxDoNamespace, SandboxDoRpc } from "./sandbox-do.ts";
@@ -202,6 +203,8 @@ export async function purgeDeletedProjects(
   orgId: string,
   options: Omit<PurgeProjectStateOptions, "claimedByOrgId"> = {},
 ): Promise<string[]> {
+  // First of all, whatever becomes of the purges below: nobody listens to a deleted project.
+  await closeProjectSockets(env, projects, { all: true });
   const pending: string[] = [];
   for (const project of projects) {
     try {
