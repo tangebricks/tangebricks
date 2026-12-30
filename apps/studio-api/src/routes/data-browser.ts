@@ -5,7 +5,7 @@ import { signedDataBrowserRequest } from "../telemetry-reads.ts";
 import { signingSecretNotConfigured, studioProjectSecret } from "../project-signing.ts";
 import { authorizeProjectAccess, recordStudioAuditLog, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
-import { addSeedRows, seedRowsOf } from "../data-seed.ts";
+import { addSeedRows, seedRowsOf, seedTablesOf } from "../data-seed.ts";
 import {
   applyPreviewDataSchema,
   describeProjectEnvironmentData,
@@ -617,14 +617,13 @@ export function createDataBrowserRoutes({ dataSchemas }: DataBrowserRoutesOption
     }
 
     const invalidRows = (message: string) => ({ error: { code: "SEED_ROWS_INVALID", message: `Nothing was written: ${message}` } });
-    const read = seedRowsOf(body);
-    if (!read.ok) return c.json(invalidRows(read.message), 422);
+    const tables = seedTablesOf(body);
 
     const description = await describeProjectEnvironmentData(c.env, project, dataSchemas);
     if (!description.stateRead) throw projectStateUnavailable();
     const entityTables = description.entityTables;
 
-    const refusedTables = [...read.tables.keys()].filter((t) => !entityTables.has(t));
+    const refusedTables = tables.filter((t) => !entityTables.has(t));
     if (refusedTables.length > 0) {
       return c.json(
         {
@@ -638,13 +637,16 @@ export function createDataBrowserRoutes({ dataSchemas }: DataBrowserRoutesOption
       );
     }
 
-    const ledgerTable = [...read.tables.keys()].find(isImmutableLedgerTable);
+    const ledgerTable = tables.find(isImmutableLedgerTable);
     if (ledgerTable) {
       return c.json(
         { error: { code: "LEDGER_IMMUTABLE_READ_ONLY", message: `Table "${ledgerTable}" is a wallet or usage ledger, which can't be seeded.` } },
         403,
       );
     }
+
+    const read = seedRowsOf(body);
+    if (!read.ok) return c.json(invalidRows(read.message), 422);
 
     const dataStore = await resolveProjectDataStore(c.env, db, project, authz.orgId, parsedEnvName.data, dataSchemas);
     if (!dataStore) {

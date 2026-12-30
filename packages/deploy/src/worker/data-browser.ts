@@ -81,7 +81,7 @@ const SECRET_COLUMN_PATTERN =
   /^(password|password_hash|hashed_password|secret|secret_token|access_token|refresh_token|api_key|private_key|client_secret|webhook_secret|signing_secret|ciphertext|ciphertext_b64|wrapped_dek|dek_iv|token_hash|session_token|encrypted_.*|.*_secret|.*_password|.*_password_hash|.*_token)$/i;
 
 /**
- * Columns of the bricks' own tables that hold a credential, or one's hash, under a name an app's own table may use for
+ * Columns of the bricks' own tables that hold a credential, or one's hash, or (received headers) may hold one, under a name an app's own table may use for
  * something else. A test reads every brick's tables and fails for one that is missing here.
  */
 const CREDENTIAL_COLUMNS: ReadonlyMap<string, readonly string[]> = new Map([
@@ -93,6 +93,7 @@ const CREDENTIAL_COLUMNS: ReadonlyMap<string, readonly string[]> = new Map([
   ["oauth_auth_codes", ["code"]],
   ["oauth_clients", ["client_secret_hash"]],
   ["sso_auth_requests", ["state", "nonce", "code_verifier"]],
+  ["wh_deliveries", ["headers_json"]],
 ]);
 
 const SAFE_SQL_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;

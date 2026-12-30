@@ -43,11 +43,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Studio: accepting a suggestion always makes its change.** Op ids are chosen by the caller, so a later change can use the
   same ones. An edit or suggestion whose op ids were all used before is answered as already made only when its content is the
   same too, and an accepted suggestion is recorded together with its change.
-- **Studio: the data browser leaves out more columns of the bricks' own tables** (invite codes, sign-ins under way, stored
-  hashes and sealed values), also in deployed apps. A test now reads every brick's tables. When the project's blueprint
+- **Studio: the data browser leaves out more columns of the bricks' own tables** (invite codes, sign-ins under way, received
+  webhook headers, stored hashes and sealed values), also in deployed apps. A test now reads every brick's tables. When the project's blueprint
   can't be read, the answer is 503 `PROJECT_STATE_UNAVAILABLE` instead of a part of it.
 - **Studio: seeding preview data is all or nothing.** It writes an audit row, leaves a row whose id is there as it is (counted
   in `keptCount`), refuses ledger tables, and answers 422 `SEED_ROWS_INVALID` for rows it can't write, with nothing written.
+  Each row needs a text `id` and `workspace_id`, and one request can add 1,000 rows. Writes sent to a sandbox database
+  together now count together against its storage cap.
 - **Studio: a change that is made but can't be logged is answered as made**, with `notRecorded: true`, for edits, suggestions,
   accept, reject and data browser writes. A preview that can't be looked up no longer reads as one that is not deployed.
 - **Studio: an app step uses the key picked in its settings** (a deployed app does not get that choice: set `connectionRef` for

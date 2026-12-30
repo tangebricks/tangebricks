@@ -318,12 +318,14 @@ export function wrapSandboxD1WithStorageCap(underlyingDb: D1Like, options: Sandb
     };
   }
 
-  async function assertWithinStorageCap(sql: string): Promise<void> {
-    if (!isWriteSqlMutation(sql)) {
+  /** Refuses writes once the cap is reached, and several at once whose inserts would go past it (each may add a row). */
+  async function assertWithinStorageCap(...sqls: string[]): Promise<void> {
+    if (!sqls.some(isWriteSqlMutation)) {
       return;
     }
+    const inserts = sqls.length > 1 ? sqls.filter((sql) => /^\s*(INSERT|REPLACE)\b/i.test(sql)).length : 0;
     const stats = await measureStorageStats();
-    if (stats.totalRows >= maxRows || stats.totalBytes >= maxBytes) {
+    if (stats.totalRows >= maxRows || stats.totalRows + inserts > maxRows || stats.totalBytes >= maxBytes) {
       throw new SandboxGuardrailError(
         "SANDBOX_STORAGE_CAP_EXCEEDED",
         403,
@@ -365,11 +367,11 @@ export function wrapSandboxD1WithStorageCap(underlyingDb: D1Like, options: Sandb
       return underlyingDb.prepare(sql).run();
     },
     async batch<T = unknown>(statements: D1Statement[]): Promise<D1Result<T>[]> {
-      // Story 8.15: the cap is checked for every write first, then the batch runs as one underlying batch, so a database
+      // Story 8.15: the cap is checked for all the writes together first, then the batch runs as one underlying batch, so a database
       // that runs a batch in one transaction (the sandbox's Durable Object) keeps all of it or none of it.
       const underlying = statements.map((s) => underlyingOf.get(s));
       if (underlying.every((u) => u !== undefined)) {
-        for (const u of underlying) await assertWithinStorageCap(u!.sql);
+        await assertWithinStorageCap(...underlying.map((u) => u!.sql));
         return (await underlyingDb.batch(underlying.map((u) => u!.stmt))) as unknown as D1Result<T>[];
       }
       const results: D1Result<T>[] = [];

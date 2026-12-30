@@ -84,6 +84,8 @@ describe("op ids that were used before", () => {
       expect((await send(w, [again])).body, JSON.stringify(again)).toMatchObject({ revision: 2 });
     }
     expect((await call(`/api/projects/${w.project}`, w)).body.revision).toBe(2);
+    const twice = [entity("op-2", "tasks"), entity("op-2", "orders")];
+    for (let i = 0; i < 2; i += 1) expect((await send(w, twice)).body).toMatchObject({ revision: 3 });
   });
 });
 

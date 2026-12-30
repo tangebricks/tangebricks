@@ -88,6 +88,8 @@ describe("columns the data browser leaves out", () => {
     for (const res of [
       await call(data(w, `tables/notes/rows?workspaceId=${WS}`), w, undefined, studio),
       await call(data(w, "tables"), w, undefined, studio),
+      await call(`/api/projects/${w.project}/sandbox/app/data`, w, undefined, studio),
+      await call(`/api/projects/${w.project}/sandbox/app/data/notes`, w, undefined, studio),
       await call(data(w, "tables/notes/rows"), w, { workspaceId: WS, confirmWrite: true, row: { title: "one" } }, studio),
       await call(data(w, "seed"), w, { tables: { ent_notes: [note("n1", "one")] } }, studio),
     ]) {
@@ -130,7 +132,14 @@ describe("the seed of preview data", () => {
       [422, { tables: { ent_notes: [good] }, rows: "all" }],
       [422, { tables: { ent_notes: [good, { ...note("n2", "two"), "no such": 1 }] } }],
       [422, { tables: { ent_notes: [good, { ...note("n2", "two"), missing: 1 }] } }],
-      [422, { tables: { ent_notes: [good, { id: "n2", workspace_id: null, title: "two" }] } }],
+      [422, { tables: { ent_notes: [good, { ...note("n2", "two"), title: null }] } }],
+      ...[undefined, null, "", 7, { a: 1 }].flatMap((value): Array<[number, Record<string, unknown>]> => [
+        [422, { tables: { ent_notes: [good, { ...note("n2", "two"), id: value }] } }],
+        [422, { tables: { ent_notes: [good, { ...note("n2", "two"), workspace_id: value }] } }],
+      ]),
+      [422, { tables: { ent_notes: [good, { ...note("n2", "two"), TITLE: "three" }] } }],
+      [422, { tables: { ent_notes: Array.from({ length: 1_001 }, (_, i) => note(`n${i}`, "one")) } }],
+      [422, { tables: { ent_notes: [good, note("n2", "x".repeat(1_000_001))] } }],
     ];
     for (const [status, body] of bodies) {
       const res = await call(data(w, "seed"), w, body);

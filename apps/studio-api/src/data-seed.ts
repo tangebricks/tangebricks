@@ -5,20 +5,41 @@ import type { D1Like } from "@tangebricks/sdk";
 /** Column names go into SQL text, so only plain identifiers are taken. */
 const COLUMN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
+/** What one request may add. The preview database has a cap of its own beside this. */
+const MAX_ROWS = 1_000;
+const MAX_CHARACTERS = 1_000_000;
+
 type Row = Record<string, unknown>;
 const isObject = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** Every table a body names, whatever its rows are: which tables may be seeded is decided before the rows are looked at. */
+export function seedTablesOf(body: { tables?: unknown; rows?: unknown }): string[] {
+  const listed = Array.isArray(body.rows) ? body.rows.flatMap((item) => (isObject(item) && typeof item.table === "string" ? [item.table] : [])) : [];
+  return [...new Set([...(isObject(body.tables) ? Object.keys(body.tables) : []), ...listed])];
+}
 
 /** The rows of each table a body names (`tables`: table to rows; `rows`: table and values), or what is wrong with it. */
 export function seedRowsOf(body: { tables?: unknown; rows?: unknown }): { ok: true; tables: Map<string, Row[]> } | { ok: false; message: string } {
   const invalid = (message: string) => ({ ok: false as const, message });
   if (body.tables !== undefined && body.tables !== null && !isObject(body.tables)) return invalid("tables must be an object of table names and lists of rows");
   if (body.rows !== undefined && body.rows !== null && !Array.isArray(body.rows)) return invalid("rows must be a list of { table, values }");
+  if (JSON.stringify([body.tables, body.rows]).length > MAX_CHARACTERS) return invalid(`one request can hold ${MAX_CHARACTERS} characters of rows`);
   const tables = new Map<string, Row[]>();
+  let count = 0;
   const add = (table: string, row: unknown, where: string): string | null => {
     if (!isObject(row) || Object.keys(row).length === 0) return `${where} must be an object of column names and values`;
     const column = Object.keys(row).find((name) => !COLUMN.test(name));
     if (column !== undefined) return `${where} has a column name that can't be used: ${JSON.stringify(column.slice(0, 64))}`;
-    tables.set(table, [...(tables.get(table) ?? []), row]);
+    if (new Set(Object.keys(row).map((name) => name.toLowerCase())).size < Object.keys(row).length) return `${where} names a column twice`;
+    // A row without an id could be neither found again nor told from the next one.
+    for (const name of ["id", "workspace_id"]) {
+      if (typeof row[name] !== "string" || row[name].trim() === "") return `${where} needs a text ${name}`;
+    }
+    count += 1;
+    if (count > MAX_ROWS) return `one request can add ${MAX_ROWS} rows`;
+    const rows = tables.get(table);
+    if (rows) rows.push(row);
+    else tables.set(table, [row]);
     return null;
   };
   for (const [table, rows] of Object.entries((body.tables as Row | null | undefined) ?? {})) {

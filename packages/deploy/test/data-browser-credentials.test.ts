@@ -9,7 +9,8 @@ import { discoverBrowsableTables } from "../src/worker/data-browser.ts";
 
 const db = (env as unknown as { DB: D1Like }).DB;
 
-const LOOKS_LIKE_A_CREDENTIAL = /(^|_)(token|secret|password|hash|verifier|nonce|cipher\w*|sealed|credentials?|stamp|private|otp|pin)(_|$)|^(code|state)$/i;
+const LOOKS_LIKE_A_CREDENTIAL =
+  /(^|_)(token|secret|password|hash|verifier|nonce|cipher\w*|sealed|credentials?|stamp|private|otp|pin|headers)(_|$)|^(code|state)$/i;
 /** Columns whose name looks like one and whose value is none: times, counts, addresses and kinds. */
 const HARMLESS = [
   "ai_generation_logs.completion_tokens",
