@@ -1,0 +1,4 @@
+-- Story 16.8: the index studio_audit_logs_actor_idx, for a person who downloads what they did (apps/studio-api/src/data-export.ts).
+--
+-- This migration is intentionally a no-op, as 0025_deletions is: Studio's runtime schema step (apps/studio-api/src/blueprint-do.ts)
+-- creates it with CREATE ... IF NOT EXISTS. The file keeps the number so the sequence stays intact.

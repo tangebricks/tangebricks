@@ -728,6 +728,18 @@ export const STUDIO_ROUTE_PARITY_RULES: ReadonlyArray<UIRouteParityRule> = [
   },
   {
     method: "GET",
+    path: "/api/me/export",
+    category: "human_only_custody_or_transport",
+    rationale: "What Studio keeps about a person is for that person, who has just signed in; every agent token is refused.",
+  },
+  {
+    method: "GET",
+    path: "/api/orgs/:orgId/export",
+    category: "human_only_custody_or_transport",
+    rationale: "A whole organization in one file is for an owner, who has just signed in; every agent token is refused.",
+  },
+  {
+    method: "GET",
     path: "/api/admin/keys",
     category: "human_only_custody_or_transport",
     rationale: "For operators as signed-in people (PX_PLATFORM_OPERATORS); every agent token is refused, so no tool may offer it.",

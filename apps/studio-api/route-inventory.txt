@@ -4,7 +4,7 @@
 
 ## Middleware
 
-m1 *: inline a750f324
+m1 *: inline a95934d3
 m2 *: oneSchemaCheckPerRequest
 m3 *: createHttpGuard({ exemptPaths: STUDIO_SIGNED_INGRESS_PATHS })
     guard createHttpGuard({ exemptPaths: STUDIO_SIGNED_INGRESS_PATHS })
@@ -143,6 +143,30 @@ POST /api/admin/keys/reseal
     csrf refused
     calls asOperator
     calls studioAuditLogStatements
+GET /api/me/export
+    runs m1 m2 m3 m4 m5
+    guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
+    refuses 401 if !resolved.ok
+    refuses 403 if resolved.caller.kind !== "session"
+    test resolved.caller.kind !== "session" -> exits if resolved.caller.kind !== "session" with 403
+    calls refusedDownload
+    calls download
+    calls aloneIn
+GET /api/orgs/:orgId/export
+    runs m1 m2 m3 m4 m5
+    guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
+    refuses 401 if !resolved.ok
+    guard refuseMcpTokenOnOrgRoute(caller) -> exits if tokenRefusal with 403
+    refuses 403 if tokenRefusal
+    refuses 403 if caller.kind !== "session"
+    test caller.kind !== "session" -> exits if caller.kind !== "session" with 403
+    sql "SELECT role FROM studio_org_members WHERE org_id = ? AND user_id = ? LIMIT 1" -> exits if !member with 403
+    refuses 403 if !member
+    refuses 403 if member.role !== "owner"
+    test member.role !== "owner" -> exits if member.role !== "owner" with 403
+    calls recordStudioAuditLog
+    calls refusedDownload
+    calls download
 POST /api/admin/deletions/finish
     runs m1 m2 m3 m4 m5
     csrf refused
@@ -1484,9 +1508,15 @@ acceptOrgInvite
     test answer.expectedRole === "admin" -> exits if (answer.expectedRole === "owner" || answer.expectedRole === "admin") && !emailVerified && accountAfterInvite !== false with answer.inviteId
     sql `UPDATE studio_org_invites SET status = 'accepted', responded_at = ?, responded_by = ? WHERE id = ? AND status = 'pending' AND email = ? AND expires_at > ? AND role = ? AND EXISTS ( SELECT 1 FROM studio_org_members m WHERE m.org_id = studio_org_invites.org_id AND m.user_id = studio_org_invites.invited_by AND (m.role = 'owner' OR (m.role = 'admin' AND studio_org_invites.role <> 'owner')) AND NOT ${personSuspendedSql("m.user_id")} AND NOT ${orgSuspendedSql("m.org_id")} )`
     calls personalOrgCleanupStatements
+accessStatement
+    sql `SELECT EXISTS (SELECT 1 FROM "session" s WHERE s."id" = ?2 AND s."userId" = ?1) AND (?3 OR NOT ${personSuspendedSql("?1")}) ${orgId === undefined ? "" : `AND EXISTS (SELECT 1 FROM studio_org_members WHERE org_id = ?4 AND user_id = ?1 AND role = 'owner') AND NOT ${orgSuspendedSql("?4")}`} AS ok` -> returned
+    sql `AND EXISTS (SELECT 1 FROM studio_org_members WHERE org_id = ?4 AND user_id = ?1 AND role = 'owner') AND NOT ${orgSuspendedSql("?4")}` -> returned [when not (orgId === undefined)]
 allowedCallerRoles
     test targetRole === "owner" -> returned
     test newRole === "owner" -> returned
+aloneIn
+    sql `SELECT o.id, o.name, m.role, ${orgSuspendedSql("o.id")} AS suspended FROM studio_org_members m JOIN studio_orgs o ON o.id = m.org_id WHERE m.user_id = ?1 AND NOT EXISTS (SELECT 1 FROM studio_org_members x WHERE x.org_id = m.org_id AND x.user_id <> ?1) ORDER BY o.created_at, o.id`
+    test role === "owner" -> returned [when not (Number(suspended) === 1)]
 applyPreviewDataSchema
     calls missingFields
 applySuspension
@@ -1692,6 +1722,10 @@ deployHeldEnvironment
     calls recordStudioAuditLog
 discardedWhileChecked
     calls recordStudioAuditLog
+download
+    calls recordStudioAuditLog
+    calls exportStream
+    refuses 403 if error instanceof ExportAccessEnded
 ensurePersonalDefaultOrg
     sql `SELECT own.id, EXISTS (SELECT 1 FROM studio_org_members m WHERE m.user_id = ? AND (m.org_id = own.id OR NOT ${orgSuspendedSql("m.org_id")})) AS has_one FROM (SELECT ${PERSONAL_ORG_ID} AS id) own` -> exits if !found || found.has_one with a return
 entityMigrations
@@ -1707,10 +1741,16 @@ explainMemberWriteMiss
     test now.role === "owner" -> exits if now.role === "owner" && write.expectedRole === "owner" && (await countOrgOwners(db, write.orgId)) <= 1 with its own answer
     test write.expectedRole === "owner" -> exits if now.role === "owner" && write.expectedRole === "owner" && (await countOrgOwners(db, write.orgId)) <= 1 with its own answer
     calls countOrgOwners
+exportStream
+    calls restOf
+    calls organizationFile
+    calls personFile
 failRealDeploy
     calls recordStudioAuditLog
 fetchSpecText
     calls checkSpecUrl
+fieldsOf
+    calls read
 finish
     calls logged
 finishOpenDeletions
@@ -1896,6 +1936,8 @@ livePaymentRefusal
     body 844c862a
 logged
     calls studioAuditLogStatements
+longList
+    calls read
 mcpMethodNotAllowed
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with its own answer
     refuses its own answer if !resolved.ok
@@ -1925,12 +1967,22 @@ notVerified
     refuses { status: 403 } if error instanceof RequestGuardError
 orgStoppedSql
     sql `(${orgSuspendedSql(id)} OR ( EXISTS (SELECT 1 FROM studio_org_members sm JOIN studio_suspensions sp ON sp.kind = 'person' AND sp.id = sm.user_id WHERE sm.org_id = ${id}) AND NOT EXISTS (SELECT 1 FROM studio_org_members sm WHERE sm.org_id = ${id} AND NOT ${personSuspendedSql("sm.user_id")})))` -> returned
+organizationFields
+    calls fieldsOf
+    calls projectList
+    calls longList
+organizationFile
+    calls organizationFields
 organizationsOf
     sql `SELECT o.id, o.name, m.role, (SELECT COUNT(*) FROM studio_org_members x WHERE x.org_id = o.id AND x.user_id <> m.user_id) AS others, (SELECT COUNT(*) FROM studio_org_members x WHERE x.org_id = o.id AND x.user_id <> m.user_id AND x.role = 'owner') AS other_owners, ${orgStoppedSql("o.id")} AS stopped, ${orgSuspendedSql("o.id")} AS suspended FROM studio_org_members m JOIN studio_orgs o ON o.id = m.org_id WHERE m.user_id = ? ORDER BY o.created_at`
     calls orgStoppedSql
     test o.role === "owner" -> returned
 orgsOf
     sql "SELECT org_id FROM studio_org_members WHERE user_id = ?" -> returned [when not (target.kind === "organization")]
+personFile
+    calls fieldsOf
+    calls longList
+    calls organizationFields
 personGoesStatements
     sql `SELECT o.id, o.name, EXISTS (SELECT 1 FROM studio_deletions d WHERE d.kind = 'organization' AND d.id = o.id) AS goes FROM studio_org_members m JOIN studio_orgs o ON o.id = m.org_id WHERE m.user_id = ?1` -> returned
     calls deleteOrganizationsStatements
@@ -1961,6 +2013,11 @@ previewIntegrationImport
     calls prepare
 projectIdOf
     calls orgStoppedSql
+projectList
+    calls projectObject
+projectObject
+    calls fieldsOf
+    calls revisionNow
 projectSecrets
     calls heldProjectId
 pruneExpiredSandboxes
@@ -1969,6 +2026,8 @@ prunePushSubscriptions
     sql `DELETE FROM studio_push_subscriptions WHERE org_id = ?1 AND ((expires_at IS NOT NULL AND expires_at <= ?2) OR last_seen_at < ?3 OR NOT EXISTS (SELECT 1 FROM studio_org_members m WHERE m.org_id = ?1 AND m.user_id = studio_push_subscriptions.user_id))` -> returned
 pushRateLimited
     body 075d9129
+read
+    calls accessStatement
 recordOnEnvironment
     calls recordStudioAuditLog
 recordStudioAuditLog
@@ -2012,6 +2071,8 @@ refuseUnseenMove
     guard refuseUnseen(body, sandbox, { what: "the sandbox ran when you opened the move", how: "Look at the sandbox, then move it." }) -> no exit found on its result
 refuseUsedNames
     body 3a472ba2
+refusedDownload
+    refuses 403 if !(age >= 0 && age < FRESH_SIGN_IN_MS)
 refusedMeanwhile
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !now.ok with its own answer
     refuses its own answer if !now.ok
@@ -2064,6 +2125,13 @@ resolveStudioCaller
     refuses its own answer if user && session [when presentedCredentials]
     refuses its own answer if suspended [when presentedCredentials && user && session]
     refuses its own answer if suspendedOrgs?.includes(orgOfPath(request) ?? "") [when presentedCredentials && user && session]
+restOf
+    calls read
+    calls projectList
+    calls revisionNow
+    calls longList
+revisionNow
+    calls read
 revokeMcpTokenRow
     guard callerStillAllowedSql(managers) -> exits if res.meta.changes > 0 with its own answer
     sql "SELECT role FROM studio_org_members WHERE org_id = ? AND user_id = ? LIMIT 1" -> no exit found on its result

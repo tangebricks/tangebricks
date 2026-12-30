@@ -77,6 +77,7 @@ import { createChangeRoutes } from "./routes/changes.ts";
 import { createApprovalRoutes } from "./routes/approvals.ts";
 import { createActivityRoutes } from "./routes/activity.ts";
 import { createDataBrowserRoutes } from "./routes/data-browser.ts";
+import { EXPORT_PATH } from "./routes/data-export.ts";
 import { createBuildRoutes } from "./routes/build.ts";
 import { createCloudflareTokenRoutes } from "./routes/cloudflare-tokens.ts";
 import { createConnectionOAuthRoutes } from "./routes/connection-oauth.ts";
@@ -894,7 +895,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const path = new URL(c.req.url).pathname;
     if (!(path.startsWith("/api/") || path === "/mcp")) return;
     const type = c.res.headers.get("content-type") ?? "";
-    if (!type.includes("application/json")) return;
+    if (!type.includes("application/json") || (c.res.ok && EXPORT_PATH.test(c.req.path))) return; // that one is written while it is read
     const text = await c.res.clone().text();
     if (!text.includes("secretHashes")) return;
     let body: unknown;
