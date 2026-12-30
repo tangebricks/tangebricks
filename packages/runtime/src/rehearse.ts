@@ -18,6 +18,7 @@ import {
 } from "@tangebricks/telemetry";
 import type { RunRecord, StepEvent } from "@tangebricks/telemetry";
 import { envConnection, handedInConnection, leftOutNote, resolveCaseAConnection } from "./connections.ts";
+import type { OAuthClientLookup } from "./connections.ts";
 import { noteConnectionExpressions } from "./integration/connection-name.ts";
 import { DryRunInputError, NOT_RUN_REASON, createDryRunTracker, dryBrickActionExecutor, isDryRunOutput, withDryBrickActions } from "./dry-run.ts";
 import type { DryRunTracker } from "./dry-run.ts";
@@ -108,6 +109,8 @@ export interface RehearseStepOptions {
   connectionDb?: D1Like;
   /** Story 14.27: the host's connection table serves several environments (see ResolveCaseAConnectionOptions). Set by the host only. */
   separateProduction?: boolean;
+  /** Studio: the OAuth clients a sign-in is renewed with (ResolveCaseAConnectionOptions). */
+  oauthClients?: OAuthClientLookup;
 }
 
 /** The project a rehearsal's connection lookups are confined to, when known (story 1.17). */
@@ -372,6 +375,7 @@ export async function rehearseStep(rawRequest: StepRehearsalInput, options: Rehe
           ...(projectIdForConnections(options) ? { projectId: projectIdForConnections(options) } : {}),
           envName: pxEnv,
           ...(options.separateProduction ? { separateProduction: true } : {}),
+          ...(options.oauthClients ? { oauthClients: options.oauthClients } : {}),
           workspaceId: request.workspaceId,
           defaultApp: inferredApp,
           tokenUrlByApp: getRegisteredTokenUrlsByApp(),
@@ -855,6 +859,7 @@ export async function executeWorkflowRun(rawInput: WorkflowRunInput, options: Ex
     ...(options.connectionDb ? { connectionDb: options.connectionDb } : {}),
     // The environment is the host's (pxEnv), as in Test Step: a secret that happens to be named PX_ENV never changes it.
     ...(options.separateProduction ? { separateProduction: true, connectionEnvName: options.pxEnv ?? "preview" } : {}),
+    ...(options.oauthClients ? { oauthClients: options.oauthClients } : {}),
     ...(options.connectionSteps ? { connectionSteps: options.connectionSteps } : {}),
     trackedSecrets,
     ...(effectivePinnedOutputs ? { pinnedOutputs: effectivePinnedOutputs } : {}),

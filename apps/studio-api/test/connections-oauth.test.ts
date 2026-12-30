@@ -6,6 +6,7 @@ import { ensurePxConnectionsTable, unsealConnectionCredentials } from "@tangebri
 import studioAuthOrgsSql from "../migrations/0001_studio_auth_orgs.sql?raw";
 import studioSecretVaultSql from "../migrations/0002_studio_secret_vault.sql?raw";
 import { app as studioApp } from "../src/index.ts";
+import { giveOAuthClient } from "./oauth-client.ts";
 import type { StudioApiEnv } from "../src/index.ts";
 import { computeSecretKeyHint } from "../src/secrets-vault.ts";
 
@@ -101,6 +102,7 @@ async function seedHumanOwnerAndAgentToken(): Promise<{
   expect(tokRes.status).toBe(201);
   const mcpToken = ((await tokRes.json()) as { token: string }).token;
 
+  await giveOAuthClient(BASE_TEST_ENV, orgId);
   return { aliceCookie, orgId, mcpToken };
 }
 

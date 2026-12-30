@@ -98,6 +98,8 @@ export interface ConnectionSignIn {
   workspaceId: string;
   scopes: string[];
   redirectUri: string;
+  /** The organization's OAuth client it began with; it is finished with no other (story 14.41). */
+  clientId: string;
   /** The person who began it, and the only one who can finish it. */
   userId: string;
 }
@@ -113,8 +115,8 @@ export async function beginConnectionSignIn(db: D1Like, authorizationUrl: string
     .prepare(
       `INSERT INTO studio_oauth_states (
          state, org_id, project_id, app, ref, label, env_scope, workspace_id,
-         code_verifier, code_challenge, scopes_json, redirect_uri, created_by, expires_at, created_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         code_verifier, code_challenge, scopes_json, redirect_uri, created_by, expires_at, created_at, client_id
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       state,
@@ -132,12 +134,18 @@ export async function beginConnectionSignIn(db: D1Like, authorizationUrl: string
       signIn.userId,
       new Date(nowMs + 10 * 60 * 1000).toISOString(),
       startedAt,
+      signIn.clientId,
     )
     .run();
 
   const url = new URL(authorizationUrl);
   url.searchParams.set("response_type", "code");
-  url.searchParams.set("client_id", `px_studio_${signIn.app}`);
+  url.searchParams.set("client_id", signIn.clientId);
+  // Google gives a refresh token only when asked, and again only with a new consent.
+  if (signIn.app === "google") {
+    url.searchParams.set("access_type", "offline");
+    url.searchParams.set("prompt", "consent");
+  }
   url.searchParams.set("redirect_uri", signIn.redirectUri);
   if (signIn.scopes.length > 0) url.searchParams.set("scope", signIn.scopes.join(" "));
   url.searchParams.set("state", state);
@@ -151,7 +159,7 @@ export async function takeConnectionSignIn(db: D1Like, state: string, app: strin
   const row = await db
     .prepare(
       `DELETE FROM studio_oauth_states WHERE state = ? AND app = ?
-       RETURNING org_id, project_id, ref, label, env_scope, workspace_id, code_verifier, scopes_json, redirect_uri, created_by, expires_at`,
+       RETURNING org_id, project_id, ref, label, env_scope, workspace_id, code_verifier, scopes_json, redirect_uri, created_by, expires_at, client_id`,
     )
     .bind(state, app)
     .first<{
@@ -166,6 +174,7 @@ export async function takeConnectionSignIn(db: D1Like, state: string, app: strin
       redirect_uri: string;
       created_by: string;
       expires_at: string;
+      client_id: string | null;
     }>();
   if (!row) return null;
   let scopes: string[] = [];
@@ -185,6 +194,7 @@ export async function takeConnectionSignIn(db: D1Like, state: string, app: strin
     workspaceId: row.workspace_id,
     scopes,
     redirectUri: row.redirect_uri,
+    clientId: row.client_id ?? "",
     userId: row.created_by,
   };
   return { ...signIn, codeVerifier: row.code_verifier, expired: !(Date.parse(row.expires_at) >= Date.now()) };
@@ -198,7 +208,7 @@ export async function exchangeSignInCode(
   fetcher: typeof fetch,
   tokenUrl: string,
   form: URLSearchParams,
-): Promise<{ ok: true; tokens: Record<string, unknown> } | { ok: false; reason: string }> {
+): Promise<{ ok: true; tokens: Record<string, unknown> } | { ok: false; reason: string; clientRefused: boolean; providerCode?: string }> {
   let status = "";
   let body: unknown = null;
   let ok = false;
@@ -207,6 +217,8 @@ export async function exchangeSignInCode(
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
       body: form.toString(),
+      // The secret goes to the catalog's address and is never sent on to another.
+      redirect: "manual",
     });
     status = ` with HTTP ${res.status}`;
     ok = res.ok;
@@ -214,9 +226,21 @@ export async function exchangeSignInCode(
   } catch {
     // Not reached, or not JSON: answered below.
   }
-  if (ok && typeof body === "object" && body !== null && !Array.isArray(body)) return { ok: true, tokens: body as Record<string, unknown> };
   const named = (body as { error?: unknown } | null)?.error;
-  return { ok: false, reason: `OAuth2 token exchange failed${status}${typeof named === "string" && /^[a-z_]{1,40}$/.test(named) ? `: ${named}` : ""}` };
+  // Some providers answer an error with HTTP 200.
+  if (ok && typeof body === "object" && body !== null && !Array.isArray(body) && (typeof named !== "string" || named === "")) {
+    return { ok: true, tokens: body as Record<string, unknown> };
+  }
+  // The standard's code for an unknown id or a wrong secret, and the names GitHub and Slack have for it.
+  const clientRefused =
+    typeof named === "string" && ["invalid_client", "incorrect_client_credentials", "invalid_client_id", "bad_client_secret"].includes(named);
+  const providerCode = typeof named === "string" && /^[a-z_]{1,40}$/.test(named) ? named : undefined;
+  return {
+    ok: false,
+    clientRefused,
+    reason: `OAuth2 token exchange failed${status}${providerCode ? `: ${providerCode}` : ""}`,
+    ...(providerCode ? { providerCode } : {}),
+  };
 }
 
 export const OAUTH_APP_NOT_CONFIGURED = (appSlug: string) => ({

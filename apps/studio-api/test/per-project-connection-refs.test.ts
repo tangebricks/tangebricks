@@ -3,6 +3,7 @@ import { describe, expect, test } from "vitest";
 import type { D1Like } from "@tangebricks/sdk";
 import { unsealConnectionCredentials } from "@tangebricks/runtime";
 import { app as studioApp } from "../src/index.ts";
+import { giveOAuthClient } from "./oauth-client.ts";
 import type { StudioApiEnv } from "../src/index.ts";
 
 // Connection refs are per project: px_connections is keyed by (project_id, ref). Every project can use the default refs
@@ -46,6 +47,7 @@ async function ownerWithProject(label: string): Promise<Owner & { project: strin
   const project = `refs-${label}-${crypto.randomUUID().slice(0, 8)}`;
   const created = await owner.req(`/api/orgs/${owner.orgId}/projects`, { method: "POST", body: JSON.stringify({ project }) });
   expect(created.status, await created.clone().text()).toBe(201);
+  await giveOAuthClient(studioEnv, owner.orgId);
   return { ...owner, project };
 }
 

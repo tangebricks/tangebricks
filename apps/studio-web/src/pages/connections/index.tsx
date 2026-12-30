@@ -14,6 +14,7 @@ import {
 } from "../../data/cloudflare-account.ts";
 import { useAppConnections, useDeleteConnection, useReauthorizeConnection, useStartOAuth, useTestConnection } from "../../data/connections.ts";
 import { useEnvironments } from "../../data/environments.ts";
+import { useOAuthClients } from "../../data/oauth-clients.ts";
 import { activeRoleOf, can, useCan } from "../../data/permissions.ts";
 import { useDeleteSecret, useSaveSecret, useSecrets, useTestSecret } from "../../data/secrets.ts";
 import { useStudioStore } from "../../store.ts";
@@ -61,6 +62,8 @@ function allowedNow(action: "manage_secrets" | "manage_connections"): boolean {
   return can(action, activeRoleOf(useStudioStore.getState())).allowed;
 }
 
+const needsClient = (error: unknown) => error instanceof StudioApiError && error.code === "OAUTH_CLIENT_MISSING";
+
 type Confirming =
   | { kind: "secret"; secret: StudioSecretMetadata }
   | { kind: "connection"; connection: StudioSecretMetadata }
@@ -84,6 +87,10 @@ export function ConnectionsPage() {
   const environments = useEnvironments(projectId, orgId);
   const secrets = useSecrets(projectId);
   const connections = useAppConnections(projectId);
+  const [connectStep, setConnectStep] = useState<ConnectStep | null>(null);
+
+  // Story 14.41: which apps the organization has a client for; asked for when the connect sheet opens.
+  const oauthClients = useOAuthClients(connectStep ? orgId : null);
 
   const saveSecret = useSaveSecret(projectId);
   const deleteSecret = useDeleteSecret(projectId);
@@ -96,7 +103,6 @@ export function ConnectionsPage() {
   const disconnect = useDisconnectCloudflare(projectId, orgId);
 
   const [secretSheet, setSecretSheet] = useState<SecretSheetMode | null>(null);
-  const [connectStep, setConnectStep] = useState<ConnectStep | null>(null);
   const [confirming, setConfirming] = useState<Confirming | null>(null);
   const [secretErrors, setSecretErrors] = useState<Record<string, DescribedError>>({});
   const [connectionErrors, setConnectionErrors] = useState<Record<string, { title: string; error: DescribedError }>>({});
@@ -147,10 +153,10 @@ export function ConnectionsPage() {
 
   // ---- Secrets
 
-  const openAddSecret = () => {
+  const openAddSecret = (app?: string) => {
     if (!allowedNow("manage_secrets")) return;
     saveSecret.reset();
-    setSecretSheet({ kind: "add" });
+    setSecretSheet({ kind: "add", ...(app ? { app } : {}) });
   };
   const openRotate = (secret: StudioSecretMetadata) => {
     if (!allowedNow("manage_secrets")) return;
@@ -207,7 +213,11 @@ export function ConnectionsPage() {
             startedAt: started.serverTime,
           });
         },
-        onError: (error) => setConnectFailure({ title: CONNECTIONS_COPY.connectSheet.startFailed, error: describeError(error) }),
+        onError: (error) => {
+          // No client for the app: the sheet says what it needs, and goes on with this sign-in once one is saved.
+          if (needsClient(error)) setConnectStep({ kind: "client", app, resume: ref ? { ref } : {} });
+          else setConnectFailure({ title: CONNECTIONS_COPY.connectSheet.startFailed, error: describeError(error) });
+        },
       },
     );
   };
@@ -269,8 +279,14 @@ export function ConnectionsPage() {
           startedAt: answer.serverTime,
         });
       },
-      onError: (error) =>
-        setConnectionErrors((prev) => ({ ...prev, [connection.ref]: { title: CONNECTIONS_COPY.apps.reauthorizeFailed, error: describeError(error) } })),
+      onError: (error) => {
+        if (needsClient(error)) {
+          setConnectFailure(null);
+          setConnectStep({ kind: "client", app: connection.app || connection.appOrBrick, resume: { ref: connection.ref } });
+          return;
+        }
+        setConnectionErrors((prev) => ({ ...prev, [connection.ref]: { title: CONNECTIONS_COPY.apps.reauthorizeFailed, error: describeError(error) } }));
+      },
     });
   };
 
@@ -383,7 +399,7 @@ export function ConnectionsPage() {
         stepLabel={stepLabel}
         testing={testSecret.isPending ? (testSecret.variables ?? null) : null}
         rowErrors={secretErrors}
-        onAdd={openAddSecret}
+        onAdd={() => openAddSecret()}
         onTest={runSecretTest}
         onRotate={openRotate}
         onDelete={(secret) => askToConfirm({ kind: "secret", secret })}
@@ -440,7 +456,22 @@ export function ConnectionsPage() {
           starting={startOAuth.isPending ? (startOAuth.variables?.app ?? null) : null}
           checking={checking}
           failure={connectFailure}
-          onPick={(app) => beginSignIn(app)}
+          orgId={orgId}
+          clients={{
+            data: oauthClients.data ?? null,
+            error: described(oauthClients.error),
+            retrying: oauthClients.isFetching,
+            retry: () => void oauthClients.refetch(),
+          }}
+          onPick={(app, ref) => beginSignIn(app, ref)}
+          onStep={(step) => {
+            setConnectFailure(null);
+            setConnectStep(step);
+          }}
+          onSaveKey={(app) => {
+            setConnectStep(null);
+            openAddSecret(app);
+          }}
           onCheckAgain={() => void checkAgain()}
           onClose={() => setConnectStep(null)}
         />

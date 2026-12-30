@@ -95,7 +95,13 @@ export async function resolveConnectionForOperation(
 const isNotFound = (error: unknown) => error instanceof Error && /was not found in px_connections|was not provided$/.test(error.message);
 
 /** Lookup errors that say what is wrong with the connection itself: passed on as they are. */
-const KEPT_ERRORS = ["CONNECTION_EXPIRED:", "CONNECTION_NOT_CONFIRMED:", "WORKSPACE_CONNECTION_NOT_FOUND:", "WORKSPACE_CREDENTIAL_INTEGRITY_ERROR:"];
+const KEPT_ERRORS = [
+  "OAUTH_CLIENT_UNREADABLE:",
+  "CONNECTION_EXPIRED:",
+  "CONNECTION_NOT_CONFIRMED:",
+  "WORKSPACE_CONNECTION_NOT_FOUND:",
+  "WORKSPACE_CREDENTIAL_INTEGRITY_ERROR:",
+];
 
 /** `final`: the name is wrong or not saved, so trying the step again can't help. */
 const missingConnection = (detail: string, final = false) =>

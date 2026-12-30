@@ -1,0 +1,10 @@
+-- Story 14.41: an organization's own OAuth clients, and the client a sign-in began with.
+--
+-- This migration is intentionally a no-op, as 0011 to 0019 are. Studio's runtime schema step (ensureStudioD1Schema in
+-- apps/studio-api/src/blueprint-do.ts) makes the table and adds the column, so a database the Worker reached first and one
+-- that `wrangler d1 migrations apply` reaches first end up the same.
+--
+-- Table studio_oauth_clients, one row per organization and app: org_id, app (a catalog app that has a sign-in), client_id,
+-- ciphertext_b64 and iv_b64 (the client secret, sealed), updated_by, updated_at. Written only by an owner or admin through
+-- /api/orgs/:orgId/oauth-clients/:app; agents are refused.
+-- Column studio_oauth_states.client_id: the id the sign-in began with; the callback is refused with another client.

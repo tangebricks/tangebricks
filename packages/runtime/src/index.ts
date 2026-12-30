@@ -54,6 +54,8 @@ import type {
   ConnectionMetadataRecord,
   PxConnectionRow,
   ResolveCaseAConnectionOptions,
+  OAuthClient,
+  OAuthClientLookup,
   SealedConnectionCredentials,
   UpsertSealedConnectionInput,
 } from "./connections.ts";
@@ -102,6 +104,8 @@ export type {
   IntegrationFetcher,
   ParseRetryDelayResult,
   PxConnectionRow,
+  OAuthClient,
+  OAuthClientLookup,
   ResolveCaseAConnectionOptions,
   SealedConnectionCredentials,
   UpsertSealedConnectionInput,

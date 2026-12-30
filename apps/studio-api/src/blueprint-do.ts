@@ -790,7 +790,19 @@ CREATE TABLE IF NOT EXISTS studio_oauth_states (
   redirect_uri TEXT NOT NULL,
   created_by TEXT NOT NULL,
   expires_at TEXT NOT NULL,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  client_id TEXT
+);
+
+CREATE TABLE IF NOT EXISTS studio_oauth_clients (
+  org_id TEXT NOT NULL,
+  app TEXT NOT NULL,
+  client_id TEXT NOT NULL,
+  ciphertext_b64 TEXT NOT NULL,
+  iv_b64 TEXT NOT NULL,
+  updated_by TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (org_id, app)
 );
 
 CREATE TABLE IF NOT EXISTS studio_connection_requests (
@@ -968,7 +980,8 @@ export const MEMBER_REMOVED_CLOSE_CODE = ACCESS_ENDED_CLOSE_CODE;
  * back to `created_at` (11.16); `display_name` none, the slug is shown (11.17).
  * `last_used_at` is 11.12, `last_check_json` a deploy token's last Re-check (11.3), `authorized_at` the last provider
  * sign-in (11.10), `pending_at` a token saved while it lacks a permission (11.11). `unique_id` is what a project's secrets are
- * derived for (14.37, project-signing.ts): null until first use in a project an older Studio made.
+ * derived for (14.37, project-signing.ts): null until first use in a project an older Studio made. `client_id` is the OAuth
+ * client a sign-in began with (14.41).
  */
 const STUDIO_ADDED_COLUMNS: readonly AddedColumn[] = [
   { table: "projects", column: "org_id", type: "TEXT NOT NULL DEFAULT 'org_default'" },
@@ -981,6 +994,7 @@ const STUDIO_ADDED_COLUMNS: readonly AddedColumn[] = [
   { table: "deploy_tokens", column: "pending_at", type: "TEXT" },
   { table: "projects", column: "display_name", type: "TEXT" },
   { table: "projects", column: "unique_id", type: "TEXT" },
+  { table: "studio_oauth_states", column: "client_id", type: "TEXT" },
 ];
 
 /**
@@ -1093,7 +1107,10 @@ export async function ensureStudioD1Schema(db: D1Like): Promise<void> {
     ),
     db.prepare("CREATE INDEX IF NOT EXISTS studio_connections_metadata_project_idx ON studio_connections_metadata(project_id, org_id)"),
     db.prepare(
-      "CREATE TABLE IF NOT EXISTS studio_oauth_states (state TEXT PRIMARY KEY, org_id TEXT NOT NULL, project_id TEXT NOT NULL, app TEXT NOT NULL, ref TEXT NOT NULL, label TEXT NOT NULL, env_scope TEXT NOT NULL DEFAULT 'preview', workspace_id TEXT NOT NULL DEFAULT 'default', code_verifier TEXT NOT NULL, code_challenge TEXT NOT NULL, scopes_json TEXT NOT NULL DEFAULT '[]', redirect_uri TEXT NOT NULL, created_by TEXT NOT NULL, expires_at TEXT NOT NULL, created_at TEXT NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS studio_oauth_states (state TEXT PRIMARY KEY, org_id TEXT NOT NULL, project_id TEXT NOT NULL, app TEXT NOT NULL, ref TEXT NOT NULL, label TEXT NOT NULL, env_scope TEXT NOT NULL DEFAULT 'preview', workspace_id TEXT NOT NULL DEFAULT 'default', code_verifier TEXT NOT NULL, code_challenge TEXT NOT NULL, scopes_json TEXT NOT NULL DEFAULT '[]', redirect_uri TEXT NOT NULL, created_by TEXT NOT NULL, expires_at TEXT NOT NULL, created_at TEXT NOT NULL, client_id TEXT)",
+    ),
+    db.prepare(
+      "CREATE TABLE IF NOT EXISTS studio_oauth_clients (org_id TEXT NOT NULL, app TEXT NOT NULL, client_id TEXT NOT NULL, ciphertext_b64 TEXT NOT NULL, iv_b64 TEXT NOT NULL, updated_by TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (org_id, app))",
     ),
     db.prepare(
       "CREATE TABLE IF NOT EXISTS studio_connection_requests (request_id TEXT PRIMARY KEY, org_id TEXT NOT NULL, project_id TEXT NOT NULL, app TEXT NOT NULL, reason TEXT NOT NULL, scopes_json TEXT NOT NULL DEFAULT '[]', suggested_ref TEXT NOT NULL, connect_url TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending_user_consent', requested_by TEXT NOT NULL, created_at TEXT NOT NULL, resolved_at TEXT)",

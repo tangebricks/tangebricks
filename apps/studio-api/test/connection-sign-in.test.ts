@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { D1Like } from "@tangebricks/sdk";
 import { app as studioApp } from "../src/index.ts";
 import type { StudioApiEnv } from "../src/index.ts";
+import { giveOAuthClient } from "./oauth-client.ts";
 
 const rawEnv = env as unknown as StudioApiEnv;
 const db = rawEnv.STUDIO_DB as D1Like;
@@ -79,6 +80,7 @@ async function world(): Promise<World> {
   const project = `signin-${crypto.randomUUID().slice(0, 8)}`;
   const orgId = (await call("/api/orgs", { cookie: owner.cookie, body: { name: "Sign-in Org", slug: project } })).body.org.id as string;
   expect((await call(`/api/orgs/${orgId}/projects`, { cookie: owner.cookie, body: { project } })).status).toBe(201);
+  for (const app of ["slack", "discord", "github", "google", "stripe"]) await giveOAuthClient(TEST_ENV, orgId, app);
   return { project, orgId, owner };
 }
 

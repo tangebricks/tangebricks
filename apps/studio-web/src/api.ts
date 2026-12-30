@@ -420,7 +420,7 @@ export async function revertProjectToRevision(project: string, targetRevision: n
 }
 
 /** A refused connections or secrets call: the server's code (or REQUEST_FAILED) and message, for the copy module (AD-10). */
-async function connectionsError(res: Response, fallback: string): Promise<StudioApiError> {
+export async function connectionsError(res: Response, fallback: string): Promise<StudioApiError> {
   const body = (await res.json().catch(() => null)) as { error?: { message?: string; code?: string }; message?: string } | null;
   return new StudioApiError(res.status, body?.error?.code ?? "REQUEST_FAILED", body?.error?.message ?? body?.message ?? `${fallback} (${res.status})`);
 }

@@ -11,6 +11,7 @@ import {
   signInScopes,
   studioOAuthCallbackUrl,
 } from "../connection-oauth.ts";
+import { OAUTH_CLIENT_MISSING, oauthClientId, signInNote } from "../oauth-clients.ts";
 import { resolveConnectionRequests } from "../connection-requests.ts";
 import { livePaymentRefusal } from "../live-payment-check.ts";
 import { getBlueprintStub } from "../blueprint-stub.ts";
@@ -685,6 +686,9 @@ export function createConnectionRoutes({ dataSchemas }: ConnectionRoutesOptions)
     const signInApp = appSlug.trim().toLowerCase();
     const oauthCfg = getIntegrationOAuthConfig(signInApp);
     if (!oauthCfg) return c.json(OAUTH_APP_NOT_CONFIGURED(appSlug), 400);
+    const redirectUri = studioOAuthCallbackUrl(c.req.raw, c.env, signInApp);
+    const clientId = await oauthClientId(db, authz.orgId, signInApp);
+    if (!clientId) return c.json(OAUTH_CLIENT_MISSING(signInApp, redirectUri), 409);
     const scopes = signInScopes(held, oauthCfg.defaultScopes);
     const { state, codeChallenge, authorizeUrl } = await beginConnectionSignIn(db, oauthCfg.authorizationUrl, held, {
       orgId: authz.orgId,
@@ -695,7 +699,8 @@ export function createConnectionRoutes({ dataSchemas }: ConnectionRoutesOptions)
       envScope: held.kept?.envScope ?? "preview",
       workspaceId: held.kept?.workspaceId ?? "default",
       scopes,
-      redirectUri: studioOAuthCallbackUrl(c.req.raw, c.env, signInApp),
+      redirectUri,
+      clientId,
       userId: resolved.caller.userId,
     });
 
@@ -916,6 +921,7 @@ export function createConnectionRoutes({ dataSchemas }: ConnectionRoutesOptions)
       request: c.req.raw,
     });
 
+    const signIn = await signInNote(db, authz.orgId, appSlug);
     return c.json(
       {
         requestId,
@@ -927,6 +933,7 @@ export function createConnectionRoutes({ dataSchemas }: ConnectionRoutesOptions)
         connectUrl,
         status: "pending_user_consent",
         createdAt: nowIso,
+        ...(signIn ? { signIn } : {}),
       },
       200,
     );
