@@ -24,6 +24,7 @@ import {
 import type { BlueprintWriteAnswer, SecretWrite } from "../secret-writes.ts";
 import { claimProject } from "../project-claim.ts";
 import { secretUsesOf } from "../secret-uses.ts";
+import { reservedNameRefusal } from "../reserved-secret-names.ts";
 
 // A field left out keeps what the ref already has; a new ref gets the usual one (an API key for app "custom", every environment).
 const UpsertSecretBodySchema = z.strictObject({
@@ -399,6 +400,8 @@ export function createSecretRoutes() {
         422,
       );
     }
+    const reserved = reservedNameRefusal([parsedBody.data.bindTarget?.secretName]);
+    if (reserved) return c.json({ error: reserved.error }, reserved.status);
 
     const refCheck = isValidSecretRefHandle(parsedBody.data.ref);
     if (!refCheck.ok) {

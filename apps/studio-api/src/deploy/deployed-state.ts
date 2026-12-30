@@ -4,6 +4,10 @@ import type { DeployPlanAction } from "../../../../packages/deploy/src/target.ts
 export interface PersistedDeployedState {
   /** Real client: HMAC (keyed by the root secret) of each secret value bound to the Worker. Never the value. */
   secretHashes?: Record<string, string>;
+  /** Story 14.45: the Cloudflare account this state is of. An environment keeps its state when it is connected to another one. */
+  accountId?: string;
+  /** Names of the secrets the app was left with in each account the environment was connected to before (never a value). */
+  secretsElsewhere?: Record<string, string[]>;
   /** Real client: sha256 of the Worker bundle actually uploaded (the drift check compares the account against this). */
   liveCodeHash?: string;
   /** Real client: the Worker version ids Studio made itself (its uploads and secret puts), newest first, at most 50. */

@@ -3,6 +3,8 @@ import { STUDIO_PREVIEW_WORKSPACE } from "./preview-workspace.ts";
 import { providerLinkStatements } from "./provider-link-schema.ts";
 import type { SignUpSettings } from "./sign-up-controls.ts";
 import { signUpStatements } from "./sign-up-schema.ts";
+import { namesBoundBy, reservedNameRefusal } from "./reserved-secret-names.ts";
+import { environmentClaimStatements } from "./deploy/environment-claim-schema.ts";
 import { addMissingColumns, isStudioSchemaCurrent, rememberStudioSchema } from "./studio-schema-check.ts";
 import type { AddedColumn } from "./studio-schema-check.ts";
 import { approvalInboxTitle, deliverInboxFrame, emitInboxEvent, inboxFrameOf } from "./inbox-events.ts";
@@ -1175,6 +1177,7 @@ export async function ensureStudioD1Schema(db: D1Like): Promise<void> {
     ),
     db.prepare("CREATE INDEX IF NOT EXISTS studio_push_sends_project_idx ON studio_push_sends(project_id, sent_at)"),
     ...signUpStatements(db),
+    ...environmentClaimStatements(db),
   ]);
   // Columns that older databases lack (studio-schema-check.ts); a failure is logged and tried again on the next request.
   if (!(await addMissingColumns(db, STUDIO_ADDED_COLUMNS))) complete = false;
@@ -2167,6 +2170,9 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     // with `restore` is refused, for an apply and a proposal alike.
     const restoreRefusal = this.refuseUnstoredRestore(input.ops);
     if (restoreRefusal) return restoreRefusal;
+    // Story 14.45. Not for what this project's own history or an accepted proposal builds: the deploy plan tells of those.
+    const reserved = builtHere ? null : reservedNameRefusal(namesBoundBy(input.ops));
+    if (reserved) return reserved;
 
     const change = (): ApplyBatchOutcome & { updatedAt?: string; committedOps?: Op[] } => {
       // 1. Check idempotent retry: if every op in the batch was committed before, with its opId and the same content
@@ -4242,6 +4248,9 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
         },
       };
     }
+
+    const reserved = reservedNameRefusal((parsed.state.secretRefs ?? []).map((r) => r.secretName));
+    if (reserved) return reserved;
 
     const current = this.getProjectState(input.project);
     // As in revertToRevision: nothing is awaited from here to the commit.

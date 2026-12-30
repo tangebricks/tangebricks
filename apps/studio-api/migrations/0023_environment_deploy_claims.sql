@@ -1,0 +1,5 @@
+-- Story 14.45: environment_deploy_claims (which deploy of an environment runs, and whether the last one ended well).
+--
+-- This migration is intentionally a no-op, as 0011 to 0014 are. The table is created by Studio's runtime schema step
+-- (apps/studio-api/src/deploy/environment-claim-schema.ts) with CREATE ... IF NOT EXISTS, so a database the Worker reached first
+-- and one that `wrangler d1 migrations apply` reaches first end up the same. The file keeps the number so the sequence stays intact.

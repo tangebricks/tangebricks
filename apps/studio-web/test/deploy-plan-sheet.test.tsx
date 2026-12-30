@@ -183,6 +183,31 @@ describe("Deploy plan sheet (story 11.3)", () => {
     expect(isDisabled(screen.getByTestId("deploy-plan-deploy"))).toBe(true);
   });
 
+  it("after a deploy that didn't finish, a plan with nothing new still offers Deploy and says why", async () => {
+    signIn("owner");
+    const same = { action: "noop", missingSecrets: [], secrets: [], blockers: [] };
+    route("POST", "/api/projects/acme/environments/preview/plan", planBody({ ...same, lastDeployDidNotPass: { since: iso(5) } }));
+    renderSheet();
+    const note = await screen.findByTestId("deploy-plan-not-passed");
+    expect(note.textContent).toContain("The last deploy to Preview didn't finish");
+    expect(screen.queryByTestId("deploy-plan-noop")).toBeNull();
+    await waitFor(() => expect(isDisabled(screen.getByTestId("deploy-plan-deploy"))).toBe(false));
+    cleanup();
+
+    route("POST", "/api/projects/acme/environments/preview/plan", planBody({ ...same, deployRunning: true }));
+    renderSheet();
+    await screen.findByTestId("deploy-plan-may-run");
+    expect(screen.queryByTestId("deploy-plan-noop")).toBeNull();
+    expect(isDisabled(screen.getByTestId("deploy-plan-deploy"))).toBe(true);
+    cleanup();
+
+    route("POST", "/api/projects/acme/environments/preview/plan", planBody(same));
+    renderSheet();
+    await screen.findByTestId("deploy-plan-noop");
+    expect(screen.queryByTestId("deploy-plan-not-passed")).toBeNull();
+    expect(isDisabled(screen.getByTestId("deploy-plan-deploy"))).toBe(true);
+  });
+
   it("adds a missing secret inline, then plans again", async () => {
     signIn("owner");
     const meta = (ref: string) => ({

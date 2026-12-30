@@ -288,6 +288,8 @@ export interface ProvisionerApplyInput extends ProvisionerPlanInput {
   uploadSecrets?: Record<string, string>;
   /** Story 11.26: names of `uploadSecrets` the Worker holds whose value changed; an upload carries them too (deploy-writes.ts). */
   changedUploadSecrets?: string[];
+  /** Story 14.45: upload the Worker also when the account has this code: the deploy that put it there did not end well. */
+  uploadAgain?: boolean;
   onStep?: (step: ProvisionerDeploymentStep) => void | Promise<void>;
   /** Story 8.10: called when a step begins its work (only the hosted sandbox target emits it). */
   onStepStart?: ProvisionerStepStartListener;

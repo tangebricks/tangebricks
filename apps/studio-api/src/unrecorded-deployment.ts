@@ -5,6 +5,8 @@ import { HTTPException } from "hono/http-exception";
 import type { D1Like } from "@tangebricks/sdk";
 import { keepCallerApprovalSpent } from "./approval-gate.ts";
 import { recordStudioAuditLog } from "./auth.ts";
+import { CLAIM_IS_OURS } from "./deploy/environment-claim.ts";
+import type { EnvironmentClaim } from "./deploy/environment-claim.ts";
 import type { StudioCaller } from "./auth.ts";
 import { ENVIRONMENT_OF_PROJECT_ORG } from "./project-org.ts";
 import { recordedAfter } from "./recorded-after.ts";
@@ -65,17 +67,34 @@ export async function saveRevert(
   environment: EnvironmentRead,
   state: object,
   made: MadeInCloudflare,
+  claim: EnvironmentClaim,
 ): Promise<{ sentence?: string; details?: Record<string, unknown> }> {
-  const saved = await saveDeployedState(db, environment, state).catch((cause: unknown) => {
-    console.error("code was put back but not recorded:", made.scriptName, cause instanceof Error ? cause.message : cause);
-    return null;
-  });
+  const saved = await db
+    .batch([
+      db
+        .prepare(`UPDATE project_environments SET deployed_state_json = ?, updated_at = ? WHERE ${SAME_ENVIRONMENT} AND ${CLAIM_IS_OURS}`)
+        .bind(JSON.stringify(state), new Date().toISOString(), ...sameEnvironment(environment), ...claim.ours()),
+      claim.recorded(true),
+    ])
+    .then(
+      ([write]) => write?.meta?.changes !== 0,
+      (cause: unknown) => {
+        console.error("code was put back but not recorded:", made.scriptName, cause instanceof Error ? cause.message : cause);
+        return null;
+      },
+    );
   if (saved) return {};
   const { accountId, accountName } = madeIn(environment, made);
+  const held = saved === null || (await db.prepare(`SELECT 1 AS hit WHERE ${CLAIM_IS_OURS}`).bind(...claim.ours()).first().catch(() => true)); // prettier-ignore
+  const ending = "; look at it again first.";
   const why =
-    saved === null ? `Studio couldn't save that on ${environment.envName}` : `${environment.envName} was removed or connected to another account meanwhile`;
+    saved === null
+      ? `Studio couldn't save that on ${environment.envName}${ending}`
+      : !held
+        ? claim.lost().message
+        : `${environment.envName} was removed or connected to another account meanwhile${ending}`;
   return {
-    sentence: `This ran in the Cloudflare account ${accountName} (${accountId}). ${why}; look at it again first.`,
+    sentence: `This ran in the Cloudflare account ${accountName} (${accountId}). ${why}`,
     details: { notRecorded: true, ...madeIn(environment, made) },
   };
 }
@@ -110,28 +129,30 @@ interface Recorded {
   history: { action: string; reusedCachedBuild: boolean; liveWithoutRedeploy: boolean; noChanges: boolean; rollbackFrom?: string | null };
   made: MadeInCloudflare;
   data?: DataRestoreDone;
+  /** Story 14.45: only the deploy that still holds the environment records its result, and the same write ends its claim. */
+  claim: EnvironmentClaim;
 }
 
 /**
  * The environment's row and the two history rows, all or none: each history row is written only while the environment is
- * the one the work was done in, which is what the first statement asks as well.
+ * the one the work was done in, and no other deploy took it over, which is what the first statement asks as well.
  */
 async function writeRecord(db: D1Like, p: Recorded): Promise<"recorded" | "changed" | "failed" | "unknown"> {
   const { environment, deployId, record, history, made } = p;
   const state = JSON.stringify(record.state);
-  const same = sameEnvironment(environment);
+  const same = [...sameEnvironment(environment), ...p.claim.ours()];
   const ids = [deployId, environment.projectId, environment.orgId, environment.envName];
   const hashes = [record.revision, record.buildHash, record.codeHash, record.graphHash];
   const facts = [made.url, made.versionId, made.databaseId, p.caller.author.id, state, record.at];
   const flags = [history.reusedCachedBuild, history.liveWithoutRedeploy, history.noChanges].map(Number);
-  const ifSame = `WHERE EXISTS (SELECT 1 FROM project_environments WHERE ${SAME_ENVIRONMENT})`;
+  const ifSame = `WHERE EXISTS (SELECT 1 FROM project_environments WHERE ${SAME_ENVIRONMENT}) AND ${CLAIM_IS_OURS}`;
   try {
     const [environmentWrite] = await db.batch([
       db
         .prepare(
           `UPDATE project_environments
            SET deployed_rev = ?, build_hash = ?, code_hash = ?, graph_hash = ?, deployed_state_json = ?, status = 'deployed', updated_at = ?
-           WHERE ${SAME_ENVIRONMENT}`,
+           WHERE ${SAME_ENVIRONMENT} AND ${CLAIM_IS_OURS}`,
         )
         .bind(...hashes, state, record.at, ...same),
       db
@@ -151,6 +172,8 @@ async function writeRecord(db: D1Like, p: Recorded): Promise<"recorded" | "chang
            ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 'succeeded', ?, ?, ?, ?, ?, ?, ?, ?, ?, ? ${ifSame}`,
         )
         .bind(...ids, ...hashes, history.action, ...flags, history.rollbackFrom ?? null, ...facts, ...same),
+      // Last: the others ask for the claim. Kept as a mark when the code a rollback replaced could not be put back.
+      p.claim.recorded(!p.data?.revertFailure),
     ]);
     return environmentWrite?.meta?.changes === 0 ? "changed" : "recorded";
   } catch (cause) {
@@ -200,17 +223,20 @@ export async function recordOnEnvironment(db: D1Like, p: Recorded): Promise<void
     .first<{ account_id: string }>()
     .catch(() => null);
   const failed = written !== "changed";
+  const takenOver = !failed && now?.account_id === environment.target.accountId ? p.claim.lost() : null;
   const why =
     written === "unknown"
       ? `Studio couldn't check whether this was saved, so look at the deployments of ${envName} first.`
       : failed
         ? `Studio couldn't save this, so ${envName} of "${project}" still shows what was there before.`
-        : now
-          ? `${envName} of "${project}" was connected to another Cloudflare account while this ran, so Studio did not record it there.`
-          : `Studio has no ${envName} environment for "${project}" any more, so it did not record this.`;
+        : takenOver
+          ? `This took too long and another deploy of ${envName} started meanwhile, so Studio did not record it. Look at ${envName}, then deploy again if its app is not the one you want.`
+          : now
+            ? `${envName} of "${project}" was connected to another Cloudflare account while this ran, so Studio did not record it there.`
+            : `Studio has no ${envName} environment for "${project}" any more, so it did not record this.`;
   const queues = made.queues ? `, ${made.queues.length === 1 ? "queue" : "queues"} ${made.queues.join(", ")}` : "";
   const error = {
-    code: failed ? "DEPLOYMENT_SAVE_FAILED" : now ? "DEPLOYMENT_ACCOUNT_CHANGED" : "DEPLOYMENT_NOT_RECORDED",
+    code: failed ? "DEPLOYMENT_SAVE_FAILED" : takenOver ? takenOver.code : now ? "DEPLOYMENT_ACCOUNT_CHANGED" : "DEPLOYMENT_NOT_RECORDED",
     message: `The app was changed in the Cloudflare account ${made.accountName} (${made.accountId}). ${why} What is there: the app ${made.workerUrl}, Worker ${made.worker}, database ${made.database}${queues}.${dataSentence(data)} Deploy id: ${deployId}.`,
     deployId,
     ...made,

@@ -1928,6 +1928,10 @@ export interface DeployPlanPayload {
     summary: string;
     suggestions: Array<{ brick: string; setting: string; suggest: string | number | boolean; message: string }>;
   };
+  /** The last deploy or rollback changed the app and did not end well: deploying again sends everything once more. */
+  lastDeployDidNotPass?: { since: string };
+  /** A deploy or rollback runs, or was cut off less than five minutes ago. */
+  deployRunning?: true;
   action: "create" | "update" | "hot_apply_graphs" | "noop";
   noChanges?: boolean;
   worker: {

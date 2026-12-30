@@ -1,4 +1,5 @@
 // Issue #218: a project's connections and the requests for them, moved from index.ts.
+import { reservedNameRefusal } from "../reserved-secret-names.ts";
 import { Hono } from "hono";
 import { z } from "zod";
 import { PROJECT_SLUG_PATTERN } from "@tangebricks/blueprint";
@@ -346,6 +347,8 @@ export function createConnectionRoutes({ dataSchemas }: ConnectionRoutesOptions)
     }
 
     const data = parsedBody.data;
+    const reserved = reservedNameRefusal([data.bindTarget?.secretName]);
+    if (reserved) return c.json({ error: reserved.error }, reserved.status);
     // Story 1.17: the stored workspace is trimmed and must be `default` or one of the project's own preview workspaces.
     const connectionWorkspace = await resolveConnectionWorkspace({
       studioDb: db,
