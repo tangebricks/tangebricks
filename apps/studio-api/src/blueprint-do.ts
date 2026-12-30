@@ -3667,13 +3667,16 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
       const body = (await request.json()) as {
         project?: string;
         orgId?: string;
+        uniqueId?: string;
         workflowId: string;
         nodeId: string;
         output: unknown;
         sourceRunId?: string | null;
         pinnedAt?: string;
       };
-      const refused = await this.refuseWrite({ project: body.project ?? project, ...(body.orgId !== undefined ? { orgId: body.orgId } : {}) });
+      const refused =
+        (await this.refuseWrite({ project: body.project ?? project, ...(body.orgId !== undefined ? { orgId: body.orgId } : {}) })) ??
+        (await this.refuseLaterProject(body.project ?? project, body.uniqueId));
       if (refused) return refused;
       const pin = this.setPinnedOutput(body.workflowId, body.nodeId, {
         output: body.output,
@@ -3697,7 +3700,9 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
       const workflowId = url.searchParams.get("workflowId") ?? "";
       const nodeId = url.searchParams.get("nodeId") ?? "";
       const orgId = url.searchParams.get("orgId");
-      const refused = await this.refuseWrite({ project, ...(orgId !== null ? { orgId } : {}) });
+      const refused =
+        (await this.refuseWrite({ project, ...(orgId !== null ? { orgId } : {}) })) ??
+        (await this.refuseLaterProject(project, url.searchParams.get("uniqueId") ?? undefined));
       if (refused) return refused;
       if (workflowId && nodeId) {
         this.deletePinnedOutput(workflowId, nodeId);

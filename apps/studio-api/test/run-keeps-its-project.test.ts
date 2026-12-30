@@ -202,8 +202,10 @@ async function tryEverything(ctx: ExecutionContext): Promise<Record<string, stri
 
 /** Studio with `then` run just before the call numbered `at` of a request to its database or to a Durable Object. */
 let begunAt = Infinity;
+/** How many such calls the last request made. */
+let n = 0;
 async function atCall(at: number, then: () => Promise<unknown>): Promise<StudioApiEnv> {
-  let n = -Infinity;
+  n = -Infinity;
   begunAt = Infinity;
   const reach = async (sql = "") => {
     // The read that says which project the run is one of.
@@ -481,6 +483,63 @@ describe("a run keeps to the project it began in", () => {
       await call(`/api/projects/${project}${path}`, by, body, "POST", { ...STUDIO, BLUEPRINT_DO } as unknown as StudioApiEnv);
       expect(answers, path).toEqual([404]);
       expect((await everythingOf(project)).live).toMatchObject({ runs: [], events: [] });
+    }
+  });
+
+  it("an answer about something read by the project's name is not given once the project is gone", { timeout: 60_000 }, async () => {
+    const by = await owner();
+    const shortened = { out: { __truncated: true, originalBytes: 9000, preview: "x" } };
+    const [run, testStep] = ["/workflows/wf/runs", "/workflows/wf/nodes/write/test-step"];
+    const pinIt = (project: string) =>
+      getBlueprintStub(STUDIO, project).fetch(`http://blueprint-do/pins?project=${project}`, {
+        method: "PUT",
+        body: JSON.stringify({ project, workflowId: "wf", nodeId: "trigger", output: shortened }),
+      });
+    const big = (project: string) => ok(`/api/projects/${project}${run}`, by, { triggerPayload: { note: "x".repeat(20_000) } });
+    for (const [path, body, code, prepare] of [
+      [run, { useDeployedGraph: true }, "DEPLOYED_WORKFLOW_NOT_FOUND"],
+      [run, { usePinnedOutputs: true, pinnedOutputs: { write: shortened } }, "UPSTREAM_OUTPUT_UNAVAILABLE"],
+      [testStep, {}, "UPSTREAM_OUTPUT_UNAVAILABLE", pinIt],
+      [testStep, {}, "UPSTREAM_OUTPUT_UNAVAILABLE", big],
+      [testStep, { input: shortened }, "INVALID_REQUEST"],
+      [testStep, { input: {}, config: { amount: "{{ steps.trigger.out.note }}" }, upstreamSteps: { trigger: shortened } }, "UPSTREAM_OUTPUT_UNAVAILABLE"],
+      ["/workflows/wf/nodes/write/pin", { output: { nested: { "crm-token-of-first": 1 } } }, "SECRET_NOT_PINNABLE"],
+    ] as Array<[string, object, string, ((project: string) => Promise<unknown>)?]>) {
+      const project = `keep-${crypto.randomUUID().slice(0, 8)}`;
+      await make(by, project, "first");
+      await prepare?.(project);
+      const ask = (on: StudioApiEnv) => call(`/api/projects/${project}${path}`, by, body, path.endsWith("/pin") ? "PUT" : "POST", on);
+      await ask(STUDIO); // the first request also prepares the project's stores
+      const there = await ask(await atCall(Infinity, async () => {}));
+      expect(there.body.error?.code, there.text).toBe(code);
+      const gone = await ask(await atCall(n - 1, () => remove(project)));
+      expect([gone.status, gone.body.error?.message], `${code}: ${gone.text}`).toEqual([404, expect.stringContaining("it was removed meanwhile")]);
+    }
+  });
+
+  it("a pin is set or taken away in the project it was asked for, not in a later one of the same organization", async () => {
+    const by = await owner();
+    for (const method of ["PUT", "DELETE"]) {
+      const project = `keep-${crypto.randomUUID().slice(0, 8)}`;
+      await make(by, project, "first");
+      const pin = `/api/projects/${project}/workflows/wf/nodes/write/pin`;
+      const pins = async () => (await ok(`/api/projects/${project}/workflows/wf/pins`, by)).body.pinnedOutputs as Record<string, { output: unknown }>;
+      const body = method === "PUT" ? { output: { of: "first" } } : undefined;
+      await ok(pin, by, { output: { of: "first" } }, "PUT");
+      await ok(pin, by, body, method, await atCall(Infinity, async () => {}));
+      const last = n - 1; // the call to the Blueprint object
+      const late = await call(
+        pin,
+        by,
+        body,
+        method,
+        await atCall(last, async () => {
+          await handOver(project, by);
+          await ok(pin, by, { output: { of: "second" } }, "PUT");
+        }),
+      );
+      expect(late.status, late.text).toBe(404);
+      expect((await pins()).write?.output).toEqual({ of: "second" });
     }
   });
 
