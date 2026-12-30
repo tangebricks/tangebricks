@@ -38,6 +38,8 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
     sentence: "New sandboxes and deploys are stopped in this Studio for now.",
     fix: "Apps that are already running keep running. Try again later.",
   },
+  // The server's message says which limit, how many, and what the person can do.
+  USAGE_LIMIT_REACHED: { sentence: "You reached one of this Studio's limits.", tellsMore: true },
   BOT_CHECK_FAILED: { sentence: "The bot check did not pass.", fix: "Do it again and try once more." },
   SIGN_UP_PASSWORD_LENGTH: { sentence: "The password is too short or too long.", fix: "Choose one of 8 to 128 characters. Your code still works." },
   SIGN_UP_CODE_WRONG: { sentence: "That code is wrong or no longer works.", fix: "Check it, or ask for a new one." },

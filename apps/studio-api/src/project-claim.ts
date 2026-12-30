@@ -10,6 +10,8 @@
 import { createEmptyBlueprint, semanticHash } from "@tangebricks/blueprint";
 import type { D1Like } from "@tangebricks/sdk";
 import { hasLeftoverProjectState } from "./project-purge.ts";
+import { writeProject } from "./usage-limits.ts";
+import type { LimitRefusal, UsageLimitSettings } from "./usage-limits.ts";
 
 /**
  * Slugs no new project may take. `default` is the project id that connection rows carry when no project is given, so a
@@ -21,7 +23,14 @@ export function reservedProjectSlugError(project: string): { code: "PROJECT_SLUG
   return { code: "PROJECT_SLUG_RESERVED", message: `The project name "${project}" is reserved; choose a different name` };
 }
 
-export type ProjectClaimRefusal = { ok: false; status: 400 | 403 | 404 | 409; error: { code: string; message: string } };
+type ProjectNameRefusal = { ok: false; status: 400 | 403 | 404 | 409; error: { code: string; message: string } };
+export type ProjectClaimRefusal = ProjectNameRefusal | ({ ok: false } & LimitRefusal);
+
+/** Whose place under the usage limits a new project takes (usage-limits.ts). Every route and object that claims one says so. */
+export interface ProjectClaimer {
+  env: UsageLimitSettings;
+  person: string | undefined;
+}
 
 const FORBIDDEN_ORG: ProjectClaimRefusal = {
   ok: false,
@@ -33,7 +42,7 @@ const FORBIDDEN_ORG: ProjectClaimRefusal = {
 export const FIRST_WRITE_TOOLS: ReadonlySet<string> = new Set(["apply_ops", "enable_brick", "define_entity", "import_api", "request_connection"]);
 
 /** Why a write of `orgId` may not take the free name `project`, or null. Changes nothing. */
-export async function refuseProjectName(db: D1Like, project: string, orgId: string): Promise<ProjectClaimRefusal | null> {
+export async function refuseProjectName(db: D1Like, project: string, orgId: string): Promise<ProjectNameRefusal | null> {
   if (RESERVED_PROJECT_SLUGS.has(project)) return { ok: false, status: 400, error: reservedProjectSlugError(project) };
   // A slug that still carries a deleted project's state (a purge marker, or another org's history or rows) is claimed only
   // through project create, which purges it first (project-purge.ts). A write here would land on that state.
@@ -62,24 +71,30 @@ export async function holdsProject(db: D1Like, project: string, orgId: string): 
  * Takes the free name `project` for `orgId`, or says why not. A row the organization already has is left as it is; of two
  * organizations at once, one gets the name and the other is refused.
  */
-export async function claimProject(db: D1Like, project: string, orgId: string): Promise<ProjectClaimRefusal | null> {
+export async function claimProject(
+  db: D1Like,
+  project: string,
+  orgId: string,
+  by: ProjectClaimer = { env: {}, person: undefined },
+): Promise<ProjectClaimRefusal | null> {
   const refusal = await refuseProjectName(db, project, orgId);
   if (refusal) return refusal;
   // A delete writes its purge marker as it removes the row, so the insert asks for the marker once more.
-  await db
-    .prepare(
-      `INSERT INTO projects (project_id, org_id, current_revision, semantic_hash, updated_at, unique_id)
-       SELECT ?1, ?2, 0, ?3, ?4, lower(hex(randomblob(16))) WHERE NOT EXISTS (SELECT 1 FROM studio_project_purges WHERE project_id = ?1)
-       ON CONFLICT(project_id) DO NOTHING`,
-    )
-    .bind(project, orgId, semanticHash(createEmptyBlueprint(project)), new Date().toISOString())
-    .run();
+  const { refusal: limit } = await writeProject(db, by.env, {
+    project,
+    orgId,
+    person: by.person,
+    semanticHash: semanticHash(createEmptyBlueprint(project)),
+    nowIso: new Date().toISOString(),
+    unlessPurging: true,
+  });
   const holder = await holderOf(db, project);
   if (holder === orgId) return null;
+  if (holder === null && limit) return { ok: false, ...limit };
   return holder === null ? projectRemoved(project) : FORBIDDEN_ORG;
 }
 
-export function projectRemoved(project: string): ProjectClaimRefusal {
+export function projectRemoved(project: string): ProjectNameRefusal {
   return {
     ok: false,
     status: 404,
@@ -99,12 +114,12 @@ export function refusalAsIssues(error: unknown): unknown {
  */
 export async function refuseOtherHolder<R>(
   db: D1Like,
-  p: { project: string; orgId: string; create: boolean },
+  p: { project: string; orgId: string; create: boolean; by: ProjectClaimer },
   check: () => Promise<R | null>,
 ): Promise<ProjectClaimRefusal | R | null> {
   const holder = await holderOf(db, p.project);
   if (holder === p.orgId) return null;
   if (holder !== null) return FORBIDDEN_ORG;
   if (!p.create) return projectRemoved(p.project);
-  return (await check()) ?? (await claimProject(db, p.project, p.orgId));
+  return (await check()) ?? (await claimProject(db, p.project, p.orgId, p.by));
 }

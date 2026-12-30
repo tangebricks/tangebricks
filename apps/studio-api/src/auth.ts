@@ -21,6 +21,8 @@ import { RESERVED_PROJECT_SLUGS, refuseProjectName, reservedProjectSlugError } f
 import { purgeDeletedProjects, purgeProjectState, recordProjectPurgeFailure, retryPendingProjectPurges } from "./project-purge.ts";
 import type { PurgeProjectStateOptions } from "./project-purge.ts";
 import { closeProjectSockets, closeSocketsOfEndedSessions } from "./socket-access.ts";
+import { insertWithinLimits, writeOrganization, writeProject } from "./usage-limits.ts";
+import type { LimitRefusal, UsageLimitSettings } from "./usage-limits.ts";
 
 export type StudioOrgRole = "owner" | "admin" | "builder" | "viewer";
 export type StudioOrgRoleInput = StudioOrgRole | "editor";
@@ -1413,7 +1415,8 @@ interface OrgInviteRow {
 async function writeOrgInvite(
   db: D1Like,
   write: { orgId: string; email: string; role: StudioOrgRole; callerUserId: string; nowIso: string },
-): Promise<OrgInviteRow | null> {
+  env: UsageLimitSettings,
+): Promise<OrgInviteRow | LimitRefusal | null> {
   const roles = inviteCallerRoles(write.role);
   const owners: StudioOrgRole[] = ["owner"];
   const expiresAt = new Date(Date.parse(write.nowIso) + INVITE_TTL_MS).toISOString();
@@ -1444,17 +1447,20 @@ async function writeOrgInvite(
   const refreshed = await refresh();
   if (refreshed) return { id: refreshed.id, createdAt: write.nowIso, expiresAt };
   const id = `inv_${crypto.randomUUID()}`;
-  const inserted = await db
-    .prepare(
-      `INSERT OR IGNORE INTO studio_org_invites (id, org_id, email, role, invited_by, status, created_at, expires_at, issued_at)
-       SELECT ?, ?, ?, ?, ?, 'pending', ?, ?, ? WHERE ${callerStillAllowedSql(roles)}`,
-    )
-    .bind(id, write.orgId, write.email, write.role, write.callerUserId, write.nowIso, expiresAt, write.nowIso, write.orgId, write.callerUserId, ...roles)
-    .run();
-  if (inserted.meta.changes > 0) return { id, createdAt: write.nowIso, expiresAt };
+  const inserted = await insertWithinLimits(db, env, {
+    taker: { person: write.callerUserId, org: write.orgId },
+    names: ["invitationsPerPersonPerDay", "invitationsPerOrganizationPerDay"],
+    insert: {
+      sql: `INSERT OR IGNORE INTO studio_org_invites (id, org_id, email, role, invited_by, status, created_at, expires_at, issued_at)
+            SELECT ?, ?, ?, ?, ?, 'pending', ?, ?, ? WHERE ${callerStillAllowedSql(roles)}`,
+      binds: [id, write.orgId, write.email, write.role, write.callerUserId, write.nowIso, expiresAt, write.nowIso, write.orgId, write.callerUserId, ...roles],
+    },
+    uses: [{ kind: "invitation", ref: id, made: { sql: "EXISTS (SELECT 1 FROM studio_org_invites WHERE id = ?)", binds: [id] } }],
+  });
+  if (inserted.changes > 0) return { id, createdAt: write.nowIso, expiresAt };
   // A pending invite appeared meanwhile, or the caller lost the right: one more refresh decides.
   const again = await refresh();
-  return again ? { id: again.id, createdAt: write.nowIso, expiresAt } : null;
+  return again ? { id: again.id, createdAt: write.nowIso, expiresAt } : inserted.refusal;
 }
 
 type InviteAnswerMiss =
@@ -1877,13 +1883,13 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
       return c.json({ error: { code: "ORG_SLUG_EXISTS", message: `Organization slug "${slug}" already exists` } }, 409);
     }
 
-    // The new org and the cleanup of an empty personal org are one batch: if the insert fails (a slug race), nothing
-    // is removed.
-    await db.batch([
-      db.prepare("INSERT INTO studio_orgs (id, slug, name, created_at) VALUES (?, ?, ?, ?)").bind(orgId, slug, parsed.data.name, nowIso),
-      db.prepare("INSERT INTO studio_org_members (org_id, user_id, role, created_at) VALUES (?, ?, 'owner', ?)").bind(orgId, resolved.caller.userId, nowIso),
-      ...personalOrgCleanupStatements(db, resolved.caller.userId),
-    ]);
+    // The new org and the cleanup of an empty personal org are one batch: if the insert fails (a slug race) or a usage
+    // limit refuses it, nothing is removed.
+    const { userId } = resolved.caller;
+    const limited = await writeOrganization(c.env, { id: orgId, slug, name: parsed.data.name, ownerId: userId, nowIso }, (extra, binds) =>
+      personalOrgCleanupStatements(db, userId, extra, binds),
+    );
+    if (limited) return c.json({ error: limited.error }, limited.status);
 
     await recordStudioAuditLog(db, {
       orgId,
@@ -2326,7 +2332,12 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
     // Story 11.16: everyone else gets a pending invite, the same answer whether or not the email has an account. The
     // audit names the email typed, never a user it may belong to.
     const email = inviteEmail as string;
-    const invite = await writeOrgInvite(db, { orgId, email, role: normalizedRole, callerUserId: resolved.caller.userId, nowIso: new Date().toISOString() });
+    const invite = await writeOrgInvite(
+      db,
+      { orgId, email, role: normalizedRole, callerUserId: resolved.caller.userId, nowIso: new Date().toISOString() },
+      c.env,
+    );
+    if (invite && "error" in invite) return c.json({ error: invite.error }, invite.status);
     if (!invite) {
       await recordStudioAuditLog(db, {
         orgId,
@@ -2964,14 +2975,17 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
     const tokenId = `mcp_${crypto.randomUUID()}`;
     const nowIso = new Date().toISOString();
 
-    await db
-      .prepare(
-        `INSERT INTO studio_mcp_tokens (
-          id, org_id, project_id, user_id, client_name, token_hash, scopes, revoked_at, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
-      )
-      .bind(tokenId, orgId, projectId, targetUserId, clientName, tokenHash, scopes.join(","), nowIso)
-      .run();
+    const { refusal: limited } = await insertWithinLimits(db, c.env, {
+      taker: { person: targetUserId, org: orgId },
+      names: ["agentTokensPerOrganization"],
+      insert: {
+        sql: `INSERT INTO studio_mcp_tokens (id, org_id, project_id, user_id, client_name, token_hash, scopes, revoked_at, created_at)
+              SELECT ?, ?, ?, ?, ?, ?, ?, NULL, ? WHERE 1`,
+        binds: [tokenId, orgId, projectId, targetUserId, clientName, tokenHash, scopes.join(","), nowIso],
+      },
+      uses: [],
+    });
+    if (limited) return c.json({ error: limited.error }, limited.status);
 
     await recordStudioAuditLog(db, {
       orgId,
@@ -3470,18 +3484,18 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
     // same slug left behind is purged (Blueprint DO, sandboxes, per-project rows), and only then is the project set up.
     // A purge that fails gives the claim back, so nothing of the old project is ever read as this one's.
     if (!existing) {
-      const claim = await db
-        .prepare(
-          `INSERT INTO projects (project_id, org_id, current_revision, semantic_hash, updated_at, unique_id)
-           VALUES (?, ?, 0, ?, ?, lower(hex(randomblob(16))))
-           ON CONFLICT(project_id) DO NOTHING`,
-        )
-        .bind(projectSlug, orgId, semanticHash(emptyState), nowIso)
-        .run();
+      const claim = await writeProject(db, c.env, {
+        project: projectSlug,
+        orgId,
+        person: resolved.caller.userId,
+        semanticHash: semanticHash(emptyState),
+        nowIso,
+      });
       // Only the request whose insert made the row purges: another create that got there first (another org's, or a
       // double submit of this org's) keeps its project untouched, and this one is refused.
-      if (claim.meta?.changes !== 1) {
+      if (claim.changes !== 1) {
         const holder = await db.prepare("SELECT org_id FROM projects WHERE project_id = ? LIMIT 1").bind(projectSlug).first<{ org_id: string }>();
+        if (!holder && claim.refusal) return c.json({ error: claim.refusal.error }, claim.refusal.status);
         const sameOrg = holder?.org_id === orgId;
         return c.json(
           {

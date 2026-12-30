@@ -1,0 +1,4 @@
+-- Story 16.7, part B: studio_limit_uses (usage limits for a Studio run for others).
+--
+-- This migration is intentionally a no-op, as 0022 is: Studio's runtime schema step (apps/studio-api/src/sign-up-schema.ts)
+-- creates the table with CREATE ... IF NOT EXISTS. The file keeps the number so the sequence stays intact.

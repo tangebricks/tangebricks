@@ -460,7 +460,7 @@ export function createSecretRoutes() {
       vault: { kind, value: data.value, label: data.label, app: appOrBrick },
     };
     // The first secret of a project that does not exist yet takes its name, once nothing is left to refuse.
-    const unclaimed = authz.exists ? null : await claimProject(db, project, authz.orgId);
+    const unclaimed = authz.exists ? null : await claimProject(db, project, authz.orgId, { env: c.env, person: resolved.caller.userId });
     if (unclaimed) return c.json({ error: unclaimed.error }, unclaimed.status);
     const saved = await writeSecret({ env: c.env, project, orgId: authz.orgId, userId: resolved.caller.userId, held, write, nowIso });
     if (!saved.ok) return createOnly ? handleInUse() : c.json(changedMeanwhile(data.ref), 409);

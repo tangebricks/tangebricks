@@ -11,6 +11,7 @@ import type { StudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
 import * as controls from "../sign-up-controls.ts";
+import { usageOverview } from "../usage-limits.ts";
 
 type Ctx = Context<{ Bindings: StudioApiEnv }>;
 
@@ -189,6 +190,7 @@ export function createSignUpRoutes(): Hono<{ Bindings: StudioApiEnv }> {
         stopped: switches?.results ?? [],
         waiting: people.filter((p) => p.state === "waiting"),
         invited: people.filter((p) => p.state === "invited"),
+        usage: await usageOverview(db, c.env),
         log: log.map(({ ts, actorId, action }) => ({ at: ts, by: actorId, action })),
       });
     }),
