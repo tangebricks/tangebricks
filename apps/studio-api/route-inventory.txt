@@ -732,6 +732,7 @@ POST /api/projects/:project/workflows/:workflowId/nodes/:nodeId/test-step
     refuses 403 if targetEnv === "production"
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", requestedOrgId) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
+    calls resolveRunDataDb
     refuses previewRes.status as 400 | 401 | 403 | 422 if previewRes.status !== 200
     calls recordStudioAuditLog
 POST /api/projects/:project/workflows/:workflowId/runs
@@ -790,6 +791,7 @@ POST /api/projects/:project/runs/:runId/rerun
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", typeof rawBody.orgId === "string" ? rawBody.orgId : (c.req.query("orgId") ?? c.req.header("x-org-id"))) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
+    calls resolveRunDataDb
     refuses workerRes.status as 400 | 401 | 404 | 422 if workerRes.status !== 200
     calls recordStudioAuditLog
 POST /api/orgs/:orgId/cloudflare-tokens
@@ -986,6 +988,7 @@ POST /api/projects/:project/environments/:envName/plan
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", bodyData?.orgId ?? c.req.query("orgId") ?? c.req.header("x-org-id"), customMigs && customMigs.length > 0 ? "edit" : "any") -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
+    calls buildEnvironmentPlanContext
     refuses ctx.status if !ctx.ok
     calls recordStudioAuditLog
 GET /api/projects/:project/environments/:envName/upgrades
@@ -1002,6 +1005,7 @@ POST /api/projects/:project/environments/:envName/deploy
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", bodyData?.orgId ?? c.req.query("orgId") ?? c.req.header("x-org-id"), "deploy") -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
     calls recordStudioAuditLog
+    calls buildEnvironmentPlanContext
     refuses ctx.status if !ctx.ok
     guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "deploy", env: envName, blueprintRev: ctx.current.revision, planFingerprint: await computePlanFingerprint({ envName, action: ctx.plan.action, buildHash: ctx.buildHash, codeHash: ctx.codeHash, graphHash: ctx.graphHash, revision: ctx.current.revision, pendingMigrations: ctx.plan.d1.pendingMigrations, migrations: deployMigrations, ...(bodyData?.confirmDestructive !== undefined ? { confirmDestructive: bodyData.confirmDestructive } : {}), ...(bodyData?.confirmedMigrationNames ? { confirmedMigrationNames: bodyData.confirmedMigrationNames } : {}), extra: { accountId: ctx.envRecord.target.accountId, ...(generateSecrets.length > 0 ? { generateSecrets } : {}), ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } : {})}}), summary: { accountId: ctx.envRecord.target.accountId, accountName: ctx.envRecord.accountName, planAction: ctx.plan.action, revision: ctx.current.revision, deployedRev: ctx.envRecord.deployedRev, buildHash: ctx.buildHash, pendingMigrations: ctx.plan.d1.pendingMigrations, migrations: deployMigrations, destructiveWarnings: ctx.plan.d1.destructiveWarnings.length, confirmDestructive: bodyData?.confirmDestructive === true, ...(generateSecrets.length > 0 ? { generateSecrets, generate: generateSecrets.map((n) => `generate ${n}`) } : {}), ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades, acknowledgedMajors: acknowledgedMajors(ctx.upgradeBaseline, ctx.nextLock, bodyData.acknowledgeUpgrades)} : {})}}, bodyData?.approvalId) -> exits if deployGate with its own answer
     refuses generated.status if generateSecrets.length > 0
@@ -1016,6 +1020,7 @@ POST /api/projects/:project/environments/:envName/promote
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", bodyData?.orgId ?? c.req.query("orgId") ?? c.req.header("x-org-id"), "deploy") -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
     calls recordStudioAuditLog
+    calls buildEnvironmentPlanContext
     refuses ctx.status if !ctx.ok
     guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "promote", env: envName, blueprintRev: ctx.current.revision, planFingerprint: await computePlanFingerprint({ envName, action: ctx.plan.action, buildHash: ctx.buildHash, codeHash: ctx.codeHash, graphHash: ctx.graphHash, revision: ctx.current.revision, pendingMigrations: ctx.plan.d1.pendingMigrations, migrations: promoteMigrations, ...(bodyData?.confirmDestructive !== undefined ? { confirmDestructive: bodyData.confirmDestructive } : {}), ...(bodyData?.confirmedMigrationNames ? { confirmedMigrationNames: bodyData.confirmedMigrationNames } : {}), extra: { accountId: ctx.envRecord.target.accountId, ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } : {})}}), summary: { accountId: ctx.envRecord.target.accountId, accountName: ctx.envRecord.accountName, planAction: ctx.plan.action, promotedFromEnv: "preview", revision: ctx.current.revision, deployedRev: ctx.envRecord.deployedRev, buildHash: ctx.buildHash, pendingMigrations: ctx.plan.d1.pendingMigrations, migrations: promoteMigrations, destructiveWarnings: ctx.plan.d1.destructiveWarnings.length, confirmDestructive: bodyData?.confirmDestructive === true, ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades, acknowledgedMajors: acknowledgedMajors(ctx.upgradeBaseline, ctx.nextLock, bodyData.acknowledgeUpgrades)} : {})}}, bodyData?.approvalId) -> exits if promoteGate with its own answer
     calls executeEnvironmentDeployment
@@ -1065,6 +1070,7 @@ POST /api/projects/:project/sandbox/deploy
     refuses 403 if check.blocked
     guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "sandbox_deploy", env: "preview", target: sandboxId, blueprintRev: current.revision, planFingerprint: await sha256Hex(JSON.stringify({ buildHash, codeHash, graphHash, sandboxId, dispatchNamespace, secrets: sandboxSecretsDigest, expiresAt: callerExpiresAt ?? null, now: callerNow ?? null})), summary: { revision: current.revision, buildHash, sandboxId, secretNames: Object.keys(bodyData?.secrets ?? {}).sort(), expiresAt: callerExpiresAt ?? `default (${Math.round(SANDBOX_TTL_MS / 3600000)} h after the deploy)`, ...(callerNow !== undefined ? { clock: String(callerNow) } : {})}}, bodyData?.approvalId) -> exits if sandboxGate with its own answer
     guard guardSandboxUpload({ env: c.env, project, orgId: authz.orgId, target: sandboxTarget, platform: sandboxPlatform }, (step) => reporter.provisionerStepStarted(step)) -> no exit found on its result
+    calls applyPreviewDataSchema
     calls recordStudioAuditLog
 POST /api/projects/:project/sandbox/promote-to-byoc
     runs m1 m2 m3 m10
@@ -1077,6 +1083,7 @@ POST /api/projects/:project/sandbox/promote-to-byoc
     guard refuseConnectingProject(db, authz.orgId, project) -> exits if connectRefusal with connectRefusal.status
     refuses connectRefusal.status if connectRefusal
     calls moveApprovalOf
+    calls buildEnvironmentPlanContext
     guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "promote_to_byoc", env: bodyData?.deployProduction ? "production" : "preview", target: byocDestination.accountId, blueprintRev: sandboxSummary.deployedRev, planFingerprint: await sha256Hex(JSON.stringify({ accountId: byocDestination.accountId, token: byocDestination.token, buildHash: sandboxSummary.buildHash, deployProduction: bodyData?.deployProduction === true, confirmDestructive: bodyData?.confirmDestructive === true, confirmedMigrationNames: [...(bodyData?.confirmedMigrationNames ?? [])].sort(), migrations: move.digests})), summary: { accountId: byocDestination.accountId, accountName: inlineVerification?.accountName ?? existingByocToken?.accountName ?? null, token: byocDestination.token.startsWith("ref:") ? byocDestination.token : "inline token (sha256 bound)", buildHash: sandboxSummary.buildHash, deployProduction: bodyData?.deployProduction === true, ...move.summary}}, bodyData?.approvalId) -> exits if byocGate with its own answer
     refuses ctx.status if !ctx.ok
     guard refuseChangedMove(c.req.raw, move, "preview", ctx) -> exits if changed with its own answer
@@ -1214,6 +1221,7 @@ POST /api/projects/:project/environments/:envName/data/seed
     refuses authz.status if !authz.ok
     refuses 403 if refusedTables.length > 0
     refuses 403 if ledgerTable
+    calls applyPreviewDataSchema
     calls recordStudioAuditLog
 GET /api/projects/:project/environments/:envName/logs
     runs m1 m2 m3
@@ -1296,6 +1304,8 @@ acceptOrgInvite
 allowedCallerRoles
     test targetRole === "owner" -> returned
     test newRole === "owner" -> returned
+applyPreviewDataSchema
+    calls missingFields
 audit
     calls recordStudioAuditLog
 auditMemberBodyRefusal
@@ -1364,6 +1374,8 @@ authorizeSandboxAppRead
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with its own answer
     refuses its own answer if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with its own answer
+buildEnvironmentPlanContext
+    calls entityMigrations
 buildIntegrationImportOp
     calls prepare
 callerStillAllowedSql
@@ -1408,6 +1420,9 @@ claimProject
     guard refuseProjectName(db, project, orgId) -> exits if refusal with its own answer
 claimSandboxDeploy
     body a53c2121
+compareWithDatabase
+    guard refuseUsedNames(db, plan, live)
+    calls entityMigrations
 completeTokenConnection
     calls recordStudioAuditLog
 composeBuildForDeploy
@@ -1430,9 +1445,12 @@ discardedWhileChecked
     calls recordStudioAuditLog
 ensurePersonalDefaultOrg
     sql "SELECT org_id FROM studio_org_members WHERE user_id = ? LIMIT 1" -> exits if existing with a return
+entityMigrations
+    guard typeRefusal(entity.name, there, field) -> returned [when !onlyAdd]
 executeEnvironmentDeployment
     calls prepareRealWorkerUpload
     calls failRealDeploy
+    calls planMustFit
     calls recordOnEnvironment
     calls recordStudioAuditLog
 explainMemberWriteMiss
@@ -1460,6 +1478,7 @@ finishSignIn
     guard livePaymentRefusal(db, signIn.project, write) -> exits if live with 403
     refuses 403 if live
 forwardToWorkerDataBrowser
+    calls applyPreviewDataSchema
     refuses { status: workerRes.status } if isMutation && (workerRes.status === 200 || workerRes.status === 201)
     calls recordStudioAuditLog
 gateDestructiveAction
@@ -1467,6 +1486,7 @@ gateDestructiveAction
     guard requireApproval(c.env.STUDIO_DB, caller, binding, approvalId, { inbox }) -> exits if gate.ok with its own answer
 generateApprovedDeploySecrets
     calls recordStudioAuditLog
+    calls buildEnvironmentPlanContext
 guardSandboxUpload
     body 88803c5c
 handleApprovalDecision
@@ -1491,6 +1511,7 @@ handleExecuteWorkflowRun
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", requestedOrgId) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
     refuses 403 if testMode && targetEnv === "production"
+    calls resolveRunDataDb
     refuses workerRes.status as 400 | 401 | 403 | 422 if workerRes.status !== 200
     calls recordStudioAuditLog
 handleGetOrgAuditLogs
@@ -1624,6 +1645,8 @@ memberOf
     calls personOf
     sql "SELECT role FROM studio_org_members WHERE org_id = ? AND user_id = ? LIMIT 1" -> exits if !member with its own answer
     refuses its own answer if !member
+missingFields
+    calls entityMigrations
 moveApprovalOf
     test caller.kind !== "mcp_token" -> exits if caller.kind !== "mcp_token" with its own answer
     refuses { status: built.status } if !built.ok
@@ -1643,6 +1666,9 @@ phoneAcceptRefusal
 phoneApproveRefusal
     body a1962581
     calls audit
+planMustFit
+    calls compareWithDatabase
+    guard refuseUnconfirmedDrops(move, plan, live) [when move]
 prepare
     calls fetchSpecText
 prepareRealWorkerUpload
@@ -1685,6 +1711,10 @@ refuseTokenOnMembersRoute
 refuseTokenOnMyInvites
     body 9f9c19b5
     test caller.kind === "session" -> returned
+refuseUnconfirmedDrops
+    body a225ffec
+refuseUsedNames
+    body 3a472ba2
 releaseApproval
     calls recordStudioAuditLog
 removeMember
@@ -1704,6 +1734,8 @@ requireApproval
     refuses "APPROVAL_PENDING" if status === "pending"
 requireStudioSecret
     body c2bfd803
+resolveRunDataDb
+    calls applyPreviewDataSchema
 resolveStudioAuthSession
     body c88edad6
     calls createStudioBetterAuth
@@ -1740,6 +1772,8 @@ studioMcpInitializeResult
     test caller.kind === "mcp_token" -> returned
 studioMcpToolList
     test caller.kind === "mcp_token" -> returned
+typeRefusal
+    body 76b81fa4
 upsertPushSubscription
     calls prunePushSubscriptions
 verifyDeployTokenForRoute

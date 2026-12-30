@@ -12,6 +12,8 @@ export interface PersistedDeployedState {
   secretRefs?: Record<string, string>;
   appliedMigrations?: string[];
   appliedMigrationSql?: Record<string, string>;
+  /** Story 14.44: the entity tables as the database had them when Studio last had to read them, and what had run by then. */
+  tablesRead?: { migrations: string[]; tables: Record<string, string> };
   queues?: string[];
   cronTriggers?: string[];
   workflows?: Array<{ name: string; className: string }>;
