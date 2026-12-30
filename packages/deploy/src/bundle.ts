@@ -62,6 +62,11 @@ function projectIdentity(projectDir: string): string {
   }
 }
 
+/** Story 14.10: whether the assembled project offers OAuth sign-in for its /mcp (the entry serves the metadata path). */
+function offersMcpOAuth(projectDir: string): boolean {
+  return readFileSync(join(projectDir, "src", "index.ts"), "utf8").includes('app.get("/.well-known/oauth-protected-resource/mcp"');
+}
+
 /** Every file under a project's public/ folder as an asset (served at its path below public/), checked; [] when there is none. */
 function readAssetsDir(dir: string): AssetFile[] {
   if (!existsSync(dir)) return [];
@@ -302,7 +307,7 @@ export async function bundleWorker(options: BundleWorkerOptions): Promise<Worker
     ...(fixtures ? [`import { fixtureExecutors, fixtureManifests } from ${fixtures};`] : []),
     `const bricks = createDeployBricks({ ${deployOptions} });`,
     `export class ${WORKFLOW_CLASS} extends createGraphRunner(bricks) {}`,
-    `export default createGatedWorker({ app, demoHtml: ${JSON.stringify(demoHtml)}, extra: createProofRoutes({ registry: bricks.registry, executors: bricks.executors })${publicMode ? ", publicMode: true" : ""} });`,
+    `export default createGatedWorker({ app, demoHtml: ${JSON.stringify(demoHtml)}, extra: createProofRoutes({ registry: bricks.registry, executors: bricks.executors })${publicMode ? ", publicMode: true" : ""}${publicMode && offersMcpOAuth(projectDir) ? ", mcpOAuth: true" : ""} });`,
   ].join("\n");
 
   const result = await build({

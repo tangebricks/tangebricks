@@ -3,6 +3,13 @@
 `@tangebricks/sdk` stays at 0.0.0: it is consumed from this repository or as a packed tarball, and not yet from the public npm
 registry. Notable changes are listed here.
 
+## Story 14.10 — groundwork for OAuth sign-in at an app's `/mcp`
+
+- `createAppMcpHandler` takes an optional `oauth` (type `AppMcpOAuth`): a second authenticator for its own tokens, beside the
+  API keys, and the `WWW-Authenticate` answer. Without it the endpoint behaves exactly as before. No brick offers it yet.
+- `AppMcpCaller` may carry `userId` (named in the audit rows) and `limitKey` (what the request limit counts).
+- Type `ConnectedAppsEnder`: how an identity brick ends the apps connected in the sessions it revokes.
+
 ## Story 14.11 — recurring subscription events, beta
 
 - Types `SubscriptionEvent` and `SubscriptionWebhookVerification`, and the optional `PaymentGateway` method

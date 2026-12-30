@@ -2,6 +2,11 @@
 
 `@tangebricks/assembler` stays at 0.0.0. Notable changes are listed here.
 
+## Story 14.10 — groundwork for OAuth sign-in at `/mcp`
+
+- A first-party manifest may name `worker.mcpOAuth`: the entry then passes that export to the MCP handler and serves its two
+  metadata documents under `/.well-known`. Refused in an app without `/mcp`. An app without such a brick has the same entry.
+
 ## Story 14.5 — retired bricks
 
 - `Catalog.retired` lists bricks taken out for good, from `bricks/retired-bricks.json`, each with its replacement. It is

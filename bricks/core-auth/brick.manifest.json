@@ -861,6 +861,10 @@
           "accountDeletionGuard": {
             "$capability": "account-deletion-guard.accountDeletionGuard",
             "requiredWhen": "provided"
+          },
+          "connectedApps": {
+            "$capability": "connected-apps.connectedAppsEnder",
+            "requiredWhen": "provided"
           }
         }
       }

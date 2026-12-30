@@ -2,7 +2,7 @@
 import type { Catalog } from "./src/schemas.ts";
 
 export const catalog: Catalog = {
-  "catalogVersion": "50dd97e29d66ae487095fb5c5a0377eccd3eeb3515c70eccdaf4feb9ac552751",
+  "catalogVersion": "a428e80220e60cf0de04b825c01b26b355119a2b5284906607941e71995c1cb1",
   "bricks": {
     "agent-sandbox": {
       "manifest": {
@@ -1377,6 +1377,10 @@ export const catalog: Catalog = {
                 },
                 "accountDeletionGuard": {
                   "$capability": "account-deletion-guard.accountDeletionGuard",
+                  "requiredWhen": "provided"
+                },
+                "connectedApps": {
+                  "$capability": "connected-apps.connectedAppsEnder",
                   "requiredWhen": "provided"
                 }
               },

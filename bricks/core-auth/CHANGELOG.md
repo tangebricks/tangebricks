@@ -50,6 +50,9 @@
   refuses a session without it for a user with two-factor on. It only adds; nothing changes for users without it.
 - Sets the sdk's `secondFactor` request variable, which multi-workspace 2.2.0 reads for a workspace's two-factor rule.
 
+- `createAuthRoutes` takes `connectedApps` (capability `connected-apps`, story 14.10): signing out other sessions, or one of
+  them, then also ends the apps connected in those sessions. No brick provides it yet, and nothing changes without it.
+
 An app with its own sign-in page must handle `TWO_FACTOR_REQUIRED` and `#two-factor=` before its users turn this on; the
 reference app's page does. An app that offers the email change or account deletion must also ask these users for a code.
 
