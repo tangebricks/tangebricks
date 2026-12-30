@@ -54,17 +54,7 @@ import {
   revertToRevisionTool,
 } from "@tangebricks/mcp-server";
 import { studioMcpInitializeResult, studioMcpToolList } from "./mcp/connection.ts";
-import {
-  computePlanFingerprint,
-  decideApprovalRequest,
-  listApprovalRequests,
-  releaseApproval,
-  requireApproval,
-  summarizePlanMigrations,
-  sessionReviewerRefusal,
-} from "./approvals.ts";
-import type { ApprovalStatus } from "./approvals.ts";
-import { phoneApproveRefusal } from "./phone-decisions.ts";
+import { computePlanFingerprint, releaseApproval, requireApproval, summarizePlanMigrations } from "./approvals.ts";
 import { inboxTargetOf } from "./inbox-events.ts";
 import { authorizeOrgTokenCustody } from "./org-token-custody.ts";
 import { DEPLOYMENT_OF_PROJECT_ORG, refuseConnectingProject } from "./project-org.ts";
@@ -87,6 +77,7 @@ import {
 import { projectOwnsWorkspace, studioTelemetryScope } from "./telemetry-scope.ts";
 import { createConnectedProjectRoutes } from "./routes/connected-projects.ts";
 import { createChangeRoutes } from "./routes/changes.ts";
+import { createApprovalRoutes } from "./routes/approvals.ts";
 import { createBuildRoutes } from "./routes/build.ts";
 import { createCloudflareTokenRoutes } from "./routes/cloudflare-tokens.ts";
 import { createOpenApiRoutes } from "./routes/openapi.ts";
@@ -1729,109 +1720,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
   // Ops, the import of your own API, and proposals with their accept and reject: routes/changes.ts
   app.route("/", createChangeRoutes({ catalog, appOptions }));
 
-  // AD-V8: approval requests for destructive actions an MCP agent asked for. Listing is a read; approving and
-  // rejecting are a Studio session user's action with editor+ (builder, admin, owner). An MCP token is refused.
-  app.get("/api/projects/:project/approvals", async (c) => {
-    const resolved = await resolveStudioCaller(c.env, c.req.raw);
-    if (!resolved.ok) {
-      return c.json({ error: resolved.error }, 401);
-    }
-    const project = c.req.param("project");
-    if (!PROJECT_SLUG_PATTERN.test(project)) {
-      return c.json({ error: { code: "INVALID_PROJECT_SLUG", message: `Invalid project slug "${project}"` } }, 400);
-    }
-    const authz = await authorizeProjectAccess(c.env.STUDIO_DB, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id"));
-    if (!authz.ok) {
-      return c.json({ error: authz.error }, authz.status);
-    }
-    const statusParam = c.req.query("status");
-    const allowedStatuses: readonly ApprovalStatus[] = ["pending", "approved", "rejected", "consumed", "expired"];
-    const status = allowedStatuses.find((s) => s === statusParam);
-    const approvals = await listApprovalRequests(c.env.STUDIO_DB, authz.orgId, project, status);
-    return c.json({ project, approvals }, 200);
-  });
-
-  const handleApprovalDecision =
-    (decision: "approved" | "rejected") =>
-    async (c: { req: { raw: Request; param(name: string): string; header(name: string): string | undefined }; env: StudioApiEnv }) => {
-      const auditAction = decision === "approved" ? "project.approval.approve" : "project.approval.reject";
-      const resolved = await resolveStudioCaller(c.env, c.req.raw);
-      if (!resolved.ok) {
-        return Response.json({ error: resolved.error }, { status: 401 });
-      }
-      const project = c.req.param("project");
-      const approvalId = c.req.param("approvalId");
-      if (!PROJECT_SLUG_PATTERN.test(project)) {
-        return Response.json({ error: { code: "INVALID_PROJECT_SLUG", message: `Invalid project slug "${project}"` } }, { status: 400 });
-      }
-      const caller = resolved.caller;
-      const notReviewer = sessionReviewerRefusal(caller);
-      if (notReviewer || caller.kind !== "session") {
-        if (caller.kind === "mcp_token") {
-          await recordStudioAuditLog(c.env.STUDIO_DB, {
-            orgId: caller.orgId,
-            projectId: project,
-            actorType: caller.author.type,
-            actorId: caller.author.id,
-            action: auditAction,
-            status: "forbidden",
-            details: { code: "APPROVAL_SESSION_REQUIRED", approvalId },
-          });
-        }
-        return Response.json(notReviewer, { status: 403 });
-      }
-      const authz = await authorizeProjectAccess(c.env.STUDIO_DB, caller, project, "mutate", c.req.header("x-org-id"));
-      if (!authz.ok) {
-        await recordStudioAuditLog(c.env.STUDIO_DB, {
-          orgId: authz.orgId,
-          projectId: project,
-          actorType: caller.author.type,
-          actorId: caller.author.id,
-          action: auditAction,
-          status: "forbidden",
-          details: { code: authz.error.code, role: authz.role, approvalId },
-        });
-        return Response.json({ error: authz.error }, { status: authz.status });
-      }
-      if (!canMutateProject(authz.role)) {
-        return Response.json({ error: { code: "FORBIDDEN_ROLE", message: "Caller lacks mutate permission for project" } }, { status: 403 });
-      }
-      const fromPhone =
-        decision === "approved"
-          ? await phoneApproveRefusal({ db: c.env.STUDIO_DB, request: c.req.raw, orgId: authz.orgId, project, actor: caller.author, approvalId })
-          : null;
-      if (fromPhone) return Response.json(fromPhone, { status: 403 });
-      const decided = await decideApprovalRequest(
-        c.env.STUDIO_DB,
-        {
-          orgId: authz.orgId,
-          projectId: project,
-          approvalId,
-          decision,
-          userId: caller.userId,
-        },
-        { inbox: inboxTargetOf(c) },
-      );
-      await recordStudioAuditLog(c.env.STUDIO_DB, {
-        orgId: authz.orgId,
-        projectId: project,
-        actorType: caller.author.type,
-        actorId: caller.author.id,
-        action: auditAction,
-        status: decided.ok ? "succeeded" : "refused",
-        details: {
-          approvalId,
-          ...(decided.ok ? { gatedAction: decided.approval.action, env: decided.approval.env } : { code: decided.body.error.code }),
-        },
-      });
-      if (!decided.ok) {
-        return Response.json(decided.body, { status: decided.status });
-      }
-      return Response.json({ project, approval: decided.approval }, { status: 200 });
-    };
-
-  app.post("/api/projects/:project/approvals/:approvalId/approve", handleApprovalDecision("approved"));
-  app.post("/api/projects/:project/approvals/:approvalId/reject", handleApprovalDecision("rejected"));
+  // Approval requests: the list, approve and reject (routes/approvals.ts).
+  app.route("/", createApprovalRoutes());
 
   app.get("/api/projects/:project/activity", async (c) => {
     const resolved = await resolveStudioCaller(c.env, c.req.raw);
