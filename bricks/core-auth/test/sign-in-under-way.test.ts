@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { env } from "cloudflare:workers";
 import { Hono } from "hono";
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
@@ -135,10 +136,12 @@ function stepping(before: (sql: string) => Promise<void>, after: (sql: string) =
 /** Holds a request once, right before (or after) the first statement that matches, while `meanwhile` runs. */
 function holding(match: RegExp, meanwhile: () => Promise<unknown>, when: "before" | "after" = "before"): { DB: D1Like; ran: () => boolean } {
   let ran = false;
+  // Better Auth keeps a request's state in async storage: the other request must not find this one's.
+  const outside = AsyncLocalStorage.snapshot();
   const once = async (sql: string) => {
     if (ran || !match.test(sql)) return;
     ran = true;
-    await meanwhile();
+    await outside(meanwhile);
   };
   return { DB: when === "before" ? stepping(once) : stepping(async () => {}, once), ran: () => ran };
 }
@@ -579,4 +582,113 @@ test("a sign-in that its account's deletion overtakes gives no session", async (
   const other = new Browser();
   const res = await other.call("POST", "/login", { email: ADA, password: FIRST }, held.DB);
   expect([held.ran(), res.status >= 400, await other.signedIn(), await count("user"), await count("session")]).toEqual([true, true, false, 0, 0]);
+});
+
+test("of two first sign-ins with a provider that did not verify the email, neither stays once the email is proven", async () => {
+  answersOfGithub();
+  const [one, two] = [new Browser(), new Browser()];
+  let owner = new Browser();
+  // The second looked for the user before the first made it, so it goes on with that one.
+  let step = 0;
+  const DB = stepping(async (sql) => {
+    if (step === 0 && /insert into "user"/i.test(sql)) {
+      step = 1;
+      await github(one);
+    } else if (step === 1 && /insert into "account"/i.test(sql)) {
+      step = 2;
+      owner = await byCode();
+    }
+  });
+  await github(two, DB);
+  const again = new Browser();
+  await github(again);
+  expect([step, await one.signedIn(), await two.signedIn(), await again.signedIn(), await owner.signedIn()]).toEqual([2, false, false, false, true]);
+  expect([await count("account"), await count("session")]).toEqual([0, 1]);
+});
+
+test("a provider's sign-in rests on the account it came with, not on another one of that provider", async () => {
+  answersOfGithub(true);
+  const owner = new Browser();
+  await github(owner);
+  const replaced = () => run(`UPDATE "account" SET "accountId" = '777'`);
+  const held = holding(/insert into "session"/i, replaced);
+  const other = new Browser();
+  await github(other, held.DB);
+  expect([held.ran(), await other.signedIn(), await owner.signedIn(), await count("session")]).toEqual([true, false, true, 1]);
+});
+
+test("with two-factor on, a waiting sign-in ends with its provider, and one with an older hash with its password", async () => {
+  answersOfGithub(true);
+  await withPassword();
+  await github(new Browser());
+  const owner = await byCode();
+  await turnOnTwoFactor();
+  await github(new Browser());
+  expect(await count("verification", CHALLENGES)).toBe(1);
+  const linked = await db.prepare(`SELECT "id" FROM "account" WHERE "providerId" = 'github'`).first<{ id: string }>();
+  const res = await owner.call("POST", "/unlink-account", { providerId: "github", accountId: linked!.id });
+  expect([res.status, await count("verification", CHALLENGES)], res.text).toEqual([200, 0]);
+
+  await inTheOldFormat();
+  const token = await resetToken();
+  const reset = () => new Browser().call("POST", "/reset-password", { token, newPassword: SECOND });
+  const held = holding(/^batch$/, reset);
+  expect((await new Browser().call("POST", "/login", { email: ADA, password: FIRST }, held.DB)).status).toBe(403);
+  expect([held.ran(), await count("verification", CHALLENGES)]).toEqual([true, 0]);
+});
+
+test.each([true, false])(
+  "a password change goes on when a sign-in renews the format of the old hash meanwhile (others signed out: %s)",
+  async (revokeOtherSessions) => {
+    await withPassword();
+    await inTheOldFormat();
+    const owner = await byCode();
+    const held = holding(/^UPDATE "account" SET "password" = \?4/, () => login(FIRST));
+    const res = await owner.call("POST", "/change-password", { currentPassword: FIRST, newPassword: SECOND, revokeOtherSessions }, held.DB);
+    expect([held.ran(), res.status, await owner.signedIn()], res.text).toEqual([true, 200, true]);
+    expect([(await login(FIRST)).status, (await login(SECOND)).status]).toEqual([401, 200]);
+  },
+);
+
+test(
+  "the same password change sent twice keeps the user signed in, in every order of the steps",
+  async () => {
+    const orders = await everyOrder(async () => {
+      await withPassword();
+      const owner = await byCode();
+      const change: Step = (DB) => owner.call("POST", "/change-password", { currentPassword: FIRST, newPassword: SECOND, revokeOtherSessions: true }, DB);
+      return {
+        one: change,
+        two: change,
+        check: async (one, two) => {
+          expect([one, two]).toContain(200);
+          // One that reads its session only after the other replaced it is told to sign in, and clears the cookie.
+          if (one === 200 && two === 200) expect(await owner.signedIn()).toBe(true);
+          expect([await count("session"), (await login(SECOND)).status]).toEqual([1, 200]);
+        },
+      };
+    });
+    expect(orders).toBeGreaterThan(20);
+  },
+  MINUTES,
+);
+
+test("an email change whose answer was lost is finished, also when its session ended since", async () => {
+  await withPassword();
+  const owner = await byCode();
+  await owner.call("POST", "/email-change/request", { newEmail: NEW });
+  let writes = 0;
+  const DB = new Proxy(db as any, {
+    get: (target, key) => {
+      if (key !== "batch") return typeof target[key] === "function" ? target[key].bind(target) : target[key];
+      return async (statements: object[]) => {
+        const answer = await target.batch(statements);
+        if (statements.length !== 3 || ++writes > 1) return answer;
+        await run('DELETE FROM "session"');
+        return lost();
+      };
+    },
+  });
+  const res = await owner.call("POST", "/email-change/confirm", { newEmail: NEW, code: mailed(NEW, /\b(\d{6})\b/) }, DB);
+  expect([writes, res.status, await count("user", `"email" = '${NEW}'`), sent.at(-1)!.kind], res.text).toEqual([2, 200, 1, "email-changed"]);
 });

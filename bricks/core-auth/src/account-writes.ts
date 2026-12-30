@@ -23,6 +23,11 @@ export interface AccountWriteRules {
   emailOf: (userId: string | null) => string | undefined;
   /** The stored hash the request's password was checked against, if it was. */
   verifiedPassword: () => string | undefined;
+  /**
+   * Asked when another hash is stored than the one checked: "same" when it is of the password that was checked (its format was
+   * renewed), "done" when it is of the new one already (the same change was sent twice).
+   */
+  replacedBy: (stored: string) => Promise<"same" | "done" | null>;
   /** Told after a password was stored. */
   onPassword: (hash: string) => void;
   /** Told of each user the request makes. */
@@ -88,16 +93,27 @@ export function checkedWrites(database: Database, db: D1Like, rules: AccountWrit
     const [id, userId] = [value("id") ?? null, value("userId") ?? null];
     const email = rules.emailOf(typeof userId === "string" ? userId : null) ?? null;
     const before = rules.verifiedPassword() ?? null;
-    // The new hash counts too: it is there when the first answer was lost and the statement runs again.
-    const update = db
-      .prepare(
-        `UPDATE "account" SET "password" = ?1, "updatedAt" = ?2 WHERE "providerId" = 'credential' AND "accountId" = "userId" ` +
-          `AND (?3 IS NULL OR "id" = ?3) AND (?4 IS NULL OR "userId" = ?4) AND (?5 IS NULL OR "password" IN (?5, ?1)) ` +
-          `AND (?6 IS NULL OR EXISTS (SELECT 1 FROM "user" u WHERE u."id" = "account"."userId" AND u."email" = ?6))`,
-      )
-      .bind(hash, new Date().toISOString(), id, userId, before, email);
     if (id === null && userId === null) throw passwordNotSet();
-    const changes = Number((await withD1Retry(() => update.run())).meta?.changes ?? 0);
+    const theirs =
+      `"providerId" = 'credential' AND "accountId" = "userId" AND (?1 IS NULL OR "id" = ?1) AND (?2 IS NULL OR "userId" = ?2) ` +
+      `AND (?3 IS NULL OR EXISTS (SELECT 1 FROM "user" u WHERE u."id" = "account"."userId" AND u."email" = ?3))`;
+    // The new hash counts too: it is there when the first answer was lost and the statement runs again.
+    const write = async (expected: string | null) => {
+      const update = db
+        .prepare(`UPDATE "account" SET "password" = ?4, "updatedAt" = ?5 WHERE ${theirs} AND (?6 IS NULL OR "password" IN (?6, ?4))`)
+        .bind(id, userId, email, hash, new Date().toISOString(), expected);
+      return Number((await withD1Retry(() => update.run())).meta?.changes ?? 0);
+    };
+    let changes = await write(before);
+    if (changes === 0 && before !== null) {
+      const row = await db.prepare(`SELECT "password" FROM "account" WHERE ${theirs}`).bind(id, userId, email).first<{ password: string | null }>();
+      const replaced = row?.password ? await rules.replacedBy(row.password) : null;
+      if (replaced === "done") {
+        rules.onPassword(row!.password!);
+        return 1;
+      }
+      if (replaced === "same") changes = await write(row!.password);
+    }
     if (changes === 0) throw passwordNotSet();
     rules.onPassword(hash);
     return changes;

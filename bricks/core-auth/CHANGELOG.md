@@ -76,12 +76,14 @@ reference app's page does. An app that offers the email change or account deleti
 - Every sign-in method now checks, once its session is stored, that what it rests on is still the user's: the email, the
   password, the passkey or the provider (story 14.39). When it changed meanwhile, the user signs in again.
 - A password is stored only while the account is as the request read it. A sign-up, password change or password reset that
-  is overtaken by another change answers an error and stores nothing: `USER_ALREADY_EXISTS` for `/auth/signup`, and 409
-  `PASSWORD_NOT_CHANGED` for a change or a reset. The user tries again. An app that shows its own text for these errors may
-  want one for the new code.
+  is overtaken by another change answers an error and stores no password: `USER_ALREADY_EXISTS` for `/auth/signup`, and for a
+  change or a reset 409 `PASSWORD_NOT_CHANGED` or the answer to an ended session or a used link. The user signs in and tries
+  again. An app that shows its own text for these errors may want one for the new code.
 - When an account's email is proven for the first time, by an emailed code, a link or a password reset, the sign-in methods and
-  sessions from before go in the same database step. After a reset, the new password stays. A provider that had not verified
-  the email can be linked again.
+  sessions from before go in the same database step. After a reset, the new password stays. New for a reset: a user who began
+  with a provider that had not verified their email signs in with the new password or a code from then on, and can link
+  the provider once it has verified that email.
+- Unlinking a provider also ends sign-ins waiting for a second step.
 - An email change is one database step with the end of the other sessions, and needs its own session to be there still (401
   otherwise).
 - A password change with `revokeOtherSessions` also ends password-reset links still in the mail and sign-ins waiting for a

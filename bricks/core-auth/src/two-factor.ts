@@ -157,8 +157,9 @@ export interface PendingSecondFactor {
   remember: boolean;
   /** Where a browser that is being redirected (OAuth, a link) was going. */
   returnTo?: string;
-  /** The provider the first step was made with, if it was one. */
+  /** The provider the first step was made with, if it was one, and the id of the account there. */
   provider?: string | undefined;
+  accountId?: string | undefined;
   /** The user's email as the first step found it. */
   email?: string | undefined;
   /** The stored hash the first step's password was checked against, if it was one. */
@@ -179,8 +180,8 @@ export async function createChallenge(db: D1Like, pending: PendingSecondFactor):
   const expiresAt = new Date(now + TWO_FACTOR_CHALLENGE_SECONDS * 1000).toISOString();
   // Nothing is stored when what the first step rests on is no longer the user's (stories 14.9, 14.36 and 14.39: the provider
   // was unlinked, the email or the password changed), so its challenge answers as an expired one.
-  const { provider, email, password } = pending;
-  const grounds = groundsSql({ provider, email, password });
+  const { provider, accountId, email, password } = pending;
+  const grounds = groundsSql({ provider, accountId, email, password });
   await db.batch([
     db.prepare(`DELETE FROM "verification" WHERE "value" = ? AND "identifier" LIKE '${CHALLENGE_PREFIX}%' AND "expiresAt" < ?`).bind(pending.userId, at),
     db
@@ -192,6 +193,10 @@ export async function createChallenge(db: D1Like, pending: PendingSecondFactor):
   ]);
   return { token, expiresAt };
 }
+
+/** Ends every sign-in of a user that waits for its second step. */
+export const endChallengesStatement = (db: D1Like, userId: string) =>
+  db.prepare(`DELETE FROM "verification" WHERE "value" = ? AND "identifier" LIKE '${CHALLENGE_PREFIX}%'`).bind(userId);
 
 /** The user a live challenge is for, or null. */
 export async function findChallenge(db: D1Like, token: string): Promise<{ userId: string; email: string; remember: boolean } | null> {

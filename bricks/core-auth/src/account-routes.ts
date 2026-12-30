@@ -163,11 +163,10 @@ export function registerAccountRoutes(router: Hono<AuthAppEnv>, options: Account
       if (refused.code && BAD_CODE.has(refused.code)) {
         return c.json({ error: { code: "INVALID_CODE", message: "the code is wrong, expired or already used: ask for a new one" } }, 400);
       }
-      // Story 14.39: this session was ended meanwhile, so nothing was changed.
-      if (res.status === 401) return noSession(c);
       // An error after the write (a lost connection, say) must not skip what follows a change: ask the database.
       const row = await c.env.DB.prepare('SELECT "email" FROM "user" WHERE "id" = ?').bind(current.userId).first<{ email: string }>();
       if (row?.email !== parsed.data.newEmail.toLowerCase()) {
+        if (res.status === 401) return noSession(c); // Story 14.39: this session was ended meanwhile.
         if (res.status >= 500) return c.json({ error: { code: "EMAIL_CHANGE_FAILED", message: "the email was not changed: try again" } }, 500);
         return c.json({ error: { code: "EMAIL_CHANGE_FAILED", message: "the email was not changed: that address may already have an account" } }, 409);
       }

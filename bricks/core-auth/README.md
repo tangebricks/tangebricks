@@ -114,8 +114,8 @@ curl -X POST "$APP/api/auth/magic-link/confirm" -H "Origin: $APP" -H "Content-Ty
   URL (and so the GitHub OAuth redirect URI) stays the request's origin.
 - **Sessions.** A completed reset ends every session of that user and marks the email verified (the reset proved
   control of the mailbox), so a later sign-in link keeps the new password. If the email was never verified before, the
-  provider sign-ins and passkeys from before go too. A sign-in, sign-up or password change that is under way while the
-  password or the email changes fails; a refused password change or reset answers 409 `PASSWORD_NOT_CHANGED`. The first sign-in by link to an account whose
+  provider sign-ins and passkeys from before go too. A sign-in fails when what it uses (the email, the password, the passkey
+  or the provider account) is changed or removed while it is under way; a refused password change or reset answers 409 `PASSWORD_NOT_CHANGED`. The first sign-in by link to an account whose
   email was never verified removes its password and other sign-in methods and ends its sessions (Better Auth's defence
   against an account someone else pre-registered with that email), then marks the email verified. A browser still
   holding a revoked session cookie can use core-auth's own `/api/auth/*` endpoints (sign in again); every other route

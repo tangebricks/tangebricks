@@ -37,22 +37,27 @@ export interface SignInGrounds {
   email?: string | undefined;
   /** The stored hash its password was checked against, or stored as. */
   password?: string | undefined;
-  /** The provider it came through. */
+  /** The provider it came through, and the id of its account there. */
   provider?: string | undefined;
+  accountId?: string | undefined;
   /** The credential id of its passkey. */
   passkey?: string | undefined;
 }
 
 /** The SQL of `grounds` for the user `u`, for use after a WHERE. */
 export function groundsSql(grounds: SignInGrounds): { sql: string; values: unknown[] } {
-  const parts: Array<[string, unknown]> = [
+  const parts: Array<[string, ...unknown[]]> = [
     ['u."email" = ?', grounds.email],
     [`EXISTS (SELECT 1 FROM "account" WHERE "userId" = u."id" AND "providerId" = 'credential' AND "password" = ?)`, grounds.password],
-    ['EXISTS (SELECT 1 FROM "account" WHERE "userId" = u."id" AND "providerId" = ?)', grounds.provider],
+    [
+      'EXISTS (SELECT 1 FROM "account" WHERE "userId" = u."id" AND "providerId" = ? AND "accountId" = COALESCE(?, "accountId"))',
+      grounds.provider,
+      grounds.accountId ?? null,
+    ],
     ['EXISTS (SELECT 1 FROM "passkey" WHERE "userId" = u."id" AND "credentialID" = ?)', grounds.passkey],
   ];
   const asked = parts.filter(([, value]) => value !== undefined);
-  return { sql: ['u."id" = ?', ...asked.map(([sql]) => sql)].join(" AND "), values: asked.map(([, value]) => value) };
+  return { sql: ['u."id" = ?', ...asked.map(([sql]) => sql)].join(" AND "), values: asked.flatMap(([, ...values]) => values) };
 }
 
 /** Run after a sign-in made a session: removes it when what the sign-in rests on is no longer the user's. True when it is gone. */
