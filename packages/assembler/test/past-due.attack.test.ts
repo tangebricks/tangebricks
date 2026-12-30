@@ -156,4 +156,26 @@ describe("a plan a provider subscription pays for, in an assembled app", () => {
     expect(await mails()).toHaveLength(5);
     expect(await plan("alice", ws.a)).toBe("free/active");
   });
+
+  test("a change and a cancel of the plan are each limited per workspace, by the manifest's own buckets", async () => {
+    // Without a linked subscription, so nothing asks the provider.
+    await db.prepare("DELETE FROM sub_provider_links").run();
+    const minute = () => Math.floor(Date.now() / 60_000);
+    for (const [path, bucket, body] of [
+      ["/api/subscriptions/change", "plans-change", { planId: "free" }],
+      ["/api/subscriptions/cancel", "plans-cancel", {}],
+    ] as const) {
+      const limited = { ...bindings, PX_RATE_LIMITS: JSON.stringify({ [bucket]: { limit: 2, windowSeconds: 60 } }) };
+      const send = async (user: string, id: string) => (await call(app!, "POST", path, { user, ws: id, body, env: limited })).status;
+      // Windows follow the clock, so a round that crosses a minute is done again.
+      let seen: number[] = [];
+      for (let round = 0; round < 3; round += 1) {
+        await db.prepare("DELETE FROM px_rate_limits").run();
+        const window = minute();
+        seen = [await send("alice", ws.a), await send("alice", ws.a), await send("alice", ws.a), await send("mallory", ws.b)];
+        if (minute() === window) break;
+      }
+      expect(seen, path).toEqual([200, 200, 429, 200]);
+    }
+  });
 });

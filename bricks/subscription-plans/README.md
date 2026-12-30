@@ -81,7 +81,9 @@ package. A host can pass its own `gateway` route option instead.
 curl -X POST "$APP/api/subscriptions/checkout" -b cookies.txt -H "Origin: $APP" -H "x-workspace-id: $WS" \
   -H "Content-Type: application/json" -d '{"planId":"pro","customerPhone":"9999999999"}'
 # -> 201 { "order": { "orderId", "planId", "amountMinor", "currency", "status": "pending" }, "order_id", "payment_session_id",
-#          "replaces_plan": { "plan_id", "paid_through" } }   only when another paid plan would be given up
+#          "replaces_plan": { "plan_id", "paid_through" },    only when another paid plan would be given up
+#          "other_subscriptions": ["sub_..."],                only when a recurring subscription has not ended (beta)
+#          "open_checkouts": ["team"] }                       only when a checkout for another plan is still open
 ```
 
 - **Plans by configuration.** Each `planCatalog` entry makes that plan exist with exactly that price and interval (its
@@ -90,12 +92,16 @@ curl -X POST "$APP/api/subscriptions/checkout" -b cookies.txt -H "Origin: $APP" 
 - **Default tier.** The default tier (`defaultTier`) must be a free plan. The routes refuse to build when `planCatalog`
   prices it above 0. Provisioning refuses a default plan priced above 0 and inserts nothing, so no workspace is ever put
   on a priced plan without a payment.
+- **A plan canceled at once is given up.** Bought again, it starts when it is paid. After a cancel at the period's end it follows the period
+  that still runs.
 - **Checkout.** `POST /subscriptions/checkout { planId, customerPhone? }` records a pending plan order
   (`sub_plan_orders`) with the plan's current price, interval and `planCredits`, the configured currency and the caller,
   and creates the provider order for exactly that amount. Nothing about the subscription changes. Renewing the plan the workspace holds
   is allowed. When the workspace holds another plan paid once (or assigned by your code), the answer has `replaces_plan`: that plan ends as soon as this
-  one is paid, and the time left until its `paid_through` is not carried over. It says how things stand at that moment, so a second checkout that is still open is not in it. A
-  linked recurring subscription (beta, below) is not named: it is kept, and goes on being charged at the provider unless it was canceled.
+  one is paid, and the time left until its `paid_through` is not carried over. It says how things stand at that moment.
+  `open_checkouts` names the other plans with a checkout from the last 30 minutes that is not paid yet: if both are paid, the later payment
+  counts, so ask the customer to finish only one. `other_subscriptions` lists the recurring subscriptions (beta, below) that have not ended at the
+  provider: this payment does not end them, and they go on being charged unless they were canceled.
 
   | Answer | When |
   | --- | --- |

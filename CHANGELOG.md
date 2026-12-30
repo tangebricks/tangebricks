@@ -315,6 +315,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   month. The order now keeps the interval and the plan credits it was started with. Open checkouts from before the upgrade
   still complete. Migration 0007 only adds columns and an index. The checkout also answers `replaces_plan` when the payment
   would end another paid plan early: show it to your customer. Guide: [subscription-plans](docs/bricks/subscription-plans.md).
+- **A plan paid once, canceled at once and bought again starts when it is paid** (subscription-plans 5.0.0), no longer at the end of the
+  canceled period. One order whose credits cannot be granted no longer holds up those of the others, and changing or canceling a
+  plan is limited to 20 requests a minute for each workspace.
 - **A free switch between paid plans stays within one interval** (subscription-plans 5.0.0, a major). `POST
   /subscriptions/change` compared the bare prices, so a customer on a plan of 9000 a year could switch for free to one of 4900 a
   month for the rest of the year. A switch from a paid plan to a priced one with another interval (monthly, yearly, paid once) now

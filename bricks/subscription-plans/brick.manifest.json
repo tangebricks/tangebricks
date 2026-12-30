@@ -35,6 +35,22 @@
     },
     {
       "method": "POST",
+      "path": "/subscriptions/change",
+      "bucket": "plans-change",
+      "limit": 20,
+      "windowSeconds": 60,
+      "key": "workspace"
+    },
+    {
+      "method": "POST",
+      "path": "/subscriptions/cancel",
+      "bucket": "plans-cancel",
+      "limit": 20,
+      "windowSeconds": 60,
+      "key": "workspace"
+    },
+    {
+      "method": "POST",
       "path": "/subscriptions/start",
       "bucket": "plans-start",
       "limit": 10,
