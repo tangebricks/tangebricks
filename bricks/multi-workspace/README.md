@@ -27,16 +27,18 @@ named in the path gets 404, so a workspace's existence never leaks. Writes on a 
 | `PATCH /workspaces/:id/members/:userId` `{ role }` | see below | Sets a member's role. |
 | `DELETE /workspaces/:id/members/:userId` | strictly higher rank, or self | Removes a member; never the last owner (409 `LAST_OWNER`). |
 | `POST /workspaces/:id/invites` `{ role?, email?, expiresInSeconds? }` | admin, owner | A single-use invite at or below the caller's role. |
-| `GET /workspaces/:id/invites` | admin, owner | Unused invites, each with `expiresAt` and `expired`. |
+| `GET /workspaces/:id/invites` | admin, owner | Unused invites, each with `expiresAt`, `expired` and `revoked`. |
 | `DELETE /workspaces/:id/invites/:token` | admin, owner | Revokes an unused invite (404 if there is none). |
-| `GET /workspaces/invites/mine` | anyone | Unused, unexpired invites addressed to the caller's email, with the workspace name. |
+| `GET /workspaces/invites/mine` | anyone | Unused invites addressed to the caller's email that can still be accepted, with the workspace name. |
 | `POST /workspaces/invites/:token/accept` | anyone | Joins the workspace with the invite's role. |
 
 - **Invites.** `email` (optional) is stored lower-cased; only a caller whose `user.email` matches it, ignoring
   case, can accept (403 `INVITE_EMAIL_MISMATCH`), and it shows in that caller's `/workspaces/invites/mine`.
   `expiresInSeconds` (optional, 60 seconds to 90 days) sets `expiresAt` (ISO-8601, UTC); past it, accept answers 410
   `INVITE_EXPIRED`. Without them an invite is open to anyone with the token and never expires. An invite whose inviter
-  is no longer a member at or above its role is revoked (403 `INVITE_REVOKED`). Accept never changes an existing
+  is no longer a member at or above its role is revoked (403 `INVITE_REVOKED`), and it belongs to the membership it was made
+  in: when the inviter leaves and joins again, they make a new one. `GET /workspaces/:id/invites` marks such invites
+  `revoked: true`. Accept never changes an existing
   member's role (409 `ALREADY_MEMBER`).
 - **Roles.** `PATCH /workspaces/:id/members/:userId` needs a caller ranking strictly above both the member's current
   role and the new one. So an owner moves members and admins between `member` and `admin`, and an admin cannot promote

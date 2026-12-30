@@ -244,6 +244,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   removed or deletes their account, the keys they made end for good. After the upgrade, keys made before their creator's
   current membership answer 401; `GET /api/api-keys` shows them as `stopped_reason: "membership_ended"`, so replace those.
   Other keys go on. Guide: [public-api-keys](docs/bricks/public-api-keys.md).
+- **An open invite belongs to its maker's current membership** (multi-workspace 2.2.0). If the person who made one left the
+  workspace and joined again since, it answers `INVITE_REVOKED`: make a new one. `GET /api/workspaces/:id/invites` marks such
+  invites `revoked: true`. Other invites go on, and there is no migration. If your app
+  keeps its members behind SQL views, check their times first: see [the guide](docs/adopting-existing-tables.md).
 - **The repository's GitHub Actions workflows are locked down.** Every action is pinned to a commit SHA, each job gets
   only the token permissions it needs (`id-token: write` only in the job that publishes to npm, which no longer uses a
   shared cache), and the evidence workflow no longer pastes a branch name into a script. CI fails on a high-severity

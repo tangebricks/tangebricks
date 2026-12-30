@@ -198,11 +198,15 @@ export async function findChallenge(db: D1Like, token: string): Promise<{ userId
   return row ? { userId: row.value, email: row.email, remember: !token.endsWith(".session") } : null;
 }
 
-/** Ends a challenge; false when another request already did. */
-export async function consumeChallenge(db: D1Like, token: string): Promise<boolean> {
-  const res = await db
-    .prepare('DELETE FROM "verification" WHERE "identifier" = ?')
-    .bind(await challengeId(token))
-    .run();
-  return Number(res.meta?.changes ?? 0) === 1;
+/**
+ * Ends a challenge for the session it was finished with. False, and that session is gone, when the challenge was not there any
+ * more: another request finished it, or the user's access was ended meanwhile (`endAccessStatements`).
+ */
+export async function endChallenge(db: D1Like, token: string, sessionId: string): Promise<boolean> {
+  const id = await challengeId(token);
+  const [, ended] = await db.batch([
+    db.prepare('DELETE FROM "session" WHERE "id" = ? AND NOT EXISTS (SELECT 1 FROM "verification" WHERE "identifier" = ?)').bind(sessionId, id),
+    db.prepare('DELETE FROM "verification" WHERE "identifier" = ?').bind(id),
+  ]);
+  return Number(ended?.meta?.changes ?? 0) > 0;
 }
