@@ -29,6 +29,7 @@ export const AUDIT_ACTION_WORDS: ReadonlyArray<[prefix: string, words: string]> 
   ["cloudflare_token.use", "Used the Cloudflare connection"],
   ["cloudflare_token.", "Changed the Cloudflare connection"],
   ["connection.", "Changed a connection"],
+  ["oauth_client.", "Changed an app's sign-in client"],
   ["secret.", "Changed a secret"],
   ["org.mcp_token.", "Changed an agent's access"],
   ["data_browser.", "Changed records"],

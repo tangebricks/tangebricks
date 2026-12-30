@@ -9,6 +9,7 @@ import type { D1Like, Executor } from "@tangebricks/sdk";
 import { upsertSealedConnection } from "@tangebricks/runtime";
 import approvalsSql from "../migrations/0006_approval_requests.sql?raw";
 import { app as studioApp, createStudioApiApp } from "../src/index.ts";
+import { TEST_CLIENT, giveOAuthClient } from "./oauth-client.ts";
 import type { StudioApiEnv } from "../src/index.ts";
 import { ensureStudioD1Schema } from "../src/blueprint-do.ts";
 import { secretsLeftNote, secretsOfRollback } from "../src/secret-scope.ts";
@@ -36,7 +37,15 @@ type Answer = { status: number; text: string; body: Record<string, any> };
 
 async function call(
   path: string,
-  options: { method?: string; token?: string; orgId?: string; body?: unknown; app?: { fetch: typeof studioApp.fetch }; headers?: Record<string, string> } = {},
+  options: {
+    method?: string;
+    token?: string;
+    orgId?: string;
+    body?: unknown;
+    app?: { fetch: typeof studioApp.fetch };
+    headers?: Record<string, string>;
+    env?: StudioApiEnv;
+  } = {},
 ): Promise<Answer> {
   const headers = new Headers(options.headers);
   if (options.token) headers.set("authorization", `Bearer ${options.token}`);
@@ -48,7 +57,7 @@ async function call(
       headers,
       ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
     }),
-    TEST_ENV,
+    options.env ?? TEST_ENV,
   );
   const text = await res.text();
   let body: Record<string, any> = {};
@@ -68,6 +77,7 @@ async function world(options: { deployable?: boolean } = {}): Promise<World> {
   expect(signUp.status, signUp.text).toBe(201);
   const token = signUp.body.token as string;
   const orgId = (await call("/api/orgs", { token, body: { name: "Run Org", slug: `rc-${suffix}` } })).body.id as string;
+  await giveOAuthClient(TEST_ENV, orgId);
   const project = `rc-${suffix}`;
   expect((await call(`/api/orgs/${orgId}/projects`, { token, body: { project } })).status).toBe(201);
   if (options.deployable) {
@@ -182,6 +192,45 @@ describe("a run in Studio and the project's stored connections", () => {
     const again = await post(w, `runs/${runId}/rerun`, { fromNodeId: "n_debit", ...STEPS });
     expect(again.body.runStatus, again.text).toBe("succeeded");
     expect(lookups).toEqual(["given"]);
+  });
+
+  it("each of them renews an expired sign-in with the organization's own client, and shows no secret of it", async () => {
+    const w = await runnable();
+    const asked: Array<string | null> = [];
+    const env = {
+      ...TEST_ENV,
+      __OAUTH_FETCHER: (async (input: unknown, init?: RequestInit) => {
+        const form = new URLSearchParams(String(init?.body));
+        asked.push(form.get("client_secret"));
+        expect(String(input)).toBe("https://slack.com/api/oauth.v2.access");
+        return Response.json({ access_token: "renewed_value_1234", refresh_token: "refresh_value_1234", expires_in: 3600 });
+      }) as unknown as typeof fetch,
+    } as StudioApiEnv;
+    const runId = `run_${w.project}`;
+    const ways: Array<[string, Record<string, unknown>]> = [
+      ["workflows/wf_probe/nodes/n_debit/test-step", { input: {} }],
+      ["workflows/wf_probe/runs", { runId, ...STEPS }],
+      [`runs/${runId}/rerun`, { fromNodeId: "n_debit", ...STEPS }],
+    ];
+    for (const [path, body] of ways) {
+      await keep(w.project, {
+        authType: "oauth2",
+        expiresAt: 1000,
+        credentials: { accessToken: "old_value_1234", refreshToken: "refresh_value_1234", oauthClientId: TEST_CLIENT.clientId },
+      });
+      lookups.length = 0;
+      const res = await call(`/api/projects/${w.project}/${path}`, {
+        token: w.token,
+        orgId: w.orgId,
+        body: { workspaceId: "ws_run", ...body },
+        app: probing,
+        env,
+      });
+      expect(res.status, res.text).toBe(200);
+      expect(lookups, path).toEqual(["given"]);
+      expect(res.text).not.toContain(TEST_CLIENT.clientSecret);
+    }
+    expect(asked).toEqual(ways.map(() => TEST_CLIENT.clientSecret));
   });
 
   it("a step the request does not name is refused one and says why; a list that is not step ids runs nothing", async () => {

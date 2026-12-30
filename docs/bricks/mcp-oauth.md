@@ -48,7 +48,7 @@ More in the brick's [README](../../bricks/mcp-oauth/README.md).
 
 ## Conformance
 
-Behaviour test `bricks/mcp-oauth/test/mcp-oauth.test.ts`: executed and passed; 12 tests run, 0 skipped, 92 assertions. The checks are described in the [brick conformance kit](../brick-conformance-kit.md).
+Behaviour test `bricks/mcp-oauth/test/mcp-oauth.test.ts`: executed and passed; 12 tests run, 0 skipped, 89 assertions. The checks are described in the [brick conformance kit](../brick-conformance-kit.md).
 
 Skipped conformance checks: none.
 

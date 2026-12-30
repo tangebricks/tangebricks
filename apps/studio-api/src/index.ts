@@ -1,9 +1,7 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
-import { STUDIO_PREVIEW_WORKSPACE } from "./preview-workspace.ts";
-import { entityAddColumnStatements } from "./entity-evolution.ts";
 import { z } from "zod";
-import { createHttpGuard, isProductionEnvironment, tableName as entityTableName } from "@tangebricks/sdk";
+import { createHttpGuard, tableName as entityTableName } from "@tangebricks/sdk";
 import type { D1Like, Executors } from "@tangebricks/sdk";
 import {
   DEFAULT_CATALOG_VERSION,
@@ -12,23 +10,13 @@ import {
   computeBuildHash,
   computeCodeHash,
   computeGraphHash,
-  enabledSchedules,
-  availableUpgrades,
-  buildUpgradeReview,
-  isReadableLock,
-  isUpgradeAcknowledged,
   lockOfFiles,
-  lockUpgrades,
-  secretDeclarations,
   sha256Hex,
-  sha256Sync,
   upgradeRefusals,
   withHighWaterMarks,
 } from "@tangebricks/assembler";
-import type { ArtifactHashes, Catalog, CompositeBuildHashInput, ProjectLock, UpgradeRefusal, UpgradeReview } from "@tangebricks/assembler";
+import type { ArtifactHashes, Catalog, CompositeBuildHashInput, ProjectLock } from "@tangebricks/assembler";
 import { catalog as shippedCatalog } from "@tangebricks/assembler/catalog";
-// Story 6.3: the bricks' release notes for the upgrade review (kept out of the catalog module the MCP Worker bundles)
-import { brickChangelogs } from "@tangebricks/assembler/changelogs";
 import {
   catalogForState,
   PROJECT_SLUG_PATTERN,
@@ -78,7 +66,7 @@ import {
   revertApprovalBinding,
 } from "./approval-gate.ts";
 import { projectHasLiveProduction } from "./live-production.ts";
-import { projectSecrets, requireTelemetrySecret, signingSecretNotConfigured } from "./project-signing.ts";
+import { projectSecrets, requireTelemetrySecret } from "./project-signing.ts";
 import {
   getProjectAssembleCount,
   getStudioSandboxPlatform,
@@ -89,7 +77,6 @@ import {
 } from "./studio-sandbox-platform.ts";
 import { studioTelemetryScope } from "./telemetry-scope.ts";
 import { isTestOrDevelopmentEnvironment } from "./test-environment.ts";
-import { resolveProjectPreviewWorkspace } from "./project-workspace.ts";
 import { createConnectedProjectRoutes } from "./routes/connected-projects.ts";
 import { createChangeRoutes } from "./routes/changes.ts";
 import { createApprovalRoutes } from "./routes/approvals.ts";
@@ -99,18 +86,21 @@ import { createBuildRoutes } from "./routes/build.ts";
 import { createCloudflareTokenRoutes } from "./routes/cloudflare-tokens.ts";
 import { createConnectionOAuthRoutes } from "./routes/connection-oauth.ts";
 import { createConnectionRoutes } from "./routes/connections.ts";
+import { createOAuthClientRoutes } from "./routes/oauth-clients.ts";
 import { createOpenApiRoutes } from "./routes/openapi.ts";
 import { createOnboardingRoutes } from "./routes/onboarding.ts";
 import { createTelemetryRoutes } from "./routes/telemetry.ts";
+import { createPinRoutes, createTestStepRoutes } from "./routes/test-step.ts";
 import { createHealthRoutes } from "./routes/health.ts";
 import { createLogRoutes } from "./routes/logs.ts";
 import { createProjectRoutes } from "./routes/projects.ts";
 import { createProjectListRoutes } from "./routes/project-list.ts";
-import { moveApprovalOf, moveDestination, plannedEnvironment, refuseChangedMove, stoppedAtProduction } from "./move-approval.ts";
+import { moveApprovalOf, moveDestination, refuseChangedMove, stoppedAtProduction } from "./move-approval.ts";
 import { recordedAfter } from "./recorded-after.ts";
 import { createProjectHistoryRoutes } from "./routes/project-history.ts";
 import { createProjectSettingsRoutes } from "./routes/project-settings.ts";
 import { createPushRoutes } from "./routes/push.ts";
+import { createRerunRoutes, createRunRoutes } from "./routes/runs.ts";
 import { createSecretRoutes } from "./routes/secrets.ts";
 import type { BlueprintAuthor, BlueprintClient, StudioRequestFn } from "@tangebricks/mcp-server";
 import {
@@ -139,8 +129,6 @@ import {
   projectDataStoreNotConfigured,
   projectStateUnavailable,
   projectTestStoreStatus,
-  resolveProjectDataStore,
-  resolveRunDataDb,
 } from "./project-data-store.ts";
 import type { AssembledSchema, ProjectDataSchemas, ProjectEnvironmentDataDescription } from "./project-data-store.ts";
 import { defaultSandboxIdFor } from "./project-purge.ts";
@@ -169,14 +157,19 @@ import type {
 
 import { computeSecretKeyHint, decryptSecretValue, deriveAesGcmVaultKey, encryptSecretValue } from "./secrets-vault.ts";
 import type { SealedSecretRecord } from "./secrets-vault.ts";
-import { matchSecretsFor, planWithSecretScopes, runPlace, secretServes, secretsLeftNote, secretsLeftOutOfRun, secretsOfRollback } from "./secret-scope.ts";
-import { changedSinceListed, connectionStepsOf, invalidConnectionSteps, stepsInGraph, storedConnectionsFor } from "./run-connections.ts";
+import { secretServes, secretsLeftNote, secretsOfRollback } from "./secret-scope.ts";
 import { saveBuild } from "./studio-builds.ts";
-import { stepsForRun } from "./step-connections.ts";
 import { realUploadCompatibilityFlags, storeGeneratedSecrets } from "./generated-secrets.ts";
 import { changedUploadSecrets, secretValueHashes } from "./deploy-secrets.ts";
 import { composeOrRefuse, composedBundleParts, kitRecordOf, kitsForDeploy, promotedKitHash } from "./deploy-kits.ts";
 import type { ComposedUploadFields } from "./deploy-kits.ts";
+import type { DeployContext } from "./deploy/context.ts";
+import { deployedLockHistory, deployedLockOf, deployedLockUnreadable } from "./deploy/deployed-locks.ts";
+import type { PersistedDeployedState } from "./deploy/deployed-state.ts";
+import { computeCurrentBlueprintArtifactHashes, enrichEnvironmentWithDriftAndHistory, loadEnvironmentDeploymentHistory } from "./deploy/environment-status.ts";
+import { isDeployFallbackToken } from "./deploy/fallback-token.ts";
+import { buildEnvironmentPlanContext } from "./deploy/plan-context.ts";
+import { acknowledgedMajors, upgradeRefusalError, upgradeReviewFor, upgradeSummary } from "./deploy/upgrades.ts";
 import {
   CLOUDFLARE_API_TOKENS_DASHBOARD_URL,
   DeployTokenVaultError,
@@ -316,6 +309,7 @@ export { getStudioControlPlane, getStudioFakeControlPlane, getStudioVerification
 export type { StudioDeployClientEnv, StudioDeployOptions };
 export { requireTelemetrySecret, studioTelemetryScope };
 export { getIntegrationOAuthConfig } from "./connection-oauth.ts";
+export { defaultStudioRuntimeExecutors, studioExecutorsFor } from "./run-support.ts";
 export { getProjectAssembleCount, getStudioSandboxPlatform, resetStudioDeployTestState, studioSandboxPlatformFor };
 import { SANDBOX_SAMPLE_ROW_LIMIT, sandboxSampleRows } from "./sandbox-sample.ts";
 import type {
@@ -342,70 +336,9 @@ import type {
   ProvisionerPlanResult,
   RollbackPlanSnapshot,
 } from "../../../packages/deploy/src/target.ts";
-import {
-  ensureTelemetryTables,
-  findResolvingRetryRunId,
-  getRunRecord,
-  listRunRecords,
-  listStepEventsForRun,
-  pruneExpiredTelemetryRuns,
-  queryRunHistory,
-  redactTelemetryPayload,
-  signControlPlaneRequest,
-} from "@tangebricks/telemetry";
-import type { CloudflareAnalyticsSnapshot, PruneTelemetryResult, RunHistorySummary, RunRecord, StepEvent } from "@tangebricks/telemetry";
-import {
-  assertNoPlaceholderExecutors,
-  buildExecutorsFromCatalog,
-  buildRegistryFromCatalog,
-  handleStepRehearsalRequest,
-  handleWorkflowRerunRequest,
-  handleWorkflowRunRequest,
-  isDryRunOutput,
-  normalizeNodePortOutput,
-} from "@tangebricks/runtime";
-import type { StepRehearsalResult, WorkflowRunResponse } from "@tangebricks/runtime";
-import { projectRuntime } from "./project-runtime.ts";
+import type { CloudflareAnalyticsSnapshot } from "@tangebricks/telemetry";
 import type { SpecFetchDeps } from "./integration-import.ts";
 import { SandboxDeployReporter, loadSandboxLastDeploy } from "./sandbox-deploy-steps.ts";
-
-/** A signed in-process request to one of the executing /__px routes, with a fresh one-time requestId (story 1.17). */
-async function signedExecutingRequest(path: string, payload: Record<string, unknown>, controlPlaneSecret: string): Promise<Request> {
-  const url = `http://preview-worker.local${path}`;
-  const body = JSON.stringify({ requestId: crypto.randomUUID(), ...payload });
-  return new Request(url, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      ...(await signControlPlaneRequest(controlPlaneSecret, "POST", path, body)),
-    },
-    body,
-  });
-}
-
-const runtimeRegistry = buildRegistryFromCatalog(shippedCatalog);
-/**
- * Story 0.9 (R-B): the default executors carry no placeholder brick executors.
- * A brick action node with no real executor fails NOT_CONFIGURED. Tests that
- * want fakes pass them through `createStudioApiApp({ executors })`.
- */
-export const defaultStudioRuntimeExecutors: Executors = buildExecutorsFromCatalog(shippedCatalog);
-const productionStudioRuntimeExecutors: Executors = buildExecutorsFromCatalog(shippedCatalog, { environment: "production" });
-
-/**
- * The executors for one request. The default map is built with the request's `PX_ENVIRONMENT`, and any map
- * (including one passed to `createStudioApiApp`) is refused when it holds a placeholder in production.
- */
-export function studioExecutorsFor(injected: Executors | undefined, env: { PX_ENVIRONMENT?: string }): Executors {
-  const environment = env.PX_ENVIRONMENT;
-  const executors = injected ?? (isProductionEnvironment(environment) ? productionStudioRuntimeExecutors : defaultStudioRuntimeExecutors);
-  assertNoPlaceholderExecutors(executors, environment);
-  return executors;
-}
-
-function executorsNotConfiguredBody(error: unknown) {
-  return { error: { code: "NOT_CONFIGURED", message: error instanceof Error ? error.message : String(error) } };
-}
 
 export interface StudioApiAppOptions {
   /** Executors for workflow runs, rehearsals and reruns. Tests inject fakes here; the default has none. */
@@ -969,36 +902,17 @@ export class StudioDeployRefusal extends Error {
   }
 }
 
-/**
- * Story 2.14: whether an org token may become a project's deploy target when the project has none. An analytics-only
- * token (scopes carry "analytics:read" and nothing else outside "analytics:"), saved from the Connected screen, never
- * does; a token with empty or other scopes stays eligible, as before.
- */
-function isDeployFallbackToken(token: {
-  status: DeployTokenStatus;
-  scopes: string[];
-  pending?: true;
-  lastVerifiedAt: string | null;
-  lastCheck: unknown;
-}): boolean {
-  // A check time without a check result is from a version that also gave one to tokens it had not checked.
-  if (!isUsableDeployToken(token) || !token.lastVerifiedAt || !token.lastCheck) return false;
-  const analyticsOnly = token.scopes.includes("analytics:read") && token.scopes.every((scope) => scope.startsWith("analytics:"));
-  return !analyticsOnly;
-}
-
 export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
   const app = new Hono<{ Bindings: StudioApiEnv }>();
   const catalog: Catalog = appOptions.catalog ?? shippedCatalog;
   const clock: () => number = appOptions.clock ?? Date.now;
-  // Story 6.3: the lock of each build (by project and build hash), read once; and how many past builds the high-water marks look at.
+  // Story 6.3: the lock of each build (by project and build hash), read once.
   const buildLockCache = new Map<string, ProjectLock | null>();
-  const BUILD_LOCK_CACHE_MAX = 2000;
-  const DEPLOYED_LOCK_HISTORY_LIMIT = 500;
 
   /** Story 11.25: assembled schemas by project and blueprint version, so a run or a read does not assemble again. */
   const assembledSchemaCache = new Map<string, AssembledSchema | null>();
   const dataSchemas: ProjectDataSchemas = { catalog, assembledSchemaCache };
+  const deployContext: DeployContext = { catalog, appOptions, buildLockCache };
 
   // Studio keeps an HMAC of each Worker secret in its own state (secretHashes). It is bookkeeping, never part of an answer:
   // every JSON response from the API and MCP routes has the key removed, wherever it sits.
@@ -1489,6 +1403,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
   // The OAuth sign-in of a connection: start and callback (routes/connection-oauth.ts).
   app.route("/", createConnectionOAuthRoutes({ dataSchemas }));
+  app.route("/", createOAuthClientRoutes()); // the organization's OAuth clients that sign-in uses
 
   // A project's connections: list, save, test, sign in again, delete, and requests for one (routes/connections.ts).
   app.route("/", createConnectionRoutes({ dataSchemas }));
@@ -1496,1366 +1411,17 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
   // A project's telemetry: webhook, events, reconcile (routes/telemetry.ts).
   app.route("/", createTelemetryRoutes());
 
-  app.post("/api/projects/:project/workflows/:workflowId/nodes/:nodeId/test-step", async (c) => {
-    const resolved = await resolveStudioCaller(c.env, c.req.raw);
-    if (!resolved.ok) {
-      return c.json({ error: resolved.error }, 401);
-    }
+  // Testing one step of a workflow (routes/test-step.ts).
+  app.route("/", createTestStepRoutes({ catalog, appOptions, dataSchemas }));
 
-    const project = c.req.param("project") ?? "";
-    const workflowId = c.req.param("workflowId") ?? "";
-    const nodeId = c.req.param("nodeId");
+  // Workflow runs: start one, the history, prune, and one run (routes/runs.ts).
+  app.route("/", createRunRoutes({ catalog, appOptions, dataSchemas, app }));
 
-    if (!PROJECT_SLUG_PATTERN.test(project)) {
-      return c.json(
-        {
-          error: {
-            code: "INVALID_PROJECT_SLUG",
-            message: `Invalid project slug "${project}"`,
-          },
-        },
-        400,
-      );
-    }
+  // Pinned step outputs of a workflow: list, pin, unpin (routes/test-step.ts).
+  app.route("/", createPinRoutes());
 
-    const db = c.env.STUDIO_DB;
-    await ensureStudioD1Schema(db);
-
-    let rawBody: Record<string, unknown> = {};
-    try {
-      const parsed = await c.req.json();
-      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-        rawBody = parsed as Record<string, unknown>;
-      }
-    } catch {
-      rawBody = {};
-    }
-
-    const targetEnv = typeof rawBody.env === "string" ? rawBody.env : (c.req.query("env") ?? c.req.header("x-px-env") ?? "preview");
-
-    if (targetEnv === "production") {
-      return c.json(
-        {
-          error: {
-            code: "REHEARSAL_FORBIDDEN_IN_PRODUCTION",
-            message: "Test step rehearsal targets the preview environment only and is forbidden against production.",
-          },
-        },
-        403,
-      );
-    }
-
-    const requestedOrgId = typeof rawBody.orgId === "string" ? rawBody.orgId : (c.req.query("orgId") ?? c.req.header("x-org-id"));
-
-    const authz = await authorizeProjectAccess(db, resolved.caller, project, "mutate", requestedOrgId);
-    if (!authz.ok) {
-      return c.json({ error: authz.error }, authz.status);
-    }
-
-    const stub = getBlueprintStub(c.env, project);
-    const stateRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
-    const projectState = (await stateRes.json()) as ProjectStatePayload;
-
-    const workflow = (projectState.state?.workflows ?? []).find((wf) => wf.id === workflowId);
-    const bpNode = (workflow?.nodes ?? []).find((n) => n.id === nodeId);
-
-    const nodeType = typeof rawBody.nodeType === "string" && rawBody.nodeType.length > 0 ? rawBody.nodeType : bpNode?.type;
-
-    if (!nodeType) {
-      return c.json(
-        {
-          error: {
-            code: "NODE_NOT_FOUND",
-            message: `Node "${nodeId}" not found in workflow "${workflowId}"`,
-          },
-        },
-        404,
-      );
-    }
-
-    const mergedConfig: Record<string, unknown> = {
-      ...bpNode?.data,
-      ...(typeof rawBody.config === "object" && rawBody.config !== null && !Array.isArray(rawBody.config) ? (rawBody.config as Record<string, unknown>) : {}),
-    };
-
-    // Load and unseal project secrets for preview execution while tracking them for strict redaction
-    const vaultRows = await db
-      .prepare("SELECT ref, ciphertext_b64, iv_b64, env_scope FROM studio_secret_vault WHERE project_id = ? AND status = 'valid'")
-      .bind(project)
-      .all<{ ref: string; ciphertext_b64: string; iv_b64: string; env_scope: string }>();
-
-    const vaultKeySecret = c.env.PX_VAULT_KEY ?? c.env.BETTER_AUTH_SECRET;
-    const unsealedByRef = new Map<string, string>();
-    const secretValues = new Set<string>();
-
-    for (const row of vaultRows.results ?? []) {
-      try {
-        const plaintext = await decryptSecretValue(row.ciphertext_b64, row.iv_b64, vaultKeySecret);
-        if (secretServes(row.env_scope, runPlace(targetEnv), { promoted: true })) unsealedByRef.set(row.ref, plaintext); // story 14.27
-        if (plaintext.trim().length >= 3) {
-          secretValues.add(plaintext);
-        }
-      } catch {
-        // Ignore unseal failures for unrelated keys
-      }
-    }
-
-    if (Array.isArray(rawBody.secretValues)) {
-      for (const sv of rawBody.secretValues) {
-        if (typeof sv === "string" && sv.trim().length >= 3) {
-          secretValues.add(sv);
-        }
-      }
-    }
-
-    const stored = await storedConnectionsFor(c.env, project, targetEnv, secretValues); // story 14.29
-
-    // Story 17: brick executors write the app's tables; never into STUDIO_DB. Story 11.25: Test Step is always a test,
-    // so it writes to the project's test store, never to the preview sandbox.
-    const rehearseDataDb = await resolveRunDataDb(c.env, db, project, authz.orgId, "test", dataSchemas);
-    if (!rehearseDataDb) {
-      return projectDataStoreNotConfigured(project, "test");
-    }
-    // Story 1.17: the workspace is one of the project's own preview workspaces, checked before anything is signed.
-    const rehearsalWorkspace = await resolveProjectPreviewWorkspace({
-      studioDb: db,
-      projectDataDbs: [rehearseDataDb.d1, (await resolveProjectDataStore(c.env, db, project, authz.orgId, "preview", dataSchemas))?.d1 ?? null],
-      project,
-      requested: rawBody.workspaceId,
-    });
-    if (!rehearsalWorkspace.ok) return rehearsalWorkspace.response;
-    // Without Studio's root secret nothing can be signed: 503, as the other signing routes answer.
-    const signing = await projectSecrets(c.env, project, authz.orgId);
-    if (!signing) return signingSecretNotConfigured();
-    const rehearsalEnv: Record<string, unknown> = {
-      DB: rehearseDataDb.d1,
-    };
-    if (typeof rawBody.secrets === "object" && rawBody.secrets !== null) {
-      for (const [k, v] of Object.entries(rawBody.secrets as Record<string, unknown>)) {
-        if (typeof v === "string") {
-          rehearsalEnv[k] = v;
-          if (v.trim().length >= 3) {
-            secretValues.add(v);
-          }
-        }
-      }
-    }
-    for (const [ref, plaintext] of unsealedByRef.entries()) {
-      rehearsalEnv[ref] = plaintext;
-    }
-    Object.assign(rehearsalEnv, secretsLeftOutOfRun(vaultRows.results ?? [], projectState.state?.secretRefs ?? [], targetEnv));
-    for (const binding of projectState.state?.secretRefs ?? []) {
-      const val = unsealedByRef.get(binding.ref);
-      if (val !== undefined) {
-        rehearsalEnv[binding.secretName] = val;
-      }
-    }
-    // Story 1.17: the project's own bindings, as its deployed worker holds them (derived secrets only, never the root),
-    // applied last so nothing the client sends replaces them.
-    Object.assign(rehearsalEnv, stored.bindings, signing.bindings);
-
-    const connections =
-      typeof rawBody.connections === "object" && rawBody.connections !== null && !Array.isArray(rawBody.connections)
-        ? (rawBody.connections as Record<string, Record<string, unknown>>)
-        : undefined;
-
-    const workflowPins: Record<string, PinnedNodeOutput> = projectState.pinnedOutputs?.[workflowId] ?? {};
-
-    // Determine default input from pinned upstream output first, falling back to upstream node's last recorded output
-    let effectiveInput: unknown = rawBody.input;
-    if (effectiveInput === undefined && workflow) {
-      const incomingEdge = (workflow.edges ?? []).find((e) => e.target === nodeId);
-      if (incomingEdge) {
-        const pinnedUpstream = workflowPins[incomingEdge.source];
-        if (pinnedUpstream !== undefined && !isDryRunOutput(pinnedUpstream.output)) {
-          effectiveInput = pinnedUpstream.output;
-        } else {
-          await ensureTelemetryTables(db);
-          const lastUpstreamRow = await db
-            .prepare(
-              "SELECT output_preview FROM px_step_events WHERE project_id = ? AND workflow_id = ? AND node_id = ? AND status = 'succeeded' ORDER BY seq DESC LIMIT 1",
-            )
-            .bind(project, workflowId, incomingEdge.source)
-            .first<{ output_preview: string }>();
-          if (lastUpstreamRow?.output_preview) {
-            try {
-              const recorded: unknown = JSON.parse(lastUpstreamRow.output_preview);
-              // Story 9.2: a dry output (not sent) is never used as real upstream data.
-              effectiveInput = isDryRunOutput(recorded) ? undefined : recorded;
-            } catch {
-              effectiveInput = {};
-            }
-          }
-        }
-      }
-    }
-
-    const mergedUpstreamSteps: Record<string, Record<string, unknown>> = {};
-    for (const [pinnedNodeId, pinRec] of Object.entries(workflowPins)) {
-      if (isDryRunOutput(pinRec.output)) continue;
-      mergedUpstreamSteps[pinnedNodeId] = normalizeNodePortOutput(pinRec.output);
-    }
-    if (typeof rawBody.upstreamSteps === "object" && rawBody.upstreamSteps !== null && !Array.isArray(rawBody.upstreamSteps)) {
-      for (const [stepId, stepVal] of Object.entries(rawBody.upstreamSteps as Record<string, unknown>)) {
-        // Story 9.7: a dry value a client sends (not sent) is never real upstream data either.
-        if (isDryRunOutput(stepVal)) continue;
-        mergedUpstreamSteps[stepId] = normalizeNodePortOutput(stepVal);
-      }
-    }
-
-    const rehearsalPayload = {
-      workflowId,
-      revision: projectState.revision,
-      nodeId,
-      nodeType,
-      config: stepsForRun(projectState.state, [{ id: nodeId, type: nodeType, data: mergedConfig }], catalog)[0]!.data, // story 14.33
-      input: effectiveInput ?? {},
-      workspaceId: rehearsalWorkspace.workspaceId,
-      ...(Object.keys(mergedUpstreamSteps).length > 0 ? { upstreamSteps: mergedUpstreamSteps } : {}),
-    };
-
-    // Story 1.17: signed with the project's derived control-plane secret over method, path, time and body, with a
-    // fresh one-time requestId.
-    const telemetrySecret = signing.controlPlane;
-    const previewReq = await signedExecutingRequest("/__px/rehearse", rehearsalPayload, telemetrySecret);
-
-    let runtimeExecutors: Executors;
-    try {
-      runtimeExecutors = studioExecutorsFor(appOptions.executors, c.env);
-    } catch (error) {
-      return c.json(executorsNotConfiguredBody(error), 503);
-    }
-    const previewRes = await handleStepRehearsalRequest(previewReq, {
-      ...projectRuntime(projectState.state, { registry: runtimeRegistry, executors: runtimeExecutors }),
-      db: await signing.telemetryDb(),
-      telemetryProjectId: project,
-      env: rehearsalEnv,
-      // Story 11.25: stored connections are Studio's (STUDIO_DB), not rows of the project's data store.
-      ...stored.options,
-      connectionDb: await signing.telemetryDb(),
-      ...(connections ? { connections } : {}),
-      pxEnv: targetEnv,
-      telemetrySecret,
-      secretValues,
-      // Story 9.2: Test Step is always a test, so a brick action with no executor is checked and described
-      // (`mode: "dry"`, `sent: false`) instead of failing NOT_CONFIGURED. Nothing is sent.
-      dryBrickActions: true,
-    });
-
-    if (!previewRes) {
-      return c.json(
-        {
-          error: {
-            code: "REHEARSAL_DISPATCH_FAILED",
-            message: "Preview rehearsal handler did not match /__px/rehearse",
-          },
-        },
-        500,
-      );
-    }
-
-    const resultBody = (await previewRes.json()) as StepRehearsalResult;
-    await signing.check();
-    if (previewRes.status !== 200) {
-      return c.json(resultBody, previewRes.status as 400 | 401 | 403 | 422);
-    }
-
-    // Broadcast rehearsal telemetry event to BlueprintDO so connected Studio sessions also see the rehearsal event
-    const projectScope = { projectId: project };
-    const stepEvents = await listStepEventsForRun(db, resultBody.runId, projectScope);
-    const runRecord = (await listRunRecords(db, projectScope, { workflowId, limit: 5 })).find((r) => r.runId === resultBody.runId);
-    await stub.fetch(`http://blueprint-do/telemetry?project=${encodeURIComponent(project)}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        project,
-        orgId: authz.orgId,
-        ...(runRecord ? { run: runRecord } : {}),
-        events: stepEvents,
-      }),
-    });
-
-    await recordStudioOnboardingEvent(db, {
-      orgId: authz.orgId,
-      projectId: project,
-      actorId: resolved.caller.author.id,
-      step: "first_test_step_run",
-      metadata: {
-        runId: resultBody.runId,
-        workflowId,
-        nodeId,
-        status: resultBody.status,
-      },
-      onlyOncePerProject: true,
-    });
-
-    await recordStudioAuditLog(db, {
-      request: c.req.raw,
-      orgId: authz.orgId,
-      projectId: project,
-      actorType: resolved.caller.author.type,
-      actorId: resolved.caller.author.id,
-      action: "workflow.run",
-      status: String(resultBody.status) === "failed" ? "failed" : "succeeded",
-      details: {
-        runId: resultBody.runId,
-        workflowId,
-        nodeId,
-        rehearsal: true,
-        mode: resultBody.mode,
-        ...(resultBody.mode === "dry" ? { sent: false } : {}),
-        ...(resolved.caller.author.client ? { client: resolved.caller.author.client } : {}),
-      },
-    });
-
-    return c.json(resultBody, 200);
-  });
-
-  const handleExecuteWorkflowRun = async (c: import("hono").Context<{ Bindings: StudioApiEnv }>) => {
-    const resolved = await resolveStudioCaller(c.env, c.req.raw);
-    if (!resolved.ok) {
-      return c.json({ error: resolved.error }, 401);
-    }
-
-    const project = c.req.param("project") ?? "";
-    const workflowId = c.req.param("workflowId") ?? "";
-
-    if (!PROJECT_SLUG_PATTERN.test(project)) {
-      return c.json(
-        {
-          error: {
-            code: "INVALID_PROJECT_SLUG",
-            message: `Invalid project slug "${project}"`,
-          },
-        },
-        400,
-      );
-    }
-
-    const db = c.env.STUDIO_DB;
-    await ensureStudioD1Schema(db);
-
-    let rawBody: Record<string, unknown> = {};
-    try {
-      const parsed = await c.req.json();
-      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-        rawBody = parsed as Record<string, unknown>;
-      }
-    } catch {
-      rawBody = {};
-    }
-
-    const requestedOrgId = typeof rawBody.orgId === "string" ? rawBody.orgId : (c.req.query("orgId") ?? c.req.header("x-org-id"));
-
-    const authz = await authorizeProjectAccess(db, resolved.caller, project, "mutate", requestedOrgId);
-    if (!authz.ok) {
-      return c.json({ error: authz.error }, authz.status);
-    }
-
-    const targetEnv = typeof rawBody.env === "string" && (rawBody.env === "preview" || rawBody.env === "production") ? rawBody.env : "preview";
-
-    // Story 9.2: `mode: "test"` asks for a test run (brick actions are checked and described, never sent); absent or
-    // "run" is a real run, unchanged. Only preview can be tested.
-    if (rawBody.mode !== undefined && rawBody.mode !== "run" && rawBody.mode !== "test") {
-      return c.json({ error: { code: "INVALID_REQUEST", message: 'mode must be "run" or "test"' } }, 400);
-    }
-    const testMode = rawBody.mode === "test";
-    const connectionSteps = connectionStepsOf(rawBody);
-    if (!connectionSteps) return invalidConnectionSteps();
-    // "test" is reserved for test runs: a real run may not record itself as one.
-    if (!testMode && rawBody.triggerType === "test") {
-      return c.json({ error: { code: "INVALID_REQUEST", message: 'triggerType "test" is reserved for test runs (mode: "test")' } }, 400);
-    }
-    if (testMode && targetEnv === "production") {
-      return c.json(
-        {
-          error: {
-            code: "REHEARSAL_FORBIDDEN_IN_PRODUCTION",
-            message: "A test run targets the preview environment only and is forbidden against production.",
-          },
-        },
-        403,
-      );
-    }
-
-    const stub = getBlueprintStub(c.env, project);
-    const stateRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
-    const projectState = (await stateRes.json()) as ProjectStatePayload;
-
-    let workflow = (projectState.state?.workflows ?? []).find((wf) => wf.id === workflowId);
-
-    if (rawBody.useDeployedGraph === true) {
-      const envRow = await db
-        .prepare("SELECT deployed_state_json FROM project_environments WHERE project_id = ? AND env_name = ? AND org_id = ? LIMIT 1")
-        .bind(project, targetEnv, authz.orgId)
-        .first<{ deployed_state_json: string | null }>();
-      if (envRow?.deployed_state_json) {
-        try {
-          const parsedDeployed = JSON.parse(envRow.deployed_state_json) as {
-            graphs?: Record<string, string>;
-          };
-          const deployedGraphJson = parsedDeployed.graphs?.[workflowId];
-          if (deployedGraphJson) {
-            workflow = JSON.parse(deployedGraphJson) as typeof workflow;
-          }
-        } catch {
-          // Fall back to current draft workflow
-        }
-      }
-    }
-
-    if (!workflow) {
-      return c.json(
-        {
-          error: {
-            code: "WORKFLOW_NOT_FOUND",
-            message: `Workflow "${workflowId}" not found in project "${project}"`,
-          },
-        },
-        404,
-      );
-    }
-    const changed = changedSinceListed(rawBody, workflow);
-    if (changed) return changed;
-
-    // Unseal project secrets for runtime execution while tracking all secret values for telemetry redaction
-    const vaultRows = await db
-      .prepare("SELECT ref, ciphertext_b64, iv_b64, env_scope FROM studio_secret_vault WHERE project_id = ? AND status = 'valid'")
-      .bind(project)
-      .all<{ ref: string; ciphertext_b64: string; iv_b64: string; env_scope: string }>();
-
-    const vaultKeySecret = c.env.PX_VAULT_KEY ?? c.env.BETTER_AUTH_SECRET;
-    const unsealedByRef = new Map<string, string>();
-    const secretValues = new Set<string>();
-
-    for (const row of vaultRows.results ?? []) {
-      try {
-        const plaintext = await decryptSecretValue(row.ciphertext_b64, row.iv_b64, vaultKeySecret);
-        if (secretServes(row.env_scope, runPlace(targetEnv), { promoted: true })) unsealedByRef.set(row.ref, plaintext); // story 14.27
-        if (plaintext.trim().length >= 3) {
-          secretValues.add(plaintext);
-        }
-      } catch {
-        // Ignore unseal failures for unrelated keys
-      }
-    }
-
-    if (Array.isArray(rawBody.secretValues)) {
-      for (const sv of rawBody.secretValues) {
-        if (typeof sv === "string" && sv.trim().length >= 3) {
-          secretValues.add(sv);
-        }
-      }
-    }
-
-    const stored = await storedConnectionsFor(c.env, project, targetEnv, secretValues); // story 14.29
-
-    // Story 17: brick executors write the app's tables; never into STUDIO_DB. Story 11.25: a test run always writes to the
-    // project's own test store (created on the first one), never to the preview sandbox; a real run to the preview's.
-    const dataKind = testMode ? "test" : targetEnv;
-    const runDataDb = await resolveRunDataDb(c.env, db, project, authz.orgId, dataKind, dataSchemas);
-    if (!runDataDb) {
-      return projectDataStoreNotConfigured(project, dataKind);
-    }
-    // Story 1.17: the workspace is one of the project's own preview workspaces, checked before anything is signed. For a
-    // test run the test store is the project's own too (story 11.25).
-    const previewStoreForRun =
-      runDataDb.kind === "preview" ? runDataDb.d1 : ((await resolveProjectDataStore(c.env, db, project, authz.orgId, "preview", dataSchemas))?.d1 ?? null);
-    const runWorkspace = await resolveProjectPreviewWorkspace({
-      studioDb: db,
-      projectDataDbs: runDataDb.kind === "test" ? [runDataDb.d1, previewStoreForRun] : [previewStoreForRun],
-      project,
-      requested: rawBody.workspaceId,
-    });
-    if (!runWorkspace.ok) return runWorkspace.response;
-    // Without Studio's root secret nothing can be signed: 503, as the other signing routes answer.
-    const signing = await projectSecrets(c.env, project, authz.orgId);
-    if (!signing) return signingSecretNotConfigured();
-    const runEnv: Record<string, unknown> = {
-      DB: runDataDb.d1,
-    };
-    if (typeof rawBody.secrets === "object" && rawBody.secrets !== null) {
-      for (const [k, v] of Object.entries(rawBody.secrets as Record<string, unknown>)) {
-        if (typeof v === "string") {
-          runEnv[k] = v;
-          if (v.trim().length >= 3) {
-            secretValues.add(v);
-          }
-        }
-      }
-    }
-    for (const [ref, plaintext] of unsealedByRef.entries()) {
-      runEnv[ref] = plaintext;
-    }
-    Object.assign(runEnv, secretsLeftOutOfRun(vaultRows.results ?? [], projectState.state?.secretRefs ?? [], targetEnv));
-    for (const binding of projectState.state?.secretRefs ?? []) {
-      const val = unsealedByRef.get(binding.ref);
-      if (val !== undefined) {
-        runEnv[binding.secretName] = val;
-      }
-    }
-    // Story 1.17: the project's own bindings (derived secrets only, never the root), applied last.
-    Object.assign(runEnv, stored.bindings, signing.bindings);
-
-    const connections =
-      typeof rawBody.connections === "object" && rawBody.connections !== null && !Array.isArray(rawBody.connections)
-        ? (rawBody.connections as Record<string, Record<string, unknown>>)
-        : undefined;
-
-    const triggerPayload = rawBody.triggerPayload !== undefined ? rawBody.triggerPayload : (rawBody.payload ?? {});
-
-    const runId =
-      typeof rawBody.runId === "string" && rawBody.runId.trim().length > 0
-        ? rawBody.runId.trim()
-        : `run_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-
-    const usePinnedOutputs = targetEnv !== "production" && (rawBody.usePinnedOutputs === true || rawBody.usePinnedData === true);
-    const pinnedOutputsMap: Record<string, unknown> = {};
-    if (usePinnedOutputs) {
-      const storedPins = projectState.pinnedOutputs?.[workflowId] ?? {};
-      for (const [pNodeId, pinRec] of Object.entries(storedPins)) {
-        const pinned = (pinRec as { output?: unknown }).output;
-        // Story 9.2: a dry output pinned before this check is never used as real upstream data.
-        if (!isDryRunOutput(pinned)) pinnedOutputsMap[pNodeId] = pinned;
-      }
-      if (typeof rawBody.pinnedOutputs === "object" && rawBody.pinnedOutputs !== null && !Array.isArray(rawBody.pinnedOutputs)) {
-        for (const [pNodeId, pVal] of Object.entries(rawBody.pinnedOutputs as Record<string, unknown>)) {
-          if (!isDryRunOutput(pVal)) pinnedOutputsMap[pNodeId] = pVal;
-        }
-      }
-    }
-
-    const runRequestPayload = {
-      runId,
-      project,
-      workflowId,
-      revision: projectState.revision,
-      triggerType: testMode ? "test" : typeof rawBody.triggerType === "string" ? rawBody.triggerType : "manual",
-      triggerPayload,
-      workspaceId: runWorkspace.workspaceId,
-      ...(usePinnedOutputs ? { usePinnedOutputs: true, pinnedOutputs: pinnedOutputsMap } : {}),
-      graph: {
-        nodes: stepsForRun(projectState.state, workflow.nodes, catalog),
-        edges: (workflow.edges ?? []).map((e) => ({
-          id: e.id,
-          source: e.source,
-          target: e.target,
-          ...(e.sourceHandle ? { sourceHandle: e.sourceHandle } : {}),
-          ...(e.targetHandle ? { targetHandle: e.targetHandle } : {}),
-        })),
-      },
-    };
-
-    // Story 1.17: signed with the project's derived control-plane secret, with a fresh one-time requestId.
-    const telemetrySecret = signing.controlPlane;
-    const workerReq = await signedExecutingRequest("/__px/runs", runRequestPayload, telemetrySecret);
-
-    const webhookUrl = `http://localhost/api/projects/${encodeURIComponent(project)}/telemetry/webhook`;
-
-    let runtimeExecutors: Executors;
-    try {
-      runtimeExecutors = studioExecutorsFor(appOptions.executors, c.env);
-    } catch (error) {
-      return c.json(executorsNotConfiguredBody(error), 503);
-    }
-    const workerRes = await handleWorkflowRunRequest(workerReq, {
-      ...projectRuntime(projectState.state, { registry: runtimeRegistry, executors: runtimeExecutors }),
-      db: await signing.telemetryDb(),
-      telemetryProjectId: project,
-      env: runEnv,
-      // Story 11.25: stored connections are Studio's (STUDIO_DB), not rows of the project's data store.
-      ...stored.options,
-      connectionDb: await signing.telemetryDb(),
-      connectionSteps,
-      ...(connections ? { connections } : {}),
-      pxEnv: targetEnv,
-      telemetrySecret,
-      telemetryWebhookUrl: webhookUrl,
-      telemetryWebhookSecret: signing.webhook,
-      telemetryWebhookFetcher: async (input, init) => app.fetch(new Request(input, init), c.env),
-      secretValues,
-      ...(testMode ? { testMode: true } : {}),
-    });
-
-    if (!workerRes) {
-      return c.json(
-        {
-          error: {
-            code: "WORKFLOW_RUN_DISPATCH_FAILED",
-            message: "Worker run handler did not match /__px/runs",
-          },
-        },
-        500,
-      );
-    }
-
-    const resultBody = (await workerRes.json()) as WorkflowRunResponse;
-    await signing.check();
-    if (workerRes.status !== 200) {
-      return c.json(resultBody, workerRes.status as 400 | 401 | 403 | 422);
-    }
-
-    await recordStudioOnboardingEvent(db, {
-      orgId: authz.orgId,
-      projectId: project,
-      actorId: resolved.caller.author.id,
-      step: "first_test_step_run",
-      metadata: {
-        runId: resultBody.runId,
-        workflowId,
-        revision: projectState.revision,
-        env: targetEnv,
-      },
-      onlyOncePerProject: true,
-    });
-
-    await recordStudioAuditLog(db, {
-      request: c.req.raw,
-      orgId: authz.orgId,
-      projectId: project,
-      actorType: resolved.caller.author.type,
-      actorId: resolved.caller.author.id,
-      action: "workflow.run",
-      // The run's own outcome (`status` is always "queued" on this response).
-      status: resultBody.runStatus === "failed" ? "failed" : "succeeded",
-      details: {
-        runId: resultBody.runId,
-        workflowId,
-        revision: projectState.revision,
-        env: targetEnv,
-        mode: resultBody.mode,
-        ...(connectionSteps.size > 0 ? { connectionSteps: stepsInGraph(connectionSteps, workflow) } : {}),
-        ...(resultBody.mode === "test" ? { notSent: resultBody.notSent, notRun: resultBody.notRun, sentForReal: resultBody.sentForReal } : {}),
-        ...(resolved.caller.author.client ? { client: resolved.caller.author.client } : {}),
-      },
-    });
-
-    return c.json(
-      {
-        ...resultBody,
-        env: targetEnv,
-        // Story 11.25: which of the project's data stores the run wrote to ("test": its test store, apart from the preview).
-        dataStore: runDataDb.kind,
-      },
-      200,
-    );
-  };
-
-  app.post("/api/projects/:project/workflows/:workflowId/runs", handleExecuteWorkflowRun);
-  app.post("/api/projects/:project/workflows/:workflowId/run", handleExecuteWorkflowRun);
-
-  app.get("/api/projects/:project/runs", async (c) => {
-    const resolved = await resolveStudioCaller(c.env, c.req.raw);
-    if (!resolved.ok) {
-      return c.json({ error: resolved.error }, 401);
-    }
-
-    const project = c.req.param("project");
-    if (!PROJECT_SLUG_PATTERN.test(project)) {
-      return c.json(
-        {
-          error: {
-            code: "INVALID_PROJECT_SLUG",
-            message: `Invalid project slug "${project}"`,
-          },
-        },
-        400,
-      );
-    }
-
-    const db = c.env.STUDIO_DB;
-    await ensureStudioD1Schema(db);
-
-    const authz = await authorizeProjectAccess(db, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id"));
-    if (!authz.ok) {
-      return c.json({ error: authz.error }, authz.status);
-    }
-
-    const envParam = c.req.query("env") === "production" ? "production" : "preview";
-    const workflowId = c.req.query("workflowId") ?? undefined;
-    const status = c.req.query("status") ?? undefined;
-    const trigger = c.req.query("trigger") ?? c.req.query("triggerType") ?? undefined;
-    const from = c.req.query("from") ?? undefined;
-    const to = c.req.query("to") ?? undefined;
-    const cursor = c.req.query("cursor") ?? undefined;
-    const limitRaw = c.req.query("limit");
-    const limit = limitRaw !== undefined && Number.isFinite(Number(limitRaw)) ? Math.max(1, Math.min(200, Math.floor(Number(limitRaw)))) : 50;
-
-    const page = await queryRunHistory(db, studioTelemetryScope(project, c.req.query("workspaceId")), {
-      ...(workflowId ? { workflowId } : {}),
-      ...(status ? { status } : {}),
-      ...(trigger ? { trigger } : {}),
-      ...(from ? { from } : {}),
-      ...(to ? { to } : {}),
-      ...(cursor ? { cursor } : {}),
-      limit,
-    });
-
-    return c.json(
-      {
-        project,
-        env: envParam,
-        runs: page.runs,
-        nextCursor: page.nextCursor,
-        hasMore: page.hasMore,
-      },
-      200,
-    );
-  });
-
-  app.post("/api/projects/:project/runs/prune", async (c) => {
-    const resolved = await resolveStudioCaller(c.env, c.req.raw);
-    if (!resolved.ok) {
-      return c.json({ error: resolved.error }, 401);
-    }
-
-    const project = c.req.param("project");
-    if (!PROJECT_SLUG_PATTERN.test(project)) {
-      return c.json(
-        {
-          error: {
-            code: "INVALID_PROJECT_SLUG",
-            message: `Invalid project slug "${project}"`,
-          },
-        },
-        400,
-      );
-    }
-
-    const db = c.env.STUDIO_DB;
-    await ensureStudioD1Schema(db);
-
-    let rawBody: Record<string, unknown> = {};
-    try {
-      const parsed = await c.req.json();
-      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-        rawBody = parsed as Record<string, unknown>;
-      }
-    } catch {
-      rawBody = {};
-    }
-
-    const authz = await authorizeProjectAccess(
-      db,
-      resolved.caller,
-      project,
-      "mutate",
-      typeof rawBody.orgId === "string" ? rawBody.orgId : (c.req.query("orgId") ?? c.req.header("x-org-id")),
-    );
-    if (!authz.ok) {
-      return c.json({ error: authz.error }, authz.status);
-    }
-
-    const retentionDays = rawBody.retentionDays !== undefined ? (rawBody.retentionDays as number | string) : (c.req.query("retentionDays") ?? undefined);
-    const nowParam = typeof rawBody.now === "string" || typeof rawBody.now === "number" ? rawBody.now : undefined;
-
-    // Story 16: px_runs has no project or org column, so this prune deletes expired runs of every org. Only a platform
-    // operator may run it; a project's own builders and MCP tokens are refused.
-    const pruneRefusal = refuseNonPlatformOperator(c.env, resolved.caller);
-    if (pruneRefusal) {
-      return c.json({ error: pruneRefusal }, 403);
-    }
-
-    const pruned: PruneTelemetryResult = await pruneExpiredTelemetryRuns(db, {
-      ...(retentionDays !== undefined ? { retentionDays } : {}),
-      ...(nowParam !== undefined ? { now: nowParam } : {}),
-    });
-
-    return c.json(
-      {
-        ok: true,
-        project,
-        ...pruned,
-      },
-      200,
-    );
-  });
-
-  app.get("/api/projects/:project/runs/:runId", async (c) => {
-    const resolved = await resolveStudioCaller(c.env, c.req.raw);
-    if (!resolved.ok) {
-      return c.json({ error: resolved.error }, 401);
-    }
-
-    const project = c.req.param("project");
-    const runId = c.req.param("runId");
-    if (!PROJECT_SLUG_PATTERN.test(project)) {
-      return c.json(
-        {
-          error: {
-            code: "INVALID_PROJECT_SLUG",
-            message: `Invalid project slug "${project}"`,
-          },
-        },
-        400,
-      );
-    }
-
-    const db = c.env.STUDIO_DB;
-    await ensureStudioD1Schema(db);
-
-    const authz = await authorizeProjectAccess(db, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id"));
-    if (!authz.ok) {
-      return c.json({ error: authz.error }, authz.status);
-    }
-
-    const envParam = c.req.query("env") === "production" ? "production" : "preview";
-    // Only this project's run: another project's run id is not found here (404), never read across (story 1.4).
-    const projectScope = { projectId: project };
-    let run = await getRunRecord(db, runId, projectScope);
-    let stepEvents = run ? await listStepEventsForRun(db, runId, projectScope) : [];
-
-    const stub = getBlueprintStub(c.env, project);
-    if (!run || stepEvents.length === 0) {
-      const doTelRes = await stub.fetch(`http://blueprint-do/telemetry?project=${encodeURIComponent(project)}&runId=${encodeURIComponent(runId)}`, {
-        method: "GET",
-      });
-      if (doTelRes.ok) {
-        const doTel = (await doTelRes.json()) as {
-          runs?: RunRecord[];
-          events?: StepEvent[];
-        };
-        if (!run) {
-          run = (doTel.runs ?? []).find((r) => r.runId === runId) ?? null;
-        }
-        if (stepEvents.length === 0 && Array.isArray(doTel.events)) {
-          stepEvents = doTel.events;
-        }
-      }
-    }
-
-    if (!run) {
-      return c.json(
-        {
-          error: {
-            code: "RUN_NOT_FOUND",
-            message: `Run "${runId}" not found in project "${project}"`,
-          },
-        },
-        404,
-      );
-    }
-
-    const currentStateRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
-    const currentStatePayload = (await currentStateRes.json()) as ProjectStatePayload;
-    const currentRevision = currentStatePayload.revision;
-
-    let historicalStatePayload: ProjectStatePayload = currentStatePayload;
-    if (run.revision !== currentRevision) {
-      const histRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}&revision=${run.revision}`, { method: "GET" });
-      if (histRes.ok) {
-        historicalStatePayload = (await histRes.json()) as ProjectStatePayload;
-      }
-    }
-
-    const historicalWorkflow =
-      (historicalStatePayload.state?.workflows ?? []).find((w) => w.id === run!.workflowId) ??
-      (currentStatePayload.state?.workflows ?? []).find((w) => w.id === run!.workflowId) ??
-      null;
-
-    const failedNodeId = stepEvents.find((ev) => ev.status === "failed")?.nodeId ?? null;
-
-    const resolvedByRunId = run.status === "failed" ? await findResolvingRetryRunId(db, run.runId, projectScope) : null;
-
-    return c.json(
-      {
-        project,
-        env: envParam,
-        run: {
-          ...run,
-          failedNodeId,
-          stepCount: new Set(stepEvents.map((e) => e.nodeId)).size,
-          resolvedByRunId,
-        } satisfies RunHistorySummary,
-        stepEvents,
-        currentRevision,
-        historicalRevision: run.revision,
-        isHistoricalRevision: run.revision !== currentRevision,
-        historicalState: historicalStatePayload.state,
-        historicalWorkflow,
-      },
-      200,
-    );
-  });
-
-  app.get("/api/projects/:project/workflows/:workflowId/pins", async (c) => {
-    const resolved = await resolveStudioCaller(c.env, c.req.raw);
-    if (!resolved.ok) {
-      return c.json({ error: resolved.error }, 401);
-    }
-
-    const project = c.req.param("project") ?? "";
-    const workflowId = c.req.param("workflowId") ?? "";
-    if (!PROJECT_SLUG_PATTERN.test(project)) {
-      return c.json(
-        {
-          error: {
-            code: "INVALID_PROJECT_SLUG",
-            message: `Invalid project slug "${project}"`,
-          },
-        },
-        400,
-      );
-    }
-
-    const db = c.env.STUDIO_DB;
-    await ensureStudioD1Schema(db);
-
-    const authz = await authorizeProjectAccess(db, resolved.caller, project, "read", c.req.query("orgId") ?? c.req.header("x-org-id"));
-    if (!authz.ok) {
-      return c.json({ error: authz.error }, authz.status);
-    }
-
-    const stub = getBlueprintStub(c.env, project);
-    const pinsRes = await stub.fetch(`http://blueprint-do/pins?project=${encodeURIComponent(project)}&workflowId=${encodeURIComponent(workflowId)}`, {
-      method: "GET",
-    });
-    const body = (await pinsRes.json()) as {
-      project: string;
-      workflowId: string;
-      pinnedOutputs: Record<string, PinnedNodeOutput>;
-    };
-    return c.json(body, 200);
-  });
-
-  app.put("/api/projects/:project/workflows/:workflowId/nodes/:nodeId/pin", async (c) => {
-    const resolved = await resolveStudioCaller(c.env, c.req.raw);
-    if (!resolved.ok) {
-      return c.json({ error: resolved.error }, 401);
-    }
-
-    const project = c.req.param("project") ?? "";
-    const workflowId = c.req.param("workflowId") ?? "";
-    const nodeId = c.req.param("nodeId");
-    if (!PROJECT_SLUG_PATTERN.test(project)) {
-      return c.json(
-        {
-          error: {
-            code: "INVALID_PROJECT_SLUG",
-            message: `Invalid project slug "${project}"`,
-          },
-        },
-        400,
-      );
-    }
-
-    const db = c.env.STUDIO_DB;
-    await ensureStudioD1Schema(db);
-
-    let rawBody: Record<string, unknown> = {};
-    try {
-      const parsed = await c.req.json();
-      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-        rawBody = parsed as Record<string, unknown>;
-      }
-    } catch {
-      rawBody = {};
-    }
-
-    const authz = await authorizeProjectAccess(
-      db,
-      resolved.caller,
-      project,
-      "mutate",
-      typeof rawBody.orgId === "string" ? rawBody.orgId : (c.req.query("orgId") ?? c.req.header("x-org-id")),
-    );
-    if (!authz.ok) {
-      return c.json({ error: authz.error }, authz.status);
-    }
-
-    // Unseal project secrets so pinned payloads are strictly redacted before storage (AC 1)
-    const vaultRows = await db
-      .prepare("SELECT ref, ciphertext_b64, iv_b64 FROM studio_secret_vault WHERE project_id = ? AND status = 'valid'")
-      .bind(project)
-      .all<{ ref: string; ciphertext_b64: string; iv_b64: string }>();
-
-    const vaultKeySecret = c.env.PX_VAULT_KEY ?? c.env.BETTER_AUTH_SECRET;
-    const secretValues = new Set<string>();
-    for (const row of vaultRows.results ?? []) {
-      try {
-        const plaintext = await decryptSecretValue(row.ciphertext_b64, row.iv_b64, vaultKeySecret);
-        if (plaintext.trim().length >= 3) {
-          secretValues.add(plaintext);
-        }
-      } catch {
-        // Ignore unseal failures
-      }
-    }
-    if (Array.isArray(rawBody.secretValues)) {
-      for (const sv of rawBody.secretValues) {
-        if (typeof sv === "string" && sv.trim().length >= 3) {
-          secretValues.add(sv);
-        }
-      }
-    }
-
-    const rawOutput = rawBody.output !== undefined ? rawBody.output : rawBody;
-    // Story 9.2: a dry output (a brick step tested without sending) is not real data, so it cannot be pinned.
-    if (isDryRunOutput(rawOutput)) {
-      return c.json(
-        {
-          error: {
-            code: "DRY_OUTPUT_NOT_PINNABLE",
-            message: "This output comes from a test that did not send anything, so it cannot be pinned as real data.",
-          },
-        },
-        422,
-      );
-    }
-    const redactedOutput = redactTelemetryPayload(rawOutput, {
-      secretValues,
-    });
-
-    const stub = getBlueprintStub(c.env, project);
-    const putRes = await stub.fetch(`http://blueprint-do/pins?project=${encodeURIComponent(project)}`, {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        project,
-        orgId: authz.orgId,
-        workflowId,
-        nodeId,
-        output: redactedOutput,
-        sourceRunId: typeof rawBody.sourceRunId === "string" ? rawBody.sourceRunId : null,
-      }),
-    });
-    const putBody = (await putRes.json()) as Record<string, unknown>;
-    return c.json(putBody, putRes.status as 200 | 403 | 404);
-  });
-
-  app.delete("/api/projects/:project/workflows/:workflowId/nodes/:nodeId/pin", async (c) => {
-    const resolved = await resolveStudioCaller(c.env, c.req.raw);
-    if (!resolved.ok) {
-      return c.json({ error: resolved.error }, 401);
-    }
-
-    const project = c.req.param("project") ?? "";
-    const workflowId = c.req.param("workflowId") ?? "";
-    const nodeId = c.req.param("nodeId");
-    if (!PROJECT_SLUG_PATTERN.test(project)) {
-      return c.json(
-        {
-          error: {
-            code: "INVALID_PROJECT_SLUG",
-            message: `Invalid project slug "${project}"`,
-          },
-        },
-        400,
-      );
-    }
-
-    const db = c.env.STUDIO_DB;
-    await ensureStudioD1Schema(db);
-
-    const authz = await authorizeProjectAccess(db, resolved.caller, project, "mutate", c.req.query("orgId") ?? c.req.header("x-org-id"));
-    if (!authz.ok) {
-      return c.json({ error: authz.error }, authz.status);
-    }
-
-    const stub = getBlueprintStub(c.env, project);
-    const delRes = await stub.fetch(
-      `http://blueprint-do/pins?project=${encodeURIComponent(project)}&workflowId=${encodeURIComponent(workflowId)}&nodeId=${encodeURIComponent(nodeId)}&orgId=${encodeURIComponent(authz.orgId)}`,
-      { method: "DELETE" },
-    );
-    const delBody = (await delRes.json()) as Record<string, unknown>;
-    return c.json(delBody, delRes.status as 200 | 403 | 404);
-  });
-
-  app.post("/api/projects/:project/runs/:runId/rerun", async (c) => {
-    const resolved = await resolveStudioCaller(c.env, c.req.raw);
-    if (!resolved.ok) {
-      return c.json({ error: resolved.error }, 401);
-    }
-
-    const project = c.req.param("project");
-    const sourceRunId = c.req.param("runId");
-    if (!PROJECT_SLUG_PATTERN.test(project)) {
-      return c.json(
-        {
-          error: {
-            code: "INVALID_PROJECT_SLUG",
-            message: `Invalid project slug "${project}"`,
-          },
-        },
-        400,
-      );
-    }
-
-    const db = c.env.STUDIO_DB;
-    await ensureStudioD1Schema(db);
-
-    let rawBody: Record<string, unknown> = {};
-    try {
-      const parsed = await c.req.json();
-      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-        rawBody = parsed as Record<string, unknown>;
-      }
-    } catch {
-      rawBody = {};
-    }
-
-    const authz = await authorizeProjectAccess(
-      db,
-      resolved.caller,
-      project,
-      "mutate",
-      typeof rawBody.orgId === "string" ? rawBody.orgId : (c.req.query("orgId") ?? c.req.header("x-org-id")),
-    );
-    if (!authz.ok) {
-      return c.json({ error: authz.error }, authz.status);
-    }
-
-    // The source run must be this project's: another project's run id is 404 RUN_NOT_FOUND and nothing starts.
-    const projectScope = { projectId: project };
-    let sourceRun = await getRunRecord(db, sourceRunId, projectScope);
-    let sourceStepEvents = sourceRun ? await listStepEventsForRun(db, sourceRunId, projectScope) : [];
-
-    const stub = getBlueprintStub(c.env, project);
-    if (!sourceRun || sourceStepEvents.length === 0) {
-      const doTelRes = await stub.fetch(`http://blueprint-do/telemetry?project=${encodeURIComponent(project)}&runId=${encodeURIComponent(sourceRunId)}`, {
-        method: "GET",
-      });
-      if (doTelRes.ok) {
-        const doTel = (await doTelRes.json()) as {
-          runs?: RunRecord[];
-          events?: StepEvent[];
-        };
-        if (!sourceRun) {
-          sourceRun = (doTel.runs ?? []).find((r) => r.runId === sourceRunId) ?? null;
-        }
-        if (sourceStepEvents.length === 0 && Array.isArray(doTel.events)) {
-          sourceStepEvents = doTel.events;
-        }
-      }
-    }
-
-    if (!sourceRun) {
-      return c.json(
-        {
-          error: {
-            code: "RUN_NOT_FOUND",
-            message: `Source run "${sourceRunId}" not found in project "${project}"`,
-          },
-        },
-        404,
-      );
-    }
-
-    // Story 9.2: a test run's brick steps were never sent, so its outputs are not real data to rerun from.
-    if (sourceRun.triggerType === "test") {
-      return c.json(
-        {
-          error: {
-            code: "TEST_RUN_NOT_RERUNNABLE",
-            message: `Run "${sourceRunId}" was a test run: its brick steps were not sent, so it cannot be rerun from a step. Run the workflow instead.`,
-          },
-        },
-        409,
-      );
-    }
-
-    const failedStep = sourceStepEvents.find((ev) => ev.status === "failed");
-    const fromNodeId = typeof rawBody.fromNodeId === "string" && rawBody.fromNodeId.trim() ? rawBody.fromNodeId.trim() : (failedStep?.nodeId ?? "");
-
-    if (!fromNodeId) {
-      return c.json(
-        {
-          error: {
-            code: "MISSING_FROM_NODE_ID",
-            message: 'Provide { fromNodeId: "<nodeId>" } to specify the starting node for partial re-run.',
-          },
-        },
-        422,
-      );
-    }
-
-    const useCurrentDraftRev = rawBody.useCurrentDraftRev !== false;
-    const currentStateRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
-    const currentStatePayload = (await currentStateRes.json()) as ProjectStatePayload;
-
-    let targetStatePayload: ProjectStatePayload = currentStatePayload;
-    if (!useCurrentDraftRev && sourceRun.revision !== currentStatePayload.revision) {
-      const histRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}&revision=${sourceRun.revision}`, { method: "GET" });
-      if (histRes.ok) {
-        targetStatePayload = (await histRes.json()) as ProjectStatePayload;
-      }
-    }
-
-    const workflow =
-      (targetStatePayload.state?.workflows ?? []).find((w) => w.id === sourceRun!.workflowId) ??
-      (currentStatePayload.state?.workflows ?? []).find((w) => w.id === sourceRun!.workflowId);
-
-    if (!workflow) {
-      return c.json(
-        {
-          error: {
-            code: "WORKFLOW_NOT_FOUND",
-            message: `Workflow "${sourceRun.workflowId}" not found in project "${project}"`,
-          },
-        },
-        404,
-      );
-    }
-    const changed = changedSinceListed(rawBody, workflow);
-    if (changed) return changed;
-
-    const targetEnv = typeof rawBody.env === "string" && (rawBody.env === "preview" || rawBody.env === "production") ? rawBody.env : "preview";
-    const vaultRows = await db
-      .prepare("SELECT ref, ciphertext_b64, iv_b64, env_scope FROM studio_secret_vault WHERE project_id = ? AND status = 'valid'")
-      .bind(project)
-      .all<{ ref: string; ciphertext_b64: string; iv_b64: string; env_scope: string }>();
-
-    const vaultKeySecret = c.env.PX_VAULT_KEY ?? c.env.BETTER_AUTH_SECRET;
-    const unsealedByRef = new Map<string, string>();
-    const secretValues = new Set<string>();
-
-    for (const row of vaultRows.results ?? []) {
-      try {
-        const plaintext = await decryptSecretValue(row.ciphertext_b64, row.iv_b64, vaultKeySecret);
-        if (secretServes(row.env_scope, runPlace(targetEnv), { promoted: true })) unsealedByRef.set(row.ref, plaintext); // story 14.27
-        if (plaintext.trim().length >= 3) {
-          secretValues.add(plaintext);
-        }
-      } catch {
-        // Ignore unseal failures
-      }
-    }
-
-    const connectionSteps = connectionStepsOf(rawBody);
-    if (!connectionSteps) return invalidConnectionSteps();
-    const stored = await storedConnectionsFor(c.env, project, targetEnv, secretValues);
-    // Story 17: brick executors write the app's tables; never into STUDIO_DB.
-    const rerunDataDb = await resolveRunDataDb(c.env, db, project, authz.orgId, targetEnv, dataSchemas);
-    if (!rerunDataDb) {
-      return projectDataStoreNotConfigured(project, targetEnv);
-    }
-    const runEnv: Record<string, unknown> = {
-      DB: rerunDataDb.d1,
-    };
-    for (const [ref, plaintext] of unsealedByRef.entries()) {
-      runEnv[ref] = plaintext;
-    }
-    Object.assign(runEnv, secretsLeftOutOfRun(vaultRows.results ?? [], targetStatePayload.state?.secretRefs ?? [], targetEnv));
-    for (const binding of targetStatePayload.state?.secretRefs ?? []) {
-      const val = unsealedByRef.get(binding.ref);
-      if (val !== undefined) {
-        runEnv[binding.secretName] = val;
-      }
-    }
-    // Without Studio's root secret nothing can be signed: 503, as the other signing routes answer.
-    const signing = await projectSecrets(c.env, project, authz.orgId);
-    if (!signing) return signingSecretNotConfigured();
-    // Story 1.17: the project's own bindings (derived secrets only, never the root), applied last.
-    Object.assign(runEnv, stored.bindings, signing.bindings);
-
-    const newRunId =
-      typeof rawBody.runId === "string" && rawBody.runId.trim().length > 0
-        ? rawBody.runId.trim()
-        : `run_retry_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-
-    const rerunPayload = {
-      runId: newRunId,
-      project,
-      workflowId: sourceRun.workflowId,
-      revision: targetStatePayload.revision,
-      triggerType: sourceRun.triggerType ?? "manual",
-      triggerPayload: rawBody.triggerPayload ?? {},
-      workspaceId: sourceRun.workspaceId ?? STUDIO_PREVIEW_WORKSPACE,
-      sourceRunId,
-      fromNodeId,
-      seededStepEvents: sourceStepEvents.map((ev) => ({
-        ...ev,
-        workspaceId: ev.workspaceId || sourceRun!.workspaceId,
-      })),
-      graph: {
-        nodes: stepsForRun(targetStatePayload.state, workflow.nodes, catalog),
-        edges: (workflow.edges ?? []).map((e) => ({
-          id: e.id,
-          source: e.source,
-          target: e.target,
-          ...(e.sourceHandle ? { sourceHandle: e.sourceHandle } : {}),
-          ...(e.targetHandle ? { targetHandle: e.targetHandle } : {}),
-        })),
-      },
-    };
-
-    // Story 1.17: signed with the project's derived control-plane secret, with a fresh one-time requestId. The rerun
-    // keeps the stored run's workspace.
-    const telemetrySecret = signing.controlPlane;
-    const workerReq = await signedExecutingRequest("/__px/runs/rerun", rerunPayload, telemetrySecret);
-
-    const webhookUrl = `http://localhost/api/projects/${encodeURIComponent(project)}/telemetry/webhook`;
-
-    let runtimeExecutors: Executors;
-    try {
-      runtimeExecutors = studioExecutorsFor(appOptions.executors, c.env);
-    } catch (error) {
-      return c.json(executorsNotConfiguredBody(error), 503);
-    }
-    const workerRes = await handleWorkflowRerunRequest(workerReq, {
-      ...projectRuntime(targetStatePayload.state, { registry: runtimeRegistry, executors: runtimeExecutors }),
-      db: await signing.telemetryDb(),
-      telemetryProjectId: project,
-      env: runEnv,
-      ...stored.options,
-      connectionDb: await signing.telemetryDb(),
-      connectionSteps,
-      pxEnv: targetEnv,
-      telemetrySecret,
-      telemetryWebhookUrl: webhookUrl,
-      telemetryWebhookSecret: signing.webhook,
-      telemetryWebhookFetcher: async (input, init) => app.fetch(new Request(input, init), c.env),
-      secretValues,
-    });
-
-    if (!workerRes) {
-      return c.json(
-        {
-          error: {
-            code: "WORKFLOW_RERUN_DISPATCH_FAILED",
-            message: "Worker rerun handler did not match /__px/runs/rerun",
-          },
-        },
-        500,
-      );
-    }
-
-    const resultBody = (await workerRes.json()) as Record<string, unknown>;
-    await signing.check();
-    if (workerRes.status !== 200) {
-      return c.json(resultBody, workerRes.status as 400 | 401 | 404 | 422);
-    }
-    await recordStudioAuditLog(db, {
-      request: c.req.raw,
-      orgId: authz.orgId,
-      projectId: project,
-      actorType: resolved.caller.author.type,
-      actorId: resolved.caller.author.id,
-      action: "workflow.run",
-      status: resultBody.runStatus === "failed" ? "failed" : "succeeded",
-      details: {
-        runId: newRunId,
-        workflowId: sourceRun.workflowId,
-        sourceRunId,
-        fromNodeId,
-        env: targetEnv,
-        revision: targetStatePayload.revision,
-        mode: "run",
-        connectionSteps: stepsInGraph(connectionSteps, workflow),
-        ...(resolved.caller.author.client ? { client: resolved.caller.author.client } : {}),
-      },
-    });
-
-    return c.json(
-      {
-        ...resultBody,
-        sourceRunId,
-        fromNodeId,
-        env: targetEnv,
-      },
-      200,
-    );
-  });
+  // Running a workflow again from one of its steps (routes/runs.ts).
+  app.route("/", createRerunRoutes({ catalog, appOptions, dataSchemas, app }));
 
   // An organization's stored Cloudflare tokens: save, list, audit, revoke, and the connect funnel (routes/cloudflare-tokens.ts).
   app.route("/", createCloudflareTokenRoutes());
@@ -2903,224 +1469,6 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     );
   });
 
-  async function computeCurrentBlueprintArtifactHashes(db: D1Like, project: string, current: ProjectStatePayload): Promise<CurrentBlueprintHashes> {
-    if (current.revision === 0) {
-      const codeHash = computeBlueprintCodeHash(current.state);
-      const graphHash = computeBlueprintGraphHash(current.state);
-      const buildHash = computeBlueprintBuildHash(current.state, current.state.metadata?.catalogVersion ?? DEFAULT_CATALOG_VERSION);
-      return {
-        currentRev: 0,
-        buildHash,
-        codeHash,
-        graphHash,
-      };
-    }
-
-    const cachedRow = await db
-      .prepare(
-        `SELECT build_hash, code_hash, graph_hash
-         FROM builds
-         WHERE project_id = ? AND revision = ? AND semantic_hash = ?
-         LIMIT 1`,
-      )
-      .bind(project, current.revision, current.semanticHash)
-      .first<{
-        build_hash: string;
-        code_hash: string;
-        graph_hash: string;
-      }>();
-
-    if (cachedRow) {
-      return {
-        currentRev: current.revision,
-        buildHash: cachedRow.build_hash,
-        codeHash: cachedRow.code_hash,
-        graphHash: cachedRow.graph_hash,
-      };
-    }
-
-    const assembled = assemble(toAssemblerBlueprint(current.state), catalogForState(catalog, current.state));
-    if (assembled.ok) {
-      const catalogVersion = current.state.metadata?.catalogVersion ?? DEFAULT_CATALOG_VERSION;
-      const hashes = await computeArtifactHashes(assembled.files, {
-        catalogVersion,
-      });
-      return {
-        currentRev: current.revision,
-        buildHash: hashes.buildHash,
-        codeHash: hashes.codeHash,
-        graphHash: hashes.graphHash,
-      };
-    }
-
-    const codeHash = computeBlueprintCodeHash(current.state);
-    const graphHash = computeBlueprintGraphHash(current.state);
-    const buildHash = computeBlueprintBuildHash(current.state, current.state.metadata?.catalogVersion ?? DEFAULT_CATALOG_VERSION);
-    return {
-      currentRev: current.revision,
-      buildHash,
-      codeHash,
-      graphHash,
-    };
-  }
-
-  async function loadEnvironmentDeploymentHistory(db: D1Like, project: string, envName: DeployEnvName) {
-    const depRows = await db
-      .prepare(
-        `SELECT deploy_id, project_id, org_id, env_name, revision, build_hash, code_hash, graph_hash,
-                action, status, reused_cached_build, live_without_redeploy, no_changes, rollback_from_deploy_id,
-                worker_url, version_id, database_id, actor_id, state_json, created_at
-         FROM deployments
-         WHERE project_id = ? AND env_name = ? AND ${DEPLOYMENT_OF_PROJECT_ORG}
-         ORDER BY created_at DESC, rowid DESC`,
-      )
-      .bind(project, envName)
-      .all<{
-        deploy_id: string;
-        project_id: string;
-        org_id: string;
-        env_name: string;
-        revision: number;
-        build_hash: string;
-        code_hash: string;
-        graph_hash: string;
-        action: string;
-        status: string;
-        reused_cached_build: number;
-        live_without_redeploy: number;
-        no_changes: number;
-        rollback_from_deploy_id: string | null;
-        worker_url: string;
-        version_id: string;
-        database_id: string;
-        actor_id: string;
-        state_json: string;
-        created_at: string;
-      }>();
-
-    const rows = depRows.results ?? [];
-    const totalCount = rows.length;
-    const deployments = [];
-
-    for (let idx = 0; idx < rows.length; idx += 1) {
-      const d = rows[idx]!;
-      const versionNumber = totalCount - idx;
-      const versionLabel = `v${versionNumber}`;
-      const stepRows = await db
-        .prepare(
-          `SELECT step_id, step_order, step_name, resource_kind, resource_name, action, status, summary, created_at
-           FROM deployment_steps
-           WHERE deploy_id = ? AND project_id = ?
-           ORDER BY step_order ASC`,
-        )
-        .bind(d.deploy_id, project)
-        .all<{
-          step_id: string;
-          step_order: number;
-          step_name: string;
-          resource_kind: string;
-          resource_name: string;
-          action: string;
-          status: string;
-          summary: string;
-          created_at: string;
-        }>();
-
-      let parsedState: PersistedDeployedState = {};
-      try {
-        parsedState = JSON.parse(d.state_json) as PersistedDeployedState;
-      } catch {
-        // Ignore invalid state_json
-      }
-
-      const rollbackFromDeploymentId = d.rollback_from_deploy_id ?? parsedState.rollbackFromDeploymentId ?? null;
-
-      deployments.push({
-        deployId: d.deploy_id,
-        versionNumber,
-        versionLabel,
-        projectId: d.project_id,
-        orgId: d.org_id,
-        envName: d.env_name,
-        revision: Number(d.revision),
-        buildHash: d.build_hash,
-        codeHash: d.code_hash,
-        graphHash: d.graph_hash,
-        action: d.action,
-        status: d.status,
-        reusedCachedBuild: Boolean(d.reused_cached_build),
-        liveWithoutRedeploy: Boolean(d.live_without_redeploy),
-        noChanges: Boolean(d.no_changes),
-        rollbackFromDeploymentId,
-        workerUrl: d.worker_url,
-        versionId: d.version_id,
-        databaseId: d.database_id,
-        actorId: d.actor_id,
-        steps: stepRows.results ?? [],
-        createdAt: d.created_at,
-      });
-    }
-
-    return deployments;
-  }
-
-  async function enrichEnvironmentWithDriftAndHistory(
-    db: D1Like,
-    project: string,
-    envRecord: ProjectEnvironmentTargetRecord,
-    currentHashes: CurrentBlueprintHashes,
-    env: StudioApiEnv,
-  ) {
-    const deployedState: PersistedDeployedState = (envRecord.deployedState as PersistedDeployedState | null) ?? {};
-    const deployments = await loadEnvironmentDeploymentHistory(db, project, envRecord.envName);
-    const latestDeployment = deployments[0] ?? null;
-    const tokenMeta = await getDeployTokenMetadata(db, envRecord.target.tokenRef, envRecord.orgId);
-    const controlPlane = isUsableDeployToken(tokenMeta) ? getStudioControlPlane(envRecord.target.accountId, env, appOptions.deploy) : undefined;
-    // The real client needs the decrypted token to read the account; the fake finds its own registered one.
-    const driftTokenResolver = controlPlane && !asFakeControlPlane(controlPlane) ? createStudioTokenResolver(db, env) : undefined;
-
-    const expectedDeployment = {
-      project,
-      deployedRev: envRecord.deployedRev,
-      buildHash: envRecord.buildHash,
-      codeHash: envRecord.codeHash,
-      graphHash: envRecord.graphHash,
-      appliedMigrations: deployedState.appliedMigrations ?? [],
-      queues: deployedState.queues ?? [],
-      cronTriggers: deployedState.cronTriggers ?? [],
-      ...(deployedState.liveCodeHash ? { liveCodeHash: deployedState.liveCodeHash } : {}),
-      ...(deployedState.studioVersionIds ? { trustedVersionIds: deployedState.studioVersionIds } : {}),
-    };
-    // Reading the account can fail (Cloudflare unreachable, a refused read). That never fails the request it is part of (a
-    // deploy that has completed, the environments list): the drift is then "unknown", with the reason, and the blueprint
-    // half of the report (Studio's own data) is still given.
-    let drift: { status: "checked" } | { status: "unknown"; error: string } = { status: "checked" };
-    let driftReport: Awaited<ReturnType<typeof checkEnvironmentDrift>>;
-    try {
-      driftReport = await checkEnvironmentDrift(
-        envRecord.target,
-        expectedDeployment,
-        currentHashes,
-        controlPlane,
-        driftTokenResolver ? { resolveToken: driftTokenResolver } : undefined,
-      );
-    } catch (error) {
-      drift = { status: "unknown", error: createRedactor([env.PX_TELEMETRY_SECRET ?? ""])(error instanceof Error ? error.message : String(error)) };
-      driftReport = await checkEnvironmentDrift(envRecord.target, expectedDeployment, currentHashes, undefined);
-    }
-
-    return {
-      ...envRecord,
-      currentRev: currentHashes.currentRev,
-      deployedAt: deployedState.deployedAt ?? latestDeployment?.createdAt ?? null,
-      deployedBy: deployedState.deployedBy ?? latestDeployment?.actorId ?? null,
-      rollbackFromDeploymentId: deployedState.rollbackFromDeploymentId ?? latestDeployment?.rollbackFromDeploymentId ?? null,
-      driftReport,
-      drift,
-      deployments,
-    };
-  }
-
   app.get("/api/projects/:project/environments", async (c) => {
     const resolved = await resolveStudioCaller(c.env, c.req.raw);
     if (!resolved.ok) {
@@ -3154,11 +1502,11 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const stub = getBlueprintStub(c.env, project);
     const stateRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
     const current = (await stateRes.json()) as ProjectStatePayload;
-    const currentHashes = await computeCurrentBlueprintArtifactHashes(db, project, current);
+    const currentHashes = await computeCurrentBlueprintArtifactHashes(db, project, current, deployContext);
 
     const enrichedEnvironments = [];
     for (const envRec of environments) {
-      enrichedEnvironments.push(await enrichEnvironmentWithDriftAndHistory(db, project, envRec, currentHashes, c.env));
+      enrichedEnvironments.push(await enrichEnvironmentWithDriftAndHistory(db, project, envRec, currentHashes, c.env, deployContext));
     }
 
     const sandbox = await loadProjectSandboxSummary(db, project, () => studioSandboxPlatformFor(c.env, project));
@@ -3247,834 +1595,6 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         .optional(),
     })
     .optional();
-
-  interface PersistedDeployedState {
-    /** Real client: HMAC (keyed by the root secret) of each secret value bound to the Worker. Never the value. */
-    secretHashes?: Record<string, string>;
-    /** Real client: sha256 of the Worker bundle actually uploaded (the drift check compares the account against this). */
-    liveCodeHash?: string;
-    /** Real client: the Worker version ids Studio made itself (its uploads and secret puts), newest first, at most 50. */
-    studioVersionIds?: string[];
-    /** Real client: each brick secret's name and the vault ref the deploy resolved it from (ref ids only, never a value). */
-    secretRefs?: Record<string, string>;
-    appliedMigrations?: string[];
-    appliedMigrationSql?: Record<string, string>;
-    queues?: string[];
-    cronTriggers?: string[];
-    workflows?: Array<{ name: string; className: string }>;
-    graphs?: Record<string, string>;
-    entities?: Array<{
-      name: string;
-      fields: Array<{ name: string; type: string; required?: boolean }>;
-    }>;
-    pendingCustomMigrations?: Array<{
-      name: string;
-      sql: string;
-      sha256: string;
-    }>;
-    workerUrl?: string;
-    versionId?: string;
-    databaseId?: string;
-    deployedAt?: string;
-    deployedBy?: string;
-    rollbackFromDeploymentId?: string | null;
-    lastAction?: DeployPlanAction | "rollback";
-    /** Story 11.2: the kit the Worker was composed from (a rollback to this deployment replays exactly it). */
-    kitHash?: string;
-    kitCatalogVersion?: string;
-    liveWithoutRedeploy?: boolean;
-    noChanges?: boolean;
-    reusedCachedBuild?: boolean;
-    /** The D1 Time Travel bookmark taken just before this deployment applied its first pending migration on an existing database. */
-    preMigrationBookmark?: string;
-    /**
-     * Story 6.4 review: a data restore whose outcome could not be verified (its answer was lost and the database could not
-     * be read back). Deploys and promotions are refused until a rollback review reads the database again and reconciles.
-     */
-    dataStateUnknown?: { since: string; reason: string };
-    lastDataRestore?: { deployId: string; at: string; bookmark: string; previousBookmark: string | null };
-  }
-
-  async function buildEnvironmentPlanContext(params: {
-    env: StudioApiEnv;
-    project: string;
-    orgId: string;
-    envName: DeployEnvName;
-    preferredBuildHash?: string;
-    /** Story 1.19: a promotion from preview may use secrets Studio generated for preview; a direct production plan may not. */
-    allowPreviewScopedSecrets?: boolean;
-    customMigrationsInput?: Array<{
-      name?: string;
-      migrationName?: string;
-      sql: string;
-      sha256?: string;
-    }>;
-    persistCustomMigrations?: boolean;
-    /** Story 6.1: the major brick upgrades this plan or deploy acknowledges (`<brick>@<major>`). */
-    acknowledgeUpgrades?: readonly string[];
-    /** Plan for this account and token, which are not the saved ones yet; no environment is bound to them. */
-    destination?: DeployTokenMetadata | null;
-  }): Promise<
-    | {
-        ok: true;
-        plan: ProvisionerPlanResult;
-        envRecord: ProjectEnvironmentTargetRecord;
-        tokenMeta: DeployTokenMetadata;
-        current: ProjectStatePayload;
-        buildHash: string;
-        codeHash: string;
-        graphHash: string;
-        bundleCode: string;
-        reusedCachedBuild: boolean;
-        assembleCount: number;
-        allMigrations: ProvisionerMigrationItem[];
-        queues: string[];
-        cronTriggers: string[];
-        workflows: Array<{ name: string; className: string }>;
-        graphs: Record<string, string>;
-        configuredSecretValues: Record<string, string>;
-        deployedState: PersistedDeployedState;
-        /** Story 6.1: the lock of the build live in this environment (null when nothing is deployed there yet). */
-        previousLock: ProjectLock | null;
-        /** Story 6.1: the lock of the build this plan deploys. */
-        nextLock: ProjectLock | null;
-        /**
-         * Story 6.2: what the upgrade gate compared nextLock with: the deployed lock, plus the highest version this
-         * environment ever ran of a brick it lacks (removed, then added back). Null when nothing is deployed.
-         */
-        upgradeBaseline: ProjectLock | null;
-        /** Story 6.3: the files of the build live in this environment, and of the build this plan deploys (null if unknown). */
-        previousFiles: Record<string, string> | null;
-        nextFiles: Record<string, string> | null;
-        preflight: {
-          tokenPermissions: {
-            ok: boolean;
-            accountId: string;
-            accountName: string;
-            tokenRef: string;
-            scopes: string[];
-          };
-          readiness: {
-            ok: boolean;
-            ready: boolean;
-            issues: Array<{ code: string; message: string; path?: string }>;
-          };
-          secrets: {
-            ok: boolean;
-            items: DeployPlanSecretCheck[];
-          };
-        };
-      }
-    | {
-        ok: false;
-        status: 404 | 409 | 422;
-        error: {
-          code: string;
-          message: string;
-          remediation?: string;
-          refusals?: UpgradeRefusal[];
-          requiresAcknowledgement?: string[];
-        };
-      }
-  > {
-    const { env, project, orgId, envName } = params;
-    const db = env.STUDIO_DB;
-
-    let environments = await listProjectDeployEnvironments(db, {
-      orgId,
-      projectId: project,
-    });
-    const tokens = await listOrgDeployTokens(db, orgId);
-    const activeToken = tokens.find(isDeployFallbackToken) ?? null;
-
-    if (environments.length === 0 && activeToken && !params.destination) {
-      environments = await upsertProjectDeployEnvironments(db, {
-        orgId,
-        projectIds: [project],
-        accountId: activeToken.accountId,
-        accountName: activeToken.accountName,
-        tokenRef: activeToken.tokenRef,
-      });
-    }
-
-    const envRecord = plannedEnvironment(environments.find((e) => e.envName === envName) ?? null, params.destination, project, envName);
-    if (!envRecord) {
-      return {
-        ok: false,
-        status: 422,
-        error: {
-          code: "DEPLOY_TARGET_NOT_CONNECTED",
-          message: `No Cloudflare deploy target is connected for project "${project}" (${envName}). Connect Cloudflare first.`,
-        },
-      };
-    }
-
-    const tokenMeta = params.destination ?? (await getDeployTokenMetadata(db, envRecord.target.tokenRef, orgId));
-    if (!tokenMeta || !isUsableDeployToken(tokenMeta)) {
-      return {
-        ok: false,
-        status: 422,
-        error: {
-          code: "TOKEN_REVOKED",
-          message: `Cloudflare deploy token "${envRecord.target.tokenRef}" is ${tokenMeta?.status ?? "missing"} — Reconnect in Studio.`,
-        },
-      };
-    }
-
-    const stub = getBlueprintStub(env, project);
-    const stateRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
-    const current = (await stateRes.json()) as ProjectStatePayload;
-
-    const deployedState: PersistedDeployedState = (envRecord.deployedState as PersistedDeployedState | null) ?? {};
-    // Story 6.1: the lock of the build live here now; the new build is assembled and checked against it. A fresh
-    // environment has none, so nothing below changes for a first deploy.
-    const deployedLock = await deployedLockOf(db, project, envRecord.buildHash);
-    if (deployedLock.state === "unreadable") return { ok: false, status: 422, error: deployedLockUnreadable(envName, deployedLock.why) };
-    const previousLock = deployedLock.lock;
-    const previousFiles = deployedLock.state === "ok" ? deployedLock.files : null;
-    let nextFiles: Record<string, string> | null = null;
-    // Removed and added back: a brick the live lock lacks is checked against the highest version this environment ever ran.
-    const deployHistory = previousLock ? await deployedLockHistory(db, project, envName) : [];
-    const checkedAgainst = (ids: Iterable<string>) => (previousLock ? withHighWaterMarks(previousLock, deployHistory, ids) : null);
-    const blueprintBrickIds = (current.state.bricks ?? []).map((b) => (typeof b === "string" ? b : b.id));
-    const acknowledgeUpgrades = params.acknowledgeUpgrades ?? [];
-    let nextLock: ProjectLock | null = null;
-
-    // Check content-addressed builds cache first so promoting or re-planning never re-runs assemble()
-    const cachedRow = params.preferredBuildHash
-      ? await db
-          .prepare(
-            `SELECT build_hash, code_hash, graph_hash, bundle_code, files_json, assemble_count
-             FROM builds
-             WHERE build_hash = ? AND project_id = ?
-             LIMIT 1`,
-          )
-          .bind(params.preferredBuildHash, project)
-          .first<{
-            build_hash: string;
-            code_hash: string;
-            graph_hash: string;
-            bundle_code: string;
-            files_json: string;
-            assemble_count: number;
-          }>()
-      : await db
-          .prepare(
-            `SELECT build_hash, code_hash, graph_hash, bundle_code, files_json, assemble_count
-             FROM builds
-             WHERE project_id = ? AND revision = ? AND semantic_hash = ?
-             LIMIT 1`,
-          )
-          .bind(project, current.revision, current.semanticHash)
-          .first<{
-            build_hash: string;
-            code_hash: string;
-            graph_hash: string;
-            bundle_code: string;
-            files_json: string;
-            assemble_count: number;
-          }>();
-
-    let buildHash: string;
-    let codeHash: string;
-    let graphHash: string;
-    let bundleCode: string;
-    let reusedCachedBuild = false;
-    let assembleCount = getProjectAssembleCount(project, current.revision);
-    const assembledMigrations: ProvisionerMigrationItem[] = [];
-
-    if (cachedRow) {
-      reusedCachedBuild = true;
-      buildHash = cachedRow.build_hash;
-      codeHash = cachedRow.code_hash;
-      graphHash = cachedRow.graph_hash;
-      bundleCode = cachedRow.bundle_code;
-      assembleCount = Math.max(assembleCount, Number(cachedRow.assemble_count || 1));
-      const cachedFiles = JSON.parse(cachedRow.files_json) as Record<string, string>;
-      nextLock = lockOfFiles(cachedFiles);
-      nextFiles = cachedFiles;
-      for (const [filePath, sqlText] of Object.entries(cachedFiles)) {
-        if (filePath.startsWith("migrations/") && filePath.endsWith(".sql")) {
-          const shortName = filePath.replace(/^migrations\//, "");
-          assembledMigrations.push({
-            name: shortName,
-            sql: sqlText,
-            sha256: await sha256Hex(sqlText),
-          });
-        }
-      }
-    } else {
-      // Story 6.1: assembled against the deployed lock, so a major brick upgrade nobody acknowledged (or a downgrade) is
-      // refused here, before anything is built or written.
-      const assembled = assemble(
-        toAssemblerBlueprint(current.state),
-        catalogForState(catalog, current.state),
-        previousLock ? { previousLock: checkedAgainst(blueprintBrickIds)!, acknowledgeUpgrades: [...acknowledgeUpgrades] } : undefined,
-      );
-      if (!assembled.ok && previousLock) {
-        // Only the upgrade checks failed when the same blueprint assembles without the deployed lock.
-        const plain = assemble(toAssemblerBlueprint(current.state), catalogForState(catalog, current.state));
-        if (plain.ok) {
-          return {
-            ok: false,
-            status: 422,
-            error: upgradeRefusalError(upgradeRefusals(checkedAgainst(blueprintBrickIds), lockOfFiles(plain.files), acknowledgeUpgrades), assembled.errors),
-          };
-        }
-      }
-      if (assembled.ok) {
-        nextLock = lockOfFiles(assembled.files);
-        nextFiles = assembled.files;
-        const revKey = `${project}:r${current.revision}`;
-        const nextRevCount = (studioProjectAssembleCounts.get(revKey) ?? 0) + 1;
-        studioProjectAssembleCounts.set(revKey, nextRevCount);
-        studioProjectAssembleCounts.set(project, (studioProjectAssembleCounts.get(project) ?? 0) + 1);
-        assembleCount = nextRevCount;
-
-        const catalogVersion = current.state.metadata?.catalogVersion ?? DEFAULT_CATALOG_VERSION;
-        const hashes = await computeArtifactHashes(assembled.files, {
-          catalogVersion,
-        });
-        buildHash = hashes.buildHash;
-        codeHash = hashes.codeHash;
-        graphHash = hashes.graphHash;
-        bundleCode = assembled.files["src/index.ts"] ?? "export default { fetch() { return new Response('ok'); } };";
-
-        const deployable = { codeHash, graphHash, catalogVersion, bundleCode, assembleCount };
-        await saveBuild(db, {
-          project,
-          orgId: params.orgId,
-          revision: current.revision,
-          semanticHash: current.semanticHash,
-          buildHash,
-          files: assembled.files,
-          deployable,
-        });
-
-        for (const [filePath, sqlText] of Object.entries(assembled.files)) {
-          if (filePath.startsWith("migrations/") && filePath.endsWith(".sql")) {
-            const shortName = filePath.replace(/^migrations\//, "");
-            assembledMigrations.push({
-              name: shortName,
-              sql: sqlText,
-              sha256: await sha256Hex(sqlText),
-            });
-          }
-        }
-      } else {
-        buildHash = current.semanticHash || `sha256_rev_${current.revision}`;
-        codeHash = computeBlueprintCodeHash(current.state);
-        graphHash = computeBlueprintGraphHash(current.state);
-        bundleCode = "export default { fetch() { return new Response('ok'); } };";
-      }
-    }
-
-    // Story 6.1: a reused build (a promotion of preview's build, an unchanged revision) is checked against the deployed lock
-    // too: a major nobody acknowledged and a downgrade are refused, whatever path produced the build.
-    if (previousLock && nextLock) {
-      const refusals = upgradeRefusals(checkedAgainst((nextLock.bricks ?? []).map((b) => b.id)), nextLock, acknowledgeUpgrades);
-      if (refusals.length > 0) return { ok: false, status: 422, error: upgradeRefusalError(refusals) };
-    }
-
-    // Check for entity schema evolution against previously deployed entities
-    const evolutionMigrations: ProvisionerMigrationItem[] = [];
-    if (deployedState.entities && Array.isArray(deployedState.entities)) {
-      const prevEntities = deployedState.entities;
-      const currEntities = current.state.entities ?? [];
-      const currMap = new Map(currEntities.map((e) => [e.name, e]));
-
-      for (const prevEnt of prevEntities) {
-        const currEnt = currMap.get(prevEnt.name);
-        if (!currEnt) {
-          const dropSql = `DROP TABLE ${prevEnt.name};`;
-          const migName = `9001_drop_table__${prevEnt.name}.sql`;
-          evolutionMigrations.push({
-            name: migName,
-            sql: dropSql,
-            sha256: await sha256Hex(dropSql),
-          });
-          continue;
-        }
-        const currFieldMap = new Map(currEnt.fields.map((f) => [f.name, f]));
-        const prevFieldMap = new Map(prevEnt.fields.map((f) => [f.name, f]));
-
-        for (const prevField of prevEnt.fields) {
-          const currField = currFieldMap.get(prevField.name);
-          if (!currField) {
-            const dropColSql = `ALTER TABLE ${currEnt.name} DROP COLUMN ${prevField.name};`;
-            const migName = `9002_drop_column__${currEnt.name}_${prevField.name}.sql`;
-            evolutionMigrations.push({
-              name: migName,
-              sql: dropColSql,
-              sha256: await sha256Hex(dropColSql),
-            });
-          } else if (prevField.type === "text" && (currField.type === "number" || currField.type === "boolean")) {
-            const targetSqlType = currField.type === "boolean" ? "BOOLEAN" : "INTEGER";
-            const narrowSql = `ALTER TABLE ${currEnt.name} ALTER COLUMN ${currField.name} TYPE ${targetSqlType};`;
-            const migName = `9003_narrow_column__${currEnt.name}_${currField.name}.sql`;
-            evolutionMigrations.push({
-              name: migName,
-              sql: narrowSql,
-              sha256: await sha256Hex(narrowSql),
-            });
-          }
-        }
-
-        for (const currField of currEnt.fields) {
-          for (const { column, sql } of entityAddColumnStatements(currEnt.name, prevFieldMap.get(currField.name), currField)) {
-            evolutionMigrations.push({
-              name: `9004_add_column__${currEnt.name}_${column}.sql`,
-              sql,
-              sha256: await sha256Hex(sql),
-            });
-          }
-        }
-      }
-    }
-
-    // Custom migrations passed in request or previously persisted as pending
-    let pendingCustomMigrations: Array<{
-      name: string;
-      sql: string;
-      sha256: string;
-    }> = [...(deployedState.pendingCustomMigrations ?? [])];
-    if (params.customMigrationsInput && params.customMigrationsInput.length > 0) {
-      const normalizedCustom: Array<{
-        name: string;
-        sql: string;
-        sha256: string;
-      }> = [];
-      for (const cm of params.customMigrationsInput) {
-        const name = cm.name ?? cm.migrationName ?? "9900_custom_migration.sql";
-        normalizedCustom.push({
-          name,
-          sql: cm.sql,
-          sha256: cm.sha256 ?? (await sha256Hex(cm.sql)),
-        });
-      }
-      pendingCustomMigrations = normalizedCustom;
-      if (params.persistCustomMigrations) {
-        const nextDeployedState: PersistedDeployedState = {
-          ...deployedState,
-          pendingCustomMigrations,
-        };
-        if (!(await saveDeployedState(db, envRecord, nextDeployedState))) return { ...environmentChangedMeanwhile(params.envName), status: 409 };
-      }
-    }
-
-    // Deduplicate all migrations by name while preserving order
-    const migrationMap = new Map<string, ProvisionerMigrationItem>();
-    for (const m of [...assembledMigrations, ...evolutionMigrations, ...pendingCustomMigrations]) {
-      migrationMap.set(m.name, m);
-    }
-    const allMigrations = [...migrationMap.values()];
-
-    // Collect queues, cronTriggers, workflows from current blueprint state
-    const queues: string[] = [];
-    const cronTriggers: string[] = [];
-    const secretRequirements: DeployPlanSecretRequirement[] = [];
-    const seenSecrets = new Set<string>();
-
-    for (const brickEntry of current.state.bricks ?? []) {
-      const catEntry = catalog.bricks[brickEntry.id];
-      if (!catEntry) continue;
-      for (const q of catEntry.manifest.triggers?.queues ?? []) {
-        queues.push(`px-${project}-${envName}-${q.id}`);
-      }
-      // Story 1.20: only the schedules the assembler wires under this brick's config need a cron.
-      for (const sched of enabledSchedules(catEntry.manifest, (brickEntry as { config?: Record<string, unknown> }).config ?? {})) {
-        if (!cronTriggers.includes(sched.cron)) {
-          cronTriggers.push(sched.cron);
-        }
-      }
-      for (const declared of secretDeclarations(catEntry.manifest)) {
-        const secName = declared.name;
-        if (!seenSecrets.has(secName)) {
-          seenSecrets.add(secName);
-          const boundRef = (current.state.secretRefs ?? []).find(
-            (sr) => sr.targetKind === "brick" && sr.targetId === brickEntry.id && sr.secretName === secName,
-          );
-          secretRequirements.push({
-            name: secName,
-            ...(boundRef ? { ref: boundRef.ref } : {}),
-            requiredByBrick: brickEntry.id,
-            // story 1.19: optional never blocks; generate is made by Studio on an approved preview deploy
-            ...(declared.optional ? { optional: true } : {}),
-            ...(declared.generate ? { generate: declared.generate } : {}),
-          });
-        }
-      }
-    }
-
-    for (const sr of current.state.secretRefs ?? []) {
-      if (!seenSecrets.has(sr.secretName)) {
-        seenSecrets.add(sr.secretName);
-        secretRequirements.push({
-          name: sr.secretName,
-          ref: sr.ref,
-          requiredByBrick: sr.targetId,
-        });
-      }
-    }
-
-    const workflows: Array<{ name: string; className: string }> = [];
-    const graphs: Record<string, string> = {};
-    for (const wf of current.state.workflows ?? []) {
-      workflows.push({
-        name: wf.id,
-        className: "GraphRunner",
-      });
-      graphs[wf.id] = JSON.stringify(wf);
-      for (const node of wf.nodes ?? []) {
-        const cronVal = node.data?.cron;
-        if (typeof cronVal === "string" && cronVal.trim().length > 0) {
-          const cronStr = cronVal.trim();
-          if (!cronTriggers.includes(cronStr)) {
-            cronTriggers.push(cronStr);
-          }
-        }
-      }
-    }
-
-    // Inspect studio_secret_vault to determine which required secrets are present
-    const vaultRows = await db
-      .prepare(
-        `SELECT ref, label, app_or_brick, status, env_scope, ciphertext_b64, iv_b64
-         FROM studio_secret_vault
-         WHERE project_id = ? AND status = 'valid'`,
-      )
-      .bind(project)
-      .all<{
-        ref: string;
-        label: string;
-        app_or_brick: string;
-        status: string;
-        env_scope: string;
-        ciphertext_b64: string;
-        iv_b64: string;
-      }>();
-
-    // Story 1.19: a secret Studio generated for preview (env_scope 'preview') never satisfies a direct production plan; only
-    // a promotion from preview carries it over. Story 14.27: every scope is honoured (secret-scope.ts).
-    const { matched, elsewhere } = matchSecretsFor(secretRequirements, vaultRows.results ?? [], envName, {
-      promoted: params.allowPreviewScopedSecrets === true,
-    });
-    const configuredSecretNames = new Set(matched.keys());
-    const configuredSecretValues = Object.fromEntries([...matched].map(([name, row]) => [name, `sealed:${row.ref}`]));
-
-    const readinessIssues = (current.readiness?.needs ?? []).filter((n) => n.code !== "UNBOUND_BRICK_SECRET" && n.code !== "UNBOUND_CONNECTION");
-
-    const previouslyAppliedSql = Object.values(deployedState.appliedMigrationSql ?? {});
-
-    const envState: DeployPlanEnvironmentState = {
-      deployedRev: envRecord.deployedRev,
-      currentBuildHash: envRecord.buildHash,
-      currentCodeHash: envRecord.codeHash,
-      currentGraphHash: envRecord.graphHash,
-      databaseExists: envRecord.deployedRev !== null && envRecord.deployedRev !== undefined,
-      appliedMigrations: deployedState.appliedMigrations ?? [],
-      existingQueues: deployedState.queues ?? [],
-      currentCrons: deployedState.cronTriggers ?? [],
-      existingWorkflows: (deployedState.workflows ?? []).map((w) => ({
-        workflowName: w.name,
-        className: w.className,
-      })),
-      configuredSecrets: [...configuredSecretNames],
-      previousSchemaSql: previouslyAppliedSql,
-      ...(previousLock ? { previousLock } : {}),
-    };
-
-    const computedPlan = computeDeployPlan(
-      envRecord.target,
-      {
-        project,
-        buildHash,
-        codeHash,
-        graphHash,
-        bundle: {
-          code: bundleCode,
-          sha256: codeHash,
-        },
-        migrations: allMigrations,
-        queues,
-        cronTriggers,
-        workflows: workflows.map((w) => ({
-          workflowName: w.name,
-          className: w.className,
-        })),
-        requiredSecrets: secretRequirements,
-        configuredSecrets: [...configuredSecretNames],
-        identity: current.state.identity,
-        readinessIssues,
-        // Story 6.1: the shared planner lists each brick's move (lockPlan) and blocks a major nobody acknowledged
-        // (BRICK_MAJOR_UNACKNOWLEDGED); every major left here was acknowledged, or refused above.
-        ...(nextLock ? { lock: nextLock, catalog, acknowledgeUpgrades } : {}),
-      },
-      envState,
-    );
-    const plan = planWithSecretScopes(computedPlan, envName, elsewhere);
-
-    const preflight = {
-      tokenPermissions: {
-        ok: true,
-        accountId: tokenMeta.accountId,
-        accountName: tokenMeta.accountName,
-        tokenRef: tokenMeta.tokenRef,
-        scopes: tokenMeta.scopes,
-      },
-      readiness: {
-        ok: readinessIssues.length === 0,
-        ready: readinessIssues.length === 0,
-        issues: readinessIssues,
-      },
-      secrets: {
-        ok: plan.missingSecrets.length === 0,
-        items: plan.secrets,
-      },
-    };
-
-    return {
-      ok: true,
-      plan,
-      envRecord,
-      tokenMeta,
-      current,
-      buildHash,
-      codeHash,
-      graphHash,
-      bundleCode,
-      reusedCachedBuild,
-      assembleCount,
-      allMigrations,
-      queues,
-      cronTriggers,
-      workflows,
-      graphs,
-      configuredSecretValues,
-      deployedState,
-      previousLock,
-      nextLock,
-      upgradeBaseline: nextLock ? checkedAgainst((nextLock.bricks ?? []).map((b) => b.id)) : null,
-      previousFiles,
-      nextFiles,
-      preflight,
-    };
-  }
-
-  /**
-   * Story 6.1: the lock (project.json) of the build an environment runs. No build hash: nothing deployed ("none"). A build
-   * hash whose build is missing, does not parse, or whose lock is not `bricks: [{ id, version }]` is "unreadable": the
-   * upgrade checks then refuse rather than pass (they cannot tell what would move).
-   */
-  async function deployedLockOf(
-    db: D1Like,
-    project: string,
-    buildHash: string | null | undefined,
-  ): Promise<
-    { state: "none"; lock: null } | { state: "ok"; lock: ProjectLock; files: Record<string, string> } | { state: "unreadable"; lock: null; why: string }
-  > {
-    if (!buildHash) return { state: "none", lock: null };
-    const row = await db
-      .prepare("SELECT files_json FROM builds WHERE build_hash = ? AND project_id = ? LIMIT 1")
-      .bind(buildHash, project)
-      .first<{ files_json: string }>();
-    if (!row) return { state: "unreadable", lock: null, why: `the deployed build ${buildHash} is not stored` };
-    let files: unknown;
-    try {
-      files = JSON.parse(row.files_json);
-    } catch {
-      return { state: "unreadable", lock: null, why: `the files of the deployed build ${buildHash} do not parse` };
-    }
-    const text = files && typeof files === "object" ? (files as Record<string, unknown>)["project.json"] : undefined;
-    if (typeof text !== "string") return { state: "unreadable", lock: null, why: `the deployed build ${buildHash} has no project.json` };
-    let lock: unknown;
-    try {
-      lock = JSON.parse(text);
-    } catch {
-      return { state: "unreadable", lock: null, why: `the project.json of the deployed build ${buildHash} does not parse` };
-    }
-    if (!isReadableLock(lock)) return { state: "unreadable", lock: null, why: `the project.json of the deployed build ${buildHash} has no valid bricks list` };
-    // story 6.3: the build's files too (the upgrade review compares its migrations with the next build's)
-    return { state: "ok", lock, files: files as Record<string, string> };
-  }
-
-  /** Story 6.1: the locks of every build an environment has run (its deployments), the readable ones. */
-  /**
-   * Story 6.1: the locks of the builds an environment has run (its deployments), the readable ones. Story 6.3: bounded and
-   * cheap, as GET upgrades asks it: only the distinct build hashes of its latest DEPLOYED_LOCK_HISTORY_LIMIT deployments,
-   * and of each build only its project.json (extracted in SQL), cached per build hash (a build's files never change).
-   */
-  async function deployedLockHistory(db: D1Like, project: string, envName: string): Promise<ProjectLock[]> {
-    const hashes = (
-      (
-        await db
-          .prepare(
-            `SELECT build_hash FROM deployments WHERE project_id = ? AND env_name = ? AND build_hash IS NOT NULL AND ${DEPLOYMENT_OF_PROJECT_ORG} GROUP BY build_hash ORDER BY MAX(created_at) DESC LIMIT ?`,
-          )
-          .bind(project, envName, DEPLOYED_LOCK_HISTORY_LIMIT)
-          .all<{ build_hash: string }>()
-      ).results ?? []
-    ).map((r) => r.build_hash);
-    const missing = hashes.filter((h) => !buildLockCache.has(`${project}:${h}`));
-    for (let i = 0; i < missing.length; i += 50) {
-      const chunk = missing.slice(i, i + 50);
-      const rows = await db
-        .prepare(
-          `SELECT build_hash, json_extract(files_json, '$."project.json"') AS lock_json FROM builds WHERE project_id = ? AND build_hash IN (${chunk.map(() => "?").join(", ")})`,
-        )
-        .bind(project, ...chunk)
-        .all<{ build_hash: string; lock_json: string | null }>();
-      const found = new Map((rows.results ?? []).map((r) => [r.build_hash, r.lock_json]));
-      for (const hash of chunk) {
-        let lock: ProjectLock | null = null;
-        try {
-          const parsed = JSON.parse(String(found.get(hash) ?? "null")) as unknown;
-          lock = isReadableLock(parsed) ? parsed : null;
-        } catch {
-          // an unreadable old build adds no high-water mark
-        }
-        if (buildLockCache.size >= BUILD_LOCK_CACHE_MAX) buildLockCache.delete(buildLockCache.keys().next().value!);
-        buildLockCache.set(`${project}:${hash}`, lock);
-      }
-    }
-    return hashes.map((h) => buildLockCache.get(`${project}:${h}`)).filter((l): l is ProjectLock => Boolean(l));
-  }
-
-  function deployedLockUnreadable(envName: string, why: string) {
-    return {
-      code: "DEPLOYED_LOCK_UNREADABLE",
-      message: `The lock of the build deployed to ${envName} cannot be read (${why}), so the brick moves of this deploy cannot be checked. Nothing was deployed.`,
-      remediation: "Roll the environment back to a deployment whose build Studio still holds, or redeploy it from Studio, then try again.",
-    };
-  }
-
-  /**
-   * Story 6.1: why a deploy is refused by the upgrade checks: a major nobody acknowledged (UPGRADE_MAJOR_REQUIRES_ACK), a
-   * downgrade (BRICK_DOWNGRADE_REFUSED), or a saved setting the new brick version no longer accepts (UPGRADE_REFUSED).
-   */
-  function upgradeRefusalError(refusals: UpgradeRefusal[], assemblerErrors: readonly string[] = []) {
-    const majors = refusals.filter((r) => r.code === "UPGRADE_MAJOR_REQUIRES_ACK");
-    const code = refusals.some((r) => r.code === "BRICK_DOWNGRADE_REFUSED")
-      ? "BRICK_DOWNGRADE_REFUSED"
-      : majors.length > 0
-        ? "UPGRADE_MAJOR_REQUIRES_ACK"
-        : "UPGRADE_REFUSED";
-    const requiresAcknowledgement = majors.map((r) => r.acknowledge ?? `${r.brick}@${r.to}`);
-    return {
-      code,
-      message: `${(refusals.length > 0 ? refusals.map((r) => r.message) : [...assemblerErrors]).join("; ")}. Nothing was deployed.`,
-      remediation:
-        code === "UPGRADE_MAJOR_REQUIRES_ACK"
-          ? `Read the brick's changelog for the breaking changes, then plan and deploy again with acknowledgeUpgrades: ${JSON.stringify(requiresAcknowledgement)}.`
-          : code === "BRICK_DOWNGRADE_REFUSED"
-            ? "A deploy never moves a brick back to an older version: roll the environment back to an earlier deployment instead."
-            : "Fix the saved setting named in the message (the new brick version no longer accepts it), then deploy again.",
-      refusals,
-      ...(requiresAcknowledgement.length > 0 ? { requiresAcknowledgement } : {}),
-    };
-  }
-
-  /**
-   * Story 6.2: the major brick upgrades a deploy, promotion or rollback acknowledges, as its approval shows them to the
-   * owner: each acknowledgement with the move it allows (brick, from, to), or alone when no major of this plan needs it.
-   * The acknowledgements themselves are bound into the approval's fingerprint.
-   */
-  function acknowledgedMajors(previous: ProjectLock | null, next: ProjectLock | null, acknowledgeUpgrades: readonly string[] | undefined) {
-    const acks = [...new Set(acknowledgeUpgrades ?? [])].sort();
-    if (acks.length === 0) return undefined;
-    const majors = previous && next ? lockUpgrades(previous, next).bricks.filter((b) => b.kind === "major") : [];
-    return acks.map((acknowledge) => {
-      const move = majors.find((b) => isUpgradeAcknowledged(b, [acknowledge]));
-      return move ? { acknowledge, brick: move.id, from: move.from, to: move.to } : { acknowledge };
-    });
-  }
-
-  /**
-   * Story 6.3: the upgrade review of an environment: per brick moving from the upgrade baseline (the deployed lock plus
-   * high-water marks) to `next`, its version change and acknowledgement, changelog excerpt, new migrations (flagged when
-   * destructive, by the same analysis the deploy plan blocks on) and settings changes.
-   */
-  function upgradeReviewFor(params: {
-    baseline: ProjectLock | null;
-    next: ReadonlyMap<string, string>;
-    previousFiles: Record<string, string> | null;
-    nextFiles: Record<string, string> | null;
-    /** The environment's ledger: what has run (names as recorded, compared without the counter) and its SQL. */
-    deployedState: PersistedDeployedState | null;
-    /** The build being deployed: its lock's resolved settings (the plan); else the blueprint's config is used. */
-    nextLock?: ProjectLock | null;
-    blueprintBricks: ReadonlyArray<string | { id: string; config?: Record<string, unknown> }>;
-    acknowledgeUpgrades?: readonly string[];
-  }): UpgradeReview {
-    const ledger = params.deployedState?.appliedMigrations;
-    const appliedSql = params.deployedState?.appliedMigrationSql ? Object.values(params.deployedState.appliedMigrationSql) : null;
-    return buildUpgradeReview({
-      baseline: params.baseline,
-      next: params.next,
-      catalog,
-      changelogs: brickChangelogs,
-      previousFiles: params.previousFiles,
-      nextFiles: params.nextFiles,
-      // the planner's own rules: a migration is new when its key has not run here (re-added bricks, renumbering)
-      ...(ledger && ledger.length > 0 ? { appliedMigrations: ledger } : {}),
-      ...(appliedSql && appliedSql.length > 0 ? { appliedSql } : {}),
-      ...(params.nextLock?.bricks
-        ? { nextSettings: new Map(params.nextLock.bricks.filter((b) => b.settings).map((b) => [b.id, b.settings as Record<string, unknown>])) }
-        : {}),
-      blueprintConfig: Object.fromEntries(
-        params.blueprintBricks.map((b) => (typeof b === "string" ? [b, {}] : [b.id, (b.config ?? {}) as Record<string, number | string | boolean>])),
-      ),
-      acknowledgeUpgrades: params.acknowledgeUpgrades ?? [],
-      destructive: (name, sql, priorSql) => {
-        const warnings = analyzeSqlMigrations([{ name, sql }], { previousSql: [...priorSql] });
-        return warnings.length > 0 ? warnings.map((w) => w.message).join("; ") : null;
-      },
-    });
-  }
-
-  /** Story 6.1: the "upgrade available" answer for an environment: its deployed lock against this Studio's catalog. */
-  function upgradeSummary(params: {
-    lock: ProjectLock | null;
-    buildHash: string | null;
-    deployedRev: number | null;
-    blueprintCatalogVersion: string | null;
-    /** Story 6.3: what the next deploy would change, brick by brick. */
-    review: UpgradeReview;
-  }) {
-    const report = availableUpgrades(params.lock, catalog);
-    const catalogVersion = catalog.catalogVersion ?? null;
-    // Studio assembles every new revision with the catalog it serves: any new revision deploys these versions (a major only
-    // with its acknowledgement). The op below only records this catalog in the blueprint, as a reviewed change, so the
-    // upgrade has its own revision and proposal; the pin itself selects nothing. Already recorded, only a deploy is left.
-    const pinned = catalogVersion !== null && params.blueprintCatalogVersion === catalogVersion;
-    return {
-      catalogVersion,
-      blueprintCatalogVersion: params.blueprintCatalogVersion,
-      deployed: params.lock ? { buildHash: params.buildHash, revision: params.deployedRev } : null,
-      upgradeAvailable: report.upgradeAvailable,
-      highest: report.highest,
-      bricks: report.bricks,
-      requiresAcknowledgement: report.requiresAcknowledgement,
-      downgrades: report.downgrades,
-      missing: report.missing,
-      // Story 10.5: the bricks the deployed lock holds (none without a deploy), so a client can tell a brick that is
-      // current there from one turned on since the last deploy. Additive: older clients ignore it.
-      deployedBricks: (params.lock?.bricks ?? []).map((b) => b.id),
-      review: params.review,
-      apply:
-        report.upgradeAvailable && catalogVersion !== null
-          ? {
-              summary: `Record catalog ${catalogVersion.slice(0, 12)} in the blueprint; the next deploy of a new revision moves: ${report.bricks
-                .filter((b) => b.kind !== "downgrade")
-                .map((b) => `${b.id} ${b.from} -> ${b.to} (${b.kind})`)
-                .join(", ")}`,
-              // the opId names this catalog (an op id is applied once): another release's upgrade is another op
-              ops: pinned ? [] : [{ opId: `upgrade-catalog-${sha256Sync(catalogVersion).slice(0, 16)}`, type: "set_metadata", metadata: { catalogVersion } }],
-              next: "deploy to preview, then promote",
-            }
-          : null,
-    };
-  }
 
   /**
    * What the real client uploads for one environment (story R53): the bundled Worker (gate, GraphRunner Workflow, signed
@@ -4899,6 +2419,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         graphHash: ctx.graphHash,
       },
       env,
+      deployContext,
     );
 
     return {
@@ -4986,16 +2507,19 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         ? ((await listProjectDeployEnvironments(db, { orgId: authz.orgId, projectId: project })).find((e) => e.envName === "preview") ?? null)
         : null;
     const previewBuildHash = previewEnv?.buildHash ?? undefined;
-    const ctx = await buildEnvironmentPlanContext({
-      env: c.env,
-      project,
-      orgId: authz.orgId,
-      envName,
-      ...(previewBuildHash ? { preferredBuildHash: previewBuildHash, allowPreviewScopedSecrets: true } : {}),
-      customMigrationsInput: customMigs,
-      persistCustomMigrations: Boolean(customMigs && customMigs.length > 0),
-      ...(bodyData?.acknowledgeUpgrades ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades } : {}),
-    });
+    const ctx = await buildEnvironmentPlanContext(
+      {
+        env: c.env,
+        project,
+        orgId: authz.orgId,
+        envName,
+        ...(previewBuildHash ? { preferredBuildHash: previewBuildHash, allowPreviewScopedSecrets: true } : {}),
+        customMigrationsInput: customMigs,
+        persistCustomMigrations: Boolean(customMigs && customMigs.length > 0),
+        ...(bodyData?.acknowledgeUpgrades ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades } : {}),
+      },
+      deployContext,
+    );
 
     if (!ctx.ok) {
       await recordStudioAuditLog(db, {
@@ -5063,24 +2587,30 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         preflight: ctx.preflight,
         environment: ctx.envRecord,
         // Story 6.1: what the deployed lock could move to under this Studio's catalog ("upgrade available").
-        upgrades: upgradeSummary({
-          lock: ctx.previousLock,
-          buildHash: ctx.envRecord.buildHash ?? null,
-          deployedRev: ctx.envRecord.deployedRev ?? null,
-          blueprintCatalogVersion: ctx.current.state.metadata?.catalogVersion ?? null,
-          // Story 6.3: the review of exactly this plan: the gate's baseline against the build it deploys
-          review: upgradeReviewFor({
-            baseline: ctx.upgradeBaseline,
-            next: new Map((ctx.nextLock?.bricks ?? []).map((b) => [b.id, b.version])),
-            previousFiles: ctx.previousFiles,
-            nextFiles: ctx.nextFiles,
-            deployedState: ctx.deployedState,
-            // the build being deployed (a cached or promoted one too): its settings, not the blueprint's
-            nextLock: ctx.nextLock,
-            blueprintBricks: ctx.current.state.bricks ?? [],
-            acknowledgeUpgrades: bodyData?.acknowledgeUpgrades ?? [],
-          }),
-        }),
+        upgrades: upgradeSummary(
+          {
+            lock: ctx.previousLock,
+            buildHash: ctx.envRecord.buildHash ?? null,
+            deployedRev: ctx.envRecord.deployedRev ?? null,
+            blueprintCatalogVersion: ctx.current.state.metadata?.catalogVersion ?? null,
+            // Story 6.3: the review of exactly this plan: the gate's baseline against the build it deploys
+            review: upgradeReviewFor(
+              {
+                baseline: ctx.upgradeBaseline,
+                next: new Map((ctx.nextLock?.bricks ?? []).map((b) => [b.id, b.version])),
+                previousFiles: ctx.previousFiles,
+                nextFiles: ctx.nextFiles,
+                deployedState: ctx.deployedState,
+                // the build being deployed (a cached or promoted one too): its settings, not the blueprint's
+                nextLock: ctx.nextLock,
+                blueprintBricks: ctx.current.state.bricks ?? [],
+                acknowledgeUpgrades: bodyData?.acknowledgeUpgrades ?? [],
+              },
+              deployContext,
+            ),
+          },
+          deployContext,
+        ),
       },
       200,
     );
@@ -5121,7 +2651,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const baseline = lock
       ? nextIds.every((id) => live.has(id))
         ? lock
-        : withHighWaterMarks(lock, await deployedLockHistory(db, project, envName), nextIds)
+        : withHighWaterMarks(lock, await deployedLockHistory(db, project, envName, deployContext), nextIds)
       : null;
     // MCP passes the agent's acknowledgements, so the review says which majors it has acknowledged
     const acknowledgeUpgrades = (c.req.query("acknowledgeUpgrades") ?? "")
@@ -5135,21 +2665,27 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         project,
         orgId: authz.orgId,
         envName,
-        ...upgradeSummary({
-          lock,
-          buildHash: envRecord?.buildHash ?? null,
-          deployedRev: envRecord?.deployedRev ?? null,
-          blueprintCatalogVersion: state?.metadata?.catalogVersion ?? null,
-          review: upgradeReviewFor({
-            baseline,
-            next,
-            previousFiles: deployed.state === "ok" ? deployed.files : null,
-            nextFiles: null,
-            deployedState: (envRecord?.deployedState as PersistedDeployedState | null | undefined) ?? null,
-            blueprintBricks,
-            acknowledgeUpgrades,
-          }),
-        }),
+        ...upgradeSummary(
+          {
+            lock,
+            buildHash: envRecord?.buildHash ?? null,
+            deployedRev: envRecord?.deployedRev ?? null,
+            blueprintCatalogVersion: state?.metadata?.catalogVersion ?? null,
+            review: upgradeReviewFor(
+              {
+                baseline,
+                next,
+                previousFiles: deployed.state === "ok" ? deployed.files : null,
+                nextFiles: null,
+                deployedState: (envRecord?.deployedState as PersistedDeployedState | null | undefined) ?? null,
+                blueprintBricks,
+                acknowledgeUpgrades,
+              },
+              deployContext,
+            ),
+          },
+          deployContext,
+        ),
       },
       200,
     );
@@ -5207,15 +2743,18 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       });
       return c.json({ error: authz.error }, authz.status);
     }
-    const ctx = await buildEnvironmentPlanContext({
-      env: c.env,
-      project,
-      orgId: authz.orgId,
-      envName,
-      customMigrationsInput: customMigs,
-      persistCustomMigrations: false,
-      ...(bodyData?.acknowledgeUpgrades ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades } : {}),
-    });
+    const ctx = await buildEnvironmentPlanContext(
+      {
+        env: c.env,
+        project,
+        orgId: authz.orgId,
+        envName,
+        customMigrationsInput: customMigs,
+        persistCustomMigrations: false,
+        ...(bodyData?.acknowledgeUpgrades ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades } : {}),
+      },
+      deployContext,
+    );
 
     if (!ctx.ok) {
       await recordStudioAuditLog(db, {
@@ -5506,15 +3045,18 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         },
       };
     }
-    const ctx = await buildEnvironmentPlanContext({
-      env: p.env,
-      project: p.project,
-      orgId: p.orgId,
-      envName: p.envName,
-      customMigrationsInput: p.customMigs,
-      persistCustomMigrations: false,
-      ...(p.acknowledgeUpgrades ? { acknowledgeUpgrades: p.acknowledgeUpgrades } : {}),
-    });
+    const ctx = await buildEnvironmentPlanContext(
+      {
+        env: p.env,
+        project: p.project,
+        orgId: p.orgId,
+        envName: p.envName,
+        customMigrationsInput: p.customMigs,
+        persistCustomMigrations: false,
+        ...(p.acknowledgeUpgrades ? { acknowledgeUpgrades: p.acknowledgeUpgrades } : {}),
+      },
+      deployContext,
+    );
     if (!ctx.ok) return { ok: false, status: 422, error: ctx.error };
     if (ctx.envRecord.target.accountId !== p.approved.accountId) return { ...environmentChangedMeanwhile(p.envName), status: 409 };
     // Only the bind may have changed the blueprint: any other op that landed after the approval is not deployed under it. The
@@ -5615,17 +3157,20 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const assembleCountBefore = getProjectAssembleCount(project);
     const customMigs = bodyData?.migrations ?? bodyData?.pendingMigrations;
 
-    const ctx = await buildEnvironmentPlanContext({
-      env: c.env,
-      project,
-      orgId: authz.orgId,
-      envName,
-      preferredBuildHash,
-      allowPreviewScopedSecrets: true,
-      customMigrationsInput: customMigs,
-      persistCustomMigrations: false,
-      ...(bodyData?.acknowledgeUpgrades ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades } : {}),
-    });
+    const ctx = await buildEnvironmentPlanContext(
+      {
+        env: c.env,
+        project,
+        orgId: authz.orgId,
+        envName,
+        preferredBuildHash,
+        allowPreviewScopedSecrets: true,
+        customMigrationsInput: customMigs,
+        persistCustomMigrations: false,
+        ...(bodyData?.acknowledgeUpgrades ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades } : {}),
+      },
+      deployContext,
+    );
 
     if (!ctx.ok) {
       await recordStudioAuditLog(db, {
@@ -6826,15 +4371,18 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     // sandbox build and whether production is deployed too. It runs after the validations above and right before the
     // token is sealed and the deploy starts; a later failure gives the approval back.
     const move = await moveApprovalOf(resolved.caller, bodyData, (planEnv) =>
-      buildEnvironmentPlanContext({
-        env: c.env,
-        project,
-        orgId: authz.orgId,
-        envName: planEnv,
-        preferredBuildHash: sandboxSummary.buildHash,
-        persistCustomMigrations: false,
-        destination: moveDestination(authz.orgId, inlineVerification, existingByocToken),
-      }),
+      buildEnvironmentPlanContext(
+        {
+          env: c.env,
+          project,
+          orgId: authz.orgId,
+          envName: planEnv,
+          preferredBuildHash: sandboxSummary.buildHash,
+          persistCustomMigrations: false,
+          destination: moveDestination(authz.orgId, inlineVerification, existingByocToken),
+        },
+        deployContext,
+      ),
     );
     if (move instanceof Response) return move;
     const currentPreviewTarget = (await listProjectDeployEnvironments(db, { orgId: authz.orgId, projectId: project })).find(
@@ -6920,14 +4468,17 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     // Step 2: Retrieve the existing content-addressed build artifact for the sandbox's deployed rev WITHOUT calling assemble() again
     const assembleCountBefore = getProjectAssembleCount(project);
 
-    const ctx = await buildEnvironmentPlanContext({
-      env: c.env,
-      project,
-      orgId: authz.orgId,
-      envName: "preview",
-      preferredBuildHash: sandboxSummary.buildHash,
-      persistCustomMigrations: false,
-    });
+    const ctx = await buildEnvironmentPlanContext(
+      {
+        env: c.env,
+        project,
+        orgId: authz.orgId,
+        envName: "preview",
+        preferredBuildHash: sandboxSummary.buildHash,
+        persistCustomMigrations: false,
+      },
+      deployContext,
+    );
 
     if (!ctx.ok) {
       return c.json({ error: ctx.error }, ctx.status);
@@ -6966,14 +4517,17 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           reason,
         );
       try {
-        const prodCtx = await buildEnvironmentPlanContext({
-          env: c.env,
-          project,
-          orgId: authz.orgId,
-          envName: "production",
-          preferredBuildHash: sandboxSummary.buildHash,
-          persistCustomMigrations: false,
-        });
+        const prodCtx = await buildEnvironmentPlanContext(
+          {
+            env: c.env,
+            project,
+            orgId: authz.orgId,
+            envName: "production",
+            preferredBuildHash: sandboxSummary.buildHash,
+            persistCustomMigrations: false,
+          },
+          deployContext,
+        );
         if (!prodCtx.ok) return await stopped(prodCtx.error);
         const changedProduction = await refuseChangedMove(c.req.raw, move, "production", prodCtx);
         if (changedProduction) return await stopped(changedProduction);
@@ -7188,9 +4742,9 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const stub = getBlueprintStub(c.env, project);
     const stateRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
     const current = (await stateRes.json()) as ProjectStatePayload;
-    const currentHashes = await computeCurrentBlueprintArtifactHashes(db, project, current);
+    const currentHashes = await computeCurrentBlueprintArtifactHashes(db, project, current, deployContext);
 
-    const enriched = await enrichEnvironmentWithDriftAndHistory(db, project, envRecord, currentHashes, c.env);
+    const enriched = await enrichEnvironmentWithDriftAndHistory(db, project, envRecord, currentHashes, c.env, deployContext);
 
     return c.json(
       {
@@ -8379,8 +5933,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
     const stateRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
     const current = (await stateRes.json()) as ProjectStatePayload;
-    const currentHashes = await computeCurrentBlueprintArtifactHashes(db, project, current);
-    const enrichedEnv = await enrichEnvironmentWithDriftAndHistory(db, project, updatedEnvRecord, currentHashes, c.env);
+    const currentHashes = await computeCurrentBlueprintArtifactHashes(db, project, current, deployContext);
+    const enrichedEnv = await enrichEnvironmentWithDriftAndHistory(db, project, updatedEnvRecord, currentHashes, c.env, deployContext);
 
     return c.json(
       {

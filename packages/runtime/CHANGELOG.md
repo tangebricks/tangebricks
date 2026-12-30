@@ -15,6 +15,11 @@
 - `separateProduction`, for a host whose connection table serves several environments: a run outside production is refused a
   connection saved for production. Off by default, so an app's own runs are unchanged.
 
+- `oauthClients`, for a host that keeps OAuth clients: a connection that names one (`oauthClientId`) is renewed with it, at the
+  address the host gives. The secret is never part of the connection a step gets. When the host has that client no more, nothing
+  is sent and the connection expires.
+- A refresh that a provider answers with an `error` and HTTP 200 is a failed one. Before, the old token was kept as if renewed.
+
 ## Story 4.2 — built tarball
 
 - The packed tarball carries `dist/` (JavaScript and `.d.ts`, built by `pnpm pack`'s `prepack`) and its `exports`

@@ -24,6 +24,7 @@ import type { StudioApiEnv } from "../blueprint-do.ts";
 import { SecretScopeSchema } from "../secret-scope.ts";
 import { auditOfWrite, changedMeanwhile, readHeldSecret, signInBasis, signInRefusal, writeSecret } from "../secret-writes.ts";
 import type { SecretWrite } from "../secret-writes.ts";
+import { OAUTH_CLIENT_CHANGED, OAUTH_CLIENT_MISSING, OAUTH_CLIENT_UNREADABLE, oauthClientId, openOAuthClient } from "../oauth-clients.ts";
 import { ensureConnectionsTable } from "@tangebricks/runtime";
 
 /** A longer lifetime than a hundred years is no lifetime; the usual hour is taken instead. */
@@ -105,6 +106,8 @@ export function createConnectionOAuthRoutes({ dataSchemas }: ConnectionOAuthRout
 
     const oauthCfg = getIntegrationOAuthConfig(appSlug);
     if (!oauthCfg) return c.json(OAUTH_APP_NOT_CONFIGURED(appSlug), 400);
+    const clientId = await oauthClientId(db, authz.orgId, appSlug);
+    if (!clientId) return c.json(OAUTH_CLIENT_MISSING(appSlug, studioOAuthCallbackUrl(c.req.raw, c.env, appSlug)), 409);
     const rawRef =
       c.req.query("ref") ?? (typeof rawBody.ref === "string" && rawBody.ref.trim() ? rawBody.ref.trim() : `sec_${appSlug.replace(/[^a-z0-9_]/g, "_")}_oauth`);
     // Story 14.27: signing in again keeps the connection's label, environment and workspace unless the request names them.
@@ -161,6 +164,7 @@ export function createConnectionOAuthRoutes({ dataSchemas }: ConnectionOAuthRout
       workspaceId,
       scopes,
       redirectUri,
+      clientId,
       userId: resolved.caller.userId,
     });
 
@@ -301,6 +305,13 @@ export function createConnectionOAuthRoutes({ dataSchemas }: ConnectionOAuthRout
 
     const oauthCfg = getIntegrationOAuthConfig(appSlug);
     if (!oauthCfg) return c.json(OAUTH_APP_NOT_CONFIGURED(appSlug), 400);
+    let client: Awaited<ReturnType<typeof openOAuthClient>>;
+    try {
+      client = await openOAuthClient(c.env, signIn.orgId, appSlug, signIn.clientId);
+    } catch (error) {
+      return c.json({ error: { code: OAUTH_CLIENT_UNREADABLE, message: error instanceof Error ? error.message : OAUTH_CLIENT_UNREADABLE } }, 409);
+    }
+    if (!client) return c.json(OAUTH_CLIENT_CHANGED(appSlug), 409);
     const oauthFetcher = c.env.__OAUTH_FETCHER ?? globalThis.fetch;
 
     // The local fixture code (no provider call) is honoured only where PX_ENVIRONMENT is "test" or "development".
@@ -323,9 +334,20 @@ export function createConnectionOAuthRoutes({ dataSchemas }: ConnectionOAuthRout
       form.set("code", codeParam);
       form.set("redirect_uri", signIn.redirectUri);
       form.set("code_verifier", signIn.codeVerifier);
-      form.set("client_id", `px_studio_${appSlug}`);
-      const exchanged = await exchangeSignInCode(oauthFetcher, oauthCfg.tokenUrl, form);
-      if (!exchanged.ok) return c.json({ error: { code: "OAUTH_TOKEN_EXCHANGE_FAILED", message: exchanged.reason } }, 400);
+      form.set("client_id", client.clientId);
+      form.set("client_secret", client.clientSecret);
+      const exchanged = await exchangeSignInCode(oauthFetcher, client.tokenUrl, form);
+      if (!exchanged.ok)
+        return c.json(
+          {
+            error: {
+              code: exchanged.clientRefused ? "OAUTH_CLIENT_REFUSED" : "OAUTH_TOKEN_EXCHANGE_FAILED",
+              message: exchanged.reason,
+              ...(exchanged.providerCode ? { providerCode: exchanged.providerCode } : {}),
+            },
+          },
+          400,
+        );
       tokenPayload = exchanged.tokens;
     }
 
@@ -337,6 +359,8 @@ export function createConnectionOAuthRoutes({ dataSchemas }: ConnectionOAuthRout
         : typeof tokenPayload.refreshToken === "string"
           ? tokenPayload.refreshToken
           : undefined;
+    // A provider that names no lifetime and gives nothing to renew with gives a token that lasts until it is revoked.
+    const lasts = tokenPayload.expires_in === undefined && !refreshToken;
     const expiresInSec =
       typeof tokenPayload.expires_in === "number" && tokenPayload.expires_in >= 0 && tokenPayload.expires_in <= MAX_EXPIRES_IN_SEC
         ? tokenPayload.expires_in
@@ -365,7 +389,7 @@ export function createConnectionOAuthRoutes({ dataSchemas }: ConnectionOAuthRout
 
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
-    const expiresAtIso = new Date(nowMs + expiresInSec * 1000).toISOString();
+    const expiresAtIso = lasts ? null : new Date(nowMs + expiresInSec * 1000).toISOString();
     const write: SecretWrite = {
       ref: signIn.ref,
       app: appSlug,
@@ -374,7 +398,7 @@ export function createConnectionOAuthRoutes({ dataSchemas }: ConnectionOAuthRout
       envScope: signIn.envScope,
       workspaceId: signIn.workspaceId,
       scopes,
-      credentials: { accessToken, ...(refreshToken ? { refreshToken } : {}), tokenType, expiresAt: expiresAtIso, scopes },
+      credentials: { accessToken, ...(refreshToken ? { refreshToken } : {}), tokenType, expiresAt: expiresAtIso, scopes, oauthClientId: client.clientId },
       expiresAt: expiresAtIso,
       authorizedAt: nowIso,
       vault: null,
@@ -384,6 +408,7 @@ export function createConnectionOAuthRoutes({ dataSchemas }: ConnectionOAuthRout
     // The provider took its time: the person may have lost the role meanwhile.
     const refusedAfter = await refusedNow();
     if (refusedAfter) return refusedAfter;
+    if ((await oauthClientId(db, signIn.orgId, appSlug)) !== client.clientId) return c.json(OAUTH_CLIENT_CHANGED(appSlug), 409);
     const saved = await writeSecret({
       env: c.env,
       project: signIn.project,
