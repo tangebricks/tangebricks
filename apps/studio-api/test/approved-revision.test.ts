@@ -312,9 +312,13 @@ describe("the migrations of a move to a Cloudflare account", () => {
 
   it("asks nobody while a destructive one of either environment is not confirmed by name", async () => {
     const plans = planned(plan("SELECT 1;"), plan("DROP TABLE a;", true));
+    // The same SQL can be destructive in one environment only, whichever is planned first.
+    const onlyPreview = planned(plan("DROP TABLE a;", true), plan("DROP TABLE a;"));
     for (const body of [{ confirmDestructive: true }, { confirmedMigrationNames: ["9900_x.sql"] }]) {
-      const refused = await moveApprovalOf(agent, { ...body, deployProduction: true }, plans);
-      expect((refused as Response).status).toBe(422);
+      for (const each of [plans, onlyPreview]) {
+        const refused = await moveApprovalOf(agent, { ...body, deployProduction: true }, each);
+        expect((refused as Response).status).toBe(422);
+      }
     }
     const listed = (await moveApprovalOf(
       agent,

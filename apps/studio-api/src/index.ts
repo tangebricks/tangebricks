@@ -97,7 +97,7 @@ import { createHealthRoutes } from "./routes/health.ts";
 import { createLogRoutes } from "./routes/logs.ts";
 import { createProjectRoutes } from "./routes/projects.ts";
 import { createProjectListRoutes } from "./routes/project-list.ts";
-import { moveApprovalOf, refuseChangedMove } from "./move-approval.ts";
+import { moveApprovalOf, moveDestination, plannedEnvironment, refuseChangedMove } from "./move-approval.ts";
 import { changeAuditStatus, recordedAfter } from "./recorded-after.ts";
 import { createProjectHistoryRoutes } from "./routes/project-history.ts";
 import { createProjectSettingsRoutes } from "./routes/project-settings.ts";
@@ -6363,6 +6363,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     persistCustomMigrations?: boolean;
     /** Story 6.1: the major brick upgrades this plan or deploy acknowledges (`<brick>@<major>`). */
     acknowledgeUpgrades?: readonly string[];
+    /** Plan for this account and token, which are not the saved ones yet; no environment is bound to them. */
+    destination?: DeployTokenMetadata | null;
   }): Promise<
     | {
         ok: true;
@@ -6436,7 +6438,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const tokens = await listOrgDeployTokens(db, orgId);
     const activeToken = tokens.find(isDeployFallbackToken) ?? null;
 
-    if (environments.length === 0 && activeToken) {
+    if (environments.length === 0 && activeToken && !params.destination) {
       environments = await upsertProjectDeployEnvironments(db, {
         orgId,
         projectIds: [project],
@@ -6446,7 +6448,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       });
     }
 
-    const envRecord = environments.find((e) => e.envName === envName) ?? null;
+    const envRecord = plannedEnvironment(environments.find((e) => e.envName === envName) ?? null, params.destination, project, envName);
     if (!envRecord) {
       return {
         ok: false,
@@ -6458,7 +6460,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       };
     }
 
-    const tokenMeta = await getDeployTokenMetadata(db, envRecord.target.tokenRef, orgId);
+    const tokenMeta = params.destination ?? (await getDeployTokenMetadata(db, envRecord.target.tokenRef, orgId));
     if (!tokenMeta || !isUsableDeployToken(tokenMeta)) {
       return {
         ok: false,
@@ -10020,14 +10022,6 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     // destination account, the token that would be used (its ref, or a sha256 of an inline token, never the token), the
     // sandbox build and whether production is deployed too. It runs after the validations above and right before the
     // token is sealed and the deploy starts; a later failure gives the approval back.
-    const currentPreviewTarget = (await listProjectDeployEnvironments(db, { orgId: authz.orgId, projectId: project })).find(
-      (e) => e.envName === "preview",
-    )?.target;
-    const byocDestination = inlineVerification
-      ? { accountId: inlineVerification.accountId ?? "", token: `inline-sha256:${await sha256Hex(inlineToken)}` }
-      : existingByocToken && isUsableDeployToken(existingByocToken)
-        ? { accountId: existingByocToken.accountId, token: `ref:${existingByocToken.tokenRef}` }
-        : { accountId: currentPreviewTarget?.accountId ?? "", token: `ref:${currentPreviewTarget?.tokenRef ?? ""}` };
     const move = await moveApprovalOf(resolved.caller, bodyData, (planEnv) =>
       buildEnvironmentPlanContext({
         env: c.env,
@@ -10036,9 +10030,18 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         envName: planEnv,
         preferredBuildHash: sandboxSummary.buildHash,
         persistCustomMigrations: false,
+        destination: moveDestination(authz.orgId, inlineVerification, existingByocToken),
       }),
     );
     if (move instanceof Response) return move;
+    const currentPreviewTarget = (await listProjectDeployEnvironments(db, { orgId: authz.orgId, projectId: project })).find(
+      (e) => e.envName === "preview",
+    )?.target;
+    const byocDestination = inlineVerification
+      ? { accountId: inlineVerification.accountId ?? "", token: `inline-sha256:${await sha256Hex(inlineToken)}` }
+      : existingByocToken && isUsableDeployToken(existingByocToken)
+        ? { accountId: existingByocToken.accountId, token: `ref:${existingByocToken.tokenRef}` }
+        : { accountId: currentPreviewTarget?.accountId ?? "", token: `ref:${currentPreviewTarget?.tokenRef ?? ""}` };
     const byocGate = await gateDestructiveAction(
       c,
       resolved.caller,

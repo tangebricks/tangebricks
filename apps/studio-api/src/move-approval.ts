@@ -5,6 +5,7 @@ import { keepApprovalSpent } from "./approval-gate.ts";
 import { summarizePlanMigrations } from "./approvals.ts";
 import type { ApprovalMigrationSummary } from "./approvals.ts";
 import type { StudioCaller } from "./auth.ts";
+import type { DeployTokenMetadata, ProjectEnvironmentTargetRecord } from "./security/token-vault.ts";
 
 type MoveEnv = "preview" | "production";
 interface MovePlan {
@@ -16,6 +17,43 @@ export interface MoveApproval {
   /** Per environment, a hash of its migrations; bound in the approval's fingerprint. Empty for a person. */
   digests: Partial<Record<MoveEnv, string>>;
   summary: { migrations?: ApprovalMigrationSummary[]; destructiveWarnings?: number; confirmDestructive?: boolean };
+}
+
+/** The account and token a move names: the stored token, or an inline one that is verified and not stored yet. */
+export function moveDestination(
+  orgId: string,
+  inline: { accountId?: string | null; accountName?: string | null } | null | undefined,
+  stored: DeployTokenMetadata | null | undefined,
+): DeployTokenMetadata | null {
+  if (!inline?.accountId) return stored ?? null;
+  return {
+    tokenRef: "inline",
+    orgId,
+    accountId: inline.accountId,
+    accountName: inline.accountName ?? "",
+    tokenLast4: "",
+    scopes: [],
+    status: "active",
+    kekVersion: 0,
+    createdBy: "",
+    createdAt: "",
+    lastVerifiedAt: null,
+    revokedAt: null,
+    lastCheck: null,
+  };
+}
+
+/** The environment as it will be once it points at `destination`; what is deployed there stays what it was. */
+export function plannedEnvironment(
+  saved: ProjectEnvironmentTargetRecord | null,
+  destination: DeployTokenMetadata | null | undefined,
+  projectId: string,
+  envName: MoveEnv,
+): ProjectEnvironmentTargetRecord | null {
+  if (!destination) return saved;
+  const { orgId, accountId, accountName, tokenRef } = destination;
+  const fresh = { projectId, orgId, envName, deployedRev: null, buildHash: null, codeHash: null, graphHash: null, status: "connected", updatedAt: "" };
+  return { ...(saved ?? fresh), target: { type: "byoc", accountId, tokenRef, envName }, accountName };
 }
 
 async function migrationsOf(plan: MovePlan): Promise<{ list: ApprovalMigrationSummary[]; digest: string }> {
@@ -42,7 +80,11 @@ export async function moveApprovalOf(
     if (!built.ok) return Response.json({ error: built.error }, { status: built.status });
     const { list, digest } = await migrationsOf(built.plan);
     digests[envName] = digest;
-    for (const m of list) migrations.set(`${m.name}:${m.sha256}`, m);
+    // Whether a migration is destructive depends on what the environment holds, so one that is in either stays so.
+    for (const m of list) {
+      const key = `${m.name}:${m.sha256}`;
+      migrations.set(key, { ...m, destructive: m.destructive || migrations.get(key)?.destructive === true });
+    }
   }
   const all = [...migrations.values()];
   const destructive = [...new Set(all.filter((m) => m.destructive).map((m) => m.name))];
