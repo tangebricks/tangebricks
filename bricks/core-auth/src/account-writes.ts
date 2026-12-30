@@ -173,27 +173,34 @@ export function checkedWrites(database: Database, db: D1Like, rules: AccountWrit
   };
 
   return (options) => {
-    /** Before Better Auth deletes revoked sessions, they go together with the apps connected in them. */
-    const revoke = async (inner: Adapter, query: { model: string; where: unknown }): Promise<void> => {
-      if (query.model !== "session" || !rules.revoking) return;
-      const row = rules.revoking.what === "one" ? ((await inner.findOne(query as never)) as Row | null) : null;
-      await revokeWithApps(db, rules.revoking, row ? String(row.id) : null);
-    };
+    const revoking = rules.revoking;
+    /** The session a revoke request looks at, unless it is the one it is asked in or somebody else's. */
+    const otherSession = (model: string, row: Row | null): string | null =>
+      model === "session" && row && row.userId === revoking?.userId && row.id !== revoking?.sessionId ? String(row.id) : null;
     const wrap = (inner: Adapter): Adapter => ({
       ...inner,
       findMany: (query: Parameters<Adapter["findMany"]>[0]) =>
         // Better Auth takes a failed read of the session to delete for "none there" and says it was revoked.
         inner.findMany(query).catch((error: unknown) => {
-          if (rules.revoking) rules.revoking.failed = true;
+          if (revoking) revoking.failed = true;
           throw error;
         }),
-      delete: async (query: { model: string; where: unknown }) => {
-        await revoke(inner, query);
-        return inner.delete(query as never);
+      findOne: async (query: Parameters<Adapter["findOne"]>[0]) => {
+        const row = (await inner.findOne(query)) as Row | null;
+        const other = revoking?.what === "one" ? otherSession(query.model, row) : null;
+        if (other !== null) revoking!.target = other;
+        return row as never;
       },
-      deleteMany: async (query: { model: string; where: unknown }) => {
-        await revoke(inner, query);
-        return inner.deleteMany(query as never);
+      // Revoked sessions go together with the apps connected in them, before Better Auth's own delete. It also deletes the asking
+      // session, one by one, when that has expired: then the request is refused, and nothing else ends.
+      delete: async (query: Parameters<Adapter["delete"]>[0]) => {
+        if (revoking && revoking.what !== "all" && otherSession(query.model, (await inner.findOne(query)) as Row | null) !== null)
+          await revokeWithApps(db, revoking);
+        return inner.delete(query);
+      },
+      deleteMany: async (query: Parameters<Adapter["deleteMany"]>[0]) => {
+        if (revoking?.what === "all" && query.model === "session") await revokeWithApps(db, revoking);
+        return inner.deleteMany(query);
       },
       create: async (input: { model: string; data: Row }) => {
         const { model, data } = input;

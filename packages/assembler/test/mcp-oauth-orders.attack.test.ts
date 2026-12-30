@@ -283,6 +283,11 @@ describe("Better Auth's own revoke routes end sessions and connections together,
           if (++steps === nth) throw new Error("not now");
         });
         const res = await step(laptop, "POST", path, path.endsWith("session") ? { token: bearer } : {})(DB);
+        // Better Auth deletes several sessions at once and answers at the first error: let the others finish.
+        for (let seen = -1; seen !== steps;) {
+          seen = steps;
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
         expect(await count(), `step ${nth}: ${res.status} ${res.text}`).toBe(await sessions());
         if (res.status === 200) expect(await count(), `step ${nth}`).toBe(0);
         else failures++;
@@ -290,6 +295,55 @@ describe("Better Auth's own revoke routes end sessions and connections together,
       }
       expect(failures).toBeGreaterThan(1);
     });
+});
+
+describe("a revoke request and a session that ends by itself", () => {
+  const sessions = async () => Number((await db.prepare(`SELECT COUNT(*) AS n FROM "session" WHERE "userId" = ?`).bind(carol.id).first<{ n: number }>())!.n);
+  const connectAs = async (who: Person) => {
+    const [clientId, { challenge }] = [await newClient(), await pkce()];
+    await codeFrom(await consent(who, ws, clientId, challenge));
+  };
+  test("a request refused because its own session just expired ends nothing else", async () => {
+    let refusals = 0;
+    for (const path of ["/api/auth/revoke-other-sessions", "/api/auth/revoke-sessions"])
+      for (let nth = 1, more = true; more; nth++) {
+        await restore();
+        await connectAs(carol);
+        let steps = 0;
+        const DB = stepping(async () => {
+          if (++steps === nth) await run(`UPDATE "session" SET "expiresAt" = ? WHERE "id" = ?`, new Date(Date.now() - 1000).toISOString(), laptop.sessionId);
+        });
+        const res = await step(laptop, "POST", path)(DB);
+        more = steps >= nth;
+        if (res.status !== 401) continue;
+        refusals++;
+        expect([await count(), await sessions()], `${path} step ${nth}`).toEqual([1, expect.any(Number)]);
+        expect(await db.prepare(`SELECT 1 AS n FROM "session" WHERE "id" = ?`).bind(carol.sessionId).first(), `${path} step ${nth}`).not.toBeNull();
+      }
+    expect(refusals).toBeGreaterThan(1);
+  });
+
+  test("a session that signs out while it is being revoked still loses its connections", async () => {
+    const token = decodeURIComponent(/session_token=([^;]+)/.exec(carol.cookie)![1]!).split(".")[0]!;
+    let found = 0;
+    for (let nth = 1, more = true; more; nth++) {
+      await restore();
+      await connectAs(carol);
+      let [steps, looked] = [0, false];
+      const DB = stepping(
+        async () => {
+          if (++steps === nth) await run(`DELETE FROM "session" WHERE "id" = ?`, carol.sessionId);
+        },
+        async () => {
+          if (steps < nth) looked = true;
+        },
+      );
+      expect((await step(laptop, "POST", "/api/auth/revoke-session", { token })(DB)).status).toBe(200);
+      more = steps >= nth;
+      if (looked && (await count()) === 0) found++;
+    }
+    expect(found).toBeGreaterThan(2);
+  });
 });
 
 describe("two-factor turned on and off again", () => {

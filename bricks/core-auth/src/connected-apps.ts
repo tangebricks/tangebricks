@@ -12,30 +12,30 @@ export interface Revoking {
   /** The session it is asked in. */
   sessionId: string;
   connectedApps: ConnectedAppsEnder;
+  /** For "one": the session, once Better Auth found it. Never the one it is asked in: that is an ordinary sign-out. */
+  target?: string;
+  /** The one write, once it has begun. */
+  done?: Promise<unknown>;
   /** Set when the one write failed: then nothing was ended. */
   failed: boolean;
 }
 const revokings = new WeakMap<Request, Revoking>();
 export const revokingOf = (request: Request): Revoking | undefined => revokings.get(request);
 
-/** Ends the sessions a revoke request names (`target` is the one session) and the apps connected in them, in one batch. */
-export async function revokeWithApps(db: D1Like, r: Revoking, target: string | null): Promise<void> {
-  const { userId, sessionId, connectedApps } = r;
+/** Ends the sessions a revoke request names and the apps connected in them, in one batch; once for a request. */
+export function revokeWithApps(db: D1Like, r: Revoking): Promise<unknown> {
+  const { userId, sessionId, connectedApps, target } = r;
+  if (r.what === "one" && target === undefined) return Promise.resolve();
   const except = r.what === "all" ? "" : sessionId;
-  // Signing this session out is an ordinary sign-out, which leaves its connections alone.
-  if (r.what === "one" && (target === null || target === sessionId)) return;
-  try {
-    await withD1Retry(() =>
-      db.batch(
-        r.what === "one"
-          ? [db.prepare('DELETE FROM "session" WHERE "userId" = ? AND "id" = ?').bind(userId, target), ...connectedApps.sessionStatements(db, userId, target!)]
-          : [db.prepare('DELETE FROM "session" WHERE "userId" = ? AND "id" <> ?').bind(userId, except), ...connectedApps.allButStatements(db, userId, except)],
-      ),
-    );
-  } catch (error) {
+  const statements = () =>
+    r.what === "one"
+      ? [db.prepare('DELETE FROM "session" WHERE "userId" = ? AND "id" = ?').bind(userId, target), ...connectedApps.sessionStatements(db, userId, target!)]
+      : [db.prepare('DELETE FROM "session" WHERE "userId" = ? AND "id" <> ?').bind(userId, except), ...connectedApps.allButStatements(db, userId, except)];
+  r.done ??= withD1Retry(async () => db.batch(statements())).catch((error: unknown) => {
     r.failed = true;
     throw error;
-  }
+  });
+  return r.done;
 }
 
 /**
@@ -60,10 +60,8 @@ export function registerNativeRevocation(
     const revoking: Revoking = { what, userId: current.user.id, sessionId: current.session.id, connectedApps, failed: false };
     revokings.set(c.req.raw, revoking);
     await next();
-    if (c.res.ok && what !== "one") {
-      // Without another session there was nothing to delete, but apps connected in earlier sessions end all the same.
-      await revokeWithApps(c.env.DB, revoking, null).catch(() => {});
-    }
+    // Better Auth deletes nothing when no other session is there, or when the one signed out meanwhile. The connections end all the same.
+    if (c.res.ok) await revokeWithApps(c.env.DB, revoking).catch(() => {});
     if (!revoking.failed) return;
     console.error("core-auth: the apps connected in the sessions to revoke were not ended: REVOKE_FAILED");
     c.res = c.json(
