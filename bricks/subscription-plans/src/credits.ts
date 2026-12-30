@@ -355,8 +355,9 @@ export async function runPlanCreditSweep(context: PlanCreditSweepContext): Promi
   const db = context.env.DB;
   const nowMs = context.controller?.scheduledTime ?? Date.now();
   if (tiers.length === 0) {
-    // Nothing for a free plan, but credits sold with an order before the setting changed are still due.
-    result.refills = await retryPaidRefills(db, config, nowMs);
+    // Nothing for a free plan, but credits sold with an order before the setting changed are still due. Only those: an order
+    // that stores none would be settled with 0 now, and stays due until the setting has credits again.
+    result.refills = await retryPaidRefills(db, config, nowMs, true);
     return result;
   }
   const nowIso = new Date(nowMs).toISOString();
@@ -411,17 +412,17 @@ export async function runPlanCreditSweep(context: PlanCreditSweepContext): Promi
  * workspace that is gone) cannot fill every run's window. Each grant is keyed by its order, so a retry that races the
  * webhook's own retry still grants once.
  */
-async function retryPaidRefills(db: D1Like, config: PlanCreditsConfig, nowMs: number): Promise<number> {
+async function retryPaidRefills(db: D1Like, config: PlanCreditsConfig, nowMs: number, storedOnly = false): Promise<number> {
   let refills = 0;
   try {
     const orders = (
       await db
         .prepare(
           // tenant-lint: allow the platform schedule finds applied paid orders in every workspace whose credits are not granted yet; each grant and update is scoped to the row's own workspace
-          "SELECT order_id, workspace_id, plan_id, credits FROM sub_plan_orders WHERE status = 'applied' AND refilled = 0 " +
+          "SELECT order_id, workspace_id, plan_id, credits FROM sub_plan_orders WHERE status = 'applied' AND refilled = 0 AND (? = 0 OR credits > 0) " +
             "AND (refill_retry_after IS NULL OR refill_retry_after <= ?) ORDER BY COALESCE(refill_retry_after, '') ASC, applied_at ASC LIMIT ?",
         )
-        .bind(new Date(nowMs).toISOString(), PLAN_CREDIT_SWEEP_LIMIT)
+        .bind(storedOnly ? 1 : 0, new Date(nowMs).toISOString(), PLAN_CREDIT_SWEEP_LIMIT)
         .all<{ order_id: string; workspace_id: string; plan_id: string; credits: number | null }>()
     ).results;
     for (const order of orders) {

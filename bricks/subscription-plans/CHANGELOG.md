@@ -30,7 +30,7 @@
   month became a yearly one, a checkout left open from before still took 900 and gave a full year; the other way round, a paid
   year gave a month. The order now keeps the interval and the `planCredits` of the moment the checkout started, and the
   verified payment gives exactly those. Renewals too. A renamed or repriced plan still applies, as before.
-- Credits that were sold and cannot be granted, because the setting or credit-wallet was turned off meanwhile, stay due on the
+- Credits stored with an order that cannot be granted, because the setting or credit-wallet was turned off meanwhile, stay due on the
   order and are granted once plan credits are on again. Before, they were dropped.
 - An order from before the upgrade has neither stored, and still completes. When the plan's interval is changed through `planCatalog`,
   `POST /plans` or `PlanService.createPlan`, such an open order keeps the one the plan had until then. Its credits are those

@@ -93,8 +93,9 @@ curl -X POST "$APP/api/subscriptions/checkout" -b cookies.txt -H "Origin: $APP" 
 - **Checkout.** `POST /subscriptions/checkout { planId, customerPhone? }` records a pending plan order
   (`sub_plan_orders`) with the plan's current price, interval and `planCredits`, the configured currency and the caller,
   and creates the provider order for exactly that amount. Nothing about the subscription changes. Renewing the plan the workspace holds
-  is allowed. When the workspace has paid for another plan, the answer has `replaces_plan`: that plan ends as soon as this
-  one is paid, and the time left until its `paid_through` is not carried over.
+  is allowed. When the workspace holds another plan paid once (or assigned by your code), the answer has `replaces_plan`: that plan ends as soon as this
+  one is paid, and the time left until its `paid_through` is not carried over. It says how things stand at that moment, so a second checkout that is still open is not in it. A
+  linked recurring subscription (beta, below) is not named: it is kept, and goes on being charged at the provider.
 
   | Answer | When |
   | --- | --- |
@@ -142,7 +143,7 @@ curl -X POST "$APP/api/subscriptions/checkout" -b cookies.txt -H "Origin: $APP" 
   `plan_refill_key_reused`). The order then stays unrefilled. It is retried by a replayed webhook, and by the
   per-minute sweep after an hour (`refill_retry_after`). Stuck orders, such as a workspace that is gone, wait out their
   delay and cannot block newer ones. A plan with no credits grants nothing.
-  Credits that were sold before the setting was turned off stay due in the same way.
+  Credits stored with an order stay due in the same way when the setting is turned off before they are granted.
 - **When a paid period ends.** (A plan linked to a recurring subscription also has a grace period: see below.) A priced
   plan whose period has ended falls back to the default tier on the next read of
   the subscription. This covers a renewal that was not paid and a plan set to cancel at period end; a plan set to cancel

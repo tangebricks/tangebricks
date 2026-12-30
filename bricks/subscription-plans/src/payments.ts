@@ -174,14 +174,9 @@ export async function confirmPlanOrder(
   if (!check.ok) return markMismatch(db, options.credits, order, check.field);
 
   // The order is applied at its stored price (what the provider charged), whatever the plan costs now. A plan that no
-  // longer exists cannot be applied. What it is now only ranks it beside a linked subscription, as on every later read.
-  const plan = await db
-    .prepare("SELECT billing_interval, price_cents FROM sub_plans WHERE id = ?")
-    .bind(order.plan_id)
-    .first<{ billing_interval: string; price_cents: number }>();
-  if (!plan) return markMismatch(db, options.credits, order, "plan");
-
-  const claimed = await applyPaidPeriod(db, order, plan, nowMs);
+  // longer exists cannot be applied.
+  const claimed = await applyPaidPeriod(db, order, nowMs);
+  if (claimed === "no_plan") return markMismatch(db, options.credits, order, "plan");
   if (claimed === "busy") return { status: "gateway_error" }; // answered 502, so the provider sends it again
   if (claimed === "already_processed") return { status: "already_processed" }; // a concurrent delivery won
 
@@ -247,7 +242,8 @@ export async function checkoutRefusal(
 
 /**
  * Story 14.38: the other plan paid once (or assigned) that this one takes the place of as soon as it is paid, and until when it is
- * paid for. That time is given up: only a payment for the same plan is added to it. Null when nothing is lost.
+ * paid for. That time is given up: only a payment for the same plan is added to it. Null when there is none. A linked
+ * subscription is not named: it is kept, and goes on at the provider. As of now: a checkout paid later is not foreseen.
  */
 export async function replacedPlan(
   db: D1Like,
@@ -289,16 +285,25 @@ function covers(facts: BillingFacts, plan: { id: string; price_cents: number; bi
 /**
  * Moves the order from pending to applied, once, and stores the plan row it leads to, in one batch. A renewal of a plan
  * paid once, inside its period, extends that period; anything else starts now. Story 14.11: a linked subscription that is
- * paid for and goes first stays in force, and this period runs underneath it (plan-state.ts).
+ * paid for and goes first stays in force, and this period runs underneath it (plan-state.ts). What the plan is sold as now
+ * only ranks it there, as on every later read; the period is the one stored with the order (story 14.38).
  */
 async function applyPaidPeriod(
   db: D1Like,
   order: PlanOrderRow,
-  plan: { billing_interval: string; price_cents: number },
   nowMs: number,
-): Promise<{ renewal: boolean; interval: string } | "already_processed" | "busy"> {
-  const interval = order.billing_interval ?? plan.billing_interval;
+): Promise<{ renewal: boolean; interval: string } | "already_processed" | "busy" | "no_plan"> {
   for (let attempt = 0; attempt < 5; attempt += 1) {
+    // Read together, and the claim holds only while the order says the same: the plan may be changed at any moment, which
+    // stores its old interval on an order that has none (plan-offer.ts).
+    const plan = await db
+      .prepare(
+        "SELECT o.billing_interval AS offered, p.billing_interval, p.price_cents FROM sub_plan_orders o JOIN sub_plans p ON p.id = o.plan_id WHERE o.order_id = ? AND o.workspace_id = ?",
+      )
+      .bind(order.order_id, order.workspace_id)
+      .first<{ offered: string | null; billing_interval: string; price_cents: number }>();
+    if (!plan) return "no_plan";
+    const interval = plan.offered ?? plan.billing_interval;
     const facts = await readBillingFacts(db, order.workspace_id);
     const { from, bought } = periodBought(facts, { id: order.plan_id, billing_interval: interval }, nowMs);
     const row = planRowFrom({ ...facts, row: bought, basePrice: plan.price_cents, baseInterval: plan.billing_interval }, nowMs) ?? bought;
@@ -308,9 +313,9 @@ async function applyPaidPeriod(
       // The claim: only one call ever moves this order from pending to applied, and only that call's token is stored.
       db
         .prepare(
-          `UPDATE sub_plan_orders SET status = 'applied', apply_token = ?, applied_at = ? WHERE order_id = ? AND workspace_id = ? AND status = 'pending' AND ${unchanged.sql}`,
+          `UPDATE sub_plan_orders SET status = 'applied', apply_token = ?, applied_at = ? WHERE order_id = ? AND workspace_id = ? AND status = 'pending' AND billing_interval IS ? AND ${unchanged.sql}`,
         )
-        .bind(token, new Date(nowMs).toISOString(), order.order_id, order.workspace_id, ...unchanged.binds),
+        .bind(token, new Date(nowMs).toISOString(), order.order_id, order.workspace_id, plan.offered, ...unchanged.binds),
       // The switch, only if the claim above is this call's. A workspace with no subscription row yet gets one.
       storeRow(db, order.workspace_id, row, nowMs, {
         sql: "EXISTS (SELECT 1 FROM sub_plan_orders WHERE order_id = ? AND workspace_id = ? AND apply_token = ?)",

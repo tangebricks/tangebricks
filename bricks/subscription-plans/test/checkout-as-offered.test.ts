@@ -4,6 +4,7 @@ import { env } from "cloudflare:workers";
 import { Hono } from "hono";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { applyMigration } from "@tangebricks/sdk";
+import type { D1Like } from "@tangebricks/sdk";
 
 import { createFakeGateway } from "@tangebricks/credit-wallet";
 import m0001 from "../migrations/0001_subscription_plans.sql?raw";
@@ -13,7 +14,7 @@ import m0004 from "../migrations/0004_past_due.sql?raw";
 import m0005 from "../migrations/0005_provider_subscription_starts.sql?raw";
 import m0006 from "../migrations/0006_provider_subscription_ends.sql?raw";
 import m0007 from "../migrations/0007_plan_order_offer.sql?raw";
-import { PlanService, createPlanRoutes, paidPeriodEnd, runPlanCreditSweep } from "../src/index.ts";
+import { PlanService, confirmPlanOrder, createPlanRoutes, paidPeriodEnd, runPlanCreditSweep } from "../src/index.ts";
 import type { PlanCreditCharger, PlanEnv, PlanRouteOptions } from "../src/index.ts";
 import { db, link, reset } from "./support/billing.ts";
 
@@ -114,6 +115,15 @@ describe("what else the payment decides", () => {
     expect(third.order.amountMinor).toBe(9000);
     await pay(third.order_id);
     expect(await periodEnd()).toBe(Date.parse(paidPeriodEnd(Date.parse(paidPeriodEnd(first, "month")), "year")));
+  });
+
+  it("deliveries at the same moment apply it once", async () => {
+    const { order_id: id } = await checkout("team", CREDITS);
+    await service.createPlan("team", "Team", 900, "year");
+    const answers = await Promise.all(Array.from({ length: 5 }, () => pay(id, CREDITS)));
+    expect(answers.filter((answer) => answer.status === "applied")).toHaveLength(1);
+    await expectPeriod("month");
+    expect(ledger.size - Number(ledger.has("plan-credits:free:0"))).toBe(1);
   });
 
   it("two checkouts of one plan, before and after the change, each give their own interval, in either order", async () => {
@@ -233,6 +243,32 @@ describe("an order from before the upgrade", () => {
     await expectPeriod("month");
     // Nothing but this order's own row was touched.
     expect(await order(bySetting)).toMatchObject({ status: "applied", billing_interval: "month", credits: null });
+  });
+
+  it.each(["fetch", "claim"])("keeps it too when the plan is changed while its payment is confirmed (before the %s is done)", async (moment) => {
+    const id = await upgraded();
+    gateway.setOrder(id, { status: "PAID" });
+    let changed = 0;
+    const change = async () => void (changed++ === 0 && (await service.createPlan("team", "Team", 9000, "year")));
+    const slow = { ...gateway, fetchOrder: async (...args: Parameters<typeof gateway.fetchOrder>) => (await change(), gateway.fetchOrder(...args)) };
+    // The claim is the only batch of a confirmation.
+    const racing: D1Like = { prepare: (sql) => db.prepare(sql), batch: async (statements) => (await change(), db.batch(statements)) } as D1Like;
+    const result = await confirmPlanOrder(moment === "claim" ? racing : db, moment === "fetch" ? slow : gateway, id, { credits: {} });
+    expect(result.status).toBe("applied");
+    expect(changed).toBeGreaterThan(0);
+    await expectPeriod("month");
+  });
+
+  it("its credits stay due while the setting lists none, and come with the ones it has then", async () => {
+    const id = await upgraded();
+    const down = { ...charger, grant: async () => ({ ok: false as const, code: "WALLET_NOT_FOUND" }) };
+    expect(await pay(id, { ...CREDITS, charger: down })).toMatchObject({ status: "applied", refill: "failed" });
+    const sweep = (planCredits: string) =>
+      runPlanCreditSweep({ controller: { scheduledTime: Date.now() + 2 * DAY }, env: { DB: db }, options: { charger, planCredits } });
+    expect((await sweep("team:0")).refills).toBe(0);
+    expect(await order(id)).toMatchObject({ refilled: 0 });
+    expect((await sweep("team:1000")).refills).toBe(1);
+    expect(granted(id)).toBe(1_000_000);
   });
 
   it("leaves the open orders of other plans, and the ones that are done, as they are", async () => {
