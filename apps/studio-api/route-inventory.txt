@@ -103,6 +103,15 @@ POST /api/admin/suspensions/undo
     calls asOperator
     calls recorded
     calls applySuspension
+POST /api/me/delete
+    runs m1 m2 m3 m4
+    csrf refused
+    guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
+    refuses 401 if !resolved.ok
+    refuses 403 if resolved.caller.kind !== "session"
+    test resolved.caller.kind !== "session" -> exits if resolved.caller.kind !== "session" with 403
+    calls deletePerson
+    calls createStudioBetterAuth
 GET /api/admin/keys
     runs m1 m2 m3 m4
     calls asOperator
@@ -115,6 +124,7 @@ POST /api/admin/deletions/finish
     runs m1 m2 m3 m4
     csrf refused
     calls asOperator
+    calls finishOpenDeletions
     calls recorded
 POST /api/auth/signup
     runs m1 m2 m3 m4 m14 m15
@@ -325,6 +335,8 @@ POST /api/orgs/:orgId/mcp-tokens
     refuses 403 if projectRow.org_id !== orgId
     refuses limited.status if limited
     calls studioAuditLogStatements
+    sql "UPDATE studio_mcp_tokens SET revoked_at = ?1 WHERE id = ?2 AND NOT EXISTS (SELECT 1 FROM studio_org_members WHERE org_id = ?3 AND user_id = ?4)" -> exits if (written.at(-1)?.meta.changes ?? 0) > 0 with 403
+    refuses 403 if (written.at(-1)?.meta.changes ?? 0) > 0
 DELETE /api/orgs/:orgId/mcp-tokens/:tokenId
     runs m1 m2 m3 m4
     csrf refused
@@ -1585,6 +1597,8 @@ claimProject
     guard refuseProjectName(db, project, orgId) -> exits if refusal with its own answer
 claimSandboxDeploy
     body badd8184
+closeConnections
+    calls orgStoppedSql
 closeRemovedMemberSockets
     calls orgStoppedSql
 cloudflareConnectRefusal
@@ -1616,6 +1630,8 @@ createStudioBetterAuth
     calls signUpGate
 decideApprovalRequest
     refuses its own answer if current === "expired"
+deleteOneStatement
+    sql `INSERT OR REPLACE INTO studio_deletions (kind, id, at, by_person) SELECT 'organization', ?1, ?3, ?2 WHERE EXISTS (SELECT 1 FROM studio_org_members WHERE org_id = ?1 AND user_id = ?2 AND role = 'owner') AND EXISTS (SELECT 1 FROM studio_orgs WHERE id = ?1) AND NOT ${orgSuspendedSql("?1")} AND NOT ${personSuspendedSql("?2")} AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.org_id = ?1 AND NOT (${noDeployRunning("p.project_id", "?4", "?5")}))` -> returned
 deleteOrganization
     sql "SELECT role FROM studio_org_members WHERE org_id = ? AND user_id = ? LIMIT 1" -> returned
     test caller.kind === "session" -> no exit found on its result [when role === undefined]
@@ -1623,14 +1639,23 @@ deleteOrganization
     test role !== "owner" -> exits if role !== "owner" || caller.kind !== "session" with its own answer
     test caller.kind !== "session" -> exits if role !== "owner" || caller.kind !== "session" with its own answer
     calls logged
-    calls deleteOrganizationStatements
+    calls deleteOneStatement
+    calls deleteOrganizationsStatements
     calls studioAuditLogStatements
     test still !== "owner" -> exits if still !== "owner" with its own answer [when !done]
     refuses its own answer if suspended?.person [when !done]
     refuses its own answer if suspended?.org [when !done]
-deleteOrganizationStatements
-    sql `INSERT OR REPLACE INTO studio_deletions (kind, id, at, by_person) SELECT 'organization', ?1, ?3, ?2 WHERE EXISTS (SELECT 1 FROM studio_org_members WHERE org_id = ?1 AND user_id = ?2 AND role = 'owner') AND EXISTS (SELECT 1 FROM studio_orgs WHERE id = ?1) AND NOT ${orgSuspendedSql("?1")} AND NOT ${personSuspendedSql("?2")} AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.org_id = ?1 AND NOT (${noDeployRunning("p.project_id", "?4", "?5")}))` -> returned
-    sql "SELECT COUNT(*) AS others FROM studio_org_members WHERE org_id = ?1 AND user_id IS NOT ?2" -> returned
+deleteOrganizationsStatements
+    sql `SELECT COUNT(*) AS others FROM studio_org_members WHERE org_id IN ${GOING} AND user_id IS NOT ?1` -> returned
+deletePerson
+    calls refusedProof
+    calls deletePersonStatements
+    calls whyNot
+    calls finishPerson
+deletePersonStatements
+    sql `SELECT o.id, o.name, EXISTS (SELECT 1 FROM studio_deletions d WHERE d.kind = 'organization' AND d.id = o.id) AS goes FROM studio_org_members m JOIN studio_orgs o ON o.id = m.org_id WHERE m.user_id = ?1` -> returned
+    calls deleteOrganizationsStatements
+    sql `INSERT INTO studio_person_closings (person, org_id, token_ids) SELECT ?1, m.org_id, (SELECT json_group_array(t.id) FROM studio_mcp_tokens t WHERE t.org_id = m.org_id AND t.revoked_at IS NULL AND (t.user_id = ?1 OR t.id IN ( SELECT json_extract(a.details_json, '$.tokenId') FROM studio_audit_logs a WHERE a.org_id = m.org_id AND a.action = 'org.mcp_token.create' AND a.status = 'succeeded' AND a.actor_type = 'human' AND a.actor_id = ?1))) FROM studio_org_members m WHERE m.user_id = ?1` -> returned
 deployHeldEnvironment
     calls prepareRealWorkerUpload
     calls failRealDeploy
@@ -1660,6 +1685,12 @@ fetchSpecText
     calls checkSpecUrl
 finish
     calls logged
+finishOpenDeletions
+    calls finishPeople
+finishPeople
+    calls closeConnections
+finishPerson
+    calls finishPeople
 finishSignIn
     refuses 403 if isAgentCaller
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
@@ -1953,6 +1984,9 @@ refusedMeanwhile
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !now.ok with its own answer
     refuses its own answer if !now.ok
     guard cloudflareConnectRefusal(c.env.STUDIO_DB, now.caller, orgId, projectId) -> returned
+refusedProof
+    refuses "RATE_LIMITED" if !tries.allowed
+    calls createStudioBetterAuth
 releaseApproval
     calls recordStudioAuditLog
 removeMember
@@ -2041,6 +2075,10 @@ verifyDeployTokenForRoute
 verifySignInForRoute
     body 8675fde2
     calls notVerified
+whyNot
+    refuses its own answer if row?.suspended
+    refuses "UNAUTHORIZED" if !row?.signed_in
+    calls organizationsOf
 writeMcpTokenScopes
     test write.callerRole !== "owner" -> exits if ownerGuard && row.user_role === "owner" with its own answer
     sql `UPDATE studio_mcp_tokens SET scopes = ? WHERE id = ? AND org_id = ? AND revoked_at IS NULL AND scopes = ? AND ${callerStillAllowedSql(managers)} ${ownerGuard ? "AND NOT EXISTS (SELECT 1 FROM studio_org_members m WHERE m.org_id = studio_mcp_tokens.org_id AND m.user_id = studio_mcp_tokens.user_id AND m.role = 'owner')" : ""}` -> exits if res.meta.changes > 0 with its own answer
