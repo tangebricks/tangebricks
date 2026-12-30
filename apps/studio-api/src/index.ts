@@ -76,7 +76,14 @@ import { createEnvironmentRepairRoutes } from "./routes/environment-repair.ts";
 import { verifyDeployTokenForRoute } from "./deploy-token-verification.ts";
 import { createCloudflareTokenConnectRoutes } from "./routes/cloudflare-token-connect.ts";
 import { getBlueprintStub } from "./blueprint-stub.ts";
-import { createApprovalReleaseMiddleware, currentBlueprintRevision, gateDestructiveAction, holdRevertTo, revertApprovalBinding } from "./approval-gate.ts";
+import {
+  createApprovalReleaseMiddleware,
+  currentBlueprintRevision,
+  gateDestructiveAction,
+  holdRevertTo,
+  refuseUnapprovedMigrations,
+  revertApprovalBinding,
+} from "./approval-gate.ts";
 import { AuthorSchema, resolveEffectiveAuthor } from "./request-author.ts";
 import { resolveConnectionRequests } from "./connection-requests.ts";
 import {
@@ -97,7 +104,7 @@ import { createHealthRoutes } from "./routes/health.ts";
 import { createLogRoutes } from "./routes/logs.ts";
 import { createProjectRoutes } from "./routes/projects.ts";
 import { createProjectListRoutes } from "./routes/project-list.ts";
-import { changeAuditStatus } from "./recorded-after.ts";
+import { changeAuditStatus, recordedAfter } from "./recorded-after.ts";
 import { createProjectHistoryRoutes } from "./routes/project-history.ts";
 import { createProjectSettingsRoutes } from "./routes/project-settings.ts";
 import { createPushRoutes } from "./routes/push.ts";
@@ -1384,7 +1391,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
     let message: Record<string, unknown>;
     try {
-      message = (await c.req.raw.json()) as Record<string, unknown>;
+      message = ((await c.req.raw.json()) ?? {}) as Record<string, unknown>;
     } catch {
       return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Invalid JSON" } }, { status: 400 });
     }
@@ -1685,36 +1692,40 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           }
         })();
         if (proposed && typeof proposed.proposalId === "string" && proposed.proposalId.length > 0) {
-          await recordStudioAuditLog(c.env.STUDIO_DB, {
-            orgId: authzOrgId,
-            projectId: targetProject,
-            actorType: author.type,
-            actorId: author.id,
-            action: "project.proposal.create",
-            status: "succeeded",
-            details: {
-              httpStatus: 200,
-              proposalId: proposed.proposalId,
-              baseRevision: typeof proposed.revision === "number" ? proposed.revision : null,
-              ...(author.client ? { client: author.client } : {}),
-            },
-          });
+          await recordedAfter(() =>
+            recordStudioAuditLog(c.env.STUDIO_DB, {
+              orgId: authzOrgId,
+              projectId: targetProject,
+              actorType: author.type,
+              actorId: author.id,
+              action: "project.proposal.create",
+              status: "succeeded",
+              details: {
+                httpStatus: 200,
+                proposalId: proposed.proposalId,
+                baseRevision: typeof proposed.revision === "number" ? proposed.revision : null,
+                ...(author.client ? { client: author.client } : {}),
+              },
+            }),
+          );
         }
       }
 
       if (mode === "mutate" && authzOrgId !== null) {
-        await recordStudioAuditLog(c.env.STUDIO_DB, {
-          orgId: authzOrgId,
-          projectId: targetProject ?? null,
-          actorType: author.type,
-          actorId: author.id,
-          action: `mcp.${name}`,
-          status: toolResult.isError ? "refused" : "succeeded",
-          details: {
-            isError: toolResult.isError,
-            ...(author.client ? { client: author.client } : {}),
-          },
-        });
+        await recordedAfter(() =>
+          recordStudioAuditLog(c.env.STUDIO_DB, {
+            orgId: authzOrgId,
+            projectId: targetProject ?? null,
+            actorType: author.type,
+            actorId: author.id,
+            action: `mcp.${name}`,
+            status: toolResult.isError ? "refused" : "succeeded",
+            details: {
+              isError: toolResult.isError,
+              ...(author.client ? { client: author.client } : {}),
+            },
+          }),
+        );
       }
 
       return Response.json({
@@ -10109,6 +10120,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     if (!ctx.ok) {
       return c.json({ error: ctx.error }, ctx.status);
     }
+    const unapproved = refuseUnapprovedMigrations(resolved.caller, ctx.plan, bodyData);
+    if (unapproved) return unapproved;
 
     const assembleCountAfter = getProjectAssembleCount(project);
     const assembleCalledDuringPromote = assembleCountAfter > assembleCountBefore;
@@ -10141,6 +10154,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         persistCustomMigrations: false,
       });
       if (prodCtx.ok) {
+        const unapprovedInProduction = refuseUnapprovedMigrations(resolved.caller, prodCtx.plan, bodyData);
+        if (unapprovedInProduction) return unapprovedInProduction;
         byocProductionResult = await executeEnvironmentDeployment({
           env: c.env,
           project,

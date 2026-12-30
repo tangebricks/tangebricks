@@ -154,6 +154,20 @@ describe("a revoked token's live connection", () => {
     await vi.waitFor(() => expect(socket.code()).not.toBeNull());
   });
 
+  it.each(["org", "project"])("closes when its %s is deleted, also when the purge of the project's state fails", async (what) => {
+    const w = await world();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const socket = await open((await w.issue()).token, w.project);
+    const failingPurge = before("/purge", async () => {
+      throw new Error("the purge fails in the test");
+    });
+    const path = what === "org" ? `/api/orgs/${w.orgId}` : `/api/projects/${w.project}`;
+    const res = await call(path, w.owner.token, { method: "DELETE", body: { confirmProject: w.project } }, failingPurge);
+    errors.mockRestore();
+    expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
+    await vi.waitFor(() => expect(socket.code()).toBe(4403));
+  });
+
   it.each(["read", "edit", "deploy", "connect"])("stays while the token keeps the scope %s, which still reads the project", async (scope) => {
     const w = await world();
     const token = await w.issue(w.owner.token, ["read", "edit", "deploy", "connect"]);

@@ -1935,15 +1935,18 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
       }
     }
 
-    return this.applyBatch({
-      project: input.project,
-      ...(input.orgId !== undefined ? { orgId: input.orgId } : {}),
-      ...(input.callerRole !== undefined ? { callerRole: input.callerRole } : {}),
-      baseRevision: currentRevision,
-      author: input.author,
-      summary: `Revert to revision ${input.targetRevision}`,
-      ops: revertOpsPastRetired(revertOps, currentState, catalog),
-    });
+    return this.applyBatch(
+      {
+        project: input.project,
+        ...(input.orgId !== undefined ? { orgId: input.orgId } : {}),
+        ...(input.callerRole !== undefined ? { callerRole: input.callerRole } : {}),
+        baseRevision: currentRevision,
+        author: input.author,
+        summary: `Revert to revision ${input.targetRevision}`,
+        ops: revertOpsPastRetired(revertOps, currentState, catalog),
+      },
+      { builtHere: true },
+    );
   }
 
   public getSnapshots(): SnapshotRecord[] {
@@ -1996,7 +1999,11 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     };
   }
 
-  public async applyBatch(rawInput: ApplyOpsInput): Promise<ApplyBatchOutcome> {
+  /**
+   * `builtHere`: this object made the ops for the current revision (a revert, an import), so they are always a new change.
+   * Only a caller's ops can be a retry of a change already committed under the same op ids.
+   */
+  public async applyBatch(rawInput: ApplyOpsInput, { builtHere = false }: { builtHere?: boolean } = {}): Promise<ApplyBatchOutcome> {
     this.ensureTables();
     // Story 6.13: an imported API applied directly by a human records that human as the one who acknowledged its losses.
     // A proposal's accept commits on behalf of the reviewer (onBehalfOf) and has already stamped the reviewer: not here.
@@ -2035,7 +2042,7 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
         raw && typeof raw === "object" && typeof (raw as { opId?: unknown }).opId === "string" ? (raw as { opId: string }).opId.trim() : "",
       );
 
-      if (incomingOpIds.every((id) => id.length > 0)) {
+      if (!builtHere && incomingOpIds.every((id) => id.length > 0)) {
         const committedRevisions: number[] = [];
         let allAlreadyCommitted = true;
         for (const opId of incomingOpIds) {
@@ -3548,14 +3555,15 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     // Story 11.15: a person was removed from the project's org, or MCP tokens were revoked: every socket opened for them
     // closes now. Counted first, so a socket whose access is being checked right now is checked again.
     if (request.method === "POST" && url.pathname === "/close-sockets") {
-      const body = ((await request.json().catch(() => null)) ?? {}) as { userId?: unknown; tokenIds?: unknown };
+      const body = ((await request.json().catch(() => null)) ?? {}) as { userId?: unknown; tokenIds?: unknown; all?: unknown };
       const isId = (value: unknown): value is string => typeof value === "string" && SOCKET_ID_PATTERN.test(value);
       const tokenIds = Array.isArray(body.tokenIds) ? body.tokenIds : [];
-      if (!(body.userId === undefined ? tokenIds.length > 0 : isId(body.userId)) || !tokenIds.every(isId)) {
+      if ((body.all !== true && !(body.userId === undefined ? tokenIds.length > 0 : isId(body.userId))) || !tokenIds.every(isId)) {
         return Response.json({ error: { code: "VALIDATION_FAILED", message: "Expected a user id or token ids" } }, { status: 400 });
       }
       this.socketCloses += 1;
       const closing = new Map<WebSocket, string>();
+      if (body.all === true) for (const ws of this.ctx.getWebSockets()) closing.set(ws, "project deleted");
       for (const tokenId of tokenIds) for (const ws of this.ctx.getWebSockets(socketTokenTag(tokenId))) closing.set(ws, "token revoked");
       if (isId(body.userId)) for (const ws of this.ctx.getWebSockets(socketUserTag(body.userId))) closing.set(ws, "membership removed");
       let closedCount = 0;
@@ -4061,14 +4069,17 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     const nextRevision = current.revision + 1;
     const ops = buildImportOps(parsed.state, current.revision > 0 ? current.state : undefined, `import-r${nextRevision}`);
 
-    return this.applyBatch({
-      project: input.project,
-      ...(input.orgId !== undefined ? { orgId: input.orgId } : {}),
-      ...(input.callerRole !== undefined ? { callerRole: input.callerRole } : {}),
-      baseRevision: current.revision,
-      author: input.author,
-      summary: "Import blueprint bundle",
-      ops,
-    });
+    return this.applyBatch(
+      {
+        project: input.project,
+        ...(input.orgId !== undefined ? { orgId: input.orgId } : {}),
+        ...(input.callerRole !== undefined ? { callerRole: input.callerRole } : {}),
+        baseRevision: current.revision,
+        author: input.author,
+        summary: "Import blueprint bundle",
+        ops,
+      },
+      { builtHere: true },
+    );
   }
 }

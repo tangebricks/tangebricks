@@ -3,6 +3,8 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import type { D1Like } from "@tangebricks/sdk";
+import { refuseUnapprovedMigrations } from "../src/approval-gate.ts";
+import type { StudioCaller } from "../src/auth.ts";
 import { app as studioApp } from "../src/index.ts";
 import type { StudioApiEnv } from "../src/index.ts";
 import { STARTER_TEMPLATES } from "../src/templates.ts";
@@ -162,6 +164,13 @@ describe("an import's approval says create or replace", () => {
     expect(await w.audits("project.import")).toEqual(["conflict"]);
   });
 
+  it("lists the metadata an import changes, the catalog version by value", async () => {
+    const w = await world();
+    const exported = (await call(`/api/projects/${w.project}/export`, w.owner)).body;
+    const id = await w.approved("import", { bundle: { ...exported, metadata: { ...exported.metadata, catalogVersion: "9.9.9" } } });
+    expect((await w.approval(id))?.summary.changedMetadata).toEqual([expect.stringMatching(/^catalogVersion \(.+ to 9\.9\.9\)$/)]);
+  });
+
   it("answers an agent's unreadable bundle itself, without passing it on", async () => {
     const w = await world();
     const onward = vi.fn(async () => {});
@@ -226,6 +235,26 @@ describe("an approved change runs only on the revision it was approved for", () 
     }
   });
 
+  it.each(["revert", "import"] as const)("%s: is a new change also when its op ids were used before", async (action) => {
+    const w = await world();
+    const ids = Array.from({ length: 5 }, (_, i) => `revert-r4-to-r1-${i + 1}`);
+    if (action === "import") {
+      // The ids of an import into revision 4, read from the import that made it in a project alike.
+      const twin = await world();
+      await twin.commitBetween();
+      await call(`/api/projects/${twin.project}/import`, twin.owner, { bundle: twin.bundle, mode: "replace" });
+      const made = await call(`/api/projects/${twin.project}/revisions?limit=1`, twin.owner);
+      ids.splice(0, ids.length, ...(made.body.revisions[0].ops as Array<{ opId: string }>).map((op) => op.opId));
+    }
+    const planted = await call(`/api/projects/${w.project}/ops`, w.owner, { ops: ids.map((opId) => ({ opId, type: "set_identity", identity: "stub" })) });
+    expect(planted.body.revision, JSON.stringify(planted.body)).toBe(3);
+    const body = action === "revert" ? { targetRevision: 1 } : { bundle: w.bundle, mode: "replace" };
+    const id = await w.approved(action, body);
+    const done = await call(`/api/projects/${w.project}/${action}`, w.agent, { ...body, approvalId: id });
+    expect(done.body.revision, JSON.stringify(done.body)).toBe(4);
+    expect((await w.state()).state.entities.map((e: { name: string }) => e.name)).not.toContain("tickets");
+  });
+
   it("an approval is used once", async () => {
     const w = await world();
     const id = await w.approved("revert", { targetRevision: 1 });
@@ -266,7 +295,43 @@ describe("a change that was made is answered as made", () => {
   });
 });
 
+describe("a move to a Cloudflare account", () => {
+  const plan = { d1: { destructiveWarnings: [{ migrationName: "0002_drop.sql" }] } };
+  const agent = { kind: "mcp_token" } as StudioCaller;
+  it("runs only the destructive migrations its approval listed", async () => {
+    for (const body of [null, {}, { confirmDestructive: true }, { confirmedMigrationNames: ["0002_drop.sql"] }]) {
+      const res = refuseUnapprovedMigrations(agent, plan, body);
+      expect(res?.status).toBe(422);
+      expect(await res?.json()).toMatchObject({ error: { requiredMigrationNames: ["0002_drop.sql"] } });
+    }
+    expect(refuseUnapprovedMigrations(agent, plan, { confirmDestructive: true, confirmedMigrationNames: ["0002_drop.sql"] })).toBeNull();
+    expect(refuseUnapprovedMigrations(agent, { d1: { destructiveWarnings: [] } }, null)).toBeNull();
+    expect(refuseUnapprovedMigrations({ kind: "session" } as StudioCaller, plan, null)).toBeNull();
+  });
+});
+
 describe("a committed revision", () => {
+  it("is answered as made over MCP when its audit row can't be written", async () => {
+    const w = await world();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const id = await w.approved("revert", { targetRevision: 1 });
+    const broken = withFailingWrite(/INSERT INTO studio_audit_logs/);
+    let failing = false;
+    const useEnv = withBlueprint("/revert", async () => void (failing = true));
+    useEnv.STUDIO_DB = new Proxy(db, {
+      get: (target, key) => {
+        const source = failing ? broken.STUDIO_DB : target;
+        const value = Reflect.get(source, key) as unknown;
+        return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(source) : value;
+      },
+    });
+    const res = await mcpRevert(w.agent, { project: w.project, targetRevision: 1, approvalId: id }, useEnv);
+    errors.mockRestore();
+    expect(res, res.text).toMatchObject({ status: 200, isError: false });
+    expect((await w.state()).revision).toBe(3);
+    expect((await w.approval(id))?.status).toBe("consumed");
+  });
+
   it("is answered as made when its row in the project list can't be written, and the next change writes the row", async () => {
     const w = await world();
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -302,7 +367,7 @@ describe("answers and their audit rows", () => {
 
   it("the body null is a client error where a JSON object is expected", async () => {
     const w = await world(0);
-    for (const path of ["/api/projects", `/api/orgs/${w.orgId}/projects`, `/api/projects/${w.project}/import`, `/api/projects/${w.project}/revert`]) {
+    for (const path of ["/mcp", "/api/projects", `/api/orgs/${w.orgId}/projects`, `/api/projects/${w.project}/import`, `/api/projects/${w.project}/revert`]) {
       const res = await call(path, w.owner, null);
       expect(res.status, `${path} ${JSON.stringify(res.body)}`).toBeGreaterThanOrEqual(400);
       expect(res.status, path).toBeLessThan(500);

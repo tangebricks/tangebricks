@@ -44,13 +44,13 @@ export async function mayHoldSocket(db: D1Like, project: string, { userId, token
 const CLOSE_ATTEMPTS = 3;
 
 /**
- * Closes the open sockets of a person and of MCP tokens in each of `projects`. Call it after the access has ended in D1.
+ * Closes the open sockets of a person and of MCP tokens, or all of them, in each of `projects`. Call it after the access has ended in D1.
  * A project that does not answer is tried again; one that still fails is logged and counted, never thrown.
  */
 export async function closeProjectSockets(
   env: StudioApiEnv,
   projects: readonly string[],
-  holders: { userId?: string; tokenIds?: readonly string[] },
+  holders: { userId?: string; tokenIds?: readonly string[] } | { all: true },
 ): Promise<{ closed: number; failedProjects: number }> {
   const namespace = env.BLUEPRINT_DO;
   if (!namespace) return { closed: 0, failedProjects: 0 };
