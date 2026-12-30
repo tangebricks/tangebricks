@@ -107,9 +107,10 @@ export function DeployEntrySheet({ entry, project, orgId }: { entry: DeployEntry
       {...(sheet.noAccount
         ? {
             onConnectCloudflare: () => {
+              const here = router?.state.location.href ?? null;
               close();
               setActiveNav("connections");
-              openConnectCloudflare(project);
+              openConnectCloudflare(project, here);
             },
           }
         : {})}

@@ -148,3 +148,18 @@ body {
   min-height: var(--spacing-touch-target);
   min-width: var(--spacing-touch-target);
 }
+/* A radio keeps its size: grown, it reads as a big empty circle (story 16.6). What a finger can hit around it is as large. */
+:root[data-touch] button[role="radio"] {
+  position: relative;
+  min-height: 0;
+  min-width: 0;
+}
+:root[data-touch] button[role="radio"]::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: var(--spacing-touch-target);
+  height: var(--spacing-touch-target);
+  transform: translate(-50%, -50%);
+}

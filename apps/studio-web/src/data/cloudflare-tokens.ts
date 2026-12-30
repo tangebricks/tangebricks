@@ -18,11 +18,25 @@ function coded(error: unknown, fallback: string): unknown {
   return new StudioApiError(0, "REQUEST_FAILED", error instanceof Error ? error.message : fallback);
 }
 
+type CloudflareConnections = Awaited<ReturnType<typeof fetchOrgCloudflareTokens>>;
+const tokensOf = (data: CloudflareConnections): CloudflareTokenMetadataSummary[] => data.tokens;
+const signInOf = (data: CloudflareConnections): boolean => data.signIn;
+
 /** The organization's saved deploy tokens, when `enabled`. */
 export function useCloudflareTokens(orgId: string | null | undefined, enabled = true) {
+  return useCloudflareConnections(orgId, enabled, tokensOf);
+}
+
+/** Story 16.6: whether this Studio offers to connect Cloudflare by signing in there. */
+export function useCloudflareSignInOffered(orgId: string | null | undefined, enabled = true) {
+  return useCloudflareConnections(orgId, enabled, signInOf);
+}
+
+function useCloudflareConnections<T>(orgId: string | null | undefined, enabled: boolean, select: (data: CloudflareConnections) => T) {
   return useQuery({
     queryKey: cloudflareTokensKey(orgId ?? ""),
-    queryFn: async (): Promise<CloudflareTokenMetadataSummary[]> => {
+    select,
+    queryFn: async (): Promise<CloudflareConnections> => {
       try {
         return await fetchOrgCloudflareTokens(orgId ?? "");
       } catch (error) {

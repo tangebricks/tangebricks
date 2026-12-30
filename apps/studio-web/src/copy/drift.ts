@@ -4,6 +4,7 @@ export const DRIFT_COPY = {
   check: "Check drift",
   notDeployed: "Not deployed yet",
   notChecked: "Not checked yet",
+  unread: "Studio couldn't read the Cloudflare account, so changes made there are not checked. Try again in a few minutes.",
   inSync: "In sync",
   driftFound: "Drift found",
   revisions: (deployed: number | null, current: number | null) =>

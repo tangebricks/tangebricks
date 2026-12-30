@@ -4,7 +4,7 @@ import type { EnvironmentDeploymentRecordPayload } from "../../api.ts";
 import { UpgradeAcknowledgement, majorUpgradesOf, mergeAcknowledgements } from "../../components/UpgradeAcknowledgement.tsx";
 import type { MajorUpgrade } from "../../components/UpgradeAcknowledgement.tsx";
 import { ROLLBACK_SHEET_COPY as COPY, environmentName, DONE_NOT_RECORDED } from "../../copy/deploys.ts";
-import { changedWithoutRecord, describeError, describeFailedStep, errorCopy } from "../../copy/errors.ts";
+import { changedWithoutRecord, describeError, describeFailedStep, errorCodeOf, errorCopy } from "../../copy/errors.ts";
 import { describeRestoreWindow } from "../../copy/restore.ts";
 import { useCan } from "../../data/permissions.ts";
 import { useLatestRollback, useRollbackDryRun, useRollbackEnvironment, useRollbackInFlight } from "../../data/rollback.ts";
@@ -21,6 +21,7 @@ import type { ProgressStep } from "../../ui/progress-steps.tsx";
 import { Sheet, SheetSection } from "../../ui/sheet.tsx";
 import { Loading, Skeleton } from "../../ui/skeleton.tsx";
 import { Tag } from "../../ui/tag.tsx";
+import { useConnectAgain } from "../_shared/connect-again.ts";
 import { restoreOffered, rollbackBlockedReason } from "./rollback-face.ts";
 
 // Story 11.5 (EXPERIENCE.md Deploys, rollback sheet; component-specs 12, 21; AD-7, AD-10, AD-13; R2): the rollback
@@ -149,6 +150,7 @@ export function RollbackSheet({ open, project, orgId, envName, target, current, 
       ...(answerOk ? { expectedCurrentDeploymentId: answerOk.rollbackFromDeploymentId } : {}),
     });
   };
+  const connectAgain = useConnectAgain(envName);
   // The request a refusal answered (this sheet's, or the one it followed).
   const refusedRequest = rollback.variables ?? adopted?.variables ?? null;
 
@@ -179,6 +181,8 @@ export function RollbackSheet({ open, project, orgId, envName, target, current, 
     setDryRunAcks(next);
   };
 
+  const dryRunConnectAgain = connectAgain(errorCodeOf(dryRun.error), onClose);
+  const refusalConnectAgain = connectAgain(dryRefusal?.error.code, onClose);
   const progress: ProgressStep[] | null = running
     ? [{ id: "rollback", title: COPY.runningTitle(env), sentence: COPY.runningSentence(version), state: "running" }]
     : done
@@ -212,7 +216,7 @@ export function RollbackSheet({ open, project, orgId, envName, target, current, 
                 id: "rollback",
                 title: COPY.failedTitle(env),
                 state: "failed" as const,
-                fix: { label: COPY.planAgain, onClick: runAgain },
+                fix: connectAgain(errorCodeOf(err), onClose) ?? { label: COPY.planAgain, onClick: runAgain },
                 ...step,
                 sentence: partial ?? step.sentence,
                 ...(changedWithoutRecord(refusal?.error.code) ? { why: COPY.notRecordedFix } : {}),
@@ -331,6 +335,17 @@ export function RollbackSheet({ open, project, orgId, envName, target, current, 
                 retrying={dryRun.isFetching}
                 {...(describeError(dryRun.error).details ? { details: describeError(dryRun.error).details! } : {})}
               />
+              {dryRunConnectAgain ? (
+                <Button
+                  className="mt-3 self-start"
+                  data-testid="rollback-connect-again"
+                  disabled={dryRunConnectAgain.disabledReason !== null}
+                  disabledReason={dryRunConnectAgain.disabledReason ?? ""}
+                  onClick={dryRunConnectAgain.onClick}
+                >
+                  {dryRunConnectAgain.label}
+                </Button>
+              ) : null}
             </div>
           ) : null}
           {dryRefusal && dryMajors.length === 0 ? (
@@ -338,7 +353,11 @@ export function RollbackSheet({ open, project, orgId, envName, target, current, 
               <Callout
                 variant="danger"
                 title={errorCopy(dryRefusal.error.code).sentence}
-                action={{ label: COPY.planAgain, icon: ArrowClockwiseIcon, onClick: () => void dryRun.refetch() }}
+                action={
+                  refusalConnectAgain?.disabledReason === null
+                    ? refusalConnectAgain
+                    : { label: COPY.planAgain, icon: ArrowClockwiseIcon, onClick: () => void dryRun.refetch() }
+                }
                 {...(describeError(dryRefusal.error).details ? { details: describeError(dryRefusal.error).details! } : {})}
               >
                 {errorCopy(dryRefusal.error.code).fix}

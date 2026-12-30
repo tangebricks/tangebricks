@@ -1,7 +1,9 @@
-import { ArrowsClockwiseIcon, PlugsConnectedIcon } from "@phosphor-icons/react";
+import { ArrowsClockwiseIcon, CloudIcon, PlugsConnectedIcon } from "@phosphor-icons/react";
 import { useEffect, useRef, useState } from "react";
 import { StudioApiError, connectLeftovers } from "../../api.ts";
-import type { CloudflareAccountChoice, CloudflareConnectLeftovers, CloudflarePermissionStatusRow, CloudflareTokenMetadataSummary } from "../../api.ts";
+import type { CloudflareAccountChoice, CloudflareConnectLeftovers, CloudflarePermissionStatusRow } from "../../api.ts";
+import { useRouter } from "@tanstack/react-router";
+import { CLOUDFLARE_SIGN_IN_COPY as signInCopy, cloudflareReturnText } from "../../copy/cloudflare-sign-in.ts";
 import { CONNECTIONS_COPY } from "../../copy/connections.ts";
 import { describeError } from "../../copy/errors.ts";
 import type { DescribedError } from "../../copy/errors.ts";
@@ -12,6 +14,9 @@ import {
   useRecheckPendingCloudflareToken,
   useVerifyCloudflareToken,
 } from "../../data/cloudflare-account.ts";
+import { startCloudflareSignIn } from "../../data/cloudflare-sign-in.ts";
+import type { CloudflareReplacing } from "../../data/cloudflare-sign-in.ts";
+import { useCloudflareSignInOffered } from "../../data/cloudflare-tokens.ts";
 import { useCan } from "../../data/permissions.ts";
 import { safeHref } from "../../safe-href.ts";
 import { Button } from "../../ui/button.tsx";
@@ -23,6 +28,9 @@ import { Input } from "../../ui/input.tsx";
 import { ExternalLink } from "../../ui/link.tsx";
 import { Select } from "../../ui/select.tsx";
 import { Sheet, SheetSection } from "../../ui/sheet.tsx";
+import { Loading, Skeleton } from "../../ui/skeleton.tsx";
+import { CloudflareAccessLeft, CloudflareAuthorizationsLink } from "./access-left.tsx";
+import { ConnectLeftovers } from "./choose-cloudflare-account.tsx";
 import { EnvironmentRepairButton } from "./environment-repair.tsx";
 
 // Story 11.11 (EXPERIENCE.md Connections; component-specs 12, 22; AD-7, AD-10, AD-13): connecting the Cloudflare account,
@@ -34,7 +42,12 @@ import { EnvironmentRepairButton } from "./environment-repair.tsx";
 // put in the query cache (the check is not a react-query mutation), the store, storage or any error text. A working token
 // that only lacks a permission is saved pending on the server: Re-check then asks Cloudflare again with that stored token,
 // so the person fixes the token in Cloudflare and never pastes it twice. A pending token left behind (the sheet closed
-// before a check passed) is deleted. The sheet opens behind can('manage_connections') and asks again inside.
+// before a check passed) is deleted.
+//
+// Story 16.6: when this Studio has a Cloudflare sign-in, that is the way the sheet opens with, and the token is the second
+// one. The browser leaves for Cloudflare's page; the choice of the account follows in choose-cloudflare-account.tsx.
+//
+// The sheet opens behind can('manage_connections') and asks again inside.
 
 type PermissionId = CloudflarePermissionStatusRow["id"];
 const PERMISSION_IDS: PermissionId[] = ["account_settings_read", "workers_scripts_edit", "d1_edit", "queues_edit"];
@@ -43,13 +56,28 @@ export interface ConnectCloudflareSheetProps {
   projectId: string | null;
   orgId: string | null;
   /** The token Replace token replaces; null to connect an account. */
-  replacing: CloudflareTokenMetadataSummary | null;
+  replacing: CloudflareReplacing | null;
+  /** Why a sign-in at Cloudflare came back without an account to choose. */
+  returned?: { code: string | null; accessLeft: boolean };
+  /** An earlier sign-in was ended, but nobody confirmed that its access at Cloudflare ended too. */
+  accessLeft?: boolean;
+  /** Where a sign-in at Cloudflare brings the person back to; the page they are on when absent. */
+  returnTo?: string | null;
   onClose: () => void;
   /** Closes the sheet and opens the repair, when connecting is refused because of deploy settings of another organization. */
   onRepair: () => void;
 }
 
-export function ConnectCloudflareSheet({ projectId, orgId, replacing, onClose, onRepair }: ConnectCloudflareSheetProps) {
+export function ConnectCloudflareSheet({
+  projectId,
+  orgId,
+  replacing,
+  returned,
+  accessLeft: endedUnsure = false,
+  returnTo = null,
+  onClose,
+  onRepair,
+}: ConnectCloudflareSheetProps) {
   const copy = CONNECTIONS_COPY.cloudflareSheet;
   const gate = useCan("manage_connections");
   const templateUrl = useCloudflareTemplateUrl(orgId);
@@ -61,7 +89,23 @@ export function ConnectCloudflareSheet({ projectId, orgId, replacing, onClose, o
   const [accountId, setAccountId] = useState("");
   const [accounts, setAccounts] = useState<CloudflareAccountChoice[]>([]);
   const [rows, setRows] = useState<CloudflarePermissionStatusRow[] | null>(null);
-  const [failure, setFailure] = useState<{ title: string; error: DescribedError; repair?: boolean } | null>(null);
+  const [failure, setFailure] = useState<{ title: string; error: DescribedError; repair?: boolean } | null>(
+    returned
+      ? {
+          title: signInCopy.returnFailed,
+          error: { text: cloudflareReturnText(returned.code), serverMessage: null, details: null },
+          repair: returned.code === "ENVIRONMENT_ORG_CONFLICT",
+        }
+      : null,
+  );
+  const accessLeft = returned?.accessLeft === true || endedUnsure;
+  const router = useRouter({ warn: false }) as ReturnType<typeof useRouter> | null;
+  const offered = useCloudflareSignInOffered(orgId);
+  const [byToken, setByToken] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const switched = useRef(false);
+  const otherWay = useRef<HTMLButtonElement>(null);
+  const way = offered.isPending && orgId ? "loading" : offered.data === true && !byToken ? "sign-in" : "token";
   const [pendingRef, setPendingRef] = useState<string | null>(null);
   const [connected, setConnected] = useState<string | null>(null);
   const [leftovers, setLeftovers] = useState<CloudflareConnectLeftovers | null>(null);
@@ -80,6 +124,30 @@ export function ConnectCloudflareSheet({ projectId, orgId, replacing, onClose, o
     // Once per sheet: the org and project don't change while it is open (the page closes it on a project change).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // The browser's Back from Cloudflare's page can show this page as it was left: the button works again.
+  useEffect(() => {
+    const onShow = () => setLeaving(false);
+    window.addEventListener("pageshow", onShow);
+    return () => window.removeEventListener("pageshow", onShow);
+  }, []);
+
+  const signIn = async () => {
+    if (!gate.allowed || leaving || !router) return;
+    setLeaving(true);
+    setFailure(null);
+    try {
+      const url = await startCloudflareSignIn({ projectId, orgId, replacing }, returnTo ?? router.state.location.href);
+      if (mounted.current) await router.navigate({ href: url });
+    } catch (error) {
+      if (!mounted.current) return;
+      setLeaving(false);
+      const code = error instanceof StudioApiError ? error.code : null;
+      // It was turned off meanwhile: the token is the way that is left.
+      if (code === "CLOUDFLARE_SIGN_IN_NOT_SET_UP") setByToken(true);
+      setFailure({ title: signInCopy.startFailed, error: describeError(error), repair: code === "ENVIRONMENT_ORG_CONFLICT" });
+    }
+  };
 
   const tokenError = token.trim() ? null : copy.tokenMissing;
   const busy = verifying || recheck.isPending;
@@ -160,6 +228,21 @@ export function ConnectCloudflareSheet({ projectId, orgId, replacing, onClose, o
     );
   };
 
+  const switchWay = (toToken: boolean) => {
+    forgetPending();
+    setToken("");
+    setTried(false);
+    setRows(null);
+    setFailure(null);
+    setByToken(toToken);
+    switched.current = true;
+  };
+  // The button that was pressed is gone: its counterpart gets the focus.
+  useEffect(() => {
+    if (switched.current) otherWay.current?.focus();
+    switched.current = false;
+  }, [byToken]);
+
   const close = () => {
     forgetPending();
     setToken("");
@@ -202,7 +285,13 @@ export function ConnectCloudflareSheet({ projectId, orgId, replacing, onClose, o
         // Esc and the overlay wait for a running Re-check: closing would delete the token it may be connecting.
         if (!next && !recheck.isPending) close();
       }}
-      title={replacing ? copy.replaceTitle(replacing.accountName) : copy.title}
+      title={
+        !replacing
+          ? copy.title
+          : replacing.ended || offered.data === true || !replacing.accountName
+            ? signInCopy.againTitle(replacing.accountName)
+            : copy.replaceTitle(replacing.accountName)
+      }
       description={copy.description}
       footer={
         connected ? (
@@ -214,17 +303,32 @@ export function ConnectCloudflareSheet({ projectId, orgId, replacing, onClose, o
             <Button data-testid="cf-cancel-button" disabled={recheck.isPending} disabledReason={recheck.isPending ? copy.recheckRunning : ""} onClick={close}>
               {copy.cancel}
             </Button>
-            <Button
-              variant="primary"
-              icon={PlugsConnectedIcon}
-              data-testid="cf-verify-submit-button"
-              loading={verifying}
-              disabled={roleReason !== null}
-              disabledReason={roleReason ?? ""}
-              onClick={() => void check()}
-            >
-              {copy.check}
-            </Button>
+            {way === "sign-in" ? (
+              <Button
+                variant="primary"
+                icon={CloudIcon}
+                data-testid="cf-sign-in-button"
+                loading={leaving}
+                disabled={roleReason !== null}
+                disabledReason={roleReason ?? ""}
+                onClick={() => void signIn()}
+              >
+                {signInCopy.signIn}
+              </Button>
+            ) : null}
+            {way === "token" ? (
+              <Button
+                variant="primary"
+                icon={PlugsConnectedIcon}
+                data-testid="cf-verify-submit-button"
+                loading={verifying}
+                disabled={roleReason !== null}
+                disabledReason={roleReason ?? ""}
+                onClick={() => void check()}
+              >
+                {copy.check}
+              </Button>
+            ) : null}
           </>
         )
       }
@@ -235,7 +339,7 @@ export function ConnectCloudflareSheet({ projectId, orgId, replacing, onClose, o
         className="contents"
         onSubmit={(event) => {
           event.preventDefault();
-          void check();
+          if (way === "token") void check();
         }}
       >
         {connected ? (
@@ -243,11 +347,7 @@ export function ConnectCloudflareSheet({ projectId, orgId, replacing, onClose, o
             <Callout variant="success" title={copy.connected(connected)}>
               {leftovers && leftovers.notConnected.length > 0 ? copy.notConnected(leftovers.notConnected) : copy.connectedBody}
             </Callout>
-            {leftovers?.oldTokenKept ? (
-              <Callout variant="warn" title={copy.oldTokenKeptTitle}>
-                {copy.oldTokenKept}
-              </Callout>
-            ) : null}
+            {leftovers ? <ConnectLeftovers leftovers={leftovers} /> : null}
           </div>
         ) : null}
         {failure ? (
@@ -268,79 +368,142 @@ export function ConnectCloudflareSheet({ projectId, orgId, replacing, onClose, o
           </div>
         ) : null}
 
-        <SheetSection title={copy.createTitle}>
-          <div className="flex min-w-0 flex-col gap-2">
-            <p className="type-body text-text-secondary">{copy.createBody}</p>
-            {createHref ? (
-              <ExternalLink
-                href={createHref}
-                data-testid="cf-create-token-link"
-                onClick={() => recordCloudflareFunnelStep(orgId, projectId, "template_link_clicked")}
-              >
-                {copy.createLink}
-              </ExternalLink>
-            ) : null}
-          </div>
-        </SheetSection>
+        {accessLeft && !connected ? <CloudflareAccessLeft>{signInCopy.leftAfterReturn}</CloudflareAccessLeft> : null}
 
-        <SheetSection title={copy.pasteTitle}>
-          <div className="flex min-w-0 flex-col gap-4">
-            <Field label={copy.token} helper={copy.tokenHelper} error={tokenError} showError={tried} {...(roleReason ? { disabledReason: roleReason } : {})}>
-              <Input
-                mono
-                type="password"
-                data-testid="cf-token-input"
-                autoComplete="off"
-                spellCheck={false}
-                value={token}
-                onChange={(event) => setToken(event.target.value)}
-              />
-            </Field>
-            {accounts.length > 1 ? (
-              <Field label={copy.account}>
-                <Select
-                  options={accounts.map((a) => ({ value: a.id, label: `${a.name} (${a.id})` }))}
-                  value={accountId || null}
-                  onValueChange={(next) => setAccountId(next ?? "")}
-                />
-              </Field>
-            ) : (
-              <Field label={copy.accountId} helper={copy.accountIdHelper} {...(roleReason ? { disabledReason: roleReason } : {})}>
-                <Input
-                  mono
-                  data-testid="cf-account-id-input"
-                  autoComplete="off"
-                  spellCheck={false}
-                  placeholder={copy.accountIdPlaceholder}
-                  value={accountId}
-                  onChange={(event) => setAccountId(event.target.value)}
-                />
-              </Field>
-            )}
-          </div>
-        </SheetSection>
-
-        <SheetSection title={copy.permissionsTitle}>
-          <div data-testid="cf-permissions-checklist" className="flex min-w-0 flex-col gap-3">
-            <p className="type-body text-text-secondary">{copy.permissionsBody}</p>
-            <CheckList label={copy.permissionsTitle} items={checklist} />
-            {pendingRef && !connected ? (
-              <div className="flex min-w-0 flex-wrap items-center gap-3">
-                <Button
-                  icon={ArrowsClockwiseIcon}
-                  data-testid="cf-recheck-button"
-                  loading={recheck.isPending}
-                  disabled={roleReason !== null}
-                  disabledReason={roleReason ?? ""}
-                  onClick={runRecheck}
-                >
-                  {copy.recheck}
-                </Button>
-                <p className="min-w-0 type-caption text-text-secondary">{copy.recheckHelper}</p>
+        {way === "loading" ? (
+          <Loading label={signInCopy.loading}>
+            <Skeleton shape="row" className="w-full" />
+            <Skeleton shape="row" className="w-full" />
+          </Loading>
+        ) : null}
+        {way === "sign-in" ? (
+          <SheetSection title={signInCopy.heading}>
+            <div data-testid="cf-sign-in-way" className="flex min-w-0 flex-col items-start gap-3">
+              <p className="type-body text-text-secondary">{signInCopy.body}</p>
+              {replacing ? <p className="type-body text-text-secondary">{signInCopy.replaces}</p> : null}
+              {replacing?.ended ? (
+                <p className="type-body text-text-secondary">
+                  {signInCopy.endedFirst} <CloudflareAuthorizationsLink />
+                </p>
+              ) : null}
+              <div className="flex min-w-0 flex-col gap-1">
+                <p className="type-body text-text-secondary">{signInCopy.rightsLead}</p>
+                <ul className="flex min-w-0 list-disc flex-col gap-1 pl-4 type-body text-text-primary">
+                  {PERMISSION_IDS.map((id) => (
+                    <li key={id}>{copy.permissionLabels[id]}</li>
+                  ))}
+                </ul>
               </div>
+              <Button
+                ref={otherWay}
+                variant="ghost"
+                className="-ml-3"
+                data-testid="cf-use-token-button"
+                disabled={leaving}
+                disabledReason=""
+                onClick={() => switchWay(true)}
+              >
+                {signInCopy.useToken}
+              </Button>
+            </div>
+          </SheetSection>
+        ) : null}
+        {way === "token" ? (
+          <>
+            {offered.data === true && !connected ? (
+              <Button
+                ref={otherWay}
+                variant="ghost"
+                className="-ml-3 self-start"
+                data-testid="cf-use-sign-in-button"
+                disabled={busy}
+                disabledReason=""
+                onClick={() => switchWay(false)}
+              >
+                {signInCopy.useSignIn}
+              </Button>
             ) : null}
-          </div>
-        </SheetSection>
+            <SheetSection title={copy.createTitle}>
+              <div className="flex min-w-0 flex-col gap-2">
+                <p className="type-body text-text-secondary">{copy.createBody}</p>
+                {createHref ? (
+                  <ExternalLink
+                    href={createHref}
+                    data-testid="cf-create-token-link"
+                    onClick={() => recordCloudflareFunnelStep(orgId, projectId, "template_link_clicked")}
+                  >
+                    {copy.createLink}
+                  </ExternalLink>
+                ) : null}
+              </div>
+            </SheetSection>
+
+            <SheetSection title={copy.pasteTitle}>
+              <div className="flex min-w-0 flex-col gap-4">
+                <Field
+                  label={copy.token}
+                  helper={copy.tokenHelper}
+                  error={tokenError}
+                  showError={tried}
+                  {...(roleReason ? { disabledReason: roleReason } : {})}
+                >
+                  <Input
+                    mono
+                    type="password"
+                    data-testid="cf-token-input"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={token}
+                    onChange={(event) => setToken(event.target.value)}
+                  />
+                </Field>
+                {accounts.length > 1 ? (
+                  <Field label={copy.account}>
+                    <Select
+                      options={accounts.map((a) => ({ value: a.id, label: `${a.name} (${a.id})` }))}
+                      value={accountId || null}
+                      onValueChange={(next) => setAccountId(next ?? "")}
+                    />
+                  </Field>
+                ) : (
+                  <Field label={copy.accountId} helper={copy.accountIdHelper} {...(roleReason ? { disabledReason: roleReason } : {})}>
+                    <Input
+                      mono
+                      data-testid="cf-account-id-input"
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder={copy.accountIdPlaceholder}
+                      value={accountId}
+                      onChange={(event) => setAccountId(event.target.value)}
+                    />
+                  </Field>
+                )}
+              </div>
+            </SheetSection>
+
+            <SheetSection title={copy.permissionsTitle}>
+              <div data-testid="cf-permissions-checklist" className="flex min-w-0 flex-col gap-3">
+                <p className="type-body text-text-secondary">{copy.permissionsBody}</p>
+                <CheckList label={copy.permissionsTitle} items={checklist} />
+                {pendingRef && !connected ? (
+                  <div className="flex min-w-0 flex-wrap items-center gap-3">
+                    <Button
+                      icon={ArrowsClockwiseIcon}
+                      data-testid="cf-recheck-button"
+                      loading={recheck.isPending}
+                      disabled={roleReason !== null}
+                      disabledReason={roleReason ?? ""}
+                      onClick={runRecheck}
+                    >
+                      {copy.recheck}
+                    </Button>
+                    <p className="min-w-0 type-caption text-text-secondary">{copy.recheckHelper}</p>
+                  </div>
+                ) : null}
+              </div>
+            </SheetSection>
+          </>
+        ) : null}
       </form>
     </Sheet>
   );

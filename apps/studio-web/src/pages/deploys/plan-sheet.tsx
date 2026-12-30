@@ -16,7 +16,7 @@ import { UpgradeAcknowledgement, majorUpgradesOf, mergeAcknowledgements } from "
 import type { MajorUpgrade } from "../../components/UpgradeAcknowledgement.tsx";
 import { UpgradeReview } from "../../components/UpgradeReview.tsx";
 import { PLAN_SHEET_COPY, environmentName, DONE_NOT_RECORDED } from "../../copy/deploys.ts";
-import { describeError, describeFailedStep, errorCopy } from "../../copy/errors.ts";
+import { describeError, describeFailedStep, errorCodeOf, errorCopy } from "../../copy/errors.ts";
 import { readinessCopy, subjectOfIssue } from "../../copy/readiness.ts";
 import { useCloudflareTokens, useRecheckCloudflareToken } from "../../data/cloudflare-tokens.ts";
 import { deployPlanKey, useDeployEnvironment, useDeployInFlight, useDeployPlan, useLatestDeploy } from "../../data/deploy-plan.ts";
@@ -43,6 +43,7 @@ import type { ProgressStep } from "../../ui/progress-steps.tsx";
 import { Sheet, SheetSection } from "../../ui/sheet.tsx";
 import { Loading, Skeleton } from "../../ui/skeleton.tsx";
 import { NoAccountNote } from "./no-account-note.tsx";
+import { useConnectAgain } from "../_shared/connect-again.ts";
 import { deployedSteps, destructiveStep, issueTarget, planBlocked, planChecks, planParts, planTokenRef, reviewMajors, tokenLine } from "./plan-face.ts";
 import type { PlanCheck } from "./plan-face.ts";
 
@@ -202,6 +203,7 @@ function PlanSheet({ open, project, orgId, envName, section, returnFocus, onClos
   const plan = useDeployPlan(project, envName, { orgId, enabled: open, acknowledgeUpgrades: planAcks });
   const upgrades = useEnvironmentUpgrades(project, envName, { orgId, enabled: open });
   const tokens = useCloudflareTokens(orgId, open);
+  const connectAgain = useConnectAgain(envName);
   const recheck = useRecheckCloudflareToken(orgId);
   const deploy = useDeployEnvironment(project, envName, orgId);
   const queryClient = useQueryClient();
@@ -333,6 +335,8 @@ function PlanSheet({ open, project, orgId, envName, section, returnFocus, onClos
                         : null);
   const readyLine = data ? PLAN_SHEET_COPY.readyReason(env, data.revision ?? null) : "";
 
+  const revoked = token?.tokenRef && tokens.data?.some((t) => t.tokenRef === token.tokenRef && t.status === "revoked");
+  const revokedConnectAgain = connectAgain(revoked ? "TOKEN_REVOKED" : null, onClose);
   const tokenItem: CheckListItem | null = token
     ? tokens.isError
       ? {
@@ -357,7 +361,8 @@ function PlanSheet({ open, project, orgId, envName, section, returnFocus, onClos
             })(),
             ...(token.tokenRef
               ? {
-                  action: {
+                  // A connection that was ended can't be checked again; only a new one helps.
+                  action: revokedConnectAgain ?? {
                     label: PLAN_SHEET_COPY.token.recheck,
                     icon: ArrowClockwiseIcon,
                     onClick: () => recheck.mutate(token.tokenRef!),
@@ -429,7 +434,7 @@ function PlanSheet({ open, project, orgId, envName, section, returnFocus, onClos
                 id: "deploy",
                 title: PLAN_SHEET_COPY.progress.failedTitle(env),
                 state: "failed" as const,
-                fix: { label: PLAN_SHEET_COPY.planAgain, onClick: planAgain },
+                fix: connectAgain(errorCodeOf(err), onClose) ?? { label: PLAN_SHEET_COPY.planAgain, onClick: planAgain },
                 ...describeFailedStep(err),
               },
             ];
@@ -485,6 +490,7 @@ function PlanSheet({ open, project, orgId, envName, section, returnFocus, onClos
   };
 
   const state = deploying ? "deploying" : deployed ? "deployed" : failed ? "failed" : plan.isPending ? "loading" : plan.isError && !data ? "error" : "ready";
+  const planConnectAgain = connectAgain(errorCodeOf(plan.error), onClose);
   const planError = plan.isError && majorsFrom !== "plan" ? describeError(plan.error) : null;
 
   const upgradesSection = showUpgrades ? (
@@ -661,6 +667,18 @@ function PlanSheet({ open, project, orgId, envName, section, returnFocus, onClos
                 retrying={plan.isFetching}
                 {...(planError?.details ? { details: planError.details } : {})}
               />
+              {planConnectAgain ? (
+                <Button
+                  variant="primary"
+                  className="mt-3 self-start"
+                  data-testid="deploy-plan-connect-again"
+                  disabled={planConnectAgain.disabledReason !== null}
+                  disabledReason={planConnectAgain.disabledReason ?? ""}
+                  onClick={planConnectAgain.onClick}
+                >
+                  {planConnectAgain.label}
+                </Button>
+              ) : null}
             </div>
             {upgradesSection}
           </>

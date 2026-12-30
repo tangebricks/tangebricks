@@ -14,6 +14,7 @@ import { generateVapidPair } from "../../../scripts/lib/vapid-pair.ts";
 import type { StudioApiEnv } from "../../studio-api/src/index.ts";
 import { API, API_PORT, WEB_PORT } from "./addresses.ts";
 import { BUILT_APP, STUDIO_WEB_ROOT, studioVite } from "./built-app.ts";
+import { cloudflareStandInEnv } from "./cloudflare-stand-in.ts";
 import { e2eConnectedProjectOptions } from "./connected-project-stubs.ts";
 import { GITHUB_STAND_IN_ENV, answerForGitHub } from "./github-stand-in.ts";
 
@@ -624,6 +625,7 @@ export async function startStudio(): Promise<() => Promise<void>> {
     PX_DEPLOY_CLIENT: "fake",
     PX_ENVIRONMENT: "test",
     ...GITHUB_STAND_IN_ENV,
+    ...cloudflareStandInEnv(),
     // Story 12.3: a VAPID pair made fresh per run (no private key is committed; nothing is really pushed here).
     ...(await e2eVapid()),
     // Test-only (story 0.21): every spec signs in as the same seeded users (alice, viewer) from one local IP, so the
