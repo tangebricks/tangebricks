@@ -2,7 +2,7 @@
 import type { Catalog } from "./src/schemas.ts";
 
 export const catalog: Catalog = {
-  "catalogVersion": "43e2ef937936ad340629fb42dd1c62735efc4b2f2a66badb05dbeb1ee0d4691c",
+  "catalogVersion": "327dbc41e5c7fe8b0bed75bf96b32dcc2744f9e24503a3f49bd94a4a23d37750",
   "bricks": {
     "agent-sandbox": {
       "manifest": {
@@ -5822,7 +5822,7 @@ export const catalog: Catalog = {
         "manifestVersion": 2,
         "kind": "brick",
         "id": "subscription-plans",
-        "version": "4.4.0",
+        "version": "5.0.0",
         "trust": "first-party",
         "isolation": "none",
         "provides": [

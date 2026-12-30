@@ -194,12 +194,25 @@ interface PaidPlan {
 }
 
 /**
- * Story 14.12: which of several paid plans is in force. A plan gives way only to a dearer one with the same interval. Prices
- * of different intervals say nothing about which plan is the higher one (a year can be discounted, a plan paid once can cost
- * anything), so there the one that has been paid for longest without a break stays, and the other takes over when it ends.
+ * How plan `a` compares with plan `b`: the one place where plans are ranked by price (stories 14.12 and 14.25). Prices are
+ * compared only over the same length of time, so between plans with the same interval. Prices of different intervals say
+ * nothing about which plan is the higher one ("unknown"), converted to a day or a month neither: a year can be discounted
+ * below a month of a lower plan, and a plan paid once can cost anything.
+ */
+export function comparePlans(
+  a: { price: number; interval: string | null },
+  b: { price: number; interval: string | null },
+): "dearer" | "same" | "cheaper" | "unknown" {
+  if (a.interval !== b.interval) return "unknown";
+  return a.price > b.price ? "dearer" : a.price < b.price ? "cheaper" : "same";
+}
+
+/**
+ * Story 14.12: which of several paid plans is in force. A plan gives way only to a dearer one (`comparePlans`). Where the prices
+ * say nothing, the one that has been paid for longest without a break stays, and the other takes over when it ends.
  */
 function firstOf(plans: PaidPlan[]): ManagedSubscriptionRow | undefined {
-  const undominated = plans.filter((plan) => !plans.some((other) => other.interval === plan.interval && other.price > plan.price));
+  const undominated = plans.filter((plan) => !plans.some((other) => comparePlans(other, plan) === "dearer"));
   const order = (a: PaidPlan, b: PaidPlan) => {
     const [x, y] = [a.since ?? "", b.since ?? ""];
     if (x !== y) return x < y ? -1 : 1;

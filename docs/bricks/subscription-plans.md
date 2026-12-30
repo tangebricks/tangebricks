@@ -2,7 +2,7 @@
 
 # Subscription & Plan Entitlements
 
-`@tangebricks/subscription-plans` · version 4.4.0 · production tier · billing
+`@tangebricks/subscription-plans` · version 5.0.0 · production tier · billing
 
 > Subscription plan catalog, tier changes, and limits.
 

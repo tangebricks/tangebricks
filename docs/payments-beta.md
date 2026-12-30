@@ -56,7 +56,7 @@ that lacks a secret or a setting answers 503 `NOT_CONFIGURED` and names only wha
 
 ## Recurring plans: what happens when a renewal is not paid
 
-This part is newer than the rest, and is not complete. subscription-plans 4.4.0 reads Stripe's signed events for a
+This part is newer than the rest, and is not complete. subscription-plans 5.0.0 reads Stripe's signed events for a
 recurring subscription and keeps the workspace's plan in step:
 
 - a paid renewal extends the plan;
