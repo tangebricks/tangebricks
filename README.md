@@ -184,7 +184,7 @@ Everything in this section is generated from the committed evidence by `pnpm rea
 | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- |
 | H0 | Infrastructure: tests run inside workerd | pass | 1/1 checks | — | — | 1 | local re-measure 2026-12-30 |
 | H1 | A graph validator is small and catches eight error classes | pass | 111 lines | ≤ 120 lines | ≥ 201 lines | 2 | local re-measure 2026-12-30 |
-| H2 | The runtime interprets graphs with no code generation and runs branches concurrently | pass | 0.505 ratio | < 1 ratio | — | 3 | local re-measure 2026-12-30 |
+| H2 | The runtime interprets graphs with no code generation and runs branches concurrently | pass | 0.498 ratio | < 1 ratio | — | 3 | local re-measure 2026-12-30 |
 | H3 | Executors cannot read secrets their manifest does not declare | pass | 4/4 checks | — | — | 4 | local re-measure 2026-12-30 |
 | H5 | The extracted wallet stays correct under concurrency | pass | 0 runs of 20 | ≤ 0 runs of 20 | ≥ 1 runs of 20 | 5 | local re-measure 2026-12-30; hosted D1 half: live run, **stale (run 2026-12-03)** |
 | H6 | Bricks compose from a blueprint without hand edits | pass | 5/5 checks | — | — | 5 | local re-measure 2026-12-30 |
