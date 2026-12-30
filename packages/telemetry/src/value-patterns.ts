@@ -33,7 +33,7 @@ function definePattern(def: ValuePatternDef): ValuePattern {
 const KEY_END = /-----END [A-Z ]*PRIVATE KEY-----/g;
 const WHOLE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g;
 /** A key without its END line: the characters a key is written with, also as JSON text, and never past the end of a JSON string. */
-const CUT_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[A-Za-z0-9+/=:,\s]|\\[nrt]|-(?!-))*/g;
+const CUT_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[A-Za-z0-9+/=:,\s]|\\+[nrt]|-(?!-))*/g;
 
 /**
  * Story 14.15: whole keys are looked for only up to the last END line, so a text full of BEGIN lines is not read again from

@@ -81,21 +81,22 @@ const LIVE_PAYMENT_HOSTS: readonly string[] = ["api.cashfree.com", "payout.cashf
 /** Controls and format characters nobody sees, such as a zero-width space. Spaces and line breaks are looked at apart. */
 const UNSEEN = /(?![\t\n\v\f\r])[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
 
-/** What a `Basic` value says when it is decoded, or nothing. */
-function basicCredentials(value: string): string {
-  const encoded = /\bBasic\s+([A-Za-z0-9+/_-]+)/i.exec(value)?.[1];
-  if (!encoded) return "";
-  try {
-    return atob(encoded.replace(/-/g, "+").replace(/_/g, "/"));
-  } catch {
-    return "";
-  }
+/** What the `Basic` values in a text say when they are decoded. */
+function basicCredentials(text: string): string[] {
+  return [...text.matchAll(/\bBasic\s+([A-Za-z0-9+/_-]+)/gi)].map(([, encoded]) => {
+    try {
+      return atob(encoded!.replace(/-/g, "+").replace(/_/g, "/"));
+    } catch {
+      return "";
+    }
+  });
 }
 
 /** The forms a payment key in this value can be read in: as written, without unseen characters, without spaces, decoded. */
 function readingsOf(value: string): string[] {
   const visible = value.replace(UNSEEN, "").normalize("NFKC").trim();
-  return [value.trim(), visible, visible.replace(/\s+/g, ""), basicCredentials(visible)];
+  const withoutScheme = visible.replace(/^(?:Authorization:\s*)?(?:(?:Bearer|Basic|Token)\s+)+/i, "");
+  return [value.trim(), visible, withoutScheme.replace(/\s+/g, ""), ...basicCredentials(visible)];
 }
 
 export function isLivePaymentCredential(secretNameOrRef: string, secretValue: string): { blocked: boolean; reason?: string } {
@@ -111,7 +112,7 @@ export function isLivePaymentCredential(secretNameOrRef: string, secretValue: st
   const lowerName = secretNameOrRef.toLowerCase();
   if (
     (lowerName.includes("stripe") || lowerName.includes("cashfree") || lowerName.includes("payment")) &&
-    readings.some((reading) => /(?:^["'`]*|[\s:=])live_|_prod_/i.test(reading))
+    readings.some((reading) => /^["'`]*live_|[\s:=]live_(?=[A-Za-z]*\d)[A-Za-z0-9]{6,}|_prod_/i.test(reading))
   ) {
     return {
       blocked: true,

@@ -30,6 +30,8 @@ describe("a live payment key", () => {
     ["Bearer and an unseen character inside", `Bearer sk\u200b${SECRET.slice(2)}`],
     ["Basic encoding", `Basic ${btoa(`${SECRET}:`)}`],
     ["words in front and an unseen character inside", `the key is sk_li\u200bve${SECRET.slice(7)}`],
+    ["Basic encoding after another such word", `{"plan":"Basic plan","auth":"Basic ${btoa(`${SECRET}:`)}"}`],
+    ["Bearer and a line break inside", `Bearer sk_li\nve${SECRET.slice(7)}`],
     ["a line break inside", `sk_live\n${SECRET.slice(7)}`],
   ])("with its own prefix is refused under any name with %s", (_how, value) => {
     expect(isLivePaymentCredential("anything", value).blocked).toBe(true);
@@ -42,6 +44,8 @@ describe("a live payment key", () => {
       "\u200bplain text",
       "alive_0123",
       "tokenlive_0123",
+      "mode: live_off",
+      "https://x.test/?view=live_mode",
       "Basic not-encoded!",
       '{ "live_mode": false }',
     ]) {
