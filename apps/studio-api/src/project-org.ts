@@ -10,6 +10,10 @@ import type { D1Like } from "@tangebricks/sdk";
 export const ENVIRONMENT_OF_PROJECT_ORG =
   "EXISTS (SELECT 1 FROM projects WHERE projects.project_id = project_environments.project_id AND projects.org_id = project_environments.org_id)";
 
+/** The same for a row of the deployment history: one of another organization is not shown, and never rolled back to. */
+export const DEPLOYMENT_OF_PROJECT_ORG =
+  "EXISTS (SELECT 1 FROM projects WHERE projects.project_id = deployments.project_id AND projects.org_id = deployments.org_id)";
+
 export type ProjectOrgRefusal = { status: 403 | 404 | 409; error: { code: string; message: string } };
 
 /** Why `orgId` may not name `projectId` in an event it records, or null. A project with no row yet may be named. */
@@ -42,7 +46,7 @@ export async function refuseConnectingProject(db: D1Like, orgId: string, project
       status: 409,
       error: {
         code: "ENVIRONMENT_ORG_CONFLICT",
-        message: `The saved deploy environments of project "${projectId}" are recorded under a different organization, so Studio left them as they are. Ask whoever runs this Studio to correct them.`,
+        message: `The saved deploy environments of project "${projectId}" are recorded under a different organization, so Studio does not use them. An owner of this organization can remove them and connect Cloudflare again: GET /api/projects/${projectId}/environment-repair says what is lost, POST there does it.`,
       },
     };
   }

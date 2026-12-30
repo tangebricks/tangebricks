@@ -142,35 +142,56 @@ async function completeTokenConnection(
   // The events are filed under the project only when it was connected.
   const connectedProject = requestedProject && !notConnected.includes(requestedProject) ? requestedProject : null;
 
-  await recordOnboardingFunnelEvent(db, {
-    orgId,
-    projectId: connectedProject,
-    actorId: input.actor.id,
-    step: "verification_succeeded",
-    metadata: {
-      tokenRef: metadata.tokenRef,
-      accountId: metadata.accountId,
-      accountName: metadata.accountName,
-      environments: [...new Set(environments.map((e) => e.envName))],
-    },
-  });
+  // The token is connected from here on, so a record that cannot be written does not turn the answer into a failure.
+  const recorded = await Promise.allSettled([
+    recordOnboardingFunnelEvent(db, {
+      orgId,
+      projectId: connectedProject,
+      actorId: input.actor.id,
+      step: "verification_succeeded",
+      metadata: {
+        tokenRef: metadata.tokenRef,
+        accountId: metadata.accountId,
+        accountName: metadata.accountName,
+        environments: [...new Set(environments.map((e) => e.envName))],
+      },
+    }),
+    recordStudioAuditLog(db, {
+      orgId,
+      projectId: connectedProject,
+      actorType: input.actor.type,
+      actorId: input.actor.id,
+      action: "cloudflare_token.verify_and_save",
+      status: "succeeded",
+      details: {
+        tokenRef: metadata.tokenRef,
+        accountId: metadata.accountId,
+        accountName: metadata.accountName,
+        tokenLast4: metadata.tokenLast4,
+        ...problems,
+      },
+    }),
+  ]);
+  for (const write of recorded) if (write.status === "rejected") console.error("recording a connected Cloudflare token failed:", write.reason);
+  return { environments, ...problems, ...(recorded.some((write) => write.status === "rejected") ? { notRecorded: true } : {}) };
+}
 
+/** The answer when the token was revoked while Cloudflare was asked about it, with its audit row. */
+async function discardedWhileChecked(
+  db: D1Like,
+  orgId: string,
+  actor: { type: Parameters<typeof recordStudioAuditLog>[1]["actorType"]; id: string },
+  tokenRef: string,
+) {
   await recordStudioAuditLog(db, {
     orgId,
-    projectId: connectedProject,
-    actorType: input.actor.type,
-    actorId: input.actor.id,
+    actorType: actor.type,
+    actorId: actor.id,
     action: "cloudflare_token.verify_and_save",
-    status: "succeeded",
-    details: {
-      tokenRef: metadata.tokenRef,
-      accountId: metadata.accountId,
-      accountName: metadata.accountName,
-      tokenLast4: metadata.tokenLast4,
-      ...problems,
-    },
+    status: "failed",
+    details: { tokenRef, code: DISCARDED_WHILE_CHECKED.error.code },
   });
-  return { environments, ...problems };
+  return DISCARDED_WHILE_CHECKED;
 }
 
 export function createCloudflareTokenConnectRoutes(appOptions: CloudflareTokenConnectRoutesOptions) {
@@ -369,7 +390,7 @@ export function createCloudflareTokenConnectRoutes(appOptions: CloudflareTokenCo
       requestedProject,
       replaceTokenRef: parsed.data.replaceTokenRef?.trim() || undefined,
     });
-    if (!connected) return c.json(DISCARDED_WHILE_CHECKED, 409);
+    if (!connected) return c.json(await discardedWhileChecked(db, orgId, resolved.caller.author, metadata.tokenRef), 409);
 
     return c.json(
       {
@@ -545,7 +566,7 @@ export function createCloudflareTokenConnectRoutes(appOptions: CloudflareTokenCo
         requestedProject,
         replaceTokenRef: body.replaceTokenRef?.trim() || undefined,
       });
-      if (!connected) return c.json(DISCARDED_WHILE_CHECKED, 409);
+      if (!connected) return c.json(await discardedWhileChecked(db, orgId, resolved.caller.author, tokenRef), 409);
       return c.json({ ok: true, token: (await getDeployTokenMetadata(db, tokenRef, orgId)) ?? updatedMeta ?? existingMeta, verification, ...connected }, 200);
     }
 

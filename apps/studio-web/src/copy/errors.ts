@@ -266,8 +266,8 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
   INVALID_RECHECK_BODY: { sentence: "Studio couldn't read that Re-check.", fix: "Reload the page, then run Re-check again." },
   REVOKE_FAILED: { sentence: "Studio couldn't remove the replaced Cloudflare token, so it still works.", fix: "Delete it in Cloudflare." },
   ENVIRONMENT_ORG_CONFLICT: {
-    sentence: "This project's saved deploy settings are recorded under a different organization, so Studio left them as they are.",
-    fix: "Ask whoever runs this Studio to correct them.",
+    sentence: "This project's saved deploy settings are recorded under a different organization, so Studio does not use them.",
+    fix: "An owner can remove them through the API (environment-repair), then connect Cloudflare again.",
   },
   SIMULATION_HOOK_REFUSED: {
     sentence: "That request asked for a test-only made-up answer, which this Studio refuses.",

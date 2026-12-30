@@ -461,8 +461,57 @@ async function computeAuditIpHash(request?: Request | null, explicitIpHash?: str
   return `sha256:${digest.slice(0, 16)}`;
 }
 
+/** Refused callers from outside an organization: how many rows a day its log takes from all of them together. */
+const OUTSIDER_AUDIT_ROWS_PER_DAY = 20;
+
+/**
+ * Records `entry` in its organization's log. A refusal of someone who is not in that organization is recorded there too, so
+ * its people see who tried, but shortly: the action and the reason, once a day per person and action, and at most
+ * OUTSIDER_AUDIT_ROWS_PER_DAY in all. Nothing the caller wrote goes along, only a project that is the organization's.
+ */
 export async function recordStudioAuditLog(db: D1Like, entry: StudioAuditLogInput): Promise<void> {
   await ensureStudioD1Schema(db);
+  if (entry.status !== "forbidden" || (await isOrgActor(db, entry.orgId, entry.actorId))) {
+    await db.batch(await studioAuditLogStatements(db, entry));
+    return;
+  }
+  const project = entry.projectId
+    ? await db.prepare("SELECT project_id FROM projects WHERE project_id = ? AND org_id = ?").bind(entry.projectId, entry.orgId).first<{ project_id: string }>()
+    : null;
+  const code = entry.details?.code ?? entry.metadata?.code;
+  const { orgId, actorType, actorId, action, status, ipHash, request } = entry;
+  const details = { ...(typeof code === "string" ? { code } : {}), outsider: true };
+  const today = `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`;
+  await db.batch(
+    await studioAuditLogStatements(
+      db,
+      { orgId, projectId: project?.project_id ?? null, actorType, actorId, action, status, ipHash, request, details },
+      {
+        sql: `(?1 = 'unassigned' OR EXISTS (SELECT 1 FROM studio_orgs WHERE id = ?1))
+          AND (SELECT COUNT(*) FROM studio_audit_logs WHERE org_id = ?1 AND ts >= ?2 AND json_extract(metadata_json, '$.outsider') = 1) < ?3
+          AND NOT EXISTS (SELECT 1 FROM studio_audit_logs WHERE org_id = ?1 AND ts >= ?2 AND actor_id = ?4 AND action = ?5 AND json_extract(metadata_json, '$.outsider') = 1)`,
+        binds: [orgId, today, OUTSIDER_AUDIT_ROWS_PER_DAY, actorId, action],
+      },
+    ),
+  );
+}
+
+/** Whether an audit row's actor (a user, or an MCP token) is one of the organization's. */
+async function isOrgActor(db: D1Like, orgId: string, actorId: string): Promise<boolean> {
+  const row = await db
+    .prepare(
+      "SELECT 1 AS n FROM studio_org_members WHERE org_id = ?1 AND user_id = ?2 UNION ALL SELECT 1 FROM studio_mcp_tokens WHERE org_id = ?1 AND id = ?2 LIMIT 1",
+    )
+    .bind(orgId, actorId.replace(/^(user|agent):/, ""))
+    .first();
+  return row !== null;
+}
+
+/**
+ * The statements that record `entry`, for a batch that also makes the change it is about. With `when`, a condition over
+ * `binds` (numbered from ?1), the row is written only if it holds at that point of the batch.
+ */
+export async function studioAuditLogStatements(db: D1Like, entry: StudioAuditLogInput, when: { sql: string; binds: unknown[] } = { sql: "1", binds: [] }) {
   const id = `audit_${crypto.randomUUID()}`;
   const nowIso = new Date().toISOString();
   const actorPrefix = entry.actorType === "agent" ? "agent:" : "user:";
@@ -485,7 +534,7 @@ export async function recordStudioAuditLog(db: D1Like, entry: StudioAuditLogInpu
     (typeof mergedMetadata.targetRef === "string" && mergedMetadata.targetRef.trim() ? mergedMetadata.targetRef.trim() : (entry.projectId ?? entry.orgId));
   const ipHash = await computeAuditIpHash(entry.request, entry.ipHash);
 
-  await db.batch([
+  return [
     db.prepare(
       "CREATE TRIGGER IF NOT EXISTS trg_studio_audit_logs_no_update BEFORE UPDATE ON studio_audit_logs BEGIN SELECT RAISE(ABORT, 'AUDIT_LOG_IMMUTABLE: UPDATE and DELETE are forbidden on studio_audit_logs'); END",
     ),
@@ -494,18 +543,12 @@ export async function recordStudioAuditLog(db: D1Like, entry: StudioAuditLogInpu
     ),
     db
       .prepare(
-        `INSERT INTO studio_audit_log (
-          id, org_id, project_id, actor_type, actor_id, action, status, details_json, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(id, entry.orgId, entry.projectId ?? null, entry.actorType, entry.actorId, entry.action, entry.status, detailsJson, nowIso),
-    db
-      .prepare(
         `INSERT INTO studio_audit_logs (
           id, ts, org_id, project_id, actor_type, actor_id, actor, action, status, target_ref, metadata_json, details_json, ip_hash, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) SELECT ${Array.from({ length: 14 }, (_, n) => `?${when.binds.length + n + 1}`).join(", ")} WHERE ${when.sql}`,
       )
       .bind(
+        ...when.binds,
         id,
         nowIso,
         entry.orgId,
@@ -521,7 +564,13 @@ export async function recordStudioAuditLog(db: D1Like, entry: StudioAuditLogInpu
         ipHash,
         nowIso,
       ),
-  ]);
+    db
+      .prepare(
+        `INSERT INTO studio_audit_log (id, org_id, project_id, actor_type, actor_id, action, status, details_json, created_at)
+         SELECT id, org_id, project_id, actor_type, actor_id, action, status, details_json, created_at FROM studio_audit_logs WHERE id = ?`,
+      )
+      .bind(id),
+  ];
 }
 
 export async function queryStudioAuditLogs(
@@ -3479,18 +3528,18 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
       }
     }
 
-    await db
-      .prepare(
-        `INSERT INTO projects (project_id, org_id, current_revision, semantic_hash, updated_at)
-         VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(project_id) DO UPDATE SET
-           org_id = excluded.org_id,
-           current_revision = excluded.current_revision,
-           semantic_hash = excluded.semantic_hash,
-           updated_at = excluded.updated_at`,
-      )
-      .bind(projectSlug, orgId, initialRevision, initialHash, nowIso)
+    // The row is there (found above, or claimed by this request). Only this organization's own is set up.
+    const setUp = await db
+      .prepare("UPDATE projects SET current_revision = ?, semantic_hash = ?, updated_at = ? WHERE project_id = ? AND org_id = ?")
+      .bind(initialRevision, initialHash, nowIso, projectSlug, orgId)
       .run();
+    if (setUp.meta?.changes !== 1) {
+      const holder = await db.prepare("SELECT org_id FROM projects WHERE project_id = ? LIMIT 1").bind(projectSlug).first<{ org_id: string }>();
+      const error = holder
+        ? { code: "PROJECT_ALREADY_EXISTS", message: `Project "${projectSlug}" belongs to another organization` }
+        : { code: "PROJECT_NOT_CREATED", message: `Project "${projectSlug}" was removed while it was being created; create it again` };
+      return c.json({ error }, 409);
+    }
 
     let templateImport: Response | null = null;
     if (c.env.BLUEPRINT_DO) {

@@ -82,7 +82,9 @@ import type { ApprovalBinding, ApprovalStatus } from "./approvals.ts";
 import { phoneAcceptRefusal, phoneApproveRefusal } from "./phone-decisions.ts";
 import { inboxTargetOf } from "./inbox-events.ts";
 import { authorizeOrgTokenCustody } from "./org-token-custody.ts";
-import { refuseConnectingProject } from "./project-org.ts";
+import { DEPLOYMENT_OF_PROJECT_ORG, refuseConnectingProject } from "./project-org.ts";
+import { refuseUnrecordedDeployment } from "./unrecorded-deployment.ts";
+import { createEnvironmentRepairRoutes } from "./routes/environment-repair.ts";
 import { verifyDeployTokenForRoute } from "./deploy-token-verification.ts";
 import { createCloudflareTokenConnectRoutes } from "./routes/cloudflare-token-connect.ts";
 import { getBlueprintStub } from "./blueprint-stub.ts";
@@ -1400,8 +1402,15 @@ export class StudioDeployRefusal extends Error {
  * token (scopes carry "analytics:read" and nothing else outside "analytics:"), saved from the Connected screen, never
  * does; a token with empty or other scopes stays eligible, as before.
  */
-function isDeployFallbackToken(token: { status: DeployTokenStatus; scopes: string[]; pending?: true; lastVerifiedAt: string | null }): boolean {
-  if (!isUsableDeployToken(token) || !token.lastVerifiedAt) return false;
+function isDeployFallbackToken(token: {
+  status: DeployTokenStatus;
+  scopes: string[];
+  pending?: true;
+  lastVerifiedAt: string | null;
+  lastCheck: unknown;
+}): boolean {
+  // A check time without a check result is from a version that also gave one to tokens it had not checked.
+  if (!isUsableDeployToken(token) || !token.lastVerifiedAt || !token.lastCheck) return false;
   const analyticsOnly = token.scopes.includes("analytics:read") && token.scopes.every((scope) => scope.startsWith("analytics:"));
   return !analyticsOnly;
 }
@@ -3975,7 +3984,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       .prepare(
         `SELECT deploy_id, env_name, revision, build_hash, action, status, worker_url, actor_id, created_at
          FROM deployments
-         WHERE project_id = ?
+         WHERE project_id = ? AND ${DEPLOYMENT_OF_PROJECT_ORG}
          ORDER BY created_at DESC
          LIMIT 100`,
       )
@@ -7097,7 +7106,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
                 action, status, reused_cached_build, live_without_redeploy, no_changes, rollback_from_deploy_id,
                 worker_url, version_id, database_id, actor_id, state_json, created_at
          FROM deployments
-         WHERE project_id = ? AND env_name = ?
+         WHERE project_id = ? AND env_name = ? AND ${DEPLOYMENT_OF_PROJECT_ORG}
          ORDER BY created_at DESC, rowid DESC`,
       )
       .bind(project, envName)
@@ -8093,7 +8102,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       (
         await db
           .prepare(
-            "SELECT build_hash FROM deployments WHERE project_id = ? AND env_name = ? AND build_hash IS NOT NULL GROUP BY build_hash ORDER BY MAX(created_at) DESC LIMIT ?",
+            `SELECT build_hash FROM deployments WHERE project_id = ? AND env_name = ? AND build_hash IS NOT NULL AND ${DEPLOYMENT_OF_PROJECT_ORG} GROUP BY build_hash ORDER BY MAX(created_at) DESC LIMIT ?`,
           )
           .bind(project, envName, DEPLOYED_LOCK_HISTORY_LIMIT)
           .all<{ build_hash: string }>()
@@ -8988,7 +8997,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     });
 
     const nowIso = new Date().toISOString();
-    await db
+    const recordedDeploy = await db
       .prepare(
         `UPDATE project_environments
          SET deployed_rev = ?,
@@ -9002,6 +9011,15 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       )
       .bind(shippedRevision, ctx.buildHash, ctx.codeHash, ctx.graphHash, JSON.stringify(nextDeployedState), nowIso, project, envName, orgId)
       .run();
+    await refuseUnrecordedDeployment(db, recordedDeploy, {
+      orgId,
+      project,
+      envName,
+      author: caller.author,
+      deployId,
+      action: "environment.deploy",
+      applied: applyResult,
+    });
 
     await db
       .prepare(
@@ -11708,7 +11726,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         `SELECT deploy_id, project_id, org_id, env_name, revision, build_hash, code_hash, graph_hash,
                   action, status, worker_url, version_id, database_id, actor_id, state_json, created_at
            FROM deployments
-           WHERE deploy_id = ? AND project_id = ?
+           WHERE deploy_id = ? AND project_id = ? AND ${DEPLOYMENT_OF_PROJECT_ORG}
            LIMIT 1`,
       )
       .bind(bodyData.targetDeploymentId, project)
@@ -11764,7 +11782,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       .prepare(
         `SELECT deploy_id, revision, build_hash, code_hash, graph_hash, state_json, created_at
            FROM deployments
-           WHERE project_id = ? AND env_name = ? AND status = ?
+           WHERE project_id = ? AND env_name = ? AND status = ? AND ${DEPLOYMENT_OF_PROJECT_ORG}
            ORDER BY created_at DESC, rowid DESC
            LIMIT 1`,
       )
@@ -12513,7 +12531,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         : {}),
     };
 
-    await db
+    const recordedRollback = await db
       .prepare(
         `UPDATE project_environments
            SET deployed_rev = ?,
@@ -12537,6 +12555,15 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         authz.orgId,
       )
       .run();
+    await refuseUnrecordedDeployment(db, recordedRollback, {
+      orgId: authz.orgId,
+      project,
+      envName,
+      author: resolved.caller.author,
+      deployId,
+      action: "environment.rollback",
+      applied: applyResult,
+    });
 
     await db
       .prepare(
@@ -13750,6 +13777,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
   // Story 8.2: a project's audit log and its retention and redaction settings (routes/project-settings.ts).
   app.route("/", createProjectSettingsRoutes());
+  app.route("/", createEnvironmentRepairRoutes());
 
   return app;
 }
