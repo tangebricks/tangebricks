@@ -1,10 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { create } from "zustand";
-import { StudioApiError, connectLeftovers, connectionsError, studioFetch } from "../api.ts";
+import { StudioApiError, connectLeftovers, connectionsError, disconnectCloudflareToken, studioFetch } from "../api.ts";
 import type { CloudflareAccountChoice, CloudflareConnectLeftovers, CloudflarePermissionStatusRow } from "../api.ts";
 import { isSafeRedirect } from "../navigation.ts";
 import { useStudioStore } from "../store.ts";
-import { discardPendingCloudflareToken } from "./cloudflare-account.ts";
 
 // Story 16.6: connecting Cloudflare by signing in there. The browser leaves Studio for Cloudflare's page and comes back to
 // `/?wizard=connect-cloudflare&signIn=<ref>` or `&signInError=<code>` (apps/studio-api/src/routes/cloudflare-sign-in.ts).
@@ -14,7 +13,7 @@ import { discardPendingCloudflareToken } from "./cloudflare-account.ts";
 // no secret: the reference works only for the same person in the same session. `useCloudflareConnect` says which sheet the
 // host (shell/cloudflare-connect.tsx) shows, on whatever page the person is.
 
-const JOURNEY_KEY = "studio.cloudflareSignIn";
+const JOURNEY_KEY = "studio:cloudflareSignIn"; // the prefix signing out clears
 /** Studio's API gives up an unfinished sign-in after an hour. */
 const JOURNEY_MS = 60 * 60 * 1000;
 
@@ -46,9 +45,29 @@ export type CloudflareConnectView =
   | (CloudflareConnectTarget & { kind: "connect"; failure?: { code: string | null; accessLeft: boolean } })
   | (CloudflareConnectTarget & { kind: "choose"; tokenRef: string; /** The page the person started from is known. */ placed: boolean });
 
-export const useCloudflareConnect = create<{ view: CloudflareConnectView | null }>(() => ({ view: null }));
+export const useCloudflareConnect = create<{
+  view: CloudflareConnectView | null;
+  /** Who the view is for: the next person who signs in to Studio in this tab never sees it. */
+  userId: string | null;
+  /** A sign-in was ended, but nobody confirmed that its access at Cloudflare ended too. */
+  accessLeft: boolean;
+}>(() => ({ view: null, userId: null, accessLeft: false }));
 
 const personNow = (): string | null => useStudioStore.getState().user?.id ?? null;
+
+function show(view: CloudflareConnectView): void {
+  useCloudflareConnect.setState({ view, userId: personNow() });
+}
+
+/** Ends an unfinished sign-in, in Studio and at Cloudflare; the host says so when Cloudflare's end of it is not certain. */
+export function endUnfinishedCloudflareSignIn(orgId: string | null, tokenRef: string): void {
+  disconnectCloudflareToken(orgId ?? "", tokenRef, { onlyIfPending: true }).then(
+    // `kept`: it was connected meanwhile, so nothing was to end.
+    (answer) => answer.kept || answer.revokedAtCloudflare === true || useCloudflareConnect.setState({ accessLeft: true }),
+    // Not found: it was ended before.
+    (error: unknown) => (error instanceof StudioApiError && error.status === 404) || useCloudflareConnect.setState({ accessLeft: true }),
+  );
+}
 
 function readJourney(): Journey | null {
   try {
@@ -72,11 +91,18 @@ function writeJourney(journey: Journey | null): void {
 
 /** Opens the connect sheet over the page the person is on ("Connect again"). */
 export function connectCloudflareHere(target: CloudflareConnectTarget): void {
-  useCloudflareConnect.setState({ view: { kind: "connect", ...target } });
+  show({ kind: "connect", ...target });
 }
 
-/** Closes the sheet the host shows; nothing of the sign-in is remembered any more. */
-export function closeCloudflareConnect(): void {
+/** An unfinished sign-in this tab still remembers ends: the page came back from the browser's cache, before it was made. */
+function endRemembered(except: string | null = null): void {
+  const journey = readJourney();
+  if (journey?.tokenRef && journey.tokenRef !== except) endUnfinishedCloudflareSignIn(journey.orgId, journey.tokenRef);
+}
+
+/** Closes the sheet the host shows; nothing of the sign-in is remembered any more. `ended`: the one the host has ended. */
+export function closeCloudflareConnect(ended: string | null = null): void {
+  endRemembered(ended);
   writeJourney(null);
   useCloudflareConnect.setState({ view: null });
 }
@@ -89,9 +115,10 @@ export function forgetCloudflareSignIn(): void {
 /** After a reload: the sign-in whose account is not chosen yet. */
 export function resumeCloudflareSignIn(): void {
   const journey = readJourney();
-  if (!journey?.tokenRef || useCloudflareConnect.getState().view) return;
+  const shown = useCloudflareConnect.getState();
+  if (!journey?.tokenRef || (shown.view && shown.userId === personNow())) return;
   const { tokenRef, projectId, orgId, replacing } = journey;
-  useCloudflareConnect.setState({ view: { kind: "choose", tokenRef, projectId, orgId, replacing, placed: journey.returnTo !== "" } });
+  show({ kind: "choose", tokenRef, projectId, orgId, replacing, placed: journey.returnTo !== "" });
 }
 
 /**
@@ -114,16 +141,16 @@ export function takeCloudflareReturn(
   const tokenRef = typeof search.signIn === "string" && /^[\w-]{1,128}$/.test(search.signIn) ? search.signIn : null;
   if (tokenRef && search.signInError === undefined) {
     writeJourney({ ...target, userId: personNow(), returnTo: returnTo ?? "", at: Date.now(), tokenRef });
-    useCloudflareConnect.setState({ view: { kind: "choose", ...target, tokenRef, placed: returnTo !== null } });
+    show({ kind: "choose", ...target, tokenRef, placed: returnTo !== null });
   } else {
     // The page to come back to stays known until the sheet closes: this effect may run twice (React's StrictMode).
     // An earlier sign-in this tab had not finished (the person went back to Cloudflare's page) ends here.
     if (journey?.tokenRef) {
-      discardPendingCloudflareToken(journey.orgId, journey.tokenRef);
+      endUnfinishedCloudflareSignIn(journey.orgId, journey.tokenRef);
       writeJourney({ ...target, userId: journey.userId, returnTo: journey.returnTo, at: journey.at });
     }
     const code = typeof search.signInError === "string" ? search.signInError : null;
-    useCloudflareConnect.setState({ view: { kind: "connect", ...target, failure: { code, accessLeft: search.accessLeft === "1" } } });
+    show({ kind: "connect", ...target, failure: { code, accessLeft: search.accessLeft === "1" } });
   }
   return { returnTo };
 }
@@ -147,6 +174,7 @@ export async function startCloudflareSignIn(target: CloudflareConnectTarget, ret
     if (!res.ok) throw await connectionsError(res, "The sign-in didn't start");
     const { authorizeUrl } = (await res.json()) as { authorizeUrl: string };
     if (new URL(authorizeUrl).protocol !== "https:") throw new Error("Not an https address");
+    endRemembered();
     writeJourney({ ...target, userId: personNow(), returnTo, at: Date.now() });
     return authorizeUrl;
   } catch (error) {

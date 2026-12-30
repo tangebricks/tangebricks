@@ -1,5 +1,6 @@
 import { ArrowsClockwiseIcon } from "@phosphor-icons/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { StudioApiError, checkProjectEnvironmentDrift } from "../../api.ts";
 import type { ProjectDeployEnvironmentRecord } from "../../api.ts";
 import { needsConnectAgain } from "../../copy/cloudflare-sign-in.ts";
@@ -45,6 +46,10 @@ export function DriftCheck({ env, record }: DriftCheckProps) {
     },
   });
   const connectAgain = useConnectAgain(env);
+  // Another connection: what the last check found about the old one no longer holds.
+  const tokenRef = record?.target?.tokenRef;
+  const { reset } = check;
+  useEffect(() => reset(), [tokenRef, reset]);
   if (!record) return null;
 
   const deployed = record.deployedRev !== null && record.deployedRev !== undefined;
@@ -115,6 +120,11 @@ export function DriftCheck({ env, record }: DriftCheckProps) {
             </ul>
           </Callout>
         </div>
+      ) : null}
+      {unread && !again && !failure ? (
+        <p role="status" data-testid={`env-drift-unread-${env}`} className="type-body text-text-secondary">
+          {copy.unread}
+        </p>
       ) : null}
       {again ? (
         <div role="status" data-testid={`env-access-ended-${env}`} className="flex min-w-0 flex-col items-start gap-2">

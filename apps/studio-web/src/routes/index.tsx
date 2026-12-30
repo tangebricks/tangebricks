@@ -32,7 +32,8 @@ function LegacyRedirect() {
   const activeProjectId = useStudioStore((s) => s.activeProjectId);
   const activeOrgId = useStudioStore((s) => s.activeOrgId);
   // Story 16.6: back from Cloudflare. The page takes the answer and goes to where the person started, without it.
-  const fromCloudflare = search.wizard === "connect-cloudflare";
+  const answer = search as Record<string, unknown>;
+  const fromCloudflare = search.wizard === "connect-cloudflare" && (answer.signIn !== undefined || answer.signInError !== undefined);
   const legacyHref = search.benchmark
     ? null
     : legacyRedirectHref(fromCloudflare ? { nav: "connections" } : search, { projects, orgs, activeProjectId, activeOrgId });

@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Outlet, RouterProvider, createMemoryHistory, createRootRoute, createRoute, createRouter } from "@tanstack/react-router";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { toast as toasts } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cloudflareReturnText } from "../src/copy/cloudflare-sign-in.ts";
 import { errorCopy } from "../src/copy/errors.ts";
@@ -13,6 +14,7 @@ import { addTokenOptions, replaceTokenOptions } from "../src/pages/connected/con
 import { Route as IndexRoute } from "../src/routes/index.tsx";
 import { CloudflareConnectHost } from "../src/shell/cloudflare-connect.tsx";
 import { useStudioStore } from "../src/store.ts";
+import { Toaster } from "../src/ui/toast.tsx";
 import { PRESET_BLUEPRINTS } from "../src/types.ts";
 
 // Story 16.6: the page's side of connecting Cloudflare by signing in. Every id is fake; the whole path in a browser is
@@ -94,6 +96,7 @@ function load(address: string) {
       <QueryClientProvider client={client}>
         <Outlet />
         <CloudflareConnectHost />
+        <Toaster />
       </QueryClientProvider>
     ),
   });
@@ -124,7 +127,7 @@ function load(address: string) {
 
 const choice = () => screen.findByTestId("choose-cloudflare-account-sheet");
 const inState = (state: string) => waitFor(() => expect(screen.getByTestId("choose-cloudflare-account-sheet").dataset.state).toBe(state));
-const journey = () => JSON.parse(sessionStorage.getItem("studio.cloudflareSignIn") ?? "null") as Record<string, unknown> | null;
+const journey = () => JSON.parse(sessionStorage.getItem("studio:cloudflareSignIn") ?? "null") as Record<string, unknown> | null;
 /** Starts a sign-in on a page, as far as leaving for Cloudflare. */
 async function startFrom(address: string) {
   const router = load(address);
@@ -140,6 +143,7 @@ beforeEach(() => {
   drift = {};
 });
 afterEach(() => {
+  toasts.dismiss();
   cleanup();
   vi.restoreAllMocks();
   localStorage.clear();
@@ -250,7 +254,7 @@ describe("what the server can say", () => {
 describe("back from Cloudflare", () => {
   it("shows the choice over the page the sign-in began on, without the answer in the address", async () => {
     await startFrom(CONNECTIONS);
-    sessionStorage.setItem("studio.cloudflareSignIn", JSON.stringify({ ...journey(), returnTo: "/p/acme-billing/data" }));
+    sessionStorage.setItem("studio:cloudflareSignIn", JSON.stringify({ ...journey(), returnTo: "/p/acme-billing/data" }));
     const router = load(RETURNED);
     await choice();
     await inState("ready");
@@ -260,7 +264,7 @@ describe("back from Cloudflare", () => {
 
   it("goes to no address of another site, whatever this tab remembers", async () => {
     await startFrom(CONNECTIONS);
-    sessionStorage.setItem("studio.cloudflareSignIn", JSON.stringify({ ...journey(), returnTo: "//evil.example/x" }));
+    sessionStorage.setItem("studio:cloudflareSignIn", JSON.stringify({ ...journey(), returnTo: "//evil.example/x" }));
     const router = load(RETURNED);
     await choice();
     await waitFor(() => expect(router.state.location.href).toBe(CONNECTIONS));
@@ -281,7 +285,7 @@ describe("back from Cloudflare", () => {
 
   it("Stop ends the sign-in once and gives focus to the page", async () => {
     sessionStorage.setItem(
-      "studio.cloudflareSignIn",
+      "studio:cloudflareSignIn",
       JSON.stringify({ projectId: "acme-billing", orgId: "org_acme", replacing: null, userId: "usr_owner", returnTo: "/p/acme-billing/data", at: Date.now() }),
     );
     load(RETURNED);
@@ -292,6 +296,59 @@ describe("back from Cloudflare", () => {
     expect(ended().map((s) => s.path)).toEqual([`/api/orgs/org_acme/cloudflare-tokens/${REF}?pending=only`]);
     expect(journey()).toBeNull();
     await waitFor(() => expect(document.activeElement?.textContent).toBe("Data"));
+  });
+
+  it.each([
+    ["Cloudflare did not confirm it", () => json({ ok: true, revokedAtCloudflare: false }), true],
+    ["no answer came", () => Promise.reject(new TypeError("Failed to fetch")), true],
+    ["it was connected meanwhile", () => json({ ok: true, kept: true }), false],
+    ["it had ended before", () => refusal("TOKEN_NOT_FOUND", 404), false],
+  ])("Stop, and %s: says whether access may be left at Cloudflare", async (_name, answer, said) => {
+    load(RETURNED);
+    await choice();
+    await inState("ready");
+    answers[`DELETE /api/orgs/org_acme/cloudflare-tokens/${REF}`] = answer;
+    fireEvent.click(screen.getByTestId("cf-stop-button"));
+    await waitFor(() => expect(ended()).toHaveLength(1));
+    if (said) expect((await screen.findByTestId("cf-access-left-toast")).textContent).toContain("Studio may still have access at Cloudflare");
+    else {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(screen.queryByTestId("cf-access-left-toast")).toBeNull();
+    }
+  });
+
+  it("the next person who signs in without a reload does not get the sheet", async () => {
+    load(RETURNED);
+    await choice();
+    await inState("ready");
+    act(() => person("owner", "usr_other"));
+    await waitFor(() => expect(screen.queryByTestId("choose-cloudflare-account-sheet")).toBeNull());
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("a page back from the browser's cache that starts again ends the sign-in it did not know of", async () => {
+    load(CONNECTIONS);
+    fireEvent.click((await screen.findAllByRole("button", { name: "Connect Cloudflare" }))[0]!);
+    await screen.findByTestId("cf-sign-in-button");
+    const left = { projectId: "acme-billing", orgId: "org_acme", replacing: null, userId: "usr_owner", returnTo: CONNECTIONS, at: Date.now(), tokenRef: REF };
+    sessionStorage.setItem("studio:cloudflareSignIn", JSON.stringify(left));
+    fireEvent.click(screen.getByTestId("cf-sign-in-button"));
+    await waitFor(() => expect(ended()).toHaveLength(1));
+    expect(journey()!.tokenRef).toBeUndefined();
+  });
+
+  it("signing in again replaces what the sign-in was for, also when this tab remembers nothing", async () => {
+    answers[`GET /api/cloudflare/sign-in/${REF}`] = () =>
+      json({ tokenRef: REF, orgId: "org_acme", accounts: accounts(1), projectId: "acme-billing", replaceTokenRef: "tok_old" });
+    answers[`POST /api/cloudflare/sign-in/${REF}/account`] = () => refusal("CLOUDFLARE_SIGN_IN_NOT_FOUND", 404);
+    load(RETURNED);
+    await choice();
+    await inState("ready");
+    fireEvent.click(screen.getByTestId("cf-connect-account-button"));
+    await inState("ended");
+    fireEvent.click(screen.getByTestId("cf-sign-in-again-button"));
+    fireEvent.click(await screen.findByTestId("cf-sign-in-button"));
+    await waitFor(() => expect(sent.find((s) => s.path.endsWith("/start"))?.body).toEqual({ projectId: "acme-billing", replaceTokenRef: "tok_old" }));
   });
 
   it("going to another page ends it once", async () => {
@@ -524,5 +581,6 @@ describe("an account connected by signing in", () => {
     load("/p/acme-billing/deploys");
     await screen.findByTestId("env-drift-status-preview");
     expect(screen.queryByTestId("env-connect-again-preview")).toBeNull();
+    expect(screen.getByTestId("env-drift-unread-preview").textContent).toContain("couldn't read the Cloudflare account");
   });
 });

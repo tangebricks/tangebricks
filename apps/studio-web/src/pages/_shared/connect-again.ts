@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { CLOUDFLARE_SIGN_IN_COPY, needsConnectAgain } from "../../copy/cloudflare-sign-in.ts";
 import { connectCloudflareHere } from "../../data/cloudflare-sign-in.ts";
-import { environmentsKey } from "../../data/environments.ts";
+import { environmentsKey, fetchEnvironments } from "../../data/environments.ts";
 import type { EnvironmentsPayload } from "../../data/environments.ts";
 import { activeRoleOf, can, useCan } from "../../data/permissions.ts";
 import { useStudioStore } from "../../store.ts";
@@ -23,15 +23,20 @@ export function useConnectAgain(env: string) {
       disabledReason: gate.allowed ? null : (gate.reason ?? ""),
       onClick: () => {
         if (!can("manage_connections", activeRoleOf(useStudioStore.getState())).allowed) return;
-        const known = client.getQueryData<EnvironmentsPayload>(environmentsKey(projectId ?? ""));
-        const record = known?.environments.find((e) => e.envName === env);
         // The sheet this was asked from closes first: one sheet at a time.
         before?.();
-        connectCloudflareHere({
-          projectId,
-          orgId,
-          replacing: record ? { tokenRef: record.target.tokenRef, accountName: record.accountName || null, ended: true } : null,
-        });
+        const open = (known: EnvironmentsPayload | undefined) => {
+          const record = known?.environments.find((e) => e.envName === env);
+          connectCloudflareHere({
+            projectId,
+            orgId,
+            replacing: record?.target.tokenRef ? { tokenRef: record.target.tokenRef, accountName: record.accountName || null, ended: true } : null,
+          });
+        };
+        const known = client.getQueryData<EnvironmentsPayload>(environmentsKey(projectId ?? ""));
+        if (known || !projectId) return open(known);
+        // Not loaded on this page: without the old connection, the new one would stand beside it instead of replacing it.
+        void fetchEnvironments(client, projectId, orgId).then(open, () => open(undefined));
       },
     };
   };

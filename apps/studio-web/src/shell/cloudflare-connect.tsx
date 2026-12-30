@@ -1,18 +1,21 @@
 import { useLocation, useRouter } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { discardPendingCloudflareToken } from "../data/cloudflare-account.ts";
+import { CLOUDFLARE_SIGN_IN_COPY } from "../copy/cloudflare-sign-in.ts";
 import {
   closeCloudflareConnect,
   connectCloudflareHere,
+  endUnfinishedCloudflareSignIn,
   forgetCloudflareSignIn,
   resumeCloudflareSignIn,
   useCloudflareConnect,
 } from "../data/cloudflare-sign-in.ts";
 import type { UnfinishedCloudflareSignIn } from "../data/cloudflare-sign-in.ts";
+import { CloudflareAuthorizationsLink } from "../pages/connections/access-left.tsx";
 import { ChooseCloudflareAccountSheet } from "../pages/connections/choose-cloudflare-account.tsx";
 import { ConnectCloudflareSheet } from "../pages/connections/connect-cloudflare-sheet.tsx";
 import { EnvironmentRepairDialog } from "../pages/connections/environment-repair.tsx";
 import { useStudioStore } from "../store.ts";
+import { toast } from "../ui/toast.tsx";
 
 // Story 16.6: the connect sheets that open over whatever page the person is on: the choice of the account and the reason a
 // sign-in failed, when Cloudflare sends them back, and "Connect again" after a deploy, a rollback or a drift check found
@@ -20,8 +23,10 @@ import { useStudioStore } from "../store.ts";
 // closes it and ends an unfinished sign-in; a reload does not.
 
 export function CloudflareConnectHost() {
-  const signedIn = useStudioStore((s) => Boolean(s.user));
-  const view = useCloudflareConnect((s) => s.view);
+  const userId = useStudioStore((s) => s.user?.id ?? null);
+  const signedIn = userId !== null;
+  const view = useCloudflareConnect((s) => (s.userId === userId ? s.view : null));
+  const accessLeft = useCloudflareConnect((s) => s.accessLeft);
   const activeProject = useStudioStore((s) => s.activeProjectId);
   const activeOrg = useStudioStore((s) => s.activeOrgId);
   const pathname = useLocation({ select: (l) => l.pathname });
@@ -29,23 +34,34 @@ export function CloudflareConnectHost() {
   const [repair, setRepair] = useState<string | null>(null);
   /** The page the sheet belongs to: the first one shown with it, "/" being only the way there. */
   const home = useRef<string | null>(null);
-  /** Whose sign-in it is, as its answer says: the page may be on another organization. */
-  const orgOfSignIn = useRef<string | null>(null);
+  /** The sign-in as Studio's API knows it: the page may be on another organization or project. */
+  const found = useRef<UnfinishedCloudflareSignIn | null>(null);
   const connected = useRef(false);
 
   const unfinished = view?.kind === "choose" ? view.tokenRef : null;
   useEffect(() => {
     connected.current = false;
-    orgOfSignIn.current = null;
+    found.current = null;
   }, [unfinished]);
 
   useEffect(() => {
     if (signedIn) resumeCloudflareSignIn();
-  }, [signedIn]);
+  }, [signedIn, userId]);
+
+  useEffect(() => {
+    if (!accessLeft) return;
+    useCloudflareConnect.setState({ accessLeft: false });
+    toast(CLOUDFLARE_SIGN_IN_COPY.leftTitle, {
+      description: CLOUDFLARE_SIGN_IN_COPY.leftAfterReturn,
+      tone: "error",
+      testId: "cf-access-left-toast",
+      action: () => <CloudflareAuthorizationsLink />,
+    });
+  }, [accessLeft]);
 
   const end = () => {
-    if (unfinished && !connected.current) discardPendingCloudflareToken(orgOfSignIn.current ?? view?.orgId ?? activeOrg, unfinished);
-    closeCloudflareConnect();
+    if (unfinished && !connected.current) endUnfinishedCloudflareSignIn(found.current?.orgId ?? view?.orgId ?? activeOrg, unfinished);
+    closeCloudflareConnect(unfinished);
   };
   const endNow = useRef(end);
   endNow.current = end;
@@ -81,8 +97,9 @@ export function CloudflareConnectHost() {
   const projectId = view.projectId ?? activeProject;
   const orgId = view.orgId ?? activeOrg;
   const openRepair = () => {
+    const project = found.current?.projectId ?? projectId;
     end();
-    setRepair(projectId);
+    setRepair(project);
   };
 
   if (view.kind === "connect") {
@@ -93,14 +110,14 @@ export function CloudflareConnectHost() {
         orgId={orgId}
         replacing={view.replacing}
         {...(view.failure ? { returned: view.failure } : {})}
-        onClose={closeCloudflareConnect}
+        onClose={() => closeCloudflareConnect()}
         onRepair={() => setRepair(projectId)}
       />
     );
   }
 
   const onFound = (signIn: UnfinishedCloudflareSignIn) => {
-    orgOfSignIn.current = signIn.orgId;
+    found.current = signIn;
     // This tab does not know where the person started: the sign-in's own project is the next best place.
     if (!view.placed && signIn.projectId && signIn.projectId !== activeProject) {
       home.current = null;
@@ -115,10 +132,10 @@ export function CloudflareConnectHost() {
       onFound={onFound}
       onStop={end}
       onSignInAgain={() => {
-        const { replacing } = view;
-        const org = orgOfSignIn.current ?? orgId;
+        const signIn = found.current;
+        const replacing = view.replacing ?? (signIn?.replaceTokenRef ? { tokenRef: signIn.replaceTokenRef, accountName: null } : null);
         end();
-        connectCloudflareHere({ projectId, orgId: org, replacing });
+        connectCloudflareHere({ projectId: signIn?.projectId ?? projectId, orgId: signIn?.orgId ?? orgId, replacing });
       }}
       onConnected={() => {
         connected.current = true;

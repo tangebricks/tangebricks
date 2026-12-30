@@ -212,13 +212,19 @@ describe("Deploy plan sheet (story 11.3)", () => {
   it("story 16.6: when the access to the account ended, Connect again closes the plan and opens the connect sheet", async () => {
     signIn("owner");
     route("POST", "/api/projects/acme/environments/preview/plan", { ok: false, error: { code: "CLOUDFLARE_ACCESS_ENDED", message: "x" } }, 403);
+    route("GET", "/api/projects/acme/environments", {
+      project: "acme",
+      orgId: "org_1",
+      activeToken: null,
+      environments: [{ envName: "preview", accountName: "Acme", target: { type: "byoc", tokenRef: "tok_old" } }],
+    });
     const onClose = vi.fn();
     renderSheet({ onClose });
     const again = await screen.findByTestId("deploy-plan-connect-again");
     expect(screen.getByTestId("deploy-plan-sheet").textContent).toContain("Studio no longer has access to this Cloudflare account.");
     fireEvent.click(again);
     expect(onClose).toHaveBeenCalledTimes(1);
-    expect(useCloudflareConnect.getState().view).toMatchObject({ kind: "connect" });
+    await waitFor(() => expect(useCloudflareConnect.getState().view).toMatchObject({ kind: "connect", replacing: { tokenRef: "tok_old" } }));
     useCloudflareConnect.setState({ view: null });
   });
 

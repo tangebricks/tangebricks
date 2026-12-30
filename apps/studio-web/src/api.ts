@@ -1813,6 +1813,8 @@ export async function disconnectCloudflareToken(
   revokedAt: string;
   cloudflareDashboardUrl: string;
   workersKeepRunningMessage?: string;
+  /** `onlyIfPending`: it is connected by now, so it stays. */
+  kept?: boolean;
   /** Story 16.6: for a sign-in, whether Cloudflare confirmed that its access ended. */
   revokedAtCloudflare?: boolean;
 }> {
@@ -1831,6 +1833,7 @@ export async function disconnectCloudflareToken(
     revokedAt: string;
     cloudflareDashboardUrl: string;
     workersKeepRunningMessage?: string;
+    kept?: boolean;
     revokedAtCloudflare?: boolean;
   };
 }

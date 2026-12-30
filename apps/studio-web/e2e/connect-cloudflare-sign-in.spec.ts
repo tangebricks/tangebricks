@@ -104,7 +104,7 @@ test("story 16.6: Deploy with no account leads to Cloudflare and back to the pag
 });
 
 test("story 16.6: on a phone the choice opens over the phone's page; a radio keeps its size and is still easy to hit", async ({ page }) => {
-  await standInCloudflarePage(page, () => "many");
+  await standInCloudflarePage(page, () => "many-unconfirmed");
   await signIn(page);
   await page.goto("/p/acme-saas/connections");
   await page
@@ -130,4 +130,6 @@ test("story 16.6: on a phone the choice opens over the phone's page; a radio kee
   await page.getByTestId("cf-stop-button").click();
   await ended;
   await expect(page.locator("main h1, main h2").first()).toBeFocused();
+  // This Cloudflare did not confirm that the access ended.
+  await expect(page.getByTestId("cf-access-left-toast").getByTestId("cf-authorizations-link")).toBeVisible();
 });
