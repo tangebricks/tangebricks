@@ -16,7 +16,7 @@ import { runPlace, secretServes, secretsLeftOutOfRun } from "../secret-scope.ts"
 import { secretInFieldName, storedConnectionsFor } from "../run-connections.ts";
 import { stepsForRun } from "../step-connections.ts";
 import { recordStudioOnboardingEvent } from "../security/token-vault.ts";
-import { runDataRules, storeRunData } from "../run-data-rules.ts";
+import { hideKeys, runDataRules, storeRunData } from "../run-data-rules.ts";
 import { ensureTelemetryTables, isTelemetryPreviewTruncated, listRunRecords, listStepEventsForRun, redactTelemetryPayload } from "@tangebricks/telemetry";
 import { handleStepRehearsalRequest, isDryRunOutput, normalizeNodePortOutput, stepsReadBy } from "@tangebricks/runtime";
 import type { StepRehearsalResult } from "@tangebricks/runtime";
@@ -520,9 +520,9 @@ export function createPinRoutes() {
         422,
       );
     }
-    const redactedOutput = redactTelemetryPayload(rawOutput, {
+    const pinRules = await runDataRules(db, project, undefined); // the keys of every environment
+    const redactedOutput = redactTelemetryPayload(hideKeys(rawOutput, pinRules.keys), {
       secretValues,
-      additionalRedactKeys: (await runDataRules(db, project, "preview")).keys,
     });
     // Redaction hides values, not field names, so a pin with a secret as a field's name is not stored.
     if (secretInFieldName(redactedOutput, secretValues)) {

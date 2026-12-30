@@ -1466,6 +1466,8 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     } catch {
       // Column already exists
     }
+    // Story 16.9: the clean-up looks for the steps of each old run.
+    this.ctx.storage.sql.exec("CREATE INDEX IF NOT EXISTS idx_telemetry_events_run ON telemetry_events(run_id, created_at)");
     try {
       // Story 16.9: preview or production, for how long the run is kept. Null: not known.
       this.ctx.storage.sql.exec("ALTER TABLE telemetry_runs ADD COLUMN env_name TEXT");

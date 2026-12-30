@@ -121,7 +121,7 @@ describe("the project's settings on every way in for the data of a run", () => {
     expect(again.status, await again.clone().text()).toBe(200);
     const tested = await post("/workflows/wf/nodes/n_start/test-step", { input: { customer_pin: CANARY, note: SEEN, text: `{"customer_pin":"${CANARY}"}` } });
     expect(tested.status, await tested.clone().text()).toBe(200);
-    const pinned = await post("/workflows/wf/nodes/n_start/pin", { output: { customer_pin: CANARY, note: SEEN } }, "PUT");
+    const pinned = await post("/workflows/wf/nodes/n_start/pin", { output: { customer_pin: CANARY, note: SEEN, body: `{"customer_pin":"${CANARY}"}` } }, "PUT");
     expect(pinned.status, await pinned.clone().text()).toBe(200);
     await expectHidden(true);
   });
@@ -132,7 +132,7 @@ describe("the project's settings on every way in for the data of a run", () => {
       logId: `log_${name}`,
       ts: new Date().toISOString(),
       level: "info",
-      message: `customer_pin=${CANARY} ${SEEN}`,
+      message: `${SEEN} customer_pin=${CANARY}`,
       workspaceId: "ws_app",
       fields: { customer_pin: CANARY },
     };

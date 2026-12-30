@@ -29,11 +29,22 @@ describe("run data rules", () => {
     ['{"ssn":"1\\"2","a":3}', '{"ssn":"[REDACTED]","a":3}'],
     ['{"ssn":{"n":[1,2]},"a":3}', '{"ssn":"[REDACTED]"'],
     ['{"a":1,"ssn":"111-2', '{"a":1,"ssn":"[REDACTED]"'],
-    ["bad ssn=11122, name=Ann", "bad ssn=[REDACTED], name=Ann"],
-    ["ssn: 11122 refused", "ssn: [REDACTED] refused"],
+    ["bad ssn=11122, name=Ann", "bad ssn=[REDACTED]"],
+    ["ssn: 11122 refused", "ssn: [REDACTED]"],
+    ["ssn: 123 45 6789\nat line 2", "ssn: [REDACTED]\nat line 2"],
+    ["{ ssn: { a: 'x',\n b: 'y' } }", "{ ssn: [REDACTED]"],
+    ['ssn="a\nb" c', "ssn=[REDACTED]"],
+    ["ssn => 123", "ssn => [REDACTED]"],
+    ["ssn=[REDACTED]\nnext", "ssn=[REDACTED]\nnext"],
     ["session=1 lessn=2", "session=1 lessn=2"],
   ])("hides a key inside the text %s", (text, expected) => {
     expect(hideKeysInText(text, ["ssn"])).toBe(expected);
+  });
+
+  it("is quick on a long text of backslashes", () => {
+    const began = Date.now();
+    hideKeysInText("\\".repeat(200_000), ["ssn", "pin"]);
+    expect(Date.now() - began).toBeLessThan(1000);
   });
 
   it("hides keys in a step's data at every depth, in shortened data and in its error", () => {

@@ -190,6 +190,24 @@ describe("old run data", () => {
     expect((await copies()).steps).toEqual([]);
   });
 
+  it("deletes thousands of runs with their copies in one go, quickly", async () => {
+    await runInDurableObject(getBlueprintStub(env, project) as never, (instance: BlueprintDO, state) => {
+      instance.ensureTables();
+      const sql = state.storage.sql;
+      const numbers = (n: number) => `WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < ${n})`;
+      sql.exec(`${numbers(3000)} INSERT INTO telemetry_runs (run_id, workflow_id, status, started_at) SELECT 'r' || n, 'wf', 'succeeded', ? FROM c`, ago(30));
+      sql.exec(
+        `${numbers(30000)} INSERT INTO telemetry_events (event_id, run_id, workflow_id, node_id, status, created_at) SELECT 'e' || n, 'r' || (n % 3000 + 1), 'wf', 'n1', 'succeeded', ? FROM c`,
+        ago(30),
+      );
+    });
+    const began = Date.now();
+    const report = await dailyCleanUp(env, NOW);
+    expect(report.unfinished).toEqual([]);
+    expect(await copies()).toEqual({ runs: [], steps: [] });
+    expect(Date.now() - began).toBeLessThan(15_000);
+  });
+
   it("keeps the run in the database when the copies cannot be deleted, says so, and does the next project", async () => {
     const other = `${project}-other`;
     await makeProject(other);

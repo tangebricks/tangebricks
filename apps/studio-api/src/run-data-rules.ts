@@ -31,20 +31,33 @@ const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"
 
 /**
  * Hides the values of `keys` in a text, such as an error message, a body kept as text, or a preview that was cut off:
- * `"ssn":"1"`, `\"ssn\":\"1\"`, `ssn=1`, `ssn: 1`. When a value is an object or a list, or its end is missing, everything after
- * it goes too: where it ends cannot be told.
+ * `"ssn":"1"`, `\"ssn\":\"1\"`, `ssn=1`, `ssn: 1`. Where a value ends cannot always be told, so more goes than the value: after
+ * a name without quotes the rest of the line, and with an object, a list or a missing end the rest of the text.
  */
 export function hideKeysInText(text: string, keys: readonly string[]): string {
   let out = text;
   for (const key of keys) {
     const name = escapeRegex(key);
-    out = hideQuotedKey(out, new RegExp(`(\\\\*)(["'])${name}\\1\\2\\s*[:=]\\s*`, "gi"));
-    out = out.replace(
-      new RegExp(`(?<![\\w"'-])(${name}\\s*[:=]\\s*)(?!["']?\\[REDACTED\\])("[^"]*"?|'[^']*'?|[^\\s,;&]+)`, "gi"),
-      (_all, start: string) => start + REDACTED_PLACEHOLDER,
-    );
+    out = hideQuotedKey(out, new RegExp(`(?<!\\\\)(\\\\*)(["'])${name}\\1\\2\\s*(?:=>|[:=])\\s*`, "gi"));
+    out = hideBareKey(out, new RegExp(`(?<![\\w"'-])${name}\\s*(?:=>|[:=])[^\\S\\n]*`, "gi"));
   }
   return out;
+}
+
+function hideBareKey(text: string, bareKey: RegExp): string {
+  let out = "";
+  let from = 0;
+  for (let found = bareKey.exec(text); found; found = bareKey.exec(text)) {
+    const start = found.index + found[0].length;
+    out += text.slice(from, start) + REDACTED_PLACEHOLDER;
+    const lineEnd = text.indexOf("\n", start);
+    const line = text.slice(start, lineEnd === -1 ? undefined : lineEnd);
+    const opened = /^(?:[{[]|$)/.test(line) || (/^["'`]/.test(line) && line.indexOf(line[0]!, 1) === -1);
+    if (lineEnd === -1 || (opened && !line.startsWith(REDACTED_PLACEHOLDER))) return out;
+    from = lineEnd;
+    bareKey.lastIndex = from;
+  }
+  return out + text.slice(from);
 }
 
 function hideQuotedKey(text: string, quotedKey: RegExp): string {
@@ -77,7 +90,9 @@ function hideInTexts(value: unknown, keys: readonly string[]): unknown {
   return value;
 }
 
-const hideKeys = (value: unknown, keys: readonly string[]) => hideInTexts(redactTelemetryPayload(value, { additionalRedactKeys: keys }), keys);
+/** A value without the values of `keys`: by field name at every depth, and inside its texts. */
+export const hideKeys = (value: unknown, keys: readonly string[]) =>
+  keys.length === 0 ? value : hideInTexts(redactTelemetryPayload(value, { additionalRedactKeys: keys }), keys);
 
 /** A step's input or output as it is stored: a JSON text, which may hold only the beginning of what the step had. */
 function cleanPreview(text: string, rules: RunDataRules): string {

@@ -62,13 +62,14 @@ Each project has settings for this on its page Settings, Data retention. **If no
 - A deleted run can't be opened or run again from a step. Studio says that it no longer exists. What was pinned from it stays.
 - The API can set other days for `preview` and `production`. Studio does not know the environment of older runs, or of runs an app reports without saying it. For those the longest of the project's settings counts.
 - Without the clean-up nothing of this is deleted. The settings page says when old data of the project was last deleted, or that it was not.
-- One run of the clean-up does up to 100 projects, those that waited longest first.
+- One run of the clean-up does up to 150 projects, those that waited longest first, and fewer when there is a lot to delete.
+- If a workspace of an app is known to Studio only from its runs, Studio stops accepting its name for new runs and tests once they are gone, until the app reports a run again.
 
 The same page has a switch for the input and output of steps in production, and a list of extra keys to hide. Both count for everything Studio stores from then on: runs in Studio, tests of a step, pinned outputs, reports of deployed apps, what Studio reads from them, and logs. What was stored before stays as it is until its days are over.
 
-- An extra key hides the value of every field with that name, also in error texts and in data that was shortened. If Studio can't see where a value in a text ends, it leaves out the rest of that text.
+- An extra key hides the value of every field with that name, also in error texts and in data that was shortened. In a text Studio can't always see where a value ends, so it leaves out the rest of the line, or of the text. It knows `"name": value`, `name: value`, `name = value` and `name => value`, and no other form.
 - A run whose step data was left out can't be run again from a later step. Run the whole workflow instead.
-- If the app that reports a run does not say whether it is preview or production, Studio treats it as production. An app says it with a variable `PX_ENV`.
+- If the app that reports a run does not say whether it is preview or production, Studio treats it as production. Its logs then count as preview for how long they are kept. An app that Studio deploys says it from its next deploy on; another app says it with a variable `PX_ENV`.
 
 **These settings do not reach a deployed app.** It keeps its runs in its own database, in its owner's Cloudflare account, and Studio deletes nothing there. An app with scheduled jobs deletes its own runs after 14 days, or after the days in its variable `PX_RUN_RETENTION_DAYS` (7 or more). To leave step data and keys out there too, set `PX_CAPTURE_STEP_IO_IN_PROD` to `false`, with `PX_ENV` set to `production`, and `PX_ADDITIONAL_REDACT_KEYS` to the keys with commas between them.
 

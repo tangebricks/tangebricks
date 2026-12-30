@@ -12,9 +12,11 @@ import { retentionSettingsOf } from "./retention-settings.ts";
 
 const DAY_MS = 86_400_000;
 const ROWS_PER_STEP = 500;
-const PROJECTS_PER_RUN = 100;
+const PROJECTS_PER_RUN = 150;
 /** A Worker may send 1,000 statements in one run; the rest of the clean-up needs some too. */
 const STATEMENTS_PER_RUN = 700;
+/** So that one project with a lot does not take the whole day. */
+const STATEMENTS_PER_PROJECT = 150;
 const MS_PER_RUN = 4 * 60_000;
 /** A run that has not ended is kept until nothing was heard of it for this long: the longest time that can be set. */
 const UNFINISHED_DAYS = 90;
@@ -83,18 +85,42 @@ export async function deleteOldRunData(env: StudioApiEnv, nowMs: number): Promis
         before(settings.production.telemetryRetentionDays),
         longest((s) => s.telemetryRetentionDays),
       ];
-      statements -= 4;
+      const mine = Math.min(statements, STATEMENTS_PER_PROJECT);
+      let used = 3; // the settings, what is old, and the mark below
       let more = true;
-      while (more && statements > 0 && Date.now() < stopAt) {
+      while (more && used < mine && Date.now() < stopAt) {
         more = await deleteCopies(env, id, runs);
-        statements -= 1;
+        used += 1;
       }
-      while (!more && !done && statements > 0 && Date.now() < stopAt) {
-        const counts = await deleteStep(db, id, runs, logs);
-        statements -= 6;
-        for (const [name, n] of Object.entries(counts)) deleted[name as keyof typeof counts] += n;
-        done = Object.values(counts).every((n) => n < ROWS_PER_STEP);
+      if (!more) {
+        const steps = oldRows(id, runs, logs);
+        const old = await db
+          .prepare(
+            `SELECT ${steps
+              .map(({ table, where }) => `EXISTS (SELECT 1 FROM ${table} t WHERE ${where})`)
+              .map((sql, i) => `${sql} AS n${i}`)
+              .join(", ")}`,
+          )
+          .bind(...steps.flatMap(({ binds }) => binds))
+          .first<Record<string, number>>();
+        // An old run with steps does not count as old yet, so runs go along whenever steps do.
+        const isOld = (i: number) => Number(old?.[`n${i}`]) === 1;
+        let open = steps.filter(({ name }, i) => isOld(i) || (name === "runs" && isOld(0)));
+        while (open.length > 0 && used < mine && Date.now() < stopAt) {
+          const results = await db.batch(
+            open.map(({ table, where, binds }) =>
+              db.prepare(`DELETE FROM ${table} WHERE rowid IN (SELECT t.rowid FROM ${table} t WHERE ${where} LIMIT ${ROWS_PER_STEP})`).bind(...binds),
+            ),
+          );
+          used += open.length;
+          const gone = results.map((result) => Number(result.meta?.changes ?? 0));
+          open.forEach(({ name }, i) => (deleted[name] += gone[i]!));
+          const stepsLeft = open.some(({ name }, i) => name === "runSteps" && gone[i]! >= ROWS_PER_STEP);
+          open = open.filter(({ name }, i) => gone[i]! >= ROWS_PER_STEP || (name === "runs" && stepsLeft));
+        }
+        done = open.length === 0;
       }
+      statements -= used;
     } catch (error) {
       failed = true;
       console.error("daily clean-up could not delete old run data of a project:", error instanceof Error ? error.message : "unknown error");
@@ -122,31 +148,39 @@ async function deleteCopies(env: StudioApiEnv, project: string, cutoffs: RunCuto
   return ((await answer.json()) as { more: boolean }).more;
 }
 
-/** One small step in the database, for one project. */
-async function deleteStep(db: D1Like, project: string, runs: RunCutoffs, logs: string[]) {
+interface OldRows {
+  name: keyof OldRunData["deleted"];
+  table: string;
+  where: string;
+  binds: string[];
+}
+
+/** What is old in the database for one project, in the order it goes: a run after its steps. */
+function oldRows(project: string, runs: RunCutoffs, logs: string[]): OldRows[] {
   const cut = cutoffBinds(runs);
   const oldRuns = `SELECT r.run_id FROM px_runs r WHERE r.project_id = ? AND ${oldRunSql("px_step_events")}`;
-  const some = (table: string, where: string, ...binds: unknown[]) =>
-    db
-      .prepare(`DELETE FROM ${table} WHERE rowid IN (SELECT t.rowid FROM ${table} t WHERE t.project_id = ? AND ${where} LIMIT ${ROWS_PER_STEP})`)
-      .bind(project, ...binds);
+  const some = (name: OldRows["name"], table: string, where: string, ...binds: string[]): OldRows => ({
+    name,
+    table,
+    where: `t.project_id = ? AND ${where}`,
+    binds: [project, ...binds],
+  });
   const byEnv = (time: string) => `${time} < CASE t.env_name WHEN 'preview' THEN ? WHEN 'production' THEN ? ELSE ? END`;
-  const results = await db.batch([
-    some("px_step_events", `t.run_id IN (${oldRuns})`, project, ...cut),
+  return [
+    some("runSteps", "px_step_events", `t.run_id IN (${oldRuns})`, project, ...cut),
     // Steps whose run was never reported.
-    some("px_step_events", "t.created_at < ? AND NOT EXISTS (SELECT 1 FROM px_runs r WHERE r.run_id = t.run_id)", runs.other),
+    some("runSteps", "px_step_events", "t.created_at < ? AND NOT EXISTS (SELECT 1 FROM px_runs r WHERE r.run_id = t.run_id)", runs.other),
     some(
+      "runs",
       "px_runs",
       `t.run_id IN (${oldRuns}) AND NOT EXISTS (SELECT 1 FROM px_step_events s WHERE s.run_id = t.run_id AND s.project_id = t.project_id)`,
       project,
       ...cut,
     ),
-    some("px_logs", byEnv("t.ts"), ...logs),
-    some("px_http_rollups", byEnv("t.bucket_minute"), ...logs),
-    some("px_queue_metrics", byEnv("t.updated_at"), ...logs),
-  ]);
-  const gone = results.map((result) => Number(result.meta?.changes ?? 0));
-  return { runSteps: gone[0]! + gone[1]!, runs: gone[2]!, logs: gone[3]!, requestCounts: gone[4]!, queueCounts: gone[5]! };
+    some("logs", "px_logs", byEnv("t.ts"), ...logs),
+    some("requestCounts", "px_http_rollups", byEnv("t.bucket_minute"), ...logs),
+    some("queueCounts", "px_queue_metrics", byEnv("t.updated_at"), ...logs),
+  ];
 }
 
 /** In the DO: one small step through its copies. True when there may be more. */

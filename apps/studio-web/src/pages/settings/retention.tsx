@@ -29,8 +29,8 @@ export function parseRedactKeys(text: string): string[] {
     .filter((k) => k.length > 0);
 }
 
-/** The clean-up runs once a day and may skip one when there is a lot to do. */
-const RECENT_MS = 3 * 86_400_000;
+/** The clean-up runs once a day, but in a large Studio not every project gets its turn each day. */
+const RECENT_MS = 7 * 86_400_000;
 
 /** Whether old data is really deleted here: only when the operator turned the daily clean-up on (story 16.9). */
 export function deletionSentence(at: string | null | undefined, now: number = Date.now()): string | null {
