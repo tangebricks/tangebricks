@@ -119,5 +119,3 @@ export async function startProject(name: string) {
     },
   };
 }
-
-export type TestProject = Awaited<ReturnType<typeof startProject>>;
