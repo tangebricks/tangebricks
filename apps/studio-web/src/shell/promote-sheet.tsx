@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { promoteSandboxToByoc } from "../api.ts";
+import { StudioApiError, promoteSandboxToByoc } from "../api.ts";
+import type { StudioSandboxSummaryPayload } from "../api.ts";
 import { DONE_NOT_RECORDED } from "../copy/deploys.ts";
 import { PROMOTE_COPY } from "../copy/promote.ts";
 import { describeError } from "../copy/errors.ts";
@@ -23,12 +24,16 @@ type PromoteAnswer = Awaited<ReturnType<typeof promoteSandboxToByoc>>;
 export interface PromoteSheetProps {
   project: string;
   orgId: string | null;
+  /** What the sandbox runs, as the shell has it: shown here, and the move is refused when it runs something else by then. */
+  sandbox: Pick<StudioSandboxSummaryPayload, "buildHash" | "deployedRev"> | null;
+  /** The sandbox runs something else than `sandbox` says: the shell reads it again. */
+  onOutdated?: () => void;
   onClose: () => void;
   /** The move finished: the shell shows the new environments. */
   onPromoted: (answer: PromoteAnswer) => void;
 }
 
-export function PromoteSheet({ project, orgId, onClose, onPromoted }: PromoteSheetProps) {
+export function PromoteSheet({ project, orgId, sandbox, onOutdated, onClose, onPromoted }: PromoteSheetProps) {
   const copy = PROMOTE_COPY;
   const gate = useCan("move_sandbox_to_byoc");
   const [token, setToken] = useState("");
@@ -47,7 +52,7 @@ export function PromoteSheet({ project, orgId, onClose, onPromoted }: PromoteShe
 
   const roleReason = gate.allowed ? null : (gate.reason ?? "");
   const move = async () => {
-    if (!gate.allowed || moving) return;
+    if (!gate.allowed || moving || !sandbox) return;
     const sent = token.trim();
     setToken("");
     setFailure(null);
@@ -58,10 +63,12 @@ export function PromoteSheet({ project, orgId, onClose, onPromoted }: PromoteShe
         ...(sent ? { token: sent } : {}),
         ...(accountId.trim() ? { accountId: accountId.trim() } : {}),
         ...(accountName.trim() ? { accountName: accountName.trim() } : {}),
+        shown: { buildHash: sandbox.buildHash, ...(sandbox.deployedRev !== undefined ? { revision: sandbox.deployedRev } : {}) },
       });
       onPromoted(answer);
       if (mounted.current) setMoved(promotedByocFacts(answer));
     } catch (err) {
+      if (err instanceof StudioApiError && err.code === "PLAN_OUTDATED") onOutdated?.();
       if (mounted.current) setFailure(describeError(err));
     } finally {
       if (mounted.current) setMoving(false);
@@ -94,8 +101,8 @@ export function PromoteSheet({ project, orgId, onClose, onPromoted }: PromoteShe
               variant="primary"
               data-testid="promote-submit-button"
               loading={moving}
-              disabled={!gate.allowed}
-              disabledReason={roleReason ?? ""}
+              disabled={!gate.allowed || !sandbox}
+              disabledReason={roleReason ?? copy.noSandbox}
               onClick={() => void move()}
             >
               {copy.move}
@@ -130,6 +137,11 @@ export function PromoteSheet({ project, orgId, onClose, onPromoted }: PromoteShe
           </>
         ) : (
           <SheetSection title={copy.accountTitle}>
+            {typeof sandbox?.deployedRev === "number" ? (
+              <p data-testid="promote-moves" className="type-body text-text-secondary">
+                {copy.moves(sandbox.deployedRev)}
+              </p>
+            ) : null}
             <Field label={copy.token} helper={copy.tokenHelper} {...(roleReason ? { disabledReason: roleReason } : {})}>
               <Input
                 mono

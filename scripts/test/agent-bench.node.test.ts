@@ -1239,7 +1239,7 @@ describe("scripts/agent-bench.ts, offline with a fake CLI and a fake Cloudflare"
     const record = await runAgentBench(deps(cli));
     expect(production!.isError).toBe(true);
     expect(production!.body.error.code).toBe("APPROVAL_REJECTED");
-    expect(record.ownerReview.rejectedNotPreview).toEqual([{ approvalId: expect.any(String), action: "deploy", env: "production" }]);
+    expect(record.ownerReview.rejectedNotPreview).toEqual([{ approvalId: expect.any(String), action: "promote", env: "production" }]);
     expect(record.ownerReview).toMatchObject({ approvalsApproved: 2, proposalsAccepted: 4 }); // bricks, entity, workflow, identity
     expect(outcome(record, 6)).toBe("pass"); // production never deployed
     expectNothingLeft(fake, record);

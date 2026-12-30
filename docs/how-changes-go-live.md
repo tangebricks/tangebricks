@@ -182,7 +182,9 @@ An API imported with `import_api` is always a proposal too. Nothing changes unti
 
 Production is reached by promoting what runs on preview. An MCP token's promotion also needs a Studio approval, bound
 to the environment, the revision and the plan, including each migration's SQL. Production never generates secrets: it
-needs the owner to add them, or takes them from preview when promoted.
+needs the owner to add them, or takes them from preview when promoted. The plan and the approval request name the ones
+taken from preview. Over MCP, `deploy_apply` with `env: "production"` is this promotion; only while nothing is on preview
+does it deploy the draft directly.
 
 ### 5. Roll back
 

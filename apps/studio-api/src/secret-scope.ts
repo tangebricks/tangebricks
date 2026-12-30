@@ -112,6 +112,22 @@ export function planWithSecretScopes(plan: ProvisionerPlanResult, envName: strin
   };
 }
 
+/**
+ * Story 14.15: a promotion's plan names the secrets that are kept for Preview and that Production gets with it (story 1.19), so
+ * nobody has to guess: they stay "present", with `savedFor`.
+ */
+export function planWithPreviewSecrets(plan: ProvisionerPlanResult, envName: string, matched: ReadonlyMap<string, VaultRowName>): ProvisionerPlanResult {
+  if (envName !== "production") return plan;
+  const ofPreview = (name: string) => normal(matched.get(name)?.env_scope ?? "") === "preview";
+  return { ...plan, secrets: plan.secrets.map((s) => (s.status === "present" && ofPreview(s.name) ? { ...s, savedFor: "preview" } : s)) };
+}
+
+/** The names of those secrets, for an approval's summary and what it is bound to; nothing when there are none. */
+export function secretsFromPreview(plan: Pick<ProvisionerPlanResult, "secrets">): { secretsFromPreview?: string[] } {
+  const names = plan.secrets.filter((s) => s.status === "present" && (s as { savedFor?: string }).savedFor === "preview").map((s) => s.name);
+  return names.length > 0 ? { secretsFromPreview: names.sort() } : {};
+}
+
 /** What a Studio run is told about the secrets it was not given (see leftOutNote in the runtime): names and environments only. */
 export function secretsLeftOutOfRun(
   rows: ReadonlyArray<{ ref: string; env_scope: string }>,

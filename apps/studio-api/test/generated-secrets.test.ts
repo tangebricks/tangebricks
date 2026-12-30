@@ -480,6 +480,68 @@ describe("story 1.19: generated secrets on an approved preview deploy", () => {
     expect(promoted.status, JSON.stringify(promoted.body)).toBe(200);
   });
 
+  it("an agent's production deploy promotes what Preview runs, as its plan says, and the owner sees which secrets go along", async () => {
+    const w = await world({ identity: "core-auth" });
+    expect((await approvedAgentDeploy(w)).retried.isError).toBe(false);
+    const ask = { project: w.project, env: "production" };
+    const plan = await tool(w.agent.token, "deploy_plan", ask);
+    expect([plan.isError, plan.json.blockers, plan.json.secretsFromPreview], plan.text).toEqual([false, [], ["BETTER_AUTH_SECRET"]]);
+
+    const first = await tool(w.agent.token, "deploy_apply", ask);
+    expect(first.json.error?.code, first.text).toBe("APPROVAL_REQUIRED");
+    expect(first.json.error.message).toContain("Production also gets the secrets kept for Preview: BETTER_AUTH_SECRET.");
+    expect(await deployCount(w.project, "production")).toBe(0);
+    // Naming the revision Preview runs is the same request.
+    const named = await tool(w.agent.token, "deploy_apply", { ...ask, rev: plan.json.revision });
+    expect(named.json.error?.code, named.text).toBe("APPROVAL_REQUIRED");
+    const approvalId = first.json.error.approvalId as string;
+    const approved = await call(`/api/projects/${w.project}/approvals/${approvalId}/approve`, { token: w.owner.token, body: {} });
+    expect(approved.body.approval).toMatchObject({ action: "promote", env: "production", summary: { secretsFromPreview: ["BETTER_AUTH_SECRET"] } });
+    const done = await tool(w.agent.token, "deploy_apply", { ...ask, approvalId });
+    expect([done.isError, done.json.buildHash], done.text).toEqual([false, plan.json.buildHash]);
+    expect(await deployCount(w.project, "production")).toBe(1);
+  });
+
+  it("a production deploy that names a revision Preview does not run is refused, and so is SQL added while secrets are made", async () => {
+    const w = await world({ identity: "core-auth" });
+    const at = { token: w.owner.token, headers: { "x-org-id": w.orgId } };
+    studioApp = hookedApp;
+    betweenGateAndBind = async () => {
+      const migrations = [{ name: "9950_other.sql", sql: "CREATE TABLE IF NOT EXISTS other_notes (id TEXT PRIMARY KEY)" }];
+      expect((await call(`/api/projects/${w.project}/environments/preview/plan`, { ...at, body: { migrations } })).status).toBe(200);
+    };
+    const raced = await call(`/api/projects/${w.project}/environments/preview/deploy`, { ...at, body: {} });
+    expect([raced.status, raced.body.error?.code], JSON.stringify(raced.body)).toEqual([409, "PLAN_OUTDATED"]);
+    expect(await deployCount(w.project, "preview")).toBe(0);
+    betweenGateAndBind = null;
+    const deployed = await call(`/api/projects/${w.project}/environments/preview/deploy`, { ...at, body: {} });
+    expect(deployed.status, JSON.stringify(deployed.body)).toBe(200);
+    const rev = (deployed.body.revision as number) + 1;
+    const other = await tool(w.agent.token, "deploy_apply", { project: w.project, env: "production", rev });
+    expect(other.json.error?.code, other.text).toBe("PRODUCTION_SHIPS_PREVIEW");
+    expect(other.json.error.message).toContain(`Preview runs revision ${rev - 1}`);
+  });
+
+  it("an agent's production deploy with nothing on Preview is of the draft, as its plan says, and gets no secret of Preview", async () => {
+    const w = await world({ identity: "core-auth" });
+    const ask = { project: w.project, env: "production" };
+    expect((await tool(w.agent.token, "deploy_plan", ask)).json).not.toHaveProperty("secretsFromPreview");
+    expect((await tool(w.agent.token, "deploy_apply", ask)).json.error?.code).toBe("MISSING_REQUIRED_SECRETS");
+    const saved = await call(`/api/projects/${w.project}/secrets`, {
+      token: w.owner.token,
+      headers: { "x-org-id": w.orgId },
+      body: { ref: "sec_auth", kind: "brick_secret", label: "BETTER_AUTH_SECRET", appOrBrick: "core-auth", value: "a-value-of-the-owner-0123456789abcdef" },
+    });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    const asked = await tool(w.agent.token, "deploy_apply", ask);
+    expect(asked.json.error?.code, asked.text).toBe("APPROVAL_REQUIRED");
+    const approvalId = asked.json.error.approvalId as string;
+    const approved = await call(`/api/projects/${w.project}/approvals/${approvalId}/approve`, { token: w.owner.token, body: {} });
+    expect(approved.body.approval.action).toBe("deploy");
+    const done = await tool(w.agent.token, "deploy_apply", { ...ask, approvalId });
+    expect(done.isError, done.text).toBe(false);
+  });
+
   it("generateSecretValue makes 32 random bytes, different each time", () => {
     const a = generateSecretValue();
     const b = generateSecretValue();

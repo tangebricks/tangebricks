@@ -2,6 +2,12 @@
 
 `@tangebricks/blueprint` stays at 0.0.0. Notable changes are listed here.
 
+## Story 14.15 — a step's key ends with the step
+
+- `withEndedStepKeys` adds to a batch the ops that unbind the keys of the steps it removes, and a key an older removal left
+  under the id of a step it adds. A key bound to an id that never had a step is kept for the first one (`removedEarlier`,
+  `stepsPutBackBy`); after a removal, bind the new key together with the new step or after it. Applying ops works as before, so stored revisions replay as they were made.
+
 ## Story 14.33 — the connection a step names
 
 - `stepConnectionName` and `boundStepConnection` say which saved connection a workflow step uses. Readiness and the issues

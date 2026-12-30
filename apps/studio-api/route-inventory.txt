@@ -1060,6 +1060,7 @@ POST /api/projects/:project/environments/:envName/deploy
     refuses authz.status if !authz.ok
     calls recordStudioAuditLog
     calls buildEnvironmentPlanContext
+    calls asShown
     refuses ctx.status if !ctx.ok
     guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "deploy", env: envName, blueprintRev: ctx.current.revision, planFingerprint: await computePlanFingerprint({ envName, action: ctx.plan.action, buildHash: ctx.buildHash, codeHash: ctx.codeHash, graphHash: ctx.graphHash, revision: ctx.current.revision, pendingMigrations: ctx.plan.d1.pendingMigrations, migrations: deployMigrations, ...(bodyData?.confirmDestructive !== undefined ? { confirmDestructive: bodyData.confirmDestructive } : {}), ...(bodyData?.confirmedMigrationNames ? { confirmedMigrationNames: bodyData.confirmedMigrationNames } : {}), extra: { accountId: ctx.envRecord.target.accountId, ...(generateSecrets.length > 0 ? { generateSecrets } : {}), ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } : {})}}), summary: { accountId: ctx.envRecord.target.accountId, accountName: ctx.envRecord.accountName, planAction: ctx.plan.action, revision: ctx.current.revision, deployedRev: ctx.envRecord.deployedRev, buildHash: ctx.buildHash, pendingMigrations: ctx.plan.d1.pendingMigrations, migrations: deployMigrations, destructiveWarnings: ctx.plan.d1.destructiveWarnings.length, confirmDestructive: bodyData?.confirmDestructive === true, ...(generateSecrets.length > 0 ? { generateSecrets, generate: generateSecrets.map((n) => `generate ${n}`) } : {}), ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades, acknowledgedMajors: acknowledgedMajors(ctx.upgradeBaseline, ctx.nextLock, bodyData.acknowledgeUpgrades)} : {})}}, bodyData?.approvalId) -> exits if deployGate with its own answer
     refuses generated.status if generateSecrets.length > 0
@@ -1075,8 +1076,9 @@ POST /api/projects/:project/environments/:envName/promote
     refuses authz.status if !authz.ok
     calls recordStudioAuditLog
     calls buildEnvironmentPlanContext
+    calls asShown
     refuses ctx.status if !ctx.ok
-    guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "promote", env: envName, blueprintRev: ctx.current.revision, planFingerprint: await computePlanFingerprint({ envName, action: ctx.plan.action, buildHash: ctx.buildHash, codeHash: ctx.codeHash, graphHash: ctx.graphHash, revision: ctx.current.revision, pendingMigrations: ctx.plan.d1.pendingMigrations, migrations: promoteMigrations, ...(bodyData?.confirmDestructive !== undefined ? { confirmDestructive: bodyData.confirmDestructive } : {}), ...(bodyData?.confirmedMigrationNames ? { confirmedMigrationNames: bodyData.confirmedMigrationNames } : {}), extra: { accountId: ctx.envRecord.target.accountId, ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } : {})}}), summary: { accountId: ctx.envRecord.target.accountId, accountName: ctx.envRecord.accountName, planAction: ctx.plan.action, promotedFromEnv: "preview", revision: ctx.current.revision, deployedRev: ctx.envRecord.deployedRev, buildHash: ctx.buildHash, pendingMigrations: ctx.plan.d1.pendingMigrations, migrations: promoteMigrations, destructiveWarnings: ctx.plan.d1.destructiveWarnings.length, confirmDestructive: bodyData?.confirmDestructive === true, ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades, acknowledgedMajors: acknowledgedMajors(ctx.upgradeBaseline, ctx.nextLock, bodyData.acknowledgeUpgrades)} : {})}}, bodyData?.approvalId) -> exits if promoteGate with its own answer
+    guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "promote", env: envName, blueprintRev: ctx.current.revision, planFingerprint: await computePlanFingerprint({ envName, action: ctx.plan.action, buildHash: ctx.buildHash, codeHash: ctx.codeHash, graphHash: ctx.graphHash, revision: ctx.current.revision, pendingMigrations: ctx.plan.d1.pendingMigrations, migrations: promoteMigrations, ...(bodyData?.confirmDestructive !== undefined ? { confirmDestructive: bodyData.confirmDestructive } : {}), ...(bodyData?.confirmedMigrationNames ? { confirmedMigrationNames: bodyData.confirmedMigrationNames } : {}), extra: { accountId: ctx.envRecord.target.accountId, ...secretsFromPreview(ctx.plan), ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } : {})}}), summary: { accountId: ctx.envRecord.target.accountId, accountName: ctx.envRecord.accountName, planAction: ctx.plan.action, promotedFromEnv: "preview", ...secretsFromPreview(ctx.plan), revision: ctx.current.revision, deployedRev: ctx.envRecord.deployedRev, buildHash: ctx.buildHash, pendingMigrations: ctx.plan.d1.pendingMigrations, migrations: promoteMigrations, destructiveWarnings: ctx.plan.d1.destructiveWarnings.length, confirmDestructive: bodyData?.confirmDestructive === true, ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades, acknowledgedMajors: acknowledgedMajors(ctx.upgradeBaseline, ctx.nextLock, bodyData.acknowledgeUpgrades)} : {})}}, bodyData?.approvalId) -> exits if promoteGate with its own answer
     calls executeEnvironmentDeployment
 GET /api/projects/:project/environments/:envName/deployments
     runs m1 m2 m3 m4
@@ -1133,6 +1135,7 @@ POST /api/projects/:project/sandbox/promote-to-byoc
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", bodyData?.orgId ?? c.req.query("orgId") ?? c.req.header("x-org-id"), "deploy") -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
+    guard refuseUnseenMove(rawBody, promoted) -> exits if unseen with its own answer
     guard verifyDeployTokenForRoute(c.env, inlineToken, bodyData?.accountId, appOptions.deploy) -> exits if !inlineVerified.ok with its own answer [when inlineToken]
     guard refuseConnectingProject(db, authz.orgId, project) -> exits if connectRefusal with connectRefusal.status
     refuses connectRefusal.status if connectRefusal
@@ -1365,6 +1368,8 @@ asOperator
     refuses 401 if !resolved.ok
     guard refuseNonPlatformOperator(c.env, resolved.caller) -> exits if refusal with 403
     refuses 403 if refusal
+asShown
+    guard refuseUnseen(body, await shownPlanOf(planned as Extract<P, Planned>), again) -> returned
 audit
     calls recordStudioAuditLog
 auditMemberBodyRefusal
@@ -1547,6 +1552,7 @@ gateDestructiveAction
 generateApprovedDeploySecrets
     calls recordStudioAuditLog
     calls buildEnvironmentPlanContext
+    calls asShown
 guardSandboxUpload
     body 88803c5c
 handleApprovalDecision
@@ -1775,6 +1781,11 @@ refuseTokenOnMyInvites
     test caller.kind === "session" -> returned
 refuseUnconfirmedDrops
     body a225ffec
+refuseUnseen
+    body 0986ecb9
+refuseUnseenMove
+    body dd9e02bd
+    guard refuseUnseen(body, sandbox, { what: "the sandbox ran when you opened the move", how: "Look at the sandbox, then move it." }) -> no exit found on its result
 refuseUsedNames
     body 3a472ba2
 releaseApproval
@@ -1787,7 +1798,7 @@ removeMember
     sql `DELETE FROM studio_push_subscriptions WHERE org_id = ? AND user_id = ? AND NOT EXISTS (SELECT 1 FROM studio_org_members WHERE org_id = ? AND user_id = ?)`
     calls explainMemberWriteMiss
 requireApproval
-    body 8db97cf9
+    body 95392014
     test caller.kind === "session" -> exits if caller.kind === "session" with its own answer
     calls recordStudioAuditLog
     refuses "APPROVAL_REQUIRED" if approvalId === undefined || approvalId.trim().length === 0

@@ -38,6 +38,7 @@ import {
   DEFAULT_CATALOG,
   DEFAULT_INTEGRATIONS,
   applyStudioOps,
+  computeNewChangeInverseOps,
   computeStudioInverseOps,
   computeStudioReadiness,
   extractAffectedTargets,
@@ -2300,7 +2301,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     }));
 
     const baseState = current.projectState ?? createEmptyBlueprint(project);
-    const computedInverseOps = computeStudioInverseOps(baseState, opsWithIds, current.catalog);
+    const computedInverseOps = computeNewChangeInverseOps(baseState, opsWithIds, current.catalog);
 
     set({ isMutating: true, mutationError: null });
     try {

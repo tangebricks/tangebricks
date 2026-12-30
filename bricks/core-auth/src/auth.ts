@@ -471,8 +471,8 @@ export function createBetterAuth(
   // both were read. Better Auth reads the session and then the user, and ends that session itself before it writes.
   let callersEmail: string | undefined;
   let callerChecked = false;
-  // The user whose password change signs every session out.
-  let signingOut: string | undefined;
+  // Story 14.15: how the new password of this request ends the sessions, if it does.
+  let sessionsEnd: "with" | "before" | undefined;
   // Story 14.9: the existing user a provider is being linked to in this request, and the email it was allowed for.
   let linking: { userId: string; email: string } | null = null;
   // Story 14.36: the email each user had when this request first looked them up, or proved in the first of two steps.
@@ -538,7 +538,7 @@ export function createBetterAuth(
         },
         onPassword: (hash) => (password = { hash }),
         onNewUser,
-        signingOut: () => signingOut,
+        sessionsEnd: () => sessionsEnd,
         connectedApps: email.connectedApps,
         revoking: email.revoking,
         madeUnproven: (userId) => madeUnproven.has(userId),
@@ -643,7 +643,6 @@ export function createBetterAuth(
               await checkCaller(request);
               const caller = request?.context?.session?.user;
               callersEmail = caller?.email;
-              if (request?.path === "/change-password" && request.body?.revokeOtherSessions) signingOut = caller?.id;
             }
             return withoutTokens(account, tokens, request?.path);
           },
@@ -700,6 +699,10 @@ export function createBetterAuth(
       },
     },
     hooks: {
+      before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path === "/reset-password") sessionsEnd = "before";
+        if (ctx.path === "/change-password" && (ctx.body as SigningInContext["body"])?.revokeOtherSessions) sessionsEnd = "with";
+      }),
       after: createAuthMiddleware(async (ctx) => {
         // Story 14.21: a link refused as it was written goes back to the app's page, as every other refusal does.
         const back = ctx.path.startsWith("/callback/") ? refusedLinkLocation(ctx.context.returned, await getOAuthState()) : null;

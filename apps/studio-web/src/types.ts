@@ -12,6 +12,7 @@ import {
   normalizeBlueprintState,
   replayCatalog,
   semanticHash as canonicalSemanticHash,
+  withEndedStepKeys,
 } from "@tangebricks/blueprint";
 import { extractStepExpressionPills, extractTemplatePlaceholders, validateStepExpression } from "@tangebricks/runtime/expressions";
 import { triggerOutputFields, triggerOutputShape } from "@tangebricks/sdk";
@@ -21,6 +22,7 @@ import type {
   BrickEntry,
   EntityDefinition as CanonicalEntityDefinition,
   InboxRisk,
+  Op,
   ProposalRecord,
   ProposalStatus,
   ReadinessResult,
@@ -2004,6 +2006,17 @@ export function computeStudioInverseOps(
     }
   }
   return stepInverses.reverse().flat();
+}
+
+/** The undo of a change Studio is about to send. The server ends the keys of removed steps with it, so the undo binds them again. */
+export function computeNewChangeInverseOps(
+  baseState: BlueprintState,
+  ops: ReadonlyArray<Record<string, unknown>>,
+  catalog: Record<string, CatalogBrickManifest> = DEFAULT_CATALOG,
+): Array<Record<string, unknown>> {
+  const base = normalizeBlueprintState(baseState as CanonicalBlueprintState);
+  const all = withEndedStepKeys(base, ops as unknown as Op[], toBlueprintCatalog(catalog), { idPrefix: "end-key", nodeRegistry: STUDIO_NODE_REGISTRY });
+  return computeStudioInverseOps(baseState, all as unknown as Array<Record<string, unknown>>, catalog);
 }
 
 export function reconstructBlueprintStateAtRevision(
