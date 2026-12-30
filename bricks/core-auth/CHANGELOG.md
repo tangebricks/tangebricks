@@ -67,7 +67,9 @@ reference app's page does. An app that offers the email change or account deleti
 - A link refused because something changed while the user was at the provider returns to the app's page with `error=`, where it
   answered JSON.
 - Of two requests at the same moment that unlink a user's last two sign-in methods, one is now refused.
-- A two-factor code confirmed while the user's email is being changed no longer gives a session.
+- A two-factor code confirmed while the user's email is being changed no longer gives a session. The second step now ends
+  together with the sign-in it finishes, so the same holds for a password reset and for `POST
+  /auth/sessions/revoke-others`.
 - `/auth/login`, `/auth/register`, `/auth/logout` and `/auth/magic-link/confirm` copy each session cookie as its own
   `Set-Cookie` line. When Better Auth set two (a sign-in with `rememberMe: false`), they were joined and a browser lost the second.
 - The step-up in front of passkey changes could be skipped with a stolen session: a session cookie written in an unusual
