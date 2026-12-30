@@ -206,6 +206,10 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
   BUILD_NOT_FOUND: { sentence: "That build no longer exists.", fix: "Deploy again to make a new one." },
   DEPLOYMENT_NOT_FOUND: { sentence: "That deploy no longer exists.", fix: "Pick another one from the deploy history." },
   DEPLOYED_LOCK_UNREADABLE: { sentence: "Studio couldn't read what's live in this environment.", fix: "Deploy again to refresh it." },
+  PROMOTED_REVISION_UNREADABLE: {
+    sentence: "Studio couldn't read the revision this build was made from, so nothing was deployed.",
+    fix: "Deploy Preview (or the sandbox) again, then promote it.",
+  },
   ENVIRONMENT_STATE_UNKNOWN: { sentence: "Studio doesn't know what's live in this environment yet.", fix: "Deploy to it once, then try again." },
   INVALID_ENVIRONMENT_NAME: { sentence: "That environment doesn't exist.", fix: "Choose production, preview or sandbox." },
   INVALID_ROLLBACK_BODY: BAD_REQUEST,

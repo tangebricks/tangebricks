@@ -592,6 +592,21 @@ describe("Deploy plan sheet (story 11.3)", () => {
     expect(screen.queryByTestId("deploy-plan-reused-build")).toBeNull();
   });
 
+  it("Story 14.43: a promotion says that the draft is newer and is not part of it", async () => {
+    const plan = planBody({ secrets: [], blockers: [], envName: "production", revision: 8, promotedFromEnv: "preview" });
+    route("POST", "/api/projects/acme/environments/production/plan", { ...plan, headRevision: 9 });
+    renderSheet({ envName: "production" });
+    expect((await screen.findByTestId("deploy-plan-draft-ahead")).textContent).toBe(
+      "Your draft is at r9. Its changes since r8 are not part of this: deploy Preview first to promote them.",
+    );
+    cleanup();
+
+    route("POST", "/api/projects/acme/environments/production/plan", { ...plan, headRevision: 8 });
+    renderSheet({ envName: "production" });
+    await screen.findByTestId("deploy-plan-reused-build");
+    expect(screen.queryByTestId("deploy-plan-draft-ahead")).toBeNull();
+  });
+
   it("two clicks on Deploy in the same tick start one deploy", async () => {
     signIn("owner");
     route("POST", "/api/projects/acme/environments/preview/plan", planBody({ secrets: [], blockers: [] }));

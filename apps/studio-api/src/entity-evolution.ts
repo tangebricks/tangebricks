@@ -41,3 +41,16 @@ export function entityAddColumnStatements(
   const addType = currField.type === "number" ? "REAL" : currField.type === "integer" || currField.type === "boolean" ? "INTEGER" : "TEXT";
   return [{ column: currField.name, sql: `ALTER TABLE ${entityName} ADD COLUMN ${currField.name} ${addType};` }];
 }
+
+/**
+ * Whether a recorded field was never in the entity's table: its CREATE is on record without that column, and no applied
+ * migration changed the table with it. Promotions of an older Studio recorded the draft's fields (story 14.43); dropping
+ * one of those would ask to delete data that was never there.
+ */
+export function neverInTable(applied: { names: readonly string[]; sql: Readonly<Record<string, string>> }, entityName: string, column: string): boolean {
+  const createName = applied.names.find((name) => name.replace(/^\d+_/, "") === `entity__${entityName}.sql`);
+  const create = createName === undefined ? undefined : applied.sql[createName];
+  if (create === undefined || new RegExp(`\\b${column}\\b`, "i").test(create)) return false;
+  const changed = new RegExp(`ALTER\\s+TABLE\\s+["\`[]?(?:ent_)?${entityName}\\b[\\s\\S]*\\b${column}\\b`, "i");
+  return applied.names.every((name) => applied.sql[name] !== undefined && !changed.test(applied.sql[name]));
+}

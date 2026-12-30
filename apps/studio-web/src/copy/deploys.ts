@@ -169,6 +169,7 @@ export const PLAN_SHEET_COPY = {
   secretSave: "Add secret",
   secretEmpty: "Type the secret's value first.",
   switchIdentity: "Switch to Better Auth",
+  identitySwitched: "Your project now uses Better Auth. Deploy Preview, then promote it.",
   openFix: "Open it",
   token: {
     line: (account: string, last4: string) => `The Cloudflare token for ${account} (ending ${last4}) works.`,
@@ -217,6 +218,7 @@ export const PLAN_SHEET_COPY = {
     body: "Only workflows change. Studio updates them in the database without uploading your app again.",
   },
   reusedBuild: (build: string) => `Promotes Preview's build ${build}. Nothing is rebuilt.`,
+  draftAhead: (rev: number, head: number) => `Your draft is at r${head}. Its changes since r${rev} are not part of this: deploy Preview first to promote them.`,
   openApi: "Download OpenAPI",
   openApiFailed: "Studio couldn't download the OpenAPI file. Try again.",
   otherRunning: (env: string) => `A deploy of ${env} with another build is running. This one can start when it finishes.`,

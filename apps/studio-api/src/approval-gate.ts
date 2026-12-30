@@ -37,12 +37,6 @@ export function holdRevertTo(client: BlueprintClient, approvedRevision: number |
   return { ...client, revertToRevision: (input) => client.revertToRevision({ ...input, approvedRevision } as typeof input) };
 }
 
-/** The project's committed blueprint revision (0 when it has none), for binding an approval. */
-export async function currentBlueprintRevision(env: StudioApiEnv, project: string): Promise<number> {
-  const snapshot = await createDurableObjectBlueprintClient(env.BLUEPRINT_DO).getProject(project);
-  return snapshot?.revision ?? 0;
-}
-
 /**
  * AD-V8: the approval gate as a route sees it. A session caller passes; an MCP token needs an approved, unused,
  * matching `approvalId`. Returns the refusal response, or null when the action may run.
