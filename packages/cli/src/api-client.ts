@@ -10,7 +10,7 @@ import { join } from "node:path";
 /** Where the client is in an app. */
 export const API_TYPES = "client/api.types.ts";
 /** How the generated file starts, whichever release wrote it. */
-export const TYPES_START = "// The types of the app's API, written from openapi.json";
+const TYPES_START = "// The types of the app's API, written from openapi.json";
 const OPENAPI = "openapi.json";
 const METHODS = ["get", "post", "put", "patch", "delete"] as const;
 const COMPONENT = "#/components/schemas/";
@@ -216,6 +216,12 @@ export function apiTypes(document: unknown): string {
   ].join("\n");
 }
 
+/** The app has the generated types. A file of that name written by hand is left alone. */
+export function generatedTypes(folder: string): boolean {
+  const path = join(folder, API_TYPES);
+  return existsSync(path) && readFileSync(path, "utf8").startsWith(TYPES_START);
+}
+
 /** The command: writes the types, or with `--check` compares them. Returns the exit code. */
 export function main(argv: readonly string[], folder = process.cwd(), log: (line: string) => void = (l) => console.log(l)): number {
   const check = argv.length === 1 && argv[0] === "--check";
@@ -245,7 +251,7 @@ export function main(argv: readonly string[], folder = process.cwd(), log: (line
     log(`client: ${API_TYPES} is out of date: ${OPENAPI} changed since it was written. Run \`npm run client\`, then commit both files.`);
     return 1;
   }
-  if (now !== undefined && !now.startsWith(TYPES_START)) {
+  if (now !== undefined && !generatedTypes(folder)) {
     log(`client: ${API_TYPES} is not the generated file, so it is left as it is; rename or delete it, then run this again`);
     return 1;
   }

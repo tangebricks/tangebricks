@@ -16,7 +16,7 @@ import { planUpgrade, UPGRADE_FILES } from "./app-upgrade-plan.ts";
 import type { Blocker, PackageMove, UpgradePlan } from "./app-upgrade-plan.ts";
 import { BACKUP, brokenOff, writeUpgrade } from "./app-upgrade-files.ts";
 import { registeredMigrations } from "./add-entity.ts";
-import { API_TYPES } from "./api-client.ts";
+import { API_TYPES, generatedTypes } from "./api-client.ts";
 import { CLIENT_COMMAND } from "./ejected-files.ts";
 import { npmRegistry } from "./npm-registry.ts";
 import type { UpgradeRegistry } from "./npm-registry.ts";
@@ -307,7 +307,7 @@ export function upgradeApp(argv: readonly string[], folder: string, env: NodeJS.
     return 1;
   }
   // The types of the API client follow openapi.json, in an app that has the client (and its script).
-  const oldTypes = plan.files[OPENAPI] !== undefined && existsSync(join(folder, API_TYPES));
+  const oldTypes = plan.files[OPENAPI] !== undefined && generatedTypes(folder);
   const types = oldTypes && plan.clientScript;
   if (oldTypes && !types)
     log(`  follow-up: package.json has a "client" script of its own; run \`${CLIENT_COMMAND}\` after the upgrade to write ${API_TYPES} again`);

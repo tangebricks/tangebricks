@@ -120,6 +120,15 @@ describe("an upgrade that changes routes, in an app with the client", () => {
     expect(openapi(dir).paths[`${LIST}/fixture`]).toBeDefined();
   });
 
+  test("types written by hand stay, and do not stop the upgrade", () => {
+    const dir = app();
+    writeFileSync(join(dir, API_TYPES), "export interface ApiRoutes {}\n");
+    const r = run(dir, ["--apply"], registry(), npm(dir));
+    expect(r.code).toBe(0);
+    expect(read(dir, API_TYPES)).toBe("export interface ApiRoutes {}\n");
+    expect(openapi(dir).paths[`${LIST}/fixture`]).toBeDefined();
+  });
+
   test("types with uncommitted changes are not written over", () => {
     const dir = app();
     const before = snapshot(dir);

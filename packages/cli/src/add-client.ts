@@ -3,7 +3,7 @@
 // this release does (older releases described their answers wrongly). A file that is there already is kept.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { API_TYPES, TYPES_START, main as writeTypes } from "./api-client.ts";
+import { API_TYPES, generatedTypes, main as writeTypes } from "./api-client.ts";
 import { describeTables } from "./app-openapi.ts";
 import { clientFiles, withClientScripts } from "./ejected-files.ts";
 
@@ -28,7 +28,7 @@ export function addClient(argv: readonly string[], folder: string, log: (line: s
     notes = scripts.notes;
     files["package.json"] = scripts.text;
     // A client/ of the user's own can have a file of that name.
-    if (existsSync(join(folder, API_TYPES)) && !read(API_TYPES).startsWith(TYPES_START))
+    if (existsSync(join(folder, API_TYPES)) && !generatedTypes(folder))
       throw new Error(`${API_TYPES} is there already and is not the generated one; rename it first`);
     const entities = existsSync(join(folder, "src/entities.json")) ? (JSON.parse(read("src/entities.json")) as unknown) : undefined;
     const described = entities === undefined ? { text: read("openapi.json"), kept: [] } : describeTables(read("openapi.json"), entities);

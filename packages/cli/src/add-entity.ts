@@ -21,7 +21,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join } from "node:path";
 import { entityDdl, entityOpenApi, entityPrivacyTable, parseEntities } from "@tangebricks/sdk";
 import type { EntityApiContext } from "@tangebricks/sdk";
-import { API_TYPES, TYPES_START, apiTypes } from "./api-client.ts";
+import { API_TYPES, apiTypes, generatedTypes } from "./api-client.ts";
 
 /** What eject knows and the app does not: the route names a table may not take, and where the entity routes are. */
 export interface AddEntityConfig {
@@ -228,8 +228,7 @@ function planAddEntity(folder: string, args: readonly string[], config: AddEntit
       },
     }),
   );
-  if (existsSync(join(folder, API_TYPES)) && readFileSync(join(folder, API_TYPES), "utf8").startsWith(TYPES_START))
-    files[API_TYPES] = apiTypes(JSON.parse(files[OPENAPI]));
+  if (generatedTypes(folder)) files[API_TYPES] = apiTypes(JSON.parse(files[OPENAPI]));
   if (privacy && rules) files[PRIVACY] = privacyText!.replace(PRIVACY_LIST, (_, head: string) => `${head}${JSON.stringify([row, ...rules], null, 2)};\n`);
   return { ok: true, entity: name, files };
 }
