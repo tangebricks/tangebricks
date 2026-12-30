@@ -130,7 +130,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, w
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { deriveWorkerAccessKey } from "../apps/studio-api/src/index.ts";
+import { projectSecrets } from "../apps/studio-api/src/project-signing.ts";
 import type { StudioApiEnv, StudioDeployOptions } from "../apps/studio-api/src/index.ts";
 import { decryptSecretValue } from "../apps/studio-api/src/secrets-vault.ts";
 import { generatedSecretRef } from "../apps/studio-api/src/generated-secrets.ts";
@@ -150,7 +150,7 @@ import {
 import type { Client, LedgerStore, RequestBudget } from "../packages/deploy/src/provisioner/index.ts";
 import { KEY_HEADER } from "../packages/deploy/src/worker/gate.ts";
 import { WORKFLOW_RUNS_PATH } from "../packages/deploy/src/worker/proof-routes.ts";
-import { deriveProjectSecret, signControlPlaneRequest } from "../packages/telemetry/src/index.ts";
+import { signControlPlaneRequest } from "../packages/telemetry/src/index.ts";
 import { INVOICE_FLOW_BLUEPRINT } from "../test/support/blueprints.ts";
 import { instantiateStarterTemplateForProject } from "../apps/studio-api/src/templates.ts";
 import { buildImportOps } from "../packages/blueprint/src/index.ts";
@@ -683,20 +683,13 @@ export async function runLiveStudioDeploy(deps: LiveStudioDeployDeps): Promise<L
   const project = studioTestProject(ledger.suffix);
   const ownPrefix = `px-${project}-`;
 
-  const accessKeys = {
-    preview: await deriveWorkerAccessKey(deps.rootSecret, project, "preview"),
-    production: await deriveWorkerAccessKey(deps.rootSecret, project, "production"),
-  };
-  const controlPlaneSecret = await deriveProjectSecret(deps.rootSecret, project, "control-plane");
-  const webhookSecret = await deriveProjectSecret(deps.rootSecret, project, "telemetry-webhook");
+  // Story 14.37: they belong to the project Studio makes, so they are known once it is there (after "connect" below).
+  const accessKeys = { preview: "", production: "" };
+  let controlPlaneSecret = "";
   const secrets: Record<string, string> = {
     token,
     accountId,
     rootSecret: deps.rootSecret,
-    accessKeyPreview: accessKeys.preview,
-    accessKeyProduction: accessKeys.production,
-    controlPlaneSecret,
-    webhookSecret,
     ...(deps.revokedToken ? { revokedToken: deps.revokedToken } : {}),
     ...((deps.paymentCheck || deps.planCheck) && deps.paymentKeys
       ? { cashfreeAppId: deps.paymentKeys.appId, cashfreeSecretKey: deps.paymentKeys.secretKey }
@@ -841,6 +834,11 @@ export async function runLiveStudioDeploy(deps: LiveStudioDeployDeps): Promise<L
         onConnect: (connect) => (steps.connect = connect),
       });
       const { session, orgId } = owner;
+      const signing = (await projectSecrets(studio.env, project, orgId))!;
+      accessKeys.preview = secrets.accessKeyPreview = await signing.accessKey("preview");
+      accessKeys.production = secrets.accessKeyProduction = await signing.accessKey("production");
+      controlPlaneSecret = secrets.controlPlaneSecret = signing.controlPlane;
+      secrets.webhookSecret = signing.webhook;
       say(`1. token verified by Cloudflare through Studio: ${owner.connect.status}, ${(owner.connect.permissions ?? []).length} permissions granted`);
 
       if (variant === "core-auth") {

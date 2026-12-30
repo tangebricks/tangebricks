@@ -25,7 +25,6 @@ import { beforeAll, describe, expect, test } from "vitest";
 import { sha256Hex } from "@tangebricks/assembler";
 import { ALL_TOOLS } from "@tangebricks/mcp-server";
 import {
-  deriveProjectTelemetrySecret,
   insertStepEvent,
   insertStructuredLog,
   signTelemetryWebhook,
@@ -41,6 +40,7 @@ import type { StudioApiEnv } from "../src/index.ts";
 import knownFailuresFile from "./control-plane-attack.known-failures.json";
 import { DurableSandboxPlatform } from "../src/sandbox-do.ts";
 import type { SandboxDoNamespace } from "../src/sandbox-do.ts";
+import { secretsOfProject } from "./project-secrets.ts";
 import { activateTestSandbox } from "./sandbox-data-store.ts";
 
 const studioEnv = env as unknown as StudioApiEnv;
@@ -1356,7 +1356,7 @@ async function runRouteMatrix(): Promise<{ violations: RegistryViolation[]; case
     // WEBHOOK_PROJECT: a correctly signed payload posted to P1's URL that names PB (or no project) writes nothing.
     {
       const route = "/api/projects/:project/telemetry/webhook";
-      const secret = await deriveProjectTelemetrySecret(studioEnv.PX_TELEMETRY_SECRET!, w.p1);
+      const secret = (await secretsOfProject(studioEnv, w.p1)).webhook;
       const runId = `run_wh_${tag}`;
       const payload = (project?: string) =>
         JSON.stringify({

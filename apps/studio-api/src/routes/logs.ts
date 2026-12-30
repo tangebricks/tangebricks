@@ -3,7 +3,8 @@ import { Hono } from "hono";
 import { readProjectLogs } from "../telemetry-reads.ts";
 import { PROJECT_SLUG_PATTERN } from "@tangebricks/blueprint";
 import { getBlueprintStub } from "../blueprint-stub.ts";
-import { signingSecretNotConfigured, studioProjectSecret } from "../project-signing.ts";
+import { heldProject, projectSecrets, signingSecretNotConfigured } from "../project-signing.ts";
+import { refusedWriteAs409 } from "../telemetry-scope.ts";
 import { authorizeProjectAccess, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
@@ -55,7 +56,7 @@ const handleStudioLogsRead = async (c: import("hono").Context<{ Bindings: Studio
     return c.json({ error: authz.error }, authz.status);
   }
 
-  const telemetrySecret = await studioProjectSecret(c.env, project, "control-plane");
+  const telemetrySecret = (await projectSecrets(c.env, project, authz.orgId))?.controlPlane;
   if (!telemetrySecret) {
     return signingSecretNotConfigured();
   }
@@ -191,33 +192,38 @@ const handleStudioLogsIngest = async (c: import("hono").Context<{ Bindings: Stud
     return c.json({ error: { code: "WORKSPACE_ID_REQUIRED", message: "Every log entry must name its workspaceId; nothing was written." } }, 400);
   }
 
-  for (const item of rawEntries) {
-    if (!item || typeof item !== "object") continue;
-    const parsedLevel = LogLevelSchema.safeParse(item.level ?? "info");
-    const level: LogLevel = parsedLevel.success ? parsedLevel.data : "info";
-    const message = typeof item.message === "string" ? item.message : "";
-    if (!message.trim()) continue;
+  const reporter = await heldProject(db, project, authz.orgId);
+  const refused = await refusedWriteAs409(async () => {
+    const rowsDb = await reporter.telemetryDb();
+    for (const item of rawEntries) {
+      if (!item || typeof item !== "object") continue;
+      const parsedLevel = LogLevelSchema.safeParse(item.level ?? "info");
+      const level: LogLevel = parsedLevel.success ? parsedLevel.data : "info";
+      const message = typeof item.message === "string" ? item.message : "";
+      if (!message.trim()) continue;
 
-    const entryInput: RawStructuredLogInput = {
-      ...(typeof item.logId === "string" ? { logId: item.logId } : {}),
-      ...(typeof item.ts === "string" ? { ts: item.ts } : {}),
-      level,
-      message,
-      runId: typeof item.runId === "string" ? item.runId : null,
-      workflowId: typeof item.workflowId === "string" ? item.workflowId : null,
-      revision: typeof item.revision === "number" ? item.revision : null,
-      nodeId: typeof item.nodeId === "string" ? item.nodeId : null,
-      brickId: typeof item.brickId === "string" ? item.brickId : null,
-      workspaceId: typeof item.workspaceId === "string" ? item.workspaceId : null,
-      requestId: typeof item.requestId === "string" ? item.requestId : null,
-      fields: typeof item.fields === "object" && item.fields !== null && !Array.isArray(item.fields) ? (item.fields as Record<string, unknown>) : {},
-      errorStack: typeof item.errorStack === "string" ? item.errorStack : null,
-      envName,
-    };
+      const entryInput: RawStructuredLogInput = {
+        ...(typeof item.logId === "string" ? { logId: item.logId } : {}),
+        ...(typeof item.ts === "string" ? { ts: item.ts } : {}),
+        level,
+        message,
+        runId: typeof item.runId === "string" ? item.runId : null,
+        workflowId: typeof item.workflowId === "string" ? item.workflowId : null,
+        revision: typeof item.revision === "number" ? item.revision : null,
+        nodeId: typeof item.nodeId === "string" ? item.nodeId : null,
+        brickId: typeof item.brickId === "string" ? item.brickId : null,
+        workspaceId: typeof item.workspaceId === "string" ? item.workspaceId : null,
+        requestId: typeof item.requestId === "string" ? item.requestId : null,
+        fields: typeof item.fields === "object" && item.fields !== null && !Array.isArray(item.fields) ? (item.fields as Record<string, unknown>) : {},
+        errorStack: typeof item.errorStack === "string" ? item.errorStack : null,
+        envName,
+      };
 
-    const persisted = await insertStructuredLog(db, entryInput, { secretValues }, { projectId: project });
-    insertedEntries.push(persisted);
-  }
+      const persisted = await insertStructuredLog(rowsDb, entryInput, { secretValues }, { projectId: project });
+      insertedEntries.push(persisted);
+    }
+  });
+  if (refused) return refused;
 
   let broadcastedCount = 0;
   if (insertedEntries.length > 0) {
@@ -227,6 +233,7 @@ const handleStudioLogsIngest = async (c: import("hono").Context<{ Bindings: Stud
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         envName,
+        orgId: reporter.orgId,
         entries: insertedEntries,
       }),
     });

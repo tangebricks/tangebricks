@@ -14,8 +14,6 @@ import {
   insertStructuredLog,
   listStepEventsForRun,
   checkControlPlaneSignature,
-  deriveProjectSecret,
-  deriveProjectTelemetrySecret,
   signControlPlaneRequest,
   signTelemetryPayload,
   signTelemetryWebhook,
@@ -23,6 +21,7 @@ import {
 } from "@tangebricks/telemetry";
 import { app, ensureStudioD1Schema } from "../src/index.ts";
 import type { StudioApiEnv } from "../src/index.ts";
+import { secretsOfProject } from "./project-secrets.ts";
 import { ensureTestProjectToken } from "./project-token.ts";
 
 const rawEnv = env as unknown as StudioApiEnv;
@@ -132,7 +131,8 @@ describe("apps/studio-api — Telemetry HMAC webhook, BlueprintDO WebSocket broa
     // WEBHOOK_PROJECT (story 1.4): a correctly signed payload that names another project, or none, is refused with 400
     // and nothing is written; the same payload naming this project is accepted and stamped with it.
     // Story 1.4: each project's webhook is signed with its own derived secret.
-    const projectSecret = await deriveProjectTelemetrySecret(TELEMETRY_SECRET, project);
+    await ensureTestProjectToken(testEnv, project);
+    const projectSecret = (await secretsOfProject(testEnv, project)).webhook;
     const postSigned = (body: string) =>
       signTelemetryWebhook(body, projectSecret).then((sig) =>
         app.fetch(
@@ -188,12 +188,7 @@ describe("apps/studio-api — Telemetry HMAC webhook, BlueprintDO WebSocket broa
       { [TELEMETRY_SIGNATURE_HEADER]: await signTelemetryWebhook(payload, TELEMETRY_SECRET) },
       { [TELEMETRY_SIGNATURE_HEADER]: await signTelemetryPayload(payload, projectSecret) },
       await signControlPlaneRequest(projectSecret, "POST", `/api/projects/${project}/telemetry/webhook`, payload),
-      await signControlPlaneRequest(
-        await deriveProjectSecret(TELEMETRY_SECRET, project, "control-plane"),
-        "POST",
-        `/api/projects/${project}/telemetry/webhook`,
-        payload,
-      ),
+      await signControlPlaneRequest((await secretsOfProject(testEnv, project)).controlPlane, "POST", `/api/projects/${project}/telemetry/webhook`, payload),
     ]) {
       const refused = await app.fetch(
         new Request(`http://localhost/api/projects/${project}/telemetry/webhook`, {
@@ -209,6 +204,7 @@ describe("apps/studio-api — Telemetry HMAC webhook, BlueprintDO WebSocket broa
     // ID_COLLISION: another project's webhook reusing this event's id is refused with 409, writes nothing and
     // broadcasts nothing; this project's row is unchanged.
     const other = "telemetry-auth-guard-other";
+    await ensureTestProjectToken(testEnv, other);
     const otherPayload = JSON.stringify({
       ...parsed,
       project: other,
@@ -219,7 +215,7 @@ describe("apps/studio-api — Telemetry HMAC webhook, BlueprintDO WebSocket broa
         method: "POST",
         headers: {
           "content-type": "application/json",
-          [TELEMETRY_SIGNATURE_HEADER]: await signTelemetryWebhook(otherPayload, await deriveProjectTelemetrySecret(TELEMETRY_SECRET, other)),
+          [TELEMETRY_SIGNATURE_HEADER]: await signTelemetryWebhook(otherPayload, (await secretsOfProject(testEnv, other)).webhook),
         },
         body: otherPayload,
       }),
@@ -362,7 +358,7 @@ describe("apps/studio-api — Telemetry HMAC webhook, BlueprintDO WebSocket broa
         revision: 1,
         project,
         telemetrySecret: TELEMETRY_SECRET,
-        webhookSecret: await deriveProjectTelemetrySecret(TELEMETRY_SECRET, project),
+        webhookSecret: (await secretsOfProject(testEnv, project)).webhook,
         webhookUrl: `http://localhost/api/projects/${project}/telemetry/webhook`,
         webhookFetcher: async (input, init) => app.fetch(new Request(String(input), init), testEnv),
       },
@@ -417,7 +413,7 @@ describe("apps/studio-api — Telemetry HMAC webhook, BlueprintDO WebSocket broa
         revision: 1,
         project,
         telemetrySecret: TELEMETRY_SECRET,
-        webhookSecret: await deriveProjectTelemetrySecret(TELEMETRY_SECRET, project),
+        webhookSecret: (await secretsOfProject(testEnv, project)).webhook,
         stepRetries: {
           step_charge: { limit: 2, delayMs: 1 },
         },
@@ -522,7 +518,7 @@ describe("apps/studio-api — Telemetry HMAC webhook, BlueprintDO WebSocket broa
         revision: 2,
         project,
         telemetrySecret: TELEMETRY_SECRET,
-        webhookSecret: await deriveProjectTelemetrySecret(TELEMETRY_SECRET, project),
+        webhookSecret: (await secretsOfProject(testEnv, project)).webhook,
         webhookUrl: `http://localhost/api/projects/${project}/telemetry/webhook`,
         webhookFetcher: async (input, init) => app.fetch(new Request(String(input), init), testEnv),
       },
@@ -603,7 +599,8 @@ describe("apps/studio-api — Telemetry HMAC webhook, BlueprintDO WebSocket broa
       Number((await studioDb.prepare("SELECT COUNT(*) AS c FROM px_runs WHERE run_id = ?").bind(runId).first<{ c: number }>())?.c ?? 0);
 
     // Webhook: a fresh run with a colliding event id (or log id) is refused whole; the fresh run is not stored.
-    const intruderSecret = await deriveProjectTelemetrySecret(TELEMETRY_SECRET, intruder);
+    for (const p of [owner, intruder]) await ensureTestProjectToken(testEnv, p);
+    const intruderSecret = (await secretsOfProject(testEnv, intruder)).webhook;
     const postWebhook = async (body: Record<string, unknown>) => {
       const text = JSON.stringify(body);
       return app.fetch(
@@ -756,11 +753,11 @@ describe("apps/studio-api — Telemetry HMAC webhook, BlueprintDO WebSocket broa
       globalThis.fetch = realFetch;
     }
     expect(pulls).toHaveLength(1);
-    const derived = await deriveProjectSecret(TELEMETRY_SECRET, intruder, "control-plane");
+    const derived = (await secretsOfProject(testEnv, intruder)).controlPlane;
     expect(await checkControlPlaneSignature(pulls[0]!, { secret: derived })).toBeNull();
     expect(await checkControlPlaneSignature(pulls[0]!, { secret: TELEMETRY_SECRET })).not.toBeNull();
     // Another project's worker (holding its own derived secret) refuses the pull Studio signed for this project.
-    expect(await checkControlPlaneSignature(pulls[0]!, { secret: await deriveProjectSecret(TELEMETRY_SECRET, owner, "control-plane") })).not.toBeNull();
+    expect(await checkControlPlaneSignature(pulls[0]!, { secret: (await secretsOfProject(testEnv, owner)).controlPlane })).not.toBeNull();
     const kept = await studioDb
       .prepare("SELECT run_id, project_id, workspace_id FROM px_runs WHERE run_id IN ('run_unseen_ws_1', 'run_unseen_other_ws')")
       .all<{ run_id: string; project_id: string; workspace_id: string }>();

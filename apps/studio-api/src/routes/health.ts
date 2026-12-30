@@ -1,7 +1,7 @@
 // Issue #218: an environment's health and metrics, read and seeded, moved from index.ts.
 import { Hono } from "hono";
 import { PROJECT_SLUG_PATTERN } from "@tangebricks/blueprint";
-import { signingSecretNotConfigured, studioProjectSecret } from "../project-signing.ts";
+import { projectSecrets, signingSecretNotConfigured } from "../project-signing.ts";
 import { idCollisionResponse, projectOwnsWorkspace, refusedWriteAs409 } from "../telemetry-scope.ts";
 import { authorizeProjectAccess, refuseNonPlatformOperator, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
@@ -94,7 +94,7 @@ export function createHealthRoutes({ cloudflareAnalyticsSnapshotsByEnv }: Health
       return c.json({ error: authz.error }, authz.status);
     }
 
-    const telemetrySecret = await studioProjectSecret(c.env, project, "control-plane");
+    const telemetrySecret = (await projectSecrets(c.env, project, authz.orgId))?.controlPlane;
     if (!telemetrySecret) {
       return signingSecretNotConfigured();
     }
