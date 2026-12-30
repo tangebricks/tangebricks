@@ -52,7 +52,9 @@ They can still see the workspace and the rule, and leave.
 - Setting the rule, to any value, needs an owner who has two-factor on themselves and signed in within the last 10 minutes.
 - It asks core-auth 3.0.0, through the sdk's `secondFactorOf`. A caller from an identity brick that cannot say counts as not
   having it, so do not set a rule in an app that also signs people in another way.
-- **API keys** are not covered: a key acts without a person signing in. Revoke the keys of members who should lose access.
+- **API keys** follow the rule (public-api-keys 4.0.0): a key whose creator does not meet it answers 403 until they do. If a
+  change would stop keys that work now, it answers 409 `API_KEYS_WOULD_STOP` with `apiKeys: [{ id, name, createdBy }]` and
+  changes nothing. Send `{ rule, stopApiKeys: true }` to go on. Keys whose creators turn on two-factor first never stop.
 - An app that keeps its own workspace tables behind views has nowhere to store the rule: setting it answers 409
   `NOT_SUPPORTED`.
 

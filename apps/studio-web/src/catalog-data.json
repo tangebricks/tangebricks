@@ -1,5 +1,5 @@
 {
-  "catalogVersion": "50dd97e29d66ae487095fb5c5a0377eccd3eeb3515c70eccdaf4feb9ac552751",
+  "catalogVersion": "8f6e3ede06064c879dc08fccbaa665ecc97d27946e28c869918bf9b86ad65a13",
   "bricks": {
     "agent-sandbox": {
       "manifestVersion": 2,
@@ -4032,6 +4032,10 @@
               "deletionGuard": {
                 "$capability": "workspace-deletion-guard.subscriptionDeletionGuard",
                 "requiredWhen": "provided"
+              },
+              "twoFactorRuleImpact": {
+                "$capability": "two-factor-rule-impact.apiKeyRuleImpact",
+                "requiredWhen": "provided"
               }
             },
             "guardPaths": []
@@ -5049,11 +5053,12 @@
       "manifestVersion": 2,
       "kind": "brick",
       "id": "public-api-keys",
-      "version": "3.2.2",
+      "version": "4.0.0",
       "trust": "first-party",
       "isolation": "none",
       "provides": [
-        "api-key-auth"
+        "api-key-auth",
+        "two-factor-rule-impact"
       ],
       "requires": [
         "workspace-context"
@@ -5061,7 +5066,8 @@
       "migrations": [
         "migrations/0001_public_api_keys.sql",
         "migrations/0002_key_role_and_creator.sql",
-        "migrations/0003_key_idempotency.sql"
+        "migrations/0003_key_idempotency.sql",
+        "migrations/0004_key_membership.sql"
       ],
       "routePrefixes": [
         "api-keys"
@@ -5218,6 +5224,11 @@
           "keyRoles": [
             "member",
             "admin"
+          ]
+        },
+        "capabilityExports": {
+          "two-factor-rule-impact": [
+            "apiKeyRuleImpact"
           ]
         },
         "routes": [

@@ -1,5 +1,34 @@
 # Changelog
 
+## 4.0.0 — a key gives no more than its creator has now (story 14.32)
+
+### Breaking
+
+- A key ends with its creator's membership of the workspace: when they leave, are removed or delete their account, their
+  keys end for good; if they join again later they make new ones. Their role still counts as before: below the key's role the
+  key stops, and it works again when they have that role again.
+  - Existing keys: one made during its creator's current membership goes on; one made before it answers 401
+    `INVALID_API_KEY` after the upgrade. `GET /api-keys` shows those with `stopped_reason: "membership_ended"`; create new
+    keys for the integrations that use them.
+- Where multi-workspace's two-factor rule covers the creator of a key and they have not turned it on, the key answers 403
+  `API_KEY_CREATOR_TWO_FACTOR_REQUIRED`, on `/mcp` too. It works again when they turn it on. Workspaces without the rule
+  notice nothing. Creating a key follows the rule as well (`TWO_FACTOR_SETUP_REQUIRED`).
+- `ApiKeyService.createKey` refuses a creator who is not a member of the workspace (403 `FORBIDDEN`). Such a key never worked.
+
+### Added
+
+- `stopped_reason` on a listed key: `membership_ended`, `creator_role`, `creator_two_factor` or `null`.
+- `ApiKeyService.checkKey`, which says why a key is refused. `authenticate` and `validateKey` answer `null` for every
+  refused key, as before.
+- `apiKeyRuleImpact` (capability `two-factor-rule-impact`): the keys another two-factor rule would stop. multi-workspace
+  2.2.0 names them before it changes the rule.
+- Migration `0004_key_membership.sql`: the column `key_api_keys.member_since`. It must run before the new code, as a deploy does.
+
+### Changed
+
+- A request with a key asks the database one query instead of two to check it, and two in a workspace whose rule covers the
+  creator.
+
 ## 3.2.2 — hono 4.13.26
 
 ### Security

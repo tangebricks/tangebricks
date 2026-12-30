@@ -141,6 +141,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   changing the email, deleting the account and adding a passkey need a code as well.
   multi-workspace 2.2.0 lets an owner require it of admins or of everyone. Off until a user or an owner turns it on. An
   app with its own sign-in page has to handle the second step first. Guide: [core-auth](docs/bricks/core-auth.md).
+  API keys follow the rule: public-api-keys 4.0.0 refuses a key with 403 until the person who made it has two-factor on, and
+  the owner is told which keys would stop before the rule changes.
 - **A privacy export can leave out the app owner's own data, and says so.** A brick's manifest names the columns with a
   reason (`exportOmit`); the export lists both under `$omitted_columns`, never the value, and an unknown column is refused.
   llm-gateway uses it for the owner's estimated cost of an AI call. Exports of apps without such a column are unchanged.
@@ -190,6 +192,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **An API key ends with its creator's membership** (public-api-keys 4.0.0, a major). When someone leaves a workspace, is
+  removed or deletes their account, the keys they made end for good. After the upgrade, keys made before their creator's
+  current membership answer 401; `GET /api/api-keys` shows them as `stopped_reason: "membership_ended"`, so replace those.
+  Other keys go on. Guide: [public-api-keys](docs/bricks/public-api-keys.md).
 - **The repository's GitHub Actions workflows are locked down.** Every action is pinned to a commit SHA, each job gets
   only the token permissions it needs (`id-token: write` only in the job that publishes to npm, which no longer uses a
   shared cache), and the evidence workflow no longer pastes a branch name into a script. CI fails on a high-severity
