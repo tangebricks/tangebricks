@@ -1,7 +1,7 @@
 // Story 9.3: helpers for the canvas's step Inspector (src/pages/workflows/inspector.tsx): select a step, edit a
 // setting by its key (text, a pill from earlier steps, a choice), Save, and read the saved settings back.
 import { expect, type Locator, type Page } from "@playwright/test";
-import { bringIntoView } from "./canvas-helpers.ts";
+import { bringIntoView, changesSaved } from "./canvas-helpers.ts";
 
 export function inspector(page: Page): Locator {
   return page.locator('[data-slot="inspector"]');
@@ -50,13 +50,14 @@ export async function chooseSetting(page: Page, key: string, option: string): Pr
   await page.getByRole("option", { name: option, exact: true }).click();
 }
 
-/** Save the pending edits and wait for the new revision. */
+/** Save the pending edits and wait for the new revision and for the save itself to end. */
 export async function saveStep(page: Page): Promise<void> {
   const chip = page.getByTestId("env-chip");
   const before = await chip.getAttribute("data-current-revision");
   await inspector(page).getByRole("button", { name: "Save", exact: true }).click();
   await expect(inspector(page).getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
   await expect(chip).not.toHaveAttribute("data-current-revision", before ?? "");
+  await changesSaved(page);
 }
 
 /** The selected step's saved settings, from "Settings as JSON". */

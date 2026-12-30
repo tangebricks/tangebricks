@@ -1171,6 +1171,7 @@ test.describe("Workflows page (story 9.1)", () => {
     await selectStep(page, "node-if-2");
     await setting(page, "field").getByRole("button", { name: "Data from earlier steps" }).click();
     const tree = page.getByRole("tree", { name: "Upstream fields" });
+    await expect(tree).toBeVisible();
     await expect(tree.locator('[role="treeitem"][title="steps.trigger.output.status"]')).toHaveCount(0);
     await page.keyboard.press("Escape");
     await insertPill(page, "field", "trigger", "record.status");
