@@ -4,6 +4,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import ts from "typescript";
 import type { AddEntityConfig } from "./add-entity.ts";
+import { API_TYPES } from "./api-client.ts";
 
 /** Where the hand-over command lands in the ejected folder (run with `npm run adopt-database -- --remote`). */
 export const ADOPT_SCRIPT = "scripts/adopt-database.mjs";
@@ -60,7 +61,50 @@ export const ADD_ENTITY_LIBRARY = "scripts/add-entity.lib.mjs";
  * built JavaScript), so it is written only for a registry-mode app.
  */
 export function addEntityLibrary(header: string): string {
-  return scriptLibrary(header, new URL("./add-entity.ts", import.meta.url), new URL("../src/add-entity.ts", import.meta.url), false);
+  const library = scriptLibrary(header, new URL("./add-entity.ts", import.meta.url), new URL("../src/add-entity.ts", import.meta.url), false);
+  const from = 'from "./api-client.ts"';
+  if (!library.includes(from)) throw new Error(`add-entity.ts no longer imports ${from}`);
+  return library.replace(from, `from "./${CLIENT_LIBRARY.slice("scripts/".length)}"`);
+}
+
+/** Story 15.11: the app's typed API client, and where `npm run client` (api-client.ts as JavaScript) lands. */
+const CLIENT_FILE = "client/api.ts";
+export const CLIENT_SCRIPT = "scripts/api-client.mjs";
+export const CLIENT_LIBRARY = "scripts/api-client.lib.mjs";
+const CLIENT_COMMAND = `node ${CLIENT_SCRIPT}`;
+const CLIENT_CHECK = `node ${CLIENT_SCRIPT} --check`;
+const TYPECHECK = "tsc --noEmit";
+
+/** The client and its command. The types are written from the app's openapi.json, which is not known here. */
+export function clientFiles(header: string): Record<string, string> {
+  const [beside, shipped] = [new URL("./client/api.ts", import.meta.url), new URL("../src/client/api.ts", import.meta.url)];
+  return {
+    [CLIENT_FILE]: readFileSync(existsSync(beside) ? beside : shipped, "utf8").replace(/\r\n/g, "\n"),
+    [CLIENT_LIBRARY]: scriptLibrary(header, new URL("./api-client.ts", import.meta.url), new URL("../src/api-client.ts", import.meta.url), false),
+    [CLIENT_SCRIPT]: [
+      header,
+      `// Writes ${API_TYPES} from openapi.json: npm run client [-- --check]. The code is in api-client.lib.mjs.`,
+      `import { main } from "./${CLIENT_LIBRARY.slice("scripts/".length)}";`,
+      "",
+      "process.exitCode = main(process.argv.slice(2));",
+      "",
+    ].join("\n"),
+  };
+}
+
+/** package.json with the `client` script and its check in front of `typecheck`; a script of the user's own is kept, with a note. */
+export function withClientScripts(packageText: string): { text: string; notes: string[] } {
+  const pkg = JSON.parse(packageText) as { scripts?: Record<string, string> };
+  const scripts = { ...pkg.scripts };
+  const notes: string[] = [];
+  const command = CLIENT_COMMAND;
+  if (scripts.client === undefined) scripts.client = command;
+  else if (scripts.client !== command) notes.push(`package.json has a "client" script of its own: run \`${command}\` where the guide says \`npm run client\``);
+  if (scripts.typecheck === TYPECHECK) scripts.typecheck = `${CLIENT_CHECK} && ${TYPECHECK}`;
+  else if (!scripts.typecheck?.includes(CLIENT_CHECK)) notes.push(`add \`${CLIENT_CHECK}\` to the check you run, so that old types are noticed`);
+  if (JSON.stringify(scripts) === JSON.stringify(pkg.scripts)) return { text: packageText, notes };
+  const text = `${JSON.stringify({ ...pkg, scripts }, null, 2)}\n`;
+  return { text: packageText.includes("\r\n") ? text.replaceAll("\n", "\r\n") : text, notes };
 }
 
 /**

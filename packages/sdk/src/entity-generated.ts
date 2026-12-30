@@ -1,7 +1,7 @@
 // Story 4.18: what the generated files of an app say about one declared entity, in one place. The assembler writes them
 // for every entity of a blueprint; an app's `npm run add-entity` writes the same for a table added later, so the two
 // cannot disagree about a schema, a path or a privacy rule.
-import { entityFieldJsonSchema } from "./entity-mcp-tools.ts";
+import { ENTITY_LIST_QUERY, entityFieldJsonSchema } from "./entity-mcp-tools.ts";
 import { tableName } from "./entities.ts";
 import type { Entity } from "./entities.ts";
 
@@ -30,6 +30,28 @@ function entitySchemaName(name: string): string {
 
 type Json = Record<string, unknown>;
 
+/** A field that may be empty: the table answers null for it, and takes null to clear it. */
+function nullable(schema: Json): Json {
+  return { ...schema, type: [schema.type, "null"], ...(Array.isArray(schema.enum) ? { enum: [...(schema.enum as unknown[]), null] } : {}) };
+}
+
+/**
+ * Story 15.11: a refusal or failure, as an app's routes answer it: `error` is a code with a message, or only a text (the
+ * workspace guard's refusals and a 500). Written out in each operation, not as a component: an app's add-entity refuses
+ * a schema name that openapi.json already has.
+ */
+export function errorAnswer(): Json {
+  const coded = { type: "object", properties: { code: { type: "string" }, message: { type: "string" } }, required: ["code", "message"] };
+  const schema = { type: "object", properties: { error: { oneOf: [coded, { type: "string" }] } }, required: ["error"] };
+  return { description: "Refused or failed", content: { "application/json": { schema } } };
+}
+
+/** The workspace header of a guarded route. Not required: an API key has its own workspace (a session must send it). */
+export function workspaceHeaderParameter(): Json {
+  const description = "The workspace of the call. A session must send it; an API key has its own workspace and can leave it out";
+  return { name: "X-Workspace-Id", in: "header", required: false, schema: { type: "string" }, description };
+}
+
 /** The OpenAPI component schemas and path items of one entity's CRUD routes. */
 export function entityOpenApi(
   entity: Pick<Entity, "name" | "fields">,
@@ -39,19 +61,19 @@ export function entityOpenApi(
   const fieldProps: Record<string, Json> = {};
   const requiredInputFields: string[] = [];
   for (const field of entity.fields) {
-    fieldProps[field.name] = entityFieldJsonSchema(field);
+    fieldProps[field.name] = field.required ? entityFieldJsonSchema(field) : nullable(entityFieldJsonSchema(field));
     if (field.required) requiredInputFields.push(field.name);
   }
+  const written = { type: "string", description: "UTC, as SQLite writes it: YYYY-MM-DD HH:MM:SS" };
   const full: Json = {
     type: "object",
     properties: {
       id: { type: "string" },
-      workspace_id: { type: "string" },
       ...fieldProps,
-      created_at: { type: "string", format: "date-time" },
-      updated_at: { type: "string", format: "date-time" },
+      created_at: written,
+      updated_at: written,
     },
-    required: ["id", "workspace_id", ...requiredInputFields, "created_at", "updated_at"],
+    required: ["id", ...Object.keys(fieldProps), "created_at", "updated_at"],
   };
   const create: Json = { type: "object", properties: { ...fieldProps }, ...(requiredInputFields.length > 0 ? { required: requiredInputFields } : {}) };
   const update: Json = { type: "object", properties: { ...fieldProps } };
@@ -64,9 +86,7 @@ export function entityOpenApi(
         { SessionCookie: [], WorkspaceHeader: [] },
       ]
     : [{ BearerAuth: [] }, { SessionCookie: [] }];
-  const header = context.workspaceHeader
-    ? [{ name: "X-Workspace-Id", in: "header", required: true, schema: { type: "string" }, description: "Workspace context identifier" }]
-    : [];
+  const header = context.workspaceHeader ? [workspaceHeaderParameter()] : [];
   const brick = context.brick ? { "x-px-brick": context.brick } : {};
   const op = (verb: string, summary: string): Json => ({
     operationId: `${verb}_${entity.name}`,
@@ -75,8 +95,12 @@ export function entityOpenApi(
     ...brick,
     security,
   });
-  const ref = (name: string) => ({ "application/json": { schema: { $ref: `#/components/schemas/${name}` } } });
-  const notFound = { "404": { description: "Record not found" } };
+  const json = (schema: Json) => ({ "application/json": { schema } });
+  const refTo = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+  const ref = (name: string) => json(refTo(name));
+  const item = json({ type: "object", properties: { item: refTo(pascalName) }, required: ["item"] });
+  const refused = { default: errorAnswer() };
+  const notFound = { "404": { ...errorAnswer(), description: "Record not found" }, ...refused };
   const itemParameters = [...header, { name: "id", in: "path", required: true, schema: { type: "string" }, description: `${entity.name} record ID` }];
 
   const paths: Record<string, Json> = {
@@ -84,27 +108,32 @@ export function entityOpenApi(
       ...brick,
       get: {
         ...op("list", `List ${entity.name}`),
-        ...(header.length > 0 ? { parameters: header } : {}),
+        parameters: [
+          ...header,
+          ...ENTITY_LIST_QUERY.map((q) => ({ name: q.name, in: "query", required: false, schema: q.schema, description: q.description })),
+        ],
         responses: {
           "200": {
             description: `List of ${entity.name}`,
-            content: {
-              "application/json": {
-                schema: {
-                  type: "object",
-                  properties: { items: { type: "array", items: { $ref: `#/components/schemas/${pascalName}` } } },
-                  required: ["items"],
-                },
+            content: json({
+              type: "object",
+              properties: {
+                items: { type: "array", items: refTo(pascalName) },
+                total: { type: "integer", description: "How many records the workspace has" },
+                limit: { type: "integer" },
+                offset: { type: "integer" },
               },
-            },
+              required: ["items", "total", "limit", "offset"],
+            }),
           },
+          ...refused,
         },
       },
       post: {
         ...op("create", `Create ${entity.name}`),
         ...(header.length > 0 ? { parameters: header } : {}),
         requestBody: { required: true, content: ref(`${pascalName}Create`) },
-        responses: { "201": { description: `Created ${entity.name}`, content: ref(pascalName) } },
+        responses: { "201": { description: `Created ${entity.name}`, content: item }, ...refused },
       },
     },
     [`${context.mountAt}/${entity.name}/{id}`]: {
@@ -112,18 +141,21 @@ export function entityOpenApi(
       get: {
         ...op("get", `Get ${entity.name} by ID`),
         parameters: itemParameters,
-        responses: { "200": { description: `${entity.name} record`, content: ref(pascalName) }, ...notFound },
+        responses: { "200": { description: `${entity.name} record`, content: item }, ...notFound },
       },
       patch: {
         ...op("update", `Update ${entity.name}`),
         parameters: itemParameters,
         requestBody: { required: true, content: ref(`${pascalName}Update`) },
-        responses: { "200": { description: `Updated ${entity.name}`, content: ref(pascalName) }, ...notFound },
+        responses: { "200": { description: `Updated ${entity.name}`, content: item }, ...notFound },
       },
       delete: {
         ...op("delete", `Delete ${entity.name}`),
         parameters: itemParameters,
-        responses: { "200": { description: `Deleted ${entity.name}` }, ...notFound },
+        responses: {
+          "200": { description: `Deleted ${entity.name}`, content: json({ type: "object", properties: { deleted: { const: true } }, required: ["deleted"] }) },
+          ...notFound,
+        },
       },
     },
   };

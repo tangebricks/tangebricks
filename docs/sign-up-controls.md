@@ -2,7 +2,7 @@
 
 A Studio you run for yourself needs none of this. Everything here is off until you set it, and then a Studio works as before.
 
-Use it when people you do not all know can reach your Studio: it decides who may make an account, asks for a confirmed email address, keeps bots out, and gives you two switches for a bad day.
+Use it when people you do not all know can reach your Studio: it decides who may make an account, asks for a confirmed email address, keeps bots out, limits how much each person can use, and gives you two switches for a bad day.
 
 ## Settings
 
@@ -13,7 +13,8 @@ Set these on the `studio-api` Worker.
 | `PX_SIGN_UP_MODE=invite-only` | Only an invited address can make an account. Anyone else can join the waiting list and nothing more. Needs a confirmed address too, so it turns that on. |
 | `PX_VERIFIED_EMAIL=required` | Anyone may sign up, but only with an address they can read email at. An account made before you set this must confirm its address before it changes, runs or deploys anything, and Studio shows only that step until then. Reading through the API still works. The same holds for its agent tokens. |
 | `PX_EMAIL_FROM` and an `EMAIL` binding | Studio sends its codes, and the invitations of its operators, through Cloudflare Email Sending. Set up the domain of the address there, and add `"send_email": [{ "name": "EMAIL" }]` to `wrangler.jsonc`. |
-| `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` (a secret) | A Cloudflare Turnstile bot check on sign-up and the waiting list. Sign-in with GitHub has no bot check of its own. Set it for any Studio that strangers can reach: without it, one person with many network addresses can use up the daily limit below. |
+| `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` (a secret) | A Cloudflare Turnstile bot check on sign-up and the waiting list. Sign-in with GitHub has no bot check of its own. Set it for any Studio that strangers can reach: without it, one person with many network addresses can use up the daily request limit below. |
+| `PX_STUDIO_LIMITS` | How much one person, one organization and the whole Studio may use. See [Usage limits](#usage-limits). |
 | `PX_PLATFORM_OPERATORS` | The user ids, separated by commas, of the people who may use the operator routes below. |
 
 A value of `PX_SIGN_UP_MODE` that Studio does not know counts as `invite-only`, so a typing mistake does not open your Studio.
@@ -32,7 +33,7 @@ With GitHub there is no code: GitHub says that the address is confirmed. A perso
 
 Somebody who knows an invited address can ask for codes for it, or use up the five tries, but cannot read the code. If that happens to a person, they ask for a new code an hour later or sign in with GitHub.
 
-Two kinds of invitation work: yours (below), and the one an owner or admin of an organization gives on its members page. Anyone you let in can make an organization and invite others to it.
+Two kinds of invitation work: yours (below), and the one an owner or admin of an organization gives on its members page. Anyone you let in can make an organization and invite others to it. [Usage limits](#usage-limits) say how many.
 
 ## Operator routes
 
@@ -40,7 +41,7 @@ You use these as a signed-in person in `PX_PLATFORM_OPERATORS`. An agent token c
 
 | Route | What it does |
 | --- | --- |
-| `GET /api/admin/sign-up` | Shows the settings that are on, the switches, the waiting list, the open invitations and the last 100 operator actions. |
+| `GET /api/admin/sign-up` | Shows the settings that are on, the switches, the waiting list, the open invitations, the last 100 operator actions, and the use against each usage limit (`usage`). |
 | `POST /api/admin/sign-up/invite` with `{"email": "person@example.com"}` | Invites an address for 30 days, and emails it when Studio can send email (`emailed` in the answer says whether it did). |
 | `POST /api/admin/sign-up/remove` with `{"email": "person@example.com"}` | Takes an address off the waiting list, or withdraws its invitation. |
 | `PUT /api/admin/switches/sign_ups` with `{"stopped": true}` | Stops new accounts at once, in every mode. People who have one still sign in. |
@@ -48,7 +49,46 @@ You use these as a signed-in person in `PX_PLATFORM_OPERATORS`. An agent token c
 
 Send `{"stopped": false}` to undo a switch. Sandboxes and apps that are already running are left alone. Each action except the read is written to the audit log in the same step, with who did it and never with the address it was about.
 
-## Limits
+## Usage limits
+
+`PX_STUDIO_LIMITS` is one setting for all of them:
+
+- not set, or `off`: no limits;
+- `on`: every limit below, with the suggested number;
+- a JSON object, for example `{"projectsPerPerson": 10, "newSandboxesPerDay": "none"}`: as `on`, with your numbers for the limits you name. `"none"` switches one off, and `0` allows no new ones.
+
+A mistake never switches a limit off. If Studio cannot read a value, or a name is wrong, it uses the suggested number, writes the mistake to the log, and shows it to operators under `usage.problems`. Look there after you change the setting. If the name `PX_STUDIO_LIMITS` itself is wrong, Studio cannot know: `usage` is then `null`.
+
+| Name | Suggested | What counts |
+| --- | --- | --- |
+| `organizationsPerPerson` | 3 | Organizations the person made, also after they left them. Of an organization older than the limits: its owners. The personal organization does not count. Someone who left one cannot delete it any more, so that place stays taken. |
+| `projectsPerPerson` | 5 | Projects the person made, in organizations they are still in |
+| `projectsPerOrganization` | 10 | All projects of the organization |
+| `sandboxesPerPerson` | 2 | Running sandboxes that the person deployed first |
+| `sandboxesPerOrganization` | 5 | All running sandboxes of the organization |
+| `sandboxDeploysPerPersonPerDay` | 30 | Sandbox deploys that began, also those that failed. A deploy by an agent counts for the person it acts for. |
+| `sandboxDeploysPerOrganizationPerDay` | 60 | The same, for the organization |
+| `newSandboxesPerDay` | 100 | New sandboxes in the whole Studio. A deploy to a sandbox that is running is not a new one. |
+| `agentTokensPerOrganization` | 10 | Agent tokens that are not revoked |
+| `invitationsPerPersonPerDay` | 10 | Addresses the person invited to organizations |
+| `invitationsPerOrganizationPerDay` | 20 | The same, for the organization |
+
+The numbers are a careful start for a Studio that is free to use. A sandbox costs you most: it runs in your Cloudflare account for up to 7 days, with its own database (at most 25 MB) and up to 10,000 requests a day. So 100 new ones a day is about 700 at a time at most. Start low, look at `usage` each week, and raise what stops real people.
+
+How they work:
+
+- Only new things are refused. A person who is over a limit, also because you lowered it, keeps everything they have.
+- Deleting makes room again for what is counted at a time. It gives nothing back for what is counted a day, so making and deleting in a loop does not help. A day is a day in UTC.
+- The limits hold for the pages, the API and agents alike.
+- Each refusal says which limit it is, how many there are, and what the person can do.
+- A first deploy that fails can leave a sandbox behind that does not count as running. It still counts for the day, and ends after about a week.
+- What was made before you set the limits counts for its organization. It does not count for a person, because Studio did not write down who made it. A sandbox from before the limits can be left out of the counts until its next deploy or the one after.
+
+Not limited here, because it costs you little: deploys to a person's own Cloudflare account, builds without a deploy, the test data of a project (one small database, gone 3 days after its last use), and connected projects. The switch `deploys` stops all deploys.
+
+`GET /api/admin/sign-up` shows for each limit its number (`max`, `null` when it is off) and the 20 people or organizations that use most of it.
+
+## Request limits
 
 `PX_RATE_LIMITS` changes these numbers.
 
@@ -70,7 +110,9 @@ Send `{"stopped": false}` to undo a switch. Sandboxes and apps that are already 
 | A code, made for every address somebody asks with: a keyed digest of the address and of the code, and how many wrong tries | `studio_sign_up_codes` | Until it is used, or 15 minutes |
 | Operator actions: who, what, when, and a digest of the network address | `studio_audit_logs` | For good. It never holds the invited address. |
 | Who threw a switch and when | `studio_switches` | Until it is undone |
-| Counters for the limits, by digest | `px_rate_limits` | A day or so after the window ends |
+| Counters for the request limits, by digest | `px_rate_limits` | A day or so after the window ends |
+| With usage limits: which person made an organization, project or sandbox, for which organization and when | `studio_limit_uses` | Until the next time an operator reads the list after it is gone |
+| With usage limits: which person deployed to a sandbox or invited somebody (not whom), for which organization and when | `studio_limit_uses` | Two days, then until the next counted action or until an operator reads the list |
 
 An entry whose time is over has no effect from that moment. It is deleted the next time somebody asks for a code or signs in while these settings are on, or an operator reads the list. If you turn the settings off, entries stay until their time is over and an operator reads the list. A Studio nobody uses deletes nothing by itself: call `GET /api/admin/sign-up` once a day if you promise people a date.
 

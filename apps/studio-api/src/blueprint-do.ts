@@ -1506,7 +1506,7 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
    * caller writes right after a null, with nothing in between, so the answer still holds.
    */
   private async refuseWrite(
-    input: { project: string; orgId?: string; create?: boolean },
+    input: { project: string; orgId?: string; create?: boolean; author?: AuthorAttribution },
     check: () => Promise<ApplyBatchOutcome> = () => Promise.resolve({ ok: true } as ApplyBatchOutcome),
   ): Promise<Response | null> {
     const { orgId, project } = input;
@@ -1517,7 +1517,8 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
       seen = this.purges;
       if (this.isHeldBy(orgId)) return null;
       await ensureStudioD1Schema(db);
-      const refused = await refuseOtherHolder(db, { project, orgId, create: input.create === true }, async () => {
+      const by = { env: this.env, person: input.author?.onBehalfOf ?? input.author?.id };
+      const refused = await refuseOtherHolder(db, { project, orgId, create: input.create === true, by }, async () => {
         const tried = await check();
         return tried.ok ? null : tried;
       });

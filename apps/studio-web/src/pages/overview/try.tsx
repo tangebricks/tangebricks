@@ -60,7 +60,7 @@ function SendRequest({ path }: { path: string }) {
 }
 
 export function TryYourApp({ view, lastTryMs, samplePath, sampleTable, onRetry, retryReason, onOpenConnections }: TryYourAppProps) {
-  const failure = failureCopy(view.errorCode);
+  const failure = failureCopy(view.errorCode, view.message);
   const fix =
     failure.fix === "connections"
       ? { label: failure.fixLabel, onClick: onOpenConnections }

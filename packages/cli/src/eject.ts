@@ -15,6 +15,7 @@ import type { FirstPartyPackage, FirstPartySource, PackageJson } from "./first-p
 import { FIRST_PARTY_SCOPE, VENDOR_DIR, checkEjectedFiles, pathSpellings } from "./self-check.ts";
 import { AGENTS_FILE, CLAUDE_FILE, CLAUDE_MD, agentsMd, publishedOrNone } from "./agents-md.ts";
 import { appTestFiles, withTestScript } from "./app-tests.ts";
+import { API_TYPES, apiTypes } from "./api-client.ts";
 import { emailProviderNote } from "./email-settings.ts";
 import {
   ADD_ENTITY_LIBRARY,
@@ -29,8 +30,10 @@ import {
   adoptCommand,
   adoptLibrary,
   assetsModule,
+  clientFiles,
   deployWorkflow,
   wireAssets,
+  withClientScripts,
 } from "./ejected-files.ts";
 
 /** The wrangler the ejected app builds and deploys with. Not in this repository's lockfile (the repo deploys through its own client), so pinned here. */
@@ -532,6 +535,9 @@ export function planEject(options: EjectOptions): EjectPlan {
     files[ADD_ENTITY_LIBRARY] = addEntityLibrary(header);
     files[ADD_ENTITY_SCRIPT] = addEntityCommand(header, { reserved: reservedRouteNames(catalog), api: entityApi });
   }
+  // Story 15.11: the typed API client, with the types of this app's openapi.json.
+  Object.assign(files, clientFiles(header), { [API_TYPES]: apiTypes(JSON.parse(files["openapi.json"]!)) });
+  files["package.json"] = withClientScripts(files["package.json"]).text;
   const stubIdentity = (lock.identity ?? "stub") === "stub";
   files[DEPLOY_WORKFLOW] = deployWorkflow({ binding: database.binding, lockfile: options.lockfile !== false, stubIdentity });
   // Story 4.26: the tests (app-tests.ts), and the `test` script with its devDependencies (vitest's types need Node's).
@@ -759,6 +765,9 @@ function readme(
     "",
     "- `src/`: the app's Worker (a Hono app). `src/index.ts` mounts every route and the scheduled handler.",
     ...(servesAssets ? ["- `public/`: the static files (the landing page), served by `src/ejected-assets.ts`."] : []),
+    "- `client/`: a typed client for the app's API, for a browser or another Worker. `npm run client` writes its types",
+    "  from `openapi.json` (https://github.com/tangebricks/tangebricks/blob/main/docs/typed-client.md). Delete it if you",
+    "  do not use it.",
     "- `migrations/`: the D1 migrations, in the order they run.",
     ...(vendor
       ? [

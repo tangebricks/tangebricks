@@ -40,7 +40,7 @@ export function addEntityProblems(folder: string, run: (args: string[]) => { sta
   const changed = Object.keys(after).filter((f) => after[f] !== before[f]);
   const migration = readdirSync(join(folder, "migrations")).find((f) => f.endsWith(`_entity__${ADDED_TABLE}.sql`));
   if (!migration) problems.push(`npm run add-entity wrote no migrations/*_entity__${ADDED_TABLE}.sql`);
-  for (const expected of ["src/entities.json", "src/index.ts", "openapi.json", ...(migration ? [`migrations/${migration}`] : [])])
+  for (const expected of ["src/entities.json", "src/index.ts", "openapi.json", "client/api.types.ts", ...(migration ? [`migrations/${migration}`] : [])])
     if (!changed.includes(expected)) problems.push(`npm run add-entity did not write ${expected}`);
   if (existsSync(join(folder, "src", "privacy.generated.ts")) && !changed.includes("src/privacy.generated.ts"))
     problems.push("npm run add-entity did not write src/privacy.generated.ts");

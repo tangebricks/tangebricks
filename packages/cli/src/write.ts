@@ -171,7 +171,7 @@ export function cleanEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 /** Runs npm (or npx) in a folder with a clean environment. Returns the exit status, or the spawn error. */
 export function runNpm(
-  command: "npm" | "npx",
+  command: "npm" | "npx" | "node",
   args: string[],
   cwd: string,
   stdio: "inherit" | "pipe" = "inherit",

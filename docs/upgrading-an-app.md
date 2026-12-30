@@ -151,7 +151,7 @@ below.
 
 ## A brick held back
 
-The command never writes `wrangler.jsonc`, `.dev.vars.example`, `openapi.json`, `mcp-tools.json` or `scripts/`, and it
+The command never writes `wrangler.jsonc`, `.dev.vars.example`, `mcp-tools.json` or `scripts/`, and it
 does not decide who may do what. So it holds a brick back, with the reason, when its new release has:
 
 - new or changed bindings or secrets, required capabilities (`requires`), route prefixes, scheduled or queue triggers,
@@ -181,9 +181,11 @@ If other packages wait for that brick, npm cannot install it on its own either. 
 
 Some changes apply, but leave something for you:
 
-- a brick that adds or changes routes or MCP tools: `openapi.json` and `mcp-tools.json` are not
-  regenerated, so the API description and the tools list stay as they were until you update them (compare with a
-  fresh app as above);
+- a brick that adds or changes routes: the upgrade writes them into `openapi.json` and then the types of the
+  [typed client](typed-client.md). What you changed there stays, such as your description of an answer. When you and the
+  release changed the same part of a route, the route is left as it is and listed;
+- a brick that adds or changes MCP tools: `mcp-tools.json` is not regenerated, so the tools list stays as it was until
+  you update it (compare with a fresh app as above);
 - a permission a brick adds, with the roles that have it by default;
 - a new setting that has a default: the app runs with the default;
 - a brick whose own npm dependencies changed, other than `hono`: npm installs them for the brick, but the app's own pins

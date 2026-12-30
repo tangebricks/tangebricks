@@ -381,7 +381,7 @@ export function createConnectionRoutes({ dataSchemas }: ConnectionRoutesOptions)
     };
     const live = await livePaymentRefusal(db, project, write, data.value);
     if (live) return c.json(live, 403);
-    const unclaimed = authz.exists ? null : await claimProject(db, project, authz.orgId);
+    const unclaimed = authz.exists ? null : await claimProject(db, project, authz.orgId, { env: c.env, person: resolved.caller.userId });
     if (unclaimed) return c.json({ error: unclaimed.error }, unclaimed.status);
     const saved = await writeSecret({ env: c.env, project, orgId: authz.orgId, userId: resolved.caller.userId, held, write, nowIso });
     if (!saved.ok) return c.json(changedMeanwhile(data.ref), 409);
@@ -879,7 +879,7 @@ export function createConnectionRoutes({ dataSchemas }: ConnectionRoutesOptions)
     const requestId = `connreq_${project}_${appSlug}_${Date.now()}_${generateRandomBase64Url(6)}`;
     const connectUrl = `https://studio.tangebricks.local/projects/${encodeURIComponent(project)}/connections/new?app=${encodeURIComponent(appSlug)}&ref=${encodeURIComponent(suggestedRef)}`;
     const nowIso = new Date().toISOString();
-    const unclaimed = authz.exists ? null : await claimProject(db, project, authz.orgId);
+    const unclaimed = authz.exists ? null : await claimProject(db, project, authz.orgId, { env: c.env, person: resolved.caller.userId });
     if (unclaimed) return c.json({ error: unclaimed.error }, unclaimed.status);
 
     const requested = await db

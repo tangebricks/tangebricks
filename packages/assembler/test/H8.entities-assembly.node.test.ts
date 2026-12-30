@@ -264,10 +264,11 @@ describe("relations, date, money and longtext (story 1.18)", () => {
       description: "Relation to customers: the id of a customers in the same workspace",
       "x-relation": "customers",
     });
-    expect(schema.due_on).toEqual({ type: "string", format: "date" });
-    expect(schema.notes).toEqual({ type: "string", maxLength: 50_000 });
+    // Story 15.11: an optional field can be null, as the route takes and answers it.
+    expect(schema.due_on).toEqual({ type: ["string", "null"], format: "date" });
+    expect(schema.notes).toEqual({ type: ["string", "null"], maxLength: 50_000 });
     expect(schema.total).toMatchObject({
-      type: "object",
+      type: ["object", "null"],
       properties: { amount: { type: "integer" }, currency: { type: "string", enum: ["INR", "USD"] } },
       required: ["amount", "currency"],
     });

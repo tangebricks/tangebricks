@@ -7,8 +7,9 @@
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { sha256Hex } from "@tangebricks/assembler";
 import type { D1Like } from "@tangebricks/sdk";
+import type { UsageLimitSettings } from "./usage-limits.ts";
 
-export interface SignUpSettings {
+export interface SignUpSettings extends UsageLimitSettings {
   /** "open" (or unset): anyone may sign up. "invite-only": only an invited address may, others join the waiting list. */
   PX_SIGN_UP_MODE?: string;
   /** "required": an address is confirmed before an account is made, and before an older account changes anything. */

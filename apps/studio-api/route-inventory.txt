@@ -133,6 +133,7 @@ POST /api/orgs
     refuses 403 if resolved.caller.kind !== "session"
     test resolved.caller.kind !== "session" -> exits if resolved.caller.kind !== "session" with 403
     calls personalOrgCleanupStatements
+    refuses limited.status if limited
     calls recordStudioAuditLog
 GET /api/orgs
     runs m1 m2 m3 m4
@@ -185,6 +186,7 @@ POST /api/orgs/:orgId/members
     refuses refusal.status if refusal [when existing && targetUserId]
     guard auditMemberRefusal(db, resolved.caller, orgId, "org.member.add", targetUserId, refusal, { currentRole: existing.role, requestedRole: normalizedRole, callerRole: callerMember.role }, c.req.raw) [when existing && targetUserId && refusal]
     calls writeOrgInvite
+    refuses invite.status if invite && "error" in invite
     refuses 403 if !invite
 DELETE /api/orgs/:orgId/invites/:inviteId
     runs m1 m2 m3 m4
@@ -285,6 +287,7 @@ POST /api/orgs/:orgId/mcp-tokens
     test callerMember.role !== "owner" -> exits if targetMember.role === "owner" && callerMember.role !== "owner" with 403
     test targetMember.role === "viewer" -> no exit found on its result
     refuses 403 if projectRow.org_id !== orgId
+    refuses limited.status if limited
 DELETE /api/orgs/:orgId/mcp-tokens/:tokenId
     runs m1 m2 m3 m4
     csrf refused
@@ -338,6 +341,9 @@ POST /api/orgs/:orgId/projects
     refuses 403 if !callerMember
     refuses 403 if !canMutateProject(callerMember.role)
     guard canMutateProject(callerMember.role) -> exits if !canMutateProject(callerMember.role) with 403
+    refuses claim.refusal.status if !existing
+    refuses claim.refusal.status if claim.changes !== 1 [when !existing]
+    refuses claim.refusal.status if !holder && claim.refusal [when !existing && claim.changes !== 1]
 DELETE /api/orgs/:orgId
     runs m1 m2 m3 m4
     csrf refused
@@ -631,7 +637,7 @@ POST /api/projects/:project/secrets
     guard livePaymentRefusal(db, project, { ref: data.ref, app: appOrBrick, label: data.label, envScope, credentials: {} }, data.value) -> exits if live with 403
     refuses 403 if live
     refuses next.status if !next.ok
-    guard claimProject(db, project, authz.orgId) -> exits if unclaimed with unclaimed.status [when not (authz.exists)]
+    guard claimProject(db, project, authz.orgId, { env: c.env, person: resolved.caller.userId }) -> exits if unclaimed with unclaimed.status [when not (authz.exists)]
     refuses unclaimed.status if unclaimed
     refuses bind.status if data.bindTarget
     calls writeSecretRefs
@@ -700,7 +706,7 @@ POST /api/projects/:project/connections
     refuses next.status if !next.ok
     guard livePaymentRefusal(db, project, write, data.value) -> exits if live with 403
     refuses 403 if live
-    guard claimProject(db, project, authz.orgId) -> exits if unclaimed with unclaimed.status [when not (authz.exists)]
+    guard claimProject(db, project, authz.orgId, { env: c.env, person: resolved.caller.userId }) -> exits if unclaimed with unclaimed.status [when not (authz.exists)]
     refuses unclaimed.status if unclaimed
     calls recordStudioAuditLog
     refuses bind.status if data.bindTarget
@@ -752,7 +758,7 @@ POST /api/projects/:project/connections/requests
     guard authorizeProjectAccess(db, resolved.caller, project, "create", (rawJson && typeof rawJson === "object" && typeof (rawJson as { orgId?: unknown; }).orgId === "string" ? (rawJson as { orgId: string; }).orgId : undefined) ?? c.req.header("x-org-id"), "connect") -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
     calls recordStudioAuditLog
-    guard claimProject(db, project, authz.orgId) -> exits if unclaimed with unclaimed.status [when not (authz.exists)]
+    guard claimProject(db, project, authz.orgId, { env: c.env, person: resolved.caller.userId }) -> exits if unclaimed with unclaimed.status [when not (authz.exists)]
     refuses unclaimed.status if unclaimed
 POST /api/projects/:project/telemetry/webhook
     runs m1 m2 m3 m4
@@ -1114,7 +1120,7 @@ POST /api/projects/:project/sandbox/deploy
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", bodyData?.orgId ?? c.req.query("orgId") ?? c.req.header("x-org-id"), "deploy") -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
-    guard claimSandboxDeploy(db, c.req.raw, claimed) -> exits if !claim.ok with claim.status
+    guard claimSandboxDeploy(c.env, c.req.raw, claimed) -> exits if !claim.ok with claim.status
     refuses claim.status if !claim.ok
     refuses 403 if check.blocked
     refuses 403 if check.blocked
@@ -1474,10 +1480,10 @@ chooseSessionCreateOrg
     refuses its own answer if !memberships.some((m) => m.org_id === selected) [when selected]
     refuses its own answer if memberships.length === 0
 claimProject
-    body 5a425e69
+    body db48dc72
     guard refuseProjectName(db, project, orgId) -> exits if refusal with its own answer
 claimSandboxDeploy
-    body a53c2121
+    body c97f1190
 compareWithDatabase
     guard refuseUsedNames(db, plan, live)
     calls entityMigrations
@@ -1761,7 +1767,7 @@ refuseNonPlatformOperator
 refuseOtherOrgProject
     body 6d27560f
 refuseProjectName
-    body b42dd004
+    body 1e3c210c
 refuseRollbackTargetIfNotSucceeded
     body d0a72b47
     guard rollbackTargetRefusal(target) -> exits if !refusal with its own answer
@@ -1870,6 +1876,6 @@ writeOrgInvite
     calls inviteCallerRoles
     guard callerStillAllowedSql(roles) -> returned
     guard callerStillAllowedSql(owners) -> returned
-    guard callerStillAllowedSql(roles) -> exits if inserted.meta.changes > 0 with its own answer
+    guard callerStillAllowedSql(roles) -> exits if inserted.changes > 0 with its own answer
 writeSecretRefs
     calls recordStudioAuditLog
