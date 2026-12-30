@@ -82,6 +82,27 @@ function before(match: RegExp, then: () => Promise<unknown>): StudioApiEnv {
   return { ...studioEnv, STUDIO_DB: wrapped };
 }
 
+/** The database with `then` run just before the batch that deletes environments. */
+function beforeRepair(then: () => Promise<unknown>): StudioApiEnv["STUDIO_DB"] {
+  let repairing = false;
+  return new Proxy(db as any, {
+    get(target, key) {
+      const value = target[key];
+      if (key === "prepare")
+        return (sql: string) => {
+          repairing ||= sql.startsWith("DELETE FROM project_environments");
+          return target.prepare(sql);
+        };
+      if (key === "batch")
+        return async (statements: unknown[]) => {
+          if (repairing) await then();
+          return target.batch(statements);
+        };
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
 describe("project create", () => {
   test.each(["claimed by another organization", "removed"])("a name that was %s during the request is not set up", async (what) => {
     const [a, b] = [await org(), await org()];
@@ -177,10 +198,24 @@ describe("environments recorded under another organization", () => {
     expect(await all("SELECT 1 FROM projects WHERE project_id = 'no-such-project'")).toEqual([]);
   });
 
+  test("only the confirmed environments are removed: one that needs it since then stops the repair", async () => {
+    const w = await mismatched();
+    await db.prepare("UPDATE project_environments SET org_id = ? WHERE project_id = ? AND env_name = 'production'").bind(w.b.id, w.project).run();
+    const production = () => db.prepare("UPDATE project_environments SET org_id = ? WHERE project_id = ?").bind(w.a.id, w.project).run();
+    const only = { confirm: true, environments: ["preview"] };
+    const raced = await call(w.path, w.b.owner.token, only, { ...studioEnv, STUDIO_DB: beforeRepair(production) });
+    expect(raced.status, raced.text).toBe(409);
+    expect(await envRows(w.project)).toHaveLength(2);
+    expect((await audit(w.b.id)).filter((r) => r.action === "environment.repair_organization")).toEqual([]);
+    await db.prepare("UPDATE project_environments SET org_id = ? WHERE project_id = ? AND env_name = 'production'").bind(w.b.id, w.project).run();
+    expect((await call(w.path, w.b.owner.token, only)).body.removed).toEqual(["preview"]);
+    expect((await envRows(w.project)).map((r) => [r.env_name, r.org_id])).toEqual([["production", w.b.id]]);
+  });
+
   test("someone who stops being an owner during the request removes nothing and leaves no row that says so", async () => {
     const w = await mismatched();
     const demote = () => db.prepare("UPDATE studio_org_members SET role = 'admin' WHERE org_id = ? AND user_id = ?").bind(w.b.id, w.b.owner.id).run();
-    const res = await call(w.path, w.b.owner.token, CONFIRM, before(/SELECT env_name, deployed_rev, updated_at/, demote));
+    const res = await call(w.path, w.b.owner.token, CONFIRM, before(/^SELECT env_name FROM project_environments/, demote));
     expect(res.status, res.text).toBe(409);
     expect(await envRows(w.project)).toHaveLength(2);
     expect((await audit(w.b.id)).filter((r) => r.action === "environment.repair_organization")).toEqual([]);
@@ -188,6 +223,35 @@ describe("environments recorded under another organization", () => {
 });
 
 describe("deployment history", () => {
+  test("a restore point of another organization's deployment is not used", async () => {
+    const w = await world();
+    expect((await connect(w.b, w.project)).status).toBe(201);
+    const path = `/api/projects/${w.project}`;
+    const ops = [{ opId: "op-1", type: "enable_brick", brickId: "core-auth", config: { authProfile: "paid" } }];
+    expect((await call(`${path}/ops`, w.b.owner.token, { ops })).status).toBe(200);
+    const deploy = async () => (await call(`${path}/environments/preview/deploy`, w.b.owner.token, {})).body.deployId as string;
+    const [target] = [await deploy(), await deploy()];
+    const back = { targetDeploymentId: target, dryRun: true };
+    await call(`${path}/environments/preview/rollback`, w.b.owner.token, back);
+    const theirs = `dep-other-${w.project}`;
+    await db
+      .prepare(
+        `INSERT INTO deployments (deploy_id, project_id, org_id, env_name, revision, build_hash, code_hash, graph_hash, action, status, worker_url, version_id, database_id, actor_id, state_json, created_at)
+         VALUES (?, ?, ?, 'preview', 1, 'b', 'c', 'g', 'deploy', 'succeeded', 'https://x.example.test', 'v', 'their-database', 'u', '{}', '2026-01-01')`,
+      )
+      .bind(theirs, w.project, w.a.id)
+      .run();
+    await db
+      .prepare(
+        "INSERT INTO deploy_restore_points (project_id, env_name, deploy_id, database_id, bookmark, created_at) VALUES (?, 'preview', ?, 'their-database', 'bm', '2999-01-01')",
+      )
+      .bind(w.project, theirs)
+      .run();
+    const review = await call(`${path}/environments/preview/rollback`, w.b.owner.token, back);
+    expect([review.status, review.text], review.text).toEqual([200, expect.stringContaining("NO_RESTORE_POINT")]);
+    expect(review.text).not.toContain("their-database");
+  });
+
   test("a row of another organization is not listed and cannot be rolled back to", async () => {
     const w = await world();
     expect((await connect(w.b, w.project)).status).toBe(201);
@@ -321,9 +385,14 @@ describe("refused callers in the audit log", () => {
     ]);
     await refused(w.b.id, w.a.owner.id, "x.project", { projectId: w.project });
     expect((await audit(w.b.id)).at(-1)).toMatchObject({ project_id: w.project });
+    // One person takes three rows at most, whatever they try, so the next person is still seen.
+    for (let i = 0; i < 25; i++) await refused(w.b.id, w.a.owner.id, `x.${i}`);
+    expect((await audit(w.b.id)).length - start).toBe(3);
     for (let i = 0; i < 30; i++) await refused(w.b.id, `usr_${i}`);
-    expect((await audit(w.b.id)).length - start).toBe(20);
-    expect(await all("SELECT id FROM studio_audit_log WHERE org_id = ?", w.b.id)).toHaveLength(start + 20);
+    const listed = (await audit(w.b.id)).slice(start);
+    expect(listed.map((r) => r.actor_id).slice(3)).toEqual([...Array.from({ length: 17 }, (_, i) => `usr_${i}`), "studio"]);
+    expect(listed.at(-1)).toMatchObject({ action: "audit.outsiders_limited", status: "limited" });
+    expect(await all("SELECT id FROM studio_audit_log WHERE org_id = ?", w.b.id)).toHaveLength(start + 21);
   });
 
   test("a member's refusals are all recorded in full, whatever outsiders did", async () => {

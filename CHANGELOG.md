@@ -54,7 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rollback whose environment was removed meanwhile answers 409 `DEPLOYMENT_NOT_RECORDED` instead of success. When a
   Cloudflare token was connected but the log could not be written, the answer is still a success, with `notRecorded`.
 - **Studio's audit log keeps refusals of people outside the organization short.** Each shows who, the action and the reason,
-  once a day per person and action, and at most 20 a day in all. Refusals of members are recorded as before.
+  and there is a daily limit; a row says when it was reached. Refusals of members are recorded as before.
 - **Two sign-ins with the same GitHub or Google account at the same moment both work.** They could leave the user with a
   provider sign-in that no longer worked; core-auth 3.0.0's migration repairs that.
 - **The reference app shows a form only when it is its turn.** "Enter your code" and others were on the page all the time.

@@ -11535,6 +11535,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         `SELECT deploy_id, database_id, bookmark, created_at
          FROM deploy_restore_points
          WHERE project_id = ? AND env_name = ? AND deploy_id != ? AND created_at >= ?
+           AND NOT EXISTS (SELECT 1 FROM deployments WHERE deployments.deploy_id = deploy_restore_points.deploy_id AND NOT ${DEPLOYMENT_OF_PROJECT_ORG})
          ORDER BY created_at ASC, rowid ASC
          LIMIT 1`,
       )

@@ -667,6 +667,18 @@ export const STUDIO_ROUTE_PARITY_RULES: ReadonlyArray<UIRouteParityRule> = [
   },
   {
     method: "GET",
+    path: "/api/projects/:project/environment-repair",
+    category: "human_only_custody_or_transport",
+    rationale: "Story 14.26: what removing environments recorded under another organization loses; only a signed-in owner may (tokens are refused)",
+  },
+  {
+    method: "POST",
+    path: "/api/projects/:project/environment-repair",
+    category: "human_only_custody_or_transport",
+    rationale: "Story 14.26: removes environments recorded under another organization; only a signed-in owner may (tokens are refused)",
+  },
+  {
+    method: "GET",
     path: "/api/projects/:project/settings/retention",
     category: "human_only_custody_or_transport",
     rationale: "Project retention and privacy redaction settings query endpoint",

@@ -137,10 +137,9 @@ export async function fetchGitHubSignInOffered(): Promise<boolean> {
 
 /**
  * Starts the sign-in with GitHub and answers GitHub's address for it. GitHub sends the browser back to `redirect`, a path
- * of Studio, or to the sign-in page with `?error=` when the sign-in was cancelled or refused.
+ * of Studio (whose address is `origin`), or to the sign-in page with `?error=` when the sign-in was cancelled or refused.
  */
-export async function startGitHubSignIn(redirect: string | undefined): Promise<string> {
-  const { origin } = window.location;
+export async function startGitHubSignIn(origin: string, redirect: string | undefined): Promise<string> {
   const res = await studioFetch("/api/auth/sign-in/social", {
     method: "POST",
     headers: { "content-type": "application/json" },

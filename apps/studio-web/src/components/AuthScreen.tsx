@@ -1,7 +1,7 @@
 import { GithubLogoIcon } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { fetchGitHubSignInOffered, fetchStudioOrgs, fetchStudioProjects, signInWithEmail, signUpWithEmail, startGitHubSignIn } from "../api.ts";
+import { fetchGitHubSignInOffered, fetchStudioOrgs, fetchStudioProjects, signInWithEmail, signUpWithEmail } from "../api.ts";
 import { AUTH_COPY } from "../copy/auth.ts";
 import { BrandMark } from "./brand-mark.tsx";
 import { useStudioStore } from "../store.ts";
@@ -27,7 +27,14 @@ const MODE_BUTTON = cn(
 /** What GitHub or the server answered when the person did not want the sign-in after all. */
 const CANCELLED = ["access_denied", "user_cancelled_authorize"];
 
-export function AuthScreen({ redirect, providerError }: { redirect?: string; providerError?: string }) {
+interface AuthScreenProps {
+  /** Starts the sign-in with GitHub and leaves for its page. Without it the button is not shown. */
+  onGitHub?: () => Promise<void>;
+  /** Why a sign-in with GitHub came back without a session. */
+  providerError?: string;
+}
+
+export function AuthScreen({ onGitHub, providerError }: AuthScreenProps) {
   const [mode, setMode] = useState<Mode>("signin");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -54,12 +61,12 @@ export function AuthScreen({ redirect, providerError }: { redirect?: string; pro
   }, []);
 
   const handleGithub = async () => {
-    if (startingGithub) return;
+    if (startingGithub || !onGitHub) return;
     setError(null);
     setGithubError(null);
     setStartingGithub(true);
     try {
-      window.location.assign(await startGitHubSignIn(redirect));
+      await onGitHub();
     } catch (err) {
       setGithubError(err instanceof Error ? err.message : AUTH_COPY.fallbackError);
     } finally {
@@ -169,7 +176,7 @@ export function AuthScreen({ redirect, providerError }: { redirect?: string; pro
             </Button>
           </form>
 
-          {githubOffered ? (
+          {githubOffered && onGitHub ? (
             <>
               <div className="flex items-center gap-3" aria-hidden="true">
                 <span className="h-px flex-1 bg-border-1" />

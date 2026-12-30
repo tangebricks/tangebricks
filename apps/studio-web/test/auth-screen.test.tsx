@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { startGitHubSignIn } from "../src/api.ts";
 import { AuthScreen } from "../src/components/AuthScreen.tsx";
 import { AUTH_COPY } from "../src/copy/auth.ts";
 import { useStudioStore } from "../src/store.ts";
@@ -78,21 +79,22 @@ describe("the sign-in screen", () => {
       started.push(init!);
       return json({ code: "PROVIDER_NOT_FOUND", message: "Provider not found" }, 404);
     });
-    const { unmount } = render(<AuthScreen />);
+    const { unmount } = render(<AuthScreen onGitHub={async () => {}} />);
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(screen.queryByTestId("auth-github-button")).toBeNull();
     unmount();
 
     social = ["github"];
-    render(<AuthScreen redirect="/projects/acme?tab=logs" />);
+    const onGitHub = async () => void (await startGitHubSignIn("https://studio.example.test", "/projects/acme?tab=logs"));
+    render(<AuthScreen onGitHub={onGitHub} />);
     fireEvent.click(await screen.findByTestId("auth-github-button"));
     expect((await screen.findByTestId("auth-error")).textContent).toContain("Provider not found");
     expect(started.map((init) => init.method)).toEqual(["POST"]);
     expect(JSON.parse(String(started[0]!.body))).toEqual({
       provider: "github",
-      callbackURL: `${location.origin}/projects/acme?tab=logs`,
-      errorCallbackURL: `${location.origin}/sign-in?redirect=%2Fprojects%2Facme%3Ftab%3Dlogs`,
+      callbackURL: `https://studio.example.test/projects/acme?tab=logs`,
+      errorCallbackURL: `https://studio.example.test/sign-in?redirect=%2Fprojects%2Facme%3Ftab%3Dlogs`,
     });
   });
 });

@@ -265,6 +265,10 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
   RECHECK_TAKES_NO_TOKEN: { sentence: "A Re-check checks the saved token.", fix: "To use another token, choose Replace token." },
   INVALID_RECHECK_BODY: { sentence: "Studio couldn't read that Re-check.", fix: "Reload the page, then run Re-check again." },
   REVOKE_FAILED: { sentence: "Studio couldn't remove the replaced Cloudflare token, so it still works.", fix: "Delete it in Cloudflare." },
+  DEPLOYMENT_NOT_RECORDED: {
+    sentence: "The app was changed on Cloudflare, but Studio couldn't record it: this environment was removed meanwhile.",
+    fix: "Connect Cloudflare again and deploy, or delete the app in Cloudflare.",
+  },
   ENVIRONMENT_ORG_CONFLICT: {
     sentence: "This project's saved deploy settings are recorded under a different organization, so Studio does not use them.",
     fix: "An owner can remove them through the API (environment-repair), then connect Cloudflare again.",

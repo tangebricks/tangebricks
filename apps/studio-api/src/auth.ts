@@ -461,13 +461,14 @@ async function computeAuditIpHash(request?: Request | null, explicitIpHash?: str
   return `sha256:${digest.slice(0, 16)}`;
 }
 
-/** Refused callers from outside an organization: how many rows a day its log takes from all of them together. */
-const OUTSIDER_AUDIT_ROWS_PER_DAY = 20;
+/** Refused callers from outside an organization: how many rows a day its log takes from one person, and from all together. */
+const OUTSIDER_AUDIT_ROWS_PER_DAY = { person: 3, all: 20 };
 
 /**
  * Records `entry` in its organization's log. A refusal of someone who is not in that organization is recorded there too, so
- * its people see who tried, but shortly: the action and the reason, once a day per person and action, and at most
- * OUTSIDER_AUDIT_ROWS_PER_DAY in all. Nothing the caller wrote goes along, only a project that is the organization's.
+ * its people see who tried, but shortly: the action and the reason, once a day per person and action, and only
+ * OUTSIDER_AUDIT_ROWS_PER_DAY rows; one more row says when the last of them was used. Nothing the caller wrote goes along,
+ * only a project or an MCP token that is the organization's.
  */
 export async function recordStudioAuditLog(db: D1Like, entry: StudioAuditLogInput): Promise<void> {
   await ensureStudioD1Schema(db);
@@ -475,28 +476,46 @@ export async function recordStudioAuditLog(db: D1Like, entry: StudioAuditLogInpu
     await db.batch(await studioAuditLogStatements(db, entry));
     return;
   }
-  const project = entry.projectId
-    ? await db.prepare("SELECT project_id FROM projects WHERE project_id = ? AND org_id = ?").bind(entry.projectId, entry.orgId).first<{ project_id: string }>()
-    : null;
-  const code = entry.details?.code ?? entry.metadata?.code;
   const { orgId, actorType, actorId, action, status, ipHash, request } = entry;
-  const details = { ...(typeof code === "string" ? { code } : {}), outsider: true };
+  const project = entry.projectId
+    ? await db.prepare("SELECT project_id FROM projects WHERE project_id = ? AND org_id = ?").bind(entry.projectId, orgId).first<{ project_id: string }>()
+    : null;
+  const { code, tokenId } = { ...entry.details, ...entry.metadata };
+  const ownToken = typeof tokenId === "string" && (await isOrgActor(db, orgId, tokenId)) ? tokenId : null;
+  const details = { ...(typeof code === "string" ? { code } : {}), ...(ownToken ? { tokenId: ownToken } : {}), outsider: true };
   const today = `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`;
-  await db.batch(
-    await studioAuditLogStatements(
+  const outsiders = "SELECT COUNT(*) FROM studio_audit_logs WHERE org_id = ?1 AND ts >= ?2 AND json_extract(metadata_json, '$.outsider') = 1";
+  await db.batch([
+    ...(await studioAuditLogStatements(
       db,
-      { orgId, projectId: project?.project_id ?? null, actorType, actorId, action, status, ipHash, request, details },
+      { orgId, projectId: project?.project_id ?? null, targetRef: ownToken, actorType, actorId, action, status, ipHash, request, details },
       {
         sql: `(?1 = 'unassigned' OR EXISTS (SELECT 1 FROM studio_orgs WHERE id = ?1))
-          AND (SELECT COUNT(*) FROM studio_audit_logs WHERE org_id = ?1 AND ts >= ?2 AND json_extract(metadata_json, '$.outsider') = 1) < ?3
-          AND NOT EXISTS (SELECT 1 FROM studio_audit_logs WHERE org_id = ?1 AND ts >= ?2 AND actor_id = ?4 AND action = ?5 AND json_extract(metadata_json, '$.outsider') = 1)`,
-        binds: [orgId, today, OUTSIDER_AUDIT_ROWS_PER_DAY, actorId, action],
+          AND (${outsiders}) < ?3 AND (${outsiders} AND actor_id = ?4) < ?5 AND (${outsiders} AND actor_id = ?4 AND action = ?6) = 0`,
+        binds: [orgId, today, OUTSIDER_AUDIT_ROWS_PER_DAY.all, actorId, OUTSIDER_AUDIT_ROWS_PER_DAY.person, action],
       },
-    ),
-  );
+    )),
+    ...(await studioAuditLogStatements(
+      db,
+      {
+        orgId,
+        actorType: "agent",
+        actorId: "studio",
+        action: OUTSIDER_LIMIT_ACTION,
+        status: "limited",
+        details: { message: "This log lists no more refusals of people outside the organization today." },
+      },
+      {
+        sql: `(${outsiders}) >= ?3 AND NOT EXISTS (SELECT 1 FROM studio_audit_logs WHERE org_id = ?1 AND ts >= ?2 AND action = ?4)`,
+        binds: [orgId, today, OUTSIDER_AUDIT_ROWS_PER_DAY.all, OUTSIDER_LIMIT_ACTION],
+      },
+    )),
+  ]);
 }
 
-/** Whether an audit row's actor (a user, or an MCP token) is one of the organization's. */
+const OUTSIDER_LIMIT_ACTION = "audit.outsiders_limited";
+
+/** Whether an id (of a user, or of an MCP token) is one of the organization's. */
 async function isOrgActor(db: D1Like, orgId: string, actorId: string): Promise<boolean> {
   const row = await db
     .prepare(

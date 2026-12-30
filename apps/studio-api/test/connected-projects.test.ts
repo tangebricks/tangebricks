@@ -15,6 +15,7 @@ import type { StudioApiEnv } from "../src/index.ts";
 import { buildFlipDateSql, buildRouteGroupTrafficSql, buildTimeline, floorToHourIso, summarizeTrafficRows } from "../src/connected-projects.ts";
 import { queryAnalyticsEngineSql, sharedRequestBudget } from "../../../packages/deploy/src/provisioner/cloudflare.ts";
 import { joinOrgDirectly } from "./org-member.ts";
+import { markDeployTokenVerificationStatus } from "../src/security/token-vault.ts";
 
 const rawEnv = env as unknown as StudioApiEnv;
 const studioDb = rawEnv.STUDIO_DB as D1Like;
@@ -992,7 +993,7 @@ describe("an analytics-only token is never a deploy target", () => {
 
   /** As after a Re-check that passed, so only a token's scopes decide here (an unchecked token is no deploy target either). */
   async function markChecked(ref: string): Promise<void> {
-    await studioDb.prepare("UPDATE deploy_tokens SET last_verified_at = ? WHERE token_ref = ?").bind(new Date().toISOString(), ref).run();
+    await markDeployTokenVerificationStatus(studioDb, ref, "active", undefined, { ok: true, status: "active", isGlobalApiKey: false, missingPermissions: [] });
   }
 
   async function saveAnalyticsToken(inOrg: string, token: string): Promise<string> {

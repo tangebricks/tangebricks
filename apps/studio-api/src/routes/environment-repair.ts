@@ -31,13 +31,13 @@ const KEPT = [
   "Everything in Cloudflare. Studio deletes no app and no database, and an app that runs keeps running.",
 ];
 
-/** The environments of `project` that are recorded under another organization than the project's, `orgId`. */
-async function misrecorded(db: D1Like, project: string, orgId: string) {
+/** The names of `project`'s environments that are recorded under another organization than the project's, `orgId`. */
+async function misrecorded(db: D1Like, project: string, orgId: string): Promise<string[]> {
   const rows = await db
-    .prepare("SELECT env_name, deployed_rev, updated_at FROM project_environments WHERE project_id = ? AND org_id <> ? ORDER BY env_name")
+    .prepare("SELECT env_name FROM project_environments WHERE project_id = ? AND org_id <> ? ORDER BY env_name")
     .bind(project, orgId)
-    .all<{ env_name: string; deployed_rev: number | null; updated_at: string }>();
-  return (rows.results ?? []).map((row) => ({ envName: row.env_name, deployed: row.deployed_rev !== null, updatedAt: row.updated_at }));
+    .all<{ env_name: string }>();
+  return (rows.results ?? []).map((row) => row.env_name);
 }
 
 /** The signed-in owner of the project's own organization, or the refusal. A read, so a project that does not exist is a 404. */
@@ -78,7 +78,7 @@ export function createEnvironmentRepairRoutes() {
     if (found instanceof Response) return found;
     const environments = await misrecorded(c.env.STUDIO_DB, found.project, found.orgId);
     if (environments.length === 0) return c.json({ project: found.project, needed: false, environments });
-    const confirmWith = { confirm: true, environments: environments.map((e) => e.envName) };
+    const confirmWith = { confirm: true, environments };
     return c.json({ project: found.project, needed: true, environments, lost: LOST, kept: KEPT, confirmWith });
   });
 
@@ -93,17 +93,18 @@ export function createEnvironmentRepairRoutes() {
 
     const environments = await misrecorded(db, project, orgId);
     const named = [...new Set(parsed.data.environments)].sort().join();
-    if (environments.map((e) => e.envName).join() !== named)
+    if (environments.join() !== named)
       return c.json(
         { error: { code: "REPAIR_CHANGED", message: "These are not the environments that need the repair now. Look again before you confirm." } },
         409,
       );
 
-    // One transaction: the audit row, then the rows it is about. Both ask again whether the caller is an owner of the
-    // project's organization, so neither happens when that, or the rows, changed meanwhile.
+    // One transaction: the audit row, then the rows it is about. Both ask the same again: the caller is an owner of the
+    // project's organization, and the rows are exactly the confirmed ones. So either both happen or neither.
     const when = `EXISTS (SELECT 1 FROM projects p JOIN studio_org_members m ON m.org_id = p.org_id AND m.user_id = ?1 AND m.role = 'owner'
-        WHERE p.project_id = ?2 AND p.org_id = ?3)`;
-    const binds = [caller.userId, project, orgId];
+        WHERE p.project_id = ?2 AND p.org_id = ?3)
+      AND ?4 = (SELECT group_concat(env_name) FROM (SELECT env_name FROM project_environments WHERE project_id = ?2 AND org_id <> ?3 ORDER BY env_name))`;
+    const binds = [caller.userId, project, orgId, named];
     const audit = await studioAuditLogStatements(
       db,
       {
@@ -116,7 +117,7 @@ export function createEnvironmentRepairRoutes() {
         details: { removed: environments },
         request: c.req.raw,
       },
-      { sql: `${when} AND (SELECT COUNT(*) FROM project_environments WHERE project_id = ?2 AND org_id <> ?3) = ${environments.length}`, binds },
+      { sql: when, binds },
     );
     const results = await db.batch([
       ...audit,
