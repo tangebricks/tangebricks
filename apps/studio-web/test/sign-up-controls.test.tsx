@@ -109,3 +109,11 @@ it("confirms the address of an older account, and shows what the server said whe
   confirm();
   await waitFor(() => expect(useStudioStore.getState().user?.confirmEmail).toBe(false));
 });
+
+it("opens Studio when there is nothing to confirm any more", async () => {
+  serve({}, { "/me/email/start": () => json({ ok: true, needed: false }) });
+  useStudioStore.setState({ user: { id: "usr_1", name: "Asha", email: "asha@example.com", confirmEmail: true } } as never);
+  render(<ConfirmEmail />);
+  fireEvent.click(screen.getByRole("button", { name: SIGN_UP_COPY.sendCode }));
+  await waitFor(() => expect(useStudioStore.getState().user?.confirmEmail).toBe(false));
+});

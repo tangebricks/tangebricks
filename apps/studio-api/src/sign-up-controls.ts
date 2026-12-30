@@ -112,37 +112,40 @@ export async function sendEmail(env: Env, to: string, subject: string, text: str
   }
 }
 
+/** The codes of an account are its own: what a stranger does with the same address at sign-up does not touch them. */
+export const accountKey = (userId: string, email: string): string => `account ${userId} ${normalizeEmail(email)}`;
+
 /**
- * Makes a new code for `email`; the one before it stops working. Also for an address that is not sent one: a wrong guess then
+ * Makes a new code for `owner` (an address that signs up, or `accountKey`); the one before it stops working. Also for an address that is not sent one: a wrong guess then
  * does the same work for every address that was asked for, so its time does not tell which of them has a code.
  */
-export async function makeCode(env: Env, email: string): Promise<string> {
+export async function makeCode(env: Env, owner: string): Promise<string> {
   const code = Array.from(crypto.getRandomValues(new Uint32Array(8)), (n) => n % 10).join("");
   await env.STUDIO_DB.prepare(
     `INSERT INTO studio_sign_up_codes (address_hash, code_hash, attempts, expires_at) VALUES (?1, ?2, 0, ?3)
      ON CONFLICT(address_hash) DO UPDATE SET code_hash = ?2, attempts = 0, expires_at = ?3`,
   )
-    .bind(await digest(env, email), await digest(env, email, code), new Date(Date.now() + CODE_MINUTES * 60_000).toISOString())
+    .bind(await digest(env, owner), await digest(env, owner, code), new Date(Date.now() + CODE_MINUTES * 60_000).toISOString())
     .run();
   return code;
 }
 
-export async function sendCode(env: Env, email: string): Promise<void> {
-  const code = await makeCode(env, email);
+export async function sendCode(env: Env, email: string, owner = email): Promise<void> {
+  const code = await makeCode(env, owner);
   const text = `Your code for Tangebricks Studio is ${code}\n\nIt works once, for ${CODE_MINUTES} minutes. If you did not ask for it, ignore this email: nothing happens without the code.`;
   await sendEmail(env, email, "Your Tangebricks Studio code", text);
 }
 
-/** Whether `code` is the one sent to `email`. A guess is counted in the statement that reads the code, and a code works once. */
-export async function useCode(env: Env, email: string, code: string | null | undefined): Promise<boolean> {
+/** Whether `code` is the one made for `owner`. A guess is counted in the statement that reads the code, and a code works once. */
+export async function useCode(env: Env, owner: string, code: string | null | undefined): Promise<boolean> {
   if (!code || !/^\d{8}$/.test(code.trim())) return false;
   const db = env.STUDIO_DB;
-  const address = await digest(env, email);
+  const address = await digest(env, owner);
   const row = await db
     .prepare("UPDATE studio_sign_up_codes SET attempts = attempts + 1 WHERE address_hash = ? AND expires_at > ? AND attempts < ? RETURNING code_hash")
     .bind(address, now(), CODE_ATTEMPTS)
     .first<{ code_hash: string }>();
-  const given = await digest(env, email, code.trim());
+  const given = await digest(env, owner, code.trim());
   if (row?.code_hash !== given) return false;
   const used = await db.prepare("DELETE FROM studio_sign_up_codes WHERE address_hash = ? AND code_hash = ?").bind(address, given).run();
   return used.meta.changes > 0;

@@ -62,7 +62,7 @@ POST /api/me/email/confirm
     refuses 401 if !resolved.ok
     refuses 403 if resolved.caller.kind !== "session"
     test resolved.caller.kind !== "session" -> exits if resolved.caller.kind !== "session" with 403
-    refuses 403 if !parsed.success || !(await controls.useCode(c.env, controls.normalizeEmail(email), parsed.data.code))
+    refuses 403 if !parsed.success || !(await controls.useCode(c.env, controls.accountKey(userId, email), parsed.data.code))
 GET /api/admin/sign-up
     runs m1 m2 m3 m4
     calls asOperator

@@ -128,14 +128,14 @@ export function createSignUpRoutes(): Hono<{ Bindings: StudioApiEnv }> {
     if (!resolved.ok) return c.json({ error: resolved.error }, 401);
     if (resolved.caller.kind !== "session")
       return c.json({ error: { code: "FORBIDDEN_TOKEN_CALLER", message: "Only a signed-in person can confirm an address" } }, 403);
-    if (!controls.canSendEmail(c.env)) return c.json({ error: controls.REFUSALS.noEmail }, 503);
     const { userId, email } = resolved.caller;
     const db = c.env.STUDIO_DB;
     if (!controls.verifiedEmailRequired(c.env) || (await controls.hasVerifiedEmail(db, userId))) return c.json({ ok: true, needed: false });
+    if (!controls.canSendEmail(c.env)) return c.json({ error: controls.REFUSALS.noEmail }, 503);
     const { limit, windowSeconds } = effectiveRateLimit(PER_ACCOUNT, c.env.PX_RATE_LIMITS);
     const asked = await hitRateLimit(db, await rateLimitStorageKey(PER_ACCOUNT.bucket, userId), limit, windowSeconds);
     if (!asked.allowed) return c.json({ error: { code: "RATE_LIMITED", message: "You asked for many codes. Wait an hour, then ask again." } }, 429);
-    await controls.sendCode(c.env, controls.normalizeEmail(email));
+    await controls.sendCode(c.env, controls.normalizeEmail(email), controls.accountKey(userId, email));
     return c.json({ ok: true }, 202);
   });
 
@@ -146,7 +146,7 @@ export function createSignUpRoutes(): Hono<{ Bindings: StudioApiEnv }> {
       return c.json({ error: { code: "FORBIDDEN_TOKEN_CALLER", message: "Only a signed-in person can confirm an address" } }, 403);
     const parsed = CodeSchema.safeParse(await body(c));
     const { userId, email } = resolved.caller;
-    if (!parsed.success || !(await controls.useCode(c.env, controls.normalizeEmail(email), parsed.data.code))) {
+    if (!parsed.success || !(await controls.useCode(c.env, controls.accountKey(userId, email), parsed.data.code))) {
       return c.json({ error: controls.REFUSALS.code }, 403);
     }
     await c.env.STUDIO_DB.prepare('UPDATE "user" SET "emailVerified" = 1 WHERE "id" = ? AND "email" = ?').bind(userId, email).run();

@@ -144,14 +144,14 @@ export async function fetchSignInMethods(): Promise<SignInMethods> {
   }
 }
 
-async function postOrThrow(path: string, body: unknown, headers: Record<string, string> = {}): Promise<void> {
+async function postOrThrow(path: string, body: unknown, headers: Record<string, string> = {}): Promise<unknown> {
   const res = await studioFetch(path, {
     method: "POST",
     headers: { "content-type": "application/json", ...headers },
     credentials: "include",
     body: JSON.stringify(body),
   });
-  if (res.ok) return;
+  if (res.ok) return res.json().catch(() => null);
   const answer = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
   if (res.status === 429) throw new Error(SIGN_UP_COPY.tooMany);
   throw new Error(answer?.error?.message ?? `The request failed (${res.status})`);
@@ -161,7 +161,8 @@ const botHeader = (botToken: string | null | undefined): Record<string, string> 
 
 /** Asks for a code by email, or for a place on the waiting list. The answer is the same for every address. */
 export const startSignUp = (email: string, botToken: string | null) => postOrThrow("/api/sign-up/start", { email }, botHeader(botToken));
-export const sendConfirmCode = () => postOrThrow("/api/me/email/start", {});
+/** False when there is nothing to confirm any more, so no code was sent. */
+export const sendConfirmCode = async () => ((await postOrThrow("/api/me/email/start", {})) as { needed?: boolean } | null)?.needed !== false;
 export const confirmEmail = (code: string) => postOrThrow("/api/me/email/confirm", { code });
 
 /**
@@ -194,6 +195,7 @@ export async function signUpWithEmail(
     credentials: "include",
     body: JSON.stringify(input),
   });
+  if (res.status === 429) throw new Error(SIGN_UP_COPY.tooMany);
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as {
       error?: { message?: string };

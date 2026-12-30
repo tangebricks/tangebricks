@@ -8,6 +8,7 @@ import { Button } from "../ui/button.tsx";
 import { Callout } from "../ui/callout.tsx";
 import { Field } from "../ui/field.tsx";
 import { Input } from "../ui/input.tsx";
+import { Toaster } from "../ui/toast.tsx";
 
 /**
  * Story 16.7: in place of Studio for an account whose address is not confirmed yet, in a Studio that asks for that. The server
@@ -34,16 +35,17 @@ export function ConfirmEmail() {
       setBusy(false);
     }
   };
+  const confirmed = () => useStudioStore.setState({ user: { ...user, confirmEmail: false } });
   const send = () =>
     run(async () => {
-      await sendConfirmCode();
-      setSent(true);
+      if (await sendConfirmCode()) setSent(true);
+      else confirmed();
     });
   const submit = (e: FormEvent) => {
     e.preventDefault();
     void run(async () => {
       await confirmEmail(code);
-      useStudioStore.setState({ user: { ...user, confirmEmail: false } });
+      confirmed();
     });
   };
 
@@ -78,6 +80,7 @@ export function ConfirmEmail() {
           {SIGN_UP_COPY.signOut}
         </Button>
       </form>
+      <Toaster />
     </main>
   );
 }

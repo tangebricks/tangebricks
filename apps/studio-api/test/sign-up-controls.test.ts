@@ -304,9 +304,14 @@ describe("a confirmed address", () => {
     expect((await browser.me()).confirmEmail).toBe(true);
 
     expect((await browser.send("POST", "/api/me/email/start", {})).status).toBe(202);
+    // A stranger who asks for a code with this address, and guesses, does not end the code of the account.
+    const own = codeFor(email);
+    await new Browser(VERIFIED).start(email);
+    for (let i = 0; i < 5; i++) await new Browser(VERIFIED).signUp(email, "00000000");
     expect((await browser.send("POST", "/api/me/email/confirm", { code: "1" })).json.error.code).toBe("SIGN_UP_CODE_WRONG");
-    expect((await browser.send("POST", "/api/me/email/confirm", { code: codeFor(email) })).status).toBe(200);
+    expect((await browser.send("POST", "/api/me/email/confirm", { code: own })).status).toBe(200);
     expect((await browser.me()).confirmEmail).toBeUndefined();
+    expect((await browser.send("POST", "/api/me/email/start", {})).json).toEqual({ ok: true, needed: false });
     expect((await browser.send("POST", "/api/orgs", { name: "Second" })).status).toBe(201);
     expect((await agent.send("POST", "/mcp", ping, bearer)).status).toBe(200);
     expect((await new Browser(VERIFIED).send("POST", "/api/me/email/confirm", { code: "12345678" })).status).toBe(401);
