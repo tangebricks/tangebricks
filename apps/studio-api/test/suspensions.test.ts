@@ -150,9 +150,12 @@ function everyRoute(ids: { orgId: string; project: string; userId: string }): Ar
   return [...seen].map((route) => route.split(" ") as [string, string]);
 }
 
-/** What answers everybody the same, signed in or not, and what is refused for everybody. */
+/**
+ * What answers everybody the same, signed in or not, and what is refused for everybody. The two sign-in callbacks do so for a
+ * state they do not know; that a suspended person's own one connects nothing is tested in cloudflare-sign-in.test.ts.
+ */
 const SAME_FOR_ALL =
-  /^(GET \/api\/(catalog|templates) 200|(GET|POST) \/api\/connections\/oauth\/slack\/callback 400 .*OAUTH_STATE_MISMATCH|\w+ \S+\/ledger 403 .*LEDGER_IMMUTABLE)/;
+  /^(GET \/api\/(catalog|templates) 200|(GET|POST) \/api\/connections\/oauth\/slack\/callback 400 .*OAUTH_STATE_MISMATCH|GET \/api\/cloudflare\/sign-in\/callback 303 $|\w+ \S+\/ledger 403 .*LEDGER_IMMUTABLE)/;
 
 describe("a suspended person", () => {
   it("gets nothing from any route but who they are and signing out, in every session, and all of it back after the undo", async () => {

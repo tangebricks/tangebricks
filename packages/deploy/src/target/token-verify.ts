@@ -67,6 +67,35 @@ export function inactiveTokenReport(
   };
 }
 
+/** Story 16.6: the report for an account connected by signing in at Cloudflare, from the rights it does not have. */
+export function signInReport(account: { id: string; name: string }, missing: readonly CloudflarePermissionScope[]): CloudflareTokenVerificationReport {
+  const remediationUrl = "https://dash.cloudflare.com/?to=/profile/access-management/authorization";
+  const lacks = PERMISSION_META.filter((meta) => missing.includes(meta.label));
+  return {
+    ok: lacks.length === 0,
+    status: "active",
+    isGlobalApiKey: false,
+    accountId: account.id,
+    accountName: account.name,
+    accounts: [{ id: account.id, name: account.name }],
+    permissions: PERMISSION_META.map((meta) => ({
+      id: meta.id,
+      label: meta.label,
+      required: true,
+      granted: !lacks.includes(meta),
+      remediationUrl,
+      ...(lacks.includes(meta) ? { plainError: meta.missingDiagnostic } : {}),
+    })),
+    missingPermissionIds: lacks.map((meta) => meta.id),
+    missingPermissionLabels: lacks.map((meta) => meta.label),
+    remediationUrl,
+    summaryMessage:
+      lacks.length === 0
+        ? `Connected to ${account.name} (${account.id}).`
+        : `Missing required permissions: ${lacks.map((meta) => meta.label).join(", ")}. You may not have them in this account yourself.`,
+  };
+}
+
 /**
  * Verifies a deploy token. With the HTTP client (createHttpCloudflareApiClient) this asks Cloudflare: GET
  * /accounts/{id}/tokens/verify, then the token's permission groups, or a harmless read per capability when the token may not

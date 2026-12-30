@@ -135,6 +135,9 @@ export interface StudioApiEnv extends SignUpSettings {
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
   __OAUTH_FETCHER?: typeof fetch;
+  /** Story 16.6: this Studio's OAuth client at Cloudflare. Without both, people connect with a pasted API token only. */
+  PX_CLOUDFLARE_OAUTH_CLIENT_ID?: string;
+  PX_CLOUDFLARE_OAUTH_CLIENT_SECRET?: string;
 }
 
 export interface AuthorAttribution {
@@ -801,6 +804,19 @@ CREATE TABLE IF NOT EXISTS studio_oauth_states (
   client_id TEXT
 );
 
+CREATE TABLE IF NOT EXISTS cloudflare_sign_ins (
+  state_hash TEXT PRIMARY KEY,
+  org_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  project_id TEXT,
+  replace_token_ref TEXT,
+  code_verifier TEXT NOT NULL,
+  redirect_uri TEXT NOT NULL,
+  client_id TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS studio_oauth_clients (
   org_id TEXT NOT NULL,
   app TEXT NOT NULL,
@@ -1002,6 +1018,13 @@ const STUDIO_ADDED_COLUMNS: readonly AddedColumn[] = [
   { table: "projects", column: "display_name", type: "TEXT" },
   { table: "projects", column: "unique_id", type: "TEXT" },
   { table: "studio_oauth_states", column: "client_id", type: "TEXT" },
+  // Story 16.6: a Cloudflare sign-in (auth_kind 'oauth'; null is a pasted token), see migration 0026.
+  { table: "deploy_tokens", column: "auth_kind", type: "TEXT" },
+  { table: "deploy_tokens", column: "oauth_client_id", type: "TEXT" },
+  { table: "deploy_tokens", column: "oauth_expires_at", type: "TEXT" },
+  { table: "deploy_tokens", column: "oauth_lock", type: "TEXT" },
+  { table: "deploy_tokens", column: "oauth_lock_until", type: "TEXT" },
+  { table: "deploy_tokens", column: "oauth_choice_json", type: "TEXT" },
 ];
 
 /**
@@ -1115,6 +1138,9 @@ export async function ensureStudioD1Schema(db: D1Like): Promise<void> {
     db.prepare("CREATE INDEX IF NOT EXISTS studio_connections_metadata_project_idx ON studio_connections_metadata(project_id, org_id)"),
     db.prepare(
       "CREATE TABLE IF NOT EXISTS studio_oauth_states (state TEXT PRIMARY KEY, org_id TEXT NOT NULL, project_id TEXT NOT NULL, app TEXT NOT NULL, ref TEXT NOT NULL, label TEXT NOT NULL, env_scope TEXT NOT NULL DEFAULT 'preview', workspace_id TEXT NOT NULL DEFAULT 'default', code_verifier TEXT NOT NULL, code_challenge TEXT NOT NULL, scopes_json TEXT NOT NULL DEFAULT '[]', redirect_uri TEXT NOT NULL, created_by TEXT NOT NULL, expires_at TEXT NOT NULL, created_at TEXT NOT NULL, client_id TEXT)",
+    ),
+    db.prepare(
+      "CREATE TABLE IF NOT EXISTS cloudflare_sign_ins (state_hash TEXT PRIMARY KEY, org_id TEXT NOT NULL, user_id TEXT NOT NULL, session_id TEXT NOT NULL, project_id TEXT, replace_token_ref TEXT, code_verifier TEXT NOT NULL, redirect_uri TEXT NOT NULL, client_id TEXT NOT NULL, expires_at TEXT NOT NULL)",
     ),
     db.prepare(
       "CREATE TABLE IF NOT EXISTS studio_oauth_clients (org_id TEXT NOT NULL, app TEXT NOT NULL, client_id TEXT NOT NULL, ciphertext_b64 TEXT NOT NULL, iv_b64 TEXT NOT NULL, updated_by TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (org_id, app))",

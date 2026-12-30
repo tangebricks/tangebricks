@@ -1012,9 +1012,45 @@ POST /api/orgs/:orgId/cloudflare-tokens/:tokenRef/recheck
     guard refuseConnectingProject(db, orgId, requestedProject) -> exits if refusal with refusal.status [when requestedProject]
     refuses refusal.status if refusal [when requestedProject]
     calls recordStudioAuditLog
-    guard verifyDeployTokenForRoute(c.env, tokenToVerify, existingMeta.accountId, appOptions.deploy) -> exits if !recheckVerified.ok with its own answer
+    guard verifySignInForRoute(c.env, tokenToVerify, { id: existingMeta.accountId, name: existingMeta.accountName, rights: existingMeta.scopes }, appOptions.deploy) -> exits if !recheckVerified.ok with its own answer [when existingMeta.signedIn]
+    guard verifyDeployTokenForRoute(c.env, tokenToVerify, existingMeta.accountId, appOptions.deploy) -> exits if !recheckVerified.ok with its own answer [when not (existingMeta.signedIn)]
     calls completeTokenConnection
     calls discardedWhileChecked
+POST /api/orgs/:orgId/cloudflare-sign-in/start
+    runs m1 m2 m3 m4
+    csrf refused
+    guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
+    refuses 401 if !resolved.ok
+    guard cloudflareConnectRefusal(db, resolved.caller, orgId, projectId) -> exits if refused with refused.status
+    refuses refused.status if refused
+    calls auditSignIn
+GET /api/cloudflare/sign-in/callback
+    runs m1 m2 m3 m4
+    guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with its own answer
+    calls auditSignIn
+    test caller.kind !== "session" -> exits if caller.kind !== "session" || caller.userId !== signIn.user_id || caller.sessionId !== signIn.session_id with its own answer
+    guard cloudflareConnectRefusal(db, caller, orgId, signIn.project_id) -> exits if refused with its own answer
+    calls refusedMeanwhile
+GET /api/cloudflare/sign-in/:tokenRef
+    runs m1 m2 m3 m4
+    guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
+    refuses 401 if !resolved.ok
+    calls unfinishedSignIn
+    guard cloudflareConnectRefusal(db, resolved.caller, pending.orgId, pending.choice.projectId) -> exits if refused with refused.status
+    refuses refused.status if refused
+POST /api/cloudflare/sign-in/:tokenRef/account
+    runs m1 m2 m3 m4
+    csrf refused
+    guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
+    refuses 401 if !resolved.ok
+    calls unfinishedSignIn
+    guard cloudflareConnectRefusal(db, caller, orgId, choice.projectId) -> exits if refused with refused.status
+    refuses refused.status if refused
+    calls auditSignIn
+    guard verifySignInForRoute(c.env, standIn, { ...account, rights: pending.scopes }, appOptions.deploy) -> exits if !verified.ok with its own answer
+    calls refusedMeanwhile
+    refuses refusedNow.status if refusedNow
+    calls completeTokenConnection
 POST /api/orgs/:orgId/connected-projects
     runs m1 m2 m3 m4
     csrf refused
@@ -1201,6 +1237,10 @@ POST /api/projects/:project/environments/:envName/rollback
     refuses authz.status if !authz.ok
     calls recordStudioAuditLog
     guard refuseRollbackTargetIfNotSucceeded(targetRow, caller, (entry) => recordStudioAuditLog(db, entry)) -> exits if notSucceeded with 422
+    refuses 403 if currentDeployedState.dataStateUnknown
+    refuses 403 if signIn.refusal [when currentDeployedState.dataStateUnknown]
+    refuses 403 if !live
+    refuses 403 if signIn.refusal [when !live]
     guard refuseRollback(409, "ROLLBACK_LIVE_CHANGED", `${envName} has a newer deploy (${rollbackFromDeploymentId ?? "none"}) than the one this rollback was reviewed against (${bodyData.expectedCurrentDeploymentId ?? "none"}). Nothing was changed; run the dry run again.`, { expectedCurrentDeploymentId: bodyData.expectedCurrentDeploymentId, currentDeploymentId: rollbackFromDeploymentId }) -> returned [when bodyData.dryRun !== true && bodyData.expectedCurrentDeploymentId !== undefined && bodyData.expectedCurrentDeploymentId !== rollbackFromDeploymentId]
     guard refuseRollback(422, "ROLLBACK_TARGET_NEEDS_MIGRATIONS", `${schema.note} Nothing was changed.`, { targetMigrationsMissing: schema.targetMigrationsMissing}) -> returned [when !schema.rollbackAllowed && bodyData.dryRun !== true]
     guard refuseRollback(409, dataRestore.code, `${dataRestore.reason} Nothing was changed; ${schema.codeOnlyAllowed ? "roll back without restoreData to revert the code only (the data is kept)." : `the code-only rollback is refused as well: ${schema.note}`}`) -> returned [when restoreData && !dataRestore.available]
@@ -1208,6 +1248,9 @@ POST /api/projects/:project/environments/:envName/rollback
     test resolved.caller.kind === "session" -> exits if restorePoint && dataRestore.available && resolved.caller.kind === "session" && bodyData.confirmDataLoss !== envName with "DATA_RESTORE_CONFIRMATION_REQUIRED"
     guard refuseRollback(422, "DATA_RESTORE_CONFIRMATION_REQUIRED", `${dataRestore.lossWindow} To restore the data, confirm by typing the environment's name ("${envName}") as confirmDataLoss. Nothing was changed.`, { lossWindow: dataRestore.lossWindow, takenAt: dataRestore.takenAt }) -> returned [when restorePoint && dataRestore.available && resolved.caller.kind === "session" && bodyData.confirmDataLoss !== envName]
     guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "rollback", env: envName, target: targetRow.deploy_id, blueprintRev: Number(currentSnapshot.revision ?? 0), planFingerprint: await sha256Hex(JSON.stringify({ from: rollbackFromDeploymentId ?? "none", accountId: envRecord.target.accountId, ...(restorePoint ? { restoreData: true, restorePointDeploymentId: restorePoint.deploymentId, bookmark: restorePoint.bookmark } : {}), ...(bodyData.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } : {})})), summary: { accountId: envRecord.target.accountId, accountName: envRecord.accountName, rollback: { kind: review.kind, dataKept: review.dataKept, summary: review.summary }, ...(restorePoint && dataRestore.available ? { restoreData: true, restorePointDeploymentId: restorePoint.deploymentId, dataRestore: { takenAt: dataRestore.takenAt, ago: dataRestore.ago, lossWindow: dataRestore.lossWindow, ...(dataRestore.retentionWarning ? { retentionWarning: dataRestore.retentionWarning } : {})}} : {}), migrationsSinceTarget: schema.migrationsSinceTarget.map((m) => m.name), targetDeploymentId: targetRow.deploy_id, rollbackFromDeploymentId, currentRevision: currentSnapshot.revision, targetRevision: targetSnapshot.revision, from: currentDeployRow ? { deploymentId: currentDeployRow.deploy_id, codeHash: currentDeployRow.code_hash, buildHash: currentDeployRow.build_hash } : null, to: { deploymentId: targetRow.deploy_id, codeHash: targetRow.code_hash, buildHash: targetRow.build_hash }, ...(bodyData.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades, acknowledgedMajors: acknowledgedMajors(liveLock.lock, targetLock.lock, bodyData.acknowledgeUpgrades)} : {})}}, bodyData.approvalId) -> exits if rollbackGate with its own answer
+    refuses error.code if restorePoint
+    refuses error.code if error instanceof CloudflareSignInError [when restorePoint]
+    guard refuseRollback(403, error.code, error.message) -> returned [when restorePoint && error instanceof CloudflareSignInError]
     guard refuseRollback(409, "RESTORE_POINT_UNVERIFIED", `Cloudflare did not confirm the D1 restore point taken at ${restorePoint.createdAt} (${why}); it may be past D1 Time Travel's retention. Nothing was changed${schema.codeOnlyAllowed ? "; roll back without restoreData to revert the code only (the data is kept)." : ", and the code-only rollback is refused as well; deploy a fix forward instead."}`) -> returned [when restorePoint]
     guard claimEnvironment(db, envRecord, deployId, false) -> no exit found on its result
     calls prepareRealWorkerUpload
@@ -1419,6 +1462,8 @@ auditMemberRefusal
     calls recordStudioAuditLog
 auditOrgOf
     test caller.kind === "mcp_token" -> exits if caller.kind === "mcp_token" with its own answer
+auditSignIn
+    calls recordStudioAuditLog
 authorizeOrgTokenCustody
     body b01093d2
     refuses its own answer if caller.kind === "mcp_token" && !options.allowMcpToken
@@ -1531,6 +1576,13 @@ claimSandboxDeploy
     body badd8184
 closeRemovedMemberSockets
     calls orgStoppedSql
+cloudflareConnectRefusal
+    body 901c9dfe
+    refuses its own answer if caller.kind !== "session" || caller.author.type === "agent"
+    test caller.kind !== "session" -> exits if caller.kind !== "session" || caller.author.type === "agent" with its own answer
+    test caller.author.type === "agent" -> exits if caller.kind !== "session" || caller.author.type === "agent" with its own answer
+    guard authorizeOrgTokenCustody(db, caller, orgId, "connect") -> exits if !authz.ok with its own answer
+    guard refuseConnectingProject(db, orgId, projectId) -> returned [when projectId]
 compareWithDatabase
     guard refuseUsedNames(db, plan, live)
     calls entityMigrations
@@ -1799,6 +1851,8 @@ moveApprovalOf
     refuses { status: built.status } if !built.ok
 normalizeOrgRole
     test role === "editor" -> exits if role === "editor" with its own answer
+notVerified
+    refuses { status: 403 } if error instanceof RequestGuardError
 orgStoppedSql
     sql `(${orgSuspendedSql(id)} OR ( EXISTS (SELECT 1 FROM studio_org_members sm JOIN studio_suspensions sp ON sp.kind = 'person' AND sp.id = sm.user_id WHERE sm.org_id = ${id}) AND NOT EXISTS (SELECT 1 FROM studio_org_members sm WHERE sm.org_id = ${id} AND NOT ${personSuspendedSql("sm.user_id")})))` -> returned
 organizationsOf
@@ -1884,6 +1938,10 @@ refuseUnseenMove
     guard refuseUnseen(body, sandbox, { what: "the sandbox ran when you opened the move", how: "Look at the sandbox, then move it." }) -> no exit found on its result
 refuseUsedNames
     body 3a472ba2
+refusedMeanwhile
+    guard resolveStudioCaller(c.env, c.req.raw) -> exits if !now.ok with its own answer
+    refuses its own answer if !now.ok
+    guard cloudflareConnectRefusal(c.env.STUDIO_DB, now.caller, orgId, projectId) -> returned
 releaseApproval
     calls recordStudioAuditLog
 removeMember
@@ -1961,12 +2019,17 @@ studioMcpToolList
     test caller.kind === "mcp_token" -> returned
 typeRefusal
     body 76b81fa4
+unfinishedSignIn
+    test caller.kind !== "session" -> exits if caller.kind !== "session" with its own answer
 upsertPushSubscription
     calls prunePushSubscriptions
 verifyDeployTokenForRoute
-    body 6c4453ee
+    body 2fb1c8f2
     guard verifyCloudflareToken(token, account || undefined, { client }) -> returned
-    refuses its own answer if error instanceof RequestGuardError
+    calls notVerified
+verifySignInForRoute
+    body 8675fde2
+    calls notVerified
 writeMcpTokenScopes
     test write.callerRole !== "owner" -> exits if ownerGuard && row.user_role === "owner" with its own answer
     sql `UPDATE studio_mcp_tokens SET scopes = ? WHERE id = ? AND org_id = ? AND revoked_at IS NULL AND scopes = ? AND ${callerStillAllowedSql(managers)} ${ownerGuard ? "AND NOT EXISTS (SELECT 1 FROM studio_org_members m WHERE m.org_id = studio_mcp_tokens.org_id AND m.user_id = studio_mcp_tokens.user_id AND m.role = 'owner')" : ""}` -> exits if res.meta.changes > 0 with its own answer
