@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-30T06:14:19.223Z",
+  "generatedAt": "2026-12-30T06:59:51.354Z",
   "scorecardPath": "docs/n8n-parity-scorecard.md",
   "totalInScope": 12,
   "passedInScope": 12,
@@ -131,8 +131,8 @@
     }
   ],
   "provenance": {
-    "generatedAt": "2026-12-30T06:14:19.223Z",
-    "gitSha": "fc5cc9b667ae7d71133406af84a2ddc53f65f0df",
+    "generatedAt": "2026-12-30T06:59:51.354Z",
+    "gitSha": "0be1580254ab1cd9b9e0005a10561e1fd7d90dc2",
     "gitDirty": false,
     "generator": "scripts/parity-scorecard.ts",
     "inputKind": "measured"
