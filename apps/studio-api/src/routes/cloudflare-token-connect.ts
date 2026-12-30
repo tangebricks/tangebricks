@@ -6,13 +6,15 @@ import type { D1Like } from "@tangebricks/sdk";
 import { authorizeOrgTokenCustody } from "../org-token-custody.ts";
 import { verifyDeployTokenForRoute } from "../deploy-token-verification.ts";
 import { recordStudioAuditLog, resolveStudioCaller } from "../auth.ts";
+import { refuseConnectingProject } from "../project-org.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
 import { studioDeployClientMode } from "../deploy-client.ts";
 import type { StudioDeployOptions } from "../deploy-client.ts";
 import { simulationHookRefusal } from "../security/simulation-hooks.ts";
 import {
-  clearDeployTokenPending,
+  DeployTokenVaultError,
+  connectPendingDeployToken,
   decryptToken,
   getDeployTokenMetadata,
   isExpiredPendingDeployToken,
@@ -20,9 +22,9 @@ import {
   markDeployTokenVerificationStatus,
   recordOnboardingFunnelEvent,
   revokeDeployToken,
+  revokePendingDeployToken,
   sealDeployToken,
   sweepExpiredPendingDeployTokens,
-  upsertProjectDeployEnvironments,
 } from "../security/token-vault.ts";
 import type { DeployTokenStatus } from "../security/token-vault.ts";
 import { inactiveTokenReport } from "../../../../packages/deploy/src/target.ts";
@@ -48,9 +50,57 @@ const VerifyAndSaveBodySchema = z.object({
   keepPending: z.boolean().optional(),
 });
 
+const RecheckBodySchema = z.object({
+  token: z.unknown().optional(),
+  simulatedStatus: z.enum(["active", "expired", "revoked", "disabled"]).optional(),
+  /** Story 11.11: for a pending token whose check passes: the project the sheet was opened on, and the token it replaces. */
+  projectId: z.string().max(128).optional(),
+  replaceTokenRef: z.string().max(128).optional(),
+});
+
+const DISCARDED_WHILE_CHECKED = {
+  error: { code: "PENDING_TOKEN_DISCARDED", message: "This token was removed while it was being checked. Paste it again." },
+};
+
+/** The parsed body; {} when the request has none, undefined when it is not JSON. */
+async function optionalJsonBody(request: { text(): Promise<string> }): Promise<unknown> {
+  const text = await request.text();
+  if (!text.trim()) return {};
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
- * Story 11.11: what connecting a verified token does, for a first save and for a pending token whose Re-check passed:
- * the replaced token is revoked, the org's projects deploy with this one, and the funnel and the audit log record it.
+ * Revokes the token a new one replaces, trying twice. Null when it is revoked; otherwise why not, for the answer and the
+ * audit log: the old token then still works, and its owner has to disconnect it. Another member's pending token is that
+ * member's own (as in the revoke route), so it reads as not found.
+ */
+async function revokeReplacedToken(db: D1Like, tokenRef: string, orgId: string, actorId: string): Promise<{ tokenRef: string; code: string } | null> {
+  let code = "REVOKE_FAILED";
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const meta = await getDeployTokenMetadata(db, tokenRef, orgId);
+      if (!meta || (meta.pending && meta.createdBy !== actorId)) return { tokenRef, code: "TOKEN_NOT_FOUND" };
+      if (meta.status !== "revoked") await revokeDeployToken(db, tokenRef, { orgId, actor: actorId, deployId: "replace" });
+      return null;
+    } catch (error) {
+      code = error instanceof DeployTokenVaultError ? error.code : "REVOKE_FAILED";
+      console.error("revoking the replaced Cloudflare token failed:", error instanceof Error ? error.message : error);
+    }
+  }
+  return { tokenRef, code };
+}
+
+/**
+ * Story 11.11: what connecting a verified (still pending) token does, for a first save and for a Re-check that passed:
+ * the org's projects deploy with this one, the replaced token is revoked, and the funnel and the audit log record it.
+ * `requestedProject` has passed refuseConnectingProject. An org with no project yet gets no environment: a project's
+ * own are made from the org's token when it is first opened. `notConnected` names the projects whose environments were
+ * not (both) written, and `replacedTokenNotRevoked` a replaced token that was not revoked. Null when the token was
+ * revoked meanwhile: nothing was connected.
  */
 async function completeTokenConnection(
   db: D1Like,
@@ -63,14 +113,6 @@ async function completeTokenConnection(
   },
 ) {
   const { orgId, metadata, requestedProject } = input;
-  if (input.replaceTokenRef && input.replaceTokenRef !== metadata.tokenRef) {
-    await revokeDeployToken(db, input.replaceTokenRef, {
-      orgId,
-      actor: input.actor.id,
-      deployId: "replace",
-    }).catch(() => {});
-  }
-
   const orgProjectRows = await db.prepare("SELECT project_id FROM projects WHERE org_id = ? ORDER BY project_id ASC").bind(orgId).all<{ project_id: string }>();
 
   const projectSet = new Set<string>();
@@ -80,34 +122,42 @@ async function completeTokenConnection(
   for (const r of orgProjectRows.results ?? []) {
     projectSet.add(r.project_id);
   }
-  if (projectSet.size === 0) {
-    projectSet.add("default-project");
-  }
 
-  const environments = await upsertProjectDeployEnvironments(db, {
+  const environments = await connectPendingDeployToken(db, {
     orgId,
     projectIds: [...projectSet],
     accountId: metadata.accountId,
     accountName: metadata.accountName,
     tokenRef: metadata.tokenRef,
   });
+  if (!environments) return null;
+  const notConnected = [...projectSet].filter((project) => environments.filter((e) => e.projectId === project).length < 2);
+
+  const replacedTokenNotRevoked =
+    input.replaceTokenRef && input.replaceTokenRef !== metadata.tokenRef ? await revokeReplacedToken(db, input.replaceTokenRef, orgId, input.actor.id) : null;
+  const problems = {
+    ...(notConnected.length > 0 ? { notConnected } : {}),
+    ...(replacedTokenNotRevoked ? { replacedTokenNotRevoked } : {}),
+  };
+  // The events are filed under the project only when it was connected.
+  const connectedProject = requestedProject && !notConnected.includes(requestedProject) ? requestedProject : null;
 
   await recordOnboardingFunnelEvent(db, {
     orgId,
-    projectId: requestedProject,
+    projectId: connectedProject,
     actorId: input.actor.id,
     step: "verification_succeeded",
     metadata: {
       tokenRef: metadata.tokenRef,
       accountId: metadata.accountId,
       accountName: metadata.accountName,
-      environments: ["preview", "production"],
+      environments: [...new Set(environments.map((e) => e.envName))],
     },
   });
 
   await recordStudioAuditLog(db, {
     orgId,
-    projectId: requestedProject,
+    projectId: connectedProject,
     actorType: input.actor.type,
     actorId: input.actor.id,
     action: "cloudflare_token.verify_and_save",
@@ -117,9 +167,10 @@ async function completeTokenConnection(
       accountId: metadata.accountId,
       accountName: metadata.accountName,
       tokenLast4: metadata.tokenLast4,
+      ...problems,
     },
   });
-  return environments;
+  return { environments, ...problems };
 }
 
 export function createCloudflareTokenConnectRoutes(appOptions: CloudflareTokenConnectRoutesOptions) {
@@ -184,7 +235,24 @@ export function createCloudflareTokenConnectRoutes(appOptions: CloudflareTokenCo
     }
 
     const plaintextToken = (parsed.data.token ?? parsed.data.apiToken ?? "").trim();
+    if (!plaintextToken) {
+      return c.json({ error: { code: "MISSING_TOKEN", message: "Provide a Cloudflare API token" } }, 400);
+    }
     const requestedProject = parsed.data.projectId?.trim() || parsed.data.project?.trim() || null;
+    if (requestedProject) {
+      const refusal = await refuseConnectingProject(db, orgId, requestedProject);
+      if (refusal) {
+        await recordStudioAuditLog(db, {
+          orgId,
+          actorType: resolved.caller.author.type,
+          actorId: resolved.caller.author.id,
+          action: "cloudflare_token.verify_and_save",
+          status: "forbidden",
+          details: { code: refusal.error.code },
+        });
+        return c.json({ error: refusal.error }, refusal.status);
+      }
+    }
 
     await recordOnboardingFunnelEvent(db, {
       orgId,
@@ -226,7 +294,8 @@ export function createCloudflareTokenConnectRoutes(appOptions: CloudflareTokenCo
       if (parsed.data.keepPending === true && errorCode === "MISSING_REQUIRED_PERMISSIONS" && verification.accountId) {
         await sweepExpiredPendingDeployTokens(db, orgId);
         for (const stale of await listPendingDeployTokenRefs(db, orgId, resolved.caller.author.id)) {
-          await revokeDeployToken(db, stale, { orgId, actor: resolved.caller.author.id, deployId: "pending_replaced" }).catch(() => {});
+          // Only while it is still pending: another tab may be connecting it right now.
+          await revokePendingDeployToken(db, stale, { orgId, actor: resolved.caller.author.id, deployId: "pending_replaced" }).catch(() => {});
         }
         const pending = await sealDeployToken(
           db,
@@ -280,34 +349,37 @@ export function createCloudflareTokenConnectRoutes(appOptions: CloudflareTokenCo
         plaintextToken,
         scopes: verification.permissions.filter((p) => p.granted).map((p) => p.label),
         createdBy: resolved.caller.author.id,
+        // Pending until its environments are written with it, so a failure in between leaves no usable token behind.
+        pending: true,
       },
       c.env,
     );
 
     // Story 11.11: this check is the token's last check, as a Re-check's would be (the account card shows it).
-    await markDeployTokenVerificationStatus(db, metadata.tokenRef, "active", metadata.lastVerifiedAt ?? undefined, {
+    await markDeployTokenVerificationStatus(db, metadata.tokenRef, "active", undefined, {
       ok: true,
       status: verification.status,
       isGlobalApiKey: verification.isGlobalApiKey,
       missingPermissions: [],
     });
-    const environments = await completeTokenConnection(db, {
+    const connected = await completeTokenConnection(db, {
       orgId,
       actor: resolved.caller.author,
       metadata,
       requestedProject,
-      replaceTokenRef: parsed.data.replaceTokenRef,
+      replaceTokenRef: parsed.data.replaceTokenRef?.trim() || undefined,
     });
+    if (!connected) return c.json(DISCARDED_WHILE_CHECKED, 409);
 
     return c.json(
       {
         ok: true,
-        token: metadata,
+        token: (await getDeployTokenMetadata(db, metadata.tokenRef, orgId)) ?? metadata,
         tokenRef: metadata.tokenRef,
         accountId: metadata.accountId,
         accountName: metadata.accountName,
         verification,
-        environments,
+        ...connected,
       },
       201,
     );
@@ -329,6 +401,16 @@ export function createCloudflareTokenConnectRoutes(appOptions: CloudflareTokenCo
       return c.json({ error: authz.error }, authz.status);
     }
 
+    const rawBody = await optionalJsonBody(c.req);
+    // Story 11.20: the made-up answer is the fake client's alone; a Studio on the real client refuses it.
+    const hookRefused = simulationHookRefusal(c.env, rawBody);
+    if (hookRefused) return c.json(hookRefused, 400);
+    const parsed = RecheckBodySchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json({ error: { code: "INVALID_RECHECK_BODY", message: "The Re-check body is not valid", issues: parsed.error.issues } }, 400);
+    }
+    const body = parsed.data;
+
     await sweepExpiredPendingDeployTokens(db, orgId);
     const existingMeta = await getDeployTokenMetadata(db, tokenRef, orgId);
     // Story 11.11: a pending token is its creator's own until its Re-check passes: another editor cannot recheck it.
@@ -344,17 +426,21 @@ export function createCloudflareTokenConnectRoutes(appOptions: CloudflareTokenCo
       );
     }
 
-    const body = (await c.req.json().catch(() => ({}))) as {
-      token?: string;
-      simulatedStatus?: "active" | "expired" | "revoked" | "disabled";
-      /** Story 11.11: for a pending token whose check passes: the project the sheet was opened on, and the token it replaces. */
-      projectId?: string;
-      replaceTokenRef?: string;
-    };
-
-    // Story 11.20: the made-up answer is the fake client's alone; a Studio on the real client refuses it.
-    const hookRefused = simulationHookRefusal(c.env, body);
-    if (hookRefused) return c.json(hookRefused, 400);
+    const requestedProject = body.projectId?.trim() || null;
+    if (requestedProject) {
+      const refusal = await refuseConnectingProject(db, orgId, requestedProject);
+      if (refusal) {
+        await recordStudioAuditLog(db, {
+          orgId,
+          actorType: resolved.caller.author.type,
+          actorId: resolved.caller.author.id,
+          action: "cloudflare_token.verify_and_save",
+          status: "forbidden",
+          details: { tokenRef, code: refusal.error.code },
+        });
+        return c.json({ error: refusal.error }, refusal.status);
+      }
+    }
 
     if (existingMeta.pending) {
       // Story 11.11: only the stored token is checked: a pending token's Re-check takes no token and no test status.
@@ -376,7 +462,12 @@ export function createCloudflareTokenConnectRoutes(appOptions: CloudflareTokenCo
       }
     }
 
-    if (existingMeta.status === "revoked" && !body.token) {
+    // The result is recorded on the stored token, so only the stored token is checked.
+    if (body.token !== undefined) {
+      return c.json({ error: { code: "RECHECK_TAKES_NO_TOKEN", message: "A Re-check checks the stored token only: send no token" } }, 400);
+    }
+
+    if (existingMeta.status === "revoked") {
       // Revoked in Studio: nothing to ask Cloudflare. The report is made locally.
       const revokedReport = inactiveTokenReport("disabled");
       return c.json(
@@ -396,20 +487,27 @@ export function createCloudflareTokenConnectRoutes(appOptions: CloudflareTokenCo
       tokenToVerify = "cf_expired_token";
     } else if (simulatedStatus === "revoked" || simulatedStatus === "disabled") {
       tokenToVerify = "cf_revoked_token";
-    } else if (body.token && body.token.trim().length > 0) {
-      tokenToVerify = body.token.trim();
     } else {
-      tokenToVerify = await decryptToken(
-        db,
-        tokenRef,
-        {
-          actor: resolved.caller.author.id,
-          deployId: "recheck",
-          action: "recheck",
-        },
-        c.env,
-        { allowPending: true },
-      );
+      try {
+        tokenToVerify = await decryptToken(
+          db,
+          tokenRef,
+          {
+            actor: resolved.caller.author.id,
+            deployId: "recheck",
+            action: "recheck",
+          },
+          c.env,
+          { allowPending: true, allowExpired: true },
+        );
+      } catch (error) {
+        // Revoked since it was read above, or its sealed copy can no longer be opened: the person connects a new one.
+        if (!(error instanceof DeployTokenVaultError)) throw error;
+        return c.json(
+          { error: { code: error.code, message: "The stored token can no longer be read, so it was not checked. Connect Cloudflare again." } },
+          409,
+        );
+      }
       // Story 11.11, TEST-ONLY: the fake classifies a token by its spelling, so a token spelled "..._fixed_on_recheck" stands
       // for one whose permissions the person fixed in Cloudflare after the first check: its Re-check finds them granted.
       if (studioDeployClientMode(c.env) === "fake" && /fixed_on_recheck/i.test(tokenToVerify)) {
@@ -440,19 +538,15 @@ export function createCloudflareTokenConnectRoutes(appOptions: CloudflareTokenCo
 
     // Story 11.11: a pending token whose check passed is connected now, as a first save that passed would be.
     if (existingMeta.pending && verification.ok && verification.accountId === existingMeta.accountId) {
-      // Atomic: only a row still pending, active and sealed is connected. A token the sheet's close (or a second tab's
-      // save) revoked while this check ran is not revived, and nothing is bound.
-      if (!(await clearDeployTokenPending(db, tokenRef, orgId))) {
-        return c.json({ error: { code: "PENDING_TOKEN_DISCARDED", message: "This token was removed while it was being checked. Paste it again." } }, 409);
-      }
-      const environments = await completeTokenConnection(db, {
+      const connected = await completeTokenConnection(db, {
         orgId,
         actor: resolved.caller.author,
         metadata: existingMeta,
-        requestedProject: body.projectId?.trim() || null,
+        requestedProject,
         replaceTokenRef: body.replaceTokenRef?.trim() || undefined,
       });
-      return c.json({ ok: true, token: (await getDeployTokenMetadata(db, tokenRef, orgId)) ?? updatedMeta ?? existingMeta, verification, environments }, 200);
+      if (!connected) return c.json(DISCARDED_WHILE_CHECKED, 409);
+      return c.json({ ok: true, token: (await getDeployTokenMetadata(db, tokenRef, orgId)) ?? updatedMeta ?? existingMeta, verification, ...connected }, 200);
     }
 
     return c.json(

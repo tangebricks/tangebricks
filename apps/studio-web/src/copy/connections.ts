@@ -89,6 +89,9 @@ export const CONNECTIONS_COPY = {
     stillMissing: "Still missing a permission",
     connected: (account: string) => `Connected ${account}.`,
     connectedBody: "Preview and Production deploy with it now. The account card shows its last check.",
+    notConnected: (projects: readonly string[]) => `These projects were not connected: ${projects.join(", ")}. Check their deploy settings.`,
+    oldTokenKeptTitle: "The old token still works",
+    oldTokenKept: "Studio couldn't remove the token this one replaces. Delete it in Cloudflare.",
     done: "Done",
     permissionLabels: {
       account_settings_read: "Account Settings: Read",

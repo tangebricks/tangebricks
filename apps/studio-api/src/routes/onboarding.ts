@@ -5,6 +5,8 @@ import { z } from "zod";
 import { authorizeOrgTokenCustody } from "../org-token-custody.ts";
 import { chooseSessionCreateOrg, recordStudioAuditLog, refuseNonPlatformOperator, resolveStudioCaller } from "../auth.ts";
 import { CohortProvisionRequestSchema, computeCohortBetaMetrics, provisionBetaCohortPartners } from "../beta-readiness.ts";
+import { refuseOtherOrgProject } from "../project-org.ts";
+import { FunnelLabelSchema, FunnelMetadataSchema } from "../security/funnel-metadata.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
 import { STUDIO_ONBOARDING_STEPS, computeOnboardingFunnelAnalytics, listStudioOnboardingEvents, recordStudioOnboardingEvent } from "../security/token-vault.ts";
@@ -15,9 +17,9 @@ const StudioOnboardingEventBodySchema = z.object({
   projectId: z.string().min(1).max(128).optional(),
   project: z.string().min(1).max(128).optional(),
   orgId: z.string().min(1).max(128).optional(),
-  templateId: z.string().min(1).max(128).optional(),
-  source: z.string().min(1).max(128).optional(),
-  metadata: z.record(z.string(), z.unknown()).optional(),
+  templateId: FunnelLabelSchema.optional(),
+  source: FunnelLabelSchema.optional(),
+  metadata: FunnelMetadataSchema.optional(),
 });
 
 export function createOnboardingRoutes() {
@@ -49,6 +51,12 @@ export function createOnboardingRoutes() {
         },
         400,
       );
+    }
+
+    const namedProject = parsed.data.projectId ?? parsed.data.project;
+    if (namedProject) {
+      const refusal = await refuseOtherOrgProject(db, orgId, namedProject);
+      if (refusal) return c.json({ error: refusal.error }, refusal.status);
     }
 
     const event = await recordStudioOnboardingEvent(db, {

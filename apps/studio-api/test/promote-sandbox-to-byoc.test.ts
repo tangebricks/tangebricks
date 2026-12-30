@@ -426,5 +426,22 @@ describe("Story 9.3 — Zero-credential sandbox preview (<= 2 min) & one-click M
       .bind(pendingRef)
       .first<{ n: number }>();
     expect(Number(bound!.n)).toBe(0);
+
+    // Saved environments recorded under a different organization refuse the promotion before its token is sealed.
+    await studioEnv.STUDIO_DB.prepare(
+      `INSERT INTO project_environments (project_id, org_id, env_name, account_id, account_name, token_ref, updated_at)
+       VALUES (?, 'org_other', 'preview', 'x', 'x', 'tok_x', '2026-01-01')`,
+    )
+      .bind(project)
+      .run();
+    const conflict = await req(`/api/projects/${project}/sandbox/promote-to-byoc`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ orgId, token: "cf_valid_least_privilege_token_5544" }),
+    });
+    expect(conflict.status).toBe(409);
+    expect(((await conflict.json()) as { error: { code: string } }).error.code).toBe("ENVIRONMENT_ORG_CONFLICT");
+    const listed = (await (await req(`/api/orgs/${orgId}/cloudflare-tokens`)).json()) as { tokens: unknown[] };
+    expect(listed.tokens).toEqual([]);
   });
 });

@@ -23,6 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Studio: connecting a Cloudflare token checks the project it names.** The project must exist and belong to the
+  organization you connect for, both when a token is saved and when a Re-check finishes connecting it. Anything else is
+  refused before the token is checked. An organization with no project yet gets its environments when it opens its first.
+- **Studio: a stored Cloudflare token says only what was checked.** A token saved without a check (the Connected apps
+  screen does this for an analytics token) no longer shows a check time or permissions nobody confirmed, and no deploy
+  picks it by itself until a Re-check passes. A Re-check of an expired token asks Cloudflare again instead of failing, and
+  takes no other token in its body. Tokens saved before this version keep what was recorded for them. When the token a new one replaces can't be removed, Studio says so.
 - **Two sign-ins with the same GitHub or Google account at the same moment both work.** They could leave the user with a
   provider sign-in that no longer worked; core-auth 3.0.0's migration repairs that.
 - **The reference app shows a form only when it is its turn.** "Enter your code" and others were on the page all the time.
