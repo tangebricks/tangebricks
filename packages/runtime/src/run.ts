@@ -178,6 +178,8 @@ export interface RunGraphOptions {
   connections?: Readonly<Record<string, Record<string, unknown>>>;
   /** Story 11.25: where stored connections are read when not `env.DB` (set by the host only). */
   connectionDb?: D1Like;
+  /** Story 14.27: the host's connection table serves several environments (see ResolveCaseAConnectionOptions). Set by the host only. */
+  separateProduction?: boolean;
   runStep?: RunStep;
   telemetry?: TelemetryRunOptions;
   /** Pinned node outputs keyed by nodeId (`usePinnedOutputs` / "Use pinned data"). */
@@ -810,6 +812,7 @@ export async function runGraph(
                     ? { projectId: telemetryCfg.project }
                     : {}),
                 envName: typeof options.env?.PX_ENV === "string" ? options.env.PX_ENV : "preview",
+                ...(options.separateProduction ? { separateProduction: true } : {}),
                 workspaceId,
                 defaultApp: inferredApp,
                 tokenUrlByApp: getRegisteredTokenUrlsByApp(),

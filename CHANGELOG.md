@@ -23,6 +23,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Studio: a new value for a secret or connection keeps the rest.** Its workspace, environment, scopes, auth type and
+  header settings stay unless the request names them, and the audit row lists what a request changed. One key no longer
+  replaces a connection made by signing in, or one that holds several values: Studio says so and the old one keeps
+  working. A value saved through Connections is also what the next deploy gets. If you gave a new value to a connection
+  limited to one workspace, check its workspace and save it again with the one you want.
+- **Studio: a deploy gets only the secrets saved for its environment.** `envScope` (`all`, `preview`, `production` or
+  `sandbox`) now holds for the preview, the sandbox and runs inside Studio too. Studio's own page saves secrets for every
+  environment, so this changes something only for secrets saved through the API with another one. A deploy that needs one
+  saved for another environment stops and names it; an optional one is named in the plan, a sandbox deploy lists what it
+  left out. To use it everywhere, save it again with `envScope: "all"`. Other names for an environment are refused.
+- **Studio says when a secret was saved but not bound, or could not be unbound.** A secret that can't be unbound is not
+  deleted, and refused deletes are in the audit log.
 - **Studio: connecting a Cloudflare token checks the project it names.** The project must exist and belong to the
   organization you connect for, both when a token is saved and when a Re-check finishes connecting it. Anything else is
   refused before the token is checked. An organization with no project yet gets its environments when it opens its first.

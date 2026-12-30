@@ -1,4 +1,4 @@
-import type { ConnectionLookupSelector, D1Like } from "@tangebricks/sdk";
+import type { ConnectionLookupSelector, D1Like, D1Statement } from "@tangebricks/sdk";
 import { collectSecretStringsFromValue, insertStructuredLog } from "@tangebricks/telemetry";
 
 const OAUTH_REFRESH_BUFFER_MS = 60_000;
@@ -129,6 +129,8 @@ export interface ResolveCaseAConnectionOptions {
   /** The run's project, when the runtime knows it: a connection row of another project is never used (story 1.17). */
   projectId?: string;
   envName?: string;
+  /** Set by a host that keeps one table for several environments (Studio): a run outside production is refused a connection saved for production. */
+  separateProduction?: boolean;
   workspaceId?: string;
   defaultApp?: string;
   tokenUrlByApp?: Readonly<Record<string, string>>;
@@ -284,6 +286,21 @@ export const ensurePxConnectionsTable = ensureConnectionsTable;
 
 export async function upsertSealedConnection(db: D1Like, input: UpsertSealedConnectionInput, connKey?: string): Promise<ConnectionMetadataRecord> {
   await ensureConnectionsTable(db);
+  const { statement, record } = await prepareSealedConnection(db, input, connKey);
+  await statement.run();
+  return record;
+}
+
+/**
+ * The write of upsertSealedConnection as a statement for the caller's own `db.batch`. `onlyWhere` is a condition the row is
+ * written under (`EXISTS (...)`), and `ivB64` identifies this write to the batch's later statements. The table must exist.
+ */
+export async function prepareSealedConnection(
+  db: D1Like,
+  input: UpsertSealedConnectionInput,
+  connKey?: string,
+  onlyWhere: { sql: string; values: unknown[] } = { sql: "1 = 1", values: [] },
+): Promise<{ statement: D1Statement; record: ConnectionMetadataRecord; ivB64: string }> {
   const nowIso = new Date().toISOString();
   const projectId = input.projectId ?? "default";
   const envName = input.envName ?? "preview";
@@ -307,13 +324,13 @@ export async function upsertSealedConnection(db: D1Like, input: UpsertSealedConn
 
   const sealed = await sealConnectionCredentials(payloadToSeal, connKey);
 
-  await db
+  const statement = db
     .prepare(
       `INSERT INTO px_connections (
         ref, project_id, env_name, workspace_id, app, auth_type, label,
         scopes_json, ciphertext_b64, iv_b64, key_hint, status,
         expires_at, refresh_lock_until, last_checked_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+      ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ? WHERE ${onlyWhere.sql}
       ON CONFLICT(project_id, ref) DO UPDATE SET
         env_name = excluded.env_name,
         workspace_id = excluded.workspace_id,
@@ -346,10 +363,10 @@ export async function upsertSealedConnection(db: D1Like, input: UpsertSealedConn
       expiresAt,
       lastCheckedAt,
       nowIso,
-    )
-    .run();
+      ...onlyWhere.values,
+    );
 
-  return {
+  const record: ConnectionMetadataRecord = {
     ref: input.ref,
     projectId,
     envName,
@@ -364,6 +381,7 @@ export async function upsertSealedConnection(db: D1Like, input: UpsertSealedConn
     lastCheckedAt,
     updatedAt: nowIso,
   };
+  return { statement, record, ivB64: sealed.ivB64 };
 }
 
 function buildLookupCandidates(
@@ -437,6 +455,7 @@ async function findPxConnectionRow(
   targetApp: string | undefined,
   targetWorkspaceId: string,
   projectId: string | undefined,
+  withoutProduction = false,
 ): Promise<PxConnectionRow | null> {
   await ensureConnectionsTable(db);
   const project = typeof projectId === "string" && projectId.trim().length > 0 ? projectId.trim() : undefined;
@@ -447,6 +466,9 @@ async function findPxConnectionRow(
       .prepare(`SELECT * FROM px_connections WHERE ref = ?1 AND workspace_id IN (?2, '${SHARED_CONNECTION_WORKSPACE}')${projectClause} LIMIT 1`)
       .bind(...withProject(candidate, targetWorkspaceId))
       .first<PxConnectionRow>();
+    if (byRef && withoutProduction && byRef.env_name === "production") {
+      throw new Error(`connection "${byRef.ref}" is saved for production only, so a run outside production does not use it`);
+    }
     if (byRef) return byRef;
   }
 
@@ -454,7 +476,9 @@ async function findPxConnectionRow(
   if (appToSearch) {
     for (const workspace of [targetWorkspaceId, SHARED_CONNECTION_WORKSPACE]) {
       const byApp = await db
-        .prepare(`SELECT * FROM px_connections WHERE app = ?1 AND workspace_id = ?2${projectClause} ORDER BY updated_at DESC LIMIT 1`)
+        .prepare(
+          `SELECT * FROM px_connections WHERE app = ?1 AND workspace_id = ?2${projectClause}${withoutProduction ? " AND env_name <> 'production'" : ""} ORDER BY updated_at DESC LIMIT 1`,
+        )
         .bind(...withProject(appToSearch, workspace))
         .first<PxConnectionRow>();
       if (byApp) return byApp;
@@ -770,7 +794,14 @@ export async function resolveCaseAConnection(
   }
 
   const { candidates, targetApp, targetWorkspaceId } = buildLookupCandidates(nameOrSelector, options);
-  const row = await findPxConnectionRow(db, candidates, targetApp, targetWorkspaceId, options.projectId);
+  const row = await findPxConnectionRow(
+    db,
+    candidates,
+    targetApp,
+    targetWorkspaceId,
+    options.projectId,
+    options.separateProduction === true && options.envName !== "production",
+  );
   if (!row) {
     const label = candidates[0] ?? targetApp ?? "unknown";
     throw new Error(`connection "${label}" was not found in px_connections`);

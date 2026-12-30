@@ -3,21 +3,33 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { isValidSecretRefHandle, PROJECT_SLUG_PATTERN } from "@tangebricks/blueprint";
-import { ensureConnectionsTable, upsertSealedConnection } from "@tangebricks/runtime";
+import { ensureConnectionsTable } from "@tangebricks/runtime";
 import { getBlueprintStub } from "../blueprint-stub.ts";
 import { resolveConnectionRequests } from "../connection-requests.ts";
 import { authorizeProjectAccess, recordStudioAuditLog, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { ProjectStatePayload, StudioApiEnv } from "../blueprint-do.ts";
-import { encryptSecretValue } from "../secrets-vault.ts";
+import { SecretScopeSchema } from "../secret-scope.ts";
+import {
+  auditOfWrite,
+  auditOrgOf,
+  changedMeanwhile,
+  credentialsForNewValue,
+  isWebhookAuthType,
+  readHeldSecret,
+  writeSecret,
+  writeSecretRefs,
+} from "../secret-writes.ts";
+import type { BlueprintWriteAnswer, SecretWrite } from "../secret-writes.ts";
 import { isLivePaymentCredential } from "../../../../packages/deploy/src/target.ts";
 
+// A field left out keeps what the ref already has; a new ref gets the usual one (an API key for app "custom", every environment).
 const UpsertSecretBodySchema = z.strictObject({
   ref: z.string().min(1).max(128),
-  kind: z.enum(["api_key", "webhook_secret", "brick_secret"]).default("api_key"),
+  kind: z.enum(["api_key", "webhook_secret", "brick_secret"]).optional(),
   label: z.string().min(1).max(120),
-  appOrBrick: z.string().min(1).max(120).default("custom"),
-  envScope: z.string().min(1).max(60).default("all"),
+  appOrBrick: z.string().min(1).max(120).optional(),
+  envScope: SecretScopeSchema.optional(),
   value: z.string().min(1).max(8192),
   orgId: z.string().min(1).max(128).optional(),
   /**
@@ -350,23 +362,9 @@ export function createSecretRoutes() {
       Boolean(c.req.header("x-mcp-client-id"));
 
     if (isAgentCaller) {
-      const fallbackOrgId =
-        resolved.caller.kind === "mcp_token"
-          ? resolved.caller.orgId
-          : // Story 16: the audit row goes to the project's own org when the caller is a member of it, never to a
-            // client-named org.
-            ((
-              await db
-                .prepare(
-                  `SELECT p.org_id FROM projects p
-                   JOIN studio_org_members m ON m.org_id = p.org_id AND m.user_id = ?
-                   WHERE p.project_id = ? LIMIT 1`,
-                )
-                .bind(resolved.caller.userId, project)
-                .first<{ org_id: string }>()
-            )?.org_id ?? "unassigned");
       await recordStudioAuditLog(db, {
-        orgId: fallbackOrgId,
+        // Story 16: the project's own org when the caller is a member of it, never a client-named one.
+        orgId: await auditOrgOf(db, resolved.caller, project),
         projectId: project,
         actorType: "agent",
         actorId: resolved.caller.author.id,
@@ -452,13 +450,24 @@ export function createSecretRoutes() {
       );
     }
 
+    const data = parsedBody.data;
+    await ensureConnectionsTable(db);
+    const held = await readHeldSecret(db, project, data.ref);
+    const { kept } = held;
+    const kind = data.kind ?? held.vault?.kind ?? (isWebhookAuthType(kept?.authType ?? "") ? "webhook_secret" : "api_key");
+    const appOrBrick = data.appOrBrick ?? kept?.app ?? "custom";
+    const envScope = data.envScope ?? kept?.envScope ?? "all";
+    // The kind says webhook or key; a connection already of that sort keeps its own auth type (bearer, say).
+    const isWebhook = kind === "webhook_secret";
+    const authType = kept?.authType && isWebhookAuthType(kept.authType) === isWebhook ? kept.authType : isWebhook ? "webhook-secret" : "api-key";
+
     const activeSandboxForSecret = await db
       .prepare("SELECT sandbox_id FROM studio_sandboxes WHERE project_id = ? AND status = 'active' LIMIT 1")
       .bind(project)
       .first<{ sandbox_id: string }>();
 
-    if (activeSandboxForSecret || parsedBody.data.envScope === "sandbox") {
-      const livePaymentCheck = isLivePaymentCredential(`${parsedBody.data.ref}:${parsedBody.data.label}:${parsedBody.data.appOrBrick}`, parsedBody.data.value);
+    if (activeSandboxForSecret || envScope === "sandbox") {
+      const livePaymentCheck = isLivePaymentCredential(`${data.ref}:${data.label}:${appOrBrick}`, data.value);
       if (livePaymentCheck.blocked) {
         return c.json(
           {
@@ -472,130 +481,42 @@ export function createSecretRoutes() {
       }
     }
 
-    const vaultKeySecret = c.env.PX_VAULT_KEY ?? c.env.BETTER_AUTH_SECRET;
-    const connKeySecret = c.env.PX_CONN_KEY ?? vaultKeySecret;
-    const sealed = await encryptSecretValue(parsedBody.data.value, vaultKeySecret);
     const nowIso = new Date().toISOString();
-    const secretId = `vault_${project}_${parsedBody.data.ref}`;
-    const createOnly = parsedBody.data.createOnly === true;
+    const createOnly = data.createOnly === true;
     const handleInUse = () =>
-      c.json(
-        {
-          error: {
-            code: "SECRET_HANDLE_IN_USE",
-            message: `Secret ref "${parsedBody.data.ref}" is already in use; seal the new value under another ref.`,
-          },
-        },
-        409,
-      );
+      c.json({ error: { code: "SECRET_HANDLE_IN_USE", message: `Secret ref "${data.ref}" is already in use; seal the new value under another ref.` } }, 409);
+    // A create-only seal refuses a handle in use, a connection's included (a Connections key has no vault row).
+    if (createOnly && kept) return handleInUse();
 
-    // A create-only seal refuses a handle a connection already holds (a Connections key has no vault row).
-    if (createOnly) {
-      const heldByConnection = await db
-        .prepare("SELECT 1 AS held FROM studio_connections_metadata WHERE project_id = ? AND ref = ? LIMIT 1")
-        .bind(project, parsedBody.data.ref)
-        .first<{ held: number }>();
-      if (heldByConnection) return handleInUse();
-    }
-
-    const vaultWrite = await db
-      .prepare(
-        `INSERT INTO studio_secret_vault (
-           id, org_id, project_id, ref, kind, label, app_or_brick, env_scope,
-           ciphertext_b64, iv_b64, key_hint, status, created_by, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'valid', ?, ?)
-         ON CONFLICT(project_id, ref) DO ${
-           createOnly
-             ? "NOTHING"
-             : `UPDATE SET
-           kind = excluded.kind,
-           label = excluded.label,
-           app_or_brick = excluded.app_or_brick,
-           env_scope = excluded.env_scope,
-           ciphertext_b64 = excluded.ciphertext_b64,
-           iv_b64 = excluded.iv_b64,
-           key_hint = excluded.key_hint,
-           status = 'valid',
-           updated_at = excluded.updated_at`
-         }`,
-      )
-      .bind(
-        secretId,
-        authz.orgId,
-        project,
-        parsedBody.data.ref,
-        parsedBody.data.kind,
-        parsedBody.data.label,
-        parsedBody.data.appOrBrick,
-        parsedBody.data.envScope,
-        sealed.ciphertextB64,
-        sealed.ivB64,
-        sealed.keyHint,
-        resolved.caller.userId,
-        nowIso,
-      )
-      .run();
-    // The vault's insert is the claim: a handle sealed meanwhile is left alone, and nothing below is written.
-    if (createOnly && Number(vaultWrite.meta?.changes ?? 0) === 0) return handleInUse();
-
-    // Also seal into Case A px_connections (environment D1) and record non-secret metadata in studio_connections_metadata
-    const envDb = db;
-    const authType = parsedBody.data.kind === "webhook_secret" ? "webhook-secret" : "api-key";
-    await upsertSealedConnection(
-      envDb,
-      {
-        ref: parsedBody.data.ref,
+    const next = await credentialsForNewValue(held, data.ref, data.value, authType, c.env.PX_CONN_KEY ?? c.env.PX_VAULT_KEY ?? c.env.BETTER_AUTH_SECRET);
+    if (!next.ok) {
+      await recordStudioAuditLog(db, {
+        orgId: authz.orgId,
         projectId: project,
-        envName: parsedBody.data.envScope === "production" ? "production" : "preview",
-        workspaceId: "default",
-        app: parsedBody.data.appOrBrick,
-        authType,
-        label: parsedBody.data.label,
-        scopes: [],
-        credentials:
-          parsedBody.data.kind === "webhook_secret"
-            ? { webhookSecret: parsedBody.data.value, signingSecret: parsedBody.data.value }
-            : { apiKey: parsedBody.data.value, token: parsedBody.data.value },
-        status: "connected",
-        lastCheckedAt: nowIso,
-      },
-      connKeySecret,
-    );
-
-    await db
-      .prepare(
-        `INSERT INTO studio_connections_metadata (
-           id, org_id, project_id, ref, app, auth_type, label, env_scope, scopes_json,
-           status, expires_at, last_checked_at, key_hint, created_by, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '[]', 'connected', NULL, ?, ?, ?, ?)
-         ON CONFLICT(project_id, ref) DO UPDATE SET
-           app = excluded.app,
-           auth_type = excluded.auth_type,
-           label = excluded.label,
-           env_scope = excluded.env_scope,
-           status = 'connected',
-           last_checked_at = excluded.last_checked_at,
-           key_hint = excluded.key_hint,
-           updated_at = excluded.updated_at`,
-      )
-      .bind(
-        `conn_${project}_${parsedBody.data.ref}`,
-        authz.orgId,
-        project,
-        parsedBody.data.ref,
-        parsedBody.data.appOrBrick,
-        authType,
-        parsedBody.data.label,
-        parsedBody.data.envScope,
-        nowIso,
-        sealed.keyHint,
-        resolved.caller.userId,
-        nowIso,
-      )
-      .run();
+        actorType: "human",
+        actorId: resolved.caller.userId,
+        action: "secret.upsert",
+        status: "validation_failed",
+        details: { ref: data.ref, code: next.error.code },
+      });
+      return c.json({ error: next.error }, next.status);
+    }
+    const write: SecretWrite = {
+      ref: data.ref,
+      app: appOrBrick,
+      authType,
+      label: data.label,
+      envScope,
+      workspaceId: kept?.workspaceId ?? "default",
+      scopes: kept?.scopes ?? [],
+      credentials: next.credentials,
+      vault: { kind, value: data.value },
+    };
+    const saved = await writeSecret({ env: c.env, project, orgId: authz.orgId, userId: resolved.caller.userId, held, write, nowIso });
+    if (!saved.ok) return createOnly ? handleInUse() : c.json(changedMeanwhile(data.ref), 409);
 
     // A create-only seal is not bound yet: its app's requests stay open until the commit that binds it.
-    if (!createOnly || parsedBody.data.bindTarget) await resolveConnectionRequests(db, project, [parsedBody.data.appOrBrick], nowIso);
+    if (!createOnly || data.bindTarget) await resolveConnectionRequests(db, project, [appOrBrick], nowIso);
 
     await recordStudioAuditLog(db, {
       orgId: authz.orgId,
@@ -604,71 +525,49 @@ export function createSecretRoutes() {
       actorId: resolved.caller.userId,
       action: "secret.upsert",
       status: "succeeded",
-      details: {
-        ref: parsedBody.data.ref,
-        kind: parsedBody.data.kind,
-        label: parsedBody.data.label,
-        appOrBrick: parsedBody.data.appOrBrick,
-        keyHint: sealed.keyHint,
-      },
+      details: { ref: data.ref, kind, label: data.label, appOrBrick, keyHint: saved.keyHint, ...auditOfWrite(held, write) },
     });
 
-    let bindResponsePayload: Record<string, unknown> | null = null;
-    if (parsedBody.data.bindTarget) {
-      const target = parsedBody.data.bindTarget;
-      const stub = getBlueprintStub(c.env, project);
-      const bindOp = {
-        opId: `bind-sec-${parsedBody.data.ref}-${target.targetId}-${Date.now()}`,
-        type: "bind_secret_ref",
-        targetKind: target.targetKind === "node" ? "connection" : target.targetKind,
-        targetId: target.targetId,
-        secretName: target.secretName,
-        ref: parsedBody.data.ref,
-      };
-      const doRes = await stub.fetch("http://blueprint-do/ops", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-studio-caller-role": authz.role,
-        },
-        body: JSON.stringify({
-          project,
-          orgId: authz.orgId,
-          callerRole: authz.role,
-          author: resolved.caller.author,
-          summary: `Bind secret ${parsedBody.data.ref} to ${target.targetKind} ${target.targetId}`,
-          ops: [bindOp],
-        }),
+    const secret = {
+      id: `vault_${project}_${data.ref}`,
+      ref: data.ref,
+      kind,
+      label: data.label,
+      appOrBrick,
+      envScope,
+      keyHint: saved.keyHint,
+      status: "valid",
+      updatedAt: nowIso,
+    };
+    let bound: BlueprintWriteAnswer = {};
+    if (data.bindTarget) {
+      const target = data.bindTarget;
+      const bind = await writeSecretRefs({
+        env: c.env,
+        project,
+        orgId: authz.orgId,
+        role: authz.role,
+        caller: resolved.caller,
+        action: "secret.bind",
+        ref: data.ref,
+        summary: `Bind secret ${data.ref} to ${target.targetKind} ${target.targetId}`,
+        ops: [
+          {
+            opId: `bind-sec-${data.ref}-${target.targetId}-${Date.now()}`,
+            type: "bind_secret_ref",
+            targetKind: target.targetKind === "node" ? "connection" : target.targetKind,
+            targetId: target.targetId,
+            secretName: target.secretName,
+            ref: data.ref,
+          },
+        ],
+        refusal: { code: "SECRET_SAVED_NOT_BOUND", message: `"${data.ref}" is saved, but ${target.targetId} does not use it yet: it could not be bound.` },
       });
-      if (doRes.status === 200) {
-        bindResponsePayload = (await doRes.json()) as Record<string, unknown>;
-      }
+      if (!bind.ok) return c.json({ error: bind.error, secret }, bind.status);
+      bound = bind.answer;
     }
 
-    return c.json(
-      {
-        secret: {
-          id: secretId,
-          ref: parsedBody.data.ref,
-          kind: parsedBody.data.kind,
-          label: parsedBody.data.label,
-          appOrBrick: parsedBody.data.appOrBrick,
-          envScope: parsedBody.data.envScope,
-          keyHint: sealed.keyHint,
-          status: "valid",
-          updatedAt: nowIso,
-        },
-        ...(bindResponsePayload
-          ? {
-              revision: bindResponsePayload.revision,
-              state: bindResponsePayload.state,
-              semanticHash: bindResponsePayload.semanticHash,
-              readiness: bindResponsePayload.readiness,
-            }
-          : {}),
-      },
-      200,
-    );
+    return c.json({ secret, ...bound }, 200);
   });
 
   router.delete("/api/projects/:project/secrets/:ref", async (c) => {
@@ -700,7 +599,19 @@ export function createSecretRoutes() {
       Boolean(c.req.header("x-mcp-client-name")) ||
       Boolean(c.req.header("x-mcp-client-id"));
 
+    const auditDelete = (orgId: string, status: string, details: Record<string, unknown>) =>
+      recordStudioAuditLog(db, {
+        orgId,
+        projectId: project,
+        actorType: isAgentCaller ? "agent" : resolved.caller.author.type,
+        actorId: isAgentCaller ? resolved.caller.author.id : resolved.caller.userId,
+        action: "secret.delete",
+        status,
+        details: { ref, ...details },
+      });
+
     if (isAgentCaller) {
+      await auditDelete(await auditOrgOf(db, resolved.caller, project), "forbidden", { code: "FORBIDDEN_AGENT_SECRET_ACCESS" });
       return c.json(
         {
           error: {
@@ -714,92 +625,53 @@ export function createSecretRoutes() {
 
     const authz = await authorizeProjectAccess(db, resolved.caller, project, "mutate", c.req.query("orgId") ?? c.req.header("x-org-id"));
     if (!authz.ok) {
+      await auditDelete(await auditOrgOf(db, resolved.caller, project), "forbidden", { code: authz.error.code });
       return c.json({ error: authz.error }, authz.status);
     }
 
     // Story 16: only this project's own secret can be deleted; a ref this project does not hold is 404, never a success.
-    const envDbForDelete = db;
-    await ensureConnectionsTable(envDbForDelete);
-    const heldVault = await db
-      .prepare("SELECT ref FROM studio_secret_vault WHERE project_id = ? AND ref = ? LIMIT 1")
-      .bind(project, ref)
-      .first<{ ref: string }>();
-    const heldMeta = await db
-      .prepare("SELECT ref FROM studio_connections_metadata WHERE project_id = ? AND ref = ? LIMIT 1")
-      .bind(project, ref)
-      .first<{ ref: string }>();
-    const heldLive = await envDbForDelete
-      .prepare("SELECT ref FROM px_connections WHERE ref = ? AND project_id = ? LIMIT 1")
-      .bind(ref, project)
-      .first<{ ref: string }>();
-    if (!heldVault && !heldMeta && !heldLive) {
+    await ensureConnectionsTable(db);
+    if (!(await readHeldSecret(db, project, ref)).kept) {
       return c.json({ error: { code: "SECRET_NOT_FOUND", message: `Secret "${ref}" not found in this project` } }, 404);
     }
 
-    await db.prepare("DELETE FROM studio_secret_vault WHERE project_id = ? AND ref = ?").bind(project, ref).run();
-    await db.prepare("DELETE FROM studio_connections_metadata WHERE project_id = ? AND ref = ?").bind(project, ref).run();
-    await envDbForDelete.prepare("DELETE FROM px_connections WHERE ref = ? AND project_id = ?").bind(ref, project).run();
-
-    await recordStudioAuditLog(db, {
-      orgId: authz.orgId,
-      projectId: project,
-      actorType: "human",
-      actorId: resolved.caller.userId,
-      action: "secret.delete",
-      status: "succeeded",
-      details: { ref },
-    });
-
-    let unbindResponsePayload: Record<string, unknown> | null = null;
+    // Unbound first: when that fails nothing is deleted, so no brick or step is left naming a secret that is gone.
+    let unbound: BlueprintWriteAnswer = {};
     if (c.req.query("unbind") === "true") {
-      const stub = getBlueprintStub(c.env, project);
-      const stateRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
-      const current = (await stateRes.json()) as ProjectStatePayload;
-      const matchingRefs = (current.state?.secretRefs ?? []).filter((sr) => sr.ref === ref);
-      if (matchingRefs.length > 0) {
-        const ops = matchingRefs.map((sr, idx) => ({
-          opId: `unbind-sec-${ref}-${idx}-${Date.now()}`,
-          type: "unbind_secret_ref",
-          targetKind: sr.targetKind,
-          targetId: sr.targetId,
-          secretName: sr.secretName,
-        }));
-        const doRes = await stub.fetch("http://blueprint-do/ops", {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "x-studio-caller-role": authz.role,
-          },
-          body: JSON.stringify({
-            project,
-            orgId: authz.orgId,
-            callerRole: authz.role,
-            author: resolved.caller.author,
-            summary: `Unbind deleted secret ${ref}`,
-            ops,
-          }),
+      const refusal = { code: "SECRET_NOT_UNBOUND", message: `"${ref}" could not be unbound from what uses it, so it was not deleted.` };
+      const stateRes = await getBlueprintStub(c.env, project).fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
+      const current = stateRes.ok ? ((await stateRes.json()) as ProjectStatePayload) : null;
+      if (!current) return c.json({ error: refusal }, 502);
+      const uses = (current.state?.secretRefs ?? []).filter((sr) => sr.ref === ref);
+      if (uses.length > 0) {
+        const unbind = await writeSecretRefs({
+          env: c.env,
+          project,
+          orgId: authz.orgId,
+          role: authz.role,
+          caller: resolved.caller,
+          action: "secret.unbind",
+          ref,
+          summary: `Unbind secret ${ref} to delete it`,
+          ops: uses.map((sr, idx) => ({
+            opId: `unbind-sec-${ref}-${idx}-${Date.now()}`,
+            type: "unbind_secret_ref",
+            targetKind: sr.targetKind,
+            targetId: sr.targetId,
+            secretName: sr.secretName,
+          })),
+          refusal,
         });
-        if (doRes.status === 200) {
-          unbindResponsePayload = (await doRes.json()) as Record<string, unknown>;
-        }
+        if (!unbind.ok) return c.json({ error: unbind.error }, unbind.status);
+        unbound = unbind.answer;
       }
     }
 
-    return c.json(
-      {
-        deleted: true,
-        ref,
-        ...(unbindResponsePayload
-          ? {
-              revision: unbindResponsePayload.revision,
-              state: unbindResponsePayload.state,
-              semanticHash: unbindResponsePayload.semanticHash,
-              readiness: unbindResponsePayload.readiness,
-            }
-          : {}),
-      },
-      200,
-    );
+    const tables = ["studio_secret_vault", "studio_connections_metadata", "px_connections"];
+    await db.batch(tables.map((table) => db.prepare(`DELETE FROM ${table} WHERE project_id = ? AND ref = ?`).bind(project, ref)));
+    await auditDelete(authz.orgId, "succeeded", {});
+
+    return c.json({ deleted: true, ref, ...unbound }, 200);
   });
 
   return router;

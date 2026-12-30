@@ -101,6 +101,8 @@ export interface RehearseStepOptions {
    * database `env.DB` (Studio keeps them in its own database, apart from the project's data stores). Default: `env.DB`.
    */
   connectionDb?: D1Like;
+  /** Story 14.27: the host's connection table serves several environments (see ResolveCaseAConnectionOptions). Set by the host only. */
+  separateProduction?: boolean;
 }
 
 /** The project a rehearsal's connection lookups are confined to, when known (story 1.17). */
@@ -371,6 +373,7 @@ export async function rehearseStep(rawRequest: StepRehearsalInput, options: Rehe
           telemetryWrite: { projectId: options.telemetryProjectId },
           ...(projectIdForConnections(options) ? { projectId: projectIdForConnections(options) } : {}),
           envName: pxEnv,
+          ...(options.separateProduction ? { separateProduction: true } : {}),
           workspaceId: request.workspaceId,
           defaultApp: inferredApp,
           tokenUrlByApp: getRegisteredTokenUrlsByApp(),
@@ -815,6 +818,7 @@ export async function executeWorkflowRun(rawInput: WorkflowRunInput, options: Ex
     env: options.env,
     connections: options.connections,
     ...(options.connectionDb ? { connectionDb: options.connectionDb } : {}),
+    ...(options.separateProduction ? { separateProduction: true } : {}),
     ...(effectivePinnedOutputs ? { pinnedOutputs: effectivePinnedOutputs } : {}),
     ...(request.seededOutputs ? { seededOutputs: request.seededOutputs } : {}),
     ...(request.reusedNodeIds ? { reusedNodeIds: new Set(request.reusedNodeIds) } : {}),
