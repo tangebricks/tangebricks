@@ -415,6 +415,65 @@ describe("Deploy plan sheet (story 11.3)", () => {
     expect(calls.filter((c) => c.path.endsWith("/deploy")).map((c) => c.body)).toEqual([{ orgId: "org_1", acknowledgeUpgrades: ["brick-a@2", "brick-b@4"] }]);
   });
 
+  it("Story 14.15: sends what the plan showed; when something else would go live, Plan again asks for the new plan and sends that", async () => {
+    signIn("owner");
+    const shown = (build: string) => ({ buildHash: build, revision: 9, accountId: "acct", migrations: "m1" });
+    let build = "build-1";
+    route("POST", "/api/projects/acme/environments/preview/plan", () => ({ status: 200, body: planBody({ secrets: [], blockers: [], shown: shown(build) }) }));
+    route("POST", "/api/projects/acme/environments/preview/deploy", (body: unknown) =>
+      (body as { shown: { buildHash: string } }).shown.buildHash === build
+        ? { status: 200, body: deployedBody() }
+        : { status: 409, body: { ok: false, error: { code: "PLAN_OUTDATED", message: "not what the plan showed" } } },
+    );
+    renderSheet();
+    await waitFor(() => expect(isDisabled(screen.getByTestId("deploy-plan-deploy"))).toBe(false));
+    build = "build-2";
+    fireEvent.click(screen.getByTestId("deploy-plan-deploy"));
+    await waitFor(() => expect(sheet().getAttribute("data-state")).toBe("failed"));
+    const progress = screen.getByTestId("deploy-plan-progress");
+    expect(progress.textContent).toContain("Something else would go live now than what you were shown, so nothing was changed.");
+    expect(isDisabled(screen.getByTestId("deploy-plan-deploy"))).toBe(true);
+    fireEvent.click(within(progress).getByRole("button", { name: "Plan again" }));
+    await waitFor(() => expect(isDisabled(screen.getByTestId("deploy-plan-deploy"))).toBe(false));
+    fireEvent.click(screen.getByTestId("deploy-plan-deploy"));
+    await waitFor(() => expect(sheet().getAttribute("data-state")).toBe("deployed"));
+    const sent = calls.filter((c) => c.path.endsWith("/deploy")).map((c) => c.body);
+    expect(sent).toEqual([
+      { orgId: "org_1", shown: shown("build-1") },
+      { orgId: "org_1", shown: shown("build-2") },
+    ]);
+  });
+
+  it("Story 14.15: a refusal's plan that doesn't say what it shows is not used in place of one that does", async () => {
+    signIn("owner");
+    const shown = { buildHash: "build-1", revision: 9 };
+    route("POST", "/api/projects/acme/environments/preview/plan", planBody({ secrets: [], blockers: [], shown }));
+    route(
+      "POST",
+      "/api/projects/acme/environments/preview/deploy",
+      { ok: false, error: { code: "CLOUDFLARE_UNREACHABLE", message: "x" }, plan: planBody({ blockers: [] }) },
+      502,
+    );
+    renderSheet();
+    await waitFor(() => expect(isDisabled(screen.getByTestId("deploy-plan-deploy"))).toBe(false));
+    for (const times of [1, 2]) {
+      fireEvent.click(screen.getByTestId("deploy-plan-deploy"));
+      await waitFor(() => expect(sheet().getAttribute("data-state")).toBe("failed"));
+      expect(calls.filter((c) => c.path.endsWith("/deploy")).map((c) => c.body)).toEqual(Array.from({ length: times }, () => ({ orgId: "org_1", shown })));
+      fireEvent.click(within(screen.getByTestId("deploy-plan-progress")).getByRole("button", { name: "Plan again" }));
+      await waitFor(() => expect(isDisabled(screen.getByTestId("deploy-plan-deploy"))).toBe(false));
+    }
+  });
+
+  it("Story 14.15: Production says which secret it gets from Preview", async () => {
+    signIn("owner");
+    const secrets = [{ name: "BETTER_AUTH_SECRET", requiredByBrick: "core-auth", status: "present", savedFor: "preview" }];
+    route("POST", "/api/projects/acme/environments/production/plan", planBody({ envName: "production", promotedFromEnv: "preview", secrets, blockers: [] }));
+    renderSheet({ envName: "production" });
+    const line = await screen.findByTestId("deploy-plan-check-secret-BETTER_AUTH_SECRET");
+    expect(line.textContent).toContain("Production gets the same value with this promotion.");
+  });
+
   it("a deploy refused for a major is sent again as it was, with the acknowledgements", async () => {
     signIn("owner");
     route("POST", "/api/projects/acme/environments/preview/plan", planBody({ secrets: [], blockers: [] }));

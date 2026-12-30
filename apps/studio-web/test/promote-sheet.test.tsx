@@ -80,6 +80,28 @@ describe("the promote sheet (story 13.1)", () => {
     expect(screen.getByTestId("promote-done-button")).toBeDefined();
   });
 
+  it("Story 14.15: says which revision moves and sends what the sandbox ran; when that changed, the shell reads it again", async () => {
+    const body = JSON.stringify({ ok: false, error: { code: "PLAN_OUTDATED", message: "not what the sandbox ran" } });
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(body, { status: 409, headers: { "content-type": "application/json" } }));
+    const onOutdated = vi.fn();
+    render(
+      <PromoteSheet
+        project="acme-saas"
+        orgId="org_1"
+        sandbox={{ buildHash: "sha256:sandbox", deployedRev: 4 }}
+        onOutdated={onOutdated}
+        onClose={vi.fn()}
+        onPromoted={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("promote-moves").textContent).toBe(PROMOTE_COPY.moves(4));
+    fireEvent.click(screen.getByTestId("promote-submit-button"));
+    await waitFor(() => expect(screen.getByTestId("promote-sheet").getAttribute("data-state")).toBe("failed"));
+    expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body))).toEqual({ orgId: "org_1", shown: { buildHash: "sha256:sandbox", revision: 4 } });
+    expect(onOutdated).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("promote-sheet").textContent).toContain("so nothing was changed");
+  });
+
   it("says Unknown and makes no build claim when the answer leaves them out", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify(answer()), { status: 200, headers: { "content-type": "application/json" } }));
     renderSheet();

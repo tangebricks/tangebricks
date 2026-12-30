@@ -17,7 +17,7 @@ import { getBlueprintStub } from "../blueprint-stub.ts";
 import { getProjectAssembleCount, studioProjectAssembleCounts } from "../studio-sandbox-platform.ts";
 import { plannedEnvironment } from "../move-approval.ts";
 import type { ProjectStatePayload, StudioApiEnv } from "../blueprint-do.ts";
-import { matchSecretsFor, planWithSecretScopes } from "../secret-scope.ts";
+import { matchSecretsFor, planWithPreviewSecrets, planWithSecretScopes } from "../secret-scope.ts";
 import { saveBuild } from "../studio-builds.ts";
 import {
   getDeployTokenMetadata,
@@ -515,7 +515,7 @@ export async function buildEnvironmentPlanContext(
     },
     envState,
   );
-  const plan = planWithSecretScopes(computedPlan, envName, elsewhere);
+  const plan = planWithPreviewSecrets(planWithSecretScopes(computedPlan, envName, elsewhere), envName, matched);
 
   const preflight = {
     tokenPermissions: {

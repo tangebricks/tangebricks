@@ -437,7 +437,8 @@ function PlanSheet({ open, project, orgId, envName, section, returnFocus, onClos
     const carried = result && !result.ok ? (result.plan ?? null) : null;
     deploy.reset();
     setFollowed(null);
-    if (carried) queryClient.setQueryData(deployPlanKey(project, envName, planAcks), carried);
+    // A carried plan that doesn't say what it shows can't be held to it, so one that does is asked for.
+    if (carried && (carried.shown || !data?.shown)) queryClient.setQueryData(deployPlanKey(project, envName, planAcks), carried);
     else void plan.refetch();
   }
 
@@ -451,7 +452,7 @@ function PlanSheet({ open, project, orgId, envName, section, returnFocus, onClos
 
   const send = () => {
     if (!deployGate.allowed || reason !== null || deploying || otherRunning) return;
-    start({ buildHash: shownBuild, revision: data?.revision ?? null, acknowledgeUpgrades: acknowledged, ...destructivePart });
+    start({ buildHash: shownBuild, revision: data?.revision ?? null, shown: data?.shown, acknowledgeUpgrades: acknowledged, ...destructivePart });
   };
 
   // A refused deploy that deletes data is sent again only once that data is confirmed here.
@@ -466,7 +467,7 @@ function PlanSheet({ open, project, orgId, envName, section, returnFocus, onClos
     // confirm as the box shows it now (the server checks both again).
     if (majorsFrom === "deploy" && refusedRequest) {
       if (deployGate.allowed && !deploying && !otherRunning && ackBlocked === null)
-        start({ buildHash: refusedRequest.buildHash, revision: refusedRequest.revision, acknowledgeUpgrades: next, ...destructivePart });
+        start({ ...refusedRequest, confirmedMigrationNames: [], acknowledgeUpgrades: next, ...destructivePart });
       return;
     }
     // A refused plan (or a major the plan's review names) is planned again with them.

@@ -1531,6 +1531,8 @@ export async function promoteSandboxToByoc(
     token?: string;
     accountId?: string;
     accountName?: string;
+    /** What the sandbox ran when the move was confirmed; refused when it runs something else now. */
+    shown?: ShownPlanPayload;
   } = {},
 ): Promise<{
   ok: true;
@@ -1567,7 +1569,8 @@ export async function promoteSandboxToByoc(
   });
   const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
   if (!res.ok || !data?.ok) {
-    const errObj = data?.error as { message?: string } | undefined;
+    const errObj = data?.error as { code?: string; message?: string } | undefined;
+    if (errObj?.code === "PLAN_OUTDATED") throw new StudioApiError(res.status, errObj.code, errObj.message ?? "The sandbox changed");
     throw new Error(errObj?.message ?? `Failed to move the sandbox to your Cloudflare account (${res.status})`);
   }
   return data as unknown as {
@@ -1854,6 +1857,13 @@ export class DeployPlanError extends Error {
   }
 }
 
+export interface ShownPlanPayload {
+  buildHash: string;
+  revision?: number;
+  accountId?: string;
+  migrations?: string;
+}
+
 export interface DeployPlanPayload {
   project?: string;
   orgId?: string;
@@ -1865,6 +1875,8 @@ export interface DeployPlanPayload {
   reusedCachedBuild?: boolean;
   /** Story 11.4: a Production plan of Preview's deployed build (what promoting ships). */
   promotedFromEnv?: "preview";
+  /** Story 14.15: what this plan shows (build, revision, account, migrations); the deploy sends it back as it came. */
+  shown?: ShownPlanPayload;
   /** Story 14.43: the draft's revision; a promotion ships Preview's, which can be older. */
   headRevision?: number;
   assembleCount?: number;
@@ -2050,6 +2062,8 @@ export async function executeEnvironmentDeploy(
     migrations?: Array<{ name?: string; sql: string }>;
     /** Story 6.2: the major brick upgrades acknowledged (`<brick>@<major>`). */
     acknowledgeUpgrades?: string[];
+    /** The `shown` of the plan this was confirmed on; refused (PLAN_OUTDATED) when something else would ship. */
+    shown?: ShownPlanPayload;
   } = {},
 ): Promise<DeployExecutionResponse> {
   const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(envName)}/deploy`, {
@@ -2092,6 +2106,8 @@ export async function promoteEnvironmentDeployment(
     migrations?: Array<{ name?: string; sql: string }>;
     /** Story 6.2: the major brick upgrades acknowledged (`<brick>@<major>`). */
     acknowledgeUpgrades?: string[];
+    /** The `shown` of the plan this was confirmed on; refused (PLAN_OUTDATED) when something else would ship. */
+    shown?: ShownPlanPayload;
   } = {},
 ): Promise<DeployExecutionResponse> {
   const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(envName)}/promote`, {
