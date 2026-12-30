@@ -124,6 +124,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     (apps/studio-api/src/project-signing.ts) instead. A run report for a project that Studio does not have is refused.
     Studio takes reports only from the apps it deployed itself.
   - A run, a tested step or a log line is not kept when its project was deleted before it ended.
+- **Studio: a run keeps to the project it began in.** When a project is deleted while a run, a rerun or a tested step of it is
+  under way, the run stops at its next step or its next use of a saved connection or of the project's data, and answers 404. It
+  never goes on with a later project of the same name. Nothing changes for other runs, and a new display name does not matter.
+  Test data and preview data stay where they are.
 - **Studio: an edit is not answered as saved when its project was deleted and made again meanwhile**, and a secret or
   connection that could not be saved because the project was deleted says so.
 - **Studio: a live change no longer makes the page show steps that are not the saved ones.** A change by someone else is applied

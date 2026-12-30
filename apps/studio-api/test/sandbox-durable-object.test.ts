@@ -399,10 +399,10 @@ describe("Story 8.15 review: the sandbox DO's fixes", () => {
     );
     const stub = stubOf(project, sandboxId) as unknown as { call(op: unknown, nowMs: number): Promise<{ ok: boolean; value: unknown }> };
     const handle = await stub.call({ op: "getDatabaseHandle", sandboxId }, Date.now());
-    expect(handle).toEqual({ ok: true, value: { name: `px_sbx_${sandboxId}`, sandboxId } });
+    expect(handle).toEqual({ ok: true, value: { name: `px_sbx_${sandboxId}`, sandboxId, life: expect.any(String) } });
 
     const bindings = await platform.getDatabaseBindings(sandboxId);
-    expect(Object.keys(bindings!).sort()).toEqual(["d1Binding", "name", "rawD1", "sandboxId"]);
+    expect(Object.keys(bindings!).sort()).toEqual(["d1Binding", "name", "platform", "rawD1", "sandboxId"]);
     expect(await bindings!.rawD1.prepare("SELECT 1 AS one").first()).toEqual({ one: 1 });
     expect(await platform.getDatabaseBindings(`${sandboxId}-none`)).toBeNull();
 

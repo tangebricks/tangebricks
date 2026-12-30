@@ -19,6 +19,7 @@
   address the host gives. The secret is never part of the connection a step gets. When the host has that client no more, nothing
   is sent and the connection expires.
 - A refresh that a provider answers with an `error` and HTTP 200 is a failed one. Before, the old token was kept as if renewed.
+- Runs share a refresh under way only when they read the same stored credential, not only the same project and reference.
 
 ## Story 4.2 — built tarball
 

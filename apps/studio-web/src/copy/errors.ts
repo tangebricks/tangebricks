@@ -424,6 +424,7 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
   },
   DEPLOYED_WORKFLOW_NOT_FOUND: { sentence: "This workflow isn't deployed there, so nothing was run.", fix: "Deploy the app, then run it again." },
   WORKFLOW_INVALID: { sentence: "The workflow has a problem, so nothing was run.", fix: "Fix the steps the details name, then run it again." },
+  PROJECT_GONE: { sentence: "This project was deleted meanwhile, so nothing more was run.", fix: "Go back to your projects and open another one." },
   RUN_ID_USED: { sentence: "This run was already started, so it wasn't run again.", fix: "Look at it in Runs, or start a new run." },
   SECRET_NOT_PINNABLE: { sentence: "This output has a secret value as the name of a field, so it can't be pinned.", fix: "Pin an output without it." },
   SHORTENED_OUTPUT_NOT_PINNABLE: { sentence: "This output is too large to be kept in full, so it can't be pinned.", fix: "Pin a smaller output." },
