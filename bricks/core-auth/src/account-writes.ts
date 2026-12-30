@@ -199,8 +199,10 @@ export function checkedWrites(database: Database, db: D1Like, rules: AccountWrit
         return inner.delete(query);
       },
       deleteMany: async (query: Parameters<Adapter["deleteMany"]>[0]) => {
-        if (revoking?.what === "all" && query.model === "session") await revokeWithApps(db, revoking);
-        return inner.deleteMany(query);
+        if (revoking?.what !== "all" || query.model !== "session") return inner.deleteMany(query);
+        // Every session went with it. A second delete could only end one made since, without the apps connected in it.
+        await revokeWithApps(db, revoking);
+        return 0;
       },
       create: async (input: { model: string; data: Row }) => {
         const { model, data } = input;

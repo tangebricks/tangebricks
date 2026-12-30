@@ -251,7 +251,7 @@ export function registerTwoFactorRoutes(router: Hono<AuthAppEnv>, options: TwoFa
     const refused = await codeRefusal(c, current.userId, current.email);
     if (refused) return refused;
     // Off already, by another request: what was connected since stays.
-    const stillOn = { sql: 'EXISTS (SELECT 1 FROM "two_factor" WHERE "userId" = ?)', values: [current.userId] };
+    const stillOn = { sql: 'EXISTS (SELECT 1 FROM "two_factor" WHERE "userId" = ? AND "enabledAt" IS NOT NULL)', values: [current.userId] };
     await c.env.DB.batch([
       ...(options.connectedApps?.allButStatements(c.env.DB, current.userId, "", stillOn) ?? []),
       c.env.DB.prepare('DELETE FROM "two_factor" WHERE "userId" = ?').bind(current.userId),
