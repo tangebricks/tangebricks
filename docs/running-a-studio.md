@@ -25,7 +25,7 @@ Add a cron trigger to `apps/studio-api/wrangler.jsonc` and deploy Studio:
 "triggers": { "crons": ["17 3 * * *"] }
 ```
 
-It then runs each day at 03:17 UTC. A free Cloudflare account can have only a few cron triggers, which is why Studio does not take one by itself.
+It then runs each day at 03:17 UTC. To turn it off again, set `"crons": []` and deploy: Cloudflare keeps the trigger when you only take the line out. A free Cloudflare account can have only a few cron triggers, which is why Studio does not take one by itself.
 
 | What it deletes | When |
 | --- | --- |
@@ -34,7 +34,7 @@ It then runs each day at 03:17 UTC. A free Cloudflare account can have only a fe
 | Who made an organization, project or sandbox that is gone | The next day |
 | Counters of the request limits | Two days after they began |
 | Sessions, and the marks of a sign-in or a sign-in at another service that was not finished | A day after their end |
-| The sealed copy of a Cloudflare token whose connection was never finished | After an hour |
+| The sealed copy of a Cloudflare token whose connection was never finished | Once it is an hour old, for up to 20 organizations a day |
 | Browsers that no longer take notifications, by the date they gave, and marks of what was sent | At their end, and after a day |
 | The claim of a deploy that was cut off, unless it may have changed the app | A day after its end |
 | What is left of a deleted project when its delete failed before | It is tried again, five projects a day |
@@ -50,7 +50,7 @@ It works in small steps. What is too much for one day goes the next, and running
 - `200` with `{"status":"ok"}` when Studio runs and its database answers;
 - `503` with `{"status":"failing"}` when the database fails or takes more than 5 seconds.
 
-Anybody can open it. It says nothing more, and it asks the database at most about once in 5 seconds for each running copy of the Worker, however often it is called.
+Anybody can open it. It says nothing more, and it asks the database with one very small query about once in 5 seconds for each running copy of the Worker, however often it is called. Only a copy that has no recent answer yet asks for every request until it has one.
 
 It cannot tell you by itself that Studio is down, so something outside has to ask it, once a minute:
 
@@ -96,12 +96,12 @@ Apps that people deploy to their own Cloudflare account are paid for there.
 
 Look at **Billing**, then **Billable Usage**, once a week, and at `usage` in `GET /api/admin/sign-up`, which names who uses most.
 
-**A warning.** On **Billable Usage** choose **Create budget alert** and give an amount and an address. Cloudflare sends one email in a billing period when the account's usage passes it. It stops nothing, and usage is counted with a delay of up to a day. See [Budget alerts](https://developers.cloudflare.com/billing/manage/budget-alerts/).
+**A warning.** On **Billable Usage** choose **Create budget alert** and give an amount and an address. Cloudflare sends one email in a billing period when the account's usage passes it. It stops nothing, and it can come some time after the usage. It is for pay-as-you-go accounts, not for a contract. See [Budget alerts](https://developers.cloudflare.com/billing/manage/budget-alerts/).
 
 **A stop.** Under **Billing**, **Spend Management**, set a monthly limit for Workers and one for Durable Objects. See [Spending limits](https://developers.cloudflare.com/billing/manage/spend-management/). Know what it does:
 
 - It is for the whole account, not only Studio. **Everything** on Workers in that account stops, your other Workers too. Give Studio an account of its own.
-- Studio is then down until the next billing period or until you raise the limit. Visitors see Cloudflare's error 1103. Nothing is deleted.
+- Studio is then down until the next billing period, or until you raise the limit or turn it off. Visitors see Cloudflare's error 1103. Nothing is deleted.
 - Set it well above a normal month, and the budget alert well below it, so that you hear first.
 - A limit made in the dashboard has no address for its warnings at 80 % and 100 %. The page above says how to add one.
 

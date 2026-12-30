@@ -213,6 +213,64 @@ describe("daily clean-up", () => {
     expect(await left("studio_project_purges", "project_id")).toEqual([]);
   });
 
+  it("counts as failed when a deleted project still cannot be wiped, and keeps it for the next day", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    await put("studio_project_purges", [{ project_id: "clean-up-stuck", org_id: "o", requested_at: at(-DAY), attempts: 2 }]);
+    const stuck = {
+      ...env,
+      BLUEPRINT_DO: {
+        idFromName: () => {
+          throw new Error("no object");
+        },
+      },
+    } as unknown as StudioApiEnv;
+    await expect(runDailyCleanUp(stuck)).rejects.toThrow("The daily clean-up failed for: deletedProjects");
+    expect(await left("studio_project_purges", "project_id")).toEqual(["clean-up-stuck"]);
+  });
+
+  it("does not wipe a project whose name was taken again", async () => {
+    await put("projects", [{ project_id: "clean-up-again", org_id: "o", semantic_hash: "h", updated_at: at(0) }]);
+    await put("studio_project_purges", [{ project_id: "clean-up-again", org_id: "o", requested_at: at(-DAY), attempts: 2 }]);
+    await dailyCleanUp(env, NOW);
+    expect(await left("studio_project_purges", "project_id")).toEqual([]);
+    expect(await left("projects", "project_id")).toContain("clean-up-again");
+  });
+
+  it("keeps who made a sandbox while it runs or a deploy to it does", async () => {
+    const sandbox = (name: string, status: string, ms: number) => ({
+      sandbox_id: `s-${name}`,
+      project_id: name,
+      org_id: "o",
+      build_hash: "b",
+      code_hash: "c",
+      graph_hash: "g",
+      preview_url: "x",
+      status,
+      created_at: at(-9 * DAY),
+      expires_at: at(ms),
+    });
+    await put("studio_sandboxes", [sandbox("a-gone", "active", -1), sandbox("b-runs", "active", HOUR), sandbox("c-deploys", "active", -1)]);
+    await put("sandbox_deploys", [{ deploy_id: "sbxdep_1", project_id: "c-deploys", sandbox_id: "s-c-deploys", status: "running", started_at: at(-1000) }]);
+    const names = ["a-gone", "b-runs", "c-deploys"];
+    await put(
+      "studio_limit_uses",
+      names.map((n) => ({ kind: "sandbox", ref: `${n}/s-${n}`, person: "p", org: "o", at: at(-8 * DAY) })),
+    );
+    await dailyCleanUp(env, NOW);
+    expect(await left("studio_limit_uses", "ref")).toEqual(["b-runs/s-b-runs", "c-deploys/s-c-deploys"]);
+  });
+
+  it("does no harm when two run at the same time", async () => {
+    await put("studio_sign_up_codes", [
+      { address_hash: "over", code_hash: "x", expires_at: at(-1) },
+      { address_hash: "valid", code_hash: "x", expires_at: at(1) },
+    ]);
+    const both = await Promise.all([dailyCleanUp(env, NOW), dailyCleanUp(env, NOW)]);
+    expect(both.map((r) => r.deleted.signUpCodes ?? 0).sort()).toEqual([0, 1]);
+    expect(await left("studio_sign_up_codes", "address_hash")).toEqual(["valid"]);
+  });
+
   it("leaves what is kept on purpose", async () => {
     await put("studio_org_invites", [
       {
@@ -229,7 +287,9 @@ describe("daily clean-up", () => {
     await put("studio_audit_logs", [
       { id: "l", ts: at(-900 * DAY), org_id: "o", actor_type: "user", actor_id: "u", actor: "u", action: "x", created_at: at(-900 * DAY) },
     ]);
+    await put("studio_suspensions", [{ kind: "person", id: "clean-up-s", reason: "x", suspended_at: at(-900 * DAY), suspended_by: "op" }]);
     await dailyCleanUp(env, NOW);
+    expect(await left("studio_suspensions", "id")).toContain("clean-up-s");
     expect(await left("studio_org_invites", "id")).toEqual(["i"]);
     expect(await left("studio_audit_logs", "id")).toContain("l");
   });

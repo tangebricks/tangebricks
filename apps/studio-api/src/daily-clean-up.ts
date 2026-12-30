@@ -63,14 +63,14 @@ async function deleteSome(db: D1Like, { table, where, binds }: Over): Promise<nu
 }
 
 /** Cloudflare tokens that somebody pasted and never finished connecting: their sealed copy goes. */
-async function endPendingTokens(db: D1Like, nowMs: number): Promise<number> {
+async function endPendingTokens(db: D1Like, nowMs: number): Promise<{ orgs: number; ended: number }> {
   const orgs = await db
     .prepare("SELECT org_id FROM deploy_tokens WHERE pending_at IS NOT NULL AND ciphertext IS NOT NULL GROUP BY org_id ORDER BY MIN(pending_at) LIMIT ?")
     .bind(ORGS_PER_RUN)
     .all<{ org_id: string }>();
   let ended = 0;
   for (const { org_id } of orgs.results ?? []) ended += (await sweepExpiredPendingDeployTokens(db, org_id, nowMs)).length;
-  return ended;
+  return { orgs: orgs.results?.length ?? 0, ended };
 }
 
 export interface CleanUpReport {
@@ -78,7 +78,7 @@ export interface CleanUpReport {
   deleted: Record<string, number>;
   /** Kinds that did not work. The others were done all the same. */
   failed: string[];
-  /** Kinds that had more than one run deletes: the rest goes the next day. */
+  /** Kinds that may have more than one run deletes: the rest goes the next day. */
   unfinished: string[];
 }
 
@@ -107,11 +107,19 @@ export async function dailyCleanUp(env: StudioApiEnv, nowMs = Date.now()): Promi
   }
   report.unfinished = open.map(([name]) => name);
 
-  await step("pendingCloudflareTokens", () => endPendingTokens(db, nowMs));
-  await step(
-    "deletedProjects",
-    async () => (await retryPendingProjectPurges(env, { sandboxPlatformFor: (project) => studioSandboxPlatformFor(env, project) }, PURGES_PER_RUN)).length,
-  );
+  await step("pendingCloudflareTokens", async () => {
+    const { orgs, ended } = await endPendingTokens(db, nowMs);
+    if (orgs >= ORGS_PER_RUN) report.unfinished.push("pendingCloudflareTokens");
+    return ended;
+  });
+  await step("deletedProjects", async () => {
+    const failed: string[] = [];
+    const platform = { sandboxPlatformFor: (project: string) => studioSandboxPlatformFor(env, project) };
+    const purged = await retryPendingProjectPurges(env, platform, PURGES_PER_RUN, failed);
+    if (failed.length > 0) report.failed.push("deletedProjects");
+    if (purged.length + failed.length >= PURGES_PER_RUN) report.unfinished.push("deletedProjects");
+    return purged.length;
+  });
   return report;
 }
 

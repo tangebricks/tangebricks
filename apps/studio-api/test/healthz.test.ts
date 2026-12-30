@@ -55,9 +55,23 @@ describe("GET /healthz", () => {
     expect(statuses.filter((s) => s === 503)).toHaveLength(1);
     expect((await ask(app, db.env)).status).toBe(503);
     expect(db.asked).toHaveBeenCalledTimes(2);
+    expect((await app.request("/healthz", { method: "HEAD" }, db.env)).status).toBe(503);
 
     works = true;
     now += 5_000;
     expect((await ask(app, db.env)).status).toBe(200);
+  });
+
+  it("does not give an old answer to those that come while one asks", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let now = 1_000_000;
+    let works = true;
+    const db = database(() => (works ? Promise.resolve({ n: 1 }) : Promise.reject(new Error("down"))));
+    const app = createHealthzRoutes(() => now);
+    expect((await ask(app, db.env)).status).toBe(200);
+    works = false;
+    now += 3_600_000;
+    const statuses = (await Promise.all(Array.from({ length: 5 }, () => ask(app, db.env)))).map((r) => r.status);
+    expect(statuses).toEqual([503, 503, 503, 503, 503]);
   });
 });

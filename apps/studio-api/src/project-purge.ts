@@ -229,6 +229,8 @@ export async function retryPendingProjectPurges(
   env: StudioApiEnv,
   options: Omit<PurgeProjectStateOptions, "claimedByOrgId"> = {},
   limit = 3,
+  /** Gets the projects that failed again. */
+  failed: string[] = [],
 ): Promise<string[]> {
   const rows = await env.STUDIO_DB.prepare("SELECT project_id, org_id FROM studio_project_purges ORDER BY attempts ASC, requested_at ASC LIMIT ?")
     .bind(limit)
@@ -244,6 +246,8 @@ export async function retryPendingProjectPurges(
         await env.STUDIO_DB.prepare("DELETE FROM studio_project_purges WHERE project_id = ?").bind(row.project_id).run();
         continue;
       }
+      failed.push(row.project_id);
+      console.error(`purge of project ${row.project_id} failed again:`, error instanceof Error ? error.message : error);
       await recordProjectPurgeFailure(env.STUDIO_DB, row.project_id, row.org_id, error).catch(() => {});
     }
   }

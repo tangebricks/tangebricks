@@ -341,7 +341,8 @@ export const oldDays = (nowMs: number): Over => ({
 export const goneUses = (nowMs: number): Over => ({
   where: `((kind = 'organization' AND ref NOT IN (SELECT id FROM studio_orgs))
          OR (kind = 'project' AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.project_id = ref AND p.org_id = org))
-         OR (kind = 'sandbox' AND at < ? AND ref NOT IN (SELECT project_id || '/' || sandbox_id FROM studio_sandboxes WHERE status = 'active' AND expires_at > ?)))`,
+         OR (kind = 'sandbox' AND at < ? AND ref NOT IN (SELECT project_id || '/' || sandbox_id FROM studio_sandboxes WHERE status = 'active' AND expires_at > ?)
+           AND NOT EXISTS (SELECT 1 FROM sandbox_deploys d WHERE d.project_id || '/' || d.sandbox_id = ref AND ${deploying(timesAt(nowMs))})))`,
   binds: [timesAt(nowMs).deploysSince, timesAt(nowMs).now],
 });
 const forget = (db: D1Like, over: Over): D1Statement => db.prepare(`DELETE FROM studio_limit_uses WHERE ${over.where}`).bind(...over.binds);
