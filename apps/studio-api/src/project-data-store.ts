@@ -340,17 +340,19 @@ export async function resolveRunDataDb(
   dataSchemas: ProjectDataSchemas,
 ): Promise<{ kind: ProjectDataStoreKind; d1: D1Like } | null> {
   const { project } = held;
-  const store = await resolveProjectDataStore(env, db, project, held.orgId, kind, dataSchemas, held.uniqueId);
-  await held.check();
-  if (!store) return null;
-  if (store.kind === "preview") {
-    const description = await describeProjectEnvironmentData(env, project, dataSchemas);
-    await applyPreviewDataSchema(env, project, store.sandboxId, description, store.platform).catch(async (error: unknown) => {
-      await held.check();
-      throw error;
-    });
+  try {
+    const store = await resolveProjectDataStore(env, db, project, held.orgId, kind, dataSchemas, held.uniqueId);
+    await held.check();
+    if (!store) return null;
+    if (store.kind === "preview") {
+      const description = await describeProjectEnvironmentData(env, project, dataSchemas);
+      await applyPreviewDataSchema(env, project, store.sandboxId, description, store.platform);
+    }
+    return { kind: store.kind, d1: store.d1 };
+  } catch (error) {
+    await held.check(); // a store that went with its project is no fault of the server
+    throw error;
   }
-  return { kind: store.kind, d1: store.d1 };
 }
 
 /**

@@ -103,6 +103,7 @@ export function createTestStepRoutes({ catalog, appOptions, dataSchemas }: TestS
     const nodeType = typeof rawBody.nodeType === "string" && rawBody.nodeType.length > 0 ? rawBody.nodeType : bpNode?.type;
 
     if (!nodeType) {
+      await held.check();
       return c.json(
         {
           error: {
@@ -164,7 +165,7 @@ export function createTestStepRoutes({ catalog, appOptions, dataSchemas }: TestS
       project,
       requested: rawBody.workspaceId,
     });
-    if (!rehearsalWorkspace.ok) return rehearsalWorkspace.response;
+    if (!rehearsalWorkspace.ok) return held.check().then(() => rehearsalWorkspace.response);
     // Without Studio's root secret nothing can be signed: 503, as the other signing routes answer.
     const signing = await projectSecrets(c.env, project, held);
     if (!signing) return signingSecretNotConfigured();
@@ -312,10 +313,12 @@ export function createTestStepRoutes({ catalog, appOptions, dataSchemas }: TestS
       body: JSON.stringify({
         project,
         orgId: authz.orgId,
+        uniqueId: held.uniqueId,
         ...(runRecord ? { run: runRecord } : {}),
         events: stepEvents,
       }),
     });
+    await held.check();
 
     await recordStudioOnboardingEvent(db, {
       orgId: authz.orgId,

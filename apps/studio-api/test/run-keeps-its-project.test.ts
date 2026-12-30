@@ -18,6 +18,8 @@ import { defaultSandboxIdFor, purgeProjectState } from "../src/project-purge.ts"
 import { DurableSandboxPlatform, TEST_STORE_SANDBOX_ID } from "../src/sandbox-do.ts";
 import type { SandboxDoNamespace } from "../src/sandbox-do.ts";
 import { encryptSecretValue } from "../src/secrets-vault.ts";
+import { projectOAuthClients } from "../src/oauth-clients.ts";
+import { giveOAuthClient } from "./oauth-client.ts";
 import { placeholderExecutors } from "./placeholder-executors.ts";
 
 const rawEnv = env as unknown as StudioApiEnv;
@@ -111,17 +113,18 @@ async function make(by: Owner, project: string, whose: string) {
       },
     ],
   });
-  await signIns(project, whose);
+  await signIns(project, whose, by.orgId);
   await preview(by, project);
 }
 /** `crm` has a token that still works, `mail` one that has to be renewed. */
-async function signIns(project: string, whose: string) {
+async function signIns(project: string, whose: string, orgId: string) {
+  await giveOAuthClient(STUDIO, orgId, "slack", { clientId: "the-client", clientSecret: `client-secret-of-${whose}` });
   for (const [ref, expiresAt] of [
     ["crm", Date.now() + 3_600_000],
     ["mail", 1000],
   ] as const) {
-    const credentials = { accessToken: `${ref}-token-of-${whose}`, refreshToken: `${ref}-refresh-of-${whose}`, tokenUrl: "https://provider.example/token" };
-    await upsertSealedConnection(db, { ref, projectId: project, app: ref, authType: "oauth2", expiresAt, credentials }, CONN_KEY);
+    const credentials = { accessToken: `${ref}-token-of-${whose}`, refreshToken: `${ref}-refresh-of-${whose}`, oauthClientId: "the-client" };
+    await upsertSealedConnection(db, { ref, projectId: project, app: "slack", authType: "oauth2", expiresAt, credentials }, CONN_KEY);
   }
 }
 async function preview(by: Owner, project: string) {
@@ -198,16 +201,20 @@ async function tryEverything(ctx: ExecutionContext): Promise<Record<string, stri
 }
 
 /** Studio with `then` run just before the call numbered `at` of a request to its database or to a Durable Object. */
+let begunAt = Infinity;
 async function atCall(at: number, then: () => Promise<unknown>): Promise<StudioApiEnv> {
   let n = -Infinity;
-  const reach = async () => {
+  begunAt = Infinity;
+  const reach = async (sql = "") => {
+    // The read that says which project the run is one of.
+    if (begunAt === Infinity && sql.startsWith("SELECT org_id, unique_id FROM projects")) begunAt = n;
     if (n++ === at) await then();
   };
   const bare = new WeakMap<object, any>();
-  const statement = (real: any): any => {
+  const statement = (real: any, sql: string): any => {
     const wrapped = {
-      bind: (...values: unknown[]) => statement(real.bind(...values)),
-      ...Object.fromEntries(["run", "all", "first"].map((key) => [key, async () => (await reach(), real[key]())])),
+      bind: (...values: unknown[]) => statement(real.bind(...values), sql),
+      ...Object.fromEntries(["run", "all", "first"].map((key) => [key, async () => (await reach(sql), real[key]())])),
     };
     bare.set(wrapped, real);
     return wrapped;
@@ -219,7 +226,7 @@ async function atCall(at: number, then: () => Promise<unknown>): Promise<StudioA
   const studio = {
     ...STUDIO,
     STUDIO_DB: {
-      prepare: (sql: string) => statement(db.prepare(sql)),
+      prepare: (sql: string) => statement(db.prepare(sql), sql),
       batch: async (statements: object[]) => (await reach(), db.batch(statements.map((s) => bare.get(s) ?? s))),
       exec: async (sql: string) => (await reach(), db.exec(sql)),
     },
@@ -230,18 +237,22 @@ async function atCall(at: number, then: () => Promise<unknown>): Promise<StudioA
   await ensureStudioD1Schema(studio.STUDIO_DB);
   await ensureTelemetryTables(studio.STUDIO_DB);
   n = 0;
+  begunAt = Infinity;
   return studio;
 }
 
-/** The project deleted and the name used by `by` for a new one that has a sign-in, a secret and data in both of its stores. */
-async function handOver(project: string, by: Owner) {
+async function remove(project: string) {
   await db.prepare("DELETE FROM projects WHERE project_id = ?").bind(project).run();
   await purgeProjectState(STUDIO, project);
+}
+/** The project deleted and the name used by `by` for a new one that has a sign-in, a secret and data in both of its stores. */
+async function handOver(project: string, by: Owner) {
+  await remove(project);
   await db
     .prepare("INSERT INTO projects (project_id, org_id, unique_id, current_revision, semantic_hash, updated_at) VALUES (?, ?, ?, 0, 'h', 'now')")
     .bind(project, by.orgId, crypto.randomUUID())
     .run();
-  await signIns(project, "second");
+  await signIns(project, "second", by.orgId);
   const sealed = await encryptSecretValue("secret-of-second", VAULT_KEY);
   await db
     .prepare(
@@ -329,11 +340,16 @@ describe("a run keeps to the project it began in", () => {
           await insert(ctx.binding<D1Like>("DB"), `mine-${ctx.runId}`).run();
         };
         let before: Record<string, unknown> | null = null;
+        // In turn: another organization takes the name, the same one does, and nobody does.
+        const next = [second, first, null][(at / STEP) % 3];
         const on = await atCall(at, async () => {
-          await handOver(project, second);
+          if (next) await handOver(project, next);
+          else await remove(project);
           before = await everythingOf(project);
         });
         const res = await call(path, first, KINDS[kind][1], "POST", on);
+        // Nothing to keep to yet: the run began in the organization's new project.
+        if (next === first && at <= begunAt) continue;
         const where = `call ${at}: ${res.status} ${res.text.slice(0, 300)}`;
         expect(res.text, where).not.toContain("of-second");
         expect(got.join() + renewals.join(), where).not.toContain("of-second");
@@ -382,6 +398,7 @@ describe("a run keeps to the project it began in", () => {
         connKey: CONN_KEY,
         projectId: project,
         workspaceId: "ws_x",
+        oauthClients: projectOAuthClients(STUDIO, held),
         oauthFetcher: async () => {
           asked.push(whose);
           await wait;
@@ -396,7 +413,7 @@ describe("a run keeps to the project it began in", () => {
     let letGo = () => {};
     const free = new Promise<void>((resolve) => (letGo = resolve));
     await ok(`/api/orgs/${first.orgId}/projects`, first, { project });
-    await signIns(project, "first");
+    await signIns(project, "first", first.orgId);
     const old = answer("first", free);
     while (asked.length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
     await handOver(project, second);
@@ -409,6 +426,62 @@ describe("a run keeps to the project it began in", () => {
       .first<{ ciphertext_b64: string; iv_b64: string; status: string }>();
     expect(row?.status).toBe("connected");
     expect((await unsealConnectionCredentials(row!.ciphertext_b64, row!.iv_b64, CONN_KEY)).accessToken).toBe("renewed-for-second");
+  });
+
+  it("live events and log lines of a project are not kept or shown for a later one of the same organization", async () => {
+    const by = await owner();
+    const project = `keep-${crypto.randomUUID().slice(0, 8)}`;
+    await ok(`/api/orgs/${by.orgId}/projects`, by, { project });
+    const send = async (uniqueId: string) => {
+      const event = { eventId: "e", runId: "r", workflowId: "wf", revision: 1, workspaceId: "ws", nodeId: "n", status: "succeeded", durationMs: 1, retries: 0 };
+      const events = [{ ...event, inputPreview: "{}", outputPreview: "{}", createdAt: new Date().toISOString() }];
+      const statuses: number[] = [];
+      for (const [path, more] of [
+        ["telemetry", { events }],
+        ["log-broadcast", { entries: [{ message: "said" }] }],
+      ] as const) {
+        const body = JSON.stringify({ project, orgId: by.orgId, uniqueId, ...more });
+        statuses.push((await getBlueprintStub(STUDIO, project).fetch(`http://blueprint-do/${path}?project=${project}`, { method: "POST", body })).status);
+      }
+      return statuses;
+    };
+    const earlier = (await heldProject(db, project, by.orgId)).uniqueId;
+    expect(await send(earlier)).toEqual([200, 200]);
+    await ok(`/api/projects/${project}`, by, { confirmProject: project }, "DELETE");
+    expect(await send(earlier)).toEqual([404, 404]);
+    await ok(`/api/orgs/${by.orgId}/projects`, by, { project });
+    expect(await send(earlier)).toEqual([404, 404]);
+    expect((await everythingOf(project)).live).toMatchObject({ runs: [], events: [] });
+    expect(await send((await heldProject(db, project, by.orgId)).uniqueId)).toEqual([200, 200]);
+  });
+
+  it("a run, a tested step and logs send nothing live to a later project of the same organization", { timeout: 60_000 }, async () => {
+    const by = await owner();
+    for (const [path, body, target] of [
+      [KINDS["a run"][0], KINDS["a run"][1], "/telemetry?"],
+      [KINDS["Test Step"][0], KINDS["Test Step"][1], "/telemetry?"],
+      ["/environments/preview/logs", { entries: [{ message: "said", workspaceId: "ws_a" }] }, "/log-broadcast?"],
+    ] as const) {
+      const project = `keep-${crypto.randomUUID().slice(0, 8)}`;
+      await make(by, project, "first");
+      const answers: number[] = [];
+      const objects = rawEnv.BLUEPRINT_DO as unknown as DurableObjectNamespace;
+      const BLUEPRINT_DO = {
+        idFromName: (name: string) => objects.idFromName(name),
+        get: (id: DurableObjectId) => ({
+          fetch: async (url: string, init?: RequestInit) => {
+            const live = url.includes(target) && init?.method === "POST";
+            if (live && answers.length === 0) await handOver(project, by);
+            const res = await objects.get(id).fetch(url, init);
+            if (live) answers.push(res.status);
+            return res;
+          },
+        }),
+      };
+      await call(`/api/projects/${project}${path}`, by, body, "POST", { ...STUDIO, BLUEPRINT_DO } as unknown as StudioApiEnv);
+      expect(answers, path).toEqual([404]);
+      expect((await everythingOf(project)).live).toMatchObject({ runs: [], events: [] });
+    }
   });
 
   it("a store's database is one store: one made before this keeps its data, a rebuilt one goes on, a later one is out of reach", async () => {

@@ -144,7 +144,8 @@ const statusOf = async (w: World) =>
   (await db.prepare("SELECT status FROM px_connections WHERE project_id = ?").bind(w.project).first<{ status: string }>())?.status;
 /** The connection as a step of a Studio run gets it. */
 async function inARun(w: World, secrets = new Set<string>(), ref = "sec_google") {
-  const { bindings, options } = await storedConnectionsFor(TEST_ENV, await heldProject(db, w.project, w.orgId), "preview", secrets);
+  const now = await db.prepare("SELECT org_id FROM projects WHERE project_id = ?").bind(w.project).first<{ org_id: string }>();
+  const { bindings, options } = await storedConnectionsFor(TEST_ENV, await heldProject(db, w.project, now!.org_id), "preview", secrets);
   return resolveCaseAConnection(ref, {
     db,
     connKey: bindings.PX_CONN_KEY as string,

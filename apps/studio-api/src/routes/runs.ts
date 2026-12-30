@@ -136,6 +136,7 @@ export function createRunRoutes({ catalog, appOptions, dataSchemas, app }: RunRo
     }
 
     if (!workflow) {
+      await held.check();
       return c.json(
         {
           error: {
@@ -147,7 +148,7 @@ export function createRunRoutes({ catalog, appOptions, dataSchemas, app }: RunRo
       );
     }
     const changed = changedSinceListed(rawBody, workflow);
-    if (changed) return changed;
+    if (changed) return held.check().then(() => changed);
 
     // Unseal project secrets for runtime execution while tracking all secret values for telemetry redaction
     const vaultRows = await db
@@ -198,7 +199,7 @@ export function createRunRoutes({ catalog, appOptions, dataSchemas, app }: RunRo
       project,
       requested: rawBody.workspaceId,
     });
-    if (!runWorkspace.ok) return runWorkspace.response;
+    if (!runWorkspace.ok) return held.check().then(() => runWorkspace.response);
     // Without Studio's root secret nothing can be signed: 503, as the other signing routes answer.
     const signing = await projectSecrets(c.env, project, held);
     if (!signing) return signingSecretNotConfigured();
@@ -688,6 +689,7 @@ export function createRerunRoutes({ catalog, appOptions, dataSchemas, app }: Run
     }
 
     if (!sourceRun) {
+      await held.check();
       return c.json(
         {
           error: {
@@ -701,6 +703,7 @@ export function createRerunRoutes({ catalog, appOptions, dataSchemas, app }: Run
 
     // Story 9.2: a test run's brick steps were never sent, so its outputs are not real data to rerun from.
     if (sourceRun.triggerType === "test") {
+      await held.check();
       return c.json(
         {
           error: {
@@ -716,6 +719,7 @@ export function createRerunRoutes({ catalog, appOptions, dataSchemas, app }: Run
     const fromNodeId = typeof rawBody.fromNodeId === "string" && rawBody.fromNodeId.trim() ? rawBody.fromNodeId.trim() : (failedStep?.nodeId ?? "");
 
     if (!fromNodeId) {
+      await held.check();
       return c.json(
         {
           error: {
@@ -744,6 +748,7 @@ export function createRerunRoutes({ catalog, appOptions, dataSchemas, app }: Run
       (currentStatePayload.state?.workflows ?? []).find((w) => w.id === sourceRun!.workflowId);
 
     if (!workflow) {
+      await held.check();
       return c.json(
         {
           error: {
@@ -755,7 +760,7 @@ export function createRerunRoutes({ catalog, appOptions, dataSchemas, app }: Run
       );
     }
     const changed = changedSinceListed(rawBody, workflow);
-    if (changed) return changed;
+    if (changed) return held.check().then(() => changed);
 
     const targetEnv = typeof rawBody.env === "string" && (rawBody.env === "preview" || rawBody.env === "production") ? rawBody.env : "preview";
     const vaultRows = await db
