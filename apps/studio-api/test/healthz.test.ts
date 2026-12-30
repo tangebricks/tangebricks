@@ -14,7 +14,7 @@ function database(first: () => Promise<unknown>) {
   const asked = vi.fn(first);
   return { asked, env: { STUDIO_DB: { prepare: () => ({ first: asked }) } as unknown as D1Like } as StudioApiEnv };
 }
-const ask = (app: { request: typeof studioApp.request }, settings: StudioApiEnv) => app.request("/healthz", {}, settings);
+const ask = async (app: { request: typeof studioApp.request }, settings: StudioApiEnv): Promise<Response> => app.request("/healthz", {}, settings);
 
 describe("GET /healthz", () => {
   it("answers one word, to anybody, from the real database", async () => {
