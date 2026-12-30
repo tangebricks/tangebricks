@@ -28,7 +28,7 @@ export interface BlueprintPart {
   unreadable: number;
 }
 
-export function blueprintPart(sql: SqlStorage, lists: readonly BlueprintList[], before: number | null): BlueprintPart {
+function blueprintPart(sql: SqlStorage, lists: readonly BlueprintList[], before: number | null): BlueprintPart {
   const meta = sql.exec<{ org_id: string | null }>("SELECT org_id FROM project_meta LIMIT 1").toArray()[0];
   const part: BlueprintPart = { text: "", orgId: meta?.org_id ?? null, exists: meta !== undefined, more: {}, unreadable: 0 };
   const fields: string[] = [];

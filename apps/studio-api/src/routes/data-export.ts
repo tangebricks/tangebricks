@@ -19,6 +19,10 @@ type Person = Extract<StudioCaller, { kind: "session" }>;
 /** What a person does with their account and no organization: rows of studio_audit_logs under this name, which is no organization's id. */
 const PEOPLE_LOG = "studio-people";
 const EXPORT_RATE_LIMIT = { bucket: "export", limit: 30, windowSeconds: 3600, key: "user" } satisfies RateLimitRule;
+/** One list or one project of a file that did not hold everything. The projects after one (`after`) are as much as a whole file. */
+const EXPORT_PART_RATE_LIMIT = { bucket: "export-part", limit: 300, windowSeconds: 3600, key: "user" } satisfies RateLimitRule;
+/** The two routes below. index.ts looks through other JSON answers, and would hold a whole file in memory for it. */
+export const EXPORT_PATH = /^\/api\/(me|orgs\/[^/]+)\/export$/;
 /**
  * A file holds everything at once, so somebody who got hold of a session must not get it: the sign-in must be this fresh. It
  * is the same for everybody, also without a password, and a password has no place in the address of a download.
@@ -28,7 +32,7 @@ const FRESH_SIGN_IN_MS = 10 * 60_000;
 const refuse = (c: Ctx, status: 400 | 403 | 404 | 429, code: string, message: string) => c.json({ error: { code, message } }, status);
 
 /** Null when the person signed in just now and has downloads left in this hour. */
-async function refusedDownload(c: Ctx, person: Person): Promise<Response | null> {
+async function refusedDownload(c: Ctx, person: Person, ask: ExportRequest): Promise<Response | null> {
   const db = c.env.STUDIO_DB;
   const row = await db
     .prepare(`SELECT "createdAt" AS at FROM "session" WHERE "id" = ? AND "userId" = ?`)
@@ -37,8 +41,9 @@ async function refusedDownload(c: Ctx, person: Person): Promise<Response | null>
   const age = Date.now() - Date.parse(String(row?.at));
   if (!(age >= 0 && age < FRESH_SIGN_IN_MS))
     return refuse(c, 403, "EXPORT_SIGN_IN_AGAIN", "Sign out and in again, then download the file within ten minutes. This keeps your data from somebody else.");
-  const { limit, windowSeconds } = effectiveRateLimit(EXPORT_RATE_LIMIT, c.env.PX_RATE_LIMITS);
-  const tries = await hitRateLimit(db, await rateLimitStorageKey(EXPORT_RATE_LIMIT.bucket, person.userId), limit, windowSeconds);
+  const rule = ask.list !== undefined || ask.project !== undefined ? EXPORT_PART_RATE_LIMIT : EXPORT_RATE_LIMIT;
+  const { limit, windowSeconds } = effectiveRateLimit(rule, c.env.PX_RATE_LIMITS);
+  const tries = await hitRateLimit(db, await rateLimitStorageKey(rule.bucket, person.userId), limit, windowSeconds);
   if (tries.allowed) return null;
   c.header("retry-after", String(tries.retryAfter));
   return refuse(c, 429, "RATE_LIMITED", "You downloaded many files. Wait an hour, then try again.");
@@ -121,7 +126,7 @@ export function createDataExportRoutes(): Hono<{ Bindings: StudioApiEnv }> {
     const ask = partOf(c, "person");
     if (!ask) return refuse(c, 400, ...NO_SUCH_PART);
     await ensureStudioD1Schema(c.env.STUDIO_DB);
-    const refused = await refusedDownload(c, resolved.caller);
+    const refused = await refusedDownload(c, resolved.caller, ask);
     if (refused) return refused;
     return download(c, resolved.caller, { kind: "person", alone: await aloneIn(c.env.STUDIO_DB, resolved.caller.userId) }, ask);
   });
@@ -160,7 +165,7 @@ export function createDataExportRoutes(): Hono<{ Bindings: StudioApiEnv }> {
       const there = await db.prepare("SELECT 1 AS n FROM projects WHERE project_id = ? AND org_id = ?").bind(ask.project, orgId).first();
       if (!there) return refuse(c, 404, "PROJECT_NOT_FOUND", "This organization has no project with that name");
     }
-    const refused = await refusedDownload(c, caller);
+    const refused = await refusedDownload(c, caller, ask);
     if (refused) return refused;
     return download(c, caller, { kind: "organization", orgId }, ask);
   });

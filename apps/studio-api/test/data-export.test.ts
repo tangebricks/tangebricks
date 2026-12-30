@@ -66,16 +66,18 @@ const describeProject = (owner: Person, project: string, text: string) =>
   });
 
 /** Writes a row with `values`; every other text column says where it is from, so that a file shows what it took. */
-async function plant(table: string, mark: string, values: Record<string, string | number>): Promise<void> {
+async function plant(table: string, mark: string, values: Record<string, string | number | null>): Promise<void> {
   const { sql } = (await db.prepare("SELECT sql FROM sqlite_master WHERE name = ?").bind(table).first<{ sql: string }>())!;
   const row: Record<string, unknown> = {};
   for (const { name, type, pk } of await columnsOf(table)) {
     const allowed = new RegExp(`"?${name}"? IN \\(\\s*'([^']+)'`).exec(sql)?.[1];
     const text = `${mark}:${table}.${name}:${short()}`;
+    if (name in values) {
+      row[name] = values[name];
+      continue;
+    }
     row[name] =
-      values[name] ??
-      allowed ??
-      (/int|real/i.test(type) ? (pk ? Math.floor(Math.random() * 1e9) : 1) : name.endsWith("_json") ? JSON.stringify({ [text]: text }) : text);
+      allowed ?? (/int|real/i.test(type) ? (pk ? Math.floor(Math.random() * 1e9) : 1) : name.endsWith("_json") ? JSON.stringify({ [text]: text }) : text);
   }
   const names = Object.keys(row);
   await db
@@ -140,11 +142,12 @@ describe("what goes into a file", () => {
       const names = real.toArray().map((row) => row.name);
       expect(names).toContain("approval_expiry_watch");
       expect(names.filter((name) => !(name in EXPORT_BLUEPRINT_TABLES))).toEqual([]);
-      for (const [name, { list, columns = [], why }] of Object.entries(EXPORT_BLUEPRINT_TABLES)) {
-        expect(why ?? "", name).not.toBe("");
+      for (const [name, { list, columns = [], without = {}, leftOut }] of Object.entries(EXPORT_BLUEPRINT_TABLES)) {
+        expect(list === undefined, name).toBe((leftOut ?? "").length > 5);
         if (!list) continue;
         const there = sql.exec<{ name: string }>(`PRAGMA table_info(${name})`).toArray();
-        for (const column of columns) expect(there.map((row) => row.name)).toContain(column);
+        const decided = [...columns, ...Object.keys(without).flatMap((names) => names.split(", "))];
+        expect(decided.sort(), name).toEqual(there.map((row) => row.name).sort());
       }
     });
   });
@@ -174,7 +177,9 @@ describe("what goes into a file", () => {
       if (EXPORT_TABLES[table]!.project) projectTables.push(table);
     }
     // A row of a project's name under another organization: left from an earlier project with that name.
-    await plant("deployments", "THEIRS", { project_id: org.project, org_id: theirs.id });
+    for (const table of ["deployments", "deploy_restore_points"]) await plant(table, "THEIRS", { project_id: org.project, org_id: theirs.id });
+    // A Cloudflare account that somebody else in it has not finished connecting.
+    await plant("deploy_tokens", "THEIRS", { org_id: org.id, auth_kind: "oauth", created_by: other.id, pending_at: "2026" });
 
     const file = await owner.send("GET", org.url);
     expect(file.status).toBe(200);
@@ -228,10 +233,11 @@ describe("what goes into a file", () => {
       keyHint: "sk_…9f2a",
       ref: "stripe",
       note: `by ${owner.email} for asked@example.test, npm@1.2.3`,
-      deep: [{ ipHash: "sha256:1", tokenId: "mcp_1", value: "x" }],
+      deep: [{ ipHash: "sha256:1", workspaceId: "w", tokenId: "mcp_1", value: "x" }],
+      bookmark: "b",
     };
     await plant("studio_audit_logs", "LOG", { org_id: org.id, ts: "2026-01-01T00:00:00.000Z", details_json: JSON.stringify(details) });
-    await plant("deploy_tokens", "LOG", { org_id: org.id, account_name: "Asked@example.test's Account", auth_kind: "oauth" });
+    await plant("deploy_tokens", "LOG", { org_id: org.id, account_name: "Asked@example.test's Account", auth_kind: "oauth", pending_at: null });
     const file = await owner.send("GET", org.url);
     const row = file.body.activity.find((r: Json) => r.details?.ref === "stripe");
     expect(row.details).toEqual({ ref: "stripe", note: `by ${owner.email} for (email address), npm@1.2.3`, deep: [{ tokenId: "mcp_1", value: "x" }] });
@@ -321,6 +327,30 @@ describe("who gets a file", () => {
     }
   });
 
+  test("an invitation names its organization, but not while that or the inviter is suspended", async () => {
+    for (const stopped of ["nobody", "organization", "person"]) {
+      const invited = await person("invited");
+      const inviter = await person("inviter");
+      const org = await organization(inviter);
+      await plant("studio_org_invites", "INVITE", {
+        org_id: org.id,
+        email: invited.email,
+        invited_by: inviter.id,
+        status: "pending",
+        expires_at: "2999-01-01T00:00:00.000Z",
+      });
+      if (stopped !== "nobody")
+        await run(
+          "INSERT INTO studio_suspensions (kind, id, reason, suspended_at, suspended_by) VALUES (?, ?, 'test', '2026', 'x')",
+          stopped,
+          stopped === "person" ? inviter.id : org.id,
+        );
+      const { body, text } = await invited.send("GET", "/api/me/export");
+      expect(body.invitationsToYou, stopped).toMatchObject([{ status: "pending", orgName: stopped === "nobody" ? expect.any(String) : null }]);
+      expect(text).not.toContain(inviter.email);
+    }
+  });
+
   test("not somebody who is suspended, and not a suspended organization", async () => {
     const owner = await person("stopped");
     const org = await organization(owner);
@@ -352,9 +382,14 @@ describe("who gets a file", () => {
       [`${org.id} org.export`, `${org.id} org.export`, "studio-people person.export"].sort(),
     );
 
-    const few = { ...studioEnv, PX_RATE_LIMITS: '{"export":{"limit":2,"windowSeconds":3600}}' } as StudioApiEnv;
+    const few = { ...studioEnv, PX_RATE_LIMITS: '{"export":{"limit":1,"windowSeconds":3600},"export-part":{"limit":2,"windowSeconds":3600}}' } as StudioApiEnv;
     const refused = await owner.send("GET", org.url, undefined, few);
     expect([refused.status, refused.body.error.code]).toEqual([429, "RATE_LIMITED"]);
+    // The rest of a file that did not hold everything has a limit of its own.
+    const part = async () => (await owner.send("GET", `${org.url}?list=members`, undefined, few)).status;
+    expect([await part(), await part()]).toEqual([200, 429]);
+    // All projects after a name are as good as the whole file, and count as one.
+    expect((await owner.send("GET", `${org.url}?after=a`, undefined, few)).status).toBe(429);
     const noLog = before(/INSERT INTO studio_audit_logs/, () => Promise.reject(new Error("no log")));
     expect((await owner.send("GET", org.url, undefined, noLog)).status).toBe(500);
   });
@@ -574,10 +609,90 @@ describe("something changes while the file is made", () => {
       "GET",
       org.url,
       undefined,
-      before(PROJECT, () => inBlueprint(first, (sql) => void sql.exec("UPDATE project_meta SET org_id = 'org_other', current_state = '{\"theirs\":1}'"))),
+      before(
+        PROJECT,
+        async () => {
+          await inBlueprint(first, (sql) => void sql.exec("UPDATE project_meta SET org_id = 'org_other', current_state = '{\"theirs\":1}'"));
+          await run("UPDATE projects SET org_id = 'org_other' WHERE project_id = ?", first);
+        },
+        0,
+        true,
+      ),
     );
     expect(file.text).not.toContain("theirs");
     expect(file.body.end.projectsDeletedMeanwhile).toEqual([first]);
+
+    // The project is still this organization's, but what is stored for it says something else: that is not "deleted".
+    const { owner: other, org: its, first: odd } = await setUp();
+    await inBlueprint(odd, (sql) => void sql.exec("UPDATE project_meta SET org_id = 'org_other', current_state = '{\"theirs\":1}'"));
+    const answer = await other.send("GET", its.url);
+    expect(answer.text).not.toContain("theirs");
+    expect(answer.body.end).toMatchObject({ complete: false, missing: [{ what: `Project ${odd}` }] });
+    const list = await other.send("GET", `${its.url}?project=${odd}&list=revisions`);
+    expect(list.body).toMatchObject({ revisions: [], end: { complete: false } });
+  });
+
+  test("what is asked for by itself says when it is not all, or its project is gone", async () => {
+    const { owner, org, first, second } = await setUp();
+    await inBlueprint(first, (sql) =>
+      sql.exec(
+        "INSERT INTO revisions (revision, parent_revision, author_type, author_id, summary, ops_json, inverse_ops_json, semantic_hash, created_at) VALUES (1, 0, 'human', 'x', 's', '[{', '[]', 'h', '2026')",
+      ),
+    );
+    for (const query of [`project=${first}`, `project=${first}&list=revisions`]) {
+      const { body } = await owner.send("GET", `${org.url}?${query}`);
+      expect((body.revisions ?? body.projects[0].revisions)[0].ops).toBeNull();
+      expect(body.end).toMatchObject({ complete: false, missing: [{ what: `1 values of project ${first}` }] });
+    }
+    // Nobody has changed this one yet: it has no revisions, and that is all of them.
+    const untouched = await owner.send("GET", `${org.url}?project=${second}&list=revisions`);
+    expect(untouched.body).toMatchObject({ revisions: [], end: { complete: true } });
+    for (const list of ["revisions", "deploys"]) {
+      const gone = before(/FROM sqlite_master WHERE type = 'table' AND name IN/, () => run("DELETE FROM projects WHERE project_id = ?", second));
+      await run("INSERT OR IGNORE INTO projects (project_id, org_id, semantic_hash) VALUES (?, ?, 'h')", second, org.id);
+      const { body } = await owner.send("GET", `${org.url}?project=${second}&list=${list}`, undefined, gone);
+      expect(body.end.projectsDeletedMeanwhile, list).toEqual([second]);
+    }
+  });
+
+  test("what can't be checked at the end is an error, or is said at the end", async () => {
+    const { owner, org, first } = await setUp();
+    const away = () => before(/SELECT current_revision AS revision/, () => Promise.reject(new Error("D1 is away")));
+    expect((await owner.send("GET", `${org.url}?project=${first}&list=revisions`, undefined, away())).status).toBe(500);
+    const { status, body } = await owner.send("GET", `${org.url}?project=${first}&list=deploys`, undefined, away());
+    expect([status, body.end.complete, body.end.missing.length]).toEqual([200, false, 1]);
+  });
+
+  test("a project that is not in the file has no older entries to ask for", async () => {
+    const { owner, org, first } = await setUp();
+    for (let i = 0; i < 201; i += 1) await plant("deployments", "MANY", { project_id: first, org_id: org.id });
+    expect((await owner.send("GET", org.url)).body.end.missing).toMatchObject([{ what: `Older entries of deploys of project ${first}` }]);
+    await inBlueprint(first, (sql) => void sql.exec("UPDATE project_meta SET org_id = 'org_other'"));
+    expect((await owner.send("GET", org.url)).body.end.missing).toMatchObject([{ what: `Project ${first}` }]);
+  });
+
+  test("restore points that nobody can say the organization of are named as missing", async () => {
+    const { owner, org } = await setUp();
+    await run("ALTER TABLE deploy_restore_points DROP COLUMN org_id");
+    try {
+      const { body } = await owner.send("GET", org.url);
+      expect(body.end).toMatchObject({ complete: false, missing: [{ what: STORED_TABLES.deploy_restore_points!.holds }] });
+    } finally {
+      await run("ALTER TABLE deploy_restore_points ADD COLUMN org_id TEXT");
+    }
+    expect((await owner.send("GET", org.url)).body.end.complete).toBe(true);
+  });
+
+  test("a file is sent as it is written, however its address is spelled", async () => {
+    const { owner, org, first } = await setUp();
+    expect((await describeProject(owner, first, "about secretHashes")).status).toBe(200);
+    for (const url of [org.url, org.url.replace(/export$/, "%65xport")]) {
+      const { status, text } = await owner.send("GET", url);
+      expect(status).toBe(200);
+      // Read and written again by the middleware, it would be one line.
+      expect(text).toContain('\n"end": {\n');
+      expect(text).toContain("about secretHashes");
+    }
   });
 
   test("a project that can't be read is named, and can be asked for by itself", async () => {

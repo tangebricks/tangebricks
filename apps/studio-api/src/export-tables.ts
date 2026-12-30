@@ -5,7 +5,7 @@
 // Never in a file: a secret, token, digest, encrypted text, key hint, signing key, or an address on the network that lets
 // its holder in. docs/export-your-data.md describes the file for people.
 
-import { orgSuspendedSql } from "./suspension-sql.ts";
+import { orgSuspendedSql, personSuspendedSql } from "./suspension-sql.ts";
 
 /** One list in a file, read from one table. */
 export interface ExportPart {
@@ -118,7 +118,8 @@ export const EXPORT_TABLES: Readonly<Record<string, TableExport>> = {
       what: "Invitations to your email address. The organization is named while you can still accept",
       columns: ["role", "status", "created_at", "expires_at", "responded_at"],
       also: {
-        org_name: "CASE WHEN t.status = 'pending' AND t.expires_at > ?5 THEN (SELECT o.name FROM studio_orgs o WHERE o.id = t.org_id) END",
+        org_name: `CASE WHEN t.status = 'pending' AND t.expires_at > ?5 AND NOT ${orgSuspendedSql("t.org_id")} AND NOT ${personSuspendedSql("t.invited_by")}
+          THEN (SELECT o.name FROM studio_orgs o WHERE o.id = t.org_id) END`,
       },
       where: "t.email = ?4",
     },
@@ -188,6 +189,8 @@ export const EXPORT_TABLES: Readonly<Record<string, TableExport>> = {
         "revoked_at",
         "pending_at",
       ],
+      // One that is not connected yet is shown only to the person who began it.
+      where: "t.org_id = ?2 AND (t.pending_at IS NULL OR t.created_by = ?1)",
     },
     without: {
       "ciphertext, iv, wrapped_dek, dek_iv, kek_version, token_last4": SECRET,
@@ -244,21 +247,7 @@ export const EXPORT_TABLES: Readonly<Record<string, TableExport>> = {
     without: { project_id: ITS_PROJECT, org_id: ITS_ORGANIZATION },
   },
   studio_beta_cohort_partners: {
-    organization: {
-      name: "beta",
-      what: "The organization's place in the beta",
-      columns: ["cohort_id", "partner_type", "status", "deployed_integration_workflows", "weekly_active_sessions_w4", "created_at", "updated_at"],
-      single: true,
-    },
-    without: {
-      invite_token: SECRET,
-      owner_email: "It can be somebody else's address",
-      owner_user_id: "The members say who is an owner",
-      "org_name, org_slug": "The same as in the organization",
-      mean_time_to_locate_failing_node_sec: "A measurement of Studio, not of you",
-      metadata_json: "Notes of the people who run this Studio. Ask them for these",
-      org_id: ITS_ORGANIZATION,
-    },
+    leftOut: "What the people who run this Studio write down about a beta. Studio shows it only to them: ask them for it",
   },
   onboarding_funnel_events: {
     person: { name: "stepsOfConnectingCloudflare", what: "When you did which step of connecting a Cloudflare account", columns: ["step", "created_at"] },
@@ -358,8 +347,10 @@ export const EXPORT_TABLES: Readonly<Record<string, TableExport>> = {
   deploy_restore_points: {
     project: {
       name: "restorePoints",
-      what: "Moments the app's database can be set back to",
+      what: "Moments the app's database can be set back to, as far as Studio knows that they are this organization's",
       columns: ["env_name", "deploy_id", "created_at"],
+      // Another organization may have had a project with this name.
+      where: "t.project_id = ?3 AND t.org_id = ?2 AND EXISTS (SELECT 1 FROM projects p WHERE p.project_id = ?3 AND p.org_id = ?2)",
     },
     without: {
       "bookmark, database_id": "Of use only to Cloudflare, for the database in your account",
@@ -503,7 +494,7 @@ export const EXPORT_TABLES: Readonly<Record<string, TableExport>> = {
   studio_audit_logs: {
     person: {
       name: "whatYouDid",
-      what: "What you did in Studio, from the activity logs. For an organization you can no longer open: only what and when",
+      what: "What you did in Studio, from the activity logs. What your agents did is in the activity of the organization. For an organization you can no longer open: only what and when",
       columns: ["ts", "action", "status"],
       also: ifStillIn("org_id", "project_id", "target_ref", "details_json"),
       where: "t.actor_id = ?1",
@@ -561,51 +552,60 @@ export const EXPORT_TABLES: Readonly<Record<string, TableExport>> = {
 };
 
 /** The same for the tables in a project's own store (BlueprintDO). `list` is the name in the file. */
-export const EXPORT_BLUEPRINT_TABLES: Readonly<Record<string, { list?: "blueprint" | "revisions" | "proposals"; columns?: readonly string[]; why?: string }>> =
-  {
-    project_meta: { list: "blueprint", columns: ["current_revision", "current_state", "updated_at"], why: "The rest names the project, or is a fingerprint" },
-    revisions: {
-      list: "revisions",
-      columns: [
-        "revision",
-        "parent_revision",
-        "rebased_from",
-        "author_type",
-        "author_id",
-        "author_client",
-        "author_on_behalf_of",
-        "summary",
-        "ops_json",
-        "created_at",
-      ],
-      why: "How to undo a revision follows from the revisions before it; the other one is a fingerprint",
+export const EXPORT_BLUEPRINT_TABLES: Readonly<
+  Record<string, { list?: "blueprint" | "revisions" | "proposals"; columns?: readonly string[]; without?: Readonly<Record<string, string>>; leftOut?: string }>
+> = {
+  project_meta: {
+    list: "blueprint",
+    columns: ["current_revision", "current_state", "updated_at"],
+    without: { "project_id, org_id": "The project's own entry says it", semantic_hash: FINGERPRINT },
+  },
+  revisions: {
+    list: "revisions",
+    columns: [
+      "revision",
+      "parent_revision",
+      "rebased_from",
+      "author_type",
+      "author_id",
+      "author_client",
+      "author_on_behalf_of",
+      "summary",
+      "ops_json",
+      "created_at",
+    ],
+    without: { inverse_ops_json: "How to undo the revision; it follows from the revisions before it", semantic_hash: FINGERPRINT },
+  },
+  proposals: {
+    list: "proposals",
+    columns: [
+      "proposal_id",
+      "base_rev",
+      "actor_json",
+      "summary",
+      "ops_json",
+      "status",
+      "created_at",
+      "reviewed_at",
+      "reviewed_by",
+      "rejection_reason",
+      "accepted_rev",
+      "accepted_op_ids_json",
+    ],
+    without: {
+      project: ITS_PROJECT,
+      "diff_json, proposed_state_json, proposed_readiness_json, plain_summary_json, risk_json":
+        "Worked out from the proposed changes and the revision they start from",
     },
-    proposals: {
-      list: "proposals",
-      columns: [
-        "proposal_id",
-        "base_rev",
-        "actor_json",
-        "summary",
-        "ops_json",
-        "status",
-        "created_at",
-        "reviewed_at",
-        "reviewed_by",
-        "rejection_reason",
-        "accepted_rev",
-        "accepted_op_ids_json",
-      ],
-      why: "The rest is worked out from the proposed changes and the revision they start from",
-    },
-    snapshots: { why: "Follows from the revisions" },
-    committed_ops: { why: "Ids of changes, so that none is made twice" },
-    telemetry_runs: { why: RUNS },
-    telemetry_events: { why: RUNS },
-    pinned_outputs: { why: "Outputs of test runs that were kept for the next test. See them in the workflow" },
-    approval_expiry_watch: { why: "A timer" },
-    approval_expiry_sent: { why: "A timer" },
-  };
+  },
+  snapshots: { leftOut: "Follows from the revisions" },
+  committed_ops: { leftOut: "Ids of changes, so that none is made twice" },
+  telemetry_runs: { leftOut: RUNS },
+  telemetry_events: { leftOut: RUNS },
+  pinned_outputs: { leftOut: "Outputs of test runs that were kept for the next test. See them in the workflow" },
+  approval_expiry_watch: { leftOut: "A timer" },
+  approval_expiry_sent: { leftOut: "A timer" },
+};
 
 /** The Durable Objects of stored-data.ts that no file reads, and why. */
 export const EXPORT_OBJECTS: Readonly<Record<string, string | null>> = {

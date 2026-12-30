@@ -133,6 +133,7 @@ Not limited here, because it costs you little: deploys to a person's own Cloudfl
 | `confirm-email-account` | 5 an hour for one account, to confirm its address |
 | `confirm-email-ip` | 10 an hour from one network address, to confirm the address of an account |
 | `export` | 30 an hour for one person, to [download what Studio keeps](export-your-data.md) |
+| `export-part` | 300 an hour for one person, for one list or one project that did not fit into a file |
 | `delete-account` | 10 tries an hour for one person, to delete their account |
 
 ## What is stored about people

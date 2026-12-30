@@ -13,7 +13,7 @@ Download it within ten minutes after you sign in. Later, Studio asks you to sign
 
 ## What is in it
 
-**Your file:** your profile, how you sign in, where you are signed in (with network address and browser), your organizations and roles, invitations to you, your agent tokens (name, scopes and dates), your devices for notifications, what counts for you against the usage limits, and what you did in Studio. Of an organization you can no longer open, it says only what you did and when.
+**Your file:** your profile, how you sign in, where you are signed in (with network address and browser), your organizations and roles, invitations to you, your agent tokens (name, scopes and dates), your devices for notifications, what counts for you against the usage limits, and what you did in Studio. What your agents did is in the activity log of the organization. Of an organization you can no longer open, it says only what you did and when.
 
 If you are the only member of an organization, everything the organization's file has is in yours too. An organization with other members belongs to all of them. An owner downloads it in the organization's own file.
 
@@ -25,6 +25,7 @@ If you are the only member of an organization, everything the organization's fil
 - **Email addresses of other people.** Studio shows them to owners and admins on the members page. A file gets passed on, so there they are replaced by `(email address)`. This holds for the activity log, labels and account names too. Text in a blueprint stays as you wrote it, so look through it before you pass the file on.
 - **Network addresses of other people**, also in unreadable form.
 - **Runs, logs and test data.** They hold data of the people who use your app, and Studio deletes them after some days. You see them in Studio.
+- **What the people who run this Studio write down about a beta.** Ask them for it.
 - **Built files.** Studio makes them again from the blueprint.
 - **Your apps, their databases and their files.** They are in your own Cloudflare account, not in Studio. Export a database there, for example with `npx wrangler d1 export <name> --remote --output data.sql`.
 
@@ -35,7 +36,7 @@ The file is for reading and keeping. To take one project to another Studio, use 
 The last entry is `end`. If it is not there, the download was cut off, and most programs refuse to open the file: download it again.
 
 - `"complete": true` means that nothing is missing.
-- `"complete": false` means that something did not fit or could not be read. `missing` says what and why, and `get` is the address that gives you the rest. Open it in the same way. It gives a file of the same kind, with its own `end`.
+- `"complete": false` means that something did not fit or could not be read. `missing` says what and why, and `get` is the address that gives you the rest. Open it in the same way, also within ten minutes after you sign in. It gives a file of the same kind, with its own `end`.
 
 One file holds up to 200 projects or about 64 MB. For each project it has the newest 200 revisions, proposals and deploys, and for each organization the newest 5,000 entries of the activity log.
 
@@ -43,7 +44,7 @@ Studio asks again before each project whether you may still see it. If you sign 
 
 ## Limits
 
-One person can download 30 files an hour, parts included. An operator changes this with `export` in `PX_RATE_LIMITS`. Each download is in the activity log of each organization whose contents are in it, as `org.export`: who, when and which part. The download of your own file is in the audit log as `person.export`.
+One person can download 30 files an hour, and 300 parts of files that did not fit. A part with the projects that did not fit counts as a file. An operator changes this with `export` and `export-part` in `PX_RATE_LIMITS`. Each download is in the activity log of each organization whose contents are in it, as `org.export`: who, when and which part. The download of your own file is in the audit log as `person.export`.
 
 A suspended person can't download anything. [Suspend a person or an organization](sign-up-controls.md#suspend-a-person-or-an-organization) says what the operator does when somebody asks for a copy. If your Studio wants confirmed email addresses, confirm yours first.
 

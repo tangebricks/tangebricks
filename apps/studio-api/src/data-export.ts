@@ -89,7 +89,7 @@ const orgUrl = (orgId: string, query: Record<string, string> = {}) => {
 const ADDRESS = /[^\s@"'<>(),;:\\/[\]{}]{1,64}@[\p{L}\p{N}.-]{1,190}\.\p{L}{2,24}/gu;
 /** Fields of a log entry's details that are not for a file: they lead to a secret, a person's address or their network. */
 const NOT_FOR_A_FILE =
-  /hash|digest|fingerprint|hint|last4|cipher|passw|verifier|e-?mail|address|user-?agent|^ip$|^token$|secret$|(access|refresh|bearer|id)token$|api_?key/i;
+  /hash|digest|fingerprint|bookmark|workspace_?id|hint|last4|cipher|passw|verifier|e-?mail|address|user-?agent|^ip$|^token$|secret$|(access|refresh|bearer|id)token$|api_?key/i;
 
 /** `value` without other people's email addresses, and without fields that are not for a file. */
 function cleaned(value: unknown, own: string): unknown {
@@ -202,7 +202,14 @@ function pageOf(run: Run, list: Listed, answer: D1Result | undefined, rows: numb
 const older = (what: string, most: number, get: string): Missing => ({ what: `Older entries of ${what}`, why: `One file has the newest ${most}.`, get });
 
 /** Lists that fit in one batch, as fields. */
-async function fieldsOf(run: Run, lists: readonly Listed[], place: Place, more: (list: Listed, before: string) => Missing, extra: D1Statements = []) {
+async function fieldsOf(
+  run: Run,
+  lists: readonly Listed[],
+  place: Place,
+  more: (list: Listed, before: string) => Missing,
+  extra: D1Statements = [],
+  missing: Missing[] = run.missing,
+) {
   const there = lists.filter((list) => !list.page && (!STORED_TABLES[list.table]?.madeLater || run.madeLater.has(list.table)));
   const answers = await read(run, place.orgId, [...there.map((list) => pageStatement(run, list, place, null, list.most ?? ROWS)), ...extra]);
   const single = new Map<string, Row | null>();
@@ -212,7 +219,7 @@ async function fieldsOf(run: Run, lists: readonly Listed[], place: Place, more: 
       single.set(list.name, page.rows[0] ?? null);
       return field(list.name, page.rows[0] ?? null);
     }
-    if (page.next) run.missing.push(more(list, page.next));
+    if (page.next) missing.push(more(list, page.next));
     return listField(list.name, page.rows);
   });
   return { fields, single, extra: answers.slice(there.length) };
@@ -266,23 +273,43 @@ async function blueprintOf(run: Run, project: string, orgId: string, lists: read
   return { ...part, text };
 }
 
+/** The project's revision, or null when the organization does not have it now: asked when something was not found, or might not have been. */
+async function revisionNow(run: Run, orgId: string, project: string): Promise<number | null> {
+  const [found] = await read(run, orgId, [
+    run.db.prepare("SELECT current_revision AS revision FROM projects WHERE project_id = ? AND org_id = ?").bind(project, orgId),
+  ]);
+  const row = found?.results?.[0] as { revision: number } | undefined;
+  return row ? Number(row.revision) : null;
+}
+
+const unreadable = (count: number, project: string): Missing => ({
+  what: `${count} values of project ${project}`,
+  why: "They are stored in a form Studio can't read.",
+});
+
 /** One project as an object, whole or not at all: null when it is not there any more. */
 async function projectObject(run: Run, orgId: string, project: string): Promise<Piece[] | null> {
   const missing: Missing[] = [];
   const url = (list: string, before: string | number) => orgUrl(orgId, { project, list, before: String(before) });
   const of = `project ${project}`;
-  const { fields, single } = await fieldsOf(run, LISTS.project, { orgId, project }, (list, before) =>
-    older(`${list.name} of ${of}`, list.most ?? ROWS, url(list.name, before)),
+  const { fields, single } = await fieldsOf(
+    run,
+    LISTS.project,
+    { orgId, project },
+    (list, before) => older(`${list.name} of ${of}`, list.most ?? ROWS, url(list.name, before)),
+    [],
+    missing,
   );
   const row = single.get("project");
   if (!row) return null;
   const blueprint = await blueprintOf(run, project, orgId, BLUEPRINT_LISTS, null);
-  if (!blueprint) return null;
+  const notFound = !blueprint || (!blueprint.exists && Number(row.currentRevision) > 0);
+  if (notFound && (await revisionNow(run, orgId, project)) === null) return null;
+  if (!blueprint) throw new Error("the blueprint names another organization");
   for (const [list, before] of Object.entries(blueprint.more))
     missing.push({ what: `Older ${list} of ${of}`, why: "One file has the newest of each project.", get: url(list, before) });
-  if (blueprint.unreadable > 0) missing.push({ what: `${blueprint.unreadable} values of ${of}`, why: "They are stored in a form Studio can't read." });
-  if (!blueprint.exists && Number(row.currentRevision) > 0)
-    missing.push({ what: `The blueprint of ${of}`, why: "Studio did not find it. Please report this." });
+  if (blueprint.unreadable > 0) missing.push(unreadable(blueprint.unreadable, project));
+  if (notFound) missing.push({ what: `The blueprint of ${of}`, why: "Studio did not find it. Please report this." });
   run.missing.push(...missing);
   return ["{\n", fields[0]!, ",\n", blueprint.text, ...fields.slice(1).map((text) => `,\n${text}`), "\n}"];
 }
@@ -346,7 +373,7 @@ async function* organizationFields(run: Run, orgId: string): AsyncGenerator<Piec
 
 const HOW_TO_READ = [
   'The last entry is "end". If it is not there, the file was cut off: download it again.',
-  '"complete": true in it means that nothing is missing. Otherwise "missing" says what, why, and with "get" the address in this Studio that gives it to you while you are signed in.',
+  '"complete": true in it means that nothing is missing. Otherwise "missing" says what, why, and with "get" the address in this Studio that gives it to you, also within ten minutes after you sign in.',
   "Times are in UTC. People and agents are named by their id; the members and agent tokens say who that is.",
   'In what is not part of a blueprint, email addresses other than your own are replaced by "(email address)".',
   "Values of secrets, tokens, passwords and keys are never in the file, only names. Studio does not show them to anybody either.",
@@ -372,7 +399,7 @@ const leftOut = () => [
   NOT_IN_STUDIO,
   ...Object.entries(EXPORT_TABLES).flatMap(([table, { leftOut: why }]) => (why ? [{ what: STORED_TABLES[table]?.holds ?? table, why }] : [])),
   ...Object.entries(EXPORT_OBJECTS).flatMap(([name, why]) => (why ? [{ what: STORED_OBJECTS[name] ?? name, why }] : [])),
-  { what: "Outputs of test runs that were kept for the next test", why: EXPORT_BLUEPRINT_TABLES.pinned_outputs!.why! },
+  { what: "Outputs of test runs that were kept for the next test", why: EXPORT_BLUEPRINT_TABLES.pinned_outputs!.leftOut! },
 ];
 
 function begin(run: Run, title: string, whole: Scope[] | null): string {
@@ -410,7 +437,13 @@ async function* restOf(run: Run, scope: "person" | "organization", orgId: string
   } else if (project !== undefined && (ask.list === "revisions" || ask.list === "proposals")) {
     await read(run, orgId, []);
     const part = await blueprintOf(run, project, orgId!, [ask.list], ask.before ?? null);
+    // Before anything of the list is sent, so that what fails here is an error and not half a file.
+    const revision = await revisionNow(run, orgId!, project);
     yield part?.text ?? listField(ask.list, []);
+    if (part && part.unreadable > 0) run.missing.push(unreadable(part.unreadable, project));
+    if (revision === null) run.deletedMeanwhile.push(project);
+    else if (!part || (!part.exists && revision > 0))
+      run.missing.push({ what: `The ${ask.list} of project ${project}`, why: "Studio could not read them just now." });
     const next = part?.more[ask.list];
     if (next !== undefined)
       run.missing.push({ what: `Older ${ask.list}`, why: "They did not fit.", get: url({ project, list: ask.list, before: String(next) }) });
@@ -420,6 +453,13 @@ async function* restOf(run: Run, scope: "person" | "organization", orgId: string
     yield* longList(run, list, place, ask.before ?? null, (before) =>
       url({ list: list.name, ...(project === undefined ? {} : { project }), ...(before ? { before } : {}) }),
     );
+    // Without the project its lists are empty, which must not look like the whole of them.
+    if (project !== undefined && run.missing.length === 0)
+      try {
+        if ((await revisionNow(run, orgId!, project)) === null) run.deletedMeanwhile.push(project);
+      } catch (error) {
+        run.missing.push({ what: `Whether this is all of ${list.name}`, ...unread(error), get: url({ project, list: list.name }) });
+      }
   }
   yield end(run);
 }
@@ -492,16 +532,25 @@ export async function exportStream(env: StudioApiEnv, caller: ExportCaller, of: 
     caller,
     now: new Date().toISOString(),
     madeLater: new Set(),
-    used: { calls: 10, bytes: 0 }, // what the request asked before
+    // What the request asked before, with an entry in the log of each organization.
+    used: { calls: 20 + (of.kind === "person" ? of.alone.length : 0), bytes: 0 },
     missing: [],
     deletedMeanwhile: [],
   };
   const later = Object.keys(STORED_TABLES).filter((table) => STORED_TABLES[table]!.madeLater);
   const { results } = await db
-    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (SELECT value FROM json_each(?))")
+    .prepare("SELECT name, sql LIKE '%org_id%' AS owned FROM sqlite_master WHERE type = 'table' AND name IN (SELECT value FROM json_each(?))")
     .bind(JSON.stringify(later))
-    .all<{ name: string }>();
-  for (const { name } of results ?? []) run.madeLater.add(name);
+    .all<{ name: string; owned: number }>();
+  for (const { name, owned } of results ?? []) {
+    if (owned) run.madeLater.add(name);
+    // An older database has the restore points without org_id until its next deploy.
+    else if (ask.list === undefined && (of.kind === "organization" || of.alone.length > 0) && EXPORT_TABLES[name]?.project)
+      run.missing.push({
+        what: STORED_TABLES[name]!.holds,
+        why: "This Studio has not written down yet which organization they belong to. It does so with its next deploy of a project.",
+      });
+  }
 
   const orgId = of.kind === "organization" ? of.orgId : undefined;
   const part = ask.list !== undefined || ask.after !== undefined || ask.project !== undefined;
