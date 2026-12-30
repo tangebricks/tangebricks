@@ -7,7 +7,7 @@ import { applyMigration } from "@tangebricks/sdk";
 import type { D1Like } from "@tangebricks/sdk";
 import { catalog } from "../../assembler/catalog.generated.ts";
 import { computeBuildHash } from "../../assembler/src/hash.ts";
-import { INVOICE_FLOW_BLUEPRINT, TWO_BRICK_BLUEPRINT } from "../../../test/support/blueprints.ts";
+import { INVOICE_FLOW_BLUEPRINT, MCP_OAUTH_BLUEPRINT, TWO_BRICK_BLUEPRINT } from "../../../test/support/blueprints.ts";
 import { OUT_DIR } from "../../../test/support/emitted.ts";
 import { build } from "esbuild";
 import { workerBuildOptions } from "../src/bundle.ts";
@@ -137,6 +137,33 @@ describe("the kit", () => {
 });
 
 describe("compose", () => {
+  // Story 14.10: without these two documents no MCP client can find where to sign in.
+  test("an app with OAuth sign-in serves its two metadata documents without the access key; another app does not", async () => {
+    const assembled = assemble(MCP_OAUTH_BLUEPRINT, catalog);
+    if (!assembled.ok) throw new Error(assembled.errors.join("; "));
+    const target = start(await compose({ files: assembled.files, kit: loaded, environment: "staging" }));
+    try {
+      const at = "https://deployed.invalid";
+      const read = async (path: string) => {
+        const res = (await target.dispatchFetch(`${at}${path}`)) as unknown as Response;
+        return { status: res.status, json: res.status === 200 ? ((await res.json()) as Record<string, unknown>) : null };
+      };
+      expect(await read("/.well-known/oauth-protected-resource/mcp")).toMatchObject({
+        status: 200,
+        json: { resource: `${at}/mcp`, authorization_servers: [at] },
+      });
+      expect(await read("/.well-known/oauth-authorization-server")).toMatchObject({ status: 200, json: { issuer: at } });
+      expect((await read("/openapi.json")).status).toBe(401);
+    } finally {
+      await target.dispose();
+    }
+    const without = { ...MCP_OAUTH_BLUEPRINT, bricks: MCP_OAUTH_BLUEPRINT.bricks.filter((b) => b !== "mcp-oauth") };
+    const plain = assemble(without, catalog);
+    if (!plain.ok) throw new Error(plain.errors.join("; "));
+    const main = (result: ComposeResult) => new TextDecoder().decode(result.modules.find((m) => m.name === result.mainModule)!.content);
+    expect(main(await compose({ files: plain.files, kit: loaded, environment: "staging" }))).not.toContain("mcpOAuth");
+  }, 120_000);
+
   test("is deterministic: the same kit and files give the same modules and bundleSha; another environment gives another", async () => {
     const again = await compose({ files, kit: loaded, environment: "staging" });
     expect(again.bundleSha).toBe(composed.bundleSha);

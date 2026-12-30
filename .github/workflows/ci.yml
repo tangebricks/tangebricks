@@ -259,6 +259,10 @@ jobs:
       - name: Run the Try page tests
         run: pnpm trial-web:e2e
 
+      # Story 14.10: the pages an assembled app serves itself (allowing an MCP client), here because Chromium is installed.
+      - name: Run the assembled app's own pages
+        run: pnpm deploy:e2e
+
   # The second half of `pnpm ci:e2e`: the parity scorecard needs every shard's results in one JSON report.
   e2e-report:
     needs: [scope, e2e]

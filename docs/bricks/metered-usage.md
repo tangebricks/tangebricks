@@ -64,6 +64,12 @@ Not attacked:
 | ALL | `/api/events/*` | * | middleware (apiKeyIdentity), not an endpoint |
 | ALL | `/api/usage` | * | middleware (apiKeyIdentity), not an endpoint |
 | ALL | `/api/usage/*` | * | middleware (apiKeyIdentity), not an endpoint |
+| ALL | `/api/meters` | * | middleware (mcpOAuthIdentity), not an endpoint |
+| ALL | `/api/meters/*` | * | middleware (mcpOAuthIdentity), not an endpoint |
+| ALL | `/api/events` | * | middleware (mcpOAuthIdentity), not an endpoint |
+| ALL | `/api/events/*` | * | middleware (mcpOAuthIdentity), not an endpoint |
+| ALL | `/api/usage` | * | middleware (mcpOAuthIdentity), not an endpoint |
+| ALL | `/api/usage/*` | * | middleware (mcpOAuthIdentity), not an endpoint |
 | ALL | `/api/meters` | * | middleware (workspaceMiddleware), not an endpoint |
 | ALL | `/api/meters` | * | middleware (notSuspended_workspace_context), not an endpoint |
 | ALL | `/api/meters/*` | * | middleware (workspaceMiddleware), not an endpoint |
