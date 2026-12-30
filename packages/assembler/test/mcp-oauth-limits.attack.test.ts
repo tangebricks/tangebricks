@@ -265,6 +265,19 @@ describe("single checks", () => {
     expect((await redeem(code, id, verifier)).status).toBe(200);
   });
 
+  test("while the workspace is suspended nothing new is connected, and a connection can still be seen and ended", async () => {
+    const c = await connect(alice, wsA);
+    const page = await openConsent(alice, authorizeParams(await newClient(), (await pkce()).challenge));
+    const form = { ...hiddenFields(await page.text()), workspace: wsA, access: "read", decision: "allow" };
+    await run("UPDATE mw_workspaces SET suspended = 1 WHERE id = ?", wsA);
+    const refused = await answer(alice, form);
+    expect([refused.status, await leavesTo(refused), await count()]).toEqual([403, null, 1]);
+    const seen = (await (await as(alice, "/api/mcp-oauth/connections")).json()) as { connections: Array<{ id: string }> };
+    expect(seen.connections.map((g) => g.id)).toEqual([c.id]);
+    expect((await as(alice, `/api/mcp-oauth/connections/${c.id}`, { method: "DELETE" })).status).toBe(200);
+    expect(await count()).toBe(0);
+  });
+
   test("the metadata is not given over plain http", async () => {
     for (const path of ["/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server"])
       expect((await send(`http://example.test${path}`)).status).toBe(400);

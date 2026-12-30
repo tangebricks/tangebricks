@@ -385,20 +385,22 @@ const PUBLIC_ROUTES: Array<{ pattern: RegExp; methods?: string[]; reason: string
     reason:
       "omnichannel-outbound's outbox read (story 3.3) has its own gate (the deployment's access key or a platform operator) and answers anyone else with the app's 404, like a path that does not exist",
   },
-  // Story 14.10. The rest of mcp-oauth, the consent form's answer and the list of connections included, is attacked.
+  // Story 14.10. The rest of mcp-oauth needs a real session, which this app's stand-in identity never gives, so here it only
+  // proves that others are refused; one person against another's connection is in mcp-oauth.attack.test.ts.
   {
     pattern: /^\/\.well-known\/oauth-(protected-resource\/mcp|authorization-server)$/,
     reason: "OAuth metadata (RFC 9728, RFC 8414): a client reads it before anybody has signed in; it names only this app's own addresses",
   },
   {
     pattern: /^\/api\/mcp-oauth\/(register|token|revoke)$/,
-    reason: "OAuth endpoints called by the client program, not by a person: the signed client id, the code with its PKCE verifier or the token is the proof",
+    reason:
+      "OAuth endpoints called by the client program, not by a person: registration is open, stores nothing and is limited by address; for the others the code with its PKCE verifier or the token is the proof",
   },
   {
     pattern: /^\/api\/mcp-oauth\/authorize$/,
     methods: ["GET"],
     reason:
-      "the OAuth consent page: a request without a valid client is refused (400) before anybody is asked to sign in; signed out it shows only a sign-in link (mcp-oauth.attack.test.ts)",
+      "the OAuth consent page: a request without a valid client is refused (400) before anybody is asked to sign in; signed out it shows only links to sign in and to this same request (mcp-oauth.attack.test.ts)",
   },
   { pattern: /^\/api\/users\/:[^/]+\/profile$/, reason: "user-profile public profile lookup by design (returns only public fields)" },
 ];
