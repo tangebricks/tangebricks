@@ -47,6 +47,6 @@
   "devDependencies": {
     "@tangebricks/assembler": "workspace:*",
     "@tangebricks/sdk": "workspace:*",
-    "vitest": "5.1.1"
+    "vitest": "5.1.2"
   }
 }
