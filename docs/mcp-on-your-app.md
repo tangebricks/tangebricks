@@ -37,7 +37,8 @@ migration). One tool per real route a key can call, sorted by name:
     permission's `defaultRoles`: a key is never granted more than its role's defaults); it is not declared `tool: false`;
     and its brick is not the one that authenticates MCP callers. `self` and `owner` routes are left out because a key
     acts for a workspace, not a person. The segment bricks declare theirs: on the reference template, subscription-plans
-    (`get_current_subscription`, `change_subscription`, `start_subscription_checkout`, `cancel_subscription`),
+    (`get_current_subscription`, `change_subscription`, `start_subscription_checkout`,
+    `start_recurring_subscription`, `cancel_subscription`),
     metered-usage (`list_meters`, `record_usage_event`, `get_usage_summary`) and edge-traffic-armor (`list_ip_rules`,
     `add_ip_rule`, `remove_ip_rule`, `list_armor_incidents`); with them, rbac-policy (`check_permission` only: its role
     routes are owner-only) and in-app-notifications (`list_notifications`, `get_unread_notification_count`,

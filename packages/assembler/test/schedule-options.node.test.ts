@@ -20,7 +20,7 @@ describe("subscription-plans plan credits wiring (story 1.20)", () => {
     const files = filesOf({ project: "pc", bricks: ["multi-workspace", "credit-wallet", plans({ planCredits: "free:100", creditPeriod: "year" })] });
     const entry = files["src/index.ts"]!;
     expect(entry).toMatch(/import \{[^}]*\bwalletCharger\b[^}]*\} from "@tangebricks\/credit-wallet";/);
-    expect(entry).toMatch(/import \{ createPlanRoutes, runPlanCreditSweep \} from "@tangebricks\/subscription-plans";/);
+    expect(entry).toMatch(/import \{ createPlanRoutes, runPlanCreditSweep, subscriptionDeletionGuard \} from "@tangebricks\/subscription-plans";/);
     expect(entry).toContain('createPlanRoutes({ defaultTier: "free", planCredits: "free:100", creditPeriod: "year", charger: walletCharger })');
     expect(entry).toContain(
       'await runPlanCreditSweep({ controller, env, ctx, dueRows: dueRows.filter((r) => r.brick_id === "subscription-plans"), options: { planCredits: "free:100", creditPeriod: "year", charger: walletCharger } });',

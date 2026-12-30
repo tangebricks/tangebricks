@@ -185,6 +185,7 @@ describe("mounting the app's MCP server (story 3.8)", () => {
       "list_sample_usage_entries",
       "record_usage_event",
       "remove_ip_rule",
+      "start_recurring_subscription",
       "start_subscription_checkout",
       "update_sample_usage_entries",
     ]);
