@@ -214,12 +214,17 @@ export const CONNECTIONS_COPY = {
     clientIdMissing: "Paste the client id.",
     clientSecret: "Client secret",
     clientSecretHelper: "Saved once and never shown again.",
+    /** Stripe has no separate client secret: it takes the account's secret key. */
+    clientSecretStripe:
+      "For Stripe this is the secret API key of the account that owns the client. Use a test key while you try it. Saved once and never shown again.",
     clientSecretMissing: "Paste the client secret.",
     save: "Save client",
     replace: "Replace client",
     saveFailed: "The client wasn't saved",
     delete: "Delete client",
     deleteConfirm: "Yes, delete client",
+    keep: "Keep client",
+    back: "Back to the apps",
     deleteTitle: (app: string) => `Delete the client for ${app}?`,
     deleteBody: "Nobody can sign in with it any more, in any project of this organization. Connections made with it stop working when their sign-in runs out.",
     deleteFailed: "The client wasn't deleted",

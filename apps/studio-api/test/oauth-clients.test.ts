@@ -6,6 +6,8 @@ import type { D1Like } from "@tangebricks/sdk";
 import { resolveCaseAConnection, upsertSealedConnection } from "@tangebricks/runtime";
 import { app as studioApp } from "../src/index.ts";
 import type { StudioApiEnv } from "../src/index.ts";
+import { EXCLUDED_DATA_BROWSER_TABLES } from "../../../packages/deploy/src/worker/data-browser.ts";
+import { saveOAuthClient } from "../src/oauth-clients.ts";
 import { storedConnectionsFor } from "../src/run-connections.ts";
 
 const rawEnv = env as unknown as StudioApiEnv;
@@ -78,7 +80,7 @@ interface Answer {
 }
 async function call(
   path: string,
-  o: { cookie?: string; token?: string; method?: string; body?: unknown; headers?: Record<string, string> } = {},
+  o: { cookie?: string; token?: string; method?: string; body?: unknown; headers?: Record<string, string>; env?: StudioApiEnv } = {},
 ): Promise<Answer> {
   const headers = new Headers({ ...o.headers, ...(o.cookie ? { cookie: o.cookie, origin: "https://example.test" } : {}) });
   if (o.token) headers.set("authorization", `Bearer ${o.token}`);
@@ -89,7 +91,7 @@ async function call(
       headers,
       ...(o.body === undefined ? {} : { body: JSON.stringify(o.body) }),
     }),
-    TEST_ENV,
+    o.env ?? TEST_ENV,
   );
   const text = await res.text();
   let body: Record<string, any> = {};
@@ -283,7 +285,7 @@ describe("signing in with it", () => {
       provider.errorStatus = status;
       const refused = await signIn(w);
       expect(refused.status).toBe(400);
-      expect(refused.body.error).toMatchObject({ code: "OAUTH_TOKEN_EXCHANGE_FAILED" });
+      expect(refused.body.error).toMatchObject({ code: "OAUTH_CLIENT_REFUSED" });
       expect(refused.text).toContain("invalid_client");
       expect(refused.text).not.toMatch(/never repeated|not-the-right-secret/);
     }
@@ -330,6 +332,83 @@ describe("signing in with it", () => {
     provider.grant = { refresh_token: undefined, expires_in: undefined };
     expect((await signIn(w)).body.connection.expiresAt).toBeNull();
     expect((await inARun(w)).accessToken).toBe(`access-token-${provider.issued}-value`);
+  });
+});
+
+describe("what the review found", () => {
+  const html = { accept: "text/html" };
+  it("the browser page says that the client was refused or changed", async () => {
+    const w = await world();
+    await save(w, { ...CLIENT, clientSecret: "not-the-right-secret" });
+    const wrong = await call(approve((await start(w)).body.authorizeUrl), { cookie: w.cookie, headers: html });
+    expect(wrong.text).toContain("Change client");
+    const back = approve((await start(w)).body.authorizeUrl);
+    await save(w, OTHER);
+    expect((await call(back, { cookie: w.cookie, headers: html })).text).toContain("replaced or removed while you were signing in");
+  });
+
+  it("a client removed while the provider answers connects nothing", async () => {
+    const w = await world();
+    await save(w);
+    const back = approve((await start(w)).body.authorizeUrl);
+    const res = await call(back, {
+      cookie: w.cookie,
+      env: {
+        ...TEST_ENV,
+        __OAUTH_FETCHER: (async (input: string, init?: RequestInit) => {
+          await db.prepare("DELETE FROM studio_oauth_clients WHERE org_id = ?").bind(w.orgId).run();
+          return tokenEndpoint(input, init);
+        }) as unknown as typeof fetch,
+      },
+    });
+    expect(provider.requests).toHaveLength(1);
+    expect(res.body.error.code).toBe("OAUTH_CLIENT_CHANGED");
+    expect(await statusOf(w)).toBeUndefined();
+  });
+
+  it("a client this Studio can't open asks to be saved again, and goes with its organization", async () => {
+    const w = await world();
+    await save(w);
+    const back = approve((await start(w)).body.authorizeUrl);
+    const res = await call(back, { cookie: w.cookie, env: { ...TEST_ENV, PX_VAULT_KEY: "another-vault-key-0123456789abcdef" } });
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe("OAUTH_CLIENT_UNREADABLE");
+    expect((await call(`/api/orgs/${w.orgId}`, { cookie: w.cookie, method: "DELETE" })).status).toBe(200);
+    const left = () => db.prepare("SELECT COUNT(*) AS n FROM studio_oauth_clients WHERE org_id = ?").bind(w.orgId).first<{ n: number }>();
+    expect((await left())!.n).toBe(0);
+    const late = { orgId: w.orgId, app: "google", ...CLIENT, userId: "u", nowIso: new Date().toISOString() };
+    expect(await saveOAuthClient(TEST_ENV, late)).toBe(false);
+    expect((await left())!.n).toBe(0);
+  });
+});
+
+describe("where it can't be seen", () => {
+  it("the data browser leaves its table out, and an agent's request says only whether a sign-in can work", async () => {
+    expect(EXCLUDED_DATA_BROWSER_TABLES.has("studio_oauth_clients")).toBe(true);
+    const w = await world();
+    const token = (
+      await call(`/api/orgs/${w.orgId}/mcp-tokens`, {
+        cookie: w.cookie,
+        body: { clientName: "agent", projectId: w.project, scopes: ["read", "edit", "connect"] },
+      })
+    ).body.token as string;
+    const ask = async () =>
+      (
+        await call("/api/mcp", {
+          token,
+          body: {
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "request_connection", arguments: { project: w.project, app: "google", reason: "Read a sheet" } },
+          },
+        })
+      ).text;
+    expect(await ask()).toMatch(/signIn.*available[^a-z]*false.*owner or admin/s);
+    await save(w);
+    const ready = await ask();
+    expect(ready).toMatch(/signIn.*available[^a-z]*true/s);
+    expect(ready).not.toContain(CLIENT.clientId);
   });
 });
 

@@ -54,6 +54,11 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
     fix: "An owner or admin can add them under Connect an app, or save a key instead.",
   },
   OAUTH_CLIENT_CHANGED: { sentence: "The app's client was changed after this sign-in began.", fix: "Start the sign-in again from the Connections page." },
+  OAUTH_CLIENT_REFUSED: {
+    sentence: "The app refused the client id or secret.",
+    fix: "An owner or admin can correct them under Connect an app, Change client.",
+  },
+  OAUTH_CLIENT_UNREADABLE: { sentence: "Studio can't read the app's saved client.", fix: "An owner or admin has to save its client id and secret again." },
   OAUTH_CLIENT_NOT_FOUND: { sentence: "This app has no saved client.", fix: "Load the page again." },
   OAUTH_REDIRECT_URI_INVALID: { sentence: "The sign-in must come back to Studio itself.", fix: "Start the sign-in again from the Connections page." },
   OAUTH_LOCAL_CODE_REFUSED: { sentence: "That sign-in code works only in a test Studio.", fix: "Start the sign-in again and finish it at the app." },

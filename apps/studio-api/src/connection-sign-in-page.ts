@@ -19,6 +19,18 @@ const REFUSALS: Readonly<Record<string, readonly [title: string, text: string]>>
   PROJECT_NOT_FOUND: ["This project is gone", "The project was removed or moved while you were signing in."],
   OAUTH_STATE_MISMATCH: ["This sign-in can't be finished", `It was cancelled, was already used, or was not started here. ${START_AGAIN}`],
   OAUTH_STATE_EXPIRED: ["This sign-in took too long", START_AGAIN],
+  OAUTH_CLIENT_REFUSED: [
+    "The app refused Studio's client",
+    "The client id or secret saved in Studio is not the one the app knows, so nothing was connected. An owner or admin can correct it in Connections, under Connect an app, Change client.",
+  ],
+  OAUTH_CLIENT_CHANGED: [
+    "The app's client was changed meanwhile",
+    `It was replaced or removed while you were signing in, so nothing was connected. ${START_AGAIN}`,
+  ],
+  OAUTH_CLIENT_UNREADABLE: [
+    "Studio can't read the app's client",
+    "Nothing was connected. An owner or admin has to save the client id and secret again in Connections, under Connect an app, Change client.",
+  ],
   SECRET_CHANGED_MEANWHILE: ["The connection was changed meanwhile", `Someone changed it while you were signing in. ${START_AGAIN}`],
   SANDBOX_LIVE_PAYMENTS_BLOCKED: [
     "This account takes real payments",

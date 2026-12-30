@@ -13,7 +13,8 @@ an issue what it says, without the secret.
 2. Copy the **callback address** it shows. It is the address you have Studio open at, so do this at the address your team uses.
 3. In the app's developer settings, create an OAuth app (some call it an OAuth client or a web application). Paste the
    callback address where it asks for a redirect or callback address. Where it asks for scopes or permissions, allow the ones your steps need.
-4. Copy the client id and the client secret into Studio and choose **Save client**.
+4. Copy the client id and the client secret into Studio and choose **Save client**. Stripe has no separate client secret: it
+   takes the secret API key of the account that owns the client, so use a test key while you try it.
 
 Studio seals the secret. Nobody sees it again, and it is sent only to the app's own token address from Studio's catalog. Agents
 can't read, add or change it, and an API you import can't use it.

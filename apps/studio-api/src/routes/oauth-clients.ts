@@ -97,7 +97,8 @@ export function createOAuthClientRoutes() {
     const { clientId, clientSecret } = parsed.data;
     const before = await oauthClientId(db, orgId, app);
     const nowIso = new Date().toISOString();
-    await saveOAuthClient(c.env, { orgId, app, clientId, clientSecret, userId: by.userId, nowIso });
+    const saved = await saveOAuthClient(c.env, { orgId, app, clientId, clientSecret, userId: by.userId, nowIso });
+    if (!saved) return c.json({ error: { code: "ORG_NOT_FOUND", message: "This organization no longer exists" } }, 404);
     await by.audit("succeeded", { clientId, ...(before === null ? {} : { replaced: before }) });
     return c.json({ app, configured: true, clientId, updatedAt: nowIso, callbackUrl: studioOAuthCallbackUrl(c.req.raw, c.env, app) }, 200);
   });

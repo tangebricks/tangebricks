@@ -24,7 +24,7 @@ import type { StudioApiEnv } from "../blueprint-do.ts";
 import { SecretScopeSchema } from "../secret-scope.ts";
 import { auditOfWrite, changedMeanwhile, readHeldSecret, signInBasis, signInRefusal, writeSecret } from "../secret-writes.ts";
 import type { SecretWrite } from "../secret-writes.ts";
-import { OAUTH_CLIENT_CHANGED, OAUTH_CLIENT_MISSING, oauthClientId, openOAuthClient } from "../oauth-clients.ts";
+import { OAUTH_CLIENT_CHANGED, OAUTH_CLIENT_MISSING, OAUTH_CLIENT_UNREADABLE, oauthClientId, openOAuthClient } from "../oauth-clients.ts";
 import { ensureConnectionsTable } from "@tangebricks/runtime";
 
 /** A longer lifetime than a hundred years is no lifetime; the usual hour is taken instead. */
@@ -305,7 +305,12 @@ export function createConnectionOAuthRoutes({ dataSchemas }: ConnectionOAuthRout
 
     const oauthCfg = getIntegrationOAuthConfig(appSlug);
     if (!oauthCfg) return c.json(OAUTH_APP_NOT_CONFIGURED(appSlug), 400);
-    const client = await openOAuthClient(c.env, signIn.orgId, appSlug, signIn.clientId);
+    let client: Awaited<ReturnType<typeof openOAuthClient>>;
+    try {
+      client = await openOAuthClient(c.env, signIn.orgId, appSlug, signIn.clientId);
+    } catch (error) {
+      return c.json({ error: { code: OAUTH_CLIENT_UNREADABLE, message: error instanceof Error ? error.message : OAUTH_CLIENT_UNREADABLE } }, 409);
+    }
     if (!client) return c.json(OAUTH_CLIENT_CHANGED(appSlug), 409);
     const oauthFetcher = c.env.__OAUTH_FETCHER ?? globalThis.fetch;
 
@@ -332,7 +337,8 @@ export function createConnectionOAuthRoutes({ dataSchemas }: ConnectionOAuthRout
       form.set("client_id", client.clientId);
       form.set("client_secret", client.clientSecret);
       const exchanged = await exchangeSignInCode(oauthFetcher, client.tokenUrl, form);
-      if (!exchanged.ok) return c.json({ error: { code: "OAUTH_TOKEN_EXCHANGE_FAILED", message: exchanged.reason } }, 400);
+      if (!exchanged.ok)
+        return c.json({ error: { code: exchanged.clientRefused ? "OAUTH_CLIENT_REFUSED" : "OAUTH_TOKEN_EXCHANGE_FAILED", message: exchanged.reason } }, 400);
       tokenPayload = exchanged.tokens;
     }
 
@@ -393,6 +399,7 @@ export function createConnectionOAuthRoutes({ dataSchemas }: ConnectionOAuthRout
     // The provider took its time: the person may have lost the role meanwhile.
     const refusedAfter = await refusedNow();
     if (refusedAfter) return refusedAfter;
+    if ((await oauthClientId(db, signIn.orgId, appSlug)) !== client.clientId) return c.json(OAUTH_CLIENT_CHANGED(appSlug), 409);
     const saved = await writeSecret({
       env: c.env,
       project: signIn.project,

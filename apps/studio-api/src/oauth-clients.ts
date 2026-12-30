@@ -29,24 +29,30 @@ export async function listOAuthClients(db: D1Like, orgId: string): Promise<OAuth
   return (rows.results ?? []).map((r) => ({ app: r.app, clientId: r.client_id, updatedAt: r.updated_at }));
 }
 
+/** A saved client this Studio can't open: its key was changed. */
+export const OAUTH_CLIENT_UNREADABLE = "OAUTH_CLIENT_UNREADABLE";
+
 /** The id of the organization's client for an app, or null. */
 export async function oauthClientId(db: D1Like, orgId: string, app: string): Promise<string | null> {
   const row = await db.prepare("SELECT client_id FROM studio_oauth_clients WHERE org_id = ? AND app = ?").bind(orgId, app).first<{ client_id: string }>();
   return row?.client_id ?? null;
 }
 
+/** Saves or replaces it; false when the organization is gone, so no secret outlives it. */
 export async function saveOAuthClient(
   env: StudioApiEnv,
   p: { orgId: string; app: string; clientId: string; clientSecret: string; userId: string; nowIso: string },
-): Promise<void> {
+): Promise<boolean> {
   const sealed = await encryptSecretValue(p.clientSecret, vaultKeyOf(env));
-  await env.STUDIO_DB.prepare(
-    `INSERT INTO studio_oauth_clients (org_id, app, client_id, ciphertext_b64, iv_b64, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+  const saved = await env.STUDIO_DB.prepare(
+    `INSERT INTO studio_oauth_clients (org_id, app, client_id, ciphertext_b64, iv_b64, updated_by, updated_at)
+     SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM studio_orgs WHERE id = ?)
      ON CONFLICT(org_id, app) DO UPDATE SET client_id = excluded.client_id, ciphertext_b64 = excluded.ciphertext_b64,
        iv_b64 = excluded.iv_b64, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
   )
-    .bind(p.orgId, p.app, p.clientId, sealed.ciphertextB64, sealed.ivB64, p.userId, p.nowIso)
+    .bind(p.orgId, p.app, p.clientId, sealed.ciphertextB64, sealed.ivB64, p.userId, p.nowIso, p.orgId)
     .run();
+  return Number(saved.meta?.changes ?? 0) > 0;
 }
 
 /** Deletes it; the id it had, or null when there was none. */
@@ -66,7 +72,13 @@ export async function openOAuthClient(env: StudioApiEnv, orgId: string, app: str
     .bind(orgId, app, clientId)
     .first<{ ciphertext_b64: string; iv_b64: string }>();
   if (!row) return null;
-  return { clientId, clientSecret: await decryptSecretValue(row.ciphertext_b64, row.iv_b64, vaultKeyOf(env)), tokenUrl: oauth.tokenUrl };
+  let clientSecret: string;
+  try {
+    clientSecret = await decryptSecretValue(row.ciphertext_b64, row.iv_b64, vaultKeyOf(env));
+  } catch {
+    throw new Error(`${OAUTH_CLIENT_UNREADABLE}: Studio can't read the saved OAuth client for "${app}". An owner or admin has to save it again.`);
+  }
+  return { clientId, clientSecret, tokenUrl: oauth.tokenUrl };
 }
 
 /** What a run of the project renews its sign-ins with: the clients of the organization the project is in now. */

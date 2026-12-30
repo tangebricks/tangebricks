@@ -54,7 +54,7 @@ export function ConnectAppSheet(props: ConnectAppSheetProps) {
   const name = waiting ? appName(waiting.app) : "";
   const connected = waiting?.checked === "connected";
   const words = CONNECTIONS_COPY.oauthClient;
-  const clientOf = (app: string) => clients.data?.apps.find((entry) => entry.app === app);
+  const clientOf = (app: string) => clients.data?.apps.find((entry) => entry.app === app.trim().toLowerCase());
   const canManage = clients.data?.canManage === true;
   const settingUp = step.kind === "client" ? clientOf(step.app) : undefined;
 
@@ -137,6 +137,8 @@ export function ConnectAppSheet(props: ConnectAppSheetProps) {
             name={appName(step.app)}
             client={settingUp}
             canManage={canManage}
+            starting={starting === step.app}
+            onBack={() => onStep({ kind: "pick" })}
             onSaved={() => (step.resume ? onPick(step.app, step.resume.ref) : onStep({ kind: "pick" }))}
             onDeleted={() => onStep({ kind: "pick" })}
             onSaveKey={() => onSaveKey(step.app)}

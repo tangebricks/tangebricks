@@ -20,12 +20,15 @@ export interface OAuthClientFormProps {
   name: string;
   client: OAuthClientApp;
   canManage: boolean;
+  /** The sign-in that waited for the client is starting. */
+  starting: boolean;
+  onBack: () => void;
   onSaved: () => void;
   onDeleted: () => void;
   onSaveKey: () => void;
 }
 
-export function OAuthClientForm({ orgId, name, client, canManage, onSaved, onDeleted, onSaveKey }: OAuthClientFormProps) {
+export function OAuthClientForm({ orgId, name, client, canManage, starting, onBack, onSaved, onDeleted, onSaveKey }: OAuthClientFormProps) {
   const copy = CONNECTIONS_COPY.oauthClient;
   const save = useSaveOAuthClient(orgId);
   const remove = useDeleteOAuthClient(orgId);
@@ -84,7 +87,12 @@ export function OAuthClientForm({ orgId, name, client, canManage, onSaved, onDel
                 onChange={(event) => setClientId(event.target.value)}
               />
             </Field>
-            <Field label={copy.clientSecret} helper={copy.clientSecretHelper} error={clientSecret.trim() ? null : copy.clientSecretMissing} showError={tried}>
+            <Field
+              label={copy.clientSecret}
+              helper={client.app === "stripe" ? copy.clientSecretStripe : copy.clientSecretHelper}
+              error={clientSecret.trim() ? null : copy.clientSecretMissing}
+              showError={tried}
+            >
               <Input
                 mono
                 type="password"
@@ -105,7 +113,7 @@ export function OAuthClientForm({ orgId, name, client, canManage, onSaved, onDel
         ) : null}
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           {canManage ? (
-            <Button type="submit" variant="primary" data-testid="oauth-client-save" loading={save.isPending}>
+            <Button type="submit" variant="primary" data-testid="oauth-client-save" loading={save.isPending || starting}>
               {client.configured ? copy.replace : copy.save}
             </Button>
           ) : null}
@@ -126,6 +134,14 @@ export function OAuthClientForm({ orgId, name, client, canManage, onSaved, onDel
               {confirming ? copy.deleteConfirm : copy.delete}
             </Button>
           ) : null}
+          {confirming ? (
+            <Button variant="ghost" data-testid="oauth-client-keep" onClick={() => setConfirming(false)}>
+              {copy.keep}
+            </Button>
+          ) : null}
+          <Button variant="ghost" data-testid="oauth-client-back" onClick={onBack}>
+            {copy.back}
+          </Button>
           <Button variant="ghost" data-testid="oauth-client-save-key" icon={KeyIcon} onClick={onSaveKey}>
             {copy.saveKey}
           </Button>

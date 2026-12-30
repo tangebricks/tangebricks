@@ -224,6 +224,9 @@ export function envConnection(
   return BINDING_METHODS.some((method) => typeof connection[method] === "function") ? undefined : connection;
 }
 
+/** Some providers answer an error with HTTP 200. */
+const refreshFailed = (response: Response, body: Record<string, unknown>) => !response.ok || (typeof body.error === "string" && body.error !== "");
+
 const activeRefreshPromises = new Map<string, Promise<Record<string, unknown>>>();
 
 export function resetConnectionRefreshLocksForTest(): void {
@@ -801,7 +804,7 @@ export async function resolveCaseBWorkspaceConnection(
           parsedTokenBody = {};
         }
 
-        if (response.status === 400 || response.status === 401 || !response.ok) {
+        if (refreshFailed(response, parsedTokenBody)) {
           const errCode = typeof parsedTokenBody.error === "string" ? parsedTokenBody.error : `http_${response.status}`;
           await db
             .prepare("UPDATE int_connections SET status = 'expired', refresh_lock_until = NULL, updated_at = ? WHERE workspace_id = ? AND provider = ?")
@@ -1004,8 +1007,7 @@ export async function resolveCaseAConnection(
           parsedTokenBody = {};
         }
 
-        // Some providers answer an error with HTTP 200.
-        if (!response.ok || typeof parsedTokenBody.error === "string") {
+        if (refreshFailed(response, parsedTokenBody)) {
           const errCode = typeof parsedTokenBody.error === "string" ? parsedTokenBody.error : `http_${response.status}`;
           await db
             .prepare("UPDATE px_connections SET status = 'expired', refresh_lock_until = NULL, updated_at = ? WHERE project_id = ? AND ref = ? AND iv_b64 = ?")

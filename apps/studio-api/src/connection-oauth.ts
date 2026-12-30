@@ -208,7 +208,7 @@ export async function exchangeSignInCode(
   fetcher: typeof fetch,
   tokenUrl: string,
   form: URLSearchParams,
-): Promise<{ ok: true; tokens: Record<string, unknown> } | { ok: false; reason: string }> {
+): Promise<{ ok: true; tokens: Record<string, unknown> } | { ok: false; reason: string; clientRefused: boolean }> {
   let status = "";
   let body: unknown = null;
   let ok = false;
@@ -228,10 +228,17 @@ export async function exchangeSignInCode(
   }
   const named = (body as { error?: unknown } | null)?.error;
   // Some providers answer an error with HTTP 200.
-  if (ok && typeof body === "object" && body !== null && !Array.isArray(body) && typeof named !== "string") {
+  if (ok && typeof body === "object" && body !== null && !Array.isArray(body) && (typeof named !== "string" || named === "")) {
     return { ok: true, tokens: body as Record<string, unknown> };
   }
-  return { ok: false, reason: `OAuth2 token exchange failed${status}${typeof named === "string" && /^[a-z_]{1,40}$/.test(named) ? `: ${named}` : ""}` };
+  // The standard's code for an unknown id or a wrong secret, and the names GitHub and Slack have for it.
+  const clientRefused =
+    typeof named === "string" && ["invalid_client", "incorrect_client_credentials", "invalid_client_id", "bad_client_secret"].includes(named);
+  return {
+    ok: false,
+    clientRefused,
+    reason: `OAuth2 token exchange failed${status}${typeof named === "string" && /^[a-z_]{1,40}$/.test(named) ? `: ${named}` : ""}`,
+  };
 }
 
 export const OAUTH_APP_NOT_CONFIGURED = (appSlug: string) => ({

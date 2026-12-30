@@ -550,6 +550,9 @@ describe("the Connections page", () => {
     fireEvent.click(screen.getByTestId("oauth-client-delete"));
     expect(screen.getByTestId("oauth-client-delete-warning").textContent).toContain("any project of this organization");
     expect(server.sent.some((r) => r.method === "DELETE")).toBe(false);
+    fireEvent.click(screen.getByTestId("oauth-client-keep"));
+    expect(screen.queryByTestId("oauth-client-delete-warning")).toBeNull();
+    fireEvent.click(screen.getByTestId("oauth-client-delete"));
     fireEvent.click(screen.getByTestId("oauth-client-delete"));
     await waitFor(() => expect(screen.queryByTestId("oauth-client-form")).toBeNull());
     await waitFor(() => expect(screen.queryByTestId("connect-app-slack")).toBeNull());
