@@ -1,5 +1,6 @@
 import { effectiveRateLimit, hitRateLimit, rateLimitStorageKey, sealJson, sha256HexString, unsealJson } from "@tangebricks/sdk";
 import type { D1Like } from "@tangebricks/sdk";
+import { groundsSql } from "./end-access.ts";
 import { base32Encode, matchTotp } from "./totp.ts";
 
 // Story 14.8: the second factor of a user (an authenticator app, or a recovery code) and the challenge between the two
@@ -157,9 +158,11 @@ export interface PendingSecondFactor {
   /** Where a browser that is being redirected (OAuth, a link) was going. */
   returnTo?: string;
   /** The provider the first step was made with, if it was one. */
-  provider?: string;
+  provider?: string | undefined;
   /** The user's email as the first step found it. */
-  email?: string;
+  email?: string | undefined;
+  /** The stored hash the first step's password was checked against, if it was one. */
+  password?: string | undefined;
 }
 
 const challengeId = async (token: string): Promise<string> => `${CHALLENGE_PREFIX}${await sha256HexString(token)}`;
@@ -174,19 +177,18 @@ export async function createChallenge(db: D1Like, pending: PendingSecondFactor):
   const now = Date.now();
   const at = new Date(now).toISOString();
   const expiresAt = new Date(now + TWO_FACTOR_CHALLENGE_SECONDS * 1000).toISOString();
-  // Story 14.9: nothing is stored for a provider that was unlinked meanwhile (an email change does that), nor for an email the
-  // user no longer has (story 14.36), so its challenge answers as an expired one.
-  const provider = pending.provider ?? null;
-  const email = pending.email ?? null;
+  // Nothing is stored when what the first step rests on is no longer the user's (stories 14.9, 14.36 and 14.39: the provider
+  // was unlinked, the email or the password changed), so its challenge answers as an expired one.
+  const { provider, email, password } = pending;
+  const grounds = groundsSql({ provider, email, password });
   await db.batch([
     db.prepare(`DELETE FROM "verification" WHERE "value" = ? AND "identifier" LIKE '${CHALLENGE_PREFIX}%' AND "expiresAt" < ?`).bind(pending.userId, at),
     db
       .prepare(
         'INSERT INTO "verification" ("id", "identifier", "value", "expiresAt", "createdAt", "updatedAt") SELECT ?, ?, ?, ?, ?, ? ' +
-          'WHERE (? IS NULL OR EXISTS (SELECT 1 FROM "account" WHERE "userId" = ? AND "providerId" = ?)) ' +
-          'AND (? IS NULL OR EXISTS (SELECT 1 FROM "user" WHERE "id" = ? AND "email" = ?))',
+          `WHERE EXISTS (SELECT 1 FROM "user" u WHERE ${grounds.sql})`,
       )
-      .bind(crypto.randomUUID(), await challengeId(token), pending.userId, expiresAt, at, at, provider, pending.userId, provider, email, pending.userId, email),
+      .bind(crypto.randomUUID(), await challengeId(token), pending.userId, expiresAt, at, at, pending.userId, ...grounds.values),
   ]);
   return { token, expiresAt };
 }

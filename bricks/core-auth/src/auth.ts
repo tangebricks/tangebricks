@@ -14,8 +14,10 @@ import { hashPassword, verifyPasswordHash } from "./password.ts";
 import { checkedProvidersPlugin, configuredSocialProviders, linkRefusal, refuseUnverifiedEmail } from "./social-sign-in.ts";
 import type { SocialEnv } from "./social-sign-in.ts";
 import { linkedOnce } from "./one-link.ts";
-import { dropSessionOfOtherEmail } from "./end-access.ts";
-import { dropAccountWithAnother, dropLinkOfOtherEmail, dropSessionOfRemovedLink, otherEmailRefusal, refusedLinkLocation } from "./provider-links.ts";
+import { checkedWrites, emailTaken, onlyPasswordStatement, proveEmail } from "./account-writes.ts";
+import { dropSessionWithout, endAccessStatements } from "./end-access.ts";
+import type { SignInGrounds } from "./end-access.ts";
+import { dropAccountWithAnother, dropLinkOfOtherEmail, otherEmailRefusal, refusedLinkLocation } from "./provider-links.ts";
 import { PROVIDER_TOKEN_PATHS, askedOf, withoutTokens } from "./provider-tokens.ts";
 import type { ProviderTokenOptions } from "./provider-tokens.ts";
 import { STEP_UP_SECONDS } from "./step-up.ts";
@@ -90,6 +92,8 @@ export interface AuthEmailOptions {
    * it, after the step-up; without it Better Auth's email-change endpoints are disabled.
    */
   emailChangeFor?: string;
+  /** Story 14.39: the session that change was asked in. The email changes only while it is still there. */
+  emailChangeSession?: string;
   /**
    * Story 14.8: told when a sign-in passed its first step but the user has two-factor on. No session was made; the caller
    * answers with a challenge. Without it Better Auth's own 403 TWO_FACTOR_REQUIRED stands.
@@ -114,10 +118,10 @@ const TWO_FACTOR_SIGN_IN = "/passkey/verify-authentication";
 /** What the hook below reads of the endpoint that is making a session. */
 interface SigningInContext {
   path?: string;
-  body?: { rememberMe?: unknown; provider?: unknown };
+  body?: { rememberMe?: unknown; provider?: unknown; response?: { id?: unknown } };
   query?: { callbackURL?: unknown };
   params?: { id?: unknown };
-  context?: { session?: { user?: { id: string; email: string } } | null };
+  context?: { session?: { user?: { id: string; email: string }; session?: { id: string } } | null };
 }
 
 /** The provider this request signs in with: at its callback, or with an ID token the client posted. */
@@ -358,20 +362,6 @@ function passkeyAddedEmail(to: string, userId: string): TransactionalEmail {
   };
 }
 
-/**
- * Story 6.18 (security review): removes every passkey of a user. Run when Better Auth promotes an account whose email was
- * never verified (its takeover defence deletes the account links and sessions, not passkeys): a passkey made before the
- * mailbox was proven is not the mailbox owner's. A database without the passkey table has none to remove.
- */
-async function deleteUserPasskeys(db: D1Like, userId: string): Promise<void> {
-  try {
-    await db.prepare('DELETE FROM "passkey" WHERE "userId" = ?').bind(userId).run();
-  } catch (error) {
-    if (/no such table/i.test(error instanceof Error ? error.message : String(error))) return;
-    throw error;
-  }
-}
-
 function magicLinkEmail(to: string, userId: string, url: string): TransactionalEmail {
   return {
     to,
@@ -464,14 +454,48 @@ export function createBetterAuth(
   // Story 6.10: a hash that verified but is not in the current format, remembered by the verify callback for this
   // request's sign-in (one Better Auth instance per request) and rehashed in the after hook, where the user is known.
   let pendingRehash: { hash: string; password: string } | null = null;
-  // Story 6.18: set by the user-update hook when this request marks an email verified (Better Auth's promotion of an
-  // unproven account); the after hook then removes that user's passkeys.
-  let promotingToVerified = false;
+  // Story 14.39: the stored hash this request's password was checked against, or was stored as; `typed` is the password
+  // itself when that hash is in an older format, which another sign-in may replace meanwhile.
+  let password: { hash: string; typed?: string } | null = null;
+  // Story 14.39: the users this request made whose email nobody has proven, and who proves an email in this request.
+  const madeUnproven = new Set<string>();
+  let provenBy: "mailbox" | "provider" = "mailbox";
+  // The email of the signed-in caller whose password this request changes, and whether their session was still there after
+  // both were read. Better Auth reads the session and then the user, and ends that session itself before it writes.
+  let callersEmail: string | undefined;
+  let callerChecked = false;
   // Story 14.9: the existing user a provider is being linked to in this request, and the email it was allowed for.
   let linking: { userId: string; email: string } | null = null;
   // Story 14.36: the email each user had when this request first looked them up, or proved in the first of two steps.
   const startedFor = new Map<string, string>();
   if (email.secondFactorPassedBy) startedFor.set(email.secondFactorPassedBy.id, email.secondFactorPassedBy.email);
+  const checkCaller = async (request: SigningInContext | null | undefined): Promise<void> => {
+    const caller = request?.path === "/change-password" ? request.context?.session?.session : undefined;
+    if (!caller || callerChecked) return;
+    callerChecked = Boolean(await env.DB.prepare('SELECT 1 AS "there" FROM "session" WHERE "id" = ?').bind(caller.id).first());
+    if (!callerChecked) throw new APIError("UNAUTHORIZED", { code: "SIGN_IN_FAILED", message: "sign in again" });
+  };
+  /** Story 14.39: the hash a sign-in with a password rests on now: none in particular when only its format was renewed. */
+  const passwordOf = async (userId: string): Promise<string | undefined> => {
+    if (!password?.typed) return password?.hash;
+    const row = await env.DB.prepare(`SELECT "password" FROM "account" WHERE "userId" = ? AND "providerId" = 'credential' AND "accountId" = "userId"`)
+      .bind(userId)
+      .first<{ password: string | null }>();
+    const same = row?.password && (row.password === password.hash || (await verifyPasswordHash(row.password, password.typed)).ok);
+    return same ? undefined : password.hash;
+  };
+  /**
+   * Stories 14.9, 14.36 and 14.39: what the session this request makes rests on. A passkey and a provider are not tied to the
+   * email. A signed-in caller's new session (a password change makes one) is for the email of the session they came with.
+   */
+  const groundsOf = async (userId: string, request: SigningInContext | null | undefined): Promise<SignInGrounds> => {
+    const provider = signInProvider(request);
+    if (provider) return { provider };
+    const passkey = request?.path === TWO_FACTOR_SIGN_IN ? request.body?.response?.id : undefined;
+    if (typeof passkey === "string") return { passkey };
+    const caller = request?.context?.session?.user;
+    return { email: caller?.id === userId ? caller.email : startedFor.get(userId), password: await passwordOf(userId) };
+  };
   // Story 3.3: a send after the answer when the Worker can (waitUntil), else before it.
   const deliver = async (message: TransactionalEmail): Promise<void> => {
     const task = sendAuthEmail(mailer!, env, message);
@@ -487,9 +511,23 @@ export function createBetterAuth(
   };
 
   return betterAuth({
-    database: linkedOnce(hashedSessionDatabase(getAdapter, env.DB), (user) => {
-      if (!startedFor.has(user.id)) startedFor.set(user.id, user.email);
-    }) as unknown as Record<string, unknown>,
+    database: linkedOnce(
+      checkedWrites(hashedSessionDatabase(getAdapter, env.DB), env.DB, {
+        emailOf: (userId) => callersEmail ?? (userId ? startedFor.get(userId) : undefined),
+        verifiedPassword: () => password?.hash,
+        onPassword: (hash) => (password = { hash }),
+        onNewUser: (user) => {
+          startedFor.set(user.id, user.email);
+          if (!user.emailVerified) madeUnproven.add(user.id);
+        },
+        madeUnproven: (userId) => madeUnproven.has(userId),
+        provenBy: () => provenBy,
+        emailChangeSession: email.emailChangeFor ? email.emailChangeSession : undefined,
+      }),
+      (user) => {
+        if (!startedFor.has(user.id)) startedFor.set(user.id, user.email);
+      },
+    ) as unknown as Record<string, unknown>,
     // Always the request's origin: PX_APP_BASE_URL only shapes email links, so OAuth redirect URIs never move.
     baseURL: requestOrigin,
     basePath: "/api/auth",
@@ -510,9 +548,10 @@ export function createBetterAuth(
       // current format; a hash in an older format still verifies, and a sign-in replaces it (the after hook below).
       password: {
         hash: hashPassword,
-        verify: async ({ hash, password }: { hash: string; password: string }) => {
-          const result = await verifyPasswordHash(hash, password);
-          pendingRehash = result.ok && result.needsRehash ? { hash, password } : null;
+        verify: async ({ hash, password: typed }: { hash: string; password: string }) => {
+          const result = await verifyPasswordHash(hash, typed);
+          pendingRehash = result.ok && result.needsRehash ? { hash, password: typed } : null;
+          password = result.ok ? { hash, ...(result.needsRehash ? { typed } : {}) } : null;
           return result.ok;
         },
       },
@@ -534,8 +573,9 @@ export function createBetterAuth(
             onPasswordReset: async ({ user }: { user: { id: string } }) => {
               // Story 14.8: a sign-in that waits for its second step was started with the old password: it ends too. The
               // sessions once more after it: Better Auth ended them before this, and one could have been finished since.
-              await env.DB.batch([
-                env.DB.prepare('UPDATE "user" SET "emailVerified" = 1 WHERE id = ?').bind(user.id),
+              // Story 14.39: of an account nobody had proven, only the new password stays, as after a first emailed code.
+              await proveEmail(env.DB, user.id, "providers", [
+                ...(password ? [onlyPasswordStatement(env.DB, user.id, password.hash)] : []),
                 env.DB.prepare(`DELETE FROM "verification" WHERE "value" = ? AND "identifier" LIKE 'two-factor:%'`).bind(user.id),
                 env.DB.prepare('DELETE FROM "session" WHERE "userId" = ?').bind(user.id),
               ]);
@@ -547,7 +587,7 @@ export function createBetterAuth(
     // answer (waitUntil) where the Worker has one, so its CPU does not delay the sign-in; else before it.
     // Story 6.18 (security review): an update that marks the email verified is Better Auth promoting an account whose
     // email was never proven (email code, sign-in link, or a provider that verified it); every passkey of that account
-    // predates the proof, so it is removed with the links and sessions Better Auth removes. (Passkeys can only be added to
+    // predates the proof, so it is removed with the links and sessions (`proveEmail`). (Passkeys can only be added to
     // a verified account since story 6.18's review, so this cleans up what an older release allowed.)
     databaseHooks: {
       // Story 14.21: only the tokens the app asked to keep are stored. Story 14.9: a user is told of a provider added to
@@ -567,7 +607,16 @@ export function createBetterAuth(
             if (mailer) await deliver(signInMethodAddedEmail(email, account.userId, account.providerId));
           },
         },
-        update: { before: async (account: { providerId?: unknown }, ctx: unknown) => withoutTokens(account, tokens, (ctx as SigningInContext | null)?.path) },
+        update: {
+          before: async (account: { providerId?: unknown; password?: unknown }, ctx: unknown) => {
+            const request = ctx as SigningInContext | null;
+            if (typeof account.password === "string") {
+              await checkCaller(request);
+              callersEmail = request?.context?.session?.user?.email;
+            }
+            return withoutTokens(account, tokens, request?.path);
+          },
+        },
         delete: {
           before: async (account: { id: string; userId: string }, ctx: unknown) => {
             // Story 14.21: `mayUnlink` said yes before this; of two requests at the same moment only one may still be right.
@@ -580,51 +629,45 @@ export function createBetterAuth(
       // Story 14.8: every Better Auth endpoint makes its session here, so this is where a user with two-factor on is
       // stopped, whatever the sign-in method. (Migration 0003's trigger holds the same rule for any other code.)
       session: {
+        delete: { before: (_session: unknown, ctx: unknown) => checkCaller(ctx as SigningInContext | null) },
         create: {
           before: async (session: { userId: string }, ctx: unknown) => {
             if (!(await twoFactorOn(env.DB, session.userId))) return;
             const signingIn = ctx as SigningInContext | null | undefined;
             if (email.secondFactorPassedBy?.id === session.userId || signingIn?.path === TWO_FACTOR_SIGN_IN) return { data: { secondFactorAt: new Date() } };
             const returnTo = await signInDestination(signingIn);
-            const provider = signInProvider(signingIn);
+            const grounds = await groundsOf(session.userId, signingIn);
             email.onSecondFactorRequired?.({
               userId: session.userId,
               remember: signingIn?.body?.rememberMe !== false,
               ...(returnTo !== undefined ? { returnTo } : {}),
-              ...(provider ? { provider } : {}),
-              ...(startedFor.has(session.userId) ? { email: startedFor.get(session.userId)! } : {}),
+              ...grounds,
             });
             throw new APIError("FORBIDDEN", { code: TWO_FACTOR_REQUIRED, message: "this account needs a second factor to sign in" });
           },
           after: async (session: { id: string; userId: string }, ctx: unknown) => {
             const request = ctx as SigningInContext | null | undefined;
-            const provider = signInProvider(request);
-            if (provider) {
-              const refused = await dropSessionOfRemovedLink(env.DB, session, provider);
-              if (refused) throw new APIError("CONFLICT", { ...refused });
-              return;
+            const grounds = await groundsOf(session.userId, request);
+            if (await dropSessionWithout(env.DB, session, grounds)) {
+              if (grounds.provider)
+                throw new APIError("CONFLICT", { code: "unable_to_link_account", message: "this provider was just removed from the account" });
+              throw madeUnproven.has(session.userId) ? emailTaken() : new APIError("UNAUTHORIZED", { code: "SIGN_IN_FAILED", message: "sign in again" });
             }
-            // Story 14.36: every other sign-in is for the email it began with. A signed-in caller's new session (a password
-            // change makes one) is for the email of the session they came with. A passkey is not tied to an email.
-            const caller = request?.context?.session?.user;
-            const began = caller?.id === session.userId ? caller.email : startedFor.get(session.userId);
-            if (began !== undefined && (await dropSessionOfOtherEmail(env.DB, session, began))) {
-              throw new APIError("UNAUTHORIZED", { code: "SIGN_IN_FAILED", message: "sign in again" });
-            }
+            // Story 14.39: a password change that signs the others out ends them before it writes. Once more after it, for a
+            // sign-in with the old password that came in between; not when this session was itself ended meanwhile.
+            if (request?.path !== "/change-password") return;
+            const still = { sql: 'EXISTS (SELECT 1 FROM "session" WHERE "id" = ?)', values: [session.id] };
+            await withD1Retry(() => env.DB.batch(endAccessStatements(env.DB, session.userId, session.id, still))).catch(() => {
+              // The password did change, and the others were ended before that.
+              console.error("core-auth: password changed, but a sign-in made meanwhile may be left: REVOKE_FAILED");
+            });
           },
         },
       },
       user: {
         update: {
-          before: async (data: Record<string, unknown>) => {
-            // An email change (story 14.7) also writes emailVerified, but its account was proven already (the step-up
-            // requires it), so its passkeys stay.
-            if (data.emailVerified === true && !email.emailChangeFor) promotingToVerified = true;
-          },
-          after: async (user: { id: string; emailVerified?: boolean }) => {
-            if (!promotingToVerified) return;
-            promotingToVerified = false;
-            if (user.emailVerified) await deleteUserPasskeys(env.DB, user.id);
+          before: async (_data: Record<string, unknown>, ctx: unknown) => {
+            provenBy = signInProvider(ctx as SigningInContext | null) ? "provider" : "mailbox";
           },
         },
       },

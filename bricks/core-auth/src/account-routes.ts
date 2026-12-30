@@ -106,12 +106,13 @@ export function registerAccountRoutes(router: Hono<AuthAppEnv>, options: Account
   });
 
   /** Calls one of Better Auth's email-change endpoints inside this Worker (they are not offered over HTTP). */
-  const callEmailChange = async (c: Context<AuthAppEnv>, userId: string, endpoint: "request-email-change" | "change-email", body: unknown) => {
+  const callEmailChange = async (c: Context<AuthAppEnv>, { userId, id }: CurrentSession, endpoint: "request-email-change" | "change-email", body: unknown) => {
     const background = options.backgroundOf(c);
     const auth = createBetterAuth(c.env, c.req.url, options.sessionDuration, c.req.raw.headers, {
       passwords: options.passwords,
       mailer: options.mailer!,
       emailChangeFor: userId,
+      emailChangeSession: id,
       ...(background ? { background } : {}),
     });
     const { headers } = normalizeAuthHeaders(c.req.raw.headers);
@@ -132,7 +133,7 @@ export function registerAccountRoutes(router: Hono<AuthAppEnv>, options: Account
     if (parsed.data.newEmail.toLowerCase() === current.email.toLowerCase()) {
       return c.json({ error: { code: "EMAIL_UNCHANGED", message: "that is already your email" } }, 400);
     }
-    const res = await callEmailChange(c, current.userId, "request-email-change", { newEmail: parsed.data.newEmail });
+    const res = await callEmailChange(c, current, "request-email-change", { newEmail: parsed.data.newEmail });
     if (res.status === 429) return c.json({ error: { code: "RATE_LIMITED", message: "too many requests: try again later" } }, 429);
     if (!res.ok) return c.json({ error: { code: "EMAIL_CHANGE_FAILED", message: "the email change could not be started" } }, 400);
     return c.json({ ok: true });
@@ -155,13 +156,15 @@ export function registerAccountRoutes(router: Hono<AuthAppEnv>, options: Account
     // Before the emailed code is looked at, so a wrong app code does not use that one up.
     const refused = await secondFactorCodeRefusal(c, options, { id: current.userId, email: current.email }, body, "changing your email");
     if (refused) return refused;
-    const res = await callEmailChange(c, current.userId, "change-email", { newEmail: parsed.data.newEmail, otp: parsed.data.code });
+    const res = await callEmailChange(c, current, "change-email", { newEmail: parsed.data.newEmail, otp: parsed.data.code });
     if (!res.ok) {
       if (res.status === 429) return c.json({ error: { code: "RATE_LIMITED", message: "too many requests: try again later" } }, 429);
       const refused = (await res.json().catch(() => ({}))) as { code?: string };
       if (refused.code && BAD_CODE.has(refused.code)) {
         return c.json({ error: { code: "INVALID_CODE", message: "the code is wrong, expired or already used: ask for a new one" } }, 400);
       }
+      // Story 14.39: this session was ended meanwhile, so nothing was changed.
+      if (res.status === 401) return noSession(c);
       // An error after the write (a lost connection, say) must not skip what follows a change: ask the database.
       const row = await c.env.DB.prepare('SELECT "email" FROM "user" WHERE "id" = ?').bind(current.userId).first<{ email: string }>();
       if (row?.email !== parsed.data.newEmail.toLowerCase()) {
