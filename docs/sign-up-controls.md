@@ -82,7 +82,7 @@ How they work:
 - The limits hold for the pages, the API and agents alike.
 - Each refusal says which limit it is, how many there are, and what the person can do.
 - A first deploy that fails can leave a sandbox behind that does not count as running. It still counts for the day, and ends after about a week.
-- What was made before you set the limits counts for its organization. It does not count for a person, because Studio did not write down who made it.
+- What was made before you set the limits counts for its organization. It does not count for a person, because Studio did not write down who made it. A sandbox from before the limits can be left out of the counts until its next deploy or the one after.
 
 Not limited here, because it costs you little: deploys to a person's own Cloudflare account, builds without a deploy, the test data of a project (one small database, gone 3 days after its last use), and connected projects. The switch `deploys` stops all deploys.
 
