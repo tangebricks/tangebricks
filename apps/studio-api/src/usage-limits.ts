@@ -7,6 +7,7 @@
 // Studio's own tables do not say who made a project, a sandbox or an organization, and they lose what is deleted. So a write
 // within the limits also leaves a row in studio_limit_uses, in the same transaction. That row stays when the thing is
 // deleted: deleting makes room again under "at a time", never under "a day".
+import { SANDBOX_TTL_MS } from "../../../packages/deploy/src/index.ts";
 import type { D1Like, D1Statement } from "@tangebricks/sdk";
 
 const DAY_MS = 86_400_000;
@@ -19,18 +20,51 @@ interface Times {
   now: string;
   today: string;
   deploysSince: string;
+  sandboxesSince: string;
 }
 const timesAt = (ms: number): Times => ({
   now: new Date(ms).toISOString(),
   today: new Date(ms - (ms % DAY_MS)).toISOString(),
   deploysSince: new Date(ms - DEPLOY_ALIVE_MS).toISOString(),
+  sandboxesSince: new Date(ms - SANDBOX_TTL_MS).toISOString(),
 });
 
+/** What a sandbox is remembered by: two projects may each have one of the same id. */
+export const sandboxRef = (project: string, sandboxId: string): string => `${project}/${sandboxId}`;
+/**
+ * Whether the studio_sandboxes row `s` runs. A redeploy moves the row's end, but the sandbox itself ends a week after it was
+ * made, so when that is known (its use was remembered) it decides.
+ */
+const runs = (t: Times) =>
+  `s.status = 'active' AND s.expires_at > '${t.now}' AND NOT EXISTS (SELECT 1 FROM studio_limit_uses l
+     WHERE l.kind = 'sandbox' AND l.ref = s.project_id || '/' || s.sandbox_id AND l.at <= '${t.sandboxesSince}')`;
+const deploying = (t: Times) => `d.status = 'running' AND d.started_at > '${t.deploysSince}' AND d.deploy_id LIKE 'sbxdep\\_%' ESCAPE '\\'`;
 /** Sandboxes that run now, and those a deploy is making now. */
 const liveSandboxes = (t: Times) =>
-  `SELECT sandbox_id, org_id FROM studio_sandboxes WHERE status = 'active' AND expires_at > '${t.now}'
-   UNION SELECT d.sandbox_id, p.org_id FROM sandbox_deploys d JOIN projects p ON p.project_id = d.project_id
-   WHERE d.status = 'running' AND d.started_at > '${t.deploysSince}' AND d.deploy_id LIKE 'sbxdep\\_%' ESCAPE '\\'`;
+  `SELECT s.project_id, s.sandbox_id, s.org_id FROM studio_sandboxes s WHERE ${runs(t)}
+   UNION SELECT d.project_id, d.sandbox_id, p.org_id FROM sandbox_deploys d JOIN projects p ON p.project_id = d.project_id WHERE ${deploying(t)}`;
+
+/** Conditions about one sandbox of a project, for the claim of a deploy (sandbox-deploy-guard.ts). */
+export function sandboxConditions(project: string, sandboxId: string, dispatchNamespace: string | undefined, nowMs: number) {
+  const t = timesAt(nowMs);
+  const binds = [sandboxId, project];
+  const row = `SELECT 1 FROM studio_sandboxes s WHERE s.sandbox_id = ? AND s.project_id = ? AND ${runs(t)}`;
+  return {
+    /** It runs. */
+    running: { sql: `EXISTS (${row})`, binds },
+    /** It runs in the namespace of this deploy, so nothing new is made. In another one it would be made again. */
+    kept: { sql: `EXISTS (${row} AND s.dispatch_namespace = COALESCE(?, s.dispatch_namespace))`, binds: [...binds, dispatchNamespace ?? null] },
+    /** It has its place already: an earlier deploy of it that never ended is counted. */
+    placed: { sql: `EXISTS (SELECT 1 FROM sandbox_deploys d WHERE d.sandbox_id = ? AND d.project_id = ? AND ${deploying(t)})`, binds },
+    /** Another project has a sandbox of that id, or is making one. */
+    taken: {
+      sql: `(EXISTS (SELECT 1 FROM studio_sandboxes s WHERE s.sandbox_id = ? AND s.project_id <> ?)
+             OR EXISTS (SELECT 1 FROM sandbox_deploys d WHERE d.sandbox_id = ? AND d.project_id <> ? AND ${deploying(t)}))`,
+      binds: [...binds, ...binds],
+    },
+  };
+}
+
 const usedToday = (kind: UseKind, who: string) => (t: Times) => `SELECT ${who} AS who FROM studio_limit_uses WHERE kind = '${kind}' AND at >= '${t.today}'`;
 
 type UseKind = "organization" | "project" | "sandbox" | "sandbox_deploy" | "new_sandbox" | "invitation";
@@ -89,7 +123,7 @@ const LIMITS = {
     many: "running sandboxes",
     advice: "Deploy to one that is running, wait until one ends, or delete a project whose sandbox you no longer need.",
     counted: (t) =>
-      `SELECT u.person AS who FROM (${liveSandboxes(t)}) s JOIN studio_limit_uses u ON u.kind = 'sandbox' AND u.ref = s.sandbox_id
+      `SELECT u.person AS who FROM (${liveSandboxes(t)}) s JOIN studio_limit_uses u ON u.kind = 'sandbox' AND u.ref = s.project_id || '/' || s.sandbox_id
        JOIN studio_org_members m ON m.org_id = s.org_id AND m.user_id = u.person`,
   },
   sandboxesPerOrganization: {
@@ -172,6 +206,8 @@ export interface UsageLimitSettings {
 export function studioLimits(env: UsageLimitSettings): { numbers: Numbers; problems: string[] } | null {
   let given = env.PX_STUDIO_LIMITS;
   const problems: string[] = [];
+  if (given === undefined || given === null || given === false) return null;
+  if (given === true) given = {};
   if (typeof given === "string") {
     const text = given.trim();
     if (["", "off", "false", "no", "0"].includes(text.toLowerCase())) return null;
@@ -185,9 +221,7 @@ export function studioLimits(env: UsageLimitSettings): { numbers: Numbers; probl
       }
     }
   }
-  if (given === undefined || given === null || given === false) return null;
-  if (given === true) given = {};
-  if (typeof given !== "object" || Array.isArray(given)) {
+  if (typeof given !== "object" || given === null || Array.isArray(given)) {
     problems.push('PX_STUDIO_LIMITS has to be "on", "off" or a JSON object.');
     given = {};
   }
@@ -240,11 +274,11 @@ export async function insertWithinLimits(
   p: {
     taker: Taker;
     names: LimitName[];
-    /** Where this is true, the limits `names` of it do not hold: nothing new is made. */
-    unless?: Condition & { names: LimitName[] };
+    /** Where one is true, that limit does not hold: nothing new is made. */
+    unless?: Partial<Record<LimitName, Condition>>;
     /** An INSERT ... SELECT that ends inside its WHERE. `tail` is what follows it. */
     insert: Condition & { tail?: string };
-    /** What to remember, each once its `made` (about the row just written) is true. A later maker of the same thing takes it over. */
+    /** What to remember, each once its `made` (about the row just written) is true. In this order, each sees what those before it wrote. A later maker of the same thing takes it over. */
     uses: Array<{ kind: UseKind; ref: string; made: Condition }>;
     after?: D1Statement[];
     nowMs?: number;
@@ -265,7 +299,7 @@ export async function insertWithinLimits(
     const { scope, counted } = LIMITS[name] as Limit;
     const who = scope === "studio" ? "studio" : scope === "person" ? p.taker.person : p.taker.org;
     if (who === undefined || limits.numbers[name] === Infinity) return [];
-    const free: Condition = p.unless?.names.includes(name) ? p.unless : { sql: "0", binds: [] };
+    const free: Condition = p.unless?.[name] ?? { sql: "0", binds: [] };
     return [{ name, who, free, max: limits.numbers[name], count: `(SELECT COUNT(*) FROM (${counted(times)}) WHERE who = ?)` }];
   });
   const counts = db
@@ -290,6 +324,21 @@ export async function insertWithinLimits(
   const hit = checks.findIndex((c, i) => !row[`free${i}`] && Number(row[`used${i}`]) >= c.max);
   return { changes, refusal: hit < 0 ? null : refusalFor(checks[hit]!.name, checks[hit]!.max, Number(row[`used${hit}`])) };
 }
+
+/** When the claim of this deploy took its sandbox for a new one: the time of that claim. */
+const CLAIMED_AT = "(SELECT n.at FROM studio_limit_uses n WHERE n.kind = 'new_sandbox' AND n.ref = ?2)";
+
+/** A deploy that never started is not counted for the day, and the sandbox it would have made does not run (an empty time is long ago). */
+export const forgetSandboxDeploy = (db: D1Like, claim: { deployId: string; sandbox: string }): D1Statement[] => [
+  db.prepare(`UPDATE studio_limit_uses SET at = '' WHERE kind = 'sandbox' AND ref = ?1 AND at = ${CLAIMED_AT}`).bind(claim.sandbox, claim.deployId),
+  db.prepare("DELETE FROM studio_limit_uses WHERE kind IN ('sandbox_deploy', 'new_sandbox') AND ref = ?").bind(claim.deployId),
+];
+
+/** The week of a sandbox starts when it is made, also when it is made again in another namespace. */
+export const sandboxMade = (db: D1Like, claim: { deployId: string; sandbox: string }): D1Statement =>
+  db
+    .prepare(`UPDATE studio_limit_uses SET at = ${CLAIMED_AT} WHERE kind = 'sandbox' AND ref = ?1 AND ${CLAIMED_AT} IS NOT NULL`)
+    .bind(claim.sandbox, claim.deployId);
 
 /** The counts of a day that is over have no use any more. */
 const forgetOldDays = (db: D1Like, nowMs: number): D1Statement =>
@@ -361,11 +410,13 @@ export async function usageOverview(db: D1Like, env: UsageLimitSettings) {
   const times = timesAt(nowMs);
   const [, , ...used] = await db.batch([
     forgetOldDays(db, nowMs),
-    db.prepare(
-      `DELETE FROM studio_limit_uses WHERE (kind = 'organization' AND ref NOT IN (SELECT id FROM studio_orgs))
+    db
+      .prepare(
+        `DELETE FROM studio_limit_uses WHERE (kind = 'organization' AND ref NOT IN (SELECT id FROM studio_orgs))
          OR (kind = 'project' AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.project_id = ref AND p.org_id = org))
-         OR (kind = 'sandbox' AND ref NOT IN (SELECT sandbox_id FROM (${liveSandboxes(times)})))`,
-    ),
+         OR (kind = 'sandbox' AND at < ? AND ref NOT IN (SELECT project_id || '/' || sandbox_id FROM studio_sandboxes WHERE status = 'active' AND expires_at > ?))`,
+      )
+      .bind(times.deploysSince, times.now),
     ...NAMES.map((name) => db.prepare(`SELECT who, COUNT(*) AS used FROM (${LIMITS[name].counted(times)}) GROUP BY who ORDER BY used DESC, who LIMIT 20`)),
   ]);
   return {

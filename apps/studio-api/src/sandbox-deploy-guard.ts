@@ -1,7 +1,7 @@
 import type { ProvisionerStepStartListener } from "../../../packages/deploy/src/target.ts";
 import type { StudioApiEnv } from "./blueprint-do.ts";
 import { defaultSandboxIdFor, purgeProjectState } from "./project-purge.ts";
-import { insertWithinLimits, studioLimits } from "./usage-limits.ts";
+import { forgetSandboxDeploy, insertWithinLimits, sandboxConditions, sandboxMade, sandboxRef, studioLimits } from "./usage-limits.ts";
 import type { LimitRefusal } from "./usage-limits.ts";
 
 // Story 11.18 (security review round, finding M1): a sandbox deploy and a project delete must not overlap.
@@ -22,10 +22,13 @@ import type { LimitRefusal } from "./usage-limits.ts";
  */
 const SANDBOX_DEPLOY_RUNNING_MS = 120_000;
 
-const claims = new WeakMap<Request, { deployId: string; started: boolean }>();
+const claims = new WeakMap<Request, { deployId: string; started: boolean; sandbox: string }>();
 
+/** `sandboxId`, with usage limits: the sandbox the claim is for, which the deploy then takes. */
 export type SandboxDeployClaim =
-  { ok: true } | { ok: false; status: 404 | 409; error: { code: string; message: string; deployId?: string } } | ({ ok: false } & LimitRefusal);
+  | { ok: true; sandboxId?: string }
+  | { ok: false; status: 404 | 409; error: { code: string; message: string; deployId?: string } }
+  | ({ ok: false } & LimitRefusal);
 
 /**
  * Records `deployId` as the project's running sandbox deploy, unless another one started less than
@@ -35,30 +38,39 @@ export type SandboxDeployClaim =
 export async function claimSandboxDeploy(
   env: StudioApiEnv,
   request: Request,
-  claim: { project: string; orgId: string; userId: string; deployId: string; sandboxId: string | undefined; nowMs: number },
+  claim: {
+    project: string;
+    orgId: string;
+    userId: string;
+    deployId: string;
+    /** What the caller chose, if anything. */
+    asked: { sandboxId?: string | undefined; dispatchNamespace?: string | undefined } | undefined;
+    nowMs: number;
+  },
 ): Promise<SandboxDeployClaim> {
   const db = env.STUDIO_DB;
   const since = new Date(claim.nowMs - SANDBOX_DEPLOY_RUNNING_MS).toISOString();
   const now = new Date(claim.nowMs).toISOString();
   // Story 16.7: with usage limits, whether this makes a new sandbox matters, so the claim names the one the deploy will take.
+  const limited = studioLimits(env) !== null;
   const current =
-    claim.sandboxId === undefined && studioLimits(env)
+    claim.asked?.sandboxId === undefined && limited
       ? await db
           .prepare("SELECT sandbox_id FROM studio_sandboxes WHERE project_id = ? AND status = 'active' ORDER BY created_at DESC LIMIT 1")
           .bind(claim.project)
           .first<{ sandbox_id: string }>()
       : null;
-  const sandboxId = claim.sandboxId ?? current?.sandbox_id ?? defaultSandboxIdFor(claim.project);
-  const isRunning = {
-    sql: "EXISTS (SELECT 1 FROM studio_sandboxes WHERE sandbox_id = ? AND project_id = ? AND status = 'active' AND expires_at > ?)",
-    binds: [sandboxId, claim.project, now],
-  };
+  const sandboxId = claim.asked?.sandboxId ?? current?.sandbox_id ?? defaultSandboxIdFor(claim.project);
+  const { running, kept, placed, taken } = sandboxConditions(claim.project, sandboxId, claim.asked?.dispatchNamespace, claim.nowMs);
   const claimed = { sql: "EXISTS (SELECT 1 FROM sandbox_deploys WHERE deploy_id = ?)", binds: [claim.deployId] };
-  const claimedNew = { sql: `${claimed.sql} AND NOT ${isRunning.sql}`, binds: [claim.deployId, ...isRunning.binds] };
+  const claimedNot = (state: typeof kept) => ({ sql: `${claimed.sql} AND NOT ${state.sql}`, binds: [claim.deployId, ...state.binds] });
+  const hasPlace = { sql: `(${running.sql} OR ${placed.sql})`, binds: [...running.binds, ...placed.binds] };
+  // Two projects deploying one id at once would make two sandboxes and keep a row for one. Checked here only with limits.
+  const free = limited ? { sql: ` AND NOT ${taken.sql}`, binds: taken.binds } : { sql: "", binds: [] };
   const { refusal } = await insertWithinLimits(db, env, {
     taker: { person: claim.userId, org: claim.orgId },
     names: ["sandboxDeploysPerPersonPerDay", "sandboxDeploysPerOrganizationPerDay", "sandboxesPerPerson", "sandboxesPerOrganization", "newSandboxesPerDay"],
-    unless: { ...isRunning, names: ["sandboxesPerPerson", "sandboxesPerOrganization", "newSandboxesPerDay"] },
+    unless: { sandboxesPerPerson: hasPlace, sandboxesPerOrganization: hasPlace, newSandboxesPerDay: kept },
     insert: {
       sql: `INSERT INTO sandbox_deploys (deploy_id, project_id, sandbox_id, env_name, status, started_at)
        SELECT ?1, ?2, ?3, 'preview', 'running', ?4
@@ -66,22 +78,22 @@ export async function claimSandboxDeploy(
          AND NOT EXISTS (
            SELECT 1 FROM sandbox_deploys
            WHERE project_id = ?2 AND status = 'running' AND deploy_id LIKE 'sbxdep\\_%' ESCAPE '\\' AND started_at > ?6
-         )`,
-      binds: [claim.deployId, claim.project, sandboxId, now, claim.orgId, since],
+         )${free.sql}`,
+      binds: [claim.deployId, claim.project, sandboxId, now, claim.orgId, since, ...free.binds],
     },
     uses: [
       { kind: "sandbox_deploy", ref: claim.deployId, made: claimed },
-      { kind: "new_sandbox", ref: claim.deployId, made: claimedNew },
-      { kind: "sandbox", ref: sandboxId, made: claimedNew },
+      { kind: "new_sandbox", ref: claim.deployId, made: claimedNot(kept) },
+      { kind: "sandbox", ref: sandboxRef(claim.project, sandboxId), made: claimedNot(running) },
     ],
     nowMs: claim.nowMs,
   });
   const mine = await db.prepare("SELECT 1 AS hit FROM sandbox_deploys WHERE deploy_id = ? LIMIT 1").bind(claim.deployId).first<{ hit: number }>();
   if (mine) {
-    claims.set(request, { deployId: claim.deployId, started: false });
-    return { ok: true };
+    claims.set(request, { deployId: claim.deployId, started: false, sandbox: sandboxRef(claim.project, sandboxId) });
+    return { ok: true, ...(limited ? { sandboxId } : {}) };
   }
-  const running = await db
+  const other = await db
     .prepare(
       `SELECT deploy_id FROM sandbox_deploys
        WHERE project_id = ? AND status = 'running' AND deploy_id LIKE 'sbxdep\\_%' ESCAPE '\\' AND started_at > ?
@@ -89,11 +101,24 @@ export async function claimSandboxDeploy(
     )
     .bind(claim.project, since)
     .first<{ deploy_id: string }>();
-  if (running) {
+  if (other) {
     return {
       ok: false,
       status: 409,
-      error: { code: "SANDBOX_DEPLOY_RUNNING", message: "A sandbox deploy of this project is already running.", deployId: running.deploy_id },
+      error: { code: "SANDBOX_DEPLOY_RUNNING", message: "A sandbox deploy of this project is already running.", deployId: other.deploy_id },
+    };
+  }
+  if (
+    limited &&
+    (await db
+      .prepare(`SELECT 1 AS hit WHERE ${taken.sql}`)
+      .bind(...taken.binds)
+      .first())
+  ) {
+    return {
+      ok: false,
+      status: 409,
+      error: { code: "SANDBOX_ID_IN_USE", message: `Sandbox "${sandboxId}" belongs to another project; choose a different sandbox id` },
     };
   }
   if (refusal) return { ok: false, ...refusal };
@@ -113,14 +138,13 @@ export async function releaseUnstartedSandboxDeployClaim(c: { env: StudioApiEnv;
   } finally {
     const claim = claims.get(c.req.raw);
     claims.delete(c.req.raw);
+    const failed = (error: unknown) => console.error("a sandbox deploy claim was not settled:", error instanceof Error ? error.message : error);
+    const db = c.env.STUDIO_DB;
     if (claim && !claim.started) {
-      const db = c.env.STUDIO_DB;
       const unclaim = db.prepare("DELETE FROM sandbox_deploys WHERE deploy_id = ? AND status = 'running'").bind(claim.deployId);
-      // What never started is not counted as a deploy of the day either.
-      const uncount = () => db.prepare("DELETE FROM studio_limit_uses WHERE kind IN ('sandbox_deploy', 'new_sandbox') AND ref = ?").bind(claim.deployId);
-      await (studioLimits(c.env) ? db.batch([unclaim, uncount()]) : unclaim.run()).catch((error: unknown) =>
-        console.error("an unstarted sandbox deploy claim was not released:", error instanceof Error ? error.message : error),
-      );
+      await (studioLimits(c.env) ? db.batch([unclaim, ...forgetSandboxDeploy(db, claim)]) : unclaim.run()).catch(failed);
+    } else if (claim && studioLimits(c.env)) {
+      await sandboxMade(db, claim).run().catch(failed);
     }
   }
 }

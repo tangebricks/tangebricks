@@ -21,5 +21,7 @@ export const signUpStatements = (db: D1Like): D1Statement[] => [
     "CREATE TABLE IF NOT EXISTS studio_limit_uses (kind TEXT NOT NULL, ref TEXT NOT NULL, person TEXT NOT NULL, org TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (kind, ref))",
   ),
   db.prepare("CREATE INDEX IF NOT EXISTS studio_limit_uses_person_idx ON studio_limit_uses(kind, person, at)"),
+  // The deploys that run now, whatever their project.
+  db.prepare("CREATE INDEX IF NOT EXISTS sandbox_deploys_status_idx ON sandbox_deploys(status, started_at)"),
   db.prepare("CREATE INDEX IF NOT EXISTS studio_limit_uses_at_idx ON studio_limit_uses(kind, at)"),
 ];

@@ -61,7 +61,7 @@ A mistake never switches a limit off. If Studio cannot read a value, or a name i
 
 | Name | Suggested | What counts |
 | --- | --- | --- |
-| `organizationsPerPerson` | 3 | Organizations the person made, also after they left them. Of an organization older than the limits: its owners. The personal organization does not count. |
+| `organizationsPerPerson` | 3 | Organizations the person made, also after they left them. Of an organization older than the limits: its owners. The personal organization does not count. Someone who left one cannot delete it any more, so that place stays taken. |
 | `projectsPerPerson` | 5 | Projects the person made, in organizations they are still in |
 | `projectsPerOrganization` | 10 | All projects of the organization |
 | `sandboxesPerPerson` | 2 | Running sandboxes that the person deployed first |
@@ -73,7 +73,7 @@ A mistake never switches a limit off. If Studio cannot read a value, or a name i
 | `invitationsPerPersonPerDay` | 10 | Addresses the person invited to organizations |
 | `invitationsPerOrganizationPerDay` | 20 | The same, for the organization |
 
-The numbers are a careful start for a Studio that is free to use. A sandbox costs you most: it runs in your Cloudflare account for up to 7 days, with its own database (at most 25 MB) and up to 10,000 requests a day. So 100 new ones a day is at most about 700 at a time. Start low, look at `usage` each week, and raise what stops real people.
+The numbers are a careful start for a Studio that is free to use. A sandbox costs you most: it runs in your Cloudflare account for up to 7 days, with its own database (at most 25 MB) and up to 10,000 requests a day. So 100 new ones a day is about 700 at a time at most. Start low, look at `usage` each week, and raise what stops real people.
 
 How they work:
 
@@ -81,9 +81,10 @@ How they work:
 - Deleting makes room again for what is counted at a time. It gives nothing back for what is counted a day, so making and deleting in a loop does not help. A day is a day in UTC.
 - The limits hold for the pages, the API and agents alike.
 - Each refusal says which limit it is, how many there are, and what the person can do.
+- A first deploy that fails can leave a sandbox behind that does not count as running. It still counts for the day, and ends after about a week.
 - What was made before you set the limits counts for its organization. It does not count for a person, because Studio did not write down who made it.
 
-Not limited here, because it costs you little: deploys to a person's own Cloudflare account, builds without a deploy, and connected projects. The switch `deploys` stops all deploys.
+Not limited here, because it costs you little: deploys to a person's own Cloudflare account, builds without a deploy, the test data of a project (one small database, gone 3 days after its last use), and connected projects. The switch `deploys` stops all deploys.
 
 `GET /api/admin/sign-up` shows for each limit its number (`max`, `null` when it is off) and the 20 people or organizations that use most of it.
 

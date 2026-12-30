@@ -123,6 +123,7 @@ describe("the setting", () => {
     const { numbers } = read("on")!;
     for (const value of [
       "onn",
+      "null",
       '{"projectsPerPerson": 3',
       "[]",
       "7",
@@ -333,6 +334,53 @@ describe("sandboxes", () => {
       refused(await who.deploy(projects[0]!), limit, 403);
     },
   );
+
+  it("one sandbox id for several projects at once makes one sandbox, and a stranger's try does not free the place of its owner", async () => {
+    const { who, projects } = await world({ sandboxesPerPerson: 2 }, 3);
+    const sandboxId = name("same");
+    const answers = await Promise.all(projects.map((p) => who.deploy(p, { sandboxId })));
+    expect(answers.map((a) => a.status).toSorted()).toEqual([200, 409, 409]);
+    expect(answers.filter((a) => a.json?.error?.code === "SANDBOX_ID_IN_USE")).toHaveLength(2);
+    who.env = only({ sandboxesPerPerson: 1 });
+    const other = projects[answers.findIndex((a) => a.status === 409)]!;
+    refused(await who.deploy(other), "sandboxesPerPerson", 403);
+    const stranger = await world({ sandboxesPerPerson: 1 }, 1);
+    expect((await stranger.who.deploy(stranger.projects[0]!, { sandboxId })).json.error.code).toBe("SANDBOX_ID_IN_USE");
+    refused(await who.deploy(other), "sandboxesPerPerson", 403);
+  });
+
+  it("a deploy that died does not stand in the way of its own next try, and still holds its place against others", async () => {
+    const { who, projects } = await world({ sandboxesPerPerson: 1 }, 2);
+    expect((await who.deploy(projects[0]!)).status).toBe(200);
+    await db.prepare("DELETE FROM studio_sandboxes WHERE project_id = ?").bind(projects[0]).run();
+    const started = new Date(Date.now() - 180_000).toISOString();
+    await db.prepare("UPDATE sandbox_deploys SET status = 'running', started_at = ? WHERE project_id = ?").bind(started, projects[0]).run();
+    refused(await who.deploy(projects[1]!), "sandboxesPerPerson", 403);
+    expect((await who.deploy(projects[0]!)).status).toBe(200);
+  });
+
+  it("a sandbox older than a week is a new one when it is deployed again, whatever its row says; so is one in another namespace", async () => {
+    const { who, projects } = await world({ newSandboxesPerDay: 2, sandboxesPerPerson: 1 }, 2);
+    const newOnes = () => count("SELECT COUNT(*) AS n FROM studio_limit_uses WHERE kind = 'new_sandbox'");
+    expect((await who.deploy(projects[0]!)).status).toBe(200);
+    await db
+      .prepare("UPDATE studio_limit_uses SET at = ? WHERE kind = 'sandbox'")
+      .bind(new Date(Date.now() - 8 * 86_400_000).toISOString())
+      .run();
+    // A try that never starts changes nothing about that.
+    expect((await who.deploy(projects[0]!, { secrets: { STRIPE_SECRET_KEY: "sk_live_0123456789abcdef" } })).status).toBe(403);
+    expect(await newOnes()).toBe(1);
+    expect((await who.deploy(projects[0]!)).status).toBe(200);
+    expect(await newOnes()).toBe(2);
+    expect((await who.deploy(projects[0]!)).status).toBe(200);
+    who.env = only({ newSandboxesPerDay: 2 });
+    refused(await who.deploy(projects[0]!, { dispatchNamespace: "px-other" }), "newSandboxesPerDay", 429);
+    // Such a try, given back before it started, does not free the place of the sandbox that runs.
+    who.env = only({ sandboxesPerPerson: 1 });
+    const again = { dispatchNamespace: "px-other", secrets: { STRIPE_SECRET_KEY: "sk_live_0123456789abcdef" } };
+    expect((await who.deploy(projects[0]!, again)).json.error.code).toBe("SANDBOX_LIVE_PAYMENTS_BLOCKED");
+    refused(await who.deploy(projects[1]!), "sandboxesPerPerson", 403);
+  });
 
   it("deploys a day: counted for the person and the organization, not given back by deleting, and again tomorrow", async () => {
     const { who, org, projects } = await world({ sandboxDeploysPerPersonPerDay: 2 }, 2);

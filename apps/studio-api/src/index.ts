@@ -3661,7 +3661,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     // Story 8.11, 11.18: one sandbox deploy at a time per project, recorded as running in the statement that checks
     // (sandbox-deploy-guard.ts) before any secret is read, so a project delete is refused from here on.
     const deployId = `sbxdep_${generateUuidV7(nowMs)}`;
-    const claimed = { project, orgId: authz.orgId, userId: resolved.caller.userId, deployId, sandboxId: bodyData?.sandboxId, nowMs: clock() };
+    const claimed = { project, orgId: authz.orgId, userId: resolved.caller.userId, deployId, asked: bodyData, nowMs: clock() };
     const claim = await claimSandboxDeploy(c.env, c.req.raw, claimed);
     if (!claim.ok) return c.json({ error: claim.error }, claim.status);
 
@@ -3851,7 +3851,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         expires_at: string;
       }>();
 
-    const sandboxId = bodyData?.sandboxId ?? existingActiveSandbox?.sandbox_id ?? defaultSandboxIdFor(project);
+    const sandboxId = claim.sandboxId ?? bodyData?.sandboxId ?? existingActiveSandbox?.sandbox_id ?? defaultSandboxIdFor(project);
     // Story 11.25: `test` names the project's test store (`<project>/test`); a preview sandbox never takes it.
     // A sandbox the project already holds under that name (deployed before the name was reserved) still redeploys.
     if (sandboxId === TEST_STORE_SANDBOX_ID && existingActiveSandbox?.sandbox_id !== TEST_STORE_SANDBOX_ID) {
