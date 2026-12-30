@@ -30,6 +30,8 @@ export interface AccountWriteRules {
   replacedBy: (stored: string) => Promise<"same" | "done" | null>;
   /** Told after a password was stored. */
   onPassword: (hash: string) => void;
+  /** The user whose sessions end with this password change, if it signs the others out. */
+  signingOut: () => string | undefined;
   /** Told of each user the request makes. */
   onNewUser: (user: { id: string; email: string; emailVerified: boolean }) => void;
   /** Whether this request made that user, with an email nobody has proven. */
@@ -102,7 +104,12 @@ export function checkedWrites(database: Database, db: D1Like, rules: AccountWrit
       const update = db
         .prepare(`UPDATE "account" SET "password" = ?4, "updatedAt" = ?5 WHERE ${theirs} AND (?6 IS NULL OR "password" IN (?6, ?4))`)
         .bind(id, userId, email, hash, new Date().toISOString(), expected);
-      return Number((await withD1Retry(() => update.run())).meta?.changes ?? 0);
+      // Better Auth ended the sessions before this: in the same batch once more, for a sign-in with the old password since.
+      const user = rules.signingOut();
+      if (user === undefined) return Number((await withD1Retry(() => update.run())).meta?.changes ?? 0);
+      const changed = { sql: 'EXISTS (SELECT 1 FROM "account" WHERE "userId" = ? AND "password" = ?)', values: [user, hash] };
+      const [written] = await withD1Retry(() => db.batch([update, ...endAccessStatements(db, user, "", changed)]));
+      return Number(written?.meta?.changes ?? 0);
     };
     let changes = await write(before);
     if (changes === 0 && before !== null) {

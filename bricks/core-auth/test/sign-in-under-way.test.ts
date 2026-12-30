@@ -643,7 +643,7 @@ test.each([true, false])(
     await withPassword();
     await inTheOldFormat();
     const owner = await byCode();
-    const held = holding(/^UPDATE "account" SET "password" = \?4/, () => login(FIRST));
+    const held = holding(/^(batch$|UPDATE "account" SET "password" = )/, () => login(FIRST));
     const res = await owner.call("POST", "/change-password", { currentPassword: FIRST, newPassword: SECOND, revokeOtherSessions }, held.DB);
     expect([held.ran(), res.status, await owner.signedIn()], res.text).toEqual([true, 200, true]);
     expect([(await login(FIRST)).status, (await login(SECOND)).status]).toEqual([401, 200]);

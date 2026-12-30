@@ -15,7 +15,7 @@ import { checkedProvidersPlugin, configuredSocialProviders, linkRefusal, refuseU
 import type { SocialEnv } from "./social-sign-in.ts";
 import { linkedOnce } from "./one-link.ts";
 import { checkedWrites, emailTaken, onlyPasswordStatement, proveEmail } from "./account-writes.ts";
-import { dropSessionWithout, endAccessStatements } from "./end-access.ts";
+import { dropSessionWithout } from "./end-access.ts";
 import type { SignInGrounds } from "./end-access.ts";
 import { dropAccountWithAnother, dropLinkOfOtherEmail, otherEmailRefusal, refusedLinkLocation } from "./provider-links.ts";
 import { PROVIDER_TOKEN_PATHS, askedOf, withoutTokens } from "./provider-tokens.ts";
@@ -118,7 +118,7 @@ const TWO_FACTOR_SIGN_IN = "/passkey/verify-authentication";
 /** What the hook below reads of the endpoint that is making a session. */
 interface SigningInContext {
   path?: string;
-  body?: { rememberMe?: unknown; provider?: unknown; response?: { id?: unknown } };
+  body?: { rememberMe?: unknown; revokeOtherSessions?: unknown; provider?: unknown; response?: { id?: unknown } };
   query?: { callbackURL?: unknown };
   params?: { id?: unknown };
   context?: { session?: { user?: { id: string; email: string }; session?: { id: string } } | null };
@@ -467,6 +467,8 @@ export function createBetterAuth(
   // both were read. Better Auth reads the session and then the user, and ends that session itself before it writes.
   let callersEmail: string | undefined;
   let callerChecked = false;
+  // The user whose password change signs every session out.
+  let signingOut: string | undefined;
   // Story 14.9: the existing user a provider is being linked to in this request, and the email it was allowed for.
   let linking: { userId: string; email: string } | null = null;
   // Story 14.36: the email each user had when this request first looked them up, or proved in the first of two steps.
@@ -532,6 +534,7 @@ export function createBetterAuth(
         },
         onPassword: (hash) => (password = { hash }),
         onNewUser,
+        signingOut: () => signingOut,
         madeUnproven: (userId) => madeUnproven.has(userId),
         provenBy: () => provenBy,
         emailChangeSession: email.emailChangeFor ? email.emailChangeSession : undefined,
@@ -631,7 +634,9 @@ export function createBetterAuth(
             const request = ctx as SigningInContext | null;
             if (typeof account.password === "string") {
               await checkCaller(request);
-              callersEmail = request?.context?.session?.user?.email;
+              const caller = request?.context?.session?.user;
+              callersEmail = caller?.email;
+              if (request?.path === "/change-password" && request.body?.revokeOtherSessions) signingOut = caller?.id;
             }
             return withoutTokens(account, tokens, request?.path);
           },
@@ -676,14 +681,6 @@ export function createBetterAuth(
                 throw new APIError("CONFLICT", { code: "unable_to_link_account", message: "this provider was just removed from the account" });
               throw madeUnproven.has(session.userId) ? emailTaken() : new APIError("UNAUTHORIZED", { code: "SIGN_IN_FAILED", message: "sign in again" });
             }
-            // Story 14.39: a password change that signs the others out ends them before it writes. Once more after it, for a
-            // sign-in with the old password that came in between; not when this session was itself ended meanwhile.
-            if (request?.path !== "/change-password") return;
-            const still = { sql: 'EXISTS (SELECT 1 FROM "session" WHERE "id" = ?)', values: [session.id] };
-            await withD1Retry(() => env.DB.batch(endAccessStatements(env.DB, session.userId, session.id, still))).catch(() => {
-              // The password did change, and the others were ended before that.
-              console.error("core-auth: password changed, but a sign-in made meanwhile may be left: REVOKE_FAILED");
-            });
           },
         },
       },
