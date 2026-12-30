@@ -8,8 +8,11 @@ import { APIError, createAuthMiddleware } from "better-auth/api";
 import { sha256Hex } from "@tangebricks/assembler";
 import type { D1Like } from "@tangebricks/sdk";
 import type { UsageLimitSettings } from "./usage-limits.ts";
+import { accountSuspended, addressDigest, addressRefused } from "./suspensions.ts";
+import type { SuspensionSettings } from "./suspensions.ts";
+import { orgSuspendedSql, personSuspendedSql } from "./suspension-sql.ts";
 
-export interface SignUpSettings extends UsageLimitSettings {
+export interface SignUpSettings extends UsageLimitSettings, SuspensionSettings {
   /** "open" (or unset): anyone may sign up. "invite-only": only an invited address may, others join the waiting list. */
   PX_SIGN_UP_MODE?: string;
   /** "required": an address is confirmed before an account is made, and before an older account changes anything. */
@@ -160,6 +163,7 @@ export async function isInvited(db: D1Like, email: string): Promise<boolean> {
        UNION ALL
        SELECT 1 FROM studio_org_invites i JOIN studio_org_members m ON m.org_id = i.org_id AND m.user_id = i.invited_by
        WHERE i.email = ?1 AND i.status = 'pending' AND i.expires_at > ?2 AND (m.role = 'owner' OR (m.role = 'admin' AND i.role <> 'owner'))
+         AND NOT ${personSuspendedSql("i.invited_by")} AND NOT ${orgSuspendedSql("i.org_id")}
        LIMIT 1`,
     )
     .bind(email, now())
@@ -213,13 +217,34 @@ export function signUpGate(env: Env, origin: string) {
       // What Better Auth answers for such an address when it has an account, so the two cannot be told apart.
       throw new APIError(403, { code: "account_not_linked" });
     }
-    if (await isStopped(db, "sign_ups")) throw refuse(REFUSALS.signUpsStopped);
+    // The switch, and an account of a suspended person that was deleted and is made again, in one read.
+    const known = env.BETTER_AUTH_SECRET ? await addressDigest(env, email) : null;
+    const no = await db
+      .prepare(
+        `SELECT 'stopped' AS why FROM studio_switches WHERE name = 'sign_ups'
+         UNION ALL SELECT 'suspended' FROM studio_suspensions WHERE kind = 'person' AND address_digest = ? LIMIT 1`,
+      )
+      .bind(known)
+      .first<{ why: string }>();
+    if (no) throw refuse(no.why === "stopped" ? REFUSALS.signUpsStopped : addressRefused(env));
     if (!verifiedEmailRequired(env)) return;
     if (inviteOnly(env) && !(await isInvited(db, email))) {
       await joinWaitingList(db, email);
       throw refuse(REFUSALS.waiting);
     }
     return { data: { ...user, emailVerified: true } };
+  };
+
+  /** A sign-in with GitHub that was started before a suspension may not be linked during it: it would still work after the undo. */
+  const mayLink = async (account: { userId: string; providerId: string }) => {
+    if (account.providerId === "credential") return;
+    if (
+      await db
+        .prepare(`SELECT 1 AS n WHERE ${personSuspendedSql("?")}`)
+        .bind(account.userId)
+        .first()
+    )
+      throw refuse(accountSuspended(env));
   };
 
   return {
@@ -236,6 +261,7 @@ export function signUpGate(env: Env, origin: string) {
               },
             },
           },
+          account: { create: { before: mayLink } },
           session: { create: { after: async () => (verifiedEmailRequired(env) ? deleteExpired(db) : undefined) } },
         },
       },

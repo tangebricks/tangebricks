@@ -1,5 +1,10 @@
 import { fetchAuthMe, fetchStudioOrgs, fetchStudioProjects } from "./api.ts";
 import { useStudioStore } from "./store.ts";
+import type { StudioOrg, StudioUser } from "./types.ts";
+
+/** Whether Studio has nothing to show this person: an operator suspended them, or every organization they are in. */
+export const nothingLeft = (user: StudioUser | null, orgs: readonly StudioOrg[]): boolean =>
+  Boolean(user?.suspended) || (orgs.length === 0 && Boolean(user?.suspendedOrgs?.length));
 
 // The session check (story 7.8; story 7.14 review). It asks the server who is signed in and loads their orgs and
 // projects into the store. Only a 401 or 403 from /api/auth/me means signed out. Any other failure (offline, a 5xx,
@@ -29,6 +34,13 @@ export async function checkSession(isCancelled: () => boolean = () => false): Pr
   if (settled()) return;
   if (me.status === "unreachable") return unreachable();
   if (me.status === "signed-out") {
+    store().setAuthUnreachable(false);
+    store().setAuthChecked(true);
+    return;
+  }
+  if (nothingLeft(me.user, me.orgs)) {
+    // Every other request would be refused: the page about it is all there is to show.
+    store().setAuth(me.user, [], null);
     store().setAuthUnreachable(false);
     store().setAuthChecked(true);
     return;

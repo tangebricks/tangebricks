@@ -121,6 +121,13 @@ export function createCloudflareSignInRoutes(appOptions: { readonly deploy?: Stu
     return projectId ? await refuseConnectingProject(db, orgId, projectId) : null;
   };
 
+  /** The same, asked again after Cloudflare took its time: the session, the role or the organization may be gone meanwhile. */
+  const refusedMeanwhile = async (c: Context<{ Bindings: StudioApiEnv }>, orgId: string, projectId: string | null) => {
+    const now = await resolveStudioCaller(c.env, c.req.raw);
+    if (!now.ok) return { error: now.error, status: 401 as const };
+    return cloudflareConnectRefusal(c.env.STUDIO_DB, now.caller, orgId, projectId);
+  };
+
   router.post("/api/orgs/:orgId/cloudflare-sign-in/start", async (c) => {
     const resolved = await resolveStudioCaller(c.env, c.req.raw);
     if (!resolved.ok) return c.json({ error: resolved.error }, 401);
@@ -212,7 +219,7 @@ export function createCloudflareSignInRoutes(appOptions: { readonly deploy?: Stu
       : null;
     if (!signIn) return failed("CLOUDFLARE_SIGN_IN_USED");
     const resolved = await resolveStudioCaller(c.env, c.req.raw);
-    if (!resolved.ok) return failed("CLOUDFLARE_SIGN_IN_OTHER_SESSION");
+    if (!resolved.ok) return failed(resolved.suspendedPerson ? resolved.error.code : "CLOUDFLARE_SIGN_IN_OTHER_SESSION");
     const { caller } = resolved;
     const orgId = signIn.org_id;
     const refuse = async (code: string) => {
@@ -252,8 +259,7 @@ export function createCloudflareSignInRoutes(appOptions: { readonly deploy?: Stu
       const accounts = reachable ? await listAccounts(send, tokens.accessToken) : null;
       if (!accounts) return await giveUp("CLOUDFLARE_SIGN_IN_FAILED");
       if (accounts.length === 0) return await giveUp("CLOUDFLARE_SIGN_IN_NO_ACCOUNT");
-      // Cloudflare took its time: the person may have lost the role meanwhile.
-      const refusedNow = await cloudflareConnectRefusal(db, caller, orgId, signIn.project_id);
+      const refusedNow = await refusedMeanwhile(c, orgId, signIn.project_id);
       if (refusedNow) return await giveUp(refusedNow.error.code);
       const choice: AccountChoice = { accounts, projectId: signIn.project_id, replaceTokenRef: signIn.replace_token_ref };
       const saved = await sealDeployToken(
@@ -338,7 +344,7 @@ export function createCloudflareSignInRoutes(appOptions: { readonly deploy?: Stu
           422,
         );
       }
-      const refusedNow = await cloudflareConnectRefusal(db, caller, orgId, choice.projectId);
+      const refusedNow = await refusedMeanwhile(c, orgId, choice.projectId);
       if (refusedNow) return c.json({ error: refusedNow.error }, refusedNow.status);
       await markDeployTokenVerificationStatus(db, tokenRef, "active", undefined, { ok: true, status: "active", isGlobalApiKey: false, missingPermissions: [] });
       const metadata = await getDeployTokenMetadata(db, tokenRef, orgId);

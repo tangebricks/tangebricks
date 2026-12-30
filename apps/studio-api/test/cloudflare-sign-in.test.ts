@@ -220,6 +220,31 @@ describe("connecting Cloudflare by signing in", () => {
     expect((await s.call("POST", `/api/orgs/${s.orgId}/cloudflare-sign-in/start`, s.owner.session, {})).status).toBe(403);
   });
 
+  it("a person or an organization suspended while Cloudflare answers connects nothing, and the access is given back", async () => {
+    const s = await studio();
+    const { id: userId } = (await rawEnv.STUDIO_DB.prepare("SELECT user_id AS id FROM studio_org_members WHERE org_id = ?")
+      .bind(s.orgId)
+      .first<{ id: string }>())!;
+    const suspend = (kind: string, id: string) =>
+      rawEnv.STUDIO_DB.prepare("INSERT INTO studio_suspensions (kind, id, reason, suspended_at, suspended_by) VALUES (?, ?, 'test', ?, 'operator')")
+        .bind(kind, id, new Date().toISOString())
+        .run();
+    const lift = () => rawEnv.STUDIO_DB.prepare("DELETE FROM studio_suspensions WHERE id IN (?, ?)").bind(userId, s.orgId).run();
+    for (const [kind, id, code] of [
+      ["organization", s.orgId, "ORGANIZATION_SUSPENDED"],
+      ["person", userId, "ACCOUNT_SUSPENDED"],
+    ] as const) {
+      const [during, before] = [await s.start(), await s.start()];
+      s.cf.state.onExchange = async () => void (await suspend(kind, id));
+      expect(await s.callback(during)).toEqual({ signIn: null, error: code });
+      expect(s.cf.state.grants.size).toBe(0);
+      const asked = s.cf.state.tokenForms.length;
+      expect(await s.callback(before)).toEqual({ signIn: null, error: code });
+      expect(s.cf.state.tokenForms.length).toBe(asked);
+      await lift();
+    }
+  });
+
   it("two deploys at once renew once, and a deploy that runs keeps working when another one renewed", async () => {
     const s = await studio();
     const ref = await s.connect();

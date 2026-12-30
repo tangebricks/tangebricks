@@ -24,4 +24,9 @@ export const signUpStatements = (db: D1Like): D1Statement[] => [
   // The deploys that run now, whatever their project.
   db.prepare("CREATE INDEX IF NOT EXISTS sandbox_deploys_status_idx ON sandbox_deploys(status, started_at)"),
   db.prepare("CREATE INDEX IF NOT EXISTS studio_limit_uses_at_idx ON studio_limit_uses(kind, at)"),
+  // Part C (suspensions.ts). kind 'token': an agent token that the suspended `person` made. address_digest: a keyed digest of
+  // a suspended person's address, so an account made again with it stays out.
+  db.prepare(
+    "CREATE TABLE IF NOT EXISTS studio_suspensions (kind TEXT NOT NULL CHECK (kind IN ('person', 'organization', 'token')), id TEXT NOT NULL, reason TEXT NOT NULL, suspended_at TEXT NOT NULL, suspended_by TEXT NOT NULL, address_digest TEXT, person TEXT, PRIMARY KEY (kind, id))",
+  ),
 ];

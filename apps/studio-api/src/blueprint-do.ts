@@ -1015,7 +1015,7 @@ const STUDIO_ADDED_COLUMNS: readonly AddedColumn[] = [
   { table: "projects", column: "display_name", type: "TEXT" },
   { table: "projects", column: "unique_id", type: "TEXT" },
   { table: "studio_oauth_states", column: "client_id", type: "TEXT" },
-  // Story 16.6: a Cloudflare sign-in (auth_kind 'oauth'; null is a pasted token), see migration 0024.
+  // Story 16.6: a Cloudflare sign-in (auth_kind 'oauth'; null is a pasted token), see migration 0025.
   { table: "deploy_tokens", column: "auth_kind", type: "TEXT" },
   { table: "deploy_tokens", column: "oauth_client_id", type: "TEXT" },
   { table: "deploy_tokens", column: "oauth_expires_at", type: "TEXT" },

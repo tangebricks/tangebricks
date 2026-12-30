@@ -715,6 +715,24 @@ export const STUDIO_ROUTE_PARITY_RULES: ReadonlyArray<UIRouteParityRule> = [
     rationale: "For operators as signed-in people (PX_PLATFORM_OPERATORS); every agent token is refused, so no tool may offer it.",
   },
   {
+    method: "GET",
+    path: "/api/admin/suspensions",
+    category: "human_only_custody_or_transport",
+    rationale: "For operators as signed-in people (PX_PLATFORM_OPERATORS); every agent token is refused, so no tool may offer it.",
+  },
+  {
+    method: "POST",
+    path: "/api/admin/suspensions",
+    category: "human_only_custody_or_transport",
+    rationale: "For operators as signed-in people (PX_PLATFORM_OPERATORS); every agent token is refused, so no tool may offer it.",
+  },
+  {
+    method: "POST",
+    path: "/api/admin/suspensions/undo",
+    category: "human_only_custody_or_transport",
+    rationale: "For operators as signed-in people (PX_PLATFORM_OPERATORS); every agent token is refused, so no tool may offer it.",
+  },
+  {
     method: "PUT",
     path: "/api/admin/switches/:name",
     category: "human_only_custody_or_transport",

@@ -5,13 +5,14 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { z } from "zod";
 import { effectiveRateLimit, hitRateLimit, rateLimit, rateLimitStorageKey } from "@tangebricks/sdk";
-import type { D1Like, D1Statement, RateLimitRule } from "@tangebricks/sdk";
-import { queryStudioAuditLogs, refuseNonPlatformOperator, resolveStudioCaller, studioAuditLogStatements } from "../auth.ts";
-import type { StudioCaller } from "../auth.ts";
+import type { D1Like, RateLimitRule } from "@tangebricks/sdk";
+import { queryStudioAuditLogs, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
+import { OPERATOR_LOG, asOperator, recorded } from "../operator-log.ts";
 import * as controls from "../sign-up-controls.ts";
 import { usageOverview } from "../usage-limits.ts";
+import { createSuspensionRoutes } from "./suspensions.ts";
 
 type Ctx = Context<{ Bindings: StudioApiEnv }>;
 
@@ -25,16 +26,13 @@ const SIGN_UP_RATE_LIMITS = {
 const PER_ACCOUNT = { bucket: "confirm-email-account", limit: 5, windowSeconds: 3600, key: "user" } satisfies RateLimitRule;
 const studioDb = { db: (env: Record<string, unknown>) => env.STUDIO_DB as D1Like | undefined };
 
-/** The log of operator actions: rows of studio_audit_logs under this name, which is no organization's id. */
-const OPERATOR_LOG = "studio-operators";
-
 /** What makes a new sandbox or deploys an app, for people and (through the same routes) for agents. */
 const DEPLOY_PATH = /^\/api\/projects\/[^/]+\/(sandbox\/(deploy|promote-to-byoc)|environments\/[^/]+\/(deploy|promote|rollback))\/?$/;
 /**
  * What a person with an unconfirmed address may still send: signing in and out, and confirming it. Also the operator routes
  * below, which check for an operator themselves: a Studio whose email fails must not keep its operator from the switches.
  */
-const WITHOUT_CONFIRMED_EMAIL = /^\/api\/(auth\/|me\/email\/|sign-up\/|admin\/sign-up(\/|$)|admin\/switches\/)/;
+const WITHOUT_CONFIRMED_EMAIL = /^\/api\/(auth\/|me\/email\/|sign-up\/|admin\/sign-up(\/|$)|admin\/switches\/|admin\/suspensions(\/|$))/;
 /** Signing in to an app saves a credential, and it does so on GET too. */
 const CHANGES_ON_GET = /^\/api\/(projects\/[^/]+\/)?connections\/oauth\//;
 
@@ -156,20 +154,6 @@ export function createSignUpRoutes(): Hono<{ Bindings: StudioApiEnv }> {
 
   // --- Operators (PX_PLATFORM_OPERATORS) ---
 
-  const asOperator = async (c: Ctx, run: (caller: StudioCaller) => Promise<Response>): Promise<Response> => {
-    const resolved = await resolveStudioCaller(c.env, c.req.raw);
-    if (!resolved.ok) return c.json({ error: resolved.error }, 401);
-    const refusal = refuseNonPlatformOperator(c.env, resolved.caller);
-    if (refusal) return c.json({ error: refusal }, 403);
-    await ensureStudioD1Schema(c.env.STUDIO_DB);
-    return run(resolved.caller);
-  };
-  /** The change and its line in the log, or neither. The log is kept for good, so it never names the address. */
-  const recorded = async (c: Ctx, caller: StudioCaller, action: string, change: D1Statement) => {
-    const entry = { orgId: OPERATOR_LOG, actorType: "human", actorId: caller.userId, action, status: "succeeded", request: c.req.raw } as const;
-    return (await c.env.STUDIO_DB.batch([change, ...(await studioAuditLogStatements(c.env.STUDIO_DB, entry))]))[0]!.meta.changes;
-  };
-
   router.get("/api/admin/sign-up", (c) =>
     asOperator(c, async () => {
       const db = c.env.STUDIO_DB;
@@ -206,7 +190,7 @@ export function createSignUpRoutes(): Hono<{ Bindings: StudioApiEnv }> {
         `INSERT INTO studio_sign_up_list (email, state, created_at, expires_at) VALUES (?1, 'invited', ?2, ?3)
          ON CONFLICT(email) DO UPDATE SET state = 'invited', expires_at = ?3`,
       ).bind(email, new Date().toISOString(), expiresAt);
-      await recorded(c, caller, "operator.invite", invite);
+      await recorded(c, caller, "operator.invite", [invite]);
       const text = `You are invited to Tangebricks Studio. Create your account with this address at ${new URL(c.req.url).origin}/sign-in\n\nThe invitation is open for ${controls.INVITED_DAYS} days.`;
       const emailed = await controls.sendEmail(c.env, email, "You are invited to Tangebricks Studio", text);
       return c.json({ email, expiresAt, emailed }, 201);
@@ -218,7 +202,7 @@ export function createSignUpRoutes(): Hono<{ Bindings: StudioApiEnv }> {
       const parsed = EmailSchema.safeParse(await body(c));
       if (!parsed.success) return badEmail(c);
       const remove = c.env.STUDIO_DB.prepare("DELETE FROM studio_sign_up_list WHERE email = ?").bind(parsed.data.email);
-      return c.json({ removed: (await recorded(c, caller, "operator.remove_from_list", remove)) > 0 });
+      return c.json({ removed: (await recorded(c, caller, "operator.remove_from_list", [remove])) > 0 });
     }),
   );
 
@@ -234,10 +218,11 @@ export function createSignUpRoutes(): Hono<{ Bindings: StudioApiEnv }> {
             .prepare("INSERT OR IGNORE INTO studio_switches (name, stopped_at, stopped_by) VALUES (?, ?, ?)")
             .bind(name, new Date().toISOString(), caller.userId)
         : db.prepare("DELETE FROM studio_switches WHERE name = ?").bind(name);
-      await recorded(c, caller, `operator.${parsed.data.stopped ? "stop" : "start"}_${name}`, change);
+      await recorded(c, caller, `operator.${parsed.data.stopped ? "stop" : "start"}_${name}`, [change]);
       return c.json({ name, stopped: parsed.data.stopped });
     }),
   );
 
+  router.route("/", createSuspensionRoutes());
   return router;
 }

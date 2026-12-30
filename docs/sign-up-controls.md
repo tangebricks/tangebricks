@@ -2,7 +2,7 @@
 
 A Studio you run for yourself needs none of this. Everything here is off until you set it, and then a Studio works as before.
 
-Use it when people you do not all know can reach your Studio: it decides who may make an account, asks for a confirmed email address, keeps bots out, limits how much each person can use, and gives you two switches for a bad day.
+Use it when people you do not all know can reach your Studio: it decides who may make an account, asks for a confirmed email address, keeps bots out, limits how much each person can use, lets you suspend a person or an organization, and gives you two switches for a bad day.
 
 ## Settings
 
@@ -15,6 +15,7 @@ Set these on the `studio-api` Worker.
 | `PX_EMAIL_FROM` and an `EMAIL` binding | Studio sends its codes, and the invitations of its operators, through Cloudflare Email Sending. Set up the domain of the address there, and add `"send_email": [{ "name": "EMAIL" }]` to `wrangler.jsonc`. |
 | `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` (a secret) | A Cloudflare Turnstile bot check on sign-up and the waiting list. Sign-in with GitHub has no bot check of its own. Set it for any Studio that strangers can reach: without it, one person with many network addresses can use up the daily request limit below. |
 | `PX_STUDIO_LIMITS` | How much one person, one organization and the whole Studio may use. See [Usage limits](#usage-limits). |
+| `PX_STUDIO_CONTACT` | How a suspended person reaches you: an email address, a link or a short sentence. Studio shows it as text. Not needed: without it Studio only says that the account is suspended. |
 | `PX_PLATFORM_OPERATORS` | The user ids, separated by commas, of the people who may use the operator routes below. |
 
 A value of `PX_SIGN_UP_MODE` that Studio does not know counts as `invite-only`, so a typing mistake does not open your Studio.
@@ -44,10 +45,39 @@ You use these as a signed-in person in `PX_PLATFORM_OPERATORS`. An agent token c
 | `GET /api/admin/sign-up` | Shows the settings that are on, the switches, the waiting list, the open invitations, the last 100 operator actions, and the use against each usage limit (`usage`). |
 | `POST /api/admin/sign-up/invite` with `{"email": "person@example.com"}` | Invites an address for 30 days, and emails it when Studio can send email (`emailed` in the answer says whether it did). |
 | `POST /api/admin/sign-up/remove` with `{"email": "person@example.com"}` | Takes an address off the waiting list, or withdraws its invitation. |
+| `GET /api/admin/suspensions` | Shows who and what is suspended, with the reason, and the last suspensions and undos. See [Suspend a person or an organization](#suspend-a-person-or-an-organization). |
+| `POST /api/admin/suspensions` with `{"person": {"email": "person@example.com"}, "reason": "Sends spam"}` | Suspends a person. `{"person": {"id": "..."}}` works too, and `{"organization": {"id": "..."}}` suspends an organization. |
+| `POST /api/admin/suspensions/undo` with the same `person` or `organization` | Ends the suspension. When the account or organization was deleted meanwhile, name it by its `id`. |
 | `PUT /api/admin/switches/sign_ups` with `{"stopped": true}` | Stops new accounts at once, in every mode. People who have one still sign in. |
 | `PUT /api/admin/switches/deploys` with `{"stopped": true}` | Stops new sandboxes, deploys, promotions and rollbacks at once, for people and agents. A deploy that has begun goes on. |
 
 Send `{"stopped": false}` to undo a switch. Sandboxes and apps that are already running are left alone. Each action except the read is written to the audit log in the same step, with who did it and never with the address it was about.
+
+## Suspend a person or an organization
+
+A suspension works from the next request on, and deletes nothing. The undo gives everything back. The reason is for operators only: Studio never shows it to the person. It stays in the operator log for good, so write no names or addresses in it.
+
+A suspended person:
+
+- can sign in and out, and sees one page that says their account is suspended and, with `PX_STUDIO_CONTACT`, how to ask about it. Everything else is refused, on the pages, through the API and for their agents;
+- loses their live connections at once;
+- cannot use a token they made for somebody else, bring people in with an invitation they sent, or have something run that they approved. Another member can make a new token, send the invitation again or approve again;
+- cannot make a new account with the same address, also when the old one was deleted. With another address they can, unless your Studio is invite-only. This rests on `BETTER_AUTH_SECRET`: when you change that secret, addresses of accounts deleted before are free again.
+
+They cannot read or export their data while suspended, because a suspension is also what you use when somebody else got into the account. The data is still there. In many countries people have a right to a copy of their data, suspended or not. If someone asks you for it, check who they are, and end the suspension or give them the copy yourself.
+
+A suspended organization refuses its projects, settings and agents to all its members, and takes no reports from its apps. Its members keep their accounts and their other organizations. Somebody who has no other one gets their personal organization. If the personal one is what you suspend, its owner can still make or join another: to stop a person, suspend the person.
+
+Organizations of a suspended person:
+
+- One with other members goes on without them. If the suspended person is its only owner, the others keep working, but nobody can change owners or delete it. The answer of `POST /api/admin/suspensions` names each organization, with `onlyOwner` and `otherMembers`. Suspend it too if you want it to stop.
+- One where everybody is suspended, such as their personal one, stops: nobody can open it, and its sandboxes stop.
+
+Sandboxes of what is stopped answer every visitor that the preview is stopped. They keep their data, and their 7 days go on. After the undo they answer again, if their time is not over. The answer says how many `sandboxes` were `stopped`, and how many could not be told (`failed`). If `failed` or `failedProjects` is not 0, send the same request again. For a very large organization a request may not reach everything however often you send it; what it misses keeps running until its 7 days are over.
+
+Apps in a person's own Cloudflare account are left alone: they run and are paid for there, and Studio cannot suspend them. A deploy to such an account that had already begun goes on to its end, so the app is not left half changed.
+
+You cannot suspend an operator, or yourself. Take the person out of `PX_PLATFORM_OPERATORS` first. The other way round, undo a suspension before you make the person an operator: they could sign in and work, but their agents would stay refused.
 
 ## Usage limits
 
@@ -110,6 +140,8 @@ Not limited here, because it costs you little: deploys to a person's own Cloudfl
 | A code, made for every address somebody asks with: a keyed digest of the address and of the code, and how many wrong tries | `studio_sign_up_codes` | Until it is used, or 15 minutes |
 | Operator actions: who, what, when, and a digest of the network address | `studio_audit_logs` | For good. It never holds the invited address. |
 | Who threw a switch and when | `studio_switches` | Until it is undone |
+| Who is suspended: the id of the person or organization, the reason, which operator, when, a keyed digest of the person's address, and the ids of agent tokens they made | `studio_suspensions` | Until it is undone, also when the account is deleted |
+| Suspensions and undos: who did it, about which id, the reason | `studio_audit_logs` | For good |
 | Counters for the request limits, by digest | `px_rate_limits` | A day or so after the window ends |
 | With usage limits: which person made an organization, project or sandbox, for which organization and when | `studio_limit_uses` | Until the next time an operator reads the list after it is gone |
 | With usage limits: which person deployed to a sandbox or invited somebody (not whom), for which organization and when | `studio_limit_uses` | Two days, then until the next counted action or until an operator reads the list |

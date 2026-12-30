@@ -29,8 +29,23 @@ export const AUTH_COPY = {
   githubRefused: "GitHub may not have confirmed your email address. Try again, or sign in with your email and password.",
 } as const;
 
+/** Story 16.7: what a suspended person, or a member of a suspended organization, reads. */
+export const SUSPENDED_COPY = {
+  heading: "Your account is suspended",
+  lead: "The people who run this Studio suspended your account, so nothing in it works for now. Your projects and data are kept.",
+  orgsHeading: "Your organization is suspended",
+  orgsLead: "The people who run this Studio suspended it, so nothing in it works for now. Its projects and data are kept.",
+  apps: "Apps in your own Cloudflare account are left alone and keep running.",
+  contact: (contact: string) => `To ask about it: ${contact}`,
+  orgsNotice: (names: string) => `Suspended by the people who run this Studio: ${names}`,
+  orgsNoticeMore: "Its projects and data are kept, but nobody can open them for now. Your other organizations work as before.",
+  signOut: "Sign out",
+} as const;
+
 /** Story 16.7: what a Studio that is run for others says while somebody joins it. */
 export const SIGN_UP_COPY = {
+  addressRefused: "This Studio takes no new account with this address. Ask the people who run it.",
+  suspended: "Your account is suspended by the people who run this Studio. Sign in with your password to see how to ask about it.",
   inviteLead: "This Studio is open to invited people. Give your address: you get a code if you are invited, and a place on the waiting list if not.",
   codeLead: "We send a code to your address first.",
   startSubmit: "Continue",
