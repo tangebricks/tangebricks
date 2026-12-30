@@ -963,6 +963,8 @@ export interface SandboxPlatform {
   putSecret(dispatchNamespace: string, sandboxId: string, secretName: string, secretValue: string): MaybePromise<SandboxWorkerRecord>;
   updateWorkerHashes(dispatchNamespace: string, sandboxId: string, hashes: { buildHash?: string; codeHash?: string; graphHash?: string }): MaybePromise<void>;
   setDatabaseGraphHash(sandboxId: string, graphHash: string): MaybePromise<void>;
+  /** A finished deploy gives the sandbox a new end. Nothing else moves it. Throws SANDBOX_NOT_FOUND when it is gone. */
+  setSandboxEnd(sandboxId: string, expiresAt: string): MaybePromise<void>;
   destroySandbox(dispatchNamespace: string, sandboxId: string): MaybePromise<{ removedWorker: boolean; removedDatabase: boolean }>;
   dispatchRequest(request: Request, options?: number | { dispatchNamespace?: string; now?: number }): Promise<Response>;
 }
@@ -1268,6 +1270,15 @@ export class SandboxDispatchPlatform implements SandboxPlatform {
     existing.secrets[secretName] = secretValue;
     existing.updatedAt = new Date(nowMs ?? this.nowFn()).toISOString();
     return existing;
+  }
+
+  setSandboxEnd(sandboxId: string, expiresAt: string): void {
+    const own = [...this.workers.values()].filter((worker) => worker.sandboxId === sandboxId);
+    if (own.length === 0) {
+      throw new SandboxGuardrailError("SANDBOX_NOT_FOUND", 404, `Sandbox "${sandboxId}" was deleted while this deploy ran. Deploy again.`);
+    }
+    this.mutatingOps += 1;
+    for (const worker of own) worker.expiresAt = expiresAt;
   }
 
   destroySandbox(dispatchNamespace: string, sandboxId: string): { removedWorker: boolean; removedDatabase: boolean } {

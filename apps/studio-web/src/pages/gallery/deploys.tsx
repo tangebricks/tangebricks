@@ -93,7 +93,7 @@ export function DeploysGallery() {
         <State component="environment-card" state="sandbox" label="Sandbox, running">
           <EnvironmentCard
             name="Sandbox"
-            purpose="A free trial run, on Studio's account for 7 days."
+            purpose="A free trial run on Studio's account. It ends 7 days after the last deploy."
             icon={FlaskIcon}
             health={{ status: "ok", word: "Running" }}
             revision="r12"

@@ -7,7 +7,6 @@
 // Studio's own tables do not say who made a project, a sandbox or an organization, and they lose what is deleted. So a write
 // within the limits also leaves a row in studio_limit_uses, in the same transaction. That row stays when the thing is
 // deleted: deleting makes room again under "at a time", never under "a day".
-import { SANDBOX_TTL_MS } from "../../../packages/deploy/src/index.ts";
 import type { D1Like, D1Statement } from "@tangebricks/sdk";
 
 const DAY_MS = 86_400_000;
@@ -20,24 +19,17 @@ interface Times {
   now: string;
   today: string;
   deploysSince: string;
-  sandboxesSince: string;
 }
 const timesAt = (ms: number): Times => ({
   now: new Date(ms).toISOString(),
   today: new Date(ms - (ms % DAY_MS)).toISOString(),
   deploysSince: new Date(ms - DEPLOY_ALIVE_MS).toISOString(),
-  sandboxesSince: new Date(ms - SANDBOX_TTL_MS).toISOString(),
 });
 
 /** What a sandbox is remembered by: two projects may each have one of the same id. */
 export const sandboxRef = (project: string, sandboxId: string): string => `${project}/${sandboxId}`;
-/**
- * Whether the studio_sandboxes row `s` runs. A redeploy moves the row's end, but the sandbox itself ends a week after it was
- * made, so when that is known (its use was remembered) it decides.
- */
-const runs = (t: Times) =>
-  `s.status = 'active' AND s.expires_at > '${t.now}' AND NOT EXISTS (SELECT 1 FROM studio_limit_uses l
-     WHERE l.kind = 'sandbox' AND l.ref = s.project_id || '/' || s.sandbox_id AND l.at <= '${t.sandboxesSince}')`;
+/** Whether the studio_sandboxes row `s` runs: until the end its page shows (sandbox-end.ts). */
+const runs = (t: Times) => `s.status = 'active' AND s.expires_at > '${t.now}'`;
 const deploying = (t: Times) => `d.status = 'running' AND d.started_at > '${t.deploysSince}' AND d.deploy_id LIKE 'sbxdep\\_%' ESCAPE '\\'`;
 /** Sandboxes that run now, and those a deploy is making now. */
 const liveSandboxes = (t: Times) =>
@@ -331,30 +323,9 @@ export async function insertWithinLimits(
   return { changes, refusal: hit < 0 ? null : refusalFor(checks[hit]!.name, checks[hit]!.max, Number(row[`used${hit}`])) };
 }
 
-/** When the claim of this deploy took its sandbox for a new one: the time of that claim. */
-const CLAIMED_AT = "(SELECT n.at FROM studio_limit_uses n WHERE n.kind = 'new_sandbox' AND n.ref = ?2)";
-
-/** A deploy that never started is not counted for the day, and the sandbox it would have made does not run (an empty time is long ago). */
-export const forgetSandboxDeploy = (db: D1Like, claim: { deployId: string; sandbox: string }): D1Statement[] => [
-  db.prepare(`UPDATE studio_limit_uses SET at = '' WHERE kind = 'sandbox' AND ref = ?1 AND at = ${CLAIMED_AT}`).bind(claim.sandbox, claim.deployId),
-  db.prepare("DELETE FROM studio_limit_uses WHERE kind IN ('sandbox_deploy', 'new_sandbox') AND ref = ?").bind(claim.deployId),
-];
-
-/**
- * The week of a sandbox starts when it is made, also when it is made again in another namespace. One from before the limits
- * is remembered by the time of its row, for nobody.
- */
-export const sandboxMade = (db: D1Like, claim: { deployId: string; sandbox: string }): D1Statement[] => [
-  db
-    .prepare(`UPDATE studio_limit_uses SET at = ${CLAIMED_AT} WHERE kind = 'sandbox' AND ref = ?1 AND ${CLAIMED_AT} IS NOT NULL`)
-    .bind(claim.sandbox, claim.deployId),
-  db
-    .prepare(
-      `INSERT INTO studio_limit_uses (kind, ref, person, org, at)
-       SELECT 'sandbox', ?, '', org_id, created_at FROM studio_sandboxes WHERE project_id = ? AND sandbox_id = ? ON CONFLICT(kind, ref) DO NOTHING`,
-    )
-    .bind(claim.sandbox, ...claim.sandbox.split("/")),
-];
+/** A deploy that never started is not counted for the day. */
+export const forgetSandboxDeploy = (db: D1Like, deployId: string): D1Statement =>
+  db.prepare("DELETE FROM studio_limit_uses WHERE kind IN ('sandbox_deploy', 'new_sandbox') AND ref = ?").bind(deployId);
 
 /** The counts of a day that is over have no use any more. */
 const forgetOldDays = (db: D1Like, nowMs: number): D1Statement =>
