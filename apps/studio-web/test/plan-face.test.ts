@@ -117,6 +117,22 @@ describe("planChecks", () => {
     expect(planChecks(notAnswered, "acme")).toEqual([]);
   });
 
+  it("says when a secret is saved for another environment, required or optional", () => {
+    const checks = planChecks(
+      plan({
+        secrets: [
+          { name: "STRIPE_SECRET_KEY", requiredByBrick: "checkout-gateway", status: "missing", savedFor: "production" },
+          { name: "GITHUB_CLIENT_ID", requiredByBrick: "core-auth", status: "optional_missing", optional: true, savedFor: "production" },
+        ],
+      }),
+      "acme",
+    ).filter((c) => c.kind === "secret");
+    expect(checks.map((c) => c.sentence)).toEqual([
+      "The secret STRIPE_SECRET_KEY for the checkout-gateway brick is saved for production only, so this environment doesn't get it.",
+      "The secret GITHUB_CLIENT_ID for the core-auth brick is saved for production only, so this environment doesn't get it. The core-auth brick can use the secret GITHUB_CLIENT_ID. It runs without it.",
+    ]);
+  });
+
   it("words a missing secret through the readiness copy, sorted before the ones that are set", () => {
     const checks = planChecks(
       plan({

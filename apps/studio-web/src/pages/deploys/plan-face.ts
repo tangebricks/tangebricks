@@ -167,7 +167,7 @@ export function planChecks(plan: DeployPlanPayload, project: string, named?: Nam
         id: `secret-${secret.name}`,
         status: "danger",
         word: COPY.words.missing,
-        sentence: copy.sentence,
+        sentence: secret.savedFor ? COPY.secretSavedElsewhere(secret.name, brick, secret.savedFor) : copy.sentence,
         name: secret.name,
         brick,
         missing: true,
@@ -200,7 +200,9 @@ export function planChecks(plan: DeployPlanPayload, project: string, named?: Nam
         id: `secret-${secret.name}`,
         status: "neutral",
         word: COPY.words.optional,
-        sentence: COPY.secretOptional(secret.name, brick),
+        sentence: secret.savedFor
+          ? `${COPY.secretSavedElsewhere(secret.name, brick, secret.savedFor)} ${COPY.secretOptional(secret.name, brick)}`
+          : COPY.secretOptional(secret.name, brick),
         name: secret.name,
         brick,
         missing: false,

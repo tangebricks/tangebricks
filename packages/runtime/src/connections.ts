@@ -1,4 +1,4 @@
-import type { ConnectionLookupSelector, D1Like } from "@tangebricks/sdk";
+import type { ConnectionLookupSelector, D1Like, D1Statement } from "@tangebricks/sdk";
 import { collectSecretStringsFromValue, insertStructuredLog } from "@tangebricks/telemetry";
 
 const OAUTH_REFRESH_BUFFER_MS = 60_000;
@@ -129,6 +129,8 @@ export interface ResolveCaseAConnectionOptions {
   /** The run's project, when the runtime knows it: a connection row of another project is never used (story 1.17). */
   projectId?: string;
   envName?: string;
+  /** Set by a host that keeps one table for several environments (Studio): a run outside production is refused a connection saved for production. */
+  separateProduction?: boolean;
   workspaceId?: string;
   defaultApp?: string;
   tokenUrlByApp?: Readonly<Record<string, string>>;
@@ -147,6 +149,16 @@ export interface ResolveCaseAConnectionOptions {
     reason: string;
     timestamp: string;
   }) => void | Promise<void>;
+}
+
+/**
+ * Why a run was not given a secret, when the host says so: `PX_SECRETS_LEFT_OUT` is a JSON object of secret name to the
+ * environment it is saved for. Empty when it does not.
+ */
+export function leftOutNote(env: Readonly<Record<string, unknown>> | undefined, name: string): string {
+  if (typeof env?.PX_SECRETS_LEFT_OUT !== "string") return "";
+  const savedFor = (JSON.parse(env.PX_SECRETS_LEFT_OUT) as Record<string, string>)[name];
+  return savedFor ? `: it is saved for ${savedFor} only` : "";
 }
 
 const activeRefreshPromises = new Map<string, Promise<Record<string, unknown>>>();
@@ -284,6 +296,21 @@ export const ensurePxConnectionsTable = ensureConnectionsTable;
 
 export async function upsertSealedConnection(db: D1Like, input: UpsertSealedConnectionInput, connKey?: string): Promise<ConnectionMetadataRecord> {
   await ensureConnectionsTable(db);
+  const { statement, record } = await prepareSealedConnection(db, input, connKey);
+  await statement.run();
+  return record;
+}
+
+/**
+ * The write of upsertSealedConnection as a statement for the caller's own `db.batch`. `onlyWhere` is a condition the row is
+ * written under (`EXISTS (...)`), and `ivB64` identifies this write to the batch's later statements. The table must exist.
+ */
+export async function prepareSealedConnection(
+  db: D1Like,
+  input: UpsertSealedConnectionInput,
+  connKey?: string,
+  onlyWhere: { sql: string; values: unknown[] } = { sql: "1 = 1", values: [] },
+): Promise<{ statement: D1Statement; record: ConnectionMetadataRecord; ivB64: string }> {
   const nowIso = new Date().toISOString();
   const projectId = input.projectId ?? "default";
   const envName = input.envName ?? "preview";
@@ -307,13 +334,13 @@ export async function upsertSealedConnection(db: D1Like, input: UpsertSealedConn
 
   const sealed = await sealConnectionCredentials(payloadToSeal, connKey);
 
-  await db
+  const statement = db
     .prepare(
       `INSERT INTO px_connections (
         ref, project_id, env_name, workspace_id, app, auth_type, label,
         scopes_json, ciphertext_b64, iv_b64, key_hint, status,
         expires_at, refresh_lock_until, last_checked_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+      ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ? WHERE ${onlyWhere.sql}
       ON CONFLICT(project_id, ref) DO UPDATE SET
         env_name = excluded.env_name,
         workspace_id = excluded.workspace_id,
@@ -346,10 +373,10 @@ export async function upsertSealedConnection(db: D1Like, input: UpsertSealedConn
       expiresAt,
       lastCheckedAt,
       nowIso,
-    )
-    .run();
+      ...onlyWhere.values,
+    );
 
-  return {
+  const record: ConnectionMetadataRecord = {
     ref: input.ref,
     projectId,
     envName,
@@ -364,6 +391,7 @@ export async function upsertSealedConnection(db: D1Like, input: UpsertSealedConn
     lastCheckedAt,
     updatedAt: nowIso,
   };
+  return { statement, record, ivB64: sealed.ivB64 };
 }
 
 function buildLookupCandidates(
@@ -437,6 +465,7 @@ async function findPxConnectionRow(
   targetApp: string | undefined,
   targetWorkspaceId: string,
   projectId: string | undefined,
+  withoutProduction = false,
 ): Promise<PxConnectionRow | null> {
   await ensureConnectionsTable(db);
   const project = typeof projectId === "string" && projectId.trim().length > 0 ? projectId.trim() : undefined;
@@ -447,6 +476,9 @@ async function findPxConnectionRow(
       .prepare(`SELECT * FROM px_connections WHERE ref = ?1 AND workspace_id IN (?2, '${SHARED_CONNECTION_WORKSPACE}')${projectClause} LIMIT 1`)
       .bind(...withProject(candidate, targetWorkspaceId))
       .first<PxConnectionRow>();
+    if (byRef && withoutProduction && byRef.env_name === "production") {
+      throw new Error(`connection "${byRef.ref}" is saved for production only, so a run outside production does not use it`);
+    }
     if (byRef) return byRef;
   }
 
@@ -454,7 +486,9 @@ async function findPxConnectionRow(
   if (appToSearch) {
     for (const workspace of [targetWorkspaceId, SHARED_CONNECTION_WORKSPACE]) {
       const byApp = await db
-        .prepare(`SELECT * FROM px_connections WHERE app = ?1 AND workspace_id = ?2${projectClause} ORDER BY updated_at DESC LIMIT 1`)
+        .prepare(
+          `SELECT * FROM px_connections WHERE app = ?1 AND workspace_id = ?2${projectClause}${withoutProduction ? " AND env_name <> 'production'" : ""} ORDER BY updated_at DESC LIMIT 1`,
+        )
         .bind(...withProject(appToSearch, workspace))
         .first<PxConnectionRow>();
       if (byApp) return byApp;
@@ -770,7 +804,14 @@ export async function resolveCaseAConnection(
   }
 
   const { candidates, targetApp, targetWorkspaceId } = buildLookupCandidates(nameOrSelector, options);
-  const row = await findPxConnectionRow(db, candidates, targetApp, targetWorkspaceId, options.projectId);
+  const row = await findPxConnectionRow(
+    db,
+    candidates,
+    targetApp,
+    targetWorkspaceId,
+    options.projectId,
+    options.separateProduction === true && options.envName !== "production",
+  );
   if (!row) {
     const label = candidates[0] ?? targetApp ?? "unknown";
     throw new Error(`connection "${label}" was not found in px_connections`);
@@ -795,8 +836,8 @@ export async function resolveCaseAConnection(
   if (isExpiringOrExpired) {
     if (!refreshToken) {
       await db
-        .prepare("UPDATE px_connections SET status = 'expired', updated_at = ? WHERE project_id = ? AND ref = ?")
-        .bind(new Date(nowMs).toISOString(), row.project_id, row.ref)
+        .prepare("UPDATE px_connections SET status = 'expired', updated_at = ? WHERE project_id = ? AND ref = ? AND iv_b64 = ?")
+        .bind(new Date(nowMs).toISOString(), row.project_id, row.ref, row.iv_b64)
         .run();
       await emitConnectionExpiredTelemetry(db, row, "OAuth2 token expired and no refresh_token is available", options);
       throw new Error(`CONNECTION_EXPIRED: Connection "${row.ref}" for app "${row.app}" is expired and has no refresh token`);
@@ -858,8 +899,8 @@ export async function resolveCaseAConnection(
         if (response.status === 400 || response.status === 401 || !response.ok) {
           const errCode = typeof parsedTokenBody.error === "string" ? parsedTokenBody.error : `http_${response.status}`;
           await db
-            .prepare("UPDATE px_connections SET status = 'expired', refresh_lock_until = NULL, updated_at = ? WHERE project_id = ? AND ref = ?")
-            .bind(new Date(nowMs).toISOString(), row.project_id, row.ref)
+            .prepare("UPDATE px_connections SET status = 'expired', refresh_lock_until = NULL, updated_at = ? WHERE project_id = ? AND ref = ? AND iv_b64 = ?")
+            .bind(new Date(nowMs).toISOString(), row.project_id, row.ref, row.iv_b64)
             .run();
           await emitConnectionExpiredTelemetry(db, row, `Token refresh failed with ${errCode} (HTTP ${response.status})`, options);
           throw new Error(`CONNECTION_EXPIRED: OAuth2 token refresh failed (${errCode}) for connection "${row.ref}"`);
@@ -884,7 +925,8 @@ export async function resolveCaseAConnection(
           collectSecretStringsFromValue(updatedCredentials, options.trackedSecrets);
         }
 
-        await upsertSealedConnection(
+        // Written only over the credential this refresh read: one saved meanwhile stays, and a deleted one stays deleted.
+        const write = await prepareSealedConnection(
           db,
           {
             ref: row.ref,
@@ -907,7 +949,16 @@ export async function resolveCaseAConnection(
             credentials: updatedCredentials,
           },
           options.connKey,
+          {
+            sql: "EXISTS (SELECT 1 FROM px_connections WHERE project_id = ? AND ref = ? AND iv_b64 = ?)",
+            values: [row.project_id, row.ref, row.iv_b64],
+          },
         );
+        const saved = await write.statement.run();
+        if (Number(saved.meta?.changes ?? 0) === 0) {
+          activeRefreshPromises.delete(refreshKey);
+          return resolveCaseAConnection(nameOrSelector, options);
+        }
 
         return {
           ...updatedCredentials,
