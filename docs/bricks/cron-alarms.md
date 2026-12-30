@@ -60,6 +60,8 @@ Not attacked:
 | :-- | :-- | :-- | :-- |
 | ALL | `/api/schedules` | * | middleware (apiKeyIdentity), not an endpoint |
 | ALL | `/api/schedules/*` | * | middleware (apiKeyIdentity), not an endpoint |
+| ALL | `/api/schedules` | * | middleware (mcpOAuthIdentity), not an endpoint |
+| ALL | `/api/schedules/*` | * | middleware (mcpOAuthIdentity), not an endpoint |
 | ALL | `/api/schedules` | * | middleware (workspaceMiddleware), not an endpoint |
 | ALL | `/api/schedules` | * | middleware (notSuspended_workspace_context), not an endpoint |
 | ALL | `/api/schedules/*` | * | middleware (workspaceMiddleware), not an endpoint |

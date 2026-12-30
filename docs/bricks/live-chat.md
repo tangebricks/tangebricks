@@ -59,6 +59,8 @@ Not attacked:
 | :-- | :-- | :-- | :-- |
 | ALL | `/api/chat` | * | middleware (apiKeyIdentity), not an endpoint |
 | ALL | `/api/chat/*` | * | middleware (apiKeyIdentity), not an endpoint |
+| ALL | `/api/chat` | * | middleware (mcpOAuthIdentity), not an endpoint |
+| ALL | `/api/chat/*` | * | middleware (mcpOAuthIdentity), not an endpoint |
 | ALL | `/api/chat` | * | middleware (workspaceMiddleware), not an endpoint |
 | ALL | `/api/chat` | * | middleware (notSuspended_workspace_context), not an endpoint |
 | ALL | `/api/chat/*` | * | middleware (workspaceMiddleware), not an endpoint |
