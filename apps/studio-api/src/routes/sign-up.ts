@@ -14,6 +14,7 @@ import { finishOpenDeletions, openDeletions } from "../organization-deletion.ts"
 import * as controls from "../sign-up-controls.ts";
 import { studioSandboxPlatformFor } from "../studio-sandbox-platform.ts";
 import { usageOverview } from "../usage-limits.ts";
+import { createAccountDeletionRoutes } from "./account-deletion.ts";
 import { createSuspensionRoutes } from "./suspensions.ts";
 
 type Ctx = Context<{ Bindings: StudioApiEnv }>;
@@ -31,10 +32,11 @@ const studioDb = { db: (env: Record<string, unknown>) => env.STUDIO_DB as D1Like
 /** What makes a new sandbox or deploys an app, for people and (through the same routes) for agents. */
 const DEPLOY_PATH = /^\/api\/projects\/[^/]+\/(sandbox\/(deploy|promote-to-byoc)|environments\/[^/]+\/(deploy|promote|rollback))\/?$/;
 /**
- * What a person with an unconfirmed address may still send: signing in and out, and confirming it. Also the operator routes
+ * What a person with an unconfirmed address may still send: signing in and out, confirming it, and deleting the account. Also the operator routes
  * below, which check for an operator themselves: a Studio whose email fails must not keep its operator from the switches.
  */
-const WITHOUT_CONFIRMED_EMAIL = /^\/api\/(auth\/|me\/email\/|sign-up\/|admin\/sign-up(\/|$)|admin\/switches\/|admin\/suspensions(\/|$)|admin\/deletions\/)/;
+const WITHOUT_CONFIRMED_EMAIL =
+  /^\/api\/(auth\/|me\/email\/|sign-up\/|admin\/sign-up(\/|$)|admin\/switches\/|admin\/suspensions(\/|$)|admin\/deletions\/|me\/delete\/?$)/;
 /** Signing in to an app saves a credential, and it does so on GET too. */
 const CHANGES_ON_GET = /^\/api\/(projects\/[^/]+\/)?connections\/oauth\//;
 
@@ -227,6 +229,7 @@ export function createSignUpRoutes(): Hono<{ Bindings: StudioApiEnv }> {
   );
 
   router.route("/", createSuspensionRoutes());
+  router.route("/", createAccountDeletionRoutes());
 
   // Story 16.8: goes on with deletions that could not be finished at once, whoever began them.
   router.post("/api/admin/deletions/finish", (c) =>

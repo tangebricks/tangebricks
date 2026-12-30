@@ -60,10 +60,14 @@ export function orgOfPath(request: Request): string | null {
 /** What a suspended person may still send to the sign-in routes: signing in (perhaps as someone else), looking, signing out. */
 export const AUTH_WHILE_SUSPENDED = /^\/api\/auth\/(login|logout|signup|sign-in\/.+|sign-up\/.+|sign-out|me|methods|get-session|error|ok|callback\/.+)\/?$/;
 
-/** Keyed with Studio's own secret, so a copy of the table does not say whose address it was. */
-export const addressDigest = (env: { BETTER_AUTH_SECRET?: string }, email: string): Promise<string> => {
+/** Keyed with Studio's own secret, so a copy of the table does not say whose address it was. Each use has digests of its own. */
+export const addressDigest = (
+  env: { BETTER_AUTH_SECRET?: string },
+  email: string,
+  use: "suspended-address" | "used-today" = "suspended-address",
+): Promise<string> => {
   if (!env.BETTER_AUTH_SECRET) throw new Error("Missing required secret BETTER_AUTH_SECRET");
-  return sha256Hex(JSON.stringify(["suspended-address", env.BETTER_AUTH_SECRET, email.trim().toLowerCase()]));
+  return sha256Hex(JSON.stringify([use, env.BETTER_AUTH_SECRET, email.trim().toLowerCase()]));
 };
 
 /** The tokens a person made (those of an organization they left were revoked): they may hold the secret of one that acts for somebody else. */

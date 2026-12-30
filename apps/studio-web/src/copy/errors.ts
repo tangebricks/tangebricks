@@ -507,6 +507,26 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
     sentence: "A deploy or rollback in this organization is running. Nothing was deleted.",
     fix: "Wait for it to finish, then delete the organization. One that was cut off stops counting after five minutes.",
   },
+  ACCOUNT_PASSWORD_NEEDED: { sentence: "Your password is needed to delete your account.", fix: "Type your password and try again." },
+  ACCOUNT_PASSWORD_WRONG: { sentence: "That password is wrong. Nothing was deleted.", fix: "Check your password and try again." },
+  ACCOUNT_SIGN_IN_AGAIN: {
+    sentence: "Your sign-in is too old to delete your account. Nothing was deleted.",
+    fix: "Sign out and in again, then delete your account within ten minutes.",
+  },
+  ACCOUNT_ONLY_OWNER: {
+    sentence: "You are the only owner of an organization that other people are in. Nothing was deleted.",
+    fix: "Make somebody else an owner, or delete the organization. Then try again.",
+  },
+  ACCOUNT_ORGANIZATION_SUSPENDED: {
+    sentence: "An organization that would be deleted with your account is suspended. Nothing was deleted.",
+    fix: "Ask the people who run this Studio about it.",
+  },
+  ACCOUNT_DEPLOY_RUNNING: {
+    sentence: "A deploy or rollback is running in an organization that would be deleted with your account. Nothing was deleted.",
+    fix: "Wait for it to finish, then try again. One that was cut off stops counting after five minutes.",
+  },
+  ACCOUNT_CHANGED: { sentence: "Your account changed at the same moment. Nothing was deleted.", fix: "Try again." },
+  INVALID_ACCOUNT_DELETION: { sentence: "That request to delete an account isn't valid. Nothing was deleted.", fix: "Reload the page and try again." },
   OWNER_DELETED: { sentence: "This was deleted while Studio worked on it, so your change was not saved.", fix: "Reload to see what is still there." },
   DEPLOY_RUNNING: { sentence: "A deploy of this project is running. Nothing was deleted.", fix: "Wait for the deploy to finish, then delete the project." },
   PROJECT_DELETE_CONFIRMATION_REQUIRED: { sentence: "The slug you typed doesn't match. Nothing was deleted.", fix: "Type the project's slug exactly." },

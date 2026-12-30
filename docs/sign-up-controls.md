@@ -45,7 +45,7 @@ You use these as a signed-in person in `PX_PLATFORM_OPERATORS`. An agent token c
 | Route | What it does |
 | --- | --- |
 | `GET /api/admin/sign-up` | Shows the settings that are on, the switches, the waiting list, the open invitations, the last 100 operator actions, and the use against each usage limit (`usage`). |
-| `POST /api/admin/deletions/finish` | Goes on with deletions that could not be finished at once. See [When an organization is deleted](#when-an-organization-is-deleted). |
+| `POST /api/admin/deletions/finish` | Goes on with deletions that could not be finished at once. See [When an organization is deleted](#when-an-organization-is-deleted) and [When a person deletes their account](#when-a-person-deletes-their-account). |
 | `POST /api/admin/sign-up/invite` with `{"email": "person@example.com"}` | Invites an address for 30 days, and emails it when Studio can send email (`emailed` in the answer says whether it did). |
 | `POST /api/admin/sign-up/remove` with `{"email": "person@example.com"}` | Takes an address off the waiting list, or withdraws its invitation. |
 | `GET /api/admin/suspensions` | Shows who and what is suspended, with the reason, and the last suspensions and undos. See [Suspend a person or an organization](#suspend-a-person-or-an-organization). |
@@ -132,6 +132,7 @@ Not limited here, because it costs you little: deploys to a person's own Cloudfl
 | `sign-up-start-all` | 1000 a day for the whole Studio |
 | `confirm-email-account` | 5 an hour for one account, to confirm its address |
 | `confirm-email-ip` | 10 an hour from one network address, to confirm the address of an account |
+| `delete-account` | 10 tries an hour for one person, to delete their account |
 
 ## What is stored about people
 
@@ -139,17 +140,17 @@ Not limited here, because it costs you little: deploys to a person's own Cloudfl
 | --- | --- | --- |
 | Email address on the waiting list | `studio_sign_up_list` | 90 days after the person last asked, or until they have an account or you remove it |
 | Email address you invited | `studio_sign_up_list` | 30 days, or until the person has an account or you remove it |
-| Email address invited to an organization | `studio_org_invites`, and the audit log of that organization | Until the organization is deleted, with or without these settings. Deleting it takes the address out of its audit log too. |
+| Email address invited to an organization | `studio_org_invites`, and the audit log of that organization | Until the organization is deleted, or the person with that address deletes their account, with or without these settings. Both take the address out of the audit log too. |
 | A code, made for every address somebody asks with: a keyed digest of the address and of the code, and how many wrong tries | `studio_sign_up_codes` | Until it is used, or 15 minutes |
 | Operator actions: who, what, when, and a digest of the network address | `studio_audit_logs` | For good. It never holds the invited address. |
 | Who threw a switch and when | `studio_switches` | Until it is undone |
-| What was deleted: the id of the organization or project, when, and for an organization the id of the person who deleted it and how many sign-ins Cloudflare did not confirm as ended. No email address. A project's id is the name in its address. | `studio_deletions` | For good. It refuses what a request that was still running would write. |
+| What was deleted: the id of the organization or project, when, or of the person, and for an organization the id of the person who deleted it and how many sign-ins Cloudflare did not confirm as ended. No email address. A project's id is the name in its address. | `studio_deletions` | For good. It refuses what a request that was still running would write. |
 | What was done in an organization: who (by id), what, when, and a digest of the network address | `studio_audit_logs`, `studio_audit_log` | For good, also when the organization is deleted. Nobody can open it in Studio then. |
 | Who is suspended: the id of the person or organization, the reason, which operator, when, a keyed digest of the person's address, and the ids of agent tokens they made | `studio_suspensions` | Until it is undone, also when the account is deleted |
 | Suspensions and undos: who did it, about which id, the reason | `studio_audit_logs` | For good |
 | Counters for the request limits, by digest | `px_rate_limits` | Until the daily clean-up after two days. Without it, a day or so after the window ends, while Studio is in use. |
 | With usage limits: which person made an organization, project or sandbox, for which organization and when | `studio_limit_uses` | Until the organization is deleted, or the daily clean-up after the project or sandbox is gone |
-| With usage limits: which person deployed to a sandbox or invited somebody (not whom), for which organization and when | `studio_limit_uses` | Two days, then until the daily clean-up. Deleting the organization does not shorten this. |
+| With usage limits: which person deployed to a sandbox or invited somebody (not whom), for which organization and when | `studio_limit_uses` | Two days, then until the daily clean-up. Deleting the organization does not shorten this. After the person deleted their account, today's rows are kept under a keyed digest of their address, so that a new account with it starts with what was used today. |
 
 An entry whose time is over has no effect from that moment. The [daily clean-up](running-a-studio.md#daily-clean-up) deletes it within a day. Turn that on if you promise people a date.
 
@@ -167,5 +168,18 @@ An owner deletes it with `DELETE /api/orgs/<id>`. At once, nobody can use it: it
 - As an operator you can finish it too. `openDeletions` in the answer of `GET /api/admin/sign-up` says how many deletions still have something left, and `POST /api/admin/deletions/finish` goes on with them. Send it again while it answers 202.
 - A suspended organization can't be deleted by its owner.
 - Studio versions before this one left Cloudflare tokens (encrypted), connected apps and open invitations in the database when an organization was deleted. This version does not look for them.
+
+### When a person deletes their account
+
+A signed-in person deletes their own account with `POST /api/me/delete` and `{"password": "..."}`. Somebody who has no password, because they sign in with GitHub, sends `{}` within ten minutes after signing in. An agent token can't do it, and neither can an operator for somebody else. Studio's pages have no button for it yet.
+
+- **Organizations they are alone in are deleted too**, as described above.
+- **Where other people are in an organization and they are its only owner, the answer is 409 and nothing is deleted.** The answer lists these organizations. They make somebody else an owner there, or delete the organization, and try again.
+- **In every other organization they are taken out like a removed member.** Their agent tokens end, also those they made for others, and so do their connections that were not finished. What the organization works with stays: secrets, connections, connected apps, deploys and the Cloudflare accounts they connected (`cloudflareAccountsKept` in the answer). If such an account is their own, they disconnect it in Studio first, or take Studio's access away in Cloudflare.
+- Their name, address, picture, password and sign-in methods are deleted at once. Their address is also taken out of invitations, the waiting list, audit logs and the names of Cloudflare accounts, in all organizations. What stays names them only by a random id. A text that somebody typed, such as the name of a project or a secret, stays as it is.
+- Apps in their own Cloudflare account keep running. The answer lists the environments of the deleted organizations under `environmentsKept`.
+- A suspended person can't delete their account, and nobody can whose own organization is suspended: undo the suspension first. While a deploy or rollback runs in an organization that would go too, the answer is 409.
+- A 202 with `"finished": false` means that contents of deleted projects, or a connection, must still be removed. The account itself is gone, so the person can't go on with it: your `POST /api/admin/deletions/finish` does, or the [daily clean-up](running-a-studio.md#daily-clean-up). Without either, some contents can stay in the database.
+- The same address can sign up again and gets a new, empty account. In an invite-only Studio it needs a new invitation.
 
 Email goes through Cloudflare. The bot check sends the visitor's network address to Cloudflare Turnstile.

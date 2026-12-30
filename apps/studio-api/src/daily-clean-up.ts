@@ -9,7 +9,7 @@
 // day, and running it twice, or at the same time, does nothing more.
 import type { D1Like } from "@tangebricks/sdk";
 import { ensureStudioD1Schema, type StudioApiEnv } from "./blueprint-do.ts";
-import { retryPendingProjectPurges } from "./project-purge.ts";
+import { finishOpenDeletions } from "./organization-deletion.ts";
 import { endUnfinishedSignIns } from "./security/cloudflare-sign-in.ts";
 import { sweepExpiredPendingDeployTokens } from "./security/token-vault.ts";
 import { studioSandboxPlatformFor } from "./studio-sandbox-platform.ts";
@@ -24,6 +24,7 @@ const ORGS_PER_RUN = 20;
 /** Each one waits for Cloudflare for up to 15 seconds, and a cron run may take 15 minutes. */
 const SIGN_INS_PER_RUN = 20;
 const PURGES_PER_RUN = 5;
+const PURGES_MS = 5 * 60_000;
 
 interface Over {
   table: string;
@@ -142,11 +143,17 @@ export async function dailyCleanUp(env: StudioApiEnv, nowMs = Date.now()): Promi
   report.unfinished = open.map(([name]) => name);
 
   await step("deletedProjects", async () => {
-    const failed: string[] = [];
     const platform = { sandboxPlatformFor: (project: string) => studioSandboxPlatformFor(env, project) };
-    const purged = await retryPendingProjectPurges(env, platform, PURGES_PER_RUN, Infinity, failed);
+    // All that is left of deletions: the contents of projects, sign-ins at Cloudflare, live connections of deleted people.
+    const { purged, failed, otherFailed, left, cloudflareNotConfirmed } = await finishOpenDeletions(env, platform, {
+      projects: PURGES_PER_RUN,
+      ms: PURGES_MS,
+    });
     if (failed.length > 0) report.failed.push("deletedProjects");
-    if (purged.length + failed.length >= PURGES_PER_RUN) report.unfinished.push("deletedProjects");
+    if (otherFailed) report.failed.push("deletions");
+    if (left > failed.length) report.unfinished.push("deletedProjects");
+    if (cloudflareNotConfirmed > 0)
+      console.error("daily clean-up: Cloudflare did not confirm the end of sign-ins of something deleted:", cloudflareNotConfirmed);
     return purged.length;
   });
   // Last, because it may have to wait for Cloudflare.
