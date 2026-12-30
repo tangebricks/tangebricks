@@ -2,7 +2,7 @@
 import type { Catalog } from "./src/schemas.ts";
 
 export const catalog: Catalog = {
-  "catalogVersion": "53a913aaf05339594acb2cf74aff7c959a255d90b94d0dfa9bf579921a886a9a",
+  "catalogVersion": "de22f1fa9eaa7243faf559f0e0af6dbf4dac14297cfccebc22523354e24d4be2",
   "bricks": {
     "agent-sandbox": {
       "manifest": {
@@ -3632,27 +3632,18 @@ export const catalog: Catalog = {
             "method": "POST",
             "path": "/mcp-oauth/register",
             "bucket": "mcp-oauth-register-ip",
-            "limit": 20,
-            "windowSeconds": 3600,
+            "limit": 600,
+            "windowSeconds": 600,
             "key": "ip",
             "failClosed": true
           },
           {
             "method": "GET",
             "path": "/mcp-oauth/authorize",
-            "bucket": "mcp-oauth-authorize-ip",
-            "limit": 60,
+            "bucket": "mcp-oauth-authorize-user",
+            "limit": 300,
             "windowSeconds": 600,
-            "key": "ip",
-            "failClosed": true
-          },
-          {
-            "method": "POST",
-            "path": "/mcp-oauth/authorize",
-            "bucket": "mcp-oauth-consent-ip",
-            "limit": 30,
-            "windowSeconds": 600,
-            "key": "ip",
+            "key": "user",
             "failClosed": true
           },
           {
@@ -3662,24 +3653,6 @@ export const catalog: Catalog = {
             "limit": 20,
             "windowSeconds": 3600,
             "key": "user",
-            "failClosed": true
-          },
-          {
-            "method": "POST",
-            "path": "/mcp-oauth/token",
-            "bucket": "mcp-oauth-token-ip",
-            "limit": 120,
-            "windowSeconds": 600,
-            "key": "ip",
-            "failClosed": true
-          },
-          {
-            "method": "POST",
-            "path": "/mcp-oauth/revoke",
-            "bucket": "mcp-oauth-revoke-ip",
-            "limit": 60,
-            "windowSeconds": 600,
-            "key": "ip",
             "failClosed": true
           }
         ],

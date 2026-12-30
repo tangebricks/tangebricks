@@ -5,7 +5,7 @@ import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
 import type { OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { expect, test } from "vitest";
-import { ORIGIN, answer, as, freshApp, hiddenFields, openConsent, run, send } from "./support/mcp-oauth-app.ts";
+import { ORIGIN, answer, as, freshApp, hiddenFields, leavesTo, openConsent, run, send } from "./support/mcp-oauth-app.ts";
 
 const CALLBACK = "http://127.0.0.1:33418/callback";
 
@@ -39,7 +39,7 @@ test("the official MCP client signs in with OAuth and works, until the person en
   const text = await page.text();
   expect(text).toContain("a program on this computer");
   const allowed = await answer(alice, { ...hiddenFields(text), workspace: wsA, access: "write", decision: "allow" });
-  const back = new URL(allowed.headers.get("location")!);
+  const back = (await leavesTo(allowed))!;
   expect(back.origin + back.pathname).toBe(CALLBACK);
   await first.finishAuth(back.searchParams.get("code")!);
 
@@ -54,6 +54,15 @@ test("the official MCP client signs in with OAuth and works, until the person en
   await run("UPDATE mcpo_grants SET access_expires_at = 1");
   expect((await client.listTools()).tools.length).toBeGreaterThan(0);
   expect(saved.tokens.access_token).not.toBe(before);
+
+  // While the workspace is suspended the client is told so, and keeps its tokens: afterwards it goes on as before.
+  const kept = saved.tokens.refresh_token;
+  await run("UPDATE mw_workspaces SET suspended = 1 WHERE id = ?", wsA);
+  await run("UPDATE mcpo_grants SET access_expires_at = 1");
+  await expect(client.listTools()).rejects.toThrow(/suspended/i);
+  expect(saved.tokens.refresh_token).toBe(kept);
+  await run("UPDATE mw_workspaces SET suspended = 0 WHERE id = ?", wsA);
+  expect((await client.listTools()).tools.length).toBeGreaterThan(0);
 
   const [mine] = ((await (await as(alice, "/api/mcp-oauth/connections")).json()) as { connections: Array<{ id: string; name: string }> }).connections;
   expect(mine!.name).toBe("Official client");

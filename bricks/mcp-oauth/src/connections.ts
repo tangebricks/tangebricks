@@ -57,7 +57,7 @@ export function registerConnectionRoutes(router: Hono<McpOAuthEnv>, options: Mcp
                 ${list.map(
                   (g) =>
                     html`<li>
-                      <strong>${g.name}</strong> <small>(the name it gave itself)</small><br />
+                      <strong><bdi>${g.name}</bdi></strong> <small>(the name it gave itself)</small><br />
                       Workspace: ${g.workspace.name ?? g.workspace.id}. ${g.scope === "read" ? "Read only" : "Read, and make changes"}. Access was sent to
                       ${g.sentTo}.<br />
                       Connected ${day(g.connectedAt)}, last used ${day(g.lastUsedAt)}, ends ${day(g.expiresAt)}.

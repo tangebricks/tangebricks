@@ -50,6 +50,7 @@ export const MCP_OAUTH_BLUEPRINT = {
     "public-api-keys",
     "dynamic-entities",
     "in-app-notifications",
+    "omnichannel-outbound",
     "mcp-oauth",
   ],
   entities: [{ name: "notes", fields: [{ name: "body", type: "text", required: true }] }],

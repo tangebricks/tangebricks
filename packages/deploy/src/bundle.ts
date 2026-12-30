@@ -9,7 +9,7 @@ import { STARTUP_LIMIT_MS, WORKER_SIZE_LIMIT_BYTES } from "@tangebricks/sdk";
 import { WORKFLOW_CLASS } from "./worker/graph-run.ts";
 import { assetsHashOf, checkAssets } from "./provisioner/assets.ts";
 import type { AssetFile } from "./provisioner/assets.ts";
-import { resolvePublicMode } from "./public-mode.ts";
+import { offersMcpOAuth, resolvePublicMode } from "./public-mode.ts";
 
 export { PublicModeRefusedError, resolvePublicMode } from "./public-mode.ts";
 
@@ -60,11 +60,6 @@ function projectIdentity(projectDir: string): string {
   } catch {
     return "stub";
   }
-}
-
-/** Story 14.10: whether the assembled project offers OAuth sign-in for its /mcp (the entry serves the metadata path). */
-function offersMcpOAuth(projectDir: string): boolean {
-  return readFileSync(join(projectDir, "src", "index.ts"), "utf8").includes('app.get("/.well-known/oauth-protected-resource/mcp"');
 }
 
 /** Every file under a project's public/ folder as an asset (served at its path below public/), checked; [] when there is none. */
@@ -307,7 +302,7 @@ export async function bundleWorker(options: BundleWorkerOptions): Promise<Worker
     ...(fixtures ? [`import { fixtureExecutors, fixtureManifests } from ${fixtures};`] : []),
     `const bricks = createDeployBricks({ ${deployOptions} });`,
     `export class ${WORKFLOW_CLASS} extends createGraphRunner(bricks) {}`,
-    `export default createGatedWorker({ app, demoHtml: ${JSON.stringify(demoHtml)}, extra: createProofRoutes({ registry: bricks.registry, executors: bricks.executors })${publicMode ? ", publicMode: true" : ""}${publicMode && offersMcpOAuth(projectDir) ? ", mcpOAuth: true" : ""} });`,
+    `export default createGatedWorker({ app, demoHtml: ${JSON.stringify(demoHtml)}, extra: createProofRoutes({ registry: bricks.registry, executors: bricks.executors })${publicMode ? ", publicMode: true" : ""}${publicMode && offersMcpOAuth(readFileSync(join(projectDir, "src", "index.ts"), "utf8")) ? ", mcpOAuth: true" : ""} });`,
   ].join("\n");
 
   const result = await build({

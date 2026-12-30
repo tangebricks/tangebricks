@@ -21,20 +21,23 @@ label{display:block;padding:.25rem 0}button{font:inherit;padding:.55rem 1.1rem;m
 .note{border-left:.25rem solid;padding-left:.8rem}li{margin:1rem 0;list-style:none}ul{padding:0}`;
 
 /**
- * A page without a script, that no other site can frame and that nothing outside can be loaded into. `formTarget` is the
- * address the form's answer may redirect to: a browser applies form-action to that redirect too. The referrer stays within the app (with
+ * A page without a script, that no other site can frame, nothing outside can be loaded into and no other origin can read
+ * (`cross-origin-resource-policy` also keeps the app's CORS headers off it). The referrer stays within the app (with
  * `no-referrer` a browser would send `Origin: null` with the form, which is refused).
+ *
+ * `leaveTo` makes it a page that goes on to that address by itself and sends no referrer there. It stands in for a redirect as
+ * the answer to a form: a browser applies form-action to every hop after a form, so with a redirect a client whose callback
+ * sends the person on to a third address would be blocked.
  */
-export function page(title: string, body: Markup, status = 200, formTarget?: string): Response {
+export function page(title: string, body: Markup, status = 200, leaveTo?: string): Response {
   const nonce = randomToken();
-  // CSP has no way to write an IPv6 host, so for [::1] the scheme stands in.
-  const target = formTarget ? ` ${formTarget.startsWith("http://[") ? "http:" : new URL(formTarget).origin}` : "";
   return new Response(
     html`<!doctype html>
       <html lang="en">
         <head>
           <meta charset="utf-8" />
           <meta name="viewport" content="width=device-width, initial-scale=1" />
+          ${leaveTo ? html`<meta http-equiv="refresh" content="0;url=${leaveTo}" />` : ""}
           <title>${title}</title>
           <style nonce="${nonce}">
             ${new Markup(STYLE)}
@@ -51,11 +54,12 @@ export function page(title: string, body: Markup, status = 200, formTarget?: str
       status,
       headers: {
         "content-type": "text/html; charset=utf-8",
-        "content-security-policy": `default-src 'none'; style-src 'nonce-${nonce}'; form-action 'self'${target}; frame-ancestors 'none'; base-uri 'none'`,
+        "content-security-policy": `default-src 'none'; style-src 'nonce-${nonce}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
         "x-frame-options": "DENY",
         "x-content-type-options": "nosniff",
-        "referrer-policy": "same-origin",
+        "referrer-policy": leaveTo ? "no-referrer" : "same-origin",
         "cross-origin-opener-policy": "same-origin",
+        "cross-origin-resource-policy": "same-origin",
         "cache-control": "no-store",
       },
     },

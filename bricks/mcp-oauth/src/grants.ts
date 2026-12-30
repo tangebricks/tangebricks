@@ -1,6 +1,7 @@
 import { systemScope } from "@tangebricks/sdk";
 import type { D1Like, D1Statement } from "@tangebricks/sdk";
 import { base64url, hex, mac, macMatches, randomToken, sha256, sha256Hex } from "./crypto.ts";
+import type { EndReason, EndedGrant } from "./endings.ts";
 
 export const CODE_TTL_MS = 60_000;
 export const ACCESS_TTL_MS = 60 * 60_000;
@@ -8,7 +9,6 @@ export const REFRESH_TTL_MS = 30 * 86_400_000;
 export const GRANT_TTL_MS = 90 * 86_400_000;
 export const MAX_GRANTS_PER_USER = 50;
 export const ACCESS_TOKEN_PREFIX = "mcpat_";
-const ACCESS_TOKEN = /^mcpat_[A-Za-z0-9_-]{43}$/;
 
 export type GrantScope = "read" | "read write";
 export type GrantRole = "member" | "admin";
@@ -24,6 +24,7 @@ export interface GrantRow {
   role_cap: GrantRole;
   resource: string;
   security_stamp: string;
+  code_challenge: string;
   code_hash: string | null;
   access_expires_at: number | null;
   refresh_hash: string | null;
@@ -121,8 +122,12 @@ async function judgeGrant(secret: string, row: GrantRow & Standing): Promise<Jud
   return { ok: true, role: standing.role === "admin" && row.role_cap === "admin" ? "admin" : "member" };
 }
 
-export async function deleteGrant(db: D1Like, id: string): Promise<void> {
-  await sys(db).raw("DELETE FROM mcpo_grants WHERE id = ?", [id]).run();
+/** Ends a connection; null when something else ended it first, so that an ending is recorded once. */
+async function endGrant(db: D1Like, id: string, reason: EndReason): Promise<EndedGrant | null> {
+  const row = await sys(db)
+    .raw("DELETE FROM mcpo_grants WHERE id = ? RETURNING workspace_id, user_id", [id])
+    .first<{ workspace_id: string; user_id: string }>();
+  return row ? { id, workspaceId: row.workspace_id, userId: row.user_id, reason } : null;
 }
 
 /** Ends one of the person's own connections; null when they have none with this id. */
@@ -130,18 +135,22 @@ export async function endOwnGrant(db: D1Like, userId: string, id: string): Promi
   return sys(db).raw("DELETE FROM mcpo_grants WHERE id = ? AND user_id = ? RETURNING workspace_id", [id, userId]).first<{ workspace_id: string }>();
 }
 
-/** A code or refresh token: grant id, 256 random bits and a MAC. A spent genuine one is told from one somebody made up. */
-async function mint(secret: string, kind: "code" | "refresh", grantId: string): Promise<{ value: string; hash: string }> {
+export type TokenKind = "code" | "refresh" | "access";
+const PREFIX: Record<TokenKind, string> = { code: "mcpac_", refresh: "mcprt_", access: ACCESS_TOKEN_PREFIX };
+
+/** A code or token: grant id, 256 random bits and a MAC, so a spent genuine one is told from a made-up one without a lookup. */
+async function mint(secret: string, kind: TokenKind, grantId: string): Promise<{ value: string; hash: string }> {
   const random = randomToken();
-  const value = `${kind === "code" ? "mcpac" : "mcprt"}_${grantId}.${random}.${base64url(await mac(secret, kind, [grantId, random]))}`;
+  const value = `${PREFIX[kind]}${grantId}.${random}.${base64url(await mac(secret, kind, [grantId, random]))}`;
   return { value, hash: await sha256Hex(value) };
 }
 
-/** The grant id of a genuine code or refresh token of this app, or null. */
-export async function grantIdOf(secret: string, kind: "code" | "refresh", value: string): Promise<string | null> {
-  const parts = /^(mcpac|mcprt)_(mcpg_[0-9a-f]{32})\.([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]{43})$/.exec(value);
-  if (!parts || parts[1] !== (kind === "code" ? "mcpac" : "mcprt")) return null;
-  return (await macMatches(secret, kind, [parts[2], parts[3]], parts[4]!)) ? parts[2]! : null;
+/** The grant id of a genuine code or token of this app, live or not; null for anything else. */
+export async function grantIdOf(secret: string, kind: TokenKind, value: string): Promise<string | null> {
+  if (!value.startsWith(PREFIX[kind])) return null;
+  const parts = /^mcp(?:ac|rt|at)_(mcpg_[0-9a-f]{32})\.([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]{43})$/.exec(value);
+  if (!parts) return null;
+  return (await macMatches(secret, kind, [parts[1], parts[2]], parts[3]!)) ? parts[1]! : null;
 }
 
 export interface NewGrant {
@@ -215,14 +224,20 @@ export interface IssuedTokens {
   expiresIn: number;
   scope: GrantScope;
 }
-export type ExchangeResult = { ok: true; tokens: IssuedTokens } | { ok: false; status: 400 | 403; error: string; description: string };
+export type ExchangeResult = { ok: true; tokens: IssuedTokens } | { ok: false; error: string; description: string; ended?: EndedGrant | null };
 
-const invalidGrant: ExchangeResult = { ok: false, status: 400, error: "invalid_grant", description: "This code or token is not valid: connect the app again" };
+const invalidGrant = (ended?: EndedGrant | null): ExchangeResult => ({
+  ok: false,
+  error: "invalid_grant",
+  description: "This code or token is not valid: connect the app again",
+  ...(ended ? { ended } : {}),
+});
 
 /**
  * Exchanges a genuine code or refresh token. The exchange itself is one UPDATE that names the presented hash, so of two
- * racing requests exactly one gets tokens. A genuine value that is not the current one was used before: somebody has a
- * copy, and the whole connection ends (RFC 9700). `code` binds the redirect address (when sent) and the PKCE challenge.
+ * racing requests exactly one gets tokens. A genuine refresh token that is not the current one was used before: somebody
+ * has a copy, and the whole connection ends (RFC 9700). A spent code ends it only when the client and the PKCE verifier are
+ * right too: codes pass through addresses and logs, and whoever merely found one must not be able to end the connection.
  */
 export async function exchange(
   db: D1Like,
@@ -235,31 +250,31 @@ export async function exchange(
 ): Promise<ExchangeResult> {
   const id = await grantIdOf(secret, input.kind, input.value);
   const row = id ? await findGrant(db, "id", id) : null;
-  if (!id || !row) return invalidGrant;
-  if (row.resource !== resource) return invalidGrant;
+  if (!id || !row || row.resource !== resource) return invalidGrant();
   const presented = await sha256Hex(input.value);
-  if (presented !== (input.kind === "code" ? row.code_hash : row.refresh_hash)) {
-    await deleteGrant(db, id);
-    return invalidGrant;
-  }
   const clientHash = await sha256Hex(input.clientId);
+  const challenge = input.kind === "code" ? base64url(await sha256(input.verifier)) : "";
+  if (input.kind === "code" && presented !== row.code_hash)
+    return invalidGrant(clientHash === row.client_hash && challenge === row.code_challenge ? await endGrant(db, id, "code_used_again") : null);
+  if (input.kind === "refresh" && presented !== row.refresh_hash) return invalidGrant(await endGrant(db, id, "refresh_token_used_again"));
   if (input.kind === "refresh") {
-    if (clientHash !== row.client_hash) return invalidGrant;
+    if (clientHash !== row.client_hash) return invalidGrant();
     const asked = (input.scope ?? row.scope).split(" ").filter(Boolean);
     if (asked.length === 0 || asked.some((s) => !row.scope.split(" ").includes(s)))
-      return { ok: false, status: 400, error: "invalid_scope", description: "A refresh cannot widen the scope: connect the app again" };
+      return { ok: false, error: "invalid_scope", description: "A refresh cannot widen the scope: connect the app again" };
   }
   const judged = await judgeGrant(secret, row);
   if (!judged.ok) {
-    if (!judged.ends) return { ok: false, status: 403, error: "access_denied", description: judged.message };
-    await deleteGrant(db, id);
-    return invalidGrant;
+    // Paused, not over. The token endpoint has no code for that (RFC 6749 section 5.2). `invalid_grant` would make a client
+    // throw its tokens away, and `unauthorized_client` its registration too, so the general one is used, with the reason in words.
+    if (!judged.ends) return { ok: false, error: "invalid_request", description: judged.message };
+    return invalidGrant(await endGrant(db, id, "no_longer_allowed"));
   }
 
-  const access = `${ACCESS_TOKEN_PREFIX}${randomToken()}`;
+  const access = await mint(secret, "access", id);
   const refresh = await mint(secret, "refresh", id);
   const set = "access_hash = ?, access_expires_at = MIN(?, expires_at), refresh_hash = ?, refresh_expires_at = MIN(?, expires_at), last_used_at = ?";
-  const values = [await sha256Hex(access), now + ACCESS_TTL_MS, refresh.hash, now + REFRESH_TTL_MS, now];
+  const values = [access.hash, now + ACCESS_TTL_MS, refresh.hash, now + REFRESH_TTL_MS, now];
   const where = "id = ? AND client_hash = ? AND resource = ? AND security_stamp = ? AND expires_at > ?";
   const bound = [id, clientHash, resource, row.security_stamp, now];
   const returning = "RETURNING scope, access_expires_at";
@@ -268,7 +283,7 @@ export async function exchange(
       ? await sys(db)
           .raw(
             `UPDATE mcpo_grants SET ${set}, code_hash = NULL WHERE ${where} AND code_hash = ? AND code_expires_at > ? AND code_challenge = ? AND redirect_uri = COALESCE(?, redirect_uri) ${returning}`,
-            [...values, ...bound, presented, now, base64url(await sha256(input.verifier)), input.redirectUri ?? null],
+            [...values, ...bound, presented, now, challenge, input.redirectUri ?? null],
           )
           .first<{ scope: GrantScope; access_expires_at: number }>()
       : await sys(db)
@@ -281,27 +296,27 @@ export async function exchange(
           .first<{ scope: GrantScope; access_expires_at: number }>();
   if (!done) {
     // Expired, lost a race for the same value, or a genuine code with a wrong verifier, client or address: all end it.
-    await deleteGrant(db, id);
-    return invalidGrant;
+    return invalidGrant(await endGrant(db, id, "failed_exchange"));
   }
   const expiresIn = Math.max(1, Math.floor((done.access_expires_at - now) / 1000));
-  return { ok: true, tokens: { accessToken: access, refreshToken: refresh.value, expiresIn, scope: done.scope } };
+  return { ok: true, tokens: { accessToken: access.value, refreshToken: refresh.value, expiresIn, scope: done.scope } };
 }
 
-export type AccessResult = { ok: true; grant: GrantRow; role: GrantRole } | { ok: false; status: 401 | 403; code: string; message: string };
+export type AccessResult =
+  { ok: true; grant: GrantRow; role: GrantRole } | { ok: false; status: 401 | 403; code: string; message: string; ended?: EndedGrant | null };
 
-const invalidToken: AccessResult = { ok: false, status: 401, code: "INVALID_TOKEN", message: "Invalid, expired or ended access token" };
+const invalidToken = { ok: false, status: 401, code: "INVALID_TOKEN", message: "Invalid, expired or ended access token" } as const;
 
 /** Judges an access token for this app's `/mcp`: the grant, the person, their role, the workspace and its rules, as they are now. */
 export async function authenticateAccessToken(db: D1Like, secret: string, token: string, resource: string, now: number): Promise<AccessResult> {
-  if (!ACCESS_TOKEN.test(token)) return invalidToken;
+  const id = await grantIdOf(secret, "access", token);
+  if (!id) return invalidToken;
   const row = await findGrant(db, "access_hash", await sha256Hex(token));
   if (!row || row.resource !== resource || !(Number(row.access_expires_at) > now) || !(row.expires_at > now)) return invalidToken;
   const judged = await judgeGrant(secret, row);
   if (judged.ok) return { ok: true, grant: row, role: judged.role };
   if (!judged.ends) return { ok: false, status: 403, code: judged.code, message: judged.message };
-  await deleteGrant(db, row.id);
-  return invalidToken;
+  return { ...invalidToken, ended: await endGrant(db, row.id, "no_longer_allowed") };
 }
 
 /** Records the use, at most once a minute. Best effort. */
@@ -311,13 +326,19 @@ export async function touchGrant(db: D1Like, id: string, now: number): Promise<v
     .run();
 }
 
-/** RFC 7009: ends the connection a refresh or access token belongs to. A token of another client changes nothing. */
-export async function revokeByToken(db: D1Like, secret: string, token: string, clientId: string): Promise<void> {
-  const clientHash = await sha256Hex(clientId);
-  const tokenHash = await sha256Hex(token);
-  const id = await grantIdOf(secret, "refresh", token);
-  if (id) await sys(db).raw("DELETE FROM mcpo_grants WHERE id = ? AND client_hash = ?", [id, clientHash]).run();
-  else if (ACCESS_TOKEN.test(token)) await sys(db).raw("DELETE FROM mcpo_grants WHERE access_hash = ? AND client_hash = ?", [tokenHash, clientHash]).run();
+/**
+ * RFC 7009: ends the connection a refresh or access token belongs to. A token of another client changes nothing, and neither
+ * does an access token that has been replaced.
+ */
+export async function revokeByToken(db: D1Like, kind: "refresh" | "access", id: string, token: string, clientId: string): Promise<EndedGrant | null> {
+  const row = await sys(db)
+    .raw(`DELETE FROM mcpo_grants WHERE id = ? AND client_hash = ?${kind === "access" ? " AND access_hash = ?" : ""} RETURNING workspace_id, user_id`, [
+      id,
+      await sha256Hex(clientId),
+      ...(kind === "access" ? [await sha256Hex(token)] : []),
+    ])
+    .first<{ workspace_id: string; user_id: string }>();
+  return row ? { id, workspaceId: row.workspace_id, userId: row.user_id, reason: "ended_by_client" } : null;
 }
 
 export interface Connection {

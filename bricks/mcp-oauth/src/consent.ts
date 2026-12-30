@@ -80,7 +80,7 @@ function consentPage(who: SignedIn, asked: AuthorizeRequest, spaces: Array<{ id:
     "Connect an app to your account?",
     html`<dl>
         <dt>The app calls itself</dt>
-        <dd>${asked.client.name} <small>(not checked: any app can use any name)</small></dd>
+        <dd><bdi>${asked.client.name}</bdi> <small>(not checked: any app can use any name)</small></dd>
         <dt>Access is sent to</dt>
         <dd><strong>${url.host}</strong>${local ? " (a program on this computer)" : ""}</dd>
         <dt>You are signed in as</dt>
@@ -105,8 +105,19 @@ function consentPage(who: SignedIn, asked: AuthorizeRequest, spaces: Array<{ id:
         <button name="decision" value="deny">Do not connect</button><button name="decision" value="allow">Allow</button>
       </form>
       <p><a href="/api/mcp-oauth/connected">Your connected apps</a></p>`,
+  );
+}
+
+/** Takes the person, and the code, to the client. The registered address stays as it was written; the answer is added to it. */
+function returnPage(asked: AuthorizeRequest, code: string, issuer: string): Response {
+  const answer = new URLSearchParams({ code, ...(asked.state === undefined ? {} : { state: asked.state }), iss: issuer });
+  const target = `${asked.redirectUri}${asked.redirectUri.includes("?") ? "&" : "?"}${answer}`;
+  return page(
+    "Going back to the app",
+    html`<p>You allowed <bdi>${asked.client.name}</bdi>. Taking you to <strong>${new URL(asked.redirectUri).host}</strong> to finish.</p>
+      <p><a href="${target}" rel="noreferrer">Continue</a> if nothing happens.</p>`,
     200,
-    asked.redirectUri,
+    target,
   );
 }
 
@@ -187,11 +198,6 @@ export function registerConsentRoutes(router: Hono<McpOAuthEnv>, options: Requir
       Date.now(),
     );
     if (!code) return refused("The connection was not made. You may have reached the limit of 50 connected apps: end one, then try again.", 409);
-    const target = new URL(asked.redirectUri);
-    target.searchParams.set("code", code);
-    if (asked.state === undefined) target.searchParams.delete("state");
-    else target.searchParams.set("state", asked.state);
-    target.searchParams.set("iss", issuerOf(c.req.raw));
-    return new Response(null, { status: 303, headers: { location: target.href, "cache-control": "no-store", "referrer-policy": "no-referrer" } });
+    return returnPage(asked, code, issuerOf(c.req.raw));
   });
 }

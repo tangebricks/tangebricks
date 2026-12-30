@@ -1,7 +1,9 @@
 import type { Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { APP_MCP_PATH } from "@tangebricks/sdk";
+import { isLoopbackRedirect } from "./client.ts";
 import type { ApiKeyRequestVariables, AppMcpAuditRecorder, D1Like } from "./types.ts";
+import type { Counted } from "./limits.ts";
 
 export interface McpOAuthEnv {
   Bindings: { DB: D1Like; MCP_OAUTH_SECRET?: string };
@@ -17,13 +19,24 @@ export interface McpOAuthRouteOptions {
 
 /** The app is its own authorization server: the issuer is the origin the request came to. */
 export const issuerOf = (request: Request) => new URL(request.url).origin;
+/** Codes and tokens may only travel encrypted: https, or http to this very computer while developing. */
+export function isSecureAddress(request: Request): boolean {
+  const url = new URL(request.url);
+  return url.protocol === "https:" || isLoopbackRedirect(url.href);
+}
 /** The one resource a token is for. */
 export const resourceOf = (request: Request) => `${issuerOf(request)}${APP_MCP_PATH}`;
 
 /** An OAuth error answer (RFC 6749 section 5.2, RFC 7591 section 3.2.2). */
-export function oauthError(c: Context, status: ContentfulStatusCode, error: string, description: string): Response {
-  return c.json({ error, error_description: description }, status, { "cache-control": "no-store" });
+export function oauthError(c: Context, status: ContentfulStatusCode, error: string, description: string, headers: Record<string, string> = {}): Response {
+  return c.json({ error, error_description: description }, status, { "cache-control": "no-store", ...headers });
 }
+
+/** The answer for a request over its limit, or one that could not be counted. */
+export const tooMany = (c: Context, counted: Extract<Counted, { ok: false }>) =>
+  oauthError(c, counted.status, "temporarily_unavailable", counted.status === 429 ? "Too many requests: wait, then try again" : "Try again later", {
+    "retry-after": String(counted.retryAfter),
+  });
 
 export const notConfigured = (c: Context) => oauthError(c, 503, "temporarily_unavailable", "MCP_OAUTH_SECRET is not set");
 

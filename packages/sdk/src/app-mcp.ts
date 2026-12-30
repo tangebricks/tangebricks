@@ -104,7 +104,8 @@ export type AppMcpAuthenticator = (token: string, c: never) => Promise<AppMcpAut
 export interface AppMcpOAuth {
   /** True for a bearer value only this can authenticate (its own token prefix); any other goes to the API-key authenticator. */
   handles(token: string): boolean;
-  authenticate: AppMcpAuthenticator;
+  /** `audit` is the handler's own recorder, for a connection that turns out to have ended. */
+  authenticate(token: string, c: never, audit?: AppMcpAuditRecorder): Promise<AppMcpAuthResult>;
   /** The `WWW-Authenticate` value: with `insufficientScope` for a token that may not write, else for a missing or refused one. */
   challenge(request: Request, reason: "none" | "invalid" | "insufficientScope"): string;
 }
@@ -346,7 +347,7 @@ export function createAppMcpHandler(options: AppMcpOptions) {
           "www-authenticate": options.oauth?.challenge(request, "none") ?? 'Bearer realm="mcp"',
         });
       const oauth = options.oauth?.handles(bearer) ? options.oauth : undefined;
-      const auth = await (oauth ?? options).authenticate(bearer, c as never);
+      const auth = oauth ? await oauth.authenticate(bearer, c as never, options.audit) : await options.authenticate(bearer, c as never);
       if (!auth.ok)
         return reply(auth.status, rpcError(null, auth.status === 429 ? ERR.internal : ERR.invalidRequest, auth.message, { code: auth.code }), {
           ...(auth.status === 401 ? { "www-authenticate": options.oauth?.challenge(request, "invalid") ?? 'Bearer realm="mcp"' } : {}),

@@ -32,7 +32,10 @@ set the secret `MCP_OAUTH_SECRET`. An app without the brick is unchanged.
   `insufficient_scope`, and nothing is sent.
 - People list and end their own connections at `/api/mcp-oauth/connected`.
 
-When a connection ends, and what is not supported, is in the [brick's README](../bricks/mcp-oauth/README.md).
+Clients register themselves with the app (dynamic client registration). The current MCP version, 2026-07-28, calls that the
+older way and prefers Client ID Metadata Documents; the app does not read those yet, and they are planned next.
+
+When a connection ends, the request limits, and what is not supported, is in the [brick's README](../bricks/mcp-oauth/README.md).
 
 ## The tools
 

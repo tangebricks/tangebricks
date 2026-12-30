@@ -17,11 +17,13 @@ import {
   freshApp,
   hiddenFields,
   join,
+  leavesTo,
   mcp,
   newClient,
   openConsent,
   pkce,
   postForm,
+  recordedEndings,
   redeem,
   refresh,
   register,
@@ -56,7 +58,7 @@ describe("discovery and registration", () => {
     expect(await works(key.rawKey)).toBe(200);
   });
 
-  test("registration stores nothing, refuses unsafe addresses and is limited", async () => {
+  test("registration stores nothing, and refuses unsafe addresses", async () => {
     const tables = async () =>
       JSON.stringify((await db.prepare('SELECT (SELECT COUNT(*) FROM mcpo_grants) AS g, (SELECT COUNT(*) FROM "user") AS u').all()).results);
     const before = await tables();
@@ -74,6 +76,12 @@ describe("discovery and registration", () => {
       "http://localhost.evil.example/cb",
       "https://client.example/a/../b",
       "//client.example",
+      "https://a;script-src.example/cb",
+      "https://a,b.example/cb",
+      "https://a&b.example/cb",
+      "https://a$(b).example/cb",
+      "https://client.example/cb?code=mine",
+      "https://client.example/cb?x=1&%73tate=mine",
       "",
       7,
     ])
@@ -83,15 +91,12 @@ describe("discovery and registration", () => {
     expect((await register({ token_endpoint_auth_method: "client_secret_basic" })).status).toBe(400);
     expect((await register({ client_name: "x".repeat(9000) })).status).toBe(413);
     expect(await tables()).toBe(before);
-    let last = 0;
-    for (let i = 0; i < 25 && last !== 429; i += 1) last = (await register()).status;
-    expect(last).toBe(429);
   });
 });
 
 describe("the consent page", () => {
   test("says who asks, where access goes and for whom; runs no script; cannot be framed", async () => {
-    const id = await newClient({ client_name: '<img src=x onerror=alert(1)>\u202e Admin "Tool" https://good.example' });
+    const id = await newClient({ client_name: '<img src=x onerror=alert(1)>\u202e Admin "Tool" (verified) https://good.example' });
     const res = await openConsent(alice, authorizeParams(id, (await pkce()).challenge, { state: '"><script>alert(1)</script>' }));
     const text = await res.text();
     expect(res.status).toBe(200);
@@ -100,12 +105,14 @@ describe("the consent page", () => {
     expect(text).toContain(alice.email);
     expect(text).not.toContain("<script");
     expect(text).not.toContain("<img");
+    expect(text).not.toContain("(verified");
     expect(text).not.toContain("\u202e");
     expect(text).toContain('value="read" checked');
     const csp = res.headers.get("content-security-policy")!;
     expect(csp).toContain("default-src 'none'");
     expect(csp).toContain("frame-ancestors 'none'");
-    expect(csp).toContain("form-action 'self' https://client.example;");
+    expect(csp).toContain("form-action 'self';");
+    expect(text).toMatch(/<bdi>[^<]*Admin[^<]*<\/bdi>/);
     expect(res.headers.get("x-frame-options")).toBe("DENY");
     expect(res.headers.get("cache-control")).toBe("no-store");
   });
@@ -173,9 +180,9 @@ describe("the consent page", () => {
     expect([denied.status, denied.headers.get("location")]).toEqual([200, null]);
     expect(await count()).toBe(0);
     const made = await answer(alice, allow);
-    const target = new URL(made.headers.get("location")!);
+    const target = (await leavesTo(made))!;
     expect([made.status, target.origin + target.pathname, target.searchParams.get("state"), target.searchParams.get("iss")]).toEqual([
-      303,
+      200,
       REDIRECT,
       "st-1",
       ORIGIN,
@@ -227,7 +234,7 @@ describe("the consent page", () => {
       Date.now() + 1e7,
     );
     const both = await Promise.all([consent(alice, wsA, id, challenge), consent(alice, wsA, id, challenge)]);
-    expect(both.map((r) => r.status).sort()).toEqual([303, 409]);
+    expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
     expect(await count("user_id = ?", alice.id)).toBe(50);
     await run("DELETE FROM mcpo_grants");
     await run("DROP TABLE audit_events");
@@ -249,8 +256,18 @@ describe("codes and tokens", () => {
     const got = await redeem(code, id, verifier);
     expect([got.status, got.json.token_type, got.json.scope]).toEqual([200, "Bearer", "read write"]);
     expect(await works(got.json.access_token)).toBe(200);
+    // Whoever only found the spent code cannot end the connection with it; the client that used it twice does.
+    const finder = await newClient({ client_name: "Finder" });
+    for (const [client, proof] of [
+      [finder, verifier],
+      [id, "v".repeat(43)],
+      [id, challenge],
+    ] as const)
+      expect((await redeem(code, client, proof)).json.error).toBe("invalid_grant");
+    expect(await works(got.json.access_token)).toBe(200);
     expect((await redeem(code, id, verifier)).json.error).toBe("invalid_grant");
     expect(await works(got.json.access_token)).toBe(401);
+    expect(await recordedEndings()).toEqual([[/mcpg_[0-9a-f]{32}/.exec(code)![0], "code_used_again"]]);
     expect((await refresh(got.json.refresh_token, id)).status).toBe(400);
     // A genuine code with a wrong verifier, client or address is burnt.
     const other = await newClient({ client_name: "Other" });
@@ -292,6 +309,7 @@ describe("codes and tokens", () => {
     expect(await works(c.access)).toBe(401);
     expect(await works(next.json.access_token)).toBe(200);
     expect((await refresh(c.refresh, c.clientId)).status).toBe(400);
+    expect(await recordedEndings()).toEqual([[c.id, "refresh_token_used_again"]]);
     expect(await works(next.json.access_token)).toBe(401);
     expect(await count()).toBe(0);
   });
@@ -313,6 +331,14 @@ describe("codes and tokens", () => {
     for (const secret of [c.access, c.refresh, c.clientId]) expect(stored).not.toContain(secret);
     expect((await postForm("/api/mcp-oauth/revoke", { token: c.refresh, client_id: c.clientId })).status).toBe(200);
     expect(await works(c.access)).toBe(401);
+    expect(await recordedEndings()).toEqual([[c.id, "ended_by_client"]]);
+    // By its access token too, but not by one that has been replaced.
+    const d = await connect(alice, wsA);
+    const next = await refresh(d.refresh, d.clientId);
+    expect((await postForm("/api/mcp-oauth/revoke", { token: d.access, client_id: d.clientId })).status).toBe(200);
+    expect(await works(next.json.access_token)).toBe(200);
+    expect((await postForm("/api/mcp-oauth/revoke", { token: next.json.access_token, client_id: d.clientId })).status).toBe(200);
+    expect(await works(next.json.access_token)).toBe(401);
   });
 
   test("tokens expire, and the connection as a whole does too", async () => {
@@ -407,7 +433,8 @@ describe("the end of access", () => {
     const c = await connect(alice, wsA);
     await run("UPDATE mw_workspaces SET suspended = 1 WHERE id = ?", wsA);
     expect(await works(c.access)).toBe(403);
-    expect((await refresh(c.refresh, c.clientId)).status).toBe(403);
+    const paused = await refresh(c.refresh, c.clientId);
+    expect([paused.status, paused.json.error, paused.json.error_description]).toEqual([400, "invalid_request", "Workspace suspended"]);
     expect((await openConsent(alice, authorizeParams(await newClient(), (await pkce()).challenge))).status).toBe(403);
     await run("UPDATE mw_workspaces SET suspended = 0 WHERE id = ?", wsA);
     expect(await works(c.access)).toBe(200);
@@ -418,7 +445,7 @@ describe("the end of access", () => {
     await run("UPDATE mcpo_grants SET role_cap = 'member'");
     await run("UPDATE mw_workspaces SET two_factor_rule = 'admins' WHERE id = ?", wsA);
     expect(await works(c.access)).toBe(403);
-    expect((await refresh(c.refresh, c.clientId)).status).toBe(403);
+    expect((await refresh(c.refresh, c.clientId)).json.error).toBe("invalid_request");
     await run("UPDATE mw_workspaces SET two_factor_rule = 'off' WHERE id = ?", wsA);
     expect(await works(c.access)).toBe(200);
   });
@@ -436,6 +463,11 @@ describe("the end of access", () => {
     await dead(c);
     expect((await refresh(idle.refresh, idle.clientId)).status).toBe(400);
     expect(await count("user_id = ?", alice.id)).toBe(0);
+    if (_name !== "a deleted account")
+      expect(await recordedEndings()).toEqual([
+        [c.id, "no_longer_allowed"],
+        [idle.id, "no_longer_allowed"],
+      ]);
   });
 
   test("ending sessions ends what was connected in them, on core-auth's routes and Better Auth's own", async () => {

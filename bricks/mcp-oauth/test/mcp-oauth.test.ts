@@ -2,8 +2,9 @@
 // are attacked end to end, with real sessions, in packages/assembler/test/mcp-oauth.attack.test.ts.
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
-import { applyMigration } from "@tangebricks/sdk";
-import type { D1Like } from "@tangebricks/sdk";
+import { Hono } from "hono";
+import { PX_RATE_LIMITS_DDL, applyMigration, createAppMcpHandler } from "@tangebricks/sdk";
+import type { AppMcpOAuth, D1Like } from "@tangebricks/sdk";
 import auth1 from "../../core-auth/migrations/0001_core_auth.sql?raw";
 import auth3 from "../../core-auth/migrations/0003_two_factor.sql?raw";
 import mw1 from "../../multi-workspace/migrations/0001_multi_workspace.sql?raw";
@@ -14,7 +15,7 @@ import { base64url, fromBase64url, mac, macMatches, sha256 } from "../src/crypto
 import { authenticateAccessToken, createGrant, endGrantsStatements, exchange, judgeStanding, newGrantId, readStanding, securityStamp } from "../src/grants.ts";
 import { singleValues } from "../src/http.ts";
 import { html, page } from "../src/page.ts";
-import { mcpOAuth } from "../src/index.ts";
+import { mcpOAuth, mcpOAuthIdentity } from "../src/index.ts";
 
 const db = env.DB as unknown as D1Like;
 const SECRET = "test-only-mcp-oauth-secret-0123456789abcdef";
@@ -66,7 +67,7 @@ describe("clients", () => {
   });
 
   it("a name is letters, digits and simple punctuation", () => {
-    expect(cleanClientName("  My   Tool (v2) ")).toBe("My Tool (v2)");
+    expect(cleanClientName("  My   Tool v2.1 (verified) ")).toBe("My Tool v2.1 verified");
     expect(cleanClientName("<b>x</b>\u202e\u0000https://a.example")).toBe("b x b https a.example");
     expect([...cleanClientName("\u{20000}".repeat(100))].length).toBe(64);
     for (const none of [undefined, 7, "", "<>", "\u200b"]) expect(cleanClientName(none)).toBe(UNNAMED_CLIENT);
@@ -81,12 +82,18 @@ describe("clients", () => {
 });
 
 describe("pages and challenges", () => {
-  it("escape what they show and allow the form's answer to go to the one address", () => {
+  it("escape what they show, send a form to the app only, and leave by themselves without a referrer", async () => {
     expect(html`<p title="${`"'<&>`}">${"<b>"}</p>`.text).toBe('<p title="&quot;&#39;&lt;&amp;&gt;">&lt;b&gt;</p>');
-    const csp = (target?: string) => page("t", html`x`, 200, target).headers.get("content-security-policy")!;
-    expect(csp()).toContain("form-action 'self';");
-    expect(csp("https://client.example/cb?a=b;script-src *")).toContain("form-action 'self' https://client.example;");
-    expect(csp("http://[::1]:9000/cb")).toContain("form-action 'self' http:;");
+    const stays = page("t", html`x`);
+    const leaves = page("t", html`x`, 200, `https://client.example/cb?a="b;c&d=1`);
+    for (const res of [stays, leaves]) {
+      expect(res.headers.get("content-security-policy")).toContain("form-action 'self';");
+      expect(res.headers.get("cross-origin-resource-policy")).toBe("same-origin");
+      expect(res.headers.get("cache-control")).toBe("no-store");
+    }
+    expect([stays.headers.get("referrer-policy"), leaves.headers.get("referrer-policy")]).toEqual(["same-origin", "no-referrer"]);
+    expect(await stays.text()).not.toContain("http-equiv");
+    expect(await leaves.text()).toContain('<meta http-equiv="refresh" content="0;url=https://client.example/cb?a=&quot;b;c&amp;d=1" />');
   });
 
   it("a repeated parameter is refused, and the challenge says what is wrong", () => {
@@ -94,6 +101,14 @@ describe("pages and challenges", () => {
     const request = new Request(RESOURCE);
     expect(mcpOAuth.challenge(request, "none")).not.toContain("error=");
     expect(mcpOAuth.challenge(request, "invalid")).toContain('error="invalid_token"');
+  });
+
+  it("the metadata is not given over plain http, except on this computer", () => {
+    for (const path of ["/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server"]) {
+      const status = (origin: string) => mcpOAuth.metadata(new Request(`${origin}${path}`)).status;
+      for (const ok of ["https://app.example", "http://localhost:8787", "http://127.0.0.1:8787", "http://[::1]:8787"]) expect(status(ok), ok).toBe(200);
+      for (const bad of ["http://app.example", "http://localhost.app.example", "http://127.0.0.1.app.example"]) expect(status(bad), bad).toBe(400);
+    }
   });
 });
 
@@ -140,6 +155,15 @@ describe("one connection", () => {
     expect(await grant({ sessionId: "gone" })).toBeNull();
     expect(await grant({ joinedAt: "2000-01-01 00:00:00" })).toBeNull();
     expect(await grant({ workspaceId: "w2" })).toBeNull();
+    await db
+      .prepare(`UPDATE "session" SET "expiresAt" = ?`)
+      .bind(new Date(Date.now() - 1000).toISOString())
+      .run();
+    expect(await grant()).toBeNull();
+    await db
+      .prepare(`UPDATE "session" SET "expiresAt" = ?`)
+      .bind(new Date(Date.now() + 1e7).toISOString())
+      .run();
     expect(await grant()).toMatch(/^mcpac_mcpg_/);
   });
 
@@ -157,6 +181,53 @@ describe("one connection", () => {
     expect(await use()).toMatchObject({ ok: true });
     await db.batch(endGrantsStatements(db, "u1", { only: "s1" }));
     expect(await use()).toMatchObject({ ok: false, status: 401 });
+  });
+
+  it("inside the app a read connection still cannot write, even if the MCP handler let it", async () => {
+    await db.prepare("DROP TABLE IF EXISTS px_rate_limits").run();
+    await applyMigration(db, PX_RATE_LIMITS_DDL);
+    const vars = { ...(env as unknown as Record<string, unknown>), MCP_OAUTH_SECRET: SECRET };
+    const app = new Hono().use("/api/*", mcpOAuthIdentity as never).all("/api/things", (c) => c.json({ reached: true }));
+    // The real authentication, but with a caller that claims every method.
+    const careless: AppMcpOAuth = {
+      ...mcpOAuth,
+      authenticate: async (...args) => {
+        const got = await mcpOAuth.authenticate(...args);
+        return got.ok ? { ok: true, caller: { ...got.caller, allowsMethod: () => true } } : got;
+      },
+    };
+    const tool = (name: string, method: "GET" | "POST") => ({
+      name,
+      description: name,
+      method,
+      path: "/api/things",
+      pathParams: [],
+      queryParams: [],
+      body: "none" as const,
+      readOnly: method === "GET",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    });
+    const handler = createAppMcpHandler({
+      tools: [tool("read_things", "GET"), tool("write_things", "POST")],
+      authenticate: async () => ({ ok: false, status: 401, code: "NO", message: "no keys here" }),
+      oauth: careless,
+      audit: { record: async () => undefined },
+      dispatch: (request, bindings) => app.fetch(request, bindings as never),
+    });
+    const got = await redeem((await grant({ scope: "read" }))!);
+    if (!got.ok) throw new Error(got.description);
+    const call = async (name: string) => {
+      const raw = new Request(RESOURCE, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${got.tokens.accessToken}` },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name } }),
+      });
+      return (await handler({ req: { raw }, env: vars })).text();
+    };
+    expect(await call("read_things")).toContain("reached");
+    const refused = await call("write_things");
+    expect(refused).toContain("INSUFFICIENT_SCOPE");
+    expect(refused).not.toContain("reached");
   });
 
   it("works where the registry has no two-factor rule, and fails closed on a role it does not know", async () => {

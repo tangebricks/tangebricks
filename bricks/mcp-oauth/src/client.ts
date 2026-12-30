@@ -15,6 +15,7 @@ export interface OAuthClient {
   redirectUris: string[];
 }
 
+const ANSWER_PARAMETERS = ["code", "state", "iss", "error"];
 const LOOPBACK = new Set(["127.0.0.1", "[::1]", "localhost"]);
 
 /** True for http on this computer, where a desktop client listens for the answer (RFC 8252). */
@@ -35,7 +36,11 @@ export function isAllowedRedirectUri(uri: unknown): uri is string {
   } catch {
     return false;
   }
-  if (url.username || url.password || !url.hostname) return false;
+  if (url.username || url.password) return false;
+  // Plain host names (punycode for others) and IPv6 addresses. A browser also takes hosts with characters such as ; or &.
+  if (!/^(?:[a-z0-9.-]+|\[[0-9a-f:.]+\])$/.test(url.hostname)) return false;
+  // The answer adds these itself; an address that has one already could mislead the client.
+  if (ANSWER_PARAMETERS.some((name) => url.searchParams.has(name))) return false;
   if (url.protocol !== "https:" && !isLoopbackRedirect(uri)) return false;
   return url.href === uri || (url.pathname === "/" && url.href === uri.replace(/^(https?:\/\/[^/?]+)/, "$1/"));
 }
@@ -53,13 +58,16 @@ export function matchesRedirect(registered: readonly string[], given: string): b
   return registered.some((uri) => isLoopbackRedirect(uri) && portless(uri) === portless(given));
 }
 
-/** Letters, digits, spaces and simple punctuation, at most 64 characters: no markup, no direction marks, no address. */
+/**
+ * Letters, digits, spaces and simple punctuation, at most 64 characters: no markup, no direction marks, no address. No
+ * brackets either, so that a name cannot add a remark of its own, such as "(verified)", beside the page's.
+ */
 export function cleanClientName(value: unknown): string {
   if (typeof value !== "string") return UNNAMED_CLIENT;
   const kept = value
     .slice(0, 1000)
     .normalize("NFKC")
-    .replace(/[^\p{L}\p{N} .,_()&'+-]/gu, " ")
+    .replace(/[^\p{L}\p{N} .,_&'+-]/gu, " ")
     .replace(/ +/g, " ")
     .trim();
   return [...kept].slice(0, 64).join("").trim() || UNNAMED_CLIENT;

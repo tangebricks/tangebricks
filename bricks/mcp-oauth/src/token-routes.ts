@@ -1,14 +1,16 @@
 import type { Context, Hono } from "hono";
 import { MAX_CLIENT_ID_CHARS, MAX_REDIRECT_URIS, cleanClientName, isAllowedRedirectUri, issueClient, readClient } from "./client.ts";
 import { oauthSecret } from "./crypto.ts";
-import { exchange, revokeByToken } from "./grants.ts";
-import { notConfigured, oauthError, readForm, readText, resourceOf } from "./http.ts";
-import type { McpOAuthEnv } from "./http.ts";
+import { recordEnding } from "./endings.ts";
+import { exchange, grantIdOf, revokeByToken } from "./grants.ts";
+import { notConfigured, oauthError, readForm, readText, resourceOf, tooMany } from "./http.ts";
+import type { McpOAuthEnv, McpOAuthRouteOptions } from "./http.ts";
+import { EXCHANGE_LIMIT, REVOKE_LIMIT, UNKNOWN_LIMIT, addressOf, countRequest } from "./limits.ts";
 
 const MAX_BODY = 8192;
 
 /** Registration, the token endpoint and revocation: called by programs, with no cookie and no person. */
-export function registerTokenRoutes(router: Hono<McpOAuthEnv>): void {
+export function registerTokenRoutes(router: Hono<McpOAuthEnv>, options: McpOAuthRouteOptions): void {
   router.post("/mcp-oauth/register", async (c) => {
     const secret = oauthSecret(c.env);
     if (!secret) return notConfigured(c);
@@ -50,14 +52,21 @@ export function registerTokenRoutes(router: Hono<McpOAuthEnv>): void {
     );
   });
 
-  /** The form and its client, or the refusal. A client secret or an Authorization header is never read. */
+  /**
+   * The form, its client and the connection its code or token belongs to. A request without all of these is counted by its
+   * address and refused here, before any lookup. A client secret or an Authorization header is never read.
+   */
+  const refuseUnknown = async (c: Context<McpOAuthEnv>, answer: () => Response) => {
+    const counted = await countRequest(c.env, UNKNOWN_LIMIT, addressOf(c.req.raw));
+    return counted.ok ? answer() : tooMany(c, counted);
+  };
   const clientForm = async (c: Context<McpOAuthEnv>): Promise<{ secret: string; form: Record<string, string>; clientId: string } | Response> => {
     const secret = oauthSecret(c.env);
     if (!secret) return notConfigured(c);
     const form = await readForm(c, MAX_BODY);
-    if (!form) return oauthError(c, 400, "invalid_request", "Send each parameter once, as application/x-www-form-urlencoded");
+    if (!form) return refuseUnknown(c, () => oauthError(c, 400, "invalid_request", "Send each parameter once, as application/x-www-form-urlencoded"));
     const client = await readClient(secret, form.client_id);
-    if (!client) return oauthError(c, 401, "invalid_client", "Unknown client: register again");
+    if (!client) return refuseUnknown(c, () => oauthError(c, 401, "invalid_client", "Unknown client: register again"));
     return { secret, form, clientId: client.id };
   };
 
@@ -65,27 +74,38 @@ export function registerTokenRoutes(router: Hono<McpOAuthEnv>): void {
     const read = await clientForm(c);
     if (read instanceof Response) return read;
     const { secret, form, clientId } = read;
+    const kind = form.grant_type === "authorization_code" ? "code" : form.grant_type === "refresh_token" ? "refresh" : null;
+    if (!kind) return refuseUnknown(c, () => oauthError(c, 400, "unsupported_grant_type", "Only authorization_code and refresh_token are supported"));
+    const value = kind === "code" ? form.code : form.refresh_token;
+    if (!value || (kind === "code" && form.code_verifier === undefined))
+      return refuseUnknown(c, () =>
+        oauthError(c, 400, "invalid_request", kind === "code" ? "code and code_verifier are required" : "refresh_token is required"),
+      );
+    const id = await grantIdOf(secret, kind, value);
+    if (!id) return refuseUnknown(c, () => oauthError(c, 400, "invalid_grant", "This code or token is not valid: connect the app again"));
+    const counted = await countRequest(c.env, EXCHANGE_LIMIT, `${kind}:${id}`);
+    if (!counted.ok) return tooMany(c, counted);
+
     const resource = resourceOf(c.req.raw);
     if (form.resource !== undefined && form.resource !== resource)
       return oauthError(c, 400, "invalid_target", "A token of this app is for its own MCP address only");
     let input: Parameters<typeof exchange>[2];
-    if (form.grant_type === "authorization_code") {
-      if (!form.code || form.code_verifier === undefined) return oauthError(c, 400, "invalid_request", "code and code_verifier are required");
-      if (!/^[A-Za-z0-9._~-]{43,128}$/.test(form.code_verifier))
+    if (kind === "code") {
+      if (!/^[A-Za-z0-9._~-]{43,128}$/.test(form.code_verifier!))
         return oauthError(c, 400, "invalid_request", "code_verifier must be 43 to 128 unreserved characters");
       input = {
-        kind: "code",
-        value: form.code,
+        kind,
+        value,
         clientId,
-        verifier: form.code_verifier,
+        verifier: form.code_verifier!,
         ...(form.redirect_uri !== undefined ? { redirectUri: form.redirect_uri } : {}),
       };
-    } else if (form.grant_type === "refresh_token") {
-      if (!form.refresh_token) return oauthError(c, 400, "invalid_request", "refresh_token is required");
-      input = { kind: "refresh", value: form.refresh_token, clientId, ...(form.scope !== undefined ? { scope: form.scope } : {}) };
-    } else return oauthError(c, 400, "unsupported_grant_type", "Only authorization_code and refresh_token are supported");
+    } else input = { kind, value, clientId, ...(form.scope !== undefined ? { scope: form.scope } : {}) };
     const result = await exchange(c.env.DB, secret, input, resource, Date.now());
-    if (!result.ok) return oauthError(c, result.status, result.error, result.description);
+    if (!result.ok) {
+      await recordEnding(options.audit, c.env.DB, result.ended);
+      return oauthError(c, 400, result.error, result.description);
+    }
     const { accessToken, refreshToken, expiresIn, scope } = result.tokens;
     return c.json({ access_token: accessToken, token_type: "Bearer", expires_in: expiresIn, refresh_token: refreshToken, scope }, 200, {
       "cache-control": "no-store",
@@ -97,8 +117,18 @@ export function registerTokenRoutes(router: Hono<McpOAuthEnv>): void {
   router.post("/mcp-oauth/revoke", async (c) => {
     const read = await clientForm(c);
     if (read instanceof Response) return read;
-    if (!read.form.token) return oauthError(c, 400, "invalid_request", "token is required");
-    await revokeByToken(c.env.DB, read.secret, read.form.token, read.clientId);
-    return c.body(null, 200, { "cache-control": "no-store" });
+    const { secret, form, clientId } = read;
+    const { token } = form;
+    if (!token) return refuseUnknown(c, () => oauthError(c, 400, "invalid_request", "token is required"));
+    const done = () => c.body(null, 200, { "cache-control": "no-store" });
+    for (const kind of ["refresh", "access"] as const) {
+      const id = await grantIdOf(secret, kind, token);
+      if (!id) continue;
+      const counted = await countRequest(c.env, REVOKE_LIMIT, token);
+      if (!counted.ok) return tooMany(c, counted);
+      await recordEnding(options.audit, c.env.DB, await revokeByToken(c.env.DB, kind, id, token, clientId));
+      return done();
+    }
+    return refuseUnknown(c, done);
   });
 }

@@ -1,0 +1,53 @@
+import {
+  RATE_LIMITS_ENV,
+  RATE_LIMIT_SWEEP_PROBABILITY,
+  effectiveRateLimit,
+  hitRateLimit,
+  rateLimitClientIp,
+  rateLimitIpKey,
+  rateLimitStorageKey,
+} from "@tangebricks/sdk";
+import type { D1Like } from "@tangebricks/sdk";
+
+// A hosted MCP client calls for all its users from a few addresses, and an office shares one. So an address is only counted
+// for requests that carry nothing this app issued; those are refused by a MAC check, without a lookup. A genuine code or
+// token is counted by the connection or token it is, so nobody else's requests can use that up. The numbers can be changed per
+// bucket with PX_RATE_LIMITS. The limits of registration and of the consent page are in the manifest (`rateLimits`).
+
+interface Limit {
+  bucket: string;
+  limit: number;
+  windowSeconds: number;
+}
+
+/** /token and /revoke, per address: no client id, code or token of this app. */
+export const UNKNOWN_LIMIT: Limit = { bucket: "mcp-oauth-unknown-ip", limit: 300, windowSeconds: 600 };
+/** /token, per connection and kind. A client needs one code, then a refresh an hour or at each start. */
+export const EXCHANGE_LIMIT: Limit = { bucket: "mcp-oauth-exchange-connection", limit: 60, windowSeconds: 600 };
+/** /revoke, per token. */
+export const REVOKE_LIMIT: Limit = { bucket: "mcp-oauth-revoke-token", limit: 20, windowSeconds: 600 };
+/** /mcp, per address: a token this app did not issue. */
+export const UNKNOWN_ACCESS_LIMIT: Limit = { bucket: "mcp-oauth-access-ip", limit: 600, windowSeconds: 60 };
+/**
+ * /mcp, per genuine token, before it is looked up. Above the 120 a minute one person has in one workspace (`mcp-key`), so it
+ * only ever stops a token that has expired or ended and is still being sent.
+ */
+export const ACCESS_LIMIT: Limit = { bucket: "mcp-oauth-access-token", limit: 600, windowSeconds: 60 };
+
+export type Counted = { ok: true } | { ok: false; status: 429 | 503; retryAfter: number };
+
+/** Counts one request by `key`. Fails closed: when it cannot be counted, the request is refused with 503. */
+export async function countRequest(env: unknown, limit: Limit, key: string): Promise<Counted> {
+  const vars = (env ?? {}) as Record<string, unknown>;
+  try {
+    const { limit: most, windowSeconds } = effectiveRateLimit(limit, vars[RATE_LIMITS_ENV]);
+    const sweep = Math.random() < RATE_LIMIT_SWEEP_PROBABILITY;
+    const hit = await hitRateLimit(vars.DB as D1Like, await rateLimitStorageKey(limit.bucket, key), most, windowSeconds, Date.now(), { sweep });
+    return hit.allowed ? { ok: true } : { ok: false, status: 429, retryAfter: hit.retryAfter };
+  } catch (error) {
+    console.error(`mcp-oauth: rate limiter "${limit.bucket}" unavailable:`, error instanceof Error ? error.message : error);
+    return { ok: false, status: 503, retryAfter: 60 };
+  }
+}
+
+export const addressOf = (request: Request) => `ip:${rateLimitIpKey(rateLimitClientIp(request.headers))}`;

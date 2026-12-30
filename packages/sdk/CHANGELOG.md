@@ -7,6 +7,8 @@ registry. Notable changes are listed here.
 
 - `createAppMcpHandler` takes an optional `oauth` (type `AppMcpOAuth`): a second authenticator for its own tokens, beside the
   API keys, and the `WWW-Authenticate` answer. Without it the endpoint behaves exactly as before. The mcp-oauth brick offers it.
+- `applyCorsHeaders` and `createHttpGuard` leave a response alone that says `Cross-Origin-Resource-Policy: same-origin`: no other
+  origin may read it, whether or not `PX_ALLOWED_ORIGINS` lists that origin.
 - `AppMcpCaller` may carry `userId` (named in the audit rows) and `limitKey` (what the request limit counts).
 - Type `ConnectedAppsEnder`: how an identity brick ends the apps connected in the sessions it revokes.
 

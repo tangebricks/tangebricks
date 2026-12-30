@@ -196,20 +196,40 @@ export async function connect(who: Person, ws: string, access: "read" | "write" 
   expect(got.status, JSON.stringify(got.json)).toBe(200);
   return { access: got.json.access_token, refresh: got.json.refresh_token, clientId, id: /mcpg_[0-9a-f]{32}/.exec(code)![0] };
 }
-export async function codeFrom(res: Response): Promise<string> {
-  expect(res.status, await res.clone().text()).toBe(303);
-  return new URL(res.headers.get("location")!).searchParams.get("code")!;
+/** Where the page that answers an allowed form goes on to, by itself; null for any other page. */
+export async function leavesTo(res: Response): Promise<URL | null> {
+  expect(res.headers.get("location")).toBeNull();
+  const to = /<meta http-equiv="refresh" content="0;url=([^"]*)"/.exec(await res.clone().text())?.[1];
+  return to === undefined ? null : new URL(unescape(to));
 }
+export async function codeFrom(res: Response): Promise<string> {
+  expect(res.status, await res.clone().text()).toBe(200);
+  return (await leavesTo(res))!.searchParams.get("code")!;
+}
+/** The audit rows of the endings nobody asked for, as [connection, reason]. */
+export const recordedEndings = async (): Promise<Array<[string, string]>> => {
+  const rows = await db.prepare("SELECT * FROM audit_events WHERE action = 'mcp.app_disconnected'").all<Json>();
+  return (rows.results ?? []).map((row) => {
+    const metadata = JSON.parse(String(row.metadata_json)) as Json;
+    return [String(metadata.grantId), String(metadata.reason ?? "by the person")];
+  });
+};
 
 export async function mcp(
   bearer: string | null,
   method: string,
   params: Json = {},
   origin = ORIGIN,
+  headers: Record<string, string> = {},
 ): Promise<{ status: number; json: Json; headers: Headers }> {
   const res = await send(`${origin}/mcp`, {
     method: "POST",
-    headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) },
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      ...(bearer ? { authorization: `Bearer ${bearer}` } : {}),
+      ...headers,
+    },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
   });
   return { status: res.status, json: (await res.json()) as Json, headers: res.headers };

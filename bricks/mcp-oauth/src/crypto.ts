@@ -43,7 +43,7 @@ export async function sha256Hex(text: string): Promise<string> {
 }
 
 /** What a MAC is for. Each use has its own label, so a value made for one is worthless for another. */
-export type MacPurpose = "client" | "code" | "refresh" | "consent" | "disconnect" | "stamp";
+export type MacPurpose = "client" | "code" | "refresh" | "access" | "consent" | "disconnect" | "stamp";
 
 function macKey(secret: string): ReturnType<typeof crypto.subtle.importKey> {
   return crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
