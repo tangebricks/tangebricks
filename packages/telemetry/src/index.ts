@@ -1343,6 +1343,40 @@ export async function upsertRunRecord(db: D1Like, run: RunRecord, writeOptions: 
   await refuseIdCollision(db, result, "px_runs", "run_id", parsed.runId, parsed.workspaceId, projectId);
 }
 
+/**
+ * Takes a run id for a run that is about to start, as its first record. False when a run of any project or workspace has the
+ * id already: the insert is one statement, so of two requests at the same moment one gets it.
+ */
+export async function claimRunId(
+  db: D1Like,
+  run: Pick<RunRecord, "runId" | "workflowId" | "revision" | "triggerType" | "workspaceId" | "retryOfRunId">,
+  writeOptions: TelemetryWriteOptions = {},
+): Promise<boolean> {
+  await ensureTelemetryTables(db);
+  try {
+    const result = await db
+      .prepare(
+        `INSERT INTO px_runs (run_id, workflow_id, revision, trigger_type, workspace_id, status, retry_of_run_id, started_at, project_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, 'running', ?6, ?7, ?8)`,
+      )
+      .bind(
+        run.runId,
+        run.workflowId,
+        run.revision,
+        run.triggerType,
+        run.workspaceId,
+        run.retryOfRunId ?? null,
+        new Date().toISOString(),
+        nonEmpty(writeOptions.projectId) ?? null,
+      )
+      .run();
+    return Number(result?.meta?.changes ?? 1) > 0;
+  } catch (error) {
+    if (/UNIQUE|PRIMARY KEY/i.test(error instanceof Error ? error.message : String(error))) return false;
+    throw error;
+  }
+}
+
 export interface InsertStepEventOptions extends TelemetryWriteOptions {
   envName?: string;
   captureStepIoInProd?: boolean;
