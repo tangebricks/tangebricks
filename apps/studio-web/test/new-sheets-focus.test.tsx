@@ -25,7 +25,9 @@ function PromoteHost() {
   return (
     <>
       <Menu trigger={<Button aria-label="Environment">Sandbox</Button>} items={[{ label: "Move to your account", onSelect: () => setOpen(true) }]} />
-      {open ? <PromoteSheet project="acme-saas" orgId="org_1" onClose={() => setOpen(false)} onPromoted={() => {}} /> : null}
+      {open ? (
+        <PromoteSheet sandbox={{ buildHash: "b", deployedRev: 1 }} project="acme-saas" orgId="org_1" onClose={() => setOpen(false)} onPromoted={() => {}} />
+      ) : null}
     </>
   );
 }

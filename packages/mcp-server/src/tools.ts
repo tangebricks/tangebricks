@@ -33,6 +33,7 @@ import {
 import type { ActionableIssue, BlueprintState, BlueprintValidationError, IssueEnrichmentContext, Op, OpType, SemanticDiff } from "@tangebricks/blueprint";
 import { entitySchema, parseEntities, relationKeyHint, validateGraph } from "@tangebricks/sdk";
 import type { D1Like } from "@tangebricks/sdk";
+import { runPlannedDeploy } from "./deploy-route.ts";
 import { storeBuild } from "./store.ts";
 import type { BlueprintAuthor, BlueprintClient, BlueprintConflictError, SettingValue } from "./store.ts";
 
@@ -2903,7 +2904,8 @@ const deployPlan: Tool = {
           return buildDeployBlockerActionableIssue(msg, { connectionsUrl });
         });
         // Story 1.19: names only, never a value: which secrets the approved deploy generates and which are optional.
-        const planSecrets = Array.isArray(body.secrets) ? (body.secrets as Array<{ name?: unknown; status?: unknown }>) : [];
+        const planSecrets = Array.isArray(body.secrets) ? (body.secrets as Array<{ name?: unknown; status?: unknown; savedFor?: unknown }>) : [];
+        const fromPreview = targetEnv === "production" ? planSecrets.filter((s) => s.status === "present" && s.savedFor === "preview") : [];
         const secretNamesWith = (status: string) => planSecrets.filter((s) => s.status === status).map((s) => String(s.name));
         return ok({
           project: args.project,
@@ -2919,6 +2921,7 @@ const deployPlan: Tool = {
           blockers: actionableBlockers,
           issues: actionableBlockers,
           ...(secretNamesWith("will_generate").length > 0 ? { willGenerateSecrets: secretNamesWith("will_generate") } : {}),
+          ...(fromPreview.length > 0 ? { secretsFromPreview: fromPreview.map((s) => String(s.name)) } : {}),
           ...(secretNamesWith("optional_missing").length > 0 ? { optionalSecretsNotConfigured: secretNamesWith("optional_missing") } : {}),
           destructiveWarnings:
             typeof body.d1 === "object" && body.d1 !== null && Array.isArray((body.d1 as { destructiveWarnings?: unknown[] }).destructiveWarnings)
@@ -3131,7 +3134,7 @@ async function upgradeReviewOf(
 const deployApply: Tool = {
   name: "deploy_apply",
   description:
-    "Execute planned deployment to target. Generated secrets are created on approval (preview only, never shown); a missing required secret is provided by the owner in Studio. acknowledgeUpgrades as in deploy_plan; the owner approves them. rollbackTo: roll the code back (data kept); restoreData also restores the data (owner-approved).",
+    "Execute planned deployment to target; production gets what preview runs. Generated secrets are created on approval (preview only, never shown); a missing required secret is provided by the owner in Studio. acknowledgeUpgrades as in deploy_plan; the owner approves them. rollbackTo: roll the code back (data kept); restoreData also restores the data (owner-approved).",
   input: z.strictObject({
     project: projectName,
     env: z.enum(["preview", "production"]).optional(),
@@ -3176,21 +3179,16 @@ const deployApply: Tool = {
       return rollbackViaStudio(studioRequest, { ...args, rollbackTo: args.rollbackTo }, targetEnv, false);
     }
     if (studioRequest) {
-      const res = await studioRequest(`/api/projects/${encodeURIComponent(args.project)}/environments/${encodeURIComponent(targetEnv)}/deploy`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          planId: effectivePlanId,
-          ...(args.rev !== undefined ? { rev: args.rev } : {}),
-          ...(args.confirmDestructive !== undefined ? { confirmDestructive: args.confirmDestructive } : {}),
-          ...(args.confirmedMigrationNames !== undefined ? { confirmedMigrationNames: args.confirmedMigrationNames } : {}),
-          ...(args.approvalId !== undefined ? { approvalId: args.approvalId } : {}),
-          ...(args.acknowledgeUpgrades !== undefined ? { acknowledgeUpgrades: args.acknowledgeUpgrades } : {}),
-        }),
+      const { ok: deployed, body } = await runPlannedDeploy(studioRequest, args.project, targetEnv, {
+        planId: effectivePlanId,
+        ...(args.rev !== undefined ? { rev: args.rev } : {}),
+        ...(args.confirmDestructive !== undefined ? { confirmDestructive: args.confirmDestructive } : {}),
+        ...(args.confirmedMigrationNames !== undefined ? { confirmedMigrationNames: args.confirmedMigrationNames } : {}),
+        ...(args.approvalId !== undefined ? { approvalId: args.approvalId } : {}),
+        ...(args.acknowledgeUpgrades !== undefined ? { acknowledgeUpgrades: args.acknowledgeUpgrades } : {}),
       });
-      const body = (await res.json()) as Record<string, unknown>;
       const errCode = (body.error as { code?: string } | undefined)?.code;
-      if (res.ok) {
+      if (deployed) {
         const envObj = typeof body.environment === "object" && body.environment !== null ? (body.environment as Record<string, unknown>) : {};
         // Story 0.9 (R-F): report only what studio returned. A missing status or deployment id is an
         // error, never a default "deployed" or an invented id.

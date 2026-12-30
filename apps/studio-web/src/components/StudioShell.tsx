@@ -650,6 +650,8 @@ export function StudioShell({ children }: StudioShellProps = {}) {
         <PromoteSheet
           project={displayProjectName}
           orgId={activeOrg?.id ?? null}
+          sandbox={topBarSandbox}
+          onOutdated={() => window.dispatchEvent(new CustomEvent("studio:environments-updated"))}
           onClose={() => setPromoteOpen(false)}
           onPromoted={(answer) => {
             setTopBarSandbox(null);

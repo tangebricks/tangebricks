@@ -32,8 +32,11 @@ export interface AccountWriteRules {
   replacedBy: (stored: string) => Promise<"same" | "done" | null>;
   /** Told after a password was stored. */
   onPassword: (hash: string) => void;
-  /** The user whose sessions end with this password change, if it signs the others out. */
-  signingOut: () => string | undefined;
+  /**
+   * Story 14.15: how this request's new password ends the user's sessions: "with" it, in the statement batch that writes it (a
+   * change that signs the others out), or "before" it (a reset). The connected apps end together with them either way.
+   */
+  sessionsEnd: () => "with" | "before" | undefined;
   /** Told of each user the request makes. */
   onNewUser: (user: { id: string; email: string; emailVerified: boolean }) => void;
   /** Whether this request made that user, with an email nobody has proven. */
@@ -101,6 +104,9 @@ export function checkedWrites(database: Database, db: D1Like, rules: AccountWrit
     ...(rules.connectedApps?.allButStatements(db, userId, "", onlyIf) ?? []),
   ];
 
+  /** The user whose sessions end with the password this request writes. */
+  let signingOut: string | undefined;
+
   /** Changes a stored password while the account has the email, and the password, the request read. */
   const updatePassword = async (where: Write["where"], hash: string): Promise<number> => {
     const value = (field: string) => where.find((clause) => clause.field === field)?.value;
@@ -112,8 +118,8 @@ export function checkedWrites(database: Database, db: D1Like, rules: AccountWrit
       `"providerId" = 'credential' AND "accountId" = "userId" AND (?1 IS NULL OR "id" = ?1) AND (?2 IS NULL OR "userId" = ?2) ` +
       `AND (?3 IS NULL OR EXISTS (SELECT 1 FROM "user" u WHERE u."id" = "account"."userId" AND u."email" = ?3))`;
     // The new hash counts too: it is there when the first answer was lost and the statement runs again.
-    const user = rules.signingOut();
-    /** Better Auth ended the sessions before the write: once more with it, for a sign-in with the old password since. */
+    const user = signingOut;
+    /** The sessions and the connected apps end in the batch that writes, so a change that fails ends nothing. */
     const endOthers = (now: string) =>
       user === undefined ? [] : endAll(user, "", { sql: 'EXISTS (SELECT 1 FROM "account" WHERE "userId" = ? AND "password" = ?)', values: [user, now] });
     const write = async (expected: string | null) => {
@@ -201,7 +207,16 @@ export function checkedWrites(database: Database, db: D1Like, rules: AccountWrit
           return remove(query);
         },
         deleteMany: async (query: Parameters<Adapter["deleteMany"]>[0]) => {
-          if (revoking?.what !== "all" || query.model !== "session") return inner.deleteMany(query);
+          if (query.model !== "session") return inner.deleteMany(query);
+          const ends = rules.sessionsEnd();
+          const userId = query.where.length === 1 && query.where[0]!.field === "userId" ? String(query.where[0]!.value) : undefined;
+          if (ends && userId !== undefined) {
+            // Better Auth asks for this before it writes the password; what comes between can fail.
+            if (ends === "with") signingOut = userId;
+            else await withD1Retry(() => db.batch(endAll(userId, "", { sql: "1", values: [] })));
+            return 0;
+          }
+          if (revoking?.what !== "all") return inner.deleteMany(query);
           // Every session went with it. A second delete could only end one made since, without the apps connected in it.
           await revokeWithApps(db, revoking);
           return 0;

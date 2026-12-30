@@ -189,7 +189,10 @@ export function planChecks(plan: DeployPlanPayload, project: string, named?: Nam
         id: `secret-${secret.name}`,
         status: "ok",
         word: COPY.words.set,
-        sentence: COPY.secretPresent(secret.name, brick),
+        sentence:
+          plan.promotedFromEnv === "preview" && secret.savedFor === "preview"
+            ? COPY.secretFromPreview(secret.name, brick)
+            : COPY.secretPresent(secret.name, brick),
         name: secret.name,
         brick,
         missing: false,
