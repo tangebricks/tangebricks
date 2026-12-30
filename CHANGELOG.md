@@ -23,6 +23,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Studio: a new value for a secret or connection keeps the rest.** Its workspace, environment, scopes, auth type and
+  header settings stay unless the request names them, and the audit row lists what a request changed. One key no longer
+  replaces a connection made by signing in, or one that holds several values: Studio says so and the old one keeps
+  working. A value saved through Connections is also what the next deploy gets. A sign-in or a token refresh that finishes
+  after someone changed or deleted the connection leaves it as it is now. If you gave a new value to a connection
+  limited to one workspace, check its workspace and save it again with the one you want.
+- **Studio: a deploy gets only the secrets saved for its environment.** `envScope` (`all`, `preview`, `production` or
+  `sandbox`) now holds for the preview, the sandbox and runs inside Studio too. Studio's own page saves secrets for every
+  environment, so this changes something only for secrets saved through the API with another one. A deploy that needs one
+  saved for another environment stops and names it; an optional one is named in the plan, a sandbox deploy lists what it
+  left out. To use it everywhere, save it again with `envScope: "all"`. Other names for an environment are refused.
+- **Studio says when a secret was saved but not bound, or could not be unbound.** A secret that can't be unbound is not
+  deleted, and refused deletes are in the audit log.
 - **Studio keeps no GitHub token, and links a GitHub account to one user.** Studio signs people in with GitHub and never
   used the token it got, so it no longer stores one. The first request after you deploy the new Studio clears stored
   tokens and merges a user's duplicate GitHub links; nobody is signed out. `/api/auth/get-access-token`,

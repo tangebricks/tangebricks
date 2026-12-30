@@ -1758,6 +1758,8 @@ interface DeployPlanSecretCheckPayload {
   status: "present" | "missing" | "will_generate" | "optional_missing";
   optional?: boolean;
   generate?: "random-32-bytes";
+  /** The secret has a value, saved for this environment only ("production", say), so this one doesn't get it. */
+  savedFor?: string;
 }
 
 interface DeployPlanBlockerPayload {

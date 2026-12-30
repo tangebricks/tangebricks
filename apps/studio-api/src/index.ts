@@ -161,6 +161,18 @@ import type {
 
 import { computeSecretKeyHint, decryptSecretValue, deriveAesGcmVaultKey, encryptSecretValue } from "./secrets-vault.ts";
 import type { SealedSecretRecord } from "./secrets-vault.ts";
+import { matchSecretsFor, planWithSecretScopes, runPlace, SecretScopeSchema, secretServes, secretsLeftOutOfRun } from "./secret-scope.ts";
+import {
+  auditOfWrite,
+  changedMeanwhile,
+  credentialsForConnection,
+  readHeldSecret,
+  signInBasis,
+  signInRefusal,
+  writeSecret,
+  writeSecretRefs,
+} from "./secret-writes.ts";
+import type { BlueprintWriteAnswer, SecretWrite } from "./secret-writes.ts";
 import { realUploadCompatibilityFlags, storeGeneratedSecrets } from "./generated-secrets.ts";
 import { changedUploadSecrets, secretValueHashes } from "./deploy-secrets.ts";
 import { composeOrRefuse, composedBundleParts, kitRecordOf, kitsForDeploy, promotedKitHash } from "./deploy-kits.ts";
@@ -362,7 +374,6 @@ import {
   isTenantWorkspaceId,
   normalizeNodePortOutput,
   unsealConnectionCredentials,
-  upsertSealedConnection,
 } from "@tangebricks/runtime";
 import type { StepRehearsalResult, WorkflowRunResponse } from "@tangebricks/runtime";
 import { projectRuntime } from "./project-runtime.ts";
@@ -790,11 +801,12 @@ const ImportBodySchema = z.strictObject({
 const UpsertConnectionBodySchema = z.object({
   ref: z.string().min(1).max(128),
   app: z.string().min(1).max(120),
-  authType: z.enum(["oauth2", "apiKey", "bearer", "basic", "webhookSecret", "api-key", "webhook-secret"]).default("apiKey"),
+  authType: z.enum(["oauth2", "apiKey", "bearer", "basic", "webhookSecret", "api-key", "webhook-secret"]).optional(),
   label: z.string().min(1).max(120).optional(),
-  envScope: z.string().min(1).max(60).default("preview"),
-  workspaceId: z.string().min(1).max(120).default("default"),
-  scopes: z.array(z.string()).default([]),
+  // Story 14.27: a field left out keeps what the connection already has.
+  envScope: SecretScopeSchema.optional(),
+  workspaceId: z.string().min(1).max(120).optional(),
+  scopes: z.array(z.string()).optional(),
   value: z.string().min(1).max(8192).optional(),
   credentials: z.record(z.string(), z.unknown()).optional(),
   expiresAt: z.string().nullable().optional(),
@@ -4205,18 +4217,34 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
     const oauthCfg = getIntegrationOAuthConfig(appSlug);
     if (!oauthCfg) return c.json(OAUTH_APP_NOT_CONFIGURED(appSlug), 400);
+    const rawRef =
+      c.req.query("ref") ?? (typeof rawBody.ref === "string" && rawBody.ref.trim() ? rawBody.ref.trim() : `sec_${appSlug.replace(/[^a-z0-9_]/g, "_")}_oauth`);
+    // Story 14.27: signing in again keeps the connection's label, environment and workspace unless the request names them.
+    await ensureConnectionsTable(db);
+    const held = await readHeldSecret(db, project, rawRef);
+    const { kept } = held;
     const requestedScopesRaw = c.req.query("scopes") ?? (Array.isArray(rawBody.scopes) ? (rawBody.scopes as string[]).join(",") : undefined);
     const scopes = requestedScopesRaw
       ? requestedScopesRaw
           .split(/[,\s]+/)
           .map((s) => s.trim())
           .filter(Boolean)
-      : oauthCfg.defaultScopes;
-
-    const rawRef =
-      c.req.query("ref") ?? (typeof rawBody.ref === "string" && rawBody.ref.trim() ? rawBody.ref.trim() : `sec_${appSlug.replace(/[^a-z0-9_]/g, "_")}_oauth`);
-    const label = c.req.query("label") ?? (typeof rawBody.label === "string" && rawBody.label.trim() ? rawBody.label.trim() : `${appSlug} OAuth2 Connection`);
-    const envScope = c.req.query("env") ?? (typeof rawBody.envScope === "string" && rawBody.envScope.trim() ? rawBody.envScope.trim() : "preview");
+      : kept?.authType === "oauth2" && kept.scopes.length > 0
+        ? kept.scopes
+        : oauthCfg.defaultScopes;
+    const refusal = signInRefusal(held, rawRef);
+    if (refusal) return c.json({ error: refusal.error }, refusal.status);
+    const label =
+      c.req.query("label") ??
+      (typeof rawBody.label === "string" && rawBody.label.trim() ? rawBody.label.trim() : (kept?.label ?? `${appSlug} OAuth2 Connection`));
+    const namedScope =
+      c.req.query("env") ?? (typeof rawBody.envScope === "string" && rawBody.envScope.trim() ? rawBody.envScope.trim() : (kept?.envScope ?? "preview"));
+    const parsedScope = SecretScopeSchema.safeParse(namedScope);
+    // A scope kept from before scopes were checked is not the request's mistake.
+    if (!parsedScope.success && namedScope !== kept?.envScope) {
+      return c.json({ error: { code: "VALIDATION_FAILED", message: parsedScope.error.issues[0]!.message } }, 422);
+    }
+    const envScope = parsedScope.data ?? namedScope;
     // Story 1.17: trimmed; `default` (the project-shared bucket) or one of the project's own preview workspaces.
     const connectionWorkspace = await resolveConnectionWorkspace({
       studioDb: db,
@@ -4225,7 +4253,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       requested: c.req.query("workspaceId") ?? rawBody.workspaceId,
     });
     if (!connectionWorkspace.ok) return connectionWorkspace.response;
-    const workspaceId = connectionWorkspace.workspaceId;
+    const namesWorkspace = Boolean(c.req.query("workspaceId") ?? rawBody.workspaceId);
+    const workspaceId = namesWorkspace ? connectionWorkspace.workspaceId : (kept?.workspaceId ?? "default");
 
     // The provider sends the code only to Studio's own callback: a caller-supplied redirect elsewhere is refused.
     const redirectUri = studioOAuthCallbackUrl(c.req.url, appSlug);
@@ -4234,7 +4263,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       return c.json({ error: { code: "OAUTH_REDIRECT_URI_INVALID", message: "The OAuth redirect must be Studio's own callback URL" } }, 400);
     }
 
-    const state = `st_${generateRandomBase64Url(24)}`;
+    const state = `st_${generateRandomBase64Url(24)}.${await signInBasis(held)}`;
     const codeVerifier = generateRandomBase64Url(32);
     const codeChallenge = await computePkceS256Challenge(codeVerifier);
     const nowMs = Date.now();
@@ -4406,6 +4435,10 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       );
     }
 
+    // Story 14.27: the connection must still be what this sign-in started from (see signInBasis).
+    const held = await readHeldSecret(db, stateRow.project_id, stateRow.ref);
+    if (stateRow.state.split(".")[1] !== (await signInBasis(held))) return c.json(changedMeanwhile(stateRow.ref), 409);
+
     const oauthCfg = getIntegrationOAuthConfig(appSlug);
     if (!oauthCfg) return c.json(OAUTH_APP_NOT_CONFIGURED(appSlug), 400);
     const oauthFetcher = c.env.__OAUTH_FETCHER ?? globalThis.fetch;
@@ -4497,71 +4530,30 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
     const expiresAtIso = new Date(nowMs + expiresInSec * 1000).toISOString();
-    const connKeySecret = c.env.PX_CONN_KEY ?? c.env.PX_VAULT_KEY ?? c.env.BETTER_AUTH_SECRET;
-    const envDb = db;
-
-    const sealedMeta = await upsertSealedConnection(
-      envDb,
-      {
-        ref: stateRow.ref,
-        projectId: stateRow.project_id,
-        envName: stateRow.env_scope === "production" ? "production" : "preview",
-        workspaceId: stateRow.workspace_id,
-        app: appSlug,
-        authType: "oauth2",
-        label: stateRow.label,
-        scopes,
-        credentials: {
-          accessToken,
-          ...(refreshToken ? { refreshToken } : {}),
-          tokenType,
-          expiresAt: expiresAtIso,
-          scopes,
-        },
-        status: "connected",
-        expiresAt: expiresAtIso,
-        lastCheckedAt: nowIso,
-      },
-      connKeySecret,
-    );
-
+    const write: SecretWrite = {
+      ref: stateRow.ref,
+      app: appSlug,
+      authType: "oauth2",
+      label: stateRow.label,
+      envScope: stateRow.env_scope,
+      workspaceId: stateRow.workspace_id,
+      scopes,
+      credentials: { accessToken, ...(refreshToken ? { refreshToken } : {}), tokenType, expiresAt: expiresAtIso, scopes },
+      expiresAt: expiresAtIso,
+      authorizedAt: nowIso,
+      vault: null,
+    };
+    const saved = await writeSecret({
+      env: c.env,
+      project: stateRow.project_id,
+      orgId: stateRow.org_id,
+      userId: stateRow.created_by,
+      held,
+      write,
+      nowIso,
+    });
+    if (!saved.ok) return c.json(changedMeanwhile(stateRow.ref), 409);
     const connId = `conn_${stateRow.project_id}_${stateRow.ref}`;
-    await db
-      .prepare(
-        `INSERT INTO studio_connections_metadata (
-           id, org_id, project_id, ref, app, auth_type, label, env_scope, scopes_json,
-           status, expires_at, last_checked_at, key_hint, created_by, updated_at, authorized_at
-         ) VALUES (?, ?, ?, ?, ?, 'oauth2', ?, ?, ?, 'connected', ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(project_id, ref) DO UPDATE SET
-           app = excluded.app,
-           auth_type = 'oauth2',
-           label = excluded.label,
-           env_scope = excluded.env_scope,
-           scopes_json = excluded.scopes_json,
-           status = 'connected',
-           expires_at = excluded.expires_at,
-           last_checked_at = excluded.last_checked_at,
-           key_hint = excluded.key_hint,
-           updated_at = excluded.updated_at,
-           authorized_at = excluded.authorized_at`,
-      )
-      .bind(
-        connId,
-        stateRow.org_id,
-        stateRow.project_id,
-        stateRow.ref,
-        appSlug,
-        stateRow.label,
-        stateRow.env_scope,
-        JSON.stringify(scopes),
-        expiresAtIso,
-        nowIso,
-        sealedMeta.keyHint,
-        stateRow.created_by,
-        nowIso,
-        nowIso,
-      )
-      .run();
 
     await db
       .prepare(
@@ -4583,7 +4575,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         authType: "oauth2",
         scopes,
         expiresAt: expiresAtIso,
-        keyHint: sealedMeta.keyHint,
+        keyHint: saved.keyHint,
+        ...auditOfWrite(held, write),
       },
     });
 
@@ -4602,7 +4595,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           status: "connected",
           expiresAt: expiresAtIso,
           lastCheckedAt: nowIso,
-          keyHint: sealedMeta.keyHint,
+          keyHint: saved.keyHint,
           updatedAt: nowIso,
           authorizedAt: nowIso,
         },
@@ -4935,22 +4928,22 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       requested: data.workspaceId,
     });
     if (!connectionWorkspace.ok) return connectionWorkspace.response;
-    const rawValue = data.value ?? "";
-    const credentialsPayload: Record<string, unknown> = data.credentials
-      ? { ...data.credentials }
-      : data.authType === "webhookSecret" || data.authType === "webhook-secret"
-        ? { webhookSecret: rawValue, signingSecret: rawValue, secret: rawValue }
-        : data.authType === "bearer" || data.authType === "oauth2"
-          ? { accessToken: rawValue, token: rawValue }
-          : { apiKey: rawValue, token: rawValue };
+    await ensureConnectionsTable(db);
+    const held = await readHeldSecret(db, project, data.ref);
+    const connKeySecret = c.env.PX_CONN_KEY ?? c.env.PX_VAULT_KEY ?? c.env.BETTER_AUTH_SECRET;
+    const authType = data.authType ?? held.kept?.authType ?? "apiKey";
+    const envScope = data.envScope ?? held.kept?.envScope ?? "preview";
+    const next = await credentialsForConnection(held, { ref: data.ref, authType, value: data.value, credentials: data.credentials }, connKeySecret);
+    if (!next.ok) return c.json({ error: next.error }, next.status);
+    const credentialsPayload = next.credentials;
 
     const activeSandboxForConn = await db
       .prepare("SELECT sandbox_id FROM studio_sandboxes WHERE project_id = ? AND status = 'active' LIMIT 1")
       .bind(project)
       .first<{ sandbox_id: string }>();
 
-    if (activeSandboxForConn || data.envScope === "sandbox") {
-      const checkPayloadStr = `${rawValue} ${JSON.stringify(credentialsPayload)}`;
+    if (activeSandboxForConn || envScope === "sandbox") {
+      const checkPayloadStr = `${data.value ?? ""} ${JSON.stringify(credentialsPayload)}`;
       const livePaymentCheck = isLivePaymentCredential(`${data.ref}:${data.app}:${data.label ?? ""}`, checkPayloadStr);
       if (livePaymentCheck.blocked) {
         return c.json(
@@ -4966,65 +4959,20 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
 
     const nowIso = new Date().toISOString();
-    const connKeySecret = c.env.PX_CONN_KEY ?? c.env.PX_VAULT_KEY ?? c.env.BETTER_AUTH_SECRET;
-    const envDb = db;
-    const label = data.label ?? `${data.app} (${data.authType})`;
-
-    const sealedMeta = await upsertSealedConnection(
-      envDb,
-      {
-        ref: data.ref,
-        projectId: project,
-        envName: data.envScope === "production" ? "production" : "preview",
-        workspaceId: connectionWorkspace.workspaceId,
-        app: data.app,
-        authType: data.authType,
-        label,
-        scopes: data.scopes,
-        credentials: credentialsPayload,
-        status: "connected",
-        expiresAt: data.expiresAt ?? null,
-        lastCheckedAt: nowIso,
-      },
-      connKeySecret,
-    );
-
-    const connId = `conn_${project}_${data.ref}`;
-    await db
-      .prepare(
-        `INSERT INTO studio_connections_metadata (
-           id, org_id, project_id, ref, app, auth_type, label, env_scope, scopes_json,
-           status, expires_at, last_checked_at, key_hint, created_by, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'connected', ?, ?, ?, ?, ?)
-         ON CONFLICT(project_id, ref) DO UPDATE SET
-           app = excluded.app,
-           auth_type = excluded.auth_type,
-           label = excluded.label,
-           env_scope = excluded.env_scope,
-           scopes_json = excluded.scopes_json,
-           status = 'connected',
-           expires_at = excluded.expires_at,
-           last_checked_at = excluded.last_checked_at,
-           key_hint = excluded.key_hint,
-           updated_at = excluded.updated_at`,
-      )
-      .bind(
-        connId,
-        authz.orgId,
-        project,
-        data.ref,
-        data.app,
-        data.authType,
-        label,
-        data.envScope,
-        JSON.stringify(data.scopes),
-        data.expiresAt ?? null,
-        nowIso,
-        sealedMeta.keyHint,
-        resolved.caller.userId,
-        nowIso,
-      )
-      .run();
+    const write: SecretWrite = {
+      ref: data.ref,
+      app: data.app,
+      authType,
+      label: data.label ?? held.kept?.label ?? `${data.app} (${authType})`,
+      envScope,
+      workspaceId: data.workspaceId === undefined ? (held.kept?.workspaceId ?? "default") : connectionWorkspace.workspaceId,
+      scopes: data.scopes ?? held.kept?.scopes ?? [],
+      credentials: credentialsPayload,
+      expiresAt: data.expiresAt ?? null,
+      vault: next.vault,
+    };
+    const saved = await writeSecret({ env: c.env, project, orgId: authz.orgId, userId: resolved.caller.userId, held, write, nowIso });
+    if (!saved.ok) return c.json(changedMeanwhile(data.ref), 409);
 
     await db
       .prepare(
@@ -5043,71 +4991,55 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       details: {
         ref: data.ref,
         app: data.app,
-        authType: data.authType,
-        keyHint: sealedMeta.keyHint,
+        keyHint: saved.keyHint,
+        ...auditOfWrite(held, write),
       },
     });
 
-    let bindResponsePayload: Record<string, unknown> | null = null;
+    const connection = {
+      id: `conn_${project}_${data.ref}`,
+      ref: data.ref,
+      project,
+      app: data.app,
+      authType,
+      label: write.label,
+      envScope,
+      scopes: write.scopes,
+      status: "connected",
+      expiresAt: write.expiresAt,
+      lastCheckedAt: nowIso,
+      keyHint: saved.keyHint,
+      updatedAt: nowIso,
+    };
+    let bound: BlueprintWriteAnswer = {};
     if (data.bindTarget) {
       const target = data.bindTarget;
-      const stub = getBlueprintStub(c.env, project);
-      const bindOp = {
-        opId: `bind-conn-${data.ref}-${target.targetId}-${Date.now()}`,
-        type: "bind_secret_ref",
-        targetKind: target.targetKind === "node" ? "connection" : target.targetKind,
-        targetId: target.targetId,
-        secretName: target.secretName,
+      const bind = await writeSecretRefs({
+        env: c.env,
+        project,
+        orgId: authz.orgId,
+        role: authz.role,
+        caller: resolved.caller,
+        action: "secret.bind",
         ref: data.ref,
-      };
-      const doRes = await stub.fetch("http://blueprint-do/ops", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-studio-caller-role": authz.role,
-        },
-        body: JSON.stringify({
-          project,
-          orgId: authz.orgId,
-          callerRole: authz.role,
-          author: resolved.caller.author,
-          summary: `Bind connection ${data.ref} to ${target.targetKind} ${target.targetId}`,
-          ops: [bindOp],
-        }),
+        summary: `Bind connection ${data.ref} to ${target.targetKind} ${target.targetId}`,
+        ops: [
+          {
+            opId: `bind-conn-${data.ref}-${target.targetId}-${Date.now()}`,
+            type: "bind_secret_ref",
+            targetKind: target.targetKind === "node" ? "connection" : target.targetKind,
+            targetId: target.targetId,
+            secretName: target.secretName,
+            ref: data.ref,
+          },
+        ],
+        refusal: { code: "SECRET_SAVED_NOT_BOUND", message: `"${data.ref}" is saved, but ${target.targetId} does not use it yet: it could not be bound.` },
       });
-      if (doRes.status === 200) {
-        bindResponsePayload = (await doRes.json()) as Record<string, unknown>;
-      }
+      if (!bind.ok) return c.json({ error: bind.error, connection }, bind.status);
+      bound = bind.answer;
     }
 
-    return c.json(
-      {
-        connection: {
-          id: connId,
-          ref: data.ref,
-          project,
-          app: data.app,
-          authType: data.authType,
-          label,
-          envScope: data.envScope,
-          scopes: data.scopes,
-          status: "connected",
-          expiresAt: data.expiresAt ?? null,
-          lastCheckedAt: nowIso,
-          keyHint: sealedMeta.keyHint,
-          updatedAt: nowIso,
-        },
-        ...(bindResponsePayload
-          ? {
-              revision: bindResponsePayload.revision,
-              state: bindResponsePayload.state,
-              semanticHash: bindResponsePayload.semanticHash,
-              readiness: bindResponsePayload.readiness,
-            }
-          : {}),
-      },
-      200,
-    );
+    return c.json({ connection, ...bound }, 200);
   });
 
   app.post("/api/projects/:project/connections/:ref/test", async (c) => {
@@ -5276,52 +5208,29 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         return c.json({ error: { code: "CONNECTION_NOT_FOUND", message: `Connection "${ref}" not found` } }, 404);
       }
       const valStr = typeof rawBody.value === "string" ? rawBody.value : "";
-      const creds: Record<string, unknown> =
-        typeof rawBody.credentials === "object" && rawBody.credentials !== null
-          ? (rawBody.credentials as Record<string, unknown>)
-          : authType === "oauth2"
-            ? {
-                accessToken: valStr,
-                tokenType: "Bearer",
-                expiresAt: new Date(Date.now() + 3600_000).toISOString(),
-              }
-            : { apiKey: valStr, token: valStr };
-      const expiresAt = typeof creds.expiresAt === "string" ? creds.expiresAt : authType === "oauth2" ? new Date(Date.now() + 3600_000).toISOString() : null;
-      let scopes: string[] = [];
-      try {
-        const parsed = JSON.parse(existing?.scopes_json ?? "[]");
-        if (Array.isArray(parsed)) scopes = parsed.map(String);
-      } catch {
-        scopes = [];
-      }
-      const sealedMeta = await upsertSealedConnection(
-        envDb,
+      const held = await readHeldSecret(db, project, ref);
+      const inline = typeof rawBody.credentials === "object" && rawBody.credentials !== null ? (rawBody.credentials as Record<string, unknown>) : undefined;
+      const next = await credentialsForConnection(
+        held,
         {
           ref,
-          projectId: project,
-          envName: existing?.env_name === "production" ? "production" : "preview",
-          workspaceId: existing?.workspace_id ?? "default",
-          app: appSlug,
           authType,
-          label: existing?.label ?? ref,
-          scopes,
-          credentials: creds,
-          status: "connected",
-          expiresAt,
-          lastCheckedAt: nowIso,
+          value: valStr,
+          credentials:
+            inline ??
+            (authType === "oauth2" && existing.auth_type !== "oauth2" && valStr
+              ? { accessToken: valStr, tokenType: "Bearer", expiresAt: new Date(Date.now() + 3600_000).toISOString() }
+              : undefined),
         },
         connKeySecret,
       );
-      await db
-        .prepare(
-          "UPDATE studio_connections_metadata SET status = 'connected', expires_at = ?, last_checked_at = ?, key_hint = ?, updated_at = ? WHERE project_id = ? AND ref = ?",
-        )
-        .bind(expiresAt, nowIso, sealedMeta.keyHint, nowIso, project, ref)
-        .run();
-      await db
-        .prepare("UPDATE studio_secret_vault SET status = 'valid', key_hint = ?, updated_at = ? WHERE project_id = ? AND ref = ?")
-        .bind(sealedMeta.keyHint, nowIso, project, ref)
-        .run();
+      if (!next.ok) return c.json({ error: next.error }, next.status);
+      const creds = next.credentials;
+      const expiresAt = typeof creds.expiresAt === "string" ? creds.expiresAt : authType === "oauth2" ? new Date(Date.now() + 3600_000).toISOString() : null;
+      const { label, envScope, workspaceId, scopes } = held.kept!;
+      const write: SecretWrite = { ref, app: appSlug, authType, label, envScope, workspaceId, scopes, credentials: creds, expiresAt, vault: next.vault };
+      const saved = await writeSecret({ env: c.env, project, orgId: authz.orgId, userId: resolved.caller.userId, held, write, nowIso });
+      if (!saved.ok) return c.json(changedMeanwhile(ref), 409);
       await recordStudioAuditLog(db, {
         orgId: authz.orgId,
         projectId: project,
@@ -5333,8 +5242,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         details: {
           ref,
           app: appSlug,
-          authType,
-          keyHint: sealedMeta.keyHint,
+          keyHint: saved.keyHint,
+          ...auditOfWrite(held, write),
         },
         request: c.req.raw,
       });
@@ -5346,16 +5255,20 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           status: "connected",
           expiresAt,
           lastCheckedAt: nowIso,
-          keyHint: sealedMeta.keyHint,
+          keyHint: saved.keyHint,
         },
         200,
       );
     }
 
+    // Story 14.27: the connection's own workspace, environment and scopes are what the callback saves.
+    const held = await readHeldSecret(db, project, ref);
+    const refusal = signInRefusal(held, ref);
+    if (refusal) return c.json({ error: refusal.error }, refusal.status);
     // For OAuth2 without inline credentials, generate a fresh PKCE state & authorizationUrl AND mark connected if requested in studio local reauth
     const oauthCfg = getIntegrationOAuthConfig(appSlug);
     if (!oauthCfg) return c.json(OAUTH_APP_NOT_CONFIGURED(appSlug), 400);
-    const state = `st_${generateRandomBase64Url(24)}`;
+    const state = `st_${generateRandomBase64Url(24)}.${await signInBasis(held)}`;
     const codeVerifier = generateRandomBase64Url(32);
     const codeChallenge = await computePkceS256Challenge(codeVerifier);
     const redirectUri = studioOAuthCallbackUrl(c.req.url, appSlug);
@@ -5375,7 +5288,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         ref,
         existing?.label ?? `${appSlug} OAuth2`,
         // The callback saves the connection with these: its own scope, so signing in again never shares it wider.
-        existing?.env_name ?? "preview",
+        held.kept?.envScope ?? "preview",
         existing?.workspace_id ?? "default",
         codeVerifier,
         codeChallenge,
@@ -5711,9 +5624,9 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
     // Load and unseal project secrets for preview execution while tracking them for strict redaction
     const vaultRows = await db
-      .prepare("SELECT ref, ciphertext_b64, iv_b64 FROM studio_secret_vault WHERE project_id = ? AND status = 'valid'")
+      .prepare("SELECT ref, ciphertext_b64, iv_b64, env_scope FROM studio_secret_vault WHERE project_id = ? AND status = 'valid'")
       .bind(project)
-      .all<{ ref: string; ciphertext_b64: string; iv_b64: string }>();
+      .all<{ ref: string; ciphertext_b64: string; iv_b64: string; env_scope: string }>();
 
     const vaultKeySecret = c.env.PX_VAULT_KEY ?? c.env.BETTER_AUTH_SECRET;
     const unsealedByRef = new Map<string, string>();
@@ -5722,7 +5635,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     for (const row of vaultRows.results ?? []) {
       try {
         const plaintext = await decryptSecretValue(row.ciphertext_b64, row.iv_b64, vaultKeySecret);
-        unsealedByRef.set(row.ref, plaintext);
+        if (secretServes(row.env_scope, runPlace(targetEnv), { promoted: true })) unsealedByRef.set(row.ref, plaintext); // story 14.27
         if (plaintext.trim().length >= 3) {
           secretValues.add(plaintext);
         }
@@ -5794,6 +5707,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     for (const [ref, plaintext] of unsealedByRef.entries()) {
       rehearsalEnv[ref] = plaintext;
     }
+    Object.assign(rehearsalEnv, secretsLeftOutOfRun(vaultRows.results ?? [], projectState.state?.secretRefs ?? [], targetEnv));
     for (const binding of projectState.state?.secretRefs ?? []) {
       const val = unsealedByRef.get(binding.ref);
       if (val !== undefined) {
@@ -5882,6 +5796,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       env: rehearsalEnv,
       // Story 11.25: stored connections are Studio's (STUDIO_DB), not rows of the project's data store.
       connectionDb: db,
+      separateProduction: true,
       ...(connections ? { connections } : {}),
       pxEnv: targetEnv,
       telemetrySecret,
@@ -6062,9 +5977,9 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
     // Unseal project secrets for runtime execution while tracking all secret values for telemetry redaction
     const vaultRows = await db
-      .prepare("SELECT ref, ciphertext_b64, iv_b64 FROM studio_secret_vault WHERE project_id = ? AND status = 'valid'")
+      .prepare("SELECT ref, ciphertext_b64, iv_b64, env_scope FROM studio_secret_vault WHERE project_id = ? AND status = 'valid'")
       .bind(project)
-      .all<{ ref: string; ciphertext_b64: string; iv_b64: string }>();
+      .all<{ ref: string; ciphertext_b64: string; iv_b64: string; env_scope: string }>();
 
     const vaultKeySecret = c.env.PX_VAULT_KEY ?? c.env.BETTER_AUTH_SECRET;
     const unsealedByRef = new Map<string, string>();
@@ -6073,7 +5988,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     for (const row of vaultRows.results ?? []) {
       try {
         const plaintext = await decryptSecretValue(row.ciphertext_b64, row.iv_b64, vaultKeySecret);
-        unsealedByRef.set(row.ref, plaintext);
+        if (secretServes(row.env_scope, runPlace(targetEnv), { promoted: true })) unsealedByRef.set(row.ref, plaintext); // story 14.27
         if (plaintext.trim().length >= 3) {
           secretValues.add(plaintext);
         }
@@ -6149,6 +6064,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     for (const [ref, plaintext] of unsealedByRef.entries()) {
       runEnv[ref] = plaintext;
     }
+    Object.assign(runEnv, secretsLeftOutOfRun(vaultRows.results ?? [], projectState.state?.secretRefs ?? [], targetEnv));
     for (const binding of projectState.state?.secretRefs ?? []) {
       const val = unsealedByRef.get(binding.ref);
       if (val !== undefined) {
@@ -6230,6 +6146,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       env: runEnv,
       // Story 11.25: stored connections are Studio's (STUDIO_DB), not rows of the project's data store.
       connectionDb: db,
+      separateProduction: true,
       ...(connections ? { connections } : {}),
       pxEnv: targetEnv,
       telemetrySecret,
@@ -6856,10 +6773,11 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       );
     }
 
+    const targetEnv = typeof rawBody.env === "string" && (rawBody.env === "preview" || rawBody.env === "production") ? rawBody.env : "preview";
     const vaultRows = await db
-      .prepare("SELECT ref, ciphertext_b64, iv_b64 FROM studio_secret_vault WHERE project_id = ? AND status = 'valid'")
+      .prepare("SELECT ref, ciphertext_b64, iv_b64, env_scope FROM studio_secret_vault WHERE project_id = ? AND status = 'valid'")
       .bind(project)
-      .all<{ ref: string; ciphertext_b64: string; iv_b64: string }>();
+      .all<{ ref: string; ciphertext_b64: string; iv_b64: string; env_scope: string }>();
 
     const vaultKeySecret = c.env.PX_VAULT_KEY ?? c.env.BETTER_AUTH_SECRET;
     const unsealedByRef = new Map<string, string>();
@@ -6868,7 +6786,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     for (const row of vaultRows.results ?? []) {
       try {
         const plaintext = await decryptSecretValue(row.ciphertext_b64, row.iv_b64, vaultKeySecret);
-        unsealedByRef.set(row.ref, plaintext);
+        if (secretServes(row.env_scope, runPlace(targetEnv), { promoted: true })) unsealedByRef.set(row.ref, plaintext); // story 14.27
         if (plaintext.trim().length >= 3) {
           secretValues.add(plaintext);
         }
@@ -6876,8 +6794,6 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         // Ignore unseal failures
       }
     }
-
-    const targetEnv = typeof rawBody.env === "string" && (rawBody.env === "preview" || rawBody.env === "production") ? rawBody.env : "preview";
 
     // Story 17: brick executors write the app's tables; never into STUDIO_DB.
     const rerunDataDb = await resolveRunDataDb(c.env, db, project, authz.orgId, targetEnv);
@@ -6891,6 +6807,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     for (const [ref, plaintext] of unsealedByRef.entries()) {
       runEnv[ref] = plaintext;
     }
+    Object.assign(runEnv, secretsLeftOutOfRun(vaultRows.results ?? [], targetStatePayload.state?.secretRefs ?? [], targetEnv));
     for (const binding of targetStatePayload.state?.secretRefs ?? []) {
       const val = unsealedByRef.get(binding.ref);
       if (val !== undefined) {
@@ -6956,6 +6873,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       telemetryProjectId: project,
       env: runEnv,
       connectionDb: db,
+      separateProduction: true,
       pxEnv: targetEnv,
       telemetrySecret,
       telemetryWebhookUrl: webhookUrl,
@@ -7928,33 +7846,12 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       }>();
 
     // Story 1.19: a secret Studio generated for preview (env_scope 'preview') never satisfies a direct production plan; only
-    // a promotion from preview carries it over. The owner binds production's own value otherwise.
-    const validVaultRows = (vaultRows.results ?? []).filter(
-      (r) => envName !== "production" || r.env_scope !== "preview" || params.allowPreviewScopedSecrets === true,
-    );
-    const configuredSecretNames = new Set<string>();
-    const configuredSecretValues: Record<string, string> = {};
-
-    for (const req of secretRequirements) {
-      const normalizedSuggestedRef = `sec_${req.name
-        .toLowerCase()
-        .replace(/[^a-z0-9_]+/g, "_")
-        .replace(/^_+|_+$/g, "")}`;
-      // The blueprint's explicit binding wins over any row that merely shares the name: only without one is a row matched by
-      // label or by ref spelling.
-      const matchedRow = req.ref
-        ? validVaultRows.find((r) => r.ref === req.ref)
-        : validVaultRows.find(
-            (r) =>
-              r.label.toUpperCase() === req.name.toUpperCase() ||
-              r.ref.toLowerCase() === req.name.toLowerCase() ||
-              r.ref.toLowerCase() === normalizedSuggestedRef,
-          );
-      if (matchedRow) {
-        configuredSecretNames.add(req.name);
-        configuredSecretValues[req.name] = `sealed:${matchedRow.ref}`;
-      }
-    }
+    // a promotion from preview carries it over. Story 14.27: every scope is honoured (secret-scope.ts).
+    const { matched, elsewhere } = matchSecretsFor(secretRequirements, vaultRows.results ?? [], envName, {
+      promoted: params.allowPreviewScopedSecrets === true,
+    });
+    const configuredSecretNames = new Set(matched.keys());
+    const configuredSecretValues = Object.fromEntries([...matched].map(([name, row]) => [name, `sealed:${row.ref}`]));
 
     const readinessIssues = (current.readiness?.needs ?? []).filter((n) => n.code !== "UNBOUND_BRICK_SECRET" && n.code !== "UNBOUND_CONNECTION");
 
@@ -7978,7 +7875,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       ...(previousLock ? { previousLock } : {}),
     };
 
-    const plan = computeDeployPlan(
+    const computedPlan = computeDeployPlan(
       envRecord.target,
       {
         project,
@@ -8006,6 +7903,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       },
       envState,
     );
+    const plan = planWithSecretScopes(computedPlan, envName, elsewhere);
 
     const preflight = {
       tokenPermissions: {
@@ -8405,16 +8303,19 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     for (const [name, value] of Object.entries(params.configuredSecretValues)) {
       if (!value.startsWith("sealed:")) continue;
       const row = await env.STUDIO_DB.prepare(
-        "SELECT ciphertext_b64, iv_b64 FROM studio_secret_vault WHERE project_id = ? AND ref = ? AND status = 'valid' LIMIT 1",
+        "SELECT ciphertext_b64, iv_b64, env_scope FROM studio_secret_vault WHERE project_id = ? AND ref = ? AND status = 'valid' LIMIT 1",
       )
         .bind(project, value.slice("sealed:".length))
-        .first<{ ciphertext_b64: string; iv_b64: string }>();
+        .first<{ ciphertext_b64: string; iv_b64: string; env_scope: string }>();
       if (!row) {
         throw new StudioDeployRefusal(
           "SECRET_NOT_IN_VAULT",
           `The secret ${name} is bound to ${value.slice("sealed:".length)}, which has no valid row in this project's vault: store it again before deploying.`,
           422,
         );
+      }
+      if (!secretServes(row.env_scope, envName, { promoted: true })) {
+        throw new StudioDeployRefusal("SECRET_NOT_IN_VAULT", `The secret ${name} was saved for ${row.env_scope} only while this deploy ran: plan again.`, 422);
       }
       secrets[name] = await decryptSecretValue(row.ciphertext_b64, row.iv_b64, vaultKey);
     }
@@ -8460,15 +8361,15 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     return `https://${scriptName}.${subdomain}.workers.dev`;
   }
 
-  /** `sealed:<ref>` for each recorded name → ref whose ref still has a valid row in the project's vault; the rest left out. */
-  async function stillValidVaultRefs(db: D1Like, project: string, refs: Record<string, string>): Promise<Record<string, string>> {
+  /** `sealed:<ref>` for each recorded name → ref whose ref still has a valid row for this environment in the project's vault; the rest left out. */
+  async function stillValidVaultRefs(db: D1Like, project: string, envName: DeployEnvName, refs: Record<string, string>): Promise<Record<string, string>> {
     const out: Record<string, string> = {};
     for (const [name, ref] of Object.entries(refs)) {
       const row = await db
-        .prepare("SELECT ref FROM studio_secret_vault WHERE project_id = ? AND ref = ? AND status = 'valid' LIMIT 1")
+        .prepare("SELECT env_scope FROM studio_secret_vault WHERE project_id = ? AND ref = ? AND status = 'valid' LIMIT 1")
         .bind(project, ref)
-        .first<{ ref: string }>();
-      if (row) out[name] = `sealed:${ref}`;
+        .first<{ env_scope: string }>();
+      if (row && secretServes(row.env_scope, envName)) out[name] = `sealed:${ref}`;
     }
     return out;
   }
@@ -10427,7 +10328,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     // Check existing secrets in studio_secret_vault for live payment credentials
     const vaultRows = await db
       .prepare(
-        `SELECT ref, label, app_or_brick, ciphertext_b64, iv_b64
+        `SELECT ref, label, app_or_brick, env_scope, ciphertext_b64, iv_b64
          FROM studio_secret_vault
          WHERE project_id = ? AND status = 'valid'`,
       )
@@ -10436,6 +10337,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         ref: string;
         label: string;
         app_or_brick: string;
+        env_scope: string;
         ciphertext_b64: string;
         iv_b64: string;
       }>();
@@ -10460,6 +10362,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       }
     }
 
+    const secretsLeftOut: Array<{ ref: string; savedFor: string }> = []; // story 14.27: saved for another environment
     for (const row of vaultRows.results ?? []) {
       try {
         const plain = await decryptSecretValue(row.ciphertext_b64, row.iv_b64, vaultKeySecret);
@@ -10475,7 +10378,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
             403,
           );
         }
-        configuredSecretValues[row.ref] = `sealed:${row.ref}`;
+        if (secretServes(row.env_scope, "sandbox")) configuredSecretValues[row.ref] = `sealed:${row.ref}`;
+        else secretsLeftOut.push({ ref: row.ref, savedFor: row.env_scope });
       } catch {
         // Ignore unseal errors
       }
@@ -10620,6 +10524,9 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       }
     }
     const buildFinishedMs = clock();
+    if (secretsLeftOut.length > 0) {
+      buildOutcome.summary += `. Not given to the sandbox: ${secretsLeftOut.map((s) => `${s.ref} (saved for ${s.savedFor} only)`).join(", ")}`;
+    }
 
     const existingActiveSandbox = await db
       .prepare(
@@ -10947,6 +10854,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           // Story 8.10: each step also carries its number in the frames and lastDeploy (the build is step 1 there).
           steps: applyResult.steps.map((step) => ({ ...step, reportedStepOrder: reporter.reportedStepOrder(step.stepOrder) })),
           deployment: applyResult,
+          ...(secretsLeftOut.length > 0 ? { secretsLeftOut } : {}),
           sandbox: summary,
         };
         // Everything that can fail is done: only now is the deploy finished.
@@ -12197,7 +12105,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
             target: envRecord.target,
             // Exactly the vault refs the last deploy resolved each brick secret from (recorded as secretRefs), never a guess by
             // name; a ref no longer in the vault leaves that secret on the Worker untouched (a rollback never deletes a secret).
-            configuredSecretValues: await stillValidVaultRefs(db, project, b.previous.secretRefs ?? {}),
+            configuredSecretValues: await stillValidVaultRefs(db, project, envName, b.previous.secretRefs ?? {}),
             ...(b.state.kitHash ? { kitHash: b.state.kitHash } : {}), // story 11.2: compose with exactly the recorded kit
             appOrigin: await workersDevOriginFor({
               controlPlane,

@@ -269,6 +269,8 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
     sentence: "The app was changed on Cloudflare, but Studio couldn't record it: this environment was removed meanwhile.",
     fix: "Connect Cloudflare again and deploy, or delete the app in Cloudflare.",
   },
+  REPAIR_CHANGED: { sentence: "The environments that need this repair changed, so nothing was removed.", fix: "Look again, then confirm." },
+  INVALID_REPAIR_BODY: { sentence: "Studio couldn't read that repair request.", fix: "Read what is lost first, then send the confirmation it names." },
   ENVIRONMENT_ORG_CONFLICT: {
     sentence: "This project's saved deploy settings are recorded under a different organization, so Studio does not use them.",
     fix: "An owner can remove them through the API (environment-repair), then connect Cloudflare again.",
@@ -293,6 +295,16 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
   INVALID_SECRET_REF: { sentence: "That secret name isn't valid.", fix: "Use capital letters, numbers and underscores." },
   CONNECTION_NOT_FOUND: { sentence: "That connection doesn't exist.", fix: "Set it up in Connections." },
   SECRET_HANDLE_IN_USE: { sentence: "A secret with that name already exists, so Studio didn't overwrite it.", fix: "Save again to use a new name." },
+  SECRET_SAVED_NOT_BOUND: { sentence: "The value is saved, but nothing uses it yet.", fix: "Bind it from the brick or the step that needs it." },
+  SECRET_NOT_UNBOUND: { sentence: "The secret is still in use, so Studio didn't delete it.", fix: "Try again in a moment." },
+  SECRET_CHANGED_MEANWHILE: { sentence: "Someone else changed this secret at the same moment, so nothing was saved.", fix: "Try again." },
+  SECRET_NEEDS_ONE_VALUE: { sentence: "Deploys use this secret as one value, so it can't hold several.", fix: "Save these credentials under another name." },
+  CONNECTION_USES_SIGN_IN: { sentence: "This app is connected by signing in, so a key can't replace it.", fix: "Sign in again from Connections." },
+  CONNECTION_HAS_SEVERAL_VALUES: {
+    sentence: "This connection holds more than one value, so one key can't replace it.",
+    fix: "Connect the app again with all of its values.",
+  },
+  CREDENTIAL_REQUIRED: { sentence: "There's no new value to save.", fix: "Enter the value and save again." },
   // Client-side: the saved secrets couldn't be listed, so a new secret's name can't be checked as free.
   SECRETS_LIST_FAILED: { sentence: "Studio couldn't load the saved secrets.", fix: "Try again in a moment." },
 
