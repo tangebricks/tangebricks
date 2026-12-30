@@ -65,8 +65,8 @@ Studio needs the settings to tell Cloudflare that an access has ended. So ask pe
 
 - The access token and the refresh token, encrypted in the same way as a pasted API token, with a key of their own that `PX_TOKEN_KEK` protects. They are in no answer, log or audit entry.
 - The account the person chose, the rights they gave, who connected it and when, when the access ends, and the client id.
-- For a sign-in that has begun: who began it, in which session and for what, until it is finished. It can be used once, within ten minutes. Studio deletes an unused one when the next sign-in begins.
-- Until the person chooses an account: the names and ids of the accounts they let Studio into. A sign-in without a choice can no longer be used after an hour. Studio ends it, here and at Cloudflare, the next time someone in the organization opens its Cloudflare connections or begins a sign-in.
+- For a sign-in that has begun: who began it, in which session and for what, until it is finished. It can be used once, within ten minutes. Studio deletes an unused one when the next sign-in begins, or in the [daily clean-up](running-a-studio.md#daily-clean-up) when that is on.
+- Until the person chooses an account: the names and ids of the accounts they let Studio into. A sign-in without a choice can no longer be used after an hour. Studio ends it, here and at Cloudflare, in the daily clean-up or the next time someone in the organization opens its Cloudflare connections or begins a sign-in.
 
 A sign-in works for the chosen account only, even when the person let Studio into more.
 

@@ -24,9 +24,9 @@ import type { SandboxDoNamespace, SandboxDoRpc } from "./sandbox-do.ts";
 //  4. A purge never touches a project that exists: every step re-checks that the slug has no projects row, or only the
 //     row of the org that has just claimed it. The Blueprint DO and each sandbox DO make that check and their wipe as
 //     one step; approval requests are deleted before the Blueprint DO (its expiry alarm reads them).
-//  5. Retries: studio-api has no scheduled handler, so org delete retries a few pending markers (fewest attempts
+//  5. Retries: a Studio may run without its daily clean-up, so org delete retries a few pending markers (fewest attempts
 //     first) after its own purges, and project create finishes the purge of the slug it claims. An operator
-//     can go on with all of them (organization-deletion.ts, finishOpenDeletions). A cron is deferred.
+//     can go on with all of them (organization-deletion.ts, finishOpenDeletions).
 // Purges are idempotent: a retry deletes what is left and is a no-op once nothing is.
 //
 // Kept on purpose when one project goes: the audit logs (studio_audit_log, studio_audit_logs) and the onboarding analytics are org-scoped
@@ -237,8 +237,8 @@ export async function purgeDeletedProjects(
 }
 
 /**
- * Retries up to `limit` pending purges, fewest attempts first (studio-api has no scheduled handler yet, so org delete
- * calls this after its own purges). A marker whose slug has since become a project again is dropped: project create
+ * Retries up to `limit` pending purges, fewest attempts first (org delete calls this after its own purges, and
+ * daily-clean-up.ts once a day where the operator turned that on). A marker whose slug has since become a project again is dropped: project create
  * purged before claiming it.
  */
 export async function retryPendingProjectPurges(
@@ -246,6 +246,8 @@ export async function retryPendingProjectPurges(
   options: Omit<PurgeProjectStateOptions, "claimedByOrgId"> = {},
   limit = 3,
   until = Infinity,
+  /** Gets the projects that failed again. */
+  failed: string[] = [],
 ): Promise<string[]> {
   const rows = await env.STUDIO_DB.prepare("SELECT project_id, org_id FROM studio_project_purges ORDER BY attempts ASC, requested_at ASC LIMIT ?")
     .bind(limit)
@@ -262,6 +264,8 @@ export async function retryPendingProjectPurges(
         await env.STUDIO_DB.prepare("DELETE FROM studio_project_purges WHERE project_id = ?").bind(row.project_id).run();
         continue;
       }
+      failed.push(row.project_id);
+      console.error(`purge of project ${row.project_id} failed again:`, error instanceof Error ? error.message : error);
       await recordProjectPurgeFailure(env.STUDIO_DB, row.project_id, row.org_id, error).catch(() => {});
     }
   }
@@ -386,7 +390,7 @@ export async function deleteProject(
   const left = await db.prepare("SELECT org_id FROM projects WHERE project_id = ? LIMIT 1").bind(project).first<{ org_id: string }>();
   if (left) return { deleted: false, reason: left.org_id === orgId ? "DEPLOY_RUNNING" : "PROJECT_NOT_FOUND" };
   const pending = await purgeDeletedProjects(env, [project], orgId, options);
-  // As org delete does: studio-api has no scheduled handler, so a few earlier purges that failed are retried here.
+  // As org delete does: a Studio may run without its daily clean-up, so a few earlier purges that failed are retried here.
   await retryPendingProjectPurges(env, options, 3).catch((error: unknown) => {
     console.error("retry of pending project purges failed:", error instanceof Error ? error.message : error);
   });
