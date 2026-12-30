@@ -393,6 +393,7 @@ export function createTelemetryRoutes() {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         project,
+        orgId: authz.orgId,
         ...(pulledRuns[0] ? { run: pulledRuns[0] } : {}),
         events: persistedEvents,
       }),
