@@ -1,4 +1,6 @@
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
+
+const test = studioTest();
 
 test.describe("Workspace-Scoped Data Browser & Read-Only Production Guardrails (Real Backend)", () => {
   test("enforces workspace_A vs workspace_B row isolation across 20 seeded rows, hides system tables, blocks ledger/production writes, shows the no-data-store state in production, and persists confirmed preview entity edits + audit log across F5 reload", async ({

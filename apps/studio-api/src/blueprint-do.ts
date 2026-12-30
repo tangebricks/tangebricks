@@ -967,7 +967,8 @@ export const MEMBER_REMOVED_CLOSE_CODE = ACCESS_ENDED_CLOSE_CODE;
  * Null in an old row means: `studio_mcp_tokens.project_id` an org-wide token, refused since story 0.15; `issued_at` falls
  * back to `created_at` (11.16); `display_name` none, the slug is shown (11.17).
  * `last_used_at` is 11.12, `last_check_json` a deploy token's last Re-check (11.3), `authorized_at` the last provider
- * sign-in (11.10), `pending_at` a token saved while it lacks a permission (11.11).
+ * sign-in (11.10), `pending_at` a token saved while it lacks a permission (11.11). `unique_id` is what a project's secrets are
+ * derived for (14.37, project-signing.ts): null until first use in a project an older Studio made.
  */
 const STUDIO_ADDED_COLUMNS: readonly AddedColumn[] = [
   { table: "projects", column: "org_id", type: "TEXT NOT NULL DEFAULT 'org_default'" },
@@ -979,6 +980,7 @@ const STUDIO_ADDED_COLUMNS: readonly AddedColumn[] = [
   { table: "studio_org_invites", column: "issued_at", type: "TEXT" },
   { table: "deploy_tokens", column: "pending_at", type: "TEXT" },
   { table: "projects", column: "display_name", type: "TEXT" },
+  { table: "projects", column: "unique_id", type: "TEXT" },
 ];
 
 /**
@@ -1443,7 +1445,11 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     return (await this.ctx.storage.getAlarm()) === null;
   }
 
+  /** How often this object was emptied: an edit committed before that is gone. */
+  private emptied = 0;
+
   public async purgeAllState(): Promise<void> {
+    this.emptied += 1;
     for (const ws of this.ctx.getWebSockets()) {
       try {
         ws.close(1000, "project deleted");
@@ -2543,18 +2549,21 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
       if (db) {
         const orgId = input.orgId ?? (txResult.data as { orgId?: string }).orgId ?? "org_default";
         const { project, revision, semanticHash: hash } = txResult.data;
+        const emptied = this.emptied;
         let gone = false;
         // The revision is committed above, so the row of the project list never fails it; the next change writes it again.
         const { notRecorded } = await recordedAfter(async () => {
           await ensureStudioD1Schema(db);
+          if (this.emptied !== emptied) return;
           const recorded = await db
             .prepare("UPDATE projects SET current_revision = ?, semantic_hash = ?, updated_at = ? WHERE project_id = ? AND org_id = ?")
             .bind(revision, hash, timestamp, project, orgId)
             .run();
           gone = input.orgId !== undefined && recorded.meta?.changes === 0;
         });
-        // The project went while this was written. Its purge takes the revision with it, so it is not answered as saved.
-        if (gone) return projectRemoved(project) as Extract<ApplyBatchOutcome, { status: 404 }>;
+        // The project went while this was written, or went and was made again. Its purge takes the revision with it, so it is
+        // not answered as saved.
+        if (gone || this.emptied !== emptied) return projectRemoved(project) as Extract<ApplyBatchOutcome, { status: 404 }>;
         if (notRecorded) txResult.data = { ...txResult.data, notRecorded };
       }
 
@@ -3751,7 +3760,10 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
         envName?: string;
         entry?: unknown;
         entries?: unknown[];
+        orgId?: string;
       };
+      const refused = body.orgId === undefined ? null : await this.refuseWrite({ project, orgId: body.orgId });
+      if (refused) return refused;
       const entries = Array.isArray(body.entries) ? body.entries : body.entry ? [body.entry] : [];
       const envName = typeof body.envName === "string" ? body.envName : "preview";
       const sockets = openSockets(this.ctx, project);

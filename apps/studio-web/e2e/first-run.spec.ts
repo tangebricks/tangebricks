@@ -6,10 +6,12 @@
 // leads to the Connect Cloudflare sheet. Axe, the tells and no sideways scroll at 1440 and at 390 (where the phone first
 // says to use a computer, then the desktop view runs the same path).
 import { randomBytes } from "node:crypto";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { expectAxeClean, expectNoHorizontalOverflow } from "./phone-guard.ts";
 import { countTells, measureTells } from "./tells.ts";
+
+const test = studioTest();
 
 const OLD_MODAL_WORDS = ["Deploy Your Backend", "in seconds", "lock-in", "BYOC", "sandbox.projectx.dev", "unselected-project", "still loading"];
 

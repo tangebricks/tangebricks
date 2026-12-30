@@ -6,10 +6,13 @@
 // (wcag22aa included) and the tells check pass with the sheet open, before and after the connection. The token is not
 // on the page once the sheet is closed.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { WEB } from "./addresses.ts";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { currentProject, newProject } from "./shell-helpers.ts";
 import { countTells, measureTells } from "./tells.ts";
+
+const test = studioTest();
 
 async function signIn(page: Page) {
   await page.goto("/");
@@ -83,7 +86,8 @@ test.describe("Connect an agent (story 11.14)", () => {
     await sheet.getByTestId("connect-agent-copy-claude-code").click();
     await expect(sheet.getByTestId("connect-agent-copied")).toHaveText("Copied the Claude Code command.");
     const command = await page.evaluate(() => navigator.clipboard.readText());
-    expect(command).toMatch(/^claude mcp add --transport http tangebricks http:\/\/127\.0\.0\.1:4173\/mcp --header "Authorization: Bearer [^"\s]+"$/);
+    const mcpUrl = `${WEB}/mcp`.replaceAll(".", "\\.");
+    expect(command).toMatch(new RegExp(`^claude mcp add --transport http tangebricks ${mcpUrl} --header "Authorization: Bearer [^"\\s]+"$`));
     const token = /Bearer ([^"\s]+)"/.exec(command)![1]!;
     expect(await permissionAsks(page)).toBe(0);
 

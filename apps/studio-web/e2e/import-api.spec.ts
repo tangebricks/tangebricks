@@ -1,11 +1,13 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { ERROR_COPY } from "../src/copy/errors.ts";
 import { knownReadinessCodes } from "../src/copy/readiness.ts";
 import { bareCodesIn, visibleTextSegments } from "./bare-code.ts";
 import { oversizeSpecFile, openApiSpec, specFile } from "./import-api-fixtures.ts";
 import { newProject } from "./shell-helpers.ts";
+
+const test = studioTest();
 
 // Story 6.13, story 10.6: import your own API from Studio, through the import sheet: 1 the source (a spec file or URL,
 // the app id), 2 the operations (at most 30), 3 the review, then Import, which makes the same proposal the MCP import_api

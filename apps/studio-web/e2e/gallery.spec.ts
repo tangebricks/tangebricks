@@ -4,9 +4,11 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Locator, Page } from "@playwright/test";
 import { measureTells } from "./tells.ts";
+
+const test = studioTest();
 
 const tokensCss = readFileSync(resolve(import.meta.dirname, "../src/design/tokens.css"), "utf8");
 

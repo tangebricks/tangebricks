@@ -4,12 +4,14 @@
 // Review opens the deploy plan sheet at its Upgrades; axe and the tells check pass. A viewer reads the list, with the
 // reason instead of Review.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { openEnvironmentMenu, pickProject } from "./shell-helpers.ts";
 import { measureTells } from "./tells.ts";
 import { MAJORS, stubMajorUpgradeStudio } from "./upgrade-ack-stubs.ts";
 import { MARKUP_NOTES, PATCH, stubUpgradeReview } from "./upgrade-review-stubs.ts";
+
+const test = studioTest();
 
 const MAJOR = MAJORS[0];
 

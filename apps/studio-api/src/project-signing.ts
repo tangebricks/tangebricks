@@ -1,6 +1,26 @@
 // Issue #218: the secrets Studio derives for one project from its root PX_TELEMETRY_SECRET, and the answer when it has none.
+//
+// Story 14.37: they belong to one project, not to its name. A name can be used again after a delete, so each project gets an
+// id of its own when its row is made (`projects.unique_id`), and every secret comes from the root secret, the name and that id.
+// The id goes with the row; a new display name or another Cloudflare account does not change it.
+//
+// An app that was deployed before projects had ids keeps working with the secrets it was given until its environment is
+// next deployed: the project's own record of that environment says which those are.
+import { heldProjectOf, projectGone } from "./held-project.ts";
+import type { HeldProject } from "./held-project.ts";
+import type { D1Like } from "@tangebricks/sdk";
 import { deriveProjectSecret } from "@tangebricks/telemetry";
-import type { ProjectSecretPurpose } from "@tangebricks/telemetry";
+import { ensureStudioD1Schema } from "./blueprint-do.ts";
+import { deriveWorkerAccessKey } from "./deploy-client.ts";
+import { secretValueHashes } from "./deploy-secrets.ts";
+import { ENVIRONMENT_OF_PROJECT_ORG } from "./project-org.ts";
+import { firstRowOnCurrentSchema } from "./studio-schema-check.ts";
+
+/** What the id of a project made by a Studio that gave no ids starts with; it is given on first use. */
+const MADE_BEFORE_IDS = "before-";
+
+type SigningEnv = { STUDIO_DB: D1Like; PX_TELEMETRY_SECRET?: string };
+type ProjectId = { orgId: string; uniqueId: string };
 
 /** The HMAC key shared with deployed workers' /__px routes. No source fallback: a missing key fails the request. */
 export function requireTelemetrySecret(env: { PX_TELEMETRY_SECRET?: string }): string {
@@ -11,33 +31,139 @@ export function requireTelemetrySecret(env: { PX_TELEMETRY_SECRET?: string }): s
   return secret;
 }
 
-/**
- * Project `project`'s derived secret for `purpose` (story 1.17), from Studio's root PX_TELEMETRY_SECRET; null when Studio
- * has no root secret (never BETTER_AUTH_SECRET or another fallback). Studio signs and verifies everything for a project
- * with that project's derived secret only: the root secret itself never goes on the wire or into a worker's env.
- */
-export async function studioProjectSecret(env: { PX_TELEMETRY_SECRET?: string }, project: string, purpose: ProjectSecretPurpose): Promise<string | null> {
+/** Studio's root secret, or null when it has none (never BETTER_AUTH_SECRET or another fallback). */
+function rootSecretOf(env: SigningEnv): string | null {
   const root = env.PX_TELEMETRY_SECRET;
-  if (typeof root !== "string" || root.trim().length === 0) return null;
-  return deriveProjectSecret(root, project, purpose);
+  return typeof root === "string" && root.trim().length > 0 ? root : null;
 }
 
-/** As studioProjectSecret, but a missing root secret fails the request (the in-process run paths). */
-export async function requireProjectSecret(env: { PX_TELEMETRY_SECRET?: string }, project: string, purpose: ProjectSecretPurpose): Promise<string> {
-  return deriveProjectSecret(requireTelemetrySecret(env), project, purpose);
+/** The project that has this name now, or null. */
+async function projectIdOf(db: D1Like, project: string): Promise<ProjectId | null> {
+  type Row = { org_id: string; unique_id: string | null };
+  const read = db.prepare("SELECT org_id, unique_id FROM projects WHERE project_id = ? LIMIT 1").bind(project);
+  let row = await firstRowOnCurrentSchema<Row>(db, ensureStudioD1Schema, read);
+  if (row && !row.unique_id) {
+    // Of two requests at once, one gives the id and both read it.
+    await db
+      .prepare(`UPDATE projects SET unique_id = '${MADE_BEFORE_IDS}' || lower(hex(randomblob(16))) WHERE project_id = ? AND unique_id IS NULL`)
+      .bind(project)
+      .run();
+    row = await read.first<Row>();
+  }
+  return row?.unique_id ? { orgId: row.org_id, uniqueId: row.unique_id } : null;
+}
+
+/** What a project's secrets are derived for. A project name has no colon, so this is never another project's name. */
+const signingName = (project: string, id: ProjectId) => `${project}:${id.uniqueId}`;
+
+export interface ProjectSecrets extends HeldProject {
+  /** What Studio signs a request to the project's app with, and the app checks (its PX_TELEMETRY_SECRET). */
+  controlPlane: string;
+  /** What the app signs its run reports with. */
+  webhook: string;
+  /** The key of the app's access gate in one environment. */
+  accessKey(envName: string): Promise<string>;
+  /**
+   * The bindings a run inside Studio gets, as the project's deployed Worker has them: the derived secrets (the control-plane
+   * one under the PX_TELEMETRY_SECRET name) and the project's name. Never the root secret.
+   */
+  bindings: { PX_PROJECT_ID: string; PX_TELEMETRY_SECRET: string; PX_TELEMETRY_WEBHOOK_SECRET: string };
 }
 
 /**
- * The env bindings an in-process Studio run gets for its project (story 1.17), as a deployed worker of that project would:
- * the derived control-plane secret (under the PX_TELEMETRY_SECRET name), the derived webhook secret and the project id.
- * Never the root secret.
+ * The secrets of `orgId`'s project (story 1.17); null when Studio has no root secret. The root secret itself never goes on the
+ * wire or into a Worker. When the name is not `orgId`'s any more this answers 404: a request that began before the name
+ * changed hands never gets the secrets of the project that has it now.
  */
-export async function projectWorkerSecretBindings(env: { PX_TELEMETRY_SECRET?: string }, project: string): Promise<Record<string, string>> {
+export async function projectSecrets(env: SigningEnv, project: string, orgId: string): Promise<ProjectSecrets | null> {
+  const root = rootSecretOf(env);
+  if (root === null) return null;
+  return secretsFor(env.STUDIO_DB, root, project, await heldProjectId(env.STUDIO_DB, project, orgId));
+}
+
+async function heldProjectId(db: D1Like, project: string, orgId: string): Promise<ProjectId> {
+  const id = await projectIdOf(db, project);
+  if (id?.orgId === orgId) return id;
+  throw projectGone(project);
+}
+
+async function secretsFor(db: D1Like, root: string, project: string, id: ProjectId): Promise<ProjectSecrets> {
+  const name = signingName(project, id);
+  const controlPlane = await deriveProjectSecret(root, name, "control-plane");
+  const webhook = await deriveProjectSecret(root, name, "telemetry-webhook");
   return {
-    PX_PROJECT_ID: project,
-    PX_TELEMETRY_SECRET: await requireProjectSecret(env, project, "control-plane"),
-    PX_TELEMETRY_WEBHOOK_SECRET: await requireProjectSecret(env, project, "telemetry-webhook"),
+    ...heldProjectOf(db, project, id),
+    controlPlane,
+    webhook,
+    accessKey: (envName) => deriveWorkerAccessKey(root, name, envName),
+    bindings: { PX_PROJECT_ID: project, PX_TELEMETRY_SECRET: controlPlane, PX_TELEMETRY_WEBHOOK_SECRET: webhook },
   };
+}
+
+/** The bindings above by the name a deploy records their hashes under, with what each is derived for. */
+const DEPLOYED_AS = { "control-plane": "PX_TELEMETRY_SECRET", "telemetry-webhook": "PX_TELEMETRY_WEBHOOK_SECRET" } as const;
+
+/**
+ * The secret an older Studio made from the project's name, when the project's app still holds it in `envName` (in any
+ * environment when none is given); otherwise null. See the top of this file.
+ */
+async function secretFromName(
+  env: SigningEnv,
+  p: { root: string; project: string; id: ProjectId; purpose: keyof typeof DEPLOYED_AS; envName?: string; matches?: (secret: string) => Promise<boolean> },
+): Promise<string | null> {
+  if (!p.id.uniqueId.startsWith(MADE_BEFORE_IDS)) return null;
+  const secret = await deriveProjectSecret(p.root, p.project, p.purpose);
+  if (p.matches && !(await p.matches(secret))) return null;
+  const environments = await env.STUDIO_DB.prepare(
+    `SELECT env_name, deployed_state_json FROM project_environments WHERE project_id = ? AND org_id = ? AND ${ENVIRONMENT_OF_PROJECT_ORG}`,
+  )
+    .bind(p.project, p.id.orgId)
+    .all<{ env_name: string; deployed_state_json: string | null }>();
+  const binding = DEPLOYED_AS[p.purpose];
+  for (const row of environments.results ?? []) {
+    if (p.envName !== undefined && row.env_name !== p.envName) continue;
+    let recorded: string | undefined;
+    try {
+      recorded = (JSON.parse(row.deployed_state_json ?? "{}") as { secretHashes?: Record<string, string> } | null)?.secretHashes?.[binding];
+    } catch {
+      continue;
+    }
+    if (recorded && recorded === (await secretValueHashes(p.root, p.project, row.env_name, { [binding]: secret }))[binding]) return secret;
+  }
+  return null;
+}
+
+/** What to sign a request to the project's deployed app with, in the order to try: the second only after a 401. */
+export async function secretsToCallApp(env: SigningEnv, project: string, orgId: string, envName: string): Promise<string[]> {
+  const root = rootSecretOf(env);
+  if (root === null) return [];
+  const id = await heldProjectId(env.STUDIO_DB, project, orgId);
+  const older = await secretFromName(env, { root, project, id, purpose: "control-plane", envName });
+  return [(await secretsFor(env.STUDIO_DB, root, project, id)).controlPlane, ...(older ? [older] : [])];
+}
+
+/**
+ * The project whose app signed a run report sent to `project`'s address, or null when no app of the project that has the name
+ * now did; "not-configured" when Studio has no root secret. `signedWith` checks the report's signature against one secret.
+ */
+export async function reporterOf(
+  env: SigningEnv,
+  project: string,
+  signedWith: (secret: string) => Promise<boolean>,
+): Promise<HeldProject | null | "not-configured"> {
+  const root = rootSecretOf(env);
+  if (root === null) return "not-configured";
+  const id = await projectIdOf(env.STUDIO_DB, project);
+  if (!id) return null;
+  const known =
+    (await signedWith(await deriveProjectSecret(root, signingName(project, id), "telemetry-webhook"))) ||
+    (await secretFromName(env, { root, project, id, purpose: "telemetry-webhook", matches: signedWith })) !== null;
+  return known ? heldProjectOf(env.STUDIO_DB, project, id) : null;
+}
+
+/** The project of a request that `orgId` was authorized for, to write reports of; 404 when the name is not its any more. */
+export async function heldProject(db: D1Like, project: string, orgId: string): Promise<HeldProject> {
+  return heldProjectOf(db, project, await heldProjectId(db, project, orgId));
 }
 
 export const signingSecretNotConfigured = () =>

@@ -78,6 +78,7 @@ import {
   revertApprovalBinding,
 } from "./approval-gate.ts";
 import { projectHasLiveProduction } from "./live-production.ts";
+import { projectSecrets, requireTelemetrySecret, signingSecretNotConfigured } from "./project-signing.ts";
 import {
   getProjectAssembleCount,
   getStudioSandboxPlatform,
@@ -86,13 +87,6 @@ import {
   studioProjectAssembleCounts,
   studioSandboxPlatformFor,
 } from "./studio-sandbox-platform.ts";
-import {
-  projectWorkerSecretBindings,
-  requireProjectSecret,
-  requireTelemetrySecret,
-  signingSecretNotConfigured,
-  studioProjectSecret,
-} from "./project-signing.ts";
 import { studioTelemetryScope } from "./telemetry-scope.ts";
 import { isTestOrDevelopmentEnvironment } from "./test-environment.ts";
 import { resolveProjectPreviewWorkspace } from "./project-workspace.ts";
@@ -308,7 +302,6 @@ import type { StatusFetchDeps } from "./connected-projects.ts";
 import { createRedactor } from "../../../packages/deploy/src/provisioner/redact.ts";
 import {
   asFakeControlPlane,
-  deriveWorkerAccessKey,
   getStudioControlPlane,
   getStudioFakeControlPlane,
   getStudioVerificationClient,
@@ -319,14 +312,7 @@ import type { StudioDeployClientEnv, StudioDeployOptions } from "./deploy-client
 import { simulationHookRefusal } from "./security/simulation-hooks.ts";
 import { rollbackReusedCachedBuild } from "./rollback-build.ts";
 import { SUCCEEDED_DEPLOYMENT_STATUS, liveDeploymentChanged, refuseRollbackTargetIfNotSucceeded } from "./rollback-target.ts";
-export {
-  deriveWorkerAccessKey,
-  getStudioControlPlane,
-  getStudioFakeControlPlane,
-  getStudioVerificationClient,
-  studioDeployClientMode,
-  StudioDeployClientConfigError,
-};
+export { getStudioControlPlane, getStudioFakeControlPlane, getStudioVerificationClient, studioDeployClientMode, StudioDeployClientConfigError };
 export type { StudioDeployClientEnv, StudioDeployOptions };
 export { requireTelemetrySecret, studioTelemetryScope };
 export { getIntegrationOAuthConfig } from "./connection-oauth.ts";
@@ -1639,7 +1625,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     });
     if (!rehearsalWorkspace.ok) return rehearsalWorkspace.response;
     // Without Studio's root secret nothing can be signed: 503, as the other signing routes answer.
-    if (!(await studioProjectSecret(c.env, project, "control-plane"))) return signingSecretNotConfigured();
+    const signing = await projectSecrets(c.env, project, authz.orgId);
+    if (!signing) return signingSecretNotConfigured();
     const rehearsalEnv: Record<string, unknown> = {
       DB: rehearseDataDb.d1,
     };
@@ -1665,7 +1652,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
     // Story 1.17: the project's own bindings, as its deployed worker holds them (derived secrets only, never the root),
     // applied last so nothing the client sends replaces them.
-    Object.assign(rehearsalEnv, stored.bindings, await projectWorkerSecretBindings(c.env, project));
+    Object.assign(rehearsalEnv, stored.bindings, signing.bindings);
 
     const connections =
       typeof rawBody.connections === "object" && rawBody.connections !== null && !Array.isArray(rawBody.connections)
@@ -1729,7 +1716,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
     // Story 1.17: signed with the project's derived control-plane secret over method, path, time and body, with a
     // fresh one-time requestId.
-    const telemetrySecret = await requireProjectSecret(c.env, project, "control-plane");
+    const telemetrySecret = signing.controlPlane;
     const previewReq = await signedExecutingRequest("/__px/rehearse", rehearsalPayload, telemetrySecret);
 
     let runtimeExecutors: Executors;
@@ -1740,11 +1727,12 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
     const previewRes = await handleStepRehearsalRequest(previewReq, {
       ...projectRuntime(projectState.state, { registry: runtimeRegistry, executors: runtimeExecutors }),
-      db,
+      db: await signing.telemetryDb(),
       telemetryProjectId: project,
       env: rehearsalEnv,
       // Story 11.25: stored connections are Studio's (STUDIO_DB), not rows of the project's data store.
       ...stored.options,
+      connectionDb: await signing.telemetryDb(),
       ...(connections ? { connections } : {}),
       pxEnv: targetEnv,
       telemetrySecret,
@@ -1767,6 +1755,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
 
     const resultBody = (await previewRes.json()) as StepRehearsalResult;
+    await signing.check();
     if (previewRes.status !== 200) {
       return c.json(resultBody, previewRes.status as 400 | 401 | 403 | 422);
     }
@@ -1980,7 +1969,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     });
     if (!runWorkspace.ok) return runWorkspace.response;
     // Without Studio's root secret nothing can be signed: 503, as the other signing routes answer.
-    if (!(await studioProjectSecret(c.env, project, "control-plane"))) return signingSecretNotConfigured();
+    const signing = await projectSecrets(c.env, project, authz.orgId);
+    if (!signing) return signingSecretNotConfigured();
     const runEnv: Record<string, unknown> = {
       DB: runDataDb.d1,
     };
@@ -2005,7 +1995,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       }
     }
     // Story 1.17: the project's own bindings (derived secrets only, never the root), applied last.
-    Object.assign(runEnv, stored.bindings, await projectWorkerSecretBindings(c.env, project));
+    Object.assign(runEnv, stored.bindings, signing.bindings);
 
     const connections =
       typeof rawBody.connections === "object" && rawBody.connections !== null && !Array.isArray(rawBody.connections)
@@ -2057,7 +2047,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     };
 
     // Story 1.17: signed with the project's derived control-plane secret, with a fresh one-time requestId.
-    const telemetrySecret = await requireProjectSecret(c.env, project, "control-plane");
+    const telemetrySecret = signing.controlPlane;
     const workerReq = await signedExecutingRequest("/__px/runs", runRequestPayload, telemetrySecret);
 
     const webhookUrl = `http://localhost/api/projects/${encodeURIComponent(project)}/telemetry/webhook`;
@@ -2070,17 +2060,18 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
     const workerRes = await handleWorkflowRunRequest(workerReq, {
       ...projectRuntime(projectState.state, { registry: runtimeRegistry, executors: runtimeExecutors }),
-      db,
+      db: await signing.telemetryDb(),
       telemetryProjectId: project,
       env: runEnv,
       // Story 11.25: stored connections are Studio's (STUDIO_DB), not rows of the project's data store.
       ...stored.options,
+      connectionDb: await signing.telemetryDb(),
       connectionSteps,
       ...(connections ? { connections } : {}),
       pxEnv: targetEnv,
       telemetrySecret,
       telemetryWebhookUrl: webhookUrl,
-      telemetryWebhookSecret: await requireProjectSecret(c.env, project, "telemetry-webhook"),
+      telemetryWebhookSecret: signing.webhook,
       telemetryWebhookFetcher: async (input, init) => app.fetch(new Request(input, init), c.env),
       secretValues,
       ...(testMode ? { testMode: true } : {}),
@@ -2099,6 +2090,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
 
     const resultBody = (await workerRes.json()) as WorkflowRunResponse;
+    await signing.check();
     if (workerRes.status !== 200) {
       return c.json(resultBody, workerRes.status as 400 | 401 | 403 | 422);
     }
@@ -2751,9 +2743,10 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       }
     }
     // Without Studio's root secret nothing can be signed: 503, as the other signing routes answer.
-    if (!(await studioProjectSecret(c.env, project, "control-plane"))) return signingSecretNotConfigured();
+    const signing = await projectSecrets(c.env, project, authz.orgId);
+    if (!signing) return signingSecretNotConfigured();
     // Story 1.17: the project's own bindings (derived secrets only, never the root), applied last.
-    Object.assign(runEnv, stored.bindings, await projectWorkerSecretBindings(c.env, project));
+    Object.assign(runEnv, stored.bindings, signing.bindings);
 
     const newRunId =
       typeof rawBody.runId === "string" && rawBody.runId.trim().length > 0
@@ -2788,7 +2781,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
     // Story 1.17: signed with the project's derived control-plane secret, with a fresh one-time requestId. The rerun
     // keeps the stored run's workspace.
-    const telemetrySecret = await requireProjectSecret(c.env, project, "control-plane");
+    const telemetrySecret = signing.controlPlane;
     const workerReq = await signedExecutingRequest("/__px/runs/rerun", rerunPayload, telemetrySecret);
 
     const webhookUrl = `http://localhost/api/projects/${encodeURIComponent(project)}/telemetry/webhook`;
@@ -2801,15 +2794,16 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
     const workerRes = await handleWorkflowRerunRequest(workerReq, {
       ...projectRuntime(targetStatePayload.state, { registry: runtimeRegistry, executors: runtimeExecutors }),
-      db,
+      db: await signing.telemetryDb(),
       telemetryProjectId: project,
       env: runEnv,
       ...stored.options,
+      connectionDb: await signing.telemetryDb(),
       connectionSteps,
       pxEnv: targetEnv,
       telemetrySecret,
       telemetryWebhookUrl: webhookUrl,
-      telemetryWebhookSecret: await requireProjectSecret(c.env, project, "telemetry-webhook"),
+      telemetryWebhookSecret: signing.webhook,
       telemetryWebhookFetcher: async (input, init) => app.fetch(new Request(input, init), c.env),
       secretValues,
     });
@@ -2827,6 +2821,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
 
     const resultBody = (await workerRes.json()) as Record<string, unknown>;
+    await signing.check();
     if (workerRes.status !== 200) {
       return c.json(resultBody, workerRes.status as 400 | 401 | 404 | 422);
     }
@@ -4090,6 +4085,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
   async function prepareRealWorkerUpload(params: {
     env: StudioApiEnv;
     project: string;
+    orgId: string;
     envName: DeployEnvName;
     buildHash: string;
     target: DeployTarget;
@@ -4206,11 +4202,11 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const codeSha = composed?.codeSha ?? built!.sha256 ?? (await sha256Hex(built!.code));
     const { scriptName } = deriveEnvironmentResourceNames(project, params.target);
     const workflowName = `${scriptName}-graphs`;
-    const derived = await projectWorkerSecretBindings(env, project);
+    const signing = (await projectSecrets(env, project, params.orgId))!; // the root secret was checked above
     const secrets: Record<string, string> = {
-      POC_ACCESS_KEY: await deriveWorkerAccessKey(root, project, envName),
-      PX_TELEMETRY_SECRET: derived.PX_TELEMETRY_SECRET!,
-      PX_TELEMETRY_WEBHOOK_SECRET: derived.PX_TELEMETRY_WEBHOOK_SECRET!,
+      POC_ACCESS_KEY: await signing.accessKey(envName),
+      PX_TELEMETRY_SECRET: signing.controlPlane,
+      PX_TELEMETRY_WEBHOOK_SECRET: signing.webhook,
     };
     // Brick secrets: the vault's plaintext, decrypted here and sent only in the secret's own request body.
     const vaultKey = env.PX_VAULT_KEY ?? env.BETTER_AUTH_SECRET;
@@ -4535,6 +4531,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         realUpload = await prepareRealWorkerUpload({
           env,
           project,
+          orgId,
           envName,
           buildHash: ctx.buildHash,
           target: ctx.envRecord.target,
@@ -7888,6 +7885,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         : await prepareRealWorkerUpload({
             env: c.env,
             project,
+            orgId: authz.orgId,
             envName,
             buildHash: b.buildHash,
             target: envRecord.target,

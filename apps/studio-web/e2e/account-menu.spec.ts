@@ -7,9 +7,12 @@
 // recent items or remembered places. Axe on the open menu and the tells on the bar and the toast, in the app and in
 // the gallery (the tells press Tab, which closes an open menu).
 import AxeBuilder from "@axe-core/playwright";
-import { expect, request, test } from "@playwright/test";
+import { request } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { countTells, measureTells } from "./tells.ts";
+
+const test = studioTest();
 
 const ALICE = { email: "alice@example.com", password: "password12345" };
 const VIEWER = { email: "viewer@example.com", password: "viewerpass123" };

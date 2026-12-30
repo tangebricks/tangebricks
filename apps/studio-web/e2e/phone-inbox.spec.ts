@@ -4,13 +4,15 @@
 // with Risky on the request only. Each opens as its own screen and Back returns to the list. A second suggestion made
 // while the list is open arrives through the project socket's inbox frame, with no reload and no polling. The list and
 // both screens pass axe, the tells check, the no-overflow check and the route-tree guard's no-editing-surface check.
-import { expect, test } from "@playwright/test";
+import { API } from "./addresses.ts";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { expectAxeClean, expectNoEditingSurface, expectNoHorizontalOverflow, PHONE_VIEWPORT, settlePhone } from "./phone-guard.ts";
 import { e2eProjectToken } from "./project-token.ts";
 import { measureTells } from "./tells.ts";
 
-const API = "http://127.0.0.1:8787";
+const test = studioTest();
+
 const PROJECT = `phone-inbox-${Date.now().toString(36)}`;
 const RISKY_ID = "apr_e2e_12_4_risky";
 

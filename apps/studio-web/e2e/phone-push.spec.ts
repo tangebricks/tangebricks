@@ -9,10 +9,12 @@
 // `data-phone-action="push"` allowance). On an iPhone user agent without standalone display, the control says to add
 // Studio to the Home Screen first and offers no button. Alice's devices are cleared after each test, so the other push
 // specs start from none.
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { expectAxeClean, expectNoEditingSurface, expectNoHorizontalOverflow, PHONE_VIEWPORT, settlePhone } from "./phone-guard.ts";
 import { e2eProjectToken } from "./project-token.ts";
+
+const test = studioTest();
 
 const PROJECT = `phone-push-${Date.now().toString(36)}`;
 const IPHONE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";

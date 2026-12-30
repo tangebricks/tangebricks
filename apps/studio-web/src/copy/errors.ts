@@ -47,6 +47,7 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
   OAUTH_STATE_MISMATCH: { sentence: "The GitHub sign-in didn't match this browser.", fix: "Start the sign-in again from this tab." },
   OAUTH_TOKEN_EXCHANGE_FAILED: { sentence: "GitHub didn't confirm the sign-in.", fix: "Start the sign-in again." },
   OAUTH_TOKEN_MISSING: { sentence: "GitHub didn't confirm the sign-in.", fix: "Start the sign-in again." },
+  OAUTH_OTHER_PERSON: { sentence: "Someone else started this sign-in.", fix: "Start your own from the Connections page." },
   OAUTH_APP_NOT_CONFIGURED: { sentence: "Studio can't sign in to this app yet.", fix: "Pick another app, or save its key as a secret." },
   OAUTH_REDIRECT_URI_INVALID: { sentence: "The sign-in must come back to Studio itself.", fix: "Start the sign-in again from the Connections page." },
   OAUTH_LOCAL_CODE_REFUSED: { sentence: "That sign-in code works only in a test Studio.", fix: "Start the sign-in again and finish it at the app." },

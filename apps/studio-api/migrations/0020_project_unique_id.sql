@@ -1,0 +1,9 @@
+-- Story 14.37: projects.unique_id on STUDIO_DB (the id a project's derived secrets are made for, besides its name).
+--
+-- This migration is intentionally a no-op, as 0011 to 0019 are. The column is added by Studio's runtime schema step
+-- (ensureStudioD1Schema in apps/studio-api/src/blueprint-do.ts) with a guarded ALTER TABLE ... ADD COLUMN that ignores
+-- "duplicate column name", so a database the Worker reached first and one that `wrangler d1 migrations apply` reaches
+-- first end up the same. The file keeps the number so the sequence stays intact.
+--
+-- Column: unique_id TEXT, 32 random hex digits given when the project is made. Null in a project made before this until its
+-- secrets are first used; it then gets one that starts with "before-" (src/project-signing.ts). It goes with the row.

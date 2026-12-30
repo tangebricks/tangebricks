@@ -2,7 +2,7 @@
 import { Hono } from "hono";
 import type { D1Like } from "@tangebricks/sdk";
 import { signedDataBrowserRequest } from "../telemetry-reads.ts";
-import { signingSecretNotConfigured, studioProjectSecret } from "../project-signing.ts";
+import { projectSecrets, signingSecretNotConfigured } from "../project-signing.ts";
 import { authorizeProjectAccess, recordStudioAuditLog, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import { addSeedRows, seedRowsOf, seedTablesOf } from "../data-seed.ts";
@@ -50,7 +50,7 @@ export function createDataBrowserRoutes({ dataSchemas }: DataBrowserRoutesOption
   }): Promise<Response> {
     // Story 1.4: the data routes take only the control-plane signature made with PX_TELEMETRY_SECRET; without it
     // Studio cannot sign, and answers 503 rather than signing with another secret.
-    const signingSecret = await studioProjectSecret(params.env, params.project, "control-plane");
+    const signingSecret = (await projectSecrets(params.env, params.project, params.orgId))?.controlPlane;
     if (!signingSecret) {
       return signingSecretNotConfigured();
     }

@@ -10,12 +10,14 @@
 // Only the expired request is added to the full listing by the test: the local server cannot make a request expire on
 // demand. Every decision goes to the server.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { API, WEB } from "./addresses.ts";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { e2eOwnerApi, e2eProjectToken } from "./project-token.ts";
 import { countTells, measureTells } from "./tells.ts";
 
-const API = "http://127.0.0.1:8787";
+const test = studioTest();
+
 const PROJECT = `approvals-inbox-${Date.now().toString(36)}`;
 const VIEW = '[data-testid="view-inbox"]';
 const EXPIRED_ID = "apr_e2e_8_5_expired";
@@ -197,7 +199,7 @@ test.describe("Story 8.5: approval requests in Inbox", () => {
     await expectNoTells(page);
 
     // A viewer sees Approve and Reject disabled, with the role helper's reason.
-    const viewerContext = await browser.newContext({ baseURL: "http://127.0.0.1:4173", extraHTTPHeaders: { origin: "http://127.0.0.1:4173" } });
+    const viewerContext = await browser.newContext({ baseURL: WEB, extraHTTPHeaders: { origin: WEB } });
     const viewer = await viewerContext.newPage();
     await signIn(viewer, `/p/${PROJECT}/inbox/${rejectId}`, { email: "viewer@example.com", password: "viewerpass123" });
     await expect(detail(viewer)).toHaveAttribute("data-approval-id", rejectId, { timeout: 15_000 });

@@ -1,6 +1,8 @@
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import { addStep, chooseMore, chooseTrigger, newWorkflow } from "./canvas-helpers.ts";
 import { currentProject, newProject } from "./shell-helpers.ts";
+
+const test = studioTest();
 
 test.describe("Editable Workflow Canvas: searchable palette, typed-port validation, copy/paste, undo, and F5 persistence (Real Backend)", () => {
   test("creates a workflow, adds trigger + logic + data nodes from palette, enforces single trigger, blocks incompatible port connections, connects valid wires, copy-pastes & undoes deletion, auto-layouts, and persists across F5 reload", async ({

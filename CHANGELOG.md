@@ -51,6 +51,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Each row needs a text `id` and `workspace_id`, and one request can add 1,000 rows.
 - **Studio: a change that is made but can't be logged is answered as made**, with `notRecorded: true`, for edits, suggestions,
   accept, reject and data browser writes. A preview that can't be looked up no longer reads as one that is not deployed.
+- **Studio: signing in to an app is finished by the person who started it.** When the app sends the browser back, Studio checks
+  that the same person is signed in there and may still change the project's connections; otherwise nothing is connected. A
+  sign-in that was started can be used once. The new tab now shows a short page that says how it ended, instead of raw JSON,
+  and it comes back to the address Studio is open at, also behind a development proxy.
+- **Studio: re-authorizing a connection follows the rules of saving it.** A new value or new credentials go through the same
+  checks, the check for live payment keys while a sandbox is active included. Signing in again asks for the scopes of the
+  last sign-in, or the app's usual ones, and the audit log says "started" until the sign-in is done.
+- **Studio: smaller fixes around connections.** Saving a connection closes an agent's request for the app however its name is
+  capitalised, several requests at the same moment no longer fail, a test no longer overwrites the status of a value saved
+  meanwhile, and an app's error text is no longer repeated in Studio's answer.
 - **Studio: an approval of an import or a revert shows the settings it changes.** The Inbox lists each brick, workflow
   step and table setting before and after (a value under a secret's name is never shown), and rates the request by the rules a suggestion is rated by,
   money settings included. Before, every import was shown as normal risk.
@@ -65,6 +75,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bound to that id is not used and the readiness list asks for the choice again; new steps get an id no other step has.
   Runs and Test Step used the account of the app that was saved last instead. A key that was picked and later deleted now
   makes the step fail with its name, and readiness lists it.
+- **Studio: the secrets a deploy gives an app belong to the project, not to its name.** The secret an app signs its run reports
+  with, the one Studio signs its requests to the app with and the key of the app's access gate are now made for one project.
+  A project made later under the same name gets others, and Studio checks that a run report comes from the project it is
+  stored under. A new display name or another Cloudflare account changes nothing.
+  - **After the upgrade, deploy every environment once, production too.** An app keeps working and reporting until then with
+    the secrets it has; the deploy replaces them, also when nothing else changed. If you or a script use an app's access
+    key, it changes with that deploy.
+  - Do the same after you restore Studio's own database to an earlier point.
+  - A script that made these secrets from the root secret and the project's name gets them from `projectSecrets`
+    (apps/studio-api/src/project-signing.ts) instead. A run report for a project that Studio does not have is refused.
+    Studio takes reports only from the apps it deployed itself.
+  - A run, a tested step or a log line is not kept when its project was deleted before it ended.
+- **Studio: an edit is not answered as saved when its project was deleted and made again meanwhile**, and a secret or
+  connection that could not be saved because the project was deleted says so.
 - **Studio: a live change no longer makes the page show steps that are not the saved ones.** A change by someone else is applied
   only to the revision it was made on; after a gap the page loads the saved state again.
 - **Studio: more connection values are redacted from runs**: short secrets kept as text in nested fields (a PIN, a pass), user name and

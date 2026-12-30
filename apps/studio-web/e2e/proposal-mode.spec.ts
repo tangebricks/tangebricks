@@ -1,5 +1,7 @@
-import { expect, test } from "@playwright/test";
-import { E2E_MCP_TOKEN } from "./global-setup.ts";
+import { expect, studioTest } from "./studio-test.ts";
+import { E2E_MCP_TOKEN } from "./studio-server.ts";
+
+const test = studioTest();
 
 test.describe("Story 7.2 — Draft Branch / Proposal Mode, Visual Diff Review & Unified Activity Feed (Real Backend)", () => {
   test("renders added/modified/removed visual diff across Canvas + Bricks + Entities + Inspector, refuses a broken partial accept in Inbox, commits a partial accept, rejects a second proposal, survives F5 reload, and filters the History timeline by author", async ({

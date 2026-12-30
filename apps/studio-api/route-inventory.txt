@@ -580,8 +580,8 @@ POST /api/projects/:project/secrets
     calls auditOrgOf
     guard authorizeProjectAccess(db, resolved.caller, project, "create", (rawJson && typeof rawJson === "object" && typeof (rawJson as { orgId?: unknown; }).orgId === "string" ? (rawJson as { orgId: string; }).orgId : undefined) ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
-    refuses 403 if activeSandboxForSecret || envScope === "sandbox"
-    refuses 403 if livePaymentCheck.blocked [when activeSandboxForSecret || envScope === "sandbox"]
+    guard livePaymentRefusal(db, project, { ref: data.ref, app: appOrBrick, label: data.label, envScope, credentials: {} }, data.value) -> exits if live with 403
+    refuses 403 if live
     refuses next.status if !next.ok
     guard claimProject(db, project, authz.orgId) -> exits if unclaimed with unclaimed.status [when not (authz.exists)]
     refuses unclaimed.status if unclaimed
@@ -634,8 +634,8 @@ POST /api/projects/:project/connections
     guard authorizeProjectAccess(db, resolved.caller, project, "create", (rawJson && typeof rawJson === "object" && typeof (rawJson as { orgId?: unknown; }).orgId === "string" ? (rawJson as { orgId: string; }).orgId : undefined) ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
     refuses next.status if !next.ok
-    refuses 403 if activeSandboxForConn || envScope === "sandbox"
-    refuses 403 if livePaymentCheck.blocked [when activeSandboxForConn || envScope === "sandbox"]
+    guard livePaymentRefusal(db, project, write, data.value) -> exits if live with 403
+    refuses 403 if live
     guard claimProject(db, project, authz.orgId) -> exits if unclaimed with unclaimed.status [when not (authz.exists)]
     refuses unclaimed.status if unclaimed
     calls recordStudioAuditLog
@@ -662,10 +662,13 @@ POST /api/projects/:project/connections/:ref/reauthorize
     refuses 403 if isAgentCaller
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
-    refuses next.status if !next.ok [when typeof rawBody.value === "string" || typeof rawBody.credentials === "object"]
+    refuses next.status if !next.ok [when body.value !== undefined || body.credentials !== undefined]
+    guard livePaymentRefusal(db, project, write, valStr) -> exits if live with 403 [when body.value !== undefined || body.credentials !== undefined]
+    refuses 403 if live [when body.value !== undefined || body.credentials !== undefined]
     calls recordStudioAuditLog
     guard signInRefusal(held, ref) -> exits if refusal with refusal.status
     refuses refusal.status if refusal
+    guard signInNameRefusal(held, ref) -> exits if unnamed with 422
 DELETE /api/projects/:project/connections/:ref
     runs m1 m2 m3
     csrf refused
@@ -690,8 +693,8 @@ POST /api/projects/:project/connections/requests
 POST /api/projects/:project/telemetry/webhook
     runs m1 m2 m3
     csrf NOT CHECKED
-    guard verifyTelemetryWebhook(rawBody, signatureHeader, telemetrySecret) -> exits if !validSig with 401
-    refuses 401 if !validSig
+    guard verifyTelemetryWebhook(rawBody, signatureHeader, secret) -> returned
+    refuses 401 if !reporter
 GET /api/projects/:project/telemetry/events
     runs m1 m2 m3
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
@@ -713,8 +716,6 @@ POST /api/projects/:project/workflows/:workflowId/nodes/:nodeId/test-step
     refuses 403 if targetEnv === "production"
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", requestedOrgId) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
-    calls projectWorkerSecretBindings
-    guard requireProjectSecret(c.env, project, "control-plane") -> no exit found on its result
     refuses previewRes.status as 400 | 401 | 403 | 422 if previewRes.status !== 200
     calls recordStudioAuditLog
 POST /api/projects/:project/workflows/:workflowId/runs
@@ -773,9 +774,6 @@ POST /api/projects/:project/runs/:runId/rerun
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", typeof rawBody.orgId === "string" ? rawBody.orgId : (c.req.query("orgId") ?? c.req.header("x-org-id"))) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
-    calls projectWorkerSecretBindings
-    guard requireProjectSecret(c.env, project, "control-plane") -> no exit found on its result
-    guard requireProjectSecret(c.env, project, "telemetry-webhook") -> exits if !workerRes with 500
     refuses workerRes.status as 400 | 401 | 404 | 422 if workerRes.status !== 200
     calls recordStudioAuditLog
 POST /api/orgs/:orgId/cloudflare-tokens
@@ -1381,7 +1379,7 @@ chooseSessionCreateOrg
     refuses its own answer if !memberships.some((m) => m.org_id === selected) [when selected]
     refuses its own answer if memberships.length === 0
 claimProject
-    body d0d573a4
+    body 5a425e69
     guard refuseProjectName(db, project, orgId) -> exits if refusal with its own answer
 claimSandboxDeploy
     body a53c2121
@@ -1423,6 +1421,19 @@ failRealDeploy
     calls recordStudioAuditLog
 fetchSpecText
     calls checkSpecUrl
+finishSignIn
+    refuses 403 if isAgentCaller
+    guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
+    refuses 401 if !resolved.ok
+    calls recordStudioAuditLog
+    refuses 403 if caller.kind === "mcp_token" || caller.author.type === "agent"
+    test caller.kind === "mcp_token" -> exits if caller.kind === "mcp_token" || caller.author.type === "agent" with 403
+    test caller.author.type === "agent" -> exits if caller.kind === "mcp_token" || caller.author.type === "agent" with 403
+    refuses 403 if caller.userId !== signIn.userId
+    guard authorizeProjectAccess(db, caller, signIn.project, "mutate") -> exits if !authz.ok with authz.status === 404 ? 404 : 403
+    refuses authz.status === 404 ? 404 : 403 if !authz.ok
+    guard livePaymentRefusal(db, signIn.project, write) -> exits if live with 403
+    refuses 403 if live
 forwardToWorkerDataBrowser
     refuses { status: workerRes.status } if isMutation && (workerRes.status === 200 || workerRes.status === 201)
     calls recordStudioAuditLog
@@ -1455,9 +1466,6 @@ handleExecuteWorkflowRun
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", requestedOrgId) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
     refuses 403 if testMode && targetEnv === "production"
-    calls projectWorkerSecretBindings
-    guard requireProjectSecret(c.env, project, "control-plane") -> no exit found on its result
-    guard requireProjectSecret(c.env, project, "telemetry-webhook") -> exits if !workerRes with 500
     refuses workerRes.status as 400 | 401 | 403 | 422 if workerRes.status !== 200
     calls recordStudioAuditLog
 handleGetOrgAuditLogs
@@ -1483,8 +1491,7 @@ handleIntegrationImport
     refuses response.status as 409 | 422 if response.status !== 200
     refuses error.status if error instanceof IntegrationImportError
 handleOAuthCallback
-    refuses 403 if isAgentCaller
-    calls recordStudioAuditLog
+    calls finishSignIn
 handleOAuthStart
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -1495,6 +1502,7 @@ handleOAuthStart
     refuses authz.status if !authz.ok
     guard signInRefusal(held, rawRef) -> exits if refusal with refusal.status
     refuses refusal.status if refusal
+    guard signInNameRefusal(held, rawRef, label === kept?.label ? undefined : label) -> exits if unnamed with 422
 handleStudioDataBrowserWrite
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
@@ -1568,6 +1576,8 @@ isOrgActor
     sql "SELECT 1 AS n FROM studio_org_members WHERE org_id = ?1 AND user_id = ?2 UNION ALL SELECT 1 FROM studio_mcp_tokens WHERE org_id = ?1 AND id = ?2 LIMIT 1" -> no exit found on its result
 kitRefusal
     body 8ace9b3d
+livePaymentRefusal
+    body 844c862a
 mcpMethodNotAllowed
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with its own answer
     refuses its own answer if !resolved.ok
@@ -1609,12 +1619,8 @@ prepare
     calls fetchSpecText
 prepareRealWorkerUpload
     calls composeOrRefuse
-    calls projectWorkerSecretBindings
 previewIntegrationImport
     calls prepare
-projectWorkerSecretBindings
-    guard requireProjectSecret(env, project, "control-plane") -> returned
-    guard requireProjectSecret(env, project, "telemetry-webhook") -> returned
 pruneExpiredSandboxes
     calls recordStudioAuditLog
 prunePushSubscriptions
@@ -1668,13 +1674,8 @@ requireApproval
     refuses "APPROVAL_REJECTED" if status === "rejected"
     refuses "APPROVAL_EXPIRED" if status === "expired"
     refuses "APPROVAL_PENDING" if status === "pending"
-requireProjectSecret
-    body 8b767d40
-    guard requireTelemetrySecret(env) -> returned
 requireStudioSecret
     body c2bfd803
-requireTelemetrySecret
-    body 9bd23eb4
 resolveStudioAuthSession
     body c88edad6
     calls createStudioBetterAuth
@@ -1697,6 +1698,8 @@ sessionReviewerRefusal
     test caller.kind === "session" -> exits if caller.kind === "session" with its own answer
 settleApprovalLease
     calls releaseApproval
+signInNameRefusal
+    body 50d26103
 signInRefusal
     body c97003bd
 simulationHookRefusal

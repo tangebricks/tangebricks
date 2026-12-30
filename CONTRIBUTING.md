@@ -105,7 +105,8 @@ How the checks fit together:
   in that commit's CHANGELOG.md and the README does not label it stale. See [Cutting a release](#cutting-a-release).
 - **Refreshing evidence.** `pnpm evidence:refresh` never touches `evidence/deployed/`. On pull requests from this
   repository, CI runs it for you and commits the result
-  ([evidence provenance](docs/evidence-provenance.md#refreshed-by-ci-on-pull-requests)).
+  ([evidence provenance](docs/evidence-provenance.md#refreshed-by-ci-on-pull-requests)). When only generated files
+  conflict with `main`, `pnpm merge:main` merges it and settles them.
 
 ### Live deploy and teardown
 
@@ -167,6 +168,16 @@ A test run leaves tracked files alone. Tests that seed files into the repository
 dependency-cruiser, oxlint and the like) are listed in `vitest.node-serial.config.ts`: they run one at a time, after
 every other test, so they never collide with each other or with a test that reads the same tree. Add a new test of
 that kind to the list, and remove anything it writes in a `finally`.
+
+### Browser tests
+
+`pnpm exec playwright test apps/studio-web/e2e` runs them, one worker at a time; `--workers=2` is faster if your machine has
+the memory. Start a spec file with `const test = studioTest();` from `e2e/studio-test.ts`. Playwright then gives the file a
+worker process with a Studio of its own: its own ports, and the seeded data of `e2e/studio-server.ts` and nothing else. A
+file can't rely on what another one made. Relative URLs go to that Studio; for a full address use `WEB` or `API` from
+`e2e/addresses.ts`, never a fixed port.
+
+### Evidence generators
 
 The evidence generators that also run as gates (`pnpm mcp:budget` in `ci:gates`, `pnpm catalog:tiers` in `ci:tiers`)
 only check by default. Pass `--write` to update their file under `evidence/`; `pnpm evidence:refresh` writes them all.

@@ -1,5 +1,7 @@
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
+
+const test = studioTest();
 
 async function signInViaKeyboard(page: Page) {
   await page.goto("/");

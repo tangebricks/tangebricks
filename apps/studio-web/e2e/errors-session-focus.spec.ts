@@ -4,9 +4,11 @@
 // Retry sends it again. After the Change role dialog and the Remove confirm close, focus is back on the row's menu
 // button, and after a confirmed Remove takes the row away it stays in the table. A viewer opens the Inbox from
 // Overview's Review.
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { e2eJoinOrg, e2eOwnerApi } from "./project-token.ts";
+
+const test = studioTest();
 
 const ALICE = { email: "alice@example.com", password: "password12345" };
 const VIEWER = { email: "viewer@example.com", password: "viewerpass123" };

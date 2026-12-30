@@ -1,8 +1,10 @@
 // Story 14.21: the reference app's own page (presets/reference-ai-saas/public), served here with made-up answers from its
 // API. Forms it hides are hidden, and a refused provider sign-in says what to do.
 import { readFile } from "node:fs/promises";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
+
+const test = studioTest();
 
 test.use({ extraHTTPHeaders: {} });
 

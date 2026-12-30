@@ -138,7 +138,9 @@ export interface TelemetryWebhookConfig {
 
 /**
  * One project's Worker secrets, derived from Studio's root secret (story 1.17): the control-plane secret its /__px routes
- * verify with, and the webhook secret it signs telemetry pushes with. Only these derived values are ever bound.
+ * verify with, and the webhook secret it signs telemetry pushes with. Only these derived values are ever bound. For a deploy
+ * that Studio does not know: Studio makes its own projects' secrets (apps/studio-api/src/project-signing.ts), and takes run
+ * reports only from the apps it deployed.
  */
 export async function telemetryWebhookConfig(url: string | undefined, projectId: string, rootSecret: string): Promise<TelemetryWebhookConfig> {
   if (typeof rootSecret !== "string" || rootSecret.trim().length === 0) throw new Error("telemetryWebhookConfig needs the root secret to derive from");

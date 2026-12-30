@@ -7,7 +7,7 @@ import type { StudioApiEnv } from "../../apps/studio-api/src/index.ts";
 import { createNodeSandboxDurableObjectNamespace } from "./node-sandbox-do.ts";
 
 // Studio's API run in-process under Node (story R53): its STUDIO_DB on node:sqlite and its BlueprintDO behind a small Durable
-// Object namespace, as the e2e backend does (apps/studio-web/e2e/global-setup.ts), without the WebSocket bridge. Used by
+// Object namespace, as the e2e backend does (apps/studio-web/e2e/studio-server.ts), without the WebSocket bridge. Used by
 // scripts/live-studio-deploy.ts and by its offline tests. Not a test double for Cloudflare: Studio's own storage only.
 
 function createNodeSqliteD1(path = ":memory:"): D1Like & { close(): void } {

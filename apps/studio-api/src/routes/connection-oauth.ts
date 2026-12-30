@@ -3,11 +3,17 @@ import { Hono } from "hono";
 import { PROJECT_SLUG_PATTERN } from "@tangebricks/blueprint";
 import {
   OAUTH_APP_NOT_CONFIGURED,
-  computePkceS256Challenge,
-  generateRandomBase64Url,
+  beginConnectionSignIn,
+  exchangeSignInCode,
   getIntegrationOAuthConfig,
+  signInNameRefusal,
+  signInScopes,
   studioOAuthCallbackUrl,
+  takeConnectionSignIn,
 } from "../connection-oauth.ts";
+import { connectionSignInPage, opensAPage } from "../connection-sign-in-page.ts";
+import { resolveConnectionRequests } from "../connection-requests.ts";
+import { livePaymentRefusal } from "../live-payment-check.ts";
 import { isTestOrDevelopmentEnvironment } from "../test-environment.ts";
 import { resolveConnectionWorkspace } from "../project-workspace.ts";
 import { authorizeProjectAccess, recordStudioAuditLog, resolveStudioCaller } from "../auth.ts";
@@ -19,6 +25,9 @@ import { SecretScopeSchema } from "../secret-scope.ts";
 import { auditOfWrite, changedMeanwhile, readHeldSecret, signInBasis, signInRefusal, writeSecret } from "../secret-writes.ts";
 import type { SecretWrite } from "../secret-writes.ts";
 import { ensureConnectionsTable } from "@tangebricks/runtime";
+
+/** A longer lifetime than a hundred years is no lifetime; the usual hour is taken instead. */
+const MAX_EXPIRES_IN_SEC = 100 * 365 * 24 * 3600;
 
 export interface ConnectionOAuthRoutesOptions {
   /** The app's catalog and its cache of assembled schemas: one per app, never module state. */
@@ -108,14 +117,14 @@ export function createConnectionOAuthRoutes({ dataSchemas }: ConnectionOAuthRout
           .split(/[,\s]+/)
           .map((s) => s.trim())
           .filter(Boolean)
-      : kept?.authType === "oauth2" && kept.scopes.length > 0
-        ? kept.scopes
-        : oauthCfg.defaultScopes;
+      : signInScopes(held, oauthCfg.defaultScopes);
     const refusal = signInRefusal(held, rawRef);
     if (refusal) return c.json({ error: refusal.error }, refusal.status);
     const label =
       c.req.query("label") ??
       (typeof rawBody.label === "string" && rawBody.label.trim() ? rawBody.label.trim() : (kept?.label ?? `${appSlug} OAuth2 Connection`));
+    const unnamed = signInNameRefusal(held, rawRef, label === kept?.label ? undefined : label);
+    if (unnamed) return c.json(unnamed, 422);
     const namedScope =
       c.req.query("env") ?? (typeof rawBody.envScope === "string" && rawBody.envScope.trim() ? rawBody.envScope.trim() : (kept?.envScope ?? "preview"));
     const parsedScope = SecretScopeSchema.safeParse(namedScope);
@@ -136,58 +145,29 @@ export function createConnectionOAuthRoutes({ dataSchemas }: ConnectionOAuthRout
     const workspaceId = namesWorkspace ? connectionWorkspace.workspaceId : (kept?.workspaceId ?? "default");
 
     // The provider sends the code only to Studio's own callback: a caller-supplied redirect elsewhere is refused.
-    const redirectUri = studioOAuthCallbackUrl(c.req.url, appSlug);
+    const redirectUri = studioOAuthCallbackUrl(c.req.raw, c.env, appSlug);
     const requestedRedirect = c.req.query("redirectUri") ?? (typeof rawBody.redirectUri === "string" ? rawBody.redirectUri.trim() : "");
     if (requestedRedirect && requestedRedirect !== redirectUri) {
       return c.json({ error: { code: "OAUTH_REDIRECT_URI_INVALID", message: "The OAuth redirect must be Studio's own callback URL" } }, 400);
     }
 
-    const state = `st_${generateRandomBase64Url(24)}.${await signInBasis(held)}`;
-    const codeVerifier = generateRandomBase64Url(32);
-    const codeChallenge = await computePkceS256Challenge(codeVerifier);
-    const nowMs = Date.now();
-    const nowIso = new Date(nowMs).toISOString();
-    const expiresAtIso = new Date(nowMs + 10 * 60 * 1000).toISOString();
+    const { state, codeChallenge, authorizeUrl, startedAt } = await beginConnectionSignIn(db, oauthCfg.authorizationUrl, held, {
+      orgId: authz.orgId,
+      project,
+      app: appSlug,
+      ref: rawRef,
+      label,
+      envScope,
+      workspaceId,
+      scopes,
+      redirectUri,
+      userId: resolved.caller.userId,
+    });
 
-    await db
-      .prepare(
-        `INSERT INTO studio_oauth_states (
-           state, org_id, project_id, app, ref, label, env_scope, workspace_id,
-           code_verifier, code_challenge, scopes_json, redirect_uri, created_by, expires_at, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        state,
-        authz.orgId,
-        project,
-        appSlug,
-        rawRef,
-        label,
-        envScope,
-        workspaceId,
-        codeVerifier,
-        codeChallenge,
-        JSON.stringify(scopes),
-        redirectUri,
-        resolved.caller.userId,
-        expiresAtIso,
-        nowIso,
-      )
-      .run();
-
-    const authUrl = new URL(oauthCfg.authorizationUrl);
-    authUrl.searchParams.set("response_type", "code");
-    authUrl.searchParams.set("client_id", `px_studio_${appSlug}`);
-    authUrl.searchParams.set("redirect_uri", redirectUri);
-    if (scopes.length > 0) {
-      authUrl.searchParams.set("scope", scopes.join(" "));
-    }
-    authUrl.searchParams.set("state", state);
-    authUrl.searchParams.set("code_challenge", codeChallenge);
-    authUrl.searchParams.set("code_challenge_method", "S256");
-
-    if (c.req.query("redirect") === "true") {
-      return c.redirect(authUrl.toString(), 302);
+    // Straight to the provider only from Studio's own page: a link on another site, or in a message, never starts a sign-in
+    // the person did not ask for. It gets the address as an answer instead.
+    if (c.req.query("redirect") === "true" && (c.req.header("sec-fetch-site") ?? "same-origin") === "same-origin") {
+      return c.redirect(authorizeUrl, 302);
     }
 
     return c.json(
@@ -200,13 +180,13 @@ export function createConnectionOAuthRoutes({ dataSchemas }: ConnectionOAuthRout
         state,
         codeChallenge,
         codeChallengeMethod: "S256",
-        authorizeUrl: authUrl.toString(),
-        authorizationUrl: authUrl.toString(),
+        authorizeUrl,
+        authorizationUrl: authorizeUrl,
         redirectUri,
         scopes,
         // The server's time when this sign-in began: a connection counts as signed in again only once its
         // authorizedAt is later than this.
-        serverTime: nowIso,
+        serverTime: startedAt,
       },
       200,
     );
@@ -215,7 +195,8 @@ export function createConnectionOAuthRoutes({ dataSchemas }: ConnectionOAuthRout
   router.get("/api/connections/oauth/:app/start", handleOAuthStart);
   router.post("/api/projects/:project/connections/oauth/:app/start", handleOAuthStart);
 
-  const handleOAuthCallback = async (c: import("hono").Context<{ Bindings: StudioApiEnv }>) => {
+  /** Ends a sign-in for the person who began it. The answer never repeats the state or the code. */
+  const finishSignIn = async (c: import("hono").Context<{ Bindings: StudioApiEnv }>, appSlug: string): Promise<Response> => {
     const db = c.env.STUDIO_DB;
     await ensureStudioD1Schema(db);
 
@@ -244,7 +225,6 @@ export function createConnectionOAuthRoutes({ dataSchemas }: ConnectionOAuthRout
       }
     }
 
-    const appSlug = (c.req.param("app") ?? "").trim().toLowerCase();
     const stateParam = (c.req.query("state") ?? (typeof rawBody.state === "string" ? rawBody.state : "")).trim();
     const codeParam = (c.req.query("code") ?? (typeof rawBody.code === "string" ? rawBody.code : "")).trim();
 
@@ -260,33 +240,10 @@ export function createConnectionOAuthRoutes({ dataSchemas }: ConnectionOAuthRout
       );
     }
 
-    const stateRow = await db
-      .prepare(
-        `SELECT state, org_id, project_id, app, ref, label, env_scope, workspace_id,
-                code_verifier, code_challenge, scopes_json, redirect_uri, created_by, expires_at
-         FROM studio_oauth_states
-         WHERE state = ?
-         LIMIT 1`,
-      )
-      .bind(stateParam)
-      .first<{
-        state: string;
-        org_id: string;
-        project_id: string;
-        app: string;
-        ref: string;
-        label: string;
-        env_scope: string;
-        workspace_id: string;
-        code_verifier: string;
-        code_challenge: string;
-        scopes_json: string;
-        redirect_uri: string;
-        created_by: string;
-        expires_at: string;
-      }>();
-
-    if (!stateRow || stateRow.app !== appSlug) {
+    // Story 14.40: the state ends here, however the sign-in goes on.
+    const resolved = await resolveStudioCaller(c.env, c.req.raw);
+    const signIn = await takeConnectionSignIn(db, stateParam, appSlug);
+    if (!signIn) {
       return c.json(
         {
           error: {
@@ -297,12 +254,28 @@ export function createConnectionOAuthRoutes({ dataSchemas }: ConnectionOAuthRout
         400,
       );
     }
-
-    // Consume single-use state immediately
-    await db.prepare("DELETE FROM studio_oauth_states WHERE state = ?").bind(stateParam).run();
-
-    const expMs = Date.parse(stateRow.expires_at);
-    if (Number.isFinite(expMs) && expMs < Date.now()) {
+    if (!resolved.ok) return c.json({ error: resolved.error }, 401);
+    const { caller } = resolved;
+    const refuse = async (error: { code: string; message: string }, status: 403 | 404 | 409) => {
+      await recordStudioAuditLog(db, {
+        request: c.req.raw,
+        orgId: signIn.orgId,
+        projectId: signIn.project,
+        actorType: caller.author.type,
+        actorId: caller.author.id,
+        action: "connection.oauth_connected",
+        status: "forbidden",
+        details: { code: error.code, ref: signIn.ref, app: appSlug },
+      });
+      return c.json({ error }, status);
+    };
+    if (caller.kind === "mcp_token" || caller.author.type === "agent") {
+      return refuse({ code: "FORBIDDEN_AGENT_SECRET_ACCESS", message: "MCP agents are forbidden from invoking OAuth2 callbacks." }, 403);
+    }
+    if (caller.userId !== signIn.userId) {
+      return refuse({ code: "OAUTH_OTHER_PERSON", message: "Only the person who began this sign-in can finish it. Nothing was connected." }, 403);
+    }
+    if (signIn.expired) {
       return c.json(
         {
           error: {
@@ -313,10 +286,18 @@ export function createConnectionOAuthRoutes({ dataSchemas }: ConnectionOAuthRout
         400,
       );
     }
+    /** Refuses the person who may not change this project's connections now, or whose project went to another organization. */
+    const refusedNow = async () => {
+      const authz = await authorizeProjectAccess(db, caller, signIn.project, "mutate");
+      if (!authz.ok) return refuse(authz.error, authz.status === 404 ? 404 : 403);
+      return authz.orgId === signIn.orgId ? null : c.json(changedMeanwhile(signIn.ref), 409);
+    };
+    const refused = await refusedNow();
+    if (refused) return refused;
 
     // Story 14.27: the connection must still be what this sign-in started from (see signInBasis).
-    const held = await readHeldSecret(db, stateRow.project_id, stateRow.ref);
-    if (stateRow.state.split(".")[1] !== (await signInBasis(held))) return c.json(changedMeanwhile(stateRow.ref), 409);
+    const held = await readHeldSecret(db, signIn.project, signIn.ref);
+    if (stateParam.split(".")[1] !== (await signInBasis(held))) return c.json(changedMeanwhile(signIn.ref), 409);
 
     const oauthCfg = getIntegrationOAuthConfig(appSlug);
     if (!oauthCfg) return c.json(OAUTH_APP_NOT_CONFIGURED(appSlug), 400);
@@ -340,33 +321,12 @@ export function createConnectionOAuthRoutes({ dataSchemas }: ConnectionOAuthRout
       const form = new URLSearchParams();
       form.set("grant_type", "authorization_code");
       form.set("code", codeParam);
-      form.set("redirect_uri", stateRow.redirect_uri);
-      form.set("code_verifier", stateRow.code_verifier);
+      form.set("redirect_uri", signIn.redirectUri);
+      form.set("code_verifier", signIn.codeVerifier);
       form.set("client_id", `px_studio_${appSlug}`);
-
-      const tokenRes = await oauthFetcher(oauthCfg.tokenUrl, {
-        method: "POST",
-        headers: {
-          "content-type": "application/x-www-form-urlencoded",
-          accept: "application/json",
-        },
-        body: form.toString(),
-      });
-
-      if (!tokenRes.ok) {
-        const errBody = await tokenRes.text().catch(() => "");
-        return c.json(
-          {
-            error: {
-              code: "OAUTH_TOKEN_EXCHANGE_FAILED",
-              message: `OAuth2 token exchange failed with HTTP ${tokenRes.status}`,
-              details: errBody.slice(0, 200),
-            },
-          },
-          400,
-        );
-      }
-      tokenPayload = (await tokenRes.json()) as Record<string, unknown>;
+      const exchanged = await exchangeSignInCode(oauthFetcher, oauthCfg.tokenUrl, form);
+      if (!exchanged.ok) return c.json({ error: { code: "OAUTH_TOKEN_EXCHANGE_FAILED", message: exchanged.reason } }, 400);
+      tokenPayload = exchanged.tokens;
     }
 
     const accessToken =
@@ -377,7 +337,10 @@ export function createConnectionOAuthRoutes({ dataSchemas }: ConnectionOAuthRout
         : typeof tokenPayload.refreshToken === "string"
           ? tokenPayload.refreshToken
           : undefined;
-    const expiresInSec = typeof tokenPayload.expires_in === "number" && Number.isFinite(tokenPayload.expires_in) ? tokenPayload.expires_in : 3600;
+    const expiresInSec =
+      typeof tokenPayload.expires_in === "number" && tokenPayload.expires_in >= 0 && tokenPayload.expires_in <= MAX_EXPIRES_IN_SEC
+        ? tokenPayload.expires_in
+        : 3600;
     const tokenType = typeof tokenPayload.token_type === "string" ? tokenPayload.token_type : "Bearer";
 
     if (!accessToken) {
@@ -392,13 +355,7 @@ export function createConnectionOAuthRoutes({ dataSchemas }: ConnectionOAuthRout
       );
     }
 
-    let scopes: string[] = [];
-    try {
-      const parsed = JSON.parse(stateRow.scopes_json);
-      if (Array.isArray(parsed)) scopes = parsed.map(String);
-    } catch {
-      scopes = [];
-    }
+    let { scopes } = signIn;
     if (typeof tokenPayload.scope === "string" && tokenPayload.scope.trim()) {
       scopes = tokenPayload.scope
         .split(/[,\s]+/)
@@ -410,47 +367,47 @@ export function createConnectionOAuthRoutes({ dataSchemas }: ConnectionOAuthRout
     const nowIso = new Date(nowMs).toISOString();
     const expiresAtIso = new Date(nowMs + expiresInSec * 1000).toISOString();
     const write: SecretWrite = {
-      ref: stateRow.ref,
+      ref: signIn.ref,
       app: appSlug,
       authType: "oauth2",
-      label: stateRow.label,
-      envScope: stateRow.env_scope,
-      workspaceId: stateRow.workspace_id,
+      label: signIn.label,
+      envScope: signIn.envScope,
+      workspaceId: signIn.workspaceId,
       scopes,
       credentials: { accessToken, ...(refreshToken ? { refreshToken } : {}), tokenType, expiresAt: expiresAtIso, scopes },
       expiresAt: expiresAtIso,
       authorizedAt: nowIso,
       vault: null,
     };
+    const live = await livePaymentRefusal(db, signIn.project, write);
+    if (live) return c.json(live, 403);
+    // The provider took its time: the person may have lost the role meanwhile.
+    const refusedAfter = await refusedNow();
+    if (refusedAfter) return refusedAfter;
     const saved = await writeSecret({
       env: c.env,
-      project: stateRow.project_id,
-      orgId: stateRow.org_id,
-      userId: stateRow.created_by,
+      project: signIn.project,
+      orgId: signIn.orgId,
+      userId: caller.userId,
       held,
       write,
       nowIso,
     });
-    if (!saved.ok) return c.json(changedMeanwhile(stateRow.ref), 409);
-    const connId = `conn_${stateRow.project_id}_${stateRow.ref}`;
+    if (!saved.ok) return c.json(changedMeanwhile(signIn.ref), 409);
+    const connId = `conn_${signIn.project}_${signIn.ref}`;
 
-    await db
-      .prepare(
-        "UPDATE studio_connection_requests SET status = 'connected', resolved_at = ? WHERE project_id = ? AND app = ? AND status = 'pending_user_consent'",
-      )
-      .bind(nowIso, stateRow.project_id, appSlug)
-      .run();
+    await resolveConnectionRequests(db, signIn.project, [appSlug], nowIso);
 
     await recordStudioAuditLog(db, {
       request: c.req.raw,
-      orgId: stateRow.org_id,
-      projectId: stateRow.project_id,
+      orgId: signIn.orgId,
+      projectId: signIn.project,
       actorType: "human",
-      actorId: stateRow.created_by,
+      actorId: caller.userId,
       action: "connection.oauth_connected",
       status: "succeeded",
       details: {
-        ref: stateRow.ref,
+        ref: signIn.ref,
         app: appSlug,
         authType: "oauth2",
         scopes,
@@ -465,12 +422,12 @@ export function createConnectionOAuthRoutes({ dataSchemas }: ConnectionOAuthRout
         ok: true,
         connection: {
           id: connId,
-          ref: stateRow.ref,
-          project: stateRow.project_id,
+          ref: signIn.ref,
+          project: signIn.project,
           app: appSlug,
           authType: "oauth2",
-          label: stateRow.label,
-          envScope: stateRow.env_scope,
+          label: signIn.label,
+          envScope: signIn.envScope,
           scopes,
           status: "connected",
           expiresAt: expiresAtIso,
@@ -482,6 +439,16 @@ export function createConnectionOAuthRoutes({ dataSchemas }: ConnectionOAuthRout
       },
       200,
     );
+  };
+
+  const handleOAuthCallback = async (c: import("hono").Context<{ Bindings: StudioApiEnv }>) => {
+    const appSlug = (c.req.param("app") ?? "").trim().toLowerCase();
+    const answer = await finishSignIn(c, appSlug);
+    const res = opensAPage(c.req.raw) ? await connectionSignInPage(appSlug, answer) : answer;
+    // The address holds the state and the code: neither is kept or passed on by the browser.
+    res.headers.set("cache-control", "no-store");
+    res.headers.set("referrer-policy", "no-referrer");
+    return res;
   };
 
   router.get("/api/connections/oauth/:app/callback", handleOAuthCallback);

@@ -1,7 +1,9 @@
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import { assemble } from "@tangebricks/assembler";
 import { catalog } from "@tangebricks/assembler/catalog";
 import { computeMaxCompatible } from "../../../scripts/max-compatible.ts";
+
+const test = studioTest();
 
 test.describe("R45 Performance & Visual Layout Gate", () => {
   test("completes cold first load in < 3,000 ms with compiled Tailwind CSS, sustains >= 50 fps pan/zoom and < 100 ms node drag frame latency on 200 non-overlapping nodes, and runs assemble() on max-compatible blueprint in < 5,000 ms", async ({

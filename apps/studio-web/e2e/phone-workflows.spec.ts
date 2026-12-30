@@ -4,13 +4,15 @@
 // shows the template's workflows; the workflow shows its trigger and steps in order with the branch labelled; Back
 // returns. No React Flow element, inspector or edit control mounts, and no React Flow code loads at all (no request for
 // it while the phone pages show). axe, the tells check, the no-overflow check and the route-tree guard's check pass.
-import { expect, test } from "@playwright/test";
+import { API } from "./addresses.ts";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { DESKTOP_VIEWPORT, expectAxeClean, expectNoEditingSurface, expectNoHorizontalOverflow, PHONE_VIEWPORT, settlePhone } from "./phone-guard.ts";
 import { e2eOwnerApi, e2eProjectToken } from "./project-token.ts";
 import { measureTells } from "./tells.ts";
 
-const API = "http://127.0.0.1:8787";
+const test = studioTest();
+
 const PROJECT = `phone-wf-${Date.now().toString(36)}`;
 const WORKFLOW = "stripe_payment_to_discord";
 

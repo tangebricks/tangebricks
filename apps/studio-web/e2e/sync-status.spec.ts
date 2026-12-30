@@ -4,10 +4,12 @@
 // Offline at once. Saving shows on the chip while a commit is in flight. Signing out while offline lands on /sign-in
 // with no banner. Axe and the tells run on the bar and the banner, and on the gallery's sync states.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page, WebSocketRoute } from "@playwright/test";
 import { pickProject } from "./shell-helpers.ts";
 import { countTells, measureTells } from "./tells.ts";
+
+const test = studioTest();
 
 const ALICE = { email: "alice@example.com", password: "password12345" };
 const PROJECT = "acme-saas";

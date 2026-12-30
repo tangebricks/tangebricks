@@ -2,10 +2,12 @@
 // line lives) and Connections show neither the old '4/4 Verified' token line nor the Case B preview card; the token
 // line there is the token's last real check. The source and the production bundle are checked by
 // scripts/check-no-simulated-success.ts (`pnpm lint:simulated`).
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { pickProject } from "./shell-helpers.ts";
 import { stubMajorUpgradeStudio } from "./upgrade-ack-stubs.ts";
+
+const test = studioTest();
 
 // the rendered text of the whole region, across lines and elements; any "N/N Verified" or "N of N verified"
 const TOKEN_LINE = /\d+\s*\/\s*\d+\s*Verified|\bof\s+\d+\s+(?:permissions?\s+)?verified|Token permissions\s*4\s*\/\s*4/i;

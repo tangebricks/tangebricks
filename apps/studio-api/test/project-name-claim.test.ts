@@ -314,7 +314,8 @@ describe("two organizations and one name", () => {
         }),
       };
       const res = await a.req(`/api/projects/${name}/${kind}`, post(body), racing);
-      expect(res.status, await res.clone().text()).toBe(409);
+      expect(res.status, await res.clone().text()).toBe(404);
+      expect(((await res.json()) as { error: { code: string } }).error.code).toBe("PROJECT_NOT_FOUND");
       expect(await (await b.req(`/api/projects/${name}/secrets`)).text()).not.toContain("sec_late_key");
       for (const table of ["px_connections", "studio_secret_vault", "studio_connections_metadata"])
         expect(await studioEnv.STUDIO_DB.prepare(`SELECT 1 AS x FROM ${table} WHERE project_id = ?`).bind(name).first(), table).toBeNull();
@@ -426,5 +427,64 @@ describe("two organizations and one name", () => {
     expect(status).toBe(403);
     expect(lookups).toBe(2);
     expect(await holder(name)).toEqual({ org_id: "org_second", current_revision: 0 });
+  });
+
+  test("an edit whose project is removed and made again by the same organization is not answered as saved", async () => {
+    await ensureStudioD1Schema(studioEnv.STUDIO_DB);
+    const db = studioEnv.STUDIO_DB;
+    const name = newName("remade");
+    const make = () =>
+      db
+        .prepare("INSERT INTO projects (project_id, org_id, current_revision, semantic_hash, updated_at) VALUES (?, 'org_first', 0, 'h', 'now')")
+        .bind(name)
+        .run();
+    await make();
+    const stub = studioEnv.BLUEPRINT_DO.get(studioEnv.BLUEPRINT_DO.idFromName(name));
+    for (const moment of ["before", "after", "refused"] as const) {
+      const status = await runInDurableObject(stub, async (instance) => {
+        const object = instance as unknown as { env: StudioApiEnv; fetch: (request: Request) => Promise<Response> };
+        const realEnv = object.env;
+        const purge = (claimedByOrgId: string | null) => object.fetch(new Request("http://blueprint-do/purge", post({ project: name, claimedByOrgId })));
+        const remake = async () => {
+          // An emptying that is refused, because the project is there, takes nothing with it.
+          if (moment === "refused") return void expect((await purge(null)).status).toBe(409);
+          await db.prepare("DELETE FROM projects WHERE project_id = ?").bind(name).run();
+          await make();
+          expect((await purge("org_first")).status).toBe(200);
+        };
+        let remade = false;
+        const once = async () => {
+          if (!remade) await ((remade = true), remake());
+        };
+        const racing: D1Like = new Proxy(realEnv.STUDIO_DB, {
+          get(target, prop) {
+            const value = Reflect.get(target, prop) as unknown;
+            if (prop !== "prepare") return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+            return (query: string) => {
+              const statement = target.prepare(query);
+              if (!query.startsWith("UPDATE projects SET current_revision")) return statement;
+              return {
+                bind: (...values: unknown[]) => ({
+                  run: async () => {
+                    if (moment === "before") await once();
+                    const answer = await statement.bind(...values).run();
+                    if (moment === "after") await once();
+                    return answer;
+                  },
+                }),
+              };
+            };
+          },
+        });
+        object.env = { ...realEnv, STUDIO_DB: racing };
+        try {
+          const write = { project: name, orgId: "org_first", author: { type: "human", id: "u1" }, ops: [addEntity("lost_items")] };
+          return (await object.fetch(new Request("http://blueprint-do/ops", post(write)))).status;
+        } finally {
+          object.env = realEnv;
+        }
+      });
+      expect(status, moment).toBe(moment === "refused" ? 200 : 404);
+    }
   });
 });

@@ -6,12 +6,14 @@
 // tab scrolls sideways at 1024px, with a suggested change under review and an approval request present. Keyboard, axe
 // and the tells, on the app and the gallery, where each sidebar is its own landmark.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { API } from "./addresses.ts";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { e2eProjectToken } from "./project-token.ts";
 import { countTells, measureTells } from "./tells.ts";
 
-const API = "http://127.0.0.1:8787";
+const test = studioTest();
+
 const PROJECT = `sidebar-${Date.now().toString(36)}`;
 const EMPTY_PROJECT = `sidebar-empty-${Date.now().toString(36)}`;
 const NAV = '[data-testid="studio-sidebar"]';

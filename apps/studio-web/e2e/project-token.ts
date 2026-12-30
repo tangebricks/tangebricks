@@ -1,7 +1,8 @@
 // Story 0.15: every Studio MCP token is bound to one project. The seeded E2E_MCP_TOKEN is bound to "acme-saas"; a spec that
 // drives another project gets that project's own token here, issued the way a real client gets one: Alice (the Acme owner)
 // signs in, the project is created in Acme if it does not exist yet, and Alice issues a token bound to it.
-const API = "http://127.0.0.1:8787";
+import { API } from "./addresses.ts";
+
 const ALICE = { email: "alice@example.com", password: "password12345" };
 const tokens = new Map<string, string>();
 

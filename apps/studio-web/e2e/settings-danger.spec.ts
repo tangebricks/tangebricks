@@ -5,10 +5,12 @@
 // and its page is gone. Axe and the tells check pass on the Danger zone and on the project list. (The API refusals, the
 // purge and the running-deploy check are studio-api's project-delete.test.ts.)
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { e2eOwnerApi } from "./project-token.ts";
 import { measureTells } from "./tells.ts";
+
+const test = studioTest();
 
 async function signIn(page: Page) {
   await page.goto("/");

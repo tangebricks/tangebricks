@@ -6,11 +6,13 @@
 // connections API lists it; it is then tested and deleted. A viewer sees the lock and the reason and nothing that changes
 // anything. Axe and the tells check run on the page.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Browser, Page } from "@playwright/test";
 import { e2eOwnerApi } from "./project-token.ts";
 import { currentProject, newProject } from "./shell-helpers.ts";
 import { measureTells } from "./tells.ts";
+
+const test = studioTest();
 
 const CANARY = "sk_live_e2e_connections_page_4417";
 const ROTATED = "sk_live_e2e_connections_rotated_9902";
@@ -114,9 +116,19 @@ test.describe("Connections page (story 11.10)", () => {
     await expect(page.getByTestId("oauth-still-waiting")).toContainText("Slack isn't connected yet");
     await expect(page.getByTestId("app-connection-row-sec_slack_oauth")).toHaveCount(0);
 
-    // The provider sends the person back: the callback fixture exchanges the local code.
-    const callback = await page.request.get(`/api/connections/oauth/slack/callback?state=${encodeURIComponent(state)}&code=studio_local_code_e2e_1110`);
-    expect(callback.status(), await callback.text()).toBe(200);
+    // Slack stands in as a page of another site that sends the browser back, so only a real return trip carries the session.
+    await page.context().route("https://slack.com/**", (route) => {
+      const asked = new URL(route.request().url());
+      const back = new URL(asked.searchParams.get("redirect_uri") ?? "");
+      back.searchParams.set("state", asked.searchParams.get("state") ?? "");
+      back.searchParams.set("code", "studio_local_code_e2e_1110");
+      return route.fulfill({ contentType: "text/html", body: `<script>location.href = ${JSON.stringify(back.toString())}</script>` });
+    });
+    const opened = page.context().waitForEvent("page");
+    await link.click();
+    const tab = await opened;
+    await expect(tab.getByRole("heading")).toHaveText("Slack is connected");
+    await tab.close();
 
     await page.getByTestId("oauth-check-again").click();
     await expect(page.getByTestId("oauth-connected")).toContainText("Slack is connected");

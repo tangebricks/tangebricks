@@ -1,8 +1,10 @@
 // Story 7.1's tracer, updated in 7.8: TanStack Router serves the Overview at /p/$project/overview, now inside today's
 // legacy shell (the bare token frame is retired). Every page has a URL of its own; real-urls.spec.ts covers the rest.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
+
+const test = studioTest();
 
 async function signInOnAuthScreen(page: Page) {
   await expect(page.getByTestId("auth-screen")).toBeVisible({ timeout: 15_000 });

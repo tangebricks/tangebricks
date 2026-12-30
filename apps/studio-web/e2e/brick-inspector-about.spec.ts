@@ -5,11 +5,13 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { currentProject, newProject } from "./shell-helpers.ts";
 import { measureTells } from "./tells.ts";
 import { INSPECTOR_MAJOR_NOTES, stubBrickMajorUpgrade } from "./upgrade-review-stubs.ts";
+
+const test = studioTest();
 
 // The tier and its reason About must show, read from the recorded evidence rather than hard-coded (as read-only-views).
 const WALLET_TIER = (

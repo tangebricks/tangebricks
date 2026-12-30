@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page, WebSocketRoute } from "@playwright/test";
 import { MAJORS, stubAcknowledgingApproval, stubMajorUpgradeStudio } from "./upgrade-ack-stubs.ts";
 import { MINOR, stubUpgradeReview } from "./upgrade-review-stubs.ts";
@@ -7,6 +7,8 @@ import { IMPORTED_RECORD, stubImportApi } from "./import-api-stubs.ts";
 import { SHOWN_LOSS_WINDOW, stubDataRestoreApproval, stubRollbackDataStudio } from "./rollback-data-stubs.ts";
 import { e2eOwnerApi } from "./project-token.ts";
 import { closeMenu, openEnvironmentMenu, pickProject } from "./shell-helpers.ts";
+
+const test = studioTest();
 
 async function signInAsAlice(page: Page) {
   await page.goto("/");

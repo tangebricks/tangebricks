@@ -1,6 +1,7 @@
 // Story 14.27: saving a credential under a ref. A ref can have up to three rows: the value deploys get (studio_secret_vault),
 // the connection runs use (px_connections) and what Studio lists (studio_connections_metadata). They are read together and
 // written in one batch, and a new value keeps everything the request does not name.
+import { HTTPException } from "hono/http-exception";
 import type { D1Like } from "@tangebricks/sdk";
 import { prepareSealedConnection, unsealConnectionCredentials } from "@tangebricks/runtime";
 import type { SealedConnectionCredentials } from "@tangebricks/runtime";
@@ -8,6 +9,7 @@ import { getBlueprintStub } from "./blueprint-stub.ts";
 import type { StudioApiEnv } from "./blueprint-do.ts";
 import { recordStudioAuditLog } from "./auth.ts";
 import type { StudioCaller } from "./auth.ts";
+import { holdsProject, projectRemoved } from "./project-claim.ts";
 import { connectionEnvOf, normalScope } from "./secret-scope.ts";
 import { encryptSecretValue } from "./secrets-vault.ts";
 
@@ -199,7 +201,7 @@ export interface SecretWrite {
 /**
  * Writes the rows of one ref in one batch, only if the ref still is what `held` read: a save, a delete or a create-only seal
  * that got there first is never overwritten with what this request saw before it (`ok: false`, nothing written). The same
- * goes for a project that is no longer `orgId`'s.
+ * goes for a project that is no longer `orgId`'s, which is answered as a 404.
  */
 export async function writeSecret(p: {
   env: StudioApiEnv;
@@ -323,7 +325,10 @@ export async function writeSecret(p: {
       ),
   );
   const [first] = await db.batch(statements);
-  return Number(first?.meta?.changes ?? 0) > 0 ? { ok: true, keyHint } : { ok: false };
+  if (Number(first?.meta?.changes ?? 0) > 0) return { ok: true, keyHint };
+  if (await holdsProject(db, project, orgId)) return { ok: false };
+  const { status, error } = projectRemoved(project);
+  throw new HTTPException(status, { res: Response.json({ error }, { status }) });
 }
 
 /**
