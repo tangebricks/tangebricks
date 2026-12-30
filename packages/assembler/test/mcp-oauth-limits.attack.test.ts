@@ -271,6 +271,7 @@ describe("single checks", () => {
     const form = { ...hiddenFields(await page.text()), workspace: wsA, access: "read", decision: "allow" };
     await run("UPDATE mw_workspaces SET suspended = 1 WHERE id = ?", wsA);
     const refused = await answer(alice, form);
+    expect(await refused.clone().text()).toContain("Workspace suspended");
     expect([refused.status, await leavesTo(refused), await count()]).toEqual([403, null, 1]);
     const seen = (await (await as(alice, "/api/mcp-oauth/connections")).json()) as { connections: Array<{ id: string }> };
     expect(seen.connections.map((g) => g.id)).toEqual([c.id]);

@@ -54,8 +54,6 @@ Not attacked:
 | :-- | :-- | :-- | :-- |
 | ALL | `/api/search` | * | middleware (apiKeyIdentity), not an endpoint |
 | ALL | `/api/search/*` | * | middleware (apiKeyIdentity), not an endpoint |
-| ALL | `/api/search` | * | middleware (mcpOAuthIdentity), not an endpoint |
-| ALL | `/api/search/*` | * | middleware (mcpOAuthIdentity), not an endpoint |
 | ALL | `/api/search` | * | middleware (workspaceMiddleware), not an endpoint |
 | ALL | `/api/search` | * | middleware (notSuspended_workspace_context), not an endpoint |
 | ALL | `/api/search/*` | * | middleware (workspaceMiddleware), not an endpoint |

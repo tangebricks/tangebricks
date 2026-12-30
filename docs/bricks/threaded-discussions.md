@@ -55,8 +55,6 @@ Not attacked:
 | :-- | :-- | :-- | :-- |
 | ALL | `/api/threads` | * | middleware (apiKeyIdentity), not an endpoint |
 | ALL | `/api/threads/*` | * | middleware (apiKeyIdentity), not an endpoint |
-| ALL | `/api/threads` | * | middleware (mcpOAuthIdentity), not an endpoint |
-| ALL | `/api/threads/*` | * | middleware (mcpOAuthIdentity), not an endpoint |
 | ALL | `/api/threads` | * | middleware (workspaceMiddleware), not an endpoint |
 | ALL | `/api/threads` | * | middleware (notSuspended_workspace_context), not an endpoint |
 | ALL | `/api/threads/*` | * | middleware (workspaceMiddleware), not an endpoint |

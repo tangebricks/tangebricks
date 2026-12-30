@@ -73,11 +73,6 @@ Not attacked:
 | ALL | `/api/checkout/sessions/*` | * | middleware (apiKeyIdentity), not an endpoint |
 | ALL | `/api/checkout/invoices` | * | middleware (apiKeyIdentity), not an endpoint |
 | ALL | `/api/checkout/invoices/*` | * | middleware (apiKeyIdentity), not an endpoint |
-| ALL | `/api/checkout` | * | middleware (mcpOAuthIdentity), not an endpoint |
-| ALL | `/api/checkout/sessions` | * | middleware (mcpOAuthIdentity), not an endpoint |
-| ALL | `/api/checkout/sessions/*` | * | middleware (mcpOAuthIdentity), not an endpoint |
-| ALL | `/api/checkout/invoices` | * | middleware (mcpOAuthIdentity), not an endpoint |
-| ALL | `/api/checkout/invoices/*` | * | middleware (mcpOAuthIdentity), not an endpoint |
 | ALL | `/api/checkout` | * | middleware (workspaceMiddleware), not an endpoint |
 | ALL | `/api/checkout` | * | middleware (notSuspended_workspace_context), not an endpoint |
 | ALL | `/api/checkout/sessions` | * | middleware (workspaceMiddleware), not an endpoint |

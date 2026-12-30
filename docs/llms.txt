@@ -43,7 +43,6 @@ Pre-1.0 beta; payments run in test mode only. An app is made with `npm create @t
 - [Workspace Integration Connections](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/integration-connections.md): Per-workspace multi-tenant OAuth2 connections and token refresh (beta tier).
 - [Live Chat & Support Messenger](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/live-chat.md): Visitor chat widget, agent inbox, and canned replies (beta tier).
 - [LLM Gateway & Prompt Router](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/llm-gateway.md): Multi-provider LLM router, prompts, and token usage (beta tier).
-- [OAuth Sign-in for MCP Clients](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/mcp-oauth.md): People connect MCP clients to the app's own MCP server by signing in (beta tier).
 - [Metered Usage & Event Ingestion](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/metered-usage.md): Usage event counters, windows, and overage tracking (production tier).
 - [Multi-Tenant Hierarchy](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/multi-workspace.md): Multi-tenant workspace partitioning, membership roles, and tenant isolation middleware (production tier).
 - [OIDC Verification](https://github.com/tangebricks/tangebricks/blob/main/docs/bricks/oidc-verify.md): Generic OpenID Connect and JWKS bearer token verification for external identity providers (beta tier).

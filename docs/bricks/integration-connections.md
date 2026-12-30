@@ -72,9 +72,6 @@ Not attacked:
 | ALL | `/api/integrations` | * | middleware (apiKeyIdentity), not an endpoint |
 | ALL | `/api/integrations/*` | * | middleware (apiKeyIdentity), not an endpoint |
 | ALL | `/api/connect/*` | * | middleware (apiKeyIdentity), not an endpoint |
-| ALL | `/api/integrations` | * | middleware (mcpOAuthIdentity), not an endpoint |
-| ALL | `/api/integrations/*` | * | middleware (mcpOAuthIdentity), not an endpoint |
-| ALL | `/api/connect/*` | * | middleware (mcpOAuthIdentity), not an endpoint |
 | ALL | `/api/integrations` | * | middleware (workspaceMiddleware), not an endpoint |
 | ALL | `/api/integrations` | * | middleware (notSuspended_workspace_context), not an endpoint |
 | ALL | `/api/integrations/*` | * | middleware (workspaceMiddleware), not an endpoint |

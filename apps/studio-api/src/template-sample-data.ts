@@ -175,13 +175,15 @@ export async function recordProjectTemplate(
   revision: number | null,
   nowIso: string,
 ): Promise<void> {
+  // Only for a project the organization still holds.
+  const ownProject = "EXISTS (SELECT 1 FROM projects WHERE project_id = ?1 AND org_id = ?2)";
   if (templateId === null) {
-    await db.prepare("DELETE FROM studio_project_templates WHERE project_id = ?").bind(project).run();
+    await db.prepare(`DELETE FROM studio_project_templates WHERE project_id = ?1 AND ${ownProject}`).bind(project, orgId).run();
     return;
   }
   await db
     .prepare(
-      `INSERT INTO studio_project_templates (project_id, org_id, template_id, revision, applied_at) VALUES (?, ?, ?, ?, ?)
+      `INSERT INTO studio_project_templates (project_id, org_id, template_id, revision, applied_at) SELECT ?1, ?2, ?3, ?4, ?5 WHERE ${ownProject}
        ON CONFLICT(project_id) DO UPDATE SET org_id = excluded.org_id, template_id = excluded.template_id, revision = excluded.revision, applied_at = excluded.applied_at`,
     )
     .bind(project, orgId, templateId, revision, nowIso)

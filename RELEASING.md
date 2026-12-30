@@ -110,7 +110,9 @@ uses a short-lived token, once:
 5. **Lock the packages down.** In each package's settings on npmjs.com, set publishing access to "Require two-factor
    authentication and disallow tokens". From then on, only the release workflow can publish them.
 
-Every later tag publishes through trusted publishing only.
+Every later tag publishes through trusted publishing only, except for a package that is not on npm yet, such as a new
+brick: trusted publishing cannot be set up for it before it exists. Before that tag the owner repeats steps 1 to 5 for the
+new package alone (`pnpm npm:trust -- --only <package> --apply` in step 3).
 
 ### Trusted publishing expires unless a publish validates it
 

@@ -23,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Studio: a refused request leaves no project.** A project that does not exist is now created only by project create or by
+  a first write that is really made: an edit, a proposal, an import, a secret, a connection or a request for one. A request that is refused,
+  or whose change does not pass its checks, creates nothing, and every other request about a project that does not exist
+  answers 404. A write also checks that the project still belongs to your organization when it is saved; if it was removed
+  meanwhile, the answer says so.
 - **Studio: an approval says what its action does, and holds for the revision it was given for.** An agent's import is
   listed as "create" for a project with no blueprint yet and as "replace" for one that has a blueprint, also when the
   request names no `mode`; mode "create" over a blueprint is refused without asking anyone. If the blueprint changed after

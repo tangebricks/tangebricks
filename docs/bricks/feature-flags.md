@@ -59,8 +59,6 @@ Not attacked:
 | DELETE | `/api/flags/:key/override` | ID_GUESS | no B row id fits every path param after seeding |
 | ALL | `/api/flags` | * | middleware (apiKeyIdentity), not an endpoint |
 | ALL | `/api/flags/*` | * | middleware (apiKeyIdentity), not an endpoint |
-| ALL | `/api/flags` | * | middleware (mcpOAuthIdentity), not an endpoint |
-| ALL | `/api/flags/*` | * | middleware (mcpOAuthIdentity), not an endpoint |
 | ALL | `/api/flags` | * | middleware (workspaceMiddleware), not an endpoint |
 | ALL | `/api/flags` | * | middleware (notSuspended_workspace_context), not an endpoint |
 | ALL | `/api/flags/*` | * | middleware (workspaceMiddleware), not an endpoint |

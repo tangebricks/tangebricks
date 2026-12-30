@@ -2,7 +2,7 @@
 
 # Brick reference
 
-35 published bricks (production 11, beta 24). Experimental bricks are not published and have no page. What the tiers mean: [maturity tiers](../maturity-tiers.md).
+34 published bricks (production 11, beta 23). Experimental bricks are not published and have no page. What the tiers mean: [maturity tiers](../maturity-tiers.md).
 
 | Brick | Name | Tier | Attack tests |
 | :-- | :-- | :-- | :-- |
@@ -22,7 +22,6 @@
 | [integration-connections](integration-connections.md) | Workspace Integration Connections | beta | 63 cases over 9 routes, 0 failures |
 | [live-chat](live-chat.md) | Live Chat & Support Messenger | beta | 78 cases over 10 routes, 0 failures |
 | [llm-gateway](llm-gateway.md) | LLM Gateway & Prompt Router | beta | 40 cases over 6 routes, 0 failures |
-| [mcp-oauth](mcp-oauth.md) | OAuth Sign-in for MCP Clients | beta | 68 cases over 11 routes, 0 failures |
 | [metered-usage](metered-usage.md) | Metered Usage & Event Ingestion | production | 26 cases over 4 routes, 0 failures |
 | [multi-workspace](multi-workspace.md) | Multi-Tenant Hierarchy | production | 127 cases over 15 routes, 0 failures |
 | [oidc-verify](oidc-verify.md) | OIDC Verification | beta | not applicable (no HTTP routes) |

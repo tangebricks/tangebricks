@@ -57,8 +57,6 @@ Not attacked:
 | :-- | :-- | :-- | :-- |
 | ALL | `/api/jobs` | * | middleware (apiKeyIdentity), not an endpoint |
 | ALL | `/api/jobs/*` | * | middleware (apiKeyIdentity), not an endpoint |
-| ALL | `/api/jobs` | * | middleware (mcpOAuthIdentity), not an endpoint |
-| ALL | `/api/jobs/*` | * | middleware (mcpOAuthIdentity), not an endpoint |
 | ALL | `/api/jobs` | * | middleware (workspaceMiddleware), not an endpoint |
 | ALL | `/api/jobs` | * | middleware (notSuspended_workspace_context), not an endpoint |
 | ALL | `/api/jobs/*` | * | middleware (workspaceMiddleware), not an endpoint |
