@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "@tanstack/react-router";
 import { CLOUDFLARE_SIGN_IN_COPY, needsConnectAgain } from "../../copy/cloudflare-sign-in.ts";
 import { connectCloudflareHere } from "../../data/cloudflare-sign-in.ts";
 import { environmentsKey, fetchEnvironments } from "../../data/environments.ts";
@@ -16,6 +17,7 @@ export function useConnectAgain(env: string) {
   const projectId = useStudioStore((s) => s.activeProjectId);
   const orgId = useStudioStore((s) => s.activeOrgId);
   const gate = useCan("manage_connections");
+  const router = useRouter({ warn: false }) as ReturnType<typeof useRouter> | null;
   return (code: string | null | undefined, before?: () => void) => {
     if (!needsConnectAgain(code)) return null;
     return {
@@ -36,9 +38,9 @@ export function useConnectAgain(env: string) {
         const known = client.getQueryData<EnvironmentsPayload>(environmentsKey(projectId ?? ""));
         if (known || !projectId) return open(known);
         // Not loaded on this page: without the old connection, the new one would stand beside it instead of replacing it.
-        const page = window.location.pathname;
+        const page = router?.state.location.pathname;
         // Someone who went on to another page meanwhile is not interrupted there.
-        const openHere = (loaded?: EnvironmentsPayload) => (window.location.pathname === page ? open(loaded) : undefined);
+        const openHere = (loaded?: EnvironmentsPayload) => (router?.state.location.pathname === page ? open(loaded) : undefined);
         void fetchEnvironments(client, projectId, orgId).then(openHere, () => openHere());
       },
     };

@@ -25,6 +25,7 @@ import type {
 import { applyProjectDataSchema, projectDataSchemaHash } from "./project-data-schema.ts";
 import { DEPLOY_ALIVE_MS, shownSandbox } from "./sandbox-end.ts";
 import { SANDBOX_HOST_SUFFIX } from "../../../packages/deploy/src/sandbox-host.ts";
+import { isProjectDeleted } from "./stored-data.ts";
 import { orgStoppedSql } from "./suspension-sql.ts";
 
 // Story 8.15: the hosted sandbox lives in a Durable Object, one per project sandbox, so every request of every Studio
@@ -256,7 +257,7 @@ type Envelope = { ok: true; value: unknown } | { ok: false; error: { message: st
 /** The DO's RPC surface (a DurableObjectStub for SandboxDO). */
 export interface SandboxDoRpc {
   /** `life`: only on the data that `getDatabaseHandle` answered this for; SANDBOX_NOT_FOUND when it is gone. */
-  call(op: SandboxDoOp, nowMs: number, life?: string): Promise<Envelope>;
+  call(op: SandboxDoOp, nowMs: number, life?: string, project?: string): Promise<Envelope>;
   dispatch(request: Request, nowMs: number, dispatchNamespace?: string): Promise<Response>;
 }
 
@@ -329,6 +330,9 @@ function splitSandboxState(state: SandboxPlatformState): { snapshot: SandboxPlat
   return { snapshot: { ...state, worker, database }, blobs };
 }
 
+/** Each of these, and putWorker, would make a sandbox where there is none. A test store asks by itself. */
+const MAKING_OPS: ReadonlySet<SandboxDoOp["op"]> = new Set(["ensureDatabase", "applyMigration", "putStoredGraph", "putScheduleRows"]);
+
 export class SandboxDO extends DurableObjectBase<unknown> implements SandboxDoRpc {
   private platform: SandboxDispatchPlatform;
   private readonly ready: Promise<void>;
@@ -340,6 +344,8 @@ export class SandboxDO extends DurableObjectBase<unknown> implements SandboxDoRp
   private life: string | undefined;
   private stopped: { project: string } | undefined;
   private lookedAt = 0;
+  /** How often this object was emptied: what began before that writes nothing after it. */
+  private wipes = 0;
 
   constructor(ctx: DurableObjectState, env: unknown) {
     super(ctx, env);
@@ -352,8 +358,20 @@ export class SandboxDO extends DurableObjectBase<unknown> implements SandboxDoRp
     // The platform's own clock is the real one; every call passes its caller's time explicitly (review 8.15, finding 8),
     // so two interleaved calls never read each other's time.
     const storage = this.ctx.storage;
+    const sql = storage.sql as unknown as SqlStorageLike;
+    const made = this.wipes;
+    // A request that still holds this platform after a wipe finds no database: it would write into the emptied object.
+    const own: SqlStorageLike = {
+      exec: (query, ...bindings) => {
+        this.refuseAfterWipe(made);
+        return sql.exec(query, ...bindings);
+      },
+      get databaseSize() {
+        return Number(sql.databaseSize ?? 0);
+      },
+    };
     return new SandboxDispatchPlatform({
-      createD1: () => createSqlStorageD1(storage.sql as unknown as SqlStorageLike, (closure) => storage.transactionSync(closure)),
+      createD1: () => createSqlStorageD1(own, (closure) => storage.transactionSync(closure)),
       // Story 11.25: a test store has its own, tighter cap.
       ...(kind === "test" ? { maxD1Rows: TEST_STORE_MAX_ROWS, maxD1Bytes: TEST_STORE_MAX_BYTES, storageCapMessage: TEST_STORE_CAP_MESSAGE } : {}),
     });
@@ -446,6 +464,7 @@ export class SandboxDO extends DurableObjectBase<unknown> implements SandboxDoRp
 
   private async wipe(): Promise<void> {
     // First: from here on a call for the old data is refused.
+    this.wipes += 1;
     this.life = undefined;
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
@@ -453,6 +472,30 @@ export class SandboxDO extends DurableObjectBase<unknown> implements SandboxDoRp
     this.kind = "preview";
     this.stopped = undefined;
     this.platform = this.freshPlatform();
+  }
+
+  private refuseAfterWipe(began: number): void {
+    if (began !== this.wipes) throw new SandboxGuardrailError("SANDBOX_NOT_FOUND", 404, "The data this began with is gone.");
+  }
+
+  private holds(sandboxId: string): boolean {
+    return this.platform.getDatabase(sandboxId) !== null || this.platform.listActiveSandboxes().length > 0;
+  }
+
+  /**
+   * Story 16.8: nothing new begins here for a project that was deleted. Only an empty object asks, so a sandbox that is there
+   * costs no read. The caller goes on right after, with nothing in between.
+   */
+  private async refuseDeletedProject(project: string, sandboxId: string): Promise<void> {
+    const db = (this.env as { STUDIO_DB?: D1Like } | undefined)?.STUDIO_DB;
+    let seen: number;
+    do {
+      seen = this.wipes;
+      if (!db || this.holds(sandboxId)) return;
+      if (await isProjectDeleted(db, project)) {
+        throw new SandboxGuardrailError("SANDBOX_NOT_FOUND", 404, `Project "${project}" was deleted.`);
+      }
+    } while (seen !== this.wipes);
   }
 
   /**
@@ -468,7 +511,9 @@ export class SandboxDO extends DurableObjectBase<unknown> implements SandboxDoRp
           .prepare(`SELECT ${orgStoppedSql("projects.org_id")} AS stopped FROM projects WHERE project_id = ?`)
           .bind(project)
           .first<{ stopped: number }>();
-        if (Number(row?.stopped) === 1) {
+        // Story 16.8: no row is a deleted project, whose sandbox stops until it is wiped. An empty object has nothing to stop.
+        const stops = row ? Number(row.stopped) === 1 : this.platform.listActiveSandboxes().length > 0;
+        if (stops) {
           this.stopped = { project };
           await this.ctx.storage.put(STOPPED_KEY, this.stopped);
           // Of a deploy that never gets here nothing else would delete it. A deploy that does sets its own time.
@@ -514,9 +559,11 @@ export class SandboxDO extends DurableObjectBase<unknown> implements SandboxDoRp
     const outcome = await this.ctx.blockConcurrencyWhile(async () => {
       try {
         const studioDb = (this.env as { STUDIO_DB?: D1Like } | undefined)?.STUDIO_DB;
+        const gone = () => Object.assign(new Error(`Project "${op.project}" is gone`), { code: "PROJECT_GONE" });
+        if (op.uniqueId === undefined && studioDb && (await isProjectDeleted(studioDb, op.project))) throw gone();
         if (op.uniqueId !== undefined && studioDb) {
           const row = await studioDb.prepare("SELECT unique_id FROM projects WHERE project_id = ?").bind(op.project).first<{ unique_id: string | null }>();
-          if (row?.unique_id !== op.uniqueId) throw Object.assign(new Error(`Project "${op.project}" is gone`), { code: "PROJECT_GONE" });
+          if (row?.unique_id !== op.uniqueId) throw gone();
         }
         if (this.kind !== "test" && (await this.ctx.storage.get<number>("state:count")) !== undefined) {
           // Never turns a preview sandbox into a test store: a sandbox named `test` from before the id was reserved holds this
@@ -594,10 +641,12 @@ export class SandboxDO extends DurableObjectBase<unknown> implements SandboxDoRp
     return target === "raw" ? db.rawD1 : db.d1Binding;
   }
 
-  async call(op: SandboxDoOp, nowMs: number, life?: string): Promise<Envelope> {
+  async call(op: SandboxDoOp, nowMs: number, life?: string, project?: string): Promise<Envelope> {
     await this.ready;
     try {
       if (life !== undefined && life !== this.life) throw new SandboxGuardrailError("SANDBOX_NOT_FOUND", 404, "The data this began with is gone.");
+      const making = op.op === "putWorker" ? op.input.sandboxId : MAKING_OPS.has(op.op) && "sandboxId" in op ? op.sandboxId : undefined;
+      if (project !== undefined && making !== undefined) await this.refuseDeletedProject(project, making);
       return { ok: true, value: await this.run(op, nowMs) };
     } catch (error) {
       return errorEnvelope(error);
@@ -606,6 +655,7 @@ export class SandboxDO extends DurableObjectBase<unknown> implements SandboxDoRp
 
   private async run(op: SandboxDoOp, nowMs: number): Promise<unknown> {
     const p = this.platform;
+    const began = this.wipes;
     switch (op.op) {
       case "getWorker":
         return plainWorker(p.getWorker(op.dispatchNamespace, op.sandboxId));
@@ -627,6 +677,7 @@ export class SandboxDO extends DurableObjectBase<unknown> implements SandboxDoRp
         return testStoreStatusOf(this.kind === "test" ? await this.ctx.storage.get<TestStoreMeta>(TEST_STORE_META_KEY) : undefined);
       case "ensureDatabase": {
         const db = await p.ensureDatabase(op.sandboxId, nowMs);
+        this.refuseAfterWipe(began);
         await this.persist(op.sandboxId);
         // Also when the deploy fails before its Worker is there: what it made never stays for good.
         if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(sandboxExpiryAlarmAt(Date.now()));
@@ -654,6 +705,7 @@ export class SandboxDO extends DurableObjectBase<unknown> implements SandboxDoRp
         this.refuseOnTestStore("deploy a Worker");
         const isNew = p.getWorker(op.input.dispatchNamespace, op.input.sandboxId) === null;
         const record = await p.putWorker(op.input, nowMs);
+        this.refuseAfterWipe(began);
         await this.persist(op.input.sandboxId);
         // A new sandbox's deletion is set from the real clock; the end of a redeploy moves it (setSandboxEnd).
         // A new sandbox also replaces a torn-down one's leftover-count cleanup.
@@ -872,7 +924,7 @@ export class DurableSandboxPlatform implements SandboxPlatform {
 
   private async call<T>(sandboxId: string, op: SandboxDoOp): Promise<T> {
     await this.pending;
-    return unwrapEnvelope<T>(await this.stub(sandboxId).call(op, this.nowFn(), this.life));
+    return unwrapEnvelope<T>(await this.stub(sandboxId).call(op, this.nowFn(), this.life, this.project));
   }
 
   /** The sandbox database as a D1Like: each statement runs in the sandbox's DO (`guarded` applies the storage cap). */

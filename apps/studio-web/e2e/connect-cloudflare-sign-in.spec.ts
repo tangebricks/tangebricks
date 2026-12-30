@@ -1,12 +1,13 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
-import { standInCloudflarePage } from "./cloudflare-stand-in.ts";
+import { offerCloudflareSignIn, standInCloudflarePage } from "./cloudflare-stand-in.ts";
 import { newProject, pickTemplate } from "./shell-helpers.ts";
 import { expect, studioTest } from "./studio-test.ts";
 
 // Story 16.6: connecting Cloudflare by signing in there, through a real Studio with a stand-in for Cloudflare. The Studio of
 // every other spec has no sign-in: connect-cloudflare.spec.ts shows that its sheet is as it was.
-const test = studioTest({ cloudflareSignIn: true });
+offerCloudflareSignIn();
+const test = studioTest();
 
 async function signIn(page: Page) {
   await page.goto("/");

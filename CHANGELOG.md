@@ -40,6 +40,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Studio: deleting an organization deletes everything in it.** It left Cloudflare tokens, connected apps, open invitations
+  and the first-steps records behind. They go now, and email addresses go out of its audit log, which stays. While a deploy or
+  rollback of one of its projects runs, the deletion is refused (`ORG_DEPLOY_RUNNING`, 409) and nothing changes. A deletion that
+  can't be finished at once answers 202 with what is left, and the same request finishes it. A request that
+  was still running can't bring anything back: it is refused, with `OWNER_DELETED` (410) where nothing more exact is known. The
+  same now holds for a deleted project. A personal organization that is made again is a new one, with a new id. Sign-ins with
+  Cloudflare are ended there too, and the answer says when Cloudflare did not confirm it. Apps in your own Cloudflare account keep running, and the answer lists them. See
+  [When an organization is deleted](docs/sign-up-controls.md#when-an-organization-is-deleted).
 - **Studio: a deploy after a failed one tells the truth.** When a deploy or rollback stopped after it had changed the app, the
   next deploy could find nothing new and answer that all was well, without asking the app. It now sends the app and its secrets once
   more and checks that the app answers, before it is recorded and before Preview can be promoted. The plan says that the last deploy
@@ -332,6 +340,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `openapi.json`: a wrong field, path or query parameter does not compile. `npm run add-entity` and an upgrade write them
   again, `npm run client` does it by hand, and `npm run typecheck` fails when they are out of date. An older app gets it
   with `npx @tangebricks/cli@latest client`. See [Call your app's API with types](docs/typed-client.md).
+- **Running a Studio for other people** ([docs](docs/running-a-studio.md)). A daily clean-up that deletes what has ended, when you give
+  Studio a cron trigger; `GET /healthz`, which says whether Studio and its database work, for an uptime check; and how to set alerts for
+  errors and spending in Cloudflare. A Studio you run for yourself needs none of it, and nothing is on until you turn it on.
 - **Sign-up controls for a Studio you run for other people** ([docs](docs/sign-up-controls.md)). Settings for invite-only sign-up with
   a waiting list, a confirmed email address, and a Turnstile bot check; operator routes to invite people, and to stop new
   accounts or new sandboxes and deploys at once. `PX_STUDIO_LIMITS` limits how many organizations, projects, sandboxes, sandbox

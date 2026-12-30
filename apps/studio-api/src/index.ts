@@ -85,6 +85,7 @@ import { createOpenApiRoutes } from "./routes/openapi.ts";
 import { createOnboardingRoutes } from "./routes/onboarding.ts";
 import { createTelemetryRoutes } from "./routes/telemetry.ts";
 import { createPinRoutes, createTestStepRoutes } from "./routes/test-step.ts";
+import { createHealthzRoutes } from "./routes/healthz.ts";
 import { createHealthRoutes } from "./routes/health.ts";
 import { createLogRoutes } from "./routes/logs.ts";
 import { createProjectRoutes } from "./routes/projects.ts";
@@ -127,6 +128,7 @@ import {
 } from "./project-data-store.ts";
 import type { AssembledSchema, ProjectDataSchemas, ProjectEnvironmentDataDescription } from "./project-data-store.ts";
 import { defaultSandboxIdFor } from "./project-purge.ts";
+import { OWNER_DELETED, isOwnerDeleted } from "./stored-data.ts";
 import { claimEnvironment, heldBy, lastDeployOf, releaseEnvironmentClaim, withLiveMigrations, withMigrations } from "./deploy/environment-claim.ts";
 import { moveSandboxEnd, stillEndsAt } from "./sandbox-end.ts";
 import { claimSandboxDeploy, guardSandboxUpload, releaseUnstartedSandboxDeployClaim, sandboxDeployStarted } from "./sandbox-deploy-guard.ts";
@@ -931,9 +933,12 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     if (typeof (err as { getResponse?: unknown }).getResponse === "function") {
       return (err as unknown as { getResponse: () => Response }).getResponse();
     }
+    if (isOwnerDeleted(err)) return c.json({ error: OWNER_DELETED }, 410); // Story 16.8
     console.error(err);
     return c.text("Internal Server Error", 500);
   });
+
+  app.route("/", createHealthzRoutes()); // before everything that needs a session or the tables
 
   app.use("*", oneSchemaCheckPerRequest);
 

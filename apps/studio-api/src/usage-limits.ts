@@ -315,7 +315,7 @@ export async function insertWithinLimits(
       )
       .bind(kind, ref, p.taker.person ?? "", p.taker.org, times.now, ...made.binds),
   );
-  const [before, written] = await db.batch([counts, guarded, ...remember, ...after, forgetOldDays(db, nowMs)]);
+  const [before, written] = await db.batch([counts, guarded, ...remember, ...after, forget(db, oldDays(nowMs))]);
   const changes = written?.meta.changes ?? 0;
   if (changes > 0) return { changes, refusal: null };
   const row = (before?.results[0] ?? {}) as Record<string, number>;
@@ -327,11 +327,25 @@ export async function insertWithinLimits(
 export const forgetSandboxDeploy = (db: D1Like, deployId: string): D1Statement =>
   db.prepare("DELETE FROM studio_limit_uses WHERE kind IN ('sandbox_deploy', 'new_sandbox') AND ref = ?").bind(deployId);
 
+/** Rows of studio_limit_uses that have no use any more. */
+interface Over {
+  where: string;
+  binds: unknown[];
+}
 /** The counts of a day that is over have no use any more. */
-const forgetOldDays = (db: D1Like, nowMs: number): D1Statement =>
-  db
-    .prepare("DELETE FROM studio_limit_uses WHERE kind IN ('sandbox_deploy', 'new_sandbox', 'invitation') AND at < ?")
-    .bind(new Date(nowMs - 2 * DAY_MS).toISOString());
+export const oldDays = (nowMs: number): Over => ({
+  where: "kind IN ('sandbox_deploy', 'new_sandbox', 'invitation') AND at < ?",
+  binds: [new Date(nowMs - 2 * DAY_MS).toISOString()],
+});
+/** Who made an organization, project or sandbox that is gone. */
+export const goneUses = (nowMs: number): Over => ({
+  where: `((kind = 'organization' AND ref NOT IN (SELECT id FROM studio_orgs))
+         OR (kind = 'project' AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.project_id = ref AND p.org_id = org))
+         OR (kind = 'sandbox' AND at < ? AND ref NOT IN (SELECT project_id || '/' || sandbox_id FROM studio_sandboxes WHERE status = 'active' AND expires_at > ?)
+           AND NOT EXISTS (SELECT 1 FROM sandbox_deploys d WHERE d.project_id || '/' || d.sandbox_id = ref AND ${deploying(timesAt(nowMs))})))`,
+  binds: [timesAt(nowMs).deploysSince, timesAt(nowMs).now],
+});
+const forget = (db: D1Like, over: Over): D1Statement => db.prepare(`DELETE FROM studio_limit_uses WHERE ${over.where}`).bind(...over.binds);
 
 /** Makes an organization with its owner. `cleanup` removes the person's empty personal one, only once the new one is there. */
 export async function writeOrganization(
@@ -396,14 +410,8 @@ export async function usageOverview(db: D1Like, env: UsageLimitSettings) {
   const nowMs = Date.now();
   const times = timesAt(nowMs);
   const [, , ...used] = await db.batch([
-    forgetOldDays(db, nowMs),
-    db
-      .prepare(
-        `DELETE FROM studio_limit_uses WHERE (kind = 'organization' AND ref NOT IN (SELECT id FROM studio_orgs))
-         OR (kind = 'project' AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.project_id = ref AND p.org_id = org))
-         OR (kind = 'sandbox' AND at < ? AND ref NOT IN (SELECT project_id || '/' || sandbox_id FROM studio_sandboxes WHERE status = 'active' AND expires_at > ?))`,
-      )
-      .bind(times.deploysSince, times.now),
+    forget(db, oldDays(nowMs)),
+    forget(db, goneUses(nowMs)),
     ...NAMES.map((name) => db.prepare(`SELECT who, COUNT(*) AS used FROM (${LIMITS[name].counted(times)}) GROUP BY who ORDER BY used DESC, who LIMIT 20`)),
   ]);
   return {

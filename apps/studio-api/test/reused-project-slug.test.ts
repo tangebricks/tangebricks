@@ -376,8 +376,8 @@ describe("a project slug reused after its org was deleted starts empty", () => {
 
     const failing = { ...studioEnv, BLUEPRINT_DO: blueprintWithFailingPurge() };
     const deleted = await a.req(`/api/orgs/${a.orgId}`, { method: "DELETE" }, failing);
-    expect(deleted.status, await deleted.clone().text()).toBe(200);
-    expect(await deleted.json()).toMatchObject({ ok: true, deletedProjects: [slug], pendingPurges: [slug] });
+    expect(deleted.status, await deleted.clone().text()).toBe(202);
+    expect(await deleted.json()).toMatchObject({ finished: false, deletedProjects: [], pendingPurges: [slug] });
     const markerRow = await studioEnv.STUDIO_DB.prepare("SELECT attempts FROM studio_project_purges WHERE project_id = ?")
       .bind(slug)
       .first<{ attempts: number }>();

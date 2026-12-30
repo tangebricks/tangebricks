@@ -679,6 +679,12 @@ export const STUDIO_ROUTE_PARITY_RULES: ReadonlyArray<UIRouteParityRule> = [
     rationale: "Story 11.16: the invited person declines an invite (human-only; tokens are refused)",
   },
   {
+    method: "GET",
+    path: "/healthz",
+    category: "human_only_custody_or_transport",
+    rationale: "Story 16.10: an uptime check asks whether Studio works. It answers one word and needs no caller.",
+  },
+  {
     method: "POST",
     path: "/api/sign-up/start",
     category: "human_only_custody_or_transport",
@@ -729,6 +735,12 @@ export const STUDIO_ROUTE_PARITY_RULES: ReadonlyArray<UIRouteParityRule> = [
   {
     method: "POST",
     path: "/api/admin/suspensions/undo",
+    category: "human_only_custody_or_transport",
+    rationale: "For operators as signed-in people (PX_PLATFORM_OPERATORS); every agent token is refused, so no tool may offer it.",
+  },
+  {
+    method: "POST",
+    path: "/api/admin/deletions/finish",
     category: "human_only_custody_or_transport",
     rationale: "For operators as signed-in people (PX_PLATFORM_OPERATORS); every agent token is refused, so no tool may offer it.",
   },

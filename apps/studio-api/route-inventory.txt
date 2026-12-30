@@ -32,7 +32,7 @@ m14 /api/auth/*: closeSocketsOfEndedSessions(async (env, request) => { const { u
     guard resolveStudioAuthSession(env, request)
 m15 /api/auth/*: inline 4aa5c145
     guard resolveStudioAuthSession(c.env, c.req.raw) -> no exit found on its result
-errors: inline 0c5ff096
+errors: inline d69c62f6
 
 ## Rate limits
 
@@ -42,6 +42,9 @@ STUDIO_AUTH_RATE_LIMITS { loginIp: { bucket: "auth-login-ip", limit: 20, windowS
 
 ## Routes
 
+GET /healthz
+    runs m1
+    NO CHECK FOUND
 POST /api/sign-up/start
     runs m1 m2 m3 m4
     csrf refused
@@ -100,6 +103,11 @@ POST /api/admin/suspensions/undo
     calls asOperator
     calls recorded
     calls applySuspension
+POST /api/admin/deletions/finish
+    runs m1 m2 m3 m4
+    csrf refused
+    calls asOperator
+    calls recorded
 POST /api/auth/signup
     runs m1 m2 m3 m4 m14 m15
     csrf refused
@@ -372,12 +380,7 @@ DELETE /api/orgs/:orgId
     refuses 401 if !resolved.ok
     guard refuseMcpTokenOnOrgRoute(resolved.caller) -> exits if tokenRefusal with 403
     refuses 403 if tokenRefusal
-    sql "SELECT role FROM studio_org_members WHERE org_id = ? AND user_id = ? LIMIT 1" -> exits if !callerMember with 403
-    refuses 403 if !callerMember
-    refuses 403 if callerMember.role !== "owner" || resolved.caller.kind !== "session"
-    test callerMember.role !== "owner" -> exits if callerMember.role !== "owner" || resolved.caller.kind !== "session" with 403
-    test resolved.caller.kind !== "session" -> exits if callerMember.role !== "owner" || resolved.caller.kind !== "session" with 403
-    calls recordStudioAuditLog
+    calls deleteOrganization
 GET /api/orgs/:orgId/audit-log
     runs m1 m2 m3 m4
     calls handleGetOrgAuditLogs
@@ -1568,7 +1571,7 @@ chooseSessionCreateOrg
     refuses its own answer if !memberships.some((m) => m.org_id === selected) [when selected]
     refuses its own answer if memberships.length === 0
 claimEnvironment
-    body dac6b075
+    body 45e89309
 claimProject
     body db48dc72
     guard refuseProjectName(db, project, orgId) -> exits if refusal with its own answer
@@ -1605,6 +1608,21 @@ createStudioBetterAuth
     calls signUpGate
 decideApprovalRequest
     refuses its own answer if current === "expired"
+deleteOrganization
+    sql "SELECT role FROM studio_org_members WHERE org_id = ? AND user_id = ? LIMIT 1" -> returned
+    test caller.kind === "session" -> no exit found on its result [when role === undefined]
+    calls finish
+    test role !== "owner" -> exits if role !== "owner" || caller.kind !== "session" with its own answer
+    test caller.kind !== "session" -> exits if role !== "owner" || caller.kind !== "session" with its own answer
+    calls logged
+    calls deleteOrganizationStatements
+    calls studioAuditLogStatements
+    test still !== "owner" -> exits if still !== "owner" with its own answer [when !done]
+    refuses its own answer if suspended?.person [when !done]
+    refuses its own answer if suspended?.org [when !done]
+deleteOrganizationStatements
+    sql `INSERT OR REPLACE INTO studio_deletions (kind, id, at, by_person) SELECT 'organization', ?1, ?3, ?2 WHERE EXISTS (SELECT 1 FROM studio_org_members WHERE org_id = ?1 AND user_id = ?2 AND role = 'owner') AND EXISTS (SELECT 1 FROM studio_orgs WHERE id = ?1) AND NOT ${orgSuspendedSql("?1")} AND NOT ${personSuspendedSql("?2")} AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.org_id = ?1 AND NOT (${noDeployRunning("p.project_id", "?4", "?5")}))` -> returned
+    sql "SELECT COUNT(*) AS others FROM studio_org_members WHERE org_id = ?1 AND user_id IS NOT ?2" -> returned
 deployHeldEnvironment
     calls prepareRealWorkerUpload
     calls failRealDeploy
@@ -1614,7 +1632,7 @@ deployHeldEnvironment
 discardedWhileChecked
     calls recordStudioAuditLog
 ensurePersonalDefaultOrg
-    sql `SELECT org_id FROM studio_org_members WHERE user_id = ? AND (org_id = ? OR NOT ${orgSuspendedSql("studio_org_members.org_id")}) LIMIT 1` -> exits if existing with a return
+    sql `SELECT own.id, EXISTS (SELECT 1 FROM studio_org_members m WHERE m.user_id = ? AND (m.org_id = own.id OR NOT ${orgSuspendedSql("m.org_id")})) AS has_one FROM (SELECT ${PERSONAL_ORG_ID} AS id) own` -> exits if !found || found.has_one with a return
 entityMigrations
     guard typeRefusal(entity.name, there, field) -> returned [when !onlyAdd]
 executeEnvironmentDeployment
@@ -1632,6 +1650,8 @@ failRealDeploy
     calls recordStudioAuditLog
 fetchSpecText
     calls checkSpecUrl
+finish
+    calls logged
 finishSignIn
     refuses 403 if isAgentCaller
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
@@ -1807,6 +1827,8 @@ kitRefusal
     body 8ace9b3d
 livePaymentRefusal
     body 844c862a
+logged
+    calls studioAuditLogStatements
 mcpMethodNotAllowed
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with its own answer
     refuses its own answer if !resolved.ok
@@ -1849,7 +1871,7 @@ personOf
     refuses its own answer if tokenRefusal || resolved.caller.kind !== "session"
     test resolved.caller.kind !== "session" -> exits if tokenRefusal || resolved.caller.kind !== "session" with its own answer
 personalOrgCleanupStatements
-    sql `DELETE FROM studio_orgs WHERE id = ? AND NOT EXISTS (SELECT 1 FROM studio_org_members WHERE org_id = ? AND user_id <> ?) AND NOT EXISTS (SELECT 1 FROM studio_org_invites WHERE org_id = ? AND status = 'pending') AND ${holds("projects")} AND ${holds("studio_mcp_tokens")} AND ${holds("studio_secret_vault")} AND ${holds("deploy_tokens")} AND ${holds("studio_connections_metadata")} AND ${holds("connected_projects")} AND ${holds("studio_oauth_clients")} AND NOT ${orgSuspendedSql("studio_orgs.id")} ${extra}` -> returned
+    sql `DELETE FROM studio_orgs WHERE id = ${PERSONAL_ORG_ID} AND NOT EXISTS (SELECT 1 FROM studio_org_members WHERE org_id = studio_orgs.id AND user_id <> ?) AND NOT EXISTS (SELECT 1 FROM studio_org_invites WHERE org_id = studio_orgs.id AND status = 'pending') AND ${holds("projects")} AND ${holds("studio_mcp_tokens")} AND ${holds("studio_secret_vault")} AND ${holds("deploy_tokens")} AND ${holds("studio_connections_metadata")} AND ${holds("connected_projects")} AND ${holds("studio_oauth_clients")} AND NOT ${orgSuspendedSql("studio_orgs.id")} ${extra}` -> returned
 phoneAcceptRefusal
     body 7e507395
     calls audit

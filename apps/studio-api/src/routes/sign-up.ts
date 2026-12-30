@@ -10,7 +10,9 @@ import { queryStudioAuditLogs, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
 import { OPERATOR_LOG, asOperator, recorded } from "../operator-log.ts";
+import { finishOpenDeletions, openDeletions } from "../organization-deletion.ts";
 import * as controls from "../sign-up-controls.ts";
+import { studioSandboxPlatformFor } from "../studio-sandbox-platform.ts";
 import { usageOverview } from "../usage-limits.ts";
 import { createSuspensionRoutes } from "./suspensions.ts";
 
@@ -32,7 +34,7 @@ const DEPLOY_PATH = /^\/api\/projects\/[^/]+\/(sandbox\/(deploy|promote-to-byoc)
  * What a person with an unconfirmed address may still send: signing in and out, and confirming it. Also the operator routes
  * below, which check for an operator themselves: a Studio whose email fails must not keep its operator from the switches.
  */
-const WITHOUT_CONFIRMED_EMAIL = /^\/api\/(auth\/|me\/email\/|sign-up\/|admin\/sign-up(\/|$)|admin\/switches\/|admin\/suspensions(\/|$))/;
+const WITHOUT_CONFIRMED_EMAIL = /^\/api\/(auth\/|me\/email\/|sign-up\/|admin\/sign-up(\/|$)|admin\/switches\/|admin\/suspensions(\/|$)|admin\/deletions\/)/;
 /** Signing in to an app saves a credential, and it does so on GET too. */
 const CHANGES_ON_GET = /^\/api\/(projects\/[^/]+\/)?connections\/oauth\//;
 
@@ -175,6 +177,7 @@ export function createSignUpRoutes(): Hono<{ Bindings: StudioApiEnv }> {
         waiting: people.filter((p) => p.state === "waiting"),
         invited: people.filter((p) => p.state === "invited"),
         usage: await usageOverview(db, c.env),
+        openDeletions: await openDeletions(db),
         log: log.map(({ ts, actorId, action }) => ({ at: ts, by: actorId, action })),
       });
     }),
@@ -224,5 +227,14 @@ export function createSignUpRoutes(): Hono<{ Bindings: StudioApiEnv }> {
   );
 
   router.route("/", createSuspensionRoutes());
+
+  // Story 16.8: goes on with deletions that could not be finished at once, whoever began them.
+  router.post("/api/admin/deletions/finish", (c) =>
+    asOperator(c, async (caller) => {
+      const { left, cloudflareNotConfirmed } = await finishOpenDeletions(c.env, { sandboxPlatformFor: (project) => studioSandboxPlatformFor(c.env, project) });
+      await recorded(c, caller, "operator.finish_deletions", [], { details: { left, cloudflareNotConfirmed } });
+      return c.json({ finished: left === 0, left, cloudflareNotConfirmed }, left === 0 ? 200 : 202);
+    }),
+  );
   return router;
 }

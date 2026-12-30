@@ -14,7 +14,7 @@ import { generateVapidPair } from "../../../scripts/lib/vapid-pair.ts";
 import type { StudioApiEnv } from "../../studio-api/src/index.ts";
 import { API, API_PORT, WEB_PORT } from "./addresses.ts";
 import { BUILT_APP, STUDIO_WEB_ROOT, studioVite } from "./built-app.ts";
-import { CLOUDFLARE_STAND_IN_ENV } from "./cloudflare-stand-in.ts";
+import { cloudflareStandInEnv } from "./cloudflare-stand-in.ts";
 import { e2eConnectedProjectOptions } from "./connected-project-stubs.ts";
 import { GITHUB_STAND_IN_ENV, answerForGitHub } from "./github-stand-in.ts";
 
@@ -599,13 +599,8 @@ async function e2eVapid(): Promise<{ VAPID_PUBLIC_KEY: string; VAPID_PRIVATE_KEY
   return { VAPID_PUBLIC_KEY: pair.publicKey, VAPID_PRIVATE_KEY: pair.privateKey, VAPID_SUBJECT: "mailto:push-e2e@example.com" };
 }
 
-export interface StudioOptions {
-  /** Story 16.6: this Studio offers to sign in at Cloudflare, which cloudflare-stand-in.ts answers for. */
-  cloudflareSignIn?: boolean;
-}
-
 /** Starts this worker's Studio (addresses.ts): the API with freshly seeded in-memory data, and the page. Returns its stop. */
-export async function startStudio(options: StudioOptions = {}): Promise<() => Promise<void>> {
+export async function startStudio(): Promise<() => Promise<void>> {
   installNodeWebSocketPair();
 
   answerForGitHub();
@@ -630,7 +625,7 @@ export async function startStudio(options: StudioOptions = {}): Promise<() => Pr
     PX_DEPLOY_CLIENT: "fake",
     PX_ENVIRONMENT: "test",
     ...GITHUB_STAND_IN_ENV,
-    ...(options.cloudflareSignIn ? CLOUDFLARE_STAND_IN_ENV : {}),
+    ...cloudflareStandInEnv(),
     // Story 12.3: a VAPID pair made fresh per run (no private key is committed; nothing is really pushed here).
     ...(await e2eVapid()),
     // Test-only (story 0.21): every spec signs in as the same seeded users (alice, viewer) from one local IP, so the

@@ -1,5 +1,5 @@
 // Story 16.6: Cloudflare, as signing in there needs it, answered here. Nothing calls the real one, and a Studio has it only
-// when a spec asks for it: `studioTest({ cloudflareSignIn: true })`. The code Cloudflare's page sends the person back with
+// when its spec calls `offerCloudflareSignIn()` at the top (each spec file has a worker process of its own). The code Cloudflare's page sends the person back with
 // says what this Cloudflare does with them: "one", "two" or "many" (200) accounts, "none", "less" (a right is missing),
 // "refused" (no tokens), and with "-unconfirmed" behind it, it never confirms that an access ended.
 import type { Page } from "@playwright/test";
@@ -26,11 +26,20 @@ const answerForCloudflare = (async (input: string, init: RequestInit) => {
   return Response.json({ access_token: `e2e-access-${code}`, refresh_token: `e2e-refresh-${code}`, expires_in: 3600, token_type: "bearer", scope });
 }) as unknown as typeof fetch;
 
-export const CLOUDFLARE_STAND_IN_ENV = {
+const STAND_IN_ENV = {
   PX_CLOUDFLARE_OAUTH_CLIENT_ID: "e2e-cloudflare-client",
   PX_CLOUDFLARE_OAUTH_CLIENT_SECRET: "e2e-cloudflare-secret",
   __OAUTH_FETCHER: answerForCloudflare,
 };
+
+let offered = false;
+
+/** The Studio of the spec that calls this offers to sign in at Cloudflare. */
+export function offerCloudflareSignIn(): void {
+  offered = true;
+}
+
+export const cloudflareStandInEnv = (): Partial<typeof STAND_IN_ENV> => (offered ? STAND_IN_ENV : {});
 
 /** The accounts a signed-in person let Studio into; null for any other request. */
 export function answerCloudflareAccounts(request: Request): Response | null {
