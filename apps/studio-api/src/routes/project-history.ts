@@ -35,19 +35,6 @@ const ImportBodySchema = z.strictObject({
   templateId: z.string().min(1).max(80).optional(),
 });
 
-/** What an import changes beside the diff's parts: the metadata fields, and the catalog version by value. */
-function importedMetadataSummary(from: object = {}, to: object = {}): Record<string, unknown> {
-  const [before, after] = [from as Record<string, unknown>, to as Record<string, unknown>];
-  const changed = [...new Set([...Object.keys(before), ...Object.keys(after)])]
-    .filter((key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]))
-    .sort();
-  if (changed.length === 0) return {};
-  const version = (value: unknown) => (typeof value === "string" ? value : "none");
-  return {
-    changedMetadata: changed.map((key) => (key === "catalogVersion" ? `catalogVersion (${version(before[key])} to ${version(after[key])})` : key)),
-  };
-}
-
 export interface ProjectHistoryRoutesOptions {
   readonly catalog: Catalog;
 }
@@ -528,7 +515,6 @@ export function createProjectHistoryRoutes({ catalog }: ProjectHistoryRoutesOpti
             mode: approved.mode,
             ...(parsedBody.data.templateId !== undefined ? { templateId: parsedBody.data.templateId } : {}),
             fromRevision: approvedRevision,
-            ...importedMetadataSummary(currentSnapshot?.state.metadata, parsedBundle.state.metadata),
             importedSemanticHash: parsedBundle.semanticHash,
             ...(await describeChange(c.env.STUDIO_DB, project, diff, from, parsedBundle.state)),
             diff: summarizeSemanticDiff(diff),

@@ -595,7 +595,26 @@ describe("what an approval of an import or a revert shows", () => {
       };
       expect(await after("good", "go\u200bod")).toEqual(["good", "go\\u{200b}od", false]);
       expect(await after(1, "1")).toEqual(["1", '"1"', false]);
+      expect(await after("hi", "hi ")).toEqual(["hi", "hi\\u{20}", false]);
+      expect(await after("a", "a\u2800\u034f")).toEqual(["a", "a\\u{2800}\\u{34f}", false]);
+      expect((await after("https://good.example", "https://g\u043eod.example"))[1]).toBe("https://g\\u{43e}od.example");
+      expect(JSON.stringify(await after("x", "https:me:made-up-one@evil.example"))).not.toContain("made-up");
+      expect((await after("on", "not set"))[1]).toBe('"not set"');
       expect((await after("a".repeat(1000), `b${"a".repeat(700)}EVIL`))[2]).toBe(true);
+    });
+
+    it("a list made into an object of the same values", async () => {
+      const at = (value: unknown) => state({ workflows: [flow([step({ value })])] });
+      const { changedSettings } = await change(at(["a"]), at({ 0: "a" }));
+      expect(changedSettings.map((r) => [r.setting, r.before, r.after])).toEqual([
+        ["data.value.0", null, "a"],
+        ["data.value.[0]", "a", null],
+      ]);
+    });
+
+    it("a revert to another catalog version", async () => {
+      const at = (catalogVersion: string) => state({ metadata: { catalogVersion } });
+      expect((await change(at("2.0.0"), at("1.0.0"))).changedMetadata).toEqual(["catalogVersion (2.0.0 to 1.0.0)"]);
     });
 
     it("a secret bound to one more brick, and a table field named like a secret", async () => {

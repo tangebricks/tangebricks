@@ -30,20 +30,30 @@ const SECRET_NUMBER = /^pin$|(password|passcode|secret)$/i;
 type Values = Readonly<Record<string, unknown>>;
 const isObject = (value: unknown): value is object => typeof value === "object" && value !== null;
 
+/** Where a value is: keys, and numbers for the places in a list (a list and an object with the same values differ). */
+type Path = ReadonlyArray<string | number>;
+interface Leaf {
+  path: Path;
+  value: unknown;
+}
+
 /** Every single value inside `value`, by its path: a change deep in a step's data is a row of its own. */
-function flat(value: unknown, path: string[] = [], out = new Map<string, { path: string[]; value: unknown }>()) {
+function flat(value: unknown, path: Path = [], out = new Map<string, Leaf>()) {
   const entries = isObject(value) ? Object.entries(value).filter(([, inner]) => inner !== undefined) : [];
   if (entries.length === 0) {
     if (path.length > 0) out.set(JSON.stringify(path), { path, value });
-  } else for (const [key, inner] of entries) flat(inner, [...path, key], out);
+  } else for (const [key, inner] of entries) flat(inner, [...path, Array.isArray(value) ? Number(key) : key], out);
   return out;
 }
 
-/** Characters that don't show, or show as something else, are written out: two values that differ never look the same. */
+const written = (char: string) => `\\u{${char.codePointAt(0)!.toString(16)}}`;
+
+/** Characters that don't show, or can pass for others in an address, are written out, so a changed value looks changed. */
 const visible = (text: string): string =>
   text
-    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u115F\u1160\u3164\uFFA0]|(?! )\p{Zs}/gu, (c) => `\\u{${c.codePointAt(0)!.toString(16)}}`)
-    .replace(/ {2,}/g, (spaces) => "\\u{20}".repeat(spaces.length));
+    .replace(/\/\/[^/?#\\\s]+/g, (host) => host.replace(/[^!-~]/gu, written))
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]|(?! )\p{Zs}/gu, written)
+    .replace(/^ +| {2,}| +$/g, (spaces) => written(" ").repeat(spaces.length));
 
 interface Shown {
   text: string | null;
@@ -51,19 +61,19 @@ interface Shown {
   whole: boolean;
 }
 
-function show(leaf: { path: string[]; value: unknown } | undefined, holdsSecrets: boolean): Shown {
+function show(leaf: Leaf | undefined, holdsSecrets: boolean): Shown {
   if (!leaf) return { text: null, whole: true };
   const { path, value } = leaf;
-  const secret = holdsSecrets && path.some((key) => SECRET_NAME.test(key) && !NAMES_A_SECRET.test(key));
+  const secret = holdsSecrets && path.some((key) => SECRET_NAME.test(String(key)) && !NAMES_A_SECRET.test(String(key)));
   if (typeof value !== "string") {
-    const hide = secret && typeof value === "number" && path.some((key) => SECRET_NUMBER.test(key));
+    const hide = secret && typeof value === "number" && path.some((key) => SECRET_NUMBER.test(String(key)));
     return hide ? { text: HIDDEN, whole: false } : { text: JSON.stringify(value) ?? "null", whole: true };
   }
   if (secret && value !== "") return { text: HIDDEN, whole: false };
   // Only what stands before the host is a login: "https://a.example?@b.example" goes to a.example.
-  const safe = redactTelemetryString(value).replace(/(\/\/)[^/?#\\\s]+@/g, "$1[REDACTED]@");
+  const safe = redactTelemetryString(value).replace(/(\/\/|\b(?:https?|wss?|ftp):)[^/?#\\\s]+@/gi, "$1[REDACTED]@");
   // A text that reads like a number, a switch, nothing or a note of ours is quoted.
-  const text = /^(null|true|false|-?\d.*|[[{"].*|a secret value.*|)$/s.test(safe) ? JSON.stringify(safe) : safe;
+  const text = /^(null|true|false|-?\d.*|[[{"].*|a secret value.*|not set|empty|)$/s.test(safe) ? JSON.stringify(safe) : safe;
   return { text: visible(text), whole: safe === value };
 }
 
@@ -78,7 +88,7 @@ function cut({ text, whole }: Shown, from: number): Shown {
 /** A changed setting, and whether both its sides are shown in full. */
 type Row = ChangedSetting & { whole: boolean };
 
-const nameOf = (path: readonly string[]) => path.map((key) => (/^[\w-]+$/.test(key) ? key : visible(JSON.stringify(key)))).join(".");
+const nameOf = (path: Path) => path.map((key) => (typeof key === "number" ? `[${key}]` : /^[\w-]+$/.test(key) ? key : visible(JSON.stringify(key)))).join(".");
 
 function changedSettings(of: string, before: Values = {}, after: Values = {}, holdsSecrets = true): Row[] {
   const [was, will] = [flat(before), flat(after)];
@@ -222,6 +232,19 @@ async function isLiveInProduction(db: D1Like, project: string): Promise<boolean>
   }
 }
 
+/** What an import changes beside the diff's parts: the metadata fields, and the catalog version by value. */
+function changedMetadataOf(from: object = {}, to: object = {}): { changedMetadata?: string[] } {
+  const [before, after] = [from as Record<string, unknown>, to as Record<string, unknown>];
+  const changed = [...new Set([...Object.keys(before), ...Object.keys(after)])]
+    .filter((key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]))
+    .sort();
+  if (changed.length === 0) return {};
+  const version = (value: unknown) => (typeof value === "string" ? value : "none");
+  return {
+    changedMetadata: changed.map((key) => (key === "catalogVersion" ? `catalogVersion (${version(before[key])} to ${version(after[key])})` : key)),
+  };
+}
+
 /** The part of an import's or a revert's approval summary that says what changes and how risky that is. */
 export async function describeChange(
   db: D1Like,
@@ -229,12 +252,13 @@ export async function describeChange(
   diff: SemanticDiff,
   from: BlueprintState | null,
   to: BlueprintState,
-): Promise<{ changedSettings: ChangedSetting[]; moreChangedSettings?: number; riskReasons: string[] }> {
+): Promise<{ changedSettings: ChangedSetting[]; moreChangedSettings?: number; changedMetadata?: string[]; riskReasons: string[] }> {
   const settings = settingsOf(diff, from, to);
   const { reasons } = classifyProposalRisk(opsOf(diff, from, to), { liveProduction: await isLiveInProduction(db, project), currentState: from });
   return {
     changedSettings: settings.slice(0, MAX_SETTINGS).map(({ whole: _whole, ...row }) => row),
     ...(settings.length > MAX_SETTINGS ? { moreChangedSettings: settings.length - MAX_SETTINGS } : {}),
+    ...changedMetadataOf(from?.metadata, to.metadata),
     riskReasons: [
       ...reasons,
       ...(settings.every((row) => row.whole) ? [] : ["Changes a value that is not shown in full"]),
