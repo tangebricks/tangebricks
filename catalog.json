@@ -1,5 +1,5 @@
 {
-  "catalogVersion": "9e9356a81541f601e6b6f1d34f00f65c56e52e3e3d2b1bb00c112e8a21b42cbc",
+  "catalogVersion": "647cab1882e704351d6df1a3817365921cd39fbd6832c3bb67beb7cb6fb87976",
   "bricks": {
     "agent-sandbox": {
       "manifest": {
@@ -6604,6 +6604,22 @@
             "path": "/subscriptions/checkout",
             "bucket": "plans-checkout",
             "limit": 30,
+            "windowSeconds": 60,
+            "key": "workspace"
+          },
+          {
+            "method": "POST",
+            "path": "/subscriptions/change",
+            "bucket": "plans-change",
+            "limit": 20,
+            "windowSeconds": 60,
+            "key": "workspace"
+          },
+          {
+            "method": "POST",
+            "path": "/subscriptions/cancel",
+            "bucket": "plans-cancel",
+            "limit": 20,
             "windowSeconds": 60,
             "key": "workspace"
           },

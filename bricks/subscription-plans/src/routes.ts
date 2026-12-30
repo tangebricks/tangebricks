@@ -20,7 +20,7 @@ import type { CreditPeriod, PlanAuditRecorder, PlanCreditCharger, PlanCreditsCon
 import { parsePlanCatalog, planCatalogEnsurer } from "./catalog.ts";
 import { WEBHOOK_SECRET_NAME } from "./payment-request.ts";
 import type { PaymentGatewayResolver } from "./payment-request.ts";
-import { PLAN_ORDER_ID, checkoutRefusal, confirmPlanOrder, createPlanOrder, hasPendingCheckout, replacedPlan } from "./payments.ts";
+import { PLAN_ORDER_ID, checkoutRefusal, confirmPlanOrder, createPlanOrder, hasPendingCheckout, openCheckouts, replacedPlan } from "./payments.ts";
 import type { CheckoutRefusal } from "./payments.ts";
 import { PLAN_PERMISSIONS } from "./permissions.ts";
 import { graceDaysOf } from "./past-due.ts";
@@ -511,6 +511,8 @@ export function createPlanRoutes(options: PlanRouteOptions = {}): Hono<PlanEnv> 
       };
       // Said before the customer pays, never a refusal: the time left on another plan is not carried over.
       const replaces = await replacedPlan(c.env.DB, ctx.workspaceId, plan.id);
+      const goesOn = await service.goesOnBeside(ctx.workspaceId, []);
+      const open = await openCheckouts(c.env.DB, ctx.workspaceId, plan.id);
       const order = await createPlanOrder(c.env.DB, gateway, ctx.workspaceId, wanted, refusal);
       return c.json(
         {
@@ -518,6 +520,8 @@ export function createPlanRoutes(options: PlanRouteOptions = {}): Hono<PlanEnv> 
           order_id: order.orderId,
           payment_session_id: order.paymentSessionId,
           ...(replaces ? { replaces_plan: replaces } : {}),
+          ...(goesOn.length > 0 ? { other_subscriptions: goesOn } : {}),
+          ...(open.length > 0 ? { open_checkouts: open } : {}),
         },
         201,
       );
@@ -690,7 +694,7 @@ export function createPlanRoutes(options: PlanRouteOptions = {}): Hono<PlanEnv> 
         409,
         error.code,
         error.code === "PLAN_NOT_IN_FORCE"
-          ? "This plan is not one that was paid once and is in force now, so nothing was canceled."
+          ? "This plan is not one that was paid once and still runs, so nothing was canceled."
           : "This workspace pays for more than one plan. Say which one ends now: subscriptionId for a recurring subscription, paidOncePlanId for a plan paid once. Nothing was canceled.",
         error.subscriptions.length > 0 ? { subscriptions: error.subscriptions } : {},
       );

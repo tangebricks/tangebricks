@@ -586,7 +586,8 @@ export class PlanService {
 
   /**
    * `cancelSubscription`, and the subscriptions the provider goes on charging for beside the one that was meant. `only`
-   * (story 14.12): the linked subscription that is meant, whichever plan is in force. `planId`: the plan paid once that is meant.
+   * (story 14.12): the linked subscription that is meant, whichever plan is in force. `planId`: the plan paid once that is meant,
+   * also underneath a linked one.
    * `strict`: one of them has to be named when several could be meant one after the other (CancelTargetError).
    */
   async cancel(
@@ -601,10 +602,12 @@ export class PlanService {
       const facts = await readBillingFacts(this.db, workspaceId);
       if (!facts.row) return { canceled: false, goesOn: [] };
       asked ??= facts.row;
-      const target: string | null = only ?? asked.provider_subscription_id;
+      const target: string | null = only ?? (how.planId === undefined ? asked.provider_subscription_id : null);
+      // A plan paid once that is named may also run underneath a linked one.
+      const named = how.planId === undefined ? null : baseOf(facts.row);
       if (only !== undefined && !facts.links.some((link) => link.provider_subscription_id === only)) return { canceled: false, goesOn: [] };
       const live = this.liveLinks(facts);
-      if (how.planId !== undefined && !(target === null && asked.plan_id === how.planId && facts.basePrice > 0 && planInForce(asked, facts.basePrice, nowMs)))
+      if (how.planId !== undefined && !(named?.plan_id === how.planId && facts.basePrice > 0 && planInForce(named, facts.basePrice, nowMs)))
         throw new CancelTargetError("PLAN_NOT_IN_FORCE");
       if (how.strict && only === undefined && how.planId === undefined && this.meansSeveral(facts, live, immediately, nowMs))
         throw new CancelTargetError(
@@ -614,13 +617,13 @@ export class PlanService {
             .map((link) => link.provider_subscription_id),
         );
       const goesOn = live.map((link) => link.provider_subscription_id).filter((id) => id !== target);
-      const heldInForce = facts.basePrice > 0 && planInForce(facts.row, facts.basePrice, nowMs);
+      const heldInForce = named !== null || (facts.basePrice > 0 && planInForce(facts.row, facts.basePrice, nowMs));
       const meant = target === null ? (heldInForce ? [] : live) : live.filter((link) => link.provider_subscription_id === target);
       if (meant.length > 0) throw new SubscriptionManagedError(meant.map((link) => link.provider_subscription_id));
       // On the free plan because the subscription is over: it was canceled, and the free plan is not what a repeat of that means.
       if (target === null && facts.basePrice <= 0 && facts.links.some((link) => this.recurring || link.started_here === 1)) return { canceled: true, goesOn };
       const holds = target === null ? baseOf(facts.row)?.plan_id : facts.links.find((link) => link.provider_subscription_id === target)?.paid_plan_id;
-      if (only === undefined && holds !== asked.plan_id) return { canceled: false, goesOn };
+      if (only === undefined && holds !== (how.planId ?? asked.plan_id)) return { canceled: false, goesOn };
       const canceled = target === null ? baseCanceled(facts.row, immediately) : facts.row;
       const links = facts.links.map((link) => (link.provider_subscription_id === target ? stoppedLink(link, immediately, nowMs) : link));
       const row = planRowFrom({ ...facts, links, row: canceled }, nowMs) ?? canceled;

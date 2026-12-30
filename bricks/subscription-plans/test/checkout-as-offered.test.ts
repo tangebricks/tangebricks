@@ -57,6 +57,8 @@ interface CheckoutAnswer {
   order_id: string;
   order: { amountMinor: number };
   replaces_plan?: { plan_id: string; paid_through: string };
+  other_subscriptions?: string[];
+  open_checkouts?: string[];
 }
 async function checkout(planId: string, options: Partial<PlanRouteOptions> = {}): Promise<CheckoutAnswer> {
   const init = { method: "POST", body: JSON.stringify({ planId }), headers: { "content-type": "application/json" } };
@@ -115,6 +117,25 @@ describe("what else the payment decides", () => {
     expect(third.order.amountMinor).toBe(9000);
     await pay(third.order_id);
     expect(await periodEnd()).toBe(Date.parse(paidPeriodEnd(Date.parse(paidPeriodEnd(first, "month")), "year")));
+  });
+
+  it("bought again after a cancel at once, it starts when it is paid; after a cancel at the period's end, it follows the period", async () => {
+    await service.createPlan("team", "Team", 9000, "year");
+    await pay((await checkout("team")).order_id);
+    const end = await periodEnd();
+    await service.cancelSubscription(WS, false);
+    await pay((await checkout("team")).order_id);
+    expect(await periodEnd()).toBe(Date.parse(paidPeriodEnd(end, "year")));
+    expect(await service.getSubscription(WS)).toMatchObject({ status: "active", cancel_at_period_end: false });
+
+    await service.cancelSubscription(WS, true);
+    await pay((await checkout("team")).order_id);
+    expect(await service.getSubscription(WS)).toMatchObject({ plan_id: "team", status: "active" });
+    await expectPeriod("year");
+    // The next one is a renewal again.
+    const next = await periodEnd();
+    await pay((await checkout("team")).order_id);
+    expect(await periodEnd()).toBe(Date.parse(paidPeriodEnd(next, "year")));
   });
 
   it("deliveries at the same moment apply it once", async () => {
@@ -180,6 +201,42 @@ describe("what else the payment decides", () => {
     await runPlanCreditSweep({ env: { DB: db }, options: now });
     expect(granted(id)).toBe(1_000_000);
     expect(await order(id)).toMatchObject({ refilled: 1 });
+  });
+
+  it.each([
+    ["before anything was stored", false],
+    ["after it was stored", true],
+  ])("a grant that throws %s leaves the other orders of the run alone, waits, and is granted once", async (_what, stored) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i += 1) {
+      const { order_id: id } = await checkout("team", CREDITS);
+      await pay(id); // no wallet yet: the credits stay due
+      ids.push(id);
+    }
+    const down = new Set([ids[0]!]);
+    let calls = 0;
+    const flaky: PlanCreditCharger = {
+      ...charger,
+      async grant(...args) {
+        const fails = [...down].some((id) => args[3].endsWith(id));
+        if (fails) calls += 1;
+        if (!fails || stored) await charger.grant(...args);
+        if (fails) throw new Error("wallet down");
+        return { ok: true, duplicate: false };
+      },
+    };
+    const start = Date.now();
+    const sweep = (minutes: number, used = flaky) =>
+      runPlanCreditSweep({ controller: { scheduledTime: start + minutes * 60_000 }, env: { DB: db }, options: { charger: used, planCredits: "team:1000" } });
+    expect((await sweep(1)).refills).toBe(2);
+    expect(ids.map((id) => granted(id))).toEqual([stored ? 1_000_000 : undefined, 1_000_000, 1_000_000]);
+    expect(await order(ids[0]!)).toMatchObject({ refilled: 0 });
+    expect((await sweep(2)).refills).toBe(0);
+    expect(calls).toBe(1); // it waits, so it does not come first in every run
+    expect((await sweep(62, charger)).refills).toBe(stored ? 0 : 1);
+    expect(ids.map((id) => granted(id))).toEqual([1_000_000, 1_000_000, 1_000_000]);
+    expect(await order(ids[0]!)).toMatchObject({ refilled: 1 });
   });
 
   it("a plan offered without credits brings none, and the payment is still marked as one", async () => {
@@ -306,6 +363,21 @@ describe("a checkout that takes the place of another paid plan", () => {
     await expectPeriod("month");
   });
 
+  it("names the other plans a checkout is still open for, not its own, a paid or an old one, nor another workspace's", async () => {
+    await service.createPlan("squad", "Squad", 1200, "month");
+    const first = await checkout("team");
+    expect(first.open_checkouts).toBeUndefined();
+    expect((await checkout("life")).open_checkouts).toEqual(["team"]);
+    await pay(first.order_id);
+    expect((await checkout("squad")).open_checkouts).toEqual(["life"]);
+    await db.prepare("DELETE FROM sub_plan_orders WHERE plan_id = 'squad'").run();
+    await db.prepare("UPDATE sub_plan_orders SET workspace_id = 'ws_b' WHERE plan_id = 'life'").run();
+    expect((await checkout("squad")).open_checkouts).toBeUndefined();
+    await db.prepare("DELETE FROM sub_plan_orders WHERE plan_id = 'squad'").run();
+    await db.prepare("UPDATE sub_plan_orders SET workspace_id = ?, created_at = datetime('now', '-31 minutes') WHERE plan_id = 'life'").bind(WS).run();
+    expect((await checkout("squad")).open_checkouts).toBeUndefined();
+  });
+
   it("says nothing about a plan that has ended or was canceled at once", async () => {
     await pay((await checkout("life")).order_id);
     await service.cancelSubscription(WS, true);
@@ -333,6 +405,9 @@ describe("a checkout that takes the place of another paid plan", () => {
       .bind(paidThrough)
       .run();
     await service.createPlan("top", "Top", 99_000, "month");
-    expect((await checkout("top")).replaces_plan).toMatchObject({ plan_id: "team" });
+    expect(await checkout("top", { recurringSubscriptions: true })).toMatchObject({ replaces_plan: { plan_id: "team" }, other_subscriptions: ["sub_a"] });
+    await db.prepare("DELETE FROM sub_plan_orders").run();
+    await db.prepare("UPDATE sub_provider_links SET canceled_at = '2026-01-02'").run();
+    expect((await checkout("top", { recurringSubscriptions: true })).other_subscriptions).toBeUndefined();
   });
 });

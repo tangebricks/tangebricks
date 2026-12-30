@@ -73,7 +73,7 @@ can still meet when your own code links or assigns one, or when a checkout older
 other plan is kept and shown, never lost. The same can happen when a plan is repriced or gets another interval between a checkout and
 its payment: plans are ranked by what they are sold as now, so the paid period may run underneath the subscription. A plan
 made free in between is not kept underneath: it can be chosen for nothing. All this applies only where a linked subscription is involved. Without one there is
-nothing to compare: the plan bought last is in force, and the checkout answers `replaces_plan` when that ends another paid plan early. `POST /subscriptions/change` uses the same comparison: a switch between
+nothing to compare: the plan bought last is in force, and the checkout answers `replaces_plan` when that ends another paid plan early. Beside a linked subscription the checkout answers its id in `other_subscriptions`. `POST /subscriptions/change` uses the same comparison: a switch between
 paid plans is free only to one with the same interval that is not dearer, and any other needs a payment. (A checkout for it can still be
 refused with 409 while a linked subscription that goes first is paid for.) A switch to a free plan never needs one.
 
@@ -233,7 +233,8 @@ is answered only when Stripe has just said so. The answer to the first call is n
   send one of the `unconfirmed_subscriptions` as `subscriptionId`, so that it means the same one whatever happened since.
 - **409 `CANCEL_AT_PROVIDER`** is left for two cases: no test-mode gateway is configured, or Stripe does not have the subscription.
 - `subscriptionId` names one of the workspace's own subscriptions, for one that is paid for beside the plan in force. Any other is 404.
-  `paidOncePlanId` names a plan that was paid once and is in force; 409 `PLAN_NOT_IN_FORCE` when it is not.
+  `paidOncePlanId` names a plan that was paid once and still runs, in force or underneath a subscription, which then goes on; 409
+  `PLAN_NOT_IN_FORCE` when there is no such plan.
 - **409 `CANCEL_TARGET_NEEDED`**: the cancel would take effect now, and the workspace has another plan that is paid for or goes on. One of the
   two has to be named (`subscriptions` lists the ids), because the same request sent twice would end the first and then the other. Only in a workspace whose
   subscription was started here, or with the setting on.

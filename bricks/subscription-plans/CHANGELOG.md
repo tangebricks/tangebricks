@@ -36,11 +36,22 @@
   `POST /plans` or `PlanService.createPlan`, such an open order keeps the one the plan had until then. Its credits are those
   of the settings when it is paid, as before. Plans you change with your own SQL are not covered.
 
+- **A plan paid once, canceled at once and bought again starts when it is paid.** It started at the end of the canceled period, so
+  the time that had been given up came back. After a cancel at the period's end the new period still follows the running one.
+- **One order whose credits cannot be granted no longer holds up the others.** When the wallet failed with an error for one paid
+  order, the credits still due on the other orders waited behind it. It is now tried again after an hour, and the others go on.
+- `POST /subscriptions/change` and `POST /subscriptions/cancel` have a rate limit of their own, 20 a minute for each workspace
+  (buckets `plans-change` and `plans-cancel`, which `PX_RATE_LIMITS` can change). Over it the answer is 429 `RATE_LIMITED`.
+- `paidOncePlanId` on `POST /subscriptions/cancel` also names a plan paid once that runs underneath a linked subscription (beta).
+  The subscription goes on.
+
 ### Added
 
 - `POST /subscriptions/checkout` answers `replaces_plan` `{ plan_id, paid_through }` when the payment would take the place of another
   plan that is paid for (or that you assigned), because the time left on that one is given up. Show it before you open the payment page. Nothing more
   is refused than before.
+- It also answers `open_checkouts`, the other plans with a checkout from the last 30 minutes that is not paid yet, and
+  `other_subscriptions`, the recurring subscriptions (beta) that have not ended and that this payment does not end.
 - Migration 0007 adds two columns and an index to `sub_plan_orders`, and changes no row.
 
 Nobody is charged by the upgrade, and no plan or period that is stored changes. A switch made before it stays as it is.

@@ -226,7 +226,7 @@ describe("found by the review", () => {
     expect(await planOf()).toBe("pro/active");
     expect(await cancel(now)).toMatchObject({ status: 409, code: "CANCEL_TARGET_NEEDED", json: { subscriptions: ["sub_a"] } });
     expect(provider.calls).toEqual([]);
-    expect(await cancel({ ...now, paidOncePlanId: "life" })).toMatchObject({ status: 409, code: "PLAN_NOT_IN_FORCE" });
+    expect(await cancel({ ...now, paidOncePlanId: "pro" })).toMatchObject({ status: 409, code: "PLAN_NOT_IN_FORCE" });
     for (let i = 0; i < 2; i += 1)
       expect(await cancel({ ...now, subscriptionId: "sub_a" })).toMatchObject({ status: 200, json: { subscription: { plan_id: "life", status: "active" } } });
     expect(await cancel({ ...now, paidOncePlanId: "life" })).toMatchObject({ status: 200, json: { subscription: { status: "canceled" } } });
@@ -250,6 +250,28 @@ describe("found by the review", () => {
     expect(await cancel({ ...now, paidOncePlanId: "life" })).toMatchObject({ status: 200 });
     expect(await cancel({ ...now, paidOncePlanId: "life" })).toMatchObject({ status: 409, code: "PLAN_NOT_IN_FORCE" });
     expect(provider.subs.get("sub_a")!.ended).toBeNull();
+  });
+
+  it.each([
+    ["at once", now],
+    ["at its end", {}],
+  ])("a plan paid once that runs underneath a subscription can be named, and is canceled %s; the subscription goes on", async (_when, how) => {
+    await subscribed();
+    await new PlanService(db).subscribe("ws_a", "life", 3650);
+    expect(await planOf()).toBe("pro/active");
+    const other = await cancel({ ...how, paidOncePlanId: "basic" });
+    expect(other).toMatchObject({ status: 409, code: "PLAN_NOT_IN_FORCE" });
+    const done = await cancel({ ...how, paidOncePlanId: "life" });
+    expect(done).toMatchObject({
+      status: 200,
+      json: { success: true, subscription: { plan_id: "pro", status: "active", cancel_at_period_end: false }, other_subscriptions: ["sub_a"] },
+    });
+    expect(provider.calls).toEqual([]);
+    expect((await linkOf("sub_a"))!.ends_at).toBeNull();
+    // What is left of it takes over when the subscription ends, or nothing does.
+    await deliver(events, "canceled", 0, 0, { happened: 1 });
+    expect(await later(30.01)).toMatchObject(how === now ? { plan_id: "free" } : { plan_id: "life", cancel_at_period_end: true });
+    if (how === now) expect(await cancel({ ...how, paidOncePlanId: "life" })).toMatchObject({ status: 409, code: "PLAN_NOT_IN_FORCE" });
   });
 
   it("a resume without an id never restarts another subscription than the one in force", async () => {
