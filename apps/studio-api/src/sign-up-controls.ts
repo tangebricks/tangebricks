@@ -22,11 +22,11 @@ export interface SignUpSettings {
 }
 type Env = SignUpSettings & { STUDIO_DB: D1Like; BETTER_AUTH_SECRET?: string; PX_ALLOWED_ORIGINS?: string };
 
-const isSet = (value: string | undefined, off: string) => ![off, ""].includes(value?.trim().toLowerCase() ?? "");
+const isSet = (value: string | undefined, ...off: string[]) => !["", ...off].includes(value?.trim().toLowerCase() ?? "");
 /** A value that is not known counts as the strict one: a typing mistake must not open a Studio that was meant to be closed. */
 export const inviteOnly = (env: SignUpSettings): boolean => isSet(env.PX_SIGN_UP_MODE, "open");
 /** Invite-only needs it too: without it, anyone who knows an invited address could sign up with it. */
-export const verifiedEmailRequired = (env: SignUpSettings): boolean => inviteOnly(env) || isSet(env.PX_VERIFIED_EMAIL, "off");
+export const verifiedEmailRequired = (env: SignUpSettings): boolean => inviteOnly(env) || isSet(env.PX_VERIFIED_EMAIL, "off", "false", "no", "0");
 const isOn = (value: string | undefined) => Boolean(value?.trim());
 /** On when either key is there: with only one of them every check fails, which an operator notices. */
 export const botCheckOn = (env: SignUpSettings): boolean => isOn(env.TURNSTILE_SECRET_KEY) || isOn(env.TURNSTILE_SITE_KEY);
@@ -36,6 +36,8 @@ export const BOT_CHECK_ACTION = "studio-sign-up";
 export const CODE_HEADER = "x-sign-up-code";
 const CODE_MINUTES = 15;
 const CODE_ATTEMPTS = 5;
+/** Better Auth's own limits for a password in Studio. */
+const PASSWORD_LENGTH = { min: 8, max: 128 };
 const DAY_MS = 86_400_000;
 export const WAITING_DAYS = 90;
 export const INVITED_DAYS = 30;
@@ -50,6 +52,10 @@ export const REFUSALS = {
     message: "New sandboxes and deploys are stopped in this Studio for now. Apps that are already running keep running. Try again later.",
   },
   botCheck: { code: "BOT_CHECK_FAILED", message: "The bot check did not pass. Do it again and try once more." },
+  password: {
+    code: "SIGN_UP_PASSWORD_LENGTH",
+    message: `Choose a password of ${PASSWORD_LENGTH.min} to ${PASSWORD_LENGTH.max} characters. Your code still works.`,
+  },
   code: { code: "SIGN_UP_CODE_WRONG", message: "That code is wrong or no longer works. Check it, or ask for a new one." },
   waiting: { code: "ON_THE_WAITING_LIST", message: "This Studio is open to invited people. Your address is on the waiting list." },
   unverified: { code: "EMAIL_NOT_VERIFIED", message: "Confirm your email address first." },
@@ -106,8 +112,11 @@ export async function sendEmail(env: Env, to: string, subject: string, text: str
   }
 }
 
-/** Emails a new code to `email`; the one before it stops working. */
-export async function sendCode(env: Env, email: string): Promise<void> {
+/**
+ * Makes a new code for `email`; the one before it stops working. Also for an address that is not sent one: a wrong guess then
+ * does the same work for every address that was asked for, so its time does not tell which of them has a code.
+ */
+export async function makeCode(env: Env, email: string): Promise<string> {
   const code = Array.from(crypto.getRandomValues(new Uint32Array(8)), (n) => n % 10).join("");
   await env.STUDIO_DB.prepare(
     `INSERT INTO studio_sign_up_codes (address_hash, code_hash, attempts, expires_at) VALUES (?1, ?2, 0, ?3)
@@ -115,6 +124,11 @@ export async function sendCode(env: Env, email: string): Promise<void> {
   )
     .bind(await digest(env, email), await digest(env, email, code), new Date(Date.now() + CODE_MINUTES * 60_000).toISOString())
     .run();
+  return code;
+}
+
+export async function sendCode(env: Env, email: string): Promise<void> {
+  const code = await makeCode(env, email);
   const text = `Your code for Tangebricks Studio is ${code}\n\nIt works once, for ${CODE_MINUTES} minutes. If you did not ask for it, ignore this email: nothing happens without the code.`;
   await sendEmail(env, email, "Your Tangebricks Studio code", text);
 }
@@ -190,10 +204,13 @@ export function signUpGate(env: Env, origin: string) {
   let proven: string | null = null;
 
   const mayCreate = async (user: { email: string; emailVerified?: boolean }) => {
+    const email = normalizeEmail(user.email);
+    if (verifiedEmailRequired(env) && proven !== email && user.emailVerified !== true) {
+      // What Better Auth answers for such an address when it has an account, so the two cannot be told apart.
+      throw new APIError(403, { code: "account_not_linked" });
+    }
     if (await isStopped(db, "sign_ups")) throw refuse(REFUSALS.signUpsStopped);
     if (!verifiedEmailRequired(env)) return;
-    const email = normalizeEmail(user.email);
-    if (proven !== email && user.emailVerified !== true) throw refuse(REFUSALS.unverified);
     if (inviteOnly(env) && !(await isInvited(db, email))) {
       await joinWaitingList(db, email);
       throw refuse(REFUSALS.waiting);
@@ -227,7 +244,12 @@ export function signUpGate(env: Env, origin: string) {
             const headers = ctx.headers ?? new Headers();
             if (verifiedEmailRequired(env)) {
               // Before Better Auth looks for the address: its answer says whether there is an account.
-              const email = normalizeEmail(String((ctx.body as { email?: unknown } | undefined)?.email ?? ""));
+              const { email: address, password } = (ctx.body ?? {}) as { email?: unknown; password?: unknown };
+              const email = normalizeEmail(String(address ?? ""));
+              // What would fail anyway may not use up the code.
+              if (await isStopped(db, "sign_ups")) throw refuse(REFUSALS.signUpsStopped);
+              const length = String(password ?? "").length;
+              if (length < PASSWORD_LENGTH.min || length > PASSWORD_LENGTH.max) throw refuse(REFUSALS.password);
               if (!(await useCode(env, email, headers.get(CODE_HEADER)))) throw refuse(REFUSALS.code);
               proven = email;
             } else if (botCheckOn(env) && !(await passedBotCheck(env, headers, origin))) {

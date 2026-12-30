@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { confirmEmail, sendConfirmCode } from "../api.ts";
 import { AUTH_COPY, SIGN_UP_COPY } from "../copy/auth.ts";
+import { useSignOut } from "../pages/_shared/use-sign-out.ts";
 import { useStudioStore } from "../store.ts";
 import { Button } from "../ui/button.tsx";
 import { Callout } from "../ui/callout.tsx";
@@ -13,6 +14,7 @@ import { Input } from "../ui/input.tsx";
  * refuses every change until then; this is only where the person does it.
  */
 export function ConfirmEmail() {
+  const signOut = useSignOut();
   const user = useStudioStore((s) => s.user);
   const [sent, setSent] = useState(false);
   const [code, setCode] = useState("");
@@ -71,6 +73,9 @@ export function ConfirmEmail() {
         ) : null}
         <Button type="button" variant={sent ? "secondary" : "primary"} loading={busy && !sent} onClick={() => void send()}>
           {sent ? SIGN_UP_COPY.newCode : SIGN_UP_COPY.sendCode}
+        </Button>
+        <Button type="button" variant="secondary" onClick={signOut}>
+          {SIGN_UP_COPY.signOut}
         </Button>
       </form>
     </main>

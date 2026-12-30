@@ -4,7 +4,7 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { z } from "zod";
-import { rateLimit } from "@tangebricks/sdk";
+import { effectiveRateLimit, hitRateLimit, rateLimit, rateLimitStorageKey } from "@tangebricks/sdk";
 import type { D1Like, D1Statement, RateLimitRule } from "@tangebricks/sdk";
 import { queryStudioAuditLogs, refuseNonPlatformOperator, resolveStudioCaller, studioAuditLogStatements } from "../auth.ts";
 import type { StudioCaller } from "../auth.ts";
@@ -21,6 +21,7 @@ const SIGN_UP_RATE_LIMITS = {
   all: { bucket: "sign-up-start-all", limit: 1000, windowSeconds: 86400, key: "global", failClosed: true },
   confirm: { bucket: "confirm-email-ip", limit: 10, windowSeconds: 3600, key: "ip", failClosed: true },
 } satisfies Record<string, RateLimitRule>;
+const PER_ACCOUNT = { bucket: "confirm-email-account", limit: 5, windowSeconds: 3600, key: "user" } satisfies RateLimitRule;
 const studioDb = { db: (env: Record<string, unknown>) => env.STUDIO_DB as D1Like | undefined };
 
 /** The log of operator actions: rows of studio_audit_logs under this name, which is no organization's id. */
@@ -28,8 +29,13 @@ export const OPERATOR_LOG = "studio-operators";
 
 /** What makes a new sandbox or deploys an app, for people and (through the same routes) for agents. */
 const DEPLOY_PATH = /^\/api\/projects\/[^/]+\/(sandbox\/(deploy|promote-to-byoc)|environments\/[^/]+\/(deploy|promote|rollback))\/?$/;
-/** What a person with an unconfirmed address may still send: signing in and out, and confirming it. */
-const WITHOUT_CONFIRMED_EMAIL = /^\/api\/(auth|me\/email|sign-up)\//;
+/**
+ * What a person with an unconfirmed address may still send: signing in and out, and confirming it. Also the operator routes
+ * below, which check for an operator themselves: a Studio whose email fails must not keep its operator from the switches.
+ */
+const WITHOUT_CONFIRMED_EMAIL = /^\/api\/(auth\/|me\/email\/|sign-up\/|admin\/sign-up(\/|$)|admin\/switches\/)/;
+/** Signing in to an app saves a credential, and it does so on GET too. */
+const CHANGES_ON_GET = /^\/api\/(projects\/[^/]+\/)?connections\/oauth\//;
 
 const EmailSchema = z.object({ email: z.string().trim().toLowerCase().email().max(255) });
 const CodeSchema = z.object({ code: z.string().max(20) });
@@ -55,10 +61,12 @@ async function answerByEmail(env: StudioApiEnv, email: string, origin: string): 
   await controls.deleteExpired(db);
   if (await db.prepare('SELECT 1 AS n FROM "user" WHERE lower("email") = ?').bind(email).first()) {
     const text = `Someone asked for an account in Tangebricks Studio with this address. You already have one: sign in at ${origin}/sign-in\n\nIf it was not you, there is nothing to do.`;
+    await controls.makeCode(env, email);
     await controls.sendEmail(env, email, "You already have a Tangebricks Studio account", text);
   } else if (!controls.inviteOnly(env) || (await controls.isInvited(db, email))) {
     await controls.sendCode(env, email);
   } else {
+    await controls.makeCode(env, email);
     await controls.joinWaitingList(db, email);
   }
 }
@@ -73,7 +81,7 @@ export function createSignUpRoutes(): Hono<{ Bindings: StudioApiEnv }> {
   // In front of every route that changes something. Both checks are off (no query) for a Studio without the settings, except
   // the one read of the deploy switch when something is deployed.
   router.use("*", async (c, next) => {
-    if (["GET", "HEAD", "OPTIONS"].includes(c.req.method)) return next();
+    if (["GET", "HEAD", "OPTIONS"].includes(c.req.method) && !CHANGES_ON_GET.test(c.req.path)) return next();
     if (controls.verifiedEmailRequired(c.env) && !WITHOUT_CONFIRMED_EMAIL.test(c.req.path)) {
       const resolved = await resolveStudioCaller(c.env, c.req.raw);
       if (resolved.ok && !(await controls.hasVerifiedEmail(c.env.STUDIO_DB, resolved.caller.userId))) {
@@ -121,7 +129,13 @@ export function createSignUpRoutes(): Hono<{ Bindings: StudioApiEnv }> {
     if (resolved.caller.kind !== "session")
       return c.json({ error: { code: "FORBIDDEN_TOKEN_CALLER", message: "Only a signed-in person can confirm an address" } }, 403);
     if (!controls.canSendEmail(c.env)) return c.json({ error: controls.REFUSALS.noEmail }, 503);
-    await controls.sendCode(c.env, controls.normalizeEmail(resolved.caller.email));
+    const { userId, email } = resolved.caller;
+    const db = c.env.STUDIO_DB;
+    if (!controls.verifiedEmailRequired(c.env) || (await controls.hasVerifiedEmail(db, userId))) return c.json({ ok: true, needed: false });
+    const { limit, windowSeconds } = effectiveRateLimit(PER_ACCOUNT, c.env.PX_RATE_LIMITS);
+    const asked = await hitRateLimit(db, await rateLimitStorageKey(PER_ACCOUNT.bucket, userId), limit, windowSeconds);
+    if (!asked.allowed) return c.json({ error: { code: "RATE_LIMITED", message: "You asked for many codes. Wait an hour, then ask again." } }, 429);
+    await controls.sendCode(c.env, controls.normalizeEmail(email));
     return c.json({ ok: true }, 202);
   });
 

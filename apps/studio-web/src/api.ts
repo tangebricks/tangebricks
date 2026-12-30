@@ -1,3 +1,4 @@
+import { SIGN_UP_COPY } from "./copy/auth.ts";
 import { createEmptyBlueprint } from "@tangebricks/blueprint";
 import { QueryClient } from "@tanstack/react-query";
 import { errorText } from "./copy/errors.ts";
@@ -152,6 +153,7 @@ async function postOrThrow(path: string, body: unknown, headers: Record<string, 
   });
   if (res.ok) return;
   const answer = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+  if (res.status === 429) throw new Error(SIGN_UP_COPY.tooMany);
   throw new Error(answer?.error?.message ?? `The request failed (${res.status})`);
 }
 

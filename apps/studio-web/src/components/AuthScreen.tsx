@@ -93,7 +93,11 @@ export function AuthScreen({ onGitHub, providerError }: AuthScreenProps) {
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     // The loading button stays enabled (it keeps its look and focus), so Enter in a field could submit again.
-    if (submitting || (checkingBot && !botToken)) return;
+    if (submitting) return;
+    if (checkingBot && !botToken) {
+      setError(SIGN_UP_COPY.botWait);
+      return;
+    }
     setError(null);
     setGithubError(null);
     setSubmitting(true);

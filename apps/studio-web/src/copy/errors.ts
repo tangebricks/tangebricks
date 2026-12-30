@@ -39,6 +39,7 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
     fix: "Apps that are already running keep running. Try again later.",
   },
   BOT_CHECK_FAILED: { sentence: "The bot check did not pass.", fix: "Do it again and try once more." },
+  SIGN_UP_PASSWORD_LENGTH: { sentence: "The password is too short or too long.", fix: "Choose one of 8 to 128 characters. Your code still works." },
   SIGN_UP_CODE_WRONG: { sentence: "That code is wrong or no longer works.", fix: "Check it, or ask for a new one." },
   ON_THE_WAITING_LIST: {
     sentence: "This Studio is open to invited people, and you are on the waiting list.",

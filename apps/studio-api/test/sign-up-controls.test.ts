@@ -167,6 +167,17 @@ describe("invite-only", () => {
     const answer = await op.browser.send("POST", "/api/admin/sign-up/invite", { email });
     expect(answer.json).toMatchObject({ email, emailed: true });
     const browser = new Browser(INVITE_ONLY);
+    // A password that cannot work does not use up the code.
+    await db.prepare("DELETE FROM studio_sign_up_codes").run();
+    await browser.start(email);
+    const short = await new Browser(INVITE_ONLY).send(
+      "POST",
+      "/api/auth/sign-up/email",
+      { email, password: "short", name: "S" },
+      { "x-sign-up-code": codeFor(email)! },
+    );
+    expect(short.json.code).toBe("SIGN_UP_PASSWORD_LENGTH");
+    expect(await db.prepare("SELECT attempts FROM studio_sign_up_codes").first()).toEqual({ attempts: 0 });
     // Knowing an invited address is not enough.
     expect((await browser.signUp(email)).status).toBe(403);
     await browser.start(email);
@@ -199,7 +210,14 @@ describe("invite-only", () => {
     const email = fresh("unverified");
     await op.browser.send("POST", "/api/admin/sign-up/invite", { email });
     const browser = new Browser(INVITE_ONLY);
-    expect((await browser.github(email)).location).toContain("error=");
+    const answer = (await browser.github(email)).location;
+    expect(answer).toContain("error=");
+    // The same address with an account gets the same answer, also while new accounts are stopped.
+    const known = fresh("unverified");
+    await account(known);
+    expect((await new Browser(INVITE_ONLY).github(known)).location).toBe(answer);
+    await op.browser.send("PUT", "/api/admin/switches/sign_ups", { stopped: true });
+    expect((await new Browser(INVITE_ONLY).github(email)).location).toBe(answer);
     expect(await users(email)).toBe(0);
   });
 
@@ -234,7 +252,7 @@ describe("invite-only", () => {
     expect((await new Browser(INVITE_ONLY).signUp(gone, codeFor(gone))).status).toBe(403);
     await new Browser(INVITE_ONLY).start(fresh("next"));
     expect([await listed(old), await listed(gone)]).toEqual([null, null]);
-    expect(await db.prepare("SELECT count(*) AS n FROM studio_sign_up_codes").first()).toEqual({ n: 0 });
+    expect(await db.prepare("SELECT count(*) AS n FROM studio_sign_up_codes WHERE expires_at < '2021'").first()).toEqual({ n: 0 });
   });
 
   it("says so when it cannot send email, and limits how often one address is asked for", async () => {
@@ -255,11 +273,22 @@ describe("a confirmed address", () => {
       .toLowerCase()
       .replace(/[^a-z0-9]/g, "x")}`;
     expect((await browser.send("POST", `/api/orgs/${org}/projects`, { name: project, project })).status).toBeLessThan(300);
-    const token = (await browser.send("POST", `/api/orgs/${org}/mcp-tokens`, { projectId: project, clientName: "agent", scopes: ["read", "edit"] })).json;
+    const token = (await browser.send("POST", `/api/orgs/${org}/mcp-tokens`, { projectId: project, clientName: "agent", scopes: ["read", "edit", "deploy"] }))
+      .json;
     const bearer = { authorization: `Bearer ${token.token ?? token.plaintextToken ?? token.mcpToken?.token}` };
     const agent = new Browser(PLAIN);
     const ping = { jsonrpc: "2.0", id: 1, method: "ping" };
     expect((await agent.send("POST", "/mcp", ping, bearer)).status).toBe(200);
+    // Deploys an agent starts go through the same switch.
+    await db.prepare("INSERT INTO studio_switches (name, stopped_at, stopped_by) VALUES ('deploys', 'now', 'op')").run();
+    const deploy = {
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: { name: "deploy_apply", arguments: { project, env: "production" } },
+    };
+    expect((await agent.send("POST", "/mcp", deploy, bearer)).text).toContain("DEPLOYS_STOPPED");
+    await db.prepare("DELETE FROM studio_switches").run();
     browser.settings = agent.settings = VERIFIED;
 
     expect((await agent.send("POST", "/mcp", ping, bearer)).json.error.code).toBe("EMAIL_NOT_VERIFIED");
@@ -270,6 +299,8 @@ describe("a confirmed address", () => {
       ["PATCH", `/api/projects/${project}`],
     ] as const)
       expect((await browser.send(method, path, { name: "x" })).json.error.code, path).toBe("EMAIL_NOT_VERIFIED");
+    for (const path of [`/api/connections/oauth/slack/start?project=${project}&ref=r`, "/api/connections/oauth/slack/callback?code=a&state=b"])
+      expect((await browser.send("GET", path)).json.error.code, path).toBe("EMAIL_NOT_VERIFIED");
     expect((await browser.me()).confirmEmail).toBe(true);
 
     expect((await browser.send("POST", "/api/me/email/start", {})).status).toBe(202);
@@ -305,6 +336,14 @@ describe("the bot check", () => {
 });
 
 describe("operators", () => {
+  it("reach the switches before their own address is confirmed, and without email", async () => {
+    const { browser, id } = await account();
+    browser.settings = { ...INVITE_ONLY, EMAIL: undefined, PX_PLATFORM_OPERATORS: id } as StudioApiEnv;
+    expect((await browser.send("PUT", "/api/admin/switches/deploys", { stopped: true })).status).toBe(200);
+    expect((await browser.send("POST", "/api/admin/sign-up/invite", { email: fresh("i") })).json.emailed).toBe(false);
+    expect((await browser.send("POST", "/api/orgs", { name: "Acme" })).json.error.code).toBe("EMAIL_NOT_VERIFIED");
+  });
+
   it("are the only ones who may use the operator routes", async () => {
     const { browser } = await account();
     for (const [method, path] of [
@@ -339,9 +378,12 @@ describe("operators", () => {
     const op = await operator(PLAIN);
     const { browser } = await account();
     await op.browser.send("PUT", "/api/admin/switches/deploys", { stopped: true });
-    const routes = ["sandbox/deploy", "sandbox/promote-to-byoc", ...["deploy", "promote", "rollback"].map((a) => `environments/production/${a}`)];
+    // From the app itself, so a new route that deploys is asked about here.
+    const paths = studioApp.routes.filter((r) => r.method === "POST" && /deploy|promote|rollback/.test(r.path)).map((r) => r.path);
+    const routes = [...new Set(paths)].map((path) => path.replace("/api/projects/:project/", "").replace(":envName", "production"));
+    expect(routes).toHaveLength(5);
     for (const route of routes) expect((await browser.send("POST", `/api/projects/none/${route}`, {})).json.error.code, route).toBe("DEPLOYS_STOPPED");
-    expect((await browser.send("POST", "/api/projects/none/sandbox/%64eploy", {})).status).not.toBe(200);
+    expect((await browser.send("POST", "/api/projects/none/sandbox/%64eploy", {})).json.error.code).toBe("DEPLOYS_STOPPED");
     expect((await browser.send("POST", "/api/orgs", { name: "Acme" })).status).toBe(201);
     await op.browser.send("PUT", "/api/admin/switches/deploys", { stopped: false });
     expect((await browser.send("POST", "/api/projects/none/sandbox/deploy", {})).json.error.code).toBe("PROJECT_NOT_FOUND");

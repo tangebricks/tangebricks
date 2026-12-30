@@ -11,16 +11,16 @@ Set these on the `studio-api` Worker.
 | Setting | What it does |
 | --- | --- |
 | `PX_SIGN_UP_MODE=invite-only` | Only an invited address can make an account. Anyone else can join the waiting list and nothing more. Needs a confirmed address too, so it turns that on. |
-| `PX_VERIFIED_EMAIL=required` | Anyone may sign up, but only with an address they can read email at. An account made before you set this can look around, and must confirm its address before it changes, runs or deploys anything. The same holds for its agent tokens. |
-| `PX_EMAIL_FROM` and an `EMAIL` binding | Studio sends its codes and invitations through Cloudflare Email Sending. Set up the domain of the address there, and add `"send_email": [{ "name": "EMAIL" }]` to `wrangler.jsonc`. |
-| `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` (a secret) | A Cloudflare Turnstile bot check on sign-up and the waiting list. |
+| `PX_VERIFIED_EMAIL=required` | Anyone may sign up, but only with an address they can read email at. An account made before you set this must confirm its address before it changes, runs or deploys anything, and Studio shows only that step until then. Reading through the API still works. The same holds for its agent tokens. |
+| `PX_EMAIL_FROM` and an `EMAIL` binding | Studio sends its codes, and the invitations of its operators, through Cloudflare Email Sending. Set up the domain of the address there, and add `"send_email": [{ "name": "EMAIL" }]` to `wrangler.jsonc`. |
+| `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` (a secret) | A Cloudflare Turnstile bot check on sign-up and the waiting list. Sign-in with GitHub has no bot check of its own. Set it for any Studio that strangers can reach: without it, one person with many network addresses can use up the daily limit below. |
 | `PX_PLATFORM_OPERATORS` | The user ids, separated by commas, of the people who may use the operator routes below. |
 
 A value of `PX_SIGN_UP_MODE` that Studio does not know counts as `invite-only`, so a typing mistake does not open your Studio.
 
-Without a way to send email, invite-only and confirmed addresses work only for people who sign in with GitHub, and only when GitHub has confirmed their address. The form then says that this Studio cannot send email yet.
+Without a way to send email, invite-only and confirmed addresses work only for people who sign in with GitHub, and only when GitHub has confirmed their address. The form then says that this Studio cannot send email yet. People who already have an account with a password cannot confirm it either, so set up email first if you have any.
 
-Make your own account first and put its id in `PX_PLATFORM_OPERATORS`. Then turn on invite-only.
+Make your own account first and put its id in `PX_PLATFORM_OPERATORS`. Then turn on invite-only. The operator routes below work before your own address is confirmed; the rest of Studio asks you to confirm it.
 
 ## How a person joins
 
@@ -29,6 +29,8 @@ Make your own account first and put its id in `PX_PLATFORM_OPERATORS`. Then turn
 3. With the code, they choose a name and a password. The code works once, for 15 minutes, and five wrong tries end it.
 
 With GitHub there is no code: GitHub says that the address is confirmed. A person who is not invited goes on the waiting list and is told so.
+
+Somebody who knows an invited address can ask for codes for it, or use up the five tries, but cannot read the code. If that happens to a person, they ask for a new code an hour later or sign in with GitHub.
 
 Two kinds of invitation work: yours (below), and the one an owner or admin of an organization gives on its members page. Anyone you let in can make an organization and invite others to it.
 
@@ -55,6 +57,7 @@ Send `{"stopped": false}` to undo a switch. Sandboxes and apps that are already 
 | `sign-up-start-ip` | 10 requests for a code an hour from one network address |
 | `sign-up-start-address` | 5 an hour for one email address |
 | `sign-up-start-all` | 1000 a day for the whole Studio |
+| `confirm-email-account` | 5 an hour for one account, to confirm its address |
 | `confirm-email-ip` | 10 an hour from one network address, to confirm the address of an account |
 
 ## What is stored about people
@@ -63,11 +66,12 @@ Send `{"stopped": false}` to undo a switch. Sandboxes and apps that are already 
 | --- | --- | --- |
 | Email address on the waiting list | `studio_sign_up_list` | 90 days after the person last asked, or until they have an account or you remove it |
 | Email address you invited | `studio_sign_up_list` | 30 days, or until the person has an account or you remove it |
-| A code: a keyed digest of the address and of the code, and how many wrong tries | `studio_sign_up_codes` | Until it is used, or 15 minutes |
+| Email address invited to an organization | `studio_org_invites`, and the audit log of that organization | For good. This is so with or without these settings. |
+| A code, made for every address somebody asks with: a keyed digest of the address and of the code, and how many wrong tries | `studio_sign_up_codes` | Until it is used, or 15 minutes |
 | Operator actions: who, what, when, and a digest of the network address | `studio_audit_logs` | For good. It never holds the invited address. |
 | Who threw a switch and when | `studio_switches` | Until it is undone |
 | Counters for the limits, by digest | `px_rate_limits` | A day or so after the window ends |
 
-An entry whose time is over has no effect from that moment. It is deleted the next time somebody asks for a code or signs in while these settings are on, or an operator reads the list. A Studio nobody uses deletes nothing by itself: call `GET /api/admin/sign-up` once a day if you promise people a date.
+An entry whose time is over has no effect from that moment. It is deleted the next time somebody asks for a code or signs in while these settings are on, or an operator reads the list. If you turn the settings off, entries stay until their time is over and an operator reads the list. A Studio nobody uses deletes nothing by itself: call `GET /api/admin/sign-up` once a day if you promise people a date.
 
 Email goes through Cloudflare. The bot check sends the visitor's network address to Cloudflare Turnstile.

@@ -8,7 +8,7 @@ m1 *: inline a750f324
 m2 *: oneSchemaCheckPerRequest
 m3 *: createHttpGuard({ exemptPaths: STUDIO_SIGNED_INGRESS_PATHS })
     guard createHttpGuard({ exemptPaths: STUDIO_SIGNED_INGRESS_PATHS })
-m4 *: inline 850143e8
+m4 *: inline 001911c9
     refuses 403 if controls.verifiedEmailRequired(c.env) && !WITHOUT_CONFIRMED_EMAIL.test(c.req.path)
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if resolved.ok && !(await controls.hasVerifiedEmail(c.env.STUDIO_DB, resolved.caller.userId)) with 403 [when controls.verifiedEmailRequired(c.env) && !WITHOUT_CONFIRMED_EMAIL.test(c.req.path)]
     refuses 403 if resolved.ok && !(await controls.hasVerifiedEmail(c.env.STUDIO_DB, resolved.caller.userId)) [when controls.verifiedEmailRequired(c.env) && !WITHOUT_CONFIRMED_EMAIL.test(c.req.path)]
@@ -54,6 +54,7 @@ POST /api/me/email/start
     refuses 401 if !resolved.ok
     refuses 403 if resolved.caller.kind !== "session"
     test resolved.caller.kind !== "session" -> exits if resolved.caller.kind !== "session" with 403
+    refuses 429 if !asked.allowed
 POST /api/me/email/confirm
     runs m1 m2 m3 m4
     csrf refused
@@ -1491,6 +1492,7 @@ countOrgOwners
     sql "SELECT COUNT(*) AS n FROM studio_org_members WHERE org_id = ? AND role = 'owner'" -> no exit found on its result
 createStudioBetterAuth
     guard requireStudioSecret("BETTER_AUTH_SECRET", env.BETTER_AUTH_SECRET) -> no exit found on its result
+    calls signUpGate
 decideApprovalRequest
     refuses its own answer if current === "expired"
 discardedWhileChecked
@@ -1816,6 +1818,8 @@ signInNameRefusal
     body 50d26103
 signInRefusal
     body c97003bd
+signUpGate
+    refuses a throw if verifiedEmailRequired(env) && proven !== email && user.emailVerified !== true
 signUpRefusal
     body fd3a8f4e
 simulationHookRefusal
