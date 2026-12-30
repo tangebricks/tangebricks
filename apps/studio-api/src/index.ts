@@ -76,7 +76,7 @@ import { createEnvironmentRepairRoutes } from "./routes/environment-repair.ts";
 import { verifyDeployTokenForRoute } from "./deploy-token-verification.ts";
 import { createCloudflareTokenConnectRoutes } from "./routes/cloudflare-token-connect.ts";
 import { getBlueprintStub } from "./blueprint-stub.ts";
-import { createApprovalReleaseMiddleware, currentBlueprintRevision, gateDestructiveAction, revertApprovalSummary } from "./approval-gate.ts";
+import { createApprovalReleaseMiddleware, currentBlueprintRevision, gateDestructiveAction, holdRevertTo, revertApprovalBinding } from "./approval-gate.ts";
 import { AuthorSchema, resolveEffectiveAuthor } from "./request-author.ts";
 import { resolveConnectionRequests } from "./connection-requests.ts";
 import {
@@ -97,6 +97,8 @@ import { createHealthRoutes } from "./routes/health.ts";
 import { createLogRoutes } from "./routes/logs.ts";
 import { createProjectRoutes } from "./routes/projects.ts";
 import { createProjectListRoutes } from "./routes/project-list.ts";
+import { moveApprovalOf, moveDestination, plannedEnvironment, refuseChangedMove } from "./move-approval.ts";
+import { changeAuditStatus, recordedAfter } from "./recorded-after.ts";
 import { createProjectHistoryRoutes } from "./routes/project-history.ts";
 import { createProjectSettingsRoutes } from "./routes/project-settings.ts";
 import { createPushRoutes } from "./routes/push.ts";
@@ -1396,6 +1398,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     let message: Record<string, unknown>;
     try {
       message = (await c.req.raw.json()) as Record<string, unknown>;
+      if (message === null) throw new Error("null is no message");
     } catch {
       return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Invalid JSON" } }, { status: 400 });
     }
@@ -1589,10 +1592,13 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       }
 
       let mcpRevertLease: { orgId: string; projectId: string; approvalId: string; consumedAt: string } | null = null;
+      let approvedRevision: number | null = null;
       // AD-V8: an MCP token's revert (revert_to_revision or the apply_ops `revertTo` alias) needs a Studio approval.
       // The tool applies the revert through the blueprint client, so the gate runs here, keyed on the verified caller.
       if (tool === revertToRevisionTool && caller.kind === "mcp_token" && targetProject !== undefined && authzOrgId !== null) {
         const revertArgs = checked.value as unknown as { targetRevision: number; approvalId?: string };
+        const revertBinding = await revertApprovalBinding(c.env, targetProject, revertArgs.targetRevision);
+        approvedRevision = revertBinding.blueprintRev;
         const gate = await requireApproval(
           c.env.STUDIO_DB,
           caller,
@@ -1601,8 +1607,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
             projectId: targetProject,
             action: "revert",
             target: String(revertArgs.targetRevision),
-            blueprintRev: await currentBlueprintRevision(c.env, targetProject),
-            summary: await revertApprovalSummary(c.env, targetProject, revertArgs.targetRevision),
+            ...revertBinding,
           },
           revertArgs.approvalId,
           { inbox: inboxTargetOf(c) },
@@ -1645,7 +1650,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           {
             db: mcpDb,
             catalog,
-            blueprint: blueprintClient,
+            blueprint: holdRevertTo(blueprintClient, approvedRevision),
             author,
             studioRequest,
             ...(targetProject !== undefined ? { scopeProject: targetProject } : {}),
@@ -1694,36 +1699,40 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           }
         })();
         if (proposed && typeof proposed.proposalId === "string" && proposed.proposalId.length > 0) {
-          await recordStudioAuditLog(c.env.STUDIO_DB, {
-            orgId: authzOrgId,
-            projectId: targetProject,
-            actorType: author.type,
-            actorId: author.id,
-            action: "project.proposal.create",
-            status: "succeeded",
-            details: {
-              httpStatus: 200,
-              proposalId: proposed.proposalId,
-              baseRevision: typeof proposed.revision === "number" ? proposed.revision : null,
-              ...(author.client ? { client: author.client } : {}),
-            },
-          });
+          await recordedAfter(() =>
+            recordStudioAuditLog(c.env.STUDIO_DB, {
+              orgId: authzOrgId,
+              projectId: targetProject,
+              actorType: author.type,
+              actorId: author.id,
+              action: "project.proposal.create",
+              status: "succeeded",
+              details: {
+                httpStatus: 200,
+                proposalId: proposed.proposalId,
+                baseRevision: typeof proposed.revision === "number" ? proposed.revision : null,
+                ...(author.client ? { client: author.client } : {}),
+              },
+            }),
+          );
         }
       }
 
       if (mode === "mutate" && authzOrgId !== null) {
-        await recordStudioAuditLog(c.env.STUDIO_DB, {
-          orgId: authzOrgId,
-          projectId: targetProject ?? null,
-          actorType: author.type,
-          actorId: author.id,
-          action: `mcp.${name}`,
-          status: toolResult.isError ? "refused" : "succeeded",
-          details: {
-            isError: toolResult.isError,
-            ...(author.client ? { client: author.client } : {}),
-          },
-        });
+        await recordedAfter(() =>
+          recordStudioAuditLog(c.env.STUDIO_DB, {
+            orgId: authzOrgId,
+            projectId: targetProject ?? null,
+            actorType: author.type,
+            actorId: author.id,
+            action: `mcp.${name}`,
+            status: toolResult.isError ? "refused" : "succeeded",
+            details: {
+              isError: toolResult.isError,
+              ...(author.client ? { client: author.client } : {}),
+            },
+          }),
+        );
       }
 
       return Response.json({
@@ -1962,7 +1971,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       actorType: effectiveAuthor.type,
       actorId: effectiveAuthor.id,
       action: effectiveMode === "propose" ? "project.proposal.create" : "project.ops",
-      status: response.status === 200 ? "succeeded" : response.status === 409 ? "conflict" : "validation_failed",
+      status: changeAuditStatus(response.status),
       details: {
         httpStatus: response.status,
         revision: (resultBody.revision as number | undefined) ?? null,
@@ -2285,7 +2294,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       actorType: effectiveAuthor.type,
       actorId: effectiveAuthor.id,
       action: "project.proposal.create",
-      status: response.status === 200 ? "succeeded" : response.status === 409 ? "conflict" : "validation_failed",
+      status: changeAuditStatus(response.status),
       details: {
         httpStatus: response.status,
         proposalId: (resultBody.proposalId as string | undefined) ?? null,
@@ -2423,7 +2432,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       actorType: effectiveReviewer.type,
       actorId: effectiveReviewer.id,
       action: proposalObj?.status === "partially_accepted" ? "project.proposal.partially_accept" : "project.proposal.accept",
-      status: response.status === 200 ? "succeeded" : response.status === 409 ? "conflict" : "validation_failed",
+      status: changeAuditStatus(response.status),
       details: {
         httpStatus: response.status,
         proposalId,
@@ -6318,6 +6327,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     persistCustomMigrations?: boolean;
     /** Story 6.1: the major brick upgrades this plan or deploy acknowledges (`<brick>@<major>`). */
     acknowledgeUpgrades?: readonly string[];
+    /** Plan for this account and token, which are not the saved ones yet; no environment is bound to them. */
+    destination?: DeployTokenMetadata | null;
   }): Promise<
     | {
         ok: true;
@@ -6391,7 +6402,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const tokens = await listOrgDeployTokens(db, orgId);
     const activeToken = tokens.find(isDeployFallbackToken) ?? null;
 
-    if (environments.length === 0 && activeToken) {
+    if (environments.length === 0 && activeToken && !params.destination) {
       environments = await upsertProjectDeployEnvironments(db, {
         orgId,
         projectIds: [project],
@@ -6401,7 +6412,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       });
     }
 
-    const envRecord = environments.find((e) => e.envName === envName) ?? null;
+    const envRecord = plannedEnvironment(environments.find((e) => e.envName === envName) ?? null, params.destination, project, envName);
     if (!envRecord) {
       return {
         ok: false,
@@ -6413,7 +6424,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       };
     }
 
-    const tokenMeta = await getDeployTokenMetadata(db, envRecord.target.tokenRef, orgId);
+    const tokenMeta = params.destination ?? (await getDeployTokenMetadata(db, envRecord.target.tokenRef, orgId));
     if (!tokenMeta || !isUsableDeployToken(tokenMeta)) {
       return {
         ok: false,
@@ -8917,7 +8928,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const db = c.env.STUDIO_DB;
     await ensureStudioD1Schema(db);
 
-    const rawBody = (await c.req.json().catch(() => ({}))) as {
+    const rawBody = ((await c.req.json().catch(() => null)) ?? {}) as {
       now?: string | number;
     };
     const nowInput = rawBody.now !== undefined ? rawBody.now : (c.req.query("now") ?? undefined);
@@ -9896,6 +9907,18 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     // destination account, the token that would be used (its ref, or a sha256 of an inline token, never the token), the
     // sandbox build and whether production is deployed too. It runs after the validations above and right before the
     // token is sealed and the deploy starts; a later failure gives the approval back.
+    const move = await moveApprovalOf(resolved.caller, bodyData, (planEnv) =>
+      buildEnvironmentPlanContext({
+        env: c.env,
+        project,
+        orgId: authz.orgId,
+        envName: planEnv,
+        preferredBuildHash: sandboxSummary.buildHash,
+        persistCustomMigrations: false,
+        destination: moveDestination(authz.orgId, inlineVerification, existingByocToken),
+      }),
+    );
+    if (move instanceof Response) return move;
     const currentPreviewTarget = (await listProjectDeployEnvironments(db, { orgId: authz.orgId, projectId: project })).find(
       (e) => e.envName === "preview",
     )?.target;
@@ -9922,6 +9945,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
             deployProduction: bodyData?.deployProduction === true,
             confirmDestructive: bodyData?.confirmDestructive === true,
             confirmedMigrationNames: [...(bodyData?.confirmedMigrationNames ?? [])].sort(),
+            migrations: move.digests,
           }),
         ),
         summary: {
@@ -9930,6 +9954,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           token: byocDestination.token.startsWith("ref:") ? byocDestination.token : "inline token (sha256 bound)",
           buildHash: sandboxSummary.buildHash,
           deployProduction: bodyData?.deployProduction === true,
+          ...move.summary,
         },
       },
       bodyData?.approvalId,
@@ -9988,6 +10013,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     if (!ctx.ok) {
       return c.json({ error: ctx.error }, ctx.status);
     }
+    const changed = await refuseChangedMove(c.req.raw, move, "preview", ctx.plan);
+    if (changed) return changed;
 
     const assembleCountAfter = getProjectAssembleCount(project);
     const assembleCalledDuringPromote = assembleCountAfter > assembleCountBefore;
@@ -10020,6 +10047,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         persistCustomMigrations: false,
       });
       if (prodCtx.ok) {
+        const changedProduction = await refuseChangedMove(c.req.raw, move, "production", prodCtx.plan);
+        if (changedProduction) return changedProduction;
         byocProductionResult = await executeEnvironmentDeployment({
           env: c.env,
           project,
@@ -12459,7 +12488,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const db = c.env.STUDIO_DB;
     await ensureStudioD1Schema(db);
 
-    const body = (await c.req.json().catch(() => ({}))) as {
+    const body = ((await c.req.json().catch(() => null)) ?? {}) as {
       orgId?: string;
       ddl?: string[];
       tables?: Record<string, Array<Record<string, unknown>>>;

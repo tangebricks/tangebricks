@@ -14,6 +14,7 @@ import {
 } from "../src/index.ts";
 import type { PlanRouteOptions, StartSweepOptions } from "../src/index.ts";
 import { appWith, at, count, db, deliver, link, paid, planOf, reset } from "./support/billing.ts";
+import { changesNothing } from "./support/provider.ts";
 
 type Fault = "unreachable" | "bad_key" | "no_such_page" | null;
 let fault: Fault;
@@ -52,8 +53,9 @@ const subscriptions: SubscriptionGateway = {
       .prepare("SELECT customer_id FROM sub_provider_links WHERE provider_subscription_id = ?")
       .bind(id)
       .first<{ customer_id: string }>())!;
-    return { subscriptionId: id, customerId: customer.customer_id, ended: ended.has(id), endedAt: ended.get(id) ?? null };
+    return { subscriptionId: id, customerId: customer.customer_id, ended: ended.has(id), endedAt: ended.get(id) ?? null, endsAt: null, renews: !ended.has(id) };
   },
+  ...changesNothing,
 };
 const gateway = {
   createOrder: async () => {
@@ -266,7 +268,8 @@ describe("nobody is locked in when the event that ended a subscription was misse
       ended.clear();
       await subscribed();
       await prepare();
-      expect(await go()).toMatchObject({ status: 409 });
+      // This provider carries out no cancel, so nothing is certain until it says that the subscription has ended.
+      expect(await go()).toMatchObject({ status: go === start ? 409 : 502 });
       ended.set("sub_a", at(-0.5));
       const paidStill = go === start && name === "in its paid period";
       expect(await go()).toMatchObject(paidStill ? { status: 409, code: "PLAN_STILL_PAID" } : { status: go === start ? 201 : 200 });
@@ -291,10 +294,10 @@ describe("nobody is locked in when the event that ended a subscription was misse
     await subscribed();
     await link("ws_a", "b");
     ended.set("sub_b", at(-1));
-    expect(await cancel()).toMatchObject({ status: 409, code: "CANCEL_AT_PROVIDER" });
+    expect(await cancel()).toMatchObject({ status: 502, code: "CANCEL_NOT_CONFIRMED" });
     ended.set("sub_a", at(-1));
     fault = "unreachable";
-    expect(await cancel()).toMatchObject({ status: 409, code: "CANCEL_AT_PROVIDER" });
+    expect(await cancel()).toMatchObject({ status: 502, code: "CANCEL_NOT_CONFIRMED" });
     fault = null;
     expect(await cancel()).toMatchObject({ status: 200 });
   });
@@ -361,7 +364,7 @@ describe("a completed page whose notice never came", () => {
       await start();
       complete();
       await ago(0.01);
-      expect(await go()).toMatchObject({ status: 409, code: "CANCEL_AT_PROVIDER" });
+      expect(await go()).toMatchObject({ status: 502, code: "CANCEL_NOT_CONFIRMED" });
       expect(await startNow()).toBe("linked");
     }
   });

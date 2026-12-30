@@ -206,6 +206,8 @@ describe("the state of a subscription", () => {
       customerId: "cus_1",
       ended: true,
       endedAt: new Date(1_798_600_000_000).toISOString(),
+      endsAt: null,
+      renews: false,
     });
     expect(await read({ status })).toMatchObject({ ended: true, endedAt: null });
   });
@@ -217,5 +219,78 @@ describe("the state of a subscription", () => {
   it("another subscription, live mode or no status is an error", async () => {
     for (const wrong of [{ id: "sub_2", status: "canceled" }, { livemode: true, status: "canceled" }, {}])
       await expect(read(wrong)).rejects.toThrow("PROVIDER_ERROR");
+  });
+});
+
+describe("canceling, resuming, closing a page and the portal at Stripe", () => {
+  const T = 1_798_600_000;
+  const iso = (seconds: number) => new Date(seconds * 1000).toISOString();
+  const RUNNING = { id: "sub_1", livemode: false, customer: "cus_1", status: "active", items: { data: [{ current_period_end: T }] } };
+  const read = async (more: object) => gatewayWith({ body: { ...RUNNING, ...more } }).gateway.subscriptions!.fetchSubscription("sub_1");
+
+  it("a planned end is read however it is set, and only one in this period stops the renewals", async () => {
+    expect(await read({})).toMatchObject({ ended: false, endsAt: null, renews: true });
+    expect(await read({ cancel_at_period_end: true })).toMatchObject({ endsAt: iso(T), renews: false });
+    expect(await read({ cancel_at_period_end: true, items: {}, current_period_end: T })).toMatchObject({ endsAt: iso(T), renews: false });
+    expect(await read({ cancel_at: T })).toMatchObject({ endsAt: iso(T), renews: false });
+    expect(await read({ cancel_at: T + 1 })).toMatchObject({ endsAt: iso(T + 1), renews: true });
+    expect(await read({ status: "canceled", cancel_at_period_end: true })).toMatchObject({ ended: true, endsAt: null, renews: false });
+    await expect(read({ cancel_at_period_end: true, items: {} })).rejects.toThrow("PROVIDER_ERROR");
+  });
+
+  it("each POST has its own key, a DELETE has none, and all go to Stripe with its version", async () => {
+    const { gateway, sent } = gatewayWith({ body: { ...RUNNING, cancel_at_period_end: true } });
+    const calls = gateway.subscriptions!;
+    await calls.endAtPeriodEnd({ subscriptionId: "sub_1", attemptId: "t1" });
+    await calls.endNow("sub_1");
+    await calls.resume({ subscriptionId: "sub_1", attemptId: "t2" });
+    await calls.expireStart({ sessionId: "cs_1", attemptId: "t3" });
+    expect(sent.map((s) => [s.method, s.url.replace("https://api.stripe.com/v1", ""), s.form, s.headers.get("idempotency-key")])).toEqual([
+      ["POST", "/subscriptions/sub_1", { cancel_at_period_end: "true" }, "subend:sub_1:t1"],
+      ["DELETE", "/subscriptions/sub_1", {}, null],
+      ["GET", "/subscriptions/sub_1", {}, null],
+      ["POST", "/subscriptions/sub_1", { cancel_at_period_end: "false" }, "subresume:sub_1:t2"],
+      ["POST", "/checkout/sessions/cs_1/expire", {}, "subexpire:cs_1:t3"],
+    ]);
+    expect(sent.every((s) => s.headers.get("stripe-version") === STRIPE_SUBSCRIPTIONS_API_VERSION)).toBe(true);
+  });
+
+  it("a resume clears an end that is set as a date, and changes nothing when none is planned", async () => {
+    const forms = async (more: object) => {
+      const { gateway, sent } = gatewayWith({ body: { ...RUNNING, ...more } });
+      await gateway.subscriptions!.resume({ subscriptionId: "sub_1", attemptId: "t" });
+      return sent.filter((s) => s.method === "POST").map((s) => s.form);
+    };
+    expect(await forms({ cancel_at: T })).toEqual([{ cancel_at: "" }]);
+    expect(await forms({})).toEqual([]);
+    expect(await forms({ cancel_at: T + 1 })).toEqual([]); // a later period: the owner's own end
+  });
+
+  const PORTAL = {
+    url: "https://billing.stripe.com/p/session/x",
+    livemode: false,
+    customer: "cus_1",
+    configuration: { features: { subscription_update: { enabled: false } } },
+  };
+  const open = (body: object) =>
+    gatewayWith({ body }).gateway.subscriptions!.createPortalLink({ customerId: "cus_1", returnUrl: "https://app.example/", attemptId: "t" });
+
+  it("the portal is for the customer that was named, and says whether plans can be changed there", async () => {
+    expect(await open(PORTAL)).toEqual({ url: PORTAL.url, planChanges: false });
+    expect(await open({ ...PORTAL, configuration: { features: { subscription_update: { enabled: true } } } })).toMatchObject({ planChanges: true });
+    const { gateway, sent } = gatewayWith({ body: PORTAL });
+    await gateway.subscriptions!.createPortalLink({ customerId: "cus_1", returnUrl: "https://app.example/", attemptId: "t" });
+    expect(sent[0]!.form).toEqual({ customer: "cus_1", return_url: "https://app.example/", "expand[]": "configuration" });
+  });
+
+  it.each([
+    { customer: "cus_2" },
+    { livemode: true },
+    { url: "http://x.example" },
+    { url: null },
+    { configuration: "bpc_1" },
+    { configuration: { features: {} } },
+  ])("an answer with %j is an error", async (wrong) => {
+    await expect(open({ ...PORTAL, ...wrong })).rejects.toThrow("PROVIDER_ERROR");
   });
 });

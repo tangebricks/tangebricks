@@ -250,8 +250,11 @@ With `recurringSubscriptions` on, Stripe as the provider, `paymentEnvironment` `
 changes when Stripe's signed events arrive. It was written from Stripe's documentation and has not been run against
 Stripe yet; a live key is refused.
 
-There is no cancel from the app yet: `POST /subscriptions/cancel` and a switch to a free plan answer 409
-`CANCEL_AT_PROVIDER` until the subscription was canceled at Stripe, and its workspace cannot be deleted before that.
+`POST /subscriptions/start/close` closes that page, to choose another plan before its hour is over. `POST /subscriptions/cancel` and a switch to a
+free plan end the subscription at Stripe first, and are a success only once Stripe has confirmed it (else 502
+`CANCEL_NOT_CONFIRMED`; a repeat is safe). `POST /subscriptions/resume` takes back a cancel at the period's end, and
+`POST /subscriptions/portal` answers a link to Stripe's page for the card and the invoices. A workspace cannot be deleted before its subscription has
+ended. In Stripe, leave "Switch plan" off in the customer portal's settings. Every rule: `docs/billing-past-due.md`.
 
 ### Two plans at once
 
