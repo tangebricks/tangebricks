@@ -105,6 +105,19 @@ describe("an invite belongs to its maker's membership", () => {
     expect((await accept(token, "guest")).status).toBe(200);
   });
 
+  it("follows its maker's role as the README says: an admin made a member keeps their open member invites", async () => {
+    const [asMember, asAdmin] = [await invite("ada"), await invite("ada", { role: "admin" })];
+    await send("PATCH", "/workspaces/ws_1/members/ada", "owner", { role: "member" });
+    const listed = (await send("GET", "/workspaces/ws_1/invites", "owner")).json.invites;
+    expect(Object.fromEntries(listed.map((row: any) => [row.token, row.revoked]))).toEqual({ [asMember]: false, [asAdmin]: true });
+    expect(answer(await accept(asAdmin, "guest"))).toEqual(ENDED);
+    // Joins as a member, never higher; and an owner can end such an invite.
+    expect(await accept(asMember, "guest")).toMatchObject({ status: 200, json: { role: "member" } });
+    const another = await invite("owner");
+    expect((await send("DELETE", `/workspaces/ws_1/invites/${another}`, "owner")).status).toBe(200);
+    expect((await accept(another, "other")).status).toBe(404);
+  });
+
   it("works at once in a workspace made a moment ago", async () => {
     for (let i = 0; i < 5; i++) {
       const ws = (await send("POST", "/workspaces", "eve", { name: "New" })).json.workspace.id;

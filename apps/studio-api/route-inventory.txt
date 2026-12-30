@@ -987,7 +987,7 @@ POST /api/projects/:project/environments/:envName/deploy
     refuses authz.status if !authz.ok
     calls recordStudioAuditLog
     refuses ctx.status if !ctx.ok
-    guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "deploy", env: envName, blueprintRev: ctx.current.revision, planFingerprint: await computePlanFingerprint({ envName, action: ctx.plan.action, buildHash: ctx.buildHash, codeHash: ctx.codeHash, graphHash: ctx.graphHash, revision: ctx.current.revision, pendingMigrations: ctx.plan.d1.pendingMigrations, migrations: deployMigrations, ...(bodyData?.confirmDestructive !== undefined ? { confirmDestructive: bodyData.confirmDestructive } : {}), ...(bodyData?.confirmedMigrationNames ? { confirmedMigrationNames: bodyData.confirmedMigrationNames } : {}), ...(generateSecrets.length > 0 || bodyData?.acknowledgeUpgrades?.length ? { extra: { ...(generateSecrets.length > 0 ? { generateSecrets } : {}), ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } : {})}} : {})}), summary: { planAction: ctx.plan.action, revision: ctx.current.revision, deployedRev: ctx.envRecord.deployedRev, buildHash: ctx.buildHash, pendingMigrations: ctx.plan.d1.pendingMigrations, migrations: deployMigrations, destructiveWarnings: ctx.plan.d1.destructiveWarnings.length, confirmDestructive: bodyData?.confirmDestructive === true, ...(generateSecrets.length > 0 ? { generateSecrets, generate: generateSecrets.map((n) => `generate ${n}`) } : {}), ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades, acknowledgedMajors: acknowledgedMajors(ctx.upgradeBaseline, ctx.nextLock, bodyData.acknowledgeUpgrades)} : {})}}, bodyData?.approvalId) -> exits if deployGate with its own answer
+    guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "deploy", env: envName, blueprintRev: ctx.current.revision, planFingerprint: await computePlanFingerprint({ envName, action: ctx.plan.action, buildHash: ctx.buildHash, codeHash: ctx.codeHash, graphHash: ctx.graphHash, revision: ctx.current.revision, pendingMigrations: ctx.plan.d1.pendingMigrations, migrations: deployMigrations, ...(bodyData?.confirmDestructive !== undefined ? { confirmDestructive: bodyData.confirmDestructive } : {}), ...(bodyData?.confirmedMigrationNames ? { confirmedMigrationNames: bodyData.confirmedMigrationNames } : {}), extra: { accountId: ctx.envRecord.target.accountId, ...(generateSecrets.length > 0 ? { generateSecrets } : {}), ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } : {})}}), summary: { accountId: ctx.envRecord.target.accountId, accountName: ctx.envRecord.accountName, planAction: ctx.plan.action, revision: ctx.current.revision, deployedRev: ctx.envRecord.deployedRev, buildHash: ctx.buildHash, pendingMigrations: ctx.plan.d1.pendingMigrations, migrations: deployMigrations, destructiveWarnings: ctx.plan.d1.destructiveWarnings.length, confirmDestructive: bodyData?.confirmDestructive === true, ...(generateSecrets.length > 0 ? { generateSecrets, generate: generateSecrets.map((n) => `generate ${n}`) } : {}), ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades, acknowledgedMajors: acknowledgedMajors(ctx.upgradeBaseline, ctx.nextLock, bodyData.acknowledgeUpgrades)} : {})}}, bodyData?.approvalId) -> exits if deployGate with its own answer
     refuses generated.status if generateSecrets.length > 0
     calls generateApprovedDeploySecrets
     refuses generated.status if !generated.ok [when generateSecrets.length > 0]
@@ -1001,7 +1001,7 @@ POST /api/projects/:project/environments/:envName/promote
     refuses authz.status if !authz.ok
     calls recordStudioAuditLog
     refuses ctx.status if !ctx.ok
-    guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "promote", env: envName, blueprintRev: ctx.current.revision, planFingerprint: await computePlanFingerprint({ envName, action: ctx.plan.action, buildHash: ctx.buildHash, codeHash: ctx.codeHash, graphHash: ctx.graphHash, revision: ctx.current.revision, pendingMigrations: ctx.plan.d1.pendingMigrations, migrations: promoteMigrations, ...(bodyData?.confirmDestructive !== undefined ? { confirmDestructive: bodyData.confirmDestructive } : {}), ...(bodyData?.confirmedMigrationNames ? { confirmedMigrationNames: bodyData.confirmedMigrationNames } : {}), ...(bodyData?.acknowledgeUpgrades?.length ? { extra: { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } } : {})}), summary: { planAction: ctx.plan.action, promotedFromEnv: "preview", revision: shippedRevision ?? ctx.current.revision, deployedRev: ctx.envRecord.deployedRev, buildHash: ctx.buildHash, pendingMigrations: ctx.plan.d1.pendingMigrations, migrations: promoteMigrations, destructiveWarnings: ctx.plan.d1.destructiveWarnings.length, confirmDestructive: bodyData?.confirmDestructive === true, ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades, acknowledgedMajors: acknowledgedMajors(ctx.upgradeBaseline, ctx.nextLock, bodyData.acknowledgeUpgrades)} : {})}}, bodyData?.approvalId) -> exits if promoteGate with its own answer
+    guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "promote", env: envName, blueprintRev: ctx.current.revision, planFingerprint: await computePlanFingerprint({ envName, action: ctx.plan.action, buildHash: ctx.buildHash, codeHash: ctx.codeHash, graphHash: ctx.graphHash, revision: ctx.current.revision, pendingMigrations: ctx.plan.d1.pendingMigrations, migrations: promoteMigrations, ...(bodyData?.confirmDestructive !== undefined ? { confirmDestructive: bodyData.confirmDestructive } : {}), ...(bodyData?.confirmedMigrationNames ? { confirmedMigrationNames: bodyData.confirmedMigrationNames } : {}), extra: { accountId: ctx.envRecord.target.accountId, ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } : {})}}), summary: { accountId: ctx.envRecord.target.accountId, accountName: ctx.envRecord.accountName, planAction: ctx.plan.action, promotedFromEnv: "preview", revision: shippedRevision ?? ctx.current.revision, deployedRev: ctx.envRecord.deployedRev, buildHash: ctx.buildHash, pendingMigrations: ctx.plan.d1.pendingMigrations, migrations: promoteMigrations, destructiveWarnings: ctx.plan.d1.destructiveWarnings.length, confirmDestructive: bodyData?.confirmDestructive === true, ...(bodyData?.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades, acknowledgedMajors: acknowledgedMajors(ctx.upgradeBaseline, ctx.nextLock, bodyData.acknowledgeUpgrades)} : {})}}, bodyData?.approvalId) -> exits if promoteGate with its own answer
     calls executeEnvironmentDeployment
 GET /api/projects/:project/environments/:envName/deployments
     runs m1 m2 m3
@@ -1063,9 +1063,10 @@ POST /api/projects/:project/sandbox/promote-to-byoc
     calls moveApprovalOf
     guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "promote_to_byoc", env: bodyData?.deployProduction ? "production" : "preview", target: byocDestination.accountId, blueprintRev: await currentBlueprintRevision(c.env, project), planFingerprint: await sha256Hex(JSON.stringify({ accountId: byocDestination.accountId, token: byocDestination.token, buildHash: sandboxSummary.buildHash, deployProduction: bodyData?.deployProduction === true, confirmDestructive: bodyData?.confirmDestructive === true, confirmedMigrationNames: [...(bodyData?.confirmedMigrationNames ?? [])].sort(), migrations: move.digests})), summary: { accountId: byocDestination.accountId, accountName: inlineVerification?.accountName ?? existingByocToken?.accountName ?? null, token: byocDestination.token.startsWith("ref:") ? byocDestination.token : "inline token (sha256 bound)", buildHash: sandboxSummary.buildHash, deployProduction: bodyData?.deployProduction === true, ...move.summary}}, bodyData?.approvalId) -> exits if byocGate with its own answer
     refuses ctx.status if !ctx.ok
-    guard refuseChangedMove(c.req.raw, move, "preview", ctx.plan) -> exits if changed with its own answer
+    guard refuseChangedMove(c.req.raw, move, "preview", ctx) -> exits if changed with its own answer
     calls executeEnvironmentDeployment
-    guard refuseChangedMove(c.req.raw, move, "production", prodCtx.plan) -> exits if changedProduction with its own answer [when bodyData?.deployProduction && prodCtx.ok]
+    calls stoppedAtProduction
+    guard refuseChangedMove(c.req.raw, move, "production", prodCtx) -> exits if changedProduction with its own answer [when bodyData?.deployProduction]
     calls recordStudioAuditLog
 POST /api/projects/:project/environments/:envName/check-drift
     runs m1 m2 m3
@@ -1090,11 +1091,11 @@ POST /api/projects/:project/environments/:envName/rollback
     guard refuseRollback(422, "ROLLBACK_NEEDS_DATA_RESTORE", `${schema.note} ${dataRestore.available ? `Roll back with restoreData to restore the data as well. ${dataRestore.lossWindow}` : `The data cannot be restored either: ${dataRestore.reason} Neither rollback runs; deploy a fix forward instead.`} Nothing was changed.`) -> returned [when !restoreData && !schema.codeOnlyAllowed]
     test resolved.caller.kind === "session" -> exits if restorePoint && dataRestore.available && resolved.caller.kind === "session" && bodyData.confirmDataLoss !== envName with "DATA_RESTORE_CONFIRMATION_REQUIRED"
     guard refuseRollback(422, "DATA_RESTORE_CONFIRMATION_REQUIRED", `${dataRestore.lossWindow} To restore the data, confirm by typing the environment's name ("${envName}") as confirmDataLoss. Nothing was changed.`, { lossWindow: dataRestore.lossWindow, takenAt: dataRestore.takenAt }) -> returned [when restorePoint && dataRestore.available && resolved.caller.kind === "session" && bodyData.confirmDataLoss !== envName]
-    guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "rollback", env: envName, target: targetRow.deploy_id, blueprintRev: Number(currentSnapshot.revision ?? 0), planFingerprint: await sha256Hex(JSON.stringify({ from: rollbackFromDeploymentId ?? "none", ...(restorePoint ? { restoreData: true, restorePointDeploymentId: restorePoint.deploymentId, bookmark: restorePoint.bookmark } : {}), ...(bodyData.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } : {})})), summary: { rollback: { kind: review.kind, dataKept: review.dataKept, summary: review.summary }, ...(restorePoint && dataRestore.available ? { restoreData: true, restorePointDeploymentId: restorePoint.deploymentId, dataRestore: { takenAt: dataRestore.takenAt, ago: dataRestore.ago, lossWindow: dataRestore.lossWindow, ...(dataRestore.retentionWarning ? { retentionWarning: dataRestore.retentionWarning } : {})}} : {}), migrationsSinceTarget: schema.migrationsSinceTarget.map((m) => m.name), targetDeploymentId: targetRow.deploy_id, rollbackFromDeploymentId, currentRevision: currentSnapshot.revision, targetRevision: targetSnapshot.revision, from: currentDeployRow ? { deploymentId: currentDeployRow.deploy_id, codeHash: currentDeployRow.code_hash, buildHash: currentDeployRow.build_hash } : null, to: { deploymentId: targetRow.deploy_id, codeHash: targetRow.code_hash, buildHash: targetRow.build_hash }, ...(bodyData.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades, acknowledgedMajors: acknowledgedMajors(liveLock.lock, targetLock.lock, bodyData.acknowledgeUpgrades)} : {})}}, bodyData.approvalId) -> exits if rollbackGate with its own answer
+    guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "rollback", env: envName, target: targetRow.deploy_id, blueprintRev: Number(currentSnapshot.revision ?? 0), planFingerprint: await sha256Hex(JSON.stringify({ from: rollbackFromDeploymentId ?? "none", accountId: envRecord.target.accountId, ...(restorePoint ? { restoreData: true, restorePointDeploymentId: restorePoint.deploymentId, bookmark: restorePoint.bookmark } : {}), ...(bodyData.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } : {})})), summary: { accountId: envRecord.target.accountId, accountName: envRecord.accountName, rollback: { kind: review.kind, dataKept: review.dataKept, summary: review.summary }, ...(restorePoint && dataRestore.available ? { restoreData: true, restorePointDeploymentId: restorePoint.deploymentId, dataRestore: { takenAt: dataRestore.takenAt, ago: dataRestore.ago, lossWindow: dataRestore.lossWindow, ...(dataRestore.retentionWarning ? { retentionWarning: dataRestore.retentionWarning } : {})}} : {}), migrationsSinceTarget: schema.migrationsSinceTarget.map((m) => m.name), targetDeploymentId: targetRow.deploy_id, rollbackFromDeploymentId, currentRevision: currentSnapshot.revision, targetRevision: targetSnapshot.revision, from: currentDeployRow ? { deploymentId: currentDeployRow.deploy_id, codeHash: currentDeployRow.code_hash, buildHash: currentDeployRow.build_hash } : null, to: { deploymentId: targetRow.deploy_id, codeHash: targetRow.code_hash, buildHash: targetRow.build_hash }, ...(bodyData.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades, acknowledgedMajors: acknowledgedMajors(liveLock.lock, targetLock.lock, bodyData.acknowledgeUpgrades)} : {})}}, bodyData.approvalId) -> exits if rollbackGate with its own answer
     guard refuseRollback(409, "RESTORE_POINT_UNVERIFIED", `Cloudflare did not confirm the D1 restore point taken at ${restorePoint.createdAt} (${why}); it may be past D1 Time Travel's retention. Nothing was changed${schema.codeOnlyAllowed ? "; roll back without restoreData to revert the code only (the data is kept)." : ", and the code-only rollback is refused as well; deploy a fix forward instead."}`) -> returned [when restorePoint]
     calls prepareRealWorkerUpload
     calls failRealDeploy
-    guard refuseUnrecordedDeployment(db, recordedRollback, { orgId: authz.orgId, project, envName, author: resolved.caller.author, deployId, action: "environment.rollback", applied: applyResult})
+    calls recordOnEnvironment
 GET /api/projects/:project/environments/:envName/data/workspaces
     runs m1 m2 m3
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
@@ -1405,7 +1406,7 @@ ensurePersonalDefaultOrg
 executeEnvironmentDeployment
     calls prepareRealWorkerUpload
     calls failRealDeploy
-    guard refuseUnrecordedDeployment(db, recordedDeploy, { orgId, project, envName, author: caller.author, deployId, action: "environment.deploy", applied: applyResult})
+    calls recordOnEnvironment
     calls recordStudioAuditLog
 explainMemberWriteMiss
     sql "SELECT role FROM studio_org_members WHERE org_id = ? AND user_id = ? LIMIT 1" -> exits if !caller || !roles.includes(caller.role) with its own answer
@@ -1422,7 +1423,7 @@ forwardToWorkerDataBrowser
     refuses { status: workerRes.status } if isMutation && (workerRes.status === 200 || workerRes.status === 201)
     calls recordStudioAuditLog
 gateDestructiveAction
-    body 3117f2f3
+    body 886d27da
     guard requireApproval(c.env.STUDIO_DB, caller, binding, approvalId, { inbox }) -> exits if gate.ok with its own answer
 generateApprovedDeploySecrets
     calls recordStudioAuditLog
@@ -1616,11 +1617,13 @@ prunePushSubscriptions
     sql `DELETE FROM studio_push_subscriptions WHERE org_id = ?1 AND ((expires_at IS NOT NULL AND expires_at <= ?2) OR last_seen_at < ?3 OR NOT EXISTS (SELECT 1 FROM studio_org_members m WHERE m.org_id = ?1 AND m.user_id = studio_push_subscriptions.user_id))` -> returned
 pushRateLimited
     body 075d9129
+recordOnEnvironment
+    calls recordStudioAuditLog
 recordStudioAuditLog
     calls isOrgActor
     calls studioAuditLogStatements
 refuseChangedMove
-    body 2c0f6607
+    body e04f2d8e
 refuseConnectingProject
     body 7ea36d06
 refuseMcpTokenOnOrgRoute
@@ -1644,9 +1647,6 @@ refuseTokenOnMembersRoute
 refuseTokenOnMyInvites
     body 9f9c19b5
     test caller.kind === "session" -> returned
-refuseUnrecordedDeployment
-    body 95cb073b
-    calls recordStudioAuditLog
 releaseApproval
     calls recordStudioAuditLog
 removeMember
@@ -1697,6 +1697,8 @@ signInRefusal
     body c97003bd
 simulationHookRefusal
     body 4b3c5716
+stoppedAtProduction
+    calls recordStudioAuditLog
 studioAuditLogStatements
     test entry.actorType === "agent" -> no exit found on its result
 studioMcpInitializeResult

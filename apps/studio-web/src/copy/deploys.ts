@@ -356,6 +356,8 @@ export const ROLLBACK_SHEET_COPY = {
   otherRunning: (env: string, label: string) => `A rollback of ${env} to ${label} is running. This one can start when it finishes.`,
   otherRunningReason: "Another rollback of this environment is running",
   ackNeedsConfirm: "Your data choice changed since the rollback was refused, so it runs again from the confirm below.",
+  /** The app went back and Studio has no record of it: a deploy would put the current version live again. */
+  notRecordedFix: "Look at this environment's account and deployments first. A deploy from here puts the project's current version live, not this one.",
   partialNotRestored: (rev: number) => `Rolled back to r${rev}; the data was not restored.`,
   partialUnknown: (rev: number) => `Rolled back to r${rev}; whether the data was restored is unknown.`,
   appCode: (script: string) => `App code (${script})`,

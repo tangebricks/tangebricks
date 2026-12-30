@@ -1,10 +1,13 @@
 // What an approval of an agent's move from the sandbox to a Cloudflare account covers in the databases: every migration of
 // the preview's plan and, if asked for, production's, by name and SQL. A person's request is not held to it.
 import { sha256Hex } from "@tangebricks/assembler";
+import type { D1Like } from "@tangebricks/sdk";
 import { keepApprovalSpent } from "./approval-gate.ts";
 import { summarizePlanMigrations } from "./approvals.ts";
 import type { ApprovalMigrationSummary } from "./approvals.ts";
+import { recordStudioAuditLog } from "./auth.ts";
 import type { StudioCaller } from "./auth.ts";
+import { recordedAfter } from "./recorded-after.ts";
 import type { DeployTokenMetadata, ProjectEnvironmentTargetRecord } from "./security/token-vault.ts";
 
 type MoveEnv = "preview" | "production";
@@ -16,6 +19,8 @@ type BuiltPlan = { ok: true; plan: MovePlan } | { ok: false; error: unknown; sta
 export interface MoveApproval {
   /** Per environment, a hash of its migrations; bound in the approval's fingerprint. Empty for a person. */
   digests: Partial<Record<MoveEnv, string>>;
+  /** The Cloudflare account the move goes to, once it is known: for a person's request too. */
+  accountId?: string;
   summary: { migrations?: ApprovalMigrationSummary[]; destructiveWarnings?: number; confirmDestructive?: boolean };
 }
 
@@ -106,8 +111,21 @@ export async function moveApprovalOf(
   return { digests, summary: { migrations: all, destructiveWarnings: destructive.length, confirmDestructive: body?.confirmDestructive === true } };
 }
 
-/** Right before an environment is deployed: a conflict when its migrations are no longer those that were approved. */
-export async function refuseChangedMove(request: Request, approval: MoveApproval, envName: MoveEnv, plan: MovePlan): Promise<Response | null> {
+/**
+ * Right before an environment is deployed: a conflict when it is connected to another account than the one the move goes
+ * to, or when its migrations are no longer those that were approved.
+ */
+export async function refuseChangedMove(
+  request: Request,
+  approval: MoveApproval,
+  envName: MoveEnv,
+  { plan, envRecord }: { plan: MovePlan; envRecord: ProjectEnvironmentTargetRecord },
+): Promise<Response | null> {
+  if (approval.accountId && approval.accountId !== envRecord.target.accountId) {
+    if (envName === "production") keepApprovalSpent(request);
+    const message = `${envName} was connected to another Cloudflare account while this move ran, so it was not deployed. Look at the project's account, then move again.`;
+    return Response.json({ ok: false, error: { code: "CONFLICT", message } }, { status: 409 });
+  }
   const approved = approval.digests[envName];
   if (approved === undefined || approved === (await migrationsOf(plan)).digest) return null;
   // Production comes after the preview was deployed: the approval has been used.
@@ -119,4 +137,57 @@ export async function refuseChangedMove(request: Request, approval: MoveApproval
     },
     { status: 409 },
   );
+}
+
+/** What an error, or an answer that is one, says: its code, message and details. Anything unexpected is only logged. */
+async function reasonOf(reason: unknown): Promise<{ code?: string; message?: string }> {
+  const { getResponse } = (reason ?? {}) as { getResponse?: () => Response };
+  const answer = reason instanceof Response ? reason : typeof getResponse === "function" ? getResponse.call(reason) : null;
+  const body = answer ? ((await answer.json().catch(() => null)) as { error?: object } | null) : null;
+  if (body?.error) return body.error;
+  if (!answer && !(reason instanceof Error)) return (reason ?? {}) as { code?: string; message?: string };
+  console.error("a move stopped at production:", reason instanceof Error ? reason.message : answer?.status);
+  return { message: "Studio had an unexpected error, so look at production's deployments first." };
+}
+
+/**
+ * A move that stopped at production, after the preview was deployed: the answer and the log say where the preview is and
+ * what became of production. The sandbox stays, and an approval that allowed the move stays used.
+ */
+export async function stoppedAtProduction(
+  db: D1Like,
+  request: Request,
+  move: {
+    caller: StudioCaller;
+    sandboxId: string;
+    preview: { deployId: string; environment: ProjectEnvironmentTargetRecord; deployment: { url: string } };
+  },
+  stop: unknown,
+): Promise<Response> {
+  keepApprovalSpent(request);
+  const { deployId, environment, deployment } = move.preview;
+  const { accountId } = environment.target;
+  const production = await reasonOf(stop);
+  const facts = { reason: production.code ?? null, previewDeployId: deployId, accountId, workerUrl: deployment.url };
+  await recordedAfter(() =>
+    recordStudioAuditLog(db, {
+      orgId: environment.orgId,
+      projectId: environment.projectId,
+      actorType: move.caller.author.type,
+      actorId: move.caller.author.id,
+      action: "sandbox.promote_to_byoc",
+      status: "failed",
+      targetRef: move.sandboxId,
+      details: { code: "MOVE_STOPPED_AT_PRODUCTION", ...facts, sandboxDestroyed: false },
+      request,
+    }),
+  );
+  const why = production.message ?? production.code ?? "Its plan could not be made.";
+  const error = {
+    code: "MOVE_STOPPED_AT_PRODUCTION",
+    message: `Preview was deployed to the Cloudflare account ${environment.accountName} (${accountId}): ${deployment.url}. The sandbox was kept. Production did not finish: ${why}`,
+    ...facts,
+    production,
+  };
+  return Response.json({ ok: false, error }, { status: 409 });
 }

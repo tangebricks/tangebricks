@@ -33,7 +33,16 @@ beforeEach(async () => {
   await resetDb();
 });
 
+/** A role counts for members only (story 14.36), so these users are members, of both workspaces. */
+async function addMembers(): Promise<void> {
+  for (const ws of [WS_A, WS_B]) {
+    for (const user of [USER_1, USER_2]) await db.prepare("INSERT INTO mw_members (workspace_id, user_id, role) VALUES (?, ?, 'member')").bind(ws, user).run();
+  }
+}
+
 describe("RBAC & ABAC Policy Engine Core Logic", () => {
+  beforeEach(addMembers);
+
   it("creates roles with fine-grained permissions and retrieves them", async () => {
     const rbac = new RbacService(db);
     const result = await rbac.createRole(
@@ -126,6 +135,8 @@ describe("RBAC & ABAC Policy Engine Core Logic", () => {
 });
 
 describe("RBAC Route Guards & Middleware Integration", () => {
+  beforeEach(addMembers);
+
   const createApp = (userId = USER_1, role = "member", wsId = WS_A) => {
     const app = new Hono<RbacEnv>();
 
