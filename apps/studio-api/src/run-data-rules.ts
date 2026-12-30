@@ -52,12 +52,19 @@ function hideBareKey(text: string, bareKey: RegExp): string {
     out += text.slice(from, start) + REDACTED_PLACEHOLDER;
     const lineEnd = text.indexOf("\n", start);
     const line = text.slice(start, lineEnd === -1 ? undefined : lineEnd);
-    const opened = /^(?:[{[]|$)/.test(line) || (/^["'`]/.test(line) && line.indexOf(line[0]!, 1) === -1);
+    const opened = /^(?:[{[]|$)|(?:[{[(]|[|>][+-]?)\s*$/.test(line) || (/^["'`]/.test(line) && line.indexOf(line[0]!, 1) === -1);
     if (lineEnd === -1 || (opened && !line.startsWith(REDACTED_PLACEHOLDER))) return out;
     from = lineEnd;
     bareKey.lastIndex = from;
   }
   return out + text.slice(from);
+}
+
+/** Whether a value that stops at `at` is really over there: `"ssn": 12 34` is not after the 12. */
+function endsHere(text: string, at: number): boolean {
+  const next = /[^\S\n]*(?:[,}\]\n]|$)/y;
+  next.lastIndex = at;
+  return next.test(text);
 }
 
 function hideQuotedKey(text: string, quotedKey: RegExp): string {
@@ -72,10 +79,11 @@ function hideQuotedKey(text: string, quotedKey: RegExp): string {
       while (end !== -1 && text[end - 1] === "\\") end = text.indexOf(quote, end + 1);
       if (end === -1) return out;
       from = end + quote.length;
+      if (!endsHere(text, from)) return out;
     } else {
-      const plain = /[^\s,;}\]"'\\{[]+(?=[\s,;}\]])/y;
+      const plain = /[^\s,;}\]"'\\{[(|>]+/y;
       plain.lastIndex = start;
-      if (!plain.test(text)) return out;
+      if (!plain.test(text) || !endsHere(text, plain.lastIndex)) return out;
       from = plain.lastIndex;
     }
     quotedKey.lastIndex = from;

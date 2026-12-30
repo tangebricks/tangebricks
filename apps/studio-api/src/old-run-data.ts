@@ -66,9 +66,11 @@ export async function deleteOldRunData(env: StudioApiEnv, nowMs: number): Promis
   // The one that waited longest first, also when its last try failed.
   const projects = await db.prepare(`SELECT p.project_id AS id ${due} ORDER BY w.tried_at LIMIT ?`).bind(today, today, PROJECTS_PER_RUN).all<{ id: string }>();
 
-  for (const { id } of projects.results ?? []) {
-    if (statements <= 0 || Date.now() > stopAt) break;
+  /** False when the project still has something old and nothing went wrong. */
+  const sweep = async (id: string, most: number): Promise<boolean> => {
     let done = false;
+    let wrong = false;
+    let used = 3; // the settings, what is old, and the mark below
     try {
       const settings = await retentionSettingsOf(db, id);
       const before = (days: number) => new Date(nowMs - days * DAY_MS).toISOString();
@@ -85,8 +87,7 @@ export async function deleteOldRunData(env: StudioApiEnv, nowMs: number): Promis
         before(settings.production.telemetryRetentionDays),
         longest((s) => s.telemetryRetentionDays),
       ];
-      const mine = Math.min(statements, STATEMENTS_PER_PROJECT);
-      let used = 3; // the settings, what is old, and the mark below
+      const mine = Math.min(statements, most);
       let more = true;
       while (more && used < mine && Date.now() < stopAt) {
         more = await deleteCopies(env, id, runs);
@@ -120,9 +121,9 @@ export async function deleteOldRunData(env: StudioApiEnv, nowMs: number): Promis
         }
         done = open.length === 0;
       }
-      statements -= used;
     } catch (error) {
       failed = true;
+      wrong = true;
       console.error("daily clean-up could not delete old run data of a project:", error instanceof Error ? error.message : "unknown error");
     }
     // Not for a project that was deleted meanwhile.
@@ -133,7 +134,14 @@ export async function deleteOldRunData(env: StudioApiEnv, nowMs: number): Promis
       )
       .bind(id, now, done ? now : null)
       .run();
-  }
+    statements -= used;
+    return done || wrong;
+  };
+  const unfinished: string[] = [];
+  const mayGoOn = () => statements > 0 && Date.now() < stopAt;
+  for (const { id } of projects.results ?? []) if (mayGoOn() && !(await sweep(id, STATEMENTS_PER_PROJECT))) unfinished.push(id);
+  // What is left of the day goes to those with a lot.
+  for (const id of unfinished) if (mayGoOn()) await sweep(id, statements);
   return { deleted, failed, left: await count() };
 }
 
