@@ -91,6 +91,8 @@ interface TestStoreMeta {
 export type TestStoreStatus = { exists: false } | { exists: true; createdAt: string; lastUsedAt: string; expiresAt: string };
 
 const KIND_KEY = "kind";
+/** Story 14.42: names this object's data while it lasts. A purge or an expiry ends it, and what comes next gets another. */
+const LIFE_KEY = "life";
 const TEST_STORE_META_KEY = "testStore";
 const TEST_STORE_CAP_MESSAGE = `Test data is full (${TEST_STORE_MAX_ROWS.toLocaleString("en-US")} rows / ${TEST_STORE_MAX_BYTES / (1024 * 1024)} MB). It is cleared after 3 days without a test run.`;
 
@@ -218,7 +220,8 @@ export type SandboxDoOp =
    * schema, and pushes the idle deletion out to TEST_STORE_IDLE_MS from now.
    */
   /** schemaSql null: Studio could not read the blueprint, so the store is used as it is and never rebuilt (or refused). */
-  | { op: "ensureTestStore"; sandboxId: string; project: string; schemaSql: string[] | null }
+  /** uniqueId: only for that project (PROJECT_GONE otherwise), checked with no other call in between. */
+  | { op: "ensureTestStore"; sandboxId: string; project: string; schemaSql: string[] | null; uniqueId?: string }
   | { op: "testStoreStatus"; sandboxId: string }
   | { op: "applyMigration"; sandboxId: string; migration: { name: string; sql: string; sha256: string } }
   | { op: "putStoredGraph"; sandboxId: string; workspaceId: string; graphId: string; graphJson: string; graphHash?: string }
@@ -243,7 +246,8 @@ type Envelope = { ok: true; value: unknown } | { ok: false; error: { message: st
 
 /** The DO's RPC surface (a DurableObjectStub for SandboxDO). */
 export interface SandboxDoRpc {
-  call(op: SandboxDoOp, nowMs: number): Promise<Envelope>;
+  /** `life`: only on the data that `getDatabaseHandle` answered this for; SANDBOX_NOT_FOUND when it is gone. */
+  call(op: SandboxDoOp, nowMs: number, life?: string): Promise<Envelope>;
   dispatch(request: Request, nowMs: number, dispatchNamespace?: string): Promise<Response>;
 }
 
@@ -324,6 +328,7 @@ export class SandboxDO extends DurableObjectBase<unknown> implements SandboxDoRp
 
   /** Story 11.25: "test" once this DO is a project's test store (kept in storage, so it survives hibernation). */
   private kind: ProjectDataStoreKind = "preview";
+  private life: string | undefined;
 
   constructor(ctx: DurableObjectState, env: unknown) {
     super(ctx, env);
@@ -366,6 +371,7 @@ export class SandboxDO extends DurableObjectBase<unknown> implements SandboxDoRp
   }
 
   private async load(): Promise<void> {
+    this.life = await this.ctx.storage.get<string>(LIFE_KEY);
     if ((await this.ctx.storage.get<string>(KIND_KEY)) === "test") {
       this.kind = "test";
       this.platform = this.freshPlatform("test");
@@ -417,7 +423,18 @@ export class SandboxDO extends DurableObjectBase<unknown> implements SandboxDoRp
     if (counts.length > 0) await this.ctx.storage.put("daily", counts);
   }
 
+  /** The data's name, given on first use: a store made before there were any keeps its data. */
+  private async lifeOfData(): Promise<string> {
+    if (this.life === undefined) {
+      this.life = crypto.randomUUID();
+      await this.ctx.storage.put(LIFE_KEY, this.life);
+    }
+    return this.life;
+  }
+
   private async wipe(): Promise<void> {
+    // First: from here on a call for the old data is refused.
+    this.life = undefined;
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
     this.written = new Map();
@@ -443,6 +460,11 @@ export class SandboxDO extends DurableObjectBase<unknown> implements SandboxDoRp
     const schemaHash = schemaSql === null ? null : await projectDataSchemaHash(schemaSql);
     const outcome = await this.ctx.blockConcurrencyWhile(async () => {
       try {
+        const studioDb = (this.env as { STUDIO_DB?: D1Like } | undefined)?.STUDIO_DB;
+        if (op.uniqueId !== undefined && studioDb) {
+          const row = await studioDb.prepare("SELECT unique_id FROM projects WHERE project_id = ?").bind(op.project).first<{ unique_id: string | null }>();
+          if (row?.unique_id !== op.uniqueId) throw Object.assign(new Error(`Project "${op.project}" is gone`), { code: "PROJECT_GONE" });
+        }
         if (this.kind !== "test" && (await this.ctx.storage.get<number>("state:count")) !== undefined) {
           // Never turns a preview sandbox into a test store: a sandbox named `test` from before the id was reserved holds this
           // object. A conflict with its code, not a server error.
@@ -468,7 +490,11 @@ export class SandboxDO extends DurableObjectBase<unknown> implements SandboxDoRp
               runMayBeInFlight: lastUsedMsAgo < 60_000,
             }),
           );
+          const life = await this.lifeOfData();
           await this.wipe();
+          // It is still this project's test store: a test run under way goes on in the rebuilt one.
+          this.life = life;
+          await this.ctx.storage.put(LIFE_KEY, life);
           meta = undefined;
           rebuilt = true;
         }
@@ -515,9 +541,10 @@ export class SandboxDO extends DurableObjectBase<unknown> implements SandboxDoRp
     return target === "raw" ? db.rawD1 : db.d1Binding;
   }
 
-  async call(op: SandboxDoOp, nowMs: number): Promise<Envelope> {
+  async call(op: SandboxDoOp, nowMs: number, life?: string): Promise<Envelope> {
     await this.ready;
     try {
+      if (life !== undefined && life !== this.life) throw new SandboxGuardrailError("SANDBOX_NOT_FOUND", 404, "The data this began with is gone.");
       return { ok: true, value: await this.run(op, nowMs) };
     } catch (error) {
       return errorEnvelope(error);
@@ -533,7 +560,7 @@ export class SandboxDO extends DurableObjectBase<unknown> implements SandboxDoRp
         return plainDatabase(p.getDatabase(op.sandboxId));
       case "getDatabaseHandle": {
         const db = p.getDatabase(op.sandboxId);
-        return db ? { name: db.name, sandboxId: db.sandboxId } : null;
+        return db ? { name: db.name, sandboxId: db.sandboxId, life: await this.lifeOfData() } : null;
       }
       case "getSandbox": {
         const found = p.getSandbox(op.sandboxId);
@@ -711,10 +738,13 @@ export class DurableSandboxPlatform implements SandboxPlatform {
   private pending: Promise<unknown> = Promise.resolve();
   private readonly namespace: SandboxDoNamespace;
   readonly project: string;
+  /** Set on the platform of one database (getDatabaseBindings): every call is for that one, never a later one of the name. */
+  private readonly life: string | undefined;
 
-  constructor(namespace: SandboxDoNamespace, project: string, options?: { now?: () => number }) {
+  constructor(namespace: SandboxDoNamespace, project: string, options?: { now?: () => number; life?: string }) {
     this.namespace = namespace;
     this.project = project;
+    this.life = options?.life;
     this.nowFn = options?.now ?? (() => Date.now());
   }
 
@@ -733,7 +763,7 @@ export class DurableSandboxPlatform implements SandboxPlatform {
 
   private async call<T>(sandboxId: string, op: SandboxDoOp): Promise<T> {
     await this.pending;
-    return unwrapEnvelope<T>(await this.stub(sandboxId).call(op, this.nowFn()));
+    return unwrapEnvelope<T>(await this.stub(sandboxId).call(op, this.nowFn(), this.life));
   }
 
   /** The sandbox database as a D1Like: each statement runs in the sandbox's DO (`guarded` applies the storage cap). */
@@ -784,10 +814,21 @@ export class DurableSandboxPlatform implements SandboxPlatform {
     return this.withDatabase(sandboxId, await this.call<PlainDatabase | null>(sandboxId, { op: "getDatabase", sandboxId }));
   }
 
-  /** The light read (review 8.15, finding 3): the database's name and bindings, no records, code or secrets. */
+  /**
+   * The light read (review 8.15, finding 3): the database's name and bindings, no records, code or secrets. The bindings are
+   * for the database that is there now: once a purge deleted it they reach nothing, not the next one of the name (story 14.42).
+   */
   async getDatabaseBindings(sandboxId: string): Promise<SandboxDatabaseBindings | null> {
-    const handle = await this.call<{ name: string; sandboxId: string } | null>(sandboxId, { op: "getDatabaseHandle", sandboxId });
-    return handle ? { ...handle, rawD1: this.remoteD1(sandboxId, "raw"), d1Binding: this.remoteD1(sandboxId, "guarded") } : null;
+    const handle = await this.call<{ name: string; sandboxId: string; life: string } | null>(sandboxId, { op: "getDatabaseHandle", sandboxId });
+    if (!handle) return null;
+    const platform = new DurableSandboxPlatform(this.namespace, this.project, { now: () => this.nowFn(), life: handle.life });
+    return {
+      name: handle.name,
+      sandboxId: handle.sandboxId,
+      rawD1: platform.remoteD1(sandboxId, "raw"),
+      d1Binding: platform.remoteD1(sandboxId, "guarded"),
+      platform,
+    };
   }
 
   async getSandbox(sandboxId: string): Promise<{ worker: SandboxWorkerRecord | null; d1: SandboxDatabaseRecord | null } | null> {
@@ -814,6 +855,7 @@ export class DurableSandboxPlatform implements SandboxPlatform {
    */
   async ensureTestStore(
     schemaSql: string[] | null,
+    uniqueId?: string,
   ): Promise<{ created: boolean; rebuilt: boolean; status: TestStoreStatus; bindings: SandboxDatabaseBindings }> {
     const sandboxId = TEST_STORE_SANDBOX_ID;
     const { created, rebuilt, ...status } = await this.call<{ created: boolean; rebuilt: boolean } & TestStoreStatus>(sandboxId, {
@@ -821,6 +863,7 @@ export class DurableSandboxPlatform implements SandboxPlatform {
       sandboxId,
       project: this.project,
       schemaSql,
+      ...(uniqueId !== undefined ? { uniqueId } : {}),
     });
     const bindings = await this.getDatabaseBindings(sandboxId);
     if (!bindings) throw new Error(`The test store of project "${this.project}" has no database`);

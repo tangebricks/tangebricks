@@ -5,6 +5,7 @@ import type { OAuthClient, OAuthClientLookup } from "@tangebricks/runtime";
 import type { D1Like } from "@tangebricks/sdk";
 import type { StudioApiEnv } from "./blueprint-do.ts";
 import { getIntegrationOAuthConfig } from "./connection-oauth.ts";
+import type { HeldProject } from "./held-project.ts";
 import { decryptSecretValue, encryptSecretValue } from "./secrets-vault.ts";
 
 export interface OAuthClientInfo {
@@ -82,9 +83,9 @@ export async function openOAuthClient(env: StudioApiEnv, orgId: string, app: str
 }
 
 /** What a run of the project renews its sign-ins with: the clients of the organization the project is in now. */
-export function projectOAuthClients(env: StudioApiEnv, project: string): OAuthClientLookup {
+export function projectOAuthClients(env: StudioApiEnv, held: HeldProject): OAuthClientLookup {
   return async (app, clientId) => {
-    const row = await env.STUDIO_DB.prepare("SELECT org_id FROM projects WHERE project_id = ? LIMIT 1").bind(project).first<{ org_id: string }>();
+    const row = await held.db.prepare("SELECT org_id FROM projects WHERE project_id = ? LIMIT 1").bind(held.project).first<{ org_id: string }>();
     return row ? openOAuthClient(env, row.org_id, app, clientId) : null;
   };
 }

@@ -139,6 +139,7 @@ export function createTelemetryRoutes() {
       body: JSON.stringify({
         project,
         orgId: reporter.orgId,
+        uniqueId: reporter.uniqueId,
         run: payload.run,
         events: persistedEvents,
         logs: persistedLogs,
@@ -379,6 +380,7 @@ export function createTelemetryRoutes() {
       body: JSON.stringify({
         project,
         orgId: authz.orgId,
+        uniqueId: reporter.uniqueId,
         ...(pulledRuns[0] ? { run: pulledRuns[0] } : {}),
         events: persistedEvents,
       }),

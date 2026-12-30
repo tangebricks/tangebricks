@@ -4,7 +4,7 @@ import type { Executors } from "@tangebricks/sdk";
 import type { Catalog } from "@tangebricks/assembler";
 import { PROJECT_SLUG_PATTERN } from "@tangebricks/blueprint";
 import { getBlueprintStub } from "../blueprint-stub.ts";
-import { projectSecrets, signingSecretNotConfigured } from "../project-signing.ts";
+import { heldProject, projectSecrets, signingSecretNotConfigured } from "../project-signing.ts";
 import { resolveProjectPreviewWorkspace } from "../project-workspace.ts";
 import { authorizeProjectAccess, recordStudioAuditLog, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
@@ -91,6 +91,7 @@ export function createTestStepRoutes({ catalog, appOptions, dataSchemas }: TestS
     if (!authz.ok) {
       return c.json({ error: authz.error }, authz.status);
     }
+    const held = await heldProject(db, project, authz.orgId); // story 14.42: the step keeps to it
 
     const stub = getBlueprintStub(c.env, project);
     const stateRes = await stub.fetch(`http://blueprint-do/state?project=${encodeURIComponent(project)}`, { method: "GET" });
@@ -102,6 +103,7 @@ export function createTestStepRoutes({ catalog, appOptions, dataSchemas }: TestS
     const nodeType = typeof rawBody.nodeType === "string" && rawBody.nodeType.length > 0 ? rawBody.nodeType : bpNode?.type;
 
     if (!nodeType) {
+      await held.check();
       return c.json(
         {
           error: {
@@ -148,11 +150,11 @@ export function createTestStepRoutes({ catalog, appOptions, dataSchemas }: TestS
       }
     }
 
-    const stored = await storedConnectionsFor(c.env, project, targetEnv, secretValues); // story 14.29
+    const stored = await storedConnectionsFor(c.env, held, targetEnv, secretValues); // story 14.29
 
     // Story 17: brick executors write the app's tables; never into STUDIO_DB. Story 11.25: Test Step is always a test,
     // so it writes to the project's test store, never to the preview sandbox.
-    const rehearseDataDb = await resolveRunDataDb(c.env, db, project, authz.orgId, "test", dataSchemas);
+    const rehearseDataDb = await resolveRunDataDb(c.env, db, held, "test", dataSchemas);
     if (!rehearseDataDb) {
       return projectDataStoreNotConfigured(project, "test");
     }
@@ -163,9 +165,9 @@ export function createTestStepRoutes({ catalog, appOptions, dataSchemas }: TestS
       project,
       requested: rawBody.workspaceId,
     });
-    if (!rehearsalWorkspace.ok) return rehearsalWorkspace.response;
+    if (!rehearsalWorkspace.ok) return held.check().then(() => rehearsalWorkspace.response);
     // Without Studio's root secret nothing can be signed: 503, as the other signing routes answer.
-    const signing = await projectSecrets(c.env, project, authz.orgId);
+    const signing = await projectSecrets(c.env, project, held);
     if (!signing) return signingSecretNotConfigured();
     const rehearsalEnv: Record<string, unknown> = {
       DB: rehearseDataDb.d1,
@@ -208,7 +210,7 @@ export function createTestStepRoutes({ catalog, appOptions, dataSchemas }: TestS
       if (incomingEdge) {
         const pinnedUpstream = workflowPins[incomingEdge.source];
         if (pinnedUpstream !== undefined && !isDryRunOutput(pinnedUpstream.output)) {
-          if (isShortened(pinnedUpstream.output)) return shortenedOutput(incomingEdge.source);
+          if (isShortened(pinnedUpstream.output)) return held.check().then(() => shortenedOutput(incomingEdge.source));
           effectiveInput = pinnedUpstream.output;
         } else {
           await ensureTelemetryTables(db);
@@ -219,6 +221,7 @@ export function createTestStepRoutes({ catalog, appOptions, dataSchemas }: TestS
             .bind(project, workflowId, incomingEdge.source)
             .first<{ output_preview: string }>();
           if (isTelemetryPreviewTruncated(lastUpstreamRow?.output_preview ?? "").truncated) {
+            await held.check();
             return shortenedOutput(incomingEdge.source);
           }
           if (lastUpstreamRow?.output_preview) {
@@ -248,6 +251,7 @@ export function createTestStepRoutes({ catalog, appOptions, dataSchemas }: TestS
     }
 
     if (isShortened(effectiveInput)) {
+      await held.check();
       return c.json(
         { error: { code: "INVALID_REQUEST", message: "The input is only the beginning of a large output. Nothing was run. Send the whole input." } },
         400,
@@ -255,7 +259,7 @@ export function createTestStepRoutes({ catalog, appOptions, dataSchemas }: TestS
     }
     const reads = stepsReadBy(mergedConfig);
     const readShortened = Object.keys(mergedUpstreamSteps).find((id) => reads.has(id) && isShortened(mergedUpstreamSteps[id]));
-    if (readShortened) return shortenedOutput(readShortened);
+    if (readShortened) return held.check().then(() => shortenedOutput(readShortened));
 
     const rehearsalPayload = {
       workflowId,
@@ -279,6 +283,7 @@ export function createTestStepRoutes({ catalog, appOptions, dataSchemas }: TestS
     } catch (error) {
       return c.json(executorsNotConfiguredBody(error), 503);
     }
+    await held.check(); // everything read above was this project's
     const previewRes = await handleStepRehearsalRequest(previewReq, {
       ...projectRuntime(projectState.state, { registry: runtimeRegistry, executors: runtimeExecutors }),
       db: await signing.telemetryDb(),
@@ -316,18 +321,20 @@ export function createTestStepRoutes({ catalog, appOptions, dataSchemas }: TestS
 
     // Broadcast rehearsal telemetry event to BlueprintDO so connected Studio sessions also see the rehearsal event
     const projectScope = { projectId: project };
-    const stepEvents = await listStepEventsForRun(db, resultBody.runId, projectScope);
-    const runRecord = (await listRunRecords(db, projectScope, { workflowId, limit: 5 })).find((r) => r.runId === resultBody.runId);
+    const stepEvents = await listStepEventsForRun(await held.telemetryDb(), resultBody.runId, projectScope);
+    const runRecord = (await listRunRecords(await held.telemetryDb(), projectScope, { workflowId, limit: 5 })).find((r) => r.runId === resultBody.runId);
     await stub.fetch(`http://blueprint-do/telemetry?project=${encodeURIComponent(project)}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         project,
         orgId: authz.orgId,
+        uniqueId: held.uniqueId,
         ...(runRecord ? { run: runRecord } : {}),
         events: stepEvents,
       }),
     });
+    await held.check();
 
     await recordStudioOnboardingEvent(db, {
       orgId: authz.orgId,
@@ -451,6 +458,8 @@ export function createPinRoutes() {
       return c.json({ error: authz.error }, authz.status);
     }
 
+    const held = await heldProject(db, project, authz.orgId); // story 14.42: the pin is this project's
+
     // A pin replaces the one before it, so a request that names no output changes nothing.
     if (!readable) {
       return c.json({ error: { code: "INVALID_JSON", message: "The request is not a JSON object. The pin was not changed." } }, 400);
@@ -493,7 +502,7 @@ export function createPinRoutes() {
     }
 
     // The stored connections' values too, in the forms a run redacts.
-    await storedConnectionsFor(c.env, project, "preview", secretValues);
+    await storedConnectionsFor(c.env, held, "preview", secretValues);
 
     // Story 9.2: a dry output (a brick step tested without sending) is not real data, so it cannot be pinned.
     if (isDryRunOutput(rawOutput)) {
@@ -512,6 +521,7 @@ export function createPinRoutes() {
     });
     // Redaction hides values, not field names, so a pin with a secret as a field's name is not stored.
     if (secretInFieldName(redactedOutput, secretValues)) {
+      await held.check();
       return c.json(
         {
           error: {
@@ -530,6 +540,7 @@ export function createPinRoutes() {
       body: JSON.stringify({
         project,
         orgId: authz.orgId,
+        uniqueId: held.uniqueId,
         workflowId,
         nodeId,
         output: redactedOutput,
@@ -569,9 +580,10 @@ export function createPinRoutes() {
       return c.json({ error: authz.error }, authz.status);
     }
 
+    const { uniqueId } = await heldProject(db, project, authz.orgId);
     const stub = getBlueprintStub(c.env, project);
     const delRes = await stub.fetch(
-      `http://blueprint-do/pins?project=${encodeURIComponent(project)}&workflowId=${encodeURIComponent(workflowId)}&nodeId=${encodeURIComponent(nodeId)}&orgId=${encodeURIComponent(authz.orgId)}`,
+      `http://blueprint-do/pins?project=${encodeURIComponent(project)}&workflowId=${encodeURIComponent(workflowId)}&nodeId=${encodeURIComponent(nodeId)}&orgId=${encodeURIComponent(authz.orgId)}&uniqueId=${encodeURIComponent(uniqueId)}`,
       { method: "DELETE" },
     );
     const delBody = (await delRes.json()) as Record<string, unknown>;

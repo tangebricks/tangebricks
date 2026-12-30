@@ -884,6 +884,8 @@ export interface SandboxDatabaseBindings {
   sandboxId: string;
   rawD1: D1Like;
   d1Binding: GuardedSandboxD1;
+  /** Story 14.42: the platform for this very database: it does nothing to a later one under the same name. */
+  platform?: SandboxPlatform;
 }
 
 /** Sandbox ids are bare: `px_sbx_` names a sandbox's database, so an id that starts with it would be ambiguous. */
