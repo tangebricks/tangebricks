@@ -27,7 +27,7 @@ export async function saveDeployedState(db: D1Like, environment: EnvironmentRead
 
 /** For a rollback review whose reading of the database could not be saved: it read another account's database. */
 export function environmentChangedMeanwhile(envName: string) {
-  const message = `${envName} was removed or connected to another Cloudflare account while this ran. Nothing was changed; look at ${envName} again, then retry.`;
+  const message = `${envName} was removed or connected to another Cloudflare account while this ran. Nothing was deployed or rolled back; look at ${envName} again, then retry.`;
   return { ok: false, error: { code: "ENVIRONMENT_CHANGED", message } } as const;
 }
 
@@ -93,7 +93,8 @@ interface DataRestoreDone {
 function dataSentence(data: DataRestoreDone | undefined): string {
   if (!data) return "";
   if (data.outcome === "not_restored") return ` Its data was not restored${data.revertFailure ? ", and the code this replaced could not be put back" : ""}.`;
-  if (data.outcome === "unknown") return " Whether its data was restored is unknown: before the next deploy, open a rollback, which reads the database.";
+  if (data.outcome === "unknown")
+    return " Whether its data was restored is unknown: check the database's applied migrations in Cloudflare before the next deploy.";
   const undo = data.previousBookmark ? ` The bookmark from just before is ${data.previousBookmark}.` : "";
   return ` Its data was restored to the bookmark ${data.point.bookmark}.${undo}`;
 }

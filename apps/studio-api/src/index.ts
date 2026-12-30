@@ -11348,7 +11348,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     );
 
     if (restoreFailure && restorePoint && restoreOutcome === "unknown") {
-      await recordedAfter(() =>
+      const alsoLogged = await recordedAfter(() =>
         recordStudioAuditLog(db, {
           orgId: authz.orgId,
           projectId: project,
@@ -11363,6 +11363,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       return c.json(
         {
           ok: false,
+          ...logged,
+          ...alsoLogged,
           error: {
             code: "DATA_RESTORE_STATE_UNKNOWN",
             message: `The code was rolled back to r${targetRevision} (deployment ${deployId}). The data restore failed (${restoreFailure}) and the database could not be read back, so whether D1 was restored is unknown. ${envName} is marked as unknown and deploys are refused until a rollback review reads the database again and reconciles.`,
@@ -11377,7 +11379,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
 
     if (restoreFailure && restorePoint) {
-      await recordedAfter(() =>
+      const alsoLogged = await recordedAfter(() =>
         recordStudioAuditLog(db, {
           orgId: authz.orgId,
           projectId: project,
@@ -11400,6 +11402,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       return c.json(
         {
           ok: false,
+          ...logged,
+          ...alsoLogged,
           error: {
             code: "DATA_RESTORE_FAILED",
             message: `The code was rolled back to r${targetRevision} (deployment ${deployId}), but the data was not restored: ${restoreFailure}. D1 is as it was before the rollback (its migrations were read back to confirm it)${schema.codeOnlyAllowed ? "; the older code runs on it as a code rollback would. Retry with restoreData to restore the data." : `. Putting the code back to the deployment it replaced failed too (${revertFailure ?? "unknown"}), so the older code runs on a schema it was refused on: retry with restoreData, or deploy forward now.`}`,

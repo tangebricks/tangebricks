@@ -293,7 +293,7 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
     tellsMore: true,
   },
   ENVIRONMENT_CHANGED: {
-    sentence: "This environment was removed or connected to another Cloudflare account meanwhile. Nothing was changed.",
+    sentence: "This environment was removed or connected to another Cloudflare account meanwhile. Nothing was deployed or rolled back.",
     fix: "Look at the environment again, then retry.",
   },
   REPAIR_CHANGED: { sentence: "The environments that need this repair changed, so nothing was removed.", fix: "Look again, then confirm." },
