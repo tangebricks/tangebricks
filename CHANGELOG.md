@@ -23,6 +23,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Studio: an approval says what its action does, and holds for the revision it was given for.** An agent's import is
+  listed as "create" for a project with no blueprint yet and as "replace" for one that has a blueprint, also when the
+  request names no `mode`; mode "create" over a blueprint is refused without asking anyone. If the blueprint changed after
+  an approved revert or import was asked for, the answer is a conflict, nothing changes, and the agent asks again. An
+  import approval that was still open during the upgrade may have to be asked for again. Moving a sandbox to your
+  Cloudflare account now lists the destructive migrations the agent confirmed.
+- **Studio: the live connection of an agent token closes when the token is revoked**, by hand or with the member it
+  belongs to. Access is checked again as a connection opens. If a connection could not be closed, the answer says
+  `socketsNotClosed`; revoke the token again to retry.
+- **Studio: a revert or import that was made is answered as made** when only its log entry could not be written; the answer
+  then has `notRecorded: true`. A refused one is in the audit log as `forbidden`, and the body `null` is a client error.
 - **Studio: a new value for a secret or connection keeps the rest.** Its workspace, environment, scopes, auth type and
   header settings stay unless the request names them, and the audit row lists what a request changed. One key no longer
   replaces a connection made by signing in, or one that holds several values: Studio says so and the old one keeps

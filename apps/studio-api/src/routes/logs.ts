@@ -132,7 +132,7 @@ const handleStudioLogsIngest = async (c: import("hono").Context<{ Bindings: Stud
   const db = c.env.STUDIO_DB;
   await ensureStudioD1Schema(db);
 
-  const rawBody = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const rawBody = ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
 
   const authz = await authorizeProjectAccess(
     db,

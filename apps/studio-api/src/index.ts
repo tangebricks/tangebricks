@@ -76,7 +76,7 @@ import { createEnvironmentRepairRoutes } from "./routes/environment-repair.ts";
 import { verifyDeployTokenForRoute } from "./deploy-token-verification.ts";
 import { createCloudflareTokenConnectRoutes } from "./routes/cloudflare-token-connect.ts";
 import { getBlueprintStub } from "./blueprint-stub.ts";
-import { createApprovalReleaseMiddleware, currentBlueprintRevision, gateDestructiveAction, revertApprovalSummary } from "./approval-gate.ts";
+import { createApprovalReleaseMiddleware, currentBlueprintRevision, gateDestructiveAction, holdRevertTo, revertApprovalBinding } from "./approval-gate.ts";
 import { AuthorSchema, resolveEffectiveAuthor } from "./request-author.ts";
 import { resolveConnectionRequests } from "./connection-requests.ts";
 import {
@@ -97,6 +97,7 @@ import { createHealthRoutes } from "./routes/health.ts";
 import { createLogRoutes } from "./routes/logs.ts";
 import { createProjectRoutes } from "./routes/projects.ts";
 import { createProjectListRoutes } from "./routes/project-list.ts";
+import { changeAuditStatus } from "./recorded-after.ts";
 import { createProjectHistoryRoutes } from "./routes/project-history.ts";
 import { createProjectSettingsRoutes } from "./routes/project-settings.ts";
 import { createPushRoutes } from "./routes/push.ts";
@@ -1577,10 +1578,13 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       }
 
       let mcpRevertLease: { orgId: string; projectId: string; approvalId: string; consumedAt: string } | null = null;
+      let approvedRevision: number | null = null;
       // AD-V8: an MCP token's revert (revert_to_revision or the apply_ops `revertTo` alias) needs a Studio approval.
       // The tool applies the revert through the blueprint client, so the gate runs here, keyed on the verified caller.
       if (tool === revertToRevisionTool && caller.kind === "mcp_token" && targetProject !== undefined && authzOrgId !== null) {
         const revertArgs = checked.value as unknown as { targetRevision: number; approvalId?: string };
+        const revertBinding = await revertApprovalBinding(c.env, targetProject, revertArgs.targetRevision);
+        approvedRevision = revertBinding.blueprintRev;
         const gate = await requireApproval(
           c.env.STUDIO_DB,
           caller,
@@ -1589,8 +1593,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
             projectId: targetProject,
             action: "revert",
             target: String(revertArgs.targetRevision),
-            blueprintRev: await currentBlueprintRevision(c.env, targetProject),
-            summary: await revertApprovalSummary(c.env, targetProject, revertArgs.targetRevision),
+            ...revertBinding,
           },
           revertArgs.approvalId,
           { inbox: inboxTargetOf(c) },
@@ -1633,7 +1636,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           {
             db: mcpDb,
             catalog,
-            blueprint: blueprintClient,
+            blueprint: holdRevertTo(blueprintClient, approvedRevision),
             author,
             studioRequest,
             ...(targetProject !== undefined ? { scopeProject: targetProject } : {}),
@@ -1950,7 +1953,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       actorType: effectiveAuthor.type,
       actorId: effectiveAuthor.id,
       action: effectiveMode === "propose" ? "project.proposal.create" : "project.ops",
-      status: response.status === 200 ? "succeeded" : response.status === 409 ? "conflict" : "validation_failed",
+      status: changeAuditStatus(response.status),
       details: {
         httpStatus: response.status,
         revision: (resultBody.revision as number | undefined) ?? null,
@@ -2273,7 +2276,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       actorType: effectiveAuthor.type,
       actorId: effectiveAuthor.id,
       action: "project.proposal.create",
-      status: response.status === 200 ? "succeeded" : response.status === 409 ? "conflict" : "validation_failed",
+      status: changeAuditStatus(response.status),
       details: {
         httpStatus: response.status,
         proposalId: (resultBody.proposalId as string | undefined) ?? null,
@@ -2411,7 +2414,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       actorType: effectiveReviewer.type,
       actorId: effectiveReviewer.id,
       action: proposalObj?.status === "partially_accepted" ? "project.proposal.partially_accept" : "project.proposal.accept",
-      status: response.status === 200 ? "succeeded" : response.status === 409 ? "conflict" : "validation_failed",
+      status: changeAuditStatus(response.status),
       details: {
         httpStatus: response.status,
         proposalId,
@@ -8999,7 +9002,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const db = c.env.STUDIO_DB;
     await ensureStudioD1Schema(db);
 
-    const rawBody = (await c.req.json().catch(() => ({}))) as {
+    const rawBody = ((await c.req.json().catch(() => null)) ?? {}) as {
       now?: string | number;
     };
     const nowInput = rawBody.now !== undefined ? rawBody.now : (c.req.query("now") ?? undefined);
@@ -10045,6 +10048,9 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           token: byocDestination.token.startsWith("ref:") ? byocDestination.token : "inline token (sha256 bound)",
           buildHash: sandboxSummary.buildHash,
           deployProduction: bodyData?.deployProduction === true,
+          confirmDestructive: bodyData?.confirmDestructive === true,
+          destructiveWarnings: bodyData?.confirmedMigrationNames?.length ?? 0,
+          confirmedMigrationNames: bodyData?.confirmedMigrationNames ?? [],
         },
       },
       bodyData?.approvalId,
@@ -12570,7 +12576,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const db = c.env.STUDIO_DB;
     await ensureStudioD1Schema(db);
 
-    const body = (await c.req.json().catch(() => ({}))) as {
+    const body = ((await c.req.json().catch(() => null)) ?? {}) as {
       orgId?: string;
       ddl?: string[];
       tables?: Record<string, Array<Record<string, unknown>>>;

@@ -124,7 +124,7 @@ export function createProjectListRoutes({ catalog, app }: ProjectListRoutesOptio
     const db = c.env.STUDIO_DB;
     await ensureStudioD1Schema(db);
 
-    const rawBody = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const rawBody = ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
     let targetOrgId: string;
     if (resolved.caller.kind === "mcp_token") {
       // Forwarded to the org route, which refuses MCP tokens; a client-sent org is never used for a token.

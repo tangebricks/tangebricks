@@ -1,0 +1,311 @@
+// An approval says what its action does, and the action runs only on the revision it was approved for.
+import { env } from "cloudflare:workers";
+import { runInDurableObject } from "cloudflare:test";
+import { describe, expect, it, vi } from "vitest";
+import type { D1Like } from "@tangebricks/sdk";
+import { app as studioApp } from "../src/index.ts";
+import type { StudioApiEnv } from "../src/index.ts";
+import { STARTER_TEMPLATES } from "../src/templates.ts";
+
+const rawEnv = env as unknown as StudioApiEnv;
+const db = rawEnv.STUDIO_DB as D1Like;
+const TEST_ENV: StudioApiEnv = {
+  ...rawEnv,
+  BETTER_AUTH_SECRET: "studio-test-better-auth-secret-0123456789abcdef",
+  PX_VAULT_KEY: "studio-test-aes-gcm-256-vault-master-key-99887766",
+};
+
+async function call(path: string, token: string, body?: unknown, useEnv: StudioApiEnv = TEST_ENV) {
+  const res = await studioApp.fetch(
+    new Request(`https://example.test${path}`, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    }),
+    useEnv,
+  );
+  const text = await res.text();
+  let json: Record<string, any> = {};
+  try {
+    json = JSON.parse(text) as Record<string, any>;
+  } catch {
+    json = { text };
+  }
+  return { status: res.status, body: json };
+}
+
+/** The Studio env with its blueprint object's `path` handled by `before` first (or answered by it). */
+function withBlueprint(path: string, before: () => Promise<Response | void>): StudioApiEnv {
+  const real = TEST_ENV.BLUEPRINT_DO;
+  return {
+    ...TEST_ENV,
+    BLUEPRINT_DO: {
+      idFromName: (name: string) => real.idFromName(name),
+      get: (id: DurableObjectId) => {
+        const stub = real.get(id);
+        return {
+          fetch: async (input: Request | string | URL, init?: RequestInit) => {
+            const url = input instanceof Request ? input.url : String(input);
+            if (new URL(url).pathname === path) {
+              const answer = await before();
+              if (answer) return answer;
+            }
+            return stub.fetch(input as Request, init);
+          },
+        };
+      },
+    } as unknown as DurableObjectNamespace,
+  };
+}
+
+/** The Studio env whose database refuses a write matching `pattern`. */
+function withFailingWrite(pattern: RegExp): StudioApiEnv {
+  return {
+    ...TEST_ENV,
+    STUDIO_DB: new Proxy(db, {
+      get(target, key) {
+        if (key === "prepare")
+          return (sql: string) => {
+            if (pattern.test(sql)) throw new Error("this write fails in the test");
+            return target.prepare(sql);
+          };
+        const value = Reflect.get(target, key) as unknown;
+        return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+      },
+    }),
+  };
+}
+
+const entityOp = (name: string) => ({
+  opId: `e-${name}-${crypto.randomUUID()}`,
+  type: "add_entity",
+  entity: { name, workspaceScoped: true, fields: [{ name: "title", type: "text", required: true }] },
+});
+
+async function world(revisions = 2) {
+  const tag = crypto.randomUUID().slice(0, 8);
+  const signup = await call("/api/auth/signup", "", { email: `rev-${tag}@example.com`, password: "OwnerPassword123!", displayName: "Owner" });
+  expect(signup.status).toBe(201);
+  const owner = signup.body.token as string;
+  const org = await call("/api/orgs", owner, { name: "Revisions", slug: `rev-${tag}` });
+  const orgId = org.body.id as string;
+  const project = `rev-${tag}`;
+  expect((await call(`/api/orgs/${orgId}/projects`, owner, { project })).status).toBe(201);
+  const batches = [
+    [
+      { opId: `b1-${tag}`, type: "enable_brick", brickId: "multi-workspace", config: {} },
+      { opId: `b2-${tag}`, type: "enable_brick", brickId: "dynamic-entities", config: {} },
+    ],
+    [entityOp("tickets")],
+  ].slice(0, revisions);
+  for (const ops of batches) {
+    const done = await call(`/api/projects/${project}/ops`, owner, { ops });
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+  }
+  const issued = await call(`/api/orgs/${orgId}/mcp-tokens`, owner, { clientName: "agent", projectId: project, scopes: ["read", "edit"] });
+  const agent = issued.body.token as string;
+  const bundle = { ...STARTER_TEMPLATES["ai-credits-saas"].bundle, project };
+  const state = async () => (await call(`/api/projects/${project}`, owner)).body as { revision: number; semanticHash: string; state: any };
+  const approval = async (id: string) =>
+    ((await call(`/api/projects/${project}/approvals`, owner)).body.approvals as Array<Record<string, any>>).find((row) => row.approvalId === id);
+  const approve = async (id: string) => expect((await call(`/api/projects/${project}/approvals/${id}/approve`, owner, {})).status).toBe(200);
+  /** Asks as the agent, has the owner approve, and returns the approval's id. */
+  const approved = async (action: "revert" | "import", body: Record<string, unknown>) => {
+    const asked = await call(`/api/projects/${project}/${action}`, agent, body);
+    expect(asked.body.error?.code, JSON.stringify(asked.body)).toBe("APPROVAL_REQUIRED");
+    await approve(asked.body.error.approvalId);
+    return asked.body.error.approvalId as string;
+  };
+  const audits = async (action: string) =>
+    (
+      await db
+        .prepare("SELECT status FROM studio_audit_logs WHERE project_id = ? AND action = ? ORDER BY rowid")
+        .bind(project, action)
+        .all<{ status: string }>()
+    ).results.map((row) => row.status);
+  const commitBetween = async () => {
+    const done = await call(`/api/projects/${project}/ops`, owner, { ops: [entityOp("newer")] });
+    expect(done.status).toBe(200);
+  };
+  return { owner, agent, orgId, project, bundle, state, approval, approve, approved, audits, commitBetween };
+}
+
+const mcpRevert = async (token: string, args: Record<string, unknown>, useEnv = TEST_ENV) => {
+  const res = await call("/mcp", token, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "revert_to_revision", arguments: args } }, useEnv);
+  return { status: res.status, isError: res.body.result?.isError === true, text: String(res.body.result?.content?.[0]?.text ?? "") };
+};
+
+describe("an import's approval says create or replace", () => {
+  it("says replace for a project that has a blueprint, with no mode in the request, and replaces it once approved", async () => {
+    const w = await world();
+    const id = await w.approved("import", { bundle: w.bundle });
+    expect(await w.approval(id)).toMatchObject({ target: "replace", blueprintRev: 2, summary: { mode: "replace", fromRevision: 2 } });
+    const done = await call(`/api/projects/${w.project}/import`, w.agent, { bundle: w.bundle, approvalId: id });
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+    expect(done.body.revision).toBe(3);
+  });
+
+  it.each([undefined, "create", "replace"])("says create for a project with no blueprint yet (mode %s)", async (mode) => {
+    const w = await world(0);
+    const body = { bundle: w.bundle, ...(mode ? { mode } : {}) };
+    const id = await w.approved("import", body);
+    expect(await w.approval(id)).toMatchObject({ target: "create", blueprintRev: 0, summary: { mode: "create", fromRevision: 0 } });
+    expect((await call(`/api/projects/${w.project}/import`, w.agent, { ...body, approvalId: id })).status).toBe(200);
+  });
+
+  it("answers a conflict to mode create on a project that has a blueprint, and asks nobody", async () => {
+    const w = await world();
+    const res = await call(`/api/projects/${w.project}/import`, w.agent, { bundle: w.bundle, mode: "create" });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatchObject({ code: "CONFLICT", currentRevision: 2 });
+    expect((await call(`/api/projects/${w.project}/approvals`, w.owner)).body.approvals).toEqual([]);
+    expect(await w.audits("project.import")).toEqual(["conflict"]);
+  });
+
+  it("answers an agent's unreadable bundle itself, without passing it on", async () => {
+    const w = await world();
+    const onward = vi.fn(async () => {});
+    const res = await call(`/api/projects/${w.project}/import`, w.agent, { bundle: { nope: true } }, withBlueprint("/import", onward));
+    expect(res.status).toBe(422);
+    expect(res.body.error.issues.length).toBeGreaterThan(0);
+    expect(onward).not.toHaveBeenCalled();
+  });
+
+  it("still lets a signed-in person import with no mode, over an existing blueprint", async () => {
+    const w = await world();
+    expect((await call(`/api/projects/${w.project}/import`, w.owner, { bundle: w.bundle })).body.revision).toBe(3);
+  });
+});
+
+describe("an approved change runs only on the revision it was approved for", () => {
+  it.each(["revert", "import"] as const)(
+    "%s: a commit in between is a conflict and stays; the approval can't be used on the newer revision",
+    async (action) => {
+      const w = await world();
+      const body = action === "revert" ? { targetRevision: 1 } : { bundle: w.bundle, mode: "replace" };
+      const id = await w.approved(action, body);
+      let first = true;
+      const racing = withBlueprint(`/${action}`, async () => {
+        if (first) await w.commitBetween();
+        first = false;
+      });
+      const res = await call(`/api/projects/${w.project}/${action}`, w.agent, { ...body, approvalId: id }, racing);
+      expect(res.status, JSON.stringify(res.body)).toBe(409);
+      expect(res.body.error).toMatchObject({ code: "CONFLICT", baseRevision: 2, currentRevision: 3 });
+      const after = await w.state();
+      expect(after.revision).toBe(3);
+      expect(after.state.entities.map((e: { name: string }) => e.name)).toContain("newer");
+      expect(await w.audits(`project.${action}`)).toEqual(["conflict"]);
+      // The approval was not spent, but it is for revision 2: a retry is refused and needs a new one.
+      expect((await w.approval(id))?.status).toBe("approved");
+      const retry = await call(`/api/projects/${w.project}/${action}`, w.agent, { ...body, approvalId: id });
+      expect(retry.status).toBe(409);
+      expect(retry.body.error.code).toBe("APPROVAL_STALE");
+      expect((await w.state()).revision).toBe(3);
+    },
+  );
+
+  it("revert_to_revision over MCP holds to the approved revision too, whatever baseRevision the agent sends", async () => {
+    const w = await world();
+    for (const extra of [{}, { baseRevision: 3 }]) {
+      const now = (await w.state()).revision;
+      const asked = await mcpRevert(w.agent, { project: w.project, targetRevision: 1, ...(extra.baseRevision ? { baseRevision: now + 1 } : {}) });
+      const id = /apr_[a-f0-9]+/.exec(asked.text)?.[0] ?? "";
+      await w.approve(id);
+      const res = await mcpRevert(
+        w.agent,
+        { project: w.project, targetRevision: 1, approvalId: id, ...(extra.baseRevision ? { baseRevision: now + 1 } : {}) },
+        withBlueprint("/revert", async () => {
+          const op = { ...entityOp(`newer${now}`) };
+          expect((await call(`/api/projects/${w.project}/ops`, w.owner, { ops: [op] })).status).toBe(200);
+        }),
+      );
+      expect(res.isError, res.text).toBe(true);
+      expect((await w.state()).revision).toBe(now + 1);
+      expect((await w.approval(id))?.status).toBe("approved");
+    }
+  });
+
+  it("an approval is used once", async () => {
+    const w = await world();
+    const id = await w.approved("revert", { targetRevision: 1 });
+    const both = await Promise.all([1, 2].map(() => call(`/api/projects/${w.project}/revert`, w.agent, { targetRevision: 1, approvalId: id })));
+    expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect((await w.state()).revision).toBe(3);
+  });
+});
+
+describe("a change that was made is answered as made", () => {
+  it.each([
+    ["the audit log", /INSERT INTO studio_audit_logs[\s\S]*/, "revert"],
+    ["the onboarding events", /onboarding/, "import"],
+  ] as const)("when %s can't be written after it", async (_what, pattern, action) => {
+    const w = await world();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const body = action === "revert" ? { targetRevision: 1 } : { bundle: w.bundle, mode: "replace" };
+    const id = await w.approved(action, body);
+    // The database fails from the moment the change is made: only the writes that follow it are hit.
+    let failing = false;
+    const broken = withFailingWrite(pattern);
+    const useEnv = withBlueprint(`/${action}`, async () => {
+      failing = true;
+    });
+    useEnv.STUDIO_DB = new Proxy(db, {
+      get: (target, key) => {
+        const source = failing ? broken.STUDIO_DB : target;
+        const value = Reflect.get(source, key) as unknown;
+        return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(source) : value;
+      },
+    });
+    const res = await call(`/api/projects/${w.project}/${action}`, w.agent, { ...body, approvalId: id }, useEnv);
+    errors.mockRestore();
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.revision).toBe(3);
+    expect(res.body.notRecorded).toBe(true);
+    expect((await w.approval(id))?.status).toBe("consumed");
+  });
+});
+
+describe("a committed revision", () => {
+  it("is answered as made when its row in the project list can't be written, and the next change writes the row", async () => {
+    const w = await world();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const id = await w.approved("revert", { targetRevision: 1 });
+    const stub = rawEnv.BLUEPRINT_DO.get(rawEnv.BLUEPRINT_DO.idFromName(w.project));
+    const swapEnv = (next?: StudioApiEnv) =>
+      runInDurableObject(stub, (instance: any) => {
+        const old = instance.env as StudioApiEnv;
+        instance.env = next ?? withFailingWrite(/INSERT INTO projects/);
+        return old;
+      });
+    const realEnv = await swapEnv();
+    const res = await call(`/api/projects/${w.project}/revert`, w.agent, { targetRevision: 1, approvalId: id });
+    await swapEnv(realEnv);
+    errors.mockRestore();
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body).toMatchObject({ revision: 3, notRecorded: true });
+    expect((await w.approval(id))?.status).toBe("consumed");
+    await w.commitBetween();
+    const row = await db.prepare("SELECT current_revision FROM projects WHERE project_id = ?").bind(w.project).first<{ current_revision: number }>();
+    expect(row?.current_revision).toBe(4);
+  });
+});
+
+describe("answers and their audit rows", () => {
+  it.each(["revert", "import"] as const)("%s: a refusal by the blueprint object is audited as forbidden", async (action) => {
+    const w = await world();
+    const refusing = withBlueprint(`/${action}`, async () => Response.json({ error: { code: "FORBIDDEN_ORG", message: "no" } }, { status: 403 }));
+    const body = action === "revert" ? { targetRevision: 1 } : { bundle: w.bundle, mode: "replace" };
+    expect((await call(`/api/projects/${w.project}/${action}`, w.owner, body, refusing)).status).toBe(403);
+    expect(await w.audits(`project.${action}`)).toEqual(["forbidden"]);
+  });
+
+  it("the body null is a client error where a JSON object is expected", async () => {
+    const w = await world(0);
+    for (const path of ["/api/projects", `/api/orgs/${w.orgId}/projects`, `/api/projects/${w.project}/import`, `/api/projects/${w.project}/revert`]) {
+      const res = await call(path, w.owner, null);
+      expect(res.status, `${path} ${JSON.stringify(res.body)}`).toBeGreaterThanOrEqual(400);
+      expect(res.status, path).toBeLessThan(500);
+    }
+  });
+});
