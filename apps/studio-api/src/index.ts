@@ -2881,7 +2881,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         secrets: ctx.plan.secrets.filter((s) => s.status === "will_generate"),
         customMigs,
         ...(bodyData?.acknowledgeUpgrades ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades } : {}),
-        approved: { revision: ctx.current.revision, state: ctx.current.state, accountId: ctx.envRecord.target.accountId },
+        approved: { state: ctx.current.state, ...(await shownPlanOf(ctx)) },
       });
       if (!generated.ok) return c.json({ ok: false, error: generated.error }, generated.status);
       deployCtx = generated.ctx;
@@ -2931,7 +2931,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     /** Story 6.1: the major upgrades the deploy acknowledged; the plan built again after the bind keeps them. */
     acknowledgeUpgrades?: readonly string[];
     /** What the approval (or the session's request) covered: the bind may move the revision by one, and nothing else. */
-    approved: { revision: number; state: ProjectStatePayload["state"]; accountId: string };
+    approved: { revision: number; state: ProjectStatePayload["state"]; accountId: string; migrations: string };
   }): Promise<
     | { ok: true; ctx: Extract<Awaited<ReturnType<typeof buildEnvironmentPlanContext>>, { ok: true }> }
     | { ok: false; status: 409 | 422 | 500; error: { code: string; message: string; remediation?: string } }
@@ -3053,7 +3053,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       const b = ctx.plan.blockers[0]!;
       return { ok: false, status: 422, error: { code: b.code, message: b.message, remediation: b.remediation } };
     }
-    return { ok: true, ctx };
+    const checked = await asShown({ shown: { buildHash: ctx.buildHash, migrations: p.approved.migrations } }, ctx);
+    return checked.ok ? { ok: true, ctx: checked } : checked;
   }
 
   app.post("/api/projects/:project/environments/:envName/promote", async (c) => {
@@ -3126,7 +3127,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       },
       deployContext,
     );
-    const ctx = await asShown(rawBody, fromPreviewOnly(promoted, planned));
+    const ctx = await asShown(rawBody, fromPreviewOnly(promoted, planned, bodyData?.rev));
 
     if (!ctx.ok) {
       await recordStudioAuditLog(db, {

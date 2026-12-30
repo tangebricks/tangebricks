@@ -68,3 +68,9 @@ it("a key left by a removal from before this rule goes to no new step, but back 
   await ops(add);
   expect(await keys()).toEqual(["n_call:sec_key"]);
 });
+
+it("a key chosen before its step was added is the step's", async () => {
+  await ops({ ...bind, targetId: "n_later", ref: "sec_later" });
+  await ops({ ...add, node: { ...step, id: "n_later" } });
+  expect(await keys()).toContain("n_later:sec_later");
+});

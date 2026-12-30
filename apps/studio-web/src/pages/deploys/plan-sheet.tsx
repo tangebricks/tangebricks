@@ -437,6 +437,8 @@ function PlanSheet({ open, project, orgId, envName, section, returnFocus, onClos
     const carried = result && !result.ok ? (result.plan ?? null) : null;
     deploy.reset();
     setFollowed(null);
+    // The new plan can delete other data with a migration of the same name.
+    setConfirmedFor(null);
     // A carried plan that doesn't say what it shows can't be held to it, so one that does is asked for.
     if (carried && (carried.shown || !data?.shown)) queryClient.setQueryData(deployPlanKey(project, envName, planAcks), carried);
     else void plan.refetch();

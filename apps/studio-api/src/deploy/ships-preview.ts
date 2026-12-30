@@ -16,9 +16,20 @@ export async function previewBuild(db: D1Like, orgId: string, projectId: string)
   return promotedFromPreview((await listProjectDeployEnvironments(db, { orgId, projectId })).find((e) => e.envName === "preview"));
 }
 
-/** A promotion's plan, refused when Preview has nothing to promote. */
-export function fromPreviewOnly<Planned extends { ok: boolean }>(preview: PromotedBuild | null, planned: Planned): Planned | Refused {
-  if (!planned.ok || preview) return planned;
+const shipsPreview = (what: string): Refused => {
+  const remediation = "Deploy Preview first, then Production.";
+  const message = `Production gets what Preview runs, and ${what} is not what Preview runs. Nothing was deployed. ${remediation}`;
+  return { ok: false, status: 409, error: { code: "PRODUCTION_SHIPS_PREVIEW", message, remediation } };
+};
+
+/** A promotion's plan, refused when Preview has nothing to promote, or runs another revision than the request names (`rev`). */
+export function fromPreviewOnly<Planned extends { ok: true; current: { revision: number } } | { ok: false }>(
+  preview: PromotedBuild | null,
+  planned: Planned,
+  rev?: number,
+): Planned | Refused {
+  if (!planned.ok) return planned;
+  if (preview) return rev === undefined || rev === planned.current.revision ? planned : shipsPreview(`revision ${rev}`);
   const remediation = "Deploy Preview first, then promote it.";
   return {
     ok: false,
@@ -36,14 +47,5 @@ export function sameAsPreview<Planned extends { ok: true; buildHash: string } | 
   planned: Planned,
 ): Planned | Refused {
   if (!planned.ok || !preview || planned.buildHash === preview.buildHash) return planned;
-  const remediation = "Deploy Preview first, then Production.";
-  return {
-    ok: false,
-    status: 409,
-    error: {
-      code: "PRODUCTION_SHIPS_PREVIEW",
-      message: `Production gets what Preview runs, and the project's draft is not what Preview runs. Nothing was deployed. ${remediation}`,
-      remediation,
-    },
-  };
+  return shipsPreview("the project's draft");
 }

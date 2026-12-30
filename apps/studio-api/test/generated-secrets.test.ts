@@ -499,6 +499,25 @@ describe("story 1.19: generated secrets on an approved preview deploy", () => {
     expect(await deployCount(w.project, "production")).toBe(1);
   });
 
+  it("a production deploy that names a revision Preview does not run is refused, and so is SQL added while secrets are made", async () => {
+    const w = await world({ identity: "core-auth" });
+    const at = { token: w.owner.token, headers: { "x-org-id": w.orgId } };
+    studioApp = hookedApp;
+    betweenGateAndBind = async () => {
+      const migrations = [{ name: "9950_other.sql", sql: "CREATE TABLE IF NOT EXISTS other_notes (id TEXT PRIMARY KEY)" }];
+      expect((await call(`/api/projects/${w.project}/environments/preview/plan`, { ...at, body: { migrations } })).status).toBe(200);
+    };
+    const raced = await call(`/api/projects/${w.project}/environments/preview/deploy`, { ...at, body: {} });
+    expect([raced.status, raced.body.error?.code], JSON.stringify(raced.body)).toEqual([409, "PLAN_OUTDATED"]);
+    expect(await deployCount(w.project, "preview")).toBe(0);
+    betweenGateAndBind = null;
+    const deployed = await call(`/api/projects/${w.project}/environments/preview/deploy`, { ...at, body: {} });
+    expect(deployed.status, JSON.stringify(deployed.body)).toBe(200);
+    const rev = (deployed.body.revision as number) + 1;
+    const other = await tool(w.agent.token, "deploy_apply", { project: w.project, env: "production", rev });
+    expect(other.json.error?.code, other.text).toBe("PRODUCTION_SHIPS_PREVIEW");
+  });
+
   it("an agent's production deploy with nothing on Preview is of the draft, as its plan says, and gets no secret of Preview", async () => {
     const w = await world({ identity: "core-auth" });
     const ask = { project: w.project, env: "production" };

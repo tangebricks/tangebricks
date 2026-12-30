@@ -28,7 +28,12 @@ interface Refused {
 }
 
 /** What a plan shows, for the request that carries it out. */
-export async function shownPlanOf({ buildHash, current, envRecord, plan }: Planned): Promise<Required<ShownPlan>> {
+export async function shownPlanOf({
+  buildHash,
+  current,
+  envRecord,
+  plan,
+}: Planned): Promise<{ buildHash: string; revision: number; accountId: string; migrations: string }> {
   const migrations = await summarizePlanMigrations({
     pendingMigrations: plan.d1.pendingMigrations,
     pendingMigrationSql: plan.d1.pendingMigrationSql,

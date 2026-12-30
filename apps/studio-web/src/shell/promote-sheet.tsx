@@ -25,7 +25,7 @@ export interface PromoteSheetProps {
   project: string;
   orgId: string | null;
   /** What the sandbox runs, as the shell has it: shown here, and the move is refused when it runs something else by then. */
-  sandbox?: Pick<StudioSandboxSummaryPayload, "buildHash" | "deployedRev"> | null;
+  sandbox: Pick<StudioSandboxSummaryPayload, "buildHash" | "deployedRev"> | null;
   /** The sandbox runs something else than `sandbox` says: the shell reads it again. */
   onOutdated?: () => void;
   onClose: () => void;
@@ -52,7 +52,7 @@ export function PromoteSheet({ project, orgId, sandbox, onOutdated, onClose, onP
 
   const roleReason = gate.allowed ? null : (gate.reason ?? "");
   const move = async () => {
-    if (!gate.allowed || moving) return;
+    if (!gate.allowed || moving || !sandbox) return;
     const sent = token.trim();
     setToken("");
     setFailure(null);
@@ -63,7 +63,7 @@ export function PromoteSheet({ project, orgId, sandbox, onOutdated, onClose, onP
         ...(sent ? { token: sent } : {}),
         ...(accountId.trim() ? { accountId: accountId.trim() } : {}),
         ...(accountName.trim() ? { accountName: accountName.trim() } : {}),
-        ...(sandbox ? { shown: { buildHash: sandbox.buildHash, ...(sandbox.deployedRev !== undefined ? { revision: sandbox.deployedRev } : {}) } } : {}),
+        shown: { buildHash: sandbox.buildHash, ...(sandbox.deployedRev !== undefined ? { revision: sandbox.deployedRev } : {}) },
       });
       onPromoted(answer);
       if (mounted.current) setMoved(promotedByocFacts(answer));
@@ -101,8 +101,8 @@ export function PromoteSheet({ project, orgId, sandbox, onOutdated, onClose, onP
               variant="primary"
               data-testid="promote-submit-button"
               loading={moving}
-              disabled={!gate.allowed}
-              disabledReason={roleReason ?? ""}
+              disabled={!gate.allowed || !sandbox}
+              disabledReason={roleReason ?? copy.noSandbox}
               onClick={() => void move()}
             >
               {copy.move}

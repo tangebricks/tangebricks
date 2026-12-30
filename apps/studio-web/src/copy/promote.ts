@@ -4,6 +4,7 @@
 export const PROMOTE_COPY = {
   title: "Move the sandbox to your Cloudflare account",
   description: "Studio deploys the sandbox's build to your own Cloudflare account, then removes the sandbox.",
+  noSandbox: "The sandbox runs nothing that can move now.",
   moves: (revision: number) => `Revision ${revision}, which the sandbox runs now, moves.`,
   accountTitle: "Cloudflare account",
   token: "API token",

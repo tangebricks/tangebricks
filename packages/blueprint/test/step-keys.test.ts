@@ -63,6 +63,12 @@ describe("a removed step's key", () => {
     expect(keys(commit(left.state, left.inverseOps, () => true).state)).toEqual(["x:sec_x", "y:sec_y"]);
   });
 
+  test("chosen before the id had any step goes to the step added then", () => {
+    const early = commit(start(), [bind("z", "sec_z")]).state;
+    const all = withEndedStepKeys(early, numbered([addStep("z")]), catalog, { idPrefix: "end", removedEarlier: () => false });
+    expect(all.map((op) => op.type)).toEqual(["add_node"]);
+  });
+
   test("does not go to a step of the same id in another workflow", () => {
     const two = commit(start(), [{ type: "add_workflow", workflow: workflow("wf_b", ["x"]) }]).state;
     expect(keys(two)).toEqual(["x:sec_x", "y:sec_y"]);

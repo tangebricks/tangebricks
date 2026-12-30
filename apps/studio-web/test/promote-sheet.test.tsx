@@ -35,7 +35,9 @@ function answer(overrides: Record<string, unknown> = {}) {
 function renderSheet() {
   const onClose = vi.fn();
   const onPromoted = vi.fn();
-  render(<PromoteSheet project="acme-saas" orgId="org_1" onClose={onClose} onPromoted={onPromoted} />);
+  render(
+    <PromoteSheet project="acme-saas" orgId="org_1" sandbox={{ buildHash: "sha256:sandbox", deployedRev: 4 }} onClose={onClose} onPromoted={onPromoted} />,
+  );
   return { onClose, onPromoted };
 }
 
@@ -67,7 +69,12 @@ describe("the promote sheet (story 13.1)", () => {
     await waitFor(() => expect(screen.getByTestId("promote-sheet").getAttribute("data-state")).toBe("moved"));
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(String(url)).toContain("/api/projects/acme-saas/sandbox/promote-to-byoc");
-    expect(JSON.parse(String(init?.body))).toEqual({ orgId: "org_1", token: "cf-token", accountId: "acct" });
+    expect(JSON.parse(String(init?.body))).toEqual({
+      orgId: "org_1",
+      token: "cf-token",
+      accountId: "acct",
+      shown: { buildHash: "sha256:sandbox", revision: 4 },
+    });
     expect(onPromoted).toHaveBeenCalledTimes(1);
 
     expect(screen.getByTestId("promote-result").textContent).toBe(`${PROMOTE_COPY.reused} ${PROMOTE_COPY.removed.true}`);
@@ -100,6 +107,14 @@ describe("the promote sheet (story 13.1)", () => {
     expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body))).toEqual({ orgId: "org_1", shown: { buildHash: "sha256:sandbox", revision: 4 } });
     expect(onOutdated).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("promote-sheet").textContent).toContain("so nothing was changed");
+  });
+
+  it("Story 14.15: moves nothing while there is no sandbox to show", () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    render(<PromoteSheet project="acme-saas" orgId="org_1" sandbox={null} onClose={vi.fn()} onPromoted={vi.fn()} />);
+    fireEvent.click(screen.getByTestId("promote-submit-button"));
+    expect(screen.getByTestId("promote-submit-button").getAttribute("aria-disabled")).toBe("true");
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("says Unknown and makes no build claim when the answer leaves them out", async () => {

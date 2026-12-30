@@ -61,6 +61,7 @@ import {
   revertOpsPastRetired,
   semanticHash,
   triggerKindOf,
+  stepsPutBackBy,
   withEndedStepKeys,
   withProposalDescription,
 } from "@tangebricks/blueprint";
@@ -2080,26 +2081,28 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     }));
   }
 
-  /** The fingerprints of the inverses this project stored with its revisions, of those revisions whose inverses have `text`. */
-  private storedInverses(text: string): Set<string> {
+  /** The inverses this project stored with its revisions, of those revisions whose inverses have `text`. */
+  private storedInverses(text: string): unknown[] {
     const rows = this.ctx.storage.sql
       .exec<{ inverse_ops_json: string }>("SELECT inverse_ops_json FROM revisions WHERE instr(inverse_ops_json, ?) > 0", text)
       .toArray();
-    return new Set(rows.flatMap((row) => (JSON.parse(row.inverse_ops_json) as unknown[]).map(inverseFingerprint)));
+    return rows.flatMap((row) => JSON.parse(row.inverse_ops_json) as unknown[]);
   }
 
   /** The caller's ops, then those that end the keys of the steps they remove. An undo of an older removal keeps the step's key. */
   private endStepKeys(state: BlueprintState, parsed: readonly Op[], raw: readonly unknown[], revision: number): unknown[] {
-    let undone: Set<string> | undefined;
-    const putsBack = (op: Op) => (undone ??= this.storedInverses('"type":"add_node"')).has(inverseFingerprint(op));
-    return [...raw, ...withEndedStepKeys(state, parsed, catalog, { idPrefix: `end-key-r${revision}`, putsBack }).slice(parsed.length)];
+    const having = (stepId: string) => this.storedInverses(`"id":${JSON.stringify(stepId)}`);
+    const putsBack = (op: Op) => op.type === "add_node" && having(op.node.id).some((i) => inverseFingerprint(i) === inverseFingerprint(op));
+    const removedEarlier = (stepId: string) => stepsPutBackBy(having(stepId)).includes(stepId);
+    const options = { idPrefix: `end-key-r${revision}`, putsBack, removedEarlier };
+    return [...raw, ...withEndedStepKeys(state, parsed, catalog, options).slice(parsed.length)];
   }
 
   /** A 422 when an op carries `restore` but is not an inverse a revision of this project stored; else null. */
   private refuseUnstoredRestore(ops: readonly unknown[]): ApplyBatchOutcome | null {
     const restoring = ops.filter(carriesRestore);
     if (restoring.length === 0) return null;
-    const stored = this.storedInverses('"restore":true');
+    const stored = new Set(this.storedInverses('"restore":true').map(inverseFingerprint));
     const stray = restoring.find((op) => !stored.has(inverseFingerprint(op)));
     if (!stray) return null;
     const opId = typeof (stray as { opId?: unknown }).opId === "string" ? (stray as { opId: string }).opId : "op";

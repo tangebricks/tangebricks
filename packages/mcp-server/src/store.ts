@@ -12,6 +12,7 @@ import {
   revertOpsPastRetired,
   semanticHash,
   summarizeProposalOps,
+  stepsPutBackBy,
   withEndedStepKeys,
 } from "@tangebricks/blueprint";
 import type { BlueprintState, BlueprintValidationError, Op, ProposalRecord, ProposalStatus, ReadinessResult, SemanticDiff } from "@tangebricks/blueprint";
@@ -583,7 +584,10 @@ export function createInMemoryBlueprintClient(catalog: Catalog, maxProjects = MA
       // Story 14.15: a step's key ends with the step, as in the DO; a revert gives an earlier revision back as it was.
       const ops = revertedOps.has(input.ops)
         ? parsedIncomingOps
-        : withEndedStepKeys(currentState, parsedIncomingOps, catalog, { idPrefix: `end-key-r${currentRevision + 1}` });
+        : withEndedStepKeys(currentState, parsedIncomingOps, catalog, {
+            idPrefix: `end-key-r${currentRevision + 1}`,
+            removedEarlier: (id) => [...(existingRec?.revisions.values() ?? [])].some((r) => stepsPutBackBy(r.inverseOps).includes(id)),
+          });
 
       let rebasedFrom: number | undefined;
       if (existingRec && input.baseRevision !== undefined && input.baseRevision < currentRevision) {

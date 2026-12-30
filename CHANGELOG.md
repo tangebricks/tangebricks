@@ -48,6 +48,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Studio: an agent's `deploy_apply` for Production does what its plan says.** It promotes what Preview runs. Until now the plan
   had no blockers and the deploy answered `MISSING_REQUIRED_SECRETS` when Studio had made a secret for Preview. The plan and the
   approval request name the secrets of Preview that Production gets. With nothing on Preview it deploys the draft directly, as before.
+  A `rev` that is not the revision on Preview is refused (`PRODUCTION_SHIPS_PREVIEW`). An approval for Production that an agent
+  asked for before this release and has not used yet is asked for again.
 - **Studio: a key you chose for a workflow step ends with the step.** When a step or its workflow is removed, or its trigger is
   replaced by one with another id, the key is unbound in the same change. A step added later with the same id gets no key until you
   choose one. Undo and going back to an earlier revision bring the step back with its key, and a renamed step keeps it. When two
