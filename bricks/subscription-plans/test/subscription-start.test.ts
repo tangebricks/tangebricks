@@ -6,6 +6,7 @@ import type { PaymentGateway, SubscriptionGateway, SubscriptionStartInput, Subsc
 import { PlanService, confirmPlanOrder, subscriptionDeletionGuard } from "../src/index.ts";
 import type { PlanRouteOptions } from "../src/index.ts";
 import { appWith, at, count, db, deliver, link, paid, planOf, reset } from "./support/billing.ts";
+import { changesNothing } from "./support/provider.ts";
 
 type Fault = "refused" | "lost" | "down" | null;
 let calls: string[];
@@ -45,7 +46,8 @@ const subscriptions: SubscriptionGateway = {
     return [...pages.values()].find((page) => page.state.sessionId === sessionId)!.state;
   },
   // Every subscription goes on at the provider here; subscription-followup.test.ts is about those that ended.
-  fetchSubscription: async (subscriptionId) => ({ subscriptionId, customerId: null, ended: false, endedAt: null }),
+  fetchSubscription: async (subscriptionId) => ({ subscriptionId, customerId: null, ended: false, endedAt: null, endsAt: null, renews: true }),
+  ...changesNothing,
 };
 let notice: SubscriptionStartNotice | null;
 const gateway = {
@@ -329,16 +331,16 @@ describe("while only the provider can cancel", () => {
     await paid(events, -1, 29, firstPayment);
   };
 
-  it("a cancel and a switch to the free plan answer 409 and change nothing", async () => {
+  it("a cancel and a switch to the free plan are no success, and change nothing, while the provider does not carry them out", async () => {
     await begin();
     for (const [path, body] of [
       ["/subscriptions/cancel", {}],
       ["/subscriptions/cancel", { immediately: true }],
       ["/subscriptions/change", { planId: "free" }],
     ] as const) {
-      expect(await post(path, body), path).toMatchObject({ status: 409, code: "CANCEL_AT_PROVIDER" });
+      expect(await post(path, body), path).toMatchObject({ status: 502, code: "CANCEL_NOT_CONFIRMED" });
       // Also with the setting turned off again: this app started it.
-      expect(await post(path, body, { options: { recurringSubscriptions: false } }), path).toMatchObject({ status: 409 });
+      expect(await post(path, body, { options: { recurringSubscriptions: false } }), path).toMatchObject({ status: 502 });
     }
     expect(await planOf()).toBe("pro/active");
     expect(await count("sub_provider_links", "stopped_at IS NOT NULL")).toBe(0);
@@ -355,7 +357,7 @@ describe("while only the provider can cancel", () => {
   it("a cancel of an unpaid one, which is not in force any more, is no success either", async () => {
     await start();
     await send(complete());
-    expect(await post("/subscriptions/cancel")).toMatchObject({ status: 409, code: "CANCEL_AT_PROVIDER" });
+    expect(await post("/subscriptions/cancel")).toMatchObject({ status: 502, code: "CANCEL_NOT_CONFIRMED" });
   });
 
   it("a subscription that host code linked is canceled here as before while the setting is off", async () => {

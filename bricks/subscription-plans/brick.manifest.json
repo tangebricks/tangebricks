@@ -16,7 +16,8 @@
     "migrations/0002_plan_credits.sql",
     "migrations/0003_plan_orders.sql",
     "migrations/0004_past_due.sql",
-    "migrations/0005_provider_subscription_starts.sql"
+    "migrations/0005_provider_subscription_starts.sql",
+    "migrations/0006_provider_subscription_ends.sql"
   ],
   "routePrefixes": [
     "plans",
@@ -35,6 +36,30 @@
       "method": "POST",
       "path": "/subscriptions/start",
       "bucket": "plans-start",
+      "limit": 10,
+      "windowSeconds": 60,
+      "key": "workspace"
+    },
+    {
+      "method": "POST",
+      "path": "/subscriptions/start/close",
+      "bucket": "plans-start-close",
+      "limit": 10,
+      "windowSeconds": 60,
+      "key": "workspace"
+    },
+    {
+      "method": "POST",
+      "path": "/subscriptions/resume",
+      "bucket": "plans-resume",
+      "limit": 10,
+      "windowSeconds": 60,
+      "key": "workspace"
+    },
+    {
+      "method": "POST",
+      "path": "/subscriptions/portal",
+      "bucket": "plans-portal",
       "limit": 10,
       "windowSeconds": 60,
       "key": "workspace"
@@ -532,6 +557,59 @@
     },
     {
       "method": "POST",
+      "path": "/subscriptions/start/close",
+      "operationId": "close_recurring_subscription_page",
+      "summary": "Close the open payment page of a recurring subscription (beta, test mode)",
+      "permission": "subscriptions.change",
+      "tool": false
+    },
+    {
+      "method": "POST",
+      "path": "/subscriptions/resume",
+      "operationId": "resume_subscription",
+      "summary": "Take back a cancel at the end of the period (beta, test mode)",
+      "permission": "subscriptions.change",
+      "body": {
+        "from": "ResumeSchema",
+        "required": false,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "subscriptionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        }
+      },
+      "tool": false
+    },
+    {
+      "method": "POST",
+      "path": "/subscriptions/portal",
+      "operationId": "open_billing_portal",
+      "summary": "Get a link to the payment provider's page for the card and the invoices (beta, test mode)",
+      "permission": "subscriptions.change",
+      "body": {
+        "from": "PortalSchema",
+        "required": false,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "returnPath": {
+              "default": "/",
+              "type": "string",
+              "maxLength": 500,
+              "pattern": "^\\/(?![/\\\\])[^\\\\\\s]*$"
+            }
+          }
+        }
+      },
+      "tool": false
+    },
+    {
+      "method": "POST",
       "path": "/subscriptions/cancel",
       "operationId": "cancel_subscription",
       "summary": "Cancel the workspace's subscription",
@@ -545,6 +623,16 @@
             "immediately": {
               "default": false,
               "type": "boolean"
+            },
+            "subscriptionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "paidOncePlanId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
             }
           }
         }
