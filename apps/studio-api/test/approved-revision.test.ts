@@ -6,6 +6,8 @@ import type { D1Like } from "@tangebricks/sdk";
 import type { StudioCaller } from "../src/auth.ts";
 import { app as studioApp } from "../src/index.ts";
 import type { StudioApiEnv } from "../src/index.ts";
+import { purgeProjectState } from "../src/project-purge.ts";
+import { before } from "./before-statement.ts";
 import { moveApprovalOf, refuseChangedMove } from "../src/move-approval.ts";
 import type { MoveApproval } from "../src/move-approval.ts";
 import { STARTER_TEMPLATES } from "../src/templates.ts";
@@ -415,5 +417,92 @@ describe("answers and their audit rows", () => {
       expect(res.status, `${path} ${JSON.stringify(res.body)}`).toBeGreaterThanOrEqual(400);
       expect(res.status, path).toBeLessThan(500);
     }
+  });
+});
+
+describe("an approved first import does not bring back a project that is removed meanwhile", () => {
+  const importOf = (w: Awaited<ReturnType<typeof world>>, approvalId: string, useEnv: StudioApiEnv) =>
+    call(`/api/projects/${w.project}/import`, w.agent, { bundle: w.bundle, approvalId }, useEnv);
+  const row = (project: string) => db.prepare("SELECT 1 AS n FROM projects WHERE project_id = ?").bind(project).first();
+
+  it("removed, clean-up included, by the time it is written", async () => {
+    const w = await world(0);
+    const approvalId = await w.approved("import", { bundle: w.bundle });
+    let removed = 0;
+    const env = withBlueprint("/import", async () => {
+      const res = await studioApp.fetch(
+        new Request(`https://example.test/api/projects/${w.project}`, {
+          method: "DELETE",
+          headers: { authorization: `Bearer ${w.owner}`, "content-type": "application/json" },
+          body: JSON.stringify({ confirmProject: w.project }),
+        }),
+        TEST_ENV,
+      );
+      removed = res.status;
+    });
+    const res = await importOf(w, approvalId, env);
+    expect(removed).toBe(200);
+    expect(res.status, JSON.stringify(res.body)).toBe(404);
+    expect(await row(w.project)).toBeNull();
+  });
+
+  it("removed just before its access is checked, and cleaned up just after", async () => {
+    const w = await world(0);
+    const approvalId = await w.approved("import", { bundle: w.bundle });
+    const removed = before(/SELECT p.project_id, p.org_id, m.role AS caller_role/, () =>
+      db.prepare("DELETE FROM projects WHERE project_id = ?").bind(w.project).run(),
+    );
+    const cleaned = withBlueprint("/import", async () => void (await purgeProjectState(TEST_ENV, w.project)));
+    const res = await importOf(w, approvalId, { ...cleaned, STUDIO_DB: removed.STUDIO_DB });
+    expect(res.status, JSON.stringify(res.body)).toBe(409); // PROJECT_NOT_CREATED: the approval itself is state the removed project left
+    expect(await row(w.project)).toBeNull();
+  });
+});
+
+describe("what an approval of an import or a revert shows", () => {
+  const wallet = (config: object) => ({ opId: crypto.randomUUID(), type: "configure_brick", brickId: "credit-wallet", config });
+  async function withWallet() {
+    const w = await world(1);
+    const enable = { opId: crypto.randomUUID(), type: "enable_brick", brickId: "credit-wallet", config: { creditsPerUnit: 5, minOrderAmount: 1 } };
+    expect((await call(`/api/projects/${w.project}/ops`, w.owner, { ops: [enable] })).status).toBe(200);
+    const before = await w.state();
+    expect((await call(`/api/projects/${w.project}/ops`, w.owner, { ops: [wallet({ creditsPerUnit: 5000, minOrderAmount: 1 })] })).status).toBe(200);
+    const exported = (await call(`/api/projects/${w.project}/export`, w.owner)).body;
+    return { ...w, before, exported };
+  }
+  const asked = async (w: Awaited<ReturnType<typeof world>>, action: string, body: object) => {
+    const res = await call(`/api/projects/${w.project}/${action}`, w.agent, body);
+    expect(res.body.error?.code, JSON.stringify(res.body)).toBe("APPROVAL_REQUIRED");
+    return (await w.approval(res.body.error.approvalId))!;
+  };
+
+  it("a revert of a money setting: the value now and the value after, rated risky", async () => {
+    const w = await withWallet();
+    const approval = await asked(w, "revert", { targetRevision: w.before.revision });
+    expect(approval.summary.changedSettings).toEqual([{ of: "credit-wallet", setting: "creditsPerUnit", before: "5000", after: "5" }]);
+    expect(approval.risk).toMatchObject({ level: "risky", reasons: [expect.stringContaining("Changes a money setting")] });
+  });
+
+  it("an import: only what it changes is shown and rated; a value under a secret's name is not shown", async () => {
+    const w = await withWallet();
+    const bundle = structuredClone(w.exported.bundle ?? w.exported) as any;
+    const same = await asked(w, "import", { bundle });
+    expect([same.summary.changedSettings, same.risk.level]).toEqual([[], "normal"]);
+    const { describeChange } = await import("../src/change-approval.ts");
+    const { computeSemanticDiff } = await import("@tangebricks/blueprint");
+    const now = (await w.state()).state;
+    const next = structuredClone(now);
+    next.bricks.find((b: any) => b.id === "credit-wallet").config = { creditsPerUnit: 1, minOrderAmount: 1, apiKey: "made-up-value-123456" };
+    const change = await describeChange(db, w.project, computeSemanticDiff(now, next), now, next);
+    expect(change.changedSettings).toHaveLength(2);
+    expect(JSON.stringify(change)).not.toContain("made-up-value");
+    expect(change.riskReasons).toEqual([expect.stringContaining("Changes a money setting")]);
+  });
+
+  it("a first import with money bricks is risky", async () => {
+    const w = await world(0);
+    const approval = await asked(w, "import", { bundle: w.bundle });
+    expect(approval.risk.level).toBe("risky");
+    expect(approval.risk.reasons.join()).toContain("Turns on a money brick");
   });
 });

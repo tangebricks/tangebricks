@@ -1,4 +1,4 @@
-// Who may hold a project's live socket, and closing the sockets of a person or an MCP token that lost it.
+// Who may hold a project's live socket, and closing the sockets of a person, a sign-in or an MCP token that lost it.
 //
 // The project's Durable Object asks `mayHoldSocket` right before it accepts a socket. The routes below end an access in
 // D1 first and close the sockets after, so a socket that is being opened meanwhile is either refused by that check or
@@ -11,14 +11,36 @@ export const SOCKET_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
 export const socketUserTag = (userId: string) => `user:${userId}`;
 export const socketTokenTag = (tokenId: string) => `token:${tokenId}`;
+export const socketSessionTag = (sessionId: string) => `session:${sessionId}`;
+
+/** The close code of a socket whose holder may no longer have it. */
+export const ACCESS_ENDED_CLOSE_CODE = 4403;
 
 export interface SocketHolder {
   userId: string | null;
   tokenId: string | null;
+  /** The sign-in it was opened with, when a person opened it. */
+  sessionId?: string | null;
 }
 
-/** Whether the person, or the token acting for them, can still read the project now. */
-export async function mayHoldSocket(db: D1Like, project: string, { userId, tokenId }: SocketHolder): Promise<boolean> {
+/** Whether the person with this sign-in, or the token acting for them, can still read the project now; `until`: how long (ms). */
+export async function mayHoldSocket(
+  db: D1Like,
+  project: string,
+  { userId, tokenId, sessionId = null }: SocketHolder,
+): Promise<{ ok: boolean; until?: number }> {
+  if (tokenId === null && sessionId !== null) {
+    const row = await db
+      .prepare(
+        `SELECT s."expiresAt" AS expires FROM projects p JOIN studio_org_members m ON m.org_id = p.org_id
+         JOIN "session" s ON s."userId" = m.user_id
+         WHERE p.project_id = ? AND m.user_id = ? AND s."id" = ? LIMIT 1`,
+      )
+      .bind(project, userId, sessionId)
+      .first<{ expires: string }>();
+    const until = Date.parse(String(row?.expires));
+    return until > Date.now() ? { ok: true, until } : { ok: false };
+  }
   const row =
     tokenId !== null
       ? // Every token scope may read its project, so the scopes themselves are not looked at.
@@ -38,19 +60,69 @@ export async function mayHoldSocket(db: D1Like, project: string, { userId, token
           )
           .bind(project, userId)
           .first();
-  return row !== null;
+  return { ok: row !== null };
+}
+
+/**
+ * The open sockets an event may be sent to. A socket whose sign-in has expired is closed instead: when the sign-in was
+ * renewed meanwhile, Studio connects again and catches up.
+ */
+export function openSockets(ctx: { getWebSockets(tag?: string): WebSocket[] }, tag?: string): WebSocket[] {
+  const now = Date.now();
+  return ctx.getWebSockets(tag).filter((ws) => {
+    const { until } = (ws.deserializeAttachment() ?? {}) as { until?: number };
+    if (until === undefined || now < until) return true;
+    try {
+      ws.close(ACCESS_ENDED_CLOSE_CODE, "sign-in expired");
+    } catch {
+      // Already closed.
+    }
+    return false;
+  });
+}
+
+/**
+ * Middleware on the sign-in routes: when a request ended sign-ins of the person who made it (signing out, ending the
+ * others), their open project sockets are closed. `userIdOf` says whose request it is, or null.
+ */
+export function closeSocketsOfEndedSessions(userIdOf: (env: StudioApiEnv, request: Request) => Promise<string | null>) {
+  return async (c: { env: StudioApiEnv; req: { raw: Request; method: string } }, next: () => Promise<void>): Promise<void> => {
+    const userId = c.req.method === "GET" ? null : await userIdOf(c.env, c.req.raw);
+    if (userId === null) return next();
+    const db = c.env.STUDIO_DB;
+    const sessions = async () =>
+      ((await db.prepare('SELECT "id" FROM "session" WHERE "userId" = ?').bind(userId).all<{ id: string }>()).results ?? []).map((s) => s.id);
+    const before = await sessions();
+    await next();
+    try {
+      const left = new Set(await sessions());
+      const sessionIds = before.filter((id) => !left.has(id));
+      if (sessionIds.length === 0) return;
+      const projects = await db
+        .prepare("SELECT p.project_id FROM projects p JOIN studio_org_members m ON m.org_id = p.org_id WHERE m.user_id = ?")
+        .bind(userId)
+        .all<{ project_id: string }>();
+      await closeProjectSockets(
+        c.env,
+        (projects.results ?? []).map((row) => row.project_id),
+        { sessionIds },
+      );
+    } catch (error) {
+      console.error("sockets of an ended sign-in not closed:", error instanceof Error ? error.message : error);
+    }
+  };
 }
 
 const CLOSE_ATTEMPTS = 3;
 
 /**
- * Closes the open sockets of a person and of MCP tokens, or all of them, in each of `projects`. Call it after the access has ended in D1.
+ * Closes the open sockets of a person, of MCP tokens and of sign-ins, or all of them, in each of `projects`. Call it after the access has ended in D1.
  * A project that does not answer is tried again; one that still fails is logged and counted, never thrown.
  */
 export async function closeProjectSockets(
   env: StudioApiEnv,
   projects: readonly string[],
-  holders: { userId?: string; tokenIds?: readonly string[] } | { all: true },
+  holders: { userId?: string; tokenIds?: readonly string[]; sessionIds?: readonly string[] } | { all: true },
 ): Promise<{ closed: number; failedProjects: number }> {
   const namespace = env.BLUEPRINT_DO;
   if (!namespace) return { closed: 0, failedProjects: 0 };

@@ -270,3 +270,83 @@ describe("a removed member's live connection", () => {
     expect(res.status).toBe(403);
   });
 });
+
+describe("an ended sign-in's live connection", () => {
+  const signIn = async (email: string) => (await call("/api/auth/login", "", { body: { email, password: "OwnerPassword123!" } })).body.token as string;
+  const sessions = async (userId: string) =>
+    (await rawEnv.STUDIO_DB.prepare('SELECT "id" FROM "session" WHERE "userId" = ? ORDER BY "createdAt"').bind(userId).all<{ id: string }>()).results!;
+
+  it.each(["/api/auth/logout", "/api/auth/sign-out"])("closes at %s; the same person's other sign-in and their agent stay connected", async (path) => {
+    const w = await world();
+    const second = await signIn(w.owner.email);
+    const [ended, other, agent] = [await open(w.owner.token, w.project), await open(second, w.project), await open((await w.issue()).token, w.project)];
+    expect((await call(path, w.owner.token, { body: {} })).status).toBe(200);
+    await vi.waitFor(() => expect(ended.code()).toBe(4403));
+    expect((await upgrade(w.owner.token, w.project)).status).toBe(401);
+    await w.stub().fetch(`http://blueprint-do/deploy-broadcast?project=${w.project}`, { method: "POST", body: JSON.stringify({ event: "x" }) });
+    expect([other.code(), agent.code()]).toEqual([null, null]);
+    other.close();
+    agent.close();
+  });
+
+  it("closes when the person ends their other sign-ins", async () => {
+    const w = await world();
+    const second = await signIn(w.owner.email);
+    const [first, kept] = [await open(w.owner.token, w.project), await open(second, w.project)];
+    const res = await call("/api/auth/revoke-other-sessions", second, { body: {} });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    await vi.waitFor(() => expect(first.code()).toBe(4403));
+    expect(kept.code()).toBeNull();
+    kept.close();
+  });
+
+  it("gets nothing more once the sign-in has expired", async () => {
+    const w = await world();
+    const socket = await open(w.owner.token, w.project);
+    const later = Date.now() + 8 * 24 * 60 * 60 * 1000;
+    const sent = await runInDurableObject(w.stub(), async (instance: any) => {
+      const clock = vi.spyOn(Date, "now").mockReturnValue(later);
+      try {
+        const url = `http://blueprint-do/inbox-broadcast?project=${w.project}`;
+        const body = JSON.stringify({ kind: "proposal", id: "prop_1", event: "created" });
+        return ((await (await instance.fetch(new Request(url, { method: "POST", body }))).json()) as { broadcastedCount: number }).broadcastedCount;
+      } finally {
+        clock.mockRestore();
+      }
+    });
+    expect(sent).toBe(0);
+    await vi.waitFor(() => expect(socket.code()).toBe(4403));
+  });
+
+  it("is refused when the sign-in ends after the request was let in", async () => {
+    const w = await world();
+    const res = await upgrade(
+      w.owner.token,
+      w.project,
+      before("/ws", async () => void (await call("/api/auth/logout", w.owner.token, { body: {} }))),
+    );
+    expect(res.status).toBe(403);
+  });
+
+  it("closes after the project object was put to sleep: who a socket is for is kept with the socket", async () => {
+    const w = await world();
+    const token = await w.issue();
+    const [session, agent] = [await open(w.owner.token, w.project), await open(token.token, w.project)];
+    const [{ id } = { id: "" }] = await sessions(w.owner.id);
+    // What is left after a sleep: the sockets with their tags and attachments, and an object made anew.
+    const closed = await runInDurableObject(w.stub(), async (instance: any, state) => {
+      const woken = new instance.constructor(state, instance.env);
+      const close = async (body: object) =>
+        (
+          (await (
+            await woken.fetch(new Request(`http://blueprint-do/close-sockets?project=${w.project}`, { method: "POST", body: JSON.stringify(body) }))
+          ).json()) as {
+            closedCount: number;
+          }
+        ).closedCount;
+      return [await close({ sessionIds: [id] }), await close({ tokenIds: [token.id] })];
+    });
+    expect(closed).toEqual([1, 1]);
+    await vi.waitFor(() => expect([session.code(), agent.code()]).toEqual([4403, 4403]));
+  });
+});

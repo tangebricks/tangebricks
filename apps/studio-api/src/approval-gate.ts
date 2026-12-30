@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { computeSemanticDiff } from "@tangebricks/blueprint";
 import { createDurableObjectBlueprintClient, summarizeSemanticDiff } from "@tangebricks/mcp-server";
 import { releaseApproval, requireApproval } from "./approvals.ts";
+import { describeChange } from "./change-approval.ts";
 import type { BlueprintClient } from "@tangebricks/mcp-server";
 import type { ApprovalBinding } from "./approvals.ts";
 import type { StudioCaller } from "./auth.ts";
@@ -13,7 +14,7 @@ import type { InboxDoTarget } from "./inbox-events.ts";
 
 /**
  * AD-V8: what an approval of a revert is bound to and shows: the current revision, and the semantic diff from it to the
- * target by name (bricks, entities, workflows, secret refs added, removed or changed). Both come from one read.
+ * target by name (bricks, entities, workflows, secret refs added, removed or changed), with the settings before and after. Both come from one read.
  */
 export async function revertApprovalBinding(
   env: StudioApiEnv,
@@ -25,8 +26,9 @@ export async function revertApprovalBinding(
   const target = await client.getProject(project, targetRevision);
   const blueprintRev = current?.revision ?? 0;
   if (!current || !target) return { blueprintRev, summary: { targetRevision, fromRevision: blueprintRev } };
-  const diff = summarizeSemanticDiff(computeSemanticDiff(current.state, target.state));
-  return { blueprintRev, summary: { targetRevision, fromRevision: blueprintRev, diff } };
+  const diff = computeSemanticDiff(current.state, target.state);
+  const change = await describeChange(env.STUDIO_DB, project, diff, current.state, target.state);
+  return { blueprintRev, summary: { targetRevision, fromRevision: blueprintRev, ...change, diff: summarizeSemanticDiff(diff) } };
 }
 
 /** `client` with its revert held to the revision an approval was given for; the blueprint object checks it as it writes. */

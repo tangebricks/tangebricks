@@ -23,6 +23,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Studio: an approval of an import or a revert shows the settings it changes.** The Inbox lists each brick and workflow
+  setting before and after (a secret's value is never shown), and rates the request by the rules a suggestion is rated by,
+  money settings included. Before, every import was shown as normal risk.
+- **Studio: a deploy, rollback, sandbox deploy or move that worked is answered as done**, also when a step or a log line of
+  it could not be saved. The answer says `notRecorded`, and the deploy and rollback sheets say it too. A move whose sandbox
+  could not be removed says so.
+- **Studio: a rollback checks the live deployment again right before it changes the app.** If a newer one is live by then, it
+  stops and nothing is changed.
+- **Studio: live connections follow the sign-in they were opened with**, as they already followed membership and agent tokens.
 - **Studio: a refused request leaves no project.** A project that does not exist is now created only by project create or by
   a first write that is really made: an edit, a proposal, an import, a secret, a connection or a request for one. A request that is refused,
   or whose change does not pass its checks, creates nothing, and every other request about a project that does not exist
