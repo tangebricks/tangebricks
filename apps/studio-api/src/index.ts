@@ -1206,7 +1206,7 @@ function createOrgScopedBlueprintClient(env: StudioApiEnv, orgId: string, role: 
             : never,
         };
       }
-      if (res.status === 409) {
+      if (res.status === 409 && (body.error as { code?: string } | undefined)?.code === "CONFLICT") {
         return {
           ok: false,
           status: 409,
@@ -1241,7 +1241,7 @@ function createOrgScopedBlueprintClient(env: StudioApiEnv, orgId: string, role: 
           data: body as never,
         };
       }
-      if (res.status === 409) {
+      if (res.status === 409 && (body.error as { code?: string } | undefined)?.code === "CONFLICT") {
         return {
           ok: false,
           status: 409,
@@ -4418,7 +4418,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       db,
       resolved.caller,
       project,
-      "mutate",
+      "create",
       (rawJson && typeof rawJson === "object" && typeof (rawJson as { orgId?: unknown }).orgId === "string"
         ? (rawJson as { orgId: string }).orgId
         : undefined) ?? c.req.header("x-org-id"),
@@ -4456,6 +4456,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const requestId = `connreq_${project}_${appSlug}_${Date.now()}`;
     const connectUrl = `https://studio.tangebricks.local/projects/${encodeURIComponent(project)}/connections/new?app=${encodeURIComponent(appSlug)}&ref=${encodeURIComponent(suggestedRef)}`;
     const nowIso = new Date().toISOString();
+    const unclaimed = authz.exists ? null : await claimProject(db, project, authz.orgId);
+    if (unclaimed) return c.json({ error: unclaimed.error }, unclaimed.status);
 
     await db
       .prepare(
@@ -4784,6 +4786,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         project,
+        orgId: authz.orgId,
         ...(runRecord ? { run: runRecord } : {}),
         events: stepEvents,
       }),
@@ -5527,6 +5530,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         project,
+        orgId: authz.orgId,
         workflowId,
         nodeId,
         output: redactedOutput,
@@ -5534,7 +5538,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       }),
     });
     const putBody = (await putRes.json()) as Record<string, unknown>;
-    return c.json(putBody, 200);
+    return c.json(putBody, putRes.status as 200 | 403 | 404);
   });
 
   app.delete("/api/projects/:project/workflows/:workflowId/nodes/:nodeId/pin", async (c) => {
@@ -5568,11 +5572,11 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
     const stub = getBlueprintStub(c.env, project);
     const delRes = await stub.fetch(
-      `http://blueprint-do/pins?project=${encodeURIComponent(project)}&workflowId=${encodeURIComponent(workflowId)}&nodeId=${encodeURIComponent(nodeId)}`,
+      `http://blueprint-do/pins?project=${encodeURIComponent(project)}&workflowId=${encodeURIComponent(workflowId)}&nodeId=${encodeURIComponent(nodeId)}&orgId=${encodeURIComponent(authz.orgId)}`,
       { method: "DELETE" },
     );
     const delBody = (await delRes.json()) as Record<string, unknown>;
-    return c.json(delBody, 200);
+    return c.json(delBody, delRes.status as 200 | 403 | 404);
   });
 
   app.post("/api/projects/:project/runs/:runId/rerun", async (c) => {

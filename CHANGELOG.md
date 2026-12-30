@@ -24,7 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Studio: a refused request leaves no project.** A project that does not exist is now created only by project create or by
-  a first write that is really made: an edit, a proposal, an import, a secret or a connection. A request that is refused,
+  a first write that is really made: an edit, a proposal, an import, a secret, a connection or a request for one. A request that is refused,
   or whose change does not pass its checks, creates nothing, and every other request about a project that does not exist
   answers 404. A write also checks that the project still belongs to your organization when it is saved; if it was removed
   meanwhile, the answer says so.

@@ -678,9 +678,11 @@ POST /api/projects/:project/connections/requests
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
-    guard authorizeProjectAccess(db, resolved.caller, project, "mutate", (rawJson && typeof rawJson === "object" && typeof (rawJson as { orgId?: unknown; }).orgId === "string" ? (rawJson as { orgId: string; }).orgId : undefined) ?? c.req.header("x-org-id"), "connect") -> exits if !authz.ok with authz.status
+    guard authorizeProjectAccess(db, resolved.caller, project, "create", (rawJson && typeof rawJson === "object" && typeof (rawJson as { orgId?: unknown; }).orgId === "string" ? (rawJson as { orgId: string; }).orgId : undefined) ?? c.req.header("x-org-id"), "connect") -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
     calls recordStudioAuditLog
+    guard claimProject(db, project, authz.orgId) -> exits if unclaimed with unclaimed.status [when not (authz.exists)]
+    refuses unclaimed.status if unclaimed
 POST /api/projects/:project/telemetry/webhook
     runs m1 m2 m3
     csrf NOT CHECKED
@@ -1620,7 +1622,7 @@ refuseNonPlatformOperator
 refuseOtherOrgProject
     body 6d27560f
 refuseProjectName
-    body efa7ac5e
+    body b42dd004
 refuseRollbackTargetIfNotSucceeded
     body d0a72b47
     guard rollbackTargetRefusal(target) -> exits if !refusal with its own answer

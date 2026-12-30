@@ -3509,7 +3509,10 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
     const nameLost = async () => {
       const holder = await db.prepare("SELECT org_id FROM projects WHERE project_id = ? LIMIT 1").bind(projectSlug).first<{ org_id: string }>();
       const error = holder
-        ? { code: "PROJECT_ALREADY_EXISTS", message: `Project "${projectSlug}" belongs to another organization` }
+        ? {
+            code: "PROJECT_ALREADY_EXISTS",
+            message: `Project "${projectSlug}" ${holder.org_id === orgId ? "was removed and created again meanwhile" : "belongs to another organization"}`,
+          }
         : { code: "PROJECT_NOT_CREATED", message: `Project "${projectSlug}" was removed while it was being created; create it again` };
       return c.json({ error }, 409);
     };

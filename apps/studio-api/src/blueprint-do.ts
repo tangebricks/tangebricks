@@ -3487,8 +3487,10 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     }
 
     if (request.method === "POST" && url.pathname === "/telemetry") {
-      const body = (await request.json()) as TelemetryWebhookPayload & { project?: string };
+      const body = (await request.json()) as TelemetryWebhookPayload & { project?: string; orgId?: string };
       const targetProject = body.project ?? project;
+      const refused = await this.refuseWrite({ project: targetProject, ...(body.orgId !== undefined ? { orgId: body.orgId } : {}) });
+      if (refused) return refused;
       const result = this.ingestTelemetry(targetProject, body);
       return Response.json(result, { status: 200 });
     }
@@ -3522,12 +3524,15 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     if (request.method === "PUT" && url.pathname === "/pins") {
       const body = (await request.json()) as {
         project?: string;
+        orgId?: string;
         workflowId: string;
         nodeId: string;
         output: unknown;
         sourceRunId?: string | null;
         pinnedAt?: string;
       };
+      const refused = await this.refuseWrite({ project: body.project ?? project, ...(body.orgId !== undefined ? { orgId: body.orgId } : {}) });
+      if (refused) return refused;
       const pin = this.setPinnedOutput(body.workflowId, body.nodeId, {
         output: body.output,
         sourceRunId: body.sourceRunId ?? null,
@@ -3549,6 +3554,9 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     if (request.method === "DELETE" && url.pathname === "/pins") {
       const workflowId = url.searchParams.get("workflowId") ?? "";
       const nodeId = url.searchParams.get("nodeId") ?? "";
+      const orgId = url.searchParams.get("orgId");
+      const refused = await this.refuseWrite({ project, ...(orgId !== null ? { orgId } : {}) });
+      if (refused) return refused;
       if (workflowId && nodeId) {
         this.deletePinnedOutput(workflowId, nodeId);
       }

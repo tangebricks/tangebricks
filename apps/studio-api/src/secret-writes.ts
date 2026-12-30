@@ -198,7 +198,8 @@ export interface SecretWrite {
 
 /**
  * Writes the rows of one ref in one batch, only if the ref still is what `held` read: a save, a delete or a create-only seal
- * that got there first is never overwritten with what this request saw before it (`ok: false`, nothing written).
+ * that got there first is never overwritten with what this request saw before it (`ok: false`, nothing written). The same
+ * goes for a project that is no longer `orgId`'s.
  */
 export async function writeSecret(p: {
   env: StudioApiEnv;
@@ -214,8 +215,21 @@ export async function writeSecret(p: {
   const vaultKey = env.PX_VAULT_KEY ?? env.BETTER_AUTH_SECRET;
   const ivOf = (table: string) => `COALESCE((SELECT iv_b64 FROM ${table} WHERE project_id = ? AND ref = ?), '')`;
   const unchanged = {
-    sql: `${ivOf("px_connections")} = ? AND ${ivOf("studio_secret_vault")} = ? AND (SELECT COUNT(*) FROM studio_connections_metadata WHERE project_id = ? AND ref = ?) = ?`,
-    values: [project, write.ref, held.connection?.iv_b64 ?? "", project, write.ref, held.vault?.iv_b64 ?? "", project, write.ref, held.metadata ? 1 : 0],
+    sql: `${ivOf("px_connections")} = ? AND ${ivOf("studio_secret_vault")} = ? AND (SELECT COUNT(*) FROM studio_connections_metadata WHERE project_id = ? AND ref = ?) = ?
+      AND EXISTS (SELECT 1 FROM projects WHERE project_id = ? AND org_id = ?)`,
+    values: [
+      project,
+      write.ref,
+      held.connection?.iv_b64 ?? "",
+      project,
+      write.ref,
+      held.vault?.iv_b64 ?? "",
+      project,
+      write.ref,
+      held.metadata ? 1 : 0,
+      project,
+      orgId,
+    ],
   };
   const connection = await prepareSealedConnection(
     db,

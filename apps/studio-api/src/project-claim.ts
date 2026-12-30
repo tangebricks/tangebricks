@@ -3,7 +3,8 @@
 //  - authorizeProjectAccess (auth.ts) never creates a row. Mode "read" or "mutate" on a project that does not exist is a 404.
 //    Mode "create" is for the few routes a first write may go to; it only says the name could be taken.
 //  - The row is made here (claimProject), at the write: by the project's Blueprint object once the change has passed its
-//    checks, or by project create (auth.ts), which also removes what an earlier project of that name left.
+//    checks, or by the routes that save a first secret, connection or connection request. Project create (auth.ts) makes its
+//    own, and also removes what an earlier project of that name left.
 //  - The Blueprint object asks before it writes whether the caller's organization still holds the project
 //    (refuseOtherHolder), and its update of the row asks for the organization again.
 import { createEmptyBlueprint, semanticHash } from "@tangebricks/blueprint";
@@ -28,15 +29,16 @@ const FORBIDDEN_ORG: ProjectClaimRefusal = {
   error: { code: "FORBIDDEN_ORG", message: "Access denied: project belongs to another organization" },
 };
 
-/** The MCP tools whose first use may create the project: each changes its blueprint, or proposes a change. */
-export const FIRST_WRITE_TOOLS: ReadonlySet<string> = new Set(["apply_ops", "enable_brick", "define_entity", "import_api"]);
+/** The MCP tools whose first use may create the project: each changes its blueprint, proposes a change or asks for a connection. */
+export const FIRST_WRITE_TOOLS: ReadonlySet<string> = new Set(["apply_ops", "enable_brick", "define_entity", "import_api", "request_connection"]);
 
 /** Why a write of `orgId` may not take the free name `project`, or null. Changes nothing. */
 export async function refuseProjectName(db: D1Like, project: string, orgId: string): Promise<ProjectClaimRefusal | null> {
   if (RESERVED_PROJECT_SLUGS.has(project)) return { ok: false, status: 400, error: reservedProjectSlugError(project) };
   // A slug that still carries a deleted project's state (a purge marker, or another org's history or rows) is claimed only
   // through project create, which purges it first (project-purge.ts). A write here would land on that state.
-  if (await hasLeftoverProjectState(db, project, orgId)) {
+  // What another first write of the same organization has just saved is not a leftover: the project is there then.
+  if ((await hasLeftoverProjectState(db, project, orgId)) && (await holderOf(db, project)) !== orgId) {
     return {
       ok: false,
       status: 409,

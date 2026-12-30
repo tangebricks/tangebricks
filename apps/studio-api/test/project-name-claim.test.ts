@@ -3,6 +3,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, test } from "vitest";
 import { app as studioApp, ensureStudioD1Schema } from "../src/index.ts";
 import type { StudioApiEnv } from "../src/index.ts";
+import { storeGeneratedSecrets } from "../src/generated-secrets.ts";
 import type { D1Like } from "@tangebricks/sdk";
 
 // Story 14.30: a project name is taken where something is written. A refused request leaves no project, a first write still
@@ -145,6 +146,7 @@ describe("a first write still creates the project", () => {
       ["import", (p) => `/api/projects/${p}/import`, { bundle }, 1],
       ["secret", (p) => `/api/projects/${p}/secrets`, { ref: "sec_first_key", label: "First", value: "value-123456" }, 0],
       ["connection", (p) => `/api/projects/${p}/connections`, { ref: "sec_first_conn", app: "slack", value: "value-123456" }, 0],
+      ["connection request", (p) => `/api/projects/${p}/connections/requests`, { app: "slack", reason: "Post a message", scopes: [] }, 0],
     ];
     for (const [label, path, body, revision] of first) {
       const name = newName("first");
@@ -162,6 +164,7 @@ describe("a first write still creates the project", () => {
     for (const [tool, args] of [
       ["apply_ops", { baseRevision: 0, ops: [addEntity("agent_items")] }],
       ["enable_brick", { bricks: ["core-auth"] }],
+      ["request_connection", { provider: "slack", reason: "Post a message" }],
     ] as const) {
       const name = newName("agent");
       const res = await a.req("/api/mcp", mcpCall(tool, { project: name, ...args }));
@@ -190,6 +193,34 @@ function blueprintsInterruptedAt(path: string, before: () => Promise<void>): Stu
     }),
   };
   return { ...studioEnv, BLUEPRINT_DO: namespace as unknown as StudioApiEnv["BLUEPRINT_DO"] };
+}
+
+/** STUDIO_DB, with `before` run once right before the first statement that starts with `sql`. */
+function dbInterruptedAt(sql: string, before: () => Promise<void>): D1Like {
+  let fired = false;
+  return new Proxy(studioEnv.STUDIO_DB, {
+    get(target, prop) {
+      if (prop !== "prepare") {
+        const value = Reflect.get(target, prop) as unknown;
+        return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+      }
+      return (query: string) => {
+        const statement = target.prepare(query);
+        if (fired || !query.trim().startsWith(sql)) return statement;
+        return {
+          bind: (...values: unknown[]) => ({
+            first: async () => {
+              if (!fired) {
+                fired = true;
+                await before();
+              }
+              return statement.bind(...values).first();
+            },
+          }),
+        };
+      };
+    },
+  });
 }
 
 describe("two organizations and one name", () => {
@@ -244,6 +275,101 @@ describe("two organizations and one name", () => {
       expect(res.status, await res.clone().text()).toBe(madeAgain ? 403 : 404);
       expect(await holder(name)).toEqual(madeAgain ? { org_id: b.orgId, current_revision: 0 } : null);
       if (madeAgain) expect(await entitiesOf(b.req, name)).toEqual({ revision: 0, entities: [] });
+    }
+  });
+
+  test("a pinned output, and its removal, do not reach another organization's project", async () => {
+    const [a, b] = [await signIn(), await signIn()];
+    for (const method of ["PUT", "DELETE"]) {
+      const name = newName("pin");
+      const pin = `/api/projects/${name}/workflows/wf/nodes/n1/pin`;
+      expect((await a.req(`/api/orgs/${a.orgId}/projects`, post({ project: name }))).status).toBe(201);
+      const racing = blueprintsInterruptedAt("/pins", async () => {
+        expect((await a.req(`/api/projects/${name}`, send("DELETE", { confirmProject: name }))).status).toBe(200);
+        expect((await b.req(`/api/orgs/${b.orgId}/projects`, post({ project: name }))).status).toBe(201);
+        if (method === "DELETE") expect((await b.req(pin, send("PUT", { output: { own: 1 } }))).status).toBe(200);
+      });
+      const res = await a.req(pin, method === "PUT" ? send("PUT", { output: { other: 1 } }) : { method }, racing);
+      expect(res.status, await res.clone().text()).toBe(403);
+      const pins = await (await b.req(`/api/projects/${name}/workflows/wf/pins`)).text();
+      if (method === "PUT") expect(pins).not.toContain("other");
+      else expect(pins).toContain("own");
+    }
+  });
+
+  for (const [kind, body] of [
+    ["secrets", { ref: "sec_late_key", label: "Late", value: "value-123456" }],
+    ["connections", { ref: "sec_late_key", app: "slack", value: "value-123456" }],
+  ] as const) {
+    test(`a value saved under ${kind} while the project changes hands is not saved`, async () => {
+      const [a, b] = [await signIn(), await signIn()];
+      const name = newName("value");
+      expect((await a.req(`/api/orgs/${a.orgId}/projects`, post({ project: name }))).status).toBe(201);
+      const racing = {
+        ...studioEnv,
+        STUDIO_DB: dbInterruptedAt("SELECT sandbox_id FROM studio_sandboxes", async () => {
+          expect((await a.req(`/api/projects/${name}`, send("DELETE", { confirmProject: name }))).status).toBe(200);
+          expect((await b.req(`/api/orgs/${b.orgId}/projects`, post({ project: name }))).status).toBe(201);
+        }),
+      };
+      const res = await a.req(`/api/projects/${name}/${kind}`, post(body), racing);
+      expect(res.status, await res.clone().text()).toBe(409);
+      expect(await (await b.req(`/api/projects/${name}/secrets`)).text()).not.toContain("sec_late_key");
+      for (const table of ["px_connections", "studio_secret_vault", "studio_connections_metadata"])
+        expect(await studioEnv.STUDIO_DB.prepare(`SELECT 1 AS x FROM ${table} WHERE project_id = ?`).bind(name).first(), table).toBeNull();
+    });
+  }
+
+  test("a secret a deploy generates is stored only for the project's own organization", async () => {
+    const [a, b] = [await signIn(), await signIn()];
+    const name = newName("generated");
+    expect((await b.req(`/api/orgs/${b.orgId}/projects`, post({ project: name }))).status).toBe(201);
+    const store = (orgId: string) =>
+      storeGeneratedSecrets({
+        db: studioEnv.STUDIO_DB,
+        vaultKey: studioEnv.PX_VAULT_KEY,
+        orgId,
+        project: name,
+        actorId: "u1",
+        secrets: [{ name: "APP_SECRET", requiredByBrick: "core-auth" }],
+      });
+    expect((await store(a.orgId)).map((s) => s.created)).toEqual([false]);
+    expect(await studioEnv.STUDIO_DB.prepare("SELECT 1 AS x FROM studio_secret_vault WHERE project_id = ?").bind(name).first()).toBeNull();
+    expect((await store(b.orgId)).map((s) => s.created)).toEqual([true]);
+  });
+
+  test("two first secrets of one organization: the later one finds the project the earlier one made", async () => {
+    const a = await signIn();
+    const name = newName("twice");
+    const secret = (ref: string) => post({ ref, label: ref, value: "value-123456" });
+    const racing = {
+      ...studioEnv,
+      STUDIO_DB: dbInterruptedAt("SELECT sandbox_id FROM studio_sandboxes", async () => {
+        expect((await a.req(`/api/projects/${name}/secrets`, secret("sec_first_key"))).status).toBeLessThan(300);
+      }),
+    };
+    const res = await a.req(`/api/projects/${name}/secrets`, secret("sec_second_key"), racing);
+    expect(res.status, await res.clone().text()).toBeLessThan(300);
+    expect((await holder(name))?.org_id).toBe(a.orgId);
+  });
+
+  test("an agent's tool says why when the name can't be taken by the time it writes", async () => {
+    const a = await signIn();
+    for (const [tool, args] of [
+      ["apply_ops", { baseRevision: 0, ops: [addEntity("agent_items")] }],
+      ["enable_brick", { bricks: ["core-auth"] }],
+    ] as const) {
+      const name = newName("marked");
+      const racing = blueprintsInterruptedAt("/ops", async () => {
+        await studioEnv.STUDIO_DB.prepare("INSERT INTO studio_project_purges (project_id, org_id, requested_at) VALUES (?, 'org_gone', ?)")
+          .bind(name, new Date().toISOString())
+          .run();
+      });
+      const res = await a.req("/api/mcp", mcpCall(tool, { project: name, ...args }), racing);
+      const text = await res.text();
+      expect(res.status, text).toBe(200);
+      expect(text, tool).toContain("create the project first");
+      expect(await holder(name), tool).toBeNull();
     }
   });
 
