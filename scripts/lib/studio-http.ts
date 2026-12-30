@@ -1,5 +1,5 @@
 // Studio's API served over local HTTP (story R55), so a separate process (Claude Code, through its MCP client) can reach
-// Studio's /mcp. The node:http -> app.fetch bridge is the one the e2e backend uses (apps/studio-web/e2e/global-setup.ts),
+// Studio's /mcp. The node:http -> app.fetch bridge is the one the e2e backend uses (apps/studio-web/e2e/studio-server.ts),
 // without the WebSocket upgrade. It listens on the loopback address only, on a port the system picks.
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";

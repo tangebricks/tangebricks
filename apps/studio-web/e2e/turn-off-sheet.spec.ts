@@ -3,10 +3,12 @@
 // brings both bricks back with their settings; axe and the tells check pass with the sheet and its confirm step open;
 // focus goes back to the control that opened the sheet.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { currentProject, newProject } from "./shell-helpers.ts";
 import { measureTells } from "./tells.ts";
+
+const test = studioTest();
 
 async function signIn(page: Page) {
   await page.goto("/");

@@ -79,9 +79,11 @@ jobs:
   #                       `vitest run <subset>` in ci:cp1..cp10 and the @tangebricks/studio-web unit tests.
   #   e2e (4 shards)    - the full Playwright suite of `pnpm ci:e2e` (covers studio:a11y, the Studio tells check
   #                       e2e/tells.spec.ts, the cp5..cp7 test:e2e subsets and sandbox-to-byoc), split with --shard
-  #                       (issue #266); each shard starts its own local Studio in global setup and runs one worker.
-  #   e2e-report        - merges the shards' blob reports into test-results/playwright-report.json, then runs
-  #                       studio:scorecard once on the merged report.
+  #                       (issue #266); each shard builds the Studio page once and runs four workers, and every spec
+  #                       file gets a worker with a Studio of its own (issue #267). The two specs that measure frame
+  #                       times run after shard 1's others, with nothing beside them.
+  #   e2e-report        - merges the shards' blob reports into test-results/playwright-report.json, checks that every
+  #                       listed test ran once and none failed, then runs studio:scorecard once on the merged report.
   #   trial-web         - `pnpm trial-web:e2e`: the Try page (apps/trial-web) in Chromium, two widths, against the trial
   #                       backend in workerd.
   #   gates             - zizmor on .github/workflows (fails on a high-severity finding), then:
@@ -206,7 +208,14 @@ jobs:
       # The same files `pnpm ci:e2e` runs, one quarter per shard. The blob report (blob-report/report-N.zip) is what
       # e2e-report merges; list keeps the log readable.
       - name: Run Playwright shard ${{ matrix.shard }}/4
-        run: pnpm playwright test apps/studio-web/e2e --shard=${{ matrix.shard }}/4 --reporter=list,blob
+        run: pnpm playwright test apps/studio-web/e2e --project=e2e --project=phone-webkit --project=live --shard=${{ matrix.shard }}/4 --reporter=list,blob
+
+      # The specs that measure frame and load times: one worker, alone on the machine, after shard 1's other tests.
+      - name: Run the timing specs
+        if: ${{ !cancelled() && matrix.shard == 1 }}
+        env:
+          PLAYWRIGHT_BLOB_OUTPUT_FILE: blob-report/report-timing.zip
+        run: pnpm playwright test apps/studio-web/e2e --project=timing --workers=1 --reporter=list,blob
 
       - name: Upload the shard's blob report
         if: ${{ !cancelled() }}
@@ -292,9 +301,10 @@ jobs:
       - name: Merge them into test-results/playwright-report.json
         run: |
           ls all-blob-reports
-          [ "$(ls all-blob-reports/*.zip | wc -l)" = "4" ] || { echo "expected 4 shard blob reports"; exit 1; }
+          [ "$(ls all-blob-reports/*.zip | wc -l)" = "5" ] || { echo "expected 5 blob reports: 4 shards and the timing specs"; exit 1; }
           PLAYWRIGHT_JSON_OUTPUT_FILE=test-results/playwright-report.json pnpm playwright merge-reports --reporter=json all-blob-reports
-          node -e 'const s=require("./test-results/playwright-report.json").stats; console.log(JSON.stringify(s)); if (s.unexpected) process.exit(1)'
+          pnpm --silent playwright test apps/studio-web/e2e --list --reporter=json > e2e-list.json
+          node scripts/check-e2e-report.ts test-results/playwright-report.json e2e-list.json
 
       - name: Run the parity scorecard on the merged report
         run: pnpm studio:scorecard

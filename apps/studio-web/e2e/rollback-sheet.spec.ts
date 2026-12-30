@@ -4,12 +4,14 @@
 // until the environment's name is typed; a code-only rollback runs and the Preview card's revision changes. A viewer
 // can't open the sheet. Axe and the tells check run with the sheet open.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { holdAcmeCloudflareTokens, releaseAcmeCloudflareTokens } from "./acme-cloudflare-tokens.ts";
 import { e2eOwnerApi } from "./project-token.ts";
 import { currentProject, newProject } from "./shell-helpers.ts";
 import { measureTells } from "./tells.ts";
+
+const test = studioTest();
 
 async function signIn(page: Page, email: string, password: string) {
   await page.goto("/");
@@ -58,7 +60,7 @@ async function deployPreview(project: string, body: Record<string, unknown> = {}
 }
 
 test.describe("Rollback sheet (story 11.5)", () => {
-  // Acme's deploy tokens are shared: this spec takes its turn (see acme-cloudflare-tokens.ts).
+  // Acme's deploy tokens are shared: each test revokes what it saved (see acme-cloudflare-tokens.ts).
   test.afterEach(releaseAcmeCloudflareTokens);
 
   test("rolls Preview back from the history table: dry run first, the data restore needs the name typed, a code-only rollback changes the card; a viewer can't open it", async ({

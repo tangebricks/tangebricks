@@ -7,12 +7,14 @@
 // integration gets no picker and keeps the integration; Connect your coding agent opens the Agents page's connect sheet; focus follows the page;
 // the template's toast stays until dismissed.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page, Route } from "@playwright/test";
 import { IMPORTED_RECORD } from "./import-api-stubs.ts";
 import { e2eAgentOpsWithReview, e2eProjectToken } from "./project-token.ts";
 import { pickTemplate } from "./shell-helpers.ts";
 import { countTells, measureTells } from "./tells.ts";
+
+const test = studioTest();
 
 const VIEW = '[data-testid="view-overview"]';
 const RUN = Date.now().toString(36);
@@ -234,7 +236,7 @@ test.describe("Story 8.9: Overview for an empty project", () => {
   test("a viewer sees the template cards disabled with the reason", async ({ browser }) => {
     test.setTimeout(120_000);
     const project = await emptyProject();
-    const context = await browser.newContext({ baseURL: "http://127.0.0.1:4173", extraHTTPHeaders: { origin: "http://127.0.0.1:4173" } });
+    const context = await browser.newContext({ baseURL: WEB, extraHTTPHeaders: { origin: WEB } });
     const viewer = await context.newPage();
     await signIn(viewer, `/p/${project}/overview`, { email: "viewer@example.com", password: "viewerpass123" });
     const card = viewer.getByRole("button", { name: "AI Credits SaaS" });

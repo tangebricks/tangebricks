@@ -2,12 +2,14 @@
 // project). A project that fails to load shows an error with Retry, which the route guard allows, and Retry loads it; every
 // tap target on the phone pages and in the account menu is at least 44px each way; Reject and Accept sit at least 16px
 // apart; and Accept warns when the app changed since the agent's suggestion was based on it.
-import { expect, test } from "@playwright/test";
+import { API } from "./addresses.ts";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { PHONE_VIEWPORT, expectAxeClean, expectNoEditingSurface, expectNoHorizontalOverflow, settlePhone } from "./phone-guard.ts";
 import { e2eOwnerApi, e2eProjectToken } from "./project-token.ts";
 
-const API = "http://127.0.0.1:8787";
+const test = studioTest();
+
 const TOUCH = 44;
 const SPACED = 16;
 

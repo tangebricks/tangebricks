@@ -2,12 +2,14 @@
 // (the confirm stays disabled until its name is typed, and lists the workflow that uses it), undo the removal with one
 // Ctrl+Z, and axe and the tells check pass on the tab and its confirm.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { addField } from "./data-helpers.ts";
 import { e2eAgentOpsWithReview } from "./project-token.ts";
 import { pickProject } from "./shell-helpers.ts";
 import { measureTells } from "./tells.ts";
+
+const test = studioTest();
 
 // A project of the spec's own: acme-saas is shared, and earlier specs change its tables.
 const PROJECT = `fields-${Date.now().toString(36)}`;

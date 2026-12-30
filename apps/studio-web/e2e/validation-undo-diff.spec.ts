@@ -1,9 +1,12 @@
-import { expect, test } from "@playwright/test";
+import { API } from "./addresses.ts";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { addStep, chooseTrigger, newWorkflow } from "./canvas-helpers.ts";
 import { fillSetting, saveStep, savedSettings, selectStep } from "./inspector-helpers.ts";
 import { e2eAgentOpsWithReview, e2eProjectToken } from "./project-token.ts";
 import { closeMenu, currentProject, newProject, openEnvironmentMenu, pickProject } from "./shell-helpers.ts";
+
+const test = studioTest();
 
 /** Story 7.7: readiness is a line in the environment chip's menu; open it, read the line, close it. */
 async function expectReadiness(page: Page, text: string): Promise<void> {
@@ -33,7 +36,7 @@ test.describe("Inline Validation, Multi-Step Undo/Redo, Canvas Visual Diff & Con
     expect(projectSlug).toMatch(/^project-\d+$/);
 
     // Enable multi-workspace brick so project has a base brick enabled
-    const enableRes = await request.post(`http://127.0.0.1:8787/api/projects/${encodeURIComponent(projectSlug)}/ops`, {
+    const enableRes = await request.post(`${API}/api/projects/${encodeURIComponent(projectSlug)}/ops`, {
       headers: {
         authorization: `Bearer ${await e2eProjectToken(projectSlug)}`,
         "content-type": "application/json",
@@ -251,7 +254,7 @@ test.describe("Inline Validation, Multi-Step Undo/Redo, Canvas Visual Diff & Con
     await fillSetting(page, "template", "Human draft template v3");
 
     // Concurrently, AI commits a conflicting update to the same node (`tplNodeId`)
-    const conflictRes = await request.post(`http://127.0.0.1:8787/api/projects/${encodeURIComponent(projectSlug)}/ops`, {
+    const conflictRes = await request.post(`${API}/api/projects/${encodeURIComponent(projectSlug)}/ops`, {
       headers: {
         authorization: `Bearer ${await e2eProjectToken(projectSlug)}`,
         "content-type": "application/json",

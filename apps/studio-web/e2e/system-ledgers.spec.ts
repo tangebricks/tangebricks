@@ -3,11 +3,13 @@
 // and in Production, no edit action anywhere; follow an entry's run link to its replay; a ledger table opens read-only
 // with the ledger's reason; axe passes. The data browser still refuses every ledger write (LEDGER_IMMUTABLE_READ_ONLY).
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { APIRequestContext, Page, Route } from "@playwright/test";
 import { e2eAgentOpsWithReview, e2eDeployPreviewSandbox, e2eProjectToken } from "./project-token.ts";
 import { pickProject } from "./shell-helpers.ts";
 import { measureTells } from "./tells.ts";
+
+const test = studioTest();
 
 // A project of the spec's own (acme-saas is shared: earlier specs change its bricks and deploy its sandbox).
 const PROJECT = `ledgers-${Date.now().toString(36)}`;

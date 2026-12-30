@@ -1,5 +1,7 @@
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import { newProject } from "./shell-helpers.ts";
+
+const test = studioTest();
 
 test.describe("Brick Catalog Enable/Disable & JSON-Schema Settings Inspector (Real Backend)", () => {
   test("enables bricks with transitive requires, blocks conflicts, gates experimental bricks, configures 3 distinct settings shapes in Right Dock Inspector, persists across F5 reload, and disables bricks", async ({

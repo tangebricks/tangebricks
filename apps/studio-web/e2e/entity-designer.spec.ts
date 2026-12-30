@@ -1,6 +1,8 @@
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import { addField, pickOption } from "./data-helpers.ts";
 import { currentProject, newProject } from "./shell-helpers.ts";
+
+const test = studioTest();
 
 test.describe("Data tables: New table, the Fields tab, and the API tab's routes and SQL (Real Backend)", () => {
   test("creates invoices from New table (turning on dynamic-entities), rejects reserved route prefixes, adds 4 typed fields, shows its routes and generated SQL on the API tab, persists across F5 reload, and guards destructive field removal with a typed confirm", async ({

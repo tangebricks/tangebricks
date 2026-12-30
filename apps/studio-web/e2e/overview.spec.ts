@@ -5,12 +5,14 @@
 // activity opening History, and its error inline with Retry; a viewer (the action disabled with the reason); and an empty
 // project's placeholder after Start empty (its template picker is story 8.9's overview-empty.spec.ts). Axe (no unreachable scroll region: the old <pre> is gone) and the tells run on the page.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { API, WEB } from "./addresses.ts";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page, Route } from "@playwright/test";
 import { e2eAgentOpsWithReview, e2eOwnerApi, e2eProjectToken } from "./project-token.ts";
 import { countTells, measureTells } from "./tells.ts";
 
-const API = "http://127.0.0.1:8787";
+const test = studioTest();
+
 const PROJECT = `overview-${Date.now().toString(36)}`;
 const EMPTY_PROJECT = `overview-empty-${Date.now().toString(36)}`;
 const VIEW = '[data-testid="view-overview"]';
@@ -261,7 +263,7 @@ test.describe("Story 8.8: Overview for a project with content", () => {
     await seed();
     await propose("A change for the viewer to see counted");
 
-    const viewerContext = await browser.newContext({ baseURL: "http://127.0.0.1:4173", extraHTTPHeaders: { origin: "http://127.0.0.1:4173" } });
+    const viewerContext = await browser.newContext({ baseURL: WEB, extraHTTPHeaders: { origin: WEB } });
     const viewer = await viewerContext.newPage();
     await signIn(viewer, `/p/${PROJECT}/overview`, { email: "viewer@example.com", password: "viewerpass123" });
     await expect(nextAction(viewer)).toHaveAttribute("data-next-action", "review", { timeout: 15_000 });

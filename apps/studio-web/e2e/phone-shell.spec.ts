@@ -3,7 +3,8 @@
 // phone page says "Open on desktop". The route-tree guard walks every route at 390px and fails if the canvas, the
 // inspector, a state-changing sheet or any action control other than Inbox accept and reject mounts.
 import { randomBytes } from "node:crypto";
-import { expect, test } from "@playwright/test";
+import { API } from "./addresses.ts";
+import { expect, studioTest } from "./studio-test.ts";
 import type { APIRequestContext, Cookie } from "@playwright/test";
 import { e2eProjectToken } from "./project-token.ts";
 import { measureTells } from "./tells.ts";
@@ -21,6 +22,8 @@ import {
   settlePhone,
   walkTabs,
 } from "./phone-guard.ts";
+
+const test = studioTest();
 
 /** A user of its own, in a fresh org, with one project holding a brick, a table, a workflow and two revisions. */
 async function signUpWithProject(request: APIRequestContext): Promise<{ project: string; orgId: string }> {
@@ -314,7 +317,6 @@ test.describe("phone shell", () => {
 // the pop-up in a phone tab, and its Review opens the item's Inbox URL (its phone screen, story 12.4).
 test.describe("phone shell: live project", () => {
   const PROJECT = `phone-live-${Date.now().toString(36)}`;
-  const API = "http://127.0.0.1:8787";
 
   test("an agent's suggestion raises the Inbox pop-up on the phone", async ({ page }) => {
     test.setTimeout(120_000);

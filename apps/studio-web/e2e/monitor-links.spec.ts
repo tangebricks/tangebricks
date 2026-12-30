@@ -5,11 +5,13 @@
 //   - a Data wallet ledger entry's Logs link opens Logs filtered to the run (tab=logs, run).
 // Every page on the way has no link to the old logs drawer (?drawer=logs), and an old ?drawer=logs URL still lands on
 // Monitor's Logs tab with its filter (bookmarks keep working).
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { APIRequestContext, Page, Route } from "@playwright/test";
 import { holdAcmeCloudflareTokens, releaseAcmeCloudflareTokens } from "./acme-cloudflare-tokens.ts";
 import { e2eAgentOpsWithReview, e2eDeployPreviewSandbox, e2eOwnerApi, e2eProjectToken } from "./project-token.ts";
 import { currentProject, newProject, pickProject } from "./shell-helpers.ts";
+
+const test = studioTest();
 
 async function signIn(page: Page) {
   await page.goto("/");
@@ -40,7 +42,7 @@ const divideWorkflow = (id: string, name: string) => ({
 });
 
 test.describe("Links into Monitor (story 11.9)", () => {
-  // Acme's deploy tokens are shared: the Overview test takes its turn (see acme-cloudflare-tokens.ts).
+  // Acme's deploy tokens are shared: the Overview test revokes what it saved (see acme-cloudflare-tokens.ts).
   test.afterEach(releaseAcmeCloudflareTokens);
 
   test("a replayed run's Open in Monitor and a ledger entry's Logs link land on Logs filtered to the run; an old ?drawer=logs URL still does", async ({

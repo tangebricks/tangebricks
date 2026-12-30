@@ -4,10 +4,12 @@
 // URL (AD-2), and Preview leaves it out. The old bar's other controls left with the legacy page toolbar (story 13.1).
 // Axe passes and the tells are zero on the bar and on the gallery's shell states, and nothing overflows at 1024px.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { closeMenu, openEnvironmentMenu, pickProject } from "./shell-helpers.ts";
 import { countTells, measureTells } from "./tells.ts";
+
+const test = studioTest();
 
 const BAR = '[data-testid="studio-topbar"]';
 const CONTROLS = ["project-switcher", "env-chip", "topbar-search", "deploy-button", "account-menu-trigger"];

@@ -1,8 +1,11 @@
 // Story 12.15 (fix 2): the sign-in and sign-up screen in the black + platinum design, at desktop and at 390px: black
 // ground, no horizontal scroll, axe clean, and a wrong password shown in the danger callout.
-import { expect, test } from "@playwright/test";
+import { WEB } from "./addresses.ts";
+import { expect, studioTest } from "./studio-test.ts";
 import { DESKTOP_VIEWPORT, PHONE_VIEWPORT, expectAxeClean, expectNoHorizontalOverflow } from "./phone-guard.ts";
 import { githubPageAnswers } from "./github-stand-in.ts";
+
+const test = studioTest();
 
 for (const [label, viewport] of [
   ["desktop", DESKTOP_VIEWPORT],
@@ -51,7 +54,7 @@ test.describe("sign in with GitHub", () => {
     const asked = await githubPageAnswers(page, { code: "person-1" });
     await page.goto(`/sign-in?${new URLSearchParams({ redirect: "/account" })}`);
     await page.getByTestId(button).click();
-    await page.waitForURL("http://127.0.0.1:4173/account");
+    await page.waitForURL(`${WEB}/account`);
     await expect(page.getByTestId("auth-screen")).toHaveCount(0);
     expect(asked).toHaveLength(1);
     const me = (await (await page.request.get("/api/auth/me")).json()) as { user: { email: string }; orgs: unknown[] };
@@ -69,7 +72,7 @@ test.describe("sign in with GitHub", () => {
       await page.getByTestId(button).click();
       await expect(page.getByTestId("auth-error")).toContainText(says, { timeout: 15_000 });
       await expect(page.getByTestId("auth-error")).toContainText("Couldn't sign you in with GitHub.");
-      await expect(page).toHaveURL("http://127.0.0.1:4173/sign-in?redirect=%2Faccount");
+      await expect(page).toHaveURL(`${WEB}/sign-in?redirect=%2Faccount`);
       expect((await page.request.get("/api/auth/me")).status()).toBe(401);
       await expectAxeClean(page, "sign-in after GitHub");
       await page.reload();

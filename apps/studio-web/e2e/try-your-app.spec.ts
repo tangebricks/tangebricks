@@ -6,11 +6,14 @@
 // what, why and offers its fix. Axe and the tells run on the section in each state.
 // Story 8.12: the first deploy writes the template's sample rows, so the sample request answers them.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { WEB } from "./addresses.ts";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page, Route } from "@playwright/test";
 import { e2eProjectToken } from "./project-token.ts";
 import { pickTemplate } from "./shell-helpers.ts";
 import { countTells, measureTells } from "./tells.ts";
+
+const test = studioTest();
 
 const VIEW = '[data-testid="view-overview"]';
 const RUN = Date.now().toString(36);
@@ -100,7 +103,7 @@ test.describe("Story 8.11: Try your app", () => {
 
     // The sample request: the app's sample_usage_entries table, copyable, and Send request answers its JSON.
     const request = section(page).locator('[data-slot="sample-request"]');
-    await expect(request).toHaveText(`GET http://127.0.0.1:4173/api/projects/${project}/sandbox/app/data/sample_usage_entries`);
+    await expect(request).toHaveText(`GET ${WEB}/api/projects/${project}/sandbox/app/data/sample_usage_entries`);
     await expect(section(page)).toContainText("Studio reads your app's sample_usage_entries table at");
     await expect(page.getByTestId("overview-try-announcer")).toHaveText(/^Your app is running in the sandbox\. Done in /);
     await section(page).getByRole("button", { name: "Copy request" }).click();

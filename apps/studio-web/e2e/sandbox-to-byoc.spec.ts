@@ -1,7 +1,9 @@
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import { holdAcmeCloudflareTokens, releaseAcmeCloudflareTokens } from "./acme-cloudflare-tokens.ts";
 import type { Page } from "@playwright/test";
 import { closeMenu, currentProject, environmentLabel, newProject, openEnvironmentMenu, pickTemplate } from "./shell-helpers.ts";
+
+const test = studioTest();
 
 async function signInAsAlice(page: Page) {
   await page.goto("/");
@@ -19,7 +21,7 @@ async function signInAsAlice(page: Page) {
 }
 
 test.describe("Story 9.3 — Zero-Credential Instant Sandbox Preview & One-Click Move to BYOC Promotion", () => {
-  // Acme's deploy tokens are shared: this spec takes its turn (see acme-cloudflare-tokens.ts).
+  // Acme's deploy tokens are shared: each test revokes what it saved (see acme-cloudflare-tokens.ts).
   test.afterEach(releaseAcmeCloudflareTokens);
 
   test("AC 1, AC 2, AC 3, AC 4: zero-credential user creates ai-credits-saas project, deploys to Instant Sandbox Preview in < 120s, and promotes to BYOC preserving exact buildHash", async ({

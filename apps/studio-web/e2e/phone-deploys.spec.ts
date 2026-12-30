@@ -4,12 +4,14 @@
 // Production's history (`?env=production`). There is no deploy, rollback, promote or upgrade control (the phone route
 // guard's check). axe, the tells and no sideways scroll hold on both environments.
 
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { holdAcmeCloudflareTokens, releaseAcmeCloudflareTokens } from "./acme-cloudflare-tokens.ts";
 import { PHONE_VIEWPORT, expectAxeClean, expectNoEditingSurface, expectNoHorizontalOverflow, settlePhone } from "./phone-guard.ts";
 import { e2eOwnerApi, e2eProjectToken } from "./project-token.ts";
 import { measureTells } from "./tells.ts";
+
+const test = studioTest();
 
 const PROJECT = `phone-deploys-${Date.now().toString(36)}`;
 /** A Cloudflare token the e2e backend's fake deploy client accepts. */

@@ -1,9 +1,11 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { E2E_CONNECTED_ROTATED_STATUS_KEY, E2E_CONNECTED_STATUS_KEY } from "./connected-project-stubs.ts";
 import { e2eOwnerApi } from "./project-token.ts";
 import { measureTells } from "./tells.ts";
+
+const test = studioTest();
 
 // Story 2.14: the owner connects a made-up app (https://shop.example) whose stubbed status says auth: brick and
 // wallet: shadow, and whose stubbed Analytics Engine traffic counts each group's handlers. The Connected apps page shows

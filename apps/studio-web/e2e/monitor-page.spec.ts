@@ -5,12 +5,14 @@
 // analytics are missing there); Production, never deployed, teaches what Monitor is for. Axe and the tells check run on
 // the page.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { holdAcmeCloudflareTokens, releaseAcmeCloudflareTokens } from "./acme-cloudflare-tokens.ts";
 import { e2eDeployPreviewSandbox, e2eOwnerApi } from "./project-token.ts";
 import { currentProject, newProject } from "./shell-helpers.ts";
 import { measureTells } from "./tells.ts";
+
+const test = studioTest();
 
 async function signIn(page: Page, email: string, password: string) {
   await page.goto("/");
@@ -119,7 +121,7 @@ async function seedHealth(project: string) {
 }
 
 test.describe("Monitor page (story 11.6)", () => {
-  // Acme's deploy tokens are shared: this spec takes its turn (see acme-cloudflare-tokens.ts).
+  // Acme's deploy tokens are shared: each test revokes what it saved (see acme-cloudflare-tokens.ts).
   test.afterEach(releaseAcmeCloudflareTokens);
 
   test("shows six cards from the seeded health API, follows the window in the URL, the partial callout and the never-deployed state", async ({ page }) => {

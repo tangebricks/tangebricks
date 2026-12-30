@@ -3,9 +3,11 @@
 // at zero with them open. The inspector keeps its width across a reload, clamped to 320-560px. Toasts and Inbox pop-ups
 // never take focus: they are announced, and acted on by pointer or Tab.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Locator, Page } from "@playwright/test";
 import { countTells, measureTells } from "./tells.ts";
+
+const test = studioTest();
 
 // Every state the gallery shows for each overlay of story 7.6 (component-specs 11, 12, 13, 16, 19).
 const OVERLAY_STATES: Record<string, string[]> = {

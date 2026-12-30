@@ -4,12 +4,14 @@
 // on a card opens the deploy plan sheet on that environment (story 11.3); choosing a card puts it in the URL; a viewer sees the lock
 // and the reason with no Deploy or Roll back. Axe and the tells check run on the page.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Browser, Page } from "@playwright/test";
 import { holdAcmeCloudflareTokens, releaseAcmeCloudflareTokens } from "./acme-cloudflare-tokens.ts";
 import { e2eOwnerApi } from "./project-token.ts";
 import { currentProject, newProject } from "./shell-helpers.ts";
 import { measureTells } from "./tells.ts";
+
+const test = studioTest();
 
 async function signIn(page: Page, email: string, password: string) {
   await page.goto("/");
@@ -66,7 +68,7 @@ async function asViewer(browser: Browser, path: string) {
 }
 
 test.describe("Deploys page (story 11.1)", () => {
-  // Acme's deploy tokens are shared: this spec takes its turn (see acme-cloudflare-tokens.ts).
+  // Acme's deploy tokens are shared: each test revokes what it saved (see acme-cloudflare-tokens.ts).
   test.afterEach(releaseAcmeCloudflareTokens);
 
   test("opens Production by URL with the three cards, its deploy history, Deploy through the plan sheet, and a viewer's lock", async ({ page, browser }) => {

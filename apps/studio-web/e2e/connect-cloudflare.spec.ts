@@ -1,8 +1,10 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Browser, Page } from "@playwright/test";
 import { currentProject, newProject, pickProject } from "./shell-helpers.ts";
 import { holdAcmeCloudflareTokens, releaseAcmeCloudflareTokens } from "./acme-cloudflare-tokens.ts";
+
+const test = studioTest();
 
 // Story 11.11's Verify: the Connect Cloudflare sheet (it replaced the legacy wizard modal and ConnectionsView) against the
 // fake deploy client. The fake reads a token by its spelling: "..._missing_workers_..." lacks Workers Scripts: Edit, and
@@ -49,7 +51,7 @@ async function asViewer(browser: Browser, path: string) {
 }
 
 test.describe("Story 5.2: Guided Connect Cloudflare Wizard & Per-Permission Verifier (Real Backend)", () => {
-  // Acme's deploy tokens are shared: this spec takes its turn (see acme-cloudflare-tokens.ts).
+  // Acme's deploy tokens are shared: each test revokes what it saved (see acme-cloudflare-tokens.ts).
   test.afterEach(releaseAcmeCloudflareTokens);
 
   test("story 11.11: the Connect Cloudflare sheet walks its three steps, lists a missing permission with its fix link, re-checks the stored token to a pass, and the account card shows it; the targets persist, no token leaks, and a viewer can't open it", async ({

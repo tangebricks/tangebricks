@@ -2,10 +2,12 @@
 // menu lists the person's open invites (Join opens 11.16's dialog) and switches between their orgs. Neither edits the
 // project: the page area keeps the route-tree guard's rules (no editing surface).
 import { randomBytes } from "node:crypto";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Cookie } from "@playwright/test";
 import { PHONE_VIEWPORT, expectAxeClean, expectNoEditingSurface, expectNoHorizontalOverflow } from "./phone-guard.ts";
 import { e2eOwnerApi } from "./project-token.ts";
+
+const test = studioTest();
 
 test.describe("phone account menu and header (story 12.15)", () => {
   let cookies: Cookie[];

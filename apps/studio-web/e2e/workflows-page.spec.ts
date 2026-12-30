@@ -14,7 +14,7 @@
 // event trigger on a table, an If on its `record.status` pill, Send message with Send to and Message settings, and a
 // passing Test that sends nothing; renaming the workflow with a step selected after a test run keeps the name field.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { COMPARE_COPY } from "../src/copy/workflows.ts";
 import { addStep, bringIntoView, chooseMore, chooseTrigger, newWorkflow, openMore } from "./canvas-helpers.ts";
@@ -22,6 +22,8 @@ import { chooseSetting, fillSetting, insertPill, pills, saveStep, selectStep, se
 import { e2eDeployPreviewSandbox, e2eProjectToken } from "./project-token.ts";
 import { currentProject, newProject, pickProject, pickWorkflow } from "./shell-helpers.ts";
 import { measureTells } from "./tells.ts";
+
+const test = studioTest();
 
 async function signIn(page: Page, email: string, password: string) {
   await page.goto("/");

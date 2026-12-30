@@ -4,12 +4,14 @@
 // what is shown and each permission request), and a hidden tab is simulated through `document.visibilityState`. The
 // suggestions are real: an agent proposes through MCP and the `inbox` frame reaches the open tab over its socket.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { API } from "./addresses.ts";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { e2eProjectToken } from "./project-token.ts";
 import { countTells, measureTells } from "./tells.ts";
 
-const API = "http://127.0.0.1:8787";
+const test = studioTest();
+
 const PROJECT = `notify-${Date.now().toString(36)}`;
 const STACK = '[data-slot="inbox-popups"]';
 

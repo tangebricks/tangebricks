@@ -1,16 +1,9 @@
-import { mkdirSync, rmSync, statSync } from "node:fs";
-import { join } from "node:path";
-import { test } from "@playwright/test";
 import { e2eOwnerApi } from "./project-token.ts";
 
-// Story 8.5: Acme's deploy Cloudflare tokens are shared by every spec. While one is saved, any Acme project with no
-// deploy target gets it (the environments endpoint falls back to an org token), so a spec that expects "no Cloudflare
-// token" (the zero-credential choice) races a spec that saves one. With --workers=2 these specs take turns: each holds
-// this lock (a directory under test-results, which Playwright empties at the start of a run) for as long as it saves,
-// uses or expects the absence of a deploy token, and a spec that saves one revokes it before letting go.
-const LOCK = join(process.cwd(), "test-results", ".acme-cloudflare-tokens.lock");
-/** A lock older than this was left by a crashed worker. */
-const STALE_MS = 5 * 60_000;
+// Story 8.5: Acme's deploy Cloudflare tokens are shared by the tests of a spec file. While one is saved, any Acme project
+// with no deploy target gets it (the environments endpoint falls back to an org token), so a test that expects "no
+// Cloudflare token" (the zero-credential choice) must not find one an earlier test saved: each test that saves one
+// revokes it at its end. Other files cannot see it, since each has a Studio of its own (studio-test.ts).
 
 type OrgToken = { tokenRef: string; status?: string; scopes?: string[] };
 
@@ -42,47 +35,23 @@ async function revoke(orgId: string, tokens: OrgToken[]): Promise<void> {
 }
 
 /**
- * Waits for the turn, then holds it until `releaseAcmeCloudflareTokens` (call it from `test.afterEach`). The wait is
- * added to the test's timeout. `clean: true` first revokes every deploy token left in Acme, for a spec that needs none.
+ * Notes the deploy tokens Acme has now, so `releaseAcmeCloudflareTokens` (call it from `test.afterEach`) can revoke those
+ * saved after it. `clean: true` first revokes every deploy token left in Acme, for a test that needs none.
  */
 export async function holdAcmeCloudflareTokens(options: { clean?: boolean } = {}): Promise<void> {
   if (held) return;
-  const started = Date.now();
-  for (;;) {
-    try {
-      mkdirSync(LOCK, { recursive: false });
-      break;
-    } catch {
-      try {
-        if (Date.now() - statSync(LOCK).mtimeMs > STALE_MS) rmSync(LOCK, { recursive: true, force: true });
-      } catch {
-        // released between the two calls
-      }
-      await new Promise((done) => setTimeout(done, 250));
-    }
-  }
-  test.info().setTimeout(test.info().timeout + (Date.now() - started));
-  try {
-    const orgId = await acmeId();
-    if (options.clean) await revoke(orgId, await deployTokens(orgId));
-    held = { orgId, before: new Set((await deployTokens(orgId)).map((t) => t.tokenRef)) };
-  } catch (error) {
-    rmSync(LOCK, { recursive: true, force: true });
-    throw error;
-  }
+  const orgId = await acmeId();
+  if (options.clean) await revoke(orgId, await deployTokens(orgId));
+  held = { orgId, before: new Set((await deployTokens(orgId)).map((t) => t.tokenRef)) };
 }
 
-/** Revokes the deploy tokens saved while the turn was held, then lets the next spec go. Safe to call when not held. */
+/** Revokes the deploy tokens saved since `holdAcmeCloudflareTokens`. Safe to call when nothing is held. */
 export async function releaseAcmeCloudflareTokens(): Promise<void> {
   if (!held) return;
   const { orgId, before } = held;
   held = null;
-  try {
-    await revoke(
-      orgId,
-      (await deployTokens(orgId)).filter((t) => !before.has(t.tokenRef)),
-    );
-  } finally {
-    rmSync(LOCK, { recursive: true, force: true });
-  }
+  await revoke(
+    orgId,
+    (await deployTokens(orgId)).filter((t) => !before.has(t.tokenRef)),
+  );
 }

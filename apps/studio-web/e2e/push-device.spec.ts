@@ -10,9 +10,12 @@
 // The click handler itself (focus an open tab or open the link, never another origin) is proven in test/sw.node.test.ts:
 // a test can't click an OS notification. Axe passes on the control. /sw.js answers JavaScript, not index.html.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { WEB } from "./addresses.ts";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { currentProject, newProject } from "./shell-helpers.ts";
+
+const test = studioTest();
 
 async function signIn(page: Page) {
   await page.goto("/");
@@ -151,7 +154,7 @@ test.describe("Push on this device (story 12.6)", () => {
     const cdp = await context.newCDPSession(page);
     const registrationId = new Promise<string>((resolveId) => {
       cdp.on("ServiceWorker.workerRegistrationUpdated", (event: { registrations: Array<{ registrationId: string; scopeURL: string; isDeleted: boolean }> }) => {
-        const reg = event.registrations.find((r) => r.scopeURL === "http://127.0.0.1:4173/" && !r.isDeleted);
+        const reg = event.registrations.find((r) => r.scopeURL === `${WEB}/` && !r.isDeleted);
         if (reg) resolveId(reg.registrationId);
       });
     });
@@ -159,7 +162,7 @@ test.describe("Push on this device (story 12.6)", () => {
     // Headless Chromium can't display notifications (showNotification answers "No notification permission" whatever
     // the context grants), so the real worker's showNotification is recorded instead of displayed. Everything before it,
     // the push event and the worker's payload checks, is the browser's own.
-    const worker = context.serviceWorkers().find((w) => w.url() === "http://127.0.0.1:4173/sw.js")!;
+    const worker = context.serviceWorkers().find((w) => w.url() === `${WEB}/sw.js`)!;
     await worker.evaluate(() => {
       const g = self as unknown as { registration: ServiceWorkerRegistration; __shown: Array<{ title: string; options: NotificationOptions }> };
       g.__shown = [];
@@ -169,7 +172,7 @@ test.describe("Push on this device (story 12.6)", () => {
     });
     const link = `/p/${project}/inbox/${proposalId}`;
     await cdp.send("ServiceWorker.deliverPushMessage", {
-      origin: "http://127.0.0.1:4173",
+      origin: WEB,
       registrationId: await registrationId,
       data: JSON.stringify({ title: "An agent suggested a change", url: link }),
     });
@@ -188,13 +191,13 @@ test.describe("Push on this device (story 12.6)", () => {
         title: "An agent suggested a change",
         body: "",
         tag: `studio-project:${project}`,
-        data: { url: `http://127.0.0.1:4173${link}` },
+        data: { url: `${WEB}${link}` },
         keys: ["data", "tag"],
       },
     ]);
     // An unexpected payload shows nothing more.
     await cdp.send("ServiceWorker.deliverPushMessage", {
-      origin: "http://127.0.0.1:4173",
+      origin: WEB,
       registrationId: await registrationId,
       data: JSON.stringify({ title: "Phish", url: "https://evil.example/p/x/inbox/y" }),
     });

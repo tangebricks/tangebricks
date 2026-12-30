@@ -4,10 +4,12 @@
 // project says what to do on a computer. axe, the tells and no sideways scroll hold on both.
 
 import { randomBytes } from "node:crypto";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { APIRequestContext, Cookie, Page } from "@playwright/test";
 import { measureTells } from "./tells.ts";
 import { PHONE_VIEWPORT, expectAxeClean, expectNoEditingSurface, expectNoHorizontalOverflow, settlePhone } from "./phone-guard.ts";
+
+const test = studioTest();
 
 /** A user of its own, in a fresh org, with two projects: one with a brick, a table and a workflow, and one empty. */
 async function signUpWithProjects(request: APIRequestContext): Promise<{ project: string; empty: string }> {

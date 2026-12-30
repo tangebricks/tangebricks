@@ -1,9 +1,11 @@
 // Story 7.8 (AD-1, AD-2): every existing page, selection, tab and filter has a real URL. Deep links, reload,
 // back/forward, `?proposal=`, old `?nav=` links and not-found, against the local servers. Each test works on a project
 // of its own (seeded below), so earlier specs cannot change what it sees.
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { e2eProjectToken } from "./project-token.ts";
+
+const test = studioTest();
 
 const PROJECT = `urls-${Date.now().toString(36)}`;
 

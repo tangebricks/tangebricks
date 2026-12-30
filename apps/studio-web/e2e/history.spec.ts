@@ -12,13 +12,15 @@
 // The deploy is real: the agent deploys revision 2 to preview through the deploy endpoint (the e2e backend's deploy
 // client is the in-memory fake), and the timeline reads it from the real activity endpoint.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { API, WEB } from "./addresses.ts";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { e2eOwnerApi, e2eProjectToken } from "./project-token.ts";
 import { holdAcmeCloudflareTokens, releaseAcmeCloudflareTokens } from "./acme-cloudflare-tokens.ts";
 import { countTells, measureTells } from "./tells.ts";
 
-const API = "http://127.0.0.1:8787";
+const test = studioTest();
+
 const STAMP = Date.now().toString(36);
 const PROJECT = `history-${STAMP}`;
 const EMPTY_PROJECT = `history-empty-${STAMP}`;
@@ -102,7 +104,7 @@ async function seed(page: Page): Promise<Seeded> {
   const orgs = (await e2eOwnerApi("/api/orgs", undefined, "GET")).body as { orgs?: Array<{ id: string; slug?: string }> };
   const acme = orgs.orgs?.find((o) => o.slug === "acme") ?? orgs.orgs?.[0];
   expect(acme, "Alice's org").toBeTruthy();
-  // The Cloudflare token lives only for this deploy: saved in its turn, revoked right after (acme-cloudflare-tokens.ts),
+  // The Cloudflare token lives only for this deploy: saved here, revoked right after (acme-cloudflare-tokens.ts),
   // so no new Acme project picks it up as its deploy target meanwhile.
   await holdAcmeCloudflareTokens();
   const saved = await e2eOwnerApi(`/api/orgs/${acme!.id}/cloudflare-tokens/verify-and-save`, {
@@ -160,7 +162,7 @@ async function envRevision(page: Page): Promise<number> {
 }
 
 test.describe("Story 8.7: History as one timeline", () => {
-  // Acme's deploy tokens are shared: this spec takes its turn (see acme-cloudflare-tokens.ts).
+  // Acme's deploy tokens are shared: each test revokes what it saved (see acme-cloudflare-tokens.ts).
   test.afterEach(releaseAcmeCloudflareTokens);
 
   test("one timeline; filter by author; revert to an earlier revision; undo; compare two; the audit log; reload on a row", async ({ page }) => {
@@ -443,7 +445,7 @@ test.describe("Story 8.7: History as one timeline", () => {
     await expectAxeClean(page, SETTINGS);
     await expectNoTells(page, SETTINGS);
 
-    const viewerContext = await browser.newContext({ baseURL: "http://127.0.0.1:4173", extraHTTPHeaders: { origin: "http://127.0.0.1:4173" } });
+    const viewerContext = await browser.newContext({ baseURL: WEB, extraHTTPHeaders: { origin: WEB } });
     const viewer = await viewerContext.newPage();
     await signIn(viewer, `/p/${PROJECT}/history`, { email: "viewer@example.com", password: "viewerpass123" });
     await expect(rows(viewer).first()).toBeVisible({ timeout: 15_000 });

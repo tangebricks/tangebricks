@@ -2,11 +2,14 @@
 // confirm), see both in the audit trail; switch to Production and see the lock with its reason and no edit actions; a
 // viewer sees the read-only reason; axe passes on the grid and the tells check on the tab.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { WEB } from "./addresses.ts";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { e2eAgentOpsWithReview } from "./project-token.ts";
 import { pickProject } from "./shell-helpers.ts";
 import { measureTells } from "./tells.ts";
+
+const test = studioTest();
 
 // A project of the spec's own, in Acme (so the seeded viewer sees it too). acme-saas is shared: earlier specs change
 // its bricks and deploy its sandbox, so a deploy here would land on whatever they left behind.
@@ -150,7 +153,7 @@ test.describe("Records tab (story 10.8)", () => {
     await expect(page.getByTestId("records-audit")).toHaveCount(0);
 
     // A viewer sees the read-only reason and no way to write.
-    const viewerContext = await browser.newContext({ baseURL: "http://127.0.0.1:4173", viewport: { width: 1440, height: 900 } });
+    const viewerContext = await browser.newContext({ baseURL: WEB, viewport: { width: 1440, height: 900 } });
     const viewer = await viewerContext.newPage();
     await signIn(viewer, "viewer@example.com", "viewerpass123");
     await pickProject(viewer, PROJECT);

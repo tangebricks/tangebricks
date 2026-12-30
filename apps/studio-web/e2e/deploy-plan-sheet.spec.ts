@@ -5,12 +5,14 @@
 // the same sheet; the Sandbox card's has no token line. A viewer can't open it from any of them, no "4/4" renders
 // anywhere, and axe and the tells check pass with the sheet open.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Browser, Page } from "@playwright/test";
 import { holdAcmeCloudflareTokens, releaseAcmeCloudflareTokens } from "./acme-cloudflare-tokens.ts";
 import { e2eOwnerApi } from "./project-token.ts";
 import { currentProject, newProject } from "./shell-helpers.ts";
 import { measureTells } from "./tells.ts";
+
+const test = studioTest();
 
 async function signIn(page: Page, email: string, password: string) {
   await page.goto("/");
@@ -41,7 +43,7 @@ async function asViewer(browser: Browser, path: string) {
 }
 
 test.describe("Deploy plan sheet (story 11.3)", () => {
-  // Acme's deploy tokens are shared: this spec takes its turn (see acme-cloudflare-tokens.ts).
+  // Acme's deploy tokens are shared: each test revokes what it saved (see acme-cloudflare-tokens.ts).
   test.afterEach(releaseAcmeCloudflareTokens);
 
   test("plans Preview from the top bar with honest checks, deploys it, and no viewer can open it", async ({ page, browser }) => {

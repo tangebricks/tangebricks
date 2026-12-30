@@ -1,5 +1,7 @@
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import { pickWorkflow } from "./shell-helpers.ts";
+
+const test = studioTest();
 
 test.describe("Test Workflow Trigger & Live Canvas Node Highlighting (Real Backend E2E)", () => {
   test("triggers a branching 4-node workflow from Studio against the real preview backend and transitions canvas nodes through Succeeded / Skipped / Failed with edge item counts", async ({

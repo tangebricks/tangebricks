@@ -3,10 +3,12 @@
 // sheet (story 10.2) and makes one revision; selecting a card puts the brick in the path (keeping the view) and a reload keeps both;
 // a viewer sees the lock and the reason with no turn-on action. Axe and the tells check run on the page.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { currentProject, newProject } from "./shell-helpers.ts";
 import { measureTells } from "./tells.ts";
+
+const test = studioTest();
 
 async function signIn(page: Page, email: string, password: string) {
   await page.goto("/");

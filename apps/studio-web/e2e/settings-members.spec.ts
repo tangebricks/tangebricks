@@ -4,12 +4,14 @@
 // and the last owner's are off for the owner, with theirs. A builder sees the table read-only, with the reason. Axe and
 // the tells check pass.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { API } from "./addresses.ts";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { e2eJoinOrg, e2eOwnerApi } from "./project-token.ts";
 import { measureTells } from "./tells.ts";
 
-const API = "http://127.0.0.1:8787";
+const test = studioTest();
+
 const PROJECT = "acme-saas";
 
 async function signIn(page: Page, email: string, password: string) {

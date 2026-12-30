@@ -1,7 +1,9 @@
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import { addStep, chooseTrigger, newWorkflow } from "./canvas-helpers.ts";
 import { saveStep, selectStep } from "./inspector-helpers.ts";
 import { currentProject, newProject, pickProject } from "./shell-helpers.ts";
+
+const test = studioTest();
 
 test.describe("Connections & Secrets Center, Inline Inspector Secret Creation, and Zero-Leakage (Real Backend)", () => {
   test("creates secrets in Connections Center and inline from Inspector, binds sec_* handles, rotates & deletes with impact warning, persists across F5 reload, and leaks 0 plaintext bytes across DOM and APIs", async ({
