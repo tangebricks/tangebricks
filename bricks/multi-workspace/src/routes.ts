@@ -2,10 +2,10 @@ import { Hono } from "hono";
 import type { MiddlewareHandler } from "hono";
 import { z } from "zod";
 import { refuseApiKeyCaller, requirePermission, secondFactorOf, systemScope } from "@tangebricks/sdk";
-import type { WorkspaceDeletionGuard, D1Like } from "@tangebricks/sdk";
+import type { WorkspaceDeletionGuard, D1Like, TwoFactorRuleImpact } from "@tangebricks/sdk";
 import type { AuthUser, WorkspaceEnv, WorkspaceRole } from "./middleware.ts";
 import { WORKSPACE_PERMISSIONS } from "./permissions.ts";
-import { TWO_FACTOR_RULES, membershipWithRule, noRuleColumn, twoFactorRefusal } from "./two-factor-rule.ts";
+import { TWO_FACTOR_RULES, membershipWithRule, twoFactorRefusal } from "./two-factor-rule.ts";
 
 const CreateWorkspaceSchema = z.object({ name: z.string().trim().min(1).max(100) });
 /** The longest an invite may live: 90 days. */
@@ -19,7 +19,7 @@ const InviteSchema = z.object({
   // Optional: without it the invite never expires (as before).
   expiresInSeconds: z.number().int().min(MIN_INVITE_TTL_SECONDS).max(MAX_INVITE_TTL_SECONDS).optional(),
 });
-const TwoFactorRuleSchema = z.object({ rule: z.enum(TWO_FACTOR_RULES) });
+const TwoFactorRuleSchema = z.object({ rule: z.enum(TWO_FACTOR_RULES), stopApiKeys: z.boolean().default(false) });
 const SetRoleSchema = z.object({ role: z.enum(["owner", "admin", "member"]) });
 
 const err = (code: string, message: string) => ({ error: { code, message } });
@@ -115,6 +115,11 @@ export interface WorkspaceRoutesOptions {
    * subscription that a payment provider would keep charging for. A refusal answers 409 and nothing is deleted.
    */
   deletionGuard?: WorkspaceDeletionGuard;
+  /**
+   * Story 14.32: the API keys a new two-factor rule would stop (capability `two-factor-rule-impact`). The change answers 409
+   * with them until the request says `stopApiKeys: true`.
+   */
+  twoFactorRuleImpact?: TwoFactorRuleImpact;
 }
 
 /**
@@ -586,22 +591,28 @@ export function createWorkspaceRoutes(options: WorkspaceRoutesOptions = {}): Hon
     if (!uid) return c.json(err("UNAUTHORIZED", "Unauthorized"), 401);
     const workspaceId = c.req.param("id");
     try {
-      const membership = await membershipOf(c.env.DB, workspaceId, uid, "workspace two-factor rule permission check");
+      const membership = await membershipWithRule(c.env.DB, "workspace two-factor rule permission check", workspaceId, uid);
       if (!membership) return c.json(err("NOT_FOUND", "Workspace not found"), 404);
       if (membership.suspended) return c.json(SUSPENDED, 403);
       const denied = await checkPermission(c, "workspace.set_two_factor", uid, workspaceId, membership.role);
       if (denied) return denied;
       const body = TwoFactorRuleSchema.safeParse(await c.req.json().catch(() => ({})));
-      if (!body.success) return c.json(err("VALIDATION_ERROR", "rule must be off, admins or everyone"), 400);
+      if (!body.success) return c.json(err("VALIDATION_ERROR", "rule must be off, admins or everyone; stopApiKeys must be true or false"), 400);
       const own = secondFactorOf(c, uid);
       if (!(await own?.enabled())) return c.json(err("TWO_FACTOR_SETUP_REQUIRED", "Turn on two-factor sign-in for your own account first"), 403);
       if (!(await own?.provenRecently())) return c.json(err("SIGN_IN_AGAIN", "Changing this needs a recent sign-in: sign in again, then retry"), 403);
+      if (membership.two_factor_rule === undefined) return c.json(err("NOT_SUPPORTED", "This app's workspace tables cannot hold the rule"), 409);
+      // Story 14.32: an integration that would stop is named before the change, not found broken after it.
+      const apiKeys = body.data.stopApiKeys ? [] : ((await options.twoFactorRuleImpact?.stoppedBy(c.env.DB, workspaceId, body.data.rule)) ?? []);
+      if (apiKeys.length > 0) {
+        const message = `${apiKeys.length} API key(s) would stop until the person who created them turns on two-factor sign-in; send stopApiKeys: true to go on`;
+        return c.json({ ...err("API_KEYS_WOULD_STOP", message), apiKeys }, 409);
+      }
       await c.env.DB.prepare("UPDATE mw_workspaces SET two_factor_rule = ? WHERE id = ? AND suspended = 0").bind(body.data.rule, workspaceId).run();
       const now = await membershipWithRule(c.env.DB, "workspace two-factor rule read back", workspaceId, uid);
       if (now?.two_factor_rule !== body.data.rule) return c.json(err("CONFLICT", "The workspace changed meanwhile; try again"), 409);
       return c.json({ rule: body.data.rule });
     } catch (error) {
-      if (noRuleColumn(error)) return c.json(err("NOT_SUPPORTED", "This app's workspace tables cannot hold the rule"), 409);
       console.error("PUT /workspaces/:id/two-factor:", error);
       return c.json({ error: "Internal error" }, 500);
     }

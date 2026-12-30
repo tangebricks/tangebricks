@@ -7,6 +7,7 @@ import { conformanceContext, CONFORMANCE_USER } from "../../multi-workspace/test
 import m0001 from "../migrations/0001_public_api_keys.sql?raw";
 import m0002 from "../migrations/0002_key_role_and_creator.sql?raw";
 import m0003 from "../migrations/0003_key_idempotency.sql?raw";
+import m0004 from "../migrations/0004_key_membership.sql?raw";
 import mw0001 from "../../multi-workspace/migrations/0001_multi_workspace.sql?raw";
 import { apiKeyIdentity, createApiKeyRoutes, type ApiKeyEnv } from "../src/index.ts";
 
@@ -70,7 +71,7 @@ describe("public-api-keys: racing creates and keys across workspaces", () => {
   beforeEach(async () => {
     for (const table of ["key_api_keys", "mw_members", "mw_workspaces", "mw_invites", "px_rate_limits"])
       await db.prepare(`DROP TABLE IF EXISTS ${table}`).run();
-    for (const m of [m0001, m0002, m0003, PX_RATE_LIMITS_DDL]) await applyMigration(db, m);
+    for (const m of [m0001, m0002, m0003, m0004, PX_RATE_LIMITS_DDL]) await applyMigration(db, m);
   });
 
   const create = (body: unknown, headers: Record<string, string> = {}) =>

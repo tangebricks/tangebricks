@@ -48,6 +48,8 @@ ignored: no authentication and no 401, so those routes behave exactly as they do
   `apikey:<keyId>`. The verified request context is
   `{ userId: "apikey:<keyId>", workspaceId: <the key's workspace>, role: <the key's role> }`. The session identity
   does not run.
+- **The two-factor rule:** if the workspace requires two-factor sign-in of the key's creator and they have not turned it
+  on, a key that is otherwise valid gets `403 API_KEY_CREATOR_TWO_FACTOR_REQUIRED`. See below.
 - **Unknown, revoked or expired key, or a creator who lost the rights to it:** `401 { error: { code: "INVALID_API_KEY", message } }`. The
   request never falls through to the session, even when a session is sent alongside. A malformed `X-API-Key` header,
   or two different keys in one request, gets the same answer.
@@ -79,8 +81,27 @@ Any other scope list is refused with `400`. A brick that wants finer checks can 
   inbound-webhook subscriptions, endpoints and secret rotation, SSO connections, and the workspace routes.
 - Each time a key is used, its creator must still be a member of the key's workspace, at or above the key's role.
   If the creator was removed, or demoted below the key's role, the key is refused with `401 INVALID_API_KEY`. This is
-  the same rule that 1.10 applies to invites. Keys created before migration `0002` have no recorded creator, so they
+  the same rule that 1.10 applies to invites. After a demotion the key works again once they have the role again. Keys created before migration `0002` have no recorded creator, so they
   are refused. Mint new ones.
+
+- A key ends with the membership it was made in (story 14.32), however that ended: removal, leaving, or a deleted account or
+  workspace. If the creator joins again, their old keys stay ended. The key stores the membership's `joined_at` in
+  `member_since`. A key from before migration `0004` has none, so its creation time is compared: it goes on if it was made
+  during the creator's current membership. An app that keeps its members behind a view (`docs/adopting-existing-tables.md`)
+  must give a `joined_at` as described there: without one a key is checked against its creator's current membership only.
+- `GET /api/api-keys` shows what stops a key as `stopped_reason`: `membership_ended`, `creator_role`, `creator_two_factor` or
+  `null`. A key with no recorded creator shows as `membership_ended`. Whoever may list keys (owners and admins, or a role you
+  gave `api_keys.read`) can thus see that a colleague lacks the two-factor sign-in the workspace requires.
+- A key does not end when its creator changes their password, signs out everywhere or turns two-factor off in a workspace
+  without the rule. Revoke it if its secret may be known to someone else.
+
+## The workspace's two-factor rule (story 14.32)
+
+multi-workspace lets an owner require two-factor sign-in of owners and admins, or of everyone. A key follows it through its
+creator, by the creator's role now, with no grace period, exactly as for a person. It works again as soon as the creator turns
+two-factor on, and the same person cannot create a key before that. The owner who sets the rule is told first which keys would
+stop. Nobody is told when the creator turns their own two-factor off, or when a member without it becomes an admin under the
+`admins` rule; `stopped_reason` shows it. For an integration that must not depend on one person's settings, let someone who has two-factor on create the key.
 
 ## Creating a key
 

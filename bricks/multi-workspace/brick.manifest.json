@@ -149,6 +149,10 @@
           "deletionGuard": {
             "$capability": "workspace-deletion-guard.subscriptionDeletionGuard",
             "requiredWhen": "provided"
+          },
+          "twoFactorRuleImpact": {
+            "$capability": "two-factor-rule-impact.apiKeyRuleImpact",
+            "requiredWhen": "provided"
           }
         }
       }

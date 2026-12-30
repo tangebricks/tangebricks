@@ -1,5 +1,7 @@
 import type { D1Like } from "@tangebricks/sdk";
-import { findWorkspaceMembership, global, scoped } from "@tangebricks/sdk";
+import { scoped, twoFactorRuleCovers, usersWithTwoFactor } from "@tangebricks/sdk";
+import { ROLE_RANK, creatorMembership, isExpired, keysToManage, keysWithCreator, membershipEnded, stopReasons } from "./creator.ts";
+import type { KeyRow, KeyStopReason, KeyWithCreator } from "./creator.ts";
 
 function toHex(buffer: ArrayBuffer | Uint8Array): string {
   const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
@@ -17,9 +19,6 @@ async function sha256Hex(input: string): Promise<string> {
 
 /** The workspace role a key acts with. There are no owner keys. */
 export type ApiKeyRole = "member" | "admin";
-
-/** Workspace role order, used for the creation ceiling and the creator re-check at authentication. */
-const ROLE_RANK: Record<string, number> = { member: 1, admin: 2, owner: 3 };
 
 /** Workspace roles that may create, list and revoke keys. */
 export const KEY_MANAGER_ROLES: readonly string[] = Object.freeze(["owner", "admin"]);
@@ -56,7 +55,12 @@ export interface ApiKeyRecord {
   last_used_at: string | null;
   expires_at: string | null;
   created_at: string;
+  /** Story 14.32: why the key is refused although it is neither revoked nor expired; null while nothing stops it. */
+  stopped_reason: KeyStopReason | null;
 }
+
+/** What `checkKey` answers. Only a key that would work otherwise is told that its creator needs two-factor sign-in. */
+export type KeyCheck = ({ ok: true } & AuthenticatedApiKey) | { ok: false; reason: "invalid" | "creator_two_factor" };
 
 /** A key that passed authentication, with the suspension state of its workspace. */
 export interface AuthenticatedApiKey {
@@ -87,21 +91,6 @@ export type CreateKeyResult =
   | { ok: true; replayed: true; rawKey: null; key: ApiKeyRecord }
   | { ok: false; error: string; code: number; errorCode: string };
 
-interface KeyRow {
-  id: string;
-  workspace_id: string;
-  key_prefix: string;
-  name: string;
-  scopes_json: string;
-  role: string;
-  created_by: string | null;
-  revoked: number;
-  last_used_at: string | null;
-  expires_at: string | null;
-  created_at: string;
-  idempotency_request?: string | null;
-}
-
 /** The stored scopes, or null when the stored value is not a JSON array of strings. */
 function parseScopes(json: string): string[] | null {
   try {
@@ -112,7 +101,7 @@ function parseScopes(json: string): string[] | null {
   }
 }
 
-function toRecord(row: KeyRow): ApiKeyRecord {
+function toRecord(row: KeyRow, stopped: KeyStopReason | null = null): ApiKeyRecord {
   return {
     id: row.id,
     workspace_id: row.workspace_id,
@@ -125,6 +114,7 @@ function toRecord(row: KeyRow): ApiKeyRecord {
     last_used_at: row.last_used_at,
     expires_at: row.expires_at,
     created_at: row.created_at,
+    stopped_reason: stopped,
   };
 }
 
@@ -137,7 +127,8 @@ export class ApiKeyService {
 
   /**
    * Generates a new API key. The rawKey is returned ONLY on creation and never stored; only its SHA-256 hash is.
-   * The creator must be an owner or admin of the workspace, and the key's role can never exceed the creator's.
+   * The creator must be an owner or admin of the workspace who meets its two-factor rule, and the key's role can never
+   * exceed the creator's. The key belongs to the creator's current membership and ends with it.
    */
   async createKey(workspaceId: string, input: CreateKeyInput): Promise<CreateKeyResult> {
     const name = input.name.trim();
@@ -166,7 +157,7 @@ export class ApiKeyService {
 
     // The request's fingerprint: a retry must ask for the same key to get it back.
     const request = input.idempotencyKey ? await sha256Hex(JSON.stringify([name, scopes, role, input.expiresDays ?? null, input.creator.userId])) : undefined;
-    const settle = (row: KeyRow): CreateKeyResult => {
+    const settle = (row: KeyWithCreator): CreateKeyResult => {
       if (row.idempotency_request !== request) {
         return { ok: false, error: "This Idempotency-Key was already used for a different API key", code: 409, errorCode: "IDEMPOTENCY_KEY_REUSED" };
       }
@@ -180,9 +171,31 @@ export class ApiKeyService {
           errorCode: "IDEMPOTENCY_KEY_USED_BY_REVOKED_KEY",
         };
       }
+      if (membershipEnded(row)) {
+        return {
+          ok: false,
+          error: "The API key made with this Idempotency-Key ended with its creator's membership; send a new Idempotency-Key to create another",
+          code: 409,
+          errorCode: "IDEMPOTENCY_KEY_USED_BY_REVOKED_KEY",
+        };
+      }
       return { ok: true, replayed: true, rawKey: null, key: toRecord(row) };
     };
-    const findByIdempotencyKey = () => scoped(this.db, workspaceId).first<KeyRow>("key_api_keys", "idempotency_key = ?", [input.idempotencyKey]);
+    const findByIdempotencyKey = async () =>
+      (await keysToManage(this.db, "k.workspace_id = ? AND k.idempotency_key = ?", [workspaceId, input.idempotencyKey!]))[0];
+    // Read before the key is stored: if the membership ends in between, the key is already ended.
+    const membership = await creatorMembership(this.db, workspaceId, input.creator);
+    // Their role as it is now: the caller's was read earlier in the request.
+    if (!membership || !KEY_MANAGER_ROLES.includes(membership.role))
+      return { ok: false, error: "Only a workspace owner or admin can create API keys", code: 403, errorCode: "FORBIDDEN" };
+    if (twoFactorRuleCovers(membership.two_factor_rule, membership.role) && (await usersWithTwoFactor(this.db, [input.creator.userId])).size === 0) {
+      return {
+        ok: false,
+        error: "This workspace requires two-factor sign-in: turn it on for your account first",
+        code: 403,
+        errorCode: "TWO_FACTOR_SETUP_REQUIRED",
+      };
+    }
     if (input.idempotencyKey) {
       const existing = await findByIdempotencyKey();
       if (existing) return settle(existing);
@@ -208,6 +221,7 @@ export class ApiKeyService {
         scopes_json: JSON.stringify(scopes),
         role,
         created_by: input.creator.userId,
+        member_since: membership.joined_at,
         revoked: 0,
         expires_at: expiresAt,
         created_at: now,
@@ -239,31 +253,33 @@ export class ApiKeyService {
         last_used_at: null,
         expires_at: expiresAt,
         created_at: now,
+        stopped_reason: null,
       },
     };
   }
 
   /**
-   * Authenticates an API key by its hash. Returns null when the key is unknown, revoked or expired, or when its creator
-   * is no longer a member of the key's workspace at or above the key's role, or when its stored scopes are corrupt.
-   * Does not record the use; see `touch`. Throws when the database fails (the caller answers 503, never the session).
+   * Authenticates an API key by its hash. `invalid` when the key is unknown, revoked or expired, when its creator is no longer
+   * in the membership it was made in or has fallen below the key's role, or when its stored scopes are corrupt.
+   * `creator_two_factor` when only the workspace's two-factor rule stops it (story 14.32). One query, and one more only when
+   * the workspace has a rule that covers the creator. Does not record the use; see `touch`. Throws when the database fails
+   * (the caller answers 503, never the session).
    */
+  async checkKey(rawKey: string): Promise<KeyCheck> {
+    const invalid: KeyCheck = { ok: false, reason: "invalid" };
+    if (!rawKey || !rawKey.startsWith("sk_live_") || rawKey.length < 32) return invalid;
+
+    const [row] = await keysWithCreator(this.db, "k.key_hash = ? AND k.revoked = 0", [await sha256Hex(rawKey)]);
+    if (!row || isExpired(row) || parseScopes(row.scopes_json) === null) return invalid;
+    const [stopped] = await stopReasons(this.db, [row]);
+    if (stopped) return stopped === "creator_two_factor" ? { ok: false, reason: stopped } : invalid;
+    return { ok: true, key: toRecord(row), workspaceSuspended: Boolean(row.workspace_suspended) };
+  }
+
+  /** `checkKey`, or null for a key that is refused for any reason. */
   async authenticate(rawKey: string): Promise<AuthenticatedApiKey | null> {
-    if (!rawKey || !rawKey.startsWith("sk_live_") || rawKey.length < 32) return null;
-
-    const keyHash = await sha256Hex(rawKey);
-    const row = await global(this.db, "key_api_keys", "authenticate incoming API key by key hash").first<KeyRow>("key_hash = ? AND revoked = 0", [keyHash]);
-    if (!row) return null;
-    if (row.expires_at && !(new Date(row.expires_at).getTime() > Date.now())) return null;
-    if (parseScopes(row.scopes_json) === null) return null;
-
-    // The creator re-check (the same rule as invites): one lookup on the membership primary key.
-    if (!row.created_by) return null;
-    const creator = await findWorkspaceMembership(this.db, row.workspace_id, row.created_by);
-    if (!creator) return null;
-    if ((ROLE_RANK[creator.role] ?? 0) < (ROLE_RANK[row.role] ?? Number.POSITIVE_INFINITY)) return null;
-
-    return { key: toRecord(row), workspaceSuspended: creator.suspended };
+    const check = await this.checkKey(rawKey);
+    return check.ok ? { key: check.key, workspaceSuspended: check.workspaceSuspended } : null;
   }
 
   /** `authenticate`, returning only the key. */
@@ -296,10 +312,11 @@ export class ApiKeyService {
   }
 
   /**
-   * Lists masked API keys in a workspace.
+   * Lists masked API keys in a workspace, each with what stops it now, if anything.
    */
   async listKeys(workspaceId: string): Promise<ApiKeyRecord[]> {
-    const rows = await scoped(this.db, workspaceId).select<KeyRow>("key_api_keys", undefined, [], { orderBy: "created_at DESC" });
-    return rows.map(toRecord);
+    const rows = await keysToManage(this.db, "k.workspace_id = ?", [workspaceId]);
+    const stopped = await stopReasons(this.db, rows);
+    return rows.map((row, i) => toRecord(row, row.revoked === 1 || isExpired(row) ? null : stopped[i]));
   }
 }
