@@ -13,7 +13,7 @@ More in the brick's [README](../../bricks/core-auth/README.md).
 ## Maturity
 
 - Tier: **production** (what the tiers mean: [maturity tiers](../maturity-tiers.md)).
-- Blockers: `ROUTE_PERMISSIONS_UNCHECKED`.
+- Blockers: none.
 
 ## HTTP routes
 
