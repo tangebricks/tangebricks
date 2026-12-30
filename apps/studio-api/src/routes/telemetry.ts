@@ -2,8 +2,8 @@
 import { Hono } from "hono";
 import { PROJECT_SLUG_PATTERN } from "@tangebricks/blueprint";
 import { getBlueprintStub } from "../blueprint-stub.ts";
-import { signingSecretNotConfigured, studioProjectSecret } from "../project-signing.ts";
-import { idCollisionResponse, refusedWriteAs409, studioTelemetryScope } from "../telemetry-scope.ts";
+import { reporterOf, reporterOfOrg, secretsToCallApp, signingSecretNotConfigured } from "../project-signing.ts";
+import { idCollisionResponse, refuseReportOfGoneProject, refusedWriteAs409, studioTelemetryScope } from "../telemetry-scope.ts";
 import { authorizeProjectAccess, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
@@ -47,12 +47,11 @@ export function createTelemetryRoutes() {
     // (or with the shared root secret) does not verify on this project's URL.
     // Story 1.17: the webhook signature is domain-separated (px-telemetry-webhook/v1), so a control-plane signature never
     // verifies here, and the reverse.
-    const telemetrySecret = await studioProjectSecret(c.env, project, "telemetry-webhook");
-    if (!telemetrySecret) return signingSecretNotConfigured();
+    // Story 14.37: the secret is the project's, not the name's (project-signing.ts).
     const rawBody = await c.req.raw.text();
-
-    const validSig = await verifyTelemetryWebhook(rawBody, signatureHeader, telemetrySecret);
-    if (!validSig) {
+    const reporter = await reporterOf(c.env, project, (secret) => verifyTelemetryWebhook(rawBody, signatureHeader, secret));
+    if (reporter === "not-configured") return signingSecretNotConfigured();
+    if (!reporter) {
       return c.json(
         {
           error: {
@@ -146,6 +145,12 @@ export function createTelemetryRoutes() {
       }
       throw error;
     }
+    const gone = await refuseReportOfGoneProject(db, project, reporter, {
+      runs: payload.run ? [payload.run.runId] : [],
+      events: persistedEvents.map((ev) => ev.eventId),
+      logs: persistedLogs.map((log) => log.logId),
+    });
+    if (gone) return gone;
 
     const stub = getBlueprintStub(c.env, project);
     const doRes = await stub.fetch(`http://blueprint-do/telemetry?project=${encodeURIComponent(project)}`, {
@@ -153,6 +158,7 @@ export function createTelemetryRoutes() {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         project,
+        orgId: reporter.orgId,
         run: payload.run,
         events: persistedEvents,
         logs: persistedLogs,
@@ -334,8 +340,9 @@ export function createTelemetryRoutes() {
     }
     const workerUrl = target.worker_url;
 
-    const telemetrySecret = await studioProjectSecret(c.env, project, "control-plane");
-    if (!telemetrySecret) {
+    const reporter = await reporterOfOrg(db, project, authz.orgId);
+    const signWith = await secretsToCallApp(c.env, project, authz.orgId, targetEnv);
+    if (signWith.length === 0) {
       return signingSecretNotConfigured();
     }
     const pullUrl = new URL("/__px/events", workerUrl);
@@ -343,10 +350,10 @@ export function createTelemetryRoutes() {
     pullUrl.searchParams.set("after", String(after));
     pullUrl.searchParams.set("limit", String(limit));
 
-    const pullRes = await fetch(pullUrl.toString(), {
-      method: "GET",
-      headers: await signControlPlaneRequest(telemetrySecret, "GET", pullUrl),
-    });
+    const pull = async (secret: string) => fetch(pullUrl.toString(), { method: "GET", headers: await signControlPlaneRequest(secret, "GET", pullUrl) });
+    let pullRes = await pull(signWith[0]!);
+    // Story 14.37: an app that was not deployed since the upgrade still checks with the secret it was deployed with.
+    if (pullRes.status === 401 && signWith[1]) pullRes = await pull(signWith[1]);
 
     if (!pullRes.ok) {
       return c.json(
@@ -386,6 +393,11 @@ export function createTelemetryRoutes() {
       }
     });
     if (reconcileRefused) return reconcileRefused;
+    const gone = await refuseReportOfGoneProject(db, project, reporter, {
+      runs: pulledRuns.map((run) => run.runId),
+      events: persistedEvents.map((ev) => ev.eventId),
+    });
+    if (gone) return gone;
 
     const stub = getBlueprintStub(c.env, project);
     await stub.fetch(`http://blueprint-do/telemetry?project=${encodeURIComponent(project)}`, {

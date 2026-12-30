@@ -68,8 +68,8 @@ export async function claimProject(db: D1Like, project: string, orgId: string): 
   // A delete writes its purge marker as it removes the row, so the insert asks for the marker once more.
   await db
     .prepare(
-      `INSERT INTO projects (project_id, org_id, current_revision, semantic_hash, updated_at)
-       SELECT ?1, ?2, 0, ?3, ?4 WHERE NOT EXISTS (SELECT 1 FROM studio_project_purges WHERE project_id = ?1)
+      `INSERT INTO projects (project_id, org_id, current_revision, semantic_hash, updated_at, unique_id)
+       SELECT ?1, ?2, 0, ?3, ?4, lower(hex(randomblob(16))) WHERE NOT EXISTS (SELECT 1 FROM studio_project_purges WHERE project_id = ?1)
        ON CONFLICT(project_id) DO NOTHING`,
     )
     .bind(project, orgId, semanticHash(createEmptyBlueprint(project)), new Date().toISOString())

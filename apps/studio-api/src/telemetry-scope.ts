@@ -4,6 +4,8 @@ import { STUDIO_PREVIEW_WORKSPACE } from "./preview-workspace.ts";
 import type { D1Like } from "@tangebricks/sdk";
 import { TelemetryWriteRefusedError, ensureTelemetryTables } from "@tangebricks/telemetry";
 import type { TelemetryScope } from "@tangebricks/telemetry";
+import { projectRemoved } from "./project-claim.ts";
+import type { Reporter } from "./project-signing.ts";
 
 /**
  * The scope of every telemetry read in Studio (story 1.4): the project the caller is authorised for, and, when the caller
@@ -39,6 +41,30 @@ export const idCollisionResponse = (claim: { table: string; id: string }) =>
     },
     { status: 409 },
   );
+
+/**
+ * Story 14.37: asked once the rows of a report are written. A project deleted while they were being written may have been
+ * emptied before the last of them, and its name may be another project's by now: the rows are taken out again and the report
+ * is answered 404. Null when the project is still the one that reported.
+ */
+export async function refuseReportOfGoneProject(
+  db: D1Like,
+  project: string,
+  reporter: Reporter | null,
+  written: { runs: readonly string[]; events: readonly string[]; logs?: readonly string[] },
+): Promise<Response | null> {
+  if (await reporter?.stillThere()) return null;
+  const remove = (table: string, column: string, ids: readonly string[]) =>
+    ids.map((id) => db.prepare(`DELETE FROM ${table} WHERE project_id = ? AND ${column} = ?`).bind(project, id));
+  const removals = [
+    ...remove("px_runs", "run_id", written.runs),
+    ...remove("px_step_events", "event_id", written.events),
+    ...remove("px_logs", "log_id", written.logs ?? []),
+  ];
+  if (removals.length > 0) await db.batch(removals);
+  const { status, error } = projectRemoved(project);
+  return Response.json({ error }, { status });
+}
 
 /** Runs a group of telemetry writes, answering 409 for a refused write instead of letting it become a 500. */
 export async function refusedWriteAs409(write: () => Promise<void>): Promise<Response | null> {

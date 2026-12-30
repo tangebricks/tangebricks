@@ -29,7 +29,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { deriveWorkerAccessKey } from "../apps/studio-api/src/index.ts";
+import { projectSecrets } from "../apps/studio-api/src/project-signing.ts";
 import type { StudioDeployOptions } from "../apps/studio-api/src/index.ts";
 import {
   STUDIO_TEST_NAME_POLICY,
@@ -2059,8 +2059,7 @@ export async function runAgentBench(deps: AgentBenchDeps): Promise<RunRecord> {
     throw new BenchRefusal(`the ledger lists ${live.length} resource(s) not yet removed (${live.map((e) => e.name).join(", ")}): run with --teardown first`);
   const project = studioTestProject(ledger.suffix);
   const ownPrefix = `px-${project}-`;
-  const accessKey = await deriveWorkerAccessKey(deps.rootSecret, project, "preview");
-  const secrets: Record<string, string> = { token, accountId, rootSecret: deps.rootSecret, accessKeyPreview: accessKey };
+  const secrets: Record<string, string> = { token, accountId, rootSecret: deps.rootSecret };
   const hide = (text: string) => createRedactor(Object.values(secrets))(text);
   const say = (line: string) => log(hide(line));
 
@@ -2181,6 +2180,8 @@ export async function runAgentBench(deps: AgentBenchDeps): Promise<RunRecord> {
     });
     const { session, orgId } = connected;
     secrets.session = session;
+    const accessKey = await (await projectSecrets(studio.env, project, orgId))!.accessKey("preview");
+    secrets.accessKeyPreview = accessKey;
     const issued = await call(
       "POST",
       `/api/orgs/${orgId}/mcp-tokens`,

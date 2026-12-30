@@ -3462,8 +3462,8 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
     if (!existing) {
       const claim = await db
         .prepare(
-          `INSERT INTO projects (project_id, org_id, current_revision, semantic_hash, updated_at)
-           VALUES (?, ?, 0, ?, ?)
+          `INSERT INTO projects (project_id, org_id, current_revision, semantic_hash, updated_at, unique_id)
+           VALUES (?, ?, 0, ?, ?, lower(hex(randomblob(16))))
            ON CONFLICT(project_id) DO NOTHING`,
         )
         .bind(projectSlug, orgId, semanticHash(emptyState), nowIso)
@@ -3801,8 +3801,8 @@ export async function ensureDefaultTestAuth(env: StudioApiEnv): Promise<{
     // A token is only ever issued for a project that has a row (story 16), so the seed token's project has one too.
     db
       .prepare(
-        `INSERT OR IGNORE INTO projects (project_id, org_id, current_revision, semantic_hash, updated_at)
-         VALUES (?, ?, 0, ?, ?)`,
+        `INSERT OR IGNORE INTO projects (project_id, org_id, current_revision, semantic_hash, updated_at, unique_id)
+         VALUES (?, ?, 0, ?, ?, lower(hex(randomblob(16))))`,
       )
       .bind(DEFAULT_TEST_PROJECT_ID, orgId, semanticHash(createEmptyBlueprint(DEFAULT_TEST_PROJECT_ID)), nowIso),
   ]);

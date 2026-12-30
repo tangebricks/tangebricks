@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "vitest";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
-import { createStudioApiApp, deriveWorkerAccessKey } from "../../apps/studio-api/src/index.ts";
+import { createStudioApiApp } from "../../apps/studio-api/src/index.ts";
 import { createFakeCloudflare } from "../../packages/deploy/test/support/fake-cloudflare.ts";
 import { KEY_HEADER } from "../../packages/deploy/src/worker/gate.ts";
 import { LIVE_PROOF_BRICK_SECRETS, coreAuthProofOps, liveProofOps, nodeBundler } from "../live-studio-deploy.ts";
@@ -105,7 +105,7 @@ describe("the live script's real bundle", () => {
         expect(fake.metadataOf(`px-${project}-preview`)).not.toHaveProperty("compatibility_flags");
 
         // the same text in a real workerd, with the bindings the upload gives it (D1, the derived access key, the environment)
-        const accessKey = await deriveWorkerAccessKey(ROOT, project, "preview");
+        const accessKey = fake.secretOf(`px-${project}-preview`, "POC_ACCESS_KEY")!;
         mf = new Miniflare(
           convertV4MiniflareOptions({
             modules: true,
@@ -199,7 +199,7 @@ describe("the live script's real bundle", () => {
       expect(fake.secretOf(script, "GITHUB_CLIENT_ID")).toBeUndefined();
 
       // the uploaded text in a real workerd with nodejs_compat and the bindings the upload gave it
-      const accessKey = await deriveWorkerAccessKey(ROOT, project, "preview");
+      const accessKey = fake.secretOf(`px-${project}-preview`, "POC_ACCESS_KEY")!;
       authMf = new Miniflare(
         convertV4MiniflareOptions({
           modules: true,

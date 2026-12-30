@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { readProjectLogs } from "../telemetry-reads.ts";
 import { PROJECT_SLUG_PATTERN } from "@tangebricks/blueprint";
 import { getBlueprintStub } from "../blueprint-stub.ts";
-import { signingSecretNotConfigured, studioProjectSecret } from "../project-signing.ts";
+import { projectSecrets, signingSecretNotConfigured } from "../project-signing.ts";
 import { authorizeProjectAccess, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
@@ -55,7 +55,7 @@ const handleStudioLogsRead = async (c: import("hono").Context<{ Bindings: Studio
     return c.json({ error: authz.error }, authz.status);
   }
 
-  const telemetrySecret = await studioProjectSecret(c.env, project, "control-plane");
+  const telemetrySecret = (await projectSecrets(c.env, project, authz.orgId))?.controlPlane;
   if (!telemetrySecret) {
     return signingSecretNotConfigured();
   }

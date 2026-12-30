@@ -43,6 +43,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bound to that id is not used and the readiness list asks for the choice again; new steps get an id no other step has.
   Runs and Test Step used the account of the app that was saved last instead. A key that was picked and later deleted now
   makes the step fail with its name, and readiness lists it.
+- **Studio: the secrets a deploy gives an app belong to the project, not to its name.** The secret an app signs its run reports
+  with, the one Studio signs its requests to the app with and the key of the app's access gate are now made for one project.
+  A project made later under the same name gets others, and Studio checks that a run report comes from the project it is
+  stored under. A new display name or another Cloudflare account changes nothing.
+  - **After the upgrade, deploy every environment once, production too.** An app keeps working and reporting until then with
+    the secrets it has; the deploy replaces them, also when nothing else changed. If you or a script use an app's access
+    key, it changes with that deploy.
+  - A script that made these secrets from the root secret and the project's name gets them from `projectSecrets`
+    (apps/studio-api/src/project-signing.ts) instead. A run report for a project that Studio does not have is refused.
+- **Studio: an edit is not answered as saved when its project was deleted and made again meanwhile**, and a secret or
+  connection that could not be saved because the project was deleted says so.
 - **Studio: a live change no longer makes the page show steps that are not the saved ones.** A change by someone else is applied
   only to the revision it was made on; after a gap the page loads the saved state again.
 - **Studio: more connection values are redacted from runs**: short secrets kept as text in nested fields (a PIN, a pass), user name and

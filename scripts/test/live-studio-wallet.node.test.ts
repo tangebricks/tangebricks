@@ -3,13 +3,13 @@ import { afterAll, describe, expect, test } from "vitest";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { applyMigration } from "../../packages/sdk/src/index.ts";
 import type { D1Like } from "../../packages/sdk/src/index.ts";
-import { createStudioApiApp, deriveWorkerAccessKey } from "../../apps/studio-api/src/index.ts";
+import { createStudioApiApp } from "../../apps/studio-api/src/index.ts";
 import { createFakeCloudflare } from "../../packages/deploy/test/support/fake-cloudflare.ts";
 import { KEY_HEADER } from "../../packages/deploy/src/worker/gate.ts";
 import { WORKFLOW_RUNS_PATH } from "../../packages/deploy/src/worker/proof-routes.ts";
 import { GRAPH_MIGRATIONS, TELEMETRY_MIGRATION, WORKFLOW_BINDING, WORKFLOW_CLASS } from "../../packages/deploy/src/worker/graph-run.ts";
 import { migrationsFrom } from "../../packages/deploy/src/provisioner/index.ts";
-import { deriveProjectSecret, signControlPlaneRequest } from "../../packages/telemetry/src/index.ts";
+import { signControlPlaneRequest } from "../../packages/telemetry/src/index.ts";
 import { FUNDED_MILLI, GRAPH_ID, LIVE_PROOF_BRICK_SECRETS, liveProofOps, liveProofRunPayload, nodeBundler } from "../live-studio-deploy.ts";
 import { createNodeStudioEnv } from "../lib/studio-node-env.ts";
 
@@ -83,8 +83,9 @@ describe("live step 5, offline: the signed run debits the funded workspace exact
     expect(storedGraph.workspace_id).toBe("__app__");
 
     const bundle = await nodeBundler({ project, envName: "production", files: files! });
-    const accessKey = await deriveWorkerAccessKey(ROOT, project, "production");
-    const controlPlaneSecret = await deriveProjectSecret(ROOT, project, "control-plane");
+    // the secrets Studio bound to the project's deployed Worker
+    const accessKey = fake.secretOf(`px-${project}-preview`, "POC_ACCESS_KEY")!;
+    const controlPlaneSecret = fake.secretOf(`px-${project}-preview`, "PX_TELEMETRY_SECRET")!;
     mf = new Miniflare(
       convertV4MiniflareOptions({
         modules: true,
