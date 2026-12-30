@@ -265,7 +265,7 @@ export function createRunRoutes({ catalog, appOptions, dataSchemas, app }: RunRo
     }
 
     // Leaving such a pin out would run its step for real, so nothing is run.
-    const shortenedPin = Object.keys(pinnedOutputsMap).find((id) => isShortened(pinnedOutputsMap[id]));
+    const shortenedPin = workflow.nodes.find((n) => isShortened(pinnedOutputsMap[n.id]))?.id;
     if (shortenedPin !== undefined) return shortenedOutput(shortenedPin);
 
     const runRequestPayload = {

@@ -400,7 +400,7 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
   },
   UPSTREAM_OUTPUT_UNAVAILABLE: {
     sentence: "The output of an earlier step isn't kept in full, so nothing was run.",
-    fix: "Run the whole workflow, or pin an output on the earlier step.",
+    fix: "Run the whole workflow again. For a step test, type the input instead.",
   },
   DEPLOYED_WORKFLOW_NOT_FOUND: { sentence: "This workflow isn't deployed there, so nothing was run.", fix: "Deploy the app, then run it again." },
   WORKFLOW_INVALID: { sentence: "The workflow has a problem, so nothing was run.", fix: "Fix the steps the details name, then run it again." },

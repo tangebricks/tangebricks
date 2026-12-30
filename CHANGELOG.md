@@ -41,10 +41,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **A rerun uses the data its run started with.** A rerun that is sent no `triggerPayload` now uses the source run's. Where
-  a step it runs reads that data and not all of it is kept (secret values are hidden, large data is shortened), the rerun is
-  refused with `TRIGGER_DATA_UNAVAILABLE` and nothing runs; send `triggerPayload`, or run the whole workflow. This holds in
+  a step it runs reads that data and not all of it is kept (secret values are hidden, large data is shortened), or reads a hidden value of an earlier step by an expression, the rerun is
+  refused (`TRIGGER_DATA_UNAVAILABLE`, `UPSTREAM_OUTPUT_UNAVAILABLE`) and nothing runs; send `triggerPayload`, or run the whole workflow. This holds in
   Studio and for `POST /__px/runs/rerun` of a deployed app.
-- **A run id is used once.** A second run or rerun with the same `runId` is refused with `RUN_ID_USED` (409) and runs no
+- **A run id is used once,** as long as its run is in the history. A second run or rerun with the same `runId` is refused with `RUN_ID_USED` (409) and runs no
   step, also when both arrive at the same moment. This holds for `POST /__px/runs` and `/__px/runs/rerun` too.
 - A workflow that can't run answers 422 `WORKFLOW_INVALID` with the reasons. A run asked to use the deployed workflow no
   longer runs the draft when there is none. A test of one step can't be rerun as a run.

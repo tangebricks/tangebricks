@@ -565,6 +565,11 @@ export function redactTelemetryPayload(value: unknown, options: RedactTelemetryO
     });
   };
 
+  // A secret can be a field's name too. Only long values: a short one is an ordinary word of a name.
+  const longSecrets = [...combinedSecrets].filter((s) => s.length >= 8);
+  const scrubKey = (key: string): string =>
+    key.length < 8 ? key : redactTelemetryString(key, { secretValues: longSecrets, valuePatterns: options.valuePatterns });
+
   const walk = (current: unknown): unknown => {
     if (current === null || current === undefined) return current;
     if (typeof current === "string") {
@@ -614,7 +619,7 @@ export function redactTelemetryPayload(value: unknown, options: RedactTelemetryO
         if (SECRET_KEY_REGEX.test(key) || secretFields.has(key) || secretFields.has(key.toLowerCase())) {
           result[key] = REDACTED_PLACEHOLDER;
         } else {
-          result[key] = walk(val);
+          result[scrubKey(key)] = walk(val);
         }
       }
       return result;

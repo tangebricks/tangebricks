@@ -68,6 +68,8 @@ const node = (id: string, type: string, data: Record<string, unknown>) => ({ id,
 const WORKFLOWS = [
   { id: "wf_reads", amount: "{{trigger.amount}}" },
   { id: "wf_plain", amount: "one" },
+  { id: "wf_inside", amount: "{{trigger.token.amount}}" },
+  { id: "wf_step", amount: "{{ steps . n_start . output . amount }}" },
 ].map(({ id, amount }) => ({
   id,
   name: id,
@@ -76,10 +78,12 @@ const WORKFLOWS = [
     node("n_start", "core.webhook", { path: `/${id}`, method: "post" }),
     node("n_pass", "core.noop", {}),
     node("n_debit", "core.format_template", { amount }),
+    node("n_end", "core.noop", {}),
   ],
   edges: [
     { id: "e1", source: "n_start", target: "n_pass" },
     { id: "e2", source: "n_pass", target: "n_debit" },
+    { id: "e3", source: "n_debit", target: "n_end" },
   ],
 }));
 
@@ -145,6 +149,37 @@ describe("a rerun and the data its run started with", () => {
       debits.length = 0;
       const again = await post(w, `runs/${first.body.runId}/rerun`, { fromNodeId: "n_debit", triggerPayload: undefined });
       expect(again.status, again.text).toBe(422);
+      expect(debits).toEqual([]);
+    }
+  });
+
+  it("keeps refusing after a rerun in between that reads none of it", async () => {
+    const w = await world();
+    const pinned = { usePinnedOutputs: true, pinnedOutputs: { n_start: { out: { trigger: "webhook", body: { amount: 99 } } } } };
+    const first = await run(w, "wf_reads", { triggerPayload: { amount: 25 } });
+    const other = await post(w, `runs/${first.body.runId}/rerun`, { fromNodeId: "n_debit", triggerPayload: { amount: 7 } });
+    const fromPin = await run(w, "wf_reads", { triggerPayload: { amount: 25 }, ...pinned });
+    for (const source of [other, fromPin]) {
+      const between = await post(w, `runs/${source.body.runId}/rerun`, { fromNodeId: "n_end" });
+      expect(between.body.runStatus, between.text).toBe("succeeded");
+      debits.length = 0;
+      const last = await post(w, `runs/${between.body.runId}/rerun`, { fromNodeId: "n_debit" });
+      expect([last.status, last.body.error?.code], last.text).toEqual([422, "TRIGGER_DATA_UNAVAILABLE"]);
+      expect(debits).toEqual([]);
+    }
+  });
+
+  it("refuses a field of a hidden object, and a hidden value of an earlier step", async () => {
+    const w = await world();
+    for (const [workflow, triggerPayload, code] of [
+      ["wf_inside", { token: { amount: 5 } }, "TRIGGER_DATA_UNAVAILABLE"],
+      ["wf_step", { amount: "Bearer abcdefghij1234" }, "UPSTREAM_OUTPUT_UNAVAILABLE"],
+    ] as const) {
+      const first = await run(w, workflow, { triggerPayload });
+      expect(first.body.runStatus, first.text).toBe("succeeded");
+      debits.length = 0;
+      const again = await post(w, `runs/${first.body.runId}/rerun`, { fromNodeId: "n_debit" });
+      expect([again.status, again.body.error?.code], again.text).toEqual([422, code]);
       expect(debits).toEqual([]);
     }
   });
@@ -217,6 +252,12 @@ describe("the input of a step test, and pins", () => {
     const res = await post(w, "workflows/wf_plain/nodes/n_debit/test-step");
     expect([res.status, res.body.error?.code], res.text).toEqual([422, "UPSTREAM_OUTPUT_UNAVAILABLE"]);
     expect((await post(w, "workflows/wf_plain/nodes/n_debit/test-step", { input: { typed: true } })).status).toBe(200);
+    const spaced = {
+      input: {},
+      config: { amount: "{{ steps . n_pass . out . note }}" },
+      upstreamSteps: { n_pass: { out: { __truncated: true, preview: "x" } } },
+    };
+    expect((await post(w, "workflows/wf_plain/nodes/n_debit/test-step", spaced)).body.error?.code).toBe("UPSTREAM_OUTPUT_UNAVAILABLE");
     // Nor from a pin: left out, the pinned step would run for real.
     debits.length = 0;
     const shortened = { out: { __truncated: true, originalBytes: 9000, preview: "x" } };
@@ -253,7 +294,7 @@ describe("the input of a step test, and pins", () => {
       },
       CONN_KEY,
     );
-    const res = await pin(w, JSON.stringify({ output: { echoed: "sent with stored_value_1234" } }));
+    const res = await pin(w, JSON.stringify({ output: { echoed: "sent with stored_value_1234", stored_value_1234: 1 }, sourceRunId: "stored_value_1234" }));
     expect(res.status, res.text).toBe(200);
     expect(res.text + JSON.stringify(await pins(w))).not.toContain("stored_value_1234");
   });

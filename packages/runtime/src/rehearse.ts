@@ -5,6 +5,7 @@ import {
   StepEventSchema,
   collectSecretKeyedValues,
   ensureTelemetryTables,
+  getRunRecord,
   insertStepEvent,
   isTelemetryPreviewTruncated,
   listStepEventsForRun,
@@ -23,7 +24,7 @@ import type { DryRunTracker } from "./dry-run.ts";
 import { isNotConfiguredExecutor } from "./not-configured-executor.ts";
 import { resolveStepExpressions } from "./expressions.ts";
 import { collectConnectionSecretValues, collectConnectionsMapSecrets, getRegisteredTokenUrlsByApp } from "./integration-executor.ts";
-import { triggerDataForRerun } from "./rerun-trigger.ts";
+import { hiddenOutputRead, triggerDataForRerun, triggerDataReplacedIn } from "./rerun-trigger.ts";
 import { GraphInvalidError, RunRefusedError, RuntimeGraphWorkflow, computeStrictUpstreamAncestors, isTenantWorkspaceId } from "./run.ts";
 import type { TelemetryRunOptions } from "./run.ts";
 
@@ -1027,15 +1028,18 @@ export type WorkflowRerunRequest = z.infer<typeof WorkflowRerunRequestSchema>;
 export class UpstreamOutputUnavailableError extends Error {
   readonly code = "UPSTREAM_OUTPUT_UNAVAILABLE" as const;
   readonly nodeId: string;
-  readonly reason: "missing_succeeded_output" | "output_truncated_16kb" | "dry_output_not_sent";
+  readonly reason: "missing_succeeded_output" | "output_truncated_16kb" | "dry_output_not_sent" | "hidden_value";
 
-  constructor(nodeId: string, reason: "missing_succeeded_output" | "output_truncated_16kb" | "dry_output_not_sent", message: string) {
+  constructor(nodeId: string, reason: "missing_succeeded_output" | "output_truncated_16kb" | "dry_output_not_sent" | "hidden_value", message: string) {
     super(message);
     this.name = "UpstreamOutputUnavailableError";
     this.nodeId = nodeId;
     this.reason = reason;
   }
 }
+
+/** Thrown when the source run was a test run or a test of one step: never a run of the workflow to go on from. */
+class TestRunNotRerunnableError extends Error {}
 
 /** Thrown when a rerun needs the source run's trigger data, was sent none, and it is not all kept. Nothing ran. */
 class TriggerDataUnavailableError extends Error {
@@ -1062,6 +1066,9 @@ export async function executeWorkflowRerun(rawInput: WorkflowRerunInput, options
       ...(options.telemetryProjectId ? { projectId: options.telemetryProjectId } : {}),
     });
   }
+  const scope = { workspaceId: request.workspaceId, ...(options.telemetryProjectId ? { projectId: options.telemetryProjectId } : {}) };
+  const source = db ? await getRunRecord(db, request.sourceRunId, scope) : null;
+  if (source?.triggerType === "test" || source?.triggerType === "rehearsal") throw new TestRunNotRerunnableError();
   if (request.seededStepEvents && request.seededStepEvents.length > 0) {
     const seenIds = new Set(recordedEvents.map((e) => e.eventId));
     for (const ev of request.seededStepEvents) {
@@ -1084,13 +1091,15 @@ export async function executeWorkflowRerun(rawInput: WorkflowRerunInput, options
     }
   }
 
+  const keepsNoOutputs = (options.pxEnv ?? options.env?.PX_ENV) === "production" && String(options.env?.PX_CAPTURE_STEP_IO_IN_PROD).toLowerCase() === "false";
   for (const ancestorId of strictAncestors) {
     if (Object.hasOwn(seededOutputs, ancestorId)) {
       continue;
     }
     const succeededEvents = recordedEvents.filter((ev) => ev.nodeId === ancestorId && ev.status === "succeeded");
     const latestSucceeded = succeededEvents[succeededEvents.length - 1];
-    if (!latestSucceeded) {
+    // An app told to keep no step data in production records every output as "{}".
+    if (!latestSucceeded || (keepsNoOutputs && latestSucceeded.outputPreview === "{}")) {
       throw new UpstreamOutputUnavailableError(
         ancestorId,
         "missing_succeeded_output",
@@ -1124,13 +1133,22 @@ export async function executeWorkflowRerun(rawInput: WorkflowRerunInput, options
     seededOutputs[ancestorId] = parsedOutput;
   }
 
+  const hiddenIn = hiddenOutputRead(request.graph, request.fromNodeId, seededOutputs);
+  if (hiddenIn !== null) {
+    throw new UpstreamOutputUnavailableError(
+      hiddenIn,
+      "hidden_value",
+      `UPSTREAM_OUTPUT_UNAVAILABLE: a step of this rerun reads a secret value from the output of "${hiddenIn}", and secret values are not kept. Nothing was run. Run the whole workflow instead.`,
+    );
+  }
+
   const sent = request.triggerPayload !== undefined;
   const trigger = sent
     ? { ok: true as const, payload: request.triggerPayload }
     : triggerDataForRerun(request.graph, request.fromNodeId, options.registry, recordedEvents);
   if (!trigger.ok) {
     throw new TriggerDataUnavailableError(
-      `A step of this rerun reads the data run "${request.sourceRunId}" was started with, and not all of it is kept (secret values are hidden and large data is shortened). Nothing was run. Send the data as triggerPayload, or run the whole workflow with it.`,
+      `A step of this rerun reads the data run "${request.sourceRunId}" was started with, and not all of it is kept (secret values are hidden, large data is shortened, and some triggers record only part of it). Nothing was run. Send the data as triggerPayload, or run the whole workflow with it.`,
     );
   }
 
@@ -1143,7 +1161,7 @@ export async function executeWorkflowRerun(rawInput: WorkflowRerunInput, options
       seededOutputs,
       reusedNodeIds: [...strictAncestors],
     },
-    { ...options, triggerDataReplaced: sent },
+    { ...options, triggerDataReplaced: sent || triggerDataReplacedIn(request.graph, options.registry, recordedEvents) },
   );
 }
 
@@ -1214,6 +1232,14 @@ export async function handleWorkflowRerunRequest(
           },
         },
         { status: 422 },
+      );
+    }
+    if (err instanceof TestRunNotRerunnableError) {
+      return Response.json(
+        {
+          error: { code: "TEST_RUN_NOT_RERUNNABLE", message: "The source run was a test, so it can't be rerun and nothing was run. Run the workflow instead." },
+        },
+        { status: 409 },
       );
     }
     if (err instanceof TriggerDataUnavailableError) {

@@ -17,7 +17,7 @@ import { storedConnectionsFor } from "../run-connections.ts";
 import { stepsForRun } from "../step-connections.ts";
 import { recordStudioOnboardingEvent } from "../security/token-vault.ts";
 import { ensureTelemetryTables, isTelemetryPreviewTruncated, listRunRecords, listStepEventsForRun, redactTelemetryPayload } from "@tangebricks/telemetry";
-import { handleStepRehearsalRequest, isDryRunOutput, normalizeNodePortOutput } from "@tangebricks/runtime";
+import { handleStepRehearsalRequest, isDryRunOutput, normalizeNodePortOutput, stepsReadBy } from "@tangebricks/runtime";
 import type { StepRehearsalResult } from "@tangebricks/runtime";
 import { projectRuntime } from "../project-runtime.ts";
 import { executorsNotConfiguredBody, isShortened, runtimeRegistry, shortenedOutput, signedExecutingRequest, studioExecutorsFor } from "../run-support.ts";
@@ -247,9 +247,14 @@ export function createTestStepRoutes({ catalog, appOptions, dataSchemas }: TestS
       }
     }
 
-    if (isShortened(effectiveInput)) return shortenedOutput(nodeId);
-    const settings = JSON.stringify(mergedConfig);
-    const readShortened = Object.keys(mergedUpstreamSteps).find((id) => settings.includes(`steps.${id}.`) && isShortened(mergedUpstreamSteps[id]));
+    if (isShortened(effectiveInput)) {
+      return c.json(
+        { error: { code: "INVALID_REQUEST", message: "The input is only the beginning of a large output. Nothing was run. Send the whole input." } },
+        400,
+      );
+    }
+    const reads = stepsReadBy(mergedConfig);
+    const readShortened = Object.keys(mergedUpstreamSteps).find((id) => reads.has(id) && isShortened(mergedUpstreamSteps[id]));
     if (readShortened) return shortenedOutput(readShortened);
 
     const rehearsalPayload = {
@@ -516,7 +521,7 @@ export function createPinRoutes() {
         workflowId,
         nodeId,
         output: redactedOutput,
-        sourceRunId: typeof rawBody.sourceRunId === "string" ? rawBody.sourceRunId : null,
+        sourceRunId: typeof rawBody.sourceRunId === "string" ? redactTelemetryPayload(rawBody.sourceRunId, { secretValues }) : null,
       }),
     });
     const putBody = (await putRes.json()) as Record<string, unknown>;
