@@ -507,6 +507,11 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
     sentence: "A deploy or rollback in this organization is running. Nothing was deleted.",
     fix: "Wait for it to finish, then delete the organization. One that was cut off stops counting after five minutes.",
   },
+  EXPORT_SIGN_IN_AGAIN: {
+    sentence: "Studio asks you to sign in again before it gives out this file.",
+    fix: "Sign out and in again, then download it within ten minutes.",
+  },
+  EXPORT_PART_UNKNOWN: { sentence: "There is no such part of the file.", fix: "Download the whole file." },
   ACCOUNT_PASSWORD_NEEDED: { sentence: "Your password is needed to delete your account.", fix: "Type your password and try again." },
   ACCOUNT_PASSWORD_WRONG: { sentence: "That password is wrong. Nothing was deleted.", fix: "Check your password and try again." },
   ACCOUNT_SIGN_IN_AGAIN: {
