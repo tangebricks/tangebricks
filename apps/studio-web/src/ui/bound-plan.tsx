@@ -108,7 +108,7 @@ function ItemsSection({
               </span>
               <span className="shrink-0 text-text-secondary">{item.kind}</span>
               <span className="min-w-0 type-mono break-all text-text-primary">{item.name}</span>
-              {item.detail ? <span className="min-w-0 text-text-secondary tabular-nums">{item.detail}</span> : null}
+              {item.detail ? <span className="min-w-0 break-words text-text-secondary tabular-nums">{item.detail}</span> : null}
             </li>
           ))}
         </ul>

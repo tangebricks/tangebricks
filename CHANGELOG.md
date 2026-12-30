@@ -51,6 +51,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Each row needs a text `id` and `workspace_id`, and one request can add 1,000 rows.
 - **Studio: a change that is made but can't be logged is answered as made**, with `notRecorded: true`, for edits, suggestions,
   accept, reject and data browser writes. A preview that can't be looked up no longer reads as one that is not deployed.
+- **Studio: an approval of an import or a revert shows the settings it changes.** The Inbox lists each brick, workflow
+  step and table setting before and after (a value under a secret's name is never shown), and rates the request by the rules a suggestion is rated by,
+  money settings included. Before, every import was shown as normal risk.
+- **Studio: a deploy, rollback, sandbox deploy or move that worked is answered as done**, also when a step or a log line of
+  it could not be saved. The answer says `notRecorded`, and the deploy and rollback sheets say it too. A move whose sandbox
+  could not be removed says so.
+- **Studio: a rollback checks the live deployment again right before it changes the app.** If a newer one is live by then, it
+  stops and nothing is changed.
+- **Studio: live connections follow the sign-in they were opened with**, as they already followed membership and agent tokens.
 - **Studio: an app step uses the key picked in its settings** (a deployed app does not get that choice: set `connectionRef` for
   it). Picking a key also replaces a connection the step named before. When two workflows have a step of the same id, a key
   bound to that id is not used and the readiness list asks for the choice again; new steps get an id no other step has.

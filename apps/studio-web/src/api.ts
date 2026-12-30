@@ -1403,7 +1403,7 @@ export async function fetchTestData(project: string, orgId?: string): Promise<Te
  * Story 8.11: starts a sandbox deploy for Try your app. Resolves when the deploy has finished (its steps arrive on the
  * project socket meanwhile); a refusal or a failure keeps its code (AD-10).
  */
-export async function startSandboxDeploy(project: string, orgId?: string): Promise<{ deployId: string; revision: number }> {
+export async function startSandboxDeploy(project: string, orgId?: string): Promise<{ deployId: string; revision: number; notRecorded?: true }> {
   const res = await studioFetch(`/api/projects/${encodeURIComponent(project)}/sandbox/deploy`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -1957,6 +1957,8 @@ interface DeploymentStepPayload {
 export type DeployExecutionResponse =
   | {
       ok: true;
+      /** The app was changed, but not everything Studio keeps about it could be saved. */
+      notRecorded?: true;
       deployId: string;
       project: string;
       envName: "preview" | "production";
@@ -2189,6 +2191,8 @@ export interface RollbackReviewPayload {
 export type RollbackExecutionResponse =
   | {
       ok: true;
+      /** The app was changed, but not everything Studio keeps about it could be saved. */
+      notRecorded?: true;
       dryRun?: boolean;
       deployId?: string;
       rollbackFromDeploymentId: string | null;

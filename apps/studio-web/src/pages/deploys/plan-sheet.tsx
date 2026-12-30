@@ -15,7 +15,7 @@ import type { DeployExecutionResponse } from "../../api.ts";
 import { UpgradeAcknowledgement, majorUpgradesOf, mergeAcknowledgements } from "../../components/UpgradeAcknowledgement.tsx";
 import type { MajorUpgrade } from "../../components/UpgradeAcknowledgement.tsx";
 import { UpgradeReview } from "../../components/UpgradeReview.tsx";
-import { PLAN_SHEET_COPY, environmentName } from "../../copy/deploys.ts";
+import { PLAN_SHEET_COPY, environmentName, DONE_NOT_RECORDED } from "../../copy/deploys.ts";
 import { describeError, describeFailedStep, errorCopy } from "../../copy/errors.ts";
 import { readinessCopy, subjectOfIssue } from "../../copy/readiness.ts";
 import { useCloudflareTokens, useRecheckCloudflareToken } from "../../data/cloudflare-tokens.ts";
@@ -59,6 +59,9 @@ import type { PlanCheck } from "./plan-face.ts";
 // both. The no-op and hot-apply notes, Production promoting Preview's cached build, and the OpenAPI download. The sheet
 // opens at its Upgrades when asked (the environment chip). A sheet opened while a deploy runs follows it only when it
 // deploys the build this plan shows; another build's deploy is named and Deploy waits.
+
+/** What a finished deploy says, with a line more when not all of it was recorded. */
+const noted = (sentence: string, done: { notRecorded?: true }) => (done.notRecorded ? `${sentence} ${DONE_NOT_RECORDED}` : sentence);
 
 export type SheetEnvironment = PlanEnvironment | "sandbox";
 
@@ -403,7 +406,10 @@ function PlanSheet({ open, project, orgId, envName, section, returnFocus, onClos
   const progress: ProgressStep[] | null = deploying
     ? [{ id: "deploy", title: PLAN_SHEET_COPY.progress.runningTitle(env), sentence: PLAN_SHEET_COPY.progress.runningSentence(env), state: "running" }]
     : deployed
-      ? [...deployedSteps(deployed), { id: "deploy", title: PLAN_SHEET_COPY.progress.runningTitle(env), sentence: doneSentence(deployed), state: "done" }]
+      ? [
+          ...deployedSteps(deployed),
+          { id: "deploy", title: PLAN_SHEET_COPY.progress.runningTitle(env), sentence: noted(doneSentence(deployed), deployed), state: "done" },
+        ]
       : failed
         ? (() => {
             const err = ownError ?? { code: refusal?.code, message: refusal?.message };
@@ -757,7 +763,7 @@ function SandboxSheet({ open, project, orgId, onClose, onFix, onConnectCloudflar
   const progress: ProgressStep[] | null = running
     ? [{ id: "sandbox", title: PLAN_SHEET_COPY.title(env), sentence: PLAN_SHEET_COPY.sandbox.runningSentence, state: "running" }]
     : done
-      ? [{ id: "sandbox", title: PLAN_SHEET_COPY.title(env), sentence: PLAN_SHEET_COPY.sandbox.doneSentence(done.revision), state: "done" }]
+      ? [{ id: "sandbox", title: PLAN_SHEET_COPY.title(env), sentence: noted(PLAN_SHEET_COPY.sandbox.doneSentence(done.revision), done), state: "done" }]
       : start.isError
         ? (() => {
             return [

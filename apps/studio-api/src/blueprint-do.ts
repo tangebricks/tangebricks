@@ -9,7 +9,7 @@ import type { InboxFrame, InboxSocketTarget } from "./inbox-events.ts";
 import { projectRemoved, refuseOtherHolder } from "./project-claim.ts";
 import { recordedAfter } from "./recorded-after.ts";
 import { wasCommittedAs } from "./repeated-ops.ts";
-import { SOCKET_ID_PATTERN, mayHoldSocket, socketTokenTag, socketUserTag } from "./socket-access.ts";
+import { ACCESS_ENDED_CLOSE_CODE, SOCKET_ID_PATTERN, mayHoldSocket, openSockets, socketSessionTag, socketTokenTag, socketUserTag } from "./socket-access.ts";
 import { InboxPusher } from "./push/send.ts";
 import { catalog } from "@tangebricks/assembler/catalog";
 
@@ -960,7 +960,7 @@ function isDuplicateColumnError(error: unknown): boolean {
 }
 
 /** Story 11.15: the close code a socket gets when its member is removed or its token revoked (application range, "forbidden"). */
-export const MEMBER_REMOVED_CLOSE_CODE = 4403;
+export const MEMBER_REMOVED_CLOSE_CODE = ACCESS_ENDED_CLOSE_CODE;
 
 /**
  * Columns added after their table first shipped, for databases made before them (their migrations are no-ops, see 0011).
@@ -2593,7 +2593,7 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     timestamp: string;
   }): void {
     const payload = JSON.stringify(envelope);
-    for (const ws of this.ctx.getWebSockets()) {
+    for (const ws of openSockets(this.ctx)) {
       try {
         ws.send(payload);
       } catch {
@@ -2620,7 +2620,7 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
       ...(revision !== undefined ? { revision } : {}),
       timestamp: proposal.reviewedAt ?? proposal.createdAt,
     });
-    for (const ws of this.ctx.getWebSockets()) {
+    for (const ws of openSockets(this.ctx)) {
       try {
         ws.send(payload);
       } catch {
@@ -2956,7 +2956,7 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
 
   /** AD-8 (story 8.3): the sockets an Inbox event for `project` goes to: that project's only. */
   public inboxSockets(project: string): WebSocket[] {
-    return this.ctx.getWebSockets(project);
+    return openSockets(this.ctx, project);
   }
 
   /** Story 8.3: the DO-local record of approval expiry: the project it watches and the `expired` events already sent. */
@@ -3482,14 +3482,17 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
         const value = url.searchParams.get(name);
         return value !== null && SOCKET_ID_PATTERN.test(value) ? value : null;
       };
-      const holder = { userId: idParam("userId"), tokenId: idParam("tokenId") };
+      const holder = { userId: idParam("userId"), tokenId: idParam("tokenId"), sessionId: url.searchParams.get("sessionId") };
+      let until: number | undefined;
       // Checked here again: the access may have ended since studio-api let the request in. A close that ran during the
       // check could not see this socket yet, so the check is then made again; nothing is awaited between it and the accept.
       if (holder.userId !== null || holder.tokenId !== null) {
         let seenCloses: number;
         do {
           seenCloses = this.socketCloses;
-          if (!(await mayHoldSocket(this.env.STUDIO_DB, project, holder))) {
+          const held = await mayHoldSocket(this.env.STUDIO_DB, project, holder);
+          until = held.until;
+          if (!held.ok) {
             return Response.json({ error: { code: "FORBIDDEN_PROJECT", message: "Access denied: this access to the project has ended" } }, { status: 403 });
           }
         } while (seenCloses !== this.socketCloses);
@@ -3501,11 +3504,13 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
         project,
         ...(holder.userId !== null ? [socketUserTag(holder.userId)] : []),
         ...(holder.tokenId !== null ? [socketTokenTag(holder.tokenId)] : []),
+        ...(holder.sessionId !== null ? [socketSessionTag(holder.sessionId)] : []),
       ]);
       server.serializeAttachment({
         project,
         ...(holder.userId !== null ? { userId: holder.userId } : {}),
         ...(holder.tokenId !== null ? { tokenId: holder.tokenId } : {}),
+        ...(until !== undefined ? { until } : {}),
       });
 
       const current = this.getProjectState(project);
@@ -3659,16 +3664,21 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     // Story 11.15: a person was removed from the project's org, or MCP tokens were revoked: every socket opened for them
     // closes now. Counted first, so a socket whose access is being checked right now is checked again.
     if (request.method === "POST" && url.pathname === "/close-sockets") {
-      const body = ((await request.json().catch(() => null)) ?? {}) as { userId?: unknown; tokenIds?: unknown; all?: unknown };
+      const body = ((await request.json().catch(() => null)) ?? {}) as { userId?: unknown; tokenIds?: unknown; sessionIds?: unknown; all?: unknown };
       const isId = (value: unknown): value is string => typeof value === "string" && SOCKET_ID_PATTERN.test(value);
       const tokenIds = Array.isArray(body.tokenIds) ? body.tokenIds : [];
-      if ((body.all !== true && !(body.userId === undefined ? tokenIds.length > 0 : isId(body.userId))) || !tokenIds.every(isId)) {
-        return Response.json({ error: { code: "VALIDATION_FAILED", message: "Expected a user id or token ids" } }, { status: 400 });
+      const sessionIds = Array.isArray(body.sessionIds) ? body.sessionIds : [];
+      if (
+        (body.all !== true && !(body.userId === undefined ? tokenIds.length + sessionIds.length > 0 : isId(body.userId))) ||
+        ![...tokenIds, ...sessionIds].every(isId)
+      ) {
+        return Response.json({ error: { code: "VALIDATION_FAILED", message: "Expected a user id, token ids or session ids" } }, { status: 400 });
       }
       this.socketCloses += 1;
       const closing = new Map<WebSocket, string>();
       if (body.all === true) for (const ws of this.ctx.getWebSockets()) closing.set(ws, "project deleted");
       for (const tokenId of tokenIds) for (const ws of this.ctx.getWebSockets(socketTokenTag(tokenId))) closing.set(ws, "token revoked");
+      for (const sessionId of sessionIds) for (const ws of this.ctx.getWebSockets(socketSessionTag(sessionId))) closing.set(ws, "signed out");
       if (isId(body.userId)) for (const ws of this.ctx.getWebSockets(socketUserTag(body.userId))) closing.set(ws, "membership removed");
       let closedCount = 0;
       for (const [ws, reason] of closing) {
@@ -3722,8 +3732,8 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
         timestamp: typeof body.timestamp === "string" ? body.timestamp : new Date().toISOString(),
       };
       const serialized = JSON.stringify(frame);
-      const sockets = this.ctx.getWebSockets(project);
-      const allSockets = sockets.length > 0 ? sockets : this.ctx.getWebSockets();
+      const sockets = openSockets(this.ctx, project);
+      const allSockets = sockets.length > 0 ? sockets : openSockets(this.ctx);
       let broadcastedCount = 0;
       for (const ws of allSockets) {
         try {
@@ -3744,8 +3754,8 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
       };
       const entries = Array.isArray(body.entries) ? body.entries : body.entry ? [body.entry] : [];
       const envName = typeof body.envName === "string" ? body.envName : "preview";
-      const sockets = this.ctx.getWebSockets(project);
-      const allSockets = sockets.length > 0 ? sockets : this.ctx.getWebSockets();
+      const sockets = openSockets(this.ctx, project);
+      const allSockets = sockets.length > 0 ? sockets : openSockets(this.ctx);
       let broadcastedCount = 0;
       const frames: Array<Record<string, unknown>> = [];
       for (const entry of entries) {
@@ -3829,8 +3839,8 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
 
     const events = payload.events ?? [];
     const frames: TelemetryWsFrame[] = [];
-    const sockets = this.ctx.getWebSockets(project);
-    const allSockets = sockets.length > 0 ? sockets : this.ctx.getWebSockets();
+    const sockets = openSockets(this.ctx, project);
+    const allSockets = sockets.length > 0 ? sockets : openSockets(this.ctx);
     let broadcastedCount = 0;
 
     for (const ev of events) {

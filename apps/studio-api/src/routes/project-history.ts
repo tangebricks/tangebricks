@@ -11,6 +11,7 @@ import { gateDestructiveAction, revertApprovalBinding } from "../approval-gate.t
 import { authorizeProjectAccess, recordStudioAuditLog, resolveStudioCaller } from "../auth.ts";
 import type { ImportBundleInput, RevertInput, StudioApiEnv } from "../blueprint-do.ts";
 import { getBlueprintStub } from "../blueprint-stub.ts";
+import { describeChange } from "../change-approval.ts";
 import { changeAuditStatus, recordedAfter } from "../recorded-after.ts";
 import { AuthorSchema, resolveEffectiveAuthor } from "../request-author.ts";
 import { recordStudioOnboardingEvent } from "../security/token-vault.ts";
@@ -33,19 +34,6 @@ const ImportBodySchema = z.strictObject({
   orgId: z.string().min(1).max(128).optional(),
   templateId: z.string().min(1).max(80).optional(),
 });
-
-/** What an import changes beside the diff's parts: the metadata fields, and the catalog version by value. */
-function importedMetadataSummary(from: object = {}, to: object = {}): Record<string, unknown> {
-  const [before, after] = [from as Record<string, unknown>, to as Record<string, unknown>];
-  const changed = [...new Set([...Object.keys(before), ...Object.keys(after)])]
-    .filter((key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]))
-    .sort();
-  if (changed.length === 0) return {};
-  const version = (value: unknown) => (typeof value === "string" ? value : "none");
-  return {
-    changedMetadata: changed.map((key) => (key === "catalogVersion" ? `catalogVersion (${version(before[key])} to ${version(after[key])})` : key)),
-  };
-}
 
 export interface ProjectHistoryRoutesOptions {
   readonly catalog: Catalog;
@@ -506,6 +494,8 @@ export function createProjectHistoryRoutes({ catalog }: ProjectHistoryRoutesOpti
         });
       }
       approved = { mode: approvedRevision > 0 ? "replace" : "create", approvedRevision };
+      const from = currentSnapshot?.state ?? null;
+      const diff = computeSemanticDiff(from ?? createEmptyBlueprint(project), parsedBundle.state);
       const importGate = await gateDestructiveAction(
         c,
         resolved.caller,
@@ -525,9 +515,9 @@ export function createProjectHistoryRoutes({ catalog }: ProjectHistoryRoutesOpti
             mode: approved.mode,
             ...(parsedBody.data.templateId !== undefined ? { templateId: parsedBody.data.templateId } : {}),
             fromRevision: approvedRevision,
-            ...importedMetadataSummary(currentSnapshot?.state.metadata, parsedBundle.state.metadata),
             importedSemanticHash: parsedBundle.semanticHash,
-            diff: summarizeSemanticDiff(computeSemanticDiff(currentSnapshot?.state ?? createEmptyBlueprint(project), parsedBundle.state)),
+            ...(await describeChange(c.env.STUDIO_DB, project, diff, from, parsedBundle.state)),
+            diff: summarizeSemanticDiff(diff),
           },
         },
         parsedBody.data.approvalId,
@@ -720,6 +710,7 @@ export function createProjectHistoryRoutes({ catalog }: ProjectHistoryRoutesOpti
     // member from the org closes it.
     targetUrl.searchParams.set("userId", resolved.caller.userId);
     if (resolved.caller.kind === "mcp_token") targetUrl.searchParams.set("tokenId", resolved.caller.tokenId);
+    else targetUrl.searchParams.set("sessionId", resolved.caller.sessionId);
     if (sinceRevision !== undefined) {
       targetUrl.searchParams.set("sinceRevision", sinceRevision);
     }
