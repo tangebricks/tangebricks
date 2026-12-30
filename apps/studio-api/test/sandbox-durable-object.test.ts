@@ -7,6 +7,7 @@
 //   guardrails                     -> daily quota (429), storage cap (403), TTL (410), live-payment block (403),
 //                                     SSRF and outbound rate (the platform's outbound fetch), unknown sandbox (404)
 //   expiry                         -> an alarm a day after expiry deletes everything the sandbox held
+//   story 14.15                    -> each finished deploy moves the end, in the object and in Studio's row alike
 //   Studio's routes                -> deploy, GET /sandbox and the data browser through two app instances reach the DO;
 //                                     nothing lands in the in-memory platform; the reaper tears it down through the DO
 //   configuration                  -> memory is refused outside test/development; no binding is an error, not memory
@@ -43,6 +44,7 @@ import {
   selectSandboxPlatform,
 } from "../src/sandbox-do.ts";
 import type { SandboxDoNamespace } from "../src/sandbox-do.ts";
+import { moveSandboxEnd } from "../src/sandbox-end.ts";
 
 const rawEnv = env as unknown as StudioApiEnv;
 const studioDb = rawEnv.STUDIO_DB as D1Like;
@@ -308,7 +310,7 @@ describe("Story 8.15: the hosted sandbox in a Durable Object", () => {
     const alarmAt = await runInDurableObject(stub, (_instance, state) => state.storage.getAlarm());
     expect(alarmAt).toBeGreaterThanOrEqual(before + SANDBOX_EXPIRED_GRACE_MS);
 
-    // A redeploy keeps the first expiry's alarm.
+    // Uploading a Worker again does not move the end; a finished deploy does (story 14.15).
     platform.setNow(() => Date.now());
     await platform.putWorker({
       dispatchNamespace: "px-sandbox-preview",
@@ -747,6 +749,199 @@ describe("Story 8.15: Studio's sandbox routes reach the sandbox's Durable Object
     expect(pinned.status, pinned.text).toBe(200);
     expect(pinned.body.expiresAt).toBe(farFuture);
     expect(pinned.body.createdAt).toBe("2026-12-01T00:00:00.000Z");
+  });
+});
+
+describe("Story 14.15: a sandbox ends when Studio says it does", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+
+  beforeEach(async () => {
+    resetStudioDeployTestState();
+    await applyMigration(studioDb, studioAuthOrgsSql);
+    await applyMigration(studioDb, studioSecretVaultSql);
+    await applyMigration(studioDb, cp5DeployTokensSql);
+    await applyMigration(studioDb, approvalsSql);
+    await ensureStudioD1Schema(studioDb);
+  });
+
+  afterEach(() => {
+    resetStudioDeployTestState();
+  });
+
+  /** A sandbox deployed once; `made` puts its Durable Object where it is `ageMs` after that deploy. */
+  async function deployed() {
+    const studio = await studioProjectReadyToDeploy(isolateOne, DO_ENV);
+    const { project, orgId, token, headers } = studio;
+    const deploy = (extra: Record<string, unknown> = {}) =>
+      call(isolateOne, `/api/projects/${project}/sandbox/deploy`, { token, headers, body: { orgId, ...extra } });
+    const first = await deploy();
+    expect(first.status, first.text).toBe(200);
+    const sandboxId = first.body.sandboxId as string;
+    const stub = stubOf(project, sandboxId);
+    const platform = new DurableSandboxPlatform(namespace, project);
+    const inside = () =>
+      runInDurableObject(stub, async (instance, state) => ({
+        end: platformInside(instance).getSandbox(sandboxId)?.worker?.expiresAt ?? null,
+        alarm: await state.storage.getAlarm(),
+      }));
+    const made = (ageMs: number) =>
+      runInDurableObject(stub, async (instance, state) => {
+        const end = Date.now() - ageMs + SANDBOX_TTL_MS;
+        platformInside(instance).getSandbox(sandboxId)!.worker!.expiresAt = new Date(end).toISOString();
+        await (instance as unknown as { persist(id: string): Promise<void> }).persist(sandboxId);
+        await (state.storage as unknown as { setAlarm(at: number): Promise<void> }).setAlarm(end + SANDBOX_EXPIRED_GRACE_MS);
+      });
+    const showEnd = (iso: string) => studioDb.prepare("UPDATE studio_sandboxes SET expires_at = ? WHERE sandbox_id = ?").bind(iso, sandboxId).run();
+    const shownEnd = async () => (await call(isolateOne, `/api/projects/${project}/sandbox`, { token, headers })).body.sandbox.expiresAt as string;
+    const health = async (now: number) => (await platform.dispatchRequest(sandboxRequest(sandboxId, "/health"), { now })).status;
+    return { ...studio, deploy, sandboxId, stub, platform, inside, made, showEnd, shownEnd, health };
+  }
+
+  const change = (project: string, token: string, headers: Record<string, string>, name: string) =>
+    call(isolateOne, `/api/projects/${project}/ops`, {
+      token,
+      headers,
+      body: { ops: [{ opId: `op_${name}`, type: "add_entity", entity: { name, workspaceScoped: true, fields: [{ name: "title", type: "text" }] } }] },
+    });
+
+  it("a deploy moves the end to 7 days from then, in the sandbox and on its page, also when nothing changed", async () => {
+    const s = await deployed();
+    for (const withChange of [false, true]) {
+      await s.made(6 * DAY);
+      if (withChange) expect((await change(s.project, s.token, s.headers, "invoices")).status).toBe(200);
+      const before = Date.now();
+      const again = await s.deploy();
+      expect(again.status, again.text).toBe(200);
+      const { end, alarm } = await s.inside();
+      expect(end).toBe(again.body.expiresAt);
+      expect(await s.shownEnd()).toBe(end);
+      expect(Date.parse(end!)).toBeGreaterThanOrEqual(before + SANDBOX_TTL_MS);
+      expect(alarm).toBeGreaterThanOrEqual(Date.parse(end!) + SANDBOX_EXPIRED_GRACE_MS);
+      expect(await s.health(Date.parse(end!) - 1000)).toBe(200);
+      expect(await s.health(Date.parse(end!))).toBe(410);
+    }
+  });
+
+  it("a deploy on the day after the end brings the sandbox back with its data", async () => {
+    const s = await deployed();
+    const db = (await s.platform.getDatabaseBindings(s.sandboxId))!.rawD1;
+    await db.prepare("CREATE TABLE kept (id TEXT)").run();
+    await s.made(7.5 * DAY);
+    await s.showEnd(new Date(Date.now() - DAY / 2).toISOString());
+    expect(await s.health(Date.now())).toBe(410);
+    expect((await s.deploy()).status).toBe(200);
+    expect(await s.health(Date.now())).toBe(200);
+    expect(await db.prepare("SELECT COUNT(*) AS n FROM kept").first()).toEqual({ n: 0 });
+  });
+
+  it("a sandbox from before, whose object has the older end, runs and keeps its data until the date its page shows", async () => {
+    const s = await deployed();
+    await s.made(8.5 * DAY);
+    const shown = new Date(Date.now() + 2 * DAY).toISOString();
+    await s.showEnd(shown);
+    // The alarm set when it was made comes first; nobody asked for the app since.
+    expect(await runDurableObjectAlarm(s.stub)).toBe(true);
+    expect(await s.inside()).toEqual({ end: shown, alarm: Date.parse(shown) + SANDBOX_EXPIRED_GRACE_MS });
+    expect(await s.health(Date.now())).toBe(200);
+    expect(await s.health(Date.parse(shown))).toBe(410);
+    // Its time is over on its page too: now it is deleted.
+    await s.made(8.5 * DAY);
+    await s.showEnd(new Date(Date.now() - 1.5 * DAY).toISOString());
+    expect(await runDurableObjectAlarm(s.stub)).toBe(true);
+    expect(await s.platform.getSandbox(s.sandboxId)).toBeNull();
+  });
+
+  it("such a sandbox answers requests after its older end too", async () => {
+    const s = await deployed();
+    await s.made(7.5 * DAY);
+    expect(await s.health(Date.now())).toBe(200);
+    expect((await s.inside()).end).toBe(await s.shownEnd());
+  });
+
+  it("an alarm that cannot read Studio's row deletes nothing and asks again", async () => {
+    const s = await deployed();
+    await s.made(8.5 * DAY);
+    const alarm = await runInDurableObject(s.stub, async (instance, state) => {
+      const object = instance as unknown as { env: unknown; alarm(): Promise<void> };
+      const real = object.env;
+      object.env = {
+        STUDIO_DB: {
+          prepare: () => {
+            throw new Error("D1 is away");
+          },
+        },
+      };
+      await object.alarm();
+      object.env = real;
+      return state.storage.getAlarm();
+    });
+    expect(alarm).toBeGreaterThan(Date.now());
+    expect(alarm).toBeLessThanOrEqual(Date.now() + 60 * 60 * 1000);
+    expect(await s.platform.getSandbox(s.sandboxId)).not.toBeNull();
+  });
+
+  it("nothing but a finished deploy moves the end its page shows, and the sandbox is never gone before it", async () => {
+    const s = await deployed();
+    await s.made(3 * DAY);
+    await s.showEnd((await s.inside()).end!);
+    const before = await s.inside();
+    const ns = "px-sandboxes";
+    expect(await s.health(Date.now())).toBe(200);
+    await s.platform.putSecret(ns, s.sandboxId, "A_SECRET", "value");
+    await s.platform.updateWorkerHashes(ns, s.sandboxId, { graphHash: "g" });
+    await s.platform.putStoredGraph(s.sandboxId, "w", "wf", "{}");
+    await s.platform.ensureDatabase(s.sandboxId);
+    // A deploy that is refused, and one that fails after its upload.
+    expect((await s.deploy({ secrets: { STRIPE_SECRET_KEY: "sk_live_0123456789abcdef" } })).status).toBe(403);
+    await studioDb.prepare("CREATE TRIGGER no_row BEFORE INSERT ON studio_sandboxes BEGIN SELECT RAISE(ABORT, 'no'); END").run();
+    const shown = await s.shownEnd();
+    expect(await s.inside()).toEqual(before);
+    try {
+      expect((await s.deploy()).status).toBeGreaterThanOrEqual(500);
+    } finally {
+      await studioDb.prepare("DROP TRIGGER no_row").run();
+    }
+    // Its page keeps the date it showed, and the sandbox is not gone before.
+    expect(await s.shownEnd()).toBe(shown);
+    expect(Date.parse((await s.inside()).end!)).toBeGreaterThanOrEqual(Date.parse(shown));
+  });
+
+  it("a deploy whose sandbox was deleted meanwhile fails, and says so", async () => {
+    const { project, sandboxId } = names("gone");
+    const platform = new DurableSandboxPlatform(namespace, project);
+    const failed = await moveSandboxEnd(platform, sandboxId, new Date().toISOString()).catch((error: unknown) => error);
+    const answer = (failed as { getResponse(): Response }).getResponse();
+    expect(answer.status).toBe(404);
+    expect(((await answer.json()) as { error: { code: string } }).error.code).toBe("SANDBOX_NOT_FOUND");
+  });
+
+  it("what a deploy left without its Worker is deleted too", async () => {
+    const { project, sandboxId } = names("half");
+    const platform = new DurableSandboxPlatform(namespace, project);
+    await platform.ensureDatabase(sandboxId);
+    const stub = stubOf(project, sandboxId);
+    expect(await runInDurableObject(stub, (_instance, state) => state.storage.getAlarm())).toBeGreaterThan(Date.now());
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    expect(await platform.getSandbox(sandboxId)).toBeNull();
+  });
+
+  it("neither the clean-up job nor the alarm deletes a sandbox that a deploy is giving a new end", async () => {
+    const s = await deployed();
+    const ended = new Date(Date.now() - 60_000).toISOString();
+    await s.showEnd(ended);
+    const prune = () => pruneExpiredSandboxes(studioDb, { platform: (p) => studioSandboxPlatformFor(DO_ENV, p) });
+    const running = (status: string) =>
+      studioDb.prepare("UPDATE sandbox_deploys SET status = ?, started_at = ? WHERE project_id = ?").bind(status, new Date().toISOString(), s.project).run();
+    await running("running");
+    expect((await prune()).prunedSandboxIds).not.toContain(s.sandboxId);
+    expect(await s.platform.getSandbox(s.sandboxId)).not.toBeNull();
+    // Nor does the sandbox's own alarm delete it then; it looks again when the deploy must be over.
+    await s.made(8.5 * DAY);
+    expect(await runDurableObjectAlarm(s.stub)).toBe(true);
+    expect(await s.platform.getSandbox(s.sandboxId)).not.toBeNull();
+    expect((await s.inside()).alarm).toBeGreaterThan(Date.now());
+    await running("succeeded");
+    expect((await prune()).prunedSandboxIds).toContain(s.sandboxId);
   });
 });
 

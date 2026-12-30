@@ -312,6 +312,13 @@ describe("sandboxes", () => {
     return { who, org, projects: made };
   }
 
+  /** The end of a sandbox, or of a project's sandboxes, has come. */
+  const ended = (id: string) =>
+    db
+      .prepare("UPDATE studio_sandboxes SET expires_at = ?2 WHERE sandbox_id = ?1 OR project_id = ?1")
+      .bind(id, new Date(Date.now() - 1000).toISOString())
+      .run();
+
   it.each(["sandboxesPerPerson", "sandboxesPerOrganization"])(
     "%s: one of several first deploys gets the last place; a running one can be deployed again",
     async (limit) => {
@@ -365,7 +372,7 @@ describe("sandboxes", () => {
     expect((await who.deploy(projects[0]!)).status).toBe(200);
   });
 
-  it("keeps each sandbox of a project in its own namespace, and one from before the limits gets its week too", async () => {
+  it("keeps each sandbox of a project in its own namespace, and one from before the limits counts until its end too", async () => {
     const { who, projects } = await world({}, 1);
     who.env = OFF;
     expect((await who.deploy(projects[0]!, { sandboxId: `${projects[0]}-x` })).status).toBe(200);
@@ -373,26 +380,26 @@ describe("sandboxes", () => {
     expect((await who.deploy(projects[0]!, { sandboxId: `${projects[0]}-y`, dispatchNamespace: "px-other" })).status).toBe(200);
     const again = await who.deploy(projects[0]!, { sandboxId: `${projects[0]}-x` });
     expect(again.json.dispatchNamespace).toBe("px-sandboxes");
-    const use = await db
-      .prepare(
-        "SELECT u.person, u.at, s.created_at FROM studio_limit_uses u JOIN studio_sandboxes s ON s.sandbox_id = ? WHERE u.kind = 'sandbox' AND u.ref = ?",
-      )
-      .bind(`${projects[0]}-x`, `${projects[0]}/${projects[0]}-x`)
-      .first<{ person: string; at: string; created_at: string }>();
-    expect(use).toMatchObject({ person: "", at: use!.created_at });
-    await db.prepare("UPDATE studio_limit_uses SET at = '2026-01-01T00:00:00.000Z' WHERE kind = 'sandbox'").run();
+    who.env = only({ sandboxesPerOrganization: 2, newSandboxesPerDay: 0 });
+    expect((await who.deploy(projects[0]!, { sandboxId: `${projects[0]}-x` })).status).toBe(200);
+    await ended(`${projects[0]}-x`);
     who.env = only({ newSandboxesPerDay: 0 });
     refused(await who.deploy(projects[0]!, { sandboxId: `${projects[0]}-x` }), "newSandboxesPerDay", 429);
   });
 
-  it("a sandbox older than a week is a new one when it is deployed again, whatever its row says; so is one in another namespace", async () => {
+  it("a sandbox somebody keeps deploying to stays the same one; after its end it is a new one, and so is one in another namespace", async () => {
     const { who, projects } = await world({ newSandboxesPerDay: 2, sandboxesPerPerson: 1 }, 2);
     const newOnes = () => count("SELECT COUNT(*) AS n FROM studio_limit_uses WHERE kind = 'new_sandbox'");
     expect((await who.deploy(projects[0]!)).status).toBe(200);
+    // First made more than a week ago: its end is what counts, and the last deploy moved that.
     await db
       .prepare("UPDATE studio_limit_uses SET at = ? WHERE kind = 'sandbox'")
       .bind(new Date(Date.now() - 8 * 86_400_000).toISOString())
       .run();
+    expect((await who.deploy(projects[0]!)).status).toBe(200);
+    expect(await newOnes()).toBe(1);
+    refused(await who.deploy(projects[1]!), "sandboxesPerPerson", 403);
+    await ended(projects[0]!);
     // A try that never starts changes nothing about that.
     expect((await who.deploy(projects[0]!, { secrets: { STRIPE_SECRET_KEY: "sk_live_0123456789abcdef" } })).status).toBe(403);
     expect(await newOnes()).toBe(1);
