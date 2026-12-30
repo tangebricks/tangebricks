@@ -161,7 +161,7 @@ export const PLAN_SHEET_COPY = {
   readinessOk: "Everything in the project is wired correctly.",
   secretPresent: (name: string, brick: string) => `The secret ${name} for the ${brick} brick is set.`,
   secretFromPreview: (name: string, brick: string) =>
-    `The secret ${name} for the ${brick} brick is saved for Preview. Production gets the same value with this promotion.`,
+    `The secret ${name} for the ${brick} brick is set for Preview. Production gets the same value with this promotion.`,
   secretGenerated: (name: string, brick: string) => `Studio makes the secret ${name} for the ${brick} brick when it deploys.`,
   secretOptional: (name: string, brick: string) => `The ${brick} brick can use the secret ${name}. It runs without it.`,
   secretSavedElsewhere: (name: string, brick: string, savedFor: string) =>
