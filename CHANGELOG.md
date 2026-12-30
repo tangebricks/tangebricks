@@ -46,6 +46,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   made from. The same holds when you move the sandbox to your Cloudflare account.
   - The Deploys page says when your draft is newer than Preview. If Studio can't read Preview's revision, it refuses and asks
     you to deploy Preview again.
+  - The checks for Production look at what Preview runs as well: a project that switched from the stub identity to Better Auth
+    has to deploy Preview again before it can be promoted. Until now such a promotion shipped the build with the stub.
   - An agent's approval to promote stays valid when only the draft changes. Approvals requested before this release have to be
     requested again.
   - Moving the sandbox now refuses to delete data that wasn't confirmed by name, for people too. The move window has no

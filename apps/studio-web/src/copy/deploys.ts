@@ -169,6 +169,7 @@ export const PLAN_SHEET_COPY = {
   secretSave: "Add secret",
   secretEmpty: "Type the secret's value first.",
   switchIdentity: "Switch to Better Auth",
+  identitySwitched: "Your project now uses Better Auth. Deploy Preview, then promote it.",
   openFix: "Open it",
   token: {
     line: (account: string, last4: string) => `The Cloudflare token for ${account} (ending ${last4}) works.`,

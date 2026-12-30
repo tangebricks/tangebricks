@@ -75,6 +75,21 @@ describe("a move from the sandbox after the blueprint was edited", () => {
   });
 });
 
+describe("Production's checks", () => {
+  it("look at the build that ships: a stub identity on Preview stays blocked when only the draft has a real one", async () => {
+    const p = await startProject("stub-on-preview");
+    await p.edit({ type: "set_identity", identity: "stub" });
+    expect((await p.ship("preview")).status).toBe(200);
+    await p.edit({ type: "set_identity", identity: "core-auth" });
+    const refused = await p.send("production", "promote");
+    expect(refused.status).toBe(422);
+    expect(refused.body.error.code).toBe("PRODUCTION_IDENTITY_STUB_FORBIDDEN");
+    expect((await p.recorded("production")).buildHash).toBeNull();
+    expect((await p.ship("preview")).status).toBe(200);
+    expect((await p.ship("production")).status).toBe(200);
+  });
+});
+
 describe("a promotion that removes the last cron", () => {
   it("removes it from the app in Cloudflare", async () => {
     const p = await startProject("last-cron");

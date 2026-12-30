@@ -380,7 +380,12 @@ function PlanSheet({ open, project, orgId, envName, section, returnFocus, onClos
           disabledReason: editGate.reason,
           testId: "deploy-plan-switch-identity",
         },
-        ...(switchIdentity.isError ? { meta: describeError(switchIdentity.error).text } : {}),
+        // Still blocked after the switch: the plan is of the build Preview runs, which has the old identity (story 14.43).
+        ...(switchIdentity.isError
+          ? { meta: describeError(switchIdentity.error).text }
+          : switchIdentity.isSuccess && data?.promotedFromEnv === "preview"
+            ? { meta: PLAN_SHEET_COPY.identitySwitched }
+            : {}),
       };
     }
     if (check.kind === "secret" && check.missing) {
