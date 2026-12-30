@@ -1063,9 +1063,9 @@ POST /api/projects/:project/sandbox/promote-to-byoc
     calls moveApprovalOf
     guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "promote_to_byoc", env: bodyData?.deployProduction ? "production" : "preview", target: byocDestination.accountId, blueprintRev: await currentBlueprintRevision(c.env, project), planFingerprint: await sha256Hex(JSON.stringify({ accountId: byocDestination.accountId, token: byocDestination.token, buildHash: sandboxSummary.buildHash, deployProduction: bodyData?.deployProduction === true, confirmDestructive: bodyData?.confirmDestructive === true, confirmedMigrationNames: [...(bodyData?.confirmedMigrationNames ?? [])].sort(), migrations: move.digests})), summary: { accountId: byocDestination.accountId, accountName: inlineVerification?.accountName ?? existingByocToken?.accountName ?? null, token: byocDestination.token.startsWith("ref:") ? byocDestination.token : "inline token (sha256 bound)", buildHash: sandboxSummary.buildHash, deployProduction: bodyData?.deployProduction === true, ...move.summary}}, bodyData?.approvalId) -> exits if byocGate with its own answer
     refuses ctx.status if !ctx.ok
-    guard refuseChangedMove(c.req.raw, move, "preview", ctx.plan) -> exits if changed with its own answer
+    guard refuseChangedMove(c.req.raw, move, "preview", ctx) -> exits if changed with its own answer
     calls executeEnvironmentDeployment
-    guard refuseChangedMove(c.req.raw, move, "production", prodCtx.plan) -> exits if changedProduction with its own answer [when bodyData?.deployProduction && prodCtx.ok]
+    guard refuseChangedMove(c.req.raw, move, "production", prodCtx) -> exits if changedProduction with its own answer [when bodyData?.deployProduction && prodCtx.ok]
     calls recordStudioAuditLog
 POST /api/projects/:project/environments/:envName/check-drift
     runs m1 m2 m3
@@ -1094,7 +1094,7 @@ POST /api/projects/:project/environments/:envName/rollback
     guard refuseRollback(409, "RESTORE_POINT_UNVERIFIED", `Cloudflare did not confirm the D1 restore point taken at ${restorePoint.createdAt} (${why}); it may be past D1 Time Travel's retention. Nothing was changed${schema.codeOnlyAllowed ? "; roll back without restoreData to revert the code only (the data is kept)." : ", and the code-only rollback is refused as well; deploy a fix forward instead."}`) -> returned [when restorePoint]
     calls prepareRealWorkerUpload
     calls failRealDeploy
-    guard refuseUnrecordedDeployment(db, recordedRollback, { orgId: authz.orgId, project, envName, author: resolved.caller.author, deployId, action: "environment.rollback", applied: applyResult})
+    calls recordOnEnvironment
 GET /api/projects/:project/environments/:envName/data/workspaces
     runs m1 m2 m3
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
@@ -1405,7 +1405,7 @@ ensurePersonalDefaultOrg
 executeEnvironmentDeployment
     calls prepareRealWorkerUpload
     calls failRealDeploy
-    guard refuseUnrecordedDeployment(db, recordedDeploy, { orgId, project, envName, author: caller.author, deployId, action: "environment.deploy", applied: applyResult})
+    calls recordOnEnvironment
     calls recordStudioAuditLog
 explainMemberWriteMiss
     sql "SELECT role FROM studio_org_members WHERE org_id = ? AND user_id = ? LIMIT 1" -> exits if !caller || !roles.includes(caller.role) with its own answer
@@ -1422,7 +1422,7 @@ forwardToWorkerDataBrowser
     refuses { status: workerRes.status } if isMutation && (workerRes.status === 200 || workerRes.status === 201)
     calls recordStudioAuditLog
 gateDestructiveAction
-    body 3117f2f3
+    body 886d27da
     guard requireApproval(c.env.STUDIO_DB, caller, binding, approvalId, { inbox }) -> exits if gate.ok with its own answer
 generateApprovedDeploySecrets
     calls recordStudioAuditLog
@@ -1616,11 +1616,13 @@ prunePushSubscriptions
     sql `DELETE FROM studio_push_subscriptions WHERE org_id = ?1 AND ((expires_at IS NOT NULL AND expires_at <= ?2) OR last_seen_at < ?3 OR NOT EXISTS (SELECT 1 FROM studio_org_members m WHERE m.org_id = ?1 AND m.user_id = studio_push_subscriptions.user_id))` -> returned
 pushRateLimited
     body 075d9129
+recordOnEnvironment
+    calls recordStudioAuditLog
 recordStudioAuditLog
     calls isOrgActor
     calls studioAuditLogStatements
 refuseChangedMove
-    body 2c0f6607
+    body e04f2d8e
 refuseConnectingProject
     body 7ea36d06
 refuseMcpTokenOnOrgRoute
@@ -1644,9 +1646,6 @@ refuseTokenOnMembersRoute
 refuseTokenOnMyInvites
     body 9f9c19b5
     test caller.kind === "session" -> returned
-refuseUnrecordedDeployment
-    body 95cb073b
-    calls recordStudioAuditLog
 releaseApproval
     calls recordStudioAuditLog
 removeMember

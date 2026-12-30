@@ -146,6 +146,12 @@ describe("environments recorded under another organization", () => {
     expect([told.status, told.body.needed, told.body.confirmWith, told.body.lost.length]).toEqual([200, true, CONFIRM, 2]);
     for (const theirs of [w.a.id, "A account", "cf_tok_a", "a.example.test"]) expect(told.text).not.toContain(theirs);
     expect(await envRows(w.project)).toHaveLength(2);
+    const listed = async () => {
+      const answer = await call(`/api/projects/${w.project}/environments`, w.b.owner.token);
+      for (const theirs of [w.a.id, "A account", "cf_tok_a", "a.example.test"]) expect(answer.text).not.toContain(theirs);
+      return answer.body.environmentsToRepair;
+    };
+    expect(await listed()).toEqual(["preview", "production"]);
 
     const done = await call(w.path, w.b.owner.token, told.body.confirmWith);
     expect([done.status, done.body.removed], done.text).toEqual([200, ["preview", "production"]]);
@@ -162,6 +168,7 @@ describe("environments recorded under another organization", () => {
       [w.b.id, null, "connected"],
     ]);
     expect((await call(w.path, w.b.owner.token)).body.needed).toBe(false);
+    expect(await listed()).toBeUndefined();
     expect((await call(w.path, w.b.owner.token, CONFIRM)).status).toBe(409);
     expect(await envRows(w.project)).toHaveLength(2);
   });

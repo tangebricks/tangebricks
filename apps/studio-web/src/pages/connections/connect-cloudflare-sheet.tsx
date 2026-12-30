@@ -23,6 +23,7 @@ import { Input } from "../../ui/input.tsx";
 import { ExternalLink } from "../../ui/link.tsx";
 import { Select } from "../../ui/select.tsx";
 import { Sheet, SheetSection } from "../../ui/sheet.tsx";
+import { EnvironmentRepairButton } from "./environment-repair.tsx";
 
 // Story 11.11 (EXPERIENCE.md Connections; component-specs 12, 22; AD-7, AD-10, AD-13): connecting the Cloudflare account,
 // or replacing its token, in three steps. 1. Create a token: Cloudflare's token page opens with Studio's four permissions
@@ -44,9 +45,11 @@ export interface ConnectCloudflareSheetProps {
   /** The token Replace token replaces; null to connect an account. */
   replacing: CloudflareTokenMetadataSummary | null;
   onClose: () => void;
+  /** Closes the sheet and opens the repair, when connecting is refused because of deploy settings of another organization. */
+  onRepair: () => void;
 }
 
-export function ConnectCloudflareSheet({ projectId, orgId, replacing, onClose }: ConnectCloudflareSheetProps) {
+export function ConnectCloudflareSheet({ projectId, orgId, replacing, onClose, onRepair }: ConnectCloudflareSheetProps) {
   const copy = CONNECTIONS_COPY.cloudflareSheet;
   const gate = useCan("manage_connections");
   const templateUrl = useCloudflareTemplateUrl(orgId);
@@ -58,7 +61,7 @@ export function ConnectCloudflareSheet({ projectId, orgId, replacing, onClose }:
   const [accountId, setAccountId] = useState("");
   const [accounts, setAccounts] = useState<CloudflareAccountChoice[]>([]);
   const [rows, setRows] = useState<CloudflarePermissionStatusRow[] | null>(null);
-  const [failure, setFailure] = useState<{ title: string; error: DescribedError } | null>(null);
+  const [failure, setFailure] = useState<{ title: string; error: DescribedError; repair?: boolean } | null>(null);
   const [pendingRef, setPendingRef] = useState<string | null>(null);
   const [connected, setConnected] = useState<string | null>(null);
   const [leftovers, setLeftovers] = useState<CloudflareConnectLeftovers | null>(null);
@@ -120,7 +123,11 @@ export function ConnectCloudflareSheet({ projectId, orgId, replacing, onClose }:
     if (found) setRows(found);
     if (answer.verification?.accounts && answer.verification.accounts.length > 1) setAccounts(answer.verification.accounts);
     if (answer.pendingTokenRef) setPendingRef(answer.pendingTokenRef);
-    setFailure({ title: copy.failed, error: describeError(new StudioApiError(answer.status, answer.error.code, answer.error.message)) });
+    setFailure({
+      title: copy.failed,
+      error: describeError(new StudioApiError(answer.status, answer.error.code, answer.error.message)),
+      repair: answer.error.code === "ENVIRONMENT_ORG_CONFLICT",
+    });
   };
 
   const runRecheck = () => {
@@ -143,7 +150,12 @@ export function ConnectCloudflareSheet({ projectId, orgId, replacing, onClose }:
             error: describeError(new StudioApiError(200, "MISSING_REQUIRED_PERMISSIONS", answer.verification.summaryMessage)),
           });
         },
-        onError: (error) => setFailure({ title: copy.failed, error: describeError(error) }),
+        onError: (error) =>
+          setFailure({
+            title: copy.failed,
+            error: describeError(error),
+            repair: error instanceof StudioApiError && error.code === "ENVIRONMENT_ORG_CONFLICT",
+          }),
       },
     );
   };
@@ -241,7 +253,17 @@ export function ConnectCloudflareSheet({ projectId, orgId, replacing, onClose }:
         {failure ? (
           <div role="alert" data-testid="cf-verification-error">
             <Callout variant="danger" title={failure.title} {...(failure.error.details ? { details: failure.error.details } : {})}>
-              {failure.error.text}
+              <div className="flex min-w-0 flex-col gap-2">
+                <p>{failure.error.text}</p>
+                {failure.repair ? (
+                  <EnvironmentRepairButton
+                    onOpen={() => {
+                      close();
+                      onRepair();
+                    }}
+                  />
+                ) : null}
+              </div>
             </Callout>
           </div>
         ) : null}

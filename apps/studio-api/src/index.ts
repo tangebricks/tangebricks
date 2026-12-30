@@ -73,7 +73,7 @@ import { authorizeOrgTokenCustody } from "./org-token-custody.ts";
 import { DEPLOYMENT_OF_PROJECT_ORG, refuseConnectingProject } from "./project-org.ts";
 import { findRestorePoint, recordRestorePoint } from "./restore-points.ts";
 import { environmentChangedMeanwhile, recordOnEnvironment, saveDeployedState, unsavedRevert } from "./unrecorded-deployment.ts";
-import { createEnvironmentRepairRoutes } from "./routes/environment-repair.ts";
+import { createEnvironmentRepairRoutes, readEnvironmentsAndRepair } from "./routes/environment-repair.ts";
 import { verifyDeployTokenForRoute } from "./deploy-token-verification.ts";
 import { createCloudflareTokenConnectRoutes } from "./routes/cloudflare-token-connect.ts";
 import { getBlueprintStub } from "./blueprint-stub.ts";
@@ -6169,10 +6169,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       return c.json({ error: authz.error }, authz.status);
     }
 
-    let environments = await listProjectDeployEnvironments(db, {
-      orgId: authz.orgId,
-      projectId: project,
-    });
+    const saved = await readEnvironmentsAndRepair(db, project, authz.orgId);
+    let { environments } = saved;
     const tokens = await listOrgDeployTokens(db, authz.orgId);
     const activeToken = tokens.find(isDeployFallbackToken) ?? null;
 
@@ -6205,6 +6203,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         currentRevision: current.revision,
         activeToken,
         environments: enrichedEnvironments,
+        ...saved.repair,
         sandbox,
       },
       200,

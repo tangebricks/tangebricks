@@ -97,6 +97,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   removed meanwhile. A project's deployment history and rollbacks use its own organization's deployments only. A deploy or
   rollback whose environment was removed meanwhile answers 409 `DEPLOYMENT_NOT_RECORDED` instead of success. When a
   Cloudflare token was connected but the log could not be written, the answer is still a success, with `notRecorded`.
+- **Studio checks the Cloudflare account again when it records a deploy.** A deploy, promotion, rollback or move is
+  recorded on its environment only while that is still connected to the account the work was done in. When it is not, the
+  answer is 409 `DEPLOYMENT_ACCOUNT_CHANGED` (or `DEPLOYMENT_NOT_RECORDED` when the environment is gone), and it and the
+  audit log name what was made and where: the account, the app's address, the Worker, the database, the queues and any
+  data restored. An approval used for it stays used. A move goes only to the account it named. A rollback review whose
+  environment changed meanwhile answers 409 `ENVIRONMENT_CHANGED`.
+- **Studio's Connections page can remove deploy settings recorded under another organization.** It says when a project has
+  them, and an owner reads what is lost and what stays before confirming. Until now this was only in the API.
+- **D1 restore points say which organization they belong to.** Older ones get it from the deployment history or the audit
+  log. One whose organization is not on record is no longer offered for a rollback with `restoreData`; its bookmark can
+  still be restored by hand, as `docs/runbooks/d1-restore.md` says.
 - **Studio's audit log keeps refusals of people outside the organization short.** Each shows who, the action and the reason,
   and there is a daily limit; a row says when it was reached. Refusals of members are recorded as before.
 - **Two sign-ins with the same GitHub or Google account at the same moment both work.** They could leave the user with a
