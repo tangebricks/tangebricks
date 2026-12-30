@@ -125,7 +125,7 @@ const fields = (names: string[]) => names.map((name) => `json_extract(value, '$.
 const SUSPENSION = ["kind", "id", "reason", "suspended_at", "suspended_by", "address_digest", "person"];
 const DELETION = ["kind", "id", "at", "by_person", "cloudflare_not_confirmed"];
 
-export interface Differences {
+interface Differences {
   membersRemoved: Array<{ organization: string; person: string }>;
   rolesChanged: number;
   signInsRemoved: Array<{ person: string; id: string }>;

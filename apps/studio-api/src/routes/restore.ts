@@ -20,7 +20,7 @@ import { closeProjectSockets } from "../socket-access.ts";
 
 type Ctx = Context<{ Bindings: StudioApiEnv }>;
 
-export const END_ACCESS_CONFIRMATION = "end all access";
+const END_ACCESS_CONFIRMATION = "end all access";
 /** Organizations, people and projects. Each takes up to some 60 statements, and a Worker may do 1,000 in a request on the free plan. */
 const DELETED_PER_REQUEST = 12;
 /** An older list is not the state right before the restore: it could give back what somebody lost since. */
