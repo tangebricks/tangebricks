@@ -9,7 +9,7 @@ import { STARTUP_LIMIT_MS, WORKER_SIZE_LIMIT_BYTES } from "@tangebricks/sdk";
 import { WORKFLOW_CLASS } from "./worker/graph-run.ts";
 import { assetsHashOf, checkAssets } from "./provisioner/assets.ts";
 import type { AssetFile } from "./provisioner/assets.ts";
-import { resolvePublicMode } from "./public-mode.ts";
+import { offersMcpOAuth, resolvePublicMode } from "./public-mode.ts";
 
 export { PublicModeRefusedError, resolvePublicMode } from "./public-mode.ts";
 
@@ -302,7 +302,7 @@ export async function bundleWorker(options: BundleWorkerOptions): Promise<Worker
     ...(fixtures ? [`import { fixtureExecutors, fixtureManifests } from ${fixtures};`] : []),
     `const bricks = createDeployBricks({ ${deployOptions} });`,
     `export class ${WORKFLOW_CLASS} extends createGraphRunner(bricks) {}`,
-    `export default createGatedWorker({ app, demoHtml: ${JSON.stringify(demoHtml)}, extra: createProofRoutes({ registry: bricks.registry, executors: bricks.executors })${publicMode ? ", publicMode: true" : ""} });`,
+    `export default createGatedWorker({ app, demoHtml: ${JSON.stringify(demoHtml)}, extra: createProofRoutes({ registry: bricks.registry, executors: bricks.executors })${publicMode ? ", publicMode: true" : ""}${publicMode && offersMcpOAuth(readFileSync(join(projectDir, "src", "index.ts"), "utf8")) ? ", mcpOAuth: true" : ""} });`,
   ].join("\n");
 
   const result = await build({

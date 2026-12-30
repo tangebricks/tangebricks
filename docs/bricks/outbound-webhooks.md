@@ -57,6 +57,8 @@ Not attacked:
 | :-- | :-- | :-- | :-- |
 | ALL | `/api/subscriptions` | * | middleware (apiKeyIdentity), not an endpoint |
 | ALL | `/api/subscriptions/*` | * | middleware (apiKeyIdentity), not an endpoint |
+| ALL | `/api/subscriptions` | * | middleware (mcpOAuthIdentity), not an endpoint |
+| ALL | `/api/subscriptions/*` | * | middleware (mcpOAuthIdentity), not an endpoint |
 | ALL | `/api/subscriptions` | * | middleware (workspaceMiddleware), not an endpoint |
 | ALL | `/api/subscriptions` | * | middleware (notSuspended_workspace_context), not an endpoint |
 | ALL | `/api/subscriptions/*` | * | middleware (workspaceMiddleware), not an endpoint |

@@ -58,6 +58,8 @@ Not attacked:
 | ALL | `/api/*` | * | middleware (anonymous), not an endpoint |
 | ALL | `/api/records` | * | middleware (apiKeyIdentity), not an endpoint |
 | ALL | `/api/records/*` | * | middleware (apiKeyIdentity), not an endpoint |
+| ALL | `/api/records` | * | middleware (mcpOAuthIdentity), not an endpoint |
+| ALL | `/api/records/*` | * | middleware (mcpOAuthIdentity), not an endpoint |
 | ALL | `/api/*` | * | middleware (permissionResolverMiddleware), not an endpoint |
 | ALL | `/api/*` | * | middleware (auditContextMiddleware), not an endpoint |
 | ALL | `/api/*` | * | middleware (checkoutMiddleware), not an endpoint |

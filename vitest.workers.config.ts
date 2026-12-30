@@ -38,6 +38,7 @@ export default defineConfig({
           PX_CONN_KEY: "test-only-px-conn-key-0123456789abcdef",
           PX_TOKEN_KEK: "test-only-px-token-kek-0123456789abcdef",
           PX_TELEMETRY_SECRET: "test-only-px-telemetry-secret-0123456789",
+          MCP_OAUTH_SECRET: "test-only-mcp-oauth-secret-0123456789",
           // Story R53: Studio deploys through the real Cloudflare client by default. The suite opts into the in-memory fake
           // explicitly; studio-api refuses this value when PX_ENVIRONMENT is production.
           PX_DEPLOY_CLIENT: "fake",

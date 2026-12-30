@@ -29,6 +29,8 @@ export const PUBLIC_API_PREFIX = "/api";
 export const PUBLIC_HEALTH_PATH = "/healthz";
 /** Story 3.8: the app's MCP endpoint, public in public mode (exactly this path). */
 export const PUBLIC_MCP_PATH = "/mcp";
+/** Story 14.10: where MCP clients find the app's OAuth server; public (GET) only for an app with OAuth sign-in for /mcp. */
+export const PUBLIC_MCP_OAUTH_PATHS: readonly string[] = ["/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server"];
 /** A key shorter than this is treated as "not configured", so a weak or empty value can never open the project. */
 export const MIN_KEY_LENGTH = 16;
 
@@ -118,6 +120,8 @@ export interface GatedWorkerOptions {
   extra?: ExtraRoutes;
   /** Story 3.1: the project's identity is a real guard, so /api and GET /healthz are served without the key. Never set for the stub. */
   publicMode?: boolean;
+  /** Story 14.10: the project offers OAuth sign-in for /mcp, so its two metadata documents need no key either. */
+  mcpOAuth?: boolean;
 }
 
 export function createGatedWorker(options: GatedWorkerOptions) {
@@ -127,6 +131,8 @@ export function createGatedWorker(options: GatedWorkerOptions) {
       const url = new URL(request.url);
       // Public mode: the project's own API and its liveness probe, straight to the project (never to the deploy's extra routes).
       if (publicMode && isPublicRequest(request, url)) return options.app.fetch(request, env, ctx);
+      if (publicMode && options.mcpOAuth === true && request.method === "GET" && PUBLIC_MCP_OAUTH_PATHS.includes(url.pathname))
+        return options.app.fetch(request, env, ctx);
       // Public mode: static assets, with the security headers. No asset there: on to the key check, as before.
       const assets = env.ASSETS as AssetsBinding | undefined;
       if (

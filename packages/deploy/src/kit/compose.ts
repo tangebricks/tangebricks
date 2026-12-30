@@ -1,6 +1,6 @@
 import { transform } from "sucrase";
 import { IntegrationManifestSchema, PROJECT_INTEGRATIONS_FILE, formatIssues } from "@tangebricks/assembler";
-import { resolvePublicMode } from "../public-mode.ts";
+import { offersMcpOAuth, resolvePublicMode } from "../public-mode.ts";
 import { LexError, lexModule, rewriteSpecifiers } from "./lexer.ts";
 import { sha256Hex } from "./manifest.ts";
 import type { KitManifest } from "./manifest.ts";
@@ -305,7 +305,7 @@ export async function compose(input: ComposeInput): Promise<ComposeResult> {
     ...(fixtures ? [`import { fixtureExecutors, fixtureManifests } from ${kitImport(fixtures)};`] : []),
     `const bricks = createDeployBricks({ ${deployOptions} });`,
     `export class ${manifest.workflowClass} extends createGraphRunner(bricks) {}`,
-    `export default createGatedWorker({ app, demoHtml: ${publicMode ? '""' : "demoHtml"}, extra: createProofRoutes({ registry: bricks.registry, executors: bricks.executors })${publicMode ? ", publicMode: true" : ""} });`,
+    `export default createGatedWorker({ app, demoHtml: ${publicMode ? '""' : "demoHtml"}, extra: createProofRoutes({ registry: bricks.registry, executors: bricks.executors })${publicMode ? ", publicMode: true" : ""}${publicMode && offersMcpOAuth(files["src/index.ts"] ?? "") ? ", mcpOAuth: true" : ""} });`,
     "",
   ].join("\n");
 

@@ -1,7 +1,7 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod";
 import { withD1Retry } from "@tangebricks/sdk";
-import type { AccountDeletionGuard, TransactionalEmailSender } from "@tangebricks/sdk";
+import type { AccountDeletionGuard, ConnectedAppsEnder, TransactionalEmailSender } from "@tangebricks/sdk";
 import { accountDeletedEmail, createBetterAuth, emailChangedEmail, normalizeAuthHeaders, sendAuthEmail } from "./auth.ts";
 import { requireAuth, type AuthAppEnv } from "./middleware.ts";
 import { deviceLabel } from "./device-label.ts";
@@ -21,6 +21,7 @@ export interface AccountRoutesOptions {
   passwords: boolean;
   mailer?: TransactionalEmailSender;
   accountDeletionGuard?: AccountDeletionGuard;
+  connectedApps?: ConnectedAppsEnder;
   /** The Worker's waitUntil for a request, when it has one. */
   backgroundOf: (c: Context<AuthAppEnv>) => ((task: Promise<unknown>) => void) | undefined;
 }
@@ -90,7 +91,10 @@ export function registerAccountRoutes(router: Hono<AuthAppEnv>, options: Account
   router.post("/auth/sessions/revoke-others", requireAuth, async (c) => {
     const current = currentSession(c);
     if (!current) return noSession(c);
-    const [sessions] = await c.env.DB.batch(endAccessStatements(c.env.DB, current.userId, current.id));
+    const [sessions] = await c.env.DB.batch([
+      ...endAccessStatements(c.env.DB, current.userId, current.id),
+      ...(options.connectedApps?.allButStatements(c.env.DB, current.userId, current.id) ?? []),
+    ]);
     return c.json({ ok: true, revoked: Number(sessions?.meta?.changes ?? 0) });
   });
 
@@ -99,8 +103,12 @@ export function registerAccountRoutes(router: Hono<AuthAppEnv>, options: Account
     const current = currentSession(c);
     if (!current) return noSession(c);
     const id = c.req.param("id");
-    const res = await c.env.DB.prepare('DELETE FROM "session" WHERE "id" = ? AND "userId" = ?').bind(id, current.userId).run();
-    if (Number(res.meta?.changes ?? 0) === 0) return c.json({ error: { code: "NOT_FOUND", message: "session not found" } }, 404);
+    // Story 14.10: ending another session also ends the apps connected in it; signing this one out does not.
+    const [res] = await c.env.DB.batch([
+      c.env.DB.prepare('DELETE FROM "session" WHERE "id" = ? AND "userId" = ?').bind(id, current.userId),
+      ...(id === current.id ? [] : (options.connectedApps?.sessionStatements(c.env.DB, current.userId, id) ?? [])),
+    ]);
+    if (Number(res?.meta?.changes ?? 0) === 0) return c.json({ error: { code: "NOT_FOUND", message: "session not found" } }, 404);
     if (id === current.id) await clearSessionCookie(c);
     return c.json({ ok: true });
   });

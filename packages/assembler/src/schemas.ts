@@ -1591,6 +1591,12 @@ export const ManifestSchema = z
         })
         .optional(),
       /**
+       * Story 14.10: an export (sdk `AppMcpOAuth`, with `metadata(request)`) that lets MCP clients sign in with OAuth at the
+       * app's `/mcp`, beside the API keys. The assembler passes it to the MCP handler and serves its metadata at
+       * `/.well-known/oauth-protected-resource/mcp` and `/.well-known/oauth-authorization-server`. Needs a mounted `/mcp`.
+       */
+      mcpOAuth: z.strictObject({ export: identifier }).optional(),
+      /**
        * Story 2.6: a middleware export that refuses a signed-in user the brick has not approved. The assembler mounts it
        * on every workspace-guarded path, after the identity steps and before the workspace guard, and only while the
        * boolean `setting` of this brick is true; with it false nothing is mounted and the assembled app is unchanged.
@@ -1750,6 +1756,12 @@ export const ManifestSchema = z
           "worker",
           "mcpAuthenticator",
         ]);
+    }
+    if (m.worker.mcpOAuth) {
+      if (m.trust !== "first-party" || m.isolation !== "none") problem("worker.mcpOAuth is for a first-party, non-isolated brick only", ["worker", "mcpOAuth"]);
+      const clash = entryBindingClash(m.worker.mcpOAuth.export);
+      if (clash)
+        problem(`worker.mcpOAuth "${m.worker.mcpOAuth.export}" cannot be imported into the assembled entry: ${clash}`, ["worker", "mcpOAuth", "export"]);
     }
     if (m.worker.readyz) {
       const { field, export: name } = m.worker.readyz;

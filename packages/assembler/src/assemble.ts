@@ -50,6 +50,8 @@ interface McpMount {
   authBrick: string;
   /** Story 4.17: the entity tools the entry derives from entities.json at start; none when undefined. */
   entityTools?: EntityToolsConfig;
+  /** Story 14.10: OAuth sign-in for MCP clients, when an enabled brick offers it. */
+  oauth?: { pkg: string; export: string };
 }
 
 const PX_SCHEDULES_DDL = [
@@ -476,6 +478,8 @@ export function assemble(input: unknown, catalog: Catalog, opts?: AssembleOption
   // Story 3.8: the app's MCP server, mounted when a brick authenticates MCP callers and an audit recorder is enabled.
   const mcpWarnings: string[] = [];
   let mcp = resolveMcpMount(chosen, providerOf, catalog, errors, mcpWarnings);
+  const mcpOAuth = resolveMcpOAuth(chosen, mcp, errors);
+  if (mcp && mcpOAuth) mcp = { ...mcp, oauth: mcpOAuth };
   if (errors.length > 0) return { ok: false, errors };
 
   // 3. Dependency order, with ties broken by brick id so the order never depends on how the blueprint was written.
@@ -876,6 +880,21 @@ function resolveMcpMount(
     auditExport: audit.export,
     authBrick: auth.id,
   };
+}
+
+/**
+ * Story 14.10: the enabled brick that offers OAuth sign-in for `/mcp` (`worker.mcpOAuth`), if any. It is refused, never
+ * left out quietly, when it is not a trusted brick, when two offer it, or when the app has no `/mcp`.
+ */
+function resolveMcpOAuth(chosen: Chosen[], mcp: McpMount | undefined, errors: string[]): McpMount["oauth"] {
+  const offers = chosen.filter((b) => b.manifest.worker.mcpOAuth);
+  const brick = offers[0];
+  if (!brick) return undefined;
+  if (offers.length > 1) errors.push(`${offers.map((b) => b.id).join(" and ")} both offer OAuth sign-in for /mcp (worker.mcpOAuth); enable only one`);
+  if (brick.manifest.trust !== "first-party" || brick.manifest.isolation === "dispatch" || isQuarantinedManifest(brick.manifest))
+    errors.push(`${brick.id}: worker.mcpOAuth is refused: only a first-party, non-isolated, non-quarantined brick may sign MCP clients in`);
+  if (!mcp) errors.push(`${brick.id}: OAuth sign-in for /mcp needs an app that serves /mcp (an MCP authenticator and an audit recorder)`);
+  return { pkg: brick.manifest.worker.package, export: brick.manifest.worker.mcpOAuth!.export };
 }
 
 /**
@@ -1288,6 +1307,7 @@ function renderEntry(
   if (mcp) {
     use(mcp.authPkg, mcp.authExport);
     use(mcp.auditPkg, mcp.auditExport);
+    if (mcp.oauth) use(mcp.oauth.pkg, mcp.oauth.export);
   }
   // Story 1.11: alternative identities (credentials other than the session), in install order.
   const identityAlternatives: string[] = [];
@@ -1516,7 +1536,15 @@ function renderEntry(
             "",
             "// Story 3.8: the app's MCP server. Bearer API keys only; each tool is an OpenAPI operation, called back into this app",
             "// with the caller's own bearer header (so every guard applies), audited, and rate-limited per key.",
-            `app.all("/mcp", createAppMcpHandler({ tools: ${mcpToolsExpression(mcp)}, authenticate: ${mcp.authExport}, audit: ${mcp.auditExport}, dispatch: (request, env, ctx) => app.fetch(request, env as never, ctx as never) }));`,
+            `app.all("/mcp", createAppMcpHandler({ tools: ${mcpToolsExpression(mcp)}, authenticate: ${mcp.authExport}, ${mcp.oauth ? `oauth: ${mcp.oauth.export}, ` : ""}audit: ${mcp.auditExport}, dispatch: (request, env, ctx) => app.fetch(request, env as never, ctx as never) }));`,
+            ...(mcp.oauth
+              ? [
+                  "// Story 14.10: OAuth sign-in for MCP clients: where they find the authorization server (this app itself).",
+                  ...["/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server"].map(
+                    (path) => `app.get(${JSON.stringify(path)}, (c) => ${mcp.oauth!.export}.metadata(c.req.raw));`,
+                  ),
+                ]
+              : []),
           ]
         : []),
       "",

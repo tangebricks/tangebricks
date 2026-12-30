@@ -56,6 +56,8 @@ Not attacked:
 | :-- | :-- | :-- | :-- |
 | ALL | `/api/analytics` | * | middleware (apiKeyIdentity), not an endpoint |
 | ALL | `/api/analytics/*` | * | middleware (apiKeyIdentity), not an endpoint |
+| ALL | `/api/analytics` | * | middleware (mcpOAuthIdentity), not an endpoint |
+| ALL | `/api/analytics/*` | * | middleware (mcpOAuthIdentity), not an endpoint |
 | ALL | `/api/analytics` | * | middleware (workspaceMiddleware), not an endpoint |
 | ALL | `/api/analytics` | * | middleware (notSuspended_workspace_context), not an endpoint |
 | ALL | `/api/analytics/*` | * | middleware (workspaceMiddleware), not an endpoint |

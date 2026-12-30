@@ -51,7 +51,7 @@ export interface BrickManifest {
   settings?: Record<string, SettingSpec>;
   secrets?: SecretSpec[];
   migrations?: string[];
-  worker?: { routes?: Array<{ mountAt?: string; guardPaths?: string[] }> };
+  worker?: { routes?: Array<{ mountAt?: string; guardPaths?: string[] }>; mcpOAuth?: { export: string } };
 }
 
 interface TierEntry {
@@ -193,6 +193,8 @@ function servesEntities(manifest: BrickManifest): boolean {
  */
 export function ownerOfRoute(route: string, manifests: ReadonlyMap<string, BrickManifest>): string | undefined {
   const all = [...manifests.values()];
+  // The assembler mounts these two for the one brick that declares `worker.mcpOAuth`, outside any route prefix.
+  if (/^\/\.well-known\/oauth-(protected-resource\/mcp|authorization-server)$/.test(route)) return all.find((m) => m.worker?.mcpOAuth)?.id;
   const declared = all.filter((m) => {
     const mount = mountOf(m);
     return mount !== undefined && (m.httpRoutes ?? []).some((r) => declaredCovers(mount + r.path, route));

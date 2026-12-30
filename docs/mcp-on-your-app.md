@@ -16,6 +16,27 @@ mcp: /mcp is not mounted: public-api-keys can authenticate MCP callers, but ever
 
 Without public-api-keys there is no `/mcp` at all. The reference template (`presets/reference-ai-saas`) has both.
 
+## Connecting by signing in (OAuth, beta)
+
+An API key is the default. With the **mcp-oauth** brick, people can also connect an MCP client by signing in to the app: the
+client is given only the address `https://<app>/mcp`, finds the rest itself, and sends the person to a consent page of the
+app. There they choose one workspace, and read, or read and write.
+
+To turn it on, add `mcp-oauth` to the blueprint (it needs core-auth, multi-workspace, public-api-keys and audit-trail) and
+set the secret `MCP_OAUTH_SECRET`. An app without the brick is unchanged.
+
+- The 401 of `/mcp` then names `/.well-known/oauth-protected-resource/mcp`, which leads to the app's own authorization server.
+- A connection works at `/mcp` only, for that person in that workspace, at their current role or lower, never as an owner.
+  Every call checks this again.
+- A connection limited to reading does not see the write tools. If it calls one anyway, it gets HTTP 403 with
+  `insufficient_scope`, and nothing is sent.
+- People list and end their own connections at `/api/mcp-oauth/connected`.
+
+Clients register themselves with the app (dynamic client registration). The current MCP version, 2026-07-28, calls that the
+older way and prefers Client ID Metadata Documents; the app does not read those yet, and they are planned next.
+
+When a connection ends, the request limits, and what is not supported, is in the [brick's README](../bricks/mcp-oauth/README.md).
+
 ## The tools
 
 The brick tools are derived at assembly from the app's `openapi.json` and written beside it as `mcp-tools.json`, in a
