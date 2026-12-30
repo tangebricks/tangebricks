@@ -531,7 +531,8 @@ async function writeFlipDates(db: D1Like, projectId: string, firstSeen: FirstSee
       statements.push(
         db
           .prepare(
-            `INSERT INTO connected_project_groups (project_id, "group", handler, first_seen_at) VALUES (?, ?, ?, ?)
+            `INSERT INTO connected_project_groups (project_id, "group", handler, first_seen_at)
+             SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM connected_projects WHERE id = ?1)
              ON CONFLICT(project_id, "group", handler) DO UPDATE SET first_seen_at = excluded.first_seen_at
              WHERE excluded.first_seen_at < connected_project_groups.first_seen_at`,
           )

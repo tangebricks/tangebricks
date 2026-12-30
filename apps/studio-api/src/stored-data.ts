@@ -126,10 +126,9 @@ export function isOwnerDeleted(error: unknown): boolean {
 }
 
 const quoted = (name: string) => `"${name}"`;
-/** Deleted, and not made again since: a project's name can be used again, and a personal organization always has the same id. */
+/** Deleted. A project's name can be used again, so for a project also: and not made again since. Other ids never come back. */
 const deleted = (kind: "person" | "organization" | "project", id: string) => {
-  const row = { person: null, organization: "studio_orgs WHERE id", project: "projects WHERE project_id" }[kind];
-  const again = row ? ` AND NOT EXISTS (SELECT 1 FROM ${row} = ${id})` : "";
+  const again = kind === "project" ? ` AND NOT EXISTS (SELECT 1 FROM projects WHERE project_id = ${id})` : "";
   return `(EXISTS (SELECT 1 FROM studio_deletions WHERE kind = '${kind}' AND id = ${id})${again})`;
 };
 
@@ -148,12 +147,15 @@ export async function isProjectDeleted(db: D1Like, project: string): Promise<boo
   }
 }
 
+/** A row that is not JSON stays as it is; json_remove would fail, and with it the whole deletion. */
+export const jsonWithoutAddress = (column: string) => `CASE WHEN json_valid(${column}) THEN json_remove(${column}, '$.email') ELSE ${column} END`;
+
 /** One name for the trigger that keeps the audit log as it was written, wherever it is made. */
 export const AUDIT_LOG_NO_UPDATE_DDL = `CREATE TRIGGER IF NOT EXISTS trg_studio_audit_logs_only_address_goes BEFORE UPDATE ON studio_audit_logs
   WHEN NOT (${["rowid", "id", "ts", "org_id", "project_id", "actor_type", "actor_id", "actor", "action", "status", "target_ref", "ip_hash", "created_at"]
     .map((column) => `NEW.${column} IS OLD.${column}`)
     .join(" AND ")}
-    AND NEW.metadata_json IS json_remove(OLD.metadata_json, '$.email') AND NEW.details_json IS json_remove(OLD.details_json, '$.email'))
+    AND ${["metadata_json", "details_json"].map((column) => `NEW.${column} IS ${jsonWithoutAddress(`OLD.${column}`)}`).join(" AND ")})
   BEGIN SELECT RAISE(ABORT, 'AUDIT_LOG_IMMUTABLE: UPDATE and DELETE are forbidden on studio_audit_logs'); END`;
 
 /**

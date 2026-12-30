@@ -1555,7 +1555,7 @@ decideApprovalRequest
     refuses its own answer if current === "expired"
 deleteOrganization
     sql "SELECT role FROM studio_org_members WHERE org_id = ? AND user_id = ? LIMIT 1" -> returned
-    test caller.kind === "session" -> exits if theirs with its own answer [when role === undefined]
+    test caller.kind === "session" -> no exit found on its result [when role === undefined]
     calls finish
     test role !== "owner" -> exits if role !== "owner" || caller.kind !== "session" with its own answer
     test caller.kind !== "session" -> exits if role !== "owner" || caller.kind !== "session" with its own answer
@@ -1577,7 +1577,7 @@ deployHeldEnvironment
 discardedWhileChecked
     calls recordStudioAuditLog
 ensurePersonalDefaultOrg
-    sql `SELECT org_id FROM studio_org_members WHERE user_id = ? AND (org_id = ? OR NOT ${orgSuspendedSql("studio_org_members.org_id")}) LIMIT 1` -> exits if existing with a return
+    sql `SELECT own.id, EXISTS (SELECT 1 FROM studio_org_members m WHERE m.user_id = ? AND (m.org_id = own.id OR NOT ${orgSuspendedSql("m.org_id")})) AS has_one FROM (SELECT ${PERSONAL_ORG_ID} AS id) own` -> exits if !found || found.has_one with a return
 entityMigrations
     guard typeRefusal(entity.name, there, field) -> returned [when !onlyAdd]
 executeEnvironmentDeployment
@@ -1814,7 +1814,7 @@ personOf
     refuses its own answer if tokenRefusal || resolved.caller.kind !== "session"
     test resolved.caller.kind !== "session" -> exits if tokenRefusal || resolved.caller.kind !== "session" with its own answer
 personalOrgCleanupStatements
-    sql `DELETE FROM studio_orgs WHERE id = ? AND NOT EXISTS (SELECT 1 FROM studio_org_members WHERE org_id = ? AND user_id <> ?) AND NOT EXISTS (SELECT 1 FROM studio_org_invites WHERE org_id = ? AND status = 'pending') AND ${holds("projects")} AND ${holds("studio_mcp_tokens")} AND ${holds("studio_secret_vault")} AND ${holds("deploy_tokens")} AND ${holds("studio_connections_metadata")} AND ${holds("connected_projects")} AND ${holds("studio_oauth_clients")} AND NOT ${orgSuspendedSql("studio_orgs.id")} ${extra}` -> returned
+    sql `DELETE FROM studio_orgs WHERE id = ${PERSONAL_ORG_ID} AND NOT EXISTS (SELECT 1 FROM studio_org_members WHERE org_id = studio_orgs.id AND user_id <> ?) AND NOT EXISTS (SELECT 1 FROM studio_org_invites WHERE org_id = studio_orgs.id AND status = 'pending') AND ${holds("projects")} AND ${holds("studio_mcp_tokens")} AND ${holds("studio_secret_vault")} AND ${holds("deploy_tokens")} AND ${holds("studio_connections_metadata")} AND ${holds("connected_projects")} AND ${holds("studio_oauth_clients")} AND NOT ${orgSuspendedSql("studio_orgs.id")} ${extra}` -> returned
 phoneAcceptRefusal
     body 7e507395
     calls audit

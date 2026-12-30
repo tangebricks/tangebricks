@@ -3057,10 +3057,10 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     const db = this.env.STUDIO_DB;
     if (!db) return null;
     this.ensureApprovalExpiryTables();
-    const emptied = this.emptied;
-    // Written only with an alarm, and not into an object that was emptied while the approvals were read (story 16.8).
+    const seen = this.purges;
+    // Written only with an alarm. When a purge ran while the approvals were read, they are read again (story 16.8).
     const wakeAt = async (atMs: number): Promise<number | null> => {
-      if (emptied !== this.emptied) return null;
+      if (seen !== this.purges) return this.armApprovalExpiry(project, nowMs);
       this.ctx.storage.sql.exec("INSERT OR IGNORE INTO approval_expiry_watch (project) VALUES (?)", project);
       await this.scheduleAlarm(atMs);
       return atMs;
@@ -3075,7 +3075,7 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
       )
       .bind(project, new Date(nowMs).toISOString(), new Date(nowMs - APPROVAL_EXPIRY_GRACE_MS).toISOString())
       .all<{ id: string }>();
-    if (emptied !== this.emptied) return null;
+    if (seen !== this.purges) return this.armApprovalExpiry(project, nowMs);
     const unsent = (due.results ?? []).some(
       (row) => this.ctx.storage.sql.exec("SELECT 1 FROM approval_expiry_sent WHERE approval_id = ? LIMIT 1", row.id).toArray().length === 0,
     );
@@ -3154,12 +3154,12 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
 
   /** The DO's alarm: runs every alarm duty (today: approval expiry, story 8.3). Each duty re-arms for its own next time. */
   async alarm(): Promise<void> {
-    const emptied = this.emptied;
+    const seen = this.purges;
     try {
       await this.sweepExpiredApprovals();
       await this.ctx.storage.delete(ALARM_FAILURES_KEY);
     } catch (error) {
-      if (emptied !== this.emptied) return; // Its project was deleted meanwhile: an empty object sets no alarm.
+      if (seen !== this.purges && (await this.holdsNothing())) return; // Its project was deleted meanwhile: an empty object sets no alarm.
       console.error("approval expiry sweep failed:", error instanceof Error ? error.message : error);
       // Review fix 4: try again with a bounded backoff (1 min, 5 min, 15 min, then hourly) rather than lose the events.
       const failures = ((await this.ctx.storage.get<number>(ALARM_FAILURES_KEY)) ?? 0) + 1;

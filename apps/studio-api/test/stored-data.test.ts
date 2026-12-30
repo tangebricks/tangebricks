@@ -113,6 +113,14 @@ describe("deleting an organization", () => {
       }
     }
 
+    // Found through the connected apps, not by a column of its own.
+    for (const orgId of [org.id, kept.org.id]) {
+      const { id } = (await rowsOf("connected_projects", "org_id", orgId))[0] as { id: string };
+      await plant("connected_project_groups", { project_id: id });
+    }
+    const groups = async () => (await db.prepare("SELECT COUNT(*) AS n FROM connected_project_groups").first<{ n: number }>())!.n;
+    expect(await groups()).toBe(2);
+
     // The planted deploys count as running, each kind by itself. Then nothing at all is deleted.
     for (const ended of [
       "UPDATE sandbox_deploys SET status = 'succeeded' WHERE project_id = ?",
@@ -132,6 +140,7 @@ describe("deleting an organization", () => {
     const deleted = await owner.req(`/api/orgs/${org.id}`, "DELETE");
     expect(await deleted.json()).toMatchObject({ ok: true, finished: true, deletedOrgId: org.id, deletedProjects: [slug], pendingPurges: [] });
 
+    expect(await groups()).toBe(1);
     const left: string[] = [];
     for (const [table, stored] of tables) {
       if (stored.orgDelete === "kept") continue;
@@ -171,8 +180,9 @@ describe("deleting an organization", () => {
     expect((await person.req(`/api/orgs/${orgId}/projects`, "POST", { project: slug })).status).toBe(201);
     expect((await person.req(`/api/orgs/${orgId}`, "DELETE")).status).toBe(200);
     expect((await person.req("/api/auth/me")).status).toBe(200);
-    expect(await rowsOf("studio_org_members", "org_id", orgId)).toHaveLength(1);
-    expect((await person.req(`/api/orgs/${orgId}/projects`, "POST", { project: slug })).status).toBe(201);
+    const next = `${orgId}_1`; // a new one, so that nothing of the old one is found under its id
+    expect(await rowsOf("studio_org_members", "user_id", person.userId)).toMatchObject([{ org_id: next, role: "owner" }]);
+    expect((await person.req(`/api/orgs/${next}/projects`, "POST", { project: slug })).status).toBe(201);
     await plant("deployment_steps", { project_id: slug });
   });
 });

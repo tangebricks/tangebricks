@@ -49,6 +49,7 @@ const PROJECT_STATE_TABLES: ReadonlyArray<{ table: string; column: string }> = [
   { table: "deploy_restore_points", column: "project_id" },
   { table: "environment_deploy_claims", column: "project_id" },
   { table: "sandbox_deploys", column: "project_id" },
+  { table: "studio_push_sends", column: "project_id" },
   { table: "studio_sandboxes", column: "project_id" },
   { table: "studio_secret_vault", column: "project_id" },
   { table: "studio_connections_metadata", column: "project_id" },
@@ -118,9 +119,13 @@ export async function purgeProjectState(env: StudioApiEnv, project: string, opti
   // Approval requests go before the Blueprint DO: its expiry alarm reads them, so none is left for a later alarm.
   await deleteGuardedRows(db, "studio_approval_requests", "project_id", project, claimedByOrgId);
 
-  // Sandboxes: every one recorded for the project, and the default id unless another project holds it.
+  // Sandboxes: every one recorded for the project, also by a deploy that failed before the sandbox had a row, and the default id unless another project holds it.
   const sandboxRows = await db
-    .prepare("SELECT sandbox_id, dispatch_namespace FROM studio_sandboxes WHERE project_id = ?")
+    .prepare(
+      `SELECT sandbox_id, dispatch_namespace FROM studio_sandboxes WHERE project_id = ?1
+       UNION ALL SELECT DISTINCT sandbox_id, NULL FROM sandbox_deploys d WHERE project_id = ?1 AND sandbox_id IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM studio_sandboxes s WHERE s.sandbox_id = d.sandbox_id)`,
+    )
     .bind(project)
     .all<{ sandbox_id: string; dispatch_namespace: string | null }>();
   const sandboxes = new Map<string, string>();

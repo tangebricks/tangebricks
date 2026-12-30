@@ -6,15 +6,16 @@
 //     takes its place with one insert, so it is either there before this batch, which then changes nothing, or it is refused.
 //  2. Its live connections are closed and its sandboxes stop answering.
 //  3. The contents of each project are purged (project-purge.ts). Until that is over its marker stays in
-//     studio_project_purges, and the answer is a 202 that says what is left. The person who deleted the organization can go on
-//     with a second request, and so can an operator (finishOpenDeletions).
+//     studio_project_purges, and the answer is a 202 that says what is left. The person who deleted the organization goes on
+//     with the same request (its id is never used again), and so can an operator (finishOpenDeletions).
 import type { D1Like, D1Statement } from "@tangebricks/sdk";
 import { studioAuditLogStatements } from "./auth.ts";
 import type { StudioCaller, StudioOrgRole } from "./auth.ts";
 import type { StudioApiEnv } from "./blueprint-do.ts";
 import { deployRunningSince, noDeployRunning, purgeDeletedProjects, retryPendingProjectPurges } from "./project-purge.ts";
 import type { PurgeProjectStateOptions } from "./project-purge.ts";
-import { STORED_TABLES } from "./stored-data.ts";
+import { closeProjectSockets } from "./socket-access.ts";
+import { STORED_TABLES, jsonWithoutAddress } from "./stored-data.ts";
 import { orgSuspendedSql, personSuspendedSql } from "./suspension-sql.ts";
 import { accountSuspended, organizationSuspended, refreshSandboxes } from "./suspensions.ts";
 
@@ -40,8 +41,8 @@ function deleteOrganizationStatements(db: D1Like, orgId: string, person: string,
   const ours = (sql: string) => db.prepare(`${sql} AND ${OURS}`).bind(orgId, person, at);
   const inLogs = (table: string, columns: string[]) =>
     ours(
-      `UPDATE ${table} SET ${columns.map((column) => `${column} = json_remove(${column}, '$.email')`).join(", ")}
-       WHERE org_id = ?1 AND (${columns.map((column) => `json_type(${column}, '$.email') IS NOT NULL`).join(" OR ")})`,
+      `UPDATE ${table} SET ${columns.map((column) => `${column} = ${jsonWithoutAddress(column)}`).join(", ")}
+       WHERE org_id = ?1 AND (${columns.map((column) => `CASE WHEN json_valid(${column}) THEN json_type(${column}, '$.email') END IS NOT NULL`).join(" OR ")})`,
     );
   return [
     db
@@ -89,9 +90,9 @@ const pendingOf = async (db: D1Like, orgId: string): Promise<string[]> =>
 async function purgeOrganization(env: StudioApiEnv, orgId: string, options: PurgeOptions, budget: DeletionBudget) {
   const until = Date.now() + budget.ms;
   const projects = await pendingOf(env.STUDIO_DB, orgId);
-  await refreshSandboxes(env, [orgId]).catch((error: unknown) => console.error("sandboxes of a deleted organization not stopped:", errorText(error)));
+  const { failed } = await refreshSandboxes(env, [orgId]);
   const left = await purgeDeletedProjects(env, projects, orgId, options, { until, atMost: budget.projects });
-  return { deleted: projects.filter((project) => !left.includes(project)), left, until };
+  return { deleted: projects.filter((project) => !left.includes(project)), left, until, answering: failed };
 }
 
 type Answer = { status: 200 | 202 | 401 | 403 | 404 | 409; body: Record<string, unknown> };
@@ -105,13 +106,11 @@ export interface OrganizationDeletion {
   caller: StudioCaller;
   orgId: string;
   options: PurgeOptions;
-  /** Only go on with a deletion this person began, and never begin one: a personal organization comes back under the same id. */
-  onlyContinue: boolean;
   budget?: DeletionBudget;
 }
 
 export async function deleteOrganization(deletion: OrganizationDeletion): Promise<Answer> {
-  const { env, caller, orgId, onlyContinue } = deletion;
+  const { env, caller, orgId } = deletion;
   const db = env.STUDIO_DB;
   const roleNow = async () =>
     (
@@ -120,18 +119,12 @@ export async function deleteOrganization(deletion: OrganizationDeletion): Promis
         .bind(orgId, caller.userId)
         .first<{ role: StudioOrgRole }>()
     )?.role;
-  const role = onlyContinue ? undefined : await roleNow();
+  const role = await roleNow();
   if (role === undefined) {
     const theirs =
       caller.kind === "session" &&
-      (await db
-        .prepare(
-          `SELECT 1 AS n FROM studio_deletions WHERE kind = 'organization' AND id = ?1 AND by_person = ?2 AND (?3 = 1 OR NOT EXISTS (SELECT 1 FROM studio_orgs WHERE id = ?1))`,
-        )
-        .bind(orgId, caller.userId, onlyContinue ? 1 : 0)
-        .first());
-    if (theirs) return finish(deletion);
-    return onlyContinue ? refused(404, "NO_DELETION_OPEN", "You have not deleted an organization with this id, so there is nothing to finish.") : NOT_A_MEMBER;
+      (await db.prepare("SELECT 1 AS n FROM studio_deletions WHERE kind = 'organization' AND id = ? AND by_person = ?").bind(orgId, caller.userId).first());
+    return theirs ? finish(deletion) : NOT_A_MEMBER;
   }
   if (role !== "owner" || caller.kind !== "session") {
     await logged(deletion, "org.delete", "forbidden", { callerRole: role });
@@ -195,7 +188,10 @@ async function finish(deletion: OrganizationDeletion, more: Record<string, unkno
   const body = { ok: true, ...more, deletedProjects: round?.deleted ?? [], ...(round ? { pendingPurges: round.left } : {}) };
   if (!round || round.left.length > 0) {
     const what = round ? `the contents of ${round.left.length === 1 ? "1 project" : `${round.left.length} projects`}` : "some of its contents";
-    const message = `Nobody can use the organization any more, but it is not completely deleted yet: ${what} must still be removed. Send this request again with ?continue=1 to finish. ${APPS_NOTE}`;
+    const previews = round?.answering
+      ? ` ${round.answering === 1 ? "1 preview" : `${round.answering} previews`} could not be stopped and may still answer.`
+      : "";
+    const message = `Nobody can open the organization or its projects in Studio any more, but it is not completely deleted yet: ${what} must still be removed.${previews} Send this request again to finish. ${APPS_NOTE}`;
     return { status: 202, body: { ...body, finished: false, orgId, message } };
   }
   // Studio has no scheduled handler: a few purges of others that failed are tried again here, fewest attempts first.
@@ -227,6 +223,18 @@ export async function openDeletions(db: D1Like): Promise<number> {
 
 /** For an operator, and for a job that runs by itself: goes on with deletions that are not finished, whoever began them. */
 export async function finishOpenDeletions(env: StudioApiEnv, options: PurgeOptions, budget: DeletionBudget = BUDGET): Promise<{ left: number }> {
+  // First what the deletion itself may not have reached: nothing of a deleted organization answers anybody.
+  const { results } = await env.STUDIO_DB.prepare(
+    `SELECT g.project_id, g.org_id FROM studio_project_purges g JOIN studio_deletions d ON d.kind = 'organization' AND d.id = g.org_id
+     WHERE NOT EXISTS (SELECT 1 FROM projects p WHERE p.project_id = g.project_id) ORDER BY g.attempts LIMIT 200`,
+  ).all<{ project_id: string; org_id: string }>();
+  const open = results ?? [];
+  await closeProjectSockets(
+    env,
+    open.map((row) => row.project_id),
+    { all: true },
+  );
+  await refreshSandboxes(env, [...new Set(open.map((row) => row.org_id))]);
   await retryPendingProjectPurges(env, options, budget.projects, Date.now() + budget.ms);
   return { left: await openDeletions(env.STUDIO_DB) };
 }

@@ -408,9 +408,10 @@ describe("Story 8.12 review fixes", () => {
     expect((await sample({ ...b, project })).rows).toEqual([]);
 
     // The record is also scoped by org when it is read: a row left under another org is not this project's template.
+    // (Of the deleted org the database takes no row any more.)
     await studioDb
       .prepare("INSERT INTO studio_project_templates (project_id, org_id, template_id, revision, applied_at) VALUES (?, ?, ?, ?, ?)")
-      .bind(project, a.orgId, "ai-credits-saas", 1, new Date().toISOString())
+      .bind(project, (await owner("org-c")).orgId, "ai-credits-saas", 1, new Date().toISOString())
       .run();
     expect((await deploy({ ...b, project })).sampleStep).toBeNull();
   });

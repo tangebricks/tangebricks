@@ -141,7 +141,7 @@ Not limited here, because it costs you little: deploys to a person's own Cloudfl
 | A code, made for every address somebody asks with: a keyed digest of the address and of the code, and how many wrong tries | `studio_sign_up_codes` | Until it is used, or 15 minutes |
 | Operator actions: who, what, when, and a digest of the network address | `studio_audit_logs` | For good. It never holds the invited address. |
 | Who threw a switch and when | `studio_switches` | Until it is undone |
-| What was deleted: the id of the organization or project, when, and the id of the person who deleted it. No name and no address. | `studio_deletions` | For good. It refuses what a request that was still running would write. |
+| What was deleted: the id of the organization or project, when, and for an organization the id of the person who deleted it. No email address. A project's id is the name in its address. | `studio_deletions` | For good. It refuses what a request that was still running would write. |
 | What was done in an organization: who (by id), what, when, and a digest of the network address | `studio_audit_logs`, `studio_audit_log` | For good, also when the organization is deleted. Nobody can open it in Studio then. |
 | Who is suspended: the id of the person or organization, the reason, which operator, when, a keyed digest of the person's address, and the ids of agent tokens they made | `studio_suspensions` | Until it is undone, also when the account is deleted |
 | Suspensions and undos: who did it, about which id, the reason | `studio_audit_logs` | For good |
@@ -158,8 +158,9 @@ An owner deletes it with `DELETE /api/orgs/<id>`. At once, nobody can use it: it
 - **Apps in the organization's own Cloudflare account keep running and are not deleted.** Studio deletes only its own copy of the tokens. Delete the apps, and the tokens, in Cloudflare if you don't want them any more. The answer lists the environments under `environmentsKept`.
 - While a deploy or rollback of one of its projects runs, the answer is 409 and nothing is deleted. Try again when it has ended.
 - The answer says how many other members lose access (`membersWithoutAccess`).
-- A 202 with `"finished": false` means that the contents of the projects under `pendingPurges` must still be removed. The person who deleted the organization sends the request again with `?continue=1`. That only finishes, and never deletes an organization made since.
+- A 202 with `"finished": false` means that the contents of the projects under `pendingPurges` must still be removed. The person who deleted the organization sends the same request again.
 - As an operator you can finish it too. `openDeletions` in the answer of `GET /api/admin/sign-up` says how many deleted projects still have contents, and `POST /api/admin/deletions/finish` goes on with them. Send it again while it answers 202.
 - A suspended organization can't be deleted by its owner.
+- Studio versions before this one left Cloudflare tokens (encrypted), connected apps and open invitations in the database when an organization was deleted. This version does not look for them.
 
 Email goes through Cloudflare. The bot check sends the visitor's network address to Cloudflare Turnstile.

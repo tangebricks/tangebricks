@@ -97,7 +97,14 @@ describe("a deploy and the deletion of its organization", () => {
     expect(await isThere(org.id)).toBe(true);
     expect((await owner.send("GET", `/api/projects/${org.project}/secrets`)).status).toBe(200);
     await claim!.release();
-    expect((await owner.send("DELETE", `/api/orgs/${org.id}`)).status).toBe(200);
+    await db
+      .prepare(
+        "INSERT INTO project_environments (project_id, org_id, env_name, account_id, account_name, token_ref, updated_at) VALUES (?, ?, 'preview', 'acc', 'Our account', 't', '2026')",
+      )
+      .bind(org.project, org.id)
+      .run();
+    const deleted = await owner.send("DELETE", `/api/orgs/${org.id}`);
+    expect(deleted.body).toMatchObject({ finished: true, environmentsKept: [{ project: org.project, envName: "preview", accountName: "Our account" }] });
   });
 
   test("a deploy or rollback that begins right after it is refused before it touches the app, also for a deleted project", async () => {
@@ -170,7 +177,6 @@ describe("who may delete it, asked again in the write", () => {
     expect(await one("SELECT org_id FROM studio_org_members WHERE user_id = ?", member.id)).toEqual({ org_id: `org_personal_${member.id}` });
     // Only the person who deleted it is told more than somebody who was never in it.
     expect((await member.send("DELETE", `/api/orgs/${org.id}`)).body.error.code).toBe("FORBIDDEN_ORG");
-    expect((await member.send("DELETE", `/api/orgs/${org.id}?continue=1`)).body.error.code).toBe("NO_DELETION_OPEN");
   });
 });
 
@@ -190,17 +196,53 @@ describe("a deletion that is not finished at once", () => {
     expect(await owner.send("DELETE", `/api/orgs/${org.id}`)).toMatchObject({ status: 200, body: { finished: true, deletedProjects: [] } });
   });
 
-  test("going on never deletes the personal organization that was made since", async () => {
+  test("a personal organization that is made again is a new one: nothing of the old one is in it", async () => {
     const owner = await person("personal");
     const id = `org_personal_${owner.id}`;
     const slug = `orgdel-${crypto.randomUUID().slice(0, 8)}`;
     expect((await owner.send("POST", `/api/orgs/${id}/projects`, { project: slug })).status).toBe(201);
-    expect((await owner.send("DELETE", `/api/orgs/${id}`, undefined, failingPurge())).status).toBe(202);
-    await owner.send("GET", "/api/auth/me");
-    expect((await owner.send("POST", `/api/orgs/${id}/projects`, { project: `${slug}-new` })).status).toBe(201);
-    expect((await owner.send("DELETE", `/api/orgs/${id}?continue=1`)).body).toMatchObject({ finished: true, deletedProjects: [slug] });
-    expect(await isThere(id)).toBe(true);
+    // An invitation is under way while the organization is deleted and the person's next one is made.
+    let next = "";
+    const meanwhile = before(/INSERT OR IGNORE INTO studio_org_invites/, async () => {
+      expect((await owner.send("DELETE", `/api/orgs/${id}`, undefined, failingPurge())).status).toBe(202);
+      next = (await owner.send("GET", "/api/orgs")).body.orgs[0].id;
+    });
+    const late = await owner.send("POST", `/api/orgs/${id}/members`, { email: "late@example.test", role: "viewer" }, meanwhile);
+    expect(late.status).toBeGreaterThanOrEqual(400);
+    expect(late.status).toBeLessThan(500);
+    expect(next).toBe(`${id}_1`);
+    expect(await one("SELECT 1 AS n FROM studio_org_invites WHERE email = 'late@example.test'")).toBeNull();
+    expect(JSON.stringify((await owner.send("GET", `/api/orgs/${next}/audit-logs`)).body)).not.toContain(slug);
+    // The same request goes on with the old one and leaves the new one alone.
+    expect((await owner.send("POST", `/api/orgs/${next}/projects`, { project: `${slug}-new` })).status).toBe(201);
+    expect((await owner.send("DELETE", `/api/orgs/${id}`)).body).toMatchObject({ finished: true, deletedProjects: [slug] });
     expect((await owner.send("GET", `/api/projects/${slug}-new/secrets`)).status).toBe(200);
+    expect((await owner.send("DELETE", `/api/orgs/${next}`)).body).toMatchObject({ finished: true });
+    expect((await owner.send("GET", "/api/orgs")).body.orgs.map((o: Json) => o.id)).toEqual([`${id}_2`]);
+  });
+
+  test("the answer of the write got lost: it is still told as it is", async () => {
+    const owner = await person("lost-answer");
+    const org = await organization(owner);
+    const lost = before(DELETION, () => Promise.reject(new Error("the connection broke")), 0, true);
+    expect(await owner.send("DELETE", `/api/orgs/${org.id}`, undefined, lost)).toMatchObject({
+      status: 200,
+      body: { finished: true, deletedProjects: [org.project] },
+    });
+    const none = before(DELETION, () => Promise.reject(new Error("the connection broke")));
+    const other = await organization(owner);
+    expect((await owner.send("DELETE", `/api/orgs/${other.id}`, undefined, none)).status).toBe(500);
+    expect(await isThere(other.id)).toBe(true);
+  });
+
+  test("two owners at once: one deletes it, the other is told that it is gone", async () => {
+    const [owner, second] = [await person("first"), await person("second")];
+    const org = await organization(owner);
+    await join(owner, org.id, second, "owner");
+    let theirs: Json = {};
+    const meanwhile = before(DELETION, async () => (theirs = await second.send("DELETE", `/api/orgs/${org.id}`)));
+    expect((await owner.send("DELETE", `/api/orgs/${org.id}`, undefined, meanwhile)).body.error.code).toBe("FORBIDDEN_ORG");
+    expect(theirs).toMatchObject({ status: 200, body: { finished: true, membersWithoutAccess: 1 } });
   });
 
   test("one request does as much as it has time for, and an operator goes on", async () => {
@@ -210,8 +252,7 @@ describe("a deletion that is not finished at once", () => {
       typeof deleteOrganization
     >[0]["caller"];
     const request = new Request("https://studio.example/api/orgs/x");
-    const round = (budget: { projects: number; ms: number }) =>
-      deleteOrganization({ env: studioEnv, request, caller, orgId: org.id, options: {}, onlyContinue: false, budget });
+    const round = (budget: { projects: number; ms: number }) => deleteOrganization({ env: studioEnv, request, caller, orgId: org.id, options: {}, budget });
     expect((await round({ projects: 2, ms: 60_000 })).body.pendingPurges).toHaveLength(1);
     expect(await round({ projects: 2, ms: 0 })).toMatchObject({ status: 202, body: { deletedProjects: [] } });
 
@@ -219,7 +260,7 @@ describe("a deletion that is not finished at once", () => {
     expect((await owner.send("POST", "/api/admin/deletions/finish", {}, asOperator)).status).toBe(403);
     expect((await operator.send("GET", "/api/admin/sign-up", undefined, asOperator)).body.openDeletions).toBeGreaterThanOrEqual(1);
     expect(await operator.send("POST", "/api/admin/deletions/finish", {}, asOperator)).toMatchObject({ status: 200, body: { finished: true, left: 0 } });
-    expect((await owner.send("DELETE", `/api/orgs/${org.id}?continue=1`)).body).toMatchObject({ finished: true, deletedProjects: [] });
+    expect((await owner.send("DELETE", `/api/orgs/${org.id}`)).body).toMatchObject({ finished: true, deletedProjects: [] });
   });
 });
 
@@ -232,6 +273,24 @@ describe("a request that was under way", () => {
     expect(answer.status).toBeGreaterThanOrEqual(400);
     expect(answer.status).toBeLessThan(500);
     expect(await one("SELECT 1 AS n FROM studio_mcp_tokens WHERE org_id = ?", org.id)).toBeNull();
+  });
+
+  test("an address that is logged late is not kept, and a log row that is no JSON does not stop the deletion", async () => {
+    const owner = await person("log");
+    const org = await organization(owner);
+    await db
+      .prepare(
+        "INSERT INTO studio_audit_logs (id, ts, org_id, actor_type, actor_id, actor, action, status, target_ref, metadata_json, details_json, ip_hash, created_at) VALUES (?, '2020', ?, 'human', 'x', 'x', 'old', 'succeeded', 'x', 'not json', '{\"email\":\"old@example.test\"}', 'x', '2020')",
+      )
+      .bind(`audit_${crypto.randomUUID()}`, org.id)
+      .run();
+    const meanwhile = before(/INSERT INTO studio_audit_logs/, async () => expect((await owner.send("DELETE", `/api/orgs/${org.id}`)).status).toBe(200));
+    expect((await owner.send("POST", `/api/orgs/${org.id}/members`, { email: "late-log@example.test", role: "viewer" }, meanwhile)).status).toBe(202);
+    for (const table of ["studio_audit_logs", "studio_audit_log"]) {
+      const { results } = await db.prepare(`SELECT * FROM ${table} WHERE org_id = ?`).bind(org.id).all();
+      expect(results!.length).toBeGreaterThan(1);
+      expect(JSON.stringify(results)).not.toContain("@example.test");
+    }
   });
 
   test("a setting saved right after it: 410, and it is not there when the name is used again", async () => {
@@ -299,6 +358,85 @@ describe("the objects of a deleted project", () => {
     expect(await storageOf(stub)).toEqual(EMPTY);
   });
 
+  test("a sandbox under an id of its own goes too, when its deploy failed before Studio had a row for it", async () => {
+    const owner = await person("own-id");
+    const org = await organization(owner);
+    const platform = new DurableSandboxPlatform(sandboxes, org.project);
+    await platform.ensureDatabase("my-own-id");
+    await platform.putWorker(worker("my-own-id"));
+    await db
+      .prepare(
+        "INSERT INTO sandbox_deploys (deploy_id, project_id, sandbox_id, env_name, status, started_at) VALUES (?, ?, 'my-own-id', 'preview', 'failed', '2026')",
+      )
+      .bind(`sbxdep_${crypto.randomUUID()}`, org.project)
+      .run();
+    expect((await owner.send("DELETE", `/api/orgs/${org.id}`)).body).toMatchObject({ finished: true });
+    expect(await storageOf(sandboxes.get(sandboxes.idFromName(sandboxDurableObjectName(org.project, "my-own-id"))))).toEqual(EMPTY);
+  });
+
+  test("a sandbox that can't be stopped is said to answer still, and an operator stops it", async () => {
+    const [owner, operator] = [await person("no-answer"), await person("operator-2")];
+    const org = await organization(owner);
+    const id = `sbx-${org.project}`;
+    const platform = new DurableSandboxPlatform(sandboxes, org.project);
+    await platform.putWorker(worker(id));
+    await db
+      .prepare(
+        "INSERT INTO studio_sandboxes (sandbox_id, project_id, org_id, build_hash, code_hash, graph_hash, preview_url, created_at, expires_at) VALUES (?, ?, ?, 'b', 'c', 'g', 'u', '2026', '2099')",
+      )
+      .bind(id, org.project, org.id)
+      .run();
+    const deaf = {
+      ...studioEnv,
+      SANDBOX_DO: { idFromName: () => "x", get: () => ({ call: () => Promise.reject(new Error("no answer")) }) },
+    } as unknown as StudioApiEnv;
+    const answer = await owner.send("DELETE", `/api/orgs/${org.id}`, undefined, deaf);
+    expect(answer.status).toBe(202);
+    expect(answer.body.message).toContain("1 preview could not be stopped");
+    // The operator's request can't purge it either, but stops it.
+    const asOperator = { ...failingPurge(), PX_PLATFORM_OPERATORS: operator.id };
+    expect((await operator.send("POST", "/api/admin/deletions/finish", {}, asOperator)).status).toBe(202);
+    const visit = await platform.dispatchRequest(new Request("https://x.example/", { headers: { "x-px-sandbox-id": id } }));
+    expect(visit.status).not.toBe(200);
+    expect((await operator.send("POST", "/api/admin/deletions/finish", {}, { ...studioEnv, PX_PLATFORM_OPERATORS: operator.id })).status).toBe(200);
+  });
+
+  test("an empty blueprint that is setting its alarm while it is emptied sets none", async () => {
+    const owner = await person("arming");
+    const org = await organization(owner);
+    const stub = studioEnv.BLUEPRINT_DO.get(studioEnv.BLUEPRINT_DO.idFromName(org.project));
+    const armed = await runInDurableObject(stub as never, async (object: any) => {
+      await object.purgeAllState();
+      const real = object.env.STUDIO_DB;
+      let purge: Promise<unknown> | undefined;
+      const due = { bind: () => ({ all: async () => ({ results: [] }), first: async () => ({ next: "2099-01-01T00:00:00.000Z" }) }) };
+      object.env = {
+        ...object.env,
+        STUDIO_DB: {
+          prepare: (sql: string) => {
+            if (purge || !/MIN\(expires_at\)/.test(sql)) return purge ? real.prepare(sql) : due;
+            return {
+              bind: () => ({
+                first: async () => {
+                  purge = object.fetch(new Request(`http://blueprint-do/purge?project=${org.project}`, { method: "POST", body: "{}" }));
+                  await purge;
+                  return { next: "2099-01-01T00:00:00.000Z" };
+                },
+              }),
+            };
+          },
+        },
+      };
+      try {
+        return await object.armApprovalExpiry(org.project);
+      } finally {
+        object.env = { ...object.env, STUDIO_DB: real };
+      }
+    });
+    expect(armed).toBeNull();
+    expect(await storageOf(stub)).toEqual(EMPTY);
+  });
+
   test("a sandbox whose contents are not removed yet stops answering at once", async () => {
     const owner = await person("stopped");
     const org = await organization(owner);
@@ -313,7 +451,7 @@ describe("the objects of a deleted project", () => {
       .run();
     const caller = { kind: "session", userId: owner.id, author: { type: "human", id: owner.id } } as never;
     const request = new Request("https://studio.example/api/orgs/x");
-    const none = { env: studioEnv, request, caller, orgId: org.id, options: {}, onlyContinue: false, budget: { projects: 0, ms: 1000 } };
+    const none = { env: studioEnv, request, caller, orgId: org.id, options: {}, budget: { projects: 0, ms: 1000 } };
     expect((await deleteOrganization(none)).status).toBe(202);
     const visit = await platform.dispatchRequest(new Request("https://x.example/", { headers: { "x-px-sandbox-id": id } }));
     expect(visit.status).toBe(403);
