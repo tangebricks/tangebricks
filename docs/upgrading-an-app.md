@@ -155,7 +155,8 @@ The command never writes `wrangler.jsonc`, `.dev.vars.example`, `openapi.json`, 
 does not decide who may do what. So it holds a brick back, with the reason, when its new release has:
 
 - new or changed bindings or secrets, required capabilities (`requires`), route prefixes, scheduled or queue triggers,
-  isolation, adapters or workflow nodes, or a capability it no longer provides;
+  isolation, adapters or workflow nodes, or a capability it no longer provides. A schedule that is off under the app's
+  settings, before and after, holds nothing; one it adds that way is listed as a follow-up;
 - wiring that does not merge into your code (above), or a generated source file you deleted that has to change;
 - a permission the app has with other default roles, or without it, or an existing route that asks another permission. One
   it adds is a follow-up with its default roles: nobody gets it another way, and no other right changes;

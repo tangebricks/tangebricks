@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "kind": "brick",
   "id": "rbac-policy",
-  "version": "3.1.2",
+  "version": "3.2.0",
   "trust": "first-party",
   "provides": [
     "policy-guard",
@@ -218,6 +218,11 @@
   ],
   "worker": {
     "package": "@tangebricks/rbac-policy",
+    "capabilityExports": {
+      "permission-resolver": [
+        "permissionResolverFor"
+      ]
+    },
     "permissionResolver": {
       "export": "permissionResolverMiddleware",
       "capability": "permission-resolver"

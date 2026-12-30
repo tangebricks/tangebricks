@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { applyMigration } from "@tangebricks/sdk";
 import type { D1Like } from "@tangebricks/sdk";
 import migration from "../migrations/0001_subscription_plans.sql?raw";
+import pastDue from "../migrations/0004_past_due.sql?raw";
 import { createPlanRoutes, PlanService, requireFeature } from "../src/index.ts";
 import type { PlanEnv } from "../src/middleware.ts";
 
@@ -12,10 +13,11 @@ const WS_ALPHA = "ws_alpha_123";
 const WS_BETA = "ws_beta_456";
 
 async function resetDb(): Promise<void> {
-  for (const table of ["sub_subscriptions", "sub_plans"]) {
+  for (const table of ["sub_dunning_emails", "sub_provider_events", "sub_provider_links", "sub_subscriptions", "sub_plans"]) {
     await db.prepare(`DROP TABLE IF EXISTS ${table}`).run();
   }
   await applyMigration(db, migration);
+  await applyMigration(db, pastDue);
 }
 
 beforeEach(async () => {
@@ -309,5 +311,16 @@ describe("Subscription Route Handlers & requireFeature Guard", () => {
         expect(sub.status).toBe("active");
       }
     });
+  });
+});
+
+describe("a plan that ended", () => {
+  it("getQuota answers no quota once the plan was canceled at once, as hasFeature does", async () => {
+    const service = new PlanService(db, "free");
+    await service.createPlan("pro", "Pro", 4900, "month", { max_members: 10, deep_ai: true });
+    await service.subscribe(WS_ALPHA, "pro");
+    expect([await service.hasFeature(WS_ALPHA, "deep_ai"), await service.getQuota(WS_ALPHA, "max_members")]).toEqual([true, 10]);
+    await service.cancelSubscription(WS_ALPHA, true);
+    expect([await service.hasFeature(WS_ALPHA, "deep_ai"), await service.getQuota(WS_ALPHA, "max_members")]).toEqual([false, null]);
   });
 });

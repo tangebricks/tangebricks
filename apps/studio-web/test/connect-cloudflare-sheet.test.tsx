@@ -67,6 +67,8 @@ interface Server {
   recheckGate?: Promise<void>;
   sent: Array<{ url: string; method: string; body: Record<string, unknown> }>;
   funnel: string[];
+  /** What the connect answers say could not be done. */
+  leftovers?: Record<string, unknown>;
 }
 
 function serve(server: Server) {
@@ -115,6 +117,7 @@ function serve(server: Server) {
           accountName: "Acme Production",
           verification: verification([]),
           environments: [],
+          ...server.leftovers,
         },
         201,
       );
@@ -125,7 +128,7 @@ function serve(server: Server) {
         return json({ ok: false, token: tokenMeta(PENDING_REF, { pending: true }), verification: verification(["workers_scripts_edit"]) });
       }
       server.activeToken = tokenMeta(PENDING_REF);
-      return json({ ok: true, token: server.activeToken, verification: verification([]), environments: [] });
+      return json({ ok: true, token: server.activeToken, verification: verification([]), environments: [], ...server.leftovers });
     }
     if (url.includes("/cloudflare-tokens/") && method === "DELETE") {
       if (server.activeToken && url.includes(String(server.activeToken.tokenRef))) server.activeToken = null;
@@ -255,6 +258,21 @@ describe("Connect Cloudflare sheet (story 11.11)", () => {
     expect(dialog.textContent).toContain("What you deployed keeps running in your Cloudflare account");
     fireEvent.click(screen.getByTestId("cloudflare-confirm-disconnect-button"));
     await waitFor(() => expect(screen.getByTestId("cloudflare-connection-status").textContent).toBe("Not connected"));
+  });
+
+  it.each(["save", "recheck"])("after a %s it says which projects were not connected and that the replaced token still works", async (via) => {
+    const leftovers = { notConnected: ["acme-old"], replacedTokenNotRevoked: { tokenRef: "tok_old", code: "REVOKE_FAILED" } };
+    serve(newServer({ leftovers }));
+    renderPage();
+    fireEvent.click(await screen.findByTestId("connect-cloudflare-button"));
+    const sheet = await screen.findByRole("dialog", { name: "Connect Cloudflare" });
+    fireEvent.change(within(sheet).getByTestId("cf-token-input"), { target: { value: via === "save" ? "cf_scoped_ok_token_7788" : MISSING_TOKEN } });
+    fireEvent.click(within(sheet).getByTestId("cf-verify-submit-button"));
+    if (via === "recheck") fireEvent.click(await within(sheet).findByTestId("cf-recheck-button"));
+    const connected = await within(sheet).findByTestId("cf-connected");
+    expect(connected.textContent).toContain("were not connected: acme-old");
+    expect(connected.textContent).not.toContain("Preview and Production deploy with it now");
+    expect(connected.textContent).toContain("couldn't remove the token this one replaces");
   });
 
   it("a Re-check that still finds the permission missing says so and keeps the token pending; closing the sheet deletes it", async () => {

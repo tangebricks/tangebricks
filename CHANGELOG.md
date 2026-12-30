@@ -34,6 +34,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Where two different users have one GitHub account, Studio changes nothing: it signs in neither, as before. This lists
     them: `SELECT "accountId", group_concat("userId") FROM "account" WHERE "providerId" = 'github' GROUP BY "accountId"
     HAVING count(*) > 1`. Delete the row that is wrong.
+- **Studio: connecting a Cloudflare token checks the project it names.** The project must exist and belong to the
+  organization you connect for, both when a token is saved and when a Re-check finishes connecting it. Anything else is
+  refused before the token is checked. An organization with no project yet gets its environments when it opens its first.
+- **Studio: a stored Cloudflare token says only what was checked.** A token saved without a check (the Connected apps
+  screen does this for an analytics token) no longer shows a check time or permissions nobody confirmed, and no deploy
+  picks it by itself until a Re-check passes. A Re-check of an expired token asks Cloudflare again instead of failing, and
+  takes no other token in its body. Tokens saved before this version keep what was recorded for them. When the token a new one replaces can't be removed, Studio says so.
 - **Two sign-ins with the same GitHub or Google account at the same moment both work.** They could leave the user with a
   provider sign-in that no longer worked; core-auth 3.0.0's migration repairs that.
 - **The reference app shows a form only when it is its turn.** "Enter your code" and others were on the page all the time.
@@ -69,6 +76,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Past-due plans, dunning emails and plan gates, in beta and for test mode only** (part of #173). subscription-plans
+  4.4.0 follows a recurring Stripe subscription through its signed events: a failed renewal makes the plan `past_due`, the
+  customer keeps it for `pastDueGraceDays` (3 by default), and then the workspace goes to the default plan. `dunningEmails`
+  (off by default) writes to the people who manage billing at each step. `requireEntitlement` and `requireLimit` gate a
+  route and say why they refuse. The app does not start or cancel a Stripe subscription yet: your own code has to link
+  one, and canceling in the app does not stop Stripe from charging. Apps that link none behave as before. See
+  [Payments (beta)](docs/payments-beta.md) and [the design note](docs/billing-past-due.md).
 - **An app can send its unhandled errors to Sentry or a similar service** (#175). Set one function with
   `requestIds({ reportError })` in `src/index.ts`. It gets the request ID, route pattern, status and error name after the
   response has gone, never a message, stack, URL, header or body, and it can't change or delay a response. Off by default.

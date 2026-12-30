@@ -790,6 +790,9 @@ POST /api/orgs/:orgId/cloudflare-tokens/funnel-event
     refuses 401 if !resolved.ok
     guard authorizeOrgTokenCustody(db, resolved.caller, orgId, "read") -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
+    refuses refusal.status if parsed.data.projectId
+    guard refuseOtherOrgProject(db, orgId, parsed.data.projectId) -> exits if refusal with refusal.status [when parsed.data.projectId]
+    refuses refusal.status if refusal [when parsed.data.projectId]
 GET /api/orgs/:orgId/cloudflare-tokens/funnel-events
     runs m1 m2 m3
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
@@ -803,6 +806,9 @@ POST /api/orgs/:orgId/onboarding-events
     refuses 401 if !resolved.ok
     guard authorizeOrgTokenCustody(db, resolved.caller, orgId, "read") -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
+    refuses refusal.status if namedProject
+    guard refuseOtherOrgProject(db, orgId, namedProject) -> exits if refusal with refusal.status [when namedProject]
+    refuses refusal.status if refusal [when namedProject]
 GET /api/orgs/:orgId/onboarding-events
     runs m1 m2 m3
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
@@ -853,7 +859,10 @@ POST /api/orgs/:orgId/cloudflare-tokens/verify-and-save
     calls recordStudioAuditLog
     guard authorizeOrgTokenCustody(db, resolved.caller, orgId, "connect") -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
-    guard verifyDeployTokenForRoute(c.env, plaintextToken, parsed.data.accountId) -> exits if !verified.ok with its own answer
+    refuses refusal.status if requestedProject
+    guard refuseConnectingProject(db, orgId, requestedProject) -> exits if refusal with refusal.status [when requestedProject]
+    refuses refusal.status if refusal [when requestedProject]
+    guard verifyDeployTokenForRoute(c.env, plaintextToken, parsed.data.accountId, appOptions.deploy) -> exits if !verified.ok with its own answer
     calls completeTokenConnection
 POST /api/orgs/:orgId/cloudflare-tokens/:tokenRef/recheck
     runs m1 m2 m3
@@ -862,8 +871,12 @@ POST /api/orgs/:orgId/cloudflare-tokens/:tokenRef/recheck
     refuses 401 if !resolved.ok
     guard authorizeOrgTokenCustody(db, resolved.caller, orgId, "connect") -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
-    guard simulationHookRefusal(c.env, body) -> exits if hookRefused with 400
-    guard verifyDeployTokenForRoute(c.env, tokenToVerify, existingMeta.accountId) -> exits if !recheckVerified.ok with its own answer
+    guard simulationHookRefusal(c.env, rawBody) -> exits if hookRefused with 400
+    refuses refusal.status if requestedProject
+    guard refuseConnectingProject(db, orgId, requestedProject) -> exits if refusal with refusal.status [when requestedProject]
+    refuses refusal.status if refusal [when requestedProject]
+    calls recordStudioAuditLog
+    guard verifyDeployTokenForRoute(c.env, tokenToVerify, existingMeta.accountId, appOptions.deploy) -> exits if !recheckVerified.ok with its own answer
     calls completeTokenConnection
 POST /api/orgs/:orgId/connected-projects
     runs m1 m2 m3
@@ -1015,7 +1028,9 @@ POST /api/projects/:project/sandbox/promote-to-byoc
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", bodyData?.orgId ?? c.req.query("orgId") ?? c.req.header("x-org-id"), "deploy") -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
-    guard verifyDeployTokenForRoute(c.env, inlineToken, bodyData?.accountId) -> exits if !inlineVerified.ok with its own answer [when inlineToken]
+    guard verifyDeployTokenForRoute(c.env, inlineToken, bodyData?.accountId, appOptions.deploy) -> exits if !inlineVerified.ok with its own answer [when inlineToken]
+    guard refuseConnectingProject(db, authz.orgId, project) -> exits if connectRefusal with connectRefusal.status
+    refuses connectRefusal.status if connectRefusal
     guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "promote_to_byoc", env: bodyData?.deployProduction ? "production" : "preview", target: byocDestination.accountId, blueprintRev: await currentBlueprintRevision(c.env, project), planFingerprint: await sha256Hex(JSON.stringify({ accountId: byocDestination.accountId, token: byocDestination.token, buildHash: sandboxSummary.buildHash, deployProduction: bodyData?.deployProduction === true, confirmDestructive: bodyData?.confirmDestructive === true, confirmedMigrationNames: [...(bodyData?.confirmedMigrationNames ?? [])].sort()})), summary: { accountId: byocDestination.accountId, accountName: inlineVerification?.accountName ?? existingByocToken?.accountName ?? null, token: byocDestination.token.startsWith("ref:") ? byocDestination.token : "inline token (sha256 bound)", buildHash: sandboxSummary.buildHash, deployProduction: bodyData?.deployProduction === true}}, bodyData?.approvalId) -> exits if byocGate with its own answer
     refuses ctx.status if !ctx.ok
     calls executeEnvironmentDeployment
@@ -1539,12 +1554,16 @@ pushRateLimited
     body 075d9129
 recordStudioAuditLog
     test entry.actorType === "agent" -> no exit found on its result
+refuseConnectingProject
+    body 94d8a483
 refuseMcpTokenOnOrgRoute
     body e3ee697a
     test caller.kind !== "mcp_token" -> exits if caller.kind !== "mcp_token" with its own answer
 refuseNonPlatformOperator
     body 2df0858e
     test caller.kind === "mcp_token" -> exits if caller.kind === "mcp_token" with its own answer
+refuseOtherOrgProject
+    body 6d27560f
 refuseRollbackTargetIfNotSucceeded
     body d0a72b47
     guard rollbackTargetRefusal(target) -> exits if !refusal with its own answer
@@ -1611,7 +1630,7 @@ studioMcpToolList
 upsertPushSubscription
     calls prunePushSubscriptions
 verifyDeployTokenForRoute
-    body eedc77d8
+    body 6c4453ee
     guard verifyCloudflareToken(token, account || undefined, { client }) -> returned
     refuses its own answer if error instanceof RequestGuardError
 writeMcpTokenScopes
