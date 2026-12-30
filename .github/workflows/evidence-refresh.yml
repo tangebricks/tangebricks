@@ -139,4 +139,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           git reset -q --hard "$HEAD_SHA"
-          if [ "$(node scripts/evidence-inputs-stale.ts)" = "waiting" ]; then gh workflow run ci.yml --ref "$HEAD_REF"; fi
+          answer="$(node scripts/evidence-inputs-stale.ts)" || answer=waiting # cannot tell: better a second run than none
+          if [ "$answer" = "waiting" ]; then gh workflow run ci.yml --ref "$HEAD_REF"; fi

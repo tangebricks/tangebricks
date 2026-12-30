@@ -106,7 +106,7 @@ export function mergeMain(root: string, generators: readonly string[] = GENERATO
   for (const step of generators) {
     if (spawnSync(process.execPath, [step], { cwd: root, stdio: "inherit" }).status === 0) continue;
     console.error(
-      `merge:main: ${step} failed on the merged code. The merge is still open: fix it, then \`git add\` and \`git commit -s\`, or \`git merge --abort\``,
+      `merge:main: ${step} failed on the merged code. The merge is still open: fix it, run ${generators.slice(generators.indexOf(step)).join(", ")}, then \`git add\` and \`git commit -s\`, or \`git merge --abort\``,
     );
     return 1;
   }
