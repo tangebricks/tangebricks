@@ -31,6 +31,8 @@ const STATEMENTS = [
   "CREATE TABLE ent_new (id TEXT, [from] TEXT NOT NULL, UNIQUE (id)); DROP TABLE ent_notes; ALTER TABLE ent_new RENAME TO ent_notes;",
   "DROP TABLE ent_new;",
   "DROP TABLE IF EXISTS ent_new;",
+  "CREATE TABLE ent_dash (id TEXT, a TEXT DEFAULT '--', b TEXT DEFAULT '/*', c TEXT NOT NULL DEFAULT '*/');",
+  "ALTER TABLE main.ent_dash ADD COLUMN d TEXT;",
   "DROP TABLE ent_notes;",
 ];
 
@@ -48,7 +50,10 @@ describe("what SQL does to tables", () => {
       const ours = runOnTables(tables, sql);
       expect(ours === null, `${sql}: SQLite says ${real}, we say ${ours}`).toBe(real === null);
       const inSqlite = db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'table' ORDER BY name").all() as Array<{ name: string; sql: string }>;
-      const columns = (t: TableColumns) => Object.fromEntries([...t].sort().map(([name, c]) => [name, Object.fromEntries([...c].sort())]));
+      const columns = (t: TableColumns) =>
+        Object.fromEntries(
+          [...t].sort().map(([name, c]) => [name, Object.fromEntries([...c].map(([n, { mustBeGiven }]) => [n, { mustBeGiven }] as const).sort())]),
+        );
       const actual = Object.fromEntries(
         inSqlite.map(({ name }) => {
           const info = db.prepare(`PRAGMA table_info("${name}")`).all() as Array<{ name: string; notnull: number; dflt_value: unknown }>;
@@ -62,6 +67,12 @@ describe("what SQL does to tables", () => {
       // and the same again from the CREATE statement SQLite keeps, which it rewrites with each change
       expect(columns(tablesOf(Object.fromEntries(inSqlite.map((t) => [t.name, t.sql])))), sql).toEqual(actual);
     }
+  });
+
+  test("a table made without a list of columns is there, with columns nobody knows", () => {
+    const tables: TableColumns = new Map();
+    expect(runOnTables(tables, "CREATE TABLE a AS SELECT 1 AS x; ALTER TABLE a RENAME TO b; ALTER TABLE b DROP COLUMN x;")).toBeNull();
+    expect([...tables]).toEqual([["b", new Map()]]);
   });
 
   test("the fake control plane refuses SQL a real database refuses, and doesn't record it as applied", async () => {

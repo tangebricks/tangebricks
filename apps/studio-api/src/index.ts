@@ -88,7 +88,7 @@ import { createHealthRoutes } from "./routes/health.ts";
 import { createLogRoutes } from "./routes/logs.ts";
 import { createProjectRoutes } from "./routes/projects.ts";
 import { createProjectListRoutes } from "./routes/project-list.ts";
-import { moveApprovalOf, moveDestination, refuseChangedMove, stoppedAtProduction } from "./move-approval.ts";
+import { moveApprovalOf, moveDestination, refuseChangedMove, refuseUnconfirmedDrops, stoppedAtProduction } from "./move-approval.ts";
 import { recordedAfter } from "./recorded-after.ts";
 import { createProjectHistoryRoutes } from "./routes/project-history.ts";
 import { createProjectSettingsRoutes } from "./routes/project-settings.ts";
@@ -4459,7 +4459,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     if (!ctx.ok) {
       return c.json({ error: ctx.error }, ctx.status);
     }
-    const changed = await refuseChangedMove(c.req.raw, move, "preview", ctx);
+    const changed = (await refuseChangedMove(c.req.raw, move, "preview", ctx)) ?? refuseUnconfirmedDrops(bodyData, "preview", ctx);
     if (changed) return changed;
 
     const assembleCountAfter = getProjectAssembleCount(project);
@@ -4501,7 +4501,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           deployContext,
         );
         if (!prodCtx.ok) return await stopped(prodCtx.error);
-        const changedProduction = await refuseChangedMove(c.req.raw, move, "production", prodCtx);
+        const changedProduction = (await refuseChangedMove(c.req.raw, move, "production", prodCtx)) ?? refuseUnconfirmedDrops(bodyData, "production", prodCtx);
         if (changedProduction) return await stopped(changedProduction);
         byocProductionResult = await executeEnvironmentDeployment({
           env: c.env,

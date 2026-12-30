@@ -26,4 +26,16 @@ it("a redeployed sandbox has the fields that were added, keeps its rows, and los
   await deploy();
   expect(await columns()).toEqual(expect.arrayContaining(["title", "order", "more"]));
   expect(await db.prepare("SELECT title FROM ent_notes").first()).toEqual({ title: "kept" });
+
+  // A type the table can't follow leaves that field alone, and the others still arrive.
+  await p.edit({ type: "update_entity", entity: { ...notes("late"), fields: [...notes("late").fields, { name: "amount", type: "number", required: false }] } });
+  await deploy();
+  await db.prepare("INSERT INTO ent_notes (id, workspace_id, amount) VALUES ('2', 'w', 5)").run();
+  await p.edit({
+    type: "update_entity",
+    entity: { ...notes("later"), fields: [...notes("later").fields, { name: "amount", type: "money", required: false, currencies: ["INR"] }] },
+  });
+  await deploy();
+  expect(await columns()).toEqual(expect.arrayContaining(["late", "later", "amount"]));
+  expect(await columns()).not.toContain("amount__currency");
 });

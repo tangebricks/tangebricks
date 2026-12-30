@@ -129,6 +129,32 @@ describe("a database that is not as Studio had it on record", () => {
     expect(await columns()).toEqual(["title", "body", "more"]);
   });
 
+  it("a field left by a rollback can't come back as another type", async () => {
+    const { p, ran, deploy } = await withDatabase("rolled-back-type");
+    const first = await p.ship("preview");
+    await deploy(notes("title", "body"));
+    expect((await p.send("preview", "rollback", { targetDeploymentId: first.body.deployId })).status).toBe(200);
+    const count = ran.length;
+    await p.edit({ type: "update_entity", entity: entity(text("title"), { name: "body", type: "number", required: false }) });
+    expect((await p.ship("preview")).body.error).toMatchObject({
+      code: "FIELD_TYPE_CHANGE_UNSUPPORTED",
+      message: expect.stringContaining("is text in the database"),
+    });
+    expect(ran).toHaveLength(count);
+  });
+
+  it("a custom migration that loses a column is still found out after the record was read from the database", async () => {
+    const t = await withDatabase("lint-after-read");
+    vi.spyOn(t.fake, "putScript").mockRejectedValueOnce(new Error("upload failed"));
+    expect((await t.p.ship("preview")).status).toBeGreaterThanOrEqual(500);
+    await t.p.edit({ type: "update_entity", entity: notes("title", "body") });
+    // Nothing is on record yet: the plan has a new table, the database has the old one.
+    expect(await planAgain(t)).toEqual(["9004_add_column__notes_body.sql"]);
+    const sql = "CREATE TABLE n2 (id TEXT, title TEXT); DROP TABLE ent_notes; ALTER TABLE n2 RENAME TO ent_notes;";
+    const { d1 } = (await t.p.plan("preview", { migrations: [{ name: "9950_rebuild.sql", sql }] })).body;
+    expect(d1.destructiveWarnings.map((w: { affectedColumn?: string }) => w.affectedColumn)).toContain("body");
+  });
+
   it("a field that an older Studio recorded but never added is added", async () => {
     const t = await withDatabase("never-added");
     await t.p.ship("preview");
@@ -218,5 +244,34 @@ describe("custom migrations", () => {
     }
     expect((await send({ name: "9912_a.sql", sql: add("six") }, { name: "9912_a.sql", sql: add("seven") })).error.code).toBe("CUSTOM_MIGRATION_NAME_USED");
     expect(await customs()).toHaveLength(4);
+  });
+
+  it("one whose name ran unrecorded with other SQL is refused, not skipped, and does not block the next deploy", async () => {
+    const { p, fake } = await withDatabase("custom-half-way");
+    for (const table of ["one", "two"]) await studioDb.prepare(`DROP TABLE IF EXISTS ${table}`).run();
+    await p.ship("preview");
+    vi.spyOn(fake, "putScript").mockRejectedValueOnce(new Error("upload failed"));
+    await p.edit({ type: "add_entity", entity: { ...notes("a"), name: "tasks" } });
+    expect((await p.ship("preview", { migrations: [{ sql: add("one") }] })).status).toBeGreaterThanOrEqual(500);
+    expect((await p.ship("preview", { migrations: [{ sql: add("two") }] })).body.error.code).toBe("CUSTOM_MIGRATION_NAME_USED");
+    expect((await p.ship("preview")).status).toBe(200);
+  });
+});
+
+describe("moving a sandbox to the account", () => {
+  it("does not delete a field's values there unless they are confirmed by name", async () => {
+    const t = await withDatabase("move");
+    await t.p.ship("preview");
+    await t.deploy(notes("title", "body"));
+    await t.p.edit({ type: "update_entity", entity: notes("title") });
+    await t.p.ok(`/api/projects/${t.p.project}/sandbox/deploy`, {});
+    const move = (body: object) => t.p.call(`/api/projects/${t.p.project}/sandbox/promote-to-byoc`, body);
+    const refused = await move({});
+    expect(refused.status, JSON.stringify(refused.body)).toBe(422);
+    expect(refused.body.error).toMatchObject({ code: "MOVE_DELETES_DATA", requiredMigrationNames: ["9002_drop_column__notes_body.sql"] });
+    expect(await t.columns()).toEqual(["title", "body"]);
+    const confirmed = await move({ confirmDestructive: true, confirmedMigrationNames: ["9002_drop_column__notes_body.sql"] });
+    expect(confirmed.status, JSON.stringify(confirmed.body)).toBeLessThan(300);
+    expect(await t.columns()).toEqual(["title"]);
   });
 });

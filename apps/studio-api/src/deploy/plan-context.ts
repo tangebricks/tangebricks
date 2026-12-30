@@ -467,7 +467,7 @@ export async function buildEnvironmentPlanContext(
 
   const readinessIssues = (current.readiness?.needs ?? []).filter((n) => n.code !== "UNBOUND_BRICK_SECRET" && n.code !== "UNBOUND_CONNECTION");
 
-  const previouslyAppliedSql = Object.values(deployedState.appliedMigrationSql ?? {});
+  const previouslyAppliedSql = [...Object.values(deployedState.tablesRead?.tables ?? {}), ...Object.values(deployedState.appliedMigrationSql ?? {})];
 
   const envState: DeployPlanEnvironmentState = {
     deployedRev: envRecord.deployedRev,

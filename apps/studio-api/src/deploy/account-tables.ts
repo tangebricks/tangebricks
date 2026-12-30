@@ -2,7 +2,7 @@
 // Studio's record can be wrong: the environment was connected to another account, or a deploy ran and could not be recorded.
 // Then nothing is deployed, the record takes over what the database says, and the person plans again.
 import type { D1Like } from "@tangebricks/sdk";
-import { AppliedMigrationSet } from "../../../../packages/deploy/src/migration-key.ts";
+import { AppliedMigrationSet, migrationKey } from "../../../../packages/deploy/src/migration-key.ts";
 import type { CloudflareD1DatabaseState, ProvisionerMigrationItem } from "../../../../packages/deploy/src/target.ts";
 import type { ProjectEnvironmentTargetRecord } from "../security/token-vault.ts";
 import type { PersistedDeployedState } from "./deployed-state.ts";
@@ -16,12 +16,19 @@ export interface PlannedOnRecord {
   /** What the entity migrations were planned for, and the result. */
   shipping: Pick<EntityMigrationInput, "next" | "assembled">;
   entityChanges: readonly ProvisionerMigrationItem[];
+  /** Everything the deploy would run, with the custom migrations. */
+  allMigrations: readonly ProvisionerMigrationItem[];
 }
 
 /** The record with what the database itself says about its migrations and tables. */
-function asRead(state: PersistedDeployedState, live: CloudflareD1DatabaseState | null): PersistedDeployedState {
+function asRead(state: PersistedDeployedState, live: CloudflareD1DatabaseState | null, planned: PlannedOnRecord["allMigrations"]): PersistedDeployedState {
   const names = live?.appliedMigrations.map((m) => m.name) ?? [];
-  const known = Object.entries(state.appliedMigrationSql ?? {}).filter(([name]) => names.includes(name));
+  // The SQL of a migration that ran unrecorded, when this deploy has the same one under that name.
+  const same = (live?.appliedMigrations ?? []).flatMap((m) => {
+    const found = planned.find((p) => migrationKey(p.name) === migrationKey(m.name) && p.sha256 === m.sha256);
+    return found ? [[m.name, found.sql] as const] : [];
+  });
+  const known = [...same, ...Object.entries(state.appliedMigrationSql ?? {})].filter(([name]) => names.includes(name));
   return {
     ...state,
     appliedMigrations: names,
@@ -31,13 +38,42 @@ function asRead(state: PersistedDeployedState, live: CloudflareD1DatabaseState |
 }
 
 /**
+ * A custom migration whose name ran in this account with other SQL would be skipped without a word. It is also taken off the
+ * record, where it waits for the next deploy: under that name it can never run.
+ */
+async function refuseUsedNames(db: D1Like, plan: PlannedOnRecord, live: CloudflareD1DatabaseState | null): Promise<void> {
+  const onRecord = new AppliedMigrationSet(plan.deployedState.appliedMigrations ?? []);
+  const others = new Set([...plan.shipping.assembled, ...plan.entityChanges].map((m) => m.name));
+  const ran = new Map(live?.appliedMigrations.map((m) => [migrationKey(m.name), m.sha256]));
+  const used = plan.allMigrations.find((m) => {
+    const hash = ran.get(migrationKey(m.name));
+    return !others.has(m.name) && !onRecord.has(m.name) && hash !== undefined && hash !== m.sha256;
+  });
+  if (!used) return;
+  const { projectId, envName, orgId, target } = plan.envRecord;
+  await db
+    .prepare(
+      `UPDATE project_environments SET deployed_state_json = json_remove(deployed_state_json, '$.pendingCustomMigrations')
+       WHERE project_id = ? AND env_name = ? AND org_id = ? AND account_id = ?`,
+    )
+    .bind(projectId, envName, orgId, target.accountId)
+    .run();
+  throw new StudioDeployRefusal(
+    "CUSTOM_MIGRATION_NAME_USED",
+    `The migration name ${used.name} already ran on the database of ${envName} with other SQL, so this one would be skipped. Nothing was deployed.`,
+    409,
+  );
+}
+
+/**
  * Throws the reason to stop when the planned field changes are wrong for the account's database (`live`, null when it has
  * none). A database whose tables could not be read is not compared.
  */
 export async function planMustFit(db: D1Like, plan: PlannedOnRecord, live: CloudflareD1DatabaseState | null): Promise<void> {
   if (live && !live.tableSql) return;
   const { envRecord, shipping } = plan;
-  const right = await entityMigrations({ ...shipping, record: asRead(plan.deployedState, live) });
+  await refuseUsedNames(db, plan, live);
+  const right = await entityMigrations({ ...shipping, record: asRead(plan.deployedState, live, plan.allMigrations) });
   const ran = new AppliedMigrationSet(live?.appliedMigrations.map((m) => m.name) ?? []);
   const text = (migrations: readonly ProvisionerMigrationItem[]) => JSON.stringify(migrations.map((m) => [m.name, m.sql]));
   if (right.ok && text(right.migrations) === text(plan.entityChanges.filter((m) => !ran.has(m.name)))) return;
@@ -53,7 +89,7 @@ export async function planMustFit(db: D1Like, plan: PlannedOnRecord, live: Cloud
     await db
       .prepare(`UPDATE project_environments SET deployed_state_json = ?, updated_at = ? WHERE ${where} AND deployed_state_json IS ?`)
       .bind(
-        JSON.stringify(asRead(JSON.parse(row.deployed_state_json ?? "{}") as PersistedDeployedState, live)),
+        JSON.stringify(asRead(JSON.parse(row.deployed_state_json ?? "{}") as PersistedDeployedState, live, plan.allMigrations)),
         new Date().toISOString(),
         ...environment,
         row.deployed_state_json,

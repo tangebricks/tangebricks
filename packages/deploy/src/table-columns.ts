@@ -5,12 +5,16 @@ import { splitStatements } from "@tangebricks/sdk";
 export interface TableColumn {
   /** NOT NULL without a default: an insert that doesn't name the column fails. */
   mustBeGiven: boolean;
+  /** How it keeps values, by its declared type; missing when the type says neither. */
+  stores?: "text" | "number";
 }
-/** Per table its columns, all in lower case (SQLite compares names without case). */
+/** Per table its columns, all in lower case (SQLite compares names without case). No columns: the table's SQL can't be read. */
 export type TableColumns = Map<string, Map<string, TableColumn>>;
 
-const NAME = String.raw`("[^"]+"|\`[^\`]+\`|\[[^\]]+\]|\w+)`;
+const NAME = String.raw`(?:main\.)?("[^"]+"|\`[^\`]+\`|\[[^\]]+\]|\w+)`;
 const CREATE = new RegExp(String.raw`^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TABLE\s+(IF\s+NOT\s+EXISTS\s+)?${NAME}\s*\(([\s\S]*)\)[\w\s,]*$`, "i");
+/** A table whose columns the statement doesn't list: AS SELECT, or a virtual table. */
+const CREATE_OTHER = new RegExp(String.raw`^CREATE\s+(?:TEMP\s+|TEMPORARY\s+|VIRTUAL\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?${NAME}`, "i");
 const DROP_TABLE = new RegExp(String.raw`^DROP\s+TABLE\s+(IF\s+EXISTS\s+)?${NAME}\s*$`, "i");
 const ALTER = new RegExp(String.raw`^ALTER\s+TABLE\s+${NAME}\s+([\s\S]+)$`, "i");
 const RENAME_TABLE = new RegExp(String.raw`^RENAME\s+TO\s+${NAME}\s*$`, "i");
@@ -29,11 +33,9 @@ const RESERVED = new Set(
 
 const plain = (name: string) => name.replace(/^["`[]|["`\]]$/g, "").toLowerCase();
 const syntaxError = (name: string) => (RESERVED.has(name.toLowerCase()) ? `near "${name}": syntax error` : null);
+/** Comments go, quoted text stays: '--' in a default is not a comment. */
 const withoutComments = (sql: string) =>
-  sql
-    .replace(/\/\*[\s\S]*?\*\//g, " ")
-    .replace(/--[^\n]*/g, " ")
-    .trim();
+  sql.replace(/('(?:[^']|'')*'|"[^"]*"|`[^`]*`|\[[^\]]*\])|\/\*[\s\S]*?\*\/|--[^\n]*/g, (_all, quoted?: string) => quoted ?? " ").trim();
 
 /** Splits a table's body at its commas, outside brackets and quotes. */
 function clauses(body: string): string[] {
@@ -55,9 +57,11 @@ function columnOf(definition: string): [string, TableColumn] | null {
   if (/^(CONSTRAINT\s|PRIMARY\s+KEY|FOREIGN\s+KEY|UNIQUE\s*\(|CHECK\s*\()/i.test(definition)) return null;
   const name = COLUMN.exec(definition)?.[1];
   if (!name) return null;
+  const type = /^\s*(\w*)/.exec(definition.slice(name.length))![1]!;
+  const stores = /INT|REAL|FLOA|DOUB|NUM|DEC|BOOL/i.test(type) ? "number" : /CHAR|CLOB|TEXT/i.test(type) ? "text" : undefined;
   let rest = definition.slice(name.length).replace(/'[^']*'/g, "''");
   while (/\([^()]*\)/.test(rest)) rest = rest.replace(/\([^()]*\)/g, " ");
-  return [plain(name), { mustBeGiven: /\bNOT\s+NULL\b/i.test(rest) && !/\bDEFAULT\b/i.test(rest) }];
+  return [plain(name), { mustBeGiven: /\bNOT\s+NULL\b/i.test(rest) && !/\bDEFAULT\b/i.test(rest), ...(stores ? { stores } : {}) }];
 }
 
 /** The columns of one CREATE TABLE statement, or null when it can't be read. */
@@ -85,6 +89,11 @@ function runStatement(tables: TableColumns, raw: string): string | null {
     tables.set(table, columnsOfCreate(statement) ?? new Map());
     return null;
   }
+  const other = CREATE_OTHER.exec(statement);
+  if (other) {
+    if (!tables.has(plain(other[1]!))) tables.set(plain(other[1]!), new Map());
+    return null;
+  }
   const dropTable = DROP_TABLE.exec(statement);
   if (dropTable) return tables.delete(plain(dropTable[2]!)) || dropTable[1] ? null : `no such table: ${plain(dropTable[2]!)}`;
   const alter = ALTER.exec(statement);
@@ -105,6 +114,7 @@ function runStatement(tables: TableColumns, raw: string): string | null {
     tables.set(to, columns);
     return null;
   }
+  if (columns.size === 0) return null;
   const renameColumn = RENAME_COLUMN.exec(change);
   if (renameColumn) {
     const column = columns.get(plain(renameColumn[1]!));
@@ -136,22 +146,21 @@ export function runOnTables(tables: TableColumns, sql: string): string | null {
   return first;
 }
 
-/** The tables a database's own CREATE statements describe; one that can't be read is left out. */
+/** The tables a database's own CREATE statements describe; one that can't be read has no columns. */
 export function tablesOf(createSql: Readonly<Record<string, string>>): TableColumns {
   const tables: TableColumns = new Map();
   for (const [table, sql] of Object.entries(createSql)) {
-    const columns = columnsOfCreate(sql);
-    if (columns) tables.set(table.toLowerCase(), columns);
+    tables.set(table.toLowerCase(), columnsOfCreate(sql) ?? new Map());
   }
   return tables;
 }
 
-/** A CREATE statement per table with its column names, for the fake control plane, which keeps no types. */
+/** A CREATE statement per table with its column names, for the fake control plane. */
 export function createSqlOf(tables: TableColumns): Record<string, string> {
   return Object.fromEntries(
     [...tables].map(([table, columns]) => [
       table,
-      `CREATE TABLE "${table}" (${[...columns].map(([name, c]) => `"${name}"${c.mustBeGiven ? " NOT NULL" : ""}`).join(", ") || '"unread"'})`,
+      `CREATE TABLE "${table}" (${[...columns].map(([name, c]) => `"${name}"${c.stores === "text" ? " TEXT" : c.stores ? " NUMERIC" : ""}${c.mustBeGiven ? " NOT NULL" : ""}`).join(", ")})`,
     ]),
   );
 }

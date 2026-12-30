@@ -55,9 +55,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   added or removed a field, or removed an entity, of an app that was already there failed with "no such table". Such a
   deploy now changes the app's own table, also when a field is named like a word of SQL (`order`, `group`).
   - A field or an entity that was removed and comes back is made again. It comes back empty: removing it deleted its values,
-    which Studio asks you to confirm each time, as before.
+    which Studio asks you to confirm each time. Moving a sandbox to your account can't ask, so a move that would delete a
+    field or an entity there is refused; use the Deploys page.
   - A field can't change between text, number and money once it is deployed. Studio now says so in the plan, and what to do
     instead: keep the old field and add one with another name.
+    Other changes to a field that is there (more options, a higher limit, optional instead of required, text to long text)
+    are still not made in the database, which keeps refusing the values it refused before.
   - Before a deploy writes anything, Studio compares its record with the tables in your database. When they differ, for
     example after a deploy that stopped half-way or on another Cloudflare account, nothing is deployed and you are asked to
     look at the new plan first.

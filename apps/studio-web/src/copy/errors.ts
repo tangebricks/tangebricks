@@ -219,6 +219,16 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
     fix: "Set the field back to its old type, and add a field with another name for the new values.",
     tellsMore: true,
   },
+  ENTITY_TABLE_UNREADABLE: {
+    sentence: "Studio can't tell which columns a table has. Nothing was deployed.",
+    fix: "Make the table again in the database with a CREATE TABLE that lists its columns, then plan again.",
+    tellsMore: true,
+  },
+  MOVE_DELETES_DATA: {
+    sentence: "This move would delete fields or entities, with their values.",
+    fix: "Deploy it from the Deploys page instead: it shows what is deleted and asks you to confirm.",
+    tellsMore: true,
+  },
   CUSTOM_MIGRATION_NAME_USED: {
     sentence: "The name of a custom migration was used before. Nothing was deployed.",
     fix: "Give the migration a new name, then plan again.",
