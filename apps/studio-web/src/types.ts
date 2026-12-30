@@ -266,6 +266,8 @@ export interface StudioUser {
   id: string;
   email: string;
   name: string;
+  /** This Studio needs a confirmed address, and this one is not confirmed yet. */
+  confirmEmail?: boolean;
 }
 
 export interface StudioOrg {

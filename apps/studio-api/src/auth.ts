@@ -11,6 +11,7 @@ import type { D1Like, RateLimitRule } from "@tangebricks/sdk";
 import { ensureStudioD1Schema } from "./blueprint-do.ts";
 import type { AuthorAttribution, StudioApiEnv } from "./blueprint-do.ts";
 import { firstRowOnCurrentSchema } from "./studio-schema-check.ts";
+import { confirmEmailNote, signUpGate, signUpNeeds, signUpRefusal } from "./sign-up-controls.ts";
 import { linkedOnce, ownScopesPlugin, providerSignInOptions } from "./provider-sign-in.ts";
 import { recordStudioOnboardingEvent } from "./security/token-vault.ts";
 import { instantiateStarterTemplateForProject } from "./templates.ts";
@@ -193,7 +194,7 @@ export function createStudioBetterAuth(env: StudioApiEnv, requestUrl?: string, s
     socialProviders: githubSignIn(env),
     // Where a sign-in ends that cannot say which page it came from (its state is gone or too old).
     onAPIError: { errorURL: "/sign-in" },
-    plugins: [bearer(), ownScopesPlugin],
+    plugins: [bearer(), ownScopesPlugin, signUpGate(env, origin)],
   });
 }
 
@@ -1638,15 +1639,17 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
 
     const auth = createStudioBetterAuth(c.env, c.req.url);
     const displayName = parsed.data.displayName ?? parsed.data.name ?? parsed.data.email.split("@")[0] ?? "User";
-    const res = await auth.api.signUpEmail({
-      body: {
-        email: parsed.data.email,
-        password: parsed.data.password,
-        name: displayName,
-      },
-      headers: c.req.raw.headers,
-      asResponse: true,
-    });
+    const res = await auth.api
+      .signUpEmail({
+        body: {
+          email: parsed.data.email,
+          password: parsed.data.password,
+          name: displayName,
+        },
+        headers: c.req.raw.headers,
+        asResponse: true,
+      })
+      .catch(signUpRefusal);
 
     if (!res.ok) {
       const errBody = (await res.json().catch(() => ({}))) as {
@@ -1754,7 +1757,7 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
   });
 
   // Public: which providers the sign-in page offers. Their names only.
-  router.get("/api/auth/methods", (c) => c.json({ social: Object.keys(githubSignIn(c.env)) }));
+  router.get("/api/auth/methods", (c) => c.json({ social: Object.keys(githubSignIn(c.env)), ...signUpNeeds(c.env) }));
 
   router.get("/api/auth/me", async (c) => {
     const resolved = await resolveStudioCaller(c.env, c.req.raw);
@@ -1798,6 +1801,7 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
         email: resolved.caller.email,
         name: resolved.caller.displayName ?? resolved.caller.email,
         displayName: resolved.caller.displayName,
+        ...(await confirmEmailNote(c.env, userId)),
       },
       session: {
         id: resolved.caller.sessionId,

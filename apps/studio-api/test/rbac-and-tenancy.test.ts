@@ -64,6 +64,7 @@ function materializeRoutePath(routePath: string): string {
 
 function isIntentionallyPublicRoute(method: string, path: string): boolean {
   if (path === "/api/auth" || path.startsWith("/api/auth/")) return true;
+  if (method === "POST" && path === "/api/sign-up/start") return true; // asks for a code before there is an account
   if (method === "GET" && (path === "/api/catalog" || path === "/api/templates")) {
     return true;
   }
