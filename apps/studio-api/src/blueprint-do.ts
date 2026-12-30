@@ -8,6 +8,7 @@ import { agentConnectedFrameOf, deliverAgentFrame } from "./agent-events.ts";
 import type { InboxFrame, InboxSocketTarget } from "./inbox-events.ts";
 import { projectRemoved, refuseOtherHolder } from "./project-claim.ts";
 import { recordedAfter } from "./recorded-after.ts";
+import { wasCommittedAs } from "./repeated-ops.ts";
 import { SOCKET_ID_PATTERN, mayHoldSocket, socketTokenTag, socketUserTag } from "./socket-access.ts";
 import { InboxPusher } from "./push/send.ts";
 import { catalog } from "@tangebricks/assembler/catalog";
@@ -2063,10 +2064,14 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
   }
 
   /**
-   * `builtHere`: this object made the ops for the current revision (a revert, an import), so they are always a new change.
-   * Only a caller's ops can be a retry of a change already committed under the same op ids.
+   * `builtHere`: this object made the ops for the current revision (a revert, an import, an accepted proposal), so they are
+   * always a new change. Only a caller's ops can be a retry of a change already committed under the same op ids.
+   * `onCommit` runs in the transaction that commits the revision: what it writes is kept or dropped with it.
    */
-  public async applyBatch(rawInput: ApplyOpsInput, { builtHere = false }: { builtHere?: boolean } = {}): Promise<ApplyBatchOutcome> {
+  public async applyBatch(
+    rawInput: ApplyOpsInput,
+    { builtHere = false, onCommit }: { builtHere?: boolean; onCommit?: (revision: number) => void } = {},
+  ): Promise<ApplyBatchOutcome> {
     this.ensureTables();
     // Story 6.13: an imported API applied directly by a human records that human as the one who acknowledged its losses.
     // A proposal's accept commits on behalf of the reviewer (onBehalfOf) and has already stamped the reviewer: not here.
@@ -2100,7 +2105,7 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     if (restoreRefusal) return restoreRefusal;
 
     const change = (): ApplyBatchOutcome & { updatedAt?: string; committedOps?: Op[] } => {
-      // 1. Check idempotent retry: if every op in the batch has an opId already recorded in committed_ops
+      // 1. Check idempotent retry: if every op in the batch was committed before, with its opId and the same content
       const incomingOpIds = input.ops.map((raw) =>
         raw && typeof raw === "object" && typeof (raw as { opId?: unknown }).opId === "string" ? (raw as { opId: string }).opId.trim() : "",
       );
@@ -2108,9 +2113,14 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
       if (!builtHere && incomingOpIds.every((id) => id.length > 0)) {
         const committedRevisions: number[] = [];
         let allAlreadyCommitted = true;
-        for (const opId of incomingOpIds) {
-          const rows = this.ctx.storage.sql.exec<{ revision: number }>("SELECT revision FROM committed_ops WHERE op_id = ? LIMIT 1", opId).toArray();
-          if (rows[0]) {
+        for (const [index, opId] of incomingOpIds.entries()) {
+          const rows = this.ctx.storage.sql
+            .exec<{ revision: number; ops_json: string }>(
+              "SELECT c.revision, r.ops_json FROM committed_ops c JOIN revisions r ON r.revision = c.revision WHERE c.op_id = ? LIMIT 1",
+              opId,
+            )
+            .toArray();
+          if (rows[0] && wasCommittedAs(rows[0].ops_json, input.ops[index])) {
             committedRevisions.push(Number(rows[0].revision));
           } else {
             allAlreadyCommitted = false;
@@ -2488,6 +2498,8 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
         );
       }
 
+      onCommit?.(nextRevision);
+
       const readiness = computeReadiness(nextState, catalog, catalogNodeRegistry);
       return {
         ok: true,
@@ -2798,41 +2810,47 @@ export class BlueprintDO extends DurableObjectBase<StudioApiEnv> implements Inbo
     };
     const commitSummary = evaluated.isPartial ? `${proposal.summary} (${evaluated.selectedOps.length}/${proposal.ops.length} ops accepted)` : proposal.summary;
 
-    const batchOutcome = await this.applyBatch({
-      project: input.project,
-      ...(input.orgId !== undefined ? { orgId: input.orgId } : {}),
-      ...(input.callerRole !== undefined ? { callerRole: input.callerRole } : {}),
-      baseRevision: current.revision,
-      author: commitAuthor,
-      summary: commitSummary,
-      // Story 6.13: the reviewer who accepts an imported API is the human who acknowledged its losses.
-      ops: input.reviewer.id ? stampIntegrationApprover(evaluated.selectedOps, input.reviewer.id) : evaluated.selectedOps,
-      mode: "apply",
-    });
+    const nextStatus: ProposalStatus = evaluated.isPartial ? "partially_accepted" : "accepted";
+    const reviewedAt = new Date().toISOString();
+
+    // Always a change of its own (`builtHere`), also when its op ids were used before; recorded as accepted with it or not at all.
+    const batchOutcome = await this.applyBatch(
+      {
+        project: input.project,
+        ...(input.orgId !== undefined ? { orgId: input.orgId } : {}),
+        ...(input.callerRole !== undefined ? { callerRole: input.callerRole } : {}),
+        baseRevision: current.revision,
+        author: commitAuthor,
+        summary: commitSummary,
+        // Story 6.13: the reviewer who accepts an imported API is the human who acknowledged its losses.
+        ops: input.reviewer.id ? stampIntegrationApprover(evaluated.selectedOps, input.reviewer.id) : evaluated.selectedOps,
+        mode: "apply",
+      },
+      {
+        builtHere: true,
+        onCommit: (revision) =>
+          this.ctx.storage.sql.exec(
+            `UPDATE proposals
+             SET status = ?,
+                 reviewed_at = ?,
+                 reviewed_by = ?,
+                 accepted_rev = ?,
+                 accepted_op_ids_json = ?
+             WHERE project = ? AND proposal_id = ?`,
+            nextStatus,
+            reviewedAt,
+            JSON.stringify(input.reviewer),
+            revision,
+            JSON.stringify(evaluated.selectedOpIds),
+            input.project,
+            input.proposalId,
+          ),
+      },
+    );
 
     if (!batchOutcome.ok) {
       return batchOutcome;
     }
-
-    const nextStatus: ProposalStatus = evaluated.isPartial ? "partially_accepted" : "accepted";
-    const reviewedAt = new Date().toISOString();
-
-    this.ctx.storage.sql.exec(
-      `UPDATE proposals
-       SET status = ?,
-           reviewed_at = ?,
-           reviewed_by = ?,
-           accepted_rev = ?,
-           accepted_op_ids_json = ?
-       WHERE project = ? AND proposal_id = ?`,
-      nextStatus,
-      reviewedAt,
-      JSON.stringify(input.reviewer),
-      batchOutcome.data.revision,
-      JSON.stringify(evaluated.selectedOpIds),
-      input.project,
-      input.proposalId,
-    );
 
     const updatedProposal = this.getProposal(input.project, input.proposalId) ?? {
       ...proposal,
