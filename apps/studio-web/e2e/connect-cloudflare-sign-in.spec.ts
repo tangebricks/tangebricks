@@ -102,3 +102,32 @@ test("story 16.6: Deploy with no account leads to Cloudflare and back to the pag
     .click();
   await expect(page.getByTestId("cf-access-left")).toBeVisible();
 });
+
+test("story 16.6: on a phone the choice opens over the phone's page; a radio keeps its size and is still easy to hit", async ({ page }) => {
+  await standInCloudflarePage(page, () => "many");
+  await signIn(page);
+  await page.goto("/p/acme-saas/connections");
+  await page
+    .getByTestId("cloudflare-account")
+    .getByRole("button", { name: /^Connect/ })
+    .first()
+    .click();
+  await page.getByTestId("cf-sign-in-button").click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator("#allow").click();
+  await expect(page.getByTestId("choose-cloudflare-account-sheet")).toHaveAttribute("data-state", "ready");
+  await expect(page.locator("html")).toHaveAttribute("data-touch", /.*/);
+
+  const radio = page.getByRole("radio").nth(2);
+  const box = (await radio.boundingBox())!;
+  expect(box.width).toBeLessThan(24);
+  // Beside the circle, within the 44px a finger needs.
+  await page.mouse.click(box.x + box.width / 2 + 18, box.y + box.height / 2);
+  await expect(radio).toHaveAttribute("aria-checked", "true");
+  await axeSheet(page, "the choice on a phone");
+
+  const ended = page.waitForRequest((r) => r.method() === "DELETE" && r.url().endsWith("?pending=only"));
+  await page.getByTestId("cf-stop-button").click();
+  await ended;
+  await expect(page.locator("main h1, main h2").first()).toBeFocused();
+});
