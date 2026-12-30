@@ -234,6 +234,12 @@ describe("one connection", () => {
     await db.prepare("ALTER TABLE mw_workspaces DROP COLUMN two_factor_rule").run();
     const standing = (await readStanding(db, "u1", "w1"))!;
     expect(judgeStanding(standing)).toEqual({ ok: true, role: "admin" });
+    // An app's own member view may have no joining date: the connection then follows the current membership.
+    await db.prepare("ALTER TABLE mw_members RENAME TO own_members").run();
+    await db.prepare("CREATE VIEW mw_members AS SELECT workspace_id, user_id, role, NULL AS joined_at FROM own_members").run();
+    expect((await redeem((await grant({ joinedAt: null }))!)).ok).toBe(true);
+    await db.prepare("DROP VIEW mw_members").run();
+    await db.prepare("DROP TABLE own_members").run();
     expect(judgeStanding({ ...standing, role: "guest" })).toMatchObject({ ok: false, ends: true });
     expect(judgeStanding({ ...standing, two_factor_rule: "admins" })).toMatchObject({ ok: false, ends: false });
     expect(judgeStanding({ ...standing, role: "member", two_factor_rule: "admins" })).toMatchObject({ ok: true });

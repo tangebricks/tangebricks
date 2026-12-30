@@ -15,7 +15,7 @@ export function html(strings: TemplateStringsArray, ...values: Array<string | nu
   return new Markup(strings.reduce((out, part, i) => out + part + (i < values.length ? [values[i]!].flat().map(one).join("") : ""), ""));
 }
 
-const STYLE = `:root{color-scheme:light dark}body{font:16px/1.5 system-ui,sans-serif;max-width:34rem;margin:3rem auto;padding:0 1rem}
+const STYLE = `:root{color-scheme:light dark;background:Canvas;color:CanvasText}body{font:16px/1.5 system-ui,sans-serif;max-width:34rem;margin:3rem auto;padding:0 1rem}
 h1{font-size:1.4rem}dt{font-weight:600;margin-top:.8rem}dd{margin:0;overflow-wrap:anywhere}fieldset{margin:1rem 0;border:1px solid;border-radius:.4rem}
 label{display:block;padding:.25rem 0}button{font:inherit;padding:.55rem 1.1rem;margin:.5rem .5rem 0 0;border:1px solid;border-radius:.4rem;cursor:pointer}
 .note{border-left:.25rem solid;padding-left:.8rem}li{margin:1rem 0;list-style:none}ul{padding:0}`;
