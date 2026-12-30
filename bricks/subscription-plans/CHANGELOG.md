@@ -1,6 +1,6 @@
 # Changelog
 
-## 5.0.0 — a free plan switch stays within one interval (story 14.25)
+## 5.0.0 — a free plan switch stays within one interval (story 14.25); a checkout buys the plan as it was offered (story 14.38)
 
 ### Breaking
 
@@ -24,7 +24,26 @@
   canceled for that. An app without a payment provider can assign the plan in its own code with
   `PlanService.subscribe(workspaceId, planId, durationDays)`. Pass the days: the default is 30 from now, also for a workspace with more left.
 
-Nobody is charged by the upgrade, and no plan or period that is stored changes. A switch made before it stays as it is. No migration.
+### Fixed
+
+- **A checkout buys what it was offered.** A payment used to apply the plan's interval of that moment. After a plan of 900 a
+  month became a yearly one, a checkout left open from before still took 900 and gave a full year; the other way round, a paid
+  year gave a month. The order now keeps the interval and the `planCredits` of the moment the checkout started, and the
+  verified payment gives exactly those. Renewals too. A renamed or repriced plan still applies, as before.
+- Credits that were sold and cannot be granted, because the setting or credit-wallet was turned off meanwhile, stay due on the
+  order and are granted once plan credits are on again. Before, they were dropped.
+- An order from before the upgrade has neither stored, and still completes. When the plan's interval is changed through `planCatalog`,
+  `POST /plans` or `PlanService.createPlan`, such an open order keeps the one the plan had until then. Its credits are those
+  of the settings when it is paid, as before. Plans you change with your own SQL are not covered.
+
+### Added
+
+- `POST /subscriptions/checkout` answers `replaces_plan` `{ plan_id, paid_through }` when the payment would take the place of another
+  plan that is paid for (or that you assigned), because the time left on that one is given up. Show it before you open the payment page. Nothing more
+  is refused than before.
+- Migration 0007 adds two columns and an index to `sub_plan_orders`, and changes no row.
+
+Nobody is charged by the upgrade, and no plan or period that is stored changes. A switch made before it stays as it is.
 
 ## 4.4.0 — past-due plans, dunning emails and plan gates, beta (story 14.11)
 

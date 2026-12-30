@@ -1,5 +1,5 @@
 {
-  "catalogVersion": "9ba4c32955f058a823b3f55dbc96b262587efce6a710cd74ae43ea1d22448a71",
+  "catalogVersion": "806de5f54682db6e349663538a174793f7bbb29915d408365e35dd428182fa4c",
   "bricks": {
     "agent-sandbox": {
       "manifestVersion": 2,
@@ -5932,7 +5932,8 @@
         "migrations/0003_plan_orders.sql",
         "migrations/0004_past_due.sql",
         "migrations/0005_provider_subscription_starts.sql",
-        "migrations/0006_provider_subscription_ends.sql"
+        "migrations/0006_provider_subscription_ends.sql",
+        "migrations/0007_plan_order_offer.sql"
       ],
       "routePrefixes": [
         "plans",

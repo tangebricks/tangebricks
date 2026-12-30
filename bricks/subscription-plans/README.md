@@ -49,7 +49,7 @@ app.post("/api/ai/deep-analysis", requireFeature("deep_ai"), handler); // 403 FE
   both plans have now. The period keeps its end. Any other switch to a priced plan is 402 `PAYMENT_REQUIRED` and is paid for
   through `POST /subscriptions/checkout` (below): a dearer plan, and any plan with another interval, because a year, a month and
   a plan paid once cannot be compared by price. The new plan then starts at once and replaces the current one, whose remaining
-  time is not carried over, so tell the customer before you open the checkout. A plan that is set to cancel does not count as
+  time is not carried over, so tell the customer before you open the payment page: the checkout answers it as `replaces_plan`. A plan that is set to cancel does not count as
   paid here. Where a linked subscription that is active and not set to cancel pays for the plan, the answer is 409
   `PLAN_MANAGED_BY_PROVIDER` instead. A plan id with no plan row is 404 `PLAN_NOT_FOUND`.
 - With the `planCredits` setting (`"free:100,pro:1000"`) and credit-wallet enabled, each free plan's credits (a plan
@@ -80,7 +80,8 @@ package. A host can pass its own `gateway` route option instead.
 # not change here. Cashfree needs customerPhone.
 curl -X POST "$APP/api/subscriptions/checkout" -b cookies.txt -H "Origin: $APP" -H "x-workspace-id: $WS" \
   -H "Content-Type: application/json" -d '{"planId":"pro","customerPhone":"9999999999"}'
-# -> 201 { "order": { "orderId", "planId", "amountMinor", "currency", "status": "pending" }, "order_id", "payment_session_id" }
+# -> 201 { "order": { "orderId", "planId", "amountMinor", "currency", "status": "pending" }, "order_id", "payment_session_id",
+#          "replaces_plan": { "plan_id", "paid_through" } }   only when another paid plan would be given up
 ```
 
 - **Plans by configuration.** Each `planCatalog` entry makes that plan exist with exactly that price and interval (its
@@ -90,9 +91,10 @@ curl -X POST "$APP/api/subscriptions/checkout" -b cookies.txt -H "Origin: $APP" 
   prices it above 0. Provisioning refuses a default plan priced above 0 and inserts nothing, so no workspace is ever put
   on a priced plan without a payment.
 - **Checkout.** `POST /subscriptions/checkout { planId, customerPhone? }` records a pending plan order
-  (`sub_plan_orders`) with the plan's current price, the configured currency and the caller. It then creates the
-  provider order for exactly that amount. Nothing about the subscription changes. Renewing the plan the workspace holds
-  is allowed.
+  (`sub_plan_orders`) with the plan's current price, interval and `planCredits`, the configured currency and the caller,
+  and creates the provider order for exactly that amount. Nothing about the subscription changes. Renewing the plan the workspace holds
+  is allowed. When the workspace has paid for another plan, the answer has `replaces_plan`: that plan ends as soon as this
+  one is paid, and the time left until its `paid_through` is not carried over.
 
   | Answer | When |
   | --- | --- |
@@ -118,17 +120,17 @@ curl -X POST "$APP/api/subscriptions/checkout" -b cookies.txt -H "Origin: $APP" 
   | Provider does not show the order `PAID` yet (its webhook can arrive first) | 409 `PAYMENT_NOT_CONFIRMED` | Nothing changes. The provider retries. |
   | Provider unreachable | 502 | Nothing changes. The provider retries. |
   | Re-fetched order differs from the stored one (id, amount, currency or customer), or its plan no longer exists | 200 `verification_mismatch` | Order marked `mismatch` once: terminal, audited (`subscription.plan_payment_mismatch`). The log names the field only. It is never applied, and the provider is not asked to retry. |
-  | Paid and matches | 200 | Applied at the price stored with the order, which is what the provider charged, even if the plan was repriced since. |
+  | Paid and matches | 200 | Applied at the price stored with the order, which is what the provider charged, and for the interval and credits stored with it, even if the plan was changed since. An order from before 5.0.0 has none stored: it gets the interval the plan had before its first change after the upgrade, and today's `planCredits`. |
 
   Applying is one D1 batch. It claims the order (`pending` to `applied`, with a fresh token) and switches the
   subscription only if the claim is this call's. The subscription gets:
   - the plan and status `active`, not set to cancel;
   - a paid period of one calendar month (clamped: Jan 31 plus a month is the end of February) or year. For a
-    `one_time` plan, ten years.
+    `one_time` plan, ten years. The interval is the one the checkout was started with.
 
   A renewal of the plan the workspace holds extends from the end of its running period; anything else starts now. A
   replayed or concurrent delivery finds the order claimed and answers 200 `already_processed`.
-- **The credit refill.** After the switch, the plan's `planCredits` are granted through credit-wallet under the ledger
+- **The credit refill.** After the switch, the plan's `planCredits`, as they were when the checkout started, are granted through credit-wallet under the ledger
   key `plan-credits:<plan>:order:<orderId>`, so each paid order adds its credits once however often the webhook
   arrives. credit-wallet refuses client idempotency keys starting with `plan-credits:` (400
   `IDEMPOTENCY_KEY_RESERVED`). Story 6.9: the grant passes `{ paid: true }`, so credit-wallet (2.1.0 and later) marks
@@ -140,6 +142,7 @@ curl -X POST "$APP/api/subscriptions/checkout" -b cookies.txt -H "Origin: $APP" 
   `plan_refill_key_reused`). The order then stays unrefilled. It is retried by a replayed webhook, and by the
   per-minute sweep after an hour (`refill_retry_after`). Stuck orders, such as a workspace that is gone, wait out their
   delay and cannot block newer ones. A plan with no credits grants nothing.
+  Credits that were sold before the setting was turned off stay due in the same way.
 - **When a paid period ends.** (A plan linked to a recurring subscription also has a grace period: see below.) A priced
   plan whose period has ended falls back to the default tier on the next read of
   the subscription. This covers a renewal that was not paid and a plan set to cancel at period end; a plan set to cancel

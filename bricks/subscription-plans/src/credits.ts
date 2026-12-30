@@ -224,6 +224,10 @@ export async function grantPlanCredits(db: D1Like, config: PlanCreditsConfig, su
   return { status: granted ? "granted" : "already_granted", period, milli };
 }
 
+/** The whole credits a payment for this plan brings by the settings as they are now; 0 with plan credits off. */
+export const paidPlanCredits = (config: PlanCreditsConfig, planId: string): number =>
+  config.charger && config.planCredits ? (parsePlanCredits(config.planCredits).get(planId) ?? 0) : 0;
+
 /** Story 3.7: what `grantPaidPlanCredits` did for one applied order. */
 export type PaidPlanCreditOutcome = "granted" | "already_granted" | "none" | "failed";
 
@@ -232,15 +236,18 @@ export type PaidPlanCreditOutcome = "granted" | "already_granted" | "none" | "fa
  * `plan-credits:<plan>:order:<orderId>`), then marks the order refilled. Called by the verified webhook right after the
  * upgrade is applied, again by a replayed webhook, and by the sweep for an applied order whose grant failed: every call
  * after the first grant is a ledger duplicate. A plan with no credits marks the order refilled and grants nothing. A
- * failed grant (no wallet can be opened yet) leaves the order unmarked, for a later retry.
+ * failed grant (no wallet can be opened yet) leaves the order unmarked, for a later retry. Story 14.38: the credits are the
+ * ones stored with the order when its checkout started; an order without them (`credits` null) gets what the settings say now.
  */
 export async function grantPaidPlanCredits(
   db: D1Like,
   config: PlanCreditsConfig,
-  order: { order_id: string; workspace_id: string; plan_id: string },
+  order: { order_id: string; workspace_id: string; plan_id: string; credits?: number | null },
   nowMs: number = Date.now(),
 ): Promise<PaidPlanCreditOutcome> {
-  const credits = config.charger && config.planCredits ? (parsePlanCredits(config.planCredits).get(order.plan_id) ?? 0) : 0;
+  const credits = order.credits ?? paidPlanCredits(config, order.plan_id);
+  // Credits were sold and the app has no wallet to put them in now: they stay due on the order.
+  if (credits > 0 && !config.charger) return "failed";
   if (credits <= 0 || !config.charger) {
     // Story 6.9 (review M1): the payment still makes the workspace one that has paid. Before markRefilled, so a failure
     // leaves the order unrefilled and the sweep or a replayed webhook tries again; the mark is idempotent per order.
@@ -344,9 +351,14 @@ export async function runPlanCreditSweep(context: PlanCreditSweepContext): Promi
   const result: PlanCreditSweepResult = { scanned: 0, granted: 0, alreadyGranted: 0, failed: 0, refills: 0 };
   const config = context.options ?? {};
   const tiers = [...parsePlanCredits(config.planCredits)].filter(([, credits]) => credits > 0).map(([tier]) => tier);
-  if (!config.charger || tiers.length === 0) return result;
+  if (!config.charger) return result;
   const db = context.env.DB;
   const nowMs = context.controller?.scheduledTime ?? Date.now();
+  if (tiers.length === 0) {
+    // Nothing for a free plan, but credits sold with an order before the setting changed are still due.
+    result.refills = await retryPaidRefills(db, config, nowMs);
+    return result;
+  }
   const nowIso = new Date(nowMs).toISOString();
   const yearly = config.creditPeriod === "year";
   const elapsed = yearly ? YEARS_ELAPSED : MONTHS_ELAPSED;
@@ -406,11 +418,11 @@ async function retryPaidRefills(db: D1Like, config: PlanCreditsConfig, nowMs: nu
       await db
         .prepare(
           // tenant-lint: allow the platform schedule finds applied paid orders in every workspace whose credits are not granted yet; each grant and update is scoped to the row's own workspace
-          "SELECT order_id, workspace_id, plan_id FROM sub_plan_orders WHERE status = 'applied' AND refilled = 0 " +
+          "SELECT order_id, workspace_id, plan_id, credits FROM sub_plan_orders WHERE status = 'applied' AND refilled = 0 " +
             "AND (refill_retry_after IS NULL OR refill_retry_after <= ?) ORDER BY COALESCE(refill_retry_after, '') ASC, applied_at ASC LIMIT ?",
         )
         .bind(new Date(nowMs).toISOString(), PLAN_CREDIT_SWEEP_LIMIT)
-        .all<{ order_id: string; workspace_id: string; plan_id: string }>()
+        .all<{ order_id: string; workspace_id: string; plan_id: string; credits: number | null }>()
     ).results;
     for (const order of orders) {
       if ((await grantPaidPlanCredits(db, config, order, nowMs)) === "granted") refills += 1;
