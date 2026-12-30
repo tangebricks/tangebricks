@@ -554,7 +554,10 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
   INVALID_RETENTION_SETTINGS: { sentence: "Those retention settings aren't valid.", fix: "Use a number of days between the limits shown." },
 
   // Runs, tests, logs and metrics
-  RUN_NOT_FOUND: { sentence: "That run no longer exists.", fix: "Pick another run." },
+  RUN_NOT_FOUND: {
+    sentence: "That run no longer exists.",
+    fix: "Studio keeps runs for the number of days in the project's data retention settings. Pick another run.",
+  },
   MISSING_FROM_NODE_ID: { sentence: "No step was chosen to re-run from.", fix: "Pick a step, then re-run." },
   WORKFLOW_RUN_DISPATCH_FAILED: { sentence: "The test run didn't start.", fix: "Check that the environment is deployed, then try again." },
   WORKFLOW_RERUN_DISPATCH_FAILED: { sentence: "The re-run didn't start.", fix: "Check that the environment is deployed, then try again." },

@@ -39,6 +39,7 @@ It then runs each day at 03:17 UTC. To turn it off again, set `"crons": []` and 
 | Sign-ins with Cloudflare that were begun and not used | At their end |
 | Browsers that no longer take notifications, by the date they gave, and marks of what was sent | At their end, and after a day |
 | The claim of a deploy that was cut off, unless it may have changed the app | A day after its end |
+| Runs with their steps, logs, and request and queue counts that are older than the project's settings | See [How long run data is kept](#how-long-run-data-is-kept) |
 | What is left of a deleted project, organization or account when that could not be finished at once: the contents of projects, Studio's sign-ins at Cloudflare, live connections | It is tried again, up to five projects, and five organizations and accounts of each kind, a day |
 
 **Deletions without this job.** From the moment somebody deletes a project, an organization or their account, nobody can sign in to it or change anything in it, and what identifies a deleted person is gone. What may be left is the contents of its projects (the blueprint, runs, the database and encrypted secrets of its sandbox), when a part of Studio did not answer or there was too much for one request. For the same reason a live connection of a deleted person or their agents may still be open and get news of a project, and Studio may still be allowed at Cloudflare. The next deletion of an organization or project removes the contents of a few projects, and you can finish everything with `POST /api/admin/deletions/finish` (see [Sign-up controls](sign-up-controls.md#when-a-person-deletes-their-account)). If neither happens and this job is off, they stay. Somebody who deleted their account can't sign in to finish it, so if you run a Studio for other people, turn this job on.
@@ -50,6 +51,26 @@ While you [replace a key](#replace-an-encryption-key), it also encrypts up to 1,
 It works in small steps. What is too much for one day goes the next, and running it twice does no harm. Each run writes one line, `{"event":"daily_clean_up", ...}`, with how many rows went. When a part fails, the others are still done and the run counts as failed, under **Cron Events** of the Worker in the Cloudflare dashboard.
 
 If the log says that Cloudflare did not confirm the end of an unfinished sign-in, Studio has deleted its own copy but may still be allowed at Cloudflare. Only the person who began it can take that away, in their Cloudflare account.
+
+### How long run data is kept
+
+Each project has settings for this on its page Settings, Data retention. **If nobody changed them, runs go after 14 days and logs after 7.** So the first clean-up of a Studio that was in use before deletes everything older than that, in every project. If somebody needs more, let them set it first: up to 90 days for runs and 30 for logs. You can't get deleted runs back, except by restoring the whole database.
+
+- The days count from the end of a run. Its steps, with their input and output, go with it.
+- The days for logs also count for request counts and queue counts.
+- A run that has not ended stays until Studio has heard nothing of it for 90 days. If such a run goes on later, its next report makes a new record.
+- A deleted run can't be opened or run again from a step. Studio says that it no longer exists. What was pinned from it stays.
+- The API can set other days for `preview` and `production`. Studio does not know the environment of older runs, or of runs an app reports without saying it. For those the longest of the project's settings counts.
+- Without the clean-up nothing of this is deleted. The settings page says when old data of the project was last deleted, or that it was not.
+- One run of the clean-up does up to 100 projects, those that waited longest first.
+
+The same page has a switch for the input and output of steps in production, and a list of extra keys to hide. Both count for everything Studio stores from then on: runs in Studio, tests of a step, pinned outputs, reports of deployed apps, what Studio reads from them, and logs. What was stored before stays as it is until its days are over.
+
+- An extra key hides the value of every field with that name, also in error texts and in data that was shortened. If Studio can't see where a value in a text ends, it leaves out the rest of that text.
+- A run whose step data was left out can't be run again from a later step. Run the whole workflow instead.
+- If the app that reports a run does not say whether it is preview or production, Studio treats it as production. An app says it with a variable `PX_ENV`.
+
+**These settings do not reach a deployed app.** It keeps its runs in its own database, in its owner's Cloudflare account, and Studio deletes nothing there. An app with scheduled jobs deletes its own runs after 14 days, or after the days in its variable `PX_RUN_RETENTION_DAYS` (7 or more). To leave step data and keys out there too, set `PX_CAPTURE_STEP_IO_IN_PROD` to `false`, with `PX_ENV` set to `production`, and `PX_ADDITIONAL_REDACT_KEYS` to the keys with commas between them.
 
 ## Is Studio up?
 

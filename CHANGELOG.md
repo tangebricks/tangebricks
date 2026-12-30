@@ -24,6 +24,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `{ "scope": "workspace", "app": ..., "ref": ... }` now fails when `ref` is not the id, account or label of the workspace's
     connection.
 
+- **The daily clean-up deletes old runs and logs.** The settings under Settings, Data retention were saved but not used. If your
+  Studio has the [daily clean-up](docs/running-a-studio.md#daily-clean-up) on, its first run after this upgrade deletes the
+  runs that ended more than 14 days ago with their steps, and the logs, request counts and queue counts older than 7 days, in
+  every project that has no other setting. **Before you upgrade**, raise the days in the projects that need more (up to 90 and
+  30), or take the cron trigger away. Without the clean-up nothing is deleted, and the settings page says so.
+  - The switch for step input and output in production, and the extra keys to hide, now count for everything Studio stores:
+    runs in Studio, tests of a step, pinned outputs, reports of deployed apps and logs. What was stored before stays until its
+    days are over. A deployed app's own database is not changed; [the docs](docs/running-a-studio.md#how-long-run-data-is-kept)
+    say how to set the same there.
+  - A report of a run may name its environment (`envName`). A report that does not is treated as production.
+
 ### Removed
 
 - **The admin-console brick is retired; use [platform-admin](docs/bricks/platform-admin.md)** (#153). It was quarantined,

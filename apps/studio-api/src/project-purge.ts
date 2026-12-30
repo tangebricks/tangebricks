@@ -57,6 +57,7 @@ const PROJECT_STATE_TABLES: ReadonlyArray<{ table: string; column: string }> = [
   { table: "studio_connection_requests", column: "project_id" },
   { table: "px_connections", column: "project_id" },
   { table: "project_retention_settings", column: "project_id" },
+  { table: "studio_data_sweeps", column: "project_id" },
   { table: "studio_approval_requests", column: "project_id" },
   { table: "data_browser_audit_log", column: "project_id" },
   { table: "mcp_files", column: "project" },

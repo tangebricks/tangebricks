@@ -3078,6 +3078,8 @@ export interface ProjectRetentionSettingsPayload {
   additionalRedactKeys: string[];
   updatedAt: string;
   updatedBy: string | null;
+  /** When the daily clean-up last deleted all old data of the project; null: never. Absent when Studio did not say. */
+  oldDataDeletedAt?: string | null;
 }
 
 export async function fetchProjectRetentionSettings(project: string): Promise<ProjectRetentionSettingsPayload> {

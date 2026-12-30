@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { describeError } from "../../copy/errors.ts";
 import { useRetentionSettings, useSaveRetention } from "../../data/audit.ts";
 import type { RetentionUpdate } from "../../data/audit.ts";
+import { absoluteDate } from "../../copy/time.ts";
 import { useCan } from "../../data/permissions.ts";
 import { Button } from "../../ui/button.tsx";
 import { Field } from "../../ui/field.tsx";
@@ -26,6 +27,29 @@ export function parseRedactKeys(text: string): string[] {
     .split(",")
     .map((k) => k.trim())
     .filter((k) => k.length > 0);
+}
+
+/** The clean-up runs once a day and may skip one when there is a lot to do. */
+const RECENT_MS = 3 * 86_400_000;
+
+/** Whether old data is really deleted here: only when the operator turned the daily clean-up on (story 16.9). */
+export function deletionSentence(at: string | null | undefined, now: number = Date.now()): string | null {
+  if (at === undefined) return null;
+  const day = absoluteDate(at);
+  if (!day)
+    return "Older runs and logs of this project have not been deleted yet. Studio deletes them in its daily clean-up, which whoever runs this Studio turns on.";
+  if (now - Date.parse(at ?? "") > RECENT_MS)
+    return `Older runs and logs were last deleted on ${day}, and not since. The daily clean-up of this Studio may be off.`;
+  return `Older runs and logs were last deleted on ${day}. Studio does this in its daily clean-up.`;
+}
+
+function DeletionState({ at }: { at: string | null | undefined }) {
+  const sentence = deletionSentence(at);
+  return sentence ? (
+    <p data-testid="retention-deletion-state" className="type-body text-text-secondary">
+      {sentence}
+    </p>
+  ) : null;
 }
 
 export function RetentionSection({ project }: { project: string }) {
@@ -69,6 +93,7 @@ export function RetentionSection({ project }: { project: string }) {
       <div className="flex min-w-0 flex-col gap-1">
         <h2 className="type-h2 text-text-primary">Data retention and privacy</h2>
         <p className="type-body text-text-secondary">How long Studio keeps workflow runs and logs, and what it leaves out of them.</p>
+        {query.data ? <DeletionState at={query.data.oldDataDeletedAt} /> : null}
       </div>
       <div className="grid min-w-0 grid-cols-2 gap-5">
         <Field label="Keep workflow runs for (days)" helper="From 1 to 90 days. The default is 14." disabledReason={fieldReason}>
@@ -103,6 +128,11 @@ export function RetentionSection({ project }: { project: string }) {
           <Input data-testid="retention-redact-keys-input" mono value={keysText} onChange={(e) => setKeysText(e.target.value)} />
         </Field>
       </div>
+      <ul className="type-caption flex list-disc flex-col gap-1 pl-5 text-text-secondary">
+        <li>The days of a run count from its end. A run that has not ended stays until Studio has heard nothing of it for 90 days.</li>
+        <li>The switch and the hidden keys count for what is stored after you save. What is stored already stays as it is until its days are over.</li>
+        <li>A deployed app also keeps runs in its own database. These settings do not change that.</li>
+      </ul>
       <div className="flex min-w-0 flex-wrap items-center justify-end gap-3">
         {message ? (
           <p role="status" data-testid="retention-save-status" className="type-caption text-text-secondary">

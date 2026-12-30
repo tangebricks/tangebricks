@@ -11,6 +11,7 @@ import type { StudioApiEnv } from "../blueprint-do.ts";
 import { openVaultValue } from "../root-keys.ts";
 import { DeployEnvNameSchema } from "../../../../packages/deploy/src/target.ts";
 import { LogLevelSchema, insertStructuredLog } from "@tangebricks/telemetry";
+import { cleanLog, runDataRules } from "../run-data-rules.ts";
 import type { LogLevel, RawStructuredLogInput, StructuredLogEntry } from "@tangebricks/telemetry";
 
 // --- Story 6.3: Structured Logs & Errors Panel Routes ---
@@ -194,6 +195,7 @@ const handleStudioLogsIngest = async (c: import("hono").Context<{ Bindings: Stud
   const reporter = await heldProject(db, project, authz.orgId);
   const refused = await refusedWriteAs409(async () => {
     const rowsDb = await reporter.telemetryDb();
+    const rules = await runDataRules(rowsDb, project, envName);
     for (const item of rawEntries) {
       if (!item || typeof item !== "object") continue;
       const parsedLevel = LogLevelSchema.safeParse(item.level ?? "info");
@@ -218,7 +220,7 @@ const handleStudioLogsIngest = async (c: import("hono").Context<{ Bindings: Stud
         envName,
       };
 
-      const persisted = await insertStructuredLog(rowsDb, entryInput, { secretValues }, { projectId: project });
+      const persisted = await insertStructuredLog(rowsDb, cleanLog(entryInput, rules), { secretValues }, { projectId: project });
       insertedEntries.push(persisted);
     }
   });

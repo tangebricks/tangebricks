@@ -22,7 +22,11 @@ export async function projectOwnsWorkspace(db: D1Like, project: string, workspac
   if (workspaceId === STUDIO_PREVIEW_WORKSPACE) return true;
   await ensureTelemetryTables(db);
   const row = await db
-    .prepare("SELECT 1 AS hit FROM px_runs WHERE project_id = ?1 AND workspace_id = ?2 LIMIT 1")
+    // Story 16.9: runs go with time. A connection was saved for the workspace only after this check, so it says the same.
+    .prepare(
+      `SELECT 1 AS hit WHERE EXISTS (SELECT 1 FROM px_runs WHERE project_id = ?1 AND workspace_id = ?2)
+          OR EXISTS (SELECT 1 FROM px_connections WHERE project_id = ?1 AND workspace_id = ?2)`,
+    )
     .bind(project, workspaceId)
     .first<{ hit: number }>();
   return Boolean(row);

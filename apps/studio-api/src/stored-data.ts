@@ -143,6 +143,7 @@ export const STORED_TABLES: Readonly<Record<string, StoredTable>> = {
   studio_connection_requests: ofProject("Connections an agent asked for", ONLY_THEIR_ID, true),
   px_connections: ofProject("The keys of connections, encrypted", NAMES_NOBODY),
   project_retention_settings: ofProject("How long runs are kept", ONLY_THEIR_ID, true),
+  studio_data_sweeps: ofProject("When old runs and logs of a project were last deleted", NAMES_NOBODY),
   studio_approval_requests: ofProject("Approvals that were asked for and given", WITHOUT_ADDRESS, true),
   data_browser_audit_log: ofProject("Changes made in the data browser, with the row before and after", ONLY_THEIR_ID, true),
   px_runs: ofProject("Runs", NAMES_NOBODY),
