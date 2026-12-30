@@ -11,6 +11,7 @@ import type { D1Like, RateLimitRule } from "@tangebricks/sdk";
 import { ensureStudioD1Schema } from "./blueprint-do.ts";
 import type { AuthorAttribution, StudioApiEnv } from "./blueprint-do.ts";
 import { firstRowOnCurrentSchema } from "./studio-schema-check.ts";
+import { linkedOnce, ownScopesPlugin, providerSignInOptions } from "./provider-sign-in.ts";
 import { recordStudioOnboardingEvent } from "./security/token-vault.ts";
 import { instantiateStarterTemplateForProject } from "./templates.ts";
 import { emitAgentConnected } from "./agent-events.ts";
@@ -169,7 +170,8 @@ export function createStudioBetterAuth(env: StudioApiEnv, requestUrl?: string, s
   });
 
   return betterAuth({
-    database: hashedSessionDatabase(getAdapter, env.STUDIO_DB) as unknown as Record<string, unknown>,
+    ...providerSignInOptions,
+    database: linkedOnce(hashedSessionDatabase(getAdapter, env.STUDIO_DB)) as unknown as Record<string, unknown>,
     baseURL: origin,
     basePath: "/api/auth",
     secret,
@@ -183,7 +185,7 @@ export function createStudioBetterAuth(env: StudioApiEnv, requestUrl?: string, s
     },
     // GitHub sign-in is configured only when both credentials are provided.
     socialProviders: githubClientId && githubClientSecret ? { github: { clientId: githubClientId, clientSecret: githubClientSecret } } : {},
-    plugins: [bearer()],
+    plugins: [bearer(), ownScopesPlugin],
   });
 }
 

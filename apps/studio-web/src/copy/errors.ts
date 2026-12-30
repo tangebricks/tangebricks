@@ -38,6 +38,8 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
   INVALID_SIGNUP: { sentence: "The sign-up details aren't complete.", fix: "Fill in an email and a password of at least 8 characters." },
   USER_ALREADY_EXISTS: { sentence: "An account with that email already exists.", fix: "Sign in instead.", action: "Sign in" },
   USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL: { sentence: "An account with that email already exists.", fix: "Sign in, or use another email." },
+  INVALID_CALLBACK_URL: { sentence: "The page to return to after signing in isn't valid.", fix: "Sign in again from Studio's own page." },
+  BAD_REQUEST: { sentence: "Studio could not use that request.", fix: "Check what you entered and try again." },
   USER_NOT_FOUND: { sentence: "No account has that email.", fix: "Check the email, or create an account." },
   OAUTH_STATE_EXPIRED: { sentence: "The GitHub sign-in took too long.", fix: "Start the sign-in again." },
   OAUTH_STATE_MISMATCH: { sentence: "The GitHub sign-in didn't match this browser.", fix: "Start the sign-in again from this tab." },

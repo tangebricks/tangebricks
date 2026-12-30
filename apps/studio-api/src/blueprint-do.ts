@@ -1,5 +1,6 @@
 import type { DurableObject as CfDurableObject } from "cloudflare:workers";
 import { STUDIO_PREVIEW_WORKSPACE } from "./preview-workspace.ts";
+import { providerLinkStatements } from "./provider-link-schema.ts";
 import { addMissingColumns, isStudioSchemaCurrent, rememberStudioSchema } from "./studio-schema-check.ts";
 import type { AddedColumn } from "./studio-schema-check.ts";
 import { approvalInboxTitle, deliverInboxFrame, emitInboxEvent, inboxFrameOf } from "./inbox-events.ts";
@@ -965,6 +966,7 @@ export async function ensureStudioD1Schema(db: D1Like): Promise<void> {
     ),
     db.prepare('CREATE INDEX IF NOT EXISTS "session_userId_idx" ON "session" ("userId")'),
     db.prepare('CREATE INDEX IF NOT EXISTS "account_userId_idx" ON "account" ("userId")'),
+    ...providerLinkStatements(db),
     db.prepare('CREATE INDEX IF NOT EXISTS "verification_identifier_idx" ON "verification" ("identifier")'),
     db.prepare("CREATE TABLE IF NOT EXISTS studio_orgs (id TEXT PRIMARY KEY, slug TEXT UNIQUE NOT NULL, name TEXT NOT NULL, created_at TEXT NOT NULL)"),
     db.prepare(
