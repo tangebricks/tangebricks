@@ -709,8 +709,8 @@ POST /api/projects/:project/connections/requests
 POST /api/projects/:project/telemetry/webhook
     runs m1 m2 m3
     csrf NOT CHECKED
-    guard verifyTelemetryWebhook(rawBody, signatureHeader, telemetrySecret) -> exits if !validSig with 401
-    refuses 401 if !validSig
+    guard verifyTelemetryWebhook(rawBody, signatureHeader, secret) -> returned
+    refuses 401 if !reporter
 GET /api/projects/:project/telemetry/events
     runs m1 m2 m3
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
@@ -732,8 +732,6 @@ POST /api/projects/:project/workflows/:workflowId/nodes/:nodeId/test-step
     refuses 403 if targetEnv === "production"
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", requestedOrgId) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
-    calls projectWorkerSecretBindings
-    guard requireProjectSecret(c.env, project, "control-plane") -> no exit found on its result
     refuses previewRes.status as 400 | 401 | 403 | 422 if previewRes.status !== 200
     calls recordStudioAuditLog
 POST /api/projects/:project/workflows/:workflowId/runs
@@ -792,9 +790,6 @@ POST /api/projects/:project/runs/:runId/rerun
     refuses 401 if !resolved.ok
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", typeof rawBody.orgId === "string" ? rawBody.orgId : (c.req.query("orgId") ?? c.req.header("x-org-id"))) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
-    calls projectWorkerSecretBindings
-    guard requireProjectSecret(c.env, project, "control-plane") -> no exit found on its result
-    guard requireProjectSecret(c.env, project, "telemetry-webhook") -> exits if !workerRes with 500
     refuses workerRes.status as 400 | 401 | 404 | 422 if workerRes.status !== 200
     calls recordStudioAuditLog
 POST /api/orgs/:orgId/cloudflare-tokens
@@ -1218,6 +1213,8 @@ POST /api/projects/:project/environments/:envName/data/seed
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", body.orgId ?? c.req.query("orgId") ?? c.req.header("x-org-id")) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
     refuses 403 if refusedTables.length > 0
+    refuses 403 if ledgerTable
+    calls recordStudioAuditLog
 GET /api/projects/:project/environments/:envName/logs
     runs m1 m2 m3
     calls handleStudioLogsRead
@@ -1407,7 +1404,7 @@ chooseSessionCreateOrg
     refuses its own answer if !memberships.some((m) => m.org_id === selected) [when selected]
     refuses its own answer if memberships.length === 0
 claimProject
-    body d0d573a4
+    body 5a425e69
     guard refuseProjectName(db, project, orgId) -> exits if refusal with its own answer
 claimSandboxDeploy
     body a53c2121
@@ -1494,9 +1491,6 @@ handleExecuteWorkflowRun
     guard authorizeProjectAccess(db, resolved.caller, project, "mutate", requestedOrgId) -> exits if !authz.ok with authz.status
     refuses authz.status if !authz.ok
     refuses 403 if testMode && targetEnv === "production"
-    calls projectWorkerSecretBindings
-    guard requireProjectSecret(c.env, project, "control-plane") -> no exit found on its result
-    guard requireProjectSecret(c.env, project, "telemetry-webhook") -> exits if !workerRes with 500
     refuses workerRes.status as 400 | 401 | 403 | 422 if workerRes.status !== 200
     calls recordStudioAuditLog
 handleGetOrgAuditLogs
@@ -1653,12 +1647,8 @@ prepare
     calls fetchSpecText
 prepareRealWorkerUpload
     calls composeOrRefuse
-    calls projectWorkerSecretBindings
 previewIntegrationImport
     calls prepare
-projectWorkerSecretBindings
-    guard requireProjectSecret(env, project, "control-plane") -> returned
-    guard requireProjectSecret(env, project, "telemetry-webhook") -> returned
 pruneExpiredSandboxes
     calls recordStudioAuditLog
 prunePushSubscriptions
@@ -1712,13 +1702,8 @@ requireApproval
     refuses "APPROVAL_REJECTED" if status === "rejected"
     refuses "APPROVAL_EXPIRED" if status === "expired"
     refuses "APPROVAL_PENDING" if status === "pending"
-requireProjectSecret
-    body 8b767d40
-    guard requireTelemetrySecret(env) -> returned
 requireStudioSecret
     body c2bfd803
-requireTelemetrySecret
-    body 9bd23eb4
 resolveStudioAuthSession
     body c88edad6
     calls createStudioBetterAuth

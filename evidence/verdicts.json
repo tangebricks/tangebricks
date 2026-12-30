@@ -1,30 +1,30 @@
 {
-  "inputsHash": "2301218ab52106e6afd5171122e0804ed88d4819d2741eacd50a71e2a4bddcc9",
+  "inputsHash": "6a37f2768480db7e3dfe4ff526ce9c4df5ba1f031e15b46bbaae3d4fc6ecee12",
   "generatedBy": "node scripts/verify.ts",
   "verdicts": {
     "H0": {
       "verdict": "pass",
       "measured": "1/1 checks",
       "reasons": [],
-      "recordedAt": "2026-12-30T10:49:52.735Z"
+      "recordedAt": "2026-12-30T12:54:06.991Z"
     },
     "H1": {
       "verdict": "pass",
       "measured": "111 lines",
       "reasons": [],
-      "recordedAt": "2026-12-30T10:49:52.735Z"
+      "recordedAt": "2026-12-30T12:54:06.991Z"
     },
     "H2": {
       "verdict": "pass",
-      "measured": "0.505 ratio",
+      "measured": "0.5 ratio",
       "reasons": [],
-      "recordedAt": "2026-12-30T10:49:52.735Z"
+      "recordedAt": "2026-12-30T12:54:06.991Z"
     },
     "H3": {
       "verdict": "pass",
       "measured": "4/4 checks",
       "reasons": [],
-      "recordedAt": "2026-12-30T10:49:52.735Z"
+      "recordedAt": "2026-12-30T12:54:06.991Z"
     },
     "H5": {
       "verdict": "pass",
@@ -33,25 +33,25 @@
         "from the run that started 2026-12-03T10:16:08.739Z",
         "20 runs, 1000 operations, 0 with an unknown outcome (0.0%), 0 violating runs"
       ],
-      "recordedAt": "2026-12-30T10:49:52.735Z"
+      "recordedAt": "2026-12-30T12:54:06.991Z"
     },
     "H6": {
       "verdict": "pass",
       "measured": "5/5 checks",
       "reasons": [],
-      "recordedAt": "2026-12-30T10:49:52.735Z"
+      "recordedAt": "2026-12-30T12:54:06.991Z"
     },
     "H7": {
       "verdict": "pass",
-      "measured": "0.405 seconds",
+      "measured": "0.283 seconds",
       "reasons": [],
-      "recordedAt": "2026-12-30T10:49:52.735Z"
+      "recordedAt": "2026-12-30T12:54:06.991Z"
     },
     "H8": {
       "verdict": "pass",
       "measured": "7/7 checks",
       "reasons": [],
-      "recordedAt": "2026-12-30T10:49:52.735Z"
+      "recordedAt": "2026-12-30T12:54:06.991Z"
     },
     "H9": {
       "verdict": "pass",
@@ -69,7 +69,7 @@
         "calls to Cloudflare's API: 15, of which 0 could write (none); none of them touched another Worker or any Workflow",
         "not shown: the CPU time itself (no analytics permission), whether an error 1102 was the CPU or the memory limit, any plan but the free one"
       ],
-      "recordedAt": "2026-12-30T10:49:52.735Z"
+      "recordedAt": "2026-12-30T12:54:06.991Z"
     },
     "H10": {
       "verdict": "pass",
@@ -107,8 +107,8 @@
     }
   },
   "provenance": {
-    "generatedAt": "2026-12-30T10:46:36.659Z",
-    "gitSha": "6fa831c6a4a5b85eb71a0290aea07212877ca6ac",
+    "generatedAt": "2026-12-30T12:51:56.019Z",
+    "gitSha": "6e51b9af246e829fd6a088b6d694816bda14fee7",
     "gitDirty": false,
     "generator": "scripts/verify.ts",
     "inputKind": "measured"

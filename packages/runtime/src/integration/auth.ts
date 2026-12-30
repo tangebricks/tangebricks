@@ -49,14 +49,14 @@ export async function resolveConnectionForOperation(
     return checkedConnection(manifest, resolvedWorkspaceConn, trackedSecrets);
   }
 
-  const names = choice.kind === "project" ? choice.names : [...(choice.given ? [choice.given] : []), manifest.app];
+  const names = choice.kind === "project" ? choice.names : [...(choice.spelled ? [choice.spelled] : []), manifest.app];
   let resolvedConn: Record<string, unknown> | undefined;
   let lastError: unknown;
   for (const name of names) {
     try {
       const candidate = await ctx.connection<Record<string, unknown>>(
         // Exactly that one, or the app's name below: the app's last saved account comes after both.
-        choice.kind === "app" && choice.own && name === choice.given ? { scope: "project", ref: name, app: manifest.app } : name,
+        choice.kind === "app" && name === choice.spelled ? { scope: "project", ref: name, app: manifest.app } : name,
       );
       if (isPlainObject(candidate)) {
         resolvedConn = candidate;
@@ -73,7 +73,7 @@ export async function resolveConnectionForOperation(
       }
       lastError = err;
       // Saved under the app's name as the step spells it, and it can't be used: not another account in its place.
-      if (choice.kind === "app" && choice.own && !isNotFound(err)) break;
+      if (choice.kind === "app" && choice.spelled && !isNotFound(err)) break;
     }
   }
 

@@ -2,7 +2,7 @@
 import { Hono } from "hono";
 import { PROJECT_SLUG_PATTERN } from "@tangebricks/blueprint";
 import { getBlueprintStub } from "../blueprint-stub.ts";
-import { signingSecretNotConfigured, studioProjectSecret } from "../project-signing.ts";
+import { heldProject, reporterOf, secretsToCallApp, signingSecretNotConfigured } from "../project-signing.ts";
 import { idCollisionResponse, refusedWriteAs409, studioTelemetryScope } from "../telemetry-scope.ts";
 import { authorizeProjectAccess, resolveStudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
@@ -10,7 +10,6 @@ import type { StudioApiEnv } from "../blueprint-do.ts";
 import {
   TELEMETRY_SIGNATURE_HEADER,
   TelemetryWebhookPayloadSchema,
-  TelemetryWriteRefusedError,
   ensureTelemetryTables,
   findTelemetryIdCollision,
   insertStepEvent,
@@ -47,12 +46,11 @@ export function createTelemetryRoutes() {
     // (or with the shared root secret) does not verify on this project's URL.
     // Story 1.17: the webhook signature is domain-separated (px-telemetry-webhook/v1), so a control-plane signature never
     // verifies here, and the reverse.
-    const telemetrySecret = await studioProjectSecret(c.env, project, "telemetry-webhook");
-    if (!telemetrySecret) return signingSecretNotConfigured();
+    // Story 14.37: the secret is the project's, not the name's (project-signing.ts).
     const rawBody = await c.req.raw.text();
-
-    const validSig = await verifyTelemetryWebhook(rawBody, signatureHeader, telemetrySecret);
-    if (!validSig) {
+    const reporter = await reporterOf(c.env, project, (secret) => verifyTelemetryWebhook(rawBody, signatureHeader, secret));
+    if (reporter === "not-configured") return signingSecretNotConfigured();
+    if (!reporter) {
       return c.json(
         {
           error: {
@@ -119,33 +117,20 @@ export function createTelemetryRoutes() {
     const persistedEvents: StepEvent[] = [];
     const persistedLogs: StructuredLogEntry[] = [];
     // Refuse the whole payload, before writing any of it, when one of its ids is held by another workspace or project.
-    const webhookCollision = await findTelemetryIdCollision(db, [
+    const rows = [
       ...(payload.run ? [{ table: "px_runs" as const, id: payload.run.runId, workspaceId: payload.run.workspaceId, projectId: project }] : []),
       ...payload.events.map((ev) => ({ table: "px_step_events" as const, id: ev.eventId, workspaceId: ev.workspaceId, projectId: project })),
       ...(payload.logs ?? []).map((log) => ({ table: "px_logs" as const, id: log.logId, workspaceId: log.workspaceId ?? null, projectId: project })),
-    ]);
+    ];
+    const webhookCollision = await findTelemetryIdCollision(db, rows);
     if (webhookCollision) return idCollisionResponse(webhookCollision);
-    try {
-      if (payload.run) {
-        await upsertRunRecord(db, payload.run, stamp);
-      }
-      for (const ev of payload.events) {
-        const saved = await insertStepEvent(db, ev, stamp);
-        persistedEvents.push(saved);
-      }
-      for (const logItem of payload.logs ?? []) {
-        const savedLog = await insertStructuredLog(db, logItem, {}, stamp);
-        persistedLogs.push(savedLog);
-      }
-    } catch (error) {
-      if (error instanceof TelemetryWriteRefusedError) {
-        return c.json(
-          { error: { code: error.kind === "ID_COLLISION" ? "ID_COLLISION" : "TELEMETRY_WRITE_REFUSED", message: error.message } },
-          error.kind === "ID_COLLISION" ? 409 : 400,
-        );
-      }
-      throw error;
-    }
+    const refused = await refusedWriteAs409(async () => {
+      const rowsDb = await reporter.telemetryDb();
+      if (payload.run) await upsertRunRecord(rowsDb, payload.run, stamp);
+      for (const ev of payload.events) persistedEvents.push(await insertStepEvent(rowsDb, ev, stamp));
+      for (const logItem of payload.logs ?? []) persistedLogs.push(await insertStructuredLog(rowsDb, logItem, {}, stamp));
+    });
+    if (refused) return refused;
 
     const stub = getBlueprintStub(c.env, project);
     const doRes = await stub.fetch(`http://blueprint-do/telemetry?project=${encodeURIComponent(project)}`, {
@@ -153,6 +138,7 @@ export function createTelemetryRoutes() {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         project,
+        orgId: reporter.orgId,
         run: payload.run,
         events: persistedEvents,
         logs: persistedLogs,
@@ -334,8 +320,9 @@ export function createTelemetryRoutes() {
     }
     const workerUrl = target.worker_url;
 
-    const telemetrySecret = await studioProjectSecret(c.env, project, "control-plane");
-    if (!telemetrySecret) {
+    const reporter = await heldProject(db, project, authz.orgId);
+    const signWith = await secretsToCallApp(c.env, project, authz.orgId, targetEnv);
+    if (signWith.length === 0) {
       return signingSecretNotConfigured();
     }
     const pullUrl = new URL("/__px/events", workerUrl);
@@ -343,10 +330,10 @@ export function createTelemetryRoutes() {
     pullUrl.searchParams.set("after", String(after));
     pullUrl.searchParams.set("limit", String(limit));
 
-    const pullRes = await fetch(pullUrl.toString(), {
-      method: "GET",
-      headers: await signControlPlaneRequest(telemetrySecret, "GET", pullUrl),
-    });
+    const pull = async (secret: string) => fetch(pullUrl.toString(), { method: "GET", headers: await signControlPlaneRequest(secret, "GET", pullUrl) });
+    let pullRes = await pull(signWith[0]!);
+    // Story 14.37: an app that was not deployed since the upgrade still checks with the secret it was deployed with.
+    if (pullRes.status === 401 && signWith[1]) pullRes = await pull(signWith[1]);
 
     if (!pullRes.ok) {
       return c.json(
@@ -371,19 +358,17 @@ export function createTelemetryRoutes() {
     const stamp = { projectId: project };
     const pulledRuns = (pulled.runs ?? []).filter((run) => run?.workspaceId === workspaceId);
     const pulledEvents = (pulled.events ?? []).filter((ev) => ev?.workspaceId === workspaceId);
-    const reconcileCollision = await findTelemetryIdCollision(db, [
+    const rows = [
       ...pulledRuns.map((run) => ({ table: "px_runs" as const, id: run.runId, workspaceId, projectId: project })),
       ...pulledEvents.map((ev) => ({ table: "px_step_events" as const, id: ev.eventId, workspaceId, projectId: project })),
-    ]);
+    ];
+    const reconcileCollision = await findTelemetryIdCollision(db, rows);
     if (reconcileCollision) return idCollisionResponse(reconcileCollision);
     const persistedEvents: StepEvent[] = [];
     const reconcileRefused = await refusedWriteAs409(async () => {
-      for (const run of pulledRuns) {
-        await upsertRunRecord(db, run, stamp);
-      }
-      for (const ev of pulledEvents) {
-        persistedEvents.push(await insertStepEvent(db, ev, stamp));
-      }
+      const rowsDb = await reporter.telemetryDb();
+      for (const run of pulledRuns) await upsertRunRecord(rowsDb, run, stamp);
+      for (const ev of pulledEvents) persistedEvents.push(await insertStepEvent(rowsDb, ev, stamp));
     });
     if (reconcileRefused) return reconcileRefused;
 

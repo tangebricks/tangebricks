@@ -142,13 +142,14 @@ export function addCredentialValues(credentials: Record<string, unknown>, into: 
 /**
  * Makes the project's stored connections ready for one run: adds every stored value to `secretValues`, and answers the host
  * bindings a run opens them with (put these on last, so no secret of the same name replaces one) and the runtime's options.
+ * The caller names the database the run reads them from.
  */
 export async function storedConnectionsFor(
   env: StudioApiEnv,
   project: string,
   targetEnv: string,
   secretValues: Set<string>,
-): Promise<{ bindings: Record<string, unknown>; options: { connectionDb: D1Like; separateProduction: true; oauthClients: OAuthClientLookup } }> {
+): Promise<{ bindings: Record<string, unknown>; options: { separateProduction: true; oauthClients: OAuthClientLookup } }> {
   const db = env.STUDIO_DB;
   const connKey = env.PX_CONN_KEY ?? env.PX_VAULT_KEY ?? env.BETTER_AUTH_SECRET;
   await ensureConnectionsTable(db);
@@ -171,6 +172,6 @@ export async function storedConnectionsFor(
       ...(connKey ? { PX_CONN_KEY: connKey } : {}),
       ...(env.__OAUTH_FETCHER ? { __OAUTH_FETCHER: env.__OAUTH_FETCHER } : {}),
     },
-    options: { connectionDb: db, separateProduction: true, oauthClients: projectOAuthClients(env, project) },
+    options: { separateProduction: true, oauthClients: projectOAuthClients(env, project) },
   };
 }

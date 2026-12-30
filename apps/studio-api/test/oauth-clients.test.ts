@@ -145,7 +145,7 @@ const statusOf = async (w: World) =>
 async function inARun(w: World, secrets = new Set<string>(), ref = "sec_google") {
   const { bindings, options } = await storedConnectionsFor(TEST_ENV, w.project, "preview", secrets);
   return resolveCaseAConnection(ref, {
-    db: options.connectionDb,
+    db,
     connKey: bindings.PX_CONN_KEY as string,
     oauthClients: options.oauthClients,
     projectId: w.project,

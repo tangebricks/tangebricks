@@ -2,7 +2,7 @@
 --
 -- This migration is intentionally a no-op, as 0011 to 0019 are. Studio's runtime schema step (ensureStudioD1Schema in
 -- apps/studio-api/src/blueprint-do.ts) makes the table and adds the column, so a database the Worker reached first and one
--- that `wrangler d1 migrations apply` reaches first end up the same. 0020 belongs to a change made at the same time.
+-- that `wrangler d1 migrations apply` reaches first end up the same.
 --
 -- Table studio_oauth_clients, one row per organization and app: org_id, app (a catalog app that has a sign-in), client_id,
 -- ciphertext_b64 and iv_b64 (the client secret, sealed), updated_by, updated_at. Written only by an owner or admin through

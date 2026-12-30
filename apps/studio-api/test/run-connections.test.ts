@@ -393,6 +393,37 @@ describe("a run in Studio and the project's stored connections", () => {
     for (const value of ["stored_value_1234", "refresh_value_5678", "refreshed_value_9999"]) expect(everything).not.toContain(value);
   });
 
+  it("a connection that turns out to be expired after the name went to another organization leaves no log line", async () => {
+    const w = await runnable();
+    const expired = {
+      authType: "oauth2" as const,
+      expiresAt: Date.now() - 1_000,
+      credentials: { accessToken: "stored_value_1234", refreshToken: "refresh_value_5678", tokenUrl: "https://oauth.example.test/token" },
+    };
+    const logs = async () => Number((await db.prepare("SELECT COUNT(*) AS n FROM px_logs WHERE project_id = ?").bind(w.project).first<{ n: number }>())!.n);
+    const fetcher = TEST_ENV.__OAUTH_FETCHER;
+    let handOver = false;
+    TEST_ENV.__OAUTH_FETCHER = (async () => {
+      if (handOver) {
+        await db.prepare("DELETE FROM px_logs WHERE project_id = ?").bind(w.project).run();
+        await db.prepare("UPDATE projects SET org_id = 'org_next', unique_id = 'next' WHERE project_id = ?").bind(w.project).run();
+      }
+      return Response.json({ error: "invalid_grant" }, { status: 400 });
+    }) as never;
+    try {
+      await keep(w.project, expired);
+      await testStep(w);
+      expect(await logs()).toBeGreaterThan(0);
+      handOver = true;
+      await keep(w.project, expired);
+      const late = await testStep(w);
+      expect(late.status, late.text).toBe(404);
+      expect(await logs()).toBe(0);
+    } finally {
+      TEST_ENV.__OAUTH_FETCHER = fetcher;
+    }
+  });
+
   it("a viewer and an agent token without edit start nothing; the audit log names the steps and the address", async () => {
     const w = await runnable();
     await keep(w.project);
