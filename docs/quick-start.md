@@ -103,7 +103,8 @@ setting the app reads.
 `src/entities.json`, its migration, the migration's entry in the readiness check, its routes in `openapi.json` and its
 privacy rule. Its routes (`/api/notes`) and its MCP tools come with it, bound to the caller's workspace like every
 other table. Run `npm run dev` again to apply the migration locally, and `npm run deploy` to apply it to your database.
-See [Add a table](add-a-table.md) for the field types and the same steps by hand.
+See [Add a table](add-a-table.md) for the field types and the same steps by hand. To call the new routes from a page or
+a script, use the app's [typed client](typed-client.md).
 
 ## Test it
 

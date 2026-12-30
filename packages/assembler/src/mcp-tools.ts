@@ -104,6 +104,15 @@ function resolveRefs(value: unknown, schemas: Record<string, unknown>, depth = 0
   return out;
 }
 
+/** A body schema without the `null` of an optional field (`type: [t, "null"]`): a tool leaves such a field out. */
+function withoutNull(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutNull);
+  if (typeof value !== "object" || value === null) return value;
+  const out = Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, withoutNull(entry)]));
+  if (!Array.isArray(out.type) || out.type.length !== 2 || out.type[1] !== "null") return out;
+  return { ...out, type: out.type[0] as unknown, ...(Array.isArray(out.enum) ? { enum: out.enum.filter((v) => v !== null) } : {}) };
+}
+
 function workspaceGuarded(operation: Record<string, unknown>): boolean {
   const security = operation.security;
   return Array.isArray(security) && security.some((s) => typeof s === "object" && s !== null && "BearerAuth" in s && "WorkspaceHeader" in s);
@@ -150,7 +159,7 @@ export function deriveMcpTools(spec: OpenApiSpec, options: DeriveMcpToolsOptions
       const bodySchema = requestBody?.content?.["application/json"]?.schema;
       const body: AppMcpTool["body"] = bodySchema === undefined ? "none" : requestBody?.required === true ? "required" : "optional";
       if (body !== "none") {
-        properties.body = { ...(resolveRefs(bodySchema, schemas) as Record<string, unknown>), description: "The JSON request body" };
+        properties.body = { ...(withoutNull(resolveRefs(bodySchema, schemas)) as Record<string, unknown>), description: "The JSON request body" };
         if (body === "required") required.push("body");
       }
       // Story 6.11: a route that reads an Idempotency-Key header takes it as an argument (sent as that header only).

@@ -151,7 +151,7 @@ export function fakeRegistry(releases: Record<string, Release>, offline: string[
 /** Stand-ins for npm, npx and git that record what ran; `fail` names a step that exits 1. */
 export function tools(fail?: "install" | "migrations" | "typecheck", git: { dirty?: string[]; repo?: boolean } = {}) {
   const ran: string[] = [];
-  const exec = (command: "npm" | "npx", args: string[]): Ran => {
+  const exec = (command: "npm" | "npx" | "node", args: string[]): Ran => {
     const line = `${command} ${args.join(" ")}`;
     ran.push(line);
     if (fail === "install" && args[0] === "install") return { status: 1, output: "npm error code ERESOLVE\nnpm error could not resolve" };

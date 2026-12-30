@@ -3,6 +3,13 @@
 `@tangebricks/sdk` stays at 0.0.0: it is consumed from this repository or as a packed tarball, and not yet from the public npm
 registry. Notable changes are listed here.
 
+## Story 15.11 — a table's routes, described as they answer
+
+- `entityOpenApi`: answers are `{ item }`, `{ items, total, limit, offset }` and `{ deleted }`; no `workspace_id`; optional fields
+  can be null; the list's `limit` and `offset`; error answers on every operation (`errorAnswer`); `X-Workspace-Id` is
+  not required, because an API key has its own workspace (`workspaceHeaderParameter`).
+- `entityMcpTools`: a list tool takes `limit` and `offset`.
+
 ## Story 14.10 — OAuth sign-in at an app's `/mcp`
 
 - `createAppMcpHandler` takes an optional `oauth` (type `AppMcpOAuth`): a second authenticator for its own tokens, beside the

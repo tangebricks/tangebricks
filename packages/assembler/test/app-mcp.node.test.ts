@@ -110,6 +110,11 @@ describe("mounting the app's MCP server (story 3.8)", () => {
     expect(file.tools).toEqual([]);
     expect(file.entityTools).toEqual({ mount: "/api", brick: "records-brick", collection: true, item: true });
     const tools = withEntityTools(file, JSON.parse(result.files["src/entities.json"]!));
+    // Story 15.11: a table's list tool takes the route's paging, and a caller that sends neither still may.
+    for (const tool of tools.tools.filter((t) => t.method === "GET" && t.pathParams.length === 0 && !file.tools.some((f) => f.name === t.name))) {
+      expect(tool.queryParams, tool.name).toEqual(["limit", "offset"]);
+      expect(tool.inputSchema.required ?? [], tool.name).toEqual([]);
+    }
     // Only the declared entity's real CRUD routes: never a brick-level placeholder (GET/POST /api/things, /api/meters),
     // never the key brick's own routes.
     expect(tools.tools.map((t) => `${t.method} ${t.path}`)).toEqual([

@@ -209,10 +209,11 @@ describe("compose", () => {
     // Story 14.1: hono 4.13.26 changes package.json and the bricks' patch bumps the same two files, so both hashes move.
     // Story 14.7: multi-workspace 2.1.0 (a version bump) changes the same two files, so both hashes move.
     // Story 14.8: multi-workspace 2.2.0 (its migration 0003, which moves the later ones up by one) moves both again.
-    expect(await computeBuildHash(files)).toBe("75add993d7208def7cf6ede1ce3d6d2b5366a5a6216b4db1215ffcaa0f4c3a4e");
+    // Story 15.11: openapi.json describes answers, errors, placeholders and the workspace header, so both hashes move.
+    expect(await computeBuildHash(files)).toBe("680ce68bb8d9b2100aee920c39523c20485447ceba1d65aa41dcfda5bbc09cfb");
     const two = assemble(TWO_BRICK_BLUEPRINT, catalog);
     if (!two.ok) throw new Error(two.errors.join("; "));
-    expect(await computeBuildHash(two.files)).toBe("1bfab74af141a01e43a58036a5b45c1cfe95e4bc5f3723db1a8564135b91cff7");
+    expect(await computeBuildHash(two.files)).toBe("e5ddb263334616bec8cb699e54befa2df31b412ed2d2cd2f53d27888a993f568");
   });
 
   test.each([

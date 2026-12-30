@@ -19,7 +19,8 @@
  *    printed steps name `npm run dev` and `npm run deploy`, it is named after its folder, every @tangebricks package is
  *    a built registry copy (no vendor/, nothing from the repository), no file but package-lock.json names the registry,
  *    `npm run add-entity field_notes ...` adds a table and a second run for the name fails and changes nothing (story
- *    4.18; scripts/lib/create-add-entity.ts), `npm run typecheck` and `npm run build` pass (every bundled @tangebricks file from node_modules/<name>/dist/),
+ *    4.18; scripts/lib/create-add-entity.ts), the typed API client knows the new table, refuses a field it does not have and
+ *    is reported when older than openapi.json (story 15.11; scripts/lib/create-client.ts), `npm run typecheck` and `npm run build` pass (every bundled @tangebricks file from node_modules/<name>/dist/),
  *    `npx wrangler deploy --dry-run --env staging` and `--env production` each list every binding the top level declares
  *    (story 4.30: wrangler does not inherit bindings into an env), `npm test` passes (story 4.26: the app's example tests in the Workers runtime; a failing one fails this check), and
  *    `npm run dev` (local migrations, then wrangler dev) answers GET /readyz 200 and serves the landing page. All of
@@ -49,6 +50,7 @@ import { auditApiKey } from "./app-audit.ts";
 import { registryInstallProblems, registryLeaks } from "./eject-build-check.ts";
 import { signInByEmailCode } from "./lib/auth-profile-drill.ts";
 import { ADDED_TABLE, addEntityProblems } from "./lib/create-add-entity.ts";
+import { clientCallProblems, typedClientProblems } from "./lib/create-client.ts";
 import { APP_ENVS, envDryRunProblems, readAppWrangler } from "./lib/create-env-check.ts";
 import { createCookieClient } from "./lib/cookie-client.ts";
 import {
@@ -147,7 +149,7 @@ const ACCESS_KEY_HEADER = "x-poc-key";
  * entity's collection is then listed over REST with the key, and the key's own audit is read with the key. Throws with
  * agentAccessProblems' findings (no secret in them); returns the summary line.
  */
-async function agentAccessCheck(base: string, template: string, accessKey: string, entity: string): Promise<string> {
+async function agentAccessCheck(folder: string, base: string, template: string, accessKey: string, entity: string): Promise<string> {
   const appFetch = (request: Request) => fetch(request);
   const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
   const client = createCookieClient(appFetch, base);
@@ -173,6 +175,7 @@ async function agentAccessCheck(base: string, template: string, accessKey: strin
     audit: null,
   };
   let key = "";
+  let workspaceId: unknown;
   const judge = () => {
     const problems = agentAccessProblems(steps, [accessKey, key, signed.code]);
     if (problems.length > 0) throw new Error(`agent access (${template}):\n  ${problems.join("\n  ")}`);
@@ -180,7 +183,7 @@ async function agentAccessCheck(base: string, template: string, accessKey: strin
   if (steps.signIn.status === 200) {
     const workspace = await client.request("POST", "/api/workspaces", { name: `Agent access ${randomBytes(2).toString("hex")}` });
     steps.workspace.status = workspace.status;
-    const workspaceId = (workspace.json.workspace as { id?: unknown } | undefined)?.id;
+    workspaceId = (workspace.json.workspace as { id?: unknown } | undefined)?.id;
     if (workspace.status === 201 && typeof workspaceId === "string") {
       const minted = await client.request("POST", "/api/api-keys", { name: "create-check agent", scopes: ["*"] }, { "x-workspace-id": workspaceId });
       const raw = minted.json.rawKey;
@@ -222,8 +225,19 @@ async function agentAccessCheck(base: string, template: string, accessKey: strin
       : { ok: false, status: audit.status, error: audit.error };
   }
   judge();
+  // Story 15.11: the app's own typed client, as a server with the key (its workspace comes with it) and as the signed-in user.
+  const callers = {
+    "an API key": { baseUrl: base, apiKey: key },
+    "a session cookie": {
+      baseUrl: base,
+      workspaceId,
+      headers: { cookie: [...client.jar].map(([name, value]) => `${name}=${value}`).join("; "), origin: base },
+    },
+  };
+  const called = await clientCallProblems(folder, entity, callers);
+  if (called.length > 0) throw new Error(`typed client (${template}):\n  ${called.join("\n  ")}`);
   return (
-    `agent access: signed in, a workspace and an API key minted (201); GET /api/${entity} with no credential 401; with only the key, ` +
+    `the typed client created, changed, listed and deleted a row with an API key and with a session; agent access: signed in, a workspace and an API key minted (201); GET /api/${entity} with no credential 401; with only the key, ` +
     `${steps.mcp.tool} over /mcp ${steps.mcp.status}, GET ${steps.rest?.path} lists the row, and the key's own audit holds its mcp.tool_call row (actor apikey:<keyId>)`
   );
 }
@@ -274,7 +288,7 @@ async function devCheck(folder: string, env: NodeJS.ProcessEnv, template: string
       throw new Error(`npm run dev did not apply the local migrations first:\n${hide(out.slice(-2000))}`);
     let agent: string;
     try {
-      agent = await agentAccessCheck(base, template, accessKey, entity);
+      agent = await agentAccessCheck(folder, base, template, accessKey, entity);
     } catch (error) {
       throw new Error(`${hide((error as Error).message)}\nwrangler dev's output:\n${hide(out.slice(-3000))}`);
     }
@@ -386,6 +400,13 @@ export async function main(argv: string[]): Promise<number> {
             return { status: ran.error ? null : ran.status, output: `${ran.output ?? ""}${ran.error?.message ?? ""}` };
           }),
           `npm run add-entity (${c.dir})`,
+        );
+        fail(
+          typedClientProblems(folder, ADDED_TABLE, () => {
+            const ran = runNpm("npm", ["run", "typecheck"], folder, "pipe", env);
+            return { status: ran.error ? null : ran.status, output: `${ran.output ?? ""}${ran.error?.message ?? ""}` };
+          }),
+          `the typed client (${c.dir})`,
         );
         run("npm", ["run", "typecheck"], folder, env);
         run("npm", ["run", "build", "--", "--metafile", "dist/meta.json"], folder, env);
