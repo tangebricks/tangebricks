@@ -30,7 +30,8 @@ Write down from the first minute what you see and do, with times. You need it fo
 ```js
 send = async (method, path, body) => {
   const res = await fetch(path, { method, headers: { "content-type": "application/json" }, body: body && JSON.stringify(body) });
-  const answer = await res.json();
+  const text = await res.text();
+  const answer = text.startsWith("{") ? JSON.parse(text) : text;
   console.log(res.status, answer);
   return answer;
 };
@@ -40,14 +41,14 @@ Then for example: `await send("GET", "/api/admin/sign-up")`. After you load the 
 
 ## Close Studio
 
-Closed, Studio answers only `/healthz`, signing in, and the operator routes. Everybody else gets "closed for a short time". Sandboxes answer nobody. Nothing is deleted. Apps in people's own Cloudflare accounts keep running.
+Closed, Studio answers only `/healthz`, signing in and out, and the operator routes. Everybody else gets "closed for a short time". Sandboxes answer nobody. Nothing is deleted. Apps in people's own Cloudflare accounts keep running.
 
 ```sh
 pnpm exec wrangler secret put PX_STUDIO_CLOSED      # type: on
 pnpm exec wrangler secret delete PX_STUDIO_CLOSED   # opens it again
 ```
 
-It works within about a minute. It is a setting and not a switch in the database, so it stays closed when you go back to an earlier moment.
+It works within about a minute. It is a setting and not a switch in the database, so it stays closed when you go back to an earlier moment. Do not use `wrangler rollback` while Studio is closed: an older version was not closed.
 
 ## Studio is down
 
@@ -67,7 +68,7 @@ This puts **all of Studio's database** back: for everybody, not for one organiza
 
 You can go back 7 days on a free Cloudflare plan and 30 on a paid one.
 
-**Do not open Studio before step 7.** Going back gives everybody back what they had then: tokens that were revoked work again, removed members are members again, suspended people are not suspended, old passwords work. Steps 2 and 5 take that away again.
+**Do not open Studio before step 8.** Going back gives everybody back what they had then: tokens that were revoked work again, removed members are members again, suspended people are not suspended, old passwords work, and people who deleted their account are in the database again. Steps 2 and 5 take that away again.
 
 1. **[Close Studio](#close-studio).** Wait 5 minutes, so that deploys that run now can end.
 2. **Save who has access now.** Take the last moment when all was well, in UTC, and use it in all steps:
@@ -77,7 +78,7 @@ You can go back 7 days on a free Cloudflare plan and 30 on a paid one.
    copy(JSON.stringify(list));
    ```
 
-   Paste it into a file and save it. It holds ids and the hashes of passwords changed since then. Keep it to yourself. If this does not work because the database is too damaged, read [When the list is wrong](#when-the-list-is-wrong).
+   Paste it into a file and save it. It holds ids and the hashes of passwords changed since then. Keep it to yourself, do not change it, and delete it when all is over. It is good for one day, and only for the moment you gave or a later one. To go back further, undo step 3 first and take a new list. If this does not work because the database is too damaged, read [When the list is wrong](#when-the-list-is-wrong).
 3. **Go back:**
 
    ```sh
@@ -85,21 +86,21 @@ You can go back 7 days on a free Cloudflare plan and 30 on a paid one.
    ```
 
    **Write down the bookmark it prints as the previous one.** With it you can undo this step: `pnpm exec wrangler d1 time-travel restore studio-db --bookmark=<previous bookmark>`.
-4. **Sign in again,** and load the page again. If you replaced one of Studio's keys after that moment, set the old one as its `_OLD` key now. See [Replace an encryption key](running-a-studio.md#replace-an-encryption-key).
-5. **End all access.** Paste the helper again, then put the saved text in place of the dots:
+4. **Sign in again,** with the password you had at that moment, and load the page again. If you replaced one of Studio's keys after that moment, set the old one as its `_OLD` key now. See [Replace an encryption key](running-a-studio.md#replace-an-encryption-key).
+5. **End all access.** Paste the helper again, then put the saved text in place of the dots. The first request only shows what would happen, under `would`:
 
    ```js
    list = ...;
-   ended = await send("POST", "/api/admin/restore/end-access", { confirm: "end all access", list });
+   await send("POST", "/api/admin/restore/end-access", { list });
+   ended = await send("POST", "/api/admin/restore/end-access", { list, confirm: "end all access" });
    ```
 
-   While it answers `202`, send it again. When it says `finished: true`, everybody is signed out, you too. Keep the answer. [What it did](#what-ending-all-access-does) is below.
+   Look at `would` before you send the second one: are these the people and connections you expect to lose access? If far too many, read [When the list is wrong](#when-the-list-is-wrong). While it answers `202`, keep the answer and send it again. When it says `finished: true`, everybody is signed out, you too. **Copy the answer into a file.** [What it did](#what-ending-all-access-does) is below.
+6. **Sign in again,** with your newest password. For each project under `projectsMadeSince` that somebody needs, [put it back](#projects-made-since) now. Then close the live connections: `await send("POST", "/api/admin/restore/close-connections", {})`. While `next` is not null, send it again with `{ after: "<next>" }`. If `failedProjects` was not 0, begin again with `{}`.
+7. **See what does not fit:** `await send("POST", "/api/admin/restore/check", {})`. While `finished` is false, send it again with `{ after: "<next>" }`. It changes nothing. Each finding says what to do. It knows only projects that are in the database, and no list of findings is a promise that all is well.
 
-   Sign in again and close what is still open: `await send("POST", "/api/admin/restore/close-connections", {})`. While `finished` is false, send it again with `{ after: "<next>" }`. If `failedProjects` is not 0, begin again.
-6. **See what does not fit:** `await send("POST", "/api/admin/restore/check", {})`. While `finished` is false, send it again with `{ after: "<next>" }`. It changes nothing. Each finding says what to do. Then:
-   - Look at `look` in the answer of step 5. For each project under `projectsMadeSince` that somebody needs, [put it back](#projects-made-since) **first**.
-   - Then finish the deletions: `await send("POST", "/api/admin/deletions/finish")`, again while it answers `202`. This deletes for good what had been deleted before.
-7. **[Open Studio](#close-studio)** and [tell people](#whom-to-tell). They sign in again. Agents need new tokens. Invitations have to be sent again.
+   Then finish the deletions: `await send("POST", "/api/admin/deletions/finish")`, again while it answers `202`. This deletes for good what had been deleted before. **Do it only after you put back the projects in step 6.**
+8. **[Open Studio](#close-studio)** and [tell people](#whom-to-tell). They sign in again. Agents need new tokens. Invitations have to be sent again.
 
 **It is over when** the check gives only findings you know about, and somebody who is no operator can sign in and open a project.
 
@@ -113,19 +114,19 @@ With the list it also:
 - removes ways to sign in that had been removed, and puts changed passwords back;
 - disconnects Cloudflare accounts that had been disconnected;
 - suspends again who was suspended, and sets the switches again;
-- deletes again the organizations and projects that had been deleted;
+- deletes again the accounts, organizations and projects that had been deleted (`peopleDeleted`, `organizationsDeleted`, `projectsDeleted`), as the people themselves had asked for. An operator can delete an account in no other way;
+- takes out a project whose name another one has now (`projectNamesUsedAgain`). The later one is under `projectsMadeSince`;
 - marks each app that was deployed since, so that the next deploy sends everything again.
 
-It never gives access to somebody who did not have it. `look` names what you decide about:
+With the list as you saved it, it never gives access to somebody who did not have it. `look` names what you decide about:
 
 | Field | What to do |
 | --- | --- |
-| `peopleDeletedSince` | These people deleted their account. Nobody can sign in to it, but their name and address are in the database again. They have a right to have them deleted: do that before you forget |
 | `suspendedOnlyInRestored` | You had ended these suspensions. End them again |
 | `membersToInviteAgain` | They joined since. Ask an owner to invite them again. If their account is new too, they sign up again |
 | `organizationsWithoutOwner` | Nobody can manage them. Ask their members who the owner is |
 | `projectsMadeSince` | See below |
-| `projectNamesUsedAgain` | Somebody had deleted a project, and its name was used again. The contents belong to the later project. Do not delete either before you asked both |
+| `organizationsMadeSince` | They are gone, and their projects can't be opened. Their people make them again. See [What cannot be brought back](#what-cannot-be-brought-back) |
 
 ### Projects made since
 
@@ -135,7 +136,7 @@ Their contents are still there, but the database does not know them. **They are 
 pnpm exec wrangler d1 execute studio-db --remote --command "INSERT INTO projects (project_id, org_id, unique_id, current_revision, semantic_hash, updated_at) VALUES ('<project>', '<organization>', '<uniqueId>', 0, '', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))"
 ```
 
-This works only when the organization is still in the database. Its people then save their secrets, connect their services and deploy again.
+Do this only when the organization is still there, so not for one under `organizationsMadeSince`. Its people then save their secrets, connect their services and deploy again.
 
 ### What is not as it was
 
@@ -150,16 +151,26 @@ This works only when the organization is still in the database. Its people then 
 The contents of a project (its blueprint, versions and proposals) and its sandbox are not in this database. Going back does not change them, and cannot bring them back:
 
 - A project that was deleted is lost, also when its name is back.
+- An organization made since is lost with its projects: nobody can reach them any more.
 - A sandbox that ended is lost with its data. A deploy makes a new, empty one.
 - Contents of a project that broke: its people can go back to an earlier version in its history. Cloudflare keeps 30 days of such an object, but only the program itself could ask for them, and Studio does not do that.
 
 ### When the list is wrong
 
-- **The accident deleted memberships or ways to sign in.** Then the list has the hole too, and would put people out. Studio refuses a list that removes more than half (`ACCESS_LIST_DOUBTFUL`). Send `end-access` without the list instead.
+- **The accident deleted memberships, ways to sign in or Cloudflare connections.** Then the list has the hole too, and would take them away again. `would` in step 5 shows it. Studio asks once more when it is more than half (`ACCESS_LIST_DOUBTFUL`): add `removals` with the number it names only when that is right. If the list is wrong, send `end-access` without it.
+- **`ACCESS_LIST_NOT_FITTING`:** the list is older than a day, or you went back further than the moment you gave for it. Undo with the previous bookmark, take a new list, and go back again.
 - **You could not take a list.** Send `end-access` without it.
 - **The database has been put back already.** Undo it with the previous bookmark, take the list, and go back again. It is worth it.
 
-Without the list Studio cannot know who had lost access. Everybody is signed out and every token is ended, but **removed members, old roles, old passwords and disconnected Cloudflare accounts are back, and suspensions are gone.** Before you open: suspend again who you remember. When you open: ask every owner to look at their members at once, and everybody who changed a password since to change it again.
+Without the list Studio cannot know who had lost access. Everybody is signed out and every token is ended, but **removed members, old roles, old passwords and disconnected Cloudflare accounts are back, suspensions are gone, and deleted accounts, organizations and projects are there again.** Before you open: suspend again who you remember. When you open: ask every owner to look at their members at once, and everybody who changed a password since to change it again. Projects made since are named nowhere, and are deleted when somebody uses their name.
+
+If the database can still be read at all, save at least who was deleted before you go back:
+
+```sh
+pnpm exec wrangler d1 execute studio-db --remote --json --command "SELECT kind, id, at FROM studio_deletions" > deleted.json
+```
+
+Without the full list an operator cannot delete an account for somebody. Those people sign in and delete it once more, so write to them: they have a right to it, and you have to see that it is done. Until then you can suspend the account, but end that before they sign in to delete it.
 
 ## A stolen account or token
 
@@ -169,20 +180,28 @@ Without the list Studio cannot know who had lost access. Everybody is signed out
 
 1. Suspend it: `await send("POST", "/api/admin/suspensions", { person: { email: "person@example.com" }, reason: "Account taken over" })`. It ends their access, their tokens and their live connections at once. Nothing is deleted.
 2. Talk to the person another way than by the email address of the account. Make sure that it is them, and that their email or GitHub account is theirs again.
-3. End what is signed in. Take the person's `id` from the answer of step 1:
+3. **Before you end the suspension,** end what is signed in and all agent tokens of the person. Ending the suspension would make them work again. Take the person's `id` from the answer of step 1:
 
    ```sh
    pnpm exec wrangler d1 execute studio-db --remote --command "DELETE FROM \"session\" WHERE \"userId\" = '<id>'"
+   pnpm exec wrangler d1 execute studio-db --remote --command "UPDATE studio_mcp_tokens SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE revoked_at IS NULL AND (user_id = '<id>' OR id IN (SELECT id FROM studio_suspensions WHERE kind = 'token' AND person = '<id>'))"
    ```
 
+   Then look for a way to sign in that somebody else added:
+
+   ```sh
+   pnpm exec wrangler d1 execute studio-db --remote --command "SELECT \"id\", \"providerId\", \"accountId\", \"createdAt\" FROM \"account\" WHERE \"userId\" = '<id>'"
+   ```
+
+   Ask the person about each. `credential` is the password. Delete one that is not theirs: `DELETE FROM \"account\" WHERE \"id\" = '<id of the row>'`, sent the same way.
 4. While you talk to them, end the suspension (`POST /api/admin/suspensions/undo` with the same `person`). They sign in and at once change the password, in the console with the helper above:
 
    ```js
    await send("POST", "/api/auth/change-password", { currentPassword: "...", newPassword: "...", revokeOtherSessions: true });
    ```
 
-   Studio cannot reset a password for them. Whoever signs in only with GitHub has none here, and secures the GitHub account.
-5. They revoke all agent tokens they made, look at the members of their organizations, and replace at the service itself every secret and Cloudflare token the account could use.
+   Until they have done it, somebody who knows the old password can sign in too, so do it together and look at the sessions once more after it. Studio cannot reset a password. Whoever signs in only with GitHub has none here, and secures the GitHub account.
+5. They make new agent tokens, look at the members of their organizations, and replace at the service itself every secret and Cloudflare token the account could use.
 
 **An operator's account:** take the id out of `PX_PLATFORM_OPERATORS` and deploy, before all else. An operator cannot be suspended while the id is there. Then look at `log` in `GET /api/admin/sign-up`, and at the suspensions and switches.
 
@@ -198,7 +217,7 @@ Do the steps under [When a key leaked](running-a-studio.md#when-a-key-leaked). I
 
 ## Misuse of sandboxes
 
-1. Find out whose it is. `usage` in `GET /api/admin/sign-up` names who uses most. For the address of a sandbox app, look for its id (`sbx-...`):
+1. Find out whose it is. `usage` in `GET /api/admin/sign-up` names who uses most, when you have set `PX_STUDIO_LIMITS`. For the address of a sandbox app, look for its id (`sbx-...`):
 
    ```sh
    pnpm exec wrangler d1 execute studio-db --remote --command "SELECT org_id, project_id FROM studio_sandboxes WHERE sandbox_id = '<id>'"
@@ -215,7 +234,7 @@ Do the steps under [When a key leaked](running-a-studio.md#when-a-key-leaked). I
 ## The bill climbs
 
 1. Look at **Billing**, **Billable Usage** in Cloudflare: which product, since when?
-2. Look at `usage` in `GET /api/admin/sign-up`: who?
+2. Look at `usage` in `GET /api/admin/sign-up`: who? It is `null` when `PX_STUDIO_LIMITS` is not set.
 3. Stop it, from mild to strong, with the list under [What you stop by hand](running-a-studio.md#spending). The strongest is to [close Studio](#close-studio): then a request costs next to nothing.
 4. If you have no spending limit yet, [set one](running-a-studio.md#spending).
 
@@ -258,10 +277,10 @@ Do this once before other people depend on your Studio, and again after bigger c
    ```
 
    It makes a table of its own, goes back, checks that everything is as before and removes the table. It writes its result into `evidence/`: do not commit that. The [runbook](runbooks/d1-restore.md#automated-restore-drill-opsrestore-drill) says what the file must hold.
-3. Make an operator and three more people. Make an organization with two of them as members, two projects with a few changes, an agent token, and deploy one project to the sandbox. Write down the time in UTC. Wait two minutes.
-4. Now remove a member, revoke the token, suspend a person, delete one project, make a new one, and deploy again.
+3. Make an operator and four more people. Make an organization with two of them as members, two projects with a few changes, an agent token, and deploy one project to the sandbox. Write down the time in UTC. Wait two minutes.
+4. Now remove a member, revoke the token, suspend a person, let another delete their account, delete one project, make a new one, and deploy again.
 5. Start a clock. Do the steps under [Go back to an earlier moment](#go-back-to-an-earlier-moment), with the name of this database.
-6. Check: the removed member cannot open the organization, the token does not work, the suspended person is suspended, the deleted project is gone, the new one opens after you put it back.
+6. Check: the removed member cannot open the organization, the token does not work, the suspended person is suspended, the deleted account and project are gone, the new one opens after you put it back.
 7. Stop the clock. Write down how long it took, and what was unclear. Then delete the second Studio and its database.
 
 The same drill runs without Cloudflare, as a test: `pnpm exec vitest run apps/studio-api/test/restore.test.ts`.

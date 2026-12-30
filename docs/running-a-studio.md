@@ -42,7 +42,9 @@ It then runs each day at 03:17 UTC. To turn it off again, set `"crons": []` and 
 | Sign-ins with Cloudflare that were begun and not used | At their end |
 | Browsers that no longer take notifications, by the date they gave, and marks of what was sent | At their end, and after a day |
 | The claim of a deploy that was cut off, unless it may have changed the app | A day after its end |
-| What is left of a deleted project when its delete failed before | It is tried again, five projects a day |
+| What is left of a deleted project, organization or account when that could not be finished at once: the contents of projects, Studio's sign-ins at Cloudflare, live connections | It is tried again, up to five projects, and five organizations and accounts of each kind, a day |
+
+**Deletions without this job.** From the moment somebody deletes a project, an organization or their account, nobody can sign in to it or change anything in it, and what identifies a deleted person is gone. What may be left is the contents of its projects (the blueprint, runs, the database and encrypted secrets of its sandbox), when a part of Studio did not answer or there was too much for one request. For the same reason a live connection of a deleted person or their agents may still be open and get news of a project, and Studio may still be allowed at Cloudflare. The next deletion of an organization or project removes the contents of a few projects, and you can finish everything with `POST /api/admin/deletions/finish` (see [Sign-up controls](sign-up-controls.md#when-a-person-deletes-their-account)). If neither happens and this job is off, they stay. Somebody who deleted their account can't sign in to finish it, so if you run a Studio for other people, turn this job on.
 
 It never touches the audit logs, invitations to an organization and suspensions: those are kept on purpose.
 
@@ -159,6 +161,7 @@ To avoid that, set the old one as `PX_TELEMETRY_SECRET_OLD` first, as in step 1 
 - everybody signed in with a browser has to sign in again. A program that sends its session token in the `Authorization` header can go on until that session ends, a day at most. To end these at once too: `pnpm exec wrangler d1 execute studio-db --remote --command 'DELETE FROM "session"'`. Agent tokens are not affected;
 - codes sent by email in the last minutes stop working. People ask for a new one;
 - a suspended person whose account was deleted can make a new account with the same address. For somebody whose account still exists, suspend them once more after the change: that keeps their address out again;
+- with usage limits on, what somebody used before they deleted their account no longer counts for a new account with the same address;
 - **if `PX_VAULT_KEY` was not set, saved secrets were encrypted with it.** Look at `GET /api/admin/keys` first. If `stillNeeded` names `BETTER_AUTH_SECRET`, do step 3 before you replace it. If `PX_VAULT_KEY` is not set at all, set a new one now, and the old text of `BETTER_AUTH_SECRET` as `PX_VAULT_KEY_OLD`. Then go on with step 2.
 
 ### When a key leaked

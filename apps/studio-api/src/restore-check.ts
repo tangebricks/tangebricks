@@ -78,8 +78,8 @@ function contentsFindings(row: ProjectRow, head: BlueprintHead, environments: En
   } else if (head.revision > revision || (row.semantic_hash && head.semanticHash !== row.semantic_hash)) {
     found.push({
       kind: "CONTENTS_NEWER",
-      problem: `The contents are at version ${head.revision}, and Studio's database still says ${revision}. Nothing of the project's contents is lost.`,
-      todo: "Nothing. The number is right again after the next change to the project.",
+      problem: `The contents are at version ${head.revision}, and Studio's database still says ${revision}. Usually that is only the number.`,
+      todo: "Usually nothing: the number is right again after the next change. If the project was deleted and made again after that moment, these are the contents of the later one.",
     });
   }
   for (const env of environments) {

@@ -3,12 +3,16 @@
 // say so itself. So the operator takes a list of who has access from the database as it is BEFORE the restore, and gives it
 // back after it. Both happen while Studio is closed (closed.ts), so nothing changes in between. docs/bad-days.md has the order.
 //
-// Nothing here gives access to somebody who did not have it when the list was taken.
+// With a list as it was taken, nothing here gives access to somebody who did not have it then.
 import { z } from "zod";
 import { isPlatformOperator } from "@tangebricks/sdk";
 import type { D1Like, D1Statement } from "@tangebricks/sdk";
 import type { StudioApiEnv } from "./blueprint-do.ts";
-import { deleteOrganizationStatements } from "./organization-deletion.ts";
+import { deleteOrganizationsStatements } from "./organization-deletion.ts";
+import { personGoesStatements } from "./person-deletion.ts";
+import { deleteProjectRows } from "./project-purge.ts";
+import { MADE_BEFORE_IDS } from "./project-signing.ts";
+import { addressDigest } from "./suspensions.ts";
 
 const id = z.string().min(1).max(500);
 const text = z.string().max(5000);
@@ -20,8 +24,8 @@ export const AccessListSchema = z.strictObject({
   since: text,
   /** Organization, person, role. */
   members: z.array(z.tuple([id, id, z.enum(["owner", "admin", "builder", "viewer"])])),
-  /** The ids of the ways to sign in ("account"). */
-  signIns: z.array(id),
+  /** The id of each way to sign in ("account"), and when it was last changed. */
+  signIns: z.array(z.tuple([id, text])),
   /** Id of a way to sign in, and the hash of its new password. */
   passwords: z.array(z.tuple([id, text])),
   suspensions: z.array(
@@ -58,7 +62,7 @@ type Row = Record<string, any>;
 const read = async (db: D1Like, sql: string): Promise<Row[]> => (await db.prepare(sql).all<Row>()).results ?? [];
 
 const MEMBERS = "SELECT org_id, user_id, role FROM studio_org_members";
-const SIGN_INS = `SELECT "id" AS id FROM "account"`;
+const SIGN_INS = `SELECT "id" AS id, CAST("updatedAt" AS TEXT) AS changed, "password" IS NOT NULL AS has_password FROM "account"`;
 const CLOUDFLARE = "SELECT token_ref FROM deploy_tokens WHERE status <> 'revoked'";
 const PROJECTS = "SELECT project_id, org_id, unique_id FROM projects";
 const ENVIRONMENTS = `SELECT project_id, env_name, account_id,
@@ -74,7 +78,7 @@ export async function takeAccessList(db: D1Like, since: string): Promise<AccessL
     takenAt,
     since,
     members: (await read(db, MEMBERS)).map((m) => [m.org_id, m.user_id, m.role]),
-    signIns: (await read(db, SIGN_INS)).map((a) => a.id),
+    signIns: (await read(db, SIGN_INS)).map((a) => [a.id, a.changed]),
     passwords: (await read(db, `SELECT "id" AS id, "password" AS password, "updatedAt" AS at FROM "account" WHERE "password" IS NOT NULL`))
       .filter((a) => changedSince(a.at))
       .map((a) => [a.id, a.password]),
@@ -122,38 +126,48 @@ const SUSPENSION = ["kind", "id", "reason", "suspended_at", "suspended_by", "add
 const DELETION = ["kind", "id", "at", "by_person", "cloudflare_not_confirmed"];
 
 export interface Differences {
-  membersRemoved: number;
+  membersRemoved: Array<{ organization: string; person: string }>;
   rolesChanged: number;
   signInsRemoved: number;
   passwordsPutBack: number;
   cloudflareDisconnected: number;
   suspendedAgain: number;
   organizationsDeleted: string[];
+  /** Deleted accounts that were back. */
+  peopleDeleted: string[];
+  /** A project had been deleted and its name used again. The old one is taken out of the database; its contents were gone. */
+  projectNamesUsedAgain: string[];
   projectsDeleted: string[];
   /** The app runs something that Studio has no record of now. The next deploy uploads all of it again. */
   deployedSince: Array<{ project: string; environment: string }>;
   /** For the operator to look at: nothing was done about these. */
   look: {
-    /** Deleted accounts that are back. Nobody can sign in to them, but their name and address are there again. */
-    peopleDeletedSince: string[];
     /** Suspended in the restored database, but not when the list was taken. */
     suspendedOnlyInRestored: Array<{ kind: string; id: string }>;
     /** They joined since and are out again. */
     membersToInviteAgain: Array<{ organization: string; person: string }>;
     organizationsWithoutOwner: string[];
+    /** They are not in the restored database at all. */
+    organizationsMadeSince: string[];
     /** Their contents are still there, until somebody makes a project of that name. */
     projectsMadeSince: Array<{ project: string; organization: string; uniqueId: string | null }>;
-    /** The name was free and was used again since: the contents belong to the later project. */
-    projectNamesUsedAgain: string[];
   };
 }
 
+export interface Comparison {
+  found: Differences;
+  /** The list would take away more than half of something: it may come from the damaged database. */
+  doubtful: boolean;
+  removals: number;
+  /** Passwords differ that the list has no new hash for: it was taken for a later moment than the one restored to. */
+  tooShort: boolean;
+  /** The projects under projectNamesUsedAgain, with the organization that has them now. */
+  replaced: Array<{ project: string; organization: string }>;
+  statements: D1Statement[];
+}
+
 /** What separates the restored database from the list, and the statements that take back what must not have come back. */
-export async function compareWithList(
-  env: StudioApiEnv,
-  list: AccessList,
-  now: string,
-): Promise<{ found: Differences; doubtful: boolean; statements: D1Statement[] }> {
+export async function compareWithList(env: StudioApiEnv, list: AccessList, now: string): Promise<Comparison> {
   const db = env.STUDIO_DB;
   const key = (...parts: unknown[]) => JSON.stringify(parts);
   const ids = async (sql: string) => new Set((await read(db, sql)).map((row) => String(Object.values(row)[0])));
@@ -162,8 +176,13 @@ export async function compareWithList(
   const orgs = await ids("SELECT id FROM studio_orgs");
   const roles = new Map(list.members.map(([org, person, role]) => [key(org, person), role]));
   const membersHere = new Set(members.map((m) => key(m.org_id, m.user_id)));
-  // Studio drops an unused personal organization when its person joins another: nobody else was ever in it, so it may be back.
-  const personal = (org: string, person: string) => org === `org_personal_${person}` || org.startsWith(`org_personal_${person}_`);
+  // Studio drops an unused personal organization when its person joins another, without a trace. One that the list knows
+  // nothing of may be back; one that has members in it, or was deleted, is treated as any other.
+  const orgsWithMembers = new Set(list.members.map(([org]) => org));
+  const deletedOf = (kind: string) => new Set(list.deletions.filter((d) => d.kind === kind).map((d) => d.id));
+  const deletedOrgs = deletedOf("organization");
+  const personal = (org: string, person: string) =>
+    (org === `org_personal_${person}` || org.startsWith(`org_personal_${person}_`)) && !orgsWithMembers.has(org) && !deletedOrgs.has(org);
   const removed = members.filter((m) => !roles.has(key(m.org_id, m.user_id)) && !personal(m.org_id, m.user_id)).map((m) => [m.org_id, m.user_id]);
   const changed = members.flatMap((m) => {
     const role = roles.get(key(m.org_id, m.user_id));
@@ -174,12 +193,18 @@ export async function compareWithList(
     ...members.filter((m) => personal(m.org_id, m.user_id)).map((m) => m.org_id as string),
   ]);
 
-  const signIns = await ids(SIGN_INS);
-  const listedSignIns = new Set(list.signIns);
+  const signInRows = await read(db, SIGN_INS);
+  const signIns = new Set(signInRows.map((a) => a.id as string));
+  const listedSignIns = new Map(list.signIns);
   const signInsRemoved = [...signIns].filter((a) => !listedSignIns.has(a));
   const passwords = list.passwords.filter(([a]) => signIns.has(a));
+  const hasNewPassword = new Set(passwords.map(([a]) => a));
+  const tooShort = signInRows.some(
+    (a) => Number(a.has_password) === 1 && listedSignIns.has(a.id) && listedSignIns.get(a.id) !== a.changed && !hasNewPassword.has(a.id),
+  );
+  const cloudflare = await ids(CLOUDFLARE);
   const listedCloudflare = new Set(list.cloudflare);
-  const disconnected = [...(await ids(CLOUDFLARE))].filter((t) => !listedCloudflare.has(t));
+  const disconnected = [...cloudflare].filter((t) => !listedCloudflare.has(t));
 
   const suspensions = await read(db, "SELECT kind, id FROM studio_suspensions");
   // PX_PLATFORM_OPERATORS decides about operators, as in the suspension routes.
@@ -187,8 +212,6 @@ export async function compareWithList(
   const suspendedNow = new Set(suspensions.map((s) => key(s.kind, s.id)));
   const suspendedThen = new Set(list.suspensions.map((s) => key(s.kind, s.id)));
 
-  const deletedOf = (kind: string) => new Set(list.deletions.filter((d) => d.kind === kind).map((d) => d.id));
-  const deletedOrgs = deletedOf("organization");
   const deletedProjects = deletedOf("project");
   const people = await ids(`SELECT "id" FROM "user"`);
   const deletedPeople = [...deletedOf("person")].filter((p) => people.has(p));
@@ -196,7 +219,10 @@ export async function compareWithList(
   const projects = await read(db, PROJECTS);
   const projectsHere = new Set(projects.map((p) => p.project_id as string));
   const listedProjects = new Map(list.projects.map(([project, , uniqueId]) => [project, uniqueId]));
-  const usedAgain = projects.filter((p) => listedProjects.has(p.project_id) && listedProjects.get(p.project_id) !== p.unique_id);
+  // A project from before these ids got one when it was first needed.
+  const same = (now: string | null, then: string | null | undefined) => now === then || (now === null && then?.startsWith(MADE_BEFORE_IDS) === true);
+  const usedAgain = projects.filter((p) => listedProjects.has(p.project_id) && !same(p.unique_id, listedProjects.get(p.project_id)));
+  const usedAgainNames = new Set(usedAgain.map((p) => p.project_id as string));
   const goneProjects = projects
     .filter((p) => deletedProjects.has(p.project_id) && !listedProjects.has(p.project_id) && !deletedOrgs.has(p.org_id))
     .map((p) => p.project_id as string);
@@ -204,7 +230,7 @@ export async function compareWithList(
   const deployed = new Map((await read(db, ENVIRONMENTS)).map((e) => [key(e.project_id, e.env_name, e.account_id), e]));
   const deployedSince = list.environments.flatMap(([project, environment, account, what, secrets]) => {
     const row = deployed.get(key(project, environment, account));
-    return row && row.deployed !== what
+    return row && row.deployed !== what && listedProjects.has(project) && !usedAgainNames.has(project)
       ? [{ project, environment, account, secrets: [...new Set([...(JSON.parse(row.secrets) as string[]), ...secrets])] }]
       : [];
   });
@@ -249,7 +275,6 @@ export async function compareWithList(
     ...inParts(list.deletions, (json) => [
       db.prepare(`INSERT OR IGNORE INTO studio_deletions (${DELETION.join(", ")}) SELECT ${fields(DELETION)} FROM json_each(?1)`).bind(json),
     ]),
-    ...inParts(deletedPeople, (json) => [db.prepare(`DELETE FROM "account" WHERE "userId" IN (${LISTED})`).bind(json)]),
     // Their contents go with POST /api/admin/deletions/finish.
     ...inParts(goneProjects, (json) => [
       db
@@ -281,21 +306,27 @@ export async function compareWithList(
   ];
 
   return {
-    // A list from a database that had lost its members or sign-ins would put everybody out.
-    doubtful: removed.length * 2 > members.filter((m) => !personal(m.org_id, m.user_id)).length || signInsRemoved.length * 2 > signIns.size,
+    doubtful:
+      removed.length * 2 > members.filter((m) => !personal(m.org_id, m.user_id)).length ||
+      signInsRemoved.length * 2 > signIns.size ||
+      disconnected.length * 2 > cloudflare.size,
+    removals: removed.length + signInsRemoved.length + disconnected.length,
+    tooShort,
+    replaced: usedAgain.map((p) => ({ project: p.project_id as string, organization: p.org_id as string })),
     statements,
     found: {
-      membersRemoved: removed.length,
+      membersRemoved: removed.map(([organization, person]) => ({ organization: organization as string, person: person as string })),
       rolesChanged: changed.length,
       signInsRemoved: signInsRemoved.length,
       passwordsPutBack: passwords.length,
       cloudflareDisconnected: disconnected.length,
       suspendedAgain: toSuspend.filter((s) => !suspendedNow.has(key(s.kind, s.id))).length,
       organizationsDeleted: [...deletedOrgs].filter((org) => orgs.has(org)),
+      peopleDeleted: deletedPeople,
+      projectNamesUsedAgain: [...usedAgainNames],
       projectsDeleted: goneProjects,
       deployedSince: deployedSince.map(({ project, environment }) => ({ project, environment })),
       look: {
-        peopleDeletedSince: deletedPeople,
         suspendedOnlyInRestored: suspensions
           .filter((s) => s.kind !== "token" && !suspendedThen.has(key(s.kind, s.id)))
           .map((s) => ({ kind: s.kind as string, id: s.id as string })),
@@ -303,25 +334,46 @@ export async function compareWithList(
           .filter(([org, person]) => orgs.has(org) && !membersHere.has(key(org, person)))
           .map(([organization, person]) => ({ organization, person })),
         organizationsWithoutOwner: [...orgs].filter((org) => !deletedOrgs.has(org) && !owned.has(org)),
+        organizationsMadeSince: [...orgsWithMembers].filter((org) => !orgs.has(org)),
         projectsMadeSince: list.projects
-          .filter(([project]) => !projectsHere.has(project))
+          .filter(([project]) => !projectsHere.has(project) || usedAgainNames.has(project))
           .map(([project, organization, uniqueId]) => ({ project, organization, uniqueId })),
-        projectNamesUsedAgain: usedAgain.map((p) => p.project_id as string),
       },
     },
   };
 }
 
-/** The deletion of an organization once more, as of the time and by the person of the first one (organization-deletion.ts). */
+/**
+ * Takes a project out of the database whose name another one has now. Before the organizations, and with no mark for a purge:
+ * a purge would empty the Durable Objects, and they hold the later project.
+ */
+export async function removeReplacedProject(db: D1Like, { project, organization }: { project: string; organization: string }): Promise<void> {
+  // The rows first: when this is cut off, the project is still there and is found again.
+  await deleteProjectRows(db, project, organization);
+  await db.prepare("DELETE FROM projects WHERE project_id = ? AND org_id = ?").bind(project, organization).run();
+}
+
+/** The tombstone as it was, by whom and when: the statements of the first deletion go by it. */
+const tombstoneAgain = (db: D1Like, list: AccessList, kind: "organization" | "person", which: string) => {
+  const first = list.deletions.find((d) => d.kind === kind && d.id === which)!;
+  const person = first.by_person ?? which;
+  const statement = db
+    .prepare("INSERT OR REPLACE INTO studio_deletions (kind, id, at, by_person, cloudflare_not_confirmed) VALUES (?, ?, ?, ?, ?)")
+    .bind(kind, which, first.at, person, first.cloudflare_not_confirmed);
+  return { person, at: first.at, statement };
+};
+
+/** Nothing is asked again of what the first deletion asked, such as whether the caller may: they could, then. */
 export async function deleteOrganizationAgain(db: D1Like, list: AccessList, orgId: string): Promise<void> {
-  const first = list.deletions.find((d) => d.kind === "organization" && d.id === orgId)!;
-  const person = first.by_person ?? "";
-  // Without its first statement, which asks whether that person may delete it: they could, then.
-  const [, ...rest] = deleteOrganizationStatements(db, orgId, person, first.at, Date.now());
-  await db.batch([
-    db
-      .prepare("INSERT OR REPLACE INTO studio_deletions (kind, id, at, by_person, cloudflare_not_confirmed) VALUES ('organization', ?, ?, ?, ?)")
-      .bind(orgId, first.at, person, first.cloudflare_not_confirmed),
-    ...rest,
-  ]);
+  const { person, at, statement } = tombstoneAgain(db, list, "organization", orgId);
+  await db.batch([statement, ...deleteOrganizationsStatements(db, person, at)]);
+}
+
+/** After the organizations that went with them. One in which they were alone back then, and which others have now, stays. */
+export async function deletePersonAgain(env: StudioApiEnv, list: AccessList, personId: string): Promise<void> {
+  const db = env.STUDIO_DB;
+  const row = await db.prepare(`SELECT "email" AS email FROM "user" WHERE "id" = ?`).bind(personId).first<{ email: string }>();
+  if (!row) return;
+  const { at, statement } = tombstoneAgain(db, list, "person", personId);
+  await db.batch([statement, ...personGoesStatements(db, personId, at, await addressDigest(env, row.email, "used"))]);
 }

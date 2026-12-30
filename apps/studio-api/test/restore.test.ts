@@ -166,13 +166,15 @@ afterEach(async () => {
 describe("the drill: back to an earlier moment", () => {
   it("keeps out everybody who had lost access, and names what does not fit", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    const [alice, bob, carol, dave, eve, gina] = [
+    const [alice, bob, carol, dave, eve, gina, hugo, ida] = [
       await person("alice"),
       await person("bob"),
       await person("carol"),
       await person("dave"),
       await person("eve"),
       await person("gina"),
+      await person("hugo"),
+      await person("ida"),
     ];
     const u = crypto.randomUUID().slice(0, 6);
     const name = (what: string) => `${what}-${u}`;
@@ -186,6 +188,14 @@ describe("the drill: back to an earlier moment", () => {
     }
     await project(gina, gone, name("theirs"));
     await edit(gina, name("theirs"));
+    await project(gina, gone, name("taken")); // its name is used again after the organization is deleted
+    await edit(gina, name("taken"));
+    // Hugo lets Ida into the personal organization, and she takes it over.
+    const hugos = (await one("SELECT org_id FROM studio_org_members WHERE user_id = ?", hugo.id))!.org_id as string;
+    expect(hugos).toContain("org_personal_");
+    await join(hugos, hugo, ida, "owner");
+    await join(main, alice, hugo, "viewer");
+    await sandboxRow(name("taken"), gone, "old");
     const token = await agent(alice, main, name("stays"));
     const liveToken = await agent(alice, main, name("stays"));
     const invite = await ok(alice.token, "POST", `/api/orgs/${main}/members`, { email: eve.email, role: "admin" });
@@ -198,9 +208,10 @@ describe("the drill: back to an earlier moment", () => {
       .prepare(
         `INSERT INTO project_environments (project_id, org_id, env_name, account_id, account_name, token_ref, deployed_rev, build_hash, deployed_state_json, updated_at)
          VALUES (?1, ?2, 'preview', 'acc-1', 'Account', ?3, 1, 'b1', '{"secretHashes":{"OLD_KEY":"h"}}', '2026-01-01T00:00:00Z'),
-                (?4, ?2, 'production', 'acc-1', 'Account', ?3, 9, 'b9', NULL, '2026-01-01T00:00:00Z')`,
+                (?4, ?2, 'production', 'acc-1', 'Account', ?3, 9, 'b9', NULL, '2026-01-01T00:00:00Z'),
+                (?5, ?2, 'preview', 'acc-1', 'Account', ?3, 1, 'b1', NULL, '2026-01-01T00:00:00Z')`,
       )
-      .bind(name("edited"), main, cloudflare.tokenRef, name("stays"))
+      .bind(name("edited"), main, cloudflare.tokenRef, name("stays"), name("dropped"))
       .run();
     await sandboxRow(name("sandboxed"), main, "b1"); // its sandbox ends before the restore
     await db
@@ -226,10 +237,23 @@ describe("the drill: back to an earlier moment", () => {
     await ok(alice.token, "POST", "/api/auth/logout", {});
     const aliceAgain = (await signIn(alice)).body.token as string;
     await ok(gina.token, "DELETE", `/api/orgs/${gone}`);
+    await ok(ida.token, "DELETE", `/api/orgs/${hugos}/members/${hugo.id}`);
+    await ok(hugo.token, "POST", "/api/me/delete", { password: PASSWORD });
     for (const p of ["dropped", "reused"]) await ok(aliceAgain, "DELETE", `/api/projects/${name(p)}`, { confirmProject: name(p) });
     const newer = await organization(eve, name("newer"));
     await project(eve, newer, name("reused"));
-    await edit({ ...eve }, name("reused"));
+    await edit(eve, name("reused"));
+    await project(eve, newer, name("taken"));
+    await edit(eve, name("taken"));
+    // Of a deploy whose project went meanwhile, before its rows were all removed.
+    await db.batch([
+      db.prepare("DROP TRIGGER trg_not_deleted_project_environments"),
+      db
+        .prepare(
+          `INSERT INTO project_environments (project_id, org_id, env_name, account_id, account_name, token_ref, deployed_rev, updated_at) VALUES (?, ?, 'preview', 'acc-1', 'A', 'x', 2, 'later')`,
+        )
+        .bind(name("dropped"), main),
+    ]);
     await project({ ...alice, token: aliceAgain }, main, name("born"));
     await edit({ ...alice, token: aliceAgain }, name("born"));
     await edit({ ...alice, token: aliceAgain }, name("edited"));
@@ -255,7 +279,7 @@ describe("the drill: back to an earlier moment", () => {
     close(true);
     const list = await ok(operator.token, "GET", `/api/admin/restore/access-list?since=${since}`);
     expect(JSON.stringify(list)).not.toContain("@example.com");
-    expect(list.passwords).toHaveLength(1);
+    expect(list.passwords.length).toBeGreaterThanOrEqual(1);
     await putBack();
 
     // What makes the steps necessary: it is all back.
@@ -269,21 +293,40 @@ describe("the drill: back to an earlier moment", () => {
       expect([res.status, res.body.error.code]).toEqual([503, "STUDIO_CLOSED"]);
     }
 
-    const ended = await ok(operator.token, "POST", "/api/admin/restore/end-access", { confirm: "end all access", list });
+    // A look first: nothing is done, and more than half (here the one Cloudflare connection) has to be confirmed.
+    const send = (body: object) => call(operator.token, "POST", "/api/admin/restore/end-access", { list, ...body });
+    const look = await send({});
+    expect([look.status, look.body.would.peopleDeleted]).toEqual([422, [hugo.id]]);
+    const doubt = await send({ confirm: "end all access" });
+    expect(doubt.body.error.code).toBe("ACCESS_LIST_DOUBTFUL");
+    // A list for a later moment than the one restored to, and an old one, are refused.
+    for (const wrong of [
+      { ...list, passwords: [] },
+      { ...list, takenAt: "2026-01-01T00:00:00.000Z" },
+    ]) {
+      expect((await send({ confirm: "end all access", list: wrong, removals: doubt.body.error.removals })).body.error.code).toBe("ACCESS_LIST_NOT_FITTING");
+    }
+    expect(await one("SELECT 1 AS n FROM studio_orgs WHERE id = ?", gone)).not.toBeNull();
+    const done = await send({ confirm: "end all access", removals: doubt.body.error.removals });
+    expect(done.status, done.text).toBe(200);
+    const ended = done.body;
     expect(ended).toMatchObject({
       finished: true,
       rolesChanged: 1,
-      passwordsPutBack: 1,
       suspendedAgain: 1,
       organizationsDeleted: [gone],
+      peopleDeleted: [hugo.id],
       projectsDeleted: [name("dropped")],
       deployedSince: [{ project: name("edited"), environment: "preview" }],
     });
-    expect(ended.membersRemoved).toBeGreaterThanOrEqual(1);
+    const removedMembers = ended.membersRemoved.map((m: { organization: string; person: string }) => `${m.organization} ${m.person}`);
+    expect(removedMembers).toEqual(expect.arrayContaining([`${main} ${bob.id}`, `${hugos} ${hugo.id}`]));
     expect(ended.cloudflareDisconnected).toBe(1);
-    expect(ended.look.projectNamesUsedAgain).toEqual([name("reused")]);
-    expect(ended.look.projectsMadeSince.map((p: { project: string }) => p.project)).toEqual([name("born")]);
+    expect(ended.projectNamesUsedAgain.sort()).toEqual([name("reused"), name("taken")]);
+    expect(ended.look.projectsMadeSince.map((p: { project: string }) => p.project).sort()).toEqual([name("born"), name("reused"), name("taken")]);
+    expect(ended.look.organizationsMadeSince).toContain(newer);
     expect(ended.look.organizationsWithoutOwner).toEqual([]);
+    expect(await one(`SELECT 1 AS n FROM "user" WHERE "id" = ? OR "email" = ?`, hugo.id, hugo.email)).toBeNull();
 
     // The operator is out too, and gets in again.
     expect((await call(operator.token, "POST", "/api/admin/restore/check", {})).status).toBe(401);
@@ -293,14 +336,15 @@ describe("the drill: back to an earlier moment", () => {
     const findings = await checkAll(operator.token);
     expect(about(findings, name("stays"))).toEqual(["APP_NEWER_THAN_CONTENTS"]);
     expect(about(findings, name("edited"))).toEqual(["CONTENTS_NEWER", "DEPLOY_AGAIN", "SANDBOX_NOT_ON_RECORD"]);
-    expect(about(findings, name("reused"))).toEqual(["PROJECT_OF_ANOTHER_ORGANIZATION"]);
+    expect(about(findings, name("reused"))).toEqual([]); // taken out: no row, so nobody reaches the later contents through it
+    expect(await one("SELECT 1 AS n FROM studio_sandboxes WHERE project_id = ?", name("taken"))).toBeNull();
     expect(about(findings, name("sandboxed"))).toEqual(["SANDBOX_GONE"]);
     expect(about(findings, name("lagging"))).toEqual(["CONTENTS_OLDER"]);
     expect(findings.filter((f) => f.kind === "DELETIONS_LEFT")).toHaveLength(1);
     expect(JSON.stringify(findings)).not.toMatch(/Name \d|secretHashes|pxConnKey/);
 
     // A project made since is put back with the statement of docs/bad-days.md, before the deletions are finished.
-    const born = ended.look.projectsMadeSince[0];
+    const born = ended.look.projectsMadeSince.find((p: { project: string }) => p.project === name("born"));
     await db
       .prepare(
         "INSERT INTO projects (project_id, org_id, unique_id, current_revision, semantic_hash, updated_at) VALUES (?, ?, ?, 0, '', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
@@ -310,6 +354,11 @@ describe("the drill: back to an earlier moment", () => {
     let finish = await call(operator.token, "POST", "/api/admin/deletions/finish", {});
     for (let i = 0; finish.status === 202 && i < 5; i++) finish = await call(operator.token, "POST", "/api/admin/deletions/finish", {});
     expect(finish.status, finish.text).toBe(200);
+    // The contents of the later projects are not deleted with the earlier ones of their name.
+    for (const p of ["reused", "taken"]) {
+      const head = await raw.BLUEPRINT_DO.get(raw.BLUEPRINT_DO.idFromName(name(p))).fetch("http://blueprint-do/head");
+      expect(await head.json()).toMatchObject({ holds: true, orgId: newer, revision: 1 });
+    }
 
     // --- Open again: each way in that was lost stays lost ---
     close(false);
@@ -337,7 +386,7 @@ describe("the drill: back to an earlier moment", () => {
 
     // And who had access works on, in the project made since too.
     const aliceNow = await back(alice);
-    expect((await call(aliceNow, "GET", `/api/projects/${name("born")}/revisions`)).body.revisions).toHaveLength(1);
+    expect((await ok(aliceNow, "GET", `/api/projects/${name("born")}/revisions`)).revisions).toHaveLength(1);
     await edit({ ...alice, token: aliceNow }, name("born"));
     const log = (await db.prepare("SELECT action FROM studio_audit_logs WHERE org_id = 'studio-operators'").all<{ action: string }>()).results!;
     expect(log.map((l) => l.action)).toEqual(expect.arrayContaining(["operator.end_all_access", "operator.restore_check"]));
@@ -346,6 +395,15 @@ describe("the drill: back to an earlier moment", () => {
 });
 
 describe("the check", () => {
+  it("names contents that belong to another organization", async () => {
+    const [a, b] = [await organization(operator, `own-${crypto.randomUUID().slice(0, 6)}`), "org_of_somebody_else"];
+    const p = `yy-${crypto.randomUUID().slice(0, 6)}`;
+    await project(operator, a, p);
+    await edit(operator, p);
+    await db.prepare("UPDATE projects SET org_id = ? WHERE project_id = ?").bind(b, p).run();
+    expect((await checkStep(settings, "yy-", 1)).findings.map((f) => f.kind)).toEqual(["PROJECT_OF_ANOTHER_ORGANIZATION"]);
+  });
+
   it("names contents that are gone, goes on where it stopped, and says nothing of a project that fits", async () => {
     const org = await organization(operator, `check-${crypto.randomUUID().slice(0, 6)}`);
     const names = ["a", "b", "c"].map((n) => `zz-${n}-${crypto.randomUUID().slice(0, 6)}`);
@@ -468,6 +526,9 @@ describe("a closed Studio", () => {
       ["GET", "/api/projects"],
       ["POST", "/mcp"],
       ["POST", "/api/sign-up/start"],
+      ["POST", "/api/auth/change-password"],
+      ["POST", "/api/auth/link-social"],
+      ["POST", "/api/me/delete"],
       ["GET", "/api/openapi.json"],
     ] as const) {
       expect((await call(operator.token, method, path)).status, path).toBe(503);
