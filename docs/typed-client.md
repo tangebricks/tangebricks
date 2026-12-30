@@ -37,10 +37,13 @@ throws only when no answer came (no network, an abort), or when a value for the 
 | You are | Options |
 |---|---|
 | A page on the app's own address | `{ workspaceId }`: the browser sends the session cookie |
-| A page on another address | `{ baseUrl, workspaceId, credentials: "include" }`, and that address in the app's `PX_ALLOWED_ORIGINS` |
+| A page on another address of the same site (`app.example.com` and `api.example.com`) | `{ baseUrl, workspaceId, credentials: "include" }`, and that address in the app's `PX_ALLOWED_ORIGINS` |
 | A server or a script | `{ baseUrl, apiKey }`: the key has its own workspace |
 | A Worker with a service binding | `{ baseUrl: "https://app", apiKey, fetch: (url, init) => env.APP.fetch(url, init) }` |
 | A Worker acting for a signed-in user | `{ baseUrl, workspaceId, headers: { cookie, origin } }`, both from that user's request |
+
+A browser does not send the session cookie to another site (`SameSite=Lax`), so a page on a site of its own calls the app through
+a server or a Worker.
 
 Never put an API key in code that a browser runs: everyone who opens the page can read it.
 
@@ -92,7 +95,8 @@ It writes `client/` and the `client` script, puts the check in front of `npm run
 `openapi.json` describes the answers of your tables. What you changed there yourself stays, and so does a `client/api.ts` that is
 there already. It changes no other code. Look at the change with `git diff`.
 
-The `add-entity` of such an app does not write the types: run `npm run client` after it. `npm run typecheck` reminds you.
+The `add-entity` of such an app describes the new table as its own older release did, and does not write the types. Run the same
+`npx` command again after it: `npm run client` alone would copy the old description into the types.
 
 ## Without the client
 

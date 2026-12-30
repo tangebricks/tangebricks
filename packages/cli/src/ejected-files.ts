@@ -71,6 +71,8 @@ export function addEntityLibrary(header: string): string {
 const CLIENT_FILE = "client/api.ts";
 const CLIENT_SCRIPT = "scripts/api-client.mjs";
 const CLIENT_LIBRARY = "scripts/api-client.lib.mjs";
+/** The command of the `client` script. An app can have a script of its own with that name. */
+export const CLIENT_COMMAND = `node ${CLIENT_SCRIPT}`;
 const CLIENT_CHECK = `node ${CLIENT_SCRIPT} --check`;
 const TYPECHECK = "tsc --noEmit";
 
@@ -96,7 +98,7 @@ export function withClientScripts(packageText: string): { text: string; notes: s
   const pkg = JSON.parse(packageText) as { scripts?: Record<string, string> };
   const scripts = { ...pkg.scripts };
   const notes: string[] = [];
-  const command = `node ${CLIENT_SCRIPT}`;
+  const command = CLIENT_COMMAND;
   if (scripts.client === undefined) scripts.client = command;
   else if (scripts.client !== command) notes.push(`package.json has a "client" script of its own: run \`${command}\` where the guide says \`npm run client\``);
   if (scripts.typecheck === TYPECHECK) scripts.typecheck = `${CLIENT_CHECK} && ${TYPECHECK}`;

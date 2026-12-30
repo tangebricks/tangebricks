@@ -17,6 +17,7 @@ import type { Blocker, PackageMove, UpgradePlan } from "./app-upgrade-plan.ts";
 import { BACKUP, brokenOff, writeUpgrade } from "./app-upgrade-files.ts";
 import { registeredMigrations } from "./add-entity.ts";
 import { API_TYPES } from "./api-client.ts";
+import { CLIENT_COMMAND } from "./ejected-files.ts";
 import { npmRegistry } from "./npm-registry.ts";
 import type { UpgradeRegistry } from "./npm-registry.ts";
 import { registryEnv, runNpm } from "./write.ts";
@@ -306,7 +307,10 @@ export function upgradeApp(argv: readonly string[], folder: string, env: NodeJS.
     return 1;
   }
   // The types of the API client follow openapi.json, in an app that has the client (and its script).
-  const types = plan.files[OPENAPI] !== undefined && plan.clientScript && existsSync(join(folder, API_TYPES));
+  const oldTypes = plan.files[OPENAPI] !== undefined && existsSync(join(folder, API_TYPES));
+  const types = oldTypes && plan.clientScript;
+  if (oldTypes && !types)
+    log(`  follow-up: package.json has a "client" script of its own; run \`${CLIENT_COMMAND}\` after the upgrade to write ${API_TYPES} again`);
   const alsoWritten = [LOCKFILE, ...(types ? [API_TYPES] : [])];
   // package-lock.json too: npm install rewrites it, and a failed run puts it back.
   const uncommitted = dirty(

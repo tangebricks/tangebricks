@@ -166,6 +166,13 @@ export function apiTypes(document: unknown): string {
     if (typeof brick !== "string" || typeof operation.operationId !== "string") return false;
     const plain = (text: string) => text.replace(/[^A-Za-z0-9_]/g, "_");
     const start = `${method}_${plain(brick)}_`;
+    // One that says what it takes or answers was described by hand.
+    const open = (holder: unknown) => {
+      const { type, additionalProperties: _any, ...rest } = record(jsonOf(holder) ?? { type: "object" });
+      return type === "object" && Object.keys(rest).length === 0;
+    };
+    const described = !open(operation.requestBody) || list(operation.parameters).some((p) => record(p).in !== "header");
+    if (described || !Object.values(record(operation.responses)).every(open)) return false;
     return operation.operationId.startsWith(start) && plain(path).endsWith(`_${operation.operationId.slice(start.length)}`);
   };
 
@@ -236,6 +243,10 @@ export function main(argv: readonly string[], folder = process.cwd(), log: (line
   }
   if (check) {
     log(`client: ${API_TYPES} is out of date: ${OPENAPI} changed since it was written. Run \`npm run client\`, then commit both files.`);
+    return 1;
+  }
+  if (now !== undefined && !now.startsWith(TYPES_START)) {
+    log(`client: ${API_TYPES} is not the generated file, so it is left as it is; rename or delete it, then run this again`);
     return 1;
   }
   writeFileSync(target, text);

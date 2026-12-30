@@ -31,7 +31,10 @@ export function addClient(argv: readonly string[], folder: string, log: (line: s
     if (existsSync(join(folder, API_TYPES)) && !read(API_TYPES).startsWith(TYPES_START))
       throw new Error(`${API_TYPES} is there already and is not the generated one; rename it first`);
     const entities = existsSync(join(folder, "src/entities.json")) ? (JSON.parse(read("src/entities.json")) as unknown) : undefined;
-    files["openapi.json"] = entities === undefined ? read("openapi.json") : describeTables(read("openapi.json"), entities);
+    const described = entities === undefined ? { text: read("openapi.json"), kept: [] } : describeTables(read("openapi.json"), entities);
+    files["openapi.json"] = described.text;
+    if (described.kept.length > 0)
+      notes.push(`openapi.json has your own description of ${described.kept.join(", ")}: it was kept, so check that it says what the route answers`);
   } catch (error) {
     log(`tangebricks client: ${(error as Error).message}; nothing was changed`);
     return 1;

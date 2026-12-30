@@ -38,7 +38,7 @@ export interface ClientOptions {
   workspaceId?: string | (() => string | null | undefined);
   /** An API key of the app, for servers. Without one, a browser sends its session cookie. */
   apiKey?: string;
-  /** `include` sends the session cookie to an app on another address (it must allow yours in PX_ALLOWED_ORIGINS). */
+  /** `include` sends the session cookie to an app on another address of the same site (it must allow yours in PX_ALLOWED_ORIGINS). */
   credentials?: "include" | "same-origin" | "omit";
   /** Sent with every call. A Worker that acts for a signed-in user passes that user's `cookie` here. */
   headers?: Record<string, string>;

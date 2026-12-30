@@ -252,6 +252,26 @@ if (other.ok) console.log(other.data.id);
   });
 });
 
+describe("the placeholder of a brick that does not declare its routes", () => {
+  const open = { "application/json": { schema: { type: "object", additionalProperties: true } } };
+  const placeholder = {
+    operationId: "post_multi_workspace_workspaces",
+    "x-px-brick": "multi-workspace",
+    requestBody: { required: false, content: open },
+    responses: { "200": { description: "Successful response", content: open } },
+  };
+  const typesOf = (post: object) => apiTypes({ paths: { "/api/workspaces": { post } } });
+
+  test("has no types until the user describes it in place", () => {
+    expect(typesOf(placeholder)).toContain("export interface ApiRoutes {}");
+    const schema = { type: "object", properties: { name: { type: "string" } }, required: ["name"] };
+    const content = { "application/json": { schema } };
+    expect(typesOf({ ...placeholder, requestBody: { required: true, content } })).toContain("body: {\n        name: string;");
+    expect(typesOf({ ...placeholder, responses: { "201": { content } } })).toContain("answer: {\n        name: string;");
+    expect(typesOf({ ...placeholder, responses: { "201": { content } } })).not.toContain("does not describe the routes");
+  });
+});
+
 describe("npm run client", () => {
   const run = (dir: string, ...argv: string[]) => {
     const lines: string[] = [];
@@ -312,7 +332,7 @@ describe("an app made before the client", () => {
   });
 
   test("the table is then described as in a new app", () => {
-    const { paths, components } = JSON.parse(describeTables(older(), NOTES)) as { paths: Record<string, unknown>; components: { schemas: unknown } };
+    const { paths, components } = JSON.parse(describeTables(older(), NOTES).text) as { paths: Record<string, unknown>; components: { schemas: unknown } };
     delete paths["/api/mine"];
     const now = JSON.parse(JSON.stringify(tables(NOTES))) as { paths: unknown; components: { schemas: unknown } };
     expect(paths).toEqual(now.paths);
@@ -332,7 +352,8 @@ describe("an app made before the client", () => {
     doc.paths["/api/notes"]!.get!.summary = "My notes";
     doc.components.schemas.Notes!.properties.extra = { type: "string" };
     delete doc.paths["/api/notes/{id}"]!.delete;
-    const once = describeTables(JSON.stringify(doc), NOTES);
+    const { text: once, kept } = describeTables(JSON.stringify(doc), NOTES);
+    expect(kept).toEqual(["GET /api/notes/{id}"]);
     const after = JSON.parse(once) as Doc;
     expect(after.paths["/api/notes/{id}"]!.get!.responses).toEqual(own);
     expect(after.paths["/api/notes/{id}"]!.delete).toBeUndefined();
@@ -340,7 +361,25 @@ describe("an app made before the client", () => {
     expect(JSON.stringify(after.paths["/api/notes"]!.get!.responses)).toContain('"total"');
     expect(Object.keys(after.components.schemas.Notes!.properties)).toContain("extra");
     expect(Object.keys(after.components.schemas.Notes!.properties)).not.toContain("workspace_id");
-    expect(describeTables(once, NOTES)).toBe(once);
+    expect(describeTables(once, NOTES).text).toBe(once);
+  });
+
+  test("a description of a field stays, and the field can still be null", () => {
+    const doc = JSON.parse(older()) as { components: { schemas: Record<string, { properties: Record<string, object> }> } };
+    doc.components.schemas.Notes!.properties.done = { ...doc.components.schemas.Notes!.properties.done, description: "Finished?" };
+    const { text, kept } = describeTables(JSON.stringify(doc), NOTES);
+    expect(kept).toEqual([]);
+    expect(apiTypes(JSON.parse(text))).toContain("/** Finished? */\n  done: boolean | null;");
+  });
+
+  test("a table its older add-entity adds later is right after the command runs again", () => {
+    const pkg = JSON.stringify({ scripts: { typecheck: "tsc --noEmit" } });
+    const dir = write("later", { "package.json": pkg, "openapi.json": '{ "paths": {} }', "src/entities.json": "[]" });
+    expect(addClient([], dir, () => {})).toBe(0);
+    writeFileSync(join(dir, "openapi.json"), older());
+    writeFileSync(join(dir, "src/entities.json"), JSON.stringify(NOTES));
+    expect(addClient([], dir, () => {})).toBe(0);
+    expect(readFileSync(join(dir, API_TYPES), "utf8")).toMatch(/post: \{\n {6}body: NotesCreate;\n {6}answer: \{\n {8}item: Notes;/);
   });
 
   test("a client/api.types.ts of the user's own is not overwritten", () => {
@@ -351,6 +390,8 @@ describe("an app made before the client", () => {
     expect(lines.join()).toContain("client/api.types.ts is there already");
     for (const [path, text] of Object.entries(own)) expect(readFileSync(join(dir, path), "utf8")).toBe(text);
     expect(existsSync(join(dir, "scripts"))).toBe(false);
+    expect(main([], dir, (l) => lines.push(l))).toBe(1);
+    expect(readFileSync(join(dir, API_TYPES), "utf8")).toBe(own["client/api.types.ts"]);
   });
 
   test("scripts of the user's own are kept, with a note", () => {
@@ -367,8 +408,11 @@ describe("an app made before the client", () => {
   });
 
   test("a table that is not described, and a broken list, are left alone", () => {
-    expect(describeTables(older(), [{ name: "other", fields: [{ name: "a", type: "text" }] }])).toBe(older());
-    expect(describeTables(older(), "x")).toBe(older());
+    expect(describeTables(older(), [{ name: "other", fields: [{ name: "a", type: "text" }] }])).toEqual({
+      text: older(),
+      kept: ["the table other (no list route with the operationId list_other)"],
+    });
+    expect(describeTables(older(), "x")).toEqual({ text: older(), kept: [] });
   });
 });
 

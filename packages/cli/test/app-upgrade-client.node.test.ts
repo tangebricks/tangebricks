@@ -110,6 +110,16 @@ describe("an upgrade that changes routes, in an app with the client", () => {
     expect(openapi(dir).paths[`${LIST}/fixture`]).toBeDefined();
   });
 
+  test("a client script of the user's own is not run", () => {
+    const dir = app();
+    writeFileSync(join(dir, "package.json"), read(dir, "package.json").replace('"client": "node scripts/api-client.mjs"', '"client": "vite"'));
+    const r = run(dir, ["--apply"], registry(), npm(dir));
+    expect(r.code).toBe(0);
+    expect(r.ran).not.toContain("npm run client");
+    expect(r.out).toContain("run `node scripts/api-client.mjs` after the upgrade");
+    expect(openapi(dir).paths[`${LIST}/fixture`]).toBeDefined();
+  });
+
   test("types with uncommitted changes are not written over", () => {
     const dir = app();
     const before = snapshot(dir);

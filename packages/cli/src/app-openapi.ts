@@ -154,19 +154,24 @@ export function mergeOpenApi(ours: string, before: string, after: string): { tex
 
 /**
  * The app's document with its own tables described anew: a table whose list route it has, under the same path and guard.
- * Only what an older release wrote is replaced, so the user's own texts, fields and answers stay.
+ * Only what an older release wrote is replaced, so the user's own texts, fields and answers stay. `kept` names what the
+ * user changed where this release describes it in another way, and the tables that were not found.
  */
-export function describeTables(ours: string, entities: unknown): string {
+export function describeTables(ours: string, entities: unknown): { text: string; kept: string[] } {
   const parsed = parseEntities(entities);
-  if (!parsed.ok) return ours;
+  if (!parsed.ok) return { text: ours, kept: [] };
   const doc = parse(ours);
+  const kept: string[] = [];
   const paths: Paths = { ...doc.paths };
   const schemas: Json = { ...doc.components?.schemas };
   for (const entity of parsed.entities) {
     const found = Object.entries(paths).find(
       ([path, item]) => path.endsWith(`/${entity.name}`) && (item.get as Json | undefined)?.operationId === `list_${entity.name}`,
     );
-    if (!found) continue;
+    if (!found) {
+      kept.push(`the table ${entity.name} (no list route with the operationId list_${entity.name})`);
+      continue;
+    }
     const [path, item] = found;
     const get = item.get as { tags?: string[]; security?: Json[] };
     const brick = item["x-px-brick"];
@@ -178,9 +183,18 @@ export function describeTables(ours: string, entities: unknown): string {
     };
     const now = entityOpenApi(entity, context);
     const older = olderTable(entity, context, now);
-    for (const [at, described] of Object.entries(now.paths)) if (paths[at]) paths[at] = merged(paths[at], older.paths[at], described, 2) as Json;
-    for (const [name, schema] of Object.entries(now.schemas)) if (schemas[name]) schemas[name] = merged(schemas[name], older.schemas[name], schema, 2);
+    for (const [at, described] of Object.entries(now.paths as Paths)) {
+      if (!paths[at]) continue;
+      const next: Json = { ...paths[at] };
+      for (const method of METHODS)
+        if (next[method] !== undefined)
+          next[method] = merged(next[method], (older.paths as Paths)[at]?.[method], described[method], 1, () => kept.push(`${method.toUpperCase()} ${at}`));
+      paths[at] = next;
+    }
+    // Three levels: the schema's own keys, its fields, and each field's keys (so a description of the user's stays).
+    for (const [name, schema] of Object.entries(now.schemas))
+      if (schemas[name]) schemas[name] = merged(schemas[name], older.schemas[name], schema, 3, () => kept.push(`the schema ${name}`));
   }
   const next: Doc = { ...doc, paths, components: { ...doc.components, schemas } };
-  return same(next, doc) ? ours : written(next, ours);
+  return { text: same(next, doc) ? ours : written(next, ours), kept: [...new Set(kept)] };
 }
