@@ -8,6 +8,7 @@ import { PUSH_HOST_SUFFIXES, PUSH_HOSTS, canonicalPushEndpoint, prunePushSubscri
 import { vapidConfig } from "./vapid-config.ts";
 import type { VapidEnv } from "./vapid-config.ts";
 import { vapidAuthorization } from "./vapid-jwt.ts";
+import { orgSuspendedSql, personSuspendedSql } from "../suspension-sql.ts";
 
 // Story 12.7 (architecture AD-8; epic R9, R10): a new Inbox item reaches the subscribed devices of the people who can
 // act on it.
@@ -208,6 +209,7 @@ export async function sendInboxPush(deps: InboxPushDeps, frame: InboxFrame): Pro
        JOIN studio_org_members m ON m.org_id = p.org_id AND m.role IN ('owner', 'admin', 'builder')
        JOIN studio_push_subscriptions s ON s.org_id = p.org_id AND s.user_id = m.user_id
        WHERE p.project_id = ? AND s.vapid_key_id = ? AND ${allowed.sql}
+         AND NOT ${personSuspendedSql("m.user_id")} AND NOT ${orgSuspendedSql("p.org_id")}
        ORDER BY s.last_seen_at DESC, s.created_at DESC
        LIMIT ?`,
     )

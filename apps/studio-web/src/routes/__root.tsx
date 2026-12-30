@@ -4,7 +4,9 @@ import { useMemo } from "react";
 import { createStudioQueryClient } from "../api.ts";
 import { useStudioBootstrap } from "../App.tsx";
 import { ConfirmEmail } from "../components/confirm-email.tsx";
+import { Suspended, useSuspendedOrgsNotice } from "../components/suspended.tsx";
 import { NotFoundPage } from "../pages/not-found/index.tsx";
+import { nothingLeft } from "../session.ts";
 import { useSessionExpiry } from "../shell/session-expiry.ts";
 import { useStudioStore } from "../store.ts";
 
@@ -24,5 +26,7 @@ function StudioRoot() {
   // Story 13.6: a session that ends mid-use sends the person to sign in and back (not the benchmark's fake session).
   useSessionExpiry(queryClient, !benchmark);
   const confirmFirst = useStudioStore((s) => s.user?.confirmEmail === true);
-  return <QueryClientProvider client={queryClient}>{confirmFirst ? <ConfirmEmail /> : <Outlet />}</QueryClientProvider>;
+  const suspended = useStudioStore((s) => nothingLeft(s.user, s.orgs));
+  useSuspendedOrgsNotice();
+  return <QueryClientProvider client={queryClient}>{confirmFirst ? <ConfirmEmail /> : suspended ? <Suspended /> : <Outlet />}</QueryClientProvider>;
 }

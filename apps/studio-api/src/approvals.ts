@@ -19,6 +19,7 @@ import type { StudioCaller } from "./auth.ts";
 import { ensureStudioD1Schema } from "./blueprint-do.ts";
 import { approvalInboxTitle, emitInboxEvent } from "./inbox-events.ts";
 import type { InboxDoTarget, InboxEventName } from "./inbox-events.ts";
+import { personSuspendedSql } from "./suspension-sql.ts";
 
 type ApprovalAction = "deploy" | "promote" | "rollback" | "revert" | "sandbox_deploy" | "promote_to_byoc" | "import";
 
@@ -445,11 +446,16 @@ export async function requireApproval(
     .prepare(
       `UPDATE studio_approval_requests SET status = 'consumed', consumed_at = ?
        WHERE id = ? AND org_id = ? AND project_id = ? AND requested_by_token = ? AND status = 'approved'
-         AND consumed_at IS NULL AND expires_at > ?`,
+         AND consumed_at IS NULL AND expires_at > ? AND NOT ${personSuspendedSql("studio_approval_requests.decided_by_user")}`,
     )
     .bind(nowIso, row.id, binding.orgId, binding.projectId, caller.tokenId, nowIso)
     .run();
   if ((consumed.meta?.changes ?? 0) !== 1) {
+    // Story 16.7: what a suspended person approved does not run any more; somebody else can approve a new request.
+    const now = await readApprovalRow(db, binding.orgId, binding.projectId, row.id);
+    if (now && rowStatus(now, nowMs) === "approved") {
+      return refuse(403, "APPROVAL_REJECTED", `The person who approved ${row.id} is suspended in this Studio, so it cannot be used.`, newRequest);
+    }
     return refuse(409, "APPROVAL_USED", `Approval ${row.id} was already used; an approval is single-use.`, newRequest);
   }
   await audit("project.approval.consume", "succeeded", { approvalId: row.id });

@@ -6,6 +6,7 @@ import type { SignInMethods } from "../api.ts";
 import { AUTH_COPY, SIGN_UP_COPY } from "../copy/auth.ts";
 import { BotCheck } from "./bot-check.tsx";
 import { BrandMark } from "./brand-mark.tsx";
+import { nothingLeft } from "../session.ts";
 import { useStudioStore } from "../store.ts";
 import { Button } from "../ui/button.tsx";
 import { Callout } from "../ui/callout.tsx";
@@ -30,7 +31,12 @@ const MODE_BUTTON = cn(
 const CANCELLED = ["access_denied", "user_cancelled_authorize"];
 
 /** Refusals of a sign-in with GitHub that say nothing about an account: this Studio's own settings. */
-const GITHUB_NOTES: Record<string, string> = { ON_THE_WAITING_LIST: SIGN_UP_COPY.waiting, SIGN_UPS_STOPPED: SIGN_UP_COPY.stopped };
+const GITHUB_NOTES: Record<string, string> = {
+  ON_THE_WAITING_LIST: SIGN_UP_COPY.waiting,
+  SIGN_UPS_STOPPED: SIGN_UP_COPY.stopped,
+  ADDRESS_NOT_ACCEPTED: SIGN_UP_COPY.addressRefused,
+  ACCOUNT_SUSPENDED: SIGN_UP_COPY.suspended,
+};
 
 interface AuthScreenProps {
   /** Starts the sign-in with GitHub and leaves for its page. Without it the button is not shown. */
@@ -111,12 +117,16 @@ export function AuthScreen({ onGitHub, providerError }: AuthScreenProps) {
         mode === "signin"
           ? await signInWithEmail({ email, password })
           : await signUpWithEmail({ name: name || email.split("@")[0] || "Builder", email: sentTo ?? email, password }, { code, botToken });
-      // Only a Studio that needs confirmed addresses is asked whether this one is.
-      const me = methods.signUp ? await fetchAuthMe() : null;
-
-      const orgs = await fetchStudioOrgs();
+      // Says also whether the address has to be confirmed, and what is suspended (story 16.7).
+      const answer = await fetchAuthMe();
+      const me = answer.status === "signed-in" ? answer : null;
+      if (me && nothingLeft(me.user, me.orgs)) {
+        setAuth(me.user, [], null);
+        return;
+      }
+      const orgs = me?.orgs.length ? me.orgs : await fetchStudioOrgs();
       const projects = await fetchStudioProjects();
-      setAuth(me?.status === "signed-in" ? me.user : result.user, orgs, orgs[0]?.id ?? null);
+      setAuth(me?.user ?? result.user, orgs, orgs[0]?.id ?? null);
       setProjects(projects, projects[0]?.project ?? null);
     } catch (err) {
       setError(err instanceof Error ? err.message : AUTH_COPY.fallbackError);

@@ -3,6 +3,7 @@
 import { refuseMcpTokenOnOrgRoute } from "./auth.ts";
 import type { StudioCaller, StudioOrgRole } from "./auth.ts";
 import type { StudioApiEnv } from "./blueprint-do.ts";
+import { organizationSuspended } from "./suspensions.ts";
 
 export async function authorizeOrgTokenCustody(
   db: StudioApiEnv["STUDIO_DB"],
@@ -26,6 +27,8 @@ export async function authorizeOrgTokenCustody(
       },
     };
   }
+
+  if (caller.kind === "session" && caller.suspendedOrgs?.includes(orgId)) return { ok: false, status: 403, error: organizationSuspended() };
 
   const memberRow = await db
     .prepare("SELECT role FROM studio_org_members WHERE org_id = ? AND user_id = ? LIMIT 1")

@@ -209,7 +209,7 @@ async function atCall(at: number, then: () => Promise<unknown>): Promise<StudioA
   begunAt = Infinity;
   const reach = async (sql = "") => {
     // The read that says which project the run is one of.
-    if (begunAt === Infinity && sql.startsWith("SELECT org_id, unique_id FROM projects")) begunAt = n;
+    if (begunAt === Infinity && /^SELECT org_id, unique_id\b.* FROM projects\b/s.test(sql)) begunAt = n;
     if (n++ === at) await then();
   };
   const bare = new WeakMap<object, any>();

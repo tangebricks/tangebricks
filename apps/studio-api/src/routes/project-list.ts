@@ -9,6 +9,8 @@ import type { ProjectStatePayload, StudioApiEnv } from "../blueprint-do.ts";
 import { getBlueprintStub } from "../blueprint-stub.ts";
 import { needsWithSavedConnections } from "../step-connections.ts";
 import { listStarterTemplates } from "../templates.ts";
+import { organizationSuspended } from "../suspensions.ts";
+import { orgSuspendedSql } from "../suspension-sql.ts";
 
 export interface ProjectListRoutesOptions {
   readonly catalog: Catalog;
@@ -86,6 +88,7 @@ export function createProjectListRoutes({ catalog, app }: ProjectListRoutesOptio
     // A session caller may select one of its own orgs; an org it is not a member of is refused.
     const requestedOrgId = c.req.query("orgId") ?? c.req.header("x-org-id");
     if (requestedOrgId) {
+      if (resolved.caller.suspendedOrgs?.includes(requestedOrgId)) return c.json({ error: organizationSuspended(c.env) }, 403);
       const memberRow = await db
         .prepare("SELECT role FROM studio_org_members WHERE org_id = ? AND user_id = ? LIMIT 1")
         .bind(requestedOrgId, resolved.caller.userId)
@@ -107,7 +110,7 @@ export function createProjectListRoutes({ catalog, app }: ProjectListRoutesOptio
         `SELECT p.project_id, p.org_id, p.current_revision, p.semantic_hash, p.updated_at, p.display_name
          FROM projects p
          JOIN studio_org_members m ON m.org_id = p.org_id
-         WHERE m.user_id = ?
+         WHERE m.user_id = ? AND NOT ${orgSuspendedSql("p.org_id")}
          ORDER BY p.project_id ASC`,
       )
       .bind(resolved.caller.userId)
