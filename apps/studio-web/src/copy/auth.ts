@@ -23,4 +23,8 @@ export const AUTH_COPY = {
   fallbackError: "Authentication failed",
   or: "or",
   github: "Continue with GitHub",
+  githubFailed: "Couldn't sign you in with GitHub.",
+  githubCancelled: "The sign-in was cancelled.",
+  /** One text for every refusal: the reason could tell whether an address has an account here. */
+  githubRefused: "GitHub may not have confirmed your email address. Try again, or sign in with your email and password.",
 } as const;

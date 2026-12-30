@@ -154,12 +154,17 @@ export function parseTokenScopes(raw: string): string[] {
     .filter(Boolean);
 }
 
+/** GitHub sign-in is configured only when both credentials are provided. */
+function githubSignIn(env: StudioApiEnv) {
+  const clientId = env.GITHUB_CLIENT_ID?.trim();
+  const clientSecret = env.GITHUB_CLIENT_SECRET?.trim();
+  return clientId && clientSecret ? { github: { clientId, clientSecret } } : {};
+}
+
 export function createStudioBetterAuth(env: StudioApiEnv, requestUrl?: string, sessionDurationSeconds = 86400, requestHeaders?: Headers) {
   const origin = requestUrl ? new URL(requestUrl).origin : "http://localhost";
   // No fallback: a missing signing secret must fail loudly, never sign sessions with a value written in source.
   const secret = requireStudioSecret("BETTER_AUTH_SECRET", env.BETTER_AUTH_SECRET);
-  const githubClientId = env.GITHUB_CLIENT_ID?.trim();
-  const githubClientSecret = env.GITHUB_CLIENT_SECRET?.trim();
   // Story 0.14: every session setting explicit (cookie flags, trusted origins from PX_ALLOWED_ORIGINS, rate limit),
   // and session tokens stored as sha256 digests.
   const hardening = hardenedBetterAuthOptions({
@@ -183,8 +188,9 @@ export function createStudioBetterAuth(env: StudioApiEnv, requestUrl?: string, s
       enabled: true,
       minPasswordLength: 8,
     },
-    // GitHub sign-in is configured only when both credentials are provided.
-    socialProviders: githubClientId && githubClientSecret ? { github: { clientId: githubClientId, clientSecret: githubClientSecret } } : {},
+    socialProviders: githubSignIn(env),
+    // Where a sign-in ends that cannot say which page it came from (its state is gone or too old).
+    onAPIError: { errorURL: "/sign-in" },
     plugins: [bearer(), ownScopesPlugin],
   });
 }
@@ -1730,6 +1736,9 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
     }
     return c.json({ ok: true });
   });
+
+  // Public: which providers the sign-in page offers. Their names only.
+  router.get("/api/auth/methods", (c) => c.json({ social: Object.keys(githubSignIn(c.env)) }));
 
   router.get("/api/auth/me", async (c) => {
     const resolved = await resolveStudioCaller(c.env, c.req.raw);

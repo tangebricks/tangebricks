@@ -52,6 +52,9 @@ POST /api/auth/logout
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     calls createStudioBetterAuth
+GET /api/auth/methods
+    runs m1 m2 m3
+    NO CHECK FOUND
 GET /api/auth/me
     runs m1 m2 m3
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401

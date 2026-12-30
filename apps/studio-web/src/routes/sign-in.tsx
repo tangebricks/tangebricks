@@ -1,5 +1,5 @@
 import { createFileRoute, useRouter } from "@tanstack/react-router";
-import { useLayoutEffect } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { AuthScreen } from "../components/AuthScreen.tsx";
 import { SESSION_COPY } from "../copy/session.ts";
 import { signInSearchSchema } from "../navigation.ts";
@@ -16,7 +16,9 @@ export const Route = createFileRoute("/sign-in")({
 });
 
 function SignInRoute() {
-  const { redirect } = Route.useSearch();
+  const { redirect, error } = Route.useSearch();
+  // Kept here and taken off the address, so a reload does not show it again.
+  const [providerError] = useState(error);
   const router = useRouter();
   const user = useStudioStore((s) => s.user);
   const authChecked = useStudioStore((s) => s.authChecked);
@@ -31,13 +33,17 @@ function SignInRoute() {
     if (user) void router.navigate({ href: redirect ?? "/", replace: true });
   }, [user, redirect, router]);
 
+  useEffect(() => {
+    if (error && !user) void router.navigate({ to: "/sign-in", search: { redirect }, replace: true });
+  }, [error, user, redirect, router]);
+
   if (!authChecked || user) return null;
   // The session check got no answer: whether someone is signed in is not known, so no sign-in form yet.
   if (unreachable) return <SessionUnreachable />;
   return (
     <>
       {sessionExpired() ? <SessionEndedNote /> : null}
-      <AuthScreen />
+      <AuthScreen redirect={redirect} providerError={providerError} />
     </>
   );
 }

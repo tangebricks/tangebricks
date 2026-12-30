@@ -29,7 +29,6 @@ describe("the sign-in screen", () => {
     expect(screen.queryByTestId("auth-name-input")).toBeNull();
     expect(screen.getByTestId("auth-tab-signin").getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByTestId("auth-submit-button").textContent).toContain(AUTH_COPY.signInSubmit);
-    expect(screen.getByTestId("auth-github-link").getAttribute("href")).toContain("github");
   });
 
   it("switches to Create account, with the name field and the password rule", () => {
@@ -69,5 +68,31 @@ describe("the sign-in screen", () => {
     expect(alert.textContent).toContain(AUTH_COPY.signInFailed);
     fireEvent.click(screen.getByTestId("auth-tab-signup"));
     expect(screen.queryByTestId("auth-error")).toBeNull();
+  });
+
+  it("offers GitHub only where the server has it, and starts it with a POST that names the pages to come back to", async () => {
+    let social: string[] = [];
+    const started: RequestInit[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      if (String(input).endsWith("/api/auth/methods")) return json({ social });
+      started.push(init!);
+      return json({ code: "PROVIDER_NOT_FOUND", message: "Provider not found" }, 404);
+    });
+    const { unmount } = render(<AuthScreen />);
+    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.queryByTestId("auth-github-button")).toBeNull();
+    unmount();
+
+    social = ["github"];
+    render(<AuthScreen redirect="/projects/acme?tab=logs" />);
+    fireEvent.click(await screen.findByTestId("auth-github-button"));
+    expect((await screen.findByTestId("auth-error")).textContent).toContain("Provider not found");
+    expect(started.map((init) => init.method)).toEqual(["POST"]);
+    expect(JSON.parse(String(started[0]!.body))).toEqual({
+      provider: "github",
+      callbackURL: `${location.origin}/projects/acme?tab=logs`,
+      errorCallbackURL: `${location.origin}/sign-in?redirect=%2Fprojects%2Facme%3Ftab%3Dlogs`,
+    });
   });
 });

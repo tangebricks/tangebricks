@@ -406,6 +406,11 @@ export const signInSearchSchema = z.object({
     .unknown()
     .optional()
     .transform((v): string | undefined => (typeof v === "string" && isSafeRedirect(v) ? v : undefined)),
+  /** Why a sign-in with GitHub came back without a session: a code from the server. */
+  error: z
+    .unknown()
+    .optional()
+    .transform((v): string | undefined => (typeof v === "string" && v !== "" ? v : undefined)),
 });
 
 /**

@@ -328,3 +328,11 @@ describe("a Studio database from before", () => {
     expect(await ada.userId()).toBe("u1");
   });
 });
+
+test("Studio says whether it has GitHub sign-in, and a sign-in that lost its state ends on the sign-in page", async () => {
+  const methods = async (settings: StudioApiEnv) => (await new Browser().send("GET", "/api/auth/methods", undefined, settings)).json;
+  expect(await methods(ENV)).toEqual({ social: ["github"] });
+  expect(await methods({ ...ENV, GITHUB_CLIENT_SECRET: " " })).toEqual({ social: [] });
+  for (const query of ["code=abc&state=gone", "error=access_denied"])
+    expect((await new Browser().send("GET", `/api/auth/callback/github?${query}`)).location, query).toMatch(/^\/sign-in\?error=/);
+});

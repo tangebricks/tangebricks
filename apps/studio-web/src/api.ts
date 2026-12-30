@@ -124,6 +124,38 @@ export async function signInWithEmail(input: { email: string; password: string }
   };
 }
 
+/** Whether this Studio has GitHub sign-in. No answer counts as no: the email form works without it. */
+export async function fetchGitHubSignInOffered(): Promise<boolean> {
+  try {
+    const res = await studioFetch("/api/auth/methods");
+    const body = res.ok ? ((await res.json()) as { social?: unknown }) : null;
+    return Array.isArray(body?.social) && body.social.includes("github");
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Starts the sign-in with GitHub and answers GitHub's address for it. GitHub sends the browser back to `redirect`, a path
+ * of Studio, or to the sign-in page with `?error=` when the sign-in was cancelled or refused.
+ */
+export async function startGitHubSignIn(redirect: string | undefined): Promise<string> {
+  const { origin } = window.location;
+  const res = await studioFetch("/api/auth/sign-in/social", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify({
+      provider: "github",
+      callbackURL: `${origin}${redirect ?? "/"}`,
+      errorCallbackURL: `${origin}/sign-in${redirect ? `?${new URLSearchParams({ redirect })}` : ""}`,
+    }),
+  });
+  const body = (await res.json().catch(() => null)) as { url?: string; message?: string; error?: { message?: string } } | null;
+  if (!res.ok || !body?.url) throw new Error(body?.error?.message ?? body?.message ?? `Sign-in failed (${res.status})`);
+  return body.url;
+}
+
 export async function signUpWithEmail(input: { name: string; email: string; password: string }): Promise<{ user: StudioUser }> {
   const res = await studioFetch("/api/auth/sign-up/email", {
     method: "POST",

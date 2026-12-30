@@ -1,7 +1,7 @@
 import { GithubLogoIcon } from "@phosphor-icons/react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { fetchStudioOrgs, fetchStudioProjects, signInWithEmail, signUpWithEmail } from "../api.ts";
+import { fetchGitHubSignInOffered, fetchStudioOrgs, fetchStudioProjects, signInWithEmail, signUpWithEmail, startGitHubSignIn } from "../api.ts";
 import { AUTH_COPY } from "../copy/auth.ts";
 import { BrandMark } from "./brand-mark.tsx";
 import { useStudioStore } from "../store.ts";
@@ -24,22 +24,56 @@ const MODE_BUTTON = cn(
   FOCUS_RING,
 );
 
-export function AuthScreen() {
+/** What GitHub or the server answered when the person did not want the sign-in after all. */
+const CANCELLED = ["access_denied", "user_cancelled_authorize"];
+
+export function AuthScreen({ redirect, providerError }: { redirect?: string; providerError?: string }) {
   const [mode, setMode] = useState<Mode>("signin");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [githubError, setGithubError] = useState<string | null>(
+    providerError ? (CANCELLED.includes(providerError) ? AUTH_COPY.githubCancelled : AUTH_COPY.githubRefused) : null,
+  );
+  const [githubOffered, setGithubOffered] = useState(false);
+  const [startingGithub, setStartingGithub] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const setAuth = useStudioStore((s) => s.setAuth);
   const setProjects = useStudioStore((s) => s.setProjects);
+
+  useEffect(() => {
+    let left = false;
+    void fetchGitHubSignInOffered().then((offered) => {
+      if (!left) setGithubOffered(offered);
+    });
+    return () => {
+      left = true;
+    };
+  }, []);
+
+  const handleGithub = async () => {
+    if (startingGithub) return;
+    setError(null);
+    setGithubError(null);
+    setStartingGithub(true);
+    try {
+      window.location.assign(await startGitHubSignIn(redirect));
+    } catch (err) {
+      setGithubError(err instanceof Error ? err.message : AUTH_COPY.fallbackError);
+    } finally {
+      // Also when the browser leaves: the Back button can bring this page back as it was.
+      setStartingGithub(false);
+    }
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     // The loading button stays enabled (it keeps its look and focus), so Enter in a field could submit again.
     if (submitting) return;
     setError(null);
+    setGithubError(null);
     setSubmitting(true);
     try {
       const result =
@@ -61,6 +95,7 @@ export function AuthScreen() {
   const choose = (next: Mode) => {
     setMode(next);
     setError(null);
+    setGithubError(null);
   };
 
   return (
@@ -87,10 +122,10 @@ export function AuthScreen() {
             </button>
           </div>
 
-          {error ? (
+          {error || githubError ? (
             <div role="alert" data-testid="auth-error">
-              <Callout variant="danger" title={mode === "signin" ? AUTH_COPY.signInFailed : AUTH_COPY.signUpFailed}>
-                {error}
+              <Callout variant="danger" title={githubError ? AUTH_COPY.githubFailed : mode === "signin" ? AUTH_COPY.signInFailed : AUTH_COPY.signUpFailed}>
+                {githubError ?? error}
               </Callout>
             </div>
           ) : null}
@@ -134,24 +169,26 @@ export function AuthScreen() {
             </Button>
           </form>
 
-          <div className="flex items-center gap-3" aria-hidden="true">
-            <span className="h-px flex-1 bg-border-1" />
-            <span className="type-caption text-text-muted">{AUTH_COPY.or}</span>
-            <span className="h-px flex-1 bg-border-1" />
-          </div>
-
-          <a
-            href="/api/auth/sign-in/social?provider=github"
-            data-testid="auth-github-link"
-            className={cn(
-              "inline-flex h-control-height w-full items-center justify-center gap-2 rounded px-3 type-label whitespace-nowrap raised text-text-primary ring-1 ring-border-2 hover:ring-border-3 hover:brightness-125",
-              HOVER_MOTION,
-              FOCUS_RING,
-            )}
-          >
-            <GithubLogoIcon size={16} aria-hidden="true" className="shrink-0" />
-            <span className="truncate">{AUTH_COPY.github}</span>
-          </a>
+          {githubOffered ? (
+            <>
+              <div className="flex items-center gap-3" aria-hidden="true">
+                <span className="h-px flex-1 bg-border-1" />
+                <span className="type-caption text-text-muted">{AUTH_COPY.or}</span>
+                <span className="h-px flex-1 bg-border-1" />
+              </div>
+              <Button
+                variant="secondary"
+                reasonPlacement="tooltip"
+                icon={GithubLogoIcon}
+                loading={startingGithub}
+                onClick={() => void handleGithub()}
+                data-testid="auth-github-button"
+                className="w-full"
+              >
+                {AUTH_COPY.github}
+              </Button>
+            </>
+          ) : null}
         </div>
       </div>
     </main>
