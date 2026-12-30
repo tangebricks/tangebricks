@@ -30,7 +30,7 @@
 ### Changed
 
 - A request with a key asks the database one query instead of two to check it, and two in a workspace whose rule covers the
-  creator. An app whose own views lack the rule or `joined_at` sends one more for each missing column.
+  creator. An app whose own views lack the rule or `joined_at` sends up to three more.
 
 ## 3.2.2 — hono 4.13.26
 
