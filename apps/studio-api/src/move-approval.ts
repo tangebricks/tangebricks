@@ -27,7 +27,7 @@ export function moveDestination(
 ): DeployTokenMetadata | null {
   if (!inline?.accountId) return stored ?? null;
   return {
-    tokenRef: "inline",
+    tokenRef: "tok_named_in_the_request",
     orgId,
     accountId: inline.accountId,
     accountName: inline.accountName ?? "",
