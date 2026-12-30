@@ -445,9 +445,9 @@ export function createPlanRoutes(options: PlanRouteOptions = {}): Hono<PlanEnv> 
   // Story 14.12 (beta, test mode): start a recurring subscription. Owner/admin by default (`subscriptions.change`). The answer
   // is the address of the provider's page. No plan changes here: only the provider's signed events do that.
   app.post("/subscriptions/start", async (c) => {
-    if (!options.recurringSubscriptions) return fail(c, 404, "NOT_FOUND", "Not found");
     const denied = await requirePermission(c, PLAN_PERMISSIONS, "subscriptions.change");
     if (denied) return denied;
+    if (!options.recurringSubscriptions) return fail(c, 404, "NOT_FOUND", "Not found");
     // The verified workspace and caller only: never a workspace or user the body names.
     const ctx = c.get("ctx");
     if (!ctx) return noWorkspace(c);
