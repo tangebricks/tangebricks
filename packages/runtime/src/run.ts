@@ -25,6 +25,7 @@ import {
 } from "@tangebricks/telemetry";
 import type { RunRecord, StepEvent, StepStatus, StructuredLogEntry, TelemetryWebhookPayload } from "@tangebricks/telemetry";
 import { envConnection, handedInConnection, leftOutNote, resolveCaseAConnection } from "./connections.ts";
+import type { OAuthClientLookup } from "./connections.ts";
 import { noteConnectionExpressions } from "./integration/connection-name.ts";
 import { resolveStepExpressions } from "./expressions.ts";
 import { collectConnectionsMapSecrets, getRegisteredTokenUrlsByApp } from "./integration-executor.ts";
@@ -181,6 +182,8 @@ export interface RunGraphOptions {
   connectionDb?: D1Like;
   /** Story 14.27: the host's connection table serves several environments (see ResolveCaseAConnectionOptions). Set by the host only. */
   separateProduction?: boolean;
+  /** Studio: the OAuth clients a sign-in is renewed with (ResolveCaseAConnectionOptions). */
+  oauthClients?: OAuthClientLookup;
   /**
    * Set by the host only: the steps that may read a stored connection. Any other step is refused one, with the reason.
    * Absent (every deployed app): each step may.
@@ -809,6 +812,7 @@ export async function runGraph(
                     : {}),
                 envName: options.connectionEnvName ?? (typeof options.env?.PX_ENV === "string" ? options.env.PX_ENV : "preview"),
                 ...(options.separateProduction ? { separateProduction: true } : {}),
+                ...(options.oauthClients ? { oauthClients: options.oauthClients } : {}),
                 workspaceId,
                 defaultApp: inferredApp,
                 tokenUrlByApp: getRegisteredTokenUrlsByApp(),
@@ -1107,6 +1111,7 @@ export class RuntimeGraphWorkflow {
     connections?: Readonly<Record<string, Record<string, unknown>>>;
     connectionDb?: RunGraphOptions["connectionDb"];
     separateProduction?: boolean;
+    oauthClients?: OAuthClientLookup;
     connectionSteps?: RunGraphOptions["connectionSteps"];
     connectionEnvName?: string;
     trackedSecrets?: Set<string>;
@@ -1124,6 +1129,7 @@ export class RuntimeGraphWorkflow {
       payload: options.payload,
       ...(options.connectionDb ? { connectionDb: options.connectionDb } : {}),
       ...(options.separateProduction ? { separateProduction: true } : {}),
+      ...(options.oauthClients ? { oauthClients: options.oauthClients } : {}),
       ...(options.connectionSteps ? { connectionSteps: options.connectionSteps } : {}),
       ...(options.connectionEnvName ? { connectionEnvName: options.connectionEnvName } : {}),
       ...(options.trackedSecrets ? { trackedSecrets: options.trackedSecrets } : {}),

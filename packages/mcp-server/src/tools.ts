@@ -1529,6 +1529,7 @@ const requestConnection: Tool = {
     const consentUrl = `${origin}/projects/${encodeURIComponent(args.project)}/connections/consent?${params.toString()}`;
     const connectUrl = `${origin}/projects/${encodeURIComponent(args.project)}/connections/new?app=${encodeURIComponent(effectiveProvider)}&ref=${encodeURIComponent(effectiveRef)}`;
 
+    let signIn: unknown;
     if (studioRequest) {
       const saved = await studioRequest(`/api/projects/${encodeURIComponent(args.project)}/connections/requests`, {
         method: "POST",
@@ -1546,6 +1547,8 @@ const requestConnection: Tool = {
           `${body?.error?.code ?? "CONNECTION_REQUEST_FAILED"}: ${body?.error?.message ?? "Studio did not save the connection request; try again"}`,
         );
       }
+      // Whether signing in to the app can work, and what it needs when it can't.
+      ({ signIn } = (await saved.json().catch(() => ({}))) as { signIn?: unknown });
     } else if (db) {
       try {
         await db
@@ -1580,6 +1583,7 @@ const requestConnection: Tool = {
       status: "awaiting_human_consent",
       connectionStatus: "pending_user_consent",
       writeOnly: true,
+      ...(signIn ? { signIn } : {}),
       consentUrl,
       connectUrl,
     });

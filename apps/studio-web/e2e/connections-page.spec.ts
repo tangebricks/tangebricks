@@ -10,6 +10,7 @@ import { expect, studioTest } from "./studio-test.ts";
 import type { Browser, Page } from "@playwright/test";
 import { e2eOwnerApi } from "./project-token.ts";
 import { currentProject, newProject } from "./shell-helpers.ts";
+import { ownOAuthClient } from "./oauth-client.ts";
 import { measureTells } from "./tells.ts";
 
 const test = studioTest();
@@ -103,6 +104,7 @@ test.describe("Connections page (story 11.10)", () => {
     await expect(row).not.toContainText("Connected");
 
     // Connect Slack with OAuth: the sheet waits until the API lists the connection
+    await ownOAuthClient(page, project, "slack", "PUT");
     await page.getByTestId("connect-app-button").click();
     await page.getByTestId("connect-app-slack").click();
     const link = page.getByTestId("oauth-continue-link");

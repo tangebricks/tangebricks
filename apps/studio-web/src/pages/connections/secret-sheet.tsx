@@ -17,7 +17,7 @@ import { isValidHandle, suggestedHandle } from "./secret-face.ts";
 // step to bind it to. Rotating keeps the handle (read-only) and asks only the new value. The value is write-only: it is
 // cleared from the form as soon as it is sent, and a refusal keeps the sheet open with the reason.
 
-export type SecretSheetMode = { kind: "add" } | { kind: "rotate"; secret: StudioSecretMetadata };
+export type SecretSheetMode = { kind: "add"; app?: string } | { kind: "rotate"; secret: StudioSecretMetadata };
 
 const KINDS: Array<Exclude<StudioSecretKind, "oauth2">> = ["api_key", "webhook_secret", "brick_secret"];
 
@@ -36,7 +36,7 @@ export function SecretSheet({ mode, bindOptions, saving, failure, onSave, onClos
   const [name, setName] = useState(rotating ? (rotating.label ?? rotating.ref) : "");
   const [handle, setHandle] = useState(rotating?.ref ?? "sec_");
   const [handleTyped, setHandleTyped] = useState(false);
-  const [app, setApp] = useState(rotating?.appOrBrick ?? "");
+  const [app, setApp] = useState(rotating?.appOrBrick ?? (mode.kind === "add" ? (mode.app ?? "") : ""));
   const [value, setValue] = useState("");
   const [bind, setBind] = useState<string | null>(null);
   const [tried, setTried] = useState(false);

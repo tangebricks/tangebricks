@@ -617,6 +617,22 @@ POST /api/connections/oauth/:app/callback
     runs m1 m2 m3
     csrf refused
     calls handleOAuthCallback
+GET /api/orgs/:orgId/oauth-clients
+    runs m1 m2 m3
+    guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
+    refuses 401 if !resolved.ok
+    guard authorizeOrgTokenCustody(db, resolved.caller, orgId, "read") -> exits if !authz.ok with authz.status
+    refuses authz.status if !authz.ok
+    test authz.role === "owner" -> no exit found on its result
+    test authz.role === "admin" -> no exit found on its result
+PUT /api/orgs/:orgId/oauth-clients/:app
+    runs m1 m2 m3
+    csrf refused
+    calls changer
+DELETE /api/orgs/:orgId/oauth-clients/:app
+    runs m1 m2 m3
+    csrf refused
+    calls changer
 GET /api/projects/:project/connections
     runs m1 m2 m3
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
@@ -1369,6 +1385,15 @@ canReadProject
     test role === "admin" -> exits if !roleOk with its own answer
     test role === "builder" -> exits if !roleOk with its own answer
     test role === "viewer" -> exits if !roleOk with its own answer
+changer
+    guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with its own answer
+    refuses its own answer if !resolved.ok
+    guard authorizeOrgTokenCustody(db, caller, orgId, "read") -> no exit found on its result
+    calls isAgent
+    test authz.role !== "owner" [when not (isAgent(c, caller)) && not (!authz.ok)]
+    test authz.role !== "admin" [when not (isAgent(c, caller)) && not (!authz.ok)]
+    calls recordStudioAuditLog
+    refuses its own answer if error
 checkConnectedProjectBaseUrl
     guard assertPublicUrl(url, resolveHost === undefined ? undefined : resolveHost)
 checkSpecUrl
@@ -1572,6 +1597,9 @@ handleUpdateProjectRetentionSettings
     calls recordStudioAuditLog
 inviteCallerRoles
     test role === "owner" -> returned
+isAgent
+    test caller.kind === "mcp_token" -> returned
+    test caller.author.type === "agent" -> returned
 isOrgActor
     sql "SELECT 1 AS n FROM studio_org_members WHERE org_id = ?1 AND user_id = ?2 UNION ALL SELECT 1 FROM studio_mcp_tokens WHERE org_id = ?1 AND id = ?2 LIMIT 1" -> no exit found on its result
 kitRefusal
@@ -1608,7 +1636,7 @@ personOf
     refuses its own answer if tokenRefusal || resolved.caller.kind !== "session"
     test resolved.caller.kind !== "session" -> exits if tokenRefusal || resolved.caller.kind !== "session" with its own answer
 personalOrgCleanupStatements
-    sql `DELETE FROM studio_orgs WHERE id = ? AND NOT EXISTS (SELECT 1 FROM studio_org_members WHERE org_id = ? AND user_id <> ?) AND NOT EXISTS (SELECT 1 FROM studio_org_invites WHERE org_id = ? AND status = 'pending') AND ${holds("projects")} AND ${holds("studio_mcp_tokens")} AND ${holds("studio_secret_vault")} AND ${holds("deploy_tokens")} AND ${holds("studio_connections_metadata")} AND ${holds("connected_projects")} ${extra}` -> returned
+    sql `DELETE FROM studio_orgs WHERE id = ? AND NOT EXISTS (SELECT 1 FROM studio_org_members WHERE org_id = ? AND user_id <> ?) AND NOT EXISTS (SELECT 1 FROM studio_org_invites WHERE org_id = ? AND status = 'pending') AND ${holds("projects")} AND ${holds("studio_mcp_tokens")} AND ${holds("studio_secret_vault")} AND ${holds("deploy_tokens")} AND ${holds("studio_connections_metadata")} AND ${holds("connected_projects")} AND ${holds("studio_oauth_clients")} ${extra}` -> returned
 phoneAcceptRefusal
     body 7e507395
     calls audit
