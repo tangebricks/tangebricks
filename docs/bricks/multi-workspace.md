@@ -35,7 +35,7 @@ No secrets.
 
 ## Conformance
 
-Behaviour test `bricks/multi-workspace/test/multi-workspace.test.ts`: executed and passed; 16 tests run, 0 skipped, 111 assertions. The checks are described in the [brick conformance kit](../brick-conformance-kit.md).
+Behaviour test `bricks/multi-workspace/test/multi-workspace.test.ts`: executed and passed; 17 tests run, 0 skipped, 121 assertions. The checks are described in the [brick conformance kit](../brick-conformance-kit.md).
 
 Skipped conformance checks:
 
