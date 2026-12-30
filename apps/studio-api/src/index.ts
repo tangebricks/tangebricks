@@ -87,6 +87,7 @@ import {
   studioProjectSecret,
 } from "./project-signing.ts";
 import { studioTelemetryScope } from "./telemetry-scope.ts";
+import { isTestOrDevelopmentEnvironment } from "./test-environment.ts";
 import { resolveConnectionWorkspace, resolveProjectPreviewWorkspace } from "./project-workspace.ts";
 import { createConnectedProjectRoutes } from "./routes/connected-projects.ts";
 import { createChangeRoutes } from "./routes/changes.ts";
@@ -417,12 +418,6 @@ const runtimeRegistry = buildRegistryFromCatalog(shippedCatalog);
  */
 export const defaultStudioRuntimeExecutors: Executors = buildExecutorsFromCatalog(shippedCatalog);
 const productionStudioRuntimeExecutors: Executors = buildExecutorsFromCatalog(shippedCatalog, { environment: "production" });
-
-/** PX_ENVIRONMENT "test" or "development": where test hooks such as a caller-set clock are honoured. */
-function isTestOrDevelopmentEnvironment(environment: string | undefined): boolean {
-  const value = (environment ?? "").trim().toLowerCase();
-  return value === "test" || value === "development";
-}
 
 /**
  * The executors for one request. The default map is built with the request's `PX_ENVIRONMENT`, and any map
