@@ -17,10 +17,11 @@ export function CloudflareAccessLeft({ children }: { children: ReactNode }) {
   );
 }
 
-export function CloudflareAuthorizationsLink() {
+/** `short`: beside a toast's text, which a long label leaves no room. */
+export function CloudflareAuthorizationsLink({ short = false }: { short?: boolean }) {
   return (
     <ExternalLink href={CLOUDFLARE_AUTHORIZATIONS_URL} data-testid="cf-authorizations-link">
-      {CLOUDFLARE_SIGN_IN_COPY.leftLink}
+      {short ? CLOUDFLARE_SIGN_IN_COPY.leftLinkShort : CLOUDFLARE_SIGN_IN_COPY.leftLink}
     </ExternalLink>
   );
 }

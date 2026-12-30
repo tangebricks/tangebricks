@@ -132,4 +132,7 @@ test("story 16.6: on a phone the choice opens over the phone's page; a radio kee
   await expect(page.locator("main h1, main h2").first()).toBeFocused();
   // This Cloudflare did not confirm that the access ended.
   await expect(page.getByTestId("cf-access-left-toast").getByTestId("cf-authorizations-link")).toBeVisible();
+  // Its text has room beside the link.
+  const toast = (await page.getByTestId("cf-access-left-toast").boundingBox())!;
+  expect(toast.height).toBeLessThan(260);
 });

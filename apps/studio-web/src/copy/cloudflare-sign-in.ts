@@ -90,6 +90,7 @@ export const CLOUDFLARE_SIGN_IN_COPY = {
   leftAfterReturn: "Studio could not make sure that the access from this sign-in ended. Remove Studio at Cloudflare to end it.",
   leftUnsure: "If you are not sure that it worked, remove Studio at Cloudflare too.",
   leftLink: "Open your authorizations at Cloudflare",
+  leftLinkShort: "Open Cloudflare",
 } as const;
 
 /** Cloudflare's page where a person takes back what they gave to an app. */

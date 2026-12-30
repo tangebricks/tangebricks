@@ -55,7 +55,7 @@ export function CloudflareConnectHost() {
       description: CLOUDFLARE_SIGN_IN_COPY.leftAfterReturn,
       tone: "error",
       testId: "cf-access-left-toast",
-      action: () => <CloudflareAuthorizationsLink />,
+      action: () => <CloudflareAuthorizationsLink short />,
     });
   }, [accessLeft]);
 
