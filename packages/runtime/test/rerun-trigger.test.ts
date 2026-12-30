@@ -74,8 +74,11 @@ test("a run id is used once, and a run that kept no step data can't be rerun fro
   expect((await send("/__px/runs", "core.webhook", { runId, triggerPayload: { kind: "x" } }, true)).status).toBe(200);
   ran.length = 0;
   expect((await send("/__px/runs", "core.webhook", { runId }, true)).body.error?.code).toBe("RUN_ID_USED");
-  const res = await send("/__px/runs/rerun", "core.webhook", { sourceRunId: runId, fromNodeId: "b", triggerPayload: { kind: "y" } }, true);
-  expect([res.status, res.body.error?.code, ran]).toEqual([422, "UPSTREAM_OUTPUT_UNAVAILABLE", []]);
+  // Also after the app was told to keep step data again.
+  for (const production of [true, false]) {
+    const res = await send("/__px/runs/rerun", "core.webhook", { sourceRunId: runId, fromNodeId: "b", triggerPayload: { kind: "y" } }, production);
+    expect([res.status, res.body.error?.code, ran]).toEqual([422, "UPSTREAM_OUTPUT_UNAVAILABLE", []]);
+  }
 });
 
 test("a test of one step is not rerun", async () => {

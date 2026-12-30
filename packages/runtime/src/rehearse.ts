@@ -1096,15 +1096,14 @@ export async function executeWorkflowRerun(rawInput: WorkflowRerunInput, options
     }
   }
 
-  const keepsNoOutputs = (options.pxEnv ?? options.env?.PX_ENV) === "production" && String(options.env?.PX_CAPTURE_STEP_IO_IN_PROD).toLowerCase() === "false";
   for (const ancestorId of strictAncestors) {
     if (Object.hasOwn(seededOutputs, ancestorId)) {
       continue;
     }
     const succeededEvents = recordedEvents.filter((ev) => ev.nodeId === ancestorId && ev.status === "succeeded");
     const latestSucceeded = succeededEvents[succeededEvents.length - 1];
-    // An app told to keep no step data in production records every output as "{}".
-    if (!latestSucceeded || (keepsNoOutputs && latestSucceeded.outputPreview === "{}")) {
+    // An app told to keep no step data records "{}" for both; a run that keeps it always has something in the input.
+    if (!latestSucceeded || (latestSucceeded.inputPreview === "{}" && latestSucceeded.outputPreview === "{}")) {
       throw new UpstreamOutputUnavailableError(
         ancestorId,
         "missing_succeeded_output",

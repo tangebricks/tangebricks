@@ -510,6 +510,19 @@ export function createPinRoutes() {
     const redactedOutput = redactTelemetryPayload(rawOutput, {
       secretValues,
     });
+    // Redaction hides values, not field names, so a pin with a secret as a field's name is not stored.
+    const toStore = JSON.stringify(redactedOutput) ?? "";
+    if ([...secretValues].some((value) => value.length >= 8 && toStore.includes(JSON.stringify(value).slice(1, -1)))) {
+      return c.json(
+        {
+          error: {
+            code: "SECRET_NOT_PINNABLE",
+            message: "This output has a secret value as the name of a field, so it can't be pinned. The pin was not changed.",
+          },
+        },
+        422,
+      );
+    }
 
     const stub = getBlueprintStub(c.env, project);
     const putRes = await stub.fetch(`http://blueprint-do/pins?project=${encodeURIComponent(project)}`, {

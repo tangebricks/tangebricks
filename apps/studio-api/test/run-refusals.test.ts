@@ -294,8 +294,9 @@ describe("the input of a step test, and pins", () => {
       },
       CONN_KEY,
     );
-    const res = await pin(w, JSON.stringify({ output: { echoed: "sent with stored_value_1234", stored_value_1234: 1 }, sourceRunId: "stored_value_1234" }));
+    const res = await pin(w, JSON.stringify({ output: { echoed: "sent with stored_value_1234" }, sourceRunId: "stored_value_1234" }));
     expect(res.status, res.text).toBe(200);
+    expect((await pin(w, JSON.stringify({ output: { nested: { stored_value_1234: 1 } } }))).body.error?.code).toBe("SECRET_NOT_PINNABLE");
     expect(res.text + JSON.stringify(await pins(w))).not.toContain("stored_value_1234");
   });
 });

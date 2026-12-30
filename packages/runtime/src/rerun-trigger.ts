@@ -47,15 +47,12 @@ export const stepsReadBy = (data: unknown): ReadonlySet<string> => new Set(pills
 function readsHidden(pill: ParsedPillExpression, outputs: Readonly<Record<string, unknown>>, payload: unknown): boolean {
   const path = pill.token.split(".").map((part) => part.trim());
   const start = pill.sourceKind === "steps" ? 3 : 2;
-  const read = resolveStepExpressions(pill.raw, outputs, payload);
-  if (hasHidden(read)) return true;
+  if (hasHidden(resolveStepExpressions(pill.raw, outputs, payload))) return true;
   for (let end = start; end < path.length; end += 1) {
     const above = resolveStepExpressions(`{{${path.slice(0, end).join(".")}}}`, outputs, payload);
     if (typeof above === "string" && above.includes(HIDDEN)) return true;
   }
-  // A field name that was hidden itself: what is missing may be that field.
-  const source = pill.sourceKind === "steps" ? outputs[pill.nodeId!] : payload;
-  return read === undefined && /\[REDACTED[^"]*":/.test(JSON.stringify(source) ?? "");
+  return false;
 }
 
 /** The first reused step whose output has a hidden value that a step of the rerun reads by an expression, or null. */
