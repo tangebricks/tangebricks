@@ -43,6 +43,7 @@ import { inboxTargetOf } from "./inbox-events.ts";
 import { authorizeOrgTokenCustody } from "./org-token-custody.ts";
 import { DEPLOYMENT_OF_PROJECT_ORG, refuseConnectingProject } from "./project-org.ts";
 import { findRestorePoint } from "./restore-points.ts";
+import { openVaultValue } from "./root-keys.ts";
 import {
   environmentChangedMeanwhile,
   recordDeploymentStep,
@@ -197,7 +198,6 @@ import {
   recordOnboardingFunnelEvent,
   recordStudioOnboardingEvent,
   revokeDeployToken,
-  rotateDeployTokenKek,
   sealDeployToken,
   upsertProjectDeployEnvironments,
 } from "./security/token-vault.ts";
@@ -212,7 +212,6 @@ import type {
   ProjectEnvironmentTargetRecord,
   RevokeDeployTokenOptions,
   RevokeDeployTokenResult,
-  RotateKekResult,
   SealDeployTokenInput,
   StudioOnboardingEvent,
   StudioOnboardingStep,
@@ -410,7 +409,6 @@ export {
   resolveStudioAuthSession,
   resolveStudioCaller,
   revokeDeployToken,
-  rotateDeployTokenKek,
   sealDeployToken,
   upsertProjectDeployEnvironments,
   verifyCloudflareToken,
@@ -509,7 +507,6 @@ export type {
   ProjectEnvironmentTargetRecord,
   RevokeDeployTokenOptions,
   RevokeDeployTokenResult,
-  RotateKekResult,
   SealDeployTokenInput,
   SealedSecretRecord,
   StarterTemplateDescriptor,
@@ -2658,7 +2655,6 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         iv_b64: string;
       }>();
 
-    const vaultKeySecret = c.env.PX_VAULT_KEY ?? c.env.BETTER_AUTH_SECRET;
     const configuredSecretValues: Record<string, string> = {
       ...bodyData?.secrets,
     };
@@ -2681,7 +2677,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const secretsLeftOut: Array<{ ref: string; savedFor: string }> = []; // story 14.27: saved for another environment
     for (const row of vaultRows.results ?? []) {
       try {
-        const plain = await decryptSecretValue(row.ciphertext_b64, row.iv_b64, vaultKeySecret);
+        const plain = await openVaultValue(c.env, row.ciphertext_b64, row.iv_b64);
         const check = isLivePaymentCredential(`${row.ref}:${row.label}:${row.app_or_brick}`, plain);
         if (check.blocked) {
           return c.json(

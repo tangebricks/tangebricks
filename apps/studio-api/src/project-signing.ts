@@ -6,6 +6,9 @@
 //
 // An app that was deployed before projects had ids keeps working with the secrets it was given until its environment is
 // next deployed: the project's own record of that environment says which those are.
+//
+// Story 16.10: the same goes for a new root secret. While the one before it is set as PX_TELEMETRY_SECRET_OLD, Studio also
+// accepts what was derived from that, and appsToDeployAgain says how many apps may still hold it.
 import { heldProjectOf, projectGone } from "./held-project.ts";
 import type { HeldProject } from "./held-project.ts";
 import type { D1Like } from "@tangebricks/sdk";
@@ -20,7 +23,7 @@ import { orgStoppedSql } from "./suspension-sql.ts";
 /** What the id of a project made by a Studio that gave no ids starts with; it is given on first use. */
 const MADE_BEFORE_IDS = "before-";
 
-type SigningEnv = { STUDIO_DB: D1Like; PX_TELEMETRY_SECRET?: string };
+type SigningEnv = { STUDIO_DB: D1Like; PX_TELEMETRY_SECRET?: string; PX_TELEMETRY_SECRET_OLD?: string };
 /** `stopped`: its organization is suspended, or everybody in it is. */
 type ProjectId = { orgId: string; uniqueId: string; stopped?: boolean };
 
@@ -37,6 +40,13 @@ export function requireTelemetrySecret(env: { PX_TELEMETRY_SECRET?: string }): s
 function rootSecretOf(env: SigningEnv): string | null {
   const root = env.PX_TELEMETRY_SECRET;
   return typeof root === "string" && root.trim().length > 0 ? root : null;
+}
+
+/** The root secrets an app's secrets may come from, the current one first; none when Studio has no current one. */
+function rootSecretsOf(env: SigningEnv): string[] {
+  const root = rootSecretOf(env);
+  const old = env.PX_TELEMETRY_SECRET_OLD;
+  return root === null ? [] : old?.trim() && old !== root ? [root, old] : [root];
 }
 
 /** The project that has this name now, or null. */
@@ -105,6 +115,15 @@ async function secretsFor(db: D1Like, root: string, project: string, id: Project
 /** The bindings above by the name a deploy records their hashes under, with what each is derived for. */
 const DEPLOYED_AS = { "control-plane": "PX_TELEMETRY_SECRET", "telemetry-webhook": "PX_TELEMETRY_WEBHOOK_SECRET" } as const;
 
+/** The hash the last deploy kept of a binding's value, when its record can be read. */
+function recordedHash(deployedStateJson: string | null, binding: string): string | undefined {
+  try {
+    return (JSON.parse(deployedStateJson ?? "{}") as { secretHashes?: Record<string, string> } | null)?.secretHashes?.[binding];
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * The secret an older Studio made from the project's name, when the project's app still holds it in `envName` (in any
  * environment when none is given); otherwise null. See the top of this file.
@@ -124,24 +143,24 @@ async function secretFromName(
   const binding = DEPLOYED_AS[p.purpose];
   for (const row of environments.results ?? []) {
     if (p.envName !== undefined && row.env_name !== p.envName) continue;
-    let recorded: string | undefined;
-    try {
-      recorded = (JSON.parse(row.deployed_state_json ?? "{}") as { secretHashes?: Record<string, string> } | null)?.secretHashes?.[binding];
-    } catch {
-      continue;
-    }
+    const recorded = recordedHash(row.deployed_state_json, binding);
     if (recorded && recorded === (await secretValueHashes(p.root, p.project, row.env_name, { [binding]: secret }))[binding]) return secret;
   }
   return null;
 }
 
-/** What to sign a request to the project's deployed app with, in the order to try: the second only after a 401. */
+/** What to sign a request to the project's deployed app with, in the order to try: the next only after a 401. */
 export async function secretsToCallApp(env: SigningEnv, project: string, orgId: string, envName: string): Promise<string[]> {
-  const root = rootSecretOf(env);
-  if (root === null) return [];
+  const roots = rootSecretsOf(env);
+  if (roots.length === 0) return [];
   const id = await heldProjectId(env.STUDIO_DB, project, orgId);
-  const older = await secretFromName(env, { root, project, id, purpose: "control-plane", envName });
-  return [(await secretsFor(env.STUDIO_DB, root, project, id)).controlPlane, ...(older ? [older] : [])];
+  const secrets: string[] = [];
+  for (const root of roots) {
+    secrets.push((await secretsFor(env.STUDIO_DB, root, project, id)).controlPlane);
+    const older = await secretFromName(env, { root, project, id, purpose: "control-plane", envName });
+    if (older) secrets.push(older);
+  }
+  return secrets;
 }
 
 /**
@@ -153,15 +172,48 @@ export async function reporterOf(
   project: string,
   signedWith: (secret: string) => Promise<boolean>,
 ): Promise<HeldProject | null | "not-configured" | "suspended"> {
-  const root = rootSecretOf(env);
-  if (root === null) return "not-configured";
+  const roots = rootSecretsOf(env);
+  if (roots.length === 0) return "not-configured";
   const id = await projectIdOf(env.STUDIO_DB, project);
   if (!id) return null;
-  const known =
-    (await signedWith(await deriveProjectSecret(root, signingName(project, id), "telemetry-webhook"))) ||
-    (await secretFromName(env, { root, project, id, purpose: "telemetry-webhook", matches: signedWith })) !== null;
+  let known = false;
+  for (const root of roots) {
+    known ||=
+      (await signedWith(await deriveProjectSecret(root, signingName(project, id), "telemetry-webhook"))) ||
+      (await secretFromName(env, { root, project, id, purpose: "telemetry-webhook", matches: signedWith })) !== null;
+  }
   if (known && id.stopped) return "suspended"; // said only to the project's own app
   return known ? heldProjectOf(env.STUDIO_DB, project, id) : null;
+}
+
+/**
+ * How many deployed apps are not known to hold a secret made from the current root secret: each needs one more deploy. An app
+ * whose record does not say counts too. Null when no older root secret is set.
+ */
+export async function appsToDeployAgain(env: SigningEnv): Promise<number | null> {
+  const [root, old] = rootSecretsOf(env);
+  if (!root || !old) return null;
+  let count = 0;
+  for (let after = -1; ;) {
+    const page = await env.STUDIO_DB.prepare(
+      `SELECT project_environments.rowid AS id, project_environments.project_id AS project, env_name, deployed_state_json, projects.org_id, unique_id
+       FROM project_environments JOIN projects ON projects.project_id = project_environments.project_id AND projects.org_id = project_environments.org_id
+       WHERE project_environments.rowid > ? AND deployed_rev IS NOT NULL ORDER BY project_environments.rowid LIMIT 200`,
+    )
+      .bind(after)
+      .all<{ id: number; project: string; env_name: string; deployed_state_json: string | null; org_id: string; unique_id: string | null }>();
+    const rows = page.results ?? [];
+    for (const row of rows) {
+      const name = DEPLOYED_AS["control-plane"];
+      const secret =
+        row.unique_id && (await deriveProjectSecret(root, signingName(row.project, { orgId: row.org_id, uniqueId: row.unique_id }), "control-plane"));
+      const holds =
+        secret && recordedHash(row.deployed_state_json, name) === (await secretValueHashes(root, row.project, row.env_name, { [name]: secret }))[name];
+      if (!holds) count += 1;
+    }
+    if (rows.length < 200) return count;
+    after = rows.at(-1)!.id;
+  }
 }
 
 /** The project of a request that `orgId` was authorized for, to run or to write reports of; 404 when the name is not its any more. */

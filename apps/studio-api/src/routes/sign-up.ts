@@ -12,6 +12,7 @@ import type { StudioApiEnv } from "../blueprint-do.ts";
 import { OPERATOR_LOG, asOperator, recorded } from "../operator-log.ts";
 import * as controls from "../sign-up-controls.ts";
 import { usageOverview } from "../usage-limits.ts";
+import { createKeyRoutes } from "./root-keys.ts";
 import { createSuspensionRoutes } from "./suspensions.ts";
 
 type Ctx = Context<{ Bindings: StudioApiEnv }>;
@@ -32,7 +33,7 @@ const DEPLOY_PATH = /^\/api\/projects\/[^/]+\/(sandbox\/(deploy|promote-to-byoc)
  * What a person with an unconfirmed address may still send: signing in and out, and confirming it. Also the operator routes
  * below, which check for an operator themselves: a Studio whose email fails must not keep its operator from the switches.
  */
-const WITHOUT_CONFIRMED_EMAIL = /^\/api\/(auth\/|me\/email\/|sign-up\/|admin\/sign-up(\/|$)|admin\/switches\/|admin\/suspensions(\/|$))/;
+const WITHOUT_CONFIRMED_EMAIL = /^\/api\/(auth\/|me\/email\/|sign-up\/|admin\/sign-up(\/|$)|admin\/switches\/|admin\/suspensions(\/|$)|admin\/keys(\/|$))/;
 /** Signing in to an app saves a credential, and it does so on GET too. */
 const CHANGES_ON_GET = /^\/api\/(projects\/[^/]+\/)?connections\/oauth\//;
 
@@ -224,5 +225,6 @@ export function createSignUpRoutes(): Hono<{ Bindings: StudioApiEnv }> {
   );
 
   router.route("/", createSuspensionRoutes());
+  router.route("/", createKeyRoutes());
   return router;
 }

@@ -2,7 +2,8 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
 import { createStudioApiApp, getStudioControlPlane } from "../src/index.ts";
 import type { StudioApiEnv } from "../src/index.ts";
-import { createStudioTokenResolver, rotateDeployTokenKek } from "../src/security/token-vault.ts";
+import { resealStoredValues } from "../src/root-keys.ts";
+import { createStudioTokenResolver } from "../src/security/token-vault.ts";
 import { signInStandIn, tokenRefOfStandIn } from "../src/security/cloudflare-stand-in.ts";
 import { currentAccess } from "../src/security/cloudflare-sign-in.ts";
 
@@ -333,9 +334,8 @@ describe("connecting Cloudflare by signing in", () => {
     const s = await studio();
     const next = "the-next-key-of-the-vault-0123456789abcdef";
     const from = Number(s.env.PX_TOKEN_KEK_VERSION ?? 1);
-    const rotate = () =>
-      rotateDeployTokenKek(rawEnv.STUDIO_DB, { fromKekVersion: from, fromKek: s.env.PX_TOKEN_KEK!, toKekVersion: from + 1, toKek: next, orgId: s.orgId });
     const after = { ...s.env, PX_TOKEN_KEK: next, PX_TOKEN_KEK_VERSION: String(from + 1), PX_TOKEN_KEK_MAP: { [from]: s.env.PX_TOKEN_KEK! } };
+    const rotate = async () => (await resealStoredValues(after)).tables.deploy_tokens;
 
     // The change comes while Cloudflare makes the new tokens: they are saved with the old key, and open with the key map.
     const ref = await s.connect();
@@ -345,34 +345,31 @@ describe("connecting Cloudflare by signing in", () => {
     expect((await currentAccess(after, ref)).accessToken).toBe(renewed.accessToken);
     // Changing the key again takes the row that was left, so the old key can go.
     s.cf.state.onRenewed = async () => {};
-    expect((await rotate()).rotatedTokenRefs).toEqual([ref]);
+    expect(await rotate()).toMatchObject({ moved: 1, left: 0 });
     expect((await currentAccess({ ...after, PX_TOKEN_KEK_MAP: {} }, ref)).accessToken).toBe(renewed.accessToken);
 
     // The renewal ends between the key change's read and its write: the old key is not written over the new tokens.
     const second = await s.connect();
     await s.age(second, 0);
     let once = true;
+    let writing = false;
     const slow = {
       prepare: (sql: string) => {
         const statement = rawEnv.STUDIO_DB.prepare(sql);
-        if (!sql.includes("SET wrapped_dek = ?")) return statement;
-        return {
-          bind: (...values: unknown[]) => ({
-            run: async () => (once && ((once = false), await currentAccess(s.env, second)), statement.bind(...values).run()),
-          }),
-        };
+        if (sql.includes("SET wrapped_dek = ?")) writing = true;
+        return statement;
       },
-      batch: (statements: never[]) => rawEnv.STUDIO_DB.batch(statements),
-    } as unknown as Parameters<typeof rotateDeployTokenKek>[0];
-    const rotated = await rotateDeployTokenKek(slow, {
-      fromKekVersion: from,
-      fromKek: s.env.PX_TOKEN_KEK!,
-      toKekVersion: from + 1,
-      toKek: next,
-      orgId: s.orgId,
-    });
-    // It looks again, and takes the new tokens too.
-    expect(rotated.rotatedTokenRefs).toEqual([second]);
+      batch: async (statements: never[]) => {
+        if (writing && once) {
+          once = false;
+          await currentAccess(s.env, second);
+        }
+        return rawEnv.STUDIO_DB.batch(statements);
+      },
+    } as unknown as StudioApiEnv["STUDIO_DB"];
+    // It says that one is left, and the next call takes the new tokens too.
+    expect((await resealStoredValues({ ...after, STUDIO_DB: slow })).tables.deploy_tokens).toMatchObject({ moved: 0, left: 1 });
+    expect(await rotate()).toMatchObject({ moved: 1, left: 0 });
     expect((await currentAccess({ ...after, PX_TOKEN_KEK_MAP: {} }, second)).accessToken).toMatch(/^ACCESS-/);
   });
 

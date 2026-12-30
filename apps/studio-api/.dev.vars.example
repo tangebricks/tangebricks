@@ -6,6 +6,11 @@ PX_VAULT_KEY=replace-with-32-plus-random-characters
 PX_CONN_KEY=replace-with-32-plus-random-characters
 PX_TOKEN_KEK=replace-with-32-plus-random-characters
 PX_TELEMETRY_SECRET=replace-with-32-plus-random-characters
+# Optional: the key before the current one, only while a key is being replaced. See docs/running-a-studio.md, "Keys".
+# PX_VAULT_KEY_OLD=
+# PX_CONN_KEY_OLD=
+# PX_TOKEN_KEK_OLD=
+# PX_TELEMETRY_SECRET_OLD=
 # Optional: GitHub sign-in is enabled only when both are set.
 # GITHUB_CLIENT_ID=
 # GITHUB_CLIENT_SECRET=

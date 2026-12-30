@@ -335,8 +335,8 @@ export function createTelemetryRoutes() {
 
     const pull = async (secret: string) => fetch(pullUrl.toString(), { method: "GET", headers: await signControlPlaneRequest(secret, "GET", pullUrl) });
     let pullRes = await pull(signWith[0]!);
-    // Story 14.37: an app that was not deployed since the upgrade still checks with the secret it was deployed with.
-    if (pullRes.status === 401 && signWith[1]) pullRes = await pull(signWith[1]);
+    // Stories 14.37 and 16.10: an app that was not deployed since still checks with the secret it was deployed with.
+    for (const older of signWith.slice(1)) if (pullRes.status === 401) pullRes = await pull(older);
 
     if (!pullRes.ok) {
       return c.json(

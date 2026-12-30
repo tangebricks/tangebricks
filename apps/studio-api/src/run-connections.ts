@@ -2,7 +2,8 @@
 // given more than Test Step: the project's own rows (its workspace's or the shared ones), never one saved for production, and
 // every stored value redacted. A run also names the steps it may use a connection for: the ones the person was shown first.
 import type { D1Like } from "@tangebricks/sdk";
-import { ensureConnectionsTable, unsealConnectionCredentials } from "@tangebricks/runtime";
+import { ensureConnectionsTable } from "@tangebricks/runtime";
+import { connectionKeyOf, openConnectionForRun } from "./root-keys.ts";
 import { collectSecretStringsFromValue } from "@tangebricks/telemetry";
 import type { OAuthClientLookup } from "@tangebricks/runtime";
 import type { StudioApiEnv } from "./blueprint-do.ts";
@@ -168,16 +169,16 @@ export async function storedConnectionsFor(
   secretValues: Set<string>,
 ): Promise<{ bindings: Record<string, unknown>; options: { separateProduction: true; oauthClients: OAuthClientLookup } }> {
   const { db, project } = held;
-  const connKey = env.PX_CONN_KEY ?? env.PX_VAULT_KEY ?? env.BETTER_AUTH_SECRET;
+  const connKey = connectionKeyOf(env);
   await ensureConnectionsTable(db);
   await correctProductionConnections(db, project);
   const rows = await db
-    .prepare("SELECT ciphertext_b64, iv_b64 FROM px_connections WHERE project_id = ?")
+    .prepare("SELECT rowid AS id, ciphertext_b64, iv_b64 FROM px_connections WHERE project_id = ?")
     .bind(project)
-    .all<{ ciphertext_b64: string; iv_b64: string }>();
+    .all<{ id: number; ciphertext_b64: string; iv_b64: string }>();
   for (const row of rows.results ?? []) {
     try {
-      const credentials = await unsealConnectionCredentials(row.ciphertext_b64, row.iv_b64, connKey);
+      const credentials = await openConnectionForRun(env, db, row);
       addCredentialValues(credentials as Record<string, unknown>, secretValues);
     } catch {
       // A value that can't be opened can't be used by the run either.

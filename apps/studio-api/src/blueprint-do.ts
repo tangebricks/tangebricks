@@ -128,6 +128,12 @@ export interface StudioApiEnv extends SignUpSettings {
   PX_TOKEN_KEK?: string;
   PX_TOKEN_KEK_VERSION?: string;
   PX_TOKEN_KEK_MAP?: Record<number, string>;
+  /** Story 16.10: the key before the current one, while stored values are sealed again (root-keys.ts, docs/running-a-studio.md). */
+  PX_VAULT_KEY_OLD?: string;
+  PX_CONN_KEY_OLD?: string;
+  PX_TOKEN_KEK_OLD?: string;
+  /** Story 16.10: accepted beside the current one until every app is deployed again (project-signing.ts). */
+  PX_TELEMETRY_SECRET_OLD?: string;
   PX_TELEMETRY_SECRET?: string;
   /** Story 0.21: per-bucket rate-limit overrides, JSON `{ "<bucket>": { "limit": n, "windowSeconds": n } }` (see @tangebricks/sdk rateLimit). */
   PX_RATE_LIMITS?: string;

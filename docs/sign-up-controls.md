@@ -64,7 +64,7 @@ A suspended person:
 - can sign in and out, and sees one page that says their account is suspended and, with `PX_STUDIO_CONTACT`, how to ask about it. Everything else is refused, on the pages, through the API and for their agents;
 - loses their live connections at once;
 - cannot use a token they made for somebody else, bring people in with an invitation they sent, or have something run that they approved. Another member can make a new token, send the invitation again or approve again;
-- cannot make a new account with the same address, also when the old one was deleted. With another address they can, unless your Studio is invite-only. This rests on `BETTER_AUTH_SECRET`: when you change that secret, addresses of accounts deleted before are free again.
+- cannot make a new account with the same address, also when the old one was deleted. With another address they can, unless your Studio is invite-only. This rests on `BETTER_AUTH_SECRET`: when you change that secret, addresses of accounts deleted before are free again. For an account that still exists, [suspend the person once more](running-a-studio.md#the-other-keys).
 
 They cannot read or export their data while suspended, because a suspension is also what you use when somebody else got into the account. The data is still there. In many countries people have a right to a copy of their data, suspended or not. If someone asks you for it, check who they are, and end the suspension or give them the copy yourself.
 

@@ -27,7 +27,8 @@ import { SecretScopeSchema } from "../secret-scope.ts";
 import { secretUsesOf } from "../secret-uses.ts";
 import { auditOfWrite, changedMeanwhile, credentialsForConnection, readHeldSecret, signInRefusal, writeSecret, writeSecretRefs } from "../secret-writes.ts";
 import type { BlueprintWriteAnswer, SecretWrite } from "../secret-writes.ts";
-import { ensureConnectionsTable, unsealConnectionCredentials } from "@tangebricks/runtime";
+import { ensureConnectionsTable } from "@tangebricks/runtime";
+import { openConnection } from "../root-keys.ts";
 
 const UpsertConnectionBodySchema = z.object({
   ref: z.string().min(1).max(128),
@@ -359,10 +360,9 @@ export function createConnectionRoutes({ dataSchemas }: ConnectionRoutesOptions)
     if (!connectionWorkspace.ok) return connectionWorkspace.response;
     await ensureConnectionsTable(db);
     const held = await readHeldSecret(db, project, data.ref);
-    const connKeySecret = c.env.PX_CONN_KEY ?? c.env.PX_VAULT_KEY ?? c.env.BETTER_AUTH_SECRET;
     const authType = data.authType ?? held.kept?.authType ?? "apiKey";
     const envScope = data.envScope ?? held.kept?.envScope ?? "preview";
-    const next = await credentialsForConnection(held, { ref: data.ref, authType, value: data.value, credentials: data.credentials }, connKeySecret);
+    const next = await credentialsForConnection(held, { ref: data.ref, authType, value: data.value, credentials: data.credentials }, c.env);
     if (!next.ok) return c.json({ error: next.error }, next.status);
     const credentialsPayload = next.credentials;
 
@@ -512,11 +512,10 @@ export function createConnectionRoutes({ dataSchemas }: ConnectionRoutesOptions)
     }
 
     const nowIso = new Date().toISOString();
-    const connKeySecret = c.env.PX_CONN_KEY ?? c.env.PX_VAULT_KEY ?? c.env.BETTER_AUTH_SECRET;
     let status: "connected" | "expired" | "revoked" | "error" = pxRow.status === "revoked" ? "revoked" : "connected";
 
     try {
-      await unsealConnectionCredentials(pxRow.ciphertext_b64, pxRow.iv_b64, connKeySecret);
+      await openConnection(c.env, pxRow);
       if (pxRow.expires_at) {
         const expMs = Date.parse(pxRow.expires_at);
         if (Number.isFinite(expMs) && expMs <= Date.now()) {
@@ -618,7 +617,6 @@ export function createConnectionRoutes({ dataSchemas }: ConnectionRoutesOptions)
     const authType = body.authType ?? existing?.auth_type ?? "oauth2";
 
     const nowIso = new Date().toISOString();
-    const connKeySecret = c.env.PX_CONN_KEY ?? c.env.PX_VAULT_KEY ?? c.env.BETTER_AUTH_SECRET;
 
     if (body.value !== undefined || body.credentials !== undefined) {
       // New credentials replace this project's own connection; a ref this project does not hold is not found here.
@@ -639,7 +637,7 @@ export function createConnectionRoutes({ dataSchemas }: ConnectionRoutesOptions)
               ? { accessToken: valStr, tokenType: "Bearer", expiresAt: new Date(Date.now() + 3600_000).toISOString() }
               : undefined),
         },
-        connKeySecret,
+        c.env,
       );
       if (!next.ok) return c.json({ error: next.error }, next.status);
       const creds = next.credentials;

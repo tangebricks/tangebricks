@@ -6,15 +6,14 @@ import type { D1Like } from "@tangebricks/sdk";
 import type { StudioApiEnv } from "./blueprint-do.ts";
 import { getIntegrationOAuthConfig } from "./connection-oauth.ts";
 import type { HeldProject } from "./held-project.ts";
-import { decryptSecretValue, encryptSecretValue } from "./secrets-vault.ts";
+import { openVaultValue, vaultKeyOf } from "./root-keys.ts";
+import { encryptSecretValue } from "./secrets-vault.ts";
 
 export interface OAuthClientInfo {
   app: string;
   clientId: string;
   updatedAt: string;
 }
-
-const vaultKeyOf = (env: StudioApiEnv) => env.PX_VAULT_KEY ?? env.BETTER_AUTH_SECRET;
 
 /** The catalog's apps a person can sign in to: the only ones a client can be saved for. */
 export function signInApps(): string[] {
@@ -75,7 +74,7 @@ export async function openOAuthClient(env: StudioApiEnv, orgId: string, app: str
   if (!row) return null;
   let clientSecret: string;
   try {
-    clientSecret = await decryptSecretValue(row.ciphertext_b64, row.iv_b64, vaultKeyOf(env));
+    clientSecret = await openVaultValue(env, row.ciphertext_b64, row.iv_b64);
   } catch {
     throw new Error(`${OAUTH_CLIENT_UNREADABLE}: Studio can't read the saved OAuth client for "${app}". An owner or admin has to save it again.`);
   }
