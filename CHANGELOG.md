@@ -264,6 +264,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A checkout buys the plan as it was offered** (subscription-plans 5.0.0). If a plan's interval was changed while a checkout was
+  open, the payment gave the new interval at the old amount: 900 for a month became a year, and a paid year could become a
+  month. The order now keeps the interval and the plan credits it was started with. Open checkouts from before the upgrade
+  still complete. Migration 0007 only adds columns and an index. The checkout also answers `replaces_plan` when the payment
+  would end another paid plan early: show it to your customer. Guide: [subscription-plans](docs/bricks/subscription-plans.md).
 - **A free switch between paid plans stays within one interval** (subscription-plans 5.0.0, a major). `POST
   /subscriptions/change` compared the bare prices, so a customer on a plan of 9000 a year could switch for free to one of 4900 a
   month for the rest of the year. A switch from a paid plan to a priced one with another interval (monthly, yearly, paid once) now
