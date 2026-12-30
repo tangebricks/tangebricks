@@ -285,8 +285,8 @@ export async function exchange(
   if (!judged.ok) {
     // Paused, not over. The token endpoint has no code for that (RFC 6749 section 5.2). `invalid_grant` would make a client
     // throw its tokens away, and `unauthorized_client` its registration too, so the general one is used, with the reason in words.
-    if (!judged.ends) return { ok: false, error: "invalid_request", description: judged.message };
-    return invalidGrant(await endGrant(db, row, "no_longer_allowed"));
+    if (!judged.ends) return { ok: false, error: "invalid_request", description: judged.message, unknown: foreign };
+    return invalidGrant(await endGrant(db, row, "no_longer_allowed"), foreign);
   }
 
   const access = await mint(secret, "access", id);

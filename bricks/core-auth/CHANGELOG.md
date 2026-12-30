@@ -52,8 +52,8 @@
 
 - `createAuthRoutes` takes `connectedApps` (capability `connected-apps`, story 14.10): signing out other sessions, or one of
   them, then also ends the apps connected in those sessions, and so do Better Auth's own three revoke endpoints. mcp-oauth
-  provides it; nothing changes without it. A password reset, a password change that signs the others out, and an email change
-  end every connected app in the batch that ends the sessions; a refused change ends none.
+  provides it; nothing changes without it. A password reset, a password change that signs the others out, an email change, and
+  two-factor turned on or off end every connected app in the same batch; a refused change ends none.
 - A sign-in that renews the stored format of a password keeps its salt, so that a connected app can tell it from a new password.
   Every newly set password has a new salt, as before.
 

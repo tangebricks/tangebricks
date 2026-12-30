@@ -1,6 +1,8 @@
 import { APIError } from "better-auth/api";
 import { withD1Retry } from "@tangebricks/sdk";
 import type { ConnectedAppsEnder, D1Like, hashedSessionDatabase } from "@tangebricks/sdk";
+import { revokeWithApps } from "./connected-apps.ts";
+import type { Revoking } from "./connected-apps.ts";
 import { endAccessStatements } from "./end-access.ts";
 import { dropLinkOfOtherEmail } from "./provider-links.ts";
 
@@ -42,6 +44,8 @@ export interface AccountWriteRules {
   emailChangeSession: string | undefined;
   /** Ends the apps connected to the account, in the batch that ends its sessions. */
   connectedApps: ConnectedAppsEnder | undefined;
+  /** Set for a request to one of the endpoints that revoke sessions, when apps can be connected. */
+  revoking: Revoking | undefined;
 }
 
 const UNPROVEN = `EXISTS (SELECT 1 FROM "user" WHERE "id" = ? AND "emailVerified" = 0)`;
@@ -169,8 +173,28 @@ export function checkedWrites(database: Database, db: D1Like, rules: AccountWrit
   };
 
   return (options) => {
+    /** Before Better Auth deletes revoked sessions, they go together with the apps connected in them. */
+    const revoke = async (inner: Adapter, query: { model: string; where: unknown }): Promise<void> => {
+      if (query.model !== "session" || !rules.revoking) return;
+      const row = rules.revoking.what === "one" ? ((await inner.findOne(query as never)) as Row | null) : null;
+      await revokeWithApps(db, rules.revoking, row ? String(row.id) : null);
+    };
     const wrap = (inner: Adapter): Adapter => ({
       ...inner,
+      findMany: <T>(query: Parameters<Adapter["findMany"]>[0]) =>
+        // Better Auth takes a failed read of the session to delete for "none there" and says it was revoked.
+        inner.findMany<T>(query).catch((error: unknown) => {
+          if (rules.revoking) rules.revoking.failed = true;
+          throw error;
+        }),
+      delete: async (query: { model: string; where: unknown }) => {
+        await revoke(inner, query);
+        return inner.delete(query as never);
+      },
+      deleteMany: async (query: { model: string; where: unknown }) => {
+        await revoke(inner, query);
+        return inner.deleteMany(query as never);
+      },
       create: async (input: { model: string; data: Row }) => {
         const { model, data } = input;
         if (model === "account" && data.providerId === "credential" && typeof data.password === "string") {

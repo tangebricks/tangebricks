@@ -89,11 +89,11 @@ export function registerTokenRoutes(router: Hono<McpOAuthEnv>, options: McpOAuth
 
     const resource = resourceOf(c.req.raw);
     if (form.resource !== undefined && form.resource !== resource)
-      return oauthError(c, 400, "invalid_target", "A token of this app is for its own MCP address only");
+      return refuseUnknown(c, () => oauthError(c, 400, "invalid_target", "A token of this app is for its own MCP address only"));
     let input: Parameters<typeof exchange>[2];
     if (kind === "code") {
       if (!/^[A-Za-z0-9._~-]{43,128}$/.test(form.code_verifier!))
-        return oauthError(c, 400, "invalid_request", "code_verifier must be 43 to 128 unreserved characters");
+        return refuseUnknown(c, () => oauthError(c, 400, "invalid_request", "code_verifier must be 43 to 128 unreserved characters"));
       input = {
         kind,
         value,

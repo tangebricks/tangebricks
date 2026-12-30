@@ -7,6 +7,7 @@ import { createGrant, endOwnGrant, judgeStanding, listWorkspacesOf, newGrantId, 
 import type { GrantScope } from "./grants.ts";
 import { fromOwnPage, issuerOf, readForm, resourceOf, signedIn, singleValues } from "./http.ts";
 import type { McpOAuthEnv, McpOAuthRouteOptions, SignedIn } from "./http.ts";
+import { recordEnding } from "./endings.ts";
 import { FORM_TTL_MS, firstAnswer } from "./limits.ts";
 import { html, message, page } from "./page.ts";
 import type { Markup } from "./page.ts";
@@ -194,7 +195,7 @@ export function registerConsentRoutes(router: Hono<McpOAuthEnv>, options: Requir
       first = await firstAnswer(db, sent);
     } catch (error) {
       console.error("mcp-oauth: the connection was not made, because its form could not be marked as answered:", error);
-      return refused("The connection was not made. Try again.", 503);
+      return refused("The connection was not made. Start again in the client.", 503);
     }
     if (!first)
       return message("Sent already", "This page was answered already, and one answer makes one connection. To connect again, start again in the client.", 409);
@@ -236,6 +237,8 @@ export function registerConsentRoutes(router: Hono<McpOAuthEnv>, options: Requir
       console.error("mcp-oauth: the connection was taken back, because it could not be recorded:", error);
       // Should this fail too, the row is over with its code, a minute from now.
       await endOwnGrant(db, who.userId, id).catch(() => null);
+      // The record may be there all the same, with only its answer lost: then its end belongs beside it.
+      await recordEnding(options.audit, db, { id, workspaceId, userId: who.userId, reason: "not_recorded" });
       return refused("The connection could not be recorded, so it was not made. Start again in the client.", 503);
     }
     return returnPage(asked, code, issuerOf(c.req.raw));

@@ -5,7 +5,7 @@ import { allowedOriginsFromEnv, createHttpGuard, isOriginAllowed, withD1Retry } 
 import type { AccountDeletionGuard, ConnectedAppsEnder, TransactionalEmailSender } from "@tangebricks/sdk";
 import { PASSKEY_MANAGE_PATHS, createBetterAuth, normalizeAuthHeaders, passkeyRelyingParty } from "./auth.ts";
 import type { AuthEnv } from "./auth.ts";
-import { registerNativeRevocation } from "./connected-apps.ts";
+import { registerNativeRevocation, revokingOf } from "./connected-apps.ts";
 import { passkey as passkeyPlugin } from "@better-auth/passkey";
 import { authSubpath, blockedAuthPath, passwordsDisabledBody, resolveAuthProfile } from "./profile.ts";
 import { requireAuth, type AuthAppEnv } from "./middleware.ts";
@@ -424,7 +424,12 @@ export function createAuthRoutes(options: AuthRoutesOptions = {}): Hono<AuthAppE
     const res = await auth.handler(new Request(c.req.url, { method: "POST", headers, body: JSON.stringify({ ...body, revokeOtherSessions: false }) }));
     if (!res.ok) return res;
     try {
-      await withD1Retry(() => c.env.DB.batch(endAccessStatements(c.env.DB, current.user.id, current.session.id)));
+      await withD1Retry(() =>
+        c.env.DB.batch([
+          ...endAccessStatements(c.env.DB, current.user.id, current.session.id),
+          ...(options.connectedApps?.allButStatements(c.env.DB, current.user.id, "") ?? []),
+        ]),
+      );
     } catch {
       // The password did change, so this is not an error; the caller has to sign the others out again.
       console.error("core-auth: password changed, but the other sessions were not revoked: REVOKE_FAILED");
@@ -444,9 +449,16 @@ export function createAuthRoutes(options: AuthRoutesOptions = {}): Hono<AuthAppE
   });
 
   // Story 14.8: the second step of a sign-in, and a user's own two-factor settings.
-  registerTwoFactorRoutes(router, { sessionDuration, passwords, backgroundOf: waitUntilOf, ...(options.mailer ? { mailer: options.mailer } : {}) });
+  registerTwoFactorRoutes(router, {
+    sessionDuration,
+    passwords,
+    backgroundOf: waitUntilOf,
+    ...(options.mailer ? { mailer: options.mailer } : {}),
+    ...(options.connectedApps ? { connectedApps: options.connectedApps } : {}),
+  });
 
-  if (options.connectedApps) registerNativeRevocation(router, options.connectedApps, authSubpath);
+  if (options.connectedApps)
+    registerNativeRevocation(router, options.connectedApps, authSubpath, (c) => readSession(createBetterAuth(c.env, c.req.url, sessionDuration), c));
 
   // Better Auth's own endpoints (sign-in/up, OAuth, password reset, session management). Their answers, errors included,
   // keep Better Auth's shape (`{ code, message }`), which its client library reads; the routes above are this brick's.
@@ -457,9 +469,11 @@ export function createAuthRoutes(options: AuthRoutesOptions = {}): Hono<AuthAppE
     const sub = authSubpath(c.req.path);
     const passkey = sub?.startsWith("/passkey/") && passkeysWorkHere(c.env, c.req.url) ? passkeyPlugin : undefined;
     let pending: PendingSecondFactor | undefined;
+    const revoking = revokingOf(c.req.raw);
     const auth = createBetterAuth(c.env, c.req.url, sessionDuration, c.req.raw.headers, {
       passwords,
       onSecondFactorRequired: (p) => (pending = p),
+      ...(revoking ? { revoking } : {}),
       ...(options.mailer ? { mailer: options.mailer } : {}),
       ...(background ? { background } : {}),
       ...(passkey ? { passkey } : {}),

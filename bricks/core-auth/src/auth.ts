@@ -9,6 +9,7 @@ import { emailOTP } from "better-auth/plugins/email-otp";
 import { magicLink } from "better-auth/plugins/magic-link";
 import { allowedOriginsFromEnv, hardenedBetterAuthOptions, hashedSessionDatabase, readSessionCookie, sessionCookieSecure, withD1Retry } from "@tangebricks/sdk";
 import type { AuthUser, ConnectedAppsEnder, D1Like, TransactionalEmail, TransactionalEmailSender } from "@tangebricks/sdk";
+import type { Revoking } from "./connected-apps.ts";
 import { printDevSignInCode } from "./dev-sign-in-code.ts";
 import { hashPassword, verifyPasswordHash } from "./password.ts";
 import { checkedProvidersPlugin, configuredSocialProviders, linkRefusal, refuseUnverifiedEmail } from "./social-sign-in.ts";
@@ -96,6 +97,7 @@ export interface AuthEmailOptions {
   emailChangeSession?: string;
   /** Ends the apps connected to the account with the sessions that a change of password or email ends. */
   connectedApps?: ConnectedAppsEnder;
+  revoking?: Revoking;
   /**
    * Story 14.8: told when a sign-in passed its first step but the user has two-factor on. No session was made; the caller
    * answers with a challenge. Without it Better Auth's own 403 TWO_FACTOR_REQUIRED stands.
@@ -538,6 +540,7 @@ export function createBetterAuth(
         onNewUser,
         signingOut: () => signingOut,
         connectedApps: email.connectedApps,
+        revoking: email.revoking,
         madeUnproven: (userId) => madeUnproven.has(userId),
         provenBy: () => provenBy,
         emailChangeSession: email.emailChangeFor ? email.emailChangeSession : undefined,

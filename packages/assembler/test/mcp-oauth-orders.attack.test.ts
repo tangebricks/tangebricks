@@ -9,6 +9,7 @@ import {
   PASSWORD,
   REDIRECT,
   answer,
+  authenticatorCode,
   authorizeParams,
   codeFrom,
   consent,
@@ -64,7 +65,7 @@ async function restore(): Promise<void> {
   const clear = ["mcpo_grants", "px_rate_limits", ...[...TABLES].reverse()].map((table) => db.prepare(`DELETE FROM "${table}"`));
   await db.batch([...clear, ...rows]);
 }
-const { everyOrder, holding } = ordersOf(db, restore);
+const { everyOrder, holding, stepping } = ordersOf(db, restore);
 
 beforeAll(async () => {
   let bob: Person;
@@ -112,6 +113,7 @@ const ENDINGS: Record<string, () => Step> = {
   "a password reset": () => step(null, "POST", "/api/auth/reset-password", { token: RESET, newPassword: NEXT }),
   "signing out everywhere else": () => step(laptop, "POST", "/api/auth/sessions/revoke-others"),
   "signing out everywhere else, by Better Auth's own route": () => step(laptop, "POST", "/api/auth/revoke-other-sessions"),
+  "signing everything out, by Better Auth's own route": () => step(laptop, "POST", "/api/auth/revoke-sessions"),
   "signing that session out": () => step(laptop, "DELETE", `/api/auth/sessions/${carol.sessionId}`),
   "leaving the workspace": () => step(alice, "DELETE", `/api/workspaces/${ws}/members/${carol.id}`),
 };
@@ -264,6 +266,57 @@ describe("the change of the account and the end of its connections are one write
   });
 });
 
+describe("Better Auth's own revoke routes end sessions and connections together, or neither", () => {
+  for (const path of ["/api/auth/revoke-other-sessions", "/api/auth/revoke-sessions", "/api/auth/revoke-session"])
+    test(path, async () => {
+      const sessions = async () =>
+        Number((await db.prepare(`SELECT COUNT(*) AS n FROM "session" WHERE "id" = ?`).bind(carol.sessionId).first<{ n: number }>())!.n);
+      const bearer = /session_token=([^;.]+)/.exec(decodeURIComponent(carol.cookie))![1]!;
+      const [clientId, { challenge }] = [await newClient(), await pkce()];
+      // Every step fails once in turn, until the request gets through without a failure.
+      let failures = 0;
+      for (let nth = 1; ; nth++) {
+        await restore();
+        await codeFrom(await consent(carol, ws, clientId, challenge));
+        let steps = 0;
+        const DB = stepping(async () => {
+          if (++steps === nth) throw new Error("not now");
+        });
+        const res = await step(laptop, "POST", path, path.endsWith("session") ? { token: bearer } : {})(DB);
+        expect(await count(), `step ${nth}: ${res.status} ${res.text}`).toBe(await sessions());
+        if (res.status === 200) expect(await count(), `step ${nth}`).toBe(0);
+        else failures++;
+        if (steps < nth) break;
+      }
+      expect(failures).toBeGreaterThan(1);
+    });
+});
+
+describe("two-factor turned on and off again", () => {
+  test("does not bring an idle connection back, and a password change with it on removes the rows", async () => {
+    const connected = async () => {
+      const [clientId, { verifier, challenge }] = [await newClient(), await pkce()];
+      return (await redeem(await codeFrom(await consent(carol, ws, clientId, challenge)), clientId, verifier)).json.access_token as string;
+    };
+    const post = async (path: string, body: unknown = {}) => {
+      const res = await step(carol, "POST", path, body)(db);
+      expect(res.status, `${path} ${res.text}`).toBe(200);
+      return JSON.parse(res.text) as Json;
+    };
+    await run("DELETE FROM two_factor");
+    const access = await connected();
+    const { secret } = await post("/api/auth/two-factor/setup");
+    await post("/api/auth/two-factor/enable", { code: await authenticatorCode(secret as string) });
+    expect(await count()).toBe(0);
+    await connected();
+    await post("/api/auth/change-password", { currentPassword: PASSWORD, newPassword: NEXT, revokeOtherSessions: true });
+    expect(await count()).toBe(0);
+    await connected();
+    await post("/api/auth/two-factor/disable", { code: await authenticatorCode(secret as string, 1) });
+    expect([await count(), await works(access)]).toEqual([0, 401]);
+  });
+});
+
 describe("one approval, one recorded connection", () => {
   const connectedRows = async () =>
     Number((await db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action = 'mcp.app_connected'").first<{ n: number }>())!.n);
@@ -320,6 +373,19 @@ describe("one approval, one recorded connection", () => {
       await run("ALTER TABLE audit_away RENAME TO audit_events");
     }
     expect([await count(), await connectedRows()]).toEqual([0, 0]);
+    // Recorded, but the answer was lost: the connection is taken back, and that is recorded too.
+    let lost = false;
+    const DB = stepping(
+      async () => {},
+      async (sql) => {
+        if (lost || !/^\s*INSERT INTO "?audit_events/i.test(sql)) return;
+        lost = true;
+        throw new Error("the answer was lost");
+      },
+    );
+    expect((await form("/api/mcp-oauth/authorize", await openForm(), carol)(DB)).status).toBe(503);
+    expect([lost, await count(), await connectedRows()]).toEqual([true, 0, 1]);
+    expect((await recordedEndings()).map(([, reason]) => reason)).toEqual(["not_recorded"]);
   });
 });
 
@@ -337,6 +403,13 @@ test("client ids are free, so a genuine token of another connection counts for t
     tries.push(await post("/api/mcp-oauth/revoke", { token: json.refresh_token, client_id: await stranger() }));
   }
   expect(tries).toEqual([400, 200, 400, 429]);
+  // The address is used up, so these are refused by it too, whatever else is wrong with them.
+  const wrong = { grant_type: "refresh_token", refresh_token: json.refresh_token as string, resource: "https://other.example/mcp" };
+  expect(await post("/api/mcp-oauth/token", { ...wrong, client_id: await stranger() })).toBe(429);
+  await run("UPDATE mw_workspaces SET suspended = 1 WHERE id = ?", ws);
+  const [other, proof] = [await stranger(), { grant_type: "refresh_token", refresh_token: json.refresh_token as string }];
+  expect(await post("/api/mcp-oauth/token", { ...proof, client_id: other })).toBe(429);
+  await run("UPDATE mw_workspaces SET suspended = 0 WHERE id = ?", ws);
   expect(await post("/api/mcp-oauth/token", { grant_type: "refresh_token", refresh_token: json.refresh_token, client_id: clientId })).toBe(200);
   expect(await recordedEndings()).toEqual([]);
 });
