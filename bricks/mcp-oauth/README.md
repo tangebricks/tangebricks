@@ -34,21 +34,26 @@ sign in again. After "Allow", a page of the app goes on to the client by itself,
 | What happens | Effect |
 |---|---|
 | The person leaves the workspace, even if they join again | ends |
-| Password, email or two-factor changes; the account is deleted | ends (a sign-in that renews the stored format of an old password counts as a change) |
+| Password, email or two-factor changes; the account is deleted | ends (a sign-in that only renews the stored format of an old password changes nothing) |
 | The session it was allowed in is revoked, or all others are signed out | ends |
 | A spent refresh token is used again, or a spent code by its own client with the right verifier | ends, for whoever holds a copy |
 | The role is lowered | the lower role at once |
 | The workspace is suspended, or requires two-factor the person has not set up | refused until that changes; the client keeps its tokens |
 | An ordinary sign-out | stays |
 
-After a change of password, email, two-factor or membership a connection is refused from its next use on. Until then it is
-still in the list and counts toward the 50.
+A connection ends with the write that makes the change: a code or refresh under way at that moment gets no tokens. A password
+reset, a password change that signs the other sessions out, an email change and two-factor turned on or off also remove its row.
+After any other of these changes the row stays until its next use: until then it is in the list and counts toward the 50.
+
+The consent page can be answered once, within ten minutes. An answer sent twice makes one connection, and the second one gets a
+page that says so. A connection is recorded in the audit trail before its code leaves the app; when that fails, it is taken back.
 
 Two refreshes at the same moment with the same token count as a copy, so a client must not run them in parallel.
 
 The audit trail records `mcp.app_connected` and `mcp.app_disconnected`. When the person did not end it themselves, the second
 one has a `reason`: `code_used_again`, `refresh_token_used_again`, `failed_exchange`, `expired`, `no_longer_allowed` (found at its next
-use) or `ended_by_client`. Connections that end together with a revoked session, an account or a workspace get no row of their own.
+use) `ended_by_client` or `not_recorded` (the connection was taken back
+at once, because its record failed). Connections that end together with a revoked session, an account or a workspace get no row of their own.
 
 ## Request limits
 
@@ -56,7 +61,7 @@ use) or `ended_by_client`. Connections that end together with a revoked session,
 |---|---|---|
 | `mcp-oauth-register-ip` | registrations, per address | 600 in 10 minutes |
 | `mcp-oauth-authorize-user`, `mcp-oauth-consent-user` | the consent page opened, and answered, per person (per address while signed out) | 300 in 10 minutes, 20 an hour |
-| `mcp-oauth-unknown-ip` | token and revoke requests without a client id, code or token of this app, per address | 300 in 10 minutes |
+| `mcp-oauth-unknown-ip` | token and revoke requests without a client id, code or token of this app, with one of no connection of that client, or for another address or with a malformed verifier; per address | 300 in 10 minutes |
 | `mcp-oauth-exchange-connection` | codes, and refreshes, per connection and client | 60 in 10 minutes |
 | `mcp-oauth-revoke-token` | requests to end a connection, per token and client | 20 in 10 minutes |
 | `mcp-oauth-access-ip` | `/mcp` requests with a made-up token, per address | 600 a minute |
@@ -64,7 +69,9 @@ use) or `ended_by_client`. Connections that end together with a revoked session,
 | `mcp-key` | `/mcp` requests, per person and workspace | 120 a minute |
 
 A hosted client calls for all its users from a few addresses. So an address counts only for what the app did not issue, which
-is refused without a lookup; a genuine code or token counts for its own connection. Registration stores nothing, so its limit
+is refused without a lookup, and for a code or token that belongs to no connection of the client that sends it. A live connection's own correct requests
+never count for the address, and go through when the address is used up. A client whose connection has ended then gets 429 for up
+to ten minutes before it learns so. Registration stores nothing, so its limit
 is high: one new user a second from one address. People behind one address do share it, since nothing tells them apart yet. Change a number with `PX_RATE_LIMITS`, for example
 `{"mcp-oauth-register-ip":{"limit":2000,"windowSeconds":600}}`. When a request cannot be counted it is refused (503).
 

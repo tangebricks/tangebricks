@@ -121,6 +121,7 @@ export function registerAccountRoutes(router: Hono<AuthAppEnv>, options: Account
       mailer: options.mailer!,
       emailChangeFor: userId,
       emailChangeSession: id,
+      ...(options.connectedApps ? { connectedApps: options.connectedApps } : {}),
       ...(background ? { background } : {}),
     });
     const { headers } = normalizeAuthHeaders(c.req.raw.headers);

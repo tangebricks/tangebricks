@@ -60,6 +60,14 @@ const JOINS = (user: string, workspace: string) => `
   LEFT JOIN "user" u ON u."id" = ${user} LEFT JOIN "two_factor" tf ON tf."userId" = u."id"
   LEFT JOIN mw_members m ON m.user_id = ${user} AND m.workspace_id = ${workspace} LEFT JOIN mw_workspaces w ON w.id = m.workspace_id`;
 
+/** SQL that holds while everything in the stamp is as it was read into `s`, so a write can rest on it in its own statement. */
+const UNCHANGED = (user: string, workspace: string) => `EXISTS (
+  SELECT 1 FROM "user" u JOIN mw_members m ON m.user_id = u."id" LEFT JOIN "two_factor" tf ON tf."userId" = u."id"
+  WHERE u."id" = ${user} AND m.workspace_id = ${workspace} AND m.joined_at IS ? AND u."email" IS ? AND u."emailVerified" IS ?
+    AND (SELECT a."password" FROM "account" a WHERE a."userId" = u."id" AND a."providerId" = 'credential' LIMIT 1) IS ?
+    AND tf."enabledAt" IS ? AND CASE WHEN tf."enabledAt" IS NULL THEN NULL ELSE tf."secret" END IS ?)`;
+const unchangedValues = (s: Standing) => [s.joined_at, s.email, s.email_verified, s.password, s.two_factor_at, s.two_factor_secret];
+
 async function findGrant(db: D1Like, column: "id" | "access_hash", value: string): Promise<(GrantRow & Standing) | null> {
   return readWithTwoFactorRule((rule) =>
     // tenant-lint: allow a connection is found by its id from a signed token or by its token's hash; the row says which workspace it belongs to
@@ -78,11 +86,21 @@ export async function readStanding(db: D1Like, userId: string, workspaceId: stri
 }
 
 /**
+ * What of a stored password says that it is another one: its salt, which every newly set password gets and which core-auth
+ * keeps when it only renews the format of the hash. A hash of a format not known here counts whole.
+ */
+function passwordMark(hash: string | null): string | null {
+  if (hash === null) return null;
+  const known = /^(?:([0-9a-f]{32}):[0-9a-f]+|v2\$scrypt\$[a-z0-9=,]+\$([0-9a-f]{32})\$[0-9a-f]+)$/.exec(hash);
+  return known ? `salt:${known[1] ?? known[2]}` : hash;
+}
+
+/**
  * One value over everything that must end a connection when it changes: the email and whether it is proven, the password,
  * two-factor (on, off, set up again) and when the person joined the workspace. Keyed, so it says nothing to a reader.
  */
-export async function securityStamp(secret: string, s: Standing): Promise<string> {
-  const parts = [s.email, Boolean(s.email_verified), s.password, s.two_factor_at, s.two_factor_secret, s.joined_at];
+async function securityStamp(secret: string, s: Standing): Promise<string> {
+  const parts = [s.email, Boolean(s.email_verified), passwordMark(s.password), s.two_factor_at, s.two_factor_secret, s.joined_at];
   return hex(await mac(secret, "stamp", parts));
 }
 
@@ -155,9 +173,8 @@ export interface NewGrant {
   scope: GrantScope;
   role: GrantRole;
   resource: string;
-  stamp: string;
-  /** As the registry gives it; null where an app's own member view has none. */
-  joinedAt: string | null;
+  /** What the person was judged on; the grant is stored only while it still holds. */
+  standing: Standing;
   challenge: string;
 }
 
@@ -165,7 +182,7 @@ export const newGrantId = () => `mcpg_${hex(crypto.getRandomValues(new Uint8Arra
 
 /**
  * Stores the grant and answers its code. One statement: it writes only while the approving session still exists, the
- * person is the same member as when judged, and they have fewer than MAX_GRANTS_PER_USER connections. Null otherwise.
+ * person's account and membership are as they were judged, and they have fewer than MAX_GRANTS_PER_USER connections. Null otherwise.
  */
 export async function createGrant(db: D1Like, secret: string, g: NewGrant, now: number): Promise<string | null> {
   // tenant-lint: allow clears the person's own ended connections in every workspace, as the limit counts them all; bound to their user_id
@@ -183,7 +200,7 @@ export async function createGrant(db: D1Like, secret: string, g: NewGrant, now: 
          security_stamp, code_challenge, code_hash, code_expires_at, expires_at, created_at)
        SELECT ?, m.workspace_id, m.user_id, s."id", ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
        FROM mw_members m JOIN "session" s ON s."userId" = m.user_id
-       WHERE m.workspace_id = ? AND m.user_id = ? AND m.joined_at IS ? AND s."id" = ? AND s."expiresAt" > ?
+       WHERE m.workspace_id = ? AND m.user_id = ? AND s."id" = ? AND s."expiresAt" > ? AND ${UNCHANGED("m.user_id", "m.workspace_id")}
          AND (SELECT COUNT(*) FROM mcpo_grants WHERE user_id = m.user_id) < ?
        RETURNING id`,
       [
@@ -194,7 +211,7 @@ export async function createGrant(db: D1Like, secret: string, g: NewGrant, now: 
         g.scope,
         g.role,
         g.resource,
-        g.stamp,
+        await securityStamp(secret, g.standing),
         g.challenge,
         code.hash,
         now + CODE_TTL_MS,
@@ -202,9 +219,9 @@ export async function createGrant(db: D1Like, secret: string, g: NewGrant, now: 
         now,
         g.workspaceId,
         g.userId,
-        g.joinedAt,
         g.sessionId,
         new Date(now).toISOString(),
+        ...unchangedValues(g.standing),
         MAX_GRANTS_PER_USER,
       ],
     )
@@ -218,13 +235,16 @@ interface IssuedTokens {
   expiresIn: number;
   scope: GrantScope;
 }
-export type ExchangeResult = { ok: true; tokens: IssuedTokens } | { ok: false; error: string; description: string; ended?: EndedGrant | null };
+export type ExchangeResult =
+  { ok: true; tokens: IssuedTokens } | { ok: false; error: string; description: string; ended?: EndedGrant | null; unknown?: boolean };
 
-const invalidGrant = (ended?: EndedGrant | null): ExchangeResult => ({
+/** `unknown`: the value is of no connection of this client, so the request is counted by its address as well. */
+const invalidGrant = (ended?: EndedGrant | null, unknown = false): ExchangeResult => ({
   ok: false,
   error: "invalid_grant",
   description: "This code or token is not valid: connect the app again",
   ...(ended ? { ended } : {}),
+  ...(unknown ? { unknown } : {}),
 });
 
 /**
@@ -232,6 +252,8 @@ const invalidGrant = (ended?: EndedGrant | null): ExchangeResult => ({
  * racing requests exactly one gets tokens. A genuine refresh token that is not the current one was used before: somebody
  * has a copy, and the whole connection ends (RFC 9700). A spent code ends it only when the client and the PKCE verifier are
  * right too: codes pass through addresses and logs, and whoever merely found one must not be able to end the connection.
+ * The same UPDATE holds only while the person's account and membership are as they were judged. When it finds nothing, all is
+ * read and judged once more: a password whose stored format was renewed in between ends nothing.
  */
 export async function exchange(
   db: D1Like,
@@ -241,18 +263,20 @@ export async function exchange(
     | { kind: "refresh"; value: string; clientId: string; scope?: string },
   resource: string,
   now: number,
+  again = false,
 ): Promise<ExchangeResult> {
   const id = await grantIdOf(secret, input.kind, input.value);
   const row = id ? await findGrant(db, "id", id) : null;
-  if (!id || !row || row.resource !== resource) return invalidGrant();
+  if (!id || !row || row.resource !== resource) return invalidGrant(null, true);
   const presented = await sha256Hex(input.value);
   const clientHash = await sha256Hex(input.clientId);
+  const foreign = clientHash !== row.client_hash;
   const challenge = input.kind === "code" ? base64url(await sha256(input.verifier)) : "";
   if (input.kind === "code" && presented !== row.code_hash)
-    return invalidGrant(clientHash === row.client_hash && challenge === row.code_challenge ? await endGrant(db, row, "code_used_again") : null);
-  if (input.kind === "refresh" && presented !== row.refresh_hash) return invalidGrant(await endGrant(db, row, "refresh_token_used_again"));
+    return invalidGrant(!foreign && challenge === row.code_challenge ? await endGrant(db, row, "code_used_again") : null, foreign);
+  if (input.kind === "refresh" && presented !== row.refresh_hash) return invalidGrant(await endGrant(db, row, "refresh_token_used_again"), foreign);
   if (input.kind === "refresh") {
-    if (clientHash !== row.client_hash) return invalidGrant();
+    if (foreign) return invalidGrant(null, true);
     const asked = (input.scope ?? row.scope).split(" ").filter(Boolean);
     if (asked.length === 0 || asked.some((s) => !row.scope.split(" ").includes(s)))
       return { ok: false, error: "invalid_scope", description: "A refresh cannot widen the scope: connect the app again" };
@@ -261,16 +285,16 @@ export async function exchange(
   if (!judged.ok) {
     // Paused, not over. The token endpoint has no code for that (RFC 6749 section 5.2). `invalid_grant` would make a client
     // throw its tokens away, and `unauthorized_client` its registration too, so the general one is used, with the reason in words.
-    if (!judged.ends) return { ok: false, error: "invalid_request", description: judged.message };
-    return invalidGrant(await endGrant(db, row, "no_longer_allowed"));
+    if (!judged.ends) return { ok: false, error: "invalid_request", description: judged.message, unknown: foreign };
+    return invalidGrant(await endGrant(db, row, "no_longer_allowed"), foreign);
   }
 
   const access = await mint(secret, "access", id);
   const refresh = await mint(secret, "refresh", id);
   const set = "access_hash = ?, access_expires_at = MIN(?, expires_at), refresh_hash = ?, refresh_expires_at = MIN(?, expires_at), last_used_at = ?";
   const values = [access.hash, now + ACCESS_TTL_MS, refresh.hash, now + REFRESH_TTL_MS, now];
-  const where = "client_hash = ? AND resource = ? AND security_stamp = ? AND expires_at > ?";
-  const bound = [id, row.workspace_id, clientHash, resource, row.security_stamp, now];
+  const where = `client_hash = ? AND resource = ? AND security_stamp = ? AND expires_at > ? AND ${UNCHANGED("mcpo_grants.user_id", "mcpo_grants.workspace_id")}`;
+  const bound = [id, row.workspace_id, clientHash, resource, row.security_stamp, now, ...unchangedValues(row)];
   const returning = "RETURNING scope, access_expires_at";
   const done =
     input.kind === "code"
@@ -289,9 +313,10 @@ export async function exchange(
           ])
           .first<{ scope: GrantScope; access_expires_at: number }>();
   if (!done) {
+    if (!again) return exchange(db, secret, input, resource, now, true);
     // Expired, lost a race for the same value, or a genuine code with a wrong verifier, client or address: all end it.
     const until = Math.min(row.expires_at, input.kind === "code" ? row.code_expires_at : Number(row.refresh_expires_at));
-    return invalidGrant(await endGrant(db, row, until <= now ? "expired" : "failed_exchange"));
+    return invalidGrant(await endGrant(db, row, until <= now ? "expired" : "failed_exchange"), foreign);
   }
   const expiresIn = Math.max(1, Math.floor((done.access_expires_at - now) / 1000));
   return { ok: true, tokens: { accessToken: access.value, refreshToken: refresh.value, expiresIn, scope: done.scope } };
@@ -388,8 +413,13 @@ export async function listWorkspacesOf(db: D1Like, userId: string): Promise<Arra
 }
 
 /** core-auth runs these in its own batch when it ends sessions (capability `connected-apps`). */
-export function endGrantsStatements(db: D1Like, userId: string, session: { only: string } | { allBut: string }): D1Statement[] {
+export function endGrantsStatements(
+  db: D1Like,
+  userId: string,
+  session: { only: string } | { allBut: string },
+  onlyIf = { sql: "1", values: [] as unknown[] },
+): D1Statement[] {
   const [op, id] = "only" in session ? ["=", session.only] : ["<>", session.allBut];
   // tenant-lint: allow ends the connections made in the person's revoked sessions, in every workspace; bound to their user_id
-  return [db.prepare(`DELETE FROM mcpo_grants WHERE user_id = ? AND session_id ${op} ?`).bind(userId, id)];
+  return [db.prepare(`DELETE FROM mcpo_grants WHERE user_id = ? AND session_id ${op} ? AND ${onlyIf.sql}`).bind(userId, id, ...onlyIf.values)];
 }
