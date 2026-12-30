@@ -4,6 +4,8 @@ A Studio you run for yourself needs none of this. Everything here is off until y
 
 Use it when people you do not all know can reach your Studio: it decides who may make an account, asks for a confirmed email address, keeps bots out, limits how much each person can use, lets you suspend a person or an organization, and gives you two switches for a bad day.
 
+How to keep such a Studio running, with alerts, a daily clean-up and a limit on what it costs, is in [Running a Studio for other people](running-a-studio.md).
+
 ## Settings
 
 Set these on the `studio-api` Worker.
@@ -142,10 +144,12 @@ Not limited here, because it costs you little: deploys to a person's own Cloudfl
 | Who threw a switch and when | `studio_switches` | Until it is undone |
 | Who is suspended: the id of the person or organization, the reason, which operator, when, a keyed digest of the person's address, and the ids of agent tokens they made | `studio_suspensions` | Until it is undone, also when the account is deleted |
 | Suspensions and undos: who did it, about which id, the reason | `studio_audit_logs` | For good |
-| Counters for the request limits, by digest | `px_rate_limits` | A day or so after the window ends |
-| With usage limits: which person made an organization, project or sandbox, for which organization and when | `studio_limit_uses` | Until the next time an operator reads the list after it is gone |
-| With usage limits: which person deployed to a sandbox or invited somebody (not whom), for which organization and when | `studio_limit_uses` | Two days, then until the next counted action or until an operator reads the list |
+| Counters for the request limits, by digest | `px_rate_limits` | Until the daily clean-up after two days. Without it, a day or so after the window ends, while Studio is in use. |
+| With usage limits: which person made an organization, project or sandbox, for which organization and when | `studio_limit_uses` | Until the daily clean-up after it is gone |
+| With usage limits: which person deployed to a sandbox or invited somebody (not whom), for which organization and when | `studio_limit_uses` | Two days, then until the daily clean-up |
 
-An entry whose time is over has no effect from that moment. It is deleted the next time somebody asks for a code or signs in while these settings are on, or an operator reads the list. If you turn the settings off, entries stay until their time is over and an operator reads the list. A Studio nobody uses deletes nothing by itself: call `GET /api/admin/sign-up` once a day if you promise people a date.
+An entry whose time is over has no effect from that moment. The [daily clean-up](running-a-studio.md#daily-clean-up) deletes it within a day. Turn that on if you promise people a date.
+
+Without the daily clean-up, such an entry goes only when somebody does something: the list and the codes when somebody asks for a code or signs in while these settings are on, the usage limits' rows of a day at the next counted action, and all of them when an operator calls `GET /api/admin/sign-up`.
 
 Email goes through Cloudflare. The bot check sends the visitor's network address to Cloudflare Turnstile.
