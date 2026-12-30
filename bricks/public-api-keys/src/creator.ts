@@ -1,5 +1,5 @@
 import type { D1Like, TwoFactorRuleImpact } from "@tangebricks/sdk";
-import { readWithTwoFactorRule, systemScope, twoFactorRuleCovers, usersWithTwoFactor } from "@tangebricks/sdk";
+import { madeDuringMembershipSql, readWithTwoFactorRule, systemScope, twoFactorRuleCovers, usersWithTwoFactor } from "@tangebricks/sdk";
 
 // A key acts for the person who made it and never gives more than they have now (stories 1.11 and 14.32). This module reads
 // a key together with its creator's membership, in one query, and says what stops it.
@@ -57,20 +57,15 @@ async function readWithColumns<T>(read: (has: Columns) => Promise<T>): Promise<T
 /** A membership's identity, always compared as text: a view may give a number, which changes its form on the way through D1. */
 const MEMBERSHIP_ID = "CAST(m.joined_at AS TEXT)";
 
-/** When the membership began, as a Julian day; a view may give Unix seconds or milliseconds. */
-const MEMBERSHIP_BEGAN =
-  "CASE WHEN typeof(m.joined_at) NOT IN ('integer', 'real') OR m.joined_at < 5373485 THEN julianday(m.joined_at) " +
-  "WHEN m.joined_at < 100000000000 THEN julianday(m.joined_at, 'unixepoch') ELSE julianday(m.joined_at / 1000.0, 'unixepoch') END";
-
 /**
- * Whether the creator's membership is the one the key was made in. A key from before migration 0004 has no `member_since`: it
- * then counts when it was made after the membership began, give or take 5 seconds, since the Worker's clock wrote one time and
- * the database's the other. Where the app's own `mw_members` view has no readable `joined_at`, memberships cannot be told apart
- * and the key counts, as before.
+ * Whether the creator's membership is the one the key was made in. A key from before migration 0004 has no
+ * `member_since`: it then counts when it was made after the membership began (the sdk's `madeDuringMembershipSql`). Where
+ * the app's own `mw_members` view has no readable `joined_at`, memberships cannot be told apart and the key counts, as
+ * before.
  */
 const SAME_MEMBERSHIP =
   `CASE WHEN m.joined_at IS NULL THEN 1 WHEN k.member_since IS NOT NULL THEN k.member_since = ${MEMBERSHIP_ID} ` +
-  `ELSE COALESCE(julianday(k.created_at) + 5.0 / 86400 >= ${MEMBERSHIP_BEGAN}, 1) END`;
+  `ELSE ${madeDuringMembershipSql("k.created_at", "m.joined_at")} END`;
 
 type KeyFilter = "k.key_hash = ? AND k.revoked = 0" | "k.workspace_id = ?" | "k.workspace_id = ? AND k.idempotency_key = ?";
 
