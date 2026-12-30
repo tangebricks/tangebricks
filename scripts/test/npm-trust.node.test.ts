@@ -40,15 +40,15 @@ function fakeNpm(options: { version?: string; loggedIn?: boolean; failTrust?: st
 }
 
 describe("pnpm npm:trust", () => {
-  test("TRUST_HELPER: without --apply it prints the 44 commands and runs nothing", async () => {
+  test("TRUST_HELPER: without --apply it prints the 45 commands and runs nothing", async () => {
     const { npm, calls } = fakeNpm();
     const lines: string[] = [];
     const result = await setUpTrust({ packages: names, apply: false, npm, sleep: async () => {}, log: (l) => lines.push(l) });
-    expect(names).toHaveLength(44);
-    expect(result.commands).toHaveLength(44);
+    expect(names).toHaveLength(45);
+    expect(result.commands).toHaveLength(45);
     expect(result.commands[0]).toBe(`npm trust github ${names[0]} --file release.yml --repo tangebricks/tangebricks --env npm-publish --allow-publish -y`);
-    expect(lines.slice(0, 44)).toEqual(result.commands);
-    expect(lines.at(-1)).toMatch(/dry run: 44 commands printed, nothing run/);
+    expect(lines.slice(0, 45)).toEqual(result.commands);
+    expect(lines.at(-1)).toMatch(/dry run: 45 commands printed, nothing run/);
     expect(calls).toEqual([]);
   });
 
@@ -58,7 +58,7 @@ describe("pnpm npm:trust", () => {
     const result = await setUpTrust({ packages: names, apply: true, npm, sleep: async (ms) => void sleeps.push(ms), log: () => {} });
     expect(result.failed).toEqual([]);
     expect(result.trusted).toEqual(names);
-    expect(sleeps).toEqual(Array(43).fill(TRUST_PAUSE_MS));
+    expect(sleeps).toEqual(Array(44).fill(TRUST_PAUSE_MS));
     const trustCalls = calls.filter((c) => c[1] === "github");
     expect(trustCalls).toEqual(names.map((n) => trustArgs(n)));
     expect(calls.filter((c) => c[1] === "list").map((c) => c[2])).toEqual(names);
@@ -79,7 +79,7 @@ describe("pnpm npm:trust", () => {
     const { npm } = fakeNpm({ failTrust: names[1], unlisted: names[2] });
     const result = await setUpTrust({ packages: names, apply: true, npm, sleep: async () => {}, log: () => {} });
     expect(result.failed.map((f) => f.name)).toEqual([names[1], names[2]]);
-    expect(result.trusted).toHaveLength(42);
+    expect(result.trusted).toHaveLength(43);
     expect(trustListed("repository tangebricks/tangebricks, workflow release.yml")).toBe(true);
     expect(trustListed("repository someone/else, workflow release.yml")).toBe(false);
   });

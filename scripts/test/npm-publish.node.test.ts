@@ -209,7 +209,7 @@ describe("versions and dist-tags", () => {
         "@tangebricks/telemetry",
       ].sort(),
     );
-    expect(publishList(repoRoot)).toHaveLength(44);
+    expect(publishList(repoRoot)).toHaveLength(45);
     expect(releaseVersionProblems([{ name: "@tangebricks/sdk", dir: "packages/sdk", version: "0.0.0" }], "0.6.0")).toEqual([
       "@tangebricks/sdk (packages/sdk) is at 0.0.0, not the release version 0.6.0",
     ]);

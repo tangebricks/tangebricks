@@ -54,10 +54,12 @@ Skipped conformance checks: none.
 
 ## Attack tests
 
-Cross-tenant attack suite: 58 cases over 9 routes, 0 failures. What it attacks: [threat model](../threat-model.md).
+Cross-tenant attack suite: 68 cases over 11 routes, 0 failures. What it attacks: [threat model](../threat-model.md).
 
 | Method | Route | Cases | Failures |
 | :-- | :-- | --: | :-- |
+| GET | `/.well-known/oauth-protected-resource/mcp` | 5 | 0 |
+| GET | `/.well-known/oauth-authorization-server` | 5 | 0 |
 | POST | `/api/mcp-oauth/register` | 6 | 0 |
 | GET | `/api/mcp-oauth/authorize` | 5 | 0 |
 | POST | `/api/mcp-oauth/authorize` | 7 | 0 |
@@ -72,6 +74,8 @@ Not attacked:
 
 | Method | Route | Attack | Reason |
 | :-- | :-- | :-- | :-- |
+| GET | `/.well-known/oauth-protected-resource/mcp` | UNAUTH | OAuth metadata (RFC 9728, RFC 8414): a client reads it before anybody has signed in; it names only this app's own addresses |
+| GET | `/.well-known/oauth-authorization-server` | UNAUTH | OAuth metadata (RFC 9728, RFC 8414): a client reads it before anybody has signed in; it names only this app's own addresses |
 | POST | `/api/mcp-oauth/register` | UNAUTH | OAuth endpoints called by the client program, not by a person: registration is open, stores nothing and is limited by address; for the others the code with its PKCE verifier or the token is the proof |
 | GET | `/api/mcp-oauth/authorize` | UNAUTH | the OAuth consent page: a request without a valid client is refused (400) before anybody is asked to sign in; signed out it shows only links to sign in and to this same request (mcp-oauth.attack.test.ts) |
 | POST | `/api/mcp-oauth/token` | UNAUTH | OAuth endpoints called by the client program, not by a person: registration is open, stores nothing and is limited by address; for the others the code with its PKCE verifier or the token is the proof |
