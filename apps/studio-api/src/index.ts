@@ -126,6 +126,7 @@ import {
 import type { AssembledSchema, ProjectDataSchemas, ProjectEnvironmentDataDescription } from "./project-data-store.ts";
 import { defaultSandboxIdFor } from "./project-purge.ts";
 import { claimEnvironment, heldBy, lastDeployOf, releaseEnvironmentClaim, withLiveMigrations, withMigrations } from "./deploy/environment-claim.ts";
+import { moveSandboxEnd, stillEndsAt } from "./sandbox-end.ts";
 import { claimSandboxDeploy, guardSandboxUpload, releaseUnstartedSandboxDeployClaim, sandboxDeployStarted } from "./sandbox-deploy-guard.ts";
 import type { SandboxPlatform } from "../../../packages/deploy/src/sandbox-dispatcher.ts";
 import { sandboxOrigin } from "../../../packages/deploy/src/sandbox-host.ts";
@@ -620,6 +621,7 @@ export async function pruneExpiredSandboxes(
     const expMs = Date.parse(row.expires_at);
     if (Number.isFinite(expMs) && expMs <= effectiveNowMs) {
       seenSandboxIds.add(row.sandbox_id);
+      if (!(await stillEndsAt(db, row))) continue;
       await driverFor(row.project_id).destroy({
         type: "platform-sandbox",
         sandboxId: row.sandbox_id,
@@ -630,9 +632,9 @@ export async function pruneExpiredSandboxes(
         .prepare(
           `UPDATE studio_sandboxes
            SET status = 'expired', destroyed_at = ?
-           WHERE sandbox_id = ?`,
+           WHERE sandbox_id = ? AND expires_at = ?`,
         )
-        .bind(nowIso, row.sandbox_id)
+        .bind(nowIso, row.sandbox_id, row.expires_at)
         .run();
       await recordStudioAuditLog(db, {
         orgId: row.org_id || "org_default",
@@ -3033,6 +3035,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           }
         }
 
+        await moveSandboxEnd(sandboxPlatform, sandboxId, expiresAt);
         await db
           .prepare(
             `INSERT INTO studio_sandboxes (
