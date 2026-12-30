@@ -267,7 +267,7 @@ export function createTelemetryRoutes() {
       return c.json({ error: authz.error }, authz.status);
     }
 
-    const body = (await c.req.json().catch(() => ({}))) as {
+    const body = ((await c.req.json().catch(() => null)) ?? {}) as {
       workerUrl?: unknown;
       env?: unknown;
       after?: number;

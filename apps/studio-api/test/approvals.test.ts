@@ -671,44 +671,69 @@ describe("AD-V8: approval binding, release on failure, and the other gated route
     expect((await call(`/api/projects/${w.project}/approvals`, { token: w.owner.token })).body.approvals).toEqual([]);
   });
 
-  it("an MCP sandbox deploy and promotion to BYOC need approvals; promotion is bound to the destination account and token", async () => {
-    const w = await world();
-    // Validation first: with no sandbox, the promotion is refused and no approval request is created.
-    const noSandbox = await call(`/api/projects/${w.project}/sandbox/promote-to-byoc`, { token: w.agent.token, body: {} });
-    expect(noSandbox.status).toBe(404);
-    expect((await call(`/api/projects/${w.project}/approvals`, { token: w.owner.token })).body.approvals).toEqual([]);
+  it.each(["a connected account", "no account yet", "a revoked token"])(
+    "an MCP sandbox deploy and promotion to BYOC need approvals; promotion is bound to the destination account and token (%s)",
+    async (before) => {
+      const w = await world();
+      // Validation first: with no sandbox, the promotion is refused and no approval request is created.
+      const noSandbox = await call(`/api/projects/${w.project}/sandbox/promote-to-byoc`, { token: w.agent.token, body: {} });
+      expect(noSandbox.status).toBe(404);
+      expect((await call(`/api/projects/${w.project}/approvals`, { token: w.owner.token })).body.approvals).toEqual([]);
 
-    const sbx = await call(`/api/projects/${w.project}/sandbox/deploy`, { token: w.agent.token, body: {} });
-    expect(sbx.status, JSON.stringify(sbx.body)).toBe(403);
-    expect(sbx.body.error.code).toBe("APPROVAL_REQUIRED");
-    const sbxId = sbx.body.error.approvalId as string;
-    expect((await approvalRow(w, sbxId))?.summary).toMatchObject({ secretNames: [], expiresAt: expect.stringMatching(/default/) });
-    await approve(w, sbxId);
-    const deployed = await call(`/api/projects/${w.project}/sandbox/deploy`, { token: w.agent.token, body: { approvalId: sbxId } });
-    expect(deployed.status, JSON.stringify(deployed.body)).toBe(200);
-    expect((await call(`/api/projects/${w.project}/sandbox/deploy`, { token: w.agent.token, body: { approvalId: sbxId } })).body.error.code).toBe(
-      "APPROVAL_USED",
-    );
+      const sbx = await call(`/api/projects/${w.project}/sandbox/deploy`, { token: w.agent.token, body: {} });
+      expect(sbx.status, JSON.stringify(sbx.body)).toBe(403);
+      expect(sbx.body.error.code).toBe("APPROVAL_REQUIRED");
+      const sbxId = sbx.body.error.approvalId as string;
+      expect((await approvalRow(w, sbxId))?.summary).toMatchObject({ secretNames: [], expiresAt: expect.stringMatching(/default/) });
+      await approve(w, sbxId);
+      const deployed = await call(`/api/projects/${w.project}/sandbox/deploy`, { token: w.agent.token, body: { approvalId: sbxId } });
+      expect(deployed.status, JSON.stringify(deployed.body)).toBe(200);
+      expect((await call(`/api/projects/${w.project}/sandbox/deploy`, { token: w.agent.token, body: { approvalId: sbxId } })).body.error.code).toBe(
+        "APPROVAL_USED",
+      );
 
-    const account = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
-    const promoteBody = { token: "cf_valid_token_promote_sbx_to_byoc_0123456789", accountId: account };
-    const first = await call(`/api/projects/${w.project}/sandbox/promote-to-byoc`, { token: w.agent.token, body: promoteBody });
-    expect(first.status, JSON.stringify(first.body)).toBe(403);
-    expect(first.body.error.code).toBe("APPROVAL_REQUIRED");
-    const id = first.body.error.approvalId as string;
-    const row = await approvalRow(w, id);
-    expect(row?.summary).toMatchObject({ accountId: account, deployProduction: false });
-    expect(JSON.stringify(row)).not.toContain(promoteBody.token);
-    await approve(w, id);
-    const otherToken = await call(`/api/projects/${w.project}/sandbox/promote-to-byoc`, {
-      token: w.agent.token,
-      body: { ...promoteBody, token: "cf_valid_token_promote_sbx_to_byoc_9999999999", approvalId: id },
-    });
-    expect(otherToken.status).toBe(409);
-    expect(otherToken.body.error.code).toBe("APPROVAL_STALE");
-    const promoted = await call(`/api/projects/${w.project}/sandbox/promote-to-byoc`, { token: w.agent.token, body: { ...promoteBody, approvalId: id } });
-    expect(promoted.status, JSON.stringify(promoted.body)).toBe(200);
-  });
+      const account = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
+      if (before === "no account yet") {
+        await studioDb.prepare("DELETE FROM project_environments WHERE project_id = ?").bind(w.project).run();
+        await studioDb.prepare("DELETE FROM deploy_tokens WHERE org_id = ?").bind(w.orgId).run();
+      } else if (before === "a revoked token") {
+        await studioDb.prepare("UPDATE deploy_tokens SET status = 'revoked' WHERE org_id = ?").bind(w.orgId).run();
+      }
+      const promoteBody = { token: "cf_valid_token_promote_sbx_to_byoc_0123456789", accountId: account };
+      const first = await call(`/api/projects/${w.project}/sandbox/promote-to-byoc`, { token: w.agent.token, body: promoteBody });
+      expect(first.status, JSON.stringify(first.body)).toBe(403);
+      expect(first.body.error.code).toBe("APPROVAL_REQUIRED");
+      const id = first.body.error.approvalId as string;
+      const row = await approvalRow(w, id);
+      expect(row?.summary).toMatchObject({ accountId: account, deployProduction: false });
+      expect(JSON.stringify(row)).not.toContain(promoteBody.token);
+      await approve(w, id);
+      const otherToken = await call(`/api/projects/${w.project}/sandbox/promote-to-byoc`, {
+        token: w.agent.token,
+        body: { ...promoteBody, token: "cf_valid_token_promote_sbx_to_byoc_9999999999", approvalId: id },
+      });
+      expect(otherToken.status).toBe(409);
+      expect(otherToken.body.error.code).toBe("APPROVAL_STALE");
+      let againId = id;
+      if (before === "a connected account") {
+        // The approval covers the SQL of the saved migrations: with another one the plan is not the approved plan.
+        const savePlan = (sql: string) =>
+          call(`/api/projects/${w.project}/environments/preview/plan`, { token: w.agent.token, body: { migrations: [{ name: "9900_x.sql", sql }] } });
+        expect((await savePlan("CREATE TABLE IF NOT EXISTS x_one (id TEXT);")).status).toBe(200);
+        const changedSql = await call(`/api/projects/${w.project}/sandbox/promote-to-byoc`, { token: w.agent.token, body: { ...promoteBody, approvalId: id } });
+        expect([changedSql.status, changedSql.body.error.code]).toEqual([409, "APPROVAL_STALE"]);
+        const again = await call(`/api/projects/${w.project}/sandbox/promote-to-byoc`, { token: w.agent.token, body: promoteBody });
+        againId = again.body.error.approvalId as string;
+        expect((await approvalRow(w, againId))?.summary.migrations).toContainEqual(expect.objectContaining({ name: "9900_x.sql", destructive: false }));
+        await approve(w, againId);
+      }
+      const promoted = await call(`/api/projects/${w.project}/sandbox/promote-to-byoc`, {
+        token: w.agent.token,
+        body: { ...promoteBody, approvalId: againId },
+      });
+      expect(promoted.status, JSON.stringify(promoted.body)).toBe(200);
+    },
+  );
 
   it("an MCP import needs an approval and shows the diff; a session user imports ungated", async () => {
     const w = await world();
