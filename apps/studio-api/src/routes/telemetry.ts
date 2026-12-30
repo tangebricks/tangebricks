@@ -23,6 +23,7 @@ import {
 } from "@tangebricks/telemetry";
 import type { RunRecord, StepEvent, StructuredLogEntry } from "@tangebricks/telemetry";
 import { isTenantWorkspaceId } from "@tangebricks/runtime";
+import { organizationSuspended } from "../suspensions.ts";
 
 export function createTelemetryRoutes() {
   const router = new Hono<{ Bindings: StudioApiEnv }>();
@@ -50,6 +51,7 @@ export function createTelemetryRoutes() {
     const rawBody = await c.req.raw.text();
     const reporter = await reporterOf(c.env, project, (secret) => verifyTelemetryWebhook(rawBody, signatureHeader, secret));
     if (reporter === "not-configured") return signingSecretNotConfigured();
+    if (reporter === "suspended") return c.json({ error: organizationSuspended(c.env) }, 403);
     if (!reporter) {
       return c.json(
         {

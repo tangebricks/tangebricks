@@ -496,3 +496,32 @@ test("a failed deploy that can't be logged says so in Studio's own log, without 
   expect(text).toContain("RangeError");
   expect(text).not.toContain("a-value-that-was-being-saved");
 });
+
+test.each(["person", "organization"] as const)("a suspended %s can't start a deploy or a rollback, or take over one that was cut off", async (kind) => {
+  const s = await changedApp();
+  await s.ok(s.deploy());
+  s.control.healthy = false;
+  s.control.code = "v3";
+  expect((await s.deploy()).status).toBe(502);
+  s.control.healthy = true;
+  // As a deploy that was cut off leaves it: the time it held the environment for has passed.
+  await s.db.prepare("UPDATE environment_deploy_claims SET lease_until = '2020-01-01T00:00:00.000Z'").run();
+  const { claim } = await s.recorded();
+  expect(claim).not.toBeNull();
+
+  const member = await s.db.prepare("SELECT user_id FROM studio_org_members WHERE org_id = ?").bind(s.orgId).first<{ user_id: string }>();
+  await s.db
+    .prepare("INSERT INTO studio_suspensions (kind, id, reason, suspended_at, suspended_by) VALUES (?, ?, 'test', '2026-01-01T00:00:00.000Z', 'operator')")
+    .bind(kind, kind === "person" ? member!.user_id : s.orgId)
+    .run();
+  const sent = s.fake.requests.length;
+  const promote = () => s.call(`/api/projects/${PROJECT}/environments/production/promote`, {});
+  const refused = [await s.deploy(), await s.deploy("production"), await promote(), await s.rollback()];
+  expect(refused.map((r) => code(r))).toEqual(Array(4).fill(kind === "person" ? "ACCOUNT_SUSPENDED" : "ORGANIZATION_SUSPENDED"));
+  expect(s.fake.requests.length).toBe(sent);
+  expect((await s.recorded()).claim).toEqual(claim);
+
+  await s.db.prepare("DELETE FROM studio_suspensions").run();
+  await s.ok(s.deploy());
+  await settled(s);
+});

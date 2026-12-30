@@ -83,8 +83,10 @@ export async function fetchAuthMe(): Promise<SessionCheck> {
   if (!res.ok) return { status: "unreachable", detail: `GET /api/auth/me answered ${res.status}` };
   try {
     const data = (await res.json()) as {
-      user?: { id: string; email?: string; name?: string; displayName?: string; confirmEmail?: boolean };
+      user?: { id: string; email?: string; name?: string; displayName?: string; confirmEmail?: boolean; suspended?: StudioUser["suspended"] };
       orgs?: StudioOrg[];
+      suspendedOrgs?: StudioUser["suspendedOrgs"];
+      contact?: string | null;
     };
     if (!data.user?.id) return { status: "signed-out" };
     return {
@@ -94,6 +96,8 @@ export async function fetchAuthMe(): Promise<SessionCheck> {
         email: data.user.email ?? "",
         name: data.user.name ?? data.user.displayName ?? data.user.email ?? "User",
         ...(data.user.confirmEmail ? { confirmEmail: true } : {}),
+        ...(data.user.suspended ? { suspended: data.user.suspended } : {}),
+        ...(data.suspendedOrgs?.length ? { suspendedOrgs: data.suspendedOrgs, suspendedOrgsContact: data.contact ?? null } : {}),
       },
       orgs: data.orgs ?? [],
     };

@@ -3,6 +3,7 @@ import type { StudioApiEnv } from "./blueprint-do.ts";
 import { defaultSandboxIdFor, purgeProjectState } from "./project-purge.ts";
 import { forgetSandboxDeploy, insertWithinLimits, sandboxConditions, sandboxRef, studioLimits } from "./usage-limits.ts";
 import type { LimitRefusal } from "./usage-limits.ts";
+import { orgStoppedSql, personSuspendedSql } from "./suspension-sql.ts";
 
 // Story 11.18 (security review round, finding M1): a sandbox deploy and a project delete must not overlap.
 //
@@ -164,6 +165,19 @@ class ProjectDeletedDuringDeployError extends Error {
   }
 }
 
+class SuspendedDuringDeployError extends Error {
+  readonly code = "DEPLOY_SUSPENDED";
+  constructor() {
+    super("The person or the organization was suspended while the sandbox deployed; nothing was uploaded");
+    this.name = "SuspendedDuringDeployError";
+  }
+
+  /** The answer app.onError sends for it. */
+  getResponse(): Response {
+    return Response.json({ error: { code: this.code, message: this.message } }, { status: 403 });
+  }
+}
+
 /**
  * Wraps the sandbox apply's step-start listener: right before the Worker upload step (`worker_bundle`), the project
  * must still be the deploying org's. If it is gone, or the slug now belongs to another org (deleted and created again
@@ -176,6 +190,8 @@ export function guardSandboxUpload(
     env: StudioApiEnv;
     project: string;
     orgId: string;
+    /** The person who deploys, or whom the agent acts for. */
+    userId: string;
     target: { dispatchNamespace: string; sandboxId: string };
     platform: { destroySandbox(dispatchNamespace: string, sandboxId: string): unknown };
   },
@@ -184,7 +200,12 @@ export function guardSandboxUpload(
   return async (step) => {
     if (step.stepName === "worker_bundle") {
       const db = input.env.STUDIO_DB;
-      const row = await db.prepare("SELECT org_id FROM projects WHERE project_id = ? LIMIT 1").bind(input.project).first<{ org_id: string }>();
+      const row = await db
+        .prepare(`SELECT org_id, (${orgStoppedSql("projects.org_id")} OR ${personSuspendedSql("?")}) AS suspended FROM projects WHERE project_id = ? LIMIT 1`)
+        .bind(input.userId, input.project)
+        .first<{ org_id: string; suspended: number }>();
+      // Story 16.7: suspended while it deployed. Nothing is uploaded; what was there stays.
+      if (row?.org_id === input.orgId && Number(row.suspended) === 1) throw new SuspendedDuringDeployError();
       if (!row || row.org_id !== input.orgId) {
         const heldByOther = await db
           .prepare("SELECT 1 AS hit FROM studio_sandboxes WHERE sandbox_id = ? AND org_id IS NOT ? LIMIT 1")

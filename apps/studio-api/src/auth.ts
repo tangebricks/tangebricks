@@ -23,6 +23,16 @@ import type { PurgeProjectStateOptions } from "./project-purge.ts";
 import { closeProjectSockets, closeSocketsOfEndedSessions } from "./socket-access.ts";
 import { insertWithinLimits, writeOrganization, writeProject } from "./usage-limits.ts";
 import type { LimitRefusal, UsageLimitSettings } from "./usage-limits.ts";
+import {
+  AUTH_WHILE_SUSPENDED,
+  accountSuspended,
+  orgOfPath,
+  organizationSuspended,
+  refreshSandboxes,
+  suspendNewTokenStatement,
+  suspendedNote,
+} from "./suspensions.ts";
+import { SUSPENDED_ORGS_OF_SESSION, orgStoppedSql, orgSuspendedSql, personSuspendedSql, tokenSuspendedSql } from "./suspension-sql.ts";
 
 export type StudioOrgRole = "owner" | "admin" | "builder" | "viewer";
 export type StudioOrgRoleInput = StudioOrgRole | "editor";
@@ -53,6 +63,8 @@ export type StudioCaller =
       displayName: string | null;
       sessionId: string;
       author: AuthorAttribution;
+      /** Story 16.7: those of their organizations that are suspended; absent when none is. */
+      suspendedOrgs?: string[];
     }
   | {
       kind: "mcp_token";
@@ -224,6 +236,10 @@ export async function resolveStudioAuthSession(
   user: StudioAuthUser | null;
   session: StudioAuthSession | null;
   presentedCredentials: boolean;
+  /** Story 16.7: an operator suspended this person. */
+  suspended?: true;
+  /** The person's organizations that are suspended; absent when none is. */
+  suspendedOrgs?: string[];
 }> {
   await ensureStudioD1Schema(env.STUDIO_DB);
   const { headers, presentedCredentials } = normalizeStudioAuthHeaders(request.headers);
@@ -244,9 +260,12 @@ export async function resolveStudioAuthSession(
   }
 
   // Also verify against D1 directly in case session expiry was modified in SQLite
-  const dbSession = await env.STUDIO_DB.prepare('SELECT "expiresAt" FROM "session" WHERE "id" = ? LIMIT 1')
+  const dbSession = await env.STUDIO_DB.prepare(
+    `SELECT s."expiresAt" AS "expiresAt", ${personSuspendedSql('s."userId"')} AS suspended, ${SUSPENDED_ORGS_OF_SESSION} AS suspended_orgs
+     FROM "session" s WHERE s."id" = ? LIMIT 1`,
+  )
     .bind(resolved.session.id)
-    .first<{ expiresAt: string }>();
+    .first<{ expiresAt: string; suspended: number; suspended_orgs: string | null }>();
   if (!dbSession) {
     return { user: null, session: null, presentedCredentials: true };
   }
@@ -255,6 +274,9 @@ export async function resolveStudioAuthSession(
     return { user: null, session: null, presentedCredentials: true };
   }
 
+  // An operator is never kept out, whatever an older row says: PX_PLATFORM_OPERATORS is set by whoever runs the Studio.
+  const suspended = Number(dbSession.suspended) === 1 && !isPlatformOperator(env, resolved.user.id);
+  const suspendedOrgs = JSON.parse(dbSession.suspended_orgs ?? "[]") as string[];
   const createdAtIso = resolved.user.createdAt instanceof Date ? resolved.user.createdAt.toISOString() : String(resolved.user.createdAt);
 
   return {
@@ -274,6 +296,8 @@ export async function resolveStudioAuthSession(
       expiresAt: expiresAtIso,
     },
     presentedCredentials: true,
+    ...(suspended ? { suspended } : {}),
+    ...(suspendedOrgs.length > 0 ? { suspendedOrgs } : {}),
   };
 }
 
@@ -310,7 +334,16 @@ async function recordMcpTokenUse(db: D1Like, tokenId: string, previous: string |
 export async function resolveStudioCaller(
   env: StudioApiEnv,
   request: Request,
-): Promise<{ ok: true; caller: StudioCaller } | { ok: false; status: 401; error: { code: string; message: string } }> {
+): Promise<
+  | { ok: true; caller: StudioCaller }
+  | {
+      ok: false;
+      status: 401;
+      error: { code: string; message: string };
+      /** Set when a suspended person signed in: for the few routes that still answer them (who they are, signing out). */
+      suspendedPerson?: Extract<StudioCaller, { kind: "session" }>;
+    }
+> {
   const db = env.STUDIO_DB;
   const { bearerToken, presentedCredentials } = normalizeStudioAuthHeaders(request.headers);
 
@@ -320,7 +353,8 @@ export async function resolveStudioCaller(
     const lookup = db
       .prepare(
         // The owner's current role comes with the token, in one read; no row in studio_org_members leaves it null.
-        `SELECT t.id, t.org_id, t.project_id, t.user_id, t.client_name, t.scopes, t.revoked_at, t.last_used_at, m.role AS owner_role
+        `SELECT t.id, t.org_id, t.project_id, t.user_id, t.client_name, t.scopes, t.revoked_at, t.last_used_at, m.role AS owner_role,
+           (${personSuspendedSql("t.user_id")} OR ${tokenSuspendedSql("t.id")}) AS person_suspended, ${orgSuspendedSql("t.org_id")} AS org_suspended
          FROM studio_mcp_tokens t
          LEFT JOIN studio_org_members m ON m.org_id = t.org_id AND m.user_id = t.user_id
          WHERE t.token_hash = ?
@@ -338,6 +372,8 @@ export async function resolveStudioCaller(
       revoked_at: string | null;
       last_used_at: string | null;
       owner_role: StudioOrgRole | null;
+      person_suspended: number;
+      org_suspended: number;
     }>(db, ensureStudioD1Schema, lookup);
 
     if (mcpTokenRow) {
@@ -375,6 +411,9 @@ export async function resolveStudioCaller(
           },
         };
       }
+
+      if (Number(mcpTokenRow.person_suspended) === 1) return { ok: false, status: 401, error: accountSuspended(env, "token") };
+      if (Number(mcpTokenRow.org_suspended) === 1) return { ok: false, status: 401, error: organizationSuspended(env) };
 
       const use = await recordMcpTokenUse(db, mcpTokenRow.id, mcpTokenRow.last_used_at);
       // Story 11.24: the first use only (the null-to-set UPDATE changed the row), so a race sends one frame.
@@ -419,22 +458,24 @@ export async function resolveStudioCaller(
 
   // 2. Check Better Auth session (cookie or bearer session token)
   if (presentedCredentials) {
-    const { user, session } = await resolveStudioAuthSession(env, request);
+    const { user, session, suspended, suspendedOrgs } = await resolveStudioAuthSession(env, request);
     if (user && session) {
-      return {
-        ok: true,
-        caller: {
-          kind: "session",
-          userId: user.id,
-          email: user.email,
-          displayName: user.displayName,
-          sessionId: session.id,
-          author: {
-            type: "human",
-            id: user.id,
-          },
+      const caller: Extract<StudioCaller, { kind: "session" }> = {
+        kind: "session",
+        userId: user.id,
+        email: user.email,
+        displayName: user.displayName,
+        sessionId: session.id,
+        author: {
+          type: "human",
+          id: user.id,
         },
+        ...(suspendedOrgs ? { suspendedOrgs } : {}),
       };
+      if (suspended) return { ok: false, status: 401, error: accountSuspended(env), suspendedPerson: caller };
+      // Every route of one organization has it in its address; routes of a project ask authorizeProjectAccess.
+      if (suspendedOrgs?.includes(orgOfPath(request) ?? "")) return { ok: false, status: 401, error: organizationSuspended(env) };
+      return { ok: true, caller };
     }
 
     return {
@@ -698,11 +739,17 @@ export async function chooseSessionCreateOrg(
   const memberships =
     (
       await db
-        .prepare("SELECT org_id, role FROM studio_org_members WHERE user_id = ? ORDER BY created_at ASC")
+        .prepare(
+          `SELECT org_id, role, ${orgSuspendedSql("studio_org_members.org_id")} AS suspended FROM studio_org_members WHERE user_id = ? ORDER BY created_at ASC`,
+        )
         .bind(userId)
-        .all<{ org_id: string; role: StudioOrgRole }>()
+        .all<{ org_id: string; role: StudioOrgRole; suspended: number }>()
     ).results ?? [];
   const selected = selectedOrgId?.trim();
+  const inUse = memberships.filter((m) => Number(m.suspended) !== 1);
+  if (inUse.length < memberships.length && (inUse.length === 0 || memberships.some((m) => m.org_id === selected && !inUse.includes(m)))) {
+    return { ok: false, status: 403, orgId: selected ?? "unassigned", error: organizationSuspended() };
+  }
   if (selected) {
     if (!memberships.some((m) => m.org_id === selected)) {
       return {
@@ -717,8 +764,8 @@ export async function chooseSessionCreateOrg(
     }
     return { ok: true, orgId: selected };
   }
-  if (memberships.length === 1) return { ok: true, orgId: memberships[0]!.org_id };
-  const personal = memberships.find((m) => m.org_id === `org_personal_${userId}`);
+  if (inUse.length === 1) return { ok: true, orgId: inUse[0]!.org_id };
+  const personal = inUse.find((m) => m.org_id === `org_personal_${userId}`);
   if (personal) return { ok: true, orgId: personal.org_id };
   if (memberships.length === 0) {
     return {
@@ -773,14 +820,14 @@ export async function authorizeProjectAccess(
   const readRow = () =>
     db
       .prepare(
-        `SELECT p.project_id, p.org_id, m.role AS caller_role
+        `SELECT p.project_id, p.org_id, m.role AS caller_role, ${orgSuspendedSql("p.org_id")} AS suspended
          FROM projects p
          LEFT JOIN studio_org_members m ON m.org_id = p.org_id AND m.user_id = ?
          WHERE p.project_id = ?
          LIMIT 1`,
       )
       .bind(caller.userId, project)
-      .first<{ project_id: string; org_id: string; caller_role: StudioOrgRole | null }>();
+      .first<{ project_id: string; org_id: string; caller_role: StudioOrgRole | null; suspended: number }>();
   const projectRow = await readRow();
 
   // An MCP token is bound to one project; any other project, in its org or not, is refused.
@@ -860,6 +907,9 @@ export async function authorizeProjectAccess(
       };
     }
   }
+
+  // Said only to a member. A project that does not exist yet goes to an organization chosen above, never to a suspended one.
+  if (Number(projectRow?.suspended) === 1) return { ok: false, status: 403, orgId: targetOrgId, role, error: organizationSuspended() };
 
   const scopes = caller.kind === "mcp_token" ? caller.scopes : undefined;
   if (mode === "read") {
@@ -1140,9 +1190,13 @@ async function closeRemovedMemberSockets(
   tokenIds: readonly string[],
 ): Promise<{ closed: number; failed: boolean }> {
   try {
-    const rows = await env.STUDIO_DB.prepare("SELECT project_id FROM projects WHERE org_id = ?").bind(orgId).all<{ project_id: string }>();
+    const rows = await env.STUDIO_DB.prepare(`SELECT project_id, ${orgStoppedSql("projects.org_id")} AS stopped FROM projects WHERE org_id = ?`)
+      .bind(orgId)
+      .all<{ project_id: string; stopped: number }>();
     const projects = (rows.results ?? []).map((row) => row.project_id);
     const { closed, failedProjects } = await closeProjectSockets(env, projects, { userId, tokenIds });
+    // Story 16.7: only suspended people may be left in it.
+    if (rows.results?.some((row) => Number(row.stopped) === 1)) await refreshSandboxes(env, [orgId]);
     return { closed, failed: failedProjects > 0 };
   } catch (error) {
     console.error("Removed member's sockets not closed:", error instanceof Error ? error.message : error);
@@ -1362,10 +1416,14 @@ function generateMcpPlaintextToken(): string {
 }
 
 async function ensurePersonalDefaultOrg(db: D1Like, userId: string, label?: string | null): Promise<void> {
-  const existing = await db.prepare("SELECT org_id FROM studio_org_members WHERE user_id = ? LIMIT 1").bind(userId).first<{ org_id: string }>();
+  const orgId = `org_personal_${userId}`;
+  // A suspended organization is none to work in; the personal one is made only once, suspended or not.
+  const existing = await db
+    .prepare(`SELECT org_id FROM studio_org_members WHERE user_id = ? AND (org_id = ? OR NOT ${orgSuspendedSql("studio_org_members.org_id")}) LIMIT 1`)
+    .bind(userId, orgId)
+    .first<{ org_id: string }>();
   if (existing) return;
 
-  const orgId = `org_personal_${userId}`;
   const cleanLabel = (label?.trim() || "Personal").split("@")[0] || "Personal";
   const orgName = `${cleanLabel}'s Org`;
   const slug = slugifyOrgName(`${cleanLabel}-org`);
@@ -1548,6 +1606,7 @@ async function acceptOrgInvite(
              SELECT 1 FROM studio_org_members m
              WHERE m.org_id = studio_org_invites.org_id AND m.user_id = studio_org_invites.invited_by
                AND (m.role = 'owner' OR (m.role = 'admin' AND studio_org_invites.role <> 'owner'))
+               AND NOT ${personSuspendedSql("m.user_id")} AND NOT ${orgSuspendedSql("m.org_id")}
            )`,
       )
       .bind(answer.nowIso, answer.userId, answer.inviteId, answer.email, answer.nowIso, answer.expectedRole),
@@ -1571,7 +1630,7 @@ async function acceptOrgInvite(
 
 /**
  * The statements that remove a user's personal org, but only one that is truly empty: nobody else in it, no pending
- * invite, no project, agent token, vault secret, Cloudflare token, connection or connected project (story 11.16
+ * invite, no suspension (story 16.7), no project, agent token, vault secret, Cloudflare token, connection or connected project (story 11.16
  * review). The conditions are in the DELETE itself, so the check and the delete are one step; the members go only once
  * the org is gone. `extra` adds a further condition (bound by `extraBinds`), such as "the invite was accepted in this
  * request" inside the accept batch.
@@ -1588,7 +1647,7 @@ function personalOrgCleanupStatements(db: D1Like, userId: string, extra = "", ex
            AND NOT EXISTS (SELECT 1 FROM studio_org_invites WHERE org_id = ? AND status = 'pending')
            AND ${holds("projects")} AND ${holds("studio_mcp_tokens")} AND ${holds("studio_secret_vault")}
            AND ${holds("deploy_tokens")} AND ${holds("studio_connections_metadata")} AND ${holds("connected_projects")}
-           AND ${holds("studio_oauth_clients")}
+           AND ${holds("studio_oauth_clients")} AND NOT ${orgSuspendedSql("studio_orgs.id")}
            ${extra}`,
       )
       .bind(orgId, orgId, userId, orgId, orgId, orgId, orgId, orgId, orgId, orgId, orgId, ...extraBinds),
@@ -1616,6 +1675,15 @@ const STUDIO_AUTH_RATE_LIMITS = {
 } satisfies Record<string, RateLimitRule>;
 const studioDb = { db: (env: Record<string, unknown>) => env.STUDIO_DB as D1Like | undefined };
 
+type MemberOrgRow = { id: string; slug: string; name: string; role: StudioOrgRole; created_at: string; suspended: number };
+
+/** A person's organizations as Studio lists them: those they can work in, and apart from them the suspended ones, if any. */
+function memberOrgsAnswer(env: StudioApiEnv, rows: readonly MemberOrgRow[]) {
+  const suspendedOrgs = rows.filter((r) => Number(r.suspended) === 1).map(({ id, name }) => ({ id, name }));
+  const orgs = rows.filter((r) => Number(r.suspended) !== 1).map((r) => ({ id: r.id, slug: r.slug, name: r.name, role: r.role, createdAt: r.created_at }));
+  return { orgs, ...(suspendedOrgs.length > 0 ? { suspendedOrgs, ...suspendedNote(env).suspended } : {}) };
+}
+
 export interface StudioAuthAndOrgRoutesOptions {
   /** The hosted sandbox platform of a project, whose sandboxes go when the project's state is purged. */
   sandboxPlatformFor?: (env: StudioApiEnv, project: string) => { destroySandbox(dispatchNamespace: string, sandboxId: string): unknown };
@@ -1632,10 +1700,23 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
     await next();
   };
 
+  /** Whether a request is a suspended person's, where the read below found out. */
+  const fromSuspended = new WeakMap<Request, boolean>();
   router.use(
     "/api/auth/*",
-    closeSocketsOfEndedSessions(async (env, request) => (await resolveStudioAuthSession(env, request)).user?.id ?? null),
+    closeSocketsOfEndedSessions(async (env, request) => {
+      const { user, suspended } = await resolveStudioAuthSession(env, request);
+      fromSuspended.set(request, Boolean(suspended));
+      return user?.id ?? null;
+    }),
   );
+  // Story 16.7: a suspended person reads and changes nothing about their account either (sessions, password, linked sign-ins).
+  // Studio's own pages read none of these with GET, so its requests make no read more.
+  router.use("/api/auth/*", async (c, next) => {
+    if (AUTH_WHILE_SUSPENDED.test(c.req.path)) return next();
+    const suspended = fromSuspended.get(c.req.raw) ?? Boolean((await resolveStudioAuthSession(c.env, c.req.raw)).suspended);
+    return suspended ? c.json({ error: accountSuspended(c.env) }, 401) : next();
+  });
 
   router.post("/api/auth/signup", ensureSchema, rateLimit(STUDIO_AUTH_RATE_LIMITS.signupIp, studioDb), async (c) => {
     const parsed = SignupBodySchema.safeParse(await c.req.json().catch(() => null));
@@ -1747,7 +1828,7 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
   router.post("/api/auth/logout", async (c) => {
     await ensureStudioD1Schema(c.env.STUDIO_DB);
     const resolved = await resolveStudioCaller(c.env, c.req.raw);
-    if (!resolved.ok) {
+    if (!resolved.ok && !resolved.suspendedPerson) {
       return c.json({ error: resolved.error }, 401);
     }
 
@@ -1767,6 +1848,10 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
 
   router.get("/api/auth/me", async (c) => {
     const resolved = await resolveStudioCaller(c.env, c.req.raw);
+    if (!resolved.ok && resolved.suspendedPerson) {
+      const { userId: id, email, displayName, sessionId } = resolved.suspendedPerson;
+      return c.json({ user: { id, email, name: displayName ?? email, displayName, ...suspendedNote(c.env) }, session: { id: sessionId }, orgs: [] });
+    }
     if (!resolved.ok) {
       return c.json({ error: resolved.error }, 401);
     }
@@ -1787,16 +1872,16 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
     const { userId, displayName, email } = resolved.caller;
     const listOrgs = () =>
       c.env.STUDIO_DB.prepare(
-        `SELECT o.id, o.slug, o.name, m.role, o.created_at
+        `SELECT o.id, o.slug, o.name, m.role, o.created_at, ${orgSuspendedSql("o.id")} AS suspended
          FROM studio_orgs o
          JOIN studio_org_members m ON m.org_id = o.id
          WHERE m.user_id = ?
          ORDER BY o.created_at ASC`,
       )
         .bind(userId)
-        .all<{ id: string; slug: string; name: string; role: StudioOrgRole; created_at: string }>();
+        .all<MemberOrgRow>();
     let orgsResult = await listOrgs();
-    if ((orgsResult.results ?? []).length === 0) {
+    if ((orgsResult.results ?? []).every((r) => Number(r.suspended) === 1)) {
       await ensurePersonalDefaultOrg(c.env.STUDIO_DB, userId, displayName ?? email);
       orgsResult = await listOrgs();
     }
@@ -1812,13 +1897,7 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
       session: {
         id: resolved.caller.sessionId,
       },
-      orgs: (orgsResult.results ?? []).map((r) => ({
-        id: r.id,
-        slug: r.slug,
-        name: r.name,
-        role: r.role,
-        createdAt: r.created_at,
-      })),
+      ...memberOrgsAnswer(c.env, orgsResult.results ?? []),
     });
   });
 
@@ -1923,28 +2002,24 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
     }
     const rows = await db
       .prepare(
-        `SELECT o.id, o.slug, o.name, m.role, o.created_at
+        `SELECT o.id, o.slug, o.name, m.role, o.created_at, ${orgSuspendedSql("o.id")} AS suspended
          FROM studio_orgs o
          JOIN studio_org_members m ON m.org_id = o.id
          WHERE m.user_id = ?
          ORDER BY o.created_at ASC`,
       )
       .bind(resolved.caller.userId)
-      .all<{ id: string; slug: string; name: string; role: StudioOrgRole; created_at: string }>();
+      .all<MemberOrgRow>();
 
     // An MCP token sees only the org it is bound to, never its owner's other orgs.
     const tokenOrgId = resolved.caller.kind === "mcp_token" ? resolved.caller.orgId : null;
-    const orgs = (rows.results ?? [])
-      .filter((row) => tokenOrgId === null || row.id === tokenOrgId)
-      .map((row) => ({
-        id: row.id,
-        slug: row.slug,
-        name: row.name,
-        role: row.role,
-        createdAt: row.created_at,
-      }));
-
-    return c.json({ orgs }, 200);
+    return c.json(
+      memberOrgsAnswer(
+        c.env,
+        (rows.results ?? []).filter((row) => tokenOrgId === null || row.id === tokenOrgId),
+      ),
+      200,
+    );
   });
 
   router.get("/api/orgs/:orgId", async (c) => {
@@ -2475,6 +2550,7 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
          JOIN studio_orgs o ON o.id = i.org_id
          LEFT JOIN "user" u ON u."id" = i.invited_by
          WHERE i.email = ? AND i.status = 'pending' AND i.expires_at > ?
+           AND NOT ${personSuspendedSql("i.invited_by")} AND NOT ${orgSuspendedSql("i.org_id")}
            AND NOT EXISTS (SELECT 1 FROM studio_org_members m WHERE m.org_id = i.org_id AND m.user_id = ?)
          ORDER BY i.created_at ASC, i.id ASC`,
       )
@@ -2987,7 +3063,7 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
     });
     if (limited) return c.json({ error: limited.error }, limited.status);
 
-    await recordStudioAuditLog(db, {
+    const made = await studioAuditLogStatements(db, {
       orgId,
       projectId,
       actorType: resolved.caller.author.type,
@@ -2996,6 +3072,7 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
       status: "succeeded",
       details: { tokenId, targetUserId, clientName, projectId, scopes },
     });
+    await db.batch([...made, suspendNewTokenStatement(db, tokenId, resolved.caller.author.id)]);
 
     const tokenRecord = {
       id: tokenId,

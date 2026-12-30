@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { fetchAuthMe, setUnauthorizedListener } from "../api.ts";
+import { nothingLeft } from "../session.ts";
 import { useStudioStore } from "../store.ts";
 import { dismissToast } from "../ui/toast.tsx";
 
@@ -36,8 +37,13 @@ function noteUnauthorized(): Promise<void> {
   if (!useStudioStore.getState().user) return Promise.resolve();
   checking = (async () => {
     const me = await fetchAuthMe();
-    if (me.status !== "signed-out") return;
     const state = useStudioStore.getState();
+    // Story 16.7: suspended while Studio was open. The page about it takes over; nothing they had open stays in the cache.
+    if (me.status === "signed-in" && nothingLeft(me.user, me.orgs) && state.user && state.sessionEpoch === epoch) {
+      queryClient?.clear();
+      state.setAuth(me.user, [], null);
+    }
+    if (me.status !== "signed-out") return;
     // Someone signed out or in meanwhile: that answer wins.
     if (!state.user || state.sessionEpoch !== epoch) return;
     expired = true;

@@ -268,6 +268,11 @@ export interface StudioUser {
   name: string;
   /** This Studio needs a confirmed address, and this one is not confirmed yet. */
   confirmEmail?: boolean;
+  /** An operator suspended this person; `contact` says how to ask about it, if the Studio has that set. */
+  suspended?: { contact: string | null };
+  /** Their organizations that are suspended; `orgs` holds the others. */
+  suspendedOrgs?: Array<{ id: string; name: string }>;
+  suspendedOrgsContact?: string | null;
 }
 
 export interface StudioOrg {
