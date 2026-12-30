@@ -23,6 +23,8 @@ m9 /api/projects/:project/sandbox/deploy: inline e047acdc
 m10 /api/projects/:project/sandbox/promote-to-byoc: inline e047acdc
     calls settleApprovalLease
 m11 /api/projects/:project/sandbox/deploy: releaseUnstartedSandboxDeployClaim
+m12 /api/auth/*: closeSocketsOfEndedSessions(async (env, request) => (await resolveStudioAuthSession(env, request)).user?.id ?? null)
+    guard resolveStudioAuthSession(env, request) -> returned
 errors: inline 0c5ff096
 
 ## Rate limits
@@ -33,13 +35,13 @@ STUDIO_AUTH_RATE_LIMITS { loginIp: { bucket: "auth-login-ip", limit: 20, windowS
 ## Routes
 
 POST /api/auth/signup
-    runs m1 m2 m3
+    runs m1 m2 m3 m12
     csrf refused
     guard rateLimit(STUDIO_AUTH_RATE_LIMITS.signupIp, studioDb)
     calls createStudioBetterAuth
     calls ensurePersonalDefaultOrg
 POST /api/auth/login
-    runs m1 m2 m3
+    runs m1 m2 m3 m12
     csrf refused
     guard rateLimit(STUDIO_AUTH_RATE_LIMITS.loginIp, studioDb)
     guard rateLimit(STUDIO_AUTH_RATE_LIMITS.loginAccount, studioDb)
@@ -47,31 +49,31 @@ POST /api/auth/login
     refuses 401 if !res.ok
     calls ensurePersonalDefaultOrg
 POST /api/auth/logout
-    runs m1 m2 m3
+    runs m1 m2 m3 m12
     csrf refused
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     calls createStudioBetterAuth
 GET /api/auth/methods
-    runs m1 m2 m3
+    runs m1 m2 m3 m12
     NO CHECK FOUND
 GET /api/auth/me
-    runs m1 m2 m3
+    runs m1 m2 m3 m12
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
     refuses 401 if !resolved.ok
     test resolved.caller.kind === "mcp_token" -> exits if resolved.caller.kind === "mcp_token" with its own answer
     calls ensurePersonalDefaultOrg
 POST /api/auth/sign-in/email
-    runs m1 m2 m3
+    runs m1 m2 m3 m12
     csrf refused
     guard rateLimit(STUDIO_AUTH_RATE_LIMITS.loginIp, studioDb)
     guard rateLimit(STUDIO_AUTH_RATE_LIMITS.loginAccount, studioDb)
 POST /api/auth/sign-up/email
-    runs m1 m2 m3
+    runs m1 m2 m3 m12
     csrf refused
     guard rateLimit(STUDIO_AUTH_RATE_LIMITS.signupIp, studioDb)
 ALL /api/auth/*
-    runs m1 m2 m3
+    runs m1 m2 m3 m12
     csrf refused
     calls createStudioBetterAuth
     calls ensurePersonalDefaultOrg
@@ -444,7 +446,7 @@ POST /api/projects/:project/import
     refuses authz.status if !authz.ok
     calls recordStudioAuditLog
     test resolved.caller.kind === "mcp_token" -> exits if resolved.caller.kind === "mcp_token" with { code: "VALIDATION_FAILED", issues: parsedBundle.errors }
-    guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "import", target: approved.mode, blueprintRev: approvedRevision, planFingerprint: await sha256Hex(JSON.stringify(parsedBody.data.templateId !== undefined ? { bundle: parsedBody.data.bundle, templateId: parsedBody.data.templateId } : parsedBody.data.bundle)), summary: { mode: approved.mode, ...(parsedBody.data.templateId !== undefined ? { templateId: parsedBody.data.templateId } : {}), fromRevision: approvedRevision, ...importedMetadataSummary(currentSnapshot?.state.metadata, parsedBundle.state.metadata), importedSemanticHash: parsedBundle.semanticHash, diff: summarizeSemanticDiff(computeSemanticDiff(currentSnapshot?.state ?? createEmptyBlueprint(project), parsedBundle.state))}}, parsedBody.data.approvalId) -> exits if importGate with its own answer [when resolved.caller.kind === "mcp_token"]
+    guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "import", target: approved.mode, blueprintRev: approvedRevision, planFingerprint: await sha256Hex(JSON.stringify(parsedBody.data.templateId !== undefined ? { bundle: parsedBody.data.bundle, templateId: parsedBody.data.templateId } : parsedBody.data.bundle)), summary: { mode: approved.mode, ...(parsedBody.data.templateId !== undefined ? { templateId: parsedBody.data.templateId } : {}), fromRevision: approvedRevision, importedSemanticHash: parsedBundle.semanticHash, ...(await describeChange(c.env.STUDIO_DB, project, diff, from, parsedBundle.state)), diff: summarizeSemanticDiff(diff)}}, parsedBody.data.approvalId) -> exits if importGate with its own answer [when resolved.caller.kind === "mcp_token"]
 GET /api/projects/:project/snapshots
     runs m1 m2 m3
     guard resolveStudioCaller(c.env, c.req.raw) -> exits if !resolved.ok with 401
@@ -1645,7 +1647,7 @@ removeMember
     sql `DELETE FROM studio_push_subscriptions WHERE org_id = ? AND user_id = ? AND NOT EXISTS (SELECT 1 FROM studio_org_members WHERE org_id = ? AND user_id = ?)`
     calls explainMemberWriteMiss
 requireApproval
-    body 502fdf5f
+    body 8db97cf9
     test caller.kind === "session" -> exits if caller.kind === "session" with its own answer
     calls recordStudioAuditLog
     refuses "APPROVAL_REQUIRED" if approvalId === undefined || approvalId.trim().length === 0

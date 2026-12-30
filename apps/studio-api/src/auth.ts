@@ -19,7 +19,7 @@ import { recordProjectTemplate } from "./template-sample-data.ts";
 import { RESERVED_PROJECT_SLUGS, refuseProjectName, reservedProjectSlugError } from "./project-claim.ts";
 import { purgeDeletedProjects, purgeProjectState, recordProjectPurgeFailure, retryPendingProjectPurges } from "./project-purge.ts";
 import type { PurgeProjectStateOptions } from "./project-purge.ts";
-import { closeProjectSockets } from "./socket-access.ts";
+import { closeProjectSockets, closeSocketsOfEndedSessions } from "./socket-access.ts";
 
 export type StudioOrgRole = "owner" | "admin" | "builder" | "viewer";
 export type StudioOrgRoleInput = StudioOrgRole | "editor";
@@ -1623,6 +1623,11 @@ export function createStudioAuthAndOrgRoutes(routeOptions: StudioAuthAndOrgRoute
     await ensureStudioD1Schema(c.env.STUDIO_DB);
     await next();
   };
+
+  router.use(
+    "/api/auth/*",
+    closeSocketsOfEndedSessions(async (env, request) => (await resolveStudioAuthSession(env, request)).user?.id ?? null),
+  );
 
   router.post("/api/auth/signup", ensureSchema, rateLimit(STUDIO_AUTH_RATE_LIMITS.signupIp, studioDb), async (c) => {
     const parsed = SignupBodySchema.safeParse(await c.req.json().catch(() => null));

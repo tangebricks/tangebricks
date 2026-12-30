@@ -218,6 +218,17 @@ function planFacts(approval: ApprovalRequestRecord): Array<{ label: string; valu
   return facts;
 }
 
+/** Each setting an import or a revert changes, before and after. */
+function settingsOf(s: Record<string, unknown>): PlanParts["changes"] {
+  const text = (value: unknown) => (typeof value === "string" ? value || "empty" : "not set");
+  const changed = Array.isArray(s.changedSettings) ? s.changedSettings.map(asRecord) : [];
+  const more = typeof s.moreChangedSettings === "number" ? s.moreChangedSettings : 0;
+  return [
+    ...changed.map((c) => ({ kind: "Setting", name: `${String(c.of)}: ${String(c.setting)}`, detail: `${text(c.before)} → ${text(c.after)}` })),
+    ...(more > 0 ? [{ kind: "Setting", name: `and ${more} more`, detail: "too many to list here; ask the agent for a smaller change" }] : []),
+  ];
+}
+
 /** The bound plan's props (without its label and copy), from what the request recorded. */
 export function boundPlanOf(approval: ApprovalRequestRecord): Pick<BoundPlanProps, "facts" | "creates" | "changes" | "removes" | "sql"> {
   const s = approval.summary;
@@ -229,7 +240,7 @@ export function boundPlanOf(approval: ApprovalRequestRecord): Pick<BoundPlanProp
   return {
     facts: planFacts(approval),
     creates,
-    changes: parts ? parts.changes : null,
+    changes: parts ? [...parts.changes, ...settingsOf(s)] : null,
     removes: parts ? parts.removes : null,
     sql: migrations ?? (RUNS_SQL.has(approval.action) ? null : []),
   };
