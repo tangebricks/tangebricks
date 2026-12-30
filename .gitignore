@@ -27,6 +27,7 @@ playwright-report/
 apps/studio-web/dist/
 apps/trial-web/dist/
 apps/trial-web/dist-e2e/
+apps/studio-web/dist-e2e/
 # Story 4.1: the JS and .d.ts that `pnpm pack` builds (prepack) for the published tarballs; the repo itself reads src/.
 packages/*/dist/
 bricks/*/dist/

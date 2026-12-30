@@ -3,10 +3,12 @@
 // primitives; and a workflow opens fitted: at 100% at most, every step inside the canvas, below the floating header and
 // on screen. Axe passes on the canvas and on the outline.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { addStep, chooseTrigger, newWorkflow } from "./canvas-helpers.ts";
 import { currentProject, newProject } from "./shell-helpers.ts";
+
+const test = studioTest();
 
 test.use({ viewport: { width: 1440, height: 900 } });
 

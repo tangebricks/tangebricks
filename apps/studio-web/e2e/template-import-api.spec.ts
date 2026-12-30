@@ -1,5 +1,7 @@
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import { pickProject, pickTemplate } from "./shell-helpers.ts";
+
+const test = studioTest();
 
 // A starter template applied to an empty project keeps its layout. Story 8.9: the template goes in the way a person
 // applies it, from the empty project's Overview ("What are you building?"), which applies it through the import

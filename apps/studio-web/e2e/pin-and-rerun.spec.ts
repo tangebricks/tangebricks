@@ -1,6 +1,8 @@
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import { e2eDeployPreviewSandbox, e2eProjectToken } from "./project-token.ts";
 import { pickProject } from "./shell-helpers.ts";
+
+const test = studioTest();
 
 test.describe("Pin Step Output & Re-Run From Node (Real Workerd Backend)", () => {
   test("pins node output in Inspector, displays Pinned badge on canvas, re-runs a failed run from a specific step, and displays Resolved by retry badge", async ({

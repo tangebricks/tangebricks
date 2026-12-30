@@ -47,7 +47,8 @@ jobs:
     name: Prose-only check
     runs-on: ubuntu-latest
     outputs:
-      code: ${{ steps.scope.outputs.code }}
+      # "true": run the gate. "false": prose only. "waiting": the evidence bot is about to replace this commit.
+      code: ${{ steps.evidence.outputs.code || steps.scope.outputs.code }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -72,16 +73,46 @@ jobs:
           done <<< "$files"
           echo "changed files:"; echo "$files"
           echo "code=$code" >> "$GITHUB_OUTPUT"
-  # The gate is split into eight parallel jobs, plus e2e-report after e2e. The first five (with e2e-report) run every check the old single
-  # sequential `cp0` job ran (ci:cp4 -> cp0..cp3, then cp5..cp10 and mcp:budget), each exactly once; eject, registry and
-  # create are new:
+
+      # A pull request that changes what the evidence measures gets the bot's "Evidence refresh" commit some minutes later,
+      # and that commit gets the full run. Running everything on this one too would only be cancelled. The jobs skip, and
+      # cp0 fails, so nothing can merge on this commit. Asked of the pull request's own commit, as evidence-refresh.yml
+      # does; not for a fork, Dependabot (no write token there) or the bot's own commit, which nobody replaces. When this
+      # cannot tell, everything runs. When the refresh fails, evidence-refresh.yml starts the full run.
+      - name: Setup Node.js >= 24
+        if: >-
+          steps.scope.outputs.code == 'true' && github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]'
+        id: node
+        continue-on-error: true # then the question is not asked, and everything runs
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - id: evidence
+        name: Is the evidence bot about to replace this commit?
+        if: steps.node.outcome == 'success'
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git checkout -q --detach "$HEAD_SHA" || exit 0
+          [ "$(git log -1 --format=%an)" != "github-actions[bot]" ] || exit 0
+          answer="$(node scripts/evidence-inputs-stale.ts)" || exit 0
+          [ "$answer" = "waiting" ] || exit 0
+          echo "code=waiting" >> "$GITHUB_OUTPUT"
+          echo "::notice::The evidence is stale. The Evidence refresh workflow commits it, and that commit gets the full run."
+  # The gate is split into parallel jobs, plus e2e-report after e2e. The first five (with e2e-report) run every check the old single
+  # sequential `cp0` job ran (ci:cp4 -> cp0..cp3, then cp5..cp10 and mcp:budget), each exactly once; the
+  # others are new:
   #   vitest (3 shards) - the full `vitest run` (workers, dom and node projects). It covers every
   #                       `vitest run <subset>` in ci:cp1..cp10 and the @tangebricks/studio-web unit tests.
   #   e2e (4 shards)    - the full Playwright suite of `pnpm ci:e2e` (covers studio:a11y, the Studio tells check
   #                       e2e/tells.spec.ts, the cp5..cp7 test:e2e subsets and sandbox-to-byoc), split with --shard
-  #                       (issue #266); each shard starts its own local Studio in global setup and runs one worker.
-  #   e2e-report        - merges the shards' blob reports into test-results/playwright-report.json, then runs
-  #                       studio:scorecard once on the merged report.
+  #                       (issue #266); each shard builds the Studio page once and runs three workers, and every spec
+  #                       file gets a worker with a Studio of its own (issue #267). The two specs that measure frame
+  #                       times run after shard 1's others, with nothing beside them.
+  #   e2e-report        - merges the shards' blob reports into test-results/playwright-report.json, checks that every
+  #                       listed test ran once and none failed, then runs studio:scorecard once on the merged report.
   #   trial-web         - `pnpm trial-web:e2e`: the Try page (apps/trial-web) in Chromium, two widths, against the trial
   #                       backend in workerd.
   #   gates             - zizmor on .github/workflows (fails on a high-severity finding), then:
@@ -119,7 +150,7 @@ jobs:
   #                       after its folder, every @tangebricks package a built registry copy, `npm run typecheck` and
   #                       `npm run build` pass, and `npm run dev` answers /readyz 200 and serves the landing page (a
   #                       `--no-install` line: files written, nothing installed). Nothing deploys.
-  #                       Then `pnpm upgrade:check` (story 4.31): in a created app, `npm run upgrade` lists a fixture
+  #   upgrade           - `pnpm upgrade:check` (story 4.31): in a created app, `npm run upgrade` lists a fixture
   #                       major and refuses it without --accept-major, applies a fixture patch with an additive migration
   #                       and a newer hono (the app's own hono moves with it and stays the only copy; local D1, typecheck,
   #                       npm test, /readyz), then the accepted major, then a fixture platform minor (story 14.18): stopped
@@ -200,13 +231,23 @@ jobs:
           for try in 1 2 3; do
             if timeout --kill-after=10 240 pnpm exec playwright install --with-deps chromium webkit; then exit 0; fi
             echo "::warning::Playwright install failed or hung (try $try of 3)"
+            # The timeout does not reach the apt-get that sudo started; left running, it holds the lock and fails every later try.
+            sudo pkill -9 -x 'apt-get|dpkg' || true
+            sudo dpkg --configure -a || true
           done
           exit 1
 
       # The same files `pnpm ci:e2e` runs, one quarter per shard. The blob report (blob-report/report-N.zip) is what
       # e2e-report merges; list keeps the log readable.
       - name: Run Playwright shard ${{ matrix.shard }}/4
-        run: pnpm playwright test apps/studio-web/e2e --shard=${{ matrix.shard }}/4 --reporter=list,blob
+        run: pnpm playwright test apps/studio-web/e2e --project=e2e --project=phone-webkit --project=live --shard=${{ matrix.shard }}/4 --reporter=list,blob
+
+      # The specs that measure frame and load times: one worker, alone on the machine, after shard 1's other tests.
+      - name: Run the timing specs
+        if: ${{ !cancelled() && matrix.shard == 1 }}
+        env:
+          PLAYWRIGHT_BLOB_OUTPUT_FILE: blob-report/report-timing.zip
+        run: pnpm playwright test apps/studio-web/e2e --project=timing --workers=1 --reporter=list,blob
 
       - name: Upload the shard's blob report
         if: ${{ !cancelled() }}
@@ -253,6 +294,9 @@ jobs:
           for try in 1 2 3; do
             if timeout --kill-after=10 240 pnpm exec playwright install --with-deps chromium; then exit 0; fi
             echo "::warning::Playwright install failed or hung (try $try of 3)"
+            # The timeout does not reach the apt-get that sudo started; left running, it holds the lock and fails every later try.
+            sudo pkill -9 -x 'apt-get|dpkg' || true
+            sudo dpkg --configure -a || true
           done
           exit 1
 
@@ -296,9 +340,10 @@ jobs:
       - name: Merge them into test-results/playwright-report.json
         run: |
           ls all-blob-reports
-          [ "$(ls all-blob-reports/*.zip | wc -l)" = "4" ] || { echo "expected 4 shard blob reports"; exit 1; }
+          [ "$(ls all-blob-reports/*.zip | wc -l)" = "5" ] || { echo "expected 5 blob reports: 4 shards and the timing specs"; exit 1; }
           PLAYWRIGHT_JSON_OUTPUT_FILE=test-results/playwright-report.json pnpm playwright merge-reports --reporter=json all-blob-reports
-          node -e 'const s=require("./test-results/playwright-report.json").stats; console.log(JSON.stringify(s)); if (s.unexpected) process.exit(1)'
+          pnpm --silent playwright test apps/studio-web/e2e --list --reporter=json > e2e-list.json
+          node scripts/check-e2e-report.ts test-results/playwright-report.json e2e-list.json
 
       - name: Run the parity scorecard on the merged report
         run: pnpm studio:scorecard
@@ -527,14 +572,37 @@ jobs:
       - name: npm create @tangebricks from a local registry outside the repo, install, typecheck, build, npm run dev /readyz
         run: pnpm create:check
 
-      # Story 4.31: `npm run upgrade` in a created app, against fixture releases on a local registry.
+  # Story 4.31: `npm run upgrade` in a created app, against fixture releases on a local registry. A job of its own: it shares
+  # nothing with create, and the two in a row were the longest job once the browser tests ran in parallel (issue #267).
+  upgrade:
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup pnpm 10.18.0
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10.18.0
+
+      - name: Setup Node.js >= 24
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: "pnpm"
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
       - name: npm run upgrade against a fixture patch and a fixture major on a local registry
         run: pnpm upgrade:check
 
   # The required check. Fails closed: passes only when every gate job ended in success.
   # A matrix job's result is success only when all of its shards succeeded.
   cp0:
-    needs: [scope, vitest, e2e, e2e-report, trial-web, gates, proof, coverage, eject, registry, create]
+    needs: [scope, vitest, e2e, e2e-report, trial-web, gates, proof, coverage, eject, registry, create, upgrade]
     if: always()
     runs-on: ubuntu-latest
     permissions: {}
@@ -543,7 +611,8 @@ jobs:
         run: |
           [ "${{ needs.scope.result }}" = "success" ] || { echo "the prose-only check ended: ${{ needs.scope.result }}"; exit 1; }
           if [ "${{ needs.scope.outputs.code }}" = "false" ]; then echo "prose-only pull request: the gate jobs were skipped"; exit 0; fi
-          for r in "${{ needs.vitest.result }}" "${{ needs.e2e.result }}" "${{ needs.e2e-report.result }}" "${{ needs.trial-web.result }}" "${{ needs.gates.result }}" "${{ needs.proof.result }}" "${{ needs.coverage.result }}" "${{ needs.eject.result }}" "${{ needs.registry.result }}" "${{ needs.create.result }}"; do
+          if [ "${{ needs.scope.outputs.code }}" = "waiting" ]; then echo "::error::stale evidence: the Evidence refresh workflow's commit gets the full run. If none comes, re-run that workflow, or start this one by hand on the branch"; exit 1; fi
+          for r in "${{ needs.vitest.result }}" "${{ needs.e2e.result }}" "${{ needs.e2e-report.result }}" "${{ needs.trial-web.result }}" "${{ needs.gates.result }}" "${{ needs.proof.result }}" "${{ needs.coverage.result }}" "${{ needs.eject.result }}" "${{ needs.registry.result }}" "${{ needs.create.result }}" "${{ needs.upgrade.result }}"; do
             [ "$r" = "success" ] || { echo "a required job ended: $r"; exit 1; }
           done
           echo "all parallel jobs succeeded"

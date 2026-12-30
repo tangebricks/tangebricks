@@ -3,13 +3,14 @@
 // first, then the API refuses that token's deploy for the missing scope. Revoking it asks in a dialog naming it, and it
 // then shows under Revoked. A builder gets the reason, with no scope switches and no Revoke. Axe and the tells check pass.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { API } from "./addresses.ts";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { e2eJoinOrg, e2eOwnerApi } from "./project-token.ts";
 import { currentProject, newProject } from "./shell-helpers.ts";
 import { measureTells } from "./tells.ts";
 
-const API = "http://127.0.0.1:8787";
+const test = studioTest();
 
 async function signIn(page: Page, email: string, password: string) {
   await page.goto("/");

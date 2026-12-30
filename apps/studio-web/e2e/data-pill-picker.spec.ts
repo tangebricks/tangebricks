@@ -1,8 +1,10 @@
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import { addStep, chooseTrigger, newWorkflow } from "./canvas-helpers.ts";
 import { createTable } from "./data-helpers.ts";
 import { chooseSetting, fillSetting, insertPill, pills, saveStep, savedSettings, selectStep } from "./inspector-helpers.ts";
 import { currentProject, newProject, pickProject, pickWorkflow } from "./shell-helpers.ts";
+
+const test = studioTest();
 
 test.describe("Structured Data-Pill Picker ({{steps.nodeId.output.field}}) and dynamic data-driven ports (Real Backend)", () => {
   test("builds 'When invoice created -> if status == paid -> format & send email to customer_email' with zero typed '{{' expressions and persists across F5 reload", async ({

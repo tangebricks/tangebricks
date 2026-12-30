@@ -3,12 +3,14 @@
 // to the same step shows the conflict card, and Use latest takes it. Axe and the tells check run on the Inspector's
 // Settings tab and on the conflict card.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { addStep, chooseTrigger, newWorkflow } from "./canvas-helpers.ts";
 import { chooseSetting, fillSetting, insertPill, inspector, pills, saveStep, savedSettings, selectStep, setting } from "./inspector-helpers.ts";
 import { currentProject, newProject } from "./shell-helpers.ts";
 import { measureTells } from "./tells.ts";
+
+const test = studioTest();
 
 async function signIn(page: Page) {
   await page.goto("/");

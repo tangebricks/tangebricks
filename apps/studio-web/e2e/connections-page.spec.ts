@@ -6,11 +6,13 @@
 // connections API lists it; it is then tested and deleted. A viewer sees the lock and the reason and nothing that changes
 // anything. Axe and the tells check run on the page.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Browser, Page } from "@playwright/test";
 import { e2eOwnerApi } from "./project-token.ts";
 import { currentProject, newProject } from "./shell-helpers.ts";
 import { measureTells } from "./tells.ts";
+
+const test = studioTest();
 
 const CANARY = "sk_live_e2e_connections_page_4417";
 const ROTATED = "sk_live_e2e_connections_rotated_9902";

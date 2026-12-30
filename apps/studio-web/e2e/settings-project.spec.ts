@@ -5,10 +5,12 @@
 // sections. (The API refusing an agent's rename is studio-api's project-name.test.ts.) The project is this test's own,
 // named uniquely, as other specs' projects are.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { e2eOwnerApi } from "./project-token.ts";
 import { measureTells } from "./tells.ts";
+
+const test = studioTest();
 
 async function signIn(page: Page) {
   await page.goto("/");

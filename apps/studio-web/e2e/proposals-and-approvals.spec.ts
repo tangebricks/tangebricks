@@ -1,7 +1,10 @@
-import { expect, test } from "@playwright/test";
+import { API } from "./addresses.ts";
+import { expect, studioTest } from "./studio-test.ts";
 import { e2eOwnerApi, e2eProjectToken } from "./project-token.ts";
 import { pickProject } from "./shell-helpers.ts";
 import { holdAcmeCloudflareTokens, releaseAcmeCloudflareTokens } from "./acme-cloudflare-tokens.ts";
+
+const test = studioTest();
 
 // AD-V8 / R56 ("done when"): an MCP edit becomes a proposal that a person reviews and accepts in Studio before the
 // blueprint changes; an MCP deploy is refused with APPROVAL_REQUIRED until a person approves it in Studio; the retry with
@@ -10,12 +13,11 @@ import { holdAcmeCloudflareTokens, releaseAcmeCloudflareTokens } from "./acme-cl
 // approvals polling (the old bar asked every 2 s).
 // Story 8.5: both are reviewed in Inbox (the proposal review bar and the approvals bar are gone).
 // (Named to run after the specs that count Acme's projects: it adds a project.)
-const API = "http://127.0.0.1:8787";
 const PROJECT = "approvals-e2e";
 const CF_TOKEN = "cf_scoped_valid_token_e2e_approvals_7731";
 
 test.describe("AD-V8: agent proposals and approvals for destructive actions", () => {
-  // Acme's deploy tokens are shared: this spec takes its turn (see acme-cloudflare-tokens.ts).
+  // Acme's deploy tokens are shared: each test revokes what it saved (see acme-cloudflare-tokens.ts).
   test.afterEach(releaseAcmeCloudflareTokens);
 
   test("an MCP edit is reviewed and accepted in Studio; an MCP deploy needs an approval, which is single-use", async ({ page, request }) => {

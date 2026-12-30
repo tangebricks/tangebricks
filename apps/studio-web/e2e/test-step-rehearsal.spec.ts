@@ -1,4 +1,6 @@
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
+
+const test = studioTest();
 
 test.describe("Inspector I/O & Test Step Rehearsal (Real Backend E2E)", () => {
   test("executes single-node rehearsal from the Inspector I/O & Test Step tab, displays formatted JSON and Table/Tree views, timing badge, and structured error card", async ({

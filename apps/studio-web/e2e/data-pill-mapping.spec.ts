@@ -1,7 +1,9 @@
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import { addStep, chooseTrigger, newWorkflow } from "./canvas-helpers.ts";
 import { fillSetting, insertPill, inspector, pills, saveStep, savedSettings, selectStep, setting } from "./inspector-helpers.ts";
 import { newProject } from "./shell-helpers.ts";
+
+const test = studioTest();
 
 test.describe("Data-Pill Expression Mode Validation & Dynamic Placeholder Ports (Real Backend)", () => {
   test("exposes ph-* template placeholder ports, validates raw step expressions against upstream ancestors, and removes pill chips", async ({ page }) => {

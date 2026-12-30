@@ -4,11 +4,13 @@
 // Deploys read each deploy the same way: the failed one is "Failed" in both, the cancelled one "Cancelled", and neither
 // is titled "Deployed revision N" or shown as a green Done. The phone's Deploys agrees. The environment and activity
 // routes are answered here (rollback-data-stubs.ts answers the rollback's dry run); nothing reaches a deploy target.
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { stubRollbackDataStudio } from "./rollback-data-stubs.ts";
 import { acmeEnvironments } from "./upgrade-ack-stubs.ts";
 import { PHONE_VIEWPORT } from "./phone-guard.ts";
+
+const test = studioTest();
 
 const PROJECT = "acme-saas";
 const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();

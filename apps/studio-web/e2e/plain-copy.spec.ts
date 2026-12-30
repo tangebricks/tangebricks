@@ -3,13 +3,15 @@
 // code and an unknown one), and every page is walked: no visible text shows a code (bare-code.ts), the needs read as sentences
 // in the environment chip's menu, on Overview and in the issues list, and axe passes on each page.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { ERROR_COPY } from "../src/copy/errors.ts";
 import { knownReadinessCodes } from "../src/copy/readiness.ts";
 import { bareCodesIn, visibleTextSegments } from "./bare-code.ts";
 import { e2eAgentOpsWithReview } from "./project-token.ts";
 import { closeMenu, currentProject, newProject, openEnvironmentMenu } from "./shell-helpers.ts";
+
+const test = studioTest();
 
 const KNOWN = new Set([...Object.keys(ERROR_COPY), ...knownReadinessCodes()]);
 

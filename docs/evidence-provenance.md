@@ -152,6 +152,15 @@ Contributors do not need to run the refresh themselves. On every push to a pull 
    workflow's own token. GitHub then holds the pull request's runs for approval (**Approve workflows to run** in the
    merge box), so the job also starts CI and Security on the branch.
 
+While that runs, CI does not repeat its long jobs on the commit the bot is about to replace: they skip and `cp0` fails, so
+nothing can merge there, and the bot's commit gets the full run. If the refresh fails, the workflow starts the full run on
+your commit instead. Pull requests from forks always get the full run.
+
+Each refresh stamps the same files, so a merge into `main` makes them conflict in every other open pull request. That is
+on purpose: the evidence on `main` has to be measured on the merged code. `pnpm merge:main` merges `main` into your branch
+and settles those files (main's copy, generated again); it leaves any other conflict to you. The refresh then measures the
+merged code.
+
 The recorded `gitSha` is the code commit, which is the parent of the bot's commit; `pnpm evidence:check` only requires
 that it is a commit in the repository. Commits authored by `github-actions[bot]` are never refreshed again, which
 prevents loops. Pull requests from forks get a read-only token and are skipped, so their authors run

@@ -1,6 +1,8 @@
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import { e2eProjectToken } from "./project-token.ts";
 import { pickProject } from "./shell-helpers.ts";
+
+const test = studioTest();
 
 test.describe("Story 2.7: Live WebSocket Sync (p95 <= 2,000 ms), Author Badges, and Node Highlights", () => {
   test("propagates 10 sequential MCP mutations to Chromium within p95 <= 2,000 ms with agent:Claude Desktop badges, canvas node highlights, and Change Ledger entries (AC 1, AC 2, AC 3)", async ({

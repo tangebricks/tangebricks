@@ -2,9 +2,11 @@
 // makes such a row, so the page's answers come from a stand-in here; the real answers are proved in studio-api's
 // project-ownership-leftovers.test.ts.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
 import { currentProject, newProject } from "./shell-helpers.ts";
+import { expect, studioTest } from "./studio-test.ts";
 import { measureTells } from "./tells.ts";
+
+const test = studioTest();
 
 test("an owner reads what is lost, removes the settings, and the notice is gone", async ({ page }) => {
   test.setTimeout(120_000);

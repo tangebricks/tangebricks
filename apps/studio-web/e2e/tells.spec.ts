@@ -7,7 +7,7 @@
 // (it never adds or raises a count). `UI_BASELINE_UPDATE=init` also lowers, and adds today's counts for any legacy page
 // that has no entry yet; it was used once to create the baseline. Any other value fails the test.
 import { randomBytes } from "node:crypto";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { APIRequestContext, Cookie, Page } from "@playwright/test";
 import type { Op } from "@tangebricks/blueprint";
 import {
@@ -23,12 +23,14 @@ import type { Counts } from "../../../scripts/lib/ui-baseline.ts";
 import { TELLS, countTells, measureTells } from "./tells.ts";
 import type { TellFinding } from "./tells.ts";
 
+const test = studioTest();
+
 // Story 8.7: History is a new page now (src/pages/history), measured below with no baseline entry; so is Overview
 // (story 8.8, src/pages/overview), Connections (story 11.10, src/pages/connections) and Connected apps (story 11.19,
 // src/pages/connected).
 const LEGACY_NAV = ["bricks", "data", "workflows"] as const;
 
-// The same two revisions global-setup commits to acme-saas, committed to this spec's own project (see below).
+// The same two revisions studio-server.ts commits to acme-saas, committed to this spec's own project (see below).
 const SEED_REVISIONS: Array<{ author: Record<string, string>; summary: string; ops: Op[] }> = [
   {
     author: { type: "human", id: "alice" },

@@ -5,10 +5,12 @@
 // cached build to Production, and downloads the OpenAPI file. The legacy full plan and the review dialog are gone; axe
 // and the tells check pass with the sheet open.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page, Route } from "@playwright/test";
 import { MAJORS } from "./upgrade-ack-stubs.ts";
 import { measureTells } from "./tells.ts";
+
+const test = studioTest();
 
 const PROJECT = "acme-saas";
 const hash = (c: string) => c.repeat(64);

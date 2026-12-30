@@ -1,4 +1,5 @@
-import { expect, test } from "@playwright/test";
+import { API } from "./addresses.ts";
+import { expect, studioTest } from "./studio-test.ts";
 import { assemble } from "@tangebricks/assembler";
 import { catalog } from "@tangebricks/assembler/catalog";
 import { canonicalSemanticPayload, semanticHash, toAssemblerBlueprint } from "@tangebricks/blueprint";
@@ -9,6 +10,8 @@ import { chooseSavedSecret, chooseSetting, fillSetting, insertPill, pills, saveS
 import { addStep, chooseTrigger, newWorkflow } from "./canvas-helpers.ts";
 import { createTable } from "./data-helpers.ts";
 import { newProject } from "./shell-helpers.ts";
+
+const test = studioTest();
 
 test.describe("UI-vs-MCP 'invoice -> email' buildHash & semanticHash Parity Proof (Real Backend)", () => {
   test("builds 'invoice -> email' SaaS backend in Chromium UI vs MCP tools, proves identical normalized semanticHash and assemble() buildHash, and co-authors live credit-wallet step on canvas within 2s", async ({
@@ -175,7 +178,7 @@ test.describe("UI-vs-MCP 'invoice -> email' buildHash & semanticHash Parity Proo
     await expect(page.getByTestId(`canvas-node-${emailNodeId}`)).toBeVisible();
 
     // 6. Trigger `POST /api/projects/invoice-ui/build`
-    const uiBuildRes = await request.post("http://127.0.0.1:8787/api/projects/invoice-ui/build", {
+    const uiBuildRes = await request.post(`${API}/api/projects/invoice-ui/build`, {
       headers: {
         authorization: `Bearer ${await e2eProjectToken("invoice-ui")}`,
       },
@@ -192,7 +195,7 @@ test.describe("UI-vs-MCP 'invoice -> email' buildHash & semanticHash Parity Proo
     expect(uiBuildJson.files).toBeGreaterThan(0);
 
     // Fetch `invoice-ui` state and persisted build artifacts
-    const uiStateRes = await request.get("http://127.0.0.1:8787/api/projects/invoice-ui", {
+    const uiStateRes = await request.get(`${API}/api/projects/invoice-ui`, {
       headers: {
         authorization: `Bearer ${await e2eProjectToken("invoice-ui")}`,
       },
@@ -205,7 +208,7 @@ test.describe("UI-vs-MCP 'invoice -> email' buildHash & semanticHash Parity Proo
       state: BlueprintState;
     };
 
-    const uiBuildArtifactRes = await request.get("http://127.0.0.1:8787/api/projects/invoice-ui/build", {
+    const uiBuildArtifactRes = await request.get(`${API}/api/projects/invoice-ui/build`, {
       headers: {
         authorization: `Bearer ${await e2eProjectToken("invoice-ui")}`,
       },
@@ -224,7 +227,7 @@ test.describe("UI-vs-MCP 'invoice -> email' buildHash & semanticHash Parity Proo
       // Story 0.15: an MCP token is bound to one project, so each call uses the token of the project it targets
       // (the MCP surface builds `invoice-mcp`; the co-author step below edits `invoice-ui`).
       const project = typeof args.project === "string" ? args.project : "invoice-mcp";
-      const res = await request.post("http://127.0.0.1:8787/mcp", {
+      const res = await request.post(`${API}/mcp`, {
         headers: {
           authorization: `Bearer ${await e2eProjectToken(project)}`,
           "content-type": "application/json",
@@ -406,7 +409,7 @@ test.describe("UI-vs-MCP 'invoice -> email' buildHash & semanticHash Parity Proo
     expect(mcpBuildJson.files).toBe(uiBuildJson.files);
 
     // Fetch `invoice-mcp` state and persisted build artifacts
-    const mcpStateRes = await request.get("http://127.0.0.1:8787/api/projects/invoice-mcp", {
+    const mcpStateRes = await request.get(`${API}/api/projects/invoice-mcp`, {
       headers: {
         authorization: `Bearer ${await e2eProjectToken("invoice-mcp")}`,
       },
@@ -419,7 +422,7 @@ test.describe("UI-vs-MCP 'invoice -> email' buildHash & semanticHash Parity Proo
       state: BlueprintState;
     };
 
-    const mcpBuildArtifactRes = await request.get("http://127.0.0.1:8787/api/projects/invoice-mcp/build", {
+    const mcpBuildArtifactRes = await request.get(`${API}/api/projects/invoice-mcp/build`, {
       headers: {
         authorization: `Bearer ${await e2eProjectToken("invoice-mcp")}`,
       },

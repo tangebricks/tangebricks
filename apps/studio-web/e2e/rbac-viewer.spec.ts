@@ -1,7 +1,9 @@
 import { e2eAcceptProposalAsOwner } from "./project-token.ts";
-import { expect, test } from "@playwright/test";
-import { E2E_MCP_TOKEN } from "./global-setup.ts";
+import { expect, studioTest } from "./studio-test.ts";
+import { E2E_MCP_TOKEN } from "./studio-server.ts";
 import { closeMenu, pickProject } from "./shell-helpers.ts";
+
+const test = studioTest();
 
 test.describe("Story 2.7: Viewer Role Read-Only Enforcement & Live Sync", () => {
   test("viewer user can inspect all read-only views and receive live WebSocket updates, has all UI mutation controls disabled, and receives 403 Forbidden on direct POST /api/projects/:project/ops (AC 3)", async ({

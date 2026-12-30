@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import { pickProject } from "./shell-helpers.ts";
+
+const test = studioTest();
 
 // Story 0.11: brick tiers are derived honestly and recorded in evidence/brick-tiers.json. The badges must show exactly
 // that tier, so the expected text is read from the evidence rather than hard-coded.

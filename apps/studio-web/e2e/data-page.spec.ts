@@ -2,10 +2,12 @@
 // the list and the URL follows; Fields and Records open by URL; the ledgers sit under "System ledgers" with a lock; a
 // project without tables teaches; axe and the tells check pass on the list and the table's header.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { newProject } from "./shell-helpers.ts";
 import { measureTells } from "./tells.ts";
+
+const test = studioTest();
 
 const PROJECT = "acme-saas";
 

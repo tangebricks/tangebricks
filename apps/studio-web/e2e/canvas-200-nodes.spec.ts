@@ -1,4 +1,6 @@
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
+
+const test = studioTest();
 
 test.describe("200-Node @xyflow/react Workflow Canvas & R45 Drag Latency Benchmark", () => {
   test("renders 200-node, 240-edge synthetic graph in < 1,500 ms, sustains >= 50 fps over a 60-frame pan/zoom sequence, and drags a node with < 100 ms p95 pointer-to-paint latency", async ({

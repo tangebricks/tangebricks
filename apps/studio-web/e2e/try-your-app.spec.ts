@@ -6,11 +6,14 @@
 // what, why and offers its fix. Axe and the tells run on the section in each state.
 // Story 8.12: the first deploy writes the template's sample rows, so the sample request answers them.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { WEB } from "./addresses.ts";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page, Route } from "@playwright/test";
 import { e2eProjectToken } from "./project-token.ts";
 import { pickTemplate } from "./shell-helpers.ts";
 import { countTells, measureTells } from "./tells.ts";
+
+const test = studioTest();
 
 const VIEW = '[data-testid="view-overview"]';
 const RUN = Date.now().toString(36);
@@ -100,7 +103,7 @@ test.describe("Story 8.11: Try your app", () => {
 
     // The sample request: the app's sample_usage_entries table, copyable, and Send request answers its JSON.
     const request = section(page).locator('[data-slot="sample-request"]');
-    await expect(request).toHaveText(`GET http://127.0.0.1:4173/api/projects/${project}/sandbox/app/data/sample_usage_entries`);
+    await expect(request).toHaveText(`GET ${WEB}/api/projects/${project}/sandbox/app/data/sample_usage_entries`);
     await expect(section(page)).toContainText("Studio reads your app's sample_usage_entries table at");
     await expect(page.getByTestId("overview-try-announcer")).toHaveText(/^Your app is running in the sandbox\. Done in /);
     await section(page).getByRole("button", { name: "Copy request" }).click();
@@ -141,18 +144,20 @@ test.describe("Story 8.11: Try your app", () => {
   test("leaving mid-deploy and coming back shows the progress; a reload resumes a running deploy without starting another", async ({ page }) => {
     test.setTimeout(150_000);
     const project = await emptyProject();
-    // Hold the socket's deploy frames after the first step finished, and the deploy's answer, so the page sits mid-deploy.
+    // Hold the socket's deploy frames from the second step's end on (by what they say: a socket that opened late misses the first), and the deploy's answer, so the page sits mid-deploy.
     let holding = true;
+    let connected = false;
     const held: Array<() => void> = [];
-    let passed = 0;
     await page.routeWebSocket(/\/api\/projects\/[^/]+\/ws/, (ws) => {
       const server = ws.connectToServer();
       ws.onMessage((message) => server.send(message));
       server.onMessage((message) => {
+        if (typeof message === "string" && message.includes('"type":"connected"')) connected = true;
         const isDeploy = typeof message === "string" && message.includes('"type":"deploy"');
         if (isDeploy && holding) {
-          passed += 1;
-          if (passed > 4) {
+          const { event, stepOrder = 0 } = JSON.parse(message) as { event: string; stepOrder?: number };
+          const before = event === "deploy_started" || stepOrder === 1 || (event === "step_started" && stepOrder === 2);
+          if (held.length > 0 || !before) {
             held.push(() => ws.send(message));
             return;
           }
@@ -167,10 +172,20 @@ test.describe("Story 8.11: Try your app", () => {
       await answerHeld;
       await route.fulfill({ response });
     });
+    // The server is done long before the frames are let go, so a read of the deploy (coming back may make one) waits too.
+    let tried = false;
+    await page.route(new RegExp(`/api/projects/${project}/sandbox([?].*)?$`), async (route: Route) => {
+      const response = await route.fetch();
+      if (tried) await answerHeld;
+      await route.fulfill({ response });
+    });
 
     await signIn(page, `/p/${project}/overview`);
     await pickTemplate(page, "B2B Workspace App");
     await expect(page.getByTestId("overview-status")).toHaveAttribute("data-next-action", "try", { timeout: 15_000 });
+    // A page reads the deploy again when its socket opens; after Try is clicked, that would show the finished one.
+    await expect.poll(() => connected).toBe(true);
+    tried = true;
     await page.getByTestId("overview-next-action").click();
 
     // Mid-deploy: the build is done, the next step is running, from the real frames.

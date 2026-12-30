@@ -5,12 +5,14 @@
 // disabled with the role helper's reason), the teaching empty state, and the loading and error states. Axe and the tells
 // run on the page in each state they are measured in.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { API, WEB } from "./addresses.ts";
+import { expect, studioTest } from "./studio-test.ts";
 import type { Page } from "@playwright/test";
 import { e2eProjectToken } from "./project-token.ts";
 import { countTells, measureTells } from "./tells.ts";
 
-const API = "http://127.0.0.1:8787";
+const test = studioTest();
+
 const PROJECT = `inbox-${Date.now().toString(36)}`;
 const EMPTY_PROJECT = `inbox-empty-${Date.now().toString(36)}`;
 const VIEW = '[data-testid="view-inbox"]';
@@ -333,7 +335,7 @@ test.describe("Story 8.1: the Inbox tracer", () => {
     await expect(empty).toContainText("Suggested changes you accept or reject move here.", { timeout: 15_000 });
 
     // Viewer: Accept and Reject are disabled, with the role helper's reason shown.
-    const viewerContext = await browser.newContext({ baseURL: "http://127.0.0.1:4173", extraHTTPHeaders: { origin: "http://127.0.0.1:4173" } });
+    const viewerContext = await browser.newContext({ baseURL: WEB, extraHTTPHeaders: { origin: WEB } });
     const viewer = await viewerContext.newPage();
     await signIn(viewer, `/p/${PROJECT}/inbox/${pendingId}`, { email: "viewer@example.com", password: "viewerpass123" });
     await expect(viewer.getByTestId("inbox-detail")).toHaveAttribute("data-proposal-id", pendingId, { timeout: 15_000 });
@@ -643,7 +645,7 @@ test.describe("Story 8.4: suggested change review in Inbox", () => {
     await expect(page.locator(VIEW)).toHaveAttribute("data-filter", "all", { timeout: 15_000 });
 
     // Viewer: the checkboxes and every action disabled, with the reason said once, in the bar; the checkboxes point to it.
-    const viewerContext = await browser.newContext({ baseURL: "http://127.0.0.1:4173", extraHTTPHeaders: { origin: "http://127.0.0.1:4173" } });
+    const viewerContext = await browser.newContext({ baseURL: WEB, extraHTTPHeaders: { origin: WEB } });
     const viewer = await viewerContext.newPage();
     await signIn(viewer, `/p/${REVIEW_PROJECT}/inbox/${normal.id}`, { email: "viewer@example.com", password: "viewerpass123" });
     await expect(detail(viewer)).toHaveAttribute("data-proposal-id", normal.id, { timeout: 15_000 });

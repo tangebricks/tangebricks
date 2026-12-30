@@ -2,8 +2,10 @@
 // project that has never been deployed. The first test makes that store ("Preparing a test space"), the result says it
 // ran on test data, and a test whose request fails takes its queued steps and "Started workflow run" back.
 import { randomBytes } from "node:crypto";
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
 import type { APIRequestContext } from "@playwright/test";
+
+const test = studioTest();
 
 const WORKFLOW = {
   id: "wf-test-data",

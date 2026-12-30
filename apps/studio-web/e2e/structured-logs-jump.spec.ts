@@ -1,4 +1,6 @@
-import { expect, test } from "@playwright/test";
+import { expect, studioTest } from "./studio-test.ts";
+
+const test = studioTest();
 
 test.describe("Story 6.3 — Structured Logs & Errors Correlated to Runs & Nodes (Real Backend)", () => {
   test("renders structured logs with distinct level badges, scrubs secrets to [REDACTED], filters by facets, persists filter/view state across F5 reload, and jumps from a log entry's correlation link to CP4 Run Replay selecting the failed node", async ({
