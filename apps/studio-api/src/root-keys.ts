@@ -74,6 +74,8 @@ async function openWith<T>({ current, older }: RootKeys, open: (key: string | un
       // Not this key.
     }
   }
+  // Some callers go on without the value, so the log has to say it: whoever runs this Studio may have a key to set.
+  console.error(`${SECRET_UNREADABLE}: a stored value could not be opened with any key Studio has`);
   throw new Error(`${SECRET_UNREADABLE}: Studio has no key that opens this stored value. The value was not changed.`);
 }
 
@@ -96,8 +98,8 @@ export async function openConnectionForRun(env: Env, db: D1Like, row: { id: numb
   const { value, setting } = await openConnectionWithSetting(env, row);
   if (setting !== null) {
     const ring = await importedKeys(CONNECTIONS, env);
-    const again = ring && (await sealedAgain(ring, { id: row.id, sealed: row.ciphertext_b64, iv: row.iv_b64 }));
-    if (again && again !== "current") await writeStatement(db, CONNECTIONS, env, again).run();
+    const again = await sealedAgain(ring, { id: row.id, sealed: row.ciphertext_b64, iv: row.iv_b64 });
+    if (again && again !== "current" && again.sealed !== null) await writeStatement(db, CONNECTIONS, env, again).run();
   }
   return value;
 }
@@ -147,15 +149,15 @@ export const SEALED_COLUMNS: readonly SealedColumn[] = [
 ];
 
 interface ImportedKeys {
-  current: CryptoKeyLike;
+  /** Null when it is not set: then nothing can be sealed, but an older key may still be needed. */
+  current: CryptoKeyLike | null;
   older: Array<{ setting: string; key: CryptoKeyLike }>;
 }
 
-async function importedKeys(column: SealedColumn, env: Env): Promise<ImportedKeys | null> {
+async function importedKeys(column: SealedColumn, env: Env): Promise<ImportedKeys> {
   const { current, older } = column.keys(env);
-  if (!current?.trim()) return null;
   return {
-    current: await column.derive(current),
+    current: current?.trim() ? await column.derive(current) : null,
     older: await Promise.all(older.map(async ({ setting, key }) => ({ setting, key: await column.derive(key) }))),
   };
 }
@@ -163,7 +165,8 @@ async function importedKeys(column: SealedColumn, env: Env): Promise<ImportedKey
 const fromBase64 = (text: string) => Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
 const toBase64 = (bytes: Uint8Array) => btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""));
 
-type SealedAgain = { row: SealedRow; sealed: string; setting: string };
+/** `sealed` is null when there is no current key to seal it with. */
+type SealedAgain = { row: SealedRow; sealed: string | null; setting: string };
 
 /**
  * "current" when the current key opens it, null when no key does. The iv stays the same, which is safe because the key is
@@ -178,10 +181,11 @@ async function sealedAgain(ring: ImportedKeys, row: SealedRow): Promise<"current
       return null;
     }
   };
-  if (await open(ring.current)) return "current";
+  if (ring.current && (await open(ring.current))) return "current";
   for (const { setting, key } of ring.older) {
     const plain = await open(key);
     if (!plain) continue;
+    if (!ring.current) return { row, sealed: null, setting };
     const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: fromBase64(row.iv) }, ring.current, plain));
     plain.fill(0);
     return { row, sealed: toBase64(sealed), setting };
@@ -240,10 +244,10 @@ export async function resealStoredValues(env: Env & { STUDIO_DB: D1Like }, limit
       const rows = page.results ?? [];
       const writes: SealedAgain[] = [];
       for (const row of rows) {
-        const again = ring ? await sealedAgain(ring, row) : null;
+        const again = await sealedAgain(ring, row);
         if (again === "current") continue;
         if (again === null) count.unreadable += 1;
-        else if (report.moved + count.moved + writes.length < limit) writes.push(again);
+        else if (again.sealed !== null && report.moved + count.moved + writes.length < limit) writes.push(again);
         else {
           count.left += 1;
           needed.add(again.setting);
@@ -274,3 +278,7 @@ const OLD_SETTINGS = ["PX_VAULT_KEY_OLD", "PX_CONN_KEY_OLD", "PX_TOKEN_KEK_OLD"]
 
 /** The older keys that are set beside the current ones. */
 export const oldKeysSet = (env: Env): string[] => OLD_SETTINGS.filter((name) => env[name]?.trim());
+
+/** Of those, the ones with the same text as the current key: that key was not replaced yet. */
+export const oldKeysInUse = (env: Env): string[] =>
+  OLD_SETTINGS.filter((name) => env[name]?.trim() && env[name].trim() === env[name.replace(/_OLD$/, "") as "PX_VAULT_KEY"]?.trim());

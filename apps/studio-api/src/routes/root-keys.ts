@@ -6,18 +6,21 @@ import { studioAuditLogStatements } from "../auth.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
 import { asOperator, OPERATOR_LOG } from "../operator-log.ts";
 import { appsToDeployAgain } from "../project-signing.ts";
-import { oldKeysSet, resealStoredValues } from "../root-keys.ts";
+import { oldKeysInUse, oldKeysSet, resealStoredValues } from "../root-keys.ts";
 import type { ResealReport } from "../root-keys.ts";
 
 async function answer(env: StudioApiEnv, report: ResealReport) {
   const appsToDeploy = await appsToDeployAgain(env);
+  const sameAsNew = oldKeysInUse(env);
   const needed = [...report.stillNeeded, ...(appsToDeploy ? ["PX_TELEMETRY_SECRET_OLD"] : [])];
   const set = [...oldKeysSet(env), ...(appsToDeploy === null ? [] : ["PX_TELEMETRY_SECRET_OLD"])];
   return {
     ...report,
     stillNeeded: needed,
     /** Older keys that are set and that nothing uses any more. */
-    notNeeded: set.filter((name) => !needed.includes(name)),
+    notNeeded: set.filter((name) => !needed.includes(name) && !sameAsNew.includes(name)),
+    /** The key under this name is still the current one: the new one is not set yet. */
+    ...(sameAsNew.length > 0 ? { notReplacedYet: sameAsNew } : {}),
     ...(appsToDeploy === null ? {} : { appsToDeploy }),
   };
 }

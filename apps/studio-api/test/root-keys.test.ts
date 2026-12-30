@@ -147,7 +147,7 @@ function beforeFirstWrite(work: () => Promise<unknown>): D1Like {
   let done = false;
   return {
     prepare: (sql: string) => {
-      if (sql.startsWith('UPDATE')) writing = true;
+      if (sql.startsWith("UPDATE")) writing = true;
       return db.prepare(sql);
     },
     batch: async (statements: never[]) => {
@@ -231,6 +231,14 @@ describe("a wrong or missing key", () => {
       code: "KEK_VERSION_NOT_FOUND",
     });
     expect(await readAll(DURING)).toEqual(EXPECTED);
+  });
+
+  it("an old key is still needed when the new one is missing: it is all that opens the values", async () => {
+    await putAll();
+    const was = await everything();
+    // BETTER_AUTH_SECRET is not set either, so nothing takes the place of a missing key.
+    expect(await resealStoredValues({ ...raw, ...OLD })).toMatchObject({ moved: 0, left: ALL, unreadable: 0, stillNeeded: Object.keys(OLD).sort() });
+    expect(await everything()).toBe(was);
   });
 
   it("one value nobody can open is counted and does not hold up the others", async () => {
@@ -393,6 +401,9 @@ describe("the operator's routes", () => {
       expect((await call(env, null, method, path)).status).toBe(401);
       expect((await call(env, other.token, method, path)).status).toBe(403);
     }
+    // Between the two commands: the old key has its second name, and is still the current one.
+    const between = await call({ ...BEFORE, ...OLD, PX_PLATFORM_OPERATORS: operator.id }, operator.token, "GET", "/api/admin/keys");
+    expect(between.body).toMatchObject({ left: 0, notNeeded: [], notReplacedYet: Object.keys(OLD) });
     const counted = await call(env, operator.token, "GET", "/api/admin/keys");
     expect(counted.body).toMatchObject({ moved: 0, left: ALL, notNeeded: [] });
     expect(await everything()).toBe(was);
@@ -502,6 +513,15 @@ describe("a new PX_TELEMETRY_SECRET", () => {
     expect(await appsToDeployAgain(during)).toBe(1);
     await deployed(next);
     expect(await appsToDeployAgain(during)).toBe(0);
+    // A deploy began to change the app and was not recorded: what it holds is not known, also when it was the first one.
+    const claim = { project_id: "app", env_name: "preview", account_id: "a", org_id: "o", deploy_id: "d", lease_until: AT, changed_since: AT };
+    await insert("environment_deploy_claims", claim);
+    expect(await appsToDeployAgain(during)).toBe(1);
+    await db.prepare("UPDATE project_environments SET deployed_rev = NULL, deployed_state_json = NULL").run();
+    expect(await appsToDeployAgain(during)).toBe(1);
+    await db.prepare("DELETE FROM environment_deploy_claims").run();
+    expect(await appsToDeployAgain(during)).toBe(0);
+    await db.prepare("UPDATE project_environments SET deployed_rev = 1").run();
     // A record that does not say is not a yes.
     for (const state of [null, "not json", "{}"]) {
       await db.prepare("UPDATE project_environments SET deployed_state_json = ?").bind(state).run();

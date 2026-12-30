@@ -186,9 +186,13 @@ export async function reporterOf(
   return known ? heldProjectOf(env.STUDIO_DB, project, id) : null;
 }
 
+/** A deploy began to change the environment's app and none was recorded since (deploy/environment-claim.ts). */
+const UNRECORDED = `EXISTS (SELECT 1 FROM environment_deploy_claims c WHERE c.project_id = project_environments.project_id
+  AND c.env_name = project_environments.env_name AND c.account_id = project_environments.account_id AND c.changed_since IS NOT NULL)`;
+
 /**
  * How many deployed apps are not known to hold a secret made from the current root secret: each needs one more deploy. An app
- * whose record does not say counts too. Null when no older root secret is set.
+ * whose record does not say counts too, and so does one that a deploy began to change without being recorded. Null when no older root secret is set.
  */
 export async function appsToDeployAgain(env: SigningEnv): Promise<number | null> {
   const [root, old] = rootSecretsOf(env);
@@ -196,12 +200,20 @@ export async function appsToDeployAgain(env: SigningEnv): Promise<number | null>
   let count = 0;
   for (let after = -1; ;) {
     const page = await env.STUDIO_DB.prepare(
-      `SELECT project_environments.rowid AS id, project_environments.project_id AS project, env_name, deployed_state_json, projects.org_id, unique_id
+      `SELECT project_environments.rowid AS id, project_environments.project_id AS project, env_name, deployed_state_json, projects.org_id, unique_id, ${UNRECORDED} AS unrecorded
        FROM project_environments JOIN projects ON projects.project_id = project_environments.project_id AND projects.org_id = project_environments.org_id
-       WHERE project_environments.rowid > ? AND deployed_rev IS NOT NULL ORDER BY project_environments.rowid LIMIT 200`,
+       WHERE project_environments.rowid > ? AND (deployed_rev IS NOT NULL OR ${UNRECORDED}) ORDER BY project_environments.rowid LIMIT 200`,
     )
       .bind(after)
-      .all<{ id: number; project: string; env_name: string; deployed_state_json: string | null; org_id: string; unique_id: string | null }>();
+      .all<{
+        id: number;
+        project: string;
+        env_name: string;
+        deployed_state_json: string | null;
+        org_id: string;
+        unique_id: string | null;
+        unrecorded: number;
+      }>();
     const rows = page.results ?? [];
     for (const row of rows) {
       const name = DEPLOYED_AS["control-plane"];
@@ -209,7 +221,7 @@ export async function appsToDeployAgain(env: SigningEnv): Promise<number | null>
         row.unique_id && (await deriveProjectSecret(root, signingName(row.project, { orgId: row.org_id, uniqueId: row.unique_id }), "control-plane"));
       const holds =
         secret && recordedHash(row.deployed_state_json, name) === (await secretValueHashes(root, row.project, row.env_name, { [name]: secret }))[name];
-      if (!holds) count += 1;
+      if (!holds || Number(row.unrecorded) === 1) count += 1;
     }
     if (rows.length < 200) return count;
     after = rows.at(-1)!.id;

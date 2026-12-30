@@ -76,7 +76,9 @@ export async function openOAuthClient(env: StudioApiEnv, orgId: string, app: str
   try {
     clientSecret = await openVaultValue(env, row.ciphertext_b64, row.iv_b64);
   } catch {
-    throw new Error(`${OAUTH_CLIENT_UNREADABLE}: Studio can't read the saved OAuth client for "${app}". An owner or admin has to save it again.`);
+    throw new Error(
+      `${OAUTH_CLIENT_UNREADABLE}: Studio can't read the saved OAuth client for "${app}". The people who run this Studio may still have the key it was saved with; otherwise an owner or admin has to save it again.`,
+    );
   }
   return { clientId, clientSecret, tokenUrl: oauth.tokenUrl };
 }
