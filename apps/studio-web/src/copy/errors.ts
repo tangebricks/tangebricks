@@ -260,6 +260,13 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
   PENDING_TOKEN_EXPIRED: { sentence: "This token waited too long for its Re-check and was removed.", fix: "Paste the token again." },
   PENDING_TOKEN_DISCARDED: { sentence: "This token was removed before its Re-check finished.", fix: "Paste the token again." },
   PENDING_RECHECK_TAKES_NO_TOKEN: { sentence: "A Re-check checks the token you already pasted.", fix: "Run Re-check again without a new token." },
+  RECHECK_TAKES_NO_TOKEN: { sentence: "A Re-check checks the saved token.", fix: "To use another token, choose Replace token." },
+  INVALID_RECHECK_BODY: { sentence: "Studio couldn't read that Re-check.", fix: "Reload the page, then run Re-check again." },
+  REVOKE_FAILED: { sentence: "Studio couldn't remove the replaced Cloudflare token, so it still works.", fix: "Delete it in Cloudflare." },
+  ENVIRONMENT_ORG_CONFLICT: {
+    sentence: "This project's saved deploy settings are recorded under a different organization, so Studio left them as they are.",
+    fix: "Ask whoever runs this Studio to correct them.",
+  },
   SIMULATION_HOOK_REFUSED: {
     sentence: "That request asked for a test-only made-up answer, which this Studio refuses.",
     fix: "Send the request without its test fields.",

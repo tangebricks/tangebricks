@@ -344,7 +344,7 @@ describe("Story 8.12: only template projects' sandboxes are seeded", () => {
 
   it("an environment (BYOC) deploy of a template project never writes sample rows", async () => {
     const w = await templateProject("byoc");
-    const token = await call(`/api/orgs/${w.orgId}/cloudflare-tokens`, {
+    const token = await call(`/api/orgs/${w.orgId}/cloudflare-tokens/verify-and-save`, {
       token: w.token,
       headers: w.headers,
       body: { apiToken: "cf_valid_token_sample_data_test_1234567890", accountId: "0123456789abcdef0123456789abcdef", accountName: "Sample Data Test Account" },

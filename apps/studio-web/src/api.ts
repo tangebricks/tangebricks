@@ -1546,6 +1546,19 @@ export async function postCloudflareFunnelEvent(
   }
 }
 
+/** What connecting a token could not do: projects whose environments were not written, and a replaced token still active. */
+export interface CloudflareConnectLeftovers {
+  notConnected: string[];
+  oldTokenKept: boolean;
+}
+
+export function connectLeftovers(answer: { notConnected?: unknown; replacedTokenNotRevoked?: { code?: string } | null }): CloudflareConnectLeftovers {
+  return {
+    notConnected: Array.isArray(answer.notConnected) ? answer.notConnected.map(String) : [],
+    oldTokenKept: Boolean(answer.replacedTokenNotRevoked) && answer.replacedTokenNotRevoked?.code !== "TOKEN_NOT_FOUND",
+  };
+}
+
 export async function verifyAndSaveCloudflareToken(
   orgId: string,
   body: {
@@ -1567,6 +1580,7 @@ export async function verifyAndSaveCloudflareToken(
       accountName: string;
       verification: CloudflareVerificationReportPayload;
       environments: ProjectDeployEnvironmentRecord[];
+      leftovers: CloudflareConnectLeftovers;
     }
   | {
       ok: false;
@@ -1601,6 +1615,7 @@ export async function verifyAndSaveCloudflareToken(
       accountName: String(data.accountName),
       verification: data.verification as CloudflareVerificationReportPayload,
       environments: (data.environments ?? []) as ProjectDeployEnvironmentRecord[],
+      leftovers: connectLeftovers(data),
     };
   }
 
@@ -1634,7 +1649,6 @@ export async function recheckCloudflareToken(
   orgId: string,
   tokenRef: string,
   body: {
-    token?: string;
     /** Story 11.11: for a pending token whose check passes: the project the sheet was opened on, and the token it replaces. */
     projectId?: string;
     replaceTokenRef?: string;
@@ -1645,6 +1659,8 @@ export async function recheckCloudflareToken(
   verification: CloudflareVerificationReportPayload;
   /** Story 11.11: a pending token connected by this check: the environments it now deploys to. */
   environments?: ProjectDeployEnvironmentRecord[];
+  notConnected?: string[];
+  replacedTokenNotRevoked?: { tokenRef: string; code: string };
 }> {
   const res = await studioFetch(`/api/orgs/${encodeURIComponent(orgId)}/cloudflare-tokens/${encodeURIComponent(tokenRef)}/recheck`, {
     method: "POST",
@@ -1658,6 +1674,8 @@ export async function recheckCloudflareToken(
     token: CloudflareTokenMetadataSummary;
     verification: CloudflareVerificationReportPayload;
     environments?: ProjectDeployEnvironmentRecord[];
+    notConnected?: string[];
+    replacedTokenNotRevoked?: { tokenRef: string; code: string };
   };
 }
 

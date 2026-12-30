@@ -990,12 +990,18 @@ describe("units", () => {
 describe("an analytics-only token is never a deploy target", () => {
   const slug = (prefix: string) => `${prefix}-${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`;
 
+  /** As after a Re-check that passed, so only a token's scopes decide here (an unchecked token is no deploy target either). */
+  async function markChecked(ref: string): Promise<void> {
+    await studioDb.prepare("UPDATE deploy_tokens SET last_verified_at = ? WHERE token_ref = ?").bind(new Date().toISOString(), ref).run();
+  }
+
   async function saveAnalyticsToken(inOrg: string, token: string): Promise<string> {
     const res = await call(`/api/orgs/${inOrg}/cloudflare-tokens`, {
       token: owner.token,
       body: { accountId: "abcdefabcdefabcdefabcdefabcdefab", accountName: "Analytics", token, scopes: ["analytics:read"] },
     });
     expect(res.status).toBe(201);
+    await markChecked(res.json.tokenRef);
     return res.json.tokenRef;
   }
 
@@ -1037,6 +1043,7 @@ describe("an analytics-only token is never a deploy target", () => {
 
   test("with an analytics token newer than a deploy token, the deploy token is chosen", async () => {
     const analyticsRef = await saveAnalyticsToken(orgId, "cf-analytics-only-token-0002");
+    await markChecked(tokenRef);
     // Newest first decides the fallback: make the analytics token unambiguously the newer one.
     await studioDb.prepare("UPDATE deploy_tokens SET created_at = ? WHERE token_ref = ?").bind("2999-01-01T00:00:00.000Z", analyticsRef).run();
     const project = slug("cp-fallback");

@@ -1,7 +1,7 @@
 import { ArrowsClockwiseIcon, PlugsConnectedIcon } from "@phosphor-icons/react";
 import { useEffect, useRef, useState } from "react";
-import { StudioApiError } from "../../api.ts";
-import type { CloudflareAccountChoice, CloudflarePermissionStatusRow, CloudflareTokenMetadataSummary } from "../../api.ts";
+import { StudioApiError, connectLeftovers } from "../../api.ts";
+import type { CloudflareAccountChoice, CloudflareConnectLeftovers, CloudflarePermissionStatusRow, CloudflareTokenMetadataSummary } from "../../api.ts";
 import { CONNECTIONS_COPY } from "../../copy/connections.ts";
 import { describeError } from "../../copy/errors.ts";
 import type { DescribedError } from "../../copy/errors.ts";
@@ -61,6 +61,7 @@ export function ConnectCloudflareSheet({ projectId, orgId, replacing, onClose }:
   const [failure, setFailure] = useState<{ title: string; error: DescribedError } | null>(null);
   const [pendingRef, setPendingRef] = useState<string | null>(null);
   const [connected, setConnected] = useState<string | null>(null);
+  const [leftovers, setLeftovers] = useState<CloudflareConnectLeftovers | null>(null);
 
   // A pending token the sheet leaves unfinished is deleted when it closes (or unmounts: another project, a role change).
   const pendingRefNow = useRef<string | null>(null);
@@ -111,6 +112,7 @@ export function ConnectCloudflareSheet({ projectId, orgId, replacing, onClose }:
     }
     if (answer.ok) {
       setRows(answer.verification.permissions);
+      setLeftovers(answer.leftovers);
       setConnected(answer.accountName);
       return;
     }
@@ -132,6 +134,7 @@ export function ConnectCloudflareSheet({ projectId, orgId, replacing, onClose }:
           if (answer.ok) {
             // Connected now: the token is the org's, not a pending one to delete.
             setPendingRef(null);
+            setLeftovers(connectLeftovers(answer));
             setConnected(answer.token.accountName);
             return;
           }
@@ -226,8 +229,13 @@ export function ConnectCloudflareSheet({ projectId, orgId, replacing, onClose }:
         {connected ? (
           <div role="status" data-testid="cf-connected">
             <Callout variant="success" title={copy.connected(connected)}>
-              {copy.connectedBody}
+              {leftovers && leftovers.notConnected.length > 0 ? copy.notConnected(leftovers.notConnected) : copy.connectedBody}
             </Callout>
+            {leftovers?.oldTokenKept ? (
+              <Callout variant="warn" title={copy.oldTokenKeptTitle}>
+                {copy.oldTokenKept}
+              </Callout>
+            ) : null}
           </div>
         ) : null}
         {failure ? (

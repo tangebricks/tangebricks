@@ -4,6 +4,8 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { authorizeOrgTokenCustody } from "../org-token-custody.ts";
 import { recordStudioAuditLog, resolveStudioCaller } from "../auth.ts";
+import { ENVIRONMENT_OF_PROJECT_ORG, refuseOtherOrgProject } from "../project-org.ts";
+import { FunnelMetadataSchema } from "../security/funnel-metadata.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
 import {
@@ -32,7 +34,7 @@ const CreateCloudflareTokenBodySchema = z.object({
 const FunnelEventBodySchema = z.object({
   step: z.enum(["wizard_opened", "template_link_clicked", "token_submitted", "verification_failed", "verification_succeeded", "token_disconnected"]),
   projectId: z.string().min(1).max(128).optional(),
-  metadata: z.record(z.string(), z.unknown()).optional(),
+  metadata: FunnelMetadataSchema.optional(),
 });
 
 export function createCloudflareTokenRoutes() {
@@ -94,7 +96,10 @@ export function createCloudflareTokenRoutes() {
         accountId: parsed.data.accountId,
         accountName: parsed.data.accountName,
         plaintextToken,
-        scopes: parsed.data.scopes,
+        // This route asks Cloudflare nothing, so it claims nothing: only the scopes the caller named, and no check time.
+        // Such a token is never picked for a deploy by itself (isDeployFallbackToken) until a Re-check of it passes.
+        scopes: parsed.data.scopes ?? [],
+        lastVerifiedAt: null,
         createdBy: resolved.caller.author.id,
       },
       c.env,
@@ -216,7 +221,9 @@ export function createCloudflareTokenRoutes() {
       });
 
       await db
-        .prepare("UPDATE project_environments SET status = 'token_revoked', updated_at = ? WHERE org_id = ? AND token_ref = ?")
+        .prepare(
+          `UPDATE project_environments SET status = 'token_revoked', updated_at = ? WHERE org_id = ? AND token_ref = ? AND ${ENVIRONMENT_OF_PROJECT_ORG}`,
+        )
         .bind(revoked.revokedAt, orgId, tokenRef)
         .run();
 
@@ -309,6 +316,11 @@ export function createCloudflareTokenRoutes() {
         },
         400,
       );
+    }
+
+    if (parsed.data.projectId) {
+      const refusal = await refuseOtherOrgProject(db, orgId, parsed.data.projectId);
+      if (refusal) return c.json({ error: refusal.error }, refusal.status);
     }
 
     const event = await recordOnboardingFunnelEvent(db, {

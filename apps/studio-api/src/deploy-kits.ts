@@ -13,6 +13,7 @@ import {
   selectKitPin,
 } from "../../../packages/deploy/src/kit/source.ts";
 import type { KitSource } from "../../../packages/deploy/src/kit/source.ts";
+import { ENVIRONMENT_OF_PROJECT_ORG } from "./project-org.ts";
 
 // Story 11.2: how Studio builds a real Worker without a bundler. The build's assembled files and a kit go through compose
 // (packages/deploy/src/kit/compose.ts), the same function the CLI runs, so a hosted deploy and a CLI deploy of one build
@@ -245,7 +246,7 @@ export async function promotedKitHash(
 ): Promise<string | undefined> {
   if (!fromEnv) return undefined;
   const row = await db
-    .prepare("SELECT build_hash, deployed_state_json FROM project_environments WHERE project_id = ? AND env_name = ? LIMIT 1")
+    .prepare(`SELECT build_hash, deployed_state_json FROM project_environments WHERE project_id = ? AND env_name = ? AND ${ENVIRONMENT_OF_PROJECT_ORG} LIMIT 1`)
     .bind(project, fromEnv)
     .first<{ build_hash: string | null; deployed_state_json: string | null }>();
   if (!row || row.build_hash !== buildHash || !row.deployed_state_json) return undefined;
