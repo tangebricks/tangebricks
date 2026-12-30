@@ -12,6 +12,7 @@ import type { StudioCaller } from "../auth.ts";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
 import { computePkceS256Challenge, generateRandomBase64Url, studioOriginOf } from "../connection-oauth.ts";
+import { studioDeployClientMode } from "../deploy-client.ts";
 import type { StudioDeployOptions } from "../deploy-client.ts";
 import { verifySignInForRoute } from "../deploy-token-verification.ts";
 import { authorizeOrgTokenCustody } from "../org-token-custody.ts";
@@ -246,7 +247,9 @@ export function createCloudflareSignInRoutes(appOptions: { readonly deploy?: Stu
     };
     try {
       if (!tokens.refreshToken) return await giveUp("CLOUDFLARE_SIGN_IN_CLIENT_REFUSED");
-      const accounts = await listAccounts(send, tokens.accessToken);
+      // In the explicit test mode, Cloudflare is reachable only through an injected fetch: never the real API by default.
+      const reachable = studioDeployClientMode(c.env) !== "fake" || appOptions.deploy?.fetch !== undefined;
+      const accounts = reachable ? await listAccounts(send, tokens.accessToken) : null;
       if (!accounts) return await giveUp("CLOUDFLARE_SIGN_IN_FAILED");
       if (accounts.length === 0) return await giveUp("CLOUDFLARE_SIGN_IN_NO_ACCOUNT");
       // Cloudflare took its time: the person may have lost the role meanwhile.

@@ -5,6 +5,7 @@ import type { HttpCloudflareApiClient } from "../../../packages/deploy/src/http-
 import { CloudflareApiError } from "../../../packages/deploy/src/provisioner/cloudflare.ts";
 import { RequestGuardError } from "../../../packages/deploy/src/provisioner/cloudflare.ts";
 import type { StudioApiEnv } from "./blueprint-do.ts";
+import { looksLikeSignInStandIn } from "./security/cloudflare-stand-in.ts";
 import { asFakeControlPlane, getStudioVerificationClient } from "./deploy-client.ts";
 import type { StudioDeployOptions } from "./deploy-client.ts";
 
@@ -44,6 +45,11 @@ export async function verifyDeployTokenForRoute(
         { status: 400 },
       ),
     };
+  }
+  // Story 16.6: Studio's own text for a sign-in is no token to paste: with it, one organization could use another's account.
+  if (looksLikeSignInStandIn(token)) {
+    const error = { code: "INVALID_CLOUDFLARE_TOKEN", message: "This is not a Cloudflare API token" };
+    return { ok: false, response: Response.json({ error }, { status: 422 }) };
   }
   try {
     return { ok: true, report: await verifyCloudflareToken(token, account || undefined, { client }) };

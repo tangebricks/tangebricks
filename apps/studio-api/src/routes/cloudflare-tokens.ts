@@ -1,7 +1,8 @@
 // Issue #218: an organization's stored Cloudflare tokens, moved from index.ts: save, list, audit log, revoke, the token
 // template link and the connect funnel. Verifying a token before it is saved, and Re-check: cloudflare-token-connect.ts.
 import { Hono } from "hono";
-import { cloudflareSignInClient, disconnectDeployToken } from "../security/cloudflare-sign-in.ts";
+import { looksLikeSignInStandIn } from "../security/cloudflare-stand-in.ts";
+import { cloudflareSignInClient, disconnectDeployToken, endUnfinishedSignIns } from "../security/cloudflare-sign-in.ts";
 import { z } from "zod";
 import { authorizeOrgTokenCustody } from "../org-token-custody.ts";
 import { recordStudioAuditLog, resolveStudioCaller } from "../auth.ts";
@@ -89,6 +90,10 @@ export function createCloudflareTokenRoutes() {
       );
     }
 
+    if (looksLikeSignInStandIn(plaintextToken)) {
+      return c.json({ error: { code: "INVALID_CLOUDFLARE_TOKEN", message: "This is not a Cloudflare API token" } }, 422);
+    }
+
     const metadata = await sealDeployToken(
       db,
       {
@@ -143,6 +148,7 @@ export function createCloudflareTokenRoutes() {
     }
 
     await sweepExpiredPendingDeployTokens(db, orgId);
+    await endUnfinishedSignIns(c.env, orgId);
     const tokens = await listOrgDeployTokens(db, orgId);
     return c.json({ orgId, tokens, ...(cloudflareSignInClient(c.env) ? { signIn: true } : {}) }, 200);
   });

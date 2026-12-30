@@ -48,10 +48,14 @@ export class CloudflareSignInError extends RequestGuardError {
   }
 }
 
+export const signInRefusalAnswer = (error: CloudflareSignInError) => ({ ok: false, error: { code: error.code, message: error.message } });
+
 /** This Studio's OAuth client at Cloudflare, or null when the operator set none: then only a pasted token connects. */
 export function cloudflareSignInClient(env: StudioApiEnv): { clientId: string; clientSecret: string } | null {
   const clientId = env.PX_CLOUDFLARE_OAUTH_CLIENT_ID?.trim();
   const clientSecret = env.PX_CLOUDFLARE_OAUTH_CLIENT_SECRET?.trim();
+  // In the explicit test mode the real Cloudflare is never asked: without an injected sender there is no sign-in.
+  if (env.PX_DEPLOY_CLIENT?.trim().toLowerCase() === "fake" && !env.__OAUTH_FETCHER) return null;
   return clientId && clientSecret ? { clientId, clientSecret } : null;
 }
 
@@ -209,7 +213,7 @@ export async function currentAccess(env: StudioApiEnv, tokenRef: string, refused
 
     const next: CloudflareTokens = { accessToken: renewed.accessToken, refreshToken: renewed.refreshToken || tokens.refreshToken };
     const sealed = await sealTokenText(JSON.stringify(next), env);
-    const save = () =>
+    const save = async () =>
       db
         .prepare(
           `UPDATE deploy_tokens SET ciphertext = ?, iv = ?, wrapped_dek = ?, dek_iv = ?, kek_version = ?, oauth_expires_at = ?, oauth_lock = NULL, oauth_lock_until = NULL
@@ -218,9 +222,12 @@ export async function currentAccess(env: StudioApiEnv, tokenRef: string, refused
         .bind(sealed.ciphertext, sealed.iv, sealed.wrappedDek, sealed.dekIv, sealed.kekVersion, renewed.expiresAt, tokenRef, lock)
         .run();
     // The old refresh token is spent: a write that fails once is tried again before the sign-in is lost.
-    const saved = await save().catch(save);
-    if (changedRows(saved) === 0) {
-      // Disconnected while Cloudflare answered: what it just gave must not stay alive.
+    const saved = await save()
+      .catch(save)
+      .catch(() => null);
+    if (saved === null || changedRows(saved) === 0) {
+      // Disconnected while Cloudflare answered, or it could not be saved: what it just gave must not stay alive. In the
+      // second case the next use finds the old refresh token spent and ends the sign-in here too.
       await revokeAtCloudflare(env, next);
       throw new CloudflareSignInError("CLOUDFLARE_ACCESS_ENDED");
     }

@@ -2,33 +2,32 @@
 // while and changes when it is renewed, so nothing but the sender of a request (security/cloudflare-sign-in.ts) ever holds it:
 // everything else passes this text along, and the sender puts the current access token in its place.
 //
-// It is signed with a key made from PX_TOKEN_KEK. Without that, someone could save the text of another organization's sign-in
-// as a "pasted token" and deploy with it.
+// The text opens nothing outside this Studio's own sender. It is signed with a key made from PX_TOKEN_KEK and ends by itself,
+// and where people hand in tokens it is refused (looksLikeSignInStandIn), so one that got out is worth nothing here either.
 
 const PREFIX = "cfsignin.";
+/** Longer than one deploy takes; each piece of work asks the vault for a new one. */
+const STAND_IN_MS = 60 * 60 * 1000;
 
-async function signatureOf(tokenRef: string, kek: string | undefined): Promise<string> {
+function signingKey(kek: string | undefined, use: "sign" | "verify") {
   const secret = kek?.trim();
   if (!secret) throw new Error("Missing required secret PX_TOKEN_KEK");
-  const encoder = new TextEncoder();
-  const key = await crypto.subtle.importKey("raw", encoder.encode(`cloudflare-sign-in-stand-in:${secret}`), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(tokenRef)));
-  return [...mac].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return crypto.subtle.importKey("raw", new TextEncoder().encode(`cloudflare-sign-in-stand-in:${secret}`), { name: "HMAC", hash: "SHA-256" }, false, [use]);
 }
 
-export async function signInStandIn(tokenRef: string, kek: string | undefined): Promise<string> {
-  return `${PREFIX}${tokenRef}.${await signatureOf(tokenRef, kek)}`;
+export async function signInStandIn(tokenRef: string, kek: string | undefined, nowMs = Date.now()): Promise<string> {
+  const text = `${tokenRef}.${nowMs + STAND_IN_MS}`;
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", await signingKey(kek, "sign"), new TextEncoder().encode(text)));
+  return `${PREFIX}${text}.${[...mac].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
 }
 
-export const looksLikeSignInStandIn = (token: string): boolean => token.startsWith(PREFIX);
+export const looksLikeSignInStandIn = (token: string): boolean => token.trim().startsWith(PREFIX);
 
-/** The sign-in a stand-in names, or null when Studio did not make it. */
-export async function tokenRefOfStandIn(standIn: string, kek: string | undefined): Promise<string | null> {
-  const [tokenRef, signature] = standIn.slice(PREFIX.length).split(".");
-  if (!tokenRef || !signature) return null;
-  const expected = await signatureOf(tokenRef, kek);
-  if (expected.length !== signature.length) return null;
-  let different = 0;
-  for (let i = 0; i < expected.length; i += 1) different |= expected.charCodeAt(i) ^ signature.charCodeAt(i);
-  return different === 0 ? tokenRef : null;
+/** The sign-in a stand-in names, or null when Studio did not make it or it has ended. */
+export async function tokenRefOfStandIn(standIn: string, kek: string | undefined, nowMs = Date.now()): Promise<string | null> {
+  const [, tokenRef, endsAt, signature] = /^cfsignin\.([^.]+)\.(\d+)\.([0-9a-f]{64})$/.exec(standIn) ?? [];
+  if (!tokenRef || !endsAt || !signature) return null;
+  const mac = Uint8Array.from(signature.match(/../g)!, (pair) => Number.parseInt(pair, 16));
+  const made = await crypto.subtle.verify("HMAC", await signingKey(kek, "verify"), mac, new TextEncoder().encode(`${tokenRef}.${endsAt}`));
+  return made && Number(endsAt) > nowMs ? tokenRef : null;
 }

@@ -55,6 +55,7 @@ import { createEnvironmentRepairRoutes, readEnvironmentsAndRepair } from "./rout
 import { verifyDeployTokenForRoute } from "./deploy-token-verification.ts";
 import { createCloudflareTokenConnectRoutes } from "./routes/cloudflare-token-connect.ts";
 import { createCloudflareSignInRoutes } from "./routes/cloudflare-sign-in.ts";
+import { CloudflareSignInError, signInRefusalAnswer } from "./security/cloudflare-sign-in.ts";
 import { getBlueprintStub } from "./blueprint-stub.ts";
 import { FIRST_WRITE_TOOLS, refusalAsIssues } from "./project-claim.ts";
 import { createApprovalReleaseMiddleware, gateDestructiveAction, holdRevertTo, keepApprovalSpent, revertApprovalBinding } from "./approval-gate.ts";
@@ -4014,12 +4015,14 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       return plainToken;
     };
     /** Story 6.4 review: the migrations the environment's database itself records (read-only), or null when unreadable. */
+    const signIn: { refusal?: CloudflareSignInError } = {};
     const readDatabaseMigrations = async (action: string): Promise<string[] | null> => {
       try {
         if (!controlPlane.getDatabase) return null;
         const state = await controlPlane.getDatabase(envRecord.target.accountId, await rollbackToken(action), resourceNames.databaseName);
         return state ? state.appliedMigrations.map((m) => m.name) : null;
-      } catch {
+      } catch (error) {
+        if (error instanceof CloudflareSignInError) signIn.refusal = error;
         return null;
       }
     };
@@ -4028,6 +4031,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     // nothing runs.
     if (currentDeployedState.dataStateUnknown) {
       const onDatabase = await readDatabaseMigrations("reconcile_d1_state");
+      if (signIn.refusal) return c.json(signInRefusalAnswer(signIn.refusal), 403);
       if (!onDatabase)
         return c.json(
           {
@@ -4164,7 +4168,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const dataRestore = dataRestoreOptionOf(foundPoint, envName, targetRow.deploy_id, currentDeployedState.databaseId ?? null, Date.now());
     const review = rollbackReviewOf(restoreData, schema, dataRestore);
     const { left: secretsLeft } = await secretsOfRollback(db, project, envName, currentDeployedState.secretRefs);
-    const refuseRollback = async (status: 409 | 422, code: string, message: string, extra: Record<string, unknown> = {}) => {
+    const refuseRollback = async (status: 403 | 409 | 422, code: string, message: string, extra: Record<string, unknown> = {}) => {
       await recordStudioAuditLog(db, {
         orgId: authz.orgId,
         projectId: project,
@@ -4338,6 +4342,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
           restorePoint.createdAt.replace(/\.\d+Z$/, "Z"),
         );
       } catch (error) {
+        if (error instanceof CloudflareSignInError) return refuseRollback(403, error.code, error.message);
         const why = redact(error instanceof Error ? error.message : String(error));
         return refuseRollback(
           409,

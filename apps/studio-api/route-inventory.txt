@@ -1201,6 +1201,8 @@ POST /api/projects/:project/environments/:envName/rollback
     refuses authz.status if !authz.ok
     calls recordStudioAuditLog
     guard refuseRollbackTargetIfNotSucceeded(targetRow, caller, (entry) => recordStudioAuditLog(db, entry)) -> exits if notSucceeded with 422
+    refuses 403 if currentDeployedState.dataStateUnknown
+    refuses 403 if signIn.refusal [when currentDeployedState.dataStateUnknown]
     guard refuseRollback(409, "ROLLBACK_LIVE_CHANGED", `${envName} has a newer deploy (${rollbackFromDeploymentId ?? "none"}) than the one this rollback was reviewed against (${bodyData.expectedCurrentDeploymentId ?? "none"}). Nothing was changed; run the dry run again.`, { expectedCurrentDeploymentId: bodyData.expectedCurrentDeploymentId, currentDeploymentId: rollbackFromDeploymentId }) -> returned [when bodyData.dryRun !== true && bodyData.expectedCurrentDeploymentId !== undefined && bodyData.expectedCurrentDeploymentId !== rollbackFromDeploymentId]
     guard refuseRollback(422, "ROLLBACK_TARGET_NEEDS_MIGRATIONS", `${schema.note} Nothing was changed.`, { targetMigrationsMissing: schema.targetMigrationsMissing}) -> returned [when !schema.rollbackAllowed && bodyData.dryRun !== true]
     guard refuseRollback(409, dataRestore.code, `${dataRestore.reason} Nothing was changed; ${schema.codeOnlyAllowed ? "roll back without restoreData to revert the code only (the data is kept)." : `the code-only rollback is refused as well: ${schema.note}`}`) -> returned [when restoreData && !dataRestore.available]
@@ -1208,6 +1210,9 @@ POST /api/projects/:project/environments/:envName/rollback
     test resolved.caller.kind === "session" -> exits if restorePoint && dataRestore.available && resolved.caller.kind === "session" && bodyData.confirmDataLoss !== envName with "DATA_RESTORE_CONFIRMATION_REQUIRED"
     guard refuseRollback(422, "DATA_RESTORE_CONFIRMATION_REQUIRED", `${dataRestore.lossWindow} To restore the data, confirm by typing the environment's name ("${envName}") as confirmDataLoss. Nothing was changed.`, { lossWindow: dataRestore.lossWindow, takenAt: dataRestore.takenAt }) -> returned [when restorePoint && dataRestore.available && resolved.caller.kind === "session" && bodyData.confirmDataLoss !== envName]
     guard gateDestructiveAction(c, resolved.caller, { orgId: authz.orgId, projectId: project, action: "rollback", env: envName, target: targetRow.deploy_id, blueprintRev: Number(currentSnapshot.revision ?? 0), planFingerprint: await sha256Hex(JSON.stringify({ from: rollbackFromDeploymentId ?? "none", accountId: envRecord.target.accountId, ...(restorePoint ? { restoreData: true, restorePointDeploymentId: restorePoint.deploymentId, bookmark: restorePoint.bookmark } : {}), ...(bodyData.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: [...bodyData.acknowledgeUpgrades].sort() } : {})})), summary: { accountId: envRecord.target.accountId, accountName: envRecord.accountName, rollback: { kind: review.kind, dataKept: review.dataKept, summary: review.summary }, ...(restorePoint && dataRestore.available ? { restoreData: true, restorePointDeploymentId: restorePoint.deploymentId, dataRestore: { takenAt: dataRestore.takenAt, ago: dataRestore.ago, lossWindow: dataRestore.lossWindow, ...(dataRestore.retentionWarning ? { retentionWarning: dataRestore.retentionWarning } : {})}} : {}), migrationsSinceTarget: schema.migrationsSinceTarget.map((m) => m.name), targetDeploymentId: targetRow.deploy_id, rollbackFromDeploymentId, currentRevision: currentSnapshot.revision, targetRevision: targetSnapshot.revision, from: currentDeployRow ? { deploymentId: currentDeployRow.deploy_id, codeHash: currentDeployRow.code_hash, buildHash: currentDeployRow.build_hash } : null, to: { deploymentId: targetRow.deploy_id, codeHash: targetRow.code_hash, buildHash: targetRow.build_hash }, ...(bodyData.acknowledgeUpgrades?.length ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades, acknowledgedMajors: acknowledgedMajors(liveLock.lock, targetLock.lock, bodyData.acknowledgeUpgrades)} : {})}}, bodyData.approvalId) -> exits if rollbackGate with its own answer
+    refuses error.code if restorePoint
+    refuses error.code if error instanceof CloudflareSignInError [when restorePoint]
+    guard refuseRollback(403, error.code, error.message) -> returned [when restorePoint && error instanceof CloudflareSignInError]
     guard refuseRollback(409, "RESTORE_POINT_UNVERIFIED", `Cloudflare did not confirm the D1 restore point taken at ${restorePoint.createdAt} (${why}); it may be past D1 Time Travel's retention. Nothing was changed${schema.codeOnlyAllowed ? "; roll back without restoreData to revert the code only (the data is kept)." : ", and the code-only rollback is refused as well; deploy a fix forward instead."}`) -> returned [when restorePoint]
     calls prepareRealWorkerUpload
     calls failRealDeploy
@@ -1901,7 +1906,7 @@ typeRefusal
 upsertPushSubscription
     calls prunePushSubscriptions
 verifyDeployTokenForRoute
-    body 0461022c
+    body 2fb1c8f2
     guard verifyCloudflareToken(token, account || undefined, { client }) -> returned
     calls notVerified
 verifySignInForRoute

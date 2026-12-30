@@ -2,7 +2,7 @@ import type { D1Like } from "@tangebricks/sdk";
 import { ensureStudioD1Schema } from "../blueprint-do.ts";
 import type { StudioApiEnv } from "../blueprint-do.ts";
 import { ENVIRONMENT_OF_PROJECT_ORG } from "../project-org.ts";
-import { signInStandIn } from "./cloudflare-stand-in.ts";
+import { looksLikeSignInStandIn, signInStandIn } from "./cloudflare-stand-in.ts";
 
 export interface TokenResolutionContext {
   actor: string;
@@ -511,6 +511,9 @@ export async function sealDeployToken(db: D1Like, input: SealDeployTokenInput, e
   if (!plaintext) {
     throw new DeployTokenVaultError("INVALID_TOKEN_INPUT", "Cloudflare API token value must not be empty");
   }
+  if (!input.signIn && looksLikeSignInStandIn(plaintext)) {
+    throw new DeployTokenVaultError("INVALID_TOKEN_INPUT", "This is not a Cloudflare API token");
+  }
   const accountId = input.accountId?.trim() ?? "";
   if (!accountId && !(input.signIn && input.pending)) {
     throw new DeployTokenVaultError("INVALID_TOKEN_INPUT", "Cloudflare accountId must not be empty");
@@ -748,14 +751,13 @@ export async function decryptToken(
   }
 
   // Story 16.6: a sign-in's access token stays with the sender of a request; everyone else gets its stand-in.
-  const plaintext =
-    row.auth_kind === "oauth"
-      ? await signInStandIn(row.token_ref, resolveKekConfig(envOrKek).currentKek)
-      : await openTokenText(
-          { ciphertext: row.ciphertext, iv: row.iv, wrappedDek: row.wrapped_dek, dekIv: row.dek_iv, kekVersion: Number(row.kek_version) },
-          tokenRef,
-          envOrKek,
-        );
+  // It is opened here all the same, so a sign-in that cannot be opened stops the work before it starts.
+  const opened = await openTokenText(
+    { ciphertext: row.ciphertext, iv: row.iv, wrappedDek: row.wrapped_dek, dekIv: row.dek_iv, kekVersion: Number(row.kek_version) },
+    tokenRef,
+    envOrKek,
+  );
+  const plaintext = row.auth_kind === "oauth" ? await signInStandIn(row.token_ref, resolveKekConfig(envOrKek).currentKek) : opened;
 
   await recordTokenAuditEntry(db, {
     tokenRef: row.token_ref,

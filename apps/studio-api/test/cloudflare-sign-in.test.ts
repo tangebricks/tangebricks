@@ -1,8 +1,9 @@
 import { env } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createStudioApiApp, getStudioControlPlane } from "../src/index.ts";
 import type { StudioApiEnv } from "../src/index.ts";
-import { createStudioTokenResolver } from "../src/security/token-vault.ts";
+import { createStudioTokenResolver, rotateDeployTokenKek } from "../src/security/token-vault.ts";
+import { signInStandIn, tokenRefOfStandIn } from "../src/security/cloudflare-stand-in.ts";
 import { currentAccess } from "../src/security/cloudflare-sign-in.ts";
 
 // Story 16.6: connecting Cloudflare by signing in there, against a stand-in for Cloudflare that is as strict as it may be:
@@ -30,6 +31,8 @@ function cloudflare() {
     api: [] as Array<{ method: string; path: string; token: string }>,
     refuse: (_path: string) => false,
     onExchange: async () => {},
+    /** Runs when Cloudflare has made the new tokens, before its answer arrives; a throw loses the answer. */
+    onRenewed: async () => {},
   };
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
   const issue = (id: string) => {
@@ -64,7 +67,9 @@ function cloudflare() {
       else if (grant.refresh === refresh) {
         grant.spent.add(refresh);
         state.renewals += 1;
-        return issue(id);
+        const answer = issue(id);
+        await state.onRenewed();
+        return answer;
       }
     }
     return json({ error: "invalid_grant" }, 400);
@@ -85,15 +90,16 @@ function cloudflare() {
   return { state, dash, fetchApi };
 }
 
-async function studio(options: { client?: boolean } = {}) {
+async function studio(options: { client?: boolean; env?: Partial<StudioApiEnv>; noFetch?: boolean } = {}) {
   const cf = cloudflare();
   const studioEnv: StudioApiEnv = {
     ...rawEnv,
     PX_DEPLOY_CLIENT: undefined,
     __OAUTH_FETCHER: cf.dash,
     ...(options.client === false ? {} : { PX_CLOUDFLARE_OAUTH_CLIENT_ID: "client-id", PX_CLOUDFLARE_OAUTH_CLIENT_SECRET: "client-secret" }),
+    ...options.env,
   };
-  const app = createStudioApiApp({ deploy: { sleep: async () => {}, fetch: cf.fetchApi } });
+  const app = createStudioApiApp({ deploy: { sleep: async () => {}, ...(options.noFetch ? {} : { fetch: cf.fetchApi }) } });
   const call = async (method: string, path: string, session: string, body?: unknown) =>
     app.fetch(
       new Request(`https://studio.test${path}`, {
@@ -264,6 +270,93 @@ describe("connecting Cloudflare by signing in", () => {
     expect(envs.results.map((e) => e.status)).toEqual(["token_revoked", "token_revoked"]);
   });
 
+  it("a renewal whose answer was lost: Studio says so, then asks to connect again; it never goes on as if it had access", async () => {
+    const s = await studio();
+    const ref = await s.connect();
+    await s.age(ref, 0);
+    s.cf.state.onRenewed = async () => {
+      throw new TypeError("connection lost");
+    };
+    await expect(currentAccess(s.env, ref)).rejects.toMatchObject({ code: "CLOUDFLARE_SIGN_IN_UNAVAILABLE" });
+    s.cf.state.onRenewed = async () => {};
+    await expect(currentAccess(s.env, ref)).rejects.toMatchObject({ code: "CLOUDFLARE_ACCESS_ENDED" });
+    expect(await s.row(ref)).toMatchObject({ status: "revoked", ciphertext: null });
+    await expect(s.standIn(ref)).rejects.toMatchObject({ code: "TOKEN_REVOKED" });
+  });
+
+  it("a renewal Studio could not save gives the new access back and asks to connect again", async () => {
+    const s = await studio();
+    const ref = await s.connect();
+    await s.age(ref, 0);
+    const db = rawEnv.STUDIO_DB;
+    const failing = {
+      ...s.env,
+      STUDIO_DB: {
+        prepare: (sql: string) => {
+          if (sql.includes("SET ciphertext = ?")) throw new Error("D1 is down");
+          return db.prepare(sql);
+        },
+      } as unknown as StudioApiEnv["STUDIO_DB"],
+    };
+    await expect(currentAccess(failing, ref)).rejects.toMatchObject({ code: "CLOUDFLARE_ACCESS_ENDED" });
+    expect(s.cf.state.grants.size).toBe(0);
+  });
+
+  it("the key of the vault changes while a sign-in is renewed: whichever is first, the new tokens can be opened", async () => {
+    const s = await studio();
+    const next = "the-next-key-of-the-vault-0123456789abcdef";
+    const from = Number(s.env.PX_TOKEN_KEK_VERSION ?? 1);
+    const rotate = () =>
+      rotateDeployTokenKek(rawEnv.STUDIO_DB, { fromKekVersion: from, fromKek: s.env.PX_TOKEN_KEK!, toKekVersion: from + 1, toKek: next, orgId: s.orgId });
+    const after = { ...s.env, PX_TOKEN_KEK: next, PX_TOKEN_KEK_VERSION: String(from + 1), PX_TOKEN_KEK_MAP: { [from]: s.env.PX_TOKEN_KEK! } };
+
+    // The change comes while Cloudflare makes the new tokens: they are saved with the old key, and open with the key map.
+    const ref = await s.connect();
+    await s.age(ref, 0);
+    s.cf.state.onRenewed = async () => void (await rotate());
+    const renewed = await currentAccess(s.env, ref);
+    expect((await currentAccess(after, ref)).accessToken).toBe(renewed.accessToken);
+    // Changing the key again takes the row that was left, so the old key can go.
+    s.cf.state.onRenewed = async () => {};
+    expect((await rotate()).rotatedTokenRefs).toEqual([ref]);
+    expect((await currentAccess({ ...after, PX_TOKEN_KEK_MAP: {} }, ref)).accessToken).toBe(renewed.accessToken);
+
+    // The renewal ends between the key change's read and its write: the old key is not written over the new tokens.
+    const second = await s.connect();
+    await s.age(second, 0);
+    let once = true;
+    const slow = {
+      prepare: (sql: string) => {
+        const statement = rawEnv.STUDIO_DB.prepare(sql);
+        if (!sql.includes("SET wrapped_dek = ?")) return statement;
+        return {
+          bind: (...values: unknown[]) => ({
+            run: async () => (once && ((once = false), await currentAccess(s.env, second)), statement.bind(...values).run()),
+          }),
+        };
+      },
+      batch: (statements: never[]) => rawEnv.STUDIO_DB.batch(statements),
+    } as unknown as Parameters<typeof rotateDeployTokenKek>[0];
+    const rotated = await rotateDeployTokenKek(slow, {
+      fromKekVersion: from,
+      fromKek: s.env.PX_TOKEN_KEK!,
+      toKekVersion: from + 1,
+      toKek: next,
+      orgId: s.orgId,
+    });
+    expect(rotated.rotatedTokenRefs).toEqual([]);
+    expect((await currentAccess(s.env, second)).accessToken).toMatch(/^ACCESS-/);
+  });
+
+  it("a sign-in nobody finished ends after an hour, here and at Cloudflare", async () => {
+    const s = await studio();
+    const { signIn } = await s.callback(await s.start());
+    await rawEnv.STUDIO_DB.prepare("UPDATE deploy_tokens SET pending_at = ? WHERE token_ref = ?").bind("2020-01-01T00:00:00.000Z", signIn).run();
+    await s.call("GET", `/api/orgs/${s.orgId}/cloudflare-tokens`, s.owner.session);
+    expect(await s.row(signIn!)).toMatchObject({ status: "revoked", ciphertext: null });
+    expect(s.cf.state.grants.size).toBe(0);
+  });
+
   it("Cloudflare being down does not end a sign-in, and the access token is used while it lasts", async () => {
     const s = await studio();
     const ref = await s.connect();
@@ -279,11 +372,56 @@ describe("connecting Cloudflare by signing in", () => {
     const s = await studio();
     const ref = await s.connect(ONE);
     await expect(s.control().getScript(TWO, await s.standIn(ref), "app")).rejects.toMatchObject({ code: "CLOUDFLARE_OTHER_ACCOUNT" });
-    const pasted = await s.call("POST", `/api/orgs/${s.orgId}/cloudflare-tokens/verify-and-save`, s.owner.session, {
-      token: `cfsignin.${ref}.${"0".repeat(64)}`,
-      accountId: ONE,
-    });
-    expect(pasted.status).toBe(403);
+    const forged = `cfsignin.${ref}.${Date.now() + 60_000}.${"0".repeat(64)}`;
+    await expect(s.control().getScript(ONE, forged, "app")).rejects.toMatchObject({ code: "CLOUDFLARE_ACCESS_ENDED" });
+  });
+
+  it("a stand-in that got out is no token: another organization cannot save it or deploy with it, and it ends by itself", async () => {
+    const s = await studio();
+    const ref = await s.connect(ONE);
+    const standIn = await s.standIn(ref);
+    const other = await s.person();
+    const { id: otherOrg } = (await (await s.call("POST", "/api/orgs", other.session, { name: "Other", slug: `o-${short()}` })).json()) as { id: string };
+    const asked = s.cf.state.api.length;
+    for (const [path, body] of [
+      [`/api/orgs/${otherOrg}/cloudflare-tokens/verify-and-save`, { token: standIn, accountId: ONE }],
+      [`/api/orgs/${otherOrg}/cloudflare-tokens/verify-and-save`, { token: `  ${standIn}`, accountId: ONE }],
+      [`/api/orgs/${otherOrg}/cloudflare-tokens`, { token: standIn, accountId: ONE }],
+    ] as const) {
+      const answer = await s.call("POST", path, other.session, body);
+      const text = await answer.text();
+      expect(answer.status, text).toBe(422);
+      expect(JSON.parse(text).error.code).toBe("INVALID_CLOUDFLARE_TOKEN");
+      expect(text).not.toContain("cfsignin.");
+    }
+    expect(s.cf.state.api.length).toBe(asked);
+    const saved = await rawEnv.STUDIO_DB.prepare("SELECT COUNT(*) AS n FROM deploy_tokens WHERE org_id = ?").bind(otherOrg).first<{ n: number }>();
+    expect(saved!.n).toBe(0);
+
+    const kek = s.env.PX_TOKEN_KEK;
+    const now = Date.now();
+    expect(await tokenRefOfStandIn(await signInStandIn(ref, kek, now), kek, now)).toBe(ref);
+    expect(await tokenRefOfStandIn(await signInStandIn(ref, kek, now), kek, now + 60 * 60 * 1000)).toBeNull();
+    expect(await tokenRefOfStandIn(await signInStandIn(ref, "the-key-of-another-studio-0123456789", now), kek, now)).toBeNull();
+    // Its end is signed too.
+    const [head, tokenRef, endsAt, signature] = standIn.split(".");
+    expect(await tokenRefOfStandIn([head, tokenRef, Number(endsAt) + 1, signature].join("."), kek)).toBeNull();
+  });
+
+  it("with the fake deploy client the real Cloudflare is never asked", async () => {
+    const real = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("the real one was asked", { status: 500 }));
+    try {
+      const fake = { PX_DEPLOY_CLIENT: "fake", PX_ENVIRONMENT: "test" };
+      const none = await studio({ env: { ...fake, __OAUTH_FETCHER: undefined }, noFetch: true });
+      const start = await none.call("POST", `/api/orgs/${none.orgId}/cloudflare-sign-in/start`, none.owner.session, {});
+      expect(start.status).toBe(404);
+      const half = await studio({ env: fake, noFetch: true });
+      expect((await half.callback(await half.start())).error).toBe("CLOUDFLARE_SIGN_IN_FAILED");
+      expect(half.cf.state.grants.size).toBe(0);
+      expect(real).not.toHaveBeenCalled();
+    } finally {
+      real.mockRestore();
+    }
   });
 
   it("disconnect ends it at Cloudflare and here; when Cloudflare fails it still ends here and the answer says so", async () => {

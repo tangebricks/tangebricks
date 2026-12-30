@@ -4,6 +4,7 @@ import { DEFAULT_CATALOG_VERSION, assemble, computeArtifactHashes } from "@tange
 import { catalogForState, computeBlueprintBuildHash, computeBlueprintCodeHash, computeBlueprintGraphHash, toAssemblerBlueprint } from "@tangebricks/blueprint";
 import { DEPLOYMENT_OF_PROJECT_ORG } from "../project-org.ts";
 import type { ProjectStatePayload, StudioApiEnv } from "../blueprint-do.ts";
+import { CloudflareSignInError } from "../security/cloudflare-sign-in.ts";
 import { createStudioTokenResolver, getDeployTokenMetadata, isUsableDeployToken } from "../security/token-vault.ts";
 import type { ProjectEnvironmentTargetRecord } from "../security/token-vault.ts";
 import { checkEnvironmentDrift } from "../../../../packages/deploy/src/target.ts";
@@ -212,7 +213,7 @@ export async function enrichEnvironmentWithDriftAndHistory(
   // Reading the account can fail (Cloudflare unreachable, a refused read). That never fails the request it is part of (a
   // deploy that has completed, the environments list): the drift is then "unknown", with the reason, and the blueprint
   // half of the report (Studio's own data) is still given.
-  let drift: { status: "checked" } | { status: "unknown"; error: string } = { status: "checked" };
+  let drift: { status: "checked" } | { status: "unknown"; error: string; code?: string } = { status: "checked" };
   let driftReport: Awaited<ReturnType<typeof checkEnvironmentDrift>>;
   try {
     driftReport = await checkEnvironmentDrift(
@@ -223,7 +224,12 @@ export async function enrichEnvironmentWithDriftAndHistory(
       driftTokenResolver ? { resolveToken: driftTokenResolver } : undefined,
     );
   } catch (error) {
-    drift = { status: "unknown", error: createRedactor([env.PX_TELEMETRY_SECRET ?? ""])(error instanceof Error ? error.message : String(error)) };
+    drift = {
+      status: "unknown",
+      error: createRedactor([env.PX_TELEMETRY_SECRET ?? ""])(error instanceof Error ? error.message : String(error)),
+      // Story 16.6: the page offers to connect Cloudflare again.
+      ...(error instanceof CloudflareSignInError ? { code: error.code } : {}),
+    };
     driftReport = await checkEnvironmentDrift(envRecord.target, expectedDeployment, currentHashes, undefined);
   }
 

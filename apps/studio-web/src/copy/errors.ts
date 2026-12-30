@@ -323,6 +323,7 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
     fix: "Add the listed permissions to the token in Cloudflare, then check it again.",
   },
   VERIFICATION_FAILED: BAD_TOKEN,
+  INVALID_CLOUDFLARE_TOKEN: { sentence: "This is not a Cloudflare API token.", fix: "Create an API token at Cloudflare and paste it." },
   INVALID_CLOUDFLARE_TOKEN_BODY: { sentence: "The token or account id is empty.", fix: "Paste both." },
   INVALID_VERIFY_BODY: { sentence: "The token or account id is empty.", fix: "Paste both." },
   INVALID_TOKEN_INPUT: { sentence: "The token or account id is empty.", fix: "Paste both." },
