@@ -126,6 +126,6 @@ export const mcpOAuthIdentity: MiddlewareHandler<McpOAuthEnv> = async (c, next) 
 
 /** The `connected-apps` capability: core-auth ends connections together with the sessions they were approved in. */
 export const connectedAppsEnder: ConnectedAppsEnder = {
-  allButStatements: (db, userId, exceptSessionId) => endGrantsStatements(db, userId, { allBut: exceptSessionId }),
+  allButStatements: (db, userId, exceptSessionId, onlyIf) => endGrantsStatements(db, userId, { allBut: exceptSessionId }, onlyIf),
   sessionStatements: (db, userId, sessionId) => endGrantsStatements(db, userId, { only: sessionId }),
 };

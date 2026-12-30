@@ -117,9 +117,13 @@ function scryptKey(password: string, salt: string | Uint8Array, n: number, r: nu
   });
 }
 
-/** Hashes a password in the current format. */
-export async function hashPassword(password: string): Promise<string> {
-  const salt = crypto.getRandomValues(new Uint8Array(SALT_BYTES));
+/**
+ * Hashes a password in the current format, with a new salt. Only a renewal of the stored format passes the old hash: it keeps
+ * that one's salt (16 random bytes in both formats), so that what rests on the password can tell a renewal from a change.
+ */
+export async function hashPassword(password: string, renewed?: string): Promise<string> {
+  const old = renewed === undefined ? null : parsePasswordHash(renewed);
+  const salt = !old ? crypto.getRandomValues(new Uint8Array(SALT_BYTES)) : typeof old.salt === "string" ? hexToBytes(old.salt) : old.salt;
   const { ln, r, p } = CURRENT_SCRYPT;
   const key = await scryptKey(password, salt, 2 ** ln, r, p, KEY_BYTES);
   return `v2$scrypt$ln=${ln},r=${r},p=${p}$${bytesToHex(salt)}$${bytesToHex(key)}`;
