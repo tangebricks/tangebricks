@@ -394,8 +394,8 @@ export class MockCloudflareControlPlane implements CloudflareApiClient {
             const tables = tablesOf(v.tableSql);
             const error = runOnTables(tables, migration.sql);
             if (error) throw new Error(`D1_ERROR: ${error} (migration ${migration.name})`);
-            // A table made without a list of columns: from here on the fake can't tell what is there.
-            if ([...tables.values()].some((columns) => columns.size === 0)) delete v.tableSql;
+            // An entity's table made without a list of columns: from here on the fake can't tell what is there.
+            if ([...tables].some(([table, columns]) => columns.size === 0 && table.startsWith("ent_"))) delete v.tableSql;
             else v.tableSql = createSqlOf(tables);
           }
           v.appliedMigrations.push({

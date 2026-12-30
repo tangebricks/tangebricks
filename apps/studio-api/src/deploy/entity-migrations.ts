@@ -116,6 +116,8 @@ function otherType(field: Field, recorded: Field | undefined, columns: ReadonlyM
   const stores = columns.get(field.name.toLowerCase())?.stores;
   const there = stores === "number" && columns.has(`${field.name}__currency`.toLowerCase()) ? "money" : (stores ?? recorded?.type);
   const wanted = storedAs(field.type);
+  // An amount without its currency: the missing column can't be added once a row has an amount.
+  if (wanted === "money" && stores && there !== "money") return stores;
   if (there === undefined || storedAs(there) === wanted || (recorded && storedAs(recorded.type) === wanted)) return null;
   return recorded && storedAs(recorded.type) === storedAs(there) ? recorded.type : there;
 }

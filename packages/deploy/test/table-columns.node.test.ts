@@ -82,9 +82,13 @@ describe("what SQL does to tables", () => {
     const run = (name: string, sql: string) => fake.applyDatabaseMigration("acc", "t", db.uuid, { name, sql, sha256: name });
     await run("0001_entity__notes.sql", NOTES);
     await expect(run("9004_add_column__notes_body.sql", "ALTER TABLE notes ADD COLUMN body TEXT;")).rejects.toThrow("no such table: notes");
+    // A virtual table lists no columns, which doesn't end the check.
+    await run("0002_search.sql", "CREATE VIRTUAL TABLE search_fts USING fts5(body);");
+    await expect(run("9004_add_column__notes_body.sql", "ALTER TABLE notes ADD COLUMN body TEXT;")).rejects.toThrow("no such table: notes");
     await run("9004_add_column__notes_body.sql", 'ALTER TABLE "ent_notes" ADD COLUMN "body" TEXT;');
     expect((await fake.getDatabase("acc", "t", "px-app"))!.appliedMigrations.map((m) => m.name)).toEqual([
       "0001_entity__notes.sql",
+      "0002_search.sql",
       "9004_add_column__notes_body.sql",
     ]);
   });

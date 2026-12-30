@@ -148,6 +148,12 @@ describe("a database that is not as Studio had it on record", () => {
     await t.p.ship("preview");
     await t.changeRecord((state) => (state.entities[0].fields[0].type = "number"));
     expect(await t.deploy(notes("title", "body"))).toEqual(["9004_add_column__notes_body.sql"]);
+    // Money on record, but the table has only an amount: said in the plan, instead of failing in the database each time.
+    await t.deploy(entity(text("title"), { name: "fee", type: "number", required: false }));
+    await t.insert({ title: "a", fee: 5 });
+    await t.changeRecord((state) => (state.entities[0].fields[1].type = "money"));
+    await t.p.edit({ type: "update_entity", entity: entity(text("title"), money.fields[0]!) });
+    expect((await t.p.ship("preview")).body.error.code).toBe("FIELD_TYPE_CHANGE_UNSUPPORTED");
   });
 
   it("a custom migration that loses a column is still found out after the record was read from the database", async () => {
