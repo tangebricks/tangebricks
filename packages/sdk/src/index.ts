@@ -1,3 +1,4 @@
+// Throwaway: makes the evidence stale.
 export type { BrickManifest, CatalogNodeDescriptor, CatalogNodeSettingDef, PortDescriptor, Registry } from "./manifest.ts";
 export { catalogNodeToBrickManifest, createRegistry } from "./manifest.ts";
 export type {
