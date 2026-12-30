@@ -1,10 +1,13 @@
 // What an approval of an agent's move from the sandbox to a Cloudflare account covers in the databases: every migration of
 // the preview's plan and, if asked for, production's, by name and SQL. A person's request is not held to it.
 import { sha256Hex } from "@tangebricks/assembler";
+import type { D1Like } from "@tangebricks/sdk";
 import { keepApprovalSpent } from "./approval-gate.ts";
 import { summarizePlanMigrations } from "./approvals.ts";
 import type { ApprovalMigrationSummary } from "./approvals.ts";
+import { recordStudioAuditLog } from "./auth.ts";
 import type { StudioCaller } from "./auth.ts";
+import { recordedAfter } from "./recorded-after.ts";
 import type { DeployTokenMetadata, ProjectEnvironmentTargetRecord } from "./security/token-vault.ts";
 
 type MoveEnv = "preview" | "production";
@@ -136,25 +139,55 @@ export async function refuseChangedMove(
   );
 }
 
+/** What an error, or an answer that is one, says: its code, message and details. Anything unexpected is only logged. */
+async function reasonOf(reason: unknown): Promise<{ code?: string; message?: string }> {
+  const { getResponse } = (reason ?? {}) as { getResponse?: () => Response };
+  const answer = reason instanceof Response ? reason : typeof getResponse === "function" ? getResponse.call(reason) : null;
+  const body = answer ? ((await answer.json().catch(() => null)) as { error?: object } | null) : null;
+  if (body?.error) return body.error;
+  if (!answer && !(reason instanceof Error)) return (reason ?? {}) as { code?: string; message?: string };
+  console.error("a move stopped at production:", reason instanceof Error ? reason.message : answer?.status);
+  return { message: "Studio had an unexpected error, so look at production's deployments first." };
+}
+
 /**
- * A move that stopped before production, after the preview was deployed: the answer says where the preview is and why
- * production is not. The sandbox stays, and an approval that allowed the move stays used.
+ * A move that stopped at production, after the preview was deployed: the answer and the log say where the preview is and
+ * what became of production. The sandbox stays, and an approval that allowed the move stays used.
  */
-export function stoppedAtProduction(
+export async function stoppedAtProduction(
+  db: D1Like,
   request: Request,
-  preview: { deployId: string; environment: ProjectEnvironmentTargetRecord; deployment: { url: string } },
-  reason: unknown,
-): Response {
+  move: {
+    caller: StudioCaller;
+    sandboxId: string;
+    preview: { deployId: string; environment: ProjectEnvironmentTargetRecord; deployment: { url: string } };
+  },
+  stop: unknown,
+): Promise<Response> {
   keepApprovalSpent(request);
-  const { accountId } = preview.environment.target;
-  const { code, message } = (reason ?? {}) as { code?: string; message?: string };
+  const { deployId, environment, deployment } = move.preview;
+  const { accountId } = environment.target;
+  const production = await reasonOf(stop);
+  const facts = { reason: production.code ?? null, previewDeployId: deployId, accountId, workerUrl: deployment.url };
+  await recordedAfter(() =>
+    recordStudioAuditLog(db, {
+      orgId: environment.orgId,
+      projectId: environment.projectId,
+      actorType: move.caller.author.type,
+      actorId: move.caller.author.id,
+      action: "sandbox.promote_to_byoc",
+      status: "failed",
+      targetRef: move.sandboxId,
+      details: { code: "MOVE_STOPPED_AT_PRODUCTION", ...facts, sandboxDestroyed: false },
+      request,
+    }),
+  );
+  const why = production.message ?? production.code ?? "Its plan could not be made.";
   const error = {
     code: "MOVE_STOPPED_AT_PRODUCTION",
-    message: `Preview was deployed to the Cloudflare account ${preview.environment.accountName} (${accountId}): ${preview.deployment.url}. Production was not deployed: ${message ?? code ?? "its plan could not be made."} The sandbox was kept.`,
-    reason: code ?? null,
-    previewDeployId: preview.deployId,
-    accountId,
-    workerUrl: preview.deployment.url,
+    message: `Preview was deployed to the Cloudflare account ${environment.accountName} (${accountId}): ${deployment.url}. The sandbox was kept. Production did not finish: ${why}`,
+    ...facts,
+    production,
   };
   return Response.json({ ok: false, error }, { status: 409 });
 }

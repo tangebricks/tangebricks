@@ -93,7 +93,7 @@ interface DataRestoreDone {
 function dataSentence(data: DataRestoreDone | undefined): string {
   if (!data) return "";
   if (data.outcome === "not_restored") return ` Its data was not restored${data.revertFailure ? ", and the code this replaced could not be put back" : ""}.`;
-  if (data.outcome === "unknown") return " Whether its data was restored is unknown.";
+  if (data.outcome === "unknown") return " Whether its data was restored is unknown: before the next deploy, open a rollback, which reads the database.";
   const undo = data.previousBookmark ? ` The bookmark from just before is ${data.previousBookmark}.` : "";
   return ` Its data was restored to the bookmark ${data.point.bookmark}.${undo}`;
 }
@@ -114,7 +114,7 @@ interface Recorded {
  * The environment's row and the two history rows, all or none: each history row is written only while the environment is
  * the one the work was done in, which is what the first statement asks as well.
  */
-async function writeRecord(db: D1Like, p: Recorded): Promise<"recorded" | "changed" | "failed"> {
+async function writeRecord(db: D1Like, p: Recorded): Promise<"recorded" | "changed" | "failed" | "unknown"> {
   const { environment, deployId, record, history, made } = p;
   const state = JSON.stringify(record.state);
   const same = sameEnvironment(environment);
@@ -158,7 +158,8 @@ async function writeRecord(db: D1Like, p: Recorded): Promise<"recorded" | "chang
       .prepare("SELECT 1 AS hit FROM deployments WHERE deploy_id = ? AND project_id = ? AND org_id = ?")
       .bind(deployId, environment.projectId, environment.orgId)
       .first()
-      .catch(() => null);
+      .catch(() => "unread" as const);
+    if (row === "unread") return "unknown";
     return row ? "recorded" : "failed";
   }
 }
@@ -173,9 +174,10 @@ export async function recordOnEnvironment(db: D1Like, p: Recorded): Promise<void
   const { environment, caller, deployId, action, record } = p;
   const { orgId, projectId: project, envName } = environment;
   const written = await writeRecord(db, p);
+  // The app was changed, whatever happens from here on.
+  keepCallerApprovalSpent(caller);
   if (written === "recorded") return;
 
-  keepCallerApprovalSpent(caller);
   const { data } = p;
   const made = {
     ...madeIn(environment, p.made),
@@ -195,12 +197,15 @@ export async function recordOnEnvironment(db: D1Like, p: Recorded): Promise<void
     .bind(project, envName, orgId)
     .first<{ account_id: string }>()
     .catch(() => null);
-  const failed = written === "failed";
-  const why = failed
-    ? `Studio couldn't save this, so ${envName} of "${project}" still shows what was there before.`
-    : now
-      ? `${envName} of "${project}" was connected to another Cloudflare account while this ran, so Studio did not record it there.`
-      : `Studio has no ${envName} environment for "${project}" any more, so it did not record this.`;
+  const failed = written !== "changed";
+  const why =
+    written === "unknown"
+      ? `Studio couldn't check whether this was saved, so look at the deployments of ${envName} first.`
+      : failed
+        ? `Studio couldn't save this, so ${envName} of "${project}" still shows what was there before.`
+        : now
+          ? `${envName} of "${project}" was connected to another Cloudflare account while this ran, so Studio did not record it there.`
+          : `Studio has no ${envName} environment for "${project}" any more, so it did not record this.`;
   const queues = made.queues ? `, ${made.queues.length === 1 ? "queue" : "queues"} ${made.queues.join(", ")}` : "";
   const error = {
     code: failed ? "DEPLOYMENT_SAVE_FAILED" : now ? "DEPLOYMENT_ACCOUNT_CHANGED" : "DEPLOYMENT_NOT_RECORDED",

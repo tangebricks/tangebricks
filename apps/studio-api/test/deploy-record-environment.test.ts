@@ -213,7 +213,10 @@ describe("a move from the sandbox to an account", () => {
       skip,
     );
     const res = await move(w, settings);
-    expect([res.status, res.body.error?.code, res.body.error?.accountId], res.text).toEqual([409, "DEPLOYMENT_ACCOUNT_CHANGED", MOVED_TO]);
+    const { error } = res.body;
+    // Production stops after the preview was deployed: the answer has both.
+    const stopped = envName === "production" ? error.production : error;
+    expect([res.status, stopped?.code, stopped?.accountId, error.accountId], res.text).toEqual([409, "DEPLOYMENT_ACCOUNT_CHANGED", MOVED_TO, MOVED_TO]);
     expect(await w.records(envName)).toEqual(connected);
     expect(await all("SELECT status FROM studio_sandboxes WHERE project_id = ? AND destroyed_at IS NULL", w.project)).toHaveLength(1);
   });
@@ -225,6 +228,27 @@ describe("a move from the sandbox to an account", () => {
     const res = await move(w, before(NEW_RECORD, remove, 0, true));
     expect([res.status, res.body.error?.code], res.text).toEqual([409, "MOVE_STOPPED_AT_PRODUCTION"]);
     expect(await all("SELECT status FROM studio_sandboxes WHERE project_id = ? AND destroyed_at IS NULL", w.project)).toHaveLength(1);
+  });
+
+  test("a production deploy that is refused: the answer and the log say where the preview is, and the approval stays used", async () => {
+    const w = await world();
+    expect((await call(`${w.path}/sandbox/deploy`, w.owner, {})).status).toBe(200);
+    const agent = await w.agent();
+    const url = `${w.path}/sandbox/promote-to-byoc`;
+    const body = { token: "cf_valid_token_move_0123456789", accountId: MOVED_TO, deployProduction: true };
+    const approvalId = await agent.approved(url, body);
+    const unknown = () =>
+      db
+        .prepare(
+          `UPDATE project_environments SET deployed_state_json = '{"dataStateUnknown":{"since":"now","reason":"test"}}' WHERE project_id = ? AND env_name = 'production'`,
+        )
+        .bind(w.project)
+        .run();
+    const res = await call(url, agent.token, { ...body, approvalId }, before(NEW_RECORD, unknown, 0, true));
+    expect([res.status, res.body.error?.code, res.body.error?.reason], res.text).toEqual([409, "MOVE_STOPPED_AT_PRODUCTION", "ENVIRONMENT_STATE_UNKNOWN"]);
+    expect(res.body.error.message).toContain(res.body.error.workerUrl);
+    expect((await w.audits("sandbox.promote_to_byoc")).at(-1)).toMatchObject({ status: "failed" });
+    expect(await all("SELECT status FROM studio_approval_requests WHERE id = ?", approvalId)).toEqual([{ status: "consumed" }]);
   });
 
   test("production goes only to the account the move named", async () => {
@@ -276,6 +300,48 @@ describe("a record that cannot be written", () => {
     expect(await w.history()).toEqual(history);
   });
 
+  test("a log that cannot be written after a recorded deploy: still a success, and the approval stays used", async () => {
+    const w = await world();
+    const agent = await w.agent();
+    const url = `${w.path}/environments/production/promote`;
+    const approvalId = await agent.approved(url, {});
+    const name = `no_log_${tag()}`;
+    await db
+      .prepare(
+        `CREATE TRIGGER ${name} BEFORE INSERT ON studio_audit_logs WHEN NEW.project_id = '${w.project}' AND NEW.action = 'environment.promote' BEGIN SELECT RAISE(ABORT, 'no'); END`,
+      )
+      .run();
+    const res = await call(url, agent.token, { approvalId });
+    expect([res.status, res.body.notRecorded], res.text).toEqual([200, true]);
+    expect(await w.records("production")).toMatchObject([{ status: "deployed" }]);
+    expect(await all("SELECT status FROM studio_approval_requests WHERE id = ?", approvalId)).toEqual([{ status: "consumed" }]);
+  });
+
+  test("when it cannot be read back either, the answer does not say what the record is", async () => {
+    const w = await world();
+    const both = new Proxy(db as any, {
+      get(target, key) {
+        if (key === "batch")
+          return async (statements: unknown[]) => {
+            const answer = await target.batch(statements);
+            if (statements.length === 3) throw new Error("connection lost");
+            return answer;
+          };
+        if (key === "prepare")
+          return (sql: string) => {
+            if (sql.startsWith("SELECT 1 AS hit FROM deployments")) return { bind: () => ({ first: broken }) };
+            return target.prepare(sql);
+          };
+        const value = target[key];
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const res = await w.deploy({}, { ...studioEnv, STUDIO_DB: both });
+    expect(res.body.error?.code, res.text).toBe("DEPLOYMENT_SAVE_FAILED");
+    expect(res.body.error.message).toContain("couldn't check whether this was saved");
+    expect(res.body.error.message).not.toContain("still shows");
+  });
+
   test("when only the answer of the write was lost, the deploy is recorded and succeeds", async () => {
     const w = await world();
     const lost = new Proxy(db as any, {
@@ -323,6 +389,39 @@ describe("the data of a rollback", () => {
     expect(res.body.error).toMatchObject({ dataRestored: true, previous_bookmark: expect.any(String) });
     expect(res.body.error.message).toContain(res.body.error.previous_bookmark);
     expect(JSON.parse((await w.audits("environment.rollback")).at(-1)!.details_json).previous_bookmark).toBe(res.body.error.previous_bookmark);
+  });
+
+  test("restored, and the log cannot be written: the way back is in the answer and on the environment", async () => {
+    const w = await migrated(ADDS);
+    await db
+      .prepare(
+        `CREATE TRIGGER no_log_${tag()} BEFORE INSERT ON studio_audit_logs WHEN NEW.project_id = '${w.project}' AND NEW.action = 'environment.rollback' BEGIN SELECT RAISE(ABORT, 'no'); END`,
+      )
+      .run();
+    const res = await w.rollback(RESTORE);
+    expect([res.status, res.body.notRecorded], res.text).toEqual([200, true]);
+    const { lastDataRestore } = JSON.parse((await w.records("preview"))[0]!.deployed_state_json);
+    expect(lastDataRestore).toMatchObject({ deployId: res.body.deployId, previousBookmark: expect.any(String) });
+    expect(res.text).toContain(lastDataRestore.previousBookmark);
+  });
+
+  test("the replaced build cannot be read after a failed restore: the rollback is recorded and says so", async () => {
+    const w = await migrated(DROPS);
+    w.cp.restoreD1 = async () => {
+      throw new Error("time travel unavailable");
+    };
+    try {
+      const res = await w.rollback(
+        RESTORE,
+        before(/SELECT bundle_code FROM builds WHERE build_hash = \? AND project_id = \? LIMIT 1/, async () => {
+          throw new Error("D1_ERROR: made up");
+        }),
+      );
+      expect([res.status, res.body.error?.code, res.body.error?.revertFailed], res.text).toEqual([502, "DATA_RESTORE_FAILED", true]);
+      expect((await w.audits("environment.rollback")).at(-1)).toMatchObject({ status: "succeeded" });
+    } finally {
+      delete w.cp.restoreD1;
+    }
   });
 
   test("a reading of the database is saved only on the environment it was read for", async () => {

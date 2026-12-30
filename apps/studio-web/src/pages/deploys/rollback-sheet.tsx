@@ -4,7 +4,7 @@ import type { EnvironmentDeploymentRecordPayload } from "../../api.ts";
 import { UpgradeAcknowledgement, majorUpgradesOf, mergeAcknowledgements } from "../../components/UpgradeAcknowledgement.tsx";
 import type { MajorUpgrade } from "../../components/UpgradeAcknowledgement.tsx";
 import { ROLLBACK_SHEET_COPY as COPY, environmentName } from "../../copy/deploys.ts";
-import { describeError, describeFailedStep, errorCopy } from "../../copy/errors.ts";
+import { changedWithoutRecord, describeError, describeFailedStep, errorCopy } from "../../copy/errors.ts";
 import { describeRestoreWindow } from "../../copy/restore.ts";
 import { useCan } from "../../data/permissions.ts";
 import { useLatestRollback, useRollbackDryRun, useRollbackEnvironment, useRollbackInFlight } from "../../data/rollback.ts";
@@ -214,6 +214,7 @@ export function RollbackSheet({ open, project, orgId, envName, target, current, 
                 fix: { label: COPY.planAgain, onClick: runAgain },
                 ...step,
                 sentence: partial ?? step.sentence,
+                ...(changedWithoutRecord(refusal?.error.code) ? { why: COPY.notRecordedFix } : {}),
               },
             ];
           })()

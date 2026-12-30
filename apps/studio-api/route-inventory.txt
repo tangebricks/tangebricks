@@ -1065,6 +1065,7 @@ POST /api/projects/:project/sandbox/promote-to-byoc
     refuses ctx.status if !ctx.ok
     guard refuseChangedMove(c.req.raw, move, "preview", ctx) -> exits if changed with its own answer
     calls executeEnvironmentDeployment
+    calls stoppedAtProduction
     guard refuseChangedMove(c.req.raw, move, "production", prodCtx) -> exits if changedProduction with its own answer [when bodyData?.deployProduction]
     calls recordStudioAuditLog
 POST /api/projects/:project/environments/:envName/check-drift
@@ -1696,6 +1697,8 @@ signInRefusal
     body c97003bd
 simulationHookRefusal
     body 4b3c5716
+stoppedAtProduction
+    calls recordStudioAuditLog
 studioAuditLogStatements
     test entry.actorType === "agent" -> no exit found on its result
 studioMcpInitializeResult

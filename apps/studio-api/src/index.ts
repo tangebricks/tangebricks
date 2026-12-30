@@ -6325,6 +6325,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
      * be read back). Deploys and promotions are refused until a rollback review reads the database again and reconciles.
      */
     dataStateUnknown?: { since: string; reason: string };
+    lastDataRestore?: { deployId: string; at: string; bookmark: string; previousBookmark: string | null };
   }
 
   async function buildEnvironmentPlanContext(params: {
@@ -7859,74 +7860,79 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       })
       .catch(() => {});
 
-    if (envName === "preview") {
-      await recordStudioOnboardingEvent(db, {
-        orgId,
-        projectId: project,
-        actorId: caller.author.id,
-        step: "first_preview_deploy_succeeded",
-        metadata: {
-          deployId,
-          revision: shippedRevision,
-          buildHash: ctx.buildHash,
-          workerUrl: applyResult.url,
-        },
-        onlyOncePerProject: true,
-      });
-    } else if (envName === "production") {
-      await recordStudioOnboardingEvent(db, {
-        orgId,
-        projectId: project,
-        actorId: caller.author.id,
-        step: "first_production_deploy_succeeded",
-        metadata: {
-          deployId,
-          revision: shippedRevision,
-          buildHash: ctx.buildHash,
-          workerUrl: applyResult.url,
-          action: params.actionOverride ?? "apply",
-        },
-        onlyOncePerProject: true,
-      });
-    }
-
-    await recordStudioAuditLog(db, {
-      orgId,
-      projectId: project,
-      actorType: caller.author.type,
-      actorId: caller.author.id,
-      action: "cloudflare_token.use",
-      status: "succeeded",
-      targetRef: ctx.envRecord.target.tokenRef,
-      details: {
-        deployId,
-        envName,
-        tokenRef: ctx.envRecord.target.tokenRef,
-        accountId: ctx.envRecord.target.accountId,
+    const logged = await recordedAfter(
+      async () => {
+        if (envName === "preview") {
+          await recordStudioOnboardingEvent(db, {
+            orgId,
+            projectId: project,
+            actorId: caller.author.id,
+            step: "first_preview_deploy_succeeded",
+            metadata: {
+              deployId,
+              revision: shippedRevision,
+              buildHash: ctx.buildHash,
+              workerUrl: applyResult.url,
+            },
+            onlyOncePerProject: true,
+          });
+        } else if (envName === "production") {
+          await recordStudioOnboardingEvent(db, {
+            orgId,
+            projectId: project,
+            actorId: caller.author.id,
+            step: "first_production_deploy_succeeded",
+            metadata: {
+              deployId,
+              revision: shippedRevision,
+              buildHash: ctx.buildHash,
+              workerUrl: applyResult.url,
+              action: params.actionOverride ?? "apply",
+            },
+            onlyOncePerProject: true,
+          });
+        }
       },
-    });
+      () =>
+        recordStudioAuditLog(db, {
+          orgId,
+          projectId: project,
+          actorType: caller.author.type,
+          actorId: caller.author.id,
+          action: "cloudflare_token.use",
+          status: "succeeded",
+          targetRef: ctx.envRecord.target.tokenRef,
+          details: {
+            deployId,
+            envName,
+            tokenRef: ctx.envRecord.target.tokenRef,
+            accountId: ctx.envRecord.target.accountId,
+          },
+        }),
 
-    await recordStudioAuditLog(db, {
-      orgId,
-      projectId: project,
-      actorType: caller.author.type,
-      actorId: caller.author.id,
-      action: params.actionOverride === "promote" ? "environment.promote" : "environment.deploy",
-      status: "succeeded",
-      targetRef: `${project}:${envName}`,
-      details: {
-        deployId,
-        envName,
-        revision: shippedRevision,
-        buildHash: ctx.buildHash,
-        codeHash: ctx.codeHash,
-        graphHash: ctx.graphHash,
-        planAction: applyResult.action,
-        reusedCachedBuild,
-        liveWithoutRedeploy: applyResult.liveWithoutRedeploy,
-        noChanges: applyResult.noChanges,
-      },
-    });
+      () =>
+        recordStudioAuditLog(db, {
+          orgId,
+          projectId: project,
+          actorType: caller.author.type,
+          actorId: caller.author.id,
+          action: params.actionOverride === "promote" ? "environment.promote" : "environment.deploy",
+          status: "succeeded",
+          targetRef: `${project}:${envName}`,
+          details: {
+            deployId,
+            envName,
+            revision: shippedRevision,
+            buildHash: ctx.buildHash,
+            codeHash: ctx.codeHash,
+            graphHash: ctx.graphHash,
+            planAction: applyResult.action,
+            reusedCachedBuild,
+            liveWithoutRedeploy: applyResult.liveWithoutRedeploy,
+            noChanges: applyResult.noChanges,
+          },
+        }),
+    );
 
     const updatedEnvs = await listProjectDeployEnvironments(db, {
       orgId,
@@ -7948,6 +7954,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
     return {
       ok: true as const,
+      ...logged,
       deployId,
       project,
       orgId,
@@ -8421,7 +8428,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         secrets: ctx.plan.secrets.filter((s) => s.status === "will_generate"),
         customMigs,
         ...(bodyData?.acknowledgeUpgrades ? { acknowledgeUpgrades: bodyData.acknowledgeUpgrades } : {}),
-        approved: { revision: ctx.current.revision, state: ctx.current.state },
+        approved: { revision: ctx.current.revision, state: ctx.current.state, accountId: ctx.envRecord.target.accountId },
       });
       if (!generated.ok) return c.json({ ok: false, error: generated.error }, generated.status);
       deployCtx = generated.ctx;
@@ -8470,7 +8477,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     /** Story 6.1: the major upgrades the deploy acknowledged; the plan built again after the bind keeps them. */
     acknowledgeUpgrades?: readonly string[];
     /** What the approval (or the session's request) covered: the bind may move the revision by one, and nothing else. */
-    approved: { revision: number; state: ProjectStatePayload["state"] };
+    approved: { revision: number; state: ProjectStatePayload["state"]; accountId: string };
   }): Promise<
     | { ok: true; ctx: Extract<Awaited<ReturnType<typeof buildEnvironmentPlanContext>>, { ok: true }> }
     | { ok: false; status: 409 | 422 | 500; error: { code: string; message: string; remediation?: string } }
@@ -8556,6 +8563,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       ...(p.acknowledgeUpgrades ? { acknowledgeUpgrades: p.acknowledgeUpgrades } : {}),
     });
     if (!ctx.ok) return { ok: false, status: 422, error: ctx.error };
+    if (ctx.envRecord.target.accountId !== p.approved.accountId) return { ...environmentChangedMeanwhile(p.envName), status: 409 };
     // Only the bind may have changed the blueprint: any other op that landed after the approval is not deployed under it. The
     // blueprint must be the approved one with exactly these binds applied (one revision for the bind batch, none when nothing
     // needed binding), and hash as that (the assembled code carries the refs, so the build hash itself moves with the bind).
@@ -9983,30 +9991,41 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
 
     let byocProductionResult: Awaited<ReturnType<typeof executeEnvironmentDeployment>> | null = null;
     if (bodyData?.deployProduction) {
-      const prodCtx = await buildEnvironmentPlanContext({
-        env: c.env,
-        project,
-        orgId: authz.orgId,
-        envName: "production",
-        preferredBuildHash: sandboxSummary.buildHash,
-        persistCustomMigrations: false,
-      });
-      const stopped = (reason: unknown) => stoppedAtProduction(c.req.raw, { ...byocPreviewResult, environment: ctx.envRecord }, reason);
-      if (!prodCtx.ok) return stopped(prodCtx.error);
-      const changedProduction = await refuseChangedMove(c.req.raw, move, "production", prodCtx);
-      if (changedProduction) return stopped(((await changedProduction.json()) as { error: unknown }).error);
-      byocProductionResult = await executeEnvironmentDeployment({
-        env: c.env,
-        project,
-        orgId: authz.orgId,
-        envName: "production",
-        caller: resolved.caller,
-        ctx: prodCtx,
-        actionOverride: "promote",
-        promotedFromEnv: "preview",
-        reusedCachedBuild: true,
-        ...sandboxRevision(prodCtx.buildHash),
-      });
+      // Preview is deployed by now: whatever stops production is answered with that.
+      const stopped = (reason: unknown) =>
+        stoppedAtProduction(
+          db,
+          c.req.raw,
+          { caller: resolved.caller, sandboxId: sandboxSummary.sandboxId, preview: { ...byocPreviewResult, environment: ctx.envRecord } },
+          reason,
+        );
+      try {
+        const prodCtx = await buildEnvironmentPlanContext({
+          env: c.env,
+          project,
+          orgId: authz.orgId,
+          envName: "production",
+          preferredBuildHash: sandboxSummary.buildHash,
+          persistCustomMigrations: false,
+        });
+        if (!prodCtx.ok) return await stopped(prodCtx.error);
+        const changedProduction = await refuseChangedMove(c.req.raw, move, "production", prodCtx);
+        if (changedProduction) return await stopped(changedProduction);
+        byocProductionResult = await executeEnvironmentDeployment({
+          env: c.env,
+          project,
+          orgId: authz.orgId,
+          envName: "production",
+          caller: resolved.caller,
+          ctx: prodCtx,
+          actionOverride: "promote",
+          promotedFromEnv: "preview",
+          reusedCachedBuild: true,
+          ...sandboxRevision(prodCtx.buildHash),
+        });
+      } catch (error) {
+        return await stopped(error);
+      }
     }
 
     // Step 5: Retire and destroy the ephemeral HostedSandboxTarget resources
@@ -11107,14 +11126,14 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     // Story 6.4 review: this rollback needed the data restore (its code is refused on the current schema) and D1 was not
     // restored: the code it replaced goes back, so the older code never stays on a schema it was refused on.
     if (restorePoint && restoreOutcome === "not_restored" && !schema.codeOnlyAllowed) {
-      const fromBuild = envRecord.buildHash
-        ? await db
-            .prepare("SELECT bundle_code FROM builds WHERE build_hash = ? AND project_id = ? LIMIT 1")
-            .bind(envRecord.buildHash, project)
-            .first<{ bundle_code: string }>()
-        : null;
       const revertId = `dep_${generateUuidV7()}`;
       try {
+        const fromBuild = envRecord.buildHash
+          ? await db
+              .prepare("SELECT bundle_code FROM builds WHERE build_hash = ? AND project_id = ? LIMIT 1")
+              .bind(envRecord.buildHash, project)
+              .first<{ bundle_code: string }>()
+          : null;
         if (!fromBuild || !envRecord.buildHash) throw new Error(`the build it replaced (${envRecord.buildHash ?? "none"}) is not cached`);
         const reverted = await uploadCode(
           {
@@ -11228,6 +11247,8 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       ...kitRecordOf(rollbackUpload), // the replayed kit, so a later rollback to this one replays it too
       noChanges: false,
       reusedCachedBuild: reusedBuild,
+      // The way back from a data restore is kept with the record of it: the audit row comes after and may not be written.
+      ...(restoredData ? { lastDataRestore: { deployId, at: nowIso, bookmark: restoredData.bookmark, previousBookmark: restoredData.previousBookmark } } : {}),
       // Story 6.4 review: whether D1 was restored is unknown: deploys are refused until a rollback review reconciles
       ...(restoreOutcome === "unknown"
         ? { dataStateUnknown: { since: nowIso, reason: `a data restore failed (${restoreFailure ?? "no answer"}) and the database could not be read back` } }
@@ -11292,49 +11313,53 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
       })
       .catch(() => {});
 
-    await recordStudioAuditLog(db, {
-      orgId: authz.orgId,
-      projectId: project,
-      actorType: resolved.caller.author.type,
-      actorId: resolved.caller.author.id,
-      action: "environment.rollback",
-      status: "succeeded",
-      details: {
-        deployId,
-        rollbackFromDeploymentId,
-        targetDeploymentId: targetRow.deploy_id,
-        envName,
-        revision: targetRevision,
-        buildHash: targetRow.build_hash,
-        reusedCachedBuild: reusedBuild,
-        dataKept: restoredData === null,
-        ...(secretsLeft.length > 0 ? { secretsLeft } : {}),
-        ...(restoredData
-          ? {
-              restoreData: true,
-              ...(dataRestore.available ? { lossWindow: dataRestore.lossWindow } : {}),
-              restorePointDeploymentId: restoredData.fromDeploymentId,
-              bookmark: restoredData.bookmark,
-              previous_bookmark: restoredData.previousBookmark,
-            }
-          : {}),
-        ...(restoreFailure && restorePoint
-          ? { restoreData: true, dataRestored: restoreOutcome === "unknown" ? "unknown" : false, restorePointDeploymentId: restorePoint.deploymentId }
-          : {}),
-      },
-    });
-
-    if (restoreFailure && restorePoint && restoreOutcome === "unknown") {
-      await recordStudioAuditLog(db, {
+    const logged = await recordedAfter(() =>
+      recordStudioAuditLog(db, {
         orgId: authz.orgId,
         projectId: project,
         actorType: resolved.caller.author.type,
         actorId: resolved.caller.author.id,
-        action: "environment.rollback.restore_data",
-        status: "unknown",
-        targetRef: `${project}:${envName}`,
-        details: { deployId, targetDeploymentId: targetRow.deploy_id, restorePointDeploymentId: restorePoint.deploymentId, message: restoreFailure },
-      });
+        action: "environment.rollback",
+        status: "succeeded",
+        details: {
+          deployId,
+          rollbackFromDeploymentId,
+          targetDeploymentId: targetRow.deploy_id,
+          envName,
+          revision: targetRevision,
+          buildHash: targetRow.build_hash,
+          reusedCachedBuild: reusedBuild,
+          dataKept: restoredData === null,
+          ...(secretsLeft.length > 0 ? { secretsLeft } : {}),
+          ...(restoredData
+            ? {
+                restoreData: true,
+                ...(dataRestore.available ? { lossWindow: dataRestore.lossWindow } : {}),
+                restorePointDeploymentId: restoredData.fromDeploymentId,
+                bookmark: restoredData.bookmark,
+                previous_bookmark: restoredData.previousBookmark,
+              }
+            : {}),
+          ...(restoreFailure && restorePoint
+            ? { restoreData: true, dataRestored: restoreOutcome === "unknown" ? "unknown" : false, restorePointDeploymentId: restorePoint.deploymentId }
+            : {}),
+        },
+      }),
+    );
+
+    if (restoreFailure && restorePoint && restoreOutcome === "unknown") {
+      await recordedAfter(() =>
+        recordStudioAuditLog(db, {
+          orgId: authz.orgId,
+          projectId: project,
+          actorType: resolved.caller.author.type,
+          actorId: resolved.caller.author.id,
+          action: "environment.rollback.restore_data",
+          status: "unknown",
+          targetRef: `${project}:${envName}`,
+          details: { deployId, targetDeploymentId: targetRow.deploy_id, restorePointDeploymentId: restorePoint.deploymentId, message: restoreFailure },
+        }),
+      );
       return c.json(
         {
           ok: false,
@@ -11352,24 +11377,26 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     }
 
     if (restoreFailure && restorePoint) {
-      await recordStudioAuditLog(db, {
-        orgId: authz.orgId,
-        projectId: project,
-        actorType: resolved.caller.author.type,
-        actorId: resolved.caller.author.id,
-        action: "environment.rollback.restore_data",
-        status: "failed",
-        targetRef: `${project}:${envName}`,
-        details: {
-          deployId,
-          targetDeploymentId: targetRow.deploy_id,
-          restorePointDeploymentId: restorePoint.deploymentId,
-          bookmark: restorePoint.bookmark,
-          codeRolledBack: true,
-          dataRestored: false,
-          message: restoreFailure,
-        },
-      });
+      await recordedAfter(() =>
+        recordStudioAuditLog(db, {
+          orgId: authz.orgId,
+          projectId: project,
+          actorType: resolved.caller.author.type,
+          actorId: resolved.caller.author.id,
+          action: "environment.rollback.restore_data",
+          status: "failed",
+          targetRef: `${project}:${envName}`,
+          details: {
+            deployId,
+            targetDeploymentId: targetRow.deploy_id,
+            restorePointDeploymentId: restorePoint.deploymentId,
+            bookmark: restorePoint.bookmark,
+            codeRolledBack: true,
+            dataRestored: false,
+            message: restoreFailure,
+          },
+        }),
+      );
       return c.json(
         {
           ok: false,
@@ -11401,6 +11428,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     return c.json(
       {
         ok: true,
+        ...logged,
         deployId,
         rollbackFromDeploymentId,
         targetDeploymentId: targetRow.deploy_id,

@@ -288,7 +288,7 @@ export const ERROR_COPY: Readonly<Record<string, ErrorCopy>> = {
     tellsMore: true,
   },
   MOVE_STOPPED_AT_PRODUCTION: {
-    sentence: "Preview was deployed to your Cloudflare account. Production was not, and the sandbox was kept.",
+    sentence: "Preview was deployed to your Cloudflare account. Production did not finish, and the sandbox was kept.",
     fix: "Fix what stopped Production, then move again.",
     tellsMore: true,
   },

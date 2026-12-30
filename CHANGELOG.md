@@ -104,8 +104,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   data restored. An approval used for it stays used. A move goes only to the account it named. A rollback review whose
   environment changed meanwhile answers 409 `ENVIRONMENT_CHANGED`. The environment and its history are now written
   together; if that fails after the app was changed, the answer is 500 `DEPLOYMENT_SAVE_FAILED` with the same facts.
+  When only a later log write fails, the answer is a success with `notRecorded`. After a data restore, the bookmark that
+  undoes it is also kept with the environment.
 - **A move from the sandbox that stops before production says so.** It answers 409 `MOVE_STOPPED_AT_PRODUCTION` with where
-  the preview is and why production was not deployed, and it keeps the sandbox.
+  the preview is and what became of production, and it keeps the sandbox and the approval used.
 - **An approval of a deploy, promotion or rollback names its Cloudflare account and holds for that account only.** Approvals
   still waiting, or given and not used, when you update must be asked for again.
 - **Studio's Connections page can remove deploy settings recorded under another organization.** It says when a project has

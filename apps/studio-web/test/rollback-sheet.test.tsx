@@ -502,6 +502,29 @@ describe("the rollback sheet: review fixes (story 11.5)", () => {
       window.removeEventListener("studio:environments-updated", updated);
     }
   });
+
+  it("a rollback that was not recorded says what was made, does not tell to deploy, and refreshes what is live", async () => {
+    const message = "The app was changed in the Cloudflare account Acme (acc).";
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      return body.dryRun ? json(dryRun()) : json({ ok: false, error: { code: "DEPLOYMENT_SAVE_FAILED", message } }, 500);
+    });
+    const updated = vi.fn();
+    window.addEventListener("studio:environments-updated", updated);
+    try {
+      render(sheet(newClient()));
+      await screen.findByTestId("rollback-worker-diff-card");
+      fireEvent.click(screen.getByTestId("confirm-rollback-button"));
+      await waitFor(() => expect(screen.getByTestId("rollback-sheet").getAttribute("data-state")).toBe("failed"));
+      const shown = screen.getByTestId("rollback-progress").textContent;
+      expect(shown).toContain(message);
+      expect(shown).toContain("deployments first");
+      expect(shown).not.toContain("Deploy again");
+      expect(updated).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener("studio:environments-updated", updated);
+    }
+  });
 });
 
 describe("rollbackBlockedReason", () => {
