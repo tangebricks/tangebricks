@@ -23,6 +23,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Studio: a full run or rerun uses the project's saved connections, as Test Step does.** Until now such a step failed in
+  a run although its own test worked. The page first lists the steps that reach outside Studio, for Test as well, and only
+  those steps may use a connection; the audit log names them. Through the API, name them in `connectionSteps`: a step you
+  leave out fails with `CONNECTION_NOT_CONFIRMED` instead. The page's run is refused when the workflow changed after its
+  steps were listed. An agent's whole-workflow test names no steps, so it tests such a step alone. A connection saved for production is not used, and
+  connection values are redacted from the run's answer, steps and logs. Deployed apps run as before.
+- **Studio: smaller fixes around saved secrets and builds.** A rollback's dry run and answer name each secret it leaves as
+  the app has it, and why. Connections shows every step that uses a connection when two workflows have a step of the same
+  id. The audit log keeps a hash of the address a secret was changed from. A build that finishes after its project was
+  deleted is not saved, and one too large to keep is refused with `BUILD_TOO_LARGE` and what to do.
 - **Studio: a new value for a secret or connection keeps the rest.** Its workspace, environment, scopes, auth type and
   header settings stay unless the request names them, and the audit row lists what a request changed. One key no longer
   replaces a connection made by signing in, or one that holds several values: Studio says so and the old one keeps

@@ -13,7 +13,7 @@ import { Popover } from "../../ui/popover.tsx";
 import { Tag } from "../../ui/tag.tsx";
 import type { Status } from "../../ui/tag.tsx";
 import { Textarea } from "../../ui/textarea.tsx";
-import { DEFAULT_SAMPLE, readJson, testRunSummary, withPathFix } from "./test-run.ts";
+import { DEFAULT_SAMPLE, reachesOutside, readJson, testRunSummary, withPathFix } from "./test-run.ts";
 
 // Story 9.7 (R6, R7; EXPERIENCE.md Workflows header, J2 step 4): the header's Test. It opens a popover with the sample
 // payload and Run test, which runs the whole workflow as a test (`mode: "test"`, always in preview: production never
@@ -101,6 +101,8 @@ export function WorkflowTest({ workflow, disabledReason, onShowStep, open: openP
   const isRunningWorkflow = useStudioStore((s) => s.isRunningWorkflow);
   const lastRun = useStudioStore((s) => s.lastTestRunByWorkflow[workflow.id] ?? null);
   const project = useStudioStore((s) => s.activeProjectId);
+  const catalog = useStudioStore((s) => s.catalog);
+  const integrations = useStudioStore((s) => s.projectState?.integrations);
   const orgId = useStudioStore((s) => s.activeOrgId);
   const [ownOpen, setOwnOpen] = useState(false);
   const open = openProp ?? ownOpen;
@@ -119,6 +121,9 @@ export function WorkflowTest({ workflow, disabledReason, onShowStep, open: openP
     const step = workflow.nodes.find((n) => n.id === id);
     return step ? (step.label ?? step.id) : id;
   };
+
+  // Story 14.29: named before the test, and the only steps it may use a saved connection for.
+  const sending = workflow.nodes.filter((n) => reachesOutside(n.type, catalog, integrations)).map((n) => n.id);
 
   if (disabledReason) {
     return (
@@ -141,7 +146,12 @@ export function WorkflowTest({ workflow, disabledReason, onShowStep, open: openP
     setProblem(null);
     setTesting(true);
     // A test always runs in preview: the server refuses a test in production (REHEARSAL_FORBIDDEN_IN_PRODUCTION).
-    const res = await executeWorkflowTestRun(workflow.id, { triggerPayload: parsed.value, mode: "test" });
+    const res = await executeWorkflowTestRun(workflow.id, {
+      triggerPayload: parsed.value,
+      mode: "test",
+      listedWorkflow: { nodes: workflow.nodes, edges: workflow.edges },
+      ...(sending.length > 0 ? { connectionSteps: sending } : {}),
+    });
     setTesting(false);
     testData.refresh();
     if (!res.ok) setProblem(res.code ? { text: errorText(res.code), details: `${res.code}: ${res.error}` } : { text: res.error });
@@ -185,6 +195,20 @@ export function WorkflowTest({ workflow, disabledReason, onShowStep, open: openP
             }}
           />
         </Field>
+        {sending.length > 0 ? (
+          <div data-testid="workflow-test-will-send">
+            <Callout variant="warn" title={WORKFLOW_TEST_COPY.willSend(sending.length)}>
+              <p>{WORKFLOW_TEST_COPY.willSendBody}</p>
+              <ul className="flex min-w-0 flex-col gap-0.5">
+                {sending.map((id) => (
+                  <li key={id} data-testid={`workflow-test-will-send-${id}`} className="truncate type-body text-text-primary">
+                    {name(id)}
+                  </li>
+                ))}
+              </ul>
+            </Callout>
+          </div>
+        ) : null}
         <Button
           variant="primary"
           icon={PlayIcon}

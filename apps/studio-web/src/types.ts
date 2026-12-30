@@ -305,6 +305,8 @@ export interface StudioSecretUsedByTarget {
   targetKind: "brick" | "node" | "connection";
   targetId: string;
   secretName: string;
+  /** The step's workflow, when known: two workflows can each have a step of the same id. */
+  workflowId?: string;
 }
 
 export interface StudioSecretMetadata {

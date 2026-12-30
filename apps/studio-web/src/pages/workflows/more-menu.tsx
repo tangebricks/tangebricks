@@ -155,7 +155,14 @@ export function WorkflowMore({ workflow, workflows, startRename, renameDisabledR
     if (runRealReason || !parsed.ok) return null;
     // Owner decision 2026-12-08: a real run from the canvas always runs in preview, never on production data.
     // Story 9.9 review: pinned data never stands in for a step in a real run, so the confirm's list of senders is true.
-    const res = await executeWorkflowTestRun(workflow.id, { triggerPayload: parsed.value, mode: "run", env: "preview", usePinnedOutputs: false });
+    const res = await executeWorkflowTestRun(workflow.id, {
+      triggerPayload: parsed.value,
+      mode: "run",
+      env: "preview",
+      usePinnedOutputs: false,
+      listedWorkflow: { nodes: workflow.nodes, edges: workflow.edges },
+      ...(runRealSending.length > 0 ? { connectionSteps: runRealSending } : {}),
+    });
     if (!res.ok) return res.code ? { text: errorText(res.code), details: `${res.code}: ${res.error}` } : { text: res.error };
     invalidateRuns(queryClient, project);
     return null;

@@ -180,6 +180,15 @@ export interface RunGraphOptions {
   connectionDb?: D1Like;
   /** Story 14.27: the host's connection table serves several environments (see ResolveCaseAConnectionOptions). Set by the host only. */
   separateProduction?: boolean;
+  /**
+   * Set by the host only: the steps that may read a stored connection. Any other step is refused one, with the reason.
+   * Absent (every deployed app): each step may.
+   */
+  connectionSteps?: ReadonlySet<string>;
+  /** Set by the host only: the environment stored connections are read for, when `env.PX_ENV` is not the host's own word. */
+  connectionEnvName?: string;
+  /** The host's own set of values to redact: the run adds each secret and connection value it reads, so the host redacts them too. */
+  trackedSecrets?: Set<string>;
   runStep?: RunStep;
   telemetry?: TelemetryRunOptions;
   /** Pinned node outputs keyed by nodeId (`usePinnedOutputs` / "Use pinned data"). */
@@ -383,7 +392,7 @@ export async function runGraph(
   const webhookProject =
     telemetryCfg?.project ?? (typeof options.env?.PX_PROJECT_ID === "string" && options.env.PX_PROJECT_ID ? options.env.PX_PROJECT_ID : undefined);
 
-  const trackedSecrets = new Set<string>();
+  const trackedSecrets = options.trackedSecrets ?? new Set<string>();
   const secretFieldNames = new Set<string>();
 
   if (telemetryActive) {
@@ -799,6 +808,12 @@ export async function runGraph(
               }
             }
 
+            if (options.connectionSteps && !options.connectionSteps.has(id)) {
+              throw new Error(
+                `CONNECTION_NOT_CONFIRMED: this run was not started with leave for step "${id}" to use a saved connection, so it was not given one. Name the step when you start the run (connectionSteps), or test it on its own.`,
+              );
+            }
+
             if (connectionDb) {
               const inferredApp = node.type.startsWith("int:") ? node.type.slice("int:".length).split(".")[0] : undefined;
               return resolveCaseAConnection(nameOrSelector, {
@@ -812,7 +827,7 @@ export async function runGraph(
                   : telemetryCfg?.project
                     ? { projectId: telemetryCfg.project }
                     : {}),
-                envName: typeof options.env?.PX_ENV === "string" ? options.env.PX_ENV : "preview",
+                envName: options.connectionEnvName ?? (typeof options.env?.PX_ENV === "string" ? options.env.PX_ENV : "preview"),
                 ...(options.separateProduction ? { separateProduction: true } : {}),
                 workspaceId,
                 defaultApp: inferredApp,
@@ -1109,7 +1124,11 @@ export class RuntimeGraphWorkflow {
     payload?: unknown;
     env?: Readonly<Record<string, unknown>>;
     connections?: Readonly<Record<string, Record<string, unknown>>>;
+    connectionDb?: RunGraphOptions["connectionDb"];
     separateProduction?: boolean;
+    connectionSteps?: RunGraphOptions["connectionSteps"];
+    connectionEnvName?: string;
+    trackedSecrets?: Set<string>;
     runStep?: RunStep;
     telemetry?: TelemetryRunOptions;
     pinnedOutputs?: Readonly<Record<string, unknown>>;
@@ -1122,7 +1141,11 @@ export class RuntimeGraphWorkflow {
   }): Promise<RunResult> {
     return runGraph(options.graph, this.registry, this.executors, {
       payload: options.payload,
+      ...(options.connectionDb ? { connectionDb: options.connectionDb } : {}),
       ...(options.separateProduction ? { separateProduction: true } : {}),
+      ...(options.connectionSteps ? { connectionSteps: options.connectionSteps } : {}),
+      ...(options.connectionEnvName ? { connectionEnvName: options.connectionEnvName } : {}),
+      ...(options.trackedSecrets ? { trackedSecrets: options.trackedSecrets } : {}),
       workspaceId: options.workspaceId,
       env: options.env,
       connections: options.connections,
