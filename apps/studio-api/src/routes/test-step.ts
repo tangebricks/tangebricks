@@ -16,11 +16,11 @@ import { runPlace, secretServes, secretsLeftOutOfRun } from "../secret-scope.ts"
 import { storedConnectionsFor } from "../run-connections.ts";
 import { stepsForRun } from "../step-connections.ts";
 import { recordStudioOnboardingEvent } from "../security/token-vault.ts";
-import { ensureTelemetryTables, listRunRecords, listStepEventsForRun, redactTelemetryPayload } from "@tangebricks/telemetry";
+import { ensureTelemetryTables, isTelemetryPreviewTruncated, listRunRecords, listStepEventsForRun, redactTelemetryPayload } from "@tangebricks/telemetry";
 import { handleStepRehearsalRequest, isDryRunOutput, normalizeNodePortOutput } from "@tangebricks/runtime";
 import type { StepRehearsalResult } from "@tangebricks/runtime";
 import { projectRuntime } from "../project-runtime.ts";
-import { executorsNotConfiguredBody, runtimeRegistry, signedExecutingRequest, studioExecutorsFor } from "../run-support.ts";
+import { executorsNotConfiguredBody, isShortened, runtimeRegistry, shortenedOutput, signedExecutingRequest, studioExecutorsFor } from "../run-support.ts";
 
 export interface TestStepRoutesOptions {
   readonly catalog: Catalog;
@@ -208,6 +208,7 @@ export function createTestStepRoutes({ catalog, appOptions, dataSchemas }: TestS
       if (incomingEdge) {
         const pinnedUpstream = workflowPins[incomingEdge.source];
         if (pinnedUpstream !== undefined && !isDryRunOutput(pinnedUpstream.output)) {
+          if (isShortened(pinnedUpstream.output)) return shortenedOutput(incomingEdge.source);
           effectiveInput = pinnedUpstream.output;
         } else {
           await ensureTelemetryTables(db);
@@ -217,6 +218,9 @@ export function createTestStepRoutes({ catalog, appOptions, dataSchemas }: TestS
             )
             .bind(project, workflowId, incomingEdge.source)
             .first<{ output_preview: string }>();
+          if (isTelemetryPreviewTruncated(lastUpstreamRow?.output_preview ?? "").truncated) {
+            return shortenedOutput(incomingEdge.source);
+          }
           if (lastUpstreamRow?.output_preview) {
             try {
               const recorded: unknown = JSON.parse(lastUpstreamRow.output_preview);
@@ -242,6 +246,11 @@ export function createTestStepRoutes({ catalog, appOptions, dataSchemas }: TestS
         mergedUpstreamSteps[stepId] = normalizeNodePortOutput(stepVal);
       }
     }
+
+    if (isShortened(effectiveInput)) return shortenedOutput(nodeId);
+    const settings = JSON.stringify(mergedConfig);
+    const readShortened = Object.keys(mergedUpstreamSteps).find((id) => settings.includes(`steps.${id}.`) && isShortened(mergedUpstreamSteps[id]));
+    if (readShortened) return shortenedOutput(readShortened);
 
     const rehearsalPayload = {
       workflowId,
@@ -422,15 +431,9 @@ export function createPinRoutes() {
     const db = c.env.STUDIO_DB;
     await ensureStudioD1Schema(db);
 
-    let rawBody: Record<string, unknown> = {};
-    try {
-      const parsed = await c.req.json();
-      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-        rawBody = parsed as Record<string, unknown>;
-      }
-    } catch {
-      rawBody = {};
-    }
+    const parsed: unknown = await c.req.json().catch(() => undefined);
+    const readable = typeof parsed === "object" && parsed !== null && !Array.isArray(parsed);
+    const rawBody = readable ? (parsed as Record<string, unknown>) : {};
 
     const authz = await authorizeProjectAccess(
       db,
@@ -441,6 +444,21 @@ export function createPinRoutes() {
     );
     if (!authz.ok) {
       return c.json({ error: authz.error }, authz.status);
+    }
+
+    // A pin replaces the one before it, so a request that names no output changes nothing.
+    if (!readable) {
+      return c.json({ error: { code: "INVALID_JSON", message: "The request is not a JSON object. The pin was not changed." } }, 400);
+    }
+    const rawOutput = rawBody.output;
+    if (rawOutput === undefined) {
+      return c.json({ error: { code: "INVALID_REQUEST", message: "The request names no output to pin. The pin was not changed." } }, 400);
+    }
+    if (isShortened(rawOutput)) {
+      return c.json(
+        { error: { code: "SHORTENED_OUTPUT_NOT_PINNABLE", message: "This output was shortened when it was recorded, so it can't be pinned as real data." } },
+        422,
+      );
     }
 
     // Unseal project secrets so pinned payloads are strictly redacted before storage (AC 1)
@@ -469,7 +487,9 @@ export function createPinRoutes() {
       }
     }
 
-    const rawOutput = rawBody.output !== undefined ? rawBody.output : rawBody;
+    // The stored connections' values too, in the forms a run redacts.
+    await storedConnectionsFor(c.env, project, "preview", secretValues);
+
     // Story 9.2: a dry output (a brick step tested without sending) is not real data, so it cannot be pinned.
     if (isDryRunOutput(rawOutput)) {
       return c.json(

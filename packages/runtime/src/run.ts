@@ -67,6 +67,8 @@ export interface TelemetryRunOptions {
   projectId?: string;
   /** Optional parent run ID if this run is a replay/retry. */
   retryOfRunId?: string | null;
+  /** A rerun that was sent its own trigger data: noted on the steps it reuses, whose outputs come from the source run's. */
+  triggerDataReplaced?: boolean;
   /** Shared HMAC-SHA256 secret (falls back to options.env?.PX_TELEMETRY_SECRET). */
   telemetrySecret?: string;
   /**
@@ -647,6 +649,7 @@ export async function runGraph(
             inputValue: {
               reused: true,
               ...(telemetryCfg?.retryOfRunId ? { sourceRunId: telemetryCfg.retryOfRunId } : {}),
+              ...(telemetryCfg?.triggerDataReplaced ? { triggerDataReplaced: true } : {}),
             },
             outputValue: result.outputs[id],
             errorStack: null,

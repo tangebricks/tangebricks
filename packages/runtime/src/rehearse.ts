@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { validateGraph } from "@tangebricks/sdk";
 import type { ConnectionLookupSelector, D1Like, ExecutionContext, Executors, Registry } from "@tangebricks/sdk";
 import {
   StepEventSchema,
@@ -11,6 +12,7 @@ import {
   redactTelemetryString,
   truncateTelemetryPreview,
   admitExecutingControlRequest,
+  claimRunId,
   upsertRunRecord,
 } from "@tangebricks/telemetry";
 import type { RunRecord, StepEvent } from "@tangebricks/telemetry";
@@ -21,7 +23,8 @@ import type { DryRunTracker } from "./dry-run.ts";
 import { isNotConfiguredExecutor } from "./not-configured-executor.ts";
 import { resolveStepExpressions } from "./expressions.ts";
 import { collectConnectionSecretValues, collectConnectionsMapSecrets, getRegisteredTokenUrlsByApp } from "./integration-executor.ts";
-import { RunRefusedError, RuntimeGraphWorkflow, computeStrictUpstreamAncestors, isTenantWorkspaceId } from "./run.ts";
+import { triggerDataForRerun } from "./rerun-trigger.ts";
+import { GraphInvalidError, RunRefusedError, RuntimeGraphWorkflow, computeStrictUpstreamAncestors, isTenantWorkspaceId } from "./run.ts";
 import type { TelemetryRunOptions } from "./run.ts";
 
 export const StepRehearsalRequestSchema = z.object({
@@ -560,8 +563,22 @@ export function refuseMissingWorkspace(parsedJson: unknown): Response | null {
   return null;
 }
 
-/** A run the runtime refused (no or mismatched workspace) is the caller's fault: 400 with its code, nothing ran. */
+/** Thrown when a run names an id that a run already has. Nothing ran. */
+class RunIdUsedError extends Error {}
+
+/** A run the runtime refused is the caller's to correct: its code and why, and nothing ran. */
 function refusedRunResponse(err: unknown): Response | null {
+  if (err instanceof GraphInvalidError) {
+    const issues = err.issues.map(({ code, nodeId, message }) => ({ code, message, ...(nodeId ? { nodeId } : {}) }));
+    const why = issues.map((i) => (i.nodeId ? `step "${i.nodeId}": ${i.message}` : i.message)).join("; ");
+    return Response.json({ error: { code: "WORKFLOW_INVALID", message: `The workflow can't run, so nothing was run: ${why}.`, issues } }, { status: 422 });
+  }
+  if (err instanceof RunIdUsedError) {
+    return Response.json(
+      { error: { code: "RUN_ID_USED", message: "A run with this runId was already started, so nothing was run. Send another runId to run again." } },
+      { status: 409 },
+    );
+  }
   if (!(err instanceof RunRefusedError)) return null;
   return Response.json({ error: { code: err.code, message: err.message } }, { status: 400 });
 }
@@ -685,6 +702,8 @@ export interface ExecuteWorkflowRunOptions extends RehearseStepOptions {
   testMode?: boolean;
   /** Set by the host only, never from the signed request body: the steps that may read a stored connection (see RunGraphOptions). */
   connectionSteps?: ReadonlySet<string>;
+  /** Set by a rerun that was sent its own trigger data (see TelemetryRunOptions). */
+  triggerDataReplaced?: boolean;
 }
 
 export interface WorkflowRunResponse {
@@ -806,6 +825,25 @@ export async function executeWorkflowRun(rawInput: WorkflowRunInput, options: Ex
       ? Object.fromEntries(Object.entries(request.pinnedOutputs).filter(([, v]) => !isDryRunOutput(v)))
       : undefined;
 
+  // The id is taken before any step runs, so of two requests with one id only the first runs. A graph that can't run takes none.
+  const broken = validateGraph(request.graph.nodes, request.graph.edges, registry).issues.filter((i) => i.severity === "error");
+  if (broken.length > 0) throw new GraphInvalidError(broken);
+  if (db && request.runId) {
+    const claimed = await claimRunId(
+      db,
+      {
+        runId,
+        workflowId: request.workflowId,
+        revision: request.revision,
+        triggerType,
+        workspaceId: request.workspaceId,
+        retryOfRunId: request.retryOfRunId ?? null,
+      },
+      { projectId: options.telemetryProjectId },
+    );
+    if (!claimed) throw new RunIdUsedError();
+  }
+
   const wf = new RuntimeGraphWorkflow(registry, executors);
   const runResult = await wf.start({
     graph: request.graph,
@@ -833,6 +871,7 @@ export async function executeWorkflowRun(rawInput: WorkflowRunInput, options: Ex
       triggerType,
       workspaceId: request.workspaceId,
       retryOfRunId: request.retryOfRunId ?? null,
+      ...(options.triggerDataReplaced ? { triggerDataReplaced: true } : {}),
       telemetrySecret: options.telemetrySecret,
       ...(options.telemetryWebhookSecret ? { webhookSecret: options.telemetryWebhookSecret } : {}),
       webhookUrl: options.telemetryWebhookUrl,
@@ -978,6 +1017,8 @@ export const WorkflowRerunRequestSchema = WorkflowRunRequestSchema.extend({
   sourceRunId: z.string().min(1).max(160),
   fromNodeId: z.string().min(1).max(160),
   seededStepEvents: z.array(StepEventSchema).optional(),
+  /** Left out: the source run's, when all that the rerun reads of it is kept (see rerun-trigger.ts). */
+  triggerPayload: z.unknown().optional(),
 });
 
 export type WorkflowRerunInput = z.input<typeof WorkflowRerunRequestSchema>;
@@ -994,6 +1035,11 @@ export class UpstreamOutputUnavailableError extends Error {
     this.nodeId = nodeId;
     this.reason = reason;
   }
+}
+
+/** Thrown when a rerun needs the source run's trigger data, was sent none, and it is not all kept. Nothing ran. */
+class TriggerDataUnavailableError extends Error {
+  readonly code = "TRIGGER_DATA_UNAVAILABLE" as const;
 }
 
 export async function executeWorkflowRerun(rawInput: WorkflowRerunInput, options: ExecuteWorkflowRunOptions): Promise<WorkflowRunResponse> {
@@ -1078,15 +1124,26 @@ export async function executeWorkflowRerun(rawInput: WorkflowRerunInput, options
     seededOutputs[ancestorId] = parsedOutput;
   }
 
+  const sent = request.triggerPayload !== undefined;
+  const trigger = sent
+    ? { ok: true as const, payload: request.triggerPayload }
+    : triggerDataForRerun(request.graph, request.fromNodeId, options.registry, recordedEvents);
+  if (!trigger.ok) {
+    throw new TriggerDataUnavailableError(
+      `A step of this rerun reads the data run "${request.sourceRunId}" was started with, and not all of it is kept (secret values are hidden and large data is shortened). Nothing was run. Send the data as triggerPayload, or run the whole workflow with it.`,
+    );
+  }
+
   return executeWorkflowRun(
     {
       ...request,
+      triggerPayload: trigger.payload,
       retryOfRunId: request.sourceRunId,
       fromNodeId: request.fromNodeId,
       seededOutputs,
       reusedNodeIds: [...strictAncestors],
     },
-    options,
+    { ...options, triggerDataReplaced: sent },
   );
 }
 
@@ -1158,6 +1215,9 @@ export async function handleWorkflowRerunRequest(
         },
         { status: 422 },
       );
+    }
+    if (err instanceof TriggerDataUnavailableError) {
+      return Response.json({ error: { code: err.code, message: err.message } }, { status: 422 });
     }
     const msg = err instanceof Error ? err.message : String(err);
     if (msg.startsWith("NODE_NOT_FOUND:")) {
