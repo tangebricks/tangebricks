@@ -159,14 +159,16 @@ export function createHttpCloudflareApiClient(options: HttpControlPlaneOptions):
 
   async function readDatabaseState(c: Client, db: { uuid: string; name: string }): Promise<CloudflareD1DatabaseState> {
     const [tablesResult] = await c.queryDatabase(db.uuid, [{ sql: LIST_TABLES_SQL }]);
-    const tables = (tablesResult?.results ?? []).map((r) => String(r.name));
+    const listed = tablesResult?.results ?? [];
+    const tables = listed.map((r) => String(r.name));
     const has = (t: string) => tables.includes(t);
     const reads: D1Statement[] = [];
     if (has(MIGRATIONS_TABLE)) reads.push({ sql: `SELECT name, sha256, applied_at FROM ${MIGRATIONS_TABLE} ORDER BY rowid` });
     if (has(STUDIO_STATE_TABLE)) reads.push({ sql: `SELECT key, value FROM ${STUDIO_STATE_TABLE}` });
     if (has(GRAPH_TABLE)) reads.push({ sql: `SELECT workspace_id, id, graph, updated_at FROM ${GRAPH_TABLE}` });
     const results = reads.length > 0 ? await c.queryDatabase(db.uuid, reads) : [];
-    return databaseStateOf(db, tables, results);
+    const entityTables = listed.filter((r) => String(r.name).startsWith("ent_") && typeof r.sql === "string");
+    return { ...databaseStateOf(db, tables, results), tableSql: Object.fromEntries(entityTables.map((r) => [String(r.name), String(r.sql)])) };
   }
 
   function databaseStateOf(

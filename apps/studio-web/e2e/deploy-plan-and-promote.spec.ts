@@ -170,7 +170,7 @@ test.describe("Story 5.3: Pre-deploy Plan & Diff Modal, Destructive-Migration Gu
           migrations: [
             {
               name: "9901_drop_legacy_sessions.sql",
-              sql: "DROP TABLE IF EXISTS legacy_sessions; ALTER TABLE invoices DROP COLUMN title;",
+              sql: "DROP TABLE IF EXISTS legacy_sessions; ALTER TABLE ent_invoices DROP COLUMN title;",
             },
           ],
         }),

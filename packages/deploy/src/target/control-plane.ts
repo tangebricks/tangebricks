@@ -45,6 +45,8 @@ export interface CloudflareD1DatabaseState {
   buildHash?: string;
   codeHash?: string;
   tables: string[];
+  /** Story 14.44: the CREATE statement the database keeps for each entity table. Missing when it is not known (the fake). */
+  tableSql?: Record<string, string>;
 }
 
 export interface CloudflareQueueState {

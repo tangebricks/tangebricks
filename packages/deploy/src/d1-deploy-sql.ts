@@ -28,7 +28,7 @@ const PLATFORM_TABLES_SQL = [
   `CREATE TABLE IF NOT EXISTS ${LATENCY_TABLE} (id TEXT PRIMARY KEY, body TEXT NOT NULL, updated_at TEXT NOT NULL)`,
   ...splitStatements(TELEMETRY_MIGRATION.sql),
 ];
-export const LIST_TABLES_SQL = "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name";
+export const LIST_TABLES_SQL = "SELECT name, sql FROM sqlite_master WHERE type = 'table' ORDER BY name";
 
 export interface D1Statement {
   sql: string;

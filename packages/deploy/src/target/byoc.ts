@@ -472,6 +472,7 @@ async function applyToAccount(
 
   const accountState = await readAccountState(apiClient, { target, token, scriptName, databaseName }, input.trustedVersionIds);
   const { existingScript, apiDbExists, existingDbState, existingQueuesFromApi, existingWorkflowsFromApi } = accountState;
+  await input.onDatabaseRead?.(existingDbState);
 
   const appliedMigrationNames = new AppliedMigrationSet([
     ...(existingDbState?.appliedMigrations.map((m) => m.name) ?? []),

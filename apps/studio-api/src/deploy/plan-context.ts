@@ -1,5 +1,4 @@
 // Issue #218: what a plan, deploy or promotion to one environment would change, moved from index.ts.
-import { entityAddColumnStatements, neverInTable } from "../entity-evolution.ts";
 import {
   DEFAULT_CATALOG_VERSION,
   assemble,
@@ -40,6 +39,9 @@ import type {
 import type { DeployContext } from "./context.ts";
 import { deployedLockHistory, deployedLockOf, deployedLockUnreadable } from "./deployed-locks.ts";
 import type { PersistedDeployedState } from "./deployed-state.ts";
+import type { PlannedOnRecord } from "./account-tables.ts";
+import { customMigrations } from "./custom-migrations.ts";
+import { entityMigrations } from "./entity-migrations.ts";
 import { isDeployFallbackToken } from "./fallback-token.ts";
 import { promotedRevision } from "./promoted-revision.ts";
 import type { PromotedBuild } from "./promoted-revision.ts";
@@ -85,6 +87,9 @@ export async function buildEnvironmentPlanContext(
       reusedCachedBuild: boolean;
       assembleCount: number;
       allMigrations: ProvisionerMigrationItem[];
+      /** Story 14.44: the field changes among them, and what they were planned for. */
+      entityChanges: ProvisionerMigrationItem[];
+      shipping: PlannedOnRecord["shipping"];
       queues: string[];
       cronTriggers: string[];
       workflows: Array<{ name: string; className: string }>;
@@ -337,63 +342,11 @@ export async function buildEnvironmentPlanContext(
     if (refusals.length > 0) return { ok: false, status: 422, error: upgradeRefusalError(refusals) };
   }
 
-  // Check for entity schema evolution against previously deployed entities
-  const evolutionMigrations: ProvisionerMigrationItem[] = [];
-  if (deployedState.entities && Array.isArray(deployedState.entities)) {
-    const prevEntities = deployedState.entities;
-    const currEntities = current.state.entities ?? [];
-    const currMap = new Map(currEntities.map((e) => [e.name, e]));
-
-    for (const prevEnt of prevEntities) {
-      const currEnt = currMap.get(prevEnt.name);
-      if (!currEnt) {
-        const dropSql = `DROP TABLE ${prevEnt.name};`;
-        const migName = `9001_drop_table__${prevEnt.name}.sql`;
-        evolutionMigrations.push({
-          name: migName,
-          sql: dropSql,
-          sha256: await sha256Hex(dropSql),
-        });
-        continue;
-      }
-      const currFieldMap = new Map(currEnt.fields.map((f) => [f.name, f]));
-      const prevFieldMap = new Map(prevEnt.fields.map((f) => [f.name, f]));
-
-      for (const prevField of prevEnt.fields) {
-        const currField = currFieldMap.get(prevField.name);
-        if (!currField) {
-          if (neverInTable({ names: deployedState.appliedMigrations ?? [], sql: deployedState.appliedMigrationSql ?? {} }, currEnt.name, prevField.name))
-            continue;
-          const dropColSql = `ALTER TABLE ${currEnt.name} DROP COLUMN ${prevField.name};`;
-          const migName = `9002_drop_column__${currEnt.name}_${prevField.name}.sql`;
-          evolutionMigrations.push({
-            name: migName,
-            sql: dropColSql,
-            sha256: await sha256Hex(dropColSql),
-          });
-        } else if (prevField.type === "text" && (currField.type === "number" || currField.type === "boolean")) {
-          const targetSqlType = currField.type === "boolean" ? "BOOLEAN" : "INTEGER";
-          const narrowSql = `ALTER TABLE ${currEnt.name} ALTER COLUMN ${currField.name} TYPE ${targetSqlType};`;
-          const migName = `9003_narrow_column__${currEnt.name}_${currField.name}.sql`;
-          evolutionMigrations.push({
-            name: migName,
-            sql: narrowSql,
-            sha256: await sha256Hex(narrowSql),
-          });
-        }
-      }
-
-      for (const currField of currEnt.fields) {
-        for (const { column, sql } of entityAddColumnStatements(currEnt.name, prevFieldMap.get(currField.name), currField)) {
-          evolutionMigrations.push({
-            name: `9004_add_column__${currEnt.name}_${column}.sql`,
-            sql,
-            sha256: await sha256Hex(sql),
-          });
-        }
-      }
-    }
-  }
+  // The field changes: from what this environment's database has to the entities that ship
+  const shipping = { next: current.state.entities ?? [], assembled: assembledMigrations };
+  const evolved = await entityMigrations({ record: deployedState, ...shipping });
+  if (!evolved.ok) return { ok: false, status: 422, error: evolved.error };
+  const evolutionMigrations = evolved.migrations;
 
   // Custom migrations passed in request or previously persisted as pending
   let pendingCustomMigrations: Array<{
@@ -402,20 +355,9 @@ export async function buildEnvironmentPlanContext(
     sha256: string;
   }> = [...(deployedState.pendingCustomMigrations ?? [])];
   if (params.customMigrationsInput && params.customMigrationsInput.length > 0) {
-    const normalizedCustom: Array<{
-      name: string;
-      sql: string;
-      sha256: string;
-    }> = [];
-    for (const cm of params.customMigrationsInput) {
-      const name = cm.name ?? cm.migrationName ?? "9900_custom_migration.sql";
-      normalizedCustom.push({
-        name,
-        sql: cm.sql,
-        sha256: cm.sha256 ?? (await sha256Hex(cm.sql)),
-      });
-    }
-    pendingCustomMigrations = normalizedCustom;
+    const custom = await customMigrations(params.customMigrationsInput, deployedState, [...assembledMigrations, ...evolutionMigrations]);
+    if (!custom.ok) return custom;
+    pendingCustomMigrations = custom.migrations;
     if (params.persistCustomMigrations) {
       const nextDeployedState: PersistedDeployedState = {
         ...deployedState,
@@ -608,6 +550,8 @@ export async function buildEnvironmentPlanContext(
     reusedCachedBuild,
     assembleCount,
     allMigrations,
+    entityChanges: evolutionMigrations,
+    shipping,
     queues,
     cronTriggers,
     workflows,

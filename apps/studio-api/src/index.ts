@@ -160,8 +160,11 @@ import type { DeployContext } from "./deploy/context.ts";
 import { deployedLockHistory, deployedLockOf, deployedLockUnreadable } from "./deploy/deployed-locks.ts";
 import type { PersistedDeployedState } from "./deploy/deployed-state.ts";
 import { computeCurrentBlueprintArtifactHashes, enrichEnvironmentWithDriftAndHistory, loadEnvironmentDeploymentHistory } from "./deploy/environment-status.ts";
+import { planMustFit } from "./deploy/account-tables.ts";
 import { isDeployFallbackToken } from "./deploy/fallback-token.ts";
 import { buildEnvironmentPlanContext } from "./deploy/plan-context.ts";
+import { StudioDeployRefusal } from "./deploy/refusal.ts";
+export { StudioDeployRefusal };
 import { promotedFromPreview } from "./deploy/promoted-revision.ts";
 import { acknowledgedMajors, upgradeRefusalError, upgradeReviewFor, upgradeSummary } from "./deploy/upgrades.ts";
 import {
@@ -878,23 +881,6 @@ const STUDIO_SIGNED_INGRESS_PATHS: ReadonlyArray<string | RegExp> = [
   "/api/webhooks/ingress/",
   /^\/api\/projects\/[^/]+\/telemetry\/webhook$/,
 ];
-
-/** A deploy the real client refuses before writing anything; app.onError answers it as JSON with its status. */
-export class StudioDeployRefusal extends Error {
-  readonly code: string;
-  readonly status: number;
-  readonly detail?: Record<string, unknown>;
-  constructor(code: string, message: string, status = 422, detail?: Record<string, unknown>) {
-    super(message);
-    this.name = "StudioDeployRefusal";
-    this.code = code;
-    this.status = status;
-    if (detail) this.detail = detail;
-  }
-  getResponse(): Response {
-    return Response.json({ error: { code: this.code, message: this.message, ...this.detail } }, { status: this.status });
-  }
-}
 
 export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
   const app = new Hono<{ Bindings: StudioApiEnv }>();
@@ -2149,6 +2135,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
         _actionOverride: params.actionOverride ?? "apply",
         // The bookmark is kept before any migration runs, so a deploy that fails after migrating still leaves a restore point.
         onPreMigrationBookmark: async ({ databaseId, bookmark }) => recordRestorePoint(db, { orgId, project, envName, deployId, databaseId, bookmark }),
+        onDatabaseRead: (live) => planMustFit(db, ctx, live),
         onStep: async (step) => {
           doneSteps.push({ stepName: step.stepName, action: step.action, resourceName: step.resourceName });
           const at = { stepId: `dstep_${generateUuidV7()}`, deployId, project, envName };
@@ -2236,6 +2223,7 @@ export function createStudioApiApp(appOptions: StudioApiAppOptions = {}) {
     const nextDeployedState: PersistedDeployedState = {
       appliedMigrations: mergedAppliedMigrations,
       appliedMigrationSql: mergedAppliedMigrationSql,
+      ...(ctx.deployedState.tablesRead ? { tablesRead: ctx.deployedState.tablesRead } : {}),
       queues: ctx.queues,
       cronTriggers: ctx.cronTriggers,
       workflows: deployWorkflows,

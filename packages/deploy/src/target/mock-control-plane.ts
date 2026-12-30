@@ -1,6 +1,7 @@
-import { migrationKey } from "../migration-key.ts";
+import { AppliedMigrationSet, migrationKey } from "../migration-key.ts";
 import { CloudflareApiError, CloudflareNetworkError } from "../provisioner/cloudflare.ts";
 import { storedGraphKey } from "../sandbox-dispatcher.ts";
+import { createSqlOf, runOnTables, tablesOf } from "../table-columns.ts";
 import { APP_WORKSPACE, GRAPH_TABLE, LATENCY_TABLE } from "../worker/graph-run.ts";
 import type {
   CloudflareApiCallRecord,
@@ -25,6 +26,12 @@ export interface RegisteredMockToken {
   expiresOn?: string | null;
   isGlobalApiKey?: boolean;
   permissions: readonly CloudflarePermissionScope[];
+}
+
+/** Migrations that are only named, never run here, may have made any table: from then on the SQL can't be checked. */
+function forgetTablesUnlessKnown(db: CloudflareD1DatabaseState, names: ReadonlyArray<string | { name: string }>): void {
+  const ran = new AppliedMigrationSet(db.appliedMigrations.map((m) => m.name));
+  if (names.length !== db.appliedMigrations.length || names.some((m) => !ran.has(typeof m === "string" ? m : m.name))) delete db.tableSql;
 }
 
 export class MockCloudflareControlPlane implements CloudflareApiClient {
@@ -355,6 +362,7 @@ export class MockCloudflareControlPlane implements CloudflareApiClient {
         graphs: {},
         schedules: [],
         tables: [GRAPH_TABLE, LATENCY_TABLE],
+        tableSql: {},
       };
       this.databases.set(key, existing);
     }
@@ -381,6 +389,13 @@ export class MockCloudflareControlPlane implements CloudflareApiClient {
           throw new Error(`D1_ERROR: migration ${migration.name} already ran as ${sameKey.name} (re-running it would fail half-way)`);
         }
         if (!sameKey) {
+          // As D1 would: a table or column that isn't there, or is there already, stops the migration, and it isn't recorded.
+          if (v.tableSql) {
+            const tables = tablesOf(v.tableSql);
+            const error = runOnTables(tables, migration.sql);
+            if (error) throw new Error(`D1_ERROR: ${error} (migration ${migration.name})`);
+            v.tableSql = createSqlOf(tables);
+          }
           v.appliedMigrations.push({
             name: migration.name,
             sha256: migration.sha256,
@@ -579,6 +594,7 @@ export class MockCloudflareControlPlane implements CloudflareApiClient {
       }
       if (meta.appliedMigrations !== undefined) {
         const now = new Date().toISOString();
+        forgetTablesUnlessKnown(existingDb, meta.appliedMigrations);
         existingDb.appliedMigrations = meta.appliedMigrations.map((m) =>
           typeof m === "string" ? { name: m, sha256: `sha256_${m}`, appliedAt: now } : structuredClone(m),
         );
@@ -632,6 +648,7 @@ export class MockCloudflareControlPlane implements CloudflareApiClient {
     const dbKey = `${accountId}:${databaseName}`;
     const current = this.databases.get(dbKey);
     if (current) {
+      if (patch.appliedMigrations !== undefined) forgetTablesUnlessKnown(current, patch.appliedMigrations);
       const now = new Date().toISOString();
       this.databases.set(dbKey, {
         ...current,
